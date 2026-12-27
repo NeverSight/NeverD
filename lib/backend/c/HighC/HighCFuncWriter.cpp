@@ -7414,6 +7414,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   PrintedIntegerTypes.clear();
   UnsignedCarrierTexts.clear();
   WiderMemberTexts.clear();
+  DeclaredResultTexts.clear();
   for (const auto &Param : Func.Params)
     MemoryIdentifiers.allocate(Param.Name);
   for (const auto &Local : Func.Locals)

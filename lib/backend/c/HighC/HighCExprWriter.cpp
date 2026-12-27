@@ -1430,6 +1430,12 @@ std::string HighCWriter::integerView(const HighExpr &E, const TypeRef &To,
   if (const auto Wider = WiderMemberTexts.find(Source);
       Wider != WiderMemberTexts.end() && Width <= Source->Type->Size)
     return "(" + typeToC(To) + ")" + castOperandText(Wider->second);
+  if (const auto *Result = declaredResultText(*Source);
+      Result && Width <= Result->second->Size) {
+    if (Width == Result->second->Size && Signed == Result->second->IsSigned)
+      return Result->first;
+    return "(" + typeToC(To) + ")" + Result->first;
+  }
   // The unsigned carrier under a signed result has the same low bytes.
   if (Source->Type && Width <= Source->Type->Size)
     if (auto Carrier = unsignedCarrierText(*Source, ParentPrec)) {
@@ -1442,6 +1448,23 @@ std::string HighCWriter::integerView(const HighExpr &E, const TypeRef &To,
   if (Width < pointerBytes(Opts.TheArch) && isBarePointerName(*Source, Text))
     return throughAddressInteger(To, Text);
   return "(" + typeToC(To) + ")" + castOperandText(std::move(Text));
+}
+
+const std::pair<std::string, TypeRef> *
+HighCWriter::declaredResultText(const HighExpr &E) const {
+  const HighExpr *Cur = &E;
+  for (unsigned Depth = 0; Depth < limits::kMaxIntegerViewUnwrapDepth;
+       ++Depth) {
+    if (Cur->Kind != ExprKind::Var && Cur->Kind != ExprKind::Phi) {
+      const auto Known = DeclaredResultTexts.find(Cur);
+      return Known == DeclaredResultTexts.end() ? nullptr : &Known->second;
+    }
+    const auto Shown = ValueForward.find(copyForwardName(varName(Cur->Var)));
+    if (Shown == ValueForward.end() || !Shown->second)
+      return nullptr;
+    Cur = Shown->second;
+  }
+  return nullptr;
 }
 
 std::optional<std::string>
@@ -1496,6 +1519,9 @@ HighCWriter::implicitIntegerConversion(const HighExpr &E, const TypeRef &To) {
       isPlainInteger(Source.Type) && Width <= Source.Type->Size &&
       (Width < Source.Type->Size || To->IsSigned != Source.Type->IsSigned))
     return "(" + typeToC(To) + ")" + castOperandText(std::move(Text));
+  if (const auto *Result = declaredResultText(Source);
+      Result && Width <= Result->second->Size)
+    return Result->first;
   // C's conversion reads the carrier under a signed result just the same,
   // unless it widens.
   if (Source.Type && Width <= Source.Type->Size)
@@ -10197,6 +10223,7 @@ std::string HighCWriter::exprStr(const HighExpr &E, int ParentPrec,
   UntypedArithmeticTexts.erase(&E);
   UnsignedCarrierTexts.erase(&E);
   WiderMemberTexts.erase(&E);
+  DeclaredResultTexts.erase(&E);
   // A load or call feeding the index still addresses its own objects.
   std::optional<llvm::SaveAndRestore<bool>> Flat;
   if (InSegmentOffset &&
@@ -10941,9 +10968,11 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         // width. C's implicit widening of a signed status would sign-extend.
         if (const auto Carrier = integerCallResultCarrier(E, Return);
             &E != StatementCall && Carrier) {
-          if (Carrier->Size > Return->Size)
+          if (Carrier->Size > Return->Size) {
+            DeclaredResultTexts[&E] = {Text, Return};
             Text = "(" + typeToC(NdType::makeInt(Return->Size, false)) + ")" +
                    Text;
+          }
           Text =
               "(" + typeToC(Carrier) + ")" + castOperandText(std::move(Text));
           return typedText(E, std::move(Text), Carrier->Size,

@@ -1845,6 +1845,15 @@ public:
   /// Loads printed as a conversion of a wider member (widerMemberRead): the
   /// member's text, for a consumer that converts it otherwise.
   std::unordered_map<const HighExpr *, std::string> WiderMemberTexts;
+  /// Calls printed as their declared integer result widened to the register
+  /// that carries it: the call alone and its result type, for a consumer of
+  /// the result's own bytes.
+  std::unordered_map<const HighExpr *, std::pair<std::string, TypeRef>>
+      DeclaredResultTexts;
+  /// The entry of DeclaredResultTexts that \p E prints, itself or through the
+  /// variables a call is printed for, or null.
+  const std::pair<std::string, TypeRef> *
+  declaredResultText(const HighExpr &E) const;
   CEmitterOptions Opts;
   std::optional<va_t> sourceBodyOrigin(const HighFunc &Function) const {
     if (!Opts.SourceBodyOrigins || Function.Entry)

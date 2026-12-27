@@ -15,6 +15,8 @@
 #include "PDBViewFixture.h"
 #include "gtest/gtest.h"
 
+#include <algorithm>
+#include <cstring>
 #include <regex>
 #include <string>
 
@@ -943,6 +945,98 @@ int main(void) {
   for (const std::string Route : Routes) {
     SCOPED_TRACE(Route);
     runViews({"keeps", "chooses", "asks", "find"}, Main, Route);
+  }
+}
+
+TEST_F(PDBCallTest, ANarrowResultIsReadAsItIs) {
+  // The register that returns a value is wider than an int.  What takes no
+  // more than the int reads the call itself, not a cast of it to the register
+  // and back; what takes more still extends it by its sign.
+  const std::string Functions = R"(
+typedef struct Item {
+  int Kind;
+  unsigned Mask;
+  short Low;
+  unsigned char Byte;
+  long long Wide;
+} Item;
+API int level(Item *I) { return I->Kind * 3; }
+API unsigned mask(Item *I) { return I->Mask ^ 5; }
+API unsigned share(Item *I) { return (unsigned)level(I) / 10u; }
+API int stores(Item *I) {
+  I->Kind = level(I);
+  I->Mask = mask(I);
+  return I->Kind;
+}
+API int crossed(Item *I) {
+  I->Mask = level(I);
+  I->Kind = mask(I);
+  return 0;
+}
+API int narrows(Item *I) {
+  I->Low = (short)level(I);
+  I->Byte = (unsigned char)mask(I);
+  return level(I) + 1;
+}
+API long long widens(Item *I) {
+  I->Wide = level(I);
+  return mask(I);
+}
+API int joins(Item *I) { return level(I) + (int)mask(I) * level(I); }
+)";
+  build("extern \"C\" {\n"
+        "#define API __declspec(dllexport) __declspec(noinline)\n" +
+        Functions + "}\n");
+  if (HasFailure())
+    return;
+  const std::vector<std::string> Names = {"level",  "mask",    "share",
+                                          "stores", "crossed", "narrows",
+                                          "widens", "joins"};
+  std::string Main;
+  for (const std::string &Name : Names)
+    Main += "#define " + Name + " original_" + Name + "\n";
+  Main += "#include <string.h>\n"
+          "#define API static __attribute__((noinline))\n" +
+          Functions;
+  for (const std::string &Name : Names)
+    Main += "#undef " + Name + "\n";
+  Main += R"(
+unsigned share(Item *);
+int stores(Item *), crossed(Item *), narrows(Item *), joins(Item *);
+long long widens(Item *);
+#define SAME(Name)                                                            \
+  {                                                                           \
+    Item A = Start, B = Start;                                                \
+    if (Name(&A) != original_##Name(&B) || memcmp(&A, &B, sizeof(A)))         \
+      return 1;                                                               \
+  }
+int main(void) {
+  const int Kinds[] = {0, 7, -1, -20000, 715827882, -715827883, 123456789};
+  for (int N = 0; N < 7; ++N) {
+    Item Start;
+    memset(&Start, 0, sizeof(Start));
+    Start.Kind = Kinds[N];
+    Start.Mask = 0x80000000u >> N * 5;
+    SAME(share)
+    SAME(stores)
+    SAME(crossed)
+    SAME(narrows)
+    SAME(widens)
+    SAME(joins)
+  }
+  return 0;
+}
+)";
+  runViews(Names, Main, "");
+  const std::pair<const char *, const char *> Reads[] = {
+      {"share", "(uint32_t)level(I)"},   {"stores", "(uint32_t)level(I)"},
+      {"crossed", "(uint32_t)level(I)"}, {"narrows", "(uint16_t)level(I)"},
+      {"narrows", "(uint8_t)mask(I)"},   {"widens", "= mask(I);"},
+      {"joins", "(uint32_t)level(I)"}};
+  for (const auto &[Name, Read] : Reads) {
+    const std::string Text = body(view(Name));
+    EXPECT_NE(Text.find(Read), std::string::npos) << Read << Text;
+    EXPECT_EQ(Text.find("(uint64_t)((uint32_t)"), std::string::npos) << Text;
   }
 }
 
