@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
+<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
 
 <div align="center">
 
@@ -157,6 +157,12 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 Le canal par défaut est nightly. Fixez un canal ou une étiquette publiée avec `NEVERD_CHANNEL=stable` ou `NEVERD_VERSION=v3389.0.1`. Après l’installation, `neverd update` télécharge l’archive CLI correspondant à cette installation.
 
 Le paquet CLI macOS n’est pas encore signé. Si Gatekeeper bloque `neverd`, retirez l’attribut de quarantaine avec `xattr -dr com.apple.quarantine ~/.neverd`, ou indiquez le répertoire extrait. `install.sh` exécute aussi cette commande `xattr` sous macOS lorsque `xattr` est disponible.
+
+**Avec un assistant IA :** copiez le chemin affiché après `AI skill:` dans une demande de ce type :
+
+> Lis `<path-to-SKILL.md>` et explique-moi comment déterminer le format et l’architecture d’un binaire avec NeverD.
+
+Si vous avez décompressé l’archive vous-même, utilisez `bin/skills/neverd-cli/SKILL.md` dans le dossier d’extraction. Laissez `references/` à côté de ce fichier. Le programme d’installation n’enregistre pas la compétence et ne modifie pas les paramètres de l’assistant.
 
 <!-- i18n-section: building -->
 

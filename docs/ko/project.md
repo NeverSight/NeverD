@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
+<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
 
 <div align="center">
 
@@ -157,6 +157,12 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 기본 채널은 nightly입니다. `NEVERD_CHANNEL=stable` 또는 `NEVERD_VERSION=v3389.0.1`로 채널이나 게시된 태그를 고정할 수 있습니다. 설치 후 `neverd update`가 이 설치에 맞는 CLI 아카이브를 받습니다.
 
 macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `neverd` 실행을 막으면 `xattr -dr com.apple.quarantine ~/.neverd`로 격리 속성을 지우거나 압축을 푼 디렉터리 경로를 사용하십시오. `xattr`가 있으면 `install.sh`도 macOS에서 같은 `xattr` 명령을 실행합니다.
+
+**AI 어시스턴트 사용:** 설치가 끝나면 `AI skill:` 뒤에 표시된 경로를 다음과 같은 프롬프트에 붙여 넣으세요.
+
+> `<path-to-SKILL.md>`를 읽고 NeverD로 바이너리의 형식과 아키텍처를 확인하는 방법을 알려 주세요.
+
+압축을 직접 풀었다면 압축을 푼 디렉터리의 `bin/skills/neverd-cli/SKILL.md`를 사용하세요. `references/`는 이 파일과 같은 디렉터리에 두세요. 설치 프로그램은 스킬을 자동으로 등록하거나 AI 어시스턴트의 설정을 변경하지 않습니다.
 
 <!-- i18n-section: building -->
 

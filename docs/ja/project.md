@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
+<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
 
 <div align="center">
 
@@ -157,6 +157,12 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 既定のチャネルは nightly です。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` でチャネルや公開タグを固定できます。インストール後は `neverd update` がこのインストール向けの CLI アーカイブを取得します。
 
 macOS の CLI パッケージは現在署名されていません。Gatekeeper が `neverd` の実行を止める場合は、`xattr -dr com.apple.quarantine ~/.neverd` で隔離属性を解除するか、展開したディレクトリのパスを指定してください。`xattr` がある macOS では `install.sh` も同じ `xattr` コマンドを実行します。
+
+**AI アシスタントを使う場合：** インストール完了時に `AI skill:` の後に表示されるパスを、次のようなプロンプトに貼り付けます。
+
+> `<path-to-SKILL.md>` を読んで、NeverD でバイナリの形式とアーキテクチャを確認する方法を教えてください。
+
+手動で展開した場合は、展開先の `bin/skills/neverd-cli/SKILL.md` を指定します。`references/` はこのファイルと同じディレクトリに置いたままにしてください。インストーラーはスキルの自動登録や AI アシスタントの設定変更を行いません。
 
 <!-- i18n-section: building -->
 

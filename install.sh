@@ -424,6 +424,14 @@ main() {
 
   say ""
   say "Done! NeverD ${RESOLVED_TAG} CLI is installed."
+  skill_path="${install_dir%/}/bin/skills/neverd-cli/SKILL.md"
+  if [ -f "$skill_path" ]; then
+    case "$skill_path" in
+      /*) ;;
+      *) skill_path="$PWD/$skill_path" ;;
+    esac
+    say "AI skill: ${skill_path}"
+  fi
   say ""
   case ":${PATH}:" in
     *":${install_dir}/bin:"*) ;;
