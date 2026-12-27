@@ -3254,6 +3254,30 @@ ChatComposer {
     QCOMPARE(child({"symbolic-ref", "--short", "HEAD"}), "existing\n");
   }
 
+  void projectGitRejectsDifferentWorktreeRoot() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    QDir parent(sandbox.path());
+    QVERIFY(parent.mkdir("sibling"));
+    // A working tree above the project gives a nonempty prefix. A sibling
+    // can have an empty prefix even though the project is outside the tree.
+    for (const auto &tree : {parent.path(), parent.filePath("sibling")}) {
+      QTemporaryDir project(parent.filePath("project-XXXXXX"));
+      QVERIFY(project.isValid());
+      const GitFixture git{QDir(project.path())};
+      git.init();
+      QCOMPARE(git({"config", "core.worktree", tree}), "");
+      ProjectGit repo;
+      repo.trust(git.root.path());
+      QTRY_VERIFY(!repo.busy());
+      QVERIFY(!repo.problem().isEmpty());
+      QVERIFY(repo.branch().isEmpty());
+      QVERIFY(!repo.canInitialize());
+    }
+  }
+
   void projectGitRejectsAdministrativeFolders() {
     if (QStandardPaths::findExecutable("git").isEmpty())
       QSKIP("Git not installed");

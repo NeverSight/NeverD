@@ -125,15 +125,23 @@ public:
       result.Missing = true;
       return true;
     }
-    if (!invoke({"rev-parse", "--show-toplevel", "--absolute-git-dir"}))
+    // Ask Git whether our working directory is the worktree root. Windows
+    // may give Git and Qt different short and long names for that directory.
+    // A subdirectory has a prefix. A separate worktree may have no prefix
+    // even though the current directory is outside it.
+    if (!invoke({"rev-parse", "--is-inside-work-tree", "--show-prefix",
+                 "--absolute-git-dir"}))
       return false;
-    const auto directories = Output.split('\n');
-    if (directories.size() != 3 || !directories.last().isEmpty() ||
-        QFileInfo(QString::fromUtf8(directories[0])).canonicalFilePath() !=
-            Root)
+#ifdef Q_OS_WIN
+    Output.replace("\r\n", "\n");
+#endif
+    const auto fields = Output.split('\n');
+    if (fields.size() != 4 || fields[0] != "true" || !fields[1].isEmpty() ||
+        !QDir::isAbsolutePath(QString::fromUtf8(fields[2])) ||
+        !fields.last().isEmpty())
       return fail(
           ProjectGit::tr("Open a Git working tree at the project root."));
-    const QDir git(QString::fromUtf8(directories[1]));
+    const QDir git(QString::fromUtf8(fields[2]));
     for (const auto *marker :
          {"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply",
           "rebase-merge", "sequencer", "BISECT_START"})
