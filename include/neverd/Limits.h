@@ -625,8 +625,9 @@ constexpr int64_t kMaxFrameSize = 16 * 1024 * 1024; // 16 MiB
 constexpr int64_t kMaxStackPointerMove =
     (int64_t(1) << 30) + (int64_t(1) << 20); // 1 GiB + 1 MiB
 
-/// Operations, graph edges and retained-word visits in the necessary AArch64
-/// indirect-tail frame guard. Exhaustion retains the original indirect branch.
+/// Operations, graph edges and retained-word visits in the proof that an
+/// indirect jump is a tail call, or that it stays inside its function.
+/// Exhaustion retains the original indirect branch.
 constexpr size_t kMaxIndirectTailFrameWork = 262144;
 
 /// Taint-walk steps across one candidate's whole private-frame audit, the

@@ -161,6 +161,7 @@ add_neverd_component_library(NeverDIRLow
   AArch64/KernelCallDomain.cpp
   AArch64/UnsignedGuard.cpp
   GuardedZeroSelect.cpp
+  IndirectJumpScope.cpp
   IndirectTailFrame.cpp
   X86/IndirectTailFrameX86.cpp
   X86/RegistrationCalleeABI.cpp

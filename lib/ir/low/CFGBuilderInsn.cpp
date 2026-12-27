@@ -15,6 +15,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "IndirectJumpScope.h"
 #include "IndirectTailFrame.h"
 #include "LowInstructionSlice.h"
 #include "X86/LinuxPatchSites.h"
@@ -67,13 +68,13 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
   // The proof reads Func, which the loop leaves as it is until the blocks are
   // rebuilt after it, so it runs once a candidate first asks.  Most functions
   // have no candidate.
+  ExceptionAddressRange OwnedCode;
+  if (AuthoritativeCurrentFuncRange)
+    OwnedCode = {AuthoritativeCurrentFuncRange->first,
+                 AuthoritativeCurrentFuncRange->second};
   std::optional<std::set<va_t>> RestoredFrames;
   auto Restored = [&](va_t Addr) {
     if (!RestoredFrames) {
-      ExceptionAddressRange OwnedCode;
-      if (AuthoritativeCurrentFuncRange)
-        OwnedCode = {AuthoritativeCurrentFuncRange->first,
-                     AuthoritativeCurrentFuncRange->second};
       if (!FrameProofAdmitted)
         RestoredFrames.emplace();
       else if (CurrentImg->Arch == Arch::AArch64) {
@@ -91,6 +92,15 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
             Func, *CurrentImg, OwnedCode, limits::kMaxIndirectTailFrameWork);
     }
     return RestoredFrames->count(Addr) != 0;
+  };
+  // The other machines have no such proof. There a candidate only has to break
+  // no rule that every tail call keeps.
+  std::optional<std::set<va_t>> JumpsWithin;
+  auto StaysWithin = [&](va_t Addr) {
+    if (!JumpsWithin)
+      JumpsWithin =
+          indirectJumpsWithin(Func, *CurrentImg, OwnedCode, KnownFuncEntries);
+    return JumpsWithin->count(Addr) != 0;
   };
   bool Changed = false;
   for (auto &[Addr, Rec] : Insns) {
@@ -116,7 +126,8 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
         PendingAmbiguousI386GOTPCBranches.count(Addr) ||
         (PreservePotentialJumpTableBranches &&
          PotentialJumpTableBranches.count(Addr)) ||
-        (UnsafeJumpTableBranches && UnsafeJumpTableBranches->count(Addr)))
+        (UnsafeJumpTableBranches && UnsafeJumpTableBranches->count(Addr)) ||
+        (!NeedsFrameGuard && StaysWithin(Addr)))
       continue;
     rewriteAsIndirectTailCall(Rec);
     Changed = true;

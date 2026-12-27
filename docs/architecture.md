@@ -15251,6 +15251,24 @@ nor is a slot the loader fills, such as a Control Flow Guard dispatch slot: a
 GOT slot names its PLT stub until the dynamic linker binds it, and the stub's
 jump through it stays a tail call.
 
+For i386, ARM, RISC-V, MIPS and PowerPC, `indirectJumpsWithin`
+(`IndirectJumpScope`) decides with one forward pass over the registers which
+unresolved jumps stay in their function. A jump is no tail call when its target
+may be the function's own code, when the stack pointer is still below its value
+at the entry, or when the platform passes a callee its own address in a register
+(`$25` in position-independent MIPS code, r12 under the second PowerPC64 ELF
+ABI) and that register holds another value. A target may be own code when it
+comes from a table whose first entries name such code, as addresses or as
+distances from the table or the global offset table, or when it is an address
+between the function's blocks. The entry of a function and the stub of an import
+are callees wherever they stand. A jump that names a single address shows where
+it goes, so it stays only where that address is known to be the function's: a
+veneer that switches to ARM state (`bx pc`) leaves. A jump that stays keeps its
+indirect branch, and both C routes print a trap with its address where they
+printed a call through a pointer before. Where the pass cannot follow a value,
+the jump remains a tail call. A function whose pass runs out of
+`kMaxIndirectTailFrameWork` keeps all its indirect branches.
+
 The CLI parses commands once in `tools/neverd`. Session-based commands
 create a `neverd_session_t` and call the public API in
 `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in `lib/sdk/SessionImpl.h`;
