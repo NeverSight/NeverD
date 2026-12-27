@@ -318,6 +318,17 @@ bool hasX87CallDefinition(const LowFunc &Function) {
   return false;
 }
 
+/// How often \p Function captures the owned x87 context.
+unsigned contextCaptures(const LowFunc &Function) {
+  unsigned Captures = 0;
+  for (const auto &B : Function.Blocks)
+    for (const auto &Op : B.Ops)
+      Captures += Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+                  Op.Inputs[0].isConst() &&
+                  Op.Inputs[0].Offset == unsigned(Intrinsic::X87ContextBegin);
+  return Captures;
+}
+
 // Whether \p Image's calling convention owns the x87 stack as one context.
 bool ownsX87(const BinaryImage &Image) {
   return x87ContextOwnsStack(Image.Arch, Image.abiFormat(),
@@ -356,6 +367,18 @@ void expectOwnedCallTransport(const LowFunc &Function) {
   EXPECT_GT(Captures, 0u);
   EXPECT_GE(Imports, Refreshed);
   EXPECT_GE(Exports, Calls);
+}
+
+// A body without an x87 instruction of its own keeps no context for the
+// routines it calls, and its calls bind no register of a typed stack.
+void expectNoOwnedContext(const LowFunc &Function) {
+  EXPECT_FALSE(hasX87CallDefinition(Function));
+  EXPECT_TRUE(Function.FunctionTemporaries.empty());
+  for (const auto &B : Function.Blocks)
+    for (const auto &Op : B.Ops)
+      EXPECT_FALSE(Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+                   Op.Inputs[0].isConst() &&
+                   isX87ContextIntrinsic(Intrinsic(Op.Inputs[0].Offset)));
 }
 
 BinaryImage x87ExamineImage(Arch A, BinaryFormat Format,
@@ -1355,26 +1378,9 @@ TEST(X87CallStack, ProvesCrossBlockResultsBeforeExpandingLoopStates) {
         if (ownsX87(Image)) {
           expectOwnedCallTransport(Low);
           EXPECT_FALSE(hasX87CallDefinition(Low));
-          if (Mutation == 0 || Mutation >= 13) {
-            const auto Wrapper =
-                Builder.build(Image, Dec, 0x1100, "x87_forwarder");
-            expectOwnedCallTransport(Wrapper);
-            if (Mutation == 0) {
-              Image.Segments[0].Data[0x201] = 0xee;
-              expectOwnedCallTransport(
-                  Builder.build(Image, Dec, 0x1100, "changed_constant"));
-              Image.Segments[0].Data[0x200] = 0x90;
-              Image.Segments[0].Data[0x201] = 0x90;
-              const auto Empty =
-                  Builder.build(Image, Dec, 0x1100, "changed_body");
-              EXPECT_FALSE(hasX87CallDefinition(Empty));
-              for (const auto &B : Empty.Blocks)
-                for (const auto &Op : B.Ops)
-                  EXPECT_FALSE(Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
-                               Op.Inputs[0].Offset ==
-                                   unsigned(Intrinsic::X87ContextBegin));
-            }
-          }
+          if (Mutation == 0 || Mutation >= 13)
+            expectNoOwnedContext(
+                Builder.build(Image, Dec, 0x1100, "x87_forwarder"));
           continue;
         }
         const bool Proven = Mutation == 0 || Mutation >= 13;
@@ -1398,7 +1404,9 @@ TEST(X87CallStack, ProvesCrossBlockResultsBeforeExpandingLoopStates) {
       }
 }
 
-TEST(X87CallStack, KnownContextRequirementSurvivesUnresolvedSiblingCalls) {
+TEST(X87CallStack, AWrapperKeepsNoContextForTheRoutinesItCalls) {
+  // What the leaf leaves in the registers its callers' callers find: no body
+  // between them captures the state and restores it around its calls.
   for (BinaryFormat Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
     for (bool ContextFirst : {false, true})
@@ -1422,34 +1430,21 @@ TEST(X87CallStack, KnownContextRequirementSurvivesUnresolvedSiblingCalls) {
             if (SharedGraphs)
               Builder.setX87CallGraphCache(createX87CallGraphCache());
             for (unsigned Repeat = 0; Repeat != 2; ++Repeat) {
-              const LowFunc Low =
-                  Builder.build(Image, Dec, Image.Entry, "nested_context");
-              ASSERT_TRUE(Low.hasCompleteInstructionLift());
-              unsigned Captures = 0;
-              for (const LowBlock &Block : Low.Blocks)
-                for (const LowOp &Op : Block.Ops)
-                  Captures += Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
-                              Op.Inputs[0].isConst() &&
-                              Op.Inputs[0].Offset ==
-                                  unsigned(Intrinsic::X87ContextBegin);
-              EXPECT_EQ(Captures, unsigned(ContextLeaf));
-              if (ContextLeaf)
-                expectOwnedCallTransport(Low);
+              for (const va_t Wrapper : {va_t(0x1000), va_t(0x1100)}) {
+                const LowFunc Low =
+                    Builder.build(Image, Dec, Wrapper, "nested_context");
+                ASSERT_TRUE(Low.hasCompleteInstructionLift());
+                expectNoOwnedContext(Low);
+              }
+              const LowFunc Leaf = Builder.build(Image, Dec, 0x1200, "leaf");
+              ASSERT_TRUE(Leaf.hasCompleteInstructionLift());
+              EXPECT_EQ(contextCaptures(Leaf), unsigned(ContextLeaf));
             }
           }
 }
 
 TEST(X87CallStack, SignatureOnlyWin64WrappersKeepLocalStateObservers) {
   using Access = detail::X87CallGraphCacheTestAccess;
-  const auto Captures = [](const LowFunc &F) {
-    unsigned Count = 0;
-    for (const auto &Block : F.Blocks)
-      for (const auto &Op : Block.Ops)
-        Count += Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
-                 Op.Inputs[0].isConst() &&
-                 Op.Inputs[0].Offset == unsigned(Intrinsic::X87ContextBegin);
-    return Count;
-  };
   for (BinaryFormat Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
     for (bool Owned : {false, true}) {
@@ -1467,17 +1462,17 @@ TEST(X87CallStack, SignatureOnlyWin64WrappersKeepLocalStateObservers) {
         const auto Signature =
             Builder.buildCallSignatureProof(Image, Dec, 0x1100, "signature");
         ASSERT_TRUE(Signature.hasCompleteInstructionLift());
-        EXPECT_EQ(Captures(Signature),
-                  unsigned(Owned && Format != BinaryFormat::COFF));
-        if (Owned && Format == BinaryFormat::COFF && Repeat == 0)
+        EXPECT_EQ(contextCaptures(Signature), 0u);
+        // A context the image owns asks its callees nothing.
+        if (Owned && Repeat == 0)
           EXPECT_EQ(Access::stats(Builder)[1], 0u);
         const auto Local =
             Builder.buildCallSignatureProof(Image, Dec, 0x1200, "local");
         ASSERT_TRUE(Local.hasCompleteInstructionLift());
-        EXPECT_EQ(Captures(Local), unsigned(Owned));
+        EXPECT_EQ(contextCaptures(Local), unsigned(Owned));
         const auto Definition = Builder.build(Image, Dec, 0x1100, "definition");
         ASSERT_TRUE(Definition.hasCompleteInstructionLift());
-        EXPECT_EQ(Captures(Definition), unsigned(Owned));
+        EXPECT_EQ(contextCaptures(Definition), 0u);
       }
     }
 }
@@ -3048,14 +3043,16 @@ TEST(CallRegisterBodyCache,
     Seed.setX87CallGraphCache(Cache);
     EXPECT_EQ(Access::query(Seed, Image, Image.Entry).first,
               Owned ? std::nullopt : std::optional<int>(-1));
-    EXPECT_FALSE(cachedRegisterBody(Cache, Image));
-    EXPECT_FALSE(cachedFunction(Cache, Image));
+    // A typed result is bound at the call; an owned state is not, so there
+    // the raw body is the one its own build gives.
+    EXPECT_EQ(bool(cachedRegisterBody(Cache, Image)), Owned);
+    EXPECT_EQ(bool(cachedFunction(Cache, Image)), Owned);
     Decoder Dec;
     ASSERT_TRUE(Dec.init(Image));
     const auto Cold = Seed.build(Image, Dec, Image.Entry);
     EXPECT_EQ(hasX87CallDefinition(Cold), !Owned);
     if (Owned)
-      expectOwnedCallTransport(Cold);
+      expectNoOwnedContext(Cold);
   }
 }
 
@@ -3457,8 +3454,7 @@ TEST(CallRegisterBodyCache, ParallelReadersAndEvictionKeepBorrowedBodiesAlive) {
   EXPECT_EQ(First->Blocks.front().StartAddr, Image.Entry);
 }
 
-TEST(CompleteFunctionCache,
-     KnownContextUseCannotBeHiddenByAnUnresolvedSibling) {
+TEST(CompleteFunctionCache, ABodyThatOnlyCallsX87CodeStandsInForItsBuild) {
   using Access = detail::X87CallGraphCacheTestAccess;
   for (BinaryFormat Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
@@ -3476,8 +3472,22 @@ TEST(CompleteFunctionCache,
         Seed.setX87CallGraphCache(Cache);
         Access::query(Seed, Image, Image.Entry);
         ASSERT_GT(Access::summaryStats(Seed)[0], 0u);
-        for (unsigned Repeat = 0; Repeat != 2; ++Repeat)
-          EXPECT_EQ(bool(cachedFunction(Cache, Image, &Entries)), !ContextLeaf);
+        Decoder Dec;
+        ASSERT_TRUE(Dec.init(Image));
+        CFGBuilder Fresh;
+        Fresh.setKnownFuncEntries(&Entries);
+        const LowFunc Cold = Fresh.build(Image, Dec, Image.Entry);
+        for (unsigned Repeat = 0; Repeat != 2; ++Repeat) {
+          const auto Kept = cachedFunction(Cache, Image, &Entries);
+          ASSERT_TRUE(Kept);
+          expectSameFunctionFacts(Cold, *Kept);
+        }
+        // A body that holds x87 code never stands in for its own build.
+        Access::query(Seed, Image, 0x1200);
+        EXPECT_EQ(bool(CFGBuilder::cachedDefaultFunction(
+                      Cache, Image, 0x1200, "", &Entries, nullptr, nullptr,
+                      nullptr, nullptr)),
+                  !ContextLeaf);
       }
 }
 
@@ -3797,6 +3807,10 @@ public:
     return Changed.wait_for(Lock, std::chrono::seconds(5),
                             [&] { return Entered.size() == 2; });
   }
+  bool enteredAny() const {
+    std::lock_guard<std::mutex> Lock(Mutex);
+    return !Entered.empty();
+  }
   void release() {
     std::lock_guard<std::mutex> Lock(Mutex);
     Released = true;
@@ -3865,6 +3879,13 @@ TEST(X87CallGraphCache, IndependentCallProofsOverlapAndJoinBeforePublication) {
           Builder.setX87CallProofThreads(4);
           return Builder.build(Image, Dec, Image.Entry);
         });
+        // A build that owns the context asks its callees nothing.
+        if (ownsX87(Image)) {
+          Prover.release();
+          EXPECT_TRUE(Build.get().hasCompleteInstructionLift());
+          EXPECT_FALSE(Prover.enteredAny());
+          continue;
+        }
         const bool Overlapped = Prover.waitForBoth();
         Prover.release(); // Always unblock and join, including on failure.
         EXPECT_TRUE(Overlapped);

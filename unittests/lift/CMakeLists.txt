@@ -4850,9 +4850,9 @@ if(LLD_LINK_EXEC)
   add_custom_command(
     OUTPUT ${mingw_startup_seh_exe}
     COMMAND ${LLD_LINK_EXEC} /entry:mingw_entry /subsystem:console
-            /nodefaultlib /export:mingw_entry /export:startup_filter
-            /export:__C_specific_handler ${mingw_startup_seh_obj}
-            /out:${mingw_startup_seh_exe}
+            /nodefaultlib /export:mingw_entry /export:mingw_entry_fpreset
+            /export:startup_filter /export:__C_specific_handler
+            ${mingw_startup_seh_obj} /out:${mingw_startup_seh_exe}
     DEPENDS ${mingw_startup_seh_obj}
     COMMENT "Linking MinGW-style x64 SEH startup fixture")
   list(APPEND TEST_OBJECTS ${mingw_startup_seh_obj} ${mingw_startup_seh_exe})

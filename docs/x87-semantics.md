@@ -71,6 +71,10 @@ values and the shared CFG stack/tag projection. `BinaryImage::X87ContextOverride
 can select the x64 representation explicitly. It does not prove incoming state
 or a floating import/return ABI. Calls and independent CFG roots need their
 existing export/refresh and stack contracts; backedges retain their context.
+Only a function with an x87 or MMX instruction of its own holds a context. One
+that merely calls such a function changes no x87 register, in the original or
+in code compiled for x86-64 from the emitted C, so the state passes through it
+in the registers, and it reserves no storage and saves nothing around a call.
 MMX addresses physical aliases; EMMS clears TOP and empties tags without
 initializing physical payloads.
 Owned x64 FEMMS also empties tags, but invalidates every retained MMX/x87

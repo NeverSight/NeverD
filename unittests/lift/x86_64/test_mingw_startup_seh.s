@@ -2,18 +2,19 @@
 # mingw_entry is mainCRTStartup: GCC sets its frame register before it
 # allocates the stack, and __try1/__except1 guard the call with a scope that
 # resumes at the `nop` the guarded call falls into. Its callee reaches an x87
-# instruction (_fpreset's fninit), so the x87 state is carried across the
+# instruction (_fpreset's fninit). mingw_entry_fpreset has that instruction
+# itself, as where _fpreset is inlined, so it carries the x87 state across the
 # call.
 
-        .text
-        .def    mingw_entry;
+        .macro  startup name, fpreset:vararg
+        .def    \name;
         .scl    2;
         .type   32;
         .endef
-        .globl  mingw_entry
+        .globl  \name
         .p2align 4, 0x90
-mingw_entry:
-.seh_proc mingw_entry
+\name:
+.seh_proc \name
         pushq   %rbp
         .seh_pushreg %rbp
         movq    %rsp, %rbp
@@ -21,21 +22,27 @@ mingw_entry:
         subq    $32, %rsp
         .seh_stackalloc 32
         .seh_endprologue
-.Lguard_begin:
+.Lguard_begin\@:
         .seh_handler __C_specific_handler, @except
         .seh_handlerdata
         .long   1
-        .rva    .Lguard_begin, .Lguard_end, startup_filter, .Lguard_end
+        .rva    .Lguard_begin\@, .Lguard_end\@, startup_filter, .Lguard_end\@
         .text
+        \fpreset
         movl    $0, app_type(%rip)
         callq   startup_body
         nop
-.Lguard_end:
+.Lguard_end\@:
         nop
         addq    $32, %rsp
         popq    %rbp
         retq
 .seh_endproc
+        .endm
+
+        .text
+        startup mingw_entry
+        startup mingw_entry_fpreset, fninit
 
         .def    startup_body;
         .scl    2;

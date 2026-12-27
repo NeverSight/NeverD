@@ -490,10 +490,10 @@ TEST(PipelineOutcome, AnalysisCachePreservesFloatingAndIntegerCallChains) {
                   Imports += Op.Inputs[0].Offset ==
                              unsigned(Intrinsic::X87ContextRefresh);
                 }
-            // The wrapper returns its call's state directly: one export
-            // before the call, no refresh/export pair before its RET.
-            EXPECT_EQ(Captures, 1u);
-            EXPECT_EQ(Exports, 1u);
+            // The wrapper holds no x87 instruction: the state its call
+            // leaves in the registers is its caller's as it stands.
+            EXPECT_EQ(Captures, 0u);
+            EXPECT_EQ(Exports, 0u);
             EXPECT_EQ(Imports, 0u);
           }
         }
@@ -542,8 +542,8 @@ TEST(PipelineOutcome, KeptImportCallAddressesFollowTheImagesStubs) {
 
 TEST(PipelineOutcome, CachedBodiesKeepANoReturnCalleesX87Context) {
   // A wrapper calls a routine that stores the x87 control word and never
-  // returns.  Its own build keeps the x87 context for that call; the raw body
-  // a caller's walk retains for it must not stand in for that build.
+  // returns.  The routine's own build keeps an x87 context, and the wrapper's
+  // none; a raw body a caller's run retains for either must give the same.
   BinaryImage Image = selectionCacheImage(/*Floating=*/false);
   Image.X87ContextOverride = true;
   Segment &Text = Image.Segments.front();
@@ -564,16 +564,19 @@ TEST(PipelineOutcome, CachedBodiesKeepANoReturnCalleesX87Context) {
                    Op.Inputs[0].Offset == unsigned(Intrinsic::X87ContextBegin);
     return Count;
   };
-  PipelineResult Cold;
-  PipelineTestPeer::buildLowIR(Image, Cold, {0x1800});
-  ASSERT_EQ(Contexts(Cold), 1u);
-
   PipelineAnalysisCache Cache;
-  PipelineResult Caller, Kept;
+  PipelineResult Caller;
   PipelineTestPeer::buildLowIR(Image, Caller, {0x1000}, &Cache);
-  PipelineTestPeer::buildLowIR(Image, Kept, {0x1800}, &Cache);
-  expectSameSelection(Kept, Cold);
-  EXPECT_EQ(Contexts(Kept), 1u);
+  for (const auto &[Entry, Kept] :
+       {std::pair{va_t(0x1800), 0u}, std::pair{va_t(0x2000), 1u}}) {
+    SCOPED_TRACE(Entry);
+    PipelineResult Cold, Warm;
+    PipelineTestPeer::buildLowIR(Image, Cold, {Entry});
+    ASSERT_EQ(Contexts(Cold), Kept);
+    PipelineTestPeer::buildLowIR(Image, Warm, {Entry}, &Cache);
+    expectSameSelection(Warm, Cold);
+    EXPECT_EQ(Contexts(Warm), Kept);
+  }
 }
 
 /// A linked i386 PE whose switch dispatches through the relocated table MSVC
@@ -1404,9 +1407,9 @@ TEST(PipelineOutcome, SelectedX87WrappersPreserveReturnsAcrossParallelBuilds) {
           }
         EXPECT_EQ(Calls, 1u);
         EXPECT_EQ(Returns, 1u);
-        // Each wrapper returns its call's state directly (call; ret).
-        EXPECT_EQ(Captures, Owned ? 1u : 0u);
-        EXPECT_EQ(Exports, Owned ? 1u : 0u);
+        // An owned state stays in the registers through call; ret.
+        EXPECT_EQ(Captures, 0u);
+        EXPECT_EQ(Exports, 0u);
         EXPECT_EQ(Imports, 0u);
       }
     }
