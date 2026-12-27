@@ -104,6 +104,17 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   Model.MatchJumpTable = matchX86JumpTable;
   Model.ReadIntrinsic = readX86Intrinsic;
   Model.NameOf = nameOfX86Operation;
+  Model.NamesElements = true;
+  Model.NameRepeated = nameOfX86Repeated;
+  Model.ReadsMasked = readsX86Masked;
+  Model.NameMasked = nameOfX86Masked;
+  // VEX and EVEX instructions write a whole register, with zeros above what
+  // they compute.
+  if (Wide) {
+    Model.Vectors.Begin = x86reg::VectorBase;
+    Model.Vectors.Stride = x86reg::VectorRegStride;
+    Model.Vectors.Count = x86reg::VectorRegCount;
+  }
   Model.GivesOneNumber = [](uint64_t Which) {
     switch (static_cast<Intrinsic>(Which)) {
     case Intrinsic::Rdtsc:

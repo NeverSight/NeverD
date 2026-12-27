@@ -2757,7 +2757,9 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     unsigned Arguments = 0;
     uint8_t Zero = 0;
     for (const CellValue &C : Body.outs(B)) {
-      if (Values.asConstant(C.V) != std::optional<uint64_t>(0))
+      // A vector register the function has in one cell is zero as a whole.
+      if (Values.asConstant(C.V) != std::optional<uint64_t>(0) &&
+          !(C.Cell == Registers.FloatResult && Values.isWideZero(C.V)))
         continue;
       if (C.Cell == Registers.IntegerResult)
         Zero |= IntegerResultCleared;

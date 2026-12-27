@@ -17,6 +17,7 @@
 #ifndef NEVERD_LIB_FAST_FASTEXPLORE_H
 #define NEVERD_LIB_FAST_FASTEXPLORE_H
 
+#include "FastElements.h"
 #include "FastOperation.h"
 #include "X86/FastX64Templates.h"
 
@@ -147,6 +148,10 @@ public:
   /// Keep the operations of one instruction or one part of a guarded
   /// instruction. Its range initially refers to the lifter's scratch space.
   void append(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted);
+  /// The same where every run of operations on the elements of a vector is
+  /// kept as one.
+  void appendRuns(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted,
+                  ElementRuns &Runs);
   /// Copy an address-independent sequence with its new instruction address.
   void appendTemplate(ExploredInstruction &Insn, llvm::ArrayRef<WalkOp> Ops);
   /// Bind once per walk. An extension must keep all prior references valid.
@@ -323,6 +328,8 @@ struct WalkMarks {
   /// operation of a vector register; one is an intrinsic.
   bool Floating = false;
   bool Intrinsics = false;
+  /// An operation writes a whole vector register.
+  bool WritesVectors = false;
   /// The first stack register supplies a proven floating argument.
   bool TakesStackInput = false;
   /// An instruction whose stack inputs or continuation could not be
@@ -492,6 +499,17 @@ public:
     UnfollowedBegin = Begin;
     UnfollowedEnd = End;
   }
+
+  /// Has every run of operations on the elements of a vector kept as the one
+  /// operation it is (ElementRuns).
+  void keepElementRuns() { KeepsRuns = true; }
+  /// The bytes of a whole vector register, which the walk notes writes of
+  /// (WalkMarks::WritesVectors); zero where it need not.
+  void setVectorBytes(unsigned Bytes) { VectorBytes = Bytes; }
+
+  /// Has every instruction lifted where it lies, with no lift of the same
+  /// bytes elsewhere taken for it: what a check of those holds them against.
+  void liftEach() { ReusesLifts = false; }
 
   /// How the machine's code is walked: whether the image has code of more
   /// than one instruction mode and says which one an address is in;
@@ -743,6 +761,10 @@ private:
   /// The lifter writes an instruction that runs under a condition as a
   /// jump over the rest of its own operations.
   bool GuardsInstructions = false;
+  bool KeepsRuns = false;
+  unsigned VectorBytes = 0;
+  bool ReusesLifts = true;
+  ElementRuns Runs;
   va_t (*ResolveTarget)(const BinaryImage &Image, va_t Target,
                         bool &SavesModule, bool &KeepsModule) = nullptr;
   uint64_t ModuleRegisterAt = 0;

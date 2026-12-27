@@ -17,6 +17,8 @@
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/low/LowIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <cassert>
 #include <cstdint>
 
@@ -66,11 +68,14 @@ struct WalkOp {
     Target,
     Immediate32
   };
-  Binding Bind = Binding::None;
+  Binding Bind : 3 = Binding::None;
   /// The instruction it belongs to runs in the delay slot of the one the
   /// walk names, ExploredInstruction::SlotAt bytes after it.
-  bool InDelaySlot : 1 = false;
-  bool ConsumesX87Argument : 1;
+  uint8_t InDelaySlot : 1 = false;
+  uint8_t ConsumesX87Argument : 1;
+  /// Where not zero, it does the same to every element of its operands: the
+  /// number says what, and how wide they are (elementCode()).
+  uint8_t Elements = 0;
   uint8_t X87ScratchSlots;
   uint8_t X87ImportArguments;
   WalkVar Output;
@@ -98,8 +103,41 @@ struct WalkOp {
     assert((NumInputs > Operands::Inline) == (More != nullptr));
   }
 
+  /// The run of operations \p Code, on \p In, that ends where \p Last does.
+  WalkOp(const LowOp &Last, uint8_t Code, NdOp Opcode,
+         llvm::ArrayRef<WalkVar> In, WalkVar *More)
+      : Opcode(Opcode), MemoryOrdering(NdMemoryOrdering::None),
+        MemoryAddressSpace(NdMemoryAddressSpace::Default),
+        NumInputs(static_cast<uint8_t>(In.size())), ConsumesX87Argument(false),
+        Elements(Code), X87ScratchSlots(0), X87ImportArguments(0),
+        Output(Last.Output), Inputs{{}, More} {
+    for (size_t I = 0; I != In.size(); ++I)
+      Inputs[static_cast<unsigned>(I)] = In[I];
+  }
+
+  /// How many of the first bytes of its output it leaves as they are: those
+  /// of a register it fills with zeros above them, as VZEROUPPER does every
+  /// vector register. It neither reads nor writes them. A narrower number
+  /// widened so is one, as a compiler writes `movl %edi, %edi`.
+  unsigned keptBytes() const {
+    return Opcode == NdOp::INT_ZEXT && !Elements && Output.Size > 8 &&
+                   Output.isReg() && Inputs[0].isReg() &&
+                   Inputs[0].Offset == Output.Offset && Inputs[0].Size >= 8
+               ? Inputs[0].Size
+               : 0;
+  }
+  /// The bytes of its output it writes.
+  WalkVar written() const {
+    WalkVar Var = Output;
+    const unsigned Kept = keptBytes();
+    Var.Offset += Kept;
+    Var.Size = static_cast<uint16_t>(Var.Size - Kept);
+    return Var;
+  }
+
   /// The operation as it was lifted, but for its address and number.
   LowOp expand() const {
+    assert(!Elements && "a run of operations is no single one");
     LowOp Op;
     Op.Opcode = Opcode;
     Op.MemoryOrdering = MemoryOrdering;

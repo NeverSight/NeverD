@@ -23,6 +23,7 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastSystemInstructionTests.cpp
   FastTestImage.cpp
   FastTextStoreTests.cpp
+  FastX86ElementTests.cpp
   FastX86Tests.cpp
   FastX86VectorTests.cpp
   FastXtensaTests.cpp

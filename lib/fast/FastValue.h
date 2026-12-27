@@ -18,6 +18,8 @@
 #ifndef NEVERD_LIB_FAST_FASTVALUE_H
 #define NEVERD_LIB_FAST_FASTVALUE_H
 
+#include "FastElements.h"
+
 #include "neverd/Common.h"
 #include "neverd/ir/NdOps.h"
 
@@ -232,12 +234,49 @@ public:
   bool isNamedOperation(Value V) const {
     return isOperation(V, NdOp::INTRINSIC);
   }
+  /// Whether its lanes were given with it (lanesOf()), as those of an
+  /// operation on elements are not.
+  bool hasLanes(Value V) const {
+    return isNamedOperation(V) && !(Nodes[V].Aux & ElementNames);
+  }
   /// What the lanes of the named operation \p V are.
   Value lanesOf(Value V) const;
+  /// The operation \p Code (elementCode()) on every element of \p A, \p B
+  /// and \p C, \p Size bytes together. The bytes of one element are the
+  /// operation on that one, so that code that reads a single number of a
+  /// vector reads a scalar operation; those of several are a part of the
+  /// whole.
+  Value elements(uint8_t Code, unsigned Size, Value A, Value B = NoValue,
+                 Value C = NoValue);
+  /// What such an operation \p V does, or zero where it is none.
+  uint8_t elementsOf(Value V) const {
+    const ValueNode &N = Nodes[V];
+    return N.Kind == ValueKind::Operation && N.Opcode == NdOp::INTRINSIC &&
+                   (N.Aux & ElementNames)
+               ? N.Aux & ~ElementNames
+               : 0;
+  }
+  /// The numbers an architecture gives the operations it names are below
+  /// this one, and the names of those on elements above it.
+  enum : uint8_t { ElementNames = 0x80 };
+  /// Has what repeats one number or one vector all over a register as the
+  /// one operation that is (ElementOperation::Repeated), for a machine whose
+  /// operations on elements have names.
+  void nameElements() { NamesRepeated = true; }
+  /// What \p V repeats so, or NoValue.
+  Value repeatedIn(Value V) const;
+  /// The block the function starts with, where none leads to it: what it was
+  /// entered with is what the function was.
+  void setEntryBlock(uint32_t Block) { EntryBlock = Block; }
 
   bool isConstant(Value V) const {
     return Nodes[V].Kind == ValueKind::Constant;
   }
+  /// Whether \p V is a number, or numbers side by side.
+  bool isNumbers(Value V) const;
+  /// Whether \p V is zero, also one wider than what constants are folded at:
+  /// zero widened, and moved up.
+  bool isWideZero(Value V) const;
   /// The bits of a constant of at most eight bytes.
   uint64_t constantBits(Value V) const {
     return uint64_t(Nodes[V].A) | (uint64_t(Nodes[V].B) << 32);
@@ -308,6 +347,28 @@ private:
   /// the operand. A scalar bitwise operation can then use that value directly.
   Value bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
               unsigned &Budget);
+  /// Element \p K of what the operation \p Code makes of \p A, \p B and
+  /// \p C.
+  Value element(uint8_t Code, unsigned K, Value A, Value B, Value C,
+                unsigned &Budget);
+  bool isVector(Value V, unsigned Depth) const;
+  /// \p V all over \p Size bytes.
+  Value repeated(Value V, unsigned Size);
+  /// \p V, which starts \p Offset bytes into a vector, with zero in the parts
+  /// it is put together of that lie in none of the vector's \p Halves, a bit
+  /// for each eight bytes. Of \p Entered alone where that is a block, the
+  /// parts a register held there on entry.
+  Value readParts(Value V, uint8_t Halves, uint32_t Entered,
+                  unsigned Offset = 0);
+  /// Eight bytes of what the operation \p V, \p Code, moves, from \p Offset
+  /// on, where they lie beside each other in the operand as well or are one
+  /// element of it repeated. NoValue otherwise.
+  Value movedHalf(uint8_t Code, Value V, unsigned Offset, unsigned Size);
+  /// The operation \p V on elements, \p Code, made of only as much of the
+  /// registers the function was entered with as its \p Size bytes from
+  /// \p Offset on read: what a register that carries a number holds above it
+  /// is nothing the function was given. NoValue where it reads no more.
+  Value ofParts(uint8_t Code, Value V, unsigned Offset, unsigned Size);
   /// The slice node itself, for a value no rule reads the bytes of
   /// through.
   Value slice(Value V, ValueKind Kind, unsigned Offset, unsigned Size);
@@ -327,9 +388,6 @@ private:
   /// spread over the other half and moved into place: the two are that
   /// value widened by its sign. NoValue otherwise.
   Value signJoined(Value Low, Value High) const;
-  /// Whether \p V, wider than what constants are folded at, is zero: zero
-  /// widened, and moved up.
-  bool isWideZero(Value V) const;
   /// \p V as a difference Left - Right, when it is one.
   bool asDifference(Value V, Value &Left, Value &Right);
   /// Bit \p Bit of \p V as a truth value or a constant of one byte, where
@@ -357,6 +415,8 @@ private:
   bool LittleEndian = true;
   uint64_t StackWindowBase = 0;
   unsigned StackWindowBytes = 0;
+  bool NamesRepeated = false;
+  uint32_t EntryBlock = UINT32_MAX;
   /// assumed() is rewriting: a choice it makes is not rewritten again.
   bool Assuming = false;
   /// A general lookup or a rebuild includes every earlier first read.

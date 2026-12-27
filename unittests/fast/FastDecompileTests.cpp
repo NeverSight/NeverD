@@ -10418,7 +10418,7 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
   fast::TemplateLiveness Marks(Registers, A.Ops.templates());
   for (unsigned Round = 0; Round < 2; ++Round) {
     fast::BlockEvaluator Worker(Registers, Values);
-    Worker.shareLiveness(Marks);
+    Worker.shareLiveness(Marks, Registers);
     ASSERT_TRUE(Worker.evaluate(A, Graph, nullptr, Body, Why)) << Why;
     EXPECT_EQ(Worker.seenOperations(), ExpectedSeen);
     EXPECT_EQ(Worker.ownWrites(), ExpectedWrites);

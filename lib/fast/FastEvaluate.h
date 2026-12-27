@@ -34,6 +34,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -447,6 +448,9 @@ struct BodyMarks {
   /// starts, or another register where a block that control reaches again or
   /// later does.
   bool KeepsArguments = false;
+  /// How the function has its vector registers, which its cells are to be
+  /// read with (RegisterModel::holdVectors()).
+  VectorView Vectors = 0;
 };
 
 /// The evaluated form of one function.
@@ -589,10 +593,18 @@ class BlockEvaluator {
 public:
   BlockEvaluator(const RegisterModel &Registers, ValueGraph &Graph);
 
-  /// The reading owns the table for the lifetime of its workers.
-  void shareLiveness(const TemplateLiveness &Marks) {
-    if (&Registers == &Marks.Registers)
+  /// The reading owns the table for the lifetime of its workers. \p Of is
+  /// the model the evaluator's own was copied from.
+  void shareLiveness(const TemplateLiveness &Marks, const RegisterModel &Of) {
+    if (&Of == &Marks.Registers)
       Shared = &Marks;
+  }
+  /// Has \p Own, which is the model this was made with, hold the vector
+  /// registers of each function as that function does from its evaluation on
+  /// (vectorsHeldBy()). Without it they stay in the cells of the ranges.
+  void holdVectorsIn(RegisterModel &Own) {
+    assert(&Own == &Registers);
+    OwnRegisters = &Own;
   }
 
   /// What the evaluations that follow take for granted; null for
@@ -764,6 +776,10 @@ private:
   Value address(Value V) const;
   bool write(const WalkVar &Var, Value V);
   bool writeRegister(const WalkVar &Var, Value V);
+  /// Clears what \p Op, which leaves the first \p Kept bytes of a register as
+  /// they are, clears of it. Whether that is all it does: a register the
+  /// function has in one cell may hold more of it.
+  bool clearAbove(const WalkOp &Op, unsigned Kept);
   /// The whole of \p Cell, as a value of the cell's width.
   Value cell(uint32_t Cell);
   /// Brings \p Cell's value up to date: its entry value before the block
@@ -870,6 +886,7 @@ private:
   uint64_t writtenBefore(uint32_t Wanted);
 
   const RegisterModel &Registers;
+  RegisterModel *OwnRegisters = nullptr;
   ValueGraph &Values;
   const ExploredFunction *Function = nullptr;
   const FunctionGraph *Graph = nullptr;

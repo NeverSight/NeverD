@@ -4,6 +4,7 @@ neverd_add_item_packing()
 add_neverd_component_library(NeverDFast
   FastBytecode.cpp
   FastDecompile.cpp
+  FastElements.cpp
   FastEvaluate.cpp
   FastExplore.cpp
   FastFlow.cpp
@@ -20,6 +21,7 @@ add_neverd_component_library(NeverDFast
   FastStructure.cpp
   FastTextStore.cpp
   FastValue.cpp
+  FastVectors.cpp
   AArch64/FastAArch64Intrinsics.cpp
   AArch64/FastAArch64JumpTables.cpp
   AArch64/FastAArch64Registers.cpp

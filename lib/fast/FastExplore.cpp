@@ -781,6 +781,32 @@ void WalkOperations::append(ExploredInstruction &Insn,
       Kept.InDelaySlot = Op.Addr == Insn.Address + Insn.SlotAt;
 }
 
+void WalkOperations::appendRuns(ExploredInstruction &Insn,
+                                llvm::ArrayRef<LowOp> Lifted,
+                                ElementRuns &Runs) {
+  const auto Part = Lifted.slice(Insn.First, Insn.Count);
+  const llvm::ArrayRef<ElementRuns::Kept> Keeps =
+      Insn.SlotAt ? llvm::ArrayRef<ElementRuns::Kept>() : Runs.find(Part);
+  if (Keeps.empty())
+    return append(Insn, Lifted);
+  Insn.Count = static_cast<uint32_t>(Keeps.size());
+  auto &Stored = start(Insn, Keeps.size());
+  for (const ElementRuns::Kept &Keep : Keeps) {
+    const LowOp &Op = Part[Keep.At];
+    if (!Keep.Elements) {
+      Stored.emplace_back(Op, extraInputs(Op));
+      continue;
+    }
+    constexpr unsigned Inline = WalkOp::Operands::Inline;
+    WalkVar *More = Keep.NumInputs > Inline
+                        ? Extra.Allocate<WalkVar>(Keep.NumInputs - Inline)
+                        : nullptr;
+    Stored.emplace_back(Op, Keep.Elements, elementOpcode(Keep.Elements),
+                        llvm::ArrayRef(Keep.Inputs).take_front(Keep.NumInputs),
+                        More);
+  }
+}
+
 bool WalkOperations::fuse(llvm::MutableArrayRef<ExploredInstruction> Run,
                           llvm::ArrayRef<LowOp> Ops) {
   if (Run.empty())
@@ -972,7 +998,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           {Part.Address, Part.Address + Part.Size, Dec.currentMode()});
   };
 
-  if (!Templates.enabled())
+  if (ReusesLifts && !Templates.enabled())
     Templates.enable(Image, InstructionBudget);
   const bool Share = Function.Ops.bind(Templates.published());
   InstructionRelocationCursor Fields(Image);
@@ -1195,6 +1221,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           }
           Function.Floating |= Slot->Floating;
           Function.Intrinsics |= Slot->Intrinsic;
+          Function.WritesVectors |= Slot->WritesVector;
           Insn.Intrinsic = Slot->Intrinsic;
           Insn.Calls = Slot->CallsIndirectly;
           if (Insn.Calls && IsEndingSite(Cur)) {
@@ -1518,6 +1545,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       // How control leaves a run of operations, from the operations.
       bool Refused = false;
       bool Floating = false;
+      bool WritesVector = false;
       const auto Classify = [&](ExploredInstruction &Part, bool Whole) {
         for (uint32_t I = Part.First, E = Part.First + Part.Count; I != E;
              ++I) {
@@ -1551,6 +1579,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           // moved.
           if (Op.Output.Size == 10)
             Floating = true;
+          if (Op.Output.Size == VectorBytes && Op.Output.isReg())
+            WritesVector = true;
           switch (Op.Opcode) {
           case NdOp::BRANCH:
             Part.Leaves = Transfer::Jump;
@@ -1642,6 +1672,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           }
         }
         Function.Floating |= Floating;
+        Function.WritesVectors |= WritesVector && VectorBytes;
         if (Whole && Part.Leaves == Transfer::None && !Part.Calls &&
             Dec.isFunctionTerminator(DI))
           Part.Leaves = Transfer::Stop;
@@ -1981,7 +2012,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return llvm::all_of(
             Lifted, [&](const LowOp &Op) { return Op.Addr == DI.Addr; });
       };
-      Function.Ops.append(Insn, Ops);
+      if (KeepsRuns)
+        Function.Ops.appendRuns(Insn, Ops, Runs);
+      else
+        Function.Ops.append(Insn, Ops);
       if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size) &&
           AsLifted())
@@ -1990,7 +2024,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
           Unrelocated(Cur, Insn.Size) && AsLifted())
         Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
-                           Floating, Insn.Calls, Insn.Intrinsic);
+                           Floating, Insn.Calls, Insn.Intrinsic, WritesVector);
       Instructions.push_back(Insn);
       if (!Continues)
         break;

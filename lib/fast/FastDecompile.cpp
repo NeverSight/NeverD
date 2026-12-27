@@ -386,7 +386,7 @@ public:
     if (Templates && Count >= fast::limits::kMinSharedLivenessFunctions) {
       if (!Liveness)
         Liveness.emplace(Registers, Templates);
-      Evaluator.shareLiveness(*Liveness);
+      Evaluator.shareLiveness(*Liveness, Registers);
     }
     if (Returns)
       Explorer.shareReturns(*Returns);
@@ -424,11 +424,10 @@ class Worker {
 public:
   Worker(const BinaryImage &Image, llvm::ArrayRef<va_t> Entries,
          const ExecutableCodeOwnerIndex &Owners,
-         const libc::NoReturnTargetIndex &NoReturn,
-         const RegisterModel &Registers, const ImageNames &Names,
-         const llvm::DenseSet<va_t> &NeverReturns,
+         const libc::NoReturnTargetIndex &NoReturn, const RegisterModel &Model,
+         const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
          size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr)
-      : Image(Image), Entries(Entries), Registers(Registers), Names(Names),
+      : Image(Image), Entries(Entries), Registers(Model), Names(Names),
         NeverReturns(NeverReturns), Storage(Storage),
         ReturnsNarrow(returnsNarrowNumbers(Image)),
         Explorer(Image, Entries, Owners, NoReturn),
@@ -442,13 +441,21 @@ public:
     Explorer.setAlsoNeverReturn(&NeverReturns);
     Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
     if (Storage)
-      Function = Storage->take(Explorer, Evaluator, Registers, Entries.size());
+      Function = Storage->take(Explorer, Evaluator, Model, Entries.size());
     Explorer.setImportStubs(Names.ImportStubs);
     Explorer.setStubSlots(&Names.StubSlots, &Names.NeverReturningStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
                      Registers.InstructionFollowers, Registers.GuardFlags,
                      Registers.GuardFlagsEnd, Registers.IllegalInstruction);
     Explorer.setFollowsInferredEnds(Registers.FollowsInferredEnds);
+    if (Registers.NamesElements) {
+      Explorer.keepElementRuns();
+      Values.nameElements();
+    }
+    if (Registers.Vectors.Count) {
+      Explorer.setVectorBytes(Registers.Vectors.Stride);
+      Evaluator.holdVectorsIn(Registers);
+    }
     Evaluator.setImportSlots(&Names);
     Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
                            Registers.ReturnsCallAddress,
@@ -797,7 +804,9 @@ private:
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
   llvm::ArrayRef<va_t> Entries;
-  const RegisterModel &Registers;
+  /// The worker's own copy: how it has the vector registers changes with the
+  /// function being read (BlockEvaluator::holdVectorsIn()).
+  RegisterModel Registers;
   const ImageNames &Names;
   const llvm::DenseSet<va_t> &NeverReturns;
   WalkStorage *Storage;
@@ -1656,6 +1665,7 @@ bool Worker::restore(const KeptBody &Kept, va_t Entry, const CallFacts &Facts,
   if (factsTaken(Kept, Entry, Facts, Callees, SlotCallees) != Kept.Facts)
     return false;
   Kept.restore(parts(), Room.Items);
+  Registers.holdVectors(Body.Vectors);
   if (LacksWords)
     Evaluator.tellStackArguments(Graph, Facts, Body);
   // None of its jumps goes where only the running program says: a summary
@@ -3550,8 +3560,9 @@ int64_t Worker::frameBase() const {
            (Walked.Output.Offset != Stack && Walked.Output.Offset != Frame)))
         continue;
       std::optional<int64_t> Address;
-      if (Walked.Opcode == NdOp::COPY || Walked.Opcode == NdOp::INT_ADD ||
-          Walked.Opcode == NdOp::INT_SUB) {
+      if (!Walked.Elements &&
+          (Walked.Opcode == NdOp::COPY || Walked.Opcode == NdOp::INT_ADD ||
+           Walked.Opcode == NdOp::INT_SUB)) {
         const LowOp Op = Function.Ops.expand(Insn, Walked);
         const NdVar &From = Op.Inputs[0];
         if (From.Size == Registers.AddressBytes) {

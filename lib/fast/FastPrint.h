@@ -399,6 +399,8 @@ private:
   std::vector<uint8_t> CellAssigned;
   std::vector<uint8_t> CellTaken;
   std::vector<uint32_t> RegistersDeclared;
+  /// The registers kept whole that the heading takes the first part of.
+  std::vector<uint32_t> TakenInPart;
   /// By cell: the bytes of an integer argument register the function's
   /// text reads, where every read in it of what a block was entered with
   /// in the register is a read of its low bytes; zero for any other cell.
@@ -597,6 +599,13 @@ private:
   Shown floatBody(Value V, unsigned Parent);
   /// The text of \p V as the floating result a function returns.
   void floatResult(Value V);
+  /// Whether \p V, as wide as the register floating results are returned in,
+  /// is the low part of a register kept whole, and every operation that leaves
+  /// a value there makes a floating number of that width.
+  bool keepsDouble(Value V) const;
+  /// The floating format the lanes of \p V, a named operation given with
+  /// them, read their operands in, or zero.
+  unsigned laneFormat(Value V) const;
   /// The value \p V only widens, or puts in place of low bytes, where the
   /// low \p Bytes of \p V are that value's: what a narrower result reads.
   Value lowPart(Value V, unsigned Bytes) const;
@@ -734,6 +743,13 @@ private:
   const ValueGraph &Values;
   const ImageNames &Names;
   std::vector<std::string> CellNames;
+  /// Names the vector registers as the function being printed has them, and
+  /// how those CellNames has now are held.
+  void nameVectors();
+  VectorView NamedVectors = 0;
+  /// The name of the first part of the vector register whose low bytes
+  /// \p Cell holds, however wide the cell is.
+  std::string firstPartName(uint32_t Cell) const;
 
   const ExploredFunction *Function = nullptr;
   const FunctionGraph *Graph = nullptr;
@@ -1031,6 +1047,13 @@ private:
     uint32_t Number;
   };
   std::vector<Assignment> Pending;
+  /// Writes \p S, an access to those elements of a vector in memory that a
+  /// mask names (RegisterModel::ReadsMasked), as C's function for it, and
+  /// says whether it is one.
+  bool maskedAccess(const Statement &S);
+  /// Whether \p V is a vector each element of which only says what the bit of
+  /// a mask is.
+  bool spreadsMask(Value V) const;
   /// Writes the name that \p A, an assignment of a carried call result,
   /// gives its cell.
   void carriedTemp(const Assignment &A);

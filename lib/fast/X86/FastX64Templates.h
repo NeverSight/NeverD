@@ -58,6 +58,42 @@ constexpr uint8_t trailingLiteral(uint8_t Opcode, uint8_t ModRM) {
   return 0;
 }
 
+// Whether a 64-bit image has only VEX and EVEX instructions start so.
+constexpr bool isVectorPrefix(uint8_t First) {
+  return First == 0xc4 || First == 0xc5 || First == 0x62;
+}
+
+// The bytes of the VEX or EVEX instruction at \p Code. Zero where it goes on
+// past \p Available, takes an address relative to its own, or is of a map of
+// opcodes whose immediates are not known here.
+inline unsigned vectorSize(const uint8_t *Code, size_t Available) {
+  const uint8_t First = Code[0];
+  unsigned Size = First == 0xc5 ? 2 : First == 0xc4 ? 3 : 4;
+  if (Size + 2 > Available)
+    return 0;
+  const unsigned Map = First == 0xc5   ? 1
+                       : First == 0xc4 ? Code[1] & 0x1f
+                                       : Code[1] & 7;
+  const uint8_t Opcode = Code[Size++];
+  const uint8_t ModRM = Code[Size++];
+  const unsigned Mode = ModRM >> 6, Base = ModRM & 7;
+  // VZEROUPPER and VZEROALL have no ModR/M, and no lift worth keeping.
+  if (Map < 1 || Map > 3 || (Map == 1 && Opcode == 0x77) ||
+      (Mode == 0 && Base == 5))
+    return 0;
+  if (Mode != 3 && Base == 4) {
+    if (Size == Available)
+      return 0;
+    if (Mode == 0 && (Code[Size] & 7) == 5)
+      Size += 4;
+    ++Size;
+  }
+  Size += Mode == 1 ? 1 : Mode == 2 ? 4 : 0;
+  Size += Map == 3 || (Map == 1 && ((Opcode & 0xfc) == 0x70 || Opcode == 0xc2 ||
+                                    (Opcode >= 0xc4 && Opcode <= 0xc6)));
+  return Size <= Available ? Size : 0;
+}
+
 // B8+r without REX.W writes a dword. Neither an operand-size prefix
 // nor an eight-byte immediate can use this key.
 constexpr bool dwordMove(uint64_t Word, uint8_t Opcode, bool Rex) {
@@ -72,7 +108,8 @@ constexpr bool dwordMove(uint64_t Word, uint8_t Opcode, bool Rex) {
 /// entry matches all bytes and excludes instruction-pointer operands.
 /// A single memory access can match through the ModRM and SIB and
 /// rebind its displacement and next PC. A register move can bind its
-/// immediate. None of these forms use the x87 stack.
+/// immediate. A vector instruction, whose operations on the elements the walk
+/// has made one, matches whole. None of these forms use the x87 stack.
 class X64Templates {
 public:
   struct VariableField {
@@ -99,6 +136,7 @@ public:
     bool Floating : 1 = false;
     bool CallsIndirectly : 1 = false;
     bool Intrinsic : 1 = false;
+    bool WritesVector : 1 = false;
     uint8_t Count = 0;
     const WalkOp *Data = nullptr;
 
@@ -337,11 +375,12 @@ public:
     const uint8_t ModRM = Body >> 8;
     // The opcode decides which bytes can distinguish two lifts. Only
     // address forms and the remaining ModR/M families depend on byte two.
-    enum : uint8_t { Address = 0, Other = 2 };
+    enum : uint8_t { Address = 0, Other = 2, Vector = 9 };
     static constexpr auto Widths = [] {
       std::array<uint8_t, 256> Table{};
       for (unsigned Op = 0; Op < Table.size(); ++Op) {
-        if ((Op & 0xf0) == 0x50 || Op == 0x90 || Op == 0xa4)
+        if ((Op & 0xf0) == 0x50 || Op == 0x90 || Op == 0xa4 || Op == 0x98 ||
+            Op == 0x99 || Op == 0xc9)
           Table[Op] = 1;
         else if ((Op & 0xf8) == 0xb8 || Op == 0x81 || Op == 0xc7 ||
                  Op == 0x68 || Op == 0xa9 || (Op < 0x40 && (Op & 7) == 5))
@@ -349,6 +388,8 @@ public:
         // Distinguish the opcode and register of common prefixed moves.
         else if (Op == 0xf2 || Op == 0xf3 || Op == 0x66)
           Table[Op] = 4;
+        else if (x86detail::isVectorPrefix(Op))
+          Table[Op] = Vector;
         else if (x86detail::hasSingleAddress(Op) || Op == 0xff)
           Table[Op] = Address;
         else if (Op == 0x83 || Op == 0x0f || Op == 0xc1 || Op == 0x69 ||
@@ -363,7 +404,21 @@ public:
     uint64_t IndexWord = Word;
     // Most lookups only need the opcode, ModR/M and any SIB. The less
     // common literal forms must also distinguish the trailing value.
-    if (Bytes == Address) {
+    if (Bytes == Vector) {
+      // Prefix, registers, displacement and immediate all tell two apart.
+      Bytes = Other;
+      if (Cache->Wide) {
+        const unsigned Size = x86detail::vectorSize(Code, Available);
+        if (!Size || Size > sizeof(Word) + sizeof(uint32_t)) {
+          Vacant = nullptr;
+          return nullptr;
+        }
+        Bytes = std::min<unsigned>(Size, sizeof(Word));
+        if (Size > sizeof(Word))
+          IndexWord ^= llvm::support::endian::read32le(Code + Size - 4) *
+                       0x9e3779b97f4a7c15ULL;
+      }
+    } else if (Bytes == Address) {
       Bytes = 2 + ((ModRM & 0xc0) != 0xc0 && (ModRM & 7) == 4);
     } else if (const uint8_t Literal =
                    x86detail::trailingLiteral(Opcode, ModRM);
@@ -420,13 +475,19 @@ public:
 
   void remember(Entry &Slot, uint64_t Word, const uint8_t *Code,
                 const DecodedInsn &DI, llvm::ArrayRef<WalkOp> Ops,
-                bool Floating, bool Calls, bool Intrinsic) const {
+                bool Floating, bool Calls, bool Intrinsic,
+                bool WritesVector) const {
     if (DI.Size > sizeof(Word) + sizeof(Slot.Tail) ||
         (!Cache->Wide && DI.Size > sizeof(Word)) || Ops.empty() ||
         Ops.size() > limits::kMaxX64TemplateOps ||
         Calls != (DI.Id == X86_INS_CALL))
       return;
-    bool Extended = false;
+    // The lift of a vector instruction depends on nothing but its bytes,
+    // where no operand is relative to it.
+    const bool Vector = Cache->Wide && x86detail::isVectorPrefix(Code[0]);
+    if (Vector && x86detail::vectorSize(Code, DI.Size) != DI.Size)
+      return;
+    bool Extended = Vector;
     switch (DI.Id) {
     case X86_INS_NOP:
     case X86_INS_SETA:
@@ -538,14 +599,89 @@ public:
     case X86_INS_ORPD:
     case X86_INS_XORPS:
     case X86_INS_XORPD:
+    case X86_INS_ENDBR64:
+    case X86_INS_LEAVE:
+    case X86_INS_MOVABS:
+    case X86_INS_CDQE:
+    case X86_INS_CDQ:
+    case X86_INS_CQO:
+    case X86_INS_BSWAP:
+    case X86_INS_BT:
+    case X86_INS_ADC:
+    case X86_INS_SBB:
+    case X86_INS_MUL:
+    case X86_INS_XADD:
+    case X86_INS_SHUFPS:
+    case X86_INS_SHUFPD:
+    case X86_INS_UNPCKLPS:
+    case X86_INS_UNPCKLPD:
+    case X86_INS_UNPCKHPD:
+    case X86_INS_MOVLPS:
+    case X86_INS_MOVHPS:
+    case X86_INS_MOVLPD:
+    case X86_INS_MOVHPD:
+    case X86_INS_MOVHLPS:
+    case X86_INS_MOVLHPS:
       if (!Cache->Wide)
         return;
       Extended = true;
       break;
+    case X86_INS_MOVD:
+    case X86_INS_MOVQ:
+    case X86_INS_PXOR:
+    case X86_INS_POR:
+    case X86_INS_PAND:
+    case X86_INS_PANDN:
+    case X86_INS_PADDB:
+    case X86_INS_PADDW:
+    case X86_INS_PADDD:
+    case X86_INS_PADDQ:
+    case X86_INS_PSUBB:
+    case X86_INS_PSUBW:
+    case X86_INS_PSUBD:
+    case X86_INS_PSUBQ:
+    case X86_INS_PCMPEQB:
+    case X86_INS_PCMPEQW:
+    case X86_INS_PCMPEQD:
+    case X86_INS_PCMPGTB:
+    case X86_INS_PCMPGTW:
+    case X86_INS_PCMPGTD:
+    case X86_INS_PUNPCKLBW:
+    case X86_INS_PUNPCKLWD:
+    case X86_INS_PUNPCKLDQ:
+    case X86_INS_PUNPCKLQDQ:
+    case X86_INS_PUNPCKHBW:
+    case X86_INS_PUNPCKHWD:
+    case X86_INS_PUNPCKHDQ:
+    case X86_INS_PUNPCKHQDQ:
+    case X86_INS_PSHUFD:
+    case X86_INS_PSHUFB:
+    case X86_INS_PSLLDQ:
+    case X86_INS_PSRLDQ:
+    case X86_INS_PSLLW:
+    case X86_INS_PSLLD:
+    case X86_INS_PSLLQ:
+    case X86_INS_PSRLW:
+    case X86_INS_PSRLD:
+    case X86_INS_PSRLQ:
+    case X86_INS_PSRAW:
+    case X86_INS_PSRAD:
+      // Without a prefix these are MMX's, whose registers are the x87 stack's.
+      if (!Cache->Wide ||
+          (Code[0] != 0x66 && Code[0] != 0xf2 && Code[0] != 0xf3))
+        return;
+      Extended = true;
+      break;
     default:
-      return;
+      if (!Vector)
+        return;
+      break;
     }
-    const VariableField Field = variableField(Word, DI, Ops, Extended || Calls);
+    // An EVEX displacement counts in elements or registers: only the whole
+    // encoding says what it adds.
+    const VariableField Field =
+        Vector ? VariableField()
+               : variableField(Word, DI, Ops, Extended || Calls);
     const unsigned Matched = DI.Size - Field.Bytes;
     // For a variable displacement the mask must still fit the first
     // word. A longer exact instruction uses the tail instead.
@@ -611,6 +747,7 @@ public:
     Slot.Size = DI.Size;
     Slot.Field = Field;
     Slot.Floating = Floating;
+    Slot.WritesVector = WritesVector;
     Slot.CallsIndirectly = Calls;
     Slot.Intrinsic = Intrinsic;
     auto Copy = copy(Slot, Ops, Extra);

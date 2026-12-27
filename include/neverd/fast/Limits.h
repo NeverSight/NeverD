@@ -132,6 +132,11 @@ inline constexpr size_t kRetainedValueNodes = 4096;
 /// this is looked up directly, and a byte above it among the cells' ranges.
 inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
 
+/// The vector registers of a machine that a function may have in one cell
+/// each, and the bytes of the widest of them.
+inline constexpr unsigned kMaxVectorRegisters = 32;
+inline constexpr unsigned kMaxVectorBytes = 64;
+
 /// Entries a jump table may have. A guard that allows more is taken for
 /// something other than a table's bound.
 inline constexpr uint64_t kMaxJumpTableEntries = 4096;
@@ -242,6 +247,19 @@ inline constexpr unsigned kMaxPassedResultNodes = 64;
 /// Visits shared by both operands while simplifying one byte slice.
 /// Beyond this bound a SUBBYTES node keeps the exact operation.
 inline constexpr unsigned kMaxByteSliceNodes = 128;
+
+/// The fewest operations of one instruction, and the narrowest register put
+/// together in it, that are looked at for one operation done to each element
+/// of a vector: two elements take two parts of each operand, the operation
+/// on each and one that joins them.
+inline constexpr size_t kMinElementRun = 7;
+inline constexpr unsigned kMinElementRunBytes = 16;
+/// Slots the lifter's temporaries may take up for each of its operations in
+/// such an instruction. A temporary of a whole register takes eight.
+inline constexpr size_t kMaxElementRunSlots = 16;
+/// Bitwise operations looked through for a vector that is no numbers put side
+/// by side, where some of its elements are moved to other places.
+inline constexpr unsigned kMaxVectorDepth = 4;
 
 /// Operations looked through in each choice by a condition for choices by
 /// the same condition, which it makes as the condition holds there. A run

@@ -15,6 +15,7 @@
 #include "FastImageBytes.h"
 #include "FastImageNames.h"
 #include "FastOperation.h"
+#include "FastVectors.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/ArchSupport.h"
@@ -88,10 +89,18 @@ bool isPure(NdOp Opcode) {
 uint64_t outputCells(const RegisterModel &Registers, const WalkVar &Out,
                      uint32_t &First) {
   unsigned Within = 0;
-  if (!Registers.locate(Out.Offset, First, Within) || First >= 64)
+  if (!Registers.locate(Out.Offset, First, Within))
+    return 0;
+  unsigned Width = Registers.cellBytes(First);
+  // Whoever is told of the cells knows no other than those of the ranges.
+  if (Registers.holdsVector(First)) {
+    Width = VectorFile::PartBytes;
+    First += Within / Width;
+    Within %= Width;
+  }
+  if (First >= 64)
     return 0;
   uint64_t Mask = uint64_t(1) << First;
-  const unsigned Width = Registers.cellBytes(First);
   for (unsigned Byte = Width, C = First + 1; Byte < Within + Out.Size && C < 64;
        Byte += Width, ++C)
     Mask |= uint64_t(1) << C;
@@ -665,6 +674,10 @@ Value BlockEvaluator::readRegister(const WalkVar &Var) {
       return NoValue;
     }
   }
+  if (Within + Var.Size > Width && Registers.holdsVector(Cell)) {
+    fail("more of a vector register is read than the function has of it");
+    return NoValue;
+  }
   if (Within + Var.Size <= Width) {
     settle(Cell);
     CellState &S = Cells[Cell];
@@ -690,6 +703,16 @@ Value BlockEvaluator::readRegister(const WalkVar &Var) {
   }
   if (Whole && Values.node(Cells[Cell].V).Size == Var.Size)
     return Cells[Cell].V;
+  // A register of more than two cells is two halves, each of them a register.
+  if (Count > 2 && llvm::isPowerOf2_32(Count) && Registers.NamesElements) {
+    llvm::SmallVector<Value, 8> Parts;
+    for (unsigned K = 0; K < Count; ++K)
+      Parts.push_back(cell(Cell + K));
+    for (; Parts.size() > 1; Parts.truncate(Parts.size() / 2))
+      for (size_t I = 0; I < Parts.size() / 2; ++I)
+        Parts[I] = Values.joined(Parts[2 * I + 1], Parts[2 * I]);
+    return Parts.front();
+  }
   Value Joined = cell(Cell + Count - 1);
   for (unsigned K = Count - 1; K-- > 0;)
     Joined = Values.joined(Joined, cell(Cell + K));
@@ -717,6 +740,14 @@ bool BlockEvaluator::writeRegister(const WalkVar &Var, Value V) {
   if (!Registers.locate(Var.Offset, Cell, Within))
     return fail("a register outside the register file is written");
   const unsigned Width = Registers.cellBytes(Cell);
+  // Nothing of the function reads what a vector register has above its cell.
+  if (Within + Var.Size > Width && Registers.holdsVector(Cell)) {
+    if (Within != 0)
+      return fail("a write runs past what the function has of a register");
+    noteWrite(Cell);
+    setCell(Cell, Values.bytes(V, 0, Width), 0);
+    return true;
+  }
   // A setcc of a register's low byte writes the whole register back, the
   // rest of it as it read it.
   Value Low = NoValue;
@@ -781,6 +812,24 @@ bool BlockEvaluator::writeRegister(const WalkVar &Var, Value V) {
   }
   Body->ReadsSecondResults |= Cell == Registers.IntegerResultHigh;
   setCell(Cell, Values.piece(cell(Cell), V, Within), 0);
+  return true;
+}
+
+bool BlockEvaluator::clearAbove(const WalkOp &Op, unsigned Kept) {
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  if (!Registers.locate(Op.Output.Offset, Cell, Within) || Within)
+    return false;
+  const unsigned Width = Registers.cellBytes(Cell);
+  if (Registers.holdsVector(Cell))
+    return Width <= Kept;
+  if (Kept % Width != 0 || Op.Output.Size % Width != 0)
+    return false;
+  const Value Zero = Values.constant(0, Width);
+  for (unsigned K = Kept / Width; K < Op.Output.Size / Width; ++K) {
+    noteWrite(Cell + K);
+    setCell(Cell + K, Zero, 0);
+  }
   return true;
 }
 
@@ -1875,8 +1924,13 @@ void BlockEvaluator::ownFactsTaken(
 void BlockEvaluator::snapshotResults(Statement &S) {
   S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
   for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
-                        Registers.FloatResult})
-    Body->Operands.push_back(Cell == UINT32_MAX ? NoValue : cell(Cell));
+                        Registers.FloatResult}) {
+    Value V = Cell == UINT32_MAX ? NoValue : cell(Cell);
+    // Callers know a result by the cells of the ranges.
+    if (V != NoValue && Registers.holdsVector(Cell))
+      V = Values.bytes(V, 0, VectorFile::PartBytes);
+    Body->Operands.push_back(V);
+  }
   // A floating result stated narrower than the register is its low bytes: a
   // function that converts to float writes a lane above them too. What an
   // earlier block left there stays the register, which the text looks up in
@@ -2055,8 +2109,9 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
             LiveTemps.erase(Live);
         }
       } else if (Op.Output.isReg() && Op.Output.Size) {
+        const WalkVar To = Op.written();
         uint32_t Cell = UINT32_MAX;
-        const uint64_t Writes = outputCells(Registers, Op.Output, Cell);
+        const uint64_t Writes = outputCells(Registers, To, Cell);
         // What a call returns, its callee wrote.
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
           LocalWrites |= Writes;
@@ -2228,9 +2283,10 @@ static va_t lastWriter(const ExploredFunction &Function,
   if (Cell < 64)
     for (const auto &Insn : llvm::reverse(Prefix))
       for (const WalkOp &Op : Function.Ops[Insn]) {
+        const WalkVar To = Op.written();
         uint32_t First;
-        if (Op.Output.isReg() && Op.Output.Size &&
-            (outputCells(Registers, Op.Output, First) & (uint64_t(1) << Cell)))
+        if (To.isReg() && To.Size &&
+            (outputCells(Registers, To, First) & (uint64_t(1) << Cell)))
           return Insn.Address;
       }
   return InvalidVA;
@@ -2629,6 +2685,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         return fail(std::string("the operation ") + ndOpName(Op.Opcode) +
                     " at " + hex(Insn.Address) + " has " +
                     std::to_string(Op.NumInputs) + " inputs");
+      if (const unsigned Kept = Op.keptBytes(); Kept && clearAbove(Op, Kept))
+        continue;
       Value A = NoValue, B = NoValue, C = NoValue;
       if (Op.Bind == WalkOp::Binding::None) {
         // The walk keeps the first two operands inline. Read in order and
@@ -2657,10 +2715,15 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           return false;
         B = read(WalkOperations::boundInput(Insn, Op));
       }
-      if (Op.NumInputs == 2 && (Values.node(A).Size != Op.Output.Size ||
-                                Values.node(B).Size != Op.Output.Size))
-        level(Op, A, B);
-      const Value Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
+      Value Made;
+      if (Op.Elements) {
+        Made = Values.elements(Op.Elements, Op.Output.Size, A, B, C);
+      } else {
+        if (Op.NumInputs == 2 && (Values.node(A).Size != Op.Output.Size ||
+                                  Values.node(B).Size != Op.Output.Size))
+          level(Op, A, B);
+        Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
+      }
       // `or %edi, %eax` with every bit of edi set reads no result in eax.
       if (Op.NumInputs == 2 && BeforeRead.Instruction == Instruction &&
           BeforeRead.Reads == 1)
@@ -3622,8 +3685,9 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       // So is the exception object or selector every landing pad starts
       // with, which any block may name, as a pad keeps one in a register a
       // call leaves alone across the destructors it runs.
-      if (Registers.cellBytes(Cell) == Registers.AddressBytes &&
-          (Values.isStackRelative(V) || Values.isConstant(V) || padValue(V)))
+      if (Registers.cellBytes(Cell) == Registers.AddressBytes
+              ? Values.isStackRelative(V) || Values.isConstant(V) || padValue(V)
+              : Registers.holdsVector(Cell) && Values.isNumbers(V))
         Body->Facts.push_back({Cell, V});
     }
     Cells[Cell] = CellState();
@@ -3655,8 +3719,9 @@ uint64_t BlockEvaluator::operationWrites(const ExploredFunction &Walk) const {
     for (const WalkOp &Op : Walk.Ops[Insn])
       if (Op.Output.isReg() && Op.Output.Size && Op.Opcode != NdOp::CALL &&
           Op.Opcode != NdOp::INDIR_CALL) {
+        const WalkVar To = Op.written();
         uint32_t Cell = UINT32_MAX;
-        All |= outputCells(Registers, Op.Output, Cell);
+        All |= outputCells(Registers, To, Cell);
       }
   return All;
 }
@@ -3716,9 +3781,13 @@ bool BlockEvaluator::evaluateOnce() {
   const FunctionGraph &G = *Graph;
   FunctionBody &B = *Body;
   B.clear();
+  B.Vectors = Registers.heldVectors();
   B.Blocks.resize(G.Blocks.size());
   WrittenUpTo = 0;
   Values.clear(SeenOperations);
+  Values.setEntryBlock(G.Entry != NoBlock && G.Blocks[G.Entry].PredCount == 0
+                           ? G.Entry
+                           : NoBlock);
   NextOrder = 0;
   AssumedWhy.clear();
   GivenConstants.clear();
@@ -3880,6 +3949,8 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   LoopStamp = 0;
   ResetsStack.clear();
   markAllUnseen();
+  if (OwnRegisters)
+    OwnRegisters->holdVectors(vectorsHeldBy(Registers, F, G));
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was

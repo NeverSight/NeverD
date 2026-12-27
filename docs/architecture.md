@@ -18214,10 +18214,10 @@ it answers as the ordinary scan of every relocation does:
 
 | Stage | Files | Owns |
 | --- | --- | --- |
-| Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
+| Explore | `FastExplore`, `FastElements`, and `FastX64Templates` for x86 | The walk from each entry over direct transfers, with the default decoder and lifters. Instructions of the same bytes share one lift, and a run of its operations that do the same to every element of a register is kept as one. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastVectors`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first, and where the others are live is solved from the values themselves (`solveWideLiveness`). |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -18361,6 +18361,42 @@ never changes is the constant. A RISC-V jump
 through a register goes to the address without its lowest bit, and so does an
 ARM one; the statement keeps the masked value, and the text and the matching
 of forms look through the mask.
+
+An x86 integer vector instruction is lifted as the same operation on every
+element of its operands, several hundred operations for one of 64 bytes.
+The walk keeps such a run as one operation (`ElementRuns`): each element has
+to come of the same operation on the same operands, at its own place in
+them, so the lift alone says what the instruction does. The graph has one
+value for it (`ValueGraph::elements`), written as Intel's function for the
+instruction, and gives what a single element is where only that one is
+read. Where all elements are known, each is computed by itself, and an
+instruction of fewer than `kMinElementRun` operations is kept as it was
+lifted. The products of the elements' low halves, each twice as wide
+(`_mm256_mul_epu32`), and the number made of every element's highest bit
+(`_mm_movemask_epi8`) are such runs too, and so are the opmask a comparison
+makes, with a bit for each element (`_mm512_cmpneq_epi8_mask`), and the one of
+the elements in which two vectors have a bit in common
+(`_mm512_test_epi32_mask`). An access to the elements in memory that an
+opmask names is written as C's function for it (`_mm512_maskz_loadu_epi8`),
+which takes the opmask itself (`RegisterModel::NameMasked`). One value in
+every element is a value of its own (`ValueGraph::repeated`), whatever put it
+there, and written as the function that makes it (`_mm256_set1_epi32`,
+`_mm512_broadcast_i64x4`); the bytes of a part that only moving elements put
+there are read where they were before.
+
+The cells of a vector register are eight bytes wide, since an instruction
+may write no more of it than that. A register that a function always writes
+whole is one cell there, as wide as what the function reads of it, up to 64
+bytes (`vectorsHeldBy`), and one variable of the text, `ymm3`. A register
+that some instruction leaves with only a part written, or whose low bytes
+floating operations read as a number, stays in its cells; an instruction for
+one number copies the rest of a register along, which is no use of it. So does
+one that may carry an argument or a result to or from another function, with
+the registers it is copied to, and what lies above the 16 bytes that a call
+keeps: other functions are told of those by their cells of eight bytes. Where
+a heading names a register that the function has whole, by its first cell as
+its callers do, the body opens with the variable made of it. A function that
+leaves a `double` in a register it has whole returns that number.
 
 x87's registers form a stack, and an instruction names one by where it lies
 from the top; the lifter names it by the register it lies in, counting the
