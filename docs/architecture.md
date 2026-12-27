@@ -9706,7 +9706,11 @@ an all-ones offset still permits the cheaper complement spelling.
 General operators retain the shared APInt semantics in a separate call, keeping
 their operand construction and cleanup out of the native evaluator's hot frame.
 Prepared arbitrary-width evaluation reuses each output slot's allocation for
-associative arithmetic and bitwise operations, starting from the first operand.
+associative arithmetic, bitwise operations and shifts, starting from the
+first operand. A fixed rotation records the source position of bit zero.
+When the wrapped part fits in one limb, the evaluator shifts the other
+part in place and inserts that limb from the unmodified input. Variable
+counts still use the full count at each assignment.
 A product stops multiplying after its complete word becomes zero; all input
 steps have already been evaluated. Standalone and prepared evaluation use the
 same general operator implementation. Wide plans propagate the largest observed
@@ -10295,7 +10299,9 @@ first padding or wrapped bit.
 Repeated long factor calls share a parse result after their complete spelling
 and the applicable nesting depth have been checked. Calls with the same short
 prefix keep separate complete spellings. A lookup stops at the longest spelling
-already parsed for that prefix.
+already parsed for that prefix. Inside a grouped operand, the same
+depth check applies to short, flat groups beginning with an identifier.
+The spelling scan stops at a nested opening parenthesis.
 A scaled product can also contain several weighted fields per factor. If
 the outer scale leaves `p` bits and every weight is divisible by
 `2^ceil(p/2)`, products of two perturbations vanish. Recovery groups the
@@ -26366,9 +26372,13 @@ Affine prefix inference stores completed value/known-mask facts by exact node
 and queried precision in a dense cache. Facts are copied before recursion;
 bucket growth is fully charged before allocation, and incomplete queries are
 never cached. Partial known bits still cannot stand in for constant prefixes.
-Decimal literals are read in groups of up to 19 digits. Longer literals
-accumulate modulo the declared width, using a native limb for widths up to
-64 bits. Binary and hexadecimal literals use a native parse when they fit
+Decimal literals are validated in full. Only the last `W` decimal digits
+can affect a `W`-bit value because `10^W` is divisible by `2^W`.
+Each group of up to 19 digits grows the accumulator by at most one
+limb. A multiply-add reads only the populated limbs and retains at
+most the declared width rounded up to whole limbs. The final partial
+limb is truncated at the declared width.
+Binary and hexadecimal literals use a native parse when they fit
 in one limb and an arbitrary-width parse for larger values. Hexadecimal
 validation uses byte-sized differences from ASCII zero and A. The lexer
 rescans a rejected block one byte at a time to preserve the token boundary.
@@ -26627,6 +26637,12 @@ wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 
+When building a sum of products, the canonical order is the order of
+the unscaled bases. Each such base predates the sum that contains it.
+A new product whose base was interned later can be appended without
+collecting the earlier coefficients again. A new coefficient on an old
+base still requires collection.
+
 Different words may be split at unrelated cuts, even when later cuts
 depend on the earlier fields in a product. Each aligned product then
 covers a box of bit positions. If the box at the origin has scale `K`,
@@ -26637,20 +26653,42 @@ For example, `(x >> 3) & 0x30` covers bits 7 and 8 while only three
 bits need restoring.
 
 A field can pass through several masks, shifts, extracts and extensions.
-Read it from the product back to the input. Intersect masks in the current
-coordinates, and translate both endpoints for every discarded low bit.
-Zero extension contributes no bits above the narrow input. Arithmetic
-shift at full width loses its sign padding when the shift is restored.
-At a narrower width that padding must be outside the selected interval.
-A full-width extension can itself remain an opaque input when the inner
-expression has no full-width source.
+Read it from the product back to the input. Track both the source
+interval and the position of its first bit in the operand. A power-of-two
+factor moves a field left, even when the source is itself a product.
+A cut through `a*b` applies to the whole product, not to its factors.
+If a low truncation was distributed over the factors, a wider product
+represents only those bits inside the original interval. Conversely, a
+row containing the complete, unscaled factors can use the same product
+coordinate when a different row cuts that product. Only complete words
+can be regrouped this way.
+
+Intersect masks in the current coordinates. Holes outside the selected
+interval or in known zero padding do not split a field. A clipped
+intersection cannot be reused as a property of the mask alone.
+Low zeros in the coefficient and the other factors can make additional
+bits unobservable in just one row. Do not reuse that shorter interval
+for the same operand in another row. An opaque field still supplies the
+low zeros guaranteed by its outer mask.
+Arithmetic right shift at full width can lose its sign padding when
+the shift is restored, but an inner left shift can make that padding
+visible again. At narrower widths sign padding must be outside the
+selected interval. A full-width extension can remain an opaque input.
+
+Let `p` be the sum of the source starts, `d` the sum of their positions
+in the operands and `d0` the latter sum at the origin. For a cell
+with coefficient `C` and multiplicity `m`, check
+`C << d == (K * m) << (d0 + p)` modulo the word width. The restored
+scale is `K << d0`. Cancel a common shift only by reducing the width
+of the remaining comparison by the same amount.
 
 Whole factors cover the full word, so some rows
 can partition a word and others leave it intact. The simplifier keeps
 common factors with their multiplicities and expands just the box corners:
 taking an upper endpoint reverses the sign. Corners vanish once their coordinates
-and the trailing zeros of `K` reach the word width. Only a unit balance
-at the origin and zero everywhere else reconstruct the whole product.
+and the trailing zeros of the restored scale reach the word width. Only
+a unit balance at the origin and zero everywhere else reconstruct the
+whole product.
 
 If a word occurs on several axes, only its own endpoints commute. A cell
 can carry several copies when the corresponding products were combined.
@@ -26671,19 +26709,54 @@ constant identity. A second bounded table stores complete decoded fields
 by operand identity, so a hit there can also reuse the input and shift.
 A collision in either table requires decoding the new entry.
 An uncovered live upper corner or a mismatching low limb on all-ones
-inputs rejects an incomplete grid early. Neither check accepts a result.
+inputs rejects a common-scale reconstruction early. Neither check accepts
+a result.
 
-For this direct reading only, a separate check expands the actual
+Separate interleaved grids by their ordered words, including repeated
+factors. When moved or compound fields do not share one scale, accumulate
+the actual weights of their signed corners. A square is 0 or 1 modulo
+four, so the suffixes starting at bits one and two of that square are
+equal. This does not hold for a product of distinct words. A profile on
+one axis can become one mask when all its nonzero intervals have the
+same weight at their observable precision. Opposite weights on one
+coordinate close a bounded interval. Compare the coefficients only
+through the bits visible at the higher endpoint. A cross term between
+two row starts does not prevent those starts from cancelling. For
+two intervals with weights `K` and `-K`, a high mask `M` gives the
+equivalent single term `K * ((X ^ M) - M)`.
+
+A damaged mask need not invalidate a whole grid. When the other
+fields are unmodified, use the intact row to propose the missing word
+and scale. Verify the proposed grid and subtract the exact difference
+between each proposed and actual row, including all companion factors.
+For an under-scaled term `T`, aligning by `g` bits requires the original
+residual `(1 - 2^g) * T`; form its coefficient by a shift and subtraction.
+Multiple dependent residuals still use the ordinary column transfers.
+
+If the weighted representation would expand, compare it with projecting
+the cells separately. The coefficient and the factors' low zeros may
+not restore every right shift. A remaining gap can be left as logical
+shifts through known zero bits, never through live sign padding. Keep
+unresolved terms intact. Reserve result space for unvisited rows and
+discard a group's unfinished expansion before using its original cells.
+For identical low fields in a power `n`, agreement on `d > 0` low bits
+extends to `d + countr_zero(n)` bits of the power. Each squaring
+adds at least one bit because the sum of the two bases is even.
+
+For a direct product only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.
 It reconstructs the selection by projecting a bit mask back through the
-operations, independently of the interval reader. After undoing the shifts,
-it groups consecutive identical unsigned intervals with multi-limb weights.
+operations, independently of the interval reader. It combines the
+signed displacements of all fields before restoring the scale and
+flattens a product coordinate only for a suffix starting at zero.
+After undoing the shifts, it groups consecutive identical unsigned
+intervals with multi-limb weights.
 It scales each distinct endpoint choice once without using the proposed
 cell multiplicities. For a suffix product with at least `s` low zero bits,
 the coefficient matters only modulo `2^(width-s)`. The endpoints determine
 `s`, so all contributions to the same key use the same precision. Native
 weights keep at least one limb. This still checks every bit of the result.
-The general suffix solver cannot certify its own answers this way.
+A sum of residuals or a factored sum does not certify itself this way.
 An incomplete check keeps the entire requested assignment stream.
 
 For a split word `Y = L + S`, let `S = 2^a M + 2^b H` with an unsigned
