@@ -13,7 +13,12 @@ import unittest
 import zipfile
 
 
-MODULE = Path(__file__).resolve().parents[3] / "cmake/NeverDDesktopArchives.cmake"
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO))
+from scripts.tests.legacy_windows_update import check_legacy_windows_update
+
+
+MODULE = REPO / "cmake/NeverDDesktopArchives.cmake"
 ALIASES = {"nd": "neverd", "nd-gui": "neverd-gui", "ndh": "neverd-harness",
            "ndh-gui": "neverd-harness-gui"}
 
@@ -44,6 +49,9 @@ endforeach()
 if(NOT OMIT_CLI)
   install(PROGRAMS program DESTINATION bin RENAME "neverd${CMAKE_EXECUTABLE_SUFFIX}")
 endif()
+if(WIN32)
+  install(FILES program DESTINATION bin RENAME neverd.dll)
+endif()
 foreach(name neverd-gui neverd-harness-gui)
   install(FILES program DESTINATION share/applications RENAME "${name}.desktop")
   install(FILES program DESTINATION share/icons/hicolor/scalable/apps RENAME "${name}.svg")
@@ -53,6 +61,8 @@ install(FILES program DESTINATION share/neverd RENAME dependency-audit.txt)
 install(FILES program DESTINATION sdk COMPONENT Other)
 get_filename_component(modules "@MODULE@" DIRECTORY)
 include("${modules}/NeverDCommandAliases.cmake")
+include("${modules}/NeverDCliSkill.cmake")
+neverd_install_cli_skill()
 if(NOT OMIT_CLI)
   neverd_install_alias(neverd nd)
 endif()
@@ -90,15 +100,29 @@ include("@MODULE@")
         path, = self.dist.glob("*.zip")
         with zipfile.ZipFile(path) as archive:
             paths = set(archive.namelist())
-            for name in ("neverd", "neverd-gui", "neverd-harness", "neverd-harness-gui"):
-                self.assertIn(f"{path.stem}/bin/{name}.exe", paths)
+            self.assertEqual({name.split("/")[0] for name in paths}, {"bin", "share"})
+            for name in ("neverd", "neverd-gui", "neverd-harness", "neverd-harness-gui",
+                         "neverd-worker", "neverd-mcp"):
+                self.assertIn(f"bin/{name}.exe", paths)
             for alias, command in ALIASES.items():
-                launcher = archive.read(f"{path.stem}/bin/{alias}.cmd")
+                launcher = archive.read(f"bin/{alias}.cmd")
                 self.assertEqual(launcher, f'@"%~dp0{command}.exe" %*\r\n'.encode())
-            self.assertFalse(any("/sdk/" in name for name in paths))
-            self.assertIn(f"{path.stem}/bin/signature/pe/x86/32/b.npat", paths)
-            self.assertIn(f"{path.stem}/bin/signature/features/profiles/lib.json", paths)
+            self.assertIn("bin/skills/neverd-cli/SKILL.md", paths)
+            self.assertIn("share/neverd/dependency-audit.txt", paths)
+            self.assertIn("bin/signature/pe/x86/32/b.npat", paths)
+            self.assertIn("bin/signature/features/profiles/lib.json", paths)
             self.assertFalse(any("/.git" in name or "/reports/" in name for name in paths))
+
+    def test_legacy_windows_desktop_update(self):
+        for arch, tag in (("x64", "x86_64"), ("ARM64", "aarch64")):
+            with self.subTest(arch=arch):
+                self.build = self.root / arch
+                self.dist = self.build / "dist"
+                self.configure("Windows", f"-DCMAKE_CXX_COMPILER_ARCHITECTURE_ID={arch}")
+                self.package()
+                archive, = self.dist.glob("*.zip")
+                self.assertEqual(archive.name, f"neverd-1.2.3-windows-{tag}.zip")
+                check_legacy_windows_update(self, archive, "WindowsPortableZip")
 
     @unittest.skipIf(sys.platform == "win32", "requires POSIX executable permissions")
     def test_linux_tar_preserves_execute_permissions(self):
@@ -131,8 +155,8 @@ include("@MODULE@")
         path, = self.dist.glob("*.zip")
         with zipfile.ZipFile(path) as archive:
             for alias, command in ALIASES.items():
-                self.assertIn(f"{path.stem}/bin/{command}.exe", archive.namelist())
-                self.assertNotIn(f"{path.stem}/bin/{alias}.cmd", archive.namelist())
+                self.assertIn(f"bin/{command}.exe", archive.namelist())
+                self.assertNotIn(f"bin/{alias}.cmd", archive.namelist())
 
     @unittest.skipUnless(sys.platform == "darwin", "requires codesign")
     def test_macos_signed_signature_directory(self):
