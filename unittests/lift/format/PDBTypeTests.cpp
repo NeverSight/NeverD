@@ -23,6 +23,111 @@ namespace {
 class PDBTypeTest : public PDBViewTest {};
 } // namespace
 
+TEST_F(PDBTypeTest, NamesTheProgramUsesAreNotMadeUp) {
+  // A program may name its parameters, locals, functions and objects as the
+  // text names the values the machine keeps in registers, or as it names the
+  // storage it rebuilds.  The names the text makes up pass over those.
+  const std::string Common = R"(
+struct Pair { float A, B, C; };
+int next(int);
+int sink(struct Pair *, int *);
+void fill(int *, int *);
+)";
+  const std::string Functions = R"(
+API int params(int v1, int v2, int v3, int t1) {
+  int S = 0;
+  for (int I = 0; I < v2; ++I) {
+    S += next(I + v1);
+    if (S > v3)
+      S -= next(S) * t1;
+  }
+  return S;
+}
+API int locals(const int *P, int N) {
+  struct Pair v1 = {1, 2, 3};
+  int v2 = N, v3 = N + 1, v4 = 7, S = 0;
+  for (int I = 0; I < N; ++I) {
+    S += P[I] * next(I);
+    S ^= sink(&v1, &v2);
+    S += sink(&v1, &v3) + sink(&v1, &v4);
+  }
+  return S + v2 * v3 + v4 + (int)v1.B;
+}
+API int own(const int *P, int stack_storage, int frame_base) {
+  int var_m48[4] = {P[0], P[1], P[2], P[3]}, Value = stack_storage;
+  fill(var_m48, &Value);
+  for (int I = 0; I < frame_base; ++I)
+    stack_storage += P[I] ^ next(stack_storage);
+  return stack_storage + var_m48[2] + Value + frame_base;
+}
+API int kept(int N) {
+  volatile int stack_storage = N, frame_base = 2, eh_selector = 1;
+  frame_base += next(N) + stack_storage;
+  eh_selector ^= frame_base;
+  return stack_storage + frame_base * eh_selector;
+}
+)";
+  build("extern \"C\" int _fltused = 1;\nextern \"C\" {" + Common +
+        "#define OUT __declspec(noinline)\n"
+        "OUT int next(int X) { return (X * 7) % 11 - 5; }\n"
+        "volatile int Seen;\n"
+        "OUT int sink(Pair *P, int *Q) {"
+        " P->B += 1.5f; *Q = *Q * 3 + (int)P->A; return Seen = *Q; }\n"
+        "OUT void fill(int *P, int *Q) { P[2] += *Q; *Q = Seen = P[1]; }\n"
+        "OUT int v3(int X) { return X * 3; }\n"
+        "int v0 = 5, v2 = 9;\n"
+        "__declspec(dllexport) int globals(const int *P, int N) {"
+        " int S = 0;"
+        " for (int I = 0; I < N; ++I) {"
+        "  S += P[I] * next(I + v0); v2 += next(S); if (S > v2) S = v3(S); }"
+        " return S + v2; }\n"
+        "#define API __declspec(dllexport)\n" +
+        Functions + "}\n");
+  if (HasFailure())
+    return;
+  const std::string Main = Common + R"(
+int next(int X) { return (X * 7) % 11 - 5; }
+int sink(struct Pair *P, int *Q) {
+  P->B += 1.5f;
+  return *Q = *Q * 3 + (int)P->A;
+}
+void fill(int *P, int *Q) { P[2] += *Q; *Q = P[1]; }
+#define API static
+#define params original_params
+#define locals original_locals
+#define own original_own
+#define kept original_kept
+)" + Functions + R"(
+#undef params
+#undef locals
+#undef own
+#undef kept
+int params(int, int, int, int), locals(const int *, int),
+    own(const int *, int, int), kept(int);
+int main(void) {
+  static const int P[8] = {3, -4, 15, 9, -2, 6, 5, 3};
+  for (int I = 0; I < 200; ++I) {
+    const int X = I % 17 - 8, N = I % 9, Y = I % 23 - 11, Z = I % 5 - 2;
+    if (params(X, N, Y, Z) != original_params(X, N, Y, Z))
+      return 1;
+    if (locals(P, N) != original_locals(P, N))
+      return 2;
+    if (own(P, Y, N) != original_own(P, Y, N))
+      return 3;
+    if (kept(X) != original_kept(X))
+      return 4;
+  }
+  return 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"params", "locals", "own", "kept"}, Main, Route);
+    // Its own functions and objects are the program's too.
+    view("globals", Route);
+  }
+}
+
 TEST_F(PDBTypeTest, ConstantMembersCanBeWritten) {
   // A constructor writes the members its class calls `const`, which C lets
   // nobody do.

@@ -24,6 +24,7 @@
 #include "neverd/loader/SymbolSpelling.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Demangle/Demangle.h"
@@ -790,6 +791,12 @@ public:
   /// Whether a name holds \p Identifier.
   bool holds(llvm::StringRef Identifier) const {
     return Used.find(std::string_view(Identifier)) != Used.end();
+  }
+
+  /// Calls \p Visit for each identifier a name holds.
+  void forEach(llvm::function_ref<void(llvm::StringRef)> Visit) const {
+    for (const auto &[Identifier, Suffix] : Used)
+      Visit(Identifier);
   }
 
 private:

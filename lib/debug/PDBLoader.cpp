@@ -716,10 +716,15 @@ struct PDBDebugContext::Impl {
   /// name shared code is shown as says not which function a caller means
   /// (functionName).
   mutable std::set<va_t> ProcedureNamedFunctions;
-  mutable std::map<va_t, std::map<int64_t, VariableSym>> Locals;
-  mutable std::map<va_t, std::map<int64_t, VariableSym>> StackPointerLocals;
-  mutable std::map<va_t, std::set<int64_t>> AmbiguousLocalOffsets;
-  mutable std::map<va_t, std::set<int64_t>> AmbiguousStackPointerOffsets;
+  /// The variables of each function read for them, by their offsets, and the
+  /// offsets more than one of a function's variables claims. Guarded by
+  /// LocalMutex.
+  using VariableTable = std::map<va_t, std::map<int64_t, VariableSym>>;
+  using VariableOffsets = std::map<va_t, std::set<int64_t>>;
+  mutable VariableTable Locals;
+  mutable VariableTable StackPointerLocals;
+  mutable VariableOffsets AmbiguousLocalOffsets;
+  mutable VariableOffsets AmbiguousStackPointerOffsets;
   mutable std::set<uint32_t> LoadedModules;
   mutable std::set<va_t> LoadedLocalVAs;
   /// After a complete module walk that did not find the requested VA, every
@@ -1094,6 +1099,11 @@ struct PDBDebugContext::Impl {
                         llvm::codeview::TypeIndex FieldList, bool UseIpi) const;
   void ensureRecordFields(const TypeRef &Ty) const;
   void materializeVariableType(VariableSym &VS) const;
+  /// The variable of the function at \p FuncAddr that \p Variables holds at
+  /// \p Offset, with its type.
+  std::optional<VariableSym> variableAt(VariableTable &Variables,
+                                        const VariableOffsets &Ambiguous,
+                                        va_t FuncAddr, int64_t Offset) const;
   TypeRef resolveIndex(TypeGraph &Graph, llvm::codeview::TypeIndex TI,
                        bool UseIpi, int Depth,
                        TpiWalk Walk = TpiWalk::Fields) const;
@@ -2697,22 +2707,31 @@ std::optional<FunctionSym> PDBDebugContext::resolveFunction(va_t Addr) const {
 }
 
 std::optional<VariableSym>
+PDBDebugContext::Impl::variableAt(VariableTable &Variables,
+                                  const VariableOffsets &Ambiguous,
+                                  va_t FuncAddr, int64_t Offset) const {
+  // A run that reads another function's variables adds to the same tables.
+  std::lock_guard<std::mutex> Guard(LocalMutex);
+  if (const auto Unclear = Ambiguous.find(FuncAddr);
+      Unclear != Ambiguous.end() && Unclear->second.count(Offset))
+    return std::nullopt;
+  const auto Function = Variables.find(FuncAddr);
+  if (Function == Variables.end())
+    return std::nullopt;
+  const auto Variable = Function->second.find(Offset);
+  if (Variable == Function->second.end())
+    return std::nullopt;
+  materializeVariableType(Variable->second);
+  return Variable->second;
+}
+
+std::optional<VariableSym>
 PDBDebugContext::resolveVariable(va_t FuncAddr, int64_t Offset) const {
   if (!PImpl)
     return std::nullopt;
   ensureLocalsForAddress(FuncAddr);
-  const auto AmbIt = PImpl->AmbiguousLocalOffsets.find(FuncAddr);
-  if (AmbIt != PImpl->AmbiguousLocalOffsets.end() &&
-      AmbIt->second.count(Offset))
-    return std::nullopt;
-  const auto FuncIt = PImpl->Locals.find(FuncAddr);
-  if (FuncIt == PImpl->Locals.end())
-    return std::nullopt;
-  const auto OffIt = FuncIt->second.find(Offset);
-  if (OffIt == FuncIt->second.end())
-    return std::nullopt;
-  PImpl->materializeVariableType(OffIt->second);
-  return OffIt->second;
+  return PImpl->variableAt(PImpl->Locals, PImpl->AmbiguousLocalOffsets,
+                           FuncAddr, Offset);
 }
 
 std::optional<VariableSym>
@@ -2721,18 +2740,22 @@ PDBDebugContext::resolveStackPointerVariable(va_t FuncAddr,
   if (!PImpl)
     return std::nullopt;
   ensureLocalsForAddress(FuncAddr);
-  const auto AmbIt = PImpl->AmbiguousStackPointerOffsets.find(FuncAddr);
-  if (AmbIt != PImpl->AmbiguousStackPointerOffsets.end() &&
-      AmbIt->second.count(Offset))
-    return std::nullopt;
-  const auto FuncIt = PImpl->StackPointerLocals.find(FuncAddr);
-  if (FuncIt == PImpl->StackPointerLocals.end())
-    return std::nullopt;
-  const auto OffIt = FuncIt->second.find(Offset);
-  if (OffIt == FuncIt->second.end())
-    return std::nullopt;
-  PImpl->materializeVariableType(OffIt->second);
-  return OffIt->second;
+  return PImpl->variableAt(PImpl->StackPointerLocals,
+                           PImpl->AmbiguousStackPointerOffsets, FuncAddr,
+                           Offset);
+}
+
+void PDBDebugContext::forEachVariableName(
+    va_t FuncAddr, llvm::function_ref<void(llvm::StringRef)> Visit) const {
+  if (!PImpl)
+    return;
+  ensureLocalsForAddress(FuncAddr);
+  std::lock_guard<std::mutex> Guard(PImpl->LocalMutex);
+  for (const auto *Variables : {&PImpl->Locals, &PImpl->StackPointerLocals})
+    if (const auto Function = Variables->find(FuncAddr);
+        Function != Variables->end())
+      for (const auto &[Offset, Variable] : Function->second)
+        Visit(Variable.Name);
 }
 
 void PDBDebugContext::completeType(const TypeRef &Ty) const {

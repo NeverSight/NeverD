@@ -224,7 +224,11 @@ std::string HighCWriter::debugVariableCName(llvm::StringRef Name) {
                        llvm::all_of(Name.bytes(), [](unsigned char Ch) {
                          return isCProjectionIdentifierByte(Ch);
                        });
-  return Spelled ? Name.str() : canonicalizeCProjectionIdentifier(Name, "var");
+  std::string CName =
+      Spelled ? Name.str() : canonicalizeCProjectionIdentifier(Name, "var");
+  if (isWriterVariableName(CName))
+    CName += '_';
+  return CName;
 }
 
 std::string HighCWriter::debugNameForDisplacement(const HighFunc &Function,
@@ -336,6 +340,30 @@ std::string HighCWriter::varName(const MedVar &V) const {
   return Name;
 }
 
+const HeldValueNumbers &HighCWriter::valueNumbers() const {
+  if (!CurrentFunc)
+    return FileScopeNumbers;
+  const HighFunc &Func = *CurrentFunc;
+  if (ValueNumbersOf == &Func && ValueNumbersEntry == Func.Entry)
+    return ValueNumbers;
+  ValueNumbersOf = &Func;
+  ValueNumbersEntry = Func.Entry;
+  ValueNumbers = FileScopeNumbers;
+  for (const HighParam &Param : Func.Params)
+    ValueNumbers.hold(Param.Name);
+  if (const auto &Declared = resolvedFunction(Func))
+    for (const auto &[Name, Type] : Declared->Params)
+      ValueNumbers.hold(Name);
+  if (const DebugContext *Debug = functionDebugContext(Func))
+    Debug->forEachVariableName(Func.Entry, [&](llvm::StringRef Name) {
+      ValueNumbers.hold(debugVariableCName(Name));
+    });
+  if (Opts.FrameVariables)
+    for (const auto &[Offset, Variable] : *Opts.FrameVariables)
+      ValueNumbers.hold(Variable.Name);
+  return ValueNumbers;
+}
+
 std::string HighCWriter::rawVarName(const MedVar &V) const {
   if (!SubstitutedVarNames.empty() && V.Kind == MedVar::Temp)
     if (auto It = SubstitutedVarNames.find(V.Id);
@@ -358,7 +386,7 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
     return std::string(Buffer, End);
   };
   if (V.RenameTag >= 0)
-    return LocalName('v', V.RenameTag);
+    return LocalName('v', valueNumbers().variable(V.RenameTag));
   switch (V.Kind) {
   case MedVar::Stack:
     // After frame-slot collection, use the displacement's resolved name.
@@ -403,12 +431,13 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
     return V.SSAVer <= 1 ? std::string("seh_exception_code")
                          : "seh_exception_code_" + std::to_string(V.SSAVer);
   case MedVar::Temp:
-    return LocalName('t', V.Id, V.SSAVer);
+    return LocalName('t', valueNumbers().temporary(V.Id), V.SSAVer);
   default:
     if (V.Id < 0)
       return "v_" + std::to_string(static_cast<unsigned>(-V.Id)) + "_" +
              std::to_string(V.SSAVer);
-    return "v" + std::to_string(V.Id) + "_" + std::to_string(V.SSAVer);
+    return "v" + std::to_string(valueNumbers().variable(V.Id)) + "_" +
+           std::to_string(V.SSAVer);
   }
 }
 

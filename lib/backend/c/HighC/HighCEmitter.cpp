@@ -401,6 +401,10 @@ static bool isImageCursorBase(const HighExpr &E) {
 void HighCWriter::prepareFunctionIdentifiers(
     const std::vector<HighFunc> &Funcs) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
+  // A function or an object steps around the names the definitions give
+  // storage and values of their own, which would hide it.
+  for (const llvm::StringLiteral Name : writerVariableNames())
+    GlobalIdentifierAllocator.allocateVerbatim(Name);
   // The ordinary identifiers the record definitions declare are the
   // program's names (prepareRecordDefinitions): its typedefs, enumerators,
   // and a header's function named like its record (<sys/sysinfo.h>'s
@@ -659,6 +663,16 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
         ExternalSourceIdentifiers[SourceName] = Identifier;
     }
   }
+  // The unit's functions, objects and types have their names: those of the
+  // definitions' values keep clear of them from here on.
+  ValueNumbersOf = nullptr;
+  FileScopeNumbers = {};
+  GlobalIdentifierAllocator.forEach(
+      [&](llvm::StringRef Name) { FileScopeNumbers.hold(Name); });
+  for (const auto &[Stem, Symbols] : SymbolsByStem)
+    FileScopeNumbers.hold(Stem);
+  for (const std::string &SourceName : AddressTakenFunctions)
+    FileScopeNumbers.hold(cNameOfSymbol(SourceName, Opts.Format, Opts.TheArch));
 }
 
 std::string HighCWriter::functionIdentifier(const HighFunc &Func) const {

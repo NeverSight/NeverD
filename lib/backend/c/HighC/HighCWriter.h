@@ -26,6 +26,7 @@
 #include "../StdcallImportPops.h"
 #include "../X86/Win32Cxx.h"
 #include "../X86/Win32SSE2Math.h"
+#include "HighCValueNames.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -939,6 +940,9 @@ public:
                                        llvm::StringRef Name) const;
   std::string varName(const MedVar &V) const;
   std::string rawVarName(const MedVar &V) const;
+  /// The numbers the program's names hold among those of CurrentFunc's
+  /// values.
+  const HeldValueNumbers &valueNumbers() const;
   TypeRef statedVariableType(const MedVar &V) const;
   TypeRef statedVariableTypeNamed(const std::string &Name) const;
   mutable std::map<std::string, TypeRef> StatedLocalTypes;
@@ -2156,6 +2160,12 @@ public:
   const PreparedPortableX87Function *PortableInterface = nullptr;
   std::string renderPortableX87Call(const HighExpr &Expr);
   const HighFunc *CurrentFunc = nullptr;
+  /// What the unit's functions and objects hold of the numbers of values, and
+  /// what they and its own variables hold in the function last asked about.
+  HeldValueNumbers FileScopeNumbers;
+  mutable HeldValueNumbers ValueNumbers;
+  mutable const HighFunc *ValueNumbersOf = nullptr;
+  mutable va_t ValueNumbersEntry = 0;
   /// The parameter bindings and emitted types of the function last asked
   /// about.
   mutable const HighFunc *ParamCacheOf = nullptr;

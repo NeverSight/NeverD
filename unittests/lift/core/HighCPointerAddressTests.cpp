@@ -33271,7 +33271,7 @@ public:
     if (FuncAddr != 0x140001000 || Disp != -112)
       return std::nullopt;
     VariableSym Var;
-    Var.Name = "var_m80";
+    Var.Name = "Box";
     Var.Type = Record;
     Var.StackOffset = Disp;
     return Var;
@@ -33281,7 +33281,7 @@ public:
     if (FuncAddr != 0x140001000 || Disp != 128)
       return std::nullopt;
     VariableSym Var;
-    Var.Name = "var_m80";
+    Var.Name = "Box";
     Var.Type = Record;
     Var.StackOffset = Disp;
     return Var;
@@ -33331,15 +33331,15 @@ TEST(HighCPointerAddresses, PointerStoreIntoNamedRecordPreservesWidth) {
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
   OS.flush();
   // The pointer is the bits of the slot's eight-byte member.
-  EXPECT_NE(Source.find("stack_storage.var_m80 = (uintptr_t)(get_text());"),
+  EXPECT_NE(Source.find("stack_storage.Box = (uintptr_t)(get_text());"),
             std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("unknown register"), std::string::npos) << Source;
-  EXPECT_EQ(Source.find("\n    var_m80 ="), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("\n    Box ="), std::string::npos) << Source;
   const auto Args = lastCallArguments(Source, "use_record");
   ASSERT_TRUE(Args) << Source;
   ASSERT_EQ(Args->size(), 2u) << Source;
-  EXPECT_EQ((*Args)[0], "(uintptr_t)&stack_storage.var_m80") << Source;
+  EXPECT_EQ((*Args)[0], "(uintptr_t)&stack_storage.Box") << Source;
   EXPECT_EQ(llvm::StringRef((*Args)[1]).trim(),
             "(uintptr_t)&stack_storage.var_m70")
       << Source;
@@ -33387,7 +33387,7 @@ TEST(HighCPointerAddresses, FullWidthIntegerStoreIntoNamedRecordIsValidC) {
   OS.flush();
   expectPortableStore(Source, "unsigned __int128", "- 128", "0xB2");
   EXPECT_EQ(Source.find("unknown register"), std::string::npos) << Source;
-  EXPECT_EQ(Source.find("\n    var_m80 = 0xB2;"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("\n    Box = 0xB2;"), std::string::npos) << Source;
 }
 
 TEST(HighCPointerAddresses, InteriorPartialStoreKeepsMachineWidth) {
@@ -33429,7 +33429,7 @@ TEST(HighCPointerAddresses, InteriorPartialStoreKeepsMachineWidth) {
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
   OS.flush();
   expectFrameStore(Source, "uint32_t", "- 120", "0x2A");
-  EXPECT_EQ(Source.find("var_m80.p = 0x2A;"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("Box.p = 0x2A;"), std::string::npos) << Source;
 }
 
 TEST(HighCPointerAddresses, ArgListWidenedImmediateStorePrintsTypesField) {

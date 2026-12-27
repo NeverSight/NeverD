@@ -166,6 +166,9 @@ public:
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
   std::optional<VariableSym> resolveVariable(va_t FuncAddr,
                                              int64_t Offset) const override;
+  void forEachVariableName(
+      va_t FuncAddr,
+      llvm::function_ref<void(llvm::StringRef)> Visit) const override;
   VariableExtentLookup resolveVariableAt(va_t FuncAddr, va_t UsePC,
                                          int64_t Offset) const override;
   std::optional<VariableSym>

@@ -339,11 +339,11 @@ TEST(HighCParamUsage, RecordDeclarationsSurviveScalarFunctionSwitches) {
   HighFunc Records = makeFunction(1);
   HighFunc DebugOnly = makeFunction(2);
   const TypeRef Record = NdType::makeNamedRecord("Payload", 8);
-  Scalar.Params[0].Name = "t40";
-  Records.Params[0] = {"t40", NdType::makePtr(Record)};
+  Scalar.Params[0].Name = "payload";
+  Records.Params[0] = {"payload", NdType::makePtr(Record)};
   RecordParametersDebug Debug;
   Debug.Function.Addr = DebugOnly.Entry;
-  Debug.Function.Params = {{"t40", NdType::makePtr(Record)}};
+  Debug.Function.Params = {{"payload", NdType::makePtr(Record)}};
   Debug.Function.PlatformConvention = false;
   MedVar Value;
   Value.Kind = MedVar::Temp;
@@ -355,6 +355,8 @@ TEST(HighCParamUsage, RecordDeclarationsSurviveScalarFunctionSwitches) {
   CEmitterOptions Options;
   Options.TheArch = Arch::X64;
   HighCWriter Writer(OS, Options, &Debug);
+  // The value stands for the parameter wherever it is read.
+  Writer.CopyForward[Writer.varName(Value)] = "payload";
   // Each function has the same parameter count; both the current function's
   // declarations and a debug-only declaration retain their own authority.
   for (const HighFunc *Function :

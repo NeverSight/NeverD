@@ -6372,6 +6372,8 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
                       [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
         isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
       Name.clear();
+    else if (isWriterVariableName(Name))
+      Name += '_';
     const auto Member =
         Name.empty() ? std::nullopt : debugParamMember(*DebugFn, B, Dbg);
     ParamDebugNames[PI] = debugPieceName(Name, B, Member);

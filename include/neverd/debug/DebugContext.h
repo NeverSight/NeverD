@@ -20,6 +20,9 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/support/LoadProgress.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/StringRef.h"
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -442,6 +445,17 @@ public:
   virtual std::optional<GoRegisterResults>
   resolveGoRegisterResults(va_t) const {
     return std::nullopt;
+  }
+
+  /// Calls \p Visit with the name of each variable the information gives the
+  /// function entered at \p FuncAddr, its parameters among them, whether or
+  /// not a lookup by place (resolveVariable) finds it. A name can come
+  /// several times.
+  virtual void
+  forEachVariableName(va_t FuncAddr,
+                      llvm::function_ref<void(llvm::StringRef)> Visit) const {
+    (void)FuncAddr;
+    (void)Visit;
   }
 };
 

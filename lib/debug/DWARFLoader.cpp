@@ -3759,6 +3759,17 @@ DWARFDebugContext::resolveVariable(va_t FuncAddr, int64_t Offset) const {
              : std::nullopt;
 }
 
+void DWARFDebugContext::forEachVariableName(
+    va_t FuncAddr, llvm::function_ref<void(llvm::StringRef)> Visit) const {
+  if (!PImpl || !PImpl->Loaded)
+    return;
+  const auto Function = PImpl->Functions.find(FuncAddr);
+  if (Function == PImpl->Functions.end())
+    return;
+  for (const auto &Local : *PImpl->localsFor(FuncAddr, Function->second))
+    Visit(Local.Variable.Name);
+}
+
 VariableExtentLookup
 DWARFDebugContext::resolveVariableAt(va_t FuncAddr, va_t UsePC,
                                      int64_t Offset) const {

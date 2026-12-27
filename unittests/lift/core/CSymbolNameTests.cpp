@@ -94,6 +94,96 @@ std::vector<HighFunc> cxxCaller(const char *Prefix) {
        callStatement(P + "__nd_probe_hook", 0x2030)})};
 }
 
+TEST(CSymbolNames, MadeUpNamesPassOverTheProgramsNames) {
+  // The text numbers the values it keeps in variables: t5_1, v7, v9_1.  A
+  // program's parameters may have these names, and so may the functions of the
+  // same unit, which a variable of that name would hide.
+  const TypeRef Word = NdType::makeInt(8, true);
+  const auto Binary = [&](NdOp Op, ExprPtr Left, ExprPtr Right) {
+    auto Result = HighExpr::makeBinop(Op, std::move(Left), std::move(Right));
+    Result->Type = Word;
+    return Result;
+  };
+  const auto Number = [&](uint64_t Value) {
+    auto Result = HighExpr::makeConst(Value, 8);
+    Result->Type = Word;
+    return Result;
+  };
+  std::vector<MedVar> Values(4);
+  Values[0].Kind = Values[1].Kind = Values[3].Kind = MedVar::Temp;
+  Values[2].Kind = MedVar::Reg;
+  Values[0].Id = 5;
+  Values[1].Id = 40;
+  Values[1].RenameTag = 7;
+  Values[2].Id = 9;
+  Values[3].Id = 6;
+  for (MedVar &Value : Values) {
+    Value.Size = 8;
+    Value.SSAVer = 1;
+  }
+  const auto Parameter = [&](int Index) {
+    MedVar Value;
+    Value.Kind = MedVar::Param;
+    Value.Id = Index;
+    Value.Size = 8;
+    return HighExpr::makeVar(Value, Word);
+  };
+  HighFunc Meets;
+  Meets.Name = "meets";
+  Meets.Entry = 0x1000;
+  Meets.ReturnType = Word;
+  Meets.Params = {{"t5_1", Word}, {"v7", Word}, {"v9_1", Word}, {"N", Word}};
+  ExprPtr Sum = Number(0);
+  for (int I = 0; I < 4; ++I) {
+    // Each value is read twice, so it is kept.
+    HighStmt Keep;
+    Keep.Kind = StmtKind::Assign;
+    Keep.Dst = HighExpr::makeVar(Values[I], Word);
+    Keep.Val = HighExpr::makeCall("t6_1", 0x2000, {Parameter(I)});
+    Keep.Val->Type = Word;
+    Meets.Body.push_back(std::move(Keep));
+    const auto Read = [&] { return HighExpr::makeVar(Values[I], Word); };
+    Sum = Binary(NdOp::INT_ADD, std::move(Sum),
+                 Binary(NdOp::INT_ADD, Parameter(I),
+                        Binary(NdOp::INT_MULT, Read(), Read())));
+  }
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = std::move(Sum);
+  Meets.Body.push_back(std::move(Return));
+
+  HighFunc Called;
+  Called.Name = "t6_1";
+  Called.Entry = 0x2000;
+  Called.ReturnType = Word;
+  Called.Params = {{"X", Word}};
+  HighStmt Triple;
+  Triple.Kind = StmtKind::Return;
+  Triple.RetVal = Binary(NdOp::INT_MULT, Parameter(0), Number(3));
+  Called.Body.push_back(std::move(Triple));
+
+  const std::string Source =
+      emitHighC({Called, Meets}, BinaryFormat::ELF, Arch::X64);
+  source_call_execution_test::compileAndRun(
+      Source + "\nint main(void) {\n"
+               "  return meets(2, 3, 4, 5) != 2 + 36 + 3 + 81 + 4 + 144 + 5 + "
+               "225;\n}\n");
+}
+
+TEST(CSymbolNames, FunctionsStepAroundTheStorageTheTextNames) {
+  // A definition may declare storage of these names, which would hide a
+  // function its body calls.
+  for (const std::string Name :
+       {"stack_storage", "frame_base", "seh_exception_code"}) {
+    const std::string Source =
+        emitHighC({function(Name.c_str(), 0x2000, {}),
+                   function("caller", 0x1000, {callStatement(Name, 0x2000)})},
+                  BinaryFormat::ELF, Arch::X64);
+    EXPECT_EQ(Source.find(" " + Name + "("), NotFound) << Source;
+    EXPECT_NE(Source.find("/* " + Name + " */"), NotFound) << Source;
+  }
+}
+
 TEST(CSymbolNames, MsvcInstancesOfDifferentFloatResultsKeepTheirOwnNames) {
   // Math::Clamp<float> and Math::Clamp<double> share the stem `Clamp`, as
   // every instance of one template does, and MSVC stems merge into one

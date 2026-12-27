@@ -141,6 +141,11 @@ public:
                                              int64_t Offset) const override {
     return Inner.resolveVariable(FuncAddr, Offset);
   }
+  void forEachVariableName(
+      va_t FuncAddr,
+      llvm::function_ref<void(llvm::StringRef)> Visit) const override {
+    Inner.forEachVariableName(FuncAddr, Visit);
+  }
   bool hasUserFunctionDeclarations() const override {
     return !Declarations.empty() || !Types->prototypes().empty() ||
            Inner.hasUserFunctionDeclarations();
