@@ -6037,9 +6037,11 @@ llvm::Error run(const BinaryImage &Image,
         continue;
       }
       // What an unknown callee returned may be a result: not where another
-      // way out has none, or where every caller is known to leave it.
+      // way out has none, or where every caller is known to leave it and
+      // hands it to none that may not.
       const bool Unknown =
-          S.ResultUnknown && (S.ResultSet || !(S.ResultUnset || Closed(I)));
+          S.ResultUnknown &&
+          (S.ResultSet || !(S.ResultUnset || (Closed(I) && !HandedOn[I])));
       Void[I] =
           S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
           !Facts.StackResults.count(Entry) &&
