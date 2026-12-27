@@ -18,11 +18,8 @@
 #include "neverd/symbolic/SymMBA.h"
 
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -74,12 +71,19 @@ TEST(SymMBAProductField, ProjectsOnlyBooleanFactorsOfATwoBitProduct) {
   Check(3, 5, 7, false, 2, false);
 }
 
-TEST(SymMBAProductField, MergingNarrowGatesReservesTheExposedShift) {
-  SymContext C;
-  auto K = [&](unsigned N) { return C.mkConst(8, N); };
+// A wide operand list distinguishes inspecting its parent from
+// opening the list in a builder, even on an abandoned candidate.
+static llvm::SmallVector<SymRef, 32> manyInputs(SymContext &C) {
   llvm::SmallVector<SymRef, 32> Inputs;
   for (unsigned I = 0; I < 32; ++I)
     Inputs.push_back(C.mkVar("p" + std::to_string(I), 8));
+  return Inputs;
+}
+
+TEST(SymMBAProductField, MergingNarrowGatesReservesTheExposedShift) {
+  SymContext C;
+  auto K = [&](unsigned N) { return C.mkConst(8, N); };
+  auto Inputs = manyInputs(C);
   auto Word = C.mkAnd(Inputs);
   auto Gate = [&](const char *Name, unsigned M) {
     return C.mkAnd(K(M), C.mkOr(C.mkVar(Name, 8), K(1)));
@@ -101,6 +105,12 @@ TEST(SymMBAProductField, MergingNarrowGatesReservesTheExposedShift) {
   for (size_t I = First; I < C.numNodes(); ++I)
     EXPECT_LT(C.numOperands(SymRef(I)), Inputs.size());
   EXPECT_LE(Budget.used(), 25u);
+  Opts.MaxTableBytes = 288;
+  detail::WorkBudget Enough(128);
+  auto FullStatus = detail::ProductFold::Partial;
+  auto Folded = detail::foldProductSlices(C, Input, Opts, Enough, FullStatus);
+  EXPECT_EQ(Folded, C.mkAdd(C.mkAnd(Word, K(192)), Other));
+  EXPECT_LT(Enough.used(), 128u);
   SymEvalPlan A(C, Input), B(C, Out);
   llvm::SmallVector<uint64_t, 40> Values(C.numVars(), 255);
   for (unsigned I = 0; I < 256; ++I) {
@@ -466,8 +476,14 @@ TEST(SymMBAProductField, SharedPeerKeepsItsSignBeyondTheVisiblePrefix) {
     if (Out == Input)
       EXPECT_EQ(Status, detail::ProductFold::Partial);
     SymEvalPlan Before(C, Input), After(C, Out);
-    if (P == 2)
+    if (P == 2) {
       ASSERT_EQ(After.evalU64({4, 2}), 8u);
+    } else {
+      // The second term sees only the two low bits of Peer and
+      // the two weights agree on bit three: (5 - 1) * 8 = 0 mod 32.
+      auto Expected = C.mkMul({K(5), Peer, C.mkAnd(X, K(11))});
+      EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Expected));
+    }
     for (unsigned I = 0; I < 32; ++I)
       for (unsigned J = 0; J < 32; ++J)
         ASSERT_EQ(After.evalU64({I, J}), Before.evalU64({I, J}));
@@ -477,9 +493,7 @@ TEST(SymMBAProductField, SharedPeerKeepsItsSignBeyondTheVisiblePrefix) {
 TEST(SymMBAProductField, JoiningProductDigitsBoundsTheExposedShift) {
   SymContext C;
   auto K = [&](unsigned N) { return C.mkConst(8, N); };
-  llvm::SmallVector<SymRef, 32> Inputs;
-  for (unsigned I = 0; I < 32; ++I)
-    Inputs.push_back(C.mkVar("p" + std::to_string(I), 8));
+  auto Inputs = manyInputs(C);
   auto Shift = C.mkLShr(C.mkAnd(Inputs), K(6));
   auto X = C.mkOr(K(3), C.mkVar("u", 8));
   auto Sum = C.mkAdd(X, C.mkMul(K(3), C.mkAnd(X, K(254))));
@@ -788,5 +802,143 @@ TEST(SymMBAProductField, FinishingOneRowReservesItsUnchangedNeighbour) {
   for (unsigned I = 0; I < 256; ++I) {
     V[0] = I;
     ASSERT_EQ(Before.evalU64(V), After.evalU64(V));
+  }
+}
+
+TEST(SymMBAProductField, RestoringShiftedDigitsBoundsTheInnerMask) {
+  for (unsigned Weight : {8u, 12u})
+    for (unsigned U : {1u, 129u}) {
+      SymContext C;
+      auto K = [&](unsigned N) { return C.mkConst(8, N); };
+      auto Inputs = manyInputs(C);
+      auto X = C.mkMul(K(U), C.mkLShr(C.mkAnd(Inputs), K(1)));
+      auto Y = C.mkVar("y", 8);
+      auto L = C.mkMul({K(2), C.mkAnd(X, K(3)), Y});
+      auto H = C.mkMul({K(Weight), C.mkLShr(X, K(2)), Y});
+      auto Input = C.mkAdd(L, H);
+      const auto First = C.numNodes();
+      MBAOptions Opts;
+      Opts.VerifySamples = 0;
+      Opts.MaxTableBytes = 7 * sizeof(SymRef);
+      detail::WorkBudget Budget(6);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, Input, Opts, Budget, Status);
+      // Completing X can expose 2 * X, even with a nonzero upper
+      // correction. Do not materialize the unbounded inner conjunction.
+      for (size_t I = First; I < C.numNodes(); ++I)
+        EXPECT_LT(C.numOperands(SymRef(I)), Inputs.size())
+            << Weight << " " << U;
+      if (Weight == 8)
+        EXPECT_EQ(Out, C.mkMul({K(2), X, Y}));
+      EXPECT_LE(Budget.used(), 6u);
+      SymEvalPlan Plan(C, Out);
+      llvm::SmallVector<uint64_t, 40> Values(C.numVars(), 255);
+      for (unsigned I = 0; I < 256; ++I) {
+        Values[0] = I;
+        Values.back() = 255 - I;
+        unsigned XVal = (U * (I >> 1)) & 255;
+        EXPECT_EQ(Plan.evalU64(Values),
+                  ((2 * (XVal & 3) + Weight * (XVal >> 2)) * (255 - I)) & 255);
+      }
+    }
+}
+
+TEST(SymMBAProductField, RestoringOffsetsBoundsMaskedOrArms) {
+  for (bool Signed : {false, true}) {
+    SymContext C;
+    auto K = [&](unsigned N) { return C.mkConst(8, N); };
+    auto Inputs = manyInputs(C);
+    auto Y = C.mkVar("y", 8);
+    auto Arm = Signed ? K(1) : C.mkLShr(Y, K(7));
+    auto X = C.mkOr(C.mkAnd(Inputs), Arm);
+    auto L = C.mkMul(C.mkAnd(X, K(3)), Y);
+    auto D = Signed ? C.mkAShr(X, K(2)) : C.mkLShr(X, K(2));
+    ASSERT_EQ(C.operand(D, 0), X);
+    auto H = C.mkMul({K(8), D, Y});
+    auto Input = C.mkAdd(L, H);
+    const auto First = C.numNodes();
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxTableBytes = 7 * sizeof(SymRef);
+    // The signed case tries a paid mask. With only six units,
+    // the unsigned case reaches the ordinary product builder.
+    const unsigned Work = Signed ? 8 : 6;
+    detail::WorkBudget Budget(Work);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, Input, Opts, Budget, Status);
+    // Restoring the displaced digit clears bit zero. This can mask
+    // an arm of a small OR whose own fan-in is not bounded.
+    for (size_t I = First; I < C.numNodes(); ++I)
+      EXPECT_LT(C.numOperands(SymRef(I)), Inputs.size()) << Signed;
+    EXPECT_LE(Budget.used(), Work);
+    SymEvalPlan Plan(C, Out);
+    llvm::SmallVector<uint64_t, 40> Values(C.numVars(), 255);
+    for (unsigned I = 0; I < 256; ++I) {
+      Values[0] = I;
+      Values.back() = 255 - I;
+      unsigned Bit = Signed ? 1 : (255 - I) >> 7;
+      EXPECT_EQ(Plan.evalU64(Values),
+                ((((I | Bit) & 3) + 8 * (I >> 2)) * (255 - I)) & 255);
+    }
+  }
+}
+
+TEST(SymMBAProductField, RestoringDigitsCanExposeThePeerShift) {
+  SymContext C;
+  auto K = [&](unsigned N) { return C.mkConst(8, N); };
+  auto Cond = C.mkVar("cond", 1);
+  auto X = C.mkLShr(C.mkIte(Cond, K(128), K(129)), K(1));
+  auto D = C.mkLShr(X, K(2));
+  auto Inputs = manyInputs(C);
+  auto Y = C.mkLShr(C.mkAnd(Inputs), K(7));
+  auto Input =
+      C.mkAdd(C.mkMul({K(2), C.mkAnd(X, K(3)), Y}), C.mkMul({K(8), D, Y}));
+  const auto First = C.numNodes();
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxTableBytes = 16 * sizeof(SymRef);
+  detail::WorkBudget Budget(16);
+  auto Status = detail::ProductFold::Partial;
+  auto Out = detail::foldProductSlices(C, Input, Opts, Budget, Status);
+  // Here 2 * X can fold to 128, exposing 128 * Y in the last
+  // product even though no input row scales Y in isolation.
+  for (size_t I = First; I < C.numNodes(); ++I)
+    EXPECT_LT(C.numOperands(SymRef(I)), Inputs.size());
+  EXPECT_LE(Budget.used(), 16u);
+  SymEvalPlan Plan(C, Out);
+  llvm::SmallVector<uint64_t, 40> Values(C.numVars(), 255);
+  for (unsigned I = 0; I < 256; ++I) {
+    Values.front() = I & 1;
+    Values.back() = I;
+    EXPECT_EQ(Plan.evalU64(Values), I & 128u);
+  }
+}
+
+TEST(SymMBAProductField, RestoringDigitsReservesTheOriginalSum) {
+  for (bool Scaled : {false, true}) {
+    SymContext C;
+    auto K = [&](unsigned N) { return C.mkConst(8, N); };
+    auto Inputs = manyInputs(C);
+    Inputs.push_back(K(3));
+    auto X = C.mkAdd(C.mkVar("x", 8), C.mkMul(Inputs));
+    if (Scaled)
+      X = C.mkMul(K(3), X);
+    auto Y = C.mkVar("y", 8);
+    auto D = C.mkAShr(X, K(2));
+    // 171 * 3 == 1 modulo 256, also exposing the unscaled sum.
+    auto L = C.mkMul({K(Scaled ? 171 : 1), C.mkAnd(X, K(3)), Y});
+    auto H = C.mkMul({K(Scaled ? 173 : 5), D, Y});
+    auto Input = C.mkAdd(L, H);
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxTableBytes = 7 * sizeof(SymRef);
+    detail::WorkBudget Budget(6);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, Input, Opts, Budget, Status);
+    // Restoring the sum and adding D would open the original sum and collect
+    // the scaled suffix again. Even an intern hit copies its operands.
+    EXPECT_EQ(Out, Input);
+    EXPECT_EQ(Status, detail::ProductFold::Partial);
+    EXPECT_LE(Budget.used(), 6u);
   }
 }

@@ -1,5 +1,4 @@
-//===- SymMBAProductFields.cpp - Project native product fields
-//-------------===//
+//===- SymMBAProductFields.cpp - Native product fields ----------------===//
 //
 // NeverD Decompiler
 //
@@ -631,9 +630,7 @@ static SymRef joinProductDigits(SymContext &Ctx, SymRef T, WorkBudget &Budget,
     auto V = Merge(0);
     // If a complete unshifted word is already present, using that
     // same baseline only reproduces the existing two terms.
-    if (!V && A.Mask == Full && B.Mask != Full && (B.P || A.P || Pad))
-      V = Merge(A.Unit + B.Unit);
-    if (!V && B.Mask == Full && A.Mask != Full && (B.P || A.P || Pad))
+    if (!V && ((A.Mask == Full) != (B.Mask == Full)) && (A.P || B.P || Pad))
       V = Merge(A.Unit + B.Unit);
     if (!V && (A.Mask != Full || A.P || B.P))
       V = Merge(A.Unit);

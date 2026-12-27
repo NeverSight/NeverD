@@ -389,6 +389,19 @@ TEST(SymExpr, RemovingAScaleKeepsTheCanonicalProductSuffix) {
   }
 }
 
+TEST(SymExpr, RecollectingShiftedPairsCountsTheLiteralOnce) {
+  for (unsigned W : {65u, 257u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W);
+    auto S = C.mkLShr(X, C.mkOne(W));
+    auto Mask = C.mkConst(llvm::APInt::getAllOnes(W) - 1);
+    auto K = C.mkConst(llvm::APInt::getOneBitSet(W, 64) + 1);
+    // Two copies of S restore the masked X. Recollecting that
+    // new operand must keep the original wide literal exactly once.
+    EXPECT_EQ(C.mkAdd({K, S, S, C.mkNeg(C.mkAnd(X, Mask))}), K);
+  }
+}
+
 TEST(SymExpr, AppendedProductsAreOrderedByTheirUnscaledBases) {
   for (unsigned W : {8u, 65u, 257u}) {
     SCOPED_TRACE(W);
@@ -2175,6 +2188,44 @@ TEST(SymExpr, InlineExtractPlansKeepOffsetCarriesPaddingAndSharedHighBits) {
           EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
           EXPECT_EQ(Shared.eval({V}), Expected.concat(A).concat(S));
         }
+      }
+    }
+  }
+}
+
+TEST(SymExpr, MixedMotionKeepsSignCopiesAndTheFullCount) {
+  constexpr unsigned W = 193, CW = 257;
+  SymContext C;
+  const auto X = C.mkVar("x", W), N = C.mkVar("count", CW);
+  const auto F = C.mkExtract(X, 35, 17);
+  for (unsigned Bits : {50u, 51u, 52u}) {
+    auto Combine = [&](SymRef Count, bool Shared) {
+      auto A = C.mkAdd(C.mkSExt(F, W), C.mkRor(X, Count));
+      auto B = C.mkAdd(C.mkZExt(F, W), C.mkAShr(X, Count));
+      auto Range = C.mkExtract(C.mkXor(A, B), 13, Bits);
+      return Shared ? C.mkConcat({Range, A, B}) : Range;
+    };
+    SymEvalPlan Dynamic(C, Combine(N, false)), Both(C, Combine(N, true));
+    for (unsigned R : {128u, 129u, 130u}) {
+      // The count is greater than W, but reduces to R for rotation.
+      const auto Count = llvm::APInt(CW, W).shl(202) - (W - R);
+      auto K = C.mkConst(Count);
+      SymEvalPlan Fixed(C, Combine(K, false)), Shared(C, Combine(K, true));
+      const auto Hi = llvm::APInt::getSignMask(W);
+      const auto Mid = llvm::APInt::getOneBitSet(W, 51);
+      for (const auto &V :
+           {Mid, Hi, Hi | Mid, llvm::APInt::getAllOnes(W), llvm::APInt(W, 0)}) {
+        const auto Field = V.extractBits(17, 35);
+        const auto A = Field.sext(W) + V.rotr(R);
+        const auto B =
+            Field.zext(W) +
+            (V.isNegative() ? llvm::APInt::getAllOnes(W) : llvm::APInt(W, 0));
+        const auto Range = (A ^ B).extractBits(Bits, 13);
+        const auto All = Range.concat(A).concat(B);
+        EXPECT_EQ(Fixed.eval({V}), Range);
+        EXPECT_EQ(Dynamic.eval({V, Count}), Range);
+        EXPECT_EQ(Shared.eval({V}), All);
+        EXPECT_EQ(Both.eval({V, Count}), All);
       }
     }
   }

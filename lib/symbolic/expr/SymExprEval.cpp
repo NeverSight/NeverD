@@ -71,8 +71,8 @@ unsigned factorScaleZeros(const SymContext &Ctx, SymRef S) {
   return Zeros;
 }
 
-// All prefix consumers share this demand propagation. An operation outside
-// the modular prefix algebra retains every bit of its original operands.
+// Outside the modular prefix algebra, retain the complete input unless
+// a static extraction in the low limb establishes a smaller prefix.
 template <bool Wide = false, typename Step, typename Visitor>
 llvm::SmallVector<unsigned, 64>
 visitRequiredPrefixes(const SymContext &Ctx, SymRef Root, uint32_t RootSlot,

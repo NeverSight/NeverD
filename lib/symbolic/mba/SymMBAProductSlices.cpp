@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../expr/SymExprMask.h"
 #include "Limits.h"
 #include "SymMBADetail.h"
 #include "SymMBAProductDetail.h"
@@ -1759,6 +1760,15 @@ struct SliceSum {
     return Ctx.mkMul(Axes);
   }
 
+  // A small OR can lose an arm when masked. Applying the same mask
+  // to each surviving arm may flatten an arbitrarily large conjunction.
+  bool reserveDigitMask(SymRef Word) {
+    if (masked(Word))
+      Word = Ctx.operand(Word, 1);
+    return Ctx.op(Word) != SymOp::Or || simpleWord(Ctx, Word) ||
+           reserveProjection(Word);
+  }
+
   // If K supplies the entire displacement, move the digit back into
   // its source word. Require a unit or a scale already present in
   // another row. Padding counts only guaranteed zeros from the other
@@ -1808,7 +1818,7 @@ struct SliceSum {
       else
         return {};
     }
-    if (!Budget.canConsume(2))
+    if (!reserveDigitMask(X) || !Budget.canConsume(2))
       return {};
     Budget.consume(2);
     auto M = llvm::APInt::getBitsSet(Width, P, N >= Live ? Width : P + N);
@@ -1865,7 +1875,13 @@ struct SliceSum {
       auto V = Axes[I];
       const auto Start = B.Begin[I];
       if (!Start && B.End[I] == Width) {
-        if (auto M = paidMask(V, C, Remaining))
+        // A mask may itself reserve a projection. Keep the live
+        // band index and the two working coefficients out of its pool.
+        const size_t Held = Storage + 2 * Words * sizeof(uint64_t);
+        Bytes -= Held;
+        auto M = paidMask(V, C, Remaining);
+        Bytes += Held;
+        if (M)
           V = M;
       }
       // An opaque masked word (e.g. a sign-filled slice) can still
@@ -3325,6 +3341,19 @@ struct SliceSum {
     return readingScore(Ctx, R) < readingScore(Ctx, E) ? R : E;
   }
 
+  // Scaling an isolated shift can mask its source. Include a
+  // coefficient already in the digit: multiplication flattens it
+  // before matching the shift count, modulo the word width.
+  bool reserveDigitScale(SymRef V, llvm::APInt K) {
+    if (scaledAtom(Ctx, V)) {
+      K *= nativeUnits(V);
+      V = Ctx.operand(V, 1);
+    }
+    return Ctx.op(V) != SymOp::LShr ||
+           !matchingShiftPower(Ctx, Ctx.operand(V, 1), K) ||
+           reserveProjection(Ctx.operand(V, 0));
+  }
+
   // Reassemble A*lo(X,p)*Y + B*hi(X,p)*Y even if Y is masked
   // differently in the two terms. A single signed bit is minus the
   // same unsigned bit. For a longer signed digit only the
@@ -3445,6 +3474,8 @@ struct SliceSum {
     auto Keep = llvm::maskTrailingOnes<uint64_t>(End);
     if (!Delta && X == Y && Keep == M && End + 1 >= Needed)
       return Ctx.mkMul({Ctx.mkConst(Width, K), X, X});
+    if (!Whole && !reserveDigitMask(X))
+      return {};
     auto V = Whole ? X : Ctx.mkAnd(X, Ctx.mkConst(Width, Keep));
     if (unsigned(std::countr_one(M)) >= std::max(Needed, Live))
       A = Y;
@@ -3463,16 +3494,34 @@ struct SliceSum {
       return Ctx.mkMul({Ctx.mkConst(Width, K), A,
                         Ctx.mkAdd(V, Ctx.mkConst(Width, -MovedMask))});
     }
+    if (!reserveDigitScale(V, llvm::APInt(Width, K))) {
+      // Without a correction the nonconstant peer can stay in the
+      // product, so there is no need to scale the shifted digit alone.
+      if (Delta)
+        return {};
+      return Ctx.mkMul({Ctx.mkConst(Width, K), V, A});
+    }
     auto Full = Ctx.mkMul(Ctx.mkConst(Width, K), V);
     if (Delta) {
+      // The two scales may cancel, exposing a sum. Adding the
+      // correction reopens the factor lists of its scaled terms.
+      if (Ctx.op(Full) == SymOp::Add && !simpleWord(Ctx, Full) &&
+          !reserveProjection(Full))
+        return {};
       auto Scale = llvm::APInt(Width, Delta);
       const unsigned Padding = std::countr_zero(M);
       if (Padding < Live) {
         if (auto Field = paidMask(D, Scale, Padding))
           D = Field;
       }
+      if (!reserveDigitScale(D, Scale))
+        return {};
       Full = Ctx.mkAdd(Full, Ctx.mkMul(Ctx.mkConst(Scale), D));
     }
+    // The restored scale can fold to a literal, leaving a lone
+    // shift in what was the common, unscaled peer.
+    if (Ctx.isConst(Full) && !reserveDigitScale(A, Ctx.constValue(Full)))
+      return {};
     return Ctx.mkMul(A, Full);
   }
 
@@ -3548,7 +3597,8 @@ struct SliceSum {
     if (!masked(B) && !Ctx.isVar(B))
       return {};
     // Visit both rows and rebuild the two products. The mask builder
-    // charges its own two units. Copy refs before it can relocate operands.
+    // pays separately for a projection. Copy refs before it can relocate
+    // operands.
     const size_t Work = Ctx.numOperands(L) + Ctx.numOperands(H) + 2;
     if (Bytes < 6 * sizeof(SymRef) + 2 * sizeof(uint64_t) ||
         !Budget.canConsume(Work + 2))
@@ -3558,7 +3608,7 @@ struct SliceSum {
     const unsigned Pad = masked(B) ? std::countr_zero(nativeUnits(B)) : 0;
     auto Scale = Ctx.constValue(Ctx.operand(H, 0));
     auto Field = paidMask(Fields[I], Scale, Pad, K);
-    if (!Field)
+    if (!Field || !Budget.canConsume(Work))
       return {};
     Budget.consume(Work);
     auto Term = Ctx.mkMul(Field, B);
