@@ -88,6 +88,18 @@ their extraction is refused by name. A directory
 reached again, a tree deeper than the path limit or a directory that
 cannot be read is a diagnostic, and the rest of the tree is listed.
 
+A Wii U module, a program (RPX) or a library (RPL), gives its header and
+the record that says how to load it, each section with the size its bytes
+expand to and whether they are those of the file's checksum, the functions
+and variables it imports from each library, those it exports, its symbols
+and its relocations. A section extracts expanded, by its name or its index
+in the sections table:
+
+```sh
+neverd objdump program.rpx --table=imports
+neverd objdump program.rpx --member=.rodata --extract -o rodata.bin
+```
+
 A PARAM.SFO lists its values as the Parameters table, each key with its
 text, number or bytes. A PlayStation 3, PSP or PS Vita package
 (`\x7FPKG`) gives its header fields and its metadata packets, its content
@@ -245,6 +257,7 @@ enabled. The executable reports availability for its own build.
 | native | xbe / retail,debug,chihiro,beta | i386 | image | — | — | — | — | Sections and kernel imports loaded by neverd decompile |
 | native | psx / ps-x-exe | mipsel | image | — | — | — | — | Program and zero-filled region loaded by neverd decompile |
 | native | esp / esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,esp32-h2 | xtensa,riscv32 | image | — | — | — | — | Checked segments loaded by neverd decompile |
+| native | rpx / rpx,rpl | powerpc | executable,shared | Yes | Yes | — | — | Sections as they expand, imports, exports, symbols and relocations; loaded by neverd decompile |
 | native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | container | Yes | Yes | — | — | Files of the volume's tree; the boot file loaded by neverd decompile |
 | native | xbox-disc / xdvdfs | i386 | container | Yes | Yes | — | — | Files of the volume's tree; default.xbe loaded by neverd decompile |
 | native | img4 / img4,im4p,im4m,im4r | — | container | Yes | Yes | — | — | Payload, keybags, manifest and restore info; the payload decoded or as kept, a Mach-O one loaded |

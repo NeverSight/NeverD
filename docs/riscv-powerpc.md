@@ -33,6 +33,46 @@ reads an ESP32-C3 image and its code in the fast route, and an ESP32-C6
 and ESP32-H2 image whose flash holds the description's constants and code
 at the same addresses.
 
+## Wii U modules
+
+A Wii U program (`.rpx`) or library (`.rpl`) loads as the console's system
+lays it out in memory: each section expanded at its address, with the
+module's relocations applied, and the entry the file names. `identify` says
+which of the two a file is. The functions and variables that other modules
+define have places of their own behind the code and are imports of the
+library that their section names, by the linker's stubs as well as by the
+branches, words and halves of addresses that refer to them. A branch whose
+target is out of its reach goes through a jump that the loader writes, as the
+console's does. The module's exports and its symbol table name its own code
+and data. Sections that the ELF convention keeps constants in are read-only,
+though modules mark all data as writable. `neverd relocs` lists nothing, since
+the relocations are applied, and `neverd sections` lists what the program has
+in memory; `neverd objdump` gives the relocations and the sections that only
+the console's loader reads.
+
+A module whose records do not fit the file or each other, or that would take
+more memory than the console has for one, does not load and says why. A
+section whose bytes differ from the file's checksum loads with a diagnostic
+that names it.
+
+A byte patch changes bytes of the file. It is refused in a compressed section,
+of which the file has none, and over a field that the console relocates as it
+loads the module. In a module whose sections are expanded in the file, every
+other byte can be patched; the file's checksum of the section stays as it was,
+which the loader then says.
+
+The code is that of the Espresso, a 32-bit big-endian PowerPC, under the
+System V conventions, so what the table below says of ELF32 holds: a function
+with floating-point or paired-single instructions, or a system call, is
+refused by name. Thread-local variables and addresses that code forms from
+the small-data registers r13 and r2 are not named.
+
+`RPXModuleTests.cpp`, in `NeverDXBEModuleTests`, lays out modules, damages
+them, and reads them in the loader and in the fast route;
+`RPXModulePipelineTests.cpp`, in `NeverDELFIntegerTargetTests`, takes two
+through the C and LLVM pipelines. `ELFSectionTableTests.cpp` beside the first
+holds the ELF loader to its own rules for ordinary ELF files.
+
 ## Experimental ELF profiles
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |

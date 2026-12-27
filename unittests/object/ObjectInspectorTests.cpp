@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../loader/Img4Fixture.h"
+#include "../loader/RPXModuleFixture.h"
 #include "../sbf/SBFFixtureBuilder.h"
 #include "ObjectInspectorFixture.h"
 #include "gtest/gtest.h"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <random>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1406,6 +1408,184 @@ std::string ps4Package() {
   for (unsigned K = 0; K < 48; ++K)
     File.S.push_back(char(0x60 + K));
   return File.S;
+}
+
+TEST_F(ObjectInspector, AWiiUModuleGivesItsTablesAndItsExpandedSections) {
+  namespace wiiu = rpx_test;
+  const auto Write = [&](StringRef Name, const wiiu::Bytes &File) {
+    write(Name, toStringRef(File));
+  };
+  const wiiu::Bytes Program = wiiu::program().file();
+  wiiu::TestModule Library = wiiu::program();
+  Library.Flags = 0;
+  // One bit of the constants, which the file keeps as they are.
+  wiiu::Bytes Damaged = Program;
+  const std::string Greeting = "Hello from a module";
+  const auto At = std::search(Damaged.begin(), Damaged.end(), Greeting.begin(),
+                              Greeting.end());
+  ASSERT_NE(At, Damaged.end());
+  *At ^= 1;
+  Write("program.rpx", Program);
+  Write("library.rpl", Library.file());
+  Write("damaged.rpx", Damaged);
+  using Row = std::tuple<std::string, std::string, std::string>;
+  const auto Rows = [&](StringRef Name, StringRef Table,
+                        json::Object *Summary = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (Summary)
+      if (const auto *S = Report.getObject("summary"))
+        *Summary = *S;
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str(),
+                       O->getString("description").value_or("").str()});
+      }
+    return Out;
+  };
+  json::Object Summary;
+  EXPECT_EQ(Rows("program.rpx", "imports", &Summary),
+            (std::vector<Row>{
+                {"report", "0xc0000118", "Function of coreinit"},
+                {"finish", "0xc0000120", "Function of coreinit"},
+                {"counter", "0xc0000218", "Variable of gx2"},
+            }));
+  EXPECT_EQ(Summary.getString("format"), "rpx");
+  EXPECT_EQ(Summary.getString("profile"), "rpx");
+  EXPECT_EQ(Summary.getString("entry_va"), "0x2000000");
+  EXPECT_EQ(Rows("library.rpl", "exports", &Summary),
+            (std::vector<Row>{
+                {"twice", "0x2000030", "Function"},
+                {"table", "0x10000100", "Variable"},
+                {"slot", "0x8", "Offset into the thread-local storage"},
+            }));
+  EXPECT_EQ(Summary.getString("profile"), "rpl");
+  const std::vector<Row> Headers = Rows("program.rpx", "headers");
+  EXPECT_TRUE(is_contained(
+      Headers, Row("e_entry", "0x2000000", "Address the module starts at")));
+  EXPECT_TRUE(
+      is_contained(Headers, Row("stack_size", "0x10000",
+                                "Stack of the program's first thread")));
+  const std::vector<Row> Relocations = Rows("program.rpx", "relocations");
+  ASSERT_FALSE(Relocations.empty());
+  EXPECT_EQ(Relocations.front(),
+            Row("R_PPC_REL24", "0x200000c",
+                "Address changed. Symbol: twice. Addend: 0x0"));
+
+  // A section gives the size its bytes expand to, and says where they are
+  // not those of the checksum.
+  const auto Sections =
+      query("damaged.rpx", json::Object{{"table", "sections"}});
+  ASSERT_EQ(Sections.getString("status"), "ok");
+  std::vector<std::string> Broken;
+  std::string TextSize;
+  for (const auto &R : *Sections.getArray("rows")) {
+    const auto *O = R.getAsObject();
+    if (O->getString("name") == ".text")
+      TextSize = O->getString("value").value_or("").str();
+    if (O->getString("status") == "damaged")
+      Broken.push_back(O->getString("name").value_or("").str());
+  }
+  EXPECT_EQ(TextSize, "0x5c");
+  EXPECT_EQ(Broken, (std::vector<std::string>{".rodata"}));
+  ASSERT_EQ(Sections.getArray("diagnostics")->size(), 1u);
+  EXPECT_EQ(Sections.getArray("diagnostics")
+                ->front()
+                .getAsObject()
+                ->getString("code"),
+            "rpx.checksum");
+
+  // A section extracts expanded, by its name or by its index.
+  const wiiu::Bytes Code = wiiu::program().Sections[wiiu::Text].Data;
+  unsigned Out = 0;
+  for (json::Value Member :
+       {json::Value(".text"), json::Value(int64_t(wiiu::Text))}) {
+    const std::string Output = path(("text.out" + Twine(Out++)).str());
+    const auto Done = query("program.rpx", json::Object{{"action", "extract"},
+                                                        {"member", Member},
+                                                        {"output", Output}});
+    ASSERT_EQ(Done.getString("status"), "ok");
+    auto Written = MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(Written);
+    EXPECT_EQ((*Written)->getBuffer(), toStringRef(Code));
+  }
+  for (json::Value Member : {json::Value(".bss"), json::Value(".nowhere"),
+                             json::Value(int64_t(wiiu::SectionCount))})
+    EXPECT_EQ(
+        code(query("program.rpx", json::Object{{"action", "extract"},
+                                               {"member", Member},
+                                               {"output", path("none.out")}})),
+        "invalid_selection");
+}
+
+TEST_F(ObjectInspector, ReportsWhateverAWiiUModuleHolds) {
+  namespace wiiu = rpx_test;
+  wiiu::TestModule M = wiiu::program();
+  // Two sections of one name, and one whose name is no text.
+  const auto Constants = [&](const char *Name, uint32_t At, wiiu::Bytes Held) {
+    return M.add(wiiu::TestSection{Name, ELF::SHT_PROGBITS, ELF::SHF_ALLOC,
+                                   wiiu::kConstants + At, std::move(Held)});
+  };
+  const uint16_t Again = Constants(".rodata", 0x40, {1, 2, 3});
+  const uint16_t Odd = Constants("\xff\xfe", 0x60, {4, 5});
+  const wiiu::Bytes File = M.file();
+  write("odd.rpx", toStringRef(File));
+  const std::string Output = path("section.out");
+  const auto Extract = [&](StringRef Name, json::Value Member) {
+    return query(Name, json::Object{{"action", "extract"},
+                                    {"member", std::move(Member)},
+                                    {"output", Output}});
+  };
+  // Each section with bytes says how to name it alone.
+  const auto Sections = query("odd.rpx", json::Object{{"table", "sections"}});
+  ASSERT_EQ(Sections.getString("status"), "ok");
+  ASSERT_EQ(Sections.getArray("rows")->size(), M.Sections.size());
+  for (const unsigned Index : {unsigned(wiiu::Text), unsigned(wiiu::Constants),
+                               unsigned(Again), unsigned(Odd)}) {
+    SCOPED_TRACE(Index);
+    const json::Value *Member = (*Sections.getArray("rows"))[Index]
+                                    .getAsObject()
+                                    ->getObject("evidence")
+                                    ->get("extract_member");
+    ASSERT_NE(Member, nullptr);
+    ASSERT_EQ(Extract("odd.rpx", *Member).getString("status"), "ok");
+    auto Written = MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(Written);
+    EXPECT_EQ((*Written)->getBuffer(), toStringRef(M.Sections[Index].Data));
+    Written->reset();
+    ASSERT_FALSE(sys::fs::remove(Output));
+  }
+
+  // Bytes anyone can write give a report or a reason, on every table.
+  std::mt19937 Random(20261227);
+  size_t Read = 0, Refused = 0;
+  for (unsigned Round = 0; Round < 400; ++Round) {
+    wiiu::Bytes Changed = File;
+    for (unsigned N = Random() % 6 + 1; N; --N)
+      Changed[Random() % Changed.size()] = static_cast<uint8_t>(Random());
+    // The header stays one of a module.
+    std::copy(File.begin(), File.begin() + 0x14, Changed.begin());
+    write("changed.rpx", toStringRef(Changed));
+    for (const char *Table : {"headers", "sections", "imports", "exports",
+                              "symbols", "relocations"}) {
+      const auto Report = query("changed.rpx", json::Object{{"table", Table}});
+      if (Report.getString("status") == "ok") {
+        ++Read;
+        EXPECT_NE(Report.getArray("rows"), nullptr);
+      } else {
+        ++Refused;
+        EXPECT_EQ(code(Report), "malformed") << Round << ' ' << Table;
+      }
+    }
+    if (Extract("changed.rpx", json::Value(int64_t(Random() % 24)))
+            .getString("status") == "ok")
+      ASSERT_FALSE(sys::fs::remove(Output));
+  }
+  EXPECT_GT(Read, 100u);
+  EXPECT_GT(Refused, 100u);
 }
 
 TEST_F(ObjectInspector, PlayStationParametersAndPackagesGiveTheirFields) {

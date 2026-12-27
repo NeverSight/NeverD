@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 82411f5d745d5a486add29a26fc15eb54ff156e668fa979172193af88be23855 -->
+<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
 
 <div align="center">
 
@@ -66,7 +66,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 |------------|----------|--------|
 | **MIPS** ELF | 逆アセンブル、CFG の復元、C と LLVM の出力に対応します。受け入れ基準を満たした関数は再配置可能 ELF に再コンパイルでき、`neverd patch --relink` で固定アドレスの実行ファイル、PIE、共有ライブラリを再構築できます。PlayStation 2 の R5900 ファイル（EABI、n32、o32）は、整数コア、Emotion Engine の乗算、128 ビットのロードとストアを逆コンパイルできます。 | [MIPS](mips.md) |
 | **RISC-V** ELF、UEFI PE、ESP アプリイメージ | 実験的。ELF はリトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 リンク済みの RV32 と RV64 の EFI イメージでは整数 ABI を使用し、M、A、C、Zicsr 拡張を扱います。 ESP32-C2・ESP32-C3・ESP32-C6・ESP32-H2 のアプリイメージは RV32IMC または RV32IMAC として整数 ABI で読み込みます。 | [RISC-V と PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。 | [RISC-V と PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF、Wii U モジュール | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。Wii U のプログラムとライブラリ（RPX、RPL）は PPC32 として読み込みます。 | [RISC-V と PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 実験的。SPARC32（V8、V8+）と SPARC64（V9）、ビッグエンディアン：遅延スロット、レジスタウィンドウ、PLT インポート、GCC の位置独立コードに対応した整数サブセットです。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP アプリイメージ | 実験的。ウィンドウ ABI と CALL0 ABI のリトルエンディアン ESP32・ESP8266 コード、および ESP32・ESP32-S2・ESP32-S3 のアプリイメージ：レジスタウィンドウ、リテラルプール、ゼロオーバーヘッドループ、単精度浮動小数点、アトミック操作、プロセッサ固有のレジスタに対応しています。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 実験的。avr-gcc と Clang がリンクする avr2〜avr6 コアの 8 ビット AVR マイコン実行ファイル：レジスタペアの 16 ビット演算、スタックフレーム、フラグ、スキップ命令、プログラムメモリ。 | [AVR](../avr.md) |

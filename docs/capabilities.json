@@ -16029,6 +16029,266 @@
       }
     },
     {
+      "id": "analysis.wiiu-module",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Wii U programs and libraries (RPX, RPL): each section expanded at its address with the module's relocations applied, the entry, the symbols and the exports, and the functions and variables of other modules as imports of the library their section names, also through the linker's stubs and the jumps the console writes for branches out of reach",
+        "The module's big-endian 32-bit PowerPC code under the System V conventions",
+        "In the object inspector, the header and file information, the sections and whether their bytes have the checksums the file states, imports, exports, symbols and relocations, and each section's expanded bytes"
+      ],
+      "docs": [
+        "docs/riscv-powerpc.md",
+        "docs/architecture.md",
+        "docs/object-inspector.md"
+      ],
+      "limitations": [
+        "Floating-point and paired-single instructions, system calls and moves to and from the special registers of the system are refused by name; the function that holds one is left out.",
+        "Thread-local variables are not named, nor addresses that code forms from the small-data registers r13 and r2. A relocation only the system can apply leaves its word, and the function that holds it is left out.",
+        "A module whose records do not fit the file, that takes more than 1 GiB, whose sections overlap or whose program's entry is no code does not load and says why; a section whose bytes differ from the file's checksum loads with a diagnostic."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.ReadsWhatTheModuleSays",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.KnowsAModuleByItsHeaderAlone",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.ExpandsWhatZlibDeflates",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.RefusesAStreamThatIsNotTheSizeItStates",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.TakesNoMoreMemoryThanAModuleMayHold",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.NamesTheSectionsWhoseBytesAreDamaged",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.RefusesRecordsThatDoNotFitTheFile",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.RefusesWhatDoesNotFitTogether",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXModule.ReadsOrRefusesWhateverBytesItGets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.PlacesTheSectionsAndWhatTheyImport",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.HoldsAllThatACompressedSectionExpandsTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.AppliesEachKindOfRelocation",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.FindsSmallDataFromTheBaseItsInstructionNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.ARelocationItCannotApplyCostsOnlyItsFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.ReachesWhatIsFarThroughAJumpAsTheConsoleDoes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.TheFastRouteNamesTheImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/RPXModuleTests.cpp",
+          "filter": "RPXLoader.IdentifyNamesAProgramOrALibraryAndALoadPicksTheLoader",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ELFSectionTableTests.cpp",
+          "filter": "ELFSectionTable.OnlyTheConsolesTypeUnderItsABIIsAModule",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/RPXModulePipelineTests.cpp",
+          "filter": "RPXPipeline.CallsWhatTheModuleImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/RPXModulePipelineTests.cpp",
+          "filter": "RPXPipeline.CallsWhatIsFar",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.AWiiUModuleGivesItsTablesAndItsExpandedSections",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.mips-r5900",
       "kind": "analysis",
       "status": "experimental",

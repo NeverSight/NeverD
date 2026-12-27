@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDPerformance.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDZlib.cmake")
 neverd_add_sorted_search()
 
 # The binary-file ISA model (scripts/generate_isa_model.py), embedded so a
@@ -66,6 +67,8 @@ add_neverd_component_library(NeverDLoader
   PSX/PSXDisc.cpp
   PSX/PSXExecutable.cpp
   PSX/PSXLoader.cpp
+  RPX/RPXLoader.cpp
+  RPX/RPXModule.cpp
   Archive/StaticLibrary.cpp
   Archive/StaticLibraryLoader.cpp
   ESP/ESPAppImage.cpp
@@ -288,6 +291,7 @@ add_neverd_component_library(NeverDLoader
 
   LINK_LIBS
   LLVMSwiftDemangle
+  ZLIB::ZLIB
   neverd_sorted_search
   neverd_text_acceleration
 )

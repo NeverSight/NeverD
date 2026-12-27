@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 82411f5d745d5a486add29a26fc15eb54ff156e668fa979172193af88be23855 -->
+<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
 
 <div align="center">
 
@@ -66,7 +66,7 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 |------|--------|-----------|
 | **MIPS** ELF | Disassemblierung, CFG-Rekonstruktion, C- und LLVM-Ausgabe. Zugelassene Funktionen lassen sich zu verschiebbarem ELF neu kompilieren, und `neverd patch --relink` baut ausführbare Dateien mit fester Adresse, PIEs und Shared Libraries neu auf. R5900-Dateien der PlayStation 2 (EABI, n32 und o32) werden mit ihrem Integer-Kern, den Multiplikationen der Emotion Engine und ihren 128-Bit-Lade- und Speicherbefehlen dekompiliert. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, ESP-App-Image | Experimentell. ELF unterstützt Little-Endian-RV32 (ILP32, ILP32D) und -RV64 (LP64, LP64D) mit den Erweiterungen M, A, C und ausgewählten Zba-, Zbb-, Zbs-, Zbkb-, Zcb-, Zicond-, Zicntr-, Zihpm- und Zicsr-Funktionen. Gelinkte EFI-Images für RV32 und RV64 verwenden das Integer-ABI mit M, A, C und Zicsr. App-Images für ESP32-C2, ESP32-C3, ESP32-C6 und ESP32-H2 werden als RV32IMC oder RV32IMAC unter dem Integer-ABI geladen. | [RISC-V und PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF | Experimentell. PPC32 System V und PPC64 ELFv1 / ELFv2, Big- und Little-Endian: eine skalare Ganzzahl-Teilmenge, POWER10-Präfixinstruktionen und ein Teil von VMX. | [RISC-V und PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF, Wii-U-Modul | Experimentell. PPC32 System V und PPC64 ELFv1 / ELFv2, Big- und Little-Endian: eine skalare Ganzzahl-Teilmenge, POWER10-Präfixinstruktionen und ein Teil von VMX. Programme und Bibliotheken der Wii U (RPX, RPL) werden als PPC32 geladen. | [RISC-V und PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Experimentell. SPARC32 (V8, V8+) und SPARC64 (V9), Big-Endian: eine Ganzzahl-Teilmenge mit Delay-Slots, Registerfenstern, PLT-Importen und positionsunabhängigem GCC-Code. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP-App-Image | Experimentell. Little-Endian-Code für ESP32 und ESP8266 unter dem Fenster- und dem CALL0-ABI sowie App-Images für ESP32, ESP32-S2 und ESP32-S3: Registerfenster, Literal-Pools, Zero-Overhead-Schleifen, Gleitkomma einfacher Genauigkeit, atomare Operationen und die eigenen Register des Prozessors. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Experimentell. Ausführbare Dateien für 8-Bit-AVR-Mikrocontroller der Kerne avr2 bis avr6, wie avr-gcc und Clang sie linken: 16-Bit-Operationen auf Registerpaaren, der Stack-Frame, Flags, Skip-Befehle und der Programmspeicher. | [AVR](../avr.md) |

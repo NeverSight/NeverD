@@ -18549,10 +18549,10 @@ registers it passes (Win64's 32 bytes, O32's 16, the 64-bit PowerPC header
 and the words that mirror the registers) and, on x86-64, the address the
 call returns to. A model lists them by the conventions the image is read
 under (`BinaryImage::abiFormat`), so a raw image whose loader gives it the
-ELF conventions, as an ESP app image or a PS-X EXE, lists them as an ELF
-file does. The outgoing words lie in room the caller's frame keeps for
-them, as likely its lowest locals, so a call lists only the words its callee
-is known to take: those of a routine the Windows headers declare
+ELF conventions, as an ESP app image, a PS-X EXE or a Wii U module, lists
+them as an ELF file does. The outgoing words lie in room the caller's frame
+keeps for them, as likely its lowest locals, so a call lists only the words
+its callee is known to take: those of a routine the Windows headers declare
 (`WindowsKernelRoutines.inc`, and for a Windows program's imports
 `WindowsUserRoutines.inc`), of a C library routine whose counts say which
 words, and of a function of the image, which takes a word it reads before it
@@ -27339,6 +27339,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | PlayStation disc image (ISO 9660) | `lib/loader/ISO`, `lib/loader/PSX` | none |
 | Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
 | Image4 container (IMG4, IM4P) | `lib/loader/Apple`, `lib/loader/MachO` | none |
+| Wii U module (RPX, RPL) | `lib/loader/RPX` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 A hybrid PE image, ARM64EC or ARM64X, loads as AArch64 code
@@ -27478,6 +27479,56 @@ run of data sectors to copy, for the loaders and the inspector alike. The
 walk lists no directory twice and none past the path limit, and a
 directory it cannot read is a problem of the listing, not its end.
 
+A Wii U program (RPX) or library (RPL) is a big-endian PowerPC ELF file of
+the console's own ABI (`EI_OSABI` 0xCA) and of a type ELF leaves to operating
+systems, without program headers and with its sections held as zlib streams.
+It has a loader of its own, `RPXLoader`. The file header alone decides
+between that one and the ELF loader (`rpx::hasRPXHeader`), which knows none
+of the module's rules and keeps its own for every other file, one with only
+the ABI or only the type among them.
+
+`rpx::readRPX` asks of the file what the console's loader does: every
+record, offset, size and index lies where it can, and the last two sections
+are the checksums and the record of how to load the module. A section
+expands to the size it states, by all of its stream and nothing more. A size
+no stream of that length can expand to is refused before room is made for
+it (`limits::loader::kMaxDeflateExpansion`), as is all that takes the module
+past the memory it may hold (`kMaxRPXModuleBytes`): expanded sections,
+sections without bytes, names and records alike. What the console's loader
+passes over, as a symbol whose name is not in the file, is a diagnostic. So
+is a section whose bytes differ from the file's checksum of it, which loads
+as it is.
+
+`RPXLoader` puts each section at its address and applies the relocations the
+file keeps for every address in it. A compressed section is initialized to
+its expanded size and has no offset in the file, so that no byte of a stream
+passes for one of the section's (`BinaryImage::vaToFileOffset`). A
+relocation of a type only the system can apply, as the number it gives the
+module with some thread-local storage, or one no tool documents leaves the
+word as the file has it. A diagnostic names the type, and an instruction
+with such a word is one of `BinaryImage::UnappliedCodeRelocations`: only
+its function is refused. Relocations against the high half of an address
+say which address it is (`BinaryImage::InstructionPageAddressFragments`), so
+the pair of instructions that makes one is an address, not a number that may
+be one. The image does not list the relocations: a reader of
+`BinaryImage::Relocations` may take an addend for an address, and here it
+counts from a symbol. The byte patches read them from the file, for the
+sections it holds as they are in memory, and refuse a patch over one
+(`patch::InputFile::unrecordedFieldIn`): the console writes that field when it
+loads the module.
+
+Each function and variable another module defines has a place behind the code
+(`object_externs::layoutExterns`), so that branches reach it, and
+`Import::Module` is the library that its section names. A branch that does
+not reach its target goes through a jump of four instructions behind the
+code or before it, as the console's loader writes one; those are the section
+`trampolines`. Such a jump to an import is that import
+(`BinaryImage::recordImportStub`), and so is one the linker wrote. A weak
+symbol that no module defines is zero, which code asks for before it
+branches there: only the branches name the routine, at a place of its own.
+The console maps every data section for writing, and modules mark them all
+so; the loader goes by the names the ELF convention keeps for constants.
+
 An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
 or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each
 segment at the address its header names, as code where the chip's
@@ -27553,12 +27604,13 @@ gawk defines in its own copy of the library: typed `int64_t` beside
 
 `ObjectExterns` also records each undefined callable identity in
 `BinaryImage::ObjectExternFunctionEntries`. CFG recovery uses that provenance
-for direct external tail calls in relocatable objects without admitting the
-extern storage as executable code. An IAT address or function symbol alone
-does not grant this exception. A conditional branch there is the same tail
-call on its taken path, modelled as a `CALL` and `RETURN` at the callee's
-identity. That stub is in the instruction set of the branch: an AArch32
-callee with no bytes states none of its own.
+for direct external tail calls in relocatable objects, and in modules whose
+system relocates such a branch as it loads them (a Wii U RPX or RPL), without
+admitting the extern storage as executable code. An IAT address or function
+symbol alone does not grant this exception. A conditional branch there is the
+same tail call on its taken path, modelled as a `CALL` and `RETURN` at the
+callee's identity. That stub is in the instruction set of the branch: an
+AArch32 callee with no bytes states none of its own.
 
 <a id="support-and-test-depth"></a>
 
