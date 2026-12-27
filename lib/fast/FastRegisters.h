@@ -460,6 +460,12 @@ struct RegisterModel {
   /// conversions name another number of floating arguments is not the one
   /// the call passes.
   uint32_t FloatArgumentCount = UINT32_MAX;
+  /// A function that reads every floating argument register keeps them all
+  /// for a variable argument list, whose floating arguments are passed there,
+  /// as System V passes them on x86-64 and 32-bit PowerPC, and AAPCS64. Where
+  /// the convention passes them in integer registers, such a function takes
+  /// that many floating arguments.
+  bool ListsUseFloatRegisters = false;
   /// The code keeps constants among its instructions and reads them by
   /// their address: such a read, of bytes the image never changes, is the
   /// bytes.

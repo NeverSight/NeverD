@@ -1771,7 +1771,7 @@ bool Worker::savesArguments(unsigned &Named) const {
     --Named;
   const bool SavesIntegers = Named != Cells.size() && KeepsStackArguments;
   const bool SavesFloats =
-      Registers.positionalFloats() &&
+      Registers.ListsUseFloatRegisters && Registers.positionalFloats() &&
       Flow.parameters(Graph).Floats >= Registers.positionalFloats();
   if (!SavesIntegers && SavesFloats) {
     // Every floating cell is read: the integer ones past the last one

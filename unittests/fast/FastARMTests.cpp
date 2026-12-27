@@ -428,6 +428,22 @@ TEST(FastARM, LeavesOutThePaddingBeforeANamedArgumentOfTwoRegisters) {
       << Caller;
 }
 
+// AAPCS passes the floating arguments of a variable argument list in the
+// integer registers: a function that reads all eight floating argument
+// registers takes eight arguments, and none of them is such a list's.
+//
+//   sums: vadd.f64 d0, d0, d1; ... vadd.f64 d0, d0, d7; bx lr
+TEST(FastARM, AFunctionThatReadsEveryFloatingArgumentHasNoVariableList) {
+  const std::string Function = functionText(
+      fasttest::decompile(
+          armWordsImage({0xee300b01, 0xee300b02, 0xee300b03, 0xee300b04,
+                         0xee300b05, 0xee300b06, 0xee300b07, 0xe12fff1e}),
+          {{0x401000, "sums"}}),
+      "sums");
+  EXPECT_EQ(Function.find("..."), std::string::npos) << Function;
+  EXPECT_NE(Function.find("s14_0)"), std::string::npos) << Function;
+}
+
 // A shift by a register shifts by its low byte, which may be the width or
 // more; C leaves that undefined.
 TEST(FastARM, TestsAShiftCountThatMayReachTheWidth) {

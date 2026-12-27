@@ -89,6 +89,10 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
   // and starts at an even one, named or not.
   Model.PadsArgumentPairs = Width == 4;
   Model.PadsNamedArgumentPairs = Width == 4;
+  // It passes the floating arguments of a variable argument list in the
+  // floating registers, and says so in a bit of the condition register; the
+  // 64-bit conventions pass them in the integer ones.
+  Model.ListsUseFloatRegisters = Width == 4;
   // Position-independent code of the 32-bit convention keeps the address
   // of its table of addresses in r30, made from its own address and a
   // word among the code, and calls imports through linkage code that

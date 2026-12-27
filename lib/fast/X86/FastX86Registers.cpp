@@ -178,6 +178,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   // passes them in.
   if (Wide && !Model.CallerHomesArguments) {
     Model.FormatArguments = true;
+    Model.ListsUseFloatRegisters = true;
     Model.FloatArgumentCount = Model.IntegerResult;
   }
   // A callee gives back the control word as it found it.
