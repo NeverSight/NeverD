@@ -33,6 +33,7 @@
 #include "neverd/loader/Loader.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/PointerRelocation.h"
+#include "neverd/support/AppleCompression.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/Parallel.h"
@@ -1246,12 +1247,12 @@ int64_t originLocalOffset(unsigned Unit) {
 /// DW_AT_specification of its declaration.  Only the declarations hold types.
 /// Of several \p Units, unit I holds the copy entered at 0x1000 + 16 * I,
 /// whose local originLocalName(I) lies at originLocalOffset(I).  Each unit
-/// ends with \p Padding empty bytes.
-std::vector<uint8_t>
-makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
-                          unsigned RegisterLocal = 0,
-                          unsigned ParameterType = 0, uint8_t PointerBytes = 8,
-                          unsigned Units = 1, size_t Padding = 0) {
+/// ends with \p Padding empty bytes and, with \p TypeUnits, is followed by one
+/// that DWARF 5 describes a type in.
+std::vector<uint8_t> makeELFDWARFOriginFixture(
+    std::optional<bool> ConflictingGlobals = {}, unsigned RegisterLocal = 0,
+    unsigned ParameterType = 0, uint8_t PointerBytes = 8, unsigned Units = 1,
+    size_t Padding = 0, bool TypeUnits = false) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev;
   const auto declare =
@@ -1303,6 +1304,7 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
       {{DW_AT_specification, DW_FORM_ref4}, {DW_AT_location, DW_FORM_exprloc}});
   declare(13, DW_TAG_lexical_block, true,
           {{DW_AT_low_pc, DW_FORM_addr}, {DW_AT_high_pc, DW_FORM_data4}});
+  declare(14, DW_TAG_type_unit, false, {});
   appendULEB(Abbrev, 0);
 
   std::vector<uint8_t> Info;
@@ -1422,6 +1424,18 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
       Info[LocalOffsetAt] = static_cast<uint8_t>(originLocalOffset(I)) & 0x7f;
     }
     All.insert(All.end(), Info.begin(), Info.end());
+    if (!TypeUnits)
+      continue;
+    // The header, whose type offset names the unit's only DIE after it.
+    constexpr uint32_t HeaderBytes = 24;
+    appendU32LE(All, HeaderBytes + 1 - 4);
+    appendU16LE(All, 5);
+    All.push_back(DW_UT_type);
+    All.push_back(8);
+    appendU32LE(All, 0);
+    appendU64LE(All, I + 1);
+    appendU32LE(All, HeaderBytes);
+    appendULEB(All, 14);
   }
   return makeELFWithDWARF(Abbrev, All);
 }
@@ -3694,6 +3708,40 @@ TEST(DWARFParallelLoad, DuplicateDIEsAcrossWorkersCannotAuthenticateAType) {
   }
 }
 
+// The units of a large file are read through one reader after another, and the
+// type units that DWARF 5 keeps among them are none of its compile units.
+TEST(DWARFParallelLoad, ReadersInTurnReadEveryUnitOnce) {
+  constexpr unsigned Units = 48;
+  // A reader is through with its share after a few units.
+  constexpr size_t Padding = limits::debug::kDWARFLoadBatchBytes / 4;
+  const unsigned Saved = workerThreadOverride().load();
+  llvm::scope_exit Restore([&] { setWorkerThreadCount(Saved); });
+  for (const bool TypeUnits : {false, true}) {
+    SCOPED_TRACE(TypeUnits);
+    ScratchDir Dir;
+    const auto Bytes =
+        makeELFDWARFOriginFixture({}, 0, 0, 8, Units, Padding, TypeUnits);
+    const auto Path = Dir.writeBytes("large.elf", Bytes);
+    for (const unsigned Workers : {1u, 4u}) {
+      SCOPED_TRACE(Workers);
+      setWorkerThreadCount(Workers);
+      const auto Context = DWARFDebugContext::load(
+          Path, BinaryFormat::ELF, DWARFLoadTrust::InImage, Bytes);
+      ASSERT_TRUE(Context && Context->hasInfo());
+      const auto Functions = Context->allFunctions();
+      ASSERT_EQ(Functions.size(), Units);
+      EXPECT_EQ(Context->allDataObjects().size(), Units);
+      for (unsigned I = 0; I < Units; ++I) {
+        EXPECT_EQ(Functions[I].Addr, 0x1000u + 16 * I);
+        EXPECT_EQ(Functions[I].Params.size(), 1u);
+        const auto Local =
+            Context->resolveVariable(Functions[I].Addr, originLocalOffset(I));
+        EXPECT_TRUE(Local && Local->Name == originLocalName(I));
+      }
+    }
+  }
+}
+
 /// A function a compiler made of
 /// `int show(int item, int unused, int text, int mode)`.
 struct ShowCopy {
@@ -3707,12 +3755,13 @@ struct ShowCopy {
 /// An image of \p Copies, each in a unit of its own that holds the declared
 /// function too, as its abstract instance with \p DeclaredConvention.  Copy I
 /// is entered at 0x1000 + 16 * I, or in \p Relocatable objects at the start
-/// of the section `.text.I`, and is I + 1 bytes long.  Each unit ends with
-/// \p Padding empty bytes.
+/// of the section `.text.I`, and is I + 1 bytes long.  Each unit is in
+/// \p Language and ends with \p Padding empty bytes.
 std::vector<uint8_t> makeELFDWARFCopiesFixture(
     const std::vector<ShowCopy> &Copies,
     uint8_t DeclaredConvention = llvm::dwarf::DW_CC_normal,
-    bool Relocatable = false, size_t Padding = 0) {
+    bool Relocatable = false, size_t Padding = 0,
+    uint16_t Language = llvm::dwarf::DW_LANG_C99) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev, Info;
   const auto declare =
@@ -3764,7 +3813,7 @@ std::vector<uint8_t> makeELFDWARFCopiesFixture(
     appendU32LE(Info, 0);
     Info.push_back(8);
     appendULEB(Info, 1);
-    appendU16LE(Info, DW_LANG_C99);
+    appendU16LE(Info, Language);
     const uint32_t Int = here();
     appendULEB(Info, 2);
     name("int");
@@ -3929,6 +3978,22 @@ TEST(DWARFChangedCopies, AConventionOfItsOwnSaysSo) {
     ASSERT_EQ(Functions.size(), 2u);
     EXPECT_EQ(Functions[0].takesParamsInOrder(), Declared == DW_CC_normal);
     EXPECT_FALSE(Functions[1].takesParamsInOrder());
+  }
+}
+
+// A language this LLVM has no name for says nothing about conventions, and
+// what the DIEs say of the functions is read all the same.
+TEST(DWARFChangedCopies, AnUnknownLanguageHasNoKnownConvention) {
+  for (const uint16_t Language :
+       {uint16_t(llvm::dwarf::DW_LANG_C99), uint16_t(0x7ffe)}) {
+    SCOPED_TRACE(Language);
+    const auto Functions = loadCopies(makeELFDWARFCopiesFixture(
+        {{}}, llvm::dwarf::DW_CC_normal, false, 0, Language));
+    ASSERT_EQ(Functions.size(), 1u);
+    EXPECT_EQ(Functions[0].PlatformConvention,
+              Language == llvm::dwarf::DW_LANG_C99);
+    EXPECT_EQ(Functions[0].Name, "show");
+    EXPECT_EQ(Functions[0].Params.size(), 4u);
   }
 }
 
@@ -4545,7 +4610,7 @@ TEST(LoadDebugInfoTest, CompressedDWARFSectionsReadExpanded) {
       fixtureBytes(companionFixture("companion-zlib.debug"));
   const auto Expanded = expandCompressedSections(llvm::toStringRef(Compressed));
   ASSERT_TRUE(Expanded);
-  EXPECT_GT(Expanded->getBufferSize(), Compressed.size());
+  EXPECT_GT(Expanded->bytes().size(), Compressed.size());
   const std::vector<uint8_t> Plain =
       fixtureBytes(companionFixture("companion.so.debug"));
   EXPECT_FALSE(expandCompressedSections(llvm::toStringRef(Plain)));
@@ -4564,6 +4629,79 @@ TEST(LoadDebugInfoTest, CompressedDWARFSectionsReadExpanded) {
       std::any_of(Functions.begin(), Functions.end(), [](const FunctionSym &F) {
         return F.Name == "also_named_by_dwarf";
       }));
+}
+
+/// The ELF file \p File with its section \p Name compressed as zlib leaves
+/// bytes it cannot shorten, in one stored block.
+std::vector<uint8_t> withStoredSection(std::vector<uint8_t> File,
+                                       llvm::StringRef Name) {
+  using ELF = llvm::object::ELF64LE;
+  const auto Read = llvm::cantFail(
+      llvm::object::ELFFile<ELF>::create(llvm::toStringRef(File)));
+  const auto Sections = llvm::cantFail(Read.sections());
+  for (size_t Index = 0; Index < Sections.size(); ++Index) {
+    ELF::Shdr Header = Sections[Index];
+    if (llvm::cantFail(Read.getSectionName(Header)) != Name)
+      continue;
+    const std::vector<uint8_t> Plain =
+        llvm::cantFail(Read.getSectionContents(Header)).vec();
+    const size_t HeaderAt =
+        Read.getHeader().e_shoff + Index * sizeof(ELF::Shdr);
+    File.resize(llvm::alignTo(File.size(), alignof(uint64_t)));
+    ELF::Chdr Compression{};
+    Compression.ch_type = llvm::ELF::ELFCOMPRESS_ZLIB;
+    Compression.ch_size = Plain.size();
+    Compression.ch_addralign = 1;
+    Header.sh_offset = File.size();
+    Header.sh_flags = Header.sh_flags | llvm::ELF::SHF_COMPRESSED;
+    const auto *At = reinterpret_cast<const uint8_t *>(&Compression);
+    File.insert(File.end(), At, At + sizeof(Compression));
+    File.insert(File.end(), {0x78, 0x01, 0x01});
+    appendU16LE(File, static_cast<uint16_t>(Plain.size()));
+    appendU16LE(File, static_cast<uint16_t>(~Plain.size()));
+    File.insert(File.end(), Plain.begin(), Plain.end());
+    const uint32_t Sum = compression::adler32(Plain);
+    for (const int Shift : {24, 16, 8, 0})
+      File.push_back(static_cast<uint8_t>(Sum >> Shift));
+    Header.sh_size = File.size() - Header.sh_offset;
+    std::memcpy(File.data() + HeaderAt, &Header, sizeof(Header));
+    return File;
+  }
+  ADD_FAILURE() << "no section " << Name.str();
+  return File;
+}
+
+// Loading reads no line table, so a compressed one stays so until a source
+// line is asked for.  One that is broken costs the lines and nothing else.
+TEST(LoadDebugInfoTest, CompressedLineTablesAreExpandedWhenALineIsRead) {
+  const std::vector<uint8_t> Plain =
+      fixtureBytes(companionFixture("companion.so.debug"));
+  const std::vector<uint8_t> Stored = withStoredSection(Plain, ".debug_line");
+  std::vector<uint8_t> Broken = Stored;
+  Broken.back() ^= 1;
+  ScratchDir Dir;
+  const auto read = [&](llvm::StringRef Name,
+                        const std::vector<uint8_t> &Bytes) {
+    return DWARFDebugContext::load(Dir.writeBytes(Name.str(), Bytes),
+                                   BinaryFormat::ELF, DWARFLoadTrust::InImage,
+                                   Bytes);
+  };
+  const auto FromPlain = read("plain.debug", Plain);
+  const auto FromStored = read("stored.debug", Stored);
+  const auto FromBroken = read("broken.debug", Broken);
+  const auto Functions = FromPlain->allFunctions();
+  ASSERT_FALSE(Functions.empty());
+  EXPECT_EQ(FromStored->allFunctions().size(), Functions.size());
+  EXPECT_EQ(FromBroken->allFunctions().size(), Functions.size());
+  for (const FunctionSym &Function : Functions) {
+    const auto Line = FromPlain->sourceLocation(Function.Addr);
+    ASSERT_TRUE(Line);
+    const auto Same = FromStored->sourceLocation(Function.Addr);
+    ASSERT_TRUE(Same);
+    EXPECT_EQ(Same->File, Line->File);
+    EXPECT_EQ(Same->Line, Line->Line);
+    EXPECT_FALSE(FromBroken->sourceLocation(Function.Addr));
+  }
 }
 
 TEST(LoadDebugInfoTest, CompressedDWARFExpansionBoundsAlignmentPadding) {

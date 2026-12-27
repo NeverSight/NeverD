@@ -8844,6 +8844,13 @@ refused when named unless it is taken unchecked.
 fixtures `unittests/debug/fixtures/Makefile` rebuilds;
 `LoadDebugInfoTest.ANamedDWARFFile*` refuses another build's or machine's file
 and `CompressedDWARFSectionsReadExpanded` reads zlib-compressed sections.
+`CompressedLineTablesAreExpandedWhenALineIsRead` compresses only a line table:
+the lines are those of the plain file, and a broken stream costs the lines
+alone. `DWARFParallelLoad.ReadersInTurnReadEveryUnitOnce` loads a file large
+enough for several readers in turn, on one and on four threads, with and without
+DWARF 5 type units among its compile units.
+`DWARFChangedCopies.AnUnknownLanguageHasNoKnownConvention` gives a unit a
+language code LLVM does not know.
 `SessionCAPITest.DebugFilesLoadedAfterTheImage*` is the workbench flow: the
 open loads the MAP, and a PDB loaded afterwards replaces its names.
 `NeverDWorkerMapReference` runs the MAP and DWARF worker operations against the

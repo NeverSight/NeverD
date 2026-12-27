@@ -4991,7 +4991,19 @@ lack the decompressors. It lays all sections out first and expands each into
 its place of the one copy it makes: zlib streams through `NeverDCompression`,
 large files on several threads. Loading reads the line tables of Go units
 alone, whose files tell a function of the register ABI from an assembly
-routine; any other is read when a line is asked for.
+routine; any other is read when a line is asked for. So `.debug_line` and
+`.debug_aranges` only get their places in the copy: `ExpandedObject::expandLines`
+expands them for the first Go unit, source line or whole-unit type import.
+
+An LLVM `DWARFContext` keeps the DIEs and the abbreviations of every unit it has
+parsed, several times the bytes they come from, and loading copies what it needs
+of a unit. It therefore goes on with a fresh context, in the memory the last one
+gave back, after `kDWARFLoadBatchBytes` of `.debug_info`, or after a
+`kDWARFLoadBatches`-th of a large file's. A relocatable object, whose
+relocations each context reads, and a file that stays compressed, which each
+expands, keep the one. The walk over a unit leaves out what declares neither
+functions nor objects: the members of arrays, enumerations and function types,
+and those of C's records.
 
 A DWARF subprogram in parts, as GCC's hot/cold partitioning emits one, lists
 them in `DW_AT_ranges` with the part it is entered at first and states its

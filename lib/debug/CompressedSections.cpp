@@ -33,15 +33,6 @@ namespace neverd {
 
 namespace {
 
-/// A compressed section: how it is compressed, its bytes in the file and the
-/// place in the copy that they expand into.
-struct CompressedSection {
-  uint32_t Type;
-  llvm::ArrayRef<uint8_t> Payload;
-  uint64_t At;
-  uint64_t Size;
-};
-
 /// Expand \p Section into \p Out, which holds the size its compression header
 /// states.
 bool expandPayload(const CompressedSection &Section, uint8_t *Out) {
@@ -88,9 +79,15 @@ bool expandAll(llvm::ArrayRef<CompressedSection> Sections, uint8_t *Out) {
   return Expanded.load(std::memory_order_relaxed);
 }
 
+/// Whether only ExpandedObject::expandLines() expands the section \p Name.
+bool isLineSection(llvm::StringRef Name) {
+  return Name == ".debug_line" || Name == ".debug_aranges";
+}
+
 template <typename ELFT>
-std::unique_ptr<llvm::MemoryBuffer> expand(llvm::StringRef Bytes) {
+std::unique_ptr<ExpandedObject> expand(llvm::StringRef Bytes) {
   using Elf_Shdr = typename ELFT::Shdr;
+  using Elf_Phdr = typename ELFT::Phdr;
   using Elf_Chdr = typename ELFT::Chdr;
   auto File = llvm::object::ELFFile<ELFT>::create(Bytes);
   if (!File) {
@@ -104,15 +101,20 @@ std::unique_ptr<llvm::MemoryBuffer> expand(llvm::StringRef Bytes) {
   }
   // Where each section goes, before the first is expanded: the copy is made
   // once, as large as it gets.
-  std::vector<CompressedSection> Compressed;
+  std::vector<CompressedSection> Compressed, Lines;
   std::vector<std::pair<uint64_t, Elf_Shdr>> Headers;
+  // The rest of what the file's headers name, which the copy holds in place.
+  std::vector<llvm::StringRef> Plain;
   uint64_t End = Bytes.size();
   uint64_t Budget = limits::kMaxExpandedDebugSections;
   for (size_t Index = 0; Index < Sections->size(); ++Index) {
     const Elf_Shdr &Section = (*Sections)[Index];
-    if (!(Section.sh_flags & llvm::ELF::SHF_COMPRESSED) ||
-        Section.sh_type == llvm::ELF::SHT_NOBITS)
+    if (Section.sh_type == llvm::ELF::SHT_NOBITS)
       continue;
+    if (!(Section.sh_flags & llvm::ELF::SHF_COMPRESSED)) {
+      Plain.push_back(Bytes.substr(Section.sh_offset, Section.sh_size));
+      continue;
+    }
     auto Contents = File->getSectionContents(Section);
     if (!Contents) {
       llvm::consumeError(Contents.takeError());
@@ -130,8 +132,14 @@ std::unique_ptr<llvm::MemoryBuffer> expand(llvm::StringRef Bytes) {
       return nullptr;
     Budget -= At - End + Size;
     End = At + Size;
-    Compressed.push_back(
-        {Header.ch_type, Contents->drop_front(sizeof(Header)), At, Size});
+    auto Name = File->getSectionName(Section);
+    if (!Name) {
+      llvm::consumeError(Name.takeError());
+      return nullptr;
+    }
+    (isLineSection(*Name) ? Lines : Compressed)
+        .push_back(
+            {Header.ch_type, Contents->drop_front(sizeof(Header)), At, Size});
     Elf_Shdr Patched = Section;
     Patched.sh_offset = At;
     Patched.sh_size = Size;
@@ -140,30 +148,43 @@ std::unique_ptr<llvm::MemoryBuffer> expand(llvm::StringRef Bytes) {
     Headers.emplace_back(File->getHeader().e_shoff + Index * sizeof(Elf_Shdr),
                          Patched);
   }
-  if (Compressed.empty() || End > std::numeric_limits<size_t>::max())
+  if (Headers.empty() || End > std::numeric_limits<size_t>::max())
     return nullptr;
   auto Out = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(
       static_cast<size_t>(End));
   if (!Out)
     return nullptr;
   auto *Copy = reinterpret_cast<uint8_t *>(Out->getBufferStart());
-  std::memcpy(Copy, Bytes.data(), Bytes.size());
-  uint64_t Filled = Bytes.size();
-  for (const CompressedSection &Section : Compressed) {
-    std::memset(Copy + Filled, 0, Section.At - Filled);
-    Filled = Section.At + Section.Size;
-  }
-  // The header table lies inside the copied bytes, at its original place.
+  const typename ELFT::Ehdr &Ehdr = File->getHeader();
+  Plain.push_back(Bytes.take_front(sizeof(Ehdr)));
+  Plain.push_back(
+      Bytes.substr(Ehdr.e_phoff, uint64_t(Ehdr.e_phnum) * sizeof(Elf_Phdr)));
+  Plain.push_back(
+      Bytes.substr(Ehdr.e_shoff, Sections->size() * sizeof(Elf_Shdr)));
+  for (llvm::StringRef Part : Plain)
+    if (!Part.empty())
+      std::memcpy(Copy + (Part.data() - Bytes.data()), Part.data(),
+                  Part.size());
+  // The header table keeps its place.
   for (const auto &[At, Header] : Headers)
     std::memcpy(Copy + At, &Header, sizeof(Header));
   if (!expandAll(Compressed, Copy))
     return nullptr;
-  return Out;
+  return std::make_unique<ExpandedObject>(std::move(Out), std::move(Lines));
 }
 
 } // namespace
 
-std::unique_ptr<llvm::MemoryBuffer>
+void ExpandedObject::expandLines() const {
+  std::call_once(LinesExpanded, [&] {
+    auto *Bytes = reinterpret_cast<uint8_t *>(Copy->getBufferStart());
+    for (const CompressedSection &Section : Lines)
+      if (!expandPayload(Section, Bytes + Section.At))
+        std::memset(Bytes + Section.At, 0, static_cast<size_t>(Section.Size));
+  });
+}
+
+std::unique_ptr<ExpandedObject>
 expandCompressedSections(llvm::StringRef Bytes) {
   if (Bytes.size() < llvm::ELF::EI_NIDENT ||
       !Bytes.starts_with(llvm::ELF::ElfMagic))
