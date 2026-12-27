@@ -1053,7 +1053,7 @@ FunctionPrinter::Shown FunctionPrinter::operand(Value V, unsigned Parent,
       Node.Kind == ValueKind::Operation && Node.Opcode == NdOp::SUBBYTES &&
       Values.constantBits(Node.B) == 0 &&
       (Node.Size == 1 || Node.Size == 2 || Node.Size == 4 || Node.Size == 8)) {
-    const Shown T = value(Node.A, PrecUnary);
+    const Shown T = value(Node.A, PrecUnary, lowWanted(Node.Size));
     return cast(At, Out->size(), Node.Size, true, T);
   }
   return fit(At, Node.Size, N, value(V, Parent));
@@ -1080,8 +1080,12 @@ FunctionPrinter::Shown FunctionPrinter::arithmetic(
   if (Wrapped)
     Out->push_back('(');
   const size_t AtL = Out->size();
-  Shown TL =
-      Bare != NoValue && L == Bare ? value(L, Prec) : numberOperand(L, Prec);
+  // Of operands wider than what is wanted no more is, either.
+  const auto Wanted = [&](Value X) {
+    return Values.node(X).Size > Size ? Size : 0u;
+  };
+  Shown TL = Bare != NoValue && L == Bare ? value(L, Prec)
+                                          : numberOperand(L, Prec, Wanted(L));
   const size_t EndL = Out->size();
   Out->push_back(' ');
   Out->append(Operator);
@@ -1090,7 +1094,7 @@ FunctionPrinter::Shown FunctionPrinter::arithmetic(
   Shown TR;
   if (R != NoValue) {
     TR = Bare != NoValue && R == Bare ? value(R, Prec + 1)
-                                      : numberOperand(R, Prec + 1);
+                                      : numberOperand(R, Prec + 1, Wanted(R));
   } else if (Address) {
     address(Literal, /*Whole=*/false);
     TR = typed(Registers.AddressBytes, PrecUnary);
@@ -1545,13 +1549,14 @@ bool FunctionPrinter::pointerLoad(Value V, Pointee To) {
   return true;
 }
 
-FunctionPrinter::Shown FunctionPrinter::numberOperand(Value V, unsigned Prec) {
+FunctionPrinter::Shown FunctionPrinter::numberOperand(Value V, unsigned Prec,
+                                                      unsigned Low) {
   // A pointer of C, as the machine computes on it: a number as wide as an
   // address. C moves a pointer to a slot wider than a byte by whole slots
   // and takes no bits of a pointer, and a pointer moved as the machine's
   // address would not wrap where the machine's does.
   if (!pointerText(V))
-    return value(V, Prec);
+    return value(V, Prec, Low);
   if (!Values.isStack(V)) {
     Out->push_back('(');
     type(Registers.AddressBytes);
@@ -1573,7 +1578,8 @@ FunctionPrinter::Shown FunctionPrinter::numberOperand(Value V, unsigned Prec) {
   return typed(Registers.AddressBytes, PrecUnary);
 }
 
-FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
+FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent,
+                                              unsigned Low) {
   // With the stack protector left out the guard is intact: the kept copy
   // and the guard do not differ.
   if (Protected && Touches[V] == IntactZero)
@@ -1609,10 +1615,11 @@ FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
       cellName(Register->second - 1);
       return typed(Registers.cellBytes(Register->second - 1), PrecPrimary);
     }
-  return body(V, Parent);
+  return body(V, Parent, Low);
 }
 
-FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
+FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
+                                             unsigned Low) {
   const ValueNode &N = Values.node(V);
   switch (N.Kind) {
   case ValueKind::None:
@@ -1784,12 +1791,20 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     T.Literal = false;
     return T;
   };
+  // The low bytes of arithmetic come of the low bytes of its operands: where
+  // no more are wanted, C computes it in no wider a type. It shifts by less
+  // than that type's width only.
+  const bool Cut =
+      Low && Low < N.Size && ValueGraph::lowOfLow(N.Opcode) &&
+      (N.Opcode != NdOp::INT_LEFT ||
+       (Values.isConstant(N.B) && Values.constantBits(N.B) < Low * 8u));
+  const unsigned Size = Cut ? Low : N.Size;
   // What C makes of an operation computed in the type \p T of a value of
   // the operation's width.
   auto Computed = [&](Shown T) {
-    T.Ext = T.Bytes > N.Size ? Extension::Dirty
-            : T.Signed       ? Extension::Sign
-                             : Extension::Zero;
+    T.Ext = T.Bytes > Size ? Extension::Dirty
+            : T.Signed     ? Extension::Sign
+                           : Extension::Zero;
     return T;
   };
   // The two operands of an operation that gives the same either way round,
@@ -1821,7 +1836,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     return readBefore(N.B, N.A) ? std::pair<Value, Value>{N.B, N.A}
                                 : std::pair<Value, Value>{N.A, N.B};
   };
-  const unsigned Natural = naturalBytes(N.Size);
+  const unsigned Natural = naturalBytes(Size);
   // C leaves a shift by the width it computes in, or by more, undefined,
   // where the operation leaves nothing of the value, or only its sign.
   // Below that width the two agree, also for a value narrower than C
@@ -1873,30 +1888,30 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
                            N.Size == Registers.AddressBytes;
       if (Signed < 0 || Address)
         return arithmetic(
-            "-", PrecAdditive, N.A, NoValue, Parent, N.Size, NdOp::INT_SUB,
+            "-", PrecAdditive, N.A, NoValue, Parent, Size, NdOp::INT_SUB,
             uint64_t(0) - static_cast<uint64_t>(Signed), Address, Bare);
     }
     const auto [L, R] = Ordered();
-    return arithmetic("+", PrecAdditive, L, R, Parent, N.Size, N.Opcode, 0,
+    return arithmetic("+", PrecAdditive, L, R, Parent, Size, N.Opcode, 0,
                       /*Address=*/false, Bare);
   }
   case NdOp::INT_SUB:
-    return arithmetic("-", PrecAdditive, N.A, N.B, Parent, N.Size, N.Opcode);
+    return arithmetic("-", PrecAdditive, N.A, N.B, Parent, Size, N.Opcode);
   case NdOp::INT_MULT: {
     const auto [L, R] = Ordered();
-    return arithmetic("*", PrecMultiplicative, L, R, Parent, N.Size, N.Opcode);
+    return arithmetic("*", PrecMultiplicative, L, R, Parent, Size, N.Opcode);
   }
   case NdOp::INT_AND: {
     const auto [L, R] = Ordered();
-    return arithmetic("&", PrecBitAnd, L, R, Parent, N.Size, N.Opcode);
+    return arithmetic("&", PrecBitAnd, L, R, Parent, Size, N.Opcode);
   }
   case NdOp::INT_OR: {
     const auto [L, R] = Ordered();
-    return arithmetic("|", PrecBitOr, L, R, Parent, N.Size, N.Opcode);
+    return arithmetic("|", PrecBitOr, L, R, Parent, Size, N.Opcode);
   }
   case NdOp::INT_XOR: {
     const auto [L, R] = Ordered();
-    return arithmetic("^", PrecBitXor, L, R, Parent, N.Size, N.Opcode);
+    return arithmetic("^", PrecBitXor, L, R, Parent, Size, N.Opcode);
   }
   case NdOp::INT_DIV:
   case NdOp::INT_REM:
@@ -1924,10 +1939,10 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(Prec);
     const bool Guarded = Tested();
     const size_t At = Out->size();
-    Shown T = numberOperand(N.A, PrecShift);
+    Shown T = numberOperand(N.A, PrecShift, Cut ? Size : 0);
     // C shifts in the left operand's type alone.
     if (T.Bytes < Natural)
-      T = cast(At, Out->size(), N.Size, false, T);
+      T = cast(At, Out->size(), Size, false, T);
     Out->append(" << ");
     operand(N.B, PrecShift + 1, Need::Zero);
     if (Guarded)
@@ -2067,9 +2082,9 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(PrecUnary);
     Out->push_back(N.Opcode == NdOp::INT_NEG2 ? '-' : '~');
     const size_t At = Out->size();
-    Shown T = numberOperand(N.A, PrecUnary);
+    Shown T = numberOperand(N.A, PrecUnary, Cut ? Size : 0);
     if (T.Bytes < Natural)
-      T = cast(At, Out->size(), N.Size, false, T);
+      T = cast(At, Out->size(), Size, false, T);
     return Close(Wrapped, PrecUnary, Computed(T));
   }
   case NdOp::INT_ZEXT:
@@ -2090,7 +2105,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
         return typed(N.Size, PrecPrimary);
       }
       const size_t At = Out->size();
-      const Shown T = value(N.A, Parent);
+      const Shown T = value(N.A, Parent, lowWanted(N.Size));
       // A text of this very width already is its own low bytes.
       if (N.Size >= 4 && T.Bytes == N.Size && T.Ext != Extension::Dirty)
         return T;
@@ -7395,30 +7410,32 @@ const LoopTest *FunctionPrinter::testAtTop(uint32_t Head,
            !(N.A < ParameterBytes.size() && ParameterBytes[N.A] &&
              Bytes > ParameterBytes[N.A]);
   };
-  llvm::SmallVector<Value, 16> Work{Known->Test};
+  // Each with how many of its low bytes the test takes.
+  llvm::SmallVector<std::pair<Value, unsigned>, 16> Work{
+      {Known->Test, Values.node(Known->Test).Size}};
   while (!Work.empty()) {
-    const ValueNode &N = Values.node(Work.pop_back_val());
+    const auto [V, Low] = Work.pop_back_val();
+    const ValueNode &N = Values.node(V);
     switch (N.Kind) {
     case ValueKind::Constant:
       break;
     case ValueKind::Entry:
-      if (!Reads(N, N.Size))
+      if (!Reads(N, Low))
         return nullptr;
       break;
-    case ValueKind::Operation:
-      if (const ValueNode &Whole = Values.node(N.A);
-          N.Opcode == NdOp::SUBBYTES && Whole.Kind == ValueKind::Entry &&
-          Values.asConstant(N.B) == std::optional<uint64_t>(0)) {
-        if (!Reads(Whole, N.Size))
-          return nullptr;
-        break;
-      }
-      Work.push_back(N.A);
-      if (N.B != NoValue)
-        Work.push_back(N.B);
-      if (N.C != NoValue)
-        Work.push_back(N.C);
+    case ValueKind::Operation: {
+      const bool Cuts = N.Opcode == NdOp::SUBBYTES &&
+                        Values.asConstant(N.B) == std::optional<uint64_t>(0);
+      const bool Sum = Low < N.Size && ValueGraph::lowOfLow(N.Opcode);
+      for (const Value X : {N.A, N.B, N.C})
+        if (X != NoValue)
+          Work.emplace_back(X,
+                            Cuts && X == N.A ? N.Size
+                            : Sum && !(N.Opcode == NdOp::INT_LEFT && X == N.B)
+                                ? std::max(Low, 4u)
+                                : Values.node(X).Size);
       break;
+    }
     default:
       return nullptr;
     }

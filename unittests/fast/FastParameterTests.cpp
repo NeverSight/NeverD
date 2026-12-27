@@ -1128,6 +1128,72 @@ const std::vector<std::pair<va_t, std::string>> NarrowElementsAt = {
 
 };
 
+// Functions that compute in whole registers and take the low bytes of what
+// they find.
+//
+//   ninefold:  lea (%rdi,%rdi,8), %eax; ret
+//   lower:     lea -0x41(%rdi), %eax; lea 0x20(%rdi), %edx; cmp $26, %eax; mov
+//              %edi, %eax; cmovb %edx, %eax; ret
+//   keeps_whole: lea 1(%rdi), %eax; mov %rdi, (%rsi); ret
+//   upper_half: lea (%rdi,%rsi), %rax; shr $32, %rax; ret
+//   shifted:   mov %rdi, %rax; mov %esi, %ecx; shl %cl, %rax; mov %eax,
+//              (%rdx); xor %eax, %eax; ret
+//   letter_of: lea 1(%rdi), %eax; mov %al, (%rsi); ret
+//   product:   imul %rsi, %rdi; mov %edi, %eax; ret
+//   masked:    and %rsi, %rdi; xor %rdx, %rdi; not %rdi; mov %edi, %eax; ret
+//   negated:   neg %rdi; lea (%rdi,%rsi), %eax; ret
+//   capitals:  xor %eax, %eax; 1: lea -0x41(%rdi), %ecx; cmp $25, %ecx; ja 2f;
+//              mov %edi, %ecx; add (%rsi,%rcx,4), %eax; mov %eax, %ecx; mov
+//              (%rsi,%rcx,4), %edi; jmp 1b; 2: ret
+//   calls_it:  push %rbx; mov %rsi, %rbx; call ninefold; add (%rbx), %eax; pop
+//              %rbx; ret
+//   deep:      lea (%rdi,%rsi,2), %rax; imul $100, %rax, %rax; lea
+//              7(%rax,%rdx), %eax; ret
+//   quotient:  lea 1(%rdi), %rax; shr $1, %rax; mov %eax, %eax; ret
+//   eighths:   mov %rdi, %rax; shl $3, %rax; lea 1(%rax), %ecx; mov %ecx,
+//              (%rsi); ret
+//   far_up:    mov %rdi, %rax; shl $33, %rax; lea 1(%rax,%rsi), %ecx; mov
+//              %ecx, (%rdx); ret
+constexpr uint8_t Narrowed[] = {
+    0x8d, 0x04, 0xff, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x8d, 0x47, 0xbf, 0x8d, 0x57, 0x20, 0x83, 0xf8,
+    0x1a, 0x89, 0xf8, 0x0f, 0x42, 0xc2, 0xc3, 0x90, 0x8d, 0x47, 0x01, 0x48,
+    0x89, 0x3e, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x48, 0x8d, 0x04, 0x37, 0x48, 0xc1, 0xe8, 0x20, 0xc3, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x48, 0x89, 0xf8, 0x89, 0xf1, 0x48, 0xd3, 0xe0,
+    0x89, 0x02, 0x31, 0xc0, 0xc3, 0x90, 0x90, 0x90, 0x8d, 0x47, 0x01, 0x88,
+    0x06, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x48, 0x0f, 0xaf, 0xfe, 0x89, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x48, 0x21, 0xf7, 0x48, 0x31, 0xd7, 0x48, 0xf7,
+    0xd7, 0x89, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x48, 0xf7, 0xdf, 0x8d,
+    0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x31, 0xc0, 0x8d, 0x4f, 0xbf, 0x83, 0xf9, 0x19, 0x77, 0x0c, 0x89, 0xf9,
+    0x03, 0x04, 0x8e, 0x89, 0xc1, 0x8b, 0x3c, 0x8e, 0xeb, 0xec, 0xc3, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x53, 0x48, 0x89, 0xf3,
+    0xe8, 0x47, 0xff, 0xff, 0xff, 0x03, 0x03, 0x5b, 0xc3, 0x90, 0x90, 0x90,
+    0x48, 0x8d, 0x04, 0x77, 0x48, 0x6b, 0xc0, 0x64, 0x8d, 0x44, 0x10, 0x07,
+    0xc3, 0x90, 0x90, 0x90, 0x48, 0x8d, 0x47, 0x01, 0x48, 0xd1, 0xe8, 0x89,
+    0xc0, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x48, 0x89, 0xf8, 0x48,
+    0xc1, 0xe0, 0x03, 0x8d, 0x48, 0x01, 0x89, 0x0e, 0xc3, 0x90, 0x90, 0x90,
+    0x48, 0x89, 0xf8, 0x48, 0xc1, 0xe0, 0x21, 0x8d, 0x4c, 0x30, 0x01, 0x89,
+    0x0a, 0xc3,
+};
+
+const std::vector<std::pair<va_t, std::string>> NarrowedAt = {
+    {Base + 0x0, "ninefold"},     {Base + 0x10, "lower"},
+    {Base + 0x20, "keeps_whole"}, {Base + 0x30, "upper_half"},
+    {Base + 0x40, "shifted"},     {Base + 0x50, "letter_of"},
+    {Base + 0x60, "product"},     {Base + 0x70, "masked"},
+    {Base + 0x80, "negated"},     {Base + 0x90, "capitals"},
+    {Base + 0xb0, "calls_it"},    {Base + 0xc0, "deep"},
+    {Base + 0xd0, "quotient"},    {Base + 0xe0, "eighths"},
+    {Base + 0xf0, "far_up"},
+};
+
+// moved_up: lsl x0, x0, x1; mov w0, w0; ret, for AArch64.
+constexpr uint8_t MovedUp[] = {0x00, 0x20, 0xc1, 0x9a, 0xe0, 0x03,
+                               0x00, 0x2a, 0xc0, 0x03, 0x5f, 0xd6};
+
 std::string decompileElements() {
   BinaryImage Image;
   mapCode(Image, Elements);
@@ -1415,6 +1481,9 @@ TEST(FastParameters, OneFunctionsPageReadsAsTheWholeListing) {
   // Of these only one calls nothing: a slot it gives a written string.
   EXPECT_EQ(Pages(Described, DescribedAt, Arch::X64, /*Calls=*/true),
             "labels ");
+  EXPECT_EQ(Pages(Narrowed, NarrowedAt, Arch::X64, /*Calls=*/true),
+            "ninefold lower keeps_whole upper_half product masked negated "
+            "deep quotient ");
   EXPECT_EQ(Pages(Elements, ElementsAt, Arch::X64, /*Calls=*/true),
             "picks neighbours second fields widths triples sevens trailing "
             "singles doubled word members sums skews kept previous letters "
@@ -1564,4 +1633,58 @@ TEST(FastParameters, ANumberMemoryIsReadAtPointsToElementsOnly) {
   EXPECT_EQ(parameterType(Text, "word"), "uint32_t") << Text;
   EXPECT_EQ(parameterType(Text, "fields"), "uint32_t") << Text;
   EXPECT_EQ(parameterType(Text, "mixes"), "uint32_t") << Text;
+}
+
+// Arithmetic as wide as a register whose low bytes alone the function takes
+// reads no more of a parameter than those: the machine adds what it calls an
+// address as fast as a number.
+TEST(FastParameters, ArithmeticTakesAsManyLowBytesAsAreTakenOfIt) {
+  const std::string Text = decompileCode(Narrowed, NarrowedAt);
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << '\n'
+        << functionText(Text, Name);
+  };
+  Has("ninefold", "ninefold(uint32_t rdi)\n{\n    return rdi + rdi * 8;\n");
+  Has("lower", "lower(uint32_t rdi)\n{\n"
+               "    return rdi - 0x41 < 0x1a ? rdi + 0x20 : rdi;\n");
+  Has("product", "product(uint32_t rdi, uint32_t rsi)\n{\n"
+                 "    return rdi * rsi;\n");
+  Has("masked", "masked(uint32_t rdi, uint32_t rsi, uint32_t rdx)\n{\n"
+                "    return ~(rdi & rsi ^ rdx);\n");
+  Has("negated", "negated(uint32_t rdi, uint32_t rsi)\n{\n"
+                 "    return -rdi + rsi;\n");
+  Has("deep", "deep(uint32_t rdi, uint32_t rsi, uint32_t rdx)\n");
+  Has("deep", " = (rdi + rsi * 2) * 0x64 + rdx + 7;\n");
+  // Of a sum one byte is taken of C computes an int.
+  Has("letter_of", "letter_of(uint32_t rdi, uint8_t *rsi)\n{\n"
+                   "    *rsi = (uint8_t)(rdi + 1);\n");
+  // C shifts by less than the width of the type it computes in: by more, or
+  // by a number nothing bounds, it computes in the wider one.
+  Has("eighths", "eighths(uint32_t rdi, uint32_t *rsi)\n{\n"
+                 "    *rsi = (rdi << 3) + 1;\n");
+  Has("far_up", "far_up(uint32_t rdi, uint32_t rsi, uint32_t *rdx)\n{\n"
+                "    *rdx = (uint32_t)(((uint64_t)rdi << 0x21) + rsi + 1);\n");
+  Has("shifted", "shifted(uint32_t rdi, uint8_t rsi, uint32_t *rdx)\n{\n"
+                 "    *rdx = (uint32_t)((uint64_t)rdi << "
+                 "((uint64_t)rsi & 0x3f));\n");
+  // A loop still tests it where it starts.
+  Has("capitals", "capitals(uint32_t rdi, uint32_t *rsi)\n");
+  Has("capitals", "    while (rdi - 0x41 <= 0x19) {\n");
+  // A caller is told what the function takes.
+  Has("calls_it", "calls_it(uint32_t rdi, uint32_t *rsi)\n{\n"
+                  "    uint64_t v1 = ninefold(rdi);\n");
+  // What is read whole beside it, or moved down from above those bytes, is
+  // as wide as the register.
+  Has("keeps_whole", "keeps_whole(uint64_t rdi, void *rsi)\n{\n"
+                     "    *(uint64_t *)rsi = rdi;\n"
+                     "    return (uint32_t)(rdi + 1);\n");
+  Has("upper_half", "upper_half(uint64_t rdi, uint64_t rsi)\n");
+  Has("quotient", "quotient(uint64_t rdi)\n");
+  // A machine that has no register for the lower half alone reads that half
+  // of a sum it made of whole registers.
+  EXPECT_NE(decompileCode(MovedUp, {{Base, "moved_up"}}, Arch::AArch64)
+                .find("moved_up(uint32_t x0, uint64_t x1)\n{\n"
+                      "    return (uint32_t)((uint64_t)x0 << (x1 & 0x3f));\n"),
+            std::string::npos);
 }

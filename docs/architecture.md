@@ -19465,7 +19465,12 @@ gives that text and whether C reads it as the value zero-extended,
 sign-extended or only in its low bytes. It inserts a cast only where C would
 otherwise compute something else: a 64-bit operation on two narrower texts, a
 comparison that needs the other signedness, or a value narrower than `int`
-whose carry C would keep. Registers are variables under their own names and
+whose carry C would keep. Of a sum, a product or a bitwise operation only the
+low bytes of which are taken (`ValueGraph::lowOfLow`), C computes no more than
+those, in a type no narrower than `int`: `lea 0x20(%rdi), %eax` is `x + 0x20`
+for a 32-bit `x`, not `(uint32_t)((uint64_t)x + 0x20)`. A shift stays as wide
+as the machine's where its count is no constant below that type's width.
+Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
 is read and written at. A register the text assigns is declared at the top
 of the body too, with the other registers of its width on one line, unless
@@ -19498,7 +19503,11 @@ cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
 text may assign such a register, since everything after reads only those
 bytes of it; a test that ends the block and reads the whole value just
 assigned is written with the value, where it would otherwise name the
-register that now holds it. A read of the whole register, as in an address
+register that now holds it. Arithmetic on the whole register of which only
+low bytes are taken reads as many of it, but no fewer than the four an `int`
+has: a compiler adds and multiplies narrower numbers with the instruction
+that forms addresses, `lea (%rdi,%rdi,8), %eax`, whose operands are whole
+registers whatever they hold. A read of the whole register, as in an address
 or a copy another block reads, or a read of other bytes of it
 keeps the register's width; so does a register the function is not
 entered with a value in, which the heading lists only for its position.

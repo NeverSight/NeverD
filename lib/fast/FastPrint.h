@@ -301,8 +301,15 @@ private:
   void prepareInside(Value V);
   void define(Value V);
   /// Each prints a value and says what C makes of the text.
-  Shown value(Value V, unsigned Parent);
-  Shown body(Value V, unsigned Parent);
+  /// How many low bytes C computes, at least, for a value of \p Size bytes:
+  /// no type it computes in is narrower than an int.
+  static unsigned lowWanted(unsigned Size) {
+    return Size <= 2 ? 4 : Size == 4 || Size == 8 ? Size : 0;
+  }
+  /// \p Low, where it is not zero, is how many low bytes of the value are
+  /// wanted: what C computes above them is nothing to anyone.
+  Shown value(Value V, unsigned Parent, unsigned Low = 0);
+  Shown body(Value V, unsigned Parent, unsigned Low = 0);
   /// \p Whole: the constant is all of an operand, where the address of a
   /// string is written as the string.
   Shown constant(const ValueNode &N, bool Whole);
@@ -327,7 +334,7 @@ private:
   bool pointerText(Value V) const;
   /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
   /// number as wide as an address.
-  Shown numberOperand(Value V, unsigned Prec);
+  Shown numberOperand(Value V, unsigned Prec, unsigned Low = 0);
   /// \p Bare, where it is one of the operands, is a pointer the sum moves
   /// by a number of bytes and is written as itself, not as a number.
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,

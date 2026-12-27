@@ -417,6 +417,13 @@ void ParameterReads::widths(
   };
   for (Value Whole : Values.lowEntryReads())
     Opens(Values.node(Whole).A);
+  // And so is one read by arithmetic something takes only the low bytes of.
+  for (Value Of : Values.lowArithmetic())
+    if (const uint64_t Leaves = Flow->leaves(Of))
+      for (uint32_t Cell : Registers.IntegerArguments)
+        if (const unsigned Index = Flow->indexOf(Cell);
+            Index < 64 && ((Leaves >> Index) & 1))
+          Opens(Cell);
   // The registers something reads the low bytes of: the others that are
   // looked at below are read whole by whatever reads them.
   uint64_t LowMask = OpenMask;
@@ -647,6 +654,20 @@ void ParameterReads::widths(
             Values.asConstant(N.B) == std::optional<uint64_t>(0)) {
           if (Flow->leaves(N.A) & OpenMask & LowMask)
             Shown[N.A] |= static_cast<uint8_t>(N.Size << 1);
+          break;
+        }
+        // The low bytes of a sum come of the low bytes of its terms, which C
+        // computes in a type no narrower than an int.
+        if (!(Marks & Whole) && ValueGraph::lowOfLow(N.Opcode)) {
+          const auto Low = [&](Value X) {
+            if (X != NoValue && (Flow->leaves(X) & OpenMask & LowMask))
+              Shown[X] |= 4 << 1;
+          };
+          Low(N.A);
+          if (N.Opcode == NdOp::INT_LEFT)
+            Mark(N.B);
+          else
+            Low(N.B);
           break;
         }
         Mark(N.A);

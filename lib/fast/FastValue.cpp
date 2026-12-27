@@ -106,6 +106,7 @@ void ValueGraph::clear(size_t Expected) {
   Nodes.emplace_back();
   Watched.clear();
   LowEntryReads.clear();
+  LowArithmetic.clear();
   Loads.clear();
   Pieces.clear();
   NamedLanes.clear();
@@ -558,8 +559,13 @@ Value ValueGraph::slice(Value V, ValueKind Kind, unsigned Offset,
   const size_t Before = Nodes.size();
   const Value Slice =
       make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V, At, 0);
-  if (Kind == ValueKind::Entry && Offset == 0 && Nodes.size() != Before)
-    LowEntryReads.push_back(V);
+  if (Offset == 0 && Nodes.size() != Before) {
+    if (Kind == ValueKind::Entry)
+      LowEntryReads.push_back(V);
+    else if (Kind == ValueKind::Operation && Nodes[V].Size > 4 &&
+             lowOfLow(Nodes[V].Opcode))
+      LowArithmetic.push_back(V);
+  }
   return Slice;
 }
 

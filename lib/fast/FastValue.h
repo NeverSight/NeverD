@@ -120,6 +120,29 @@ public:
   /// its low bytes were first read at: a cell no such value names is read
   /// whole wherever it is read.
   llvm::ArrayRef<Value> lowEntryReads() const { return LowEntryReads; }
+  /// The arithmetic wider than an int something took the low bytes of, each
+  /// once for every width they were first taken at: those come of as many low
+  /// bytes of what it is made of.
+  llvm::ArrayRef<Value> lowArithmetic() const { return LowArithmetic; }
+  /// Whether the low bytes of what \p Opcode makes come of the low bytes of
+  /// its operands alone, as those of a sum do. A shift's count is read whole.
+  static bool lowOfLow(NdOp Opcode) {
+    switch (Opcode) {
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_MULT:
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+    case NdOp::INT_LEFT:
+    case NdOp::INT_NOT:
+    case NdOp::INT_NEGATE:
+    case NdOp::INT_NEG2:
+      return true;
+    default:
+      return false;
+    }
+  }
   /// The reads of memory, in the order they were made.
   llvm::ArrayRef<Value> loads() const { return Loads; }
 
@@ -329,6 +352,7 @@ private:
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
   std::vector<Value> LowEntryReads;
+  std::vector<Value> LowArithmetic;
   std::vector<Value> Loads;
   std::vector<Value> Pieces;
   /// Each named operation, in the order they were made, with its lanes.
