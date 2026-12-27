@@ -9,6 +9,8 @@
 
 #include "neverd/support/ISAEncoding.h"
 
+#include "llvm/Support/MathExtras.h"
+
 #include <algorithm>
 
 namespace neverd {
@@ -210,22 +212,27 @@ bool validateCanonicalVectorRegisterTail(const cs_insn *Insn, const cs_x86 &X86,
          X86.sib_index == X86_REG_INVALID && X86.sib_scale == 0;
 }
 
+} // namespace
+
 NdVar repeatLowElement(X86Lifter::LiftState &S, NdVar Source,
                        uint16_t ElementSize, uint16_t ResultSize) {
-  NdVar Result = S.makeTemp(ElementSize);
-  S.emit(NdOp::SUBBYTES, Result, {Source, NdVar::cst(0, 4)});
+  if (ElementSize == 0 || Source.Size < ElementSize ||
+      ResultSize < ElementSize || ResultSize % ElementSize != 0)
+    return {};
+  NdVar Result = Source;
+  if (Source.Size != ElementSize) {
+    Result = S.makeTemp(ElementSize);
+    S.emit(NdOp::SUBBYTES, Result, {Source, NdVar::cst(0, 4)});
+  }
   while (Result.Size < ResultSize) {
-    const uint16_t NextSize = std::min<uint16_t>(ResultSize, Result.Size * 2);
-    if (NextSize != Result.Size * 2)
+    if (Result.Size > ResultSize / 2)
       return {};
-    NdVar Next = S.makeTemp(NextSize);
+    NdVar Next = S.makeTemp(Result.Size * 2);
     S.emit(NdOp::CONCAT, Next, {Result, Result});
     Result = Next;
   }
   return Result;
 }
-
-} // namespace
 
 bool validateCanonicalScalarConversionTail(
     const cs_insn *Insn, const cs_x86 &X86, size_t TailOffset,
@@ -405,6 +412,26 @@ NdVar emitEvexMaskedMemoryLoad(X86Lifter::LiftState &S,
   const NdVar Address = S.computeEA(MemoryOperand);
   const NdMemoryAddressSpace AddressSpace =
       X86Lifter::LiftState::memoryAddressSpace(MemoryOperand);
+  const unsigned LaneCount = ResultSize / ElementSize;
+  const uint64_t RelevantBits = llvm::maskTrailingOnes<uint64_t>(LaneCount);
+
+  // Without a writemask the mask is a constant, and the instruction reads its
+  // whole tuple: one ordinary load.
+  const uint64_t TupleBits =
+      llvm::maskTrailingOnes<uint64_t>(MemoryTupleSize / ElementSize);
+  if (CompactMask.isConst() &&
+      (Broadcast ? (CompactMask.Offset & RelevantBits) != 0
+                 : (CompactMask.Offset & TupleBits) == TupleBits)) {
+    NdVar Tuple = S.makeTemp(MemoryTupleSize);
+    S.emit(NdOp::LOAD, Tuple, {Address}, NdMemoryOrdering::None, AddressSpace);
+    if (Broadcast)
+      return repeatLowElement(S, Tuple, ElementSize, ResultSize);
+    if (MemoryTupleSize == ResultSize)
+      return Tuple;
+    NdVar Result = S.makeTemp(ResultSize);
+    S.emit(NdOp::INT_ZEXT, Result, {Tuple});
+    return Result;
+  }
 
   if (!Broadcast) {
     const NdVar ExpandedMask =
@@ -417,9 +444,6 @@ NdVar emitEvexMaskedMemoryLoad(X86Lifter::LiftState &S,
     return Result;
   }
 
-  const unsigned LaneCount = ResultSize / ElementSize;
-  const uint64_t RelevantBits =
-      LaneCount == 64 ? UINT64_MAX : ((UINT64_C(1) << LaneCount) - 1);
   NdVar RelevantMask = S.makeTemp(CompactMask.Size);
   S.emit(NdOp::INT_AND, RelevantMask,
          {CompactMask, NdVar::cst(RelevantBits, CompactMask.Size)});

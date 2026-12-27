@@ -1440,6 +1440,7 @@ target_include_directories(NeverDX86EVEXMaskedMoveTests PRIVATE
 # runnable through decode, lift, and strict concrete emulation.
 add_neverd_unittest(NeverDX86EVEXLaneMoveTests
   x86_64/X86_64_EVEXLaneMoveTests.cpp
+  x86_64/X86_64_EVEXUnmaskedMemoryTests.cpp
 
   LINK_COMPONENTS
   Decode

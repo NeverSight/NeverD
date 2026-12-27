@@ -1106,10 +1106,13 @@ bool liftEvexPackedConvert(X86Lifter &L, X86Lifter::LiftState &S,
 
   NdVar Source;
   if (MemoryForm) {
-    NdVar MemoryMask = S.makeTemp(RequiredMaskSize);
-    S.emit(NdOp::INT_AND, MemoryMask,
-           {Mask, NdVar::cst((UINT64_C(1) << LaneCount) - UINT64_C(1),
-                             RequiredMaskSize)});
+    NdVar MemoryMask = Mask;
+    if (HasMask) {
+      MemoryMask = S.makeTemp(RequiredMaskSize);
+      S.emit(NdOp::INT_AND, MemoryMask,
+             {Mask, NdVar::cst((UINT64_C(1) << LaneCount) - UINT64_C(1),
+                               RequiredMaskSize)});
+    }
     const uint16_t FullTupleSize =
         static_cast<uint16_t>(LaneCount * Spec.SourceElementSize);
     Source = emitEvexMaskedMemoryLoad(

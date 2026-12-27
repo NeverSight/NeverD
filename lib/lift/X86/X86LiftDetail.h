@@ -206,11 +206,19 @@ bool validateCanonicalScalarConversionTail(
     unsigned BaseExtension, unsigned IndexExtension, const cs_x86_op &Operand,
     size_t TrailingBytes = 0);
 
+/// \p ResultSize bytes that hold the lowest \p ElementSize bytes of \p Source
+/// over and over, or nothing where the sizes do not go together.
+NdVar repeatLowElement(X86Lifter::LiftState &S, NdVar Source,
+                       uint16_t ElementSize, uint16_t ResultSize);
+
 /// Load an EVEX vector memory source under a compact K-register mask.  Full
 /// tuples fault-suppress each inactive lane.  Broadcast tuples perform at most
 /// one scalar load when any destination lane is active and then replicate it.
 /// A scalar tuple can be represented by passing a mask whose only possible set
 /// bit is bit zero, ResultSize == 16 and Broadcast == false.
+/// An instruction without a writemask passes a constant with every lane of its
+/// tuple set, which makes one ordinary load of the tuple; the bytes above it
+/// are zero.
 NdVar emitEvexMaskedMemoryLoad(X86Lifter::LiftState &S,
                                const cs_x86_op &MemoryOperand,
                                NdVar CompactMask, uint16_t ResultSize,

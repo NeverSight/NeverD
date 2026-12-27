@@ -1047,9 +1047,9 @@ TEST(X86EVEXCrypto, GfniEvexMaskedRegistersAndZmmBackendAreExact) {
                               std::vector<uint8_t>(64, 0x33));
     ASSERT_EQ(Unmasked.run(UnmaskedOps), UnmaskedOps.size());
     EXPECT_EQ(Unmasked.getRegisterBytes(x86reg::vectorReg(1)), AllBytes);
-    ASSERT_EQ(Unmasked.getLoadRecords().size(), 64u);
+    ASSERT_EQ(Unmasked.getLoadRecords().size(), 1u);
     EXPECT_EQ(Unmasked.getLoadRecords().front().Addr, UINT64_C(0x4000));
-    EXPECT_EQ(Unmasked.getLoadRecords().back().Addr, UINT64_C(0x403f));
+    EXPECT_EQ(Unmasked.getLoadRecords().front().Size, 64u);
   }
 
   // GF2P8AFFINEQB and GF2P8AFFINEINVQB are E4NF: both ordinary full tuples
