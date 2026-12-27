@@ -19785,6 +19785,18 @@ and `void **` where they are other pointers and the function counts to them.
 A word read through it is a pointer as a variable declared one is:
 `strlen(p[i])`, `**p`, `*p = *p + 1`.
 
+Code compiled without optimization keeps each variable in a slot of its own,
+and may do no more with one than set it and pass it on. Such a slot points to
+what it is given (`findGivenPointers`). Every value the function stores in it
+has to be the null pointer, what the slot itself held, moved, or a pointer of
+one type, itself or whole elements of that type on: a variable declared as
+one, a word read through a pointer to pointers, a string literal, or what a
+routine of the C library returns. A pointer to anything speaks against no
+other type. Any other value, as a number or one the function was passed and
+says nothing of, keeps the slot a number, and so do pointers to different
+things, and an index made of it. A slot declared so says the same of one its
+value is stored in, `kMaxPointerMoves` slots on at most.
+
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes

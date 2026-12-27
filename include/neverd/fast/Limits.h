@@ -274,6 +274,11 @@ inline constexpr unsigned kMaxAddressTerms = 8;
 /// bytes for each x.
 inline constexpr unsigned kMaxStrideDepth = 6;
 
+/// How many variables of the frame in a row a pointer is followed through, each
+/// given what the one before it holds, from the one that says what it points
+/// to.
+inline constexpr unsigned kMaxPointerMoves = 8;
+
 /// Definitions looked at for whether a variable an address is made with is a
 /// number, as the counter of a loop is. One of more is taken for no number.
 inline constexpr unsigned kMaxNumberDefinitions = 256;

@@ -1251,25 +1251,27 @@ FunctionPrinter::Pointee FunctionPrinter::pointee(Value V) const {
   }
   // What the value is says so for most at once; only one that is such a
   // variable is asked whether the text gave it a name of its own.
+  if (const ValueKind Kind = Values.node(V).Kind;
+      Kind != ValueKind::Load && Kind != ValueKind::Entry)
+    return Pointee::None;
+  const Pointee To = readPointee(V);
+  return To == Pointee::None || isNamed(V) ? Pointee::None : To;
+}
+
+FunctionPrinter::Pointee FunctionPrinter::readPointee(Value V) const {
   const ValueNode &N = Values.node(V);
-  Pointee To = Pointee::None;
   if (N.Kind == ValueKind::Entry) {
     // The register as a block was entered with it.
-    To = registerPointee(N.A);
-    if (To == Pointee::None || padValue(N))
-      return Pointee::None;
-  } else if (N.Kind != ValueKind::Load || N.Aux != 0 ||
-             N.Size != Registers.AddressBytes) {
-    return Pointee::None;
-  } else if (Values.isStack(N.A)) {
-    const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
-    if (Slot == SlotBytes.end())
-      return Pointee::None;
-    To = Slot->second.Points;
-  } else {
-    To = pointeeAt(N.A);
+    const Pointee To = registerPointee(N.A);
+    return To == Pointee::None || padValue(N) ? Pointee::None : To;
   }
-  return To == Pointee::None || isNamed(V) ? Pointee::None : To;
+  if (N.Kind != ValueKind::Load || N.Aux != 0 ||
+      N.Size != Registers.AddressBytes)
+    return Pointee::None;
+  if (!Values.isStack(N.A))
+    return pointeeAt(N.A);
+  const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
+  return Slot != SlotBytes.end() ? Slot->second.Points : Pointee::None;
 }
 
 FunctionPrinter::Pointee FunctionPrinter::pointeeAt(Value Address) const {
@@ -7592,6 +7594,7 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
       declarePointer(W, To);
   }
   findPointersToPointers(Candidates, Points);
+  findGivenPointers(llvm::ArrayRef(Candidates).drop_front(Parameters));
 }
 
 void FunctionPrinter::declarePointer(const ParameterReads::Candidate &W,
@@ -7693,6 +7696,140 @@ void FunctionPrinter::findPointersToPointers(
       To = Pointee::Pointers;
     if (To != Pointee::None)
       declarePointer(W, To);
+  }
+}
+
+void FunctionPrinter::findGivenPointers(
+    llvm::ArrayRef<ParameterReads::Candidate> Slots) {
+  using Wide = ParameterReads::Candidate;
+  const auto Points = [&](const Wide &W) -> Pointee {
+    return SlotBytes.find(W.Home)->second.Points;
+  };
+  // Whether what is done with the slot leaves open what it points to.
+  const auto IsOpen = [&](const Wide &W) {
+    if (W.Seen & ParameterFact::IsIndex)
+      return false;
+    const Pointee To = Points(W);
+    return To == Pointee::None || To == Pointee::Nothing;
+  };
+  if ((RegisterPointers.empty() && !SlotPointers) ||
+      llvm::none_of(Slots, IsOpen))
+    return;
+  // Every value stored in one of them, by value: one stored in two is the same
+  // address in either.
+  struct Store {
+    Value V;
+    uint32_t In;
+  };
+  llvm::SmallVector<Store, 16> Stores;
+  for (const uint32_t I : SlotStores)
+    if (const Statement &S = Body->Statements[I]; !Saves[I])
+      for (uint32_t K = 0; K != Slots.size(); ++K)
+        if (Slots[K].Home == Values.stackOffset(S.A))
+          Stores.push_back({S.B, K});
+  llvm::sort(Stores, [](const Store &A, const Store &B) {
+    return std::tie(A.V, A.In) < std::tie(B.V, B.In);
+  });
+  const auto StoredAt = [&](Value V) {
+    const auto First = llvm::lower_bound(
+        Stores, V, [](const Store &S, Value V) { return S.V < V; });
+    return llvm::make_range(
+        First, std::find_if(First, Stores.end(),
+                            [&](const Store &S) { return S.V != V; }));
+  };
+  // What V points to by what else it is than what the slot In holds.
+  const auto Known = [&](Value V, uint32_t In) {
+    for (const Store &S : StoredAt(V))
+      if (const Pointee To = Points(Slots[S.In]);
+          S.In != In && To != Pointee::None)
+        return To;
+    return readPointee(V);
+  };
+  // What the address V stored in the slot In points to: nothing said by the
+  // null pointer, and by what the slot itself held, moved; and none for a value
+  // that may be no address, or one of something else.
+  const auto Given = [&](Value V, uint32_t In) -> std::optional<Pointee> {
+    if (const std::optional<uint64_t> Address = Values.asConstant(V)) {
+      if (*Address == 0)
+        return Pointee::None;
+      if (quoted(*Address).empty())
+        return std::nullopt;
+      return Pointee::Byte;
+    }
+    if (const uint8_t Result = ParameterReader.givenResult(V))
+      return Result & ParameterFact::IsString ? Pointee::Byte
+                                              : Pointee::Nothing;
+    if (const Pointee To = Known(V, In); To != Pointee::None)
+      return To;
+    const ValueNode &Sum = Values.node(V);
+    if (Sum.Kind != ValueKind::Operation || Sum.Opcode != NdOp::INT_ADD ||
+        Sum.B == NoValue)
+      return std::nullopt;
+    for (const auto &[Base, Beside] :
+         {std::pair(Sum.A, Sum.B), std::pair(Sum.B, Sum.A)}) {
+      if (Known(Beside, In) != Pointee::None)
+        continue;
+      const ValueNode &N = Values.node(Base);
+      if ((N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A) &&
+           Values.stackOffset(N.A) == Slots[In].Home) ||
+          llvm::any_of(StoredAt(Base),
+                       [&](const Store &S) { return S.In == In; }))
+        return Pointee::None;
+      const Pointee To = Known(Base, In);
+      if (To == Pointee::None)
+        continue;
+      if (To == Pointee::Byte || To == Pointee::Nothing)
+        return To;
+      const std::optional<ElementAddress> At = elementAddress(
+          Values, V,
+          [&, Base = Base](Value X) {
+            return X == Base ? elementBytes(To) : 0;
+          },
+          [](Value) { return false; });
+      if (At)
+        return To;
+    }
+    return std::nullopt;
+  };
+  // Whether what is done with the slot lets it point to that.
+  const auto MayPoint = [&](const Wide &W, Pointee To) {
+    if (To == Pointee::Nothing)
+      return true;
+    if (To == Pointee::Byte)
+      return !(W.Seen & ParameterFact::ReadsOther);
+    return !(W.Seen & (ParameterFact::ReadsByte | ParameterFact::IsString)) &&
+           (W.Element == 0 || W.Element == elementBytes(To));
+  };
+  // What each was given: a pointer to anything is what another one is.
+  struct Says {
+    Pointee To = Pointee::None;
+    bool Else = false;
+  };
+  llvm::SmallVector<Says, 8> Told;
+  for (unsigned Moves = 0; Moves != limits::kMaxPointerMoves; ++Moves) {
+    Told.assign(Slots.size(), Says());
+    for (const Store &S : Stores) {
+      Says &Of = Told[S.In];
+      if (Of.Else)
+        continue;
+      const std::optional<Pointee> To = Given(S.V, S.In);
+      if (!To ||
+          (*To != Pointee::None && *To != Pointee::Nothing &&
+           Of.To != Pointee::None && Of.To != Pointee::Nothing && Of.To != *To))
+        Of.Else = true;
+      else if (Of.To == Pointee::None || Of.To == Pointee::Nothing)
+        Of.To = *To == Pointee::None ? Of.To : *To;
+    }
+    bool Any = false;
+    for (size_t K = 0; K != Slots.size(); ++K) {
+      if (Told[K].Else || Told[K].To == Pointee::None || !IsOpen(Slots[K]) ||
+          Told[K].To == Points(Slots[K]) || !MayPoint(Slots[K], Told[K].To))
+        continue;
+      declarePointer(Slots[K], Told[K].To);
+      Any = true;
+    }
+    if (!Any)
+      return;
   }
 }
 

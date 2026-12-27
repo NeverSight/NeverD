@@ -543,12 +543,19 @@ private:
   void
   findPointersToPointers(llvm::ArrayRef<ParameterReads::Candidate> Candidates,
                          llvm::ArrayRef<Pointee> Points);
+  /// Tells those of \p Slots, slots of the function's own frame, that nothing
+  /// done with them says what they point to, from what the function stores in
+  /// them.
+  void findGivenPointers(llvm::ArrayRef<ParameterReads::Candidate> Slots);
   /// Has the text declare the variable \p W stands for a pointer to \p To.
   void declarePointer(const ParameterReads::Candidate &W, Pointee To);
   /// What the text of \p V points to, where it is the name of a variable the
   /// text declares a pointer, or an element that is one read through such a
   /// variable.
   Pointee pointee(Value V) const;
+  /// The same of what \p V is a read of, whatever the text calls the value
+  /// once it is read.
+  Pointee readPointee(Value V) const;
   /// What the word \p Address names points to, where such a variable points to
   /// pointers and that is one of them.
   Pointee pointeeAt(Value Address) const;
