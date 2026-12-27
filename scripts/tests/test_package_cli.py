@@ -119,7 +119,12 @@ class PackageCliTests(unittest.TestCase):
     def test_all_cli_targets_exclude_harness_and_qt_network(self):
         excluded = ("neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe",
                     "ndh.cmd", "QtNetwork.framework", "QtNetwork",
-                    "libQt6Network.so", "Qt6Network.dll")
+                    "libQt6Network.so", "Qt6Network.dll",
+                    "neverd-wasm", "neverd-cil", "neverd-bytecode",
+                    "neverd-bytecode-observe", "neverd-process-probe",
+                    "neverd-sbf-corpus", "neverd-wasm.exe", "neverd-cil.exe",
+                    "neverd-bytecode.exe", "neverd-bytecode-observe.exe",
+                    "neverd-process-probe.exe", "neverd-sbf-corpus.exe")
         for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
                             "windows-x64", "windows-arm64"):
             with self.subTest(platform_id=platform_id), tempfile.TemporaryDirectory() as directory:
@@ -267,6 +272,55 @@ class PackageCliTests(unittest.TestCase):
                     self.assertEqual((install / "bin" / relative).read_bytes(), changed)
                     self.assertEqual(staged_reference.read_bytes(), changed)
                     self.assertEqual((install / "bin" / relative.parent / "references/feature-map.md").read_bytes(), changed)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"),
+                         "CMake and Ninja are required")
+    def test_developer_tools_excluded_only_from_default_product_build(self):
+        repo = Path(pack.__file__).resolve().parents[1]
+        dev_tools = ("neverd-bytecode", "neverd-wasm", "neverd-cil", "neverd-sbf-corpus")
+        regular_tools = ("neverd-bench", "neverd-plugin-host", "neverd", "neverd-sigmaker")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").mkdir()
+            shutil.copy2(repo / "tools/CMakeLists.txt", root / "tools/CMakeLists.txt")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(ToolScope NONE)\n"
+                "add_subdirectory(tools)\n")
+            for tool in (*regular_tools, *dev_tools):
+                subdir = root / "tools" / tool
+                subdir.mkdir()
+                (subdir / "CMakeLists.txt").write_text(
+                    f'add_custom_target({tool} ALL COMMAND "${{CMAKE_COMMAND}}" '
+                    f'-E touch "${{CMAKE_BINARY_DIR}}/{tool}.built")\n')
+            for relative in ("tools/common/transport", "tools/common/reading",
+                             "lib/plugin", "lib/tools"):
+                subdir = root / relative
+                subdir.mkdir(parents=True)
+                (subdir / "CMakeLists.txt").write_text("")
+
+            def cmake(*args):
+                result = subprocess.run(["cmake", *map(str, args)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            for name, options, expect_dev in (
+                ("product", ["-DBUILD_TESTING=OFF", "-DNEVERD_BUILD_TESTS=OFF"], False),
+                ("ctest", ["-DBUILD_TESTING=ON"], True),
+                ("legacy-tests", ["-DNEVERD_BUILD_TESTS=ON"], True),
+            ):
+                with self.subTest(configuration=name):
+                    build = root / name
+                    cmake("-S", root, "-B", build, "-G", "Ninja", *options)
+                    cmake("--build", build)
+                    self.assertTrue(all((build / f"{tool}.built").is_file()
+                                        for tool in regular_tools))
+                    self.assertEqual({tool for tool in dev_tools
+                                      if (build / f"{tool}.built").is_file()},
+                                     set(dev_tools) if expect_dev else set())
+                    for tool in dev_tools:
+                        cmake("--build", build, "--target", tool)
+                        self.assertTrue((build / f"{tool}.built").is_file())
 
     def test_verify_rejects_harness_aliases_and_qt_network(self):
         with tempfile.TemporaryDirectory() as directory:
