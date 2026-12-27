@@ -4987,7 +4987,11 @@ a DWARF file the user names must be of the image's machine and build. A
 companion stays `UnauthenticatedCompanion` trust: its names and lines load, its
 object extents do not. `debug/CompressedSections` expands SHF_COMPRESSED
 sections before the DWARF reader sees them, since the LLVM NeverD links may
-lack the decompressors.
+lack the decompressors. It lays all sections out first and expands each into
+its place of the one copy it makes, large files on several threads. Loading
+reads the line tables of Go units alone, whose files tell a function of the
+register ABI from an assembly routine; any other is read when a line is asked
+for.
 
 A DWARF subprogram in parts, as GCC's hot/cold partitioning emits one, lists
 them in `DW_AT_ranges` with the part it is entered at first and states its

@@ -16,10 +16,9 @@
 #define NEVERD_DEBUG_COMPRESSEDSECTIONS_H
 
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/MemoryBuffer.h"
 
-#include <cstdint>
-#include <optional>
-#include <vector>
+#include <memory>
 
 namespace neverd {
 
@@ -30,7 +29,7 @@ namespace neverd {
 /// section cannot be expanded -- an unknown or unavailable compression, a
 /// stream that does not hold the size its header states, or more than
 /// limits::kMaxExpandedDebugSections in all.
-std::optional<std::vector<uint8_t>>
+std::unique_ptr<llvm::MemoryBuffer>
 expandCompressedSections(llvm::StringRef Bytes);
 
 } // namespace neverd

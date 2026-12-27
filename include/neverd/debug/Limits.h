@@ -30,6 +30,11 @@ inline constexpr uint64_t kDWARFLoaderMaxLayoutElements = uint64_t(1) << 32;
 /// one it looks at meanwhile.
 inline constexpr unsigned kDWARFRecentLocalsPerWorker = 2;
 
+// lib/debug/CompressedSections.cpp
+/// Compressed bytes in all of a file's sections from which on several threads
+/// expand them: less is done before a second thread is at work.
+inline constexpr uint64_t kParallelExpansionBytes = 256 * 1024;
+
 // lib/debug/DWARFReaderPool.cpp
 /// Bytes of .debug_info in the units one reader keeps parsed, whose DIEs take
 /// two to three times as many: it starts over with the unit that exceeds them.

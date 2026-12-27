@@ -58,7 +58,6 @@ struct FunctionSym {
   NameOrigin Origin = NameOrigin::Stated;
   va_t Addr = 0;
   uint64_t Size = 0;
-  SourceLoc DeclLoc;
   TypeRef ReturnType;
   std::vector<std::pair<std::string, TypeRef>> Params;
   /// Params names only the fixed prefix of a variadic declaration.

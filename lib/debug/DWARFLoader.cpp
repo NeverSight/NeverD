@@ -344,7 +344,7 @@ struct DWARFDebugContext::Impl {
   mutable std::mutex ContextMutex;
   /// The object's bytes with its compressed sections expanded, which the
   /// DWARF reader reads in its place (CompressedSections.h).
-  std::vector<uint8_t> ExpandedBytes;
+  std::unique_ptr<llvm::MemoryBuffer> ExpandedBytes;
   /// The object DwarfCtx reads, which it resolves a relocatable object's
   /// relocations through whenever it reads a value: it outlives DwarfCtx.
   std::unique_ptr<llvm::object::ObjectFile> Object;
@@ -617,17 +617,15 @@ archiveMemberHolding(const llvm::MemoryBuffer &Buf,
 /// expanded, for a DWARF reader without decompressors.
 static std::unique_ptr<llvm::object::ObjectFile>
 withExpandedSections(std::unique_ptr<llvm::object::ObjectFile> Obj,
-                     std::vector<uint8_t> &Expanded) {
-  auto Bytes = expandCompressedSections(Obj->getData());
-  if (!Bytes)
+                     std::unique_ptr<llvm::MemoryBuffer> &Expanded) {
+  Expanded = expandCompressedSections(Obj->getData());
+  if (!Expanded)
     return Obj;
-  Expanded = std::move(*Bytes);
-  auto Plain = llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef(
-      llvm::toStringRef(llvm::ArrayRef<uint8_t>(Expanded)),
-      Obj->getFileName()));
+  auto Plain = llvm::object::ObjectFile::createObjectFile(
+      llvm::MemoryBufferRef(Expanded->getBuffer(), Obj->getFileName()));
   if (!Plain) {
     llvm::consumeError(Plain.takeError());
-    Expanded.clear();
+    Expanded.reset();
     return Obj;
   }
   return std::move(*Plain);
@@ -641,7 +639,7 @@ bool hasDWARFUnits(const std::filesystem::path &Path) {
   auto Object = getObjectFromBuffer(**Buffer);
   if (!Object)
     return false;
-  std::vector<uint8_t> Expanded;
+  std::unique_ptr<llvm::MemoryBuffer> Expanded;
   Object = withExpandedSections(std::move(Object), Expanded);
   const auto Context = llvm::DWARFContext::create(*Object);
   return Context && Context->getNumCompileUnits() > 0;
@@ -3128,22 +3126,6 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
     Sym.Name = Link;
   else
     return;
-
-  if (auto DeclFile = Die.find(llvm::dwarf::DW_AT_decl_file)) {
-    if (auto Line = Die.find(llvm::dwarf::DW_AT_decl_line)) {
-      Sym.DeclLoc.Line =
-          static_cast<uint32_t>(Line->getAsUnsignedConstant().value_or(0));
-      if (auto *LT = Unit->getContext().getLineTableForUnit(Unit)) {
-        auto FileIdx = DeclFile->getAsUnsignedConstant().value_or(0);
-        std::string FileName;
-        if (LT->getFileNameByIndex(
-                FileIdx, Unit->getCompilationDir(),
-                llvm::DILineInfoSpecifier::FileLineInfoKind::AbsoluteFilePath,
-                FileName))
-          Sym.DeclLoc.File = FileName;
-      }
-    }
-  }
 
   AuthenticatedReturnValueState ReturnState;
   const DeclaredTypeResolution ReturnType = resolveDeclaredType(Die);

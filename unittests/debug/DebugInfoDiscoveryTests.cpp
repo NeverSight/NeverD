@@ -4545,7 +4545,7 @@ TEST(LoadDebugInfoTest, CompressedDWARFSectionsReadExpanded) {
       fixtureBytes(companionFixture("companion-zlib.debug"));
   const auto Expanded = expandCompressedSections(llvm::toStringRef(Compressed));
   ASSERT_TRUE(Expanded);
-  EXPECT_GT(Expanded->size(), Compressed.size());
+  EXPECT_GT(Expanded->getBufferSize(), Compressed.size());
   const std::vector<uint8_t> Plain =
       fixtureBytes(companionFixture("companion.so.debug"));
   EXPECT_FALSE(expandCompressedSections(llvm::toStringRef(Plain)));
