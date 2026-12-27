@@ -747,7 +747,15 @@ TEST(SymMBAObservedWindow, ProjectsOnlyPayloadAndPreservesClippedSignFill) {
   Opts.MaxWork = 128;
   auto R = simplifyMBADeep(C, Root, Opts);
   EXPECT_LT(R.Work, Opts.MaxWork);
-  EXPECT_EQ(R.Expr, C.mkAdd(C.mkZExt(Short, W), Q));
+  // The second digit spans the original sign bit and one copy.
+  // Reconstruct those two bits, not an unsigned one-bit payload.
+  auto Sign = C.mkSExt(C.mkExtract(Y, W - 1, 1), 2);
+  auto Clipped = C.mkSExt(C.mkMul(Sign, Low(X)), W);
+  auto Earlier = C.mkAdd(C.mkZExt(Short, W), Q);
+  auto Expected = C.mkAdd(C.mkZExt(Short, W), Clipped);
+  EXPECT_EQ(R.Expr, Expected);
+  EXPECT_LT(C.readabilityCost(R.Expr), C.readabilityCost(Earlier));
+  EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
   for (unsigned I = 0; I < 4096; ++I) {
     llvm::APInt U(W, I), V(W, I >> W);
     ASSERT_EQ(C.eval(R.Expr, {U, V}), C.eval(Root, {U, V}));
