@@ -6223,8 +6223,7 @@ TypeRef HighCWriter::callResultType(const HighExpr &Call) const {
                                       Record->Size ? Record->Size : 8));
       }
     }
-  } else if (const MsvcCallee *Msvc = msvcCallee(
-                 callIdentifier(Call), Opts.Format, Opts.ItaniumCxxABI)) {
+  } else if (const MsvcCallee *Msvc = msvcMember(callIdentifier(Call))) {
     ReturnType = msvcSyntheticReturn(Msvc->ReturnKind);
   } else if (const llvm::StringRef Symbol = headerDeclaredCallee(Call);
              !Symbol.empty() && callIdentifier(Call) == Symbol &&

@@ -23,6 +23,59 @@ namespace {
 class PDBTypeTest : public PDBViewTest {};
 } // namespace
 
+TEST_F(PDBTypeTest, EveryOverloadHasItsOwnNameAndSymbol) {
+  // Overloads and instances of one template share the C name their symbols
+  // reduce to.  One declaration cannot state the parameters of all of them,
+  // nor link the name to more than one.
+  build(R"(
+extern "C" int _fltused = 1;
+struct Item {
+  int A, B;
+  Item(int X);
+  Item(int X, int Y);
+  Item(const Item &From);
+  int get() const;
+  int get(int K) const;
+};
+struct Other { int A; };
+template <class T> struct Box {
+  T Held;
+  void put(T V);
+};
+#define OUT __declspec(noinline)
+OUT Item::Item(int X) : A(X), B(X * 2) {}
+OUT Item::Item(int X, int Y) : A(X), B(Y) {}
+OUT Item::Item(const Item &From) : A(From.B), B(From.A) {}
+OUT int Item::get() const { return A - B; }
+OUT int Item::get(int K) const { return A * K + B; }
+template <class T> OUT void Box<T>::put(T V) { Held = V; }
+volatile int Seen;
+OUT void note(const Item *I) { Seen = I->A; }
+OUT void note(Other *O, int N) { Seen = O->A + N; }
+extern "C" __declspec(dllexport) int
+use(const Item *I, Other *O, Box<int> *P, Box<short> *Q) {
+  Item One(1), Two(I->A, 2), Three(*I);
+  note(I);
+  note(O, 5);
+  P->put(One.get());
+  Q->put((short)Two.get(3));
+  return Three.get();
+}
+)");
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    const std::string Text = view("use", Route);
+    for (const char *Symbol :
+         {"??0Item@@QEAA@H@Z", "??0Item@@QEAA@HH@Z", "??0Item@@QEAA@AEBU0@@Z",
+          "?get@Item@@QEBAHXZ", "?get@Item@@QEBAHH@Z", "?note@@YAXPEBUItem@@@Z",
+          "?note@@YAXPEAUOther@@H@Z", "?put@?$Box@H@@QEAAXH@Z",
+          "?put@?$Box@F@@QEAAXF@Z"})
+      EXPECT_NE(Text.find("__asm__(\"" + std::string(Symbol) + "\")"),
+                std::string::npos)
+          << Symbol << Text;
+  }
+}
+
 TEST_F(PDBTypeTest, NamesTheProgramUsesAreNotMadeUp) {
   // A program may name its parameters, locals, functions and objects as the
   // text names the values the machine keeps in registers, or as it names the

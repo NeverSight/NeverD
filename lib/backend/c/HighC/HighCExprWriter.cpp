@@ -3588,7 +3588,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
            Param->Pointee->Kind == NdTypeKind::Int &&
            Param->Pointee->Size == 1 && Param->Pointee->SourceName == "char";
   };
-  const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(Name);
   // A call through a typed member that points to a function passes the
   // parameters its type declares (debugCallArgLimit), as their types.
   const TypeRef SlotFunction =
@@ -3724,9 +3724,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       // value for where its callee reads none, as one with nothing to
       // destroy: the call's arguments are those its callee reads, and such a
       // parameter takes zero.
-      Missing = !Defined && msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI)
-                    ? HighExpr::makeConst(0, 8)
-                    : HighExpr::makeUndef(8);
+      Missing = !Defined && msvcMember(Name) ? HighExpr::makeConst(0, 8)
+                                             : HighExpr::makeUndef(8);
       Op = Missing.get();
     }
     // A variadic callee saves an argument register the call never set, and
@@ -4070,8 +4069,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // definition declares, not the synthetic prototype's `this` record,
     // which nothing then declares.
     if (Msvc && !Defined) {
-      if (const TypeRef Expected = I == 0 ? msvcSyntheticThis(Name, *Msvc)
-                                          : msvcExpectedCallArgType(*Msvc, I)) {
+      if (const TypeRef Expected =
+              I == 0 ? msvcSyntheticThis(msvcMemberStem(Name), *Msvc)
+                     : msvcExpectedCallArgType(*Msvc, I)) {
         S += exprStrAsTypedArg(*Op, Expected);
         continue;
       }
@@ -4578,8 +4578,7 @@ HighCWriter::calleePrototype(const HighExpr &E) const {
     return nullptr;
   const std::string Name = callIdentifier(E);
   if (SourceNativeSignatures.count(Name) ||
-      ConflictingSourceNativeSignatures.count(Name) ||
-      msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
+      ConflictingSourceNativeSignatures.count(Name) || msvcMember(Name))
     return nullptr;
   return prototypeForSymbol(resolvedCallTarget(E));
 }
@@ -4591,8 +4590,7 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
     return {};
   const std::string Name = callIdentifier(E);
   if (SourceNativeSignatures.count(Name) ||
-      ConflictingSourceNativeSignatures.count(Name) ||
-      msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI) ||
+      ConflictingSourceNativeSignatures.count(Name) || msvcMember(Name) ||
       (Opts.Format == BinaryFormat::ELF &&
        ImageHeaderSymbols.contains(E.CallTarget)))
     return {};
@@ -4674,8 +4672,7 @@ bool HighCWriter::takesPointerArgument(const HighExpr &E, size_t Index,
   const std::string Name = callIdentifier(E);
   if (SourceNativeSignatures.count(Name) ||
       ConflictingSourceNativeSignatures.count(Name) ||
-      DebugExternSigs.count(Name) ||
-      msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
+      DebugExternSigs.count(Name) || msvcMember(Name))
     return false;
   // A known prototype's pointer parameter takes a pointer, cast to its type,
   // and its variadic arguments any pointer.
@@ -5640,8 +5637,7 @@ TypeRef HighCWriter::knownCallReturnType(const HighExpr &E) const {
       E.SourceCallHint->CallKind == SourceCallTypeHint::Kind::Analyst)
     return callResultType(E);
   const std::string Name = callIdentifier(E);
-  if (const MsvcCallee *Msvc =
-          msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
+  if (const MsvcCallee *Msvc = msvcMember(Name))
     return msvcSyntheticReturn(Msvc->ReturnKind);
   const auto Defined = DefinedFunctionsByIdentifier.find(Name);
   // A bound source declaration determines the definition's printed return
@@ -5694,8 +5690,7 @@ bool HighCWriter::knownVoidCall(const HighExpr &E) const {
   // Other special-member rows are declared `void` too, but an MSVC
   // constructor or assignment returns `this`, and so does an ARM32 Itanium
   // destructor: a read of their result is real.
-  if (const MsvcCallee *Msvc =
-          msvcCallee(callIdentifier(E), Opts.Format, Opts.ItaniumCxxABI))
+  if (const MsvcCallee *Msvc = msvcMember(callIdentifier(E)))
     return Msvc->Kind == MsvcCalleeKind::Dtor &&
            isMsvcDestructorName(resolvedCallTarget(E));
   if (const auto Callee = debugCallee(E))
@@ -6141,7 +6136,7 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
       return Function->FunctionVariadic ? Have
                                         : Clamp(Function->ParamTypes.size());
   const std::string Name = callIdentifier(E);
-  const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(Name);
   auto UnknownAt = [&](size_t I) {
     return I < Have && isUnknownCallOperand(E.Operands[I].get());
   };
@@ -6280,8 +6275,7 @@ HighCWriter::plainDeclarationArity(const HighExpr &E) const {
   // Source, debug and MSVC knowledge declare the function their own way.
   const std::string Name = callIdentifier(E);
   if (SourceNativeSignatures.count(Name) ||
-      ConflictingSourceNativeSignatures.count(Name) ||
-      msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
+      ConflictingSourceNativeSignatures.count(Name) || msvcMember(Name))
     return std::nullopt;
   if (const libc::LibCPrototype *Prototype = calleePrototype(E))
     return static_cast<size_t>(Prototype->ParamCount);
@@ -6318,12 +6312,11 @@ TypeRef HighCWriter::displayCallArgType(const HighExpr &Call,
   if (auto It = DebugExternSigs.find(Name); It != DebugExternSigs.end())
     if (TypeRef Ty = FromFS(It->second))
       return Ty;
-  if (const MsvcCallee *Msvc =
-          msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI);
+  if (const MsvcCallee *Msvc = msvcMember(Name);
       Msvc && !calledDefinition(Call)) {
     if (Index == 0 || msvcTypesCallArgAsPointer(*Msvc, Index) ||
         (Msvc->Kind == MsvcCalleeKind::Ctor && Index == 1)) {
-      TypeRef Ty = (msvcSyntheticThis(Name, *Msvc));
+      TypeRef Ty = (msvcSyntheticThis(msvcMemberStem(Name), *Msvc));
       if (isNamedPointerDisplay(Ty))
         return Ty;
     }
@@ -7170,8 +7163,7 @@ std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
   }
   std::string Declarator = Identifier + "(";
   size_t Emitted = 0;
-  const MsvcCallee *Msvc =
-      msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(Identifier);
   auto Emit = [&](TypeRef Ty, std::string Name) {
     if (Msvc && Msvc->ArityKind == MsvcArityKind::Fixed &&
         Emitted >= Msvc->MaxArgs)
@@ -7200,13 +7192,14 @@ std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
   }
   if (Msvc && FS.Params.empty() && !Indirect)
     return msvcSyntheticPrototype(Identifier, *Msvc,
-                                  Opts.TheArch == Arch::X64 && Msvc->FastCall);
+                                  Opts.TheArch == Arch::X64 && Msvc->FastCall,
+                                  msvcMemberStem(Identifier));
   if (Msvc)
     ReturnType = msvcSyntheticReturn(Msvc->ReturnKind);
   if (Msvc && Emitted == 0)
-    Emit(msvcSyntheticThis(Identifier, *Msvc), "this");
+    Emit(msvcSyntheticThis(msvcMemberStem(Identifier), *Msvc), "this");
   if (Msvc && Emitted == 1 && msvcTypesCallArgAsPointer(*Msvc, 1))
-    Emit(msvcSyntheticThis(Identifier, *Msvc), "src");
+    Emit(msvcSyntheticThis(msvcMemberStem(Identifier), *Msvc), "src");
   // A debug signature without parameters says nothing about them:
   // debugCallArgLimit keeps every recovered argument for such a callee, so
   // `(void)` would reject the call.  Leave the declaration unprototyped.

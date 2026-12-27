@@ -618,8 +618,8 @@ inline bool identifierSpelledFromSymbol(llvm::StringRef CName) {
          canonicalizeCProjectionIdentifier(CName) != CName;
 }
 
-/// Whether symbol \p CName has an MSVC stem, which the MSVC rules
-/// (MsvcCallees.def) share between the overloads of a family on purpose.
+/// Whether symbol \p CName has an MSVC stem, which all overloads of a family
+/// share.
 inline bool hasMsvcStem(llvm::StringRef CName) {
   return !msvcTemplateSpecialMemberStem(CName).empty() ||
          !msvcTemplateFunctionStem(CName).empty() ||

@@ -26754,7 +26754,7 @@ TEST(HighCPointerAddresses, TypedCallResultOmitsSubbytesZeroCast) {
   EXPECT_EQ(Source.find("(int32_t)IsEmpty"), std::string::npos) << Source;
 }
 
-TEST(HighCPointerAddresses, CollidingDebugStemsKeepRicherPrototype) {
+TEST(HighCPointerAddresses, CollidingDebugStemsKeepTheirPrototypes) {
   class OverloadDbg : public NullDebugContext {
   public:
     std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
@@ -26804,24 +26804,22 @@ TEST(HighCPointerAddresses, CollidingDebugStemsKeepRicherPrototype) {
   Options.TheArch = Arch::X64;
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
   OS.flush();
+  // Two functions of one stem have a name each, and each its own prototype.
   EXPECT_NE(Source.find("extern __fastcall CStringT* LookupTextW("
-                        "CStringT* result, int32_t msgID, CStringT* name);"),
+                        "CStringT* result, int32_t msgID);"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("extern __fastcall CStringT* LookupTextW_2("
+                        "CStringT* result, int32_t msgID, CStringT* name) "
+                        "__asm__(\"??$LookupTextW@V?$CStringT@H@@@\");"),
             std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("extern int LookupTextW"), std::string::npos) << Source;
-  const auto First = Source.find("LookupTextW(");
-  ASSERT_NE(First, std::string::npos) << Source;
-  const auto Second = Source.find("LookupTextW(", First + 1);
-  ASSERT_NE(Second, std::string::npos) << Source;
-  const auto Third = Source.find("LookupTextW(", Second + 1);
-  ASSERT_NE(Third, std::string::npos) << Source;
-  auto ArgCount = [&](size_t CallAt) {
-    return argumentSeparators(callArguments(Source, CallAt));
-  };
-  // Prototype + two call sites. The 2-operand site stays 2 args; the
-  // 3-operand site keeps the fmt/name pointer. Do not invent a 1-arg FS.
-  EXPECT_EQ(ArgCount(Second), 1u) << Source;
-  EXPECT_EQ(ArgCount(Third), 2u) << Source;
+  const auto Two = lastCallArguments(Source, "LookupTextW");
+  const auto Three = lastCallArguments(Source, "LookupTextW_2");
+  ASSERT_TRUE(Two && Three) << Source;
+  EXPECT_EQ(Two->size(), 2u) << Source;
+  EXPECT_EQ(Three->size(), 3u) << Source;
 }
 
 TEST(HighCPointerAddresses, DebugArityDoesNotInventMissingCallArgs) {

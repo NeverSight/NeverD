@@ -240,11 +240,13 @@ inline size_t msvcSyntheticFixedParameters(const MsvcCallee &Row) {
   return msvcTypesCallArgAsPointer(Row, 1) ? 2 : 1;
 }
 
+/// \p Stem is the member's name where \p Identifier numbers it among its
+/// overloads (`object_ctor` for `object_ctor_2`).
 inline std::string msvcSyntheticPrototype(llvm::StringRef Identifier,
-                                          const MsvcCallee &Row,
-                                          bool FastCall) {
+                                          const MsvcCallee &Row, bool FastCall,
+                                          llvm::StringRef Stem = {}) {
   const TypeRef ReturnType = msvcSyntheticReturn(Row.ReturnKind);
-  const TypeRef This = msvcSyntheticThis(Identifier, Row);
+  const TypeRef This = msvcSyntheticThis(Stem.empty() ? Identifier : Stem, Row);
   const TypeRef WCharPtr = msvcSyntheticReturn(MsvcReturnKind::WCharPtr);
   std::string Declarator = Identifier.str() + "(";
   if (Row.Kind == MsvcCalleeKind::Format) {

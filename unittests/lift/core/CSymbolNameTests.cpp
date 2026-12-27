@@ -94,6 +94,35 @@ std::vector<HighFunc> cxxCaller(const char *Prefix) {
        callStatement(P + "__nd_probe_hook", 0x2030)})};
 }
 
+TEST(CSymbolNames, EveryMsvcInstanceKeepsItsOwnName) {
+  // Math::Clamp<float> and Math::Clamp<double> share the stem `Clamp`, as
+  // every instance of one template does.  One declaration types all calls to
+  // a name, and its label links them to one function: each instance has a name
+  // of its own and links by its symbol, whether or not the results of its
+  // calls differ.
+  const std::string Single = "??$Clamp@M@Math@@YAMM@Z";
+  const std::string Double = "??$Clamp@N@Math@@YANN@Z";
+  for (const uint16_t SecondWidth : {8, 4}) {
+    SCOPED_TRACE(SecondWidth);
+    HighStmt First = callStatement(Single, 0x2000);
+    First.CallExpr->Type = NdType::makeFloat(4);
+    HighStmt Second = callStatement(Double, 0x2010);
+    Second.CallExpr->Type = NdType::makeFloat(SecondWidth);
+    std::string Text;
+    try {
+      Text = emitHighC(
+          {function("run_math", 0x1000, {std::move(First), std::move(Second)})},
+          BinaryFormat::COFF, Arch::X64);
+    } catch (const std::exception &Error) {
+      ADD_FAILURE() << Error.what();
+    }
+    EXPECT_NE(Text.find("Clamp("), NotFound) << Text;
+    EXPECT_NE(Text.find("Clamp_2("), NotFound) << Text;
+    EXPECT_NE(Text.find(Single), NotFound) << Text;
+    EXPECT_NE(Text.find(Double), NotFound) << Text;
+  }
+}
+
 TEST(CSymbolNames, MadeUpNamesPassOverTheProgramsNames) {
   // The text numbers the values it keeps in variables: t5_1, v7, v9_1.  A
   // program's parameters may have these names, and so may the functions of the
@@ -184,37 +213,26 @@ TEST(CSymbolNames, FunctionsStepAroundTheStorageTheTextNames) {
   }
 }
 
-TEST(CSymbolNames, MsvcInstancesOfDifferentFloatResultsKeepTheirOwnNames) {
-  // Math::Clamp<float> and Math::Clamp<double> share the stem `Clamp`, as
-  // every instance of one template does, and MSVC stems merge into one
-  // declaration.  One declaration cannot return both a float and a double:
-  // where the calls need both, each instance keeps a name of its own and
-  // links by its symbol.  Instances whose calls agree still merge.
-  const std::string Single = "??$Clamp@M@Math@@YAMM@Z";
-  const std::string Double = "??$Clamp@N@Math@@YANN@Z";
-  const auto Emit = [&](uint16_t SecondWidth) {
-    HighStmt First = callStatement(Single, 0x2000);
-    First.CallExpr->Type = NdType::makeFloat(4);
-    HighStmt Second = callStatement(Double, 0x2010);
-    Second.CallExpr->Type = NdType::makeFloat(SecondWidth);
-    std::string Text;
-    try {
-      Text = emitHighC(
-          {function("run_math", 0x1000, {std::move(First), std::move(Second)})},
-          BinaryFormat::COFF, Arch::X64);
-    } catch (const std::exception &Error) {
-      ADD_FAILURE() << Error.what();
-    }
-    return Text;
+TEST(CSymbolNames, NumberedMembersKeepTheRulesOfTheirKind) {
+  // Two constructors of one class share the stem `Item_ctor`.  The second is
+  // numbered and still a constructor: it takes its object first, and links by
+  // its own symbol.
+  const std::string First = "??0Item@@QEAA@H@Z", Second = "??0Item@@QEAA@HH@Z";
+  const auto Argument = [](uint64_t Value) {
+    return HighExpr::makeConst(Value, 8);
   };
-  const std::string Apart = Emit(8);
-  EXPECT_NE(Apart.find("Clamp("), NotFound) << Apart;
-  EXPECT_NE(Apart.find("Clamp_2("), NotFound) << Apart;
-  EXPECT_NE(Apart.find(Single), NotFound) << Apart;
-  EXPECT_NE(Apart.find(Double), NotFound) << Apart;
-  const std::string Merged = Emit(4);
-  EXPECT_NE(Merged.find("Clamp("), NotFound) << Merged;
-  EXPECT_EQ(Merged.find("Clamp_2("), NotFound) << Merged;
+  const std::string Source = emitHighC(
+      {function("run", 0x1000,
+                {callStatement(First, 0x2000, {Argument(64), Argument(1)}),
+                 callStatement(Second, 0x2010,
+                               {Argument(96), Argument(2), Argument(3)})})},
+      BinaryFormat::COFF, Arch::X64);
+  for (const auto &[Name, Symbol] :
+       {std::pair("Item_ctor", First), std::pair("Item_ctor_2", Second)}) {
+    EXPECT_NE(Source.find(std::string(Name) + "(Item* this, ...)"), NotFound)
+        << Source;
+    EXPECT_NE(Source.find("__asm__(\"" + Symbol + "\")"), NotFound) << Source;
+  }
 }
 
 TEST(CSymbolNames, ABIUnderscoreOnlyWhereTheFormatAddsOne) {

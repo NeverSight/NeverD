@@ -295,6 +295,11 @@ public:
   void prepareExternalFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
   std::string functionIdentifier(const HighFunc &Func) const;
   std::string functionIdentifier(llvm::StringRef SourceName) const;
+  /// The name \p Identifier has without the number that tells the overloads
+  /// of one name apart: `Item_ctor` for `Item_ctor_2`.
+  llvm::StringRef msvcMemberStem(llvm::StringRef Identifier) const;
+  /// The Microsoft special member \p Identifier names, or null.
+  const MsvcCallee *msvcMember(llvm::StringRef Identifier) const;
   /// Also return the pointer types of memory slots the preamble must name.
   std::vector<TypeRef> collectMemoryTypes(const std::vector<HighFunc> &Funcs);
   std::optional<c_float::Conversion>
@@ -1920,6 +1925,9 @@ public:
   std::map<va_t, std::string> ImportDataSlotNames;
   std::map<va_t, TypeRef> ImportDataSlotTypes;
   std::map<std::string, std::string, std::less<>> ExternalSourceIdentifiers;
+  /// The identifiers that number a function among others of its name, and
+  /// that name (msvcMemberStem).
+  std::map<std::string, std::string, std::less<>> NumberedStems;
   /// The identifiers functionIdentifier() spelled for functions no map
   /// names, and the symbols they stand for (recordSourceNames()).
   mutable std::map<std::string, std::string> ReferencedFunctionSymbols;
