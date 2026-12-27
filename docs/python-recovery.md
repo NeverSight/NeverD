@@ -2,7 +2,10 @@
 
 # Python artifact recovery
 
-Use **File → Recover Python source…** or `neverd python` to inspect a file or a PyInstaller directory. Both use the same offline C++ reader and the same `language-recovery-v1` report. The reader treats code objects as data. Recovery requires no Python interpreter or packager.
+Drop a file into the [workbench](gui.md) to read its source beside the
+original instructions.
+
+Use **Command palette → Recover Python source…** or `neverd python` to inspect a file or a PyInstaller directory. Both use the same offline C++ reader and the same `language-recovery-v1` report. The reader treats code objects as data. Recovery requires no Python interpreter or packager.
 
 ```sh
 neverd python module.pyc

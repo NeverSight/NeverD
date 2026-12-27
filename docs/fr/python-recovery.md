@@ -4,9 +4,11 @@
 
 # Récupération des artefacts Python
 
+Déposez le fichier dans [l’atelier](gui.md) pour lire côte à côte le code source et les instructions d’origine.
+
 > Cette page résume le [guide anglais](../python-recovery.md). Elle conserve les commandes, les entrées prises en charge, le tableau des versions de CPython, les champs et limites du rapport et les commandes de qualification ; le détail de la couverture par fixture reste dans le guide anglais.
 
-Utilisez **Fichier → Récupérer le code source Python…** ou `neverd python` pour examiner un fichier ou un répertoire PyInstaller. Les deux emploient le même lecteur C++ hors ligne et le même rapport `language-recovery-v1`. Le lecteur traite les objets code comme des données : la reconstruction n’exige ni interpréteur Python ni outil de packaging.
+Utilisez **Palette de commandes → Récupérer le code source Python…** ou `neverd python` pour examiner un fichier ou un répertoire PyInstaller. Les deux emploient le même lecteur C++ hors ligne et le même rapport `language-recovery-v1`. Le lecteur traite les objets code comme des données : la reconstruction n’exige ni interpréteur Python ni outil de packaging.
 
 ```sh
 neverd python module.pyc

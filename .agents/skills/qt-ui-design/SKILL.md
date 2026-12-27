@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.146"
+  version: "1.147"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Align footer artwork and captions with the row above, and keep keyboard focus in view when a picker narrows."
+  changelog: "Show source and VM instructions together without carrying over native controls or changing a saved desktop."
 ---
 # Qt UI Design
 
@@ -24,6 +24,9 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Drop a class, archive or script onto Quick Start. Read a method in both
+panes, change members and check an unmapped line. Then open a native
+program. Are its tabs and navigation band back where you left them?
 Check a flat footer command against the line above it. Do the actual icons
 and first letters line up, even before hover reveals the hit area? Try the
 same check with the keyboard, a mirrored layout and fractional scaling.

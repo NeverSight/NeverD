@@ -7738,6 +7738,15 @@ missing, truncated or modified source artifacts.
 <!-- i18n-section: desktop-gui-workflow -->
 ## Desktop GUI checks on Windows, Linux and macOS
 
+With GUI tests and `NEVERD_WORKER_REAL_ENGINE_TESTS` enabled, build
+`neverd-gui-bytecode-tests` and run `ctest -R '^NeverDGuiBytecode$'`.
+The test drops local Lua, LuaJIT, Java and Python fixtures on Quick Start
+and the workbench, including files with renamed extensions. It checks the
+listing and pseudocode together, switches archive members, verifies exports
+and reopens a native file. No sample is executed. Set
+`NEVERD_APPEARANCE_CAPTURES` to an empty directory to inspect the paired
+views in all five themes.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.

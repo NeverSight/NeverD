@@ -4,6 +4,8 @@
 
 # Java 類別檔與 JAR 還原
 
+直接將檔案拖進[工作台](gui.md)，即可比對原始碼與原始指令。
+
 > 本頁是[英文指南](../jvm-recovery.md)的精簡譯本，保留命令、版本涵蓋範圍、成員選擇、結果狀態、SDK 入口與限制；各版本的證據、驗證流程與量測數據以英文指南為準。
 
 `neverd java` 讀取類別檔、JAR 與附帶的 UTF-8 Java 原始碼。引擎依輸入中的類別檔版本運作，不需要安裝 JVM。CLI、C SDK、worker 行程與桌面工作台共用 `language-recovery-v1` 報告，以及同一套逐方法診斷。
@@ -39,7 +41,7 @@ neverd java Example.class --dependency=interfaces.jar --dependency=base.jar --js
 - 位元組碼檢視顯示解碼後的指令、常數池參照、依分派順序排列的處理常式與原始位置。具型別 IR 追蹤區域變數、配置與建構子身分、合併點，以及正常與例外後繼。格式錯誤或不支援的方法保留自己的診斷與最後可用的檢視，其他方法仍可存取。
 - Java 呈現器可處理限定運算式、欄位效應、建構子、結構化分支與迴圈、switch 區域、單一具型別 catch，以及支援的整數 SAM lambda 與字串串接。一般監視器區域、舊式子常式、複雜匯合、多處理常式清理、try-with-resources 與不支援的動態呼叫仍保留位元組碼或 IR 涵蓋。
 - `reconstructed_source` 列保存某個方法產生的 Java，`extracted_source` 保存附帶的原始文字，`disassembly_only` 保存解碼證據（可能附帶具型別 IR）。元件或工作可回報 `partial_reconstruction`、`malformed`、`budget_exceeded`、`unsupported` 或 `cancelled`，並盡可能附上原因與輸入位移。Kotlin 註解保留各自的中繼資料版本與值，請參閱 [Kotlin 中繼資料文件](https://kotlinlang.org/docs/metadata-jvm.html)。
-- 在桌面工作台中開啟 **檔案 → 檢視 JVM 類別與 JAR 檔案…**，選擇發行版本，再選擇實體成員與原始方法鍵。分頁顯示 Java、位元組碼、具型別 IR 與產物證據。選取一條指令會定位其原始碼行，選取原始碼行會醒目標示對應指令。複製作用於目前分頁，匯出會建立新檔案，完整報告匯出包含尚未開啟的分頁。
+- 在桌面工作台中開啟 **命令選擇區 → 檢視 JVM 類別與 JAR 檔案…**，選擇發行版本，再選擇實體成員與原始方法鍵。分頁顯示 Java、位元組碼、具型別 IR 與產物證據。選取一條指令會定位其原始碼行，選取原始碼行會醒目標示對應指令。複製作用於目前分頁，匯出會建立新檔案，完整報告匯出包含尚未開啟的分頁。
 
 ## SDK 與限制
 

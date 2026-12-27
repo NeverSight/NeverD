@@ -4,6 +4,8 @@
 
 # Java 类文件与 JAR 恢复
 
+直接把文件拖进[工作台](gui.md)，就能对照源码和原始指令。
+
 > 本页是[英文指南](../jvm-recovery.md)的精简译本，保留命令、版本覆盖、成员选择、结果状态、SDK 入口和限制；各版本的证据、验证流程和测量数据以英文指南为准。
 
 `neverd java` 读取类文件、JAR 和附带的 UTF-8 Java 源码。引擎按输入中的类文件版本工作，无需安装 JVM。CLI、C SDK、工作进程和桌面工作台共用 `language-recovery-v1` 报告以及同一套逐方法诊断。
@@ -39,7 +41,7 @@ neverd java Example.class --dependency=interfaces.jar --dependency=base.jar --js
 - 字节码视图显示解码后的指令、常量池引用、按分派顺序排列的处理器和原始位置。带类型 IR 跟踪局部变量、分配与构造函数身份、合并点，以及正常和异常后继。格式错误或不受支持的方法保留自己的诊断和最后可用的视图，其他方法仍可访问。
 - Java 渲染器可处理限定表达式、字段效应、构造函数、结构化分支和循环、switch 区域、单个带类型 catch，以及受支持的整数 SAM lambda 和字符串拼接。通用监视器区域、旧式子程序、复杂汇合、多处理器清理、try-with-resources 和不受支持的动态调用仍保留字节码或 IR 覆盖。
 - `reconstructed_source` 行保存某个方法生成的 Java，`extracted_source` 保存附带的原始文本，`disassembly_only` 保存解码证据（可能附带带类型 IR）。组件或任务可报告 `partial_reconstruction`、`malformed`、`budget_exceeded`、`unsupported` 或 `cancelled`，并尽可能附上原因和输入偏移。Kotlin 注解保留各自的元数据版本和值，参见 [Kotlin 元数据文档](https://kotlinlang.org/docs/metadata-jvm.html)。
-- 在桌面工作台中打开 **文件 → 查看 JVM 类和 JAR 文件…**，选择发行版本，再选择物理成员和原始方法键。标签页显示 Java、字节码、带类型 IR 和制品证据。选中一条指令会定位其源码行，选中源码行会高亮对应指令。复制作用于当前标签页，导出会创建新文件，完整报告导出包含尚未打开的标签页。
+- 在桌面工作台中打开 **命令面板 → 查看 JVM 类和 JAR 文件…**，选择发行版本，再选择物理成员和原始方法键。标签页显示 Java、字节码、带类型 IR 和制品证据。选中一条指令会定位其源码行，选中源码行会高亮对应指令。复制作用于当前标签页，导出会创建新文件，完整报告导出包含尚未打开的标签页。
 
 ## SDK 与限制
 

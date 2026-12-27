@@ -227,6 +227,15 @@ Build refinement through proportion, alignment, typography, and coherent states.
 
 ## Workbench chrome
 
+- Open recognized VM files in the existing workbench. Keep the function
+  filter, member name and source selector on one visual line across panes.
+  Show original instructions beside the recovered body. Use the code gutter
+  color for method-local PCs; they are not native addresses. Follow only
+  reported line mappings. A source file without instructions should say so,
+  not look like an empty or still-loading disassembly. Close the function
+  list and check that both selectors remain reachable. Verify a mixed JAR,
+  a renamed input and a return to the original native desktop.
+
 The workbench keeps IDA's layout, menus, and shortcuts with Visual Studio
 Code's Dark+ and Light+ colors. When asked for more refinement, the user wanted
 the overall style unchanged, so refine within it instead of restyling it, and

@@ -5801,6 +5801,14 @@ Double-click to go to the declaration.</source>
         <source> (Synchronized with %1)</source>
         <translation> (متزامن مع %1)</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · الإزاحة %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · السطر الأصلي %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7222,6 +7230,10 @@ After:
         <source>Update channel:</source>
         <translation>قناة التحديث:</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>الشيفرة البايتية</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8086,6 +8098,14 @@ Target %1</source>
     <message>
         <source>Preparing the decompiler</source>
         <translation>جارٍ إعداد مفكك الترجمة</translation>
+    </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>تعذّر فتح %1: %2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>فُتح %1 · %2 · للقراءة فقط</translation>
     </message>
 </context>
 <context>
@@ -16705,6 +16725,112 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     <message>
         <source>Download</source>
         <translation>تنزيل</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>المكوّن</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>تصفية الدوال</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>لا توجد دوال مطابقة</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>الدالة</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>نسخ الشفرة المصدرية</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>حفظ الشفرة المصدرية باسم…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>تعذّرت استعادة الشفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>لم يُعثر على شفرة قابلة للقراءة.</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>الكتلة الرئيسية</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>النموذج الأولي %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 من %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>جارٍ التحميل…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>الشفرة الأصلية</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>الشفرة المستعادة</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>استعادة جزئية</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>البيانات الوصفية فقط</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>الشفرة البايتية فقط</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>ملف مصدري · لا توجد شفرة بايتية</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>لا تحتوي هذه الدالة على شفرة بايتية.</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>اختر ملفًا آخر للحفاظ على ملف الإدخال دون تغيير.</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>نسخ التفكيك</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>تم الإلغاء</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>التعليمات: %1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>لم يُعثر على شفرة قابلة للقراءة.</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>تغيّر الملف. أعد تحميله قبل اختيار مكوّن آخر.</translation>
     </message>
 </context>
 </TS>

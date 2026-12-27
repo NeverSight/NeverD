@@ -4,6 +4,8 @@
 
 # Récupération de classes Java et de JAR
 
+Déposez le fichier dans [l’atelier](gui.md) pour lire côte à côte le code source et les instructions d’origine.
+
 > Cette page résume le [guide anglais](../jvm-recovery.md). Elle conserve les commandes, la couverture par version, la sélection des membres, les états de résultat, les points d’entrée du SDK et les limites ; les preuves par version, les procédures de qualification et les mesures restent dans le guide anglais.
 
 `neverd java` lit les fichiers class, les JAR et le code source Java UTF-8 joint. Le moteur suit la version du format de classe de l’entrée et ne nécessite aucune installation de JVM. La CLI, le SDK C, le worker et l’atelier de bureau partagent le rapport `language-recovery-v1` et les mêmes diagnostics par méthode.
@@ -39,7 +41,7 @@ Une version de format de classe identifie un format, pas une version du langage�
 - La vue bytecode affiche les instructions décodées, les références du pool de constantes, les gestionnaires dans l’ordre de répartition et les emplacements d’origine. L’IR typé suit les variables locales, les identités d’allocation et de constructeur, les fusions et les successeurs normaux et exceptionnels. Une méthode mal formée ou non prise en charge conserve son propre diagnostic et la dernière vue disponible, et les autres méthodes restent accessibles.
 - Le moteur de rendu Java gère les expressions qualifiées, les effets sur les champs, les constructeurs, les branches et boucles structurées, les régions switch, les catch typés uniques, ainsi que les lambdas SAM entières et la concaténation de chaînes prises en charge. Les régions de moniteur générales, les sous-routines héritées, les jointures complexes, le nettoyage à plusieurs gestionnaires, try-with-resources et les appels dynamiques non pris en charge restent couverts par le bytecode ou l’IR.
 - Une ligne `reconstructed_source` contient le Java généré pour une méthode, `extracted_source` le texte d’origine joint, et `disassembly_only` les preuves décodées, éventuellement avec IR typé. Un composant ou un travail peut signaler `partial_reconstruction`, `malformed`, `budget_exceeded`, `unsupported` ou `cancelled`, avec la raison et le décalage d’entrée lorsqu’ils sont disponibles. Les annotations Kotlin conservent leur propre version de métadonnées et leurs valeurs ; voir la [documentation des métadonnées Kotlin](https://kotlinlang.org/docs/metadata-jvm.html).
-- Dans l’atelier de bureau, ouvrez **Fichier → Examiner les classes JVM et les JAR…**, choisissez une version, puis un membre physique et une clé de méthode brute. Les onglets présentent le Java, le bytecode, l’IR typé et les preuves sur l’artefact. Sélectionner une instruction localise sa ligne source, et sélectionner une ligne source met en évidence ses instructions. La copie s’applique à l’onglet actif, les exports créent un nouveau fichier et l’export d’un rapport complet inclut les onglets non ouverts.
+- Dans l’atelier de bureau, ouvrez **Palette de commandes → Examiner les classes JVM et les JAR…**, choisissez une version, puis un membre physique et une clé de méthode brute. Les onglets présentent le Java, le bytecode, l’IR typé et les preuves sur l’artefact. Sélectionner une instruction localise sa ligne source, et sélectionner une ligne source met en évidence ses instructions. La copie s’applique à l’onglet actif, les exports créent un nouveau fichier et l’export d’un rapport complet inclut les onglets non ouverts.
 
 ## SDK et limites
 

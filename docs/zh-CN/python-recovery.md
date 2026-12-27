@@ -4,9 +4,11 @@
 
 # Python 产物恢复
 
+直接把文件拖进[工作台](gui.md)，就能对照源码和原始指令。
+
 > 本页是[英文指南](../python-recovery.md)的精简版，保留命令、支持的输入、CPython 版本表、报告字段与限制以及验证命令；各测试样本的覆盖细节见英文指南。
 
-使用 **文件 → 恢复 Python 源码…** 或 `neverd python` 检查单个文件或 PyInstaller 目录。两者使用同一个离线 C++ 读取器，生成同一份 `language-recovery-v1` 报告。读取器把代码对象当作数据处理，因此恢复过程不需要 Python 解释器或打包器。
+使用 **命令面板 → 恢复 Python 源码…** 或 `neverd python` 检查单个文件或 PyInstaller 目录。两者使用同一个离线 C++ 读取器，生成同一份 `language-recovery-v1` 报告。读取器把代码对象当作数据处理，因此恢复过程不需要 Python 解释器或打包器。
 
 ```sh
 neverd python module.pyc

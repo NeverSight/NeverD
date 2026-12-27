@@ -1500,7 +1500,7 @@ private slots:
       }
     }
     QCOMPARE(ids.size(), int(ActionId::Count));
-    // Every command is reachable from a menu.
+    // Ordinary commands must be reachable from a menu.
     QSet<QAction *> reachable;
     std::function<void(QMenu *)> walk = [&](QMenu *menu) {
       for (auto *action : menu->actions()) {
@@ -1519,8 +1519,15 @@ private slots:
 #define NEVERD_PATCH_ITEM(Id, Key, Kind)                                       \
   reachable.insert(registry.action(ActionId::Id));
 #include "PatchMenu.def"
+    // The workbench opens bytecode directly. Manual recovery profiles
+    // belong only in the command palette (also exercised by BytecodeTests).
+    const QSet<QAction *> paletteOnly{
+        registry.action(ActionId::FileLuaRecovery),
+        registry.action(ActionId::FileJVMRecovery),
+        registry.action(ActionId::FilePythonRecovery)};
     for (auto *action : registry.allActions())
-      QVERIFY2(reachable.contains(action), qPrintable(action->objectName()));
+      QVERIFY2(reachable.contains(action) != paletteOnly.contains(action),
+               qPrintable(action->objectName()));
   }
 
   void toolbarButtonsKeepKeysInTooltips() {

@@ -5786,6 +5786,14 @@ Double-click to go to the declaration.</source>
         <source> (Synchronized with %1)</source>
         <translation> (синхронизация: %1)</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · Смещение %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · Исходная строка %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7204,6 +7212,10 @@ After:
         <source>Update channel:</source>
         <translation>Канал обновлений:</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>Байт-код</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8065,6 +8077,14 @@ Target %1</source>
     <message>
         <source>Preparing the decompiler</source>
         <translation>Подготовка декомпилятора</translation>
+    </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>Не удалось открыть %1: %2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>Открыт файл %1 · %2 · только чтение</translation>
     </message>
 </context>
 <context>
@@ -16594,6 +16614,112 @@ Install with: %2</source><translation>Загруженный пакет: %1
     <message>
         <source>Download</source>
         <translation>Скачать</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>Компонент</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>Фильтр функций</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>Нет подходящих функций</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>Функция</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>Копировать исходный код</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>Сохранить исходный код как…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>Не удалось восстановить исходный код.</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>Не найден код, доступный для чтения.</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>Основной блок</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>Прототип %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 из %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Загрузка…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>Исходный код</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>Восстановленный код</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>Частичное восстановление</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>Только метаданные</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>Только байт-код</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>Исходный файл · без байт-кода</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>У этой функции нет байт-кода.</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>Выберите другой файл, чтобы не изменить входной файл.</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>Копировать дизассемблированный код</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>Инструкций: %1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>Не найден код, доступный для чтения.</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>Файл изменился. Загрузите его заново, прежде чем выбрать другой компонент.</translation>
     </message>
 </context>
 </TS>

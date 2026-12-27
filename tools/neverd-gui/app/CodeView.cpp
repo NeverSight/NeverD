@@ -115,7 +115,7 @@ constexpr char PreludeRegion[] = "prelude";
 constexpr char EpilogueRegion[] = "epilogue";
 
 /// How a representation is colored; Source takes the language the page names.
-enum class Dialect { C, Cpp, Rust, Go, IR, LLVM, Source };
+enum class Dialect { C, Cpp, Rust, Go, Java, Python, Lua, IR, LLVM, Source };
 struct Representation {
   const char *name;
   const char *title;
@@ -268,10 +268,38 @@ const Vocabulary &vocabularyOf(Dialect dialect) {
       Words.keywords.insert(QString::fromLatin1(Word));
     return Words;
   }();
-  return dialect == Dialect::Cpp    ? Cpp
-         : dialect == Dialect::Rust ? Rust
-         : dialect == Dialect::Go   ? Go
-                                    : C;
+  static const Vocabulary Java = {
+      {"if", "else", "switch", "case", "default", "for", "do", "while", "break",
+       "continue", "return", "try", "catch", "finally", "throw", "throws",
+       "yield"},
+      {"abstract", "assert",     "class",    "enum",       "extends",
+       "final",    "implements", "import",   "instanceof", "interface",
+       "native",   "new",        "package",  "private",    "protected",
+       "public",   "record",     "static",   "super",      "synchronized",
+       "this",     "transient",  "volatile", "null",       "true",
+       "false"},
+      {"boolean", "byte", "char", "double", "float", "int", "long", "short",
+       "void", "String", "Object", "var"}};
+  static const Vocabulary Python = {
+      {"if", "elif", "else", "for", "while", "break", "continue", "return",
+       "try", "except", "finally", "raise", "yield", "await", "with", "match",
+       "case"},
+      {"and",  "as",     "assert", "async", "class", "def",    "del",
+       "from", "global", "import", "in",    "is",    "lambda", "nonlocal",
+       "not",  "or",     "pass",   "False", "True",  "None"},
+      {"int", "float", "bool", "str", "bytes", "list", "dict", "tuple", "set"}};
+  static const Vocabulary Lua = {
+      {"if", "then", "elseif", "else", "for", "while", "repeat", "until", "do",
+       "end", "goto", "break", "return"},
+      {"and", "or", "not", "in", "local", "function", "nil", "false", "true"},
+      {}};
+  return dialect == Dialect::Java     ? Java
+         : dialect == Dialect::Python ? Python
+         : dialect == Dialect::Lua    ? Lua
+         : dialect == Dialect::Cpp    ? Cpp
+         : dialect == Dialect::Rust   ? Rust
+         : dialect == Dialect::Go     ? Go
+                                      : C;
 }
 
 /// Whether \p word names one of the integer or floating types the dialect
@@ -296,13 +324,21 @@ Dialect dialectOf(const QString &representation, const QString &language) {
     return Dialect::Rust;
   if (language == QLatin1String("go"))
     return Dialect::Go;
+  if (language == QLatin1String("java"))
+    return Dialect::Java;
+  if (language == QLatin1String("python"))
+    return Dialect::Python;
+  if (language == QLatin1String("lua"))
+    return Dialect::Lua;
   return Dialect::C;
 }
 
 /// Source languages share C's comments, strings and preprocessor-like lines.
 bool sourceDialect(Dialect dialect) {
   return dialect == Dialect::C || dialect == Dialect::Cpp ||
-         dialect == Dialect::Rust || dialect == Dialect::Go;
+         dialect == Dialect::Rust || dialect == Dialect::Go ||
+         dialect == Dialect::Java || dialect == Dialect::Python ||
+         dialect == Dialect::Lua;
 }
 const QSet<QString> &llvmWords() {
   static const QSet<QString> words = {
@@ -791,6 +827,29 @@ void CodeText::clear() {
     pageLanguage_.clear();
     emit languageChanged();
   }
+  emit statusChanged();
+}
+
+void CodeText::showRecovered(const QString &language, const QString &source) {
+  clear();
+  representation_ = CodeView::pseudocodeRepresentation();
+  pageLanguage_ = language.toLower();
+  source_ = source;
+  // The view indexes lines and columns, not encoding markers. Export and
+  // whole-document copy retain the reader's original text and bytes.
+  if (source_.startsWith(QChar::ByteOrderMark))
+    source_.remove(0, 1);
+  if (source_.contains(u'\r')) {
+    source_.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    source_.replace(u'\r', u'\n');
+  }
+  complete_ = !source.isNull();
+  rebuildLines();
+  emit languageChanged();
+}
+
+void CodeText::setRecoveryStatus(const QString &status) {
+  status_ = status;
   emit statusChanged();
 }
 
@@ -1575,6 +1634,10 @@ QString CodeText::language() const {
     return QStringLiteral("rust");
   case Dialect::Go:
     return QStringLiteral("go");
+  case Dialect::Java:
+  case Dialect::Python:
+  case Dialect::Lua:
+    return pageLanguage_;
   default:
     return {};
   }
@@ -2156,7 +2219,9 @@ void CodeText::highlightLine(Line &line, bool &inComment) const {
   };
   int i = 0;
   const int n = int(s.size());
-  if (source && !inComment) {
+  const bool slashComments =
+      source && dialect != Dialect::Lua && dialect != Dialect::Python;
+  if (slashComments && dialect != Dialect::Java && !inComment) {
     int first = 0;
     while (first < n && s.at(first).isSpace())
       ++first;
@@ -2193,12 +2258,15 @@ void CodeText::highlightLine(Line &line, bool &inComment) const {
       inComment = false;
       continue;
     }
-    if (source && c == QLatin1Char('/') && i + 1 < n &&
-        s.at(i + 1) == QLatin1Char('/')) {
+    if ((dialect == Dialect::Python && c == QLatin1Char('#')) ||
+        (dialect == Dialect::Lua && c == QLatin1Char('-') && i + 1 < n &&
+         s.at(i + 1) == QLatin1Char('-')) ||
+        (slashComments && c == QLatin1Char('/') && i + 1 < n &&
+         s.at(i + 1) == QLatin1Char('/'))) {
       add(i, n, Comment);
       return;
     }
-    if (source && c == QLatin1Char('/') && i + 1 < n &&
+    if (slashComments && c == QLatin1Char('/') && i + 1 < n &&
         s.at(i + 1) == QLatin1Char('*')) {
       inComment = true;
       continue;
@@ -3928,6 +3996,12 @@ QString CodeView::chosenLanguage() const {
     return QStringLiteral("Rust");
   if (language == QLatin1String("go"))
     return QStringLiteral("Go");
+  if (language == QLatin1String("java"))
+    return QStringLiteral("Java");
+  if (language == QLatin1String("lua"))
+    return QStringLiteral("Lua");
+  if (language == QLatin1String("python"))
+    return QStringLiteral("Python");
   return {};
 }
 
@@ -4284,6 +4358,22 @@ void CodeView::showFunction(Address function, bool refresh) {
               refresh && shown != fastRepresentation());
 }
 
+void CodeView::setDocumentBar(QWidget *bar) {
+  if (documentBar_ == bar)
+    return;
+  if (documentBar_)
+    documentBar_->hide();
+  documentBar_ = bar;
+  selector_->parentWidget()->setVisible(!bar);
+  if (bar) {
+    setRepresentation(pseudocodeRepresentation());
+    if (layout()->indexOf(bar) < 0)
+      static_cast<QVBoxLayout *>(layout())->insertWidget(0, bar);
+    bar->show();
+  }
+  updateStatus();
+}
+
 void CodeView::setRepresentation(const QString &representation) {
   const int index = selector_->findData(representation);
   if (index >= 0)
@@ -4295,6 +4385,10 @@ QString CodeView::representation() const {
 }
 
 void CodeView::updateStatus() {
+  if (documentBar_) {
+    status_->setText(text_->status());
+    return;
+  }
   fast_->setVisible(offersFast(representation()));
   fast_->setEnabled(fastReads_);
   {

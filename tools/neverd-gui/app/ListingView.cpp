@@ -90,7 +90,7 @@ ListingView::ListingView(Session &session, const AddressSpace &space,
   });
   connect(verticalScrollBar(), &QScrollBar::actionTriggered, this,
           [this](int action) {
-            if (updatingScrollBar_)
+            if (updatingScrollBar_ || displaysBytecode())
               return;
             switch (action) {
             case QAbstractSlider::SliderSingleStepAdd:
@@ -240,6 +240,10 @@ void ListingView::clear() {
   scrollJump_.stop();
   session_.queries().unsubscribeOwner(this);
   lines_.clear();
+  if (displaysBytecode()) {
+    bytecodeColumns_ = -1;
+    updateMetrics();
+  }
   arrowEdges_.clear();
   pendingJump_.reset();
   updateLoadingLabel();
@@ -323,7 +327,7 @@ bool ListingView::revealItem(Address address) {
 }
 
 std::optional<Address> ListingView::topItem() const {
-  if (lines_.empty())
+  if (displaysBytecode() || lines_.empty())
     return std::nullopt;
   return lines_[std::clamp<std::size_t>(top_, 0, lines_.size() - 1)].item;
 }
@@ -790,7 +794,7 @@ void ListingView::updateMetrics() {
   charWidth_ = metrics.horizontalAdvance(QLatin1Char('M'));
   lineHeight_ = int(std::ceil(metrics.lineSpacing()));
   ascent_ = int(std::ceil(metrics.ascent()));
-  arrowsWidth_ = int(std::ceil(charWidth_ * 7));
+  arrowsWidth_ = int(std::ceil(charWidth_ * (displaysBytecode() ? 1 : 7)));
   prefixChars_ = 0;
   for (const auto &line : lines_)
     prefixChars_ = std::max(prefixChars_, int(line.prefix.size()));
@@ -906,13 +910,20 @@ void ListingView::updateScrollBar() {
   // no file there is nothing to scroll.
   auto *across = horizontalScrollBar();
   const int content =
-      space_.empty() || lines_.empty()
+      (space_.empty() && !displaysBytecode()) || lines_.empty()
           ? 0
-          : textLeft() + across->value() + int(charWidth_ * BodyChars);
+          : textLeft() + across->value() +
+                int(charWidth_ *
+                    (displaysBytecode() ? bytecodeColumns_ : BodyChars));
   across->setRange(0, std::max(0, content - viewport()->width()));
   across->setPageStep(viewport()->width());
   auto *bar = verticalScrollBar();
-  if (space_.empty() || lines_.empty()) {
+  if (displaysBytecode()) {
+    top_ = std::min(top_, std::max(0, int(lines_.size()) - visibleLines()));
+    bar->setRange(0, std::max(0, int(lines_.size()) - visibleLines()));
+    bar->setPageStep(visibleLines());
+    bar->setValue(top_);
+  } else if (space_.empty() || lines_.empty()) {
     bar->setRange(0, 0);
   } else {
     bar->setRange(0, ScrollResolution);
@@ -957,12 +968,16 @@ const ListingView::Line *ListingView::cursorLine() const {
 }
 
 std::optional<Address> ListingView::currentAddress() const {
+  if (displaysBytecode())
+    return std::nullopt;
   if (const auto *line = cursorLine())
     return line->address;
   return std::nullopt;
 }
 
 std::optional<Address> ListingView::currentItem() const {
+  if (displaysBytecode())
+    return std::nullopt;
   if (const auto *line = cursorLine())
     return line->item;
   return std::nullopt;
@@ -1225,7 +1240,7 @@ void ListingView::setSearchHighlight(const ViewSearchQuery &query) {
 }
 
 bool ListingView::selectSearchRange(int begin, int length) {
-  if (!rowsCurrent() || lines_.empty() || begin < 0 || length <= 0)
+  if (!searchReady() || lines_.empty() || begin < 0 || length <= 0)
     return false;
   const auto place = [this](int at) -> std::optional<std::pair<int, int>> {
     for (int i = 0; i < int(lines_.size()); ++i) {
@@ -1291,6 +1306,7 @@ ListingView::RowFrame ListingView::rowFrame() const {
           arrowsWidth_ + ::neverd::limits::gui_config::kListingViewTextMargin -
               horizontalScrollBar()->value(),
           showPrefixes_,
+          displaysBytecode(),
           styleStamp_};
 }
 
@@ -1410,7 +1426,8 @@ void ListingView::paintRow(QPainter &painter, const RowFrame &frame,
     painter.fillRect(QRectF(x0, y, x1 - x0, frame.lineHeight), selectionColor);
   }
   if (frame.prefixes) {
-    painter.setPen(theme.prefixColor(line.cls));
+    painter.setPen(frame.bytecode ? theme.color(ColorRole::CodeLineNumber)
+                                  : theme.prefixColor(line.cls));
     painter.drawText(QPointF(frame.prefixLeft, y + frame.ascent), line.prefix);
   }
   if (!line.searched && layout.lineCount()) {
@@ -1781,13 +1798,17 @@ void ListingView::keyPressEvent(QKeyEvent *event) {
     move(cursorLine_, cursorColumn_ + 1);
     return;
   case Qt::Key_Home:
-    if (control)
+    if (control && displaysBytecode())
+      move(0, 0);
+    else if (control)
       jumpTo(space_.first());
     else
       move(cursorLine_, 0);
     return;
   case Qt::Key_End:
-    if (control)
+    if (control && displaysBytecode())
+      move(int(lines_.size()) - 1, 0);
+    else if (control)
       jumpTo(space_.last());
     else if (const auto *line = cursorLine())
       move(cursorLine_, int(line->styled.text.size()));
@@ -1910,6 +1931,8 @@ void ListingView::focusOutEvent(QFocusEvent *event) {
 }
 
 void ListingView::scrollContentsBy(int, int) {
+  if (displaysBytecode() && !updatingScrollBar_)
+    top_ = verticalScrollBar()->value();
   // A bar that moved changes where the rows begin or which lines they show,
   // which the rows say for themselves.
   updateView();

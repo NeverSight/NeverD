@@ -111,11 +111,16 @@ public:
   void refresh();
   /// Discard cached rows, selection and pending reads for a closed image.
   void clear();
+  /// Read-only method-local PCs. They are not project addresses.
+  void showBytecode(const QJsonArray &instructions);
+  bool displaysBytecode() const { return bytecodeColumns_ >= 0; }
+  int bytecodeRow() const { return cursorLine_; }
+  void selectBytecodeRow(int row);
   /// Find \p text forward from the cursor among the loaded lines.
   bool findInLoaded(const QString &text, bool forward);
   /// Searchable loaded rows, including the currently visible address prefixes.
   QString searchText() const;
-  bool searchReady() const { return rowsCurrent(); }
+  bool searchReady() const { return displaysBytecode() || rowsCurrent(); }
   std::pair<int, int> searchSelection() const;
   bool selectSearchRange(int begin, int length);
   void setSearchHighlight(const ViewSearchQuery &query);
@@ -219,7 +224,7 @@ private:
     int width = 0, height = 0, lineHeight = 0, ascent = 0, arrowsWidth = 0;
     /// Where the bodies and the address prefixes begin.
     int left = 0, prefixLeft = 0;
-    bool prefixes = false;
+    bool prefixes = false, bytecode = false;
     quint64 style = 0;
     bool operator==(const RowFrame &) const = default;
   };
@@ -317,6 +322,7 @@ private:
   Session &session_;
   const AddressSpace &space_;
   std::deque<Line> lines_;
+  int bytecodeColumns_ = -1;
   struct ArrowEdge {
     int from, to;
     bool conditional;

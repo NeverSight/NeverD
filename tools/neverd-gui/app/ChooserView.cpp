@@ -1706,7 +1706,32 @@ void ChooserView::resumeLoading() {
   updateStatus();
 }
 
+void ChooserView::setDocumentList(QWidget *list) {
+  if (documentList_ == list)
+    return;
+  if (documentList_)
+    documentList_->hide();
+  documentList_ = list;
+  table_->setVisible(!list);
+  status_->setVisible(!list);
+  filterRow_->setVisible(!list && filterToggle_ && filterToggle_->isChecked());
+  if (list) {
+    if (layout()->indexOf(list) < 0)
+      static_cast<QVBoxLayout *>(layout())->insertWidget(0, list, 1);
+    list->show();
+    progress_->hide();
+    cancel_->hide();
+    if (filterToggle_)
+      filterToggle_->hide();
+    statusTimer_.stop();
+  } else {
+    updateStatus();
+  }
+}
+
 void ChooserView::updateStatus() {
+  if (documentList_)
+    return;
   const bool busy = filterTimer_.isActive() || model_->loading();
   if (busy && !busy_) {
     elapsed_.restart();

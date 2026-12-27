@@ -5776,6 +5776,14 @@ Double-click to go to the declaration.</source>
         <source> (Synchronized with %1)</source>
         <translation>（與 %1 同步）</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · 位移 %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · 原始行號 %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7192,6 +7200,10 @@ After:
         <source>Update channel:</source>
         <translation>更新通道：</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>位元組碼</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8051,6 +8063,14 @@ Target %1</source>
     <message>
         <source>Preparing the decompiler</source>
         <translation>正在準備反編譯器</translation>
+    </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>無法開啟 %1：%2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>已開啟 %1 · %2 · 唯讀</translation>
     </message>
 </context>
 <context>
@@ -16520,6 +16540,112 @@ Install with: %2</source><translation>已下載的軟體包：%1
     <message>
         <source>Download</source>
         <translation>下載</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>元件</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>篩選函式</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>沒有符合的函式</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>函式</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>複製原始碼</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>原始碼另存為…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>無法還原原始碼。</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>找不到可讀取的程式碼。</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>主程式區塊</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>函式原型 %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>正在載入…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>原始碼</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>還原的原始碼</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>部分還原</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>僅中繼資料</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>僅位元組碼</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>來源檔案中沒有位元組碼</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>此函式沒有位元組碼。</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>請選擇其他檔案，以免覆寫輸入檔案。</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>複製反組譯</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>指令數：%1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>找不到可讀取的程式碼。</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>檔案已變更。請重新載入檔案，再選擇其他元件。</translation>
     </message>
 </context>
 </TS>

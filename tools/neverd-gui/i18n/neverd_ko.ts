@@ -5776,6 +5776,14 @@ Double-click to go to the declaration.</source>
         <source> (Synchronized with %1)</source>
         <translation> (%1에 동기화됨)</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · 오프셋 %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · 원본 줄 번호 %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7192,6 +7200,10 @@ After:
         <source>Update channel:</source>
         <translation>업데이트 채널:</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>바이트코드</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8051,6 +8063,14 @@ Target %1</source>
     <message>
         <source>Preparing the decompiler</source>
         <translation>디컴파일러 준비 중</translation>
+    </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>%1 파일을 열 수 없습니다: %2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>%1 열림 · %2 · 읽기 전용</translation>
     </message>
 </context>
 <context>
@@ -16520,6 +16540,112 @@ Install with: %2</source><translation>다운로드한 패키지: %1
     <message>
         <source>Download</source>
         <translation>다운로드</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>구성 요소</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>함수 필터링</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>일치하는 함수가 없습니다</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>함수</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>소스 복사</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>소스를 다른 이름으로 저장…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>소스 코드를 복원할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>읽을 수 있는 코드가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>메인 청크</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>프로토타입 %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>불러오는 중…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>원본 소스</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>복원된 소스</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>부분 복원</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>메타데이터만</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>바이트코드만</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>소스 파일에는 바이트코드가 없습니다</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>이 함수에는 바이트코드가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>입력 파일을 덮어쓰지 않도록 다른 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>디스어셈블리 복사</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>취소됨</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>명령어 수: %1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>읽을 수 있는 코드가 없습니다.</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>파일이 변경되었습니다. 다른 구성 요소를 선택하기 전에 다시 불러오세요.</translation>
     </message>
 </context>
 </TS>

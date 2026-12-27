@@ -5,6 +5,7 @@
 #include "AnalysisPlugins.h"
 #include "AnalysisProgress.h"
 #include "BidiText.h"
+#include "BytecodeView.h"
 #include "ChooserView.h"
 #include "CodeView.h"
 #include "CommandInput.h"
@@ -33,6 +34,7 @@
 #include "IRReferenceDialog.h"
 #include "IconLabel.h"
 #include "Icons.h"
+#include "InputFormat.h"
 #include "InstructionInspectorDialog.h"
 #include "ItemViewActivation.h"
 #include "JVMRecoveryDialog.h"
@@ -304,6 +306,14 @@ constexpr int MinimumOutputHeight =
               MaximumOutputHeight =
                   ::neverd::limits::gui_config::kMainWindowMaximumOutputHeight;
 constexpr int StatusRefreshMs = 30000;
+
+void sizeFunctionPane(KDDockWidgets::QtWidgets::DockWidget *functions,
+                      int width) {
+  const int target = std::clamp(int(width * FunctionsShare),
+                                MinimumFunctionsWidth, MaximumFunctionsWidth);
+  const int current = functions->dockWidget()->sizeInLayout().width();
+  functions->dockWidget()->resizeInLayout(0, 0, target - current, 0);
+}
 
 // Dock identifiers; titles follow the classic window names.
 constexpr char FunctionsDock[] = "functions";
@@ -1274,12 +1284,12 @@ void MainWindow::buildMenusAndToolbars() {
     addHistoryLists(*toolbar);
   // The navigation band spans its own row under the toolbars.
   addToolBarBreak(Qt::TopToolBarArea);
-  auto *bandBar = new QToolBar(tr("Navigation band"), this);
-  bandBar->setObjectName(QStringLiteral("toolbarNavigationBand"));
-  bandBar->setMovable(true);
-  navigationBand_ = new NavigationBand(session_, space_, bandBar);
-  bandBar->addWidget(navigationBand_);
-  addToolBar(Qt::TopToolBarArea, bandBar);
+  navigationToolbar_ = new QToolBar(tr("Navigation band"), this);
+  navigationToolbar_->setObjectName(QStringLiteral("toolbarNavigationBand"));
+  navigationToolbar_->setMovable(true);
+  navigationBand_ = new NavigationBand(session_, space_, navigationToolbar_);
+  navigationToolbar_->addWidget(navigationBand_);
+  addToolBar(Qt::TopToolBarArea, navigationToolbar_);
   connect(navigationBand_, &NavigationBand::navigateRequested, this,
           [this](Address address) { navigate(address); });
   connect(navigationBand_, &NavigationBand::spaceChanged, this, [this] {
@@ -1952,12 +1962,8 @@ void MainWindow::applyDefaultLayout() {
 
 void MainWindow::applyDefaultSizes() {
   defaultSizesPending_ = false;
-  if (auto *functions = docks_.value(FunctionsDock); functions->isOpen()) {
-    const int target = std::clamp(int(width() * FunctionsShare),
-                                  MinimumFunctionsWidth, MaximumFunctionsWidth);
-    const int current = functions->dockWidget()->sizeInLayout().width();
-    functions->dockWidget()->resizeInLayout(0, 0, target - current, 0);
-  }
+  if (auto *functions = docks_.value(FunctionsDock); functions->isOpen())
+    sizeFunctionPane(functions, width());
   if (auto *output = docks_.value(OutputDock); output->isOpen()) {
     const int target = std::clamp(int(height() * OutputShare),
                                   MinimumOutputHeight, MaximumOutputHeight);
@@ -2100,7 +2106,9 @@ void MainWindow::connectSession() {
   actionRefresh->setInterval(0);
   connect(actionRefresh, &QTimer::timeout, this, &MainWindow::updateActions);
 
+  connect(&session_, &Session::bytecodeOpened, this, &MainWindow::showBytecode);
   connect(&session_, &Session::opened, this, [this] {
+    closeBytecode();
     pseudocodeAfterJump_.reset();
     disassembly_ = primaryDisassembly_;
     overview_->setGraph(disassembly_->graph());
@@ -2722,6 +2730,8 @@ void MainWindow::jump(Address address) {
 
 void MainWindow::activateCodeName(CodeView *view, const QString &name,
                                   bool selectSourceAddress) {
+  if (hasBytecode())
+    return;
   const auto serial = ++codeNavigationSerial_;
   const auto epoch = session_.epoch();
   const auto source = view->text()->function();
@@ -3005,7 +3015,12 @@ void MainWindow::connectActions() {
     packageReview_->raise();
     packageReview_->activateWindow();
   });
-  on(ActionId::FileReload, [this] { reloadInput(); });
+  on(ActionId::FileReload, [this] {
+    if (hasBytecode())
+      openFile(bytecode_->path());
+    else
+      reloadInput();
+  });
   on(ActionId::FileLoadPdb, [this] { loadPdb(); });
   on(ActionId::FileLoadDwarf, [this] { loadDwarf(); });
   on(ActionId::FileLoadMap, [this] { loadMap(); });
@@ -3034,7 +3049,17 @@ void MainWindow::connectActions() {
   on(ActionId::FileExportPseudocode, [this] { exportCurrent(true); });
   on(ActionId::FileSave, [this] { session_.save(); });
   on(ActionId::FilePackDatabase, [this] { packDatabase(); });
-  on(ActionId::FileClose, [this] { session_.closeFile(); });
+  on(ActionId::FileClose, [this] {
+    if (!hasBytecode()) {
+      session_.closeFile();
+      return;
+    }
+    closeBytecode();
+    updateTitle();
+    updateStatusBar();
+    updateActions();
+    primaryDisassembly_->focusContent();
+  });
   on(ActionId::FileQuickStart, [this] { showQuickStart(); });
   on(ActionId::FileExit, [this] { close(); });
 
@@ -3164,6 +3189,13 @@ void MainWindow::connectActions() {
   on(ActionId::JumpNextFunction, [this] { stepFunction(true); });
   on(ActionId::JumpPreviousFunction, [this] { stepFunction(false); });
   on(ActionId::JumpPseudocode, [this] {
+    if (hasBytecode()) {
+      actions_
+          .action(focusedCodeView() ? ActionId::ViewDisassembly
+                                    : ActionId::ViewPseudocode)
+          ->trigger();
+      return;
+    }
     // From any pseudocode or IR window back to the disassembly.
     if (auto *view = focusedCodeView()) {
       tabCodeView_ = view;
@@ -3253,6 +3285,10 @@ void MainWindow::connectActions() {
   paintLockSwatches();
   connect(&Theme::instance(), &Theme::changed, this, paintLockSwatches);
   on(ActionId::SearchInView, [this] {
+    if (hasBytecode() && bytecode_->isAncestorOf(commandFocusWidget())) {
+      bytecode_->focusFilter();
+      return;
+    }
     auto *code = focusedCodeView();
     auto *source = browserView();
     if (!FindDialog)
@@ -3266,12 +3302,22 @@ void MainWindow::connectActions() {
     disassembly_ = primaryDisassembly_;
     overview_->setGraph(disassembly_->graph());
     openDock(docks_.value(DisassemblyDock));
+    if (hasBytecode()) {
+      disassembly_->window()->activateWindow();
+      disassembly_->focusContent();
+    }
   });
   on(ActionId::ViewToggleGraph, [this] { toggleGraph(); });
   actions_.action(ActionId::ViewFocusMode)->setCheckable(true);
   actions_.action(ActionId::ViewFocusMode)->setAutoRepeat(false);
   on(ActionId::ViewFocusMode, [this] { toggleFocusMode(); });
   on(ActionId::ViewPseudocode, [this] {
+    if (hasBytecode()) {
+      openCodeDock(docks_.value(PseudocodeDock));
+      bytecode_->code()->window()->activateWindow();
+      bytecode_->code()->text()->setFocus();
+      return;
+    }
     showPseudocode(CodeView::pseudocodeRepresentation(), CodeOpen::Generate);
   });
   for (const auto &[action, representation] :
@@ -3844,6 +3890,14 @@ void MainWindow::updateActions() {
   for (const auto id :
        {ActionId::PathfinderNewPath, ActionId::PathfinderAddWaypoint})
     enable(id, callPaths && pathfinderTarget().has_value());
+  if (hasBytecode() && !session_.opening())
+    for (const auto id :
+         {ActionId::FileReload, ActionId::FileClose, ActionId::EditCopy,
+          ActionId::SearchInView, ActionId::JumpPseudocode,
+          ActionId::JumpPreviousFunction, ActionId::JumpNextFunction,
+          ActionId::ViewDisassembly, ActionId::ViewPseudocode,
+          ActionId::ViewFunctions})
+      enable(id, true);
   for (size_t index = 0; index < states.size(); ++index)
     if (states[index])
       actions_.action(static_cast<ActionId>(index))->setEnabled(*states[index]);
@@ -3851,7 +3905,10 @@ void MainWindow::updateActions() {
 
 void MainWindow::updateTitle() {
   QString shown = QStringLiteral("NeverD");
-  if (!session_.loaded()) {
+  if (hasBytecode()) {
+    shown = QFileInfo(bytecode_->path()).fileName();
+    setWindowTitle(QStringLiteral("NeverD - %1").arg(bytecode_->path()));
+  } else if (!session_.loaded()) {
     setWindowTitle(shown);
     shown = tr("Command palette");
   } else {
@@ -3874,9 +3931,10 @@ void MainWindow::updateStatusBar() {
                     session_.idleAnalysis(), session_.openingFile(),
                     session_.background());
   directionLabel_->setDirection(searchDown_);
-  const QString path = session_.loaded()
-                           ? QFileInfo(session_.filePath()).absolutePath()
-                           : QDir::homePath();
+  const QString path =
+      hasBytecode()       ? QFileInfo(bytecode_->path()).absolutePath()
+      : session_.loaded() ? QFileInfo(session_.filePath()).absolutePath()
+                          : QDir::homePath();
   // Query notifications also refresh this bar. Filesystem capacity belongs to
   // the periodic refresh, not every queued query and reply on the UI thread.
   if (diskStatusPath_ != path || !diskStatusAge_.isValid() ||
@@ -3896,6 +3954,11 @@ void MainWindow::updateStatusBar() {
             });
     watcher->setFuture(QtConcurrent::run(
         [path] { return QStorageInfo(path).bytesAvailable(); }));
+  }
+  if (hasBytecode()) {
+    fileLabel_->setText(bytecode_->dialect() + tr(" · read-only"));
+    fileLabel_->setToolTip(Qt::convertFromPlainText(bytecode_->path()));
+    return;
   }
   if (!session_.loaded()) {
     fileLabel_->clear();
@@ -3923,10 +3986,106 @@ void MainWindow::updateStatusBar() {
 
 void MainWindow::openFile(const QString &path) {
   startupQuickStartPending_ = false;
-  if (ProjectDatabase::hasState(path))
-    openNow(path, {});
-  else
+  if (!openKnownInput(path))
     openAskingForDebugInfo(path, {});
+}
+
+bool MainWindow::openKnownInput(const QString &path) {
+  if (ProjectDatabase::hasState(path)) {
+    openNow(path, {});
+    return true;
+  }
+  LoadOptions options;
+  options.bytecode = inputFormat(path).Bytecode;
+  if (options.bytecode == BytecodeKind::None)
+    return false;
+  openNow(path, options);
+  return true;
+}
+
+bool MainWindow::hasBytecode() const {
+  return bytecode_ && bytecode_->active();
+}
+
+void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
+  pendingCommands_.clear();
+  pendingLink_.reset();
+  pseudocodeAfterJump_.reset();
+  disassembly_ = primaryDisassembly_;
+  const bool first = !hasBytecode();
+  if (first) {
+    closeTransientDocks();
+    bandWasVisible_ = !navigationToolbar_->isHidden();
+    navigationToolbar_->hide();
+  }
+  space_.clear();
+  disassembly_->setGraphMode(false);
+  if (!bytecode_) {
+    auto *view = codeView(CodeView::pseudocodeRepresentation());
+    bytecode_ = new BytecodeView(session_, *functions_, *disassembly_, *view);
+    bytecode_->setSynchronized(synchronizeCode_);
+    connect(bytecode_, &BytecodeView::notice, output_, &OutputWindow::append);
+    connect(bytecode_, &BytecodeView::functionChanged, this, [this] {
+      docks_.value(DisassemblyDock)
+          ->setTitle(tr("Bytecode") + QStringLiteral(" · ") +
+                     bytecode_->dialect());
+      updateStatusBar();
+      emit codeDocumentOpened(bytecode_->code());
+    });
+  }
+  bytecode_->showDocument(path, report);
+  showBytecodePanes();
+  updateTitle();
+  updateActions();
+  bytecode_->code()->text()->setFocus();
+}
+
+void MainWindow::showBytecodePanes() {
+  // These panes have no meaning without a native address space. Borrow the
+  // current splits, but don't save the missing tabs as the user's desktop.
+  const bool borrow = nativeDesktop_.isEmpty();
+  auto *functions = docks_.value(FunctionsDock);
+  auto *listing = docks_.value(DisassemblyDock);
+  auto *source = docks_.value(PseudocodeDock);
+  if (borrow) {
+    nativeDesktop_ = KDDockWidgets::LayoutSaver().serializeLayout();
+    docks_.value(HexDock)->forceClose();
+    for (auto *chooser : std::as_const(choosers_))
+      if (chooser != functions_)
+        dockForView(chooser)->forceClose();
+  }
+  openDock(functions, KDDockWidgets::Location_OnLeft);
+  openDock(listing);
+  if (borrow) {
+    // A custom native layout can have all three views in the same group.
+    // Expose the documents together on entry, not on every method change.
+    if (functions->group() == listing->group()) {
+      listing->dockWidget()->addDockWidgetToContainingWindow(
+          functions->dockWidget(), KDDockWidgets::Location_OnLeft,
+          listing->dockWidget());
+      sizeFunctionPane(functions, width());
+    }
+    if (source->isOpen() && (source->group() == listing->group() ||
+                             source->group() == functions->group()))
+      source->forceClose();
+    restoredDocks_.insert(source);
+  }
+  openCodeDock(source);
+}
+
+void MainWindow::closeBytecode() {
+  if (!hasBytecode())
+    return;
+  bytecode_->closeDocument();
+  resetWorkspaceHistory();
+  primaryDisassembly_->addressSpaceChanged();
+  docks_.value(DisassemblyDock)->setTitle(tr("NeverD View-A"));
+  navigationToolbar_->setVisible(bandWasVisible_);
+  closeDesktopPanes();
+  if (restorePanes(*this, std::exchange(nativeDesktop_, {})))
+    rememberDesktopPositions();
+  else
+    applyDefaultLayout();
 }
 
 void MainWindow::setAsksForDebugInfo(bool asks) {
@@ -4154,7 +4313,7 @@ void MainWindow::askHowToLoad(const QString &path) {
 }
 
 bool MainWindow::openElsewhere(const QString &path, bool askLoader) {
-  if ((!session_.loaded() && !session_.opening()) ||
+  if ((!session_.loaded() && !session_.opening() && !hasBytecode()) ||
       !QSettings().value(settings::OpenInNewInstance, true).toBool() ||
       !QFileInfo(path).isFile())
     return false;
@@ -4162,6 +4321,7 @@ bool MainWindow::openElsewhere(const QString &path, bool askLoader) {
   // here, or one another workbench holds, which comes forward instead.  IDA
   // starts an instance that then asks about the locked database.
   if (ProjectDatabase::sameFile(path, session_.openingFile()) ||
+      (hasBytecode() && ProjectDatabase::sameFile(path, bytecode_->path())) ||
       (session_.loaded() &&
        ProjectDatabase::sameFile(path, session_.projectPath())))
     return false;
@@ -4203,7 +4363,9 @@ bool MainWindow::openElsewhere(const QString &path, bool askLoader) {
 
 QString MainWindow::askForFile(QWidget *parent) const {
   // The folder of the file the user opened, not of a working copy of it.
-  const QString start = QFileInfo(session_.projectPath()).absolutePath();
+  const QString start =
+      QFileInfo(hasBytecode() ? bytecode_->path() : session_.projectPath())
+          .absolutePath();
   return QFileDialog::getOpenFileName(
       parent, tr("Open binary or database"),
       start.isEmpty() ? QDir::homePath() : start,
@@ -4216,8 +4378,10 @@ void MainWindow::chooseLoader(const QString &path) {
   asksBeforeShowing_ = !isVisible();
   // A project opens as it was saved, and an engine that cannot list its
   // loaders opens files as before.
-  if (!session_.identifiesFiles() || ProjectDatabase::hasState(path)) {
-    openFile(path);
+  if (openKnownInput(path))
+    return;
+  if (!session_.identifiesFiles()) {
+    openAskingForDebugInfo(path, {});
     return;
   }
   const QPointer<QWidget> owner = isVisible() ? commandWindow() : nullptr;
@@ -5267,6 +5431,10 @@ void MainWindow::lockHighlight(std::optional<int> slot) {
 }
 
 void MainWindow::stepFunction(bool forward) {
+  if (hasBytecode()) {
+    bytecode_->stepFunction(forward);
+    return;
+  }
   const auto address = currentAddress();
   if (!address)
     return;
@@ -5800,6 +5968,11 @@ void MainWindow::copySelection() {
       // Blank space leaves the clipboard as it was, as in IDA.
       if (const QString text = code->copyText(); !text.isEmpty())
         QApplication::clipboard()->setText(text);
+      return;
+    }
+    if (auto *document = qobject_cast<BytecodeView *>(widget)) {
+      if (const auto name = document->selectedFunction(); !name.isEmpty())
+        QApplication::clipboard()->setText(name);
       return;
     }
     if (auto *chooser = qobject_cast<ChooserView *>(widget)) {
@@ -6394,6 +6567,30 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
   // The click moved the cursor: the commands act where it is now.
   updateActions();
   QMenu menu(commandWindow());
+  const auto addSynchronization = [this](QMenu *display) {
+    // Hex-Rays' Synchronize with: the code and the disassembly follow each
+    // other's cursor, or browse apart with Tab to cross over.
+    auto *follow = display->addAction(icon(QStringLiteral("sync")),
+                                      tr("Synchronize with disassembly"));
+    follow->setObjectName(QStringLiteral("codeSynchronize"));
+    follow->setCheckable(true);
+    follow->setChecked(synchronizeCode_);
+    connect(follow, &QAction::toggled, this, [this](bool enabled) {
+      synchronizeCode_ = enabled;
+      if (bytecode_)
+        bytecode_->setSynchronized(enabled);
+      QSettings().setValue(SynchronizeCodeKey, enabled);
+    });
+  };
+  if (hasBytecode()) {
+    menu.addAction(actions_.action(ActionId::EditCopy));
+    menu.addAction(actions_.action(ActionId::SearchInView));
+    menu.addSeparator();
+    menu.addAction(actions_.action(ActionId::JumpPseudocode));
+    addSynchronization(&menu);
+    menu.exec(globalPosition);
+    return;
+  }
   plugins_->populateContextMenu(menu);
   menu.setObjectName(QStringLiteral("analysisContextMenu"));
   auto *code = focusedCodeView();
@@ -6500,17 +6697,7 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
                            actions_.menu(QStringLiteral("View"))->title());
     display->setObjectName(QStringLiteral("codeViewMenu"));
     CodeText *text = code->text();
-    // Hex-Rays' Synchronize with: the code and the disassembly follow each
-    // other's cursor, or browse apart with Tab to cross over.
-    auto *follow = display->addAction(icon(QStringLiteral("sync")),
-                                      tr("Synchronize with disassembly"));
-    follow->setObjectName(QStringLiteral("codeSynchronize"));
-    follow->setCheckable(true);
-    follow->setChecked(synchronizeCode_);
-    connect(follow, &QAction::toggled, this, [this](bool enabled) {
-      synchronizeCode_ = enabled;
-      QSettings().setValue(SynchronizeCodeKey, enabled);
-    });
+    addSynchronization(display);
     if (text->hasPrelude()) {
       const bool folded = text->preludeFolded();
       auto *declarations = display->addAction(
@@ -7799,10 +7986,23 @@ void MainWindow::saveDesktop() {
 void MainWindow::restoreDesktop() {
   leaveFocusMode();
   resetWorkspaceHistory();
-  if (!loadDesktop(*this, layoutPath(), DesktopFrame::Restore))
+  // A document not mentioned in the saved desktop would otherwise float
+  // away from the listing when the layout saver removes its temporary slot.
+  auto *source = hasBytecode() ? docks_.value(PseudocodeDock) : nullptr;
+  const bool reopen = source && source->isOpen();
+  if (reopen)
+    source->forceClose();
+  if (!loadDesktop(*this, layoutPath(), DesktopFrame::Restore)) {
+    if (reopen)
+      openCodeDock(source);
     output_->append(tr("No saved desktop"), 1);
-  else
+  } else {
     rememberDesktopPositions();
+    if (hasBytecode()) {
+      nativeDesktop_.clear();
+      showBytecodePanes();
+    }
+  }
   closeTransientDocks(false);
 }
 
@@ -7815,6 +8015,10 @@ void MainWindow::resetDesktop() {
   // follow the same tab and split rules as a fresh desktop.
   mainWindow()->layout()->clearLayout();
   applyDefaultLayout();
+  if (hasBytecode()) {
+    nativeDesktop_.clear();
+    showBytecodePanes();
+  }
   activateWindow();
   primaryDisassembly_->focusContent();
 }
@@ -7828,6 +8032,8 @@ void MainWindow::closeTransientDocks(bool discardContents) {
   }
   for (auto *dock : std::as_const(codeDocks_)) {
     auto *text = static_cast<CodeView *>(dock->widget())->text();
+    if (hasBytecode() && text == bytecode_->code()->text())
+      continue;
     if (discardContents || !text->function()) {
       dock->forceClose();
       text->clear();
@@ -8094,6 +8300,8 @@ void MainWindow::changeEvent(QEvent *event) {
 
 void MainWindow::retranslateUi() {
   actions_.retranslate();
+  if (bytecode_)
+    bytecode_->retranslate();
   for (auto it = docks_.cbegin(); it != docks_.cend(); ++it) {
     if (const char *title = dockTitles_.value(it.key()))
       it.value()->setTitle(tr(title));
@@ -8101,11 +8309,13 @@ void MainWindow::retranslateUi() {
       it.value()->setTitle(chooser->model().title());
   }
   retitleCodeDocks();
+  if (hasBytecode())
+    docks_.value(DisassemblyDock)
+        ->setTitle(tr("Bytecode") + QStringLiteral(" · ") +
+                   bytecode_->dialect());
   disassembly_->setSyncName(tr("Hex View-1"));
   // The Toolbars menu names the band by its title.
-  if (auto *band =
-          findChild<QToolBar *>(QStringLiteral("toolbarNavigationBand")))
-    band->setWindowTitle(tr("Navigation band"));
+  navigationToolbar_->setWindowTitle(tr("Navigation band"));
   updateTitle();
   analysisIndicator_->setIdleToolTip(
       tr("Background analysis: references and labels are indexed while you "
@@ -8126,6 +8336,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     return;
   }
   leaveFocusMode();
+  closeBytecode();
   // The project remembers where the user was, like the desktop does.
   if (session_.loaded())
     session_.saveDatabaseState();

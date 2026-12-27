@@ -4,6 +4,8 @@
 
 # Recupero di classi Java e JAR
 
+Trascina il file nell’[ambiente di lavoro](gui.md) per confrontare il sorgente con le istruzioni originali.
+
 > Questa pagina riassume la [guida in inglese](../jvm-recovery.md). Conserva i comandi, la copertura per versione, la selezione dei membri, gli stati dei risultati, i punti di ingresso dell’SDK e i limiti; le evidenze per versione, le procedure di qualifica e le misure restano nella guida in inglese.
 
 `neverd java` legge file class, JAR e il sorgente Java UTF-8 allegato. Il motore segue la versione del formato class dell’input e non richiede l’installazione di una JVM. CLI, SDK C, worker e ambiente desktop condividono il report `language-recovery-v1` e le stesse diagnostiche per metodo.
@@ -39,7 +41,7 @@ La versione di un file class identifica un formato, non una versione del linguag
 - La vista bytecode mostra le istruzioni decodificate, i riferimenti al constant pool, i gestori in ordine di dispatch e le posizioni originali. L’IR tipizzato traccia variabili locali, identità di allocazione e di costruttore, unioni e successori normali ed eccezionali. Un metodo malformato o non supportato conserva la propria diagnostica e l’ultima vista disponibile, mentre gli altri metodi restano accessibili.
 - Il renderer Java gestisce espressioni qualificate, effetti sui campi, costruttori, rami e cicli strutturati, regioni switch, singoli catch tipizzati e lambda SAM intere e concatenazioni di stringhe supportate. Regioni monitor generali, subroutine legacy, giunzioni complesse, pulizia con più gestori, try-with-resources e chiamate dinamiche non supportate restano coperti da bytecode o IR.
 - Una riga `reconstructed_source` contiene il Java generato per un metodo, `extracted_source` il testo originale allegato e `disassembly_only` le evidenze decodificate, eventualmente con IR tipizzato. Un componente o un job può riportare `partial_reconstruction`, `malformed`, `budget_exceeded`, `unsupported` o `cancelled`, con motivo e offset di input quando disponibili. Le annotazioni Kotlin conservano la propria versione dei metadati e i valori; vedi la [documentazione dei metadati Kotlin](https://kotlinlang.org/docs/metadata-jvm.html).
-- Nell’ambiente desktop apri **File → Esamina classi JVM e archivi JAR…**, scegli una versione e poi un membro fisico e una chiave di metodo grezza. Le schede mostrano Java, bytecode, IR tipizzato ed evidenze dell’artefatto. Selezionare un’istruzione ne localizza la riga sorgente, selezionare una riga sorgente evidenzia le sue istruzioni. La copia agisce sulla scheda attiva, le esportazioni creano un nuovo file e l’esportazione di un report completo include le schede non aperte.
+- Nell’ambiente desktop apri **Palette dei comandi → Esamina classi JVM e archivi JAR…**, scegli una versione e poi un membro fisico e una chiave di metodo grezza. Le schede mostrano Java, bytecode, IR tipizzato ed evidenze dell’artefatto. Selezionare un’istruzione ne localizza la riga sorgente, selezionare una riga sorgente evidenzia le sue istruzioni. La copia agisce sulla scheda attiva, le esportazioni creano un nuovo file e l’esportazione di un report completo include le schede non aperte.
 
 ## SDK e limiti
 

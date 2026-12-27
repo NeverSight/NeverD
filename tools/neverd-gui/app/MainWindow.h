@@ -46,6 +46,7 @@ class ScriptRecoveryDialog;
 class ComparisonDialog;
 class LineageDialog;
 class LoadProgressCard;
+class BytecodeView;
 class CodeView;
 class DisassemblyView;
 class ExtensionsView;
@@ -305,6 +306,11 @@ private:
   void openAskingForMap(const QString &path, LoadOptions options);
   /// Show the workbench and start loading \p path.
   void openNow(const QString &path, const LoadOptions &options);
+  bool openKnownInput(const QString &path);
+  void showBytecode(const QString &path, const QJsonObject &report);
+  bool hasBytecode() const;
+  void showBytecodePanes();
+  void closeBytecode();
   void chooseLoader(const QString &path);
   /// With a program open, a file the user picks goes to a workbench of its
   /// own, as IDA's File > Open, recent files and drops do: a new one, asking
@@ -446,6 +452,7 @@ private:
   GuiSessionBroker &broker_;
   ActionRegistry actions_;
   AddressSpace space_;
+  QToolBar *navigationToolbar_ = nullptr;
   NavigationBand *navigationBand_ = nullptr;
   /// Null where the window keeps the window manager's frame.
   WindowFrame *frame_ = nullptr;
@@ -488,6 +495,9 @@ private:
   /// The project's waypoints and exclusions for a Pathfinder not made yet.
   QJsonObject pathfinderState_;
   ChooserView *functions_ = nullptr;
+  BytecodeView *bytecode_ = nullptr;
+  QByteArray nativeDesktop_;
+  bool bandWasVisible_ = false;
   QHash<QString, Dock *> docks_;
   /// Inherited placements, not splits made while using this desktop.
   QSet<Dock *> restoredDocks_;

@@ -489,10 +489,14 @@ int main(int argc, char **argv) {
             ? parser.value(QStringLiteral("capture-delay")).toInt() + 1000
             : SmokeDelayMs,
         &app, [&window, &session, &harnessManifest] {
-          auto *functions =
-              window.findChild<QWidget *>(QStringLiteral("functionsList"));
-          if (!functions || !functions->isVisible() ||
-              functions->width() <= 0 || functions->height() <= 0) {
+          // A VM document replaces the native table with its function index.
+          const auto visibleList = [&window](const QString &name) {
+            auto *list = window.findChild<QWidget *>(name);
+            return list && list->isVisible() && list->width() > 0 &&
+                   list->height() > 0;
+          };
+          if (!visibleList(QStringLiteral("functionsList")) &&
+              !visibleList(QStringLiteral("bytecodeList"))) {
             qCritical("The default function window is not visible.");
             QCoreApplication::exit(3);
             return;

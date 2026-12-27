@@ -91,6 +91,14 @@ view. File drops use the same open workflow. Drop one existing file at a time;
 directories and web URLs are not opened. Opening by drag and drop leaves the
 source file in place.
 
+Drag a [Lua](lua-recovery.md), [Java](jvm-recovery.md) or
+[Python](python-recovery.md) file onto Quick Start or the workbench. For a JAR
+or Python package, choose a member above the listing. Select a function on the
+left to read the original VM instructions in **Bytecode** and the recovered
+body in **Pseudocode**. Where the reader supplies a line mapping, selecting a
+line in either pane follows it in the other. Source files open as written,
+without invented bytecode. Closing the document restores the native layout.
+
 **File → New instance** starts another workbench, a process of its own with its
 own worker from the same path, as IDA's command does. It starts as a start
 without a file does, with Quick Start unless **Display at startup** is off, and

@@ -166,6 +166,9 @@ public:
               QWidget *parent = nullptr, Filter filter = Filter::OnDemand);
   ChooserModel &model() { return *model_; }
   QTreeView *table() const { return table_; }
+  /// Use the same Functions dock for a document-local index. Leave the
+  /// native table, its column layout and filter intact for the next image.
+  void setDocumentList(QWidget *list);
   QLineEdit *filterEditor() const { return filter_; }
   std::optional<Address> currentAddress() const;
   /// The current row's item for cross references (referenceAddressAt).
@@ -229,6 +232,7 @@ private:
   const bool pinnedFilter_;
   /// Holds the filter with its margins, and hides with it.
   QWidget *filterRow_;
+  QWidget *documentList_ = nullptr;
   QLineEdit *filter_;
   QToolButton *filterToggle_ = nullptr;
   /// Over the rows' area, shown while the list is empty.
