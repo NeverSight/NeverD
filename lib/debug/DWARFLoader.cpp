@@ -1517,6 +1517,24 @@ bool unitDescribesSignatures(llvm::DWARFDie Root) {
   return false;
 }
 
+/// Whether bit 0 of a label among \p Machine's code tells its instruction set:
+/// Thumb from ARM, a compressed one of MIPS from the other.
+bool labelsTellInstructionSet(llvm::Triple::ArchType Machine) {
+  switch (Machine) {
+  case llvm::Triple::arm:
+  case llvm::Triple::armeb:
+  case llvm::Triple::thumb:
+  case llvm::Triple::thumbeb:
+  case llvm::Triple::mips:
+  case llvm::Triple::mipsel:
+  case llvm::Triple::mips64:
+  case llvm::Triple::mips64el:
+    return true;
+  default:
+    return false;
+  }
+}
+
 /// Whether a structure or union of the unit \p Root may declare functions or
 /// objects among its members, as those of other languages than C do.
 bool recordsDeclare(llvm::DWARFDie Root) {
@@ -3121,10 +3139,16 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
     llvm::consumeError(DwarfRanges.takeError());
     return;
   }
+  // GNU as describes an assembly routine by its label as it is, bit 0 and
+  // all; its code lies at the even address, where every other label has it.
+  const va_t InstructionSet = labelsTellInstructionSet(MachineArch) ? 1 : 0;
   std::vector<AddressRange> Ranges;
-  for (const llvm::DWARFAddressRange &Range : *DwarfRanges)
+  for (llvm::DWARFAddressRange &Range : *DwarfRanges) {
+    Range.LowPC &= ~InstructionSet;
+    Range.HighPC &= ~InstructionSet;
     if (Range.valid() && Range.LowPC < Range.HighPC)
       Ranges.emplace_back(Range.LowPC, Range.HighPC);
+  }
   if (Ranges.empty())
     return;
   // A function in parts, as GCC's hot/cold partitioning makes it, lists them
@@ -3133,11 +3157,13 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
   // address-form DW_AT_entry_pc inside the ranges states the entry outright.
   va_t Addr = Ranges.front().first;
   if (const std::optional<uint64_t> EntryPC =
-          llvm::dwarf::toAddress(Die.find(llvm::dwarf::DW_AT_entry_pc)))
+          llvm::dwarf::toAddress(Die.find(llvm::dwarf::DW_AT_entry_pc))) {
+    const va_t Entry = *EntryPC & ~InstructionSet;
     if (llvm::any_of(Ranges, [&](const AddressRange &Range) {
-          return Range.first <= *EntryPC && *EntryPC < Range.second;
+          return Range.first <= Entry && Entry < Range.second;
         }))
-      Addr = *EntryPC;
+      Addr = Entry;
+  }
   std::sort(Ranges.begin(), Ranges.end());
   // The function's extent is the part it is entered at; the ranges keep the
   // others (functionsContaining).

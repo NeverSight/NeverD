@@ -3742,6 +3742,54 @@ TEST(DWARFParallelLoad, ReadersInTurnReadEveryUnitOnce) {
   }
 }
 
+// GNU as gives a Thumb routine's label for its DW_AT_low_pc, bit 0 set.  The
+// code is at the even address, where the symbol table and the calls have it.
+TEST(DWARFLoad, AThumbRoutineStartsAtItsEvenAddress) {
+  using namespace llvm::dwarf;
+  std::vector<uint8_t> Abbrev, Info;
+  appendULEB(Abbrev, 1);
+  appendULEB(Abbrev, DW_TAG_compile_unit);
+  Abbrev.push_back(DW_CHILDREN_yes);
+  Abbrev.insert(Abbrev.end(), {0, 0});
+  appendULEB(Abbrev, 2);
+  appendULEB(Abbrev, DW_TAG_subprogram);
+  Abbrev.push_back(DW_CHILDREN_no);
+  appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+  appendAttributeSpec(Abbrev, DW_AT_low_pc, DW_FORM_addr);
+  appendAttributeSpec(Abbrev, DW_AT_high_pc, DW_FORM_data4);
+  Abbrev.insert(Abbrev.end(), {0, 0, 0});
+  appendU32LE(Info, 0);
+  appendU16LE(Info, 4);
+  appendU32LE(Info, 0);
+  Info.push_back(4);
+  appendULEB(Info, 1);
+  appendULEB(Info, 2);
+  Info.insert(Info.end(), {'f', '2', 'd', 0});
+  appendU32LE(Info, 0x1001);
+  appendU32LE(Info, 8);
+  Info.push_back(0);
+  patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
+  // On a machine whose labels tell nothing the address is what it says.
+  for (const auto &[Machine, Entry] :
+       {std::pair{uint16_t(llvm::ELF::EM_ARM), va_t(0x1000)},
+        std::pair{uint16_t(llvm::ELF::EM_386), va_t(0x1001)}}) {
+    SCOPED_TRACE(Machine);
+    ScratchDir Dir;
+    const auto Bytes =
+        makeELFWithDWARFFor<llvm::object::ELF32LE>(Abbrev, Info, Machine);
+    const auto Context = DWARFDebugContext::load(
+        Dir.writeBytes("routine.elf", Bytes), BinaryFormat::ELF,
+        DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context && Context->hasInfo());
+    const auto Functions = Context->allFunctions();
+    ASSERT_EQ(Functions.size(), 1u);
+    EXPECT_EQ(Functions[0].Name, "f2d");
+    EXPECT_EQ(Functions[0].Addr, Entry);
+    EXPECT_EQ(Functions[0].Size, 8u);
+    EXPECT_TRUE(Context->resolveFunction(Entry + 6));
+  }
+}
+
 /// A function a compiler made of
 /// `int show(int item, int unused, int text, int mode)`.
 struct ShowCopy {

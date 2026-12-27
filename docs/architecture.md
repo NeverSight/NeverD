@@ -5011,7 +5011,11 @@ entry nowhere else; the linker places `.text.unlikely` before `.text`, so that
 part need not be the lowest. The reader enters the function at an address-form
 `DW_AT_entry_pc` inside its ranges, else at the first range listed, and gives
 it that part's extent; its ranges keep the others, so `resolveFunction` gives
-the function for an address of any part. A declaration describes the function
+the function for an address of any part. On ARM and MIPS, where bit 0 of a label
+tells the instruction set, the reader takes that bit off: GNU as describes a
+Thumb routine, such as libgcc's floating-point ones, by its label as it is, and
+an entry at the odd address inside the routine's first instruction cost the
+listing both. A declaration describes the function
 where it is entered (`FunctionSym::enteredAt`): at its entry, or in the part it
 is entered at, as a PowerPC64 ELFv2 local entry is. A jump into another part,
 which both C views show as a call of GCC's `foo.cold`, takes none of the
