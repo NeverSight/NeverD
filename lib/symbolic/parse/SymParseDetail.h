@@ -81,6 +81,21 @@ public:
   explicit Lexer(llvm::StringRef T) : Text(T) { advance(); }
 
   llvm::StringRef parenthesizedSpelling(size_t Begin, size_t Limit) const;
+  // Inside a group, only scan a flat variable-led operand. Stop at
+  // the first nested opening delimiter rather than rescanning a tree.
+  llvm::StringRef simpleSpelling(size_t Begin) const {
+    const auto Prefix =
+        from(Begin).take_front(limits::symbolic::kSymParseProductSpellingBytes);
+    if (Prefix.size() < 2 || !isIdentStart(Prefix[1]))
+      return {};
+    for (size_t I = 2; I < Prefix.size(); ++I) {
+      if (Prefix[I] == '(')
+        break;
+      if (Prefix[I] == ')')
+        return Prefix.take_front(I + 1);
+    }
+    return {};
+  }
   llvm::StringRef from(size_t Begin) const { return Text.drop_front(Begin); }
   void skipSpelling(llvm::StringRef Spelling) {
     Pos = Spelling.end() - Text.begin();
@@ -146,6 +161,11 @@ private:
         Begin, limits::symbolic::kSymParseProductSpellingBytes);
     if (Spelling.empty())
       return reuseLongProductTerm(Begin, ParseNormally);
+    return reuseSpelling(Spelling, ParseNormally);
+  }
+
+  template <typename Parse>
+  SymRef reuseSpelling(llvm::StringRef Spelling, Parse ParseNormally) {
     const auto It = ProductTerms.find(Spelling);
     if (It != ProductTerms.end() && Depth <= It->second.Depth) {
       Lex.skipSpelling(Spelling);
