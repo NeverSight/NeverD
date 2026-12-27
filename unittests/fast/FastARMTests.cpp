@@ -585,6 +585,40 @@ TEST(FastARM, WhatAFunctionWasEnteredWithIsNoResultOfIt) {
   EXPECT_EQ(Outer.find("return"), std::string::npos) << Whole;
 }
 
+// Many functions return a number of two registers here. The second word goes
+// on to the function that takes both from the register the call left it in,
+// in a later block too, where the first one was kept elsewhere meanwhile.
+//
+//   0x00 wide:   umull r0, r1, r0, r1; bx lr
+//   0x08 take:   str r0, [r2]; str r1, [r2, #4]; bx lr
+//   0x14 passes: push {r4, r5, r6, lr}; mov r4, r2; bl wide; mov r5, r0;
+//                cmp r4, #0; beq 1f; mov r2, r4; mov r0, r5; bl take;
+//                1: pop {r4, r5, r6, pc}
+TEST(FastARM, TheSecondWordOfAResultIsPassedOnWhereItWasLeft) {
+  const uint8_t Text[] = {
+      0x90, 0x01, 0x81, 0xe0, 0x1e, 0xff, 0x2f, 0xe1, 0x00, 0x00, 0x82, 0xe5,
+      0x04, 0x10, 0x82, 0xe5, 0x1e, 0xff, 0x2f, 0xe1, 0x70, 0x40, 0x2d, 0xe9,
+      0x02, 0x40, 0xa0, 0xe1, 0xf7, 0xff, 0xff, 0xeb, 0x00, 0x50, 0xa0, 0xe1,
+      0x00, 0x00, 0x54, 0xe3, 0x02, 0x00, 0x00, 0x0a, 0x04, 0x20, 0xa0, 0xe1,
+      0x05, 0x00, 0xa0, 0xe1, 0xf3, 0xff, 0xff, 0xeb, 0x70, 0x80, 0xbd, 0xe8};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Whole = fasttest::decompile(
+      Image, {{0x401000, "wide"}, {0x401008, "take"}, {0x401014, "passes"}});
+  EXPECT_NE(functionText(Whole, "wide").find("uint64_t wide("),
+            std::string::npos)
+      << Whole;
+  EXPECT_EQ(functionText(Whole, "passes").find("__second_result"),
+            std::string::npos)
+      << Whole;
+}
+
 // ARM code keeps the words its instructions read by an offset from the
 // program counter among them, past a return or a call that does not come
 // back. A call followed by such a word of the function, at once or past

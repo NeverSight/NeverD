@@ -310,7 +310,7 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::settle(uint32_t Cell) {
     } else if (Cell == Registers.IntegerResultHigh &&
                !Body->Statements[By].OneResult) {
       S.V = Values.result(By, 1, Width);
-      Body->ReadSecondResults = true;
+      Body->HasSecondResults = true;
     } else if (Cell == Registers.FloatResult)
       S.V = Values.result(By, 2, Width);
     else
@@ -333,6 +333,7 @@ Value BlockEvaluator::cell(uint32_t Cell) {
                     ? S.V
                     : Values.bytes(S.V, S.Part * Width, Width);
   if (S.Low != NoValue) {
+    Body->ReadsSecondResults |= Cell == Registers.IntegerResultHigh;
     Whole = Values.piece(Whole, S.Low, 0, S.Rest);
     S.V = Whole;
     S.Part = 0;
@@ -452,6 +453,7 @@ void BlockEvaluator::noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes) {
   }
   if (K != 0) {
     Call.SecondRead = !Call.OneResult;
+    Body->ReadsSecondResults |= Call.SecondRead;
     return;
   }
   Call.ResultRead = true;
@@ -771,6 +773,7 @@ bool BlockEvaluator::writeRegister(const NdVar &Var, Value V) {
     S.Stamp = ++Tick;
     return true;
   }
+  Body->ReadsSecondResults |= Cell == Registers.IntegerResultHigh;
   setCell(Cell, Values.piece(cell(Cell), V, Within), 0);
   return true;
 }
@@ -1678,6 +1681,7 @@ void BlockEvaluator::snapshotResults(Statement &S) {
   // A function that returns a value of two registers gives back both
   // halves as its integer result.
   if (ReturnsPair) {
+    Body->ReadsSecondResults = true;
     Value &Integer = Body->Operands[S.FirstOperand];
     const Value Second = Body->Operands[S.FirstOperand + 1];
     Integer = Registers.resultCellHoldsLowHalf()

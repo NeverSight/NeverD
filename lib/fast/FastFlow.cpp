@@ -1094,13 +1094,81 @@ void FunctionFlow::secondResultsRead(
   const size_t Nodes = Values.size();
   const size_t Blocks = Graph.Blocks.size();
   const uint64_t HighBit = uint64_t(1) << CellIndex[High];
-  // A second result the block that made it reads, or one a later block
-  // may read: without either, there is nothing to find.
   const auto Leaves = [&](uint32_t Id) {
     return Body.Blocks[Id].ResultOf[1] != NoStatement &&
            (LiveOut[Id] & HighBit);
   };
-  if (!Body.ReadSecondResults && llvm::none_of(Graph.Order, Leaves))
+  const auto LeavesToKnown = [](const Statement &S) {
+    return S.A == NoValue && (S.Kind == StatementKind::Call ||
+                              S.Kind == StatementKind::TailCall ||
+                              S.Kind == StatementKind::RunsInto ||
+                              (S.Kind == StatementKind::ComputedJump &&
+                               S.Jump == JumpKind::Tail && S.ThroughSlot));
+  };
+  // The argument positions a transfer may pass one at. What a function whose
+  // facts are still to come takes is known when they are.
+  const uint16_t Positions = llvm::maskTrailingOnes<uint16_t>(std::min<size_t>(
+      16, Registers.IntegerArguments.size() + Registers.FloatArguments.size()));
+  const auto MayTake = [&](const Statement &S) {
+    return later(S) ? Positions : passed(S);
+  };
+  // The argument whose register is the second result's too, if one is. Where
+  // no instruction moved it there, a transfer passes on what a call left in
+  // that register, or its callee takes no such argument, or none in this
+  // call. Where one register holds any number, few functions return a value
+  // of two, and its parts go to arguments in a row: a transfer passes it on
+  // where the argument before is the first result of the same call.
+  const size_t Kept = llvm::find(Registers.IntegerArguments, High) -
+                      Registers.IntegerArguments.begin();
+  const auto PassesBoth = [&](llvm::ArrayRef<Value> Operands) {
+    if (Registers.returnsPairs())
+      return true;
+    if (!Kept || Operands[Kept - 1] == NoValue)
+      return false;
+    const ValueNode &First = Values.node(Operands[Kept - 1]);
+    const ValueNode &Second = Values.node(Operands[Kept]);
+    if (Second.Kind == ValueKind::Result)
+      return First.Kind == ValueKind::Result && First.A == Second.A &&
+             First.B == 0;
+    return First.Kind == ValueKind::Entry &&
+           First.A == Registers.IntegerResult && First.B == Second.B;
+  };
+  // A block before may have made the call: what the register holds there on
+  // is known without what later blocks read of it, which a callee whose
+  // facts are still to come does not tell yet.
+  const auto KeptUntouched = [&](const ValueNode &N) {
+    return (N.Kind == ValueKind::Result && N.B == ValueGraph::SecondResult) ||
+           (N.Kind == ValueKind::Entry && N.A == High);
+  };
+  if (Kept < Registers.IntegerArguments.size())
+    for (uint32_t Id : Graph.Order)
+      for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+        if (!LeavesToKnown(S))
+          continue;
+        const llvm::ArrayRef<Value> Operands = Body.operands(S);
+        if (Kept >= Operands.size())
+          continue;
+        const ValueNode &N = Values.node(Operands[Kept]);
+        if (!KeptUntouched(N) || !PassesBoth(Operands) ||
+            !((MayTake(S) >> Kept) & 1))
+          continue;
+        const auto Pass = [&](uint32_t Call) {
+          Passed.push_back({Call,
+                            static_cast<uint32_t>(&S - Body.Statements.data()),
+                            static_cast<uint8_t>(Kept), /*Stack=*/false});
+        };
+        if (N.Kind == ValueKind::Result)
+          Pass(N.A);
+        else if (N.B < Blocks)
+          for (uint32_t Pred : Graph.preds(Graph.Blocks[N.B]))
+            if (const uint32_t Call = Body.Blocks[Pred].ResultOf[1];
+                Call != NoStatement)
+              Pass(Call);
+      }
+  // Where no instruction reads one, in the block that made it or in a later
+  // one, no value is made of any, and nothing else reads one.
+  if (!(Body.HasSecondResults && Body.ReadsSecondResults) &&
+      llvm::none_of(Graph.Order, Leaves))
     return;
 
   // What a second result can reach: the values made from one, and the
@@ -1363,15 +1431,13 @@ void FunctionFlow::secondResultsRead(
   for (uint32_t Id : Graph.Order)
     for (const Statement &S : Body.statements(Body.Blocks[Id])) {
       const uint32_t To = static_cast<uint32_t>(&S - Body.Statements.data());
-      if (S.A != NoValue || !(S.Kind == StatementKind::Call ||
-                              S.Kind == StatementKind::TailCall ||
-                              S.Kind == StatementKind::RunsInto ||
-                              (S.Kind == StatementKind::ComputedJump &&
-                               S.Jump == JumpKind::Tail && S.ThroughSlot)))
+      if (!LeavesToKnown(S))
         continue;
       const llvm::ArrayRef<Value> Operands = Body.operands(S);
       const auto Carried = [&](Value Argument, uint8_t Position, bool Stack) {
         if (Argument == NoValue || !Taint[Argument])
+          return;
+        if (!Stack && Position == Kept && KeptUntouched(Values.node(Argument)))
           return;
         Seen.clear();
         Work.clear();
@@ -1409,7 +1475,7 @@ void FunctionFlow::secondResultsRead(
           }
         }
       };
-      const uint16_t InRegisters = passed(S);
+      const uint16_t InRegisters = MayTake(S);
       for (unsigned K = 0; K < 16 && K < Operands.size(); ++K)
         if ((InRegisters >> K) & 1)
           Carried(Operands[K], static_cast<uint8_t>(K), false);

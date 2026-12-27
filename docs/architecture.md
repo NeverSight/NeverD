@@ -18835,6 +18835,13 @@ the bytes above it are evidence of nothing. The heading names a type of that
 width, while in a caller's text the call's result is the whole register. A
 bounded view answers only where no caller has a say in the width.
 
+A second result register is read where an instruction takes it or a call
+passes it on. The latter needs no instruction where the register is an
+argument's too, so what a call left there may stand for an argument the next
+call does without. Where one register holds any number, it is passed on only
+beside the first result of the same call; the parts of one value go to
+arguments in a row (`FunctionFlow::secondResultsRead`).
+
 Fast normally decides which register a return gives back from writes
 reaching that exit. In a fully tracked leaf, another exit can establish
 that an unwritten first argument is already the result. That needs an

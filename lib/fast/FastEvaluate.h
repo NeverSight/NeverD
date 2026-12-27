@@ -418,8 +418,12 @@ struct FunctionBody {
   /// A call passes a floating argument its format names
   /// (Statement::FormatFloats).
   bool FormatsFloats = false;
-  /// A call's second integer result was read in the block that made it.
-  bool ReadSecondResults = false;
+  /// Some value stands for a call's second integer result: an instruction,
+  /// a transfer or a return of the block that made the call found it there.
+  bool HasSecondResults = false;
+  /// An instruction read one, or a write of part of the register kept the
+  /// rest of it: another value may be made of one.
+  bool ReadsSecondResults = false;
   std::vector<Statement> Statements;
   /// The stores to the frame at an offset known from where the function
   /// starts, by statement, in order.
@@ -453,7 +457,7 @@ struct FunctionBody {
     LeavesOutChecks = ChecksDivisions = false;
     ReadIntrinsics = false;
     FormatsFloats = false;
-    ReadSecondResults = false;
+    HasSecondResults = ReadsSecondResults = false;
     Module = NoValue;
     Statements.clear();
     FrameStores.clear();

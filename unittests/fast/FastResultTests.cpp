@@ -192,6 +192,22 @@ std::string text() {
                                      {Base + 0x80, "stored"}});
 }
 
+/// The text of the functions \p Listed whose code \p Bytes is, mapped at Base.
+template <size_t Size>
+std::string
+functionsOf(const uint8_t (&Bytes)[Size],
+            const std::vector<std::pair<va_t, std::string>> &Listed) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = Base - 0x1000;
+  fasttest::mapBytes(Image, ".text", Base,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  return fasttest::decompile(Image, Listed);
+}
+
 void expectVoid(const std::string &Text, const char *Name) {
   const std::string Function = functionText(Text, Name);
   EXPECT_NE(Function.find("void " + std::string(Name) + "("), std::string::npos)
@@ -240,6 +256,59 @@ TEST(FastResult, ATestedCallResultMayBeReturned) {
       << Text;
 }
 
+// A caller reads what a call left in the second result register where it
+// passes that on beside the first result to a function that takes both, read
+// before that one or after it, and where a write of one byte of the register
+// keeps the rest: the function called takes what it put there from. Beside
+// anything else, what the call left there is an argument the caller does not
+// pass.
+//
+//   0x00 both:   movq %rdi, %rax; movq %rsi, %rdx; ret
+//   0x10 puts2:  movq %rsi, (%rdi); movq %rdx, 8(%rdi); ret
+//   0x20 passes: pushq %rbx; movq %rdi, %rbx; callq both; movq %rbx, %rdi;
+//                movq %rax, %rsi; popq %rbx; jmp puts2
+//   0x40 both2:  as both
+//   0x50 marks:  pushq %rbx; movq %rdi, %rbx; callq both2; movb $1, %dh;
+//                movq %rdx, (%rbx); popq %rbx; ret
+//   0x60 both3:  as both
+//   0x70 drops:  pushq %rbx; movq %rdi, %rbx; callq both2;
+//                movq %rdx, (%rbx); callq both3; movq %rbx, %rdi;
+//                movl $1, %esi; popq %rbx; jmp puts2
+TEST(FastResult, ASecondResultIsReadWhereItIsPassedOnOrPartlyKept) {
+  constexpr uint8_t Pairs[] = {
+      0x48, 0x89, 0xf8, 0x48, 0x89, 0xf2, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0x48, 0x89, 0x37, 0x48, 0x89, 0x57, 0x08, 0xc3,
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x53, 0x48, 0x89, 0xfb,
+      0xe8, 0xd7, 0xff, 0xff, 0xff, 0x48, 0x89, 0xdf, 0x48, 0x89, 0xc6, 0x5b,
+      0xeb, 0xde, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0x48, 0x89, 0xf8, 0x48, 0x89, 0xf2, 0xc3, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x53, 0x48, 0x89, 0xfb,
+      0xe8, 0xe7, 0xff, 0xff, 0xff, 0xb6, 0x01, 0x48, 0x89, 0x13, 0x5b, 0xc3,
+      0x48, 0x89, 0xf8, 0x48, 0x89, 0xf2, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0x53, 0x48, 0x89, 0xfb, 0xe8, 0xc7, 0xff, 0xff,
+      0xff, 0x48, 0x89, 0x13, 0xe8, 0xdf, 0xff, 0xff, 0xff, 0x48, 0x89, 0xdf,
+      0xbe, 0x01, 0x00, 0x00, 0x00, 0x5b, 0xeb, 0x84,
+  };
+  const std::string Text = functionsOf(Pairs, {{Base + 0x00, "both"},
+                                               {Base + 0x10, "puts2"},
+                                               {Base + 0x20, "passes"},
+                                               {Base + 0x40, "both2"},
+                                               {Base + 0x50, "marks"},
+                                               {Base + 0x60, "both3"},
+                                               {Base + 0x70, "drops"}});
+  EXPECT_NE(
+      functionText(Text, "both").find(" both(uint64_t rdi, uint64_t rsi)"),
+      std::string::npos)
+      << Text;
+  EXPECT_NE(
+      functionText(Text, "both2").find(" both2(uint64_t rdi, uint64_t rsi)"),
+      std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "both3").find(" both3(uint64_t rdi)"),
+            std::string::npos)
+      << Text;
+}
+
 // The second register of a result holds the rest of what starts in the
 // first. A function one way out of which puts nothing in the first has no
 // result, though a caller reads what it left in the second.
@@ -253,16 +322,8 @@ TEST(FastResult, TheSecondRegisterAloneIsNoResult) {
       0x85, 0xf6, 0x74, 0x0b, 0x48, 0x8b, 0x47, 0x08, 0x48, 0x8d, 0x50, 0x01,
       0x48, 0x89, 0x17, 0xc3, 0x53, 0x48, 0x89, 0xfb, 0x85, 0xf6, 0x74, 0x05,
       0xe8, 0xe3, 0xff, 0xff, 0xff, 0x48, 0x89, 0x53, 0x10, 0x5b, 0xc3};
-  BinaryImage Image;
-  Image.Arch = Arch::X64;
-  Image.Bits = Bitness::Bits64;
-  Image.Base = Base - 0x1000;
-  fasttest::mapBytes(Image, ".text", Base,
-                     SegmentFlags::Readable | SegmentFlags::Executable,
-                     std::begin(Pair), std::end(Pair));
-  fasttest::setFormat(Image, BinaryFormat::ELF);
-  const std::string Text = fasttest::decompile(
-      Image, {{Base + 0x00, "some"}, {Base + 0x10, "caller"}});
+  const std::string Text =
+      functionsOf(Pair, {{Base + 0x00, "some"}, {Base + 0x10, "caller"}});
   expectVoid(Text, "some");
   EXPECT_EQ(functionText(Text, "some").find("return"), std::string::npos)
       << Text;
