@@ -124,6 +124,10 @@ In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valu
 
 **Nuovi compiti, 4 cicli (lettura sequenziale → indicazioni sulle colonne).** Su 256 turni: risposte esatte 106/128 → 115/128, controlli rigorosi superati 101/128 → 108/128, P90 12,311 → 11,209 s e consumo di 373.016 → 384.383 token su 126 coppie confrontabili. Con identificativi comuni: controlli rigorosi superati 14/20 → 18/20. In sei coppie solo la versione di controllo ha superato la verifica rigorosa. È aumentato anche il consumo di token. L’opzione resta disattivata per impostazione predefinita.
 
+**Indicazioni per fase di lettura (disattivate per impostazione predefinita).** [`--lean-read-study`](../../tools/neverd-harness/README.md#step-specific-guidance-for-read-only-files) abbrevia le istruzioni senza tagliare le prove tratte dai file. Se il percorso è sconosciuto è ancora possibile cercarlo. Dopo la verifica dell’ultima lettura, il modello riceve un promemoria sui filtri, sui separatori o sulla direzione della corrispondenza. Una citazione non valida non supera il controllo rigoroso nemmeno se la risposta è corretta. Solo una contraddizione dimostrata consente un riesame.
+
+**Nuovi compiti, 4 cicli (lettura sequenziale → indicazioni per fase).** Su 256 turni: risposte esatte 107/128 → 120/128, controlli rigorosi superati 102/128 → 118/128 (21 miglioramenti e 5 regressioni), P90 11500 → 11629 ms e 362300 → 341452 token per 128 coppie confrontabili. Con identificativi comuni: controlli rigorosi superati 16/20 → 17/20, P90 7247 → 7739 ms e 62032 → 60093 token. I criteri per l’attivazione predefinita non sono soddisfatti.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Condividere gli strumenti non significa condividere il progetto

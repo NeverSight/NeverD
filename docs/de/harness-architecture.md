@@ -124,6 +124,10 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Neue Aufgaben, 4 Runden (sequenzielles Lesen → Spaltenhinweise).** Bei insgesamt 256 Durchläufen: exakte Antworten 106/128 → 115/128, streng bestanden 101/128 → 108/128, P90 12,311 → 11,209 s, Verbrauch in 126 vergleichbaren Paaren 373.016 → 384.383 Token. Bei gemeinsamen Kennungen bestanden 14/20 → 18/20 die strenge Prüfung. In sechs Paaren bestand nur die Kontrollvariante die strenge Prüfung. Auch der Tokenverbrauch stieg. Die Funktion bleibt standardmäßig aus.
 
+**Hinweise je Leseschritt (standardmäßig aus).** [`--lean-read-study`](../../tools/neverd-harness/README.md#step-specific-guidance-for-read-only-files) kürzt die Anweisungen, nicht die Dateibelege. Bei unbekannten Pfaden bleibt die Suche verfügbar. Nach dem letzten geprüften Lesevorgang erinnert das System an Filter, Trennzeichen oder die Richtung der Zuordnung. Ein ungültiger Beleg fällt auch bei richtiger Antwort durch die strenge Prüfung. Nur ein nachgewiesener Widerspruch erlaubt eine erneute Prüfung.
+
+**Neue Aufgaben, 4 Runden (sequenzielles Lesen → Hinweise je Schritt).** In 256 Durchläufen: exakte Antworten 107/128 → 120/128, streng bestanden 102/128 → 118/128 (neu bestanden: 21, nicht mehr bestanden: 5), P90 11500 → 11629 ms, 362300 → 341452 Token für 128 vergleichbare Paare. Bei gleichen Kennungen: streng bestanden 16/20 → 17/20, P90 7247 → 7739 ms, 62032 → 60093 Token. Die Kriterien für die standardmäßige Aktivierung wurden nicht erfüllt.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

@@ -124,6 +124,10 @@ Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation d
 
 **Nouveaux cas, 4 séries (lecture séquentielle → indication des colonnes).** Sur 256 tours : réponses exactes 106/128 → 115/128, contrôles stricts réussis 101/128 → 108/128, P90 12,311 → 11,209 s, consommation de 373 016 → 384 383 jetons sur 126 paires comparables. Avec des identifiants communs : contrôles stricts réussis 14/20 → 18/20. Dans six paires, seul le témoin a réussi le contrôle strict. La consommation de jetons a aussi augmenté. L’option reste désactivée par défaut.
 
+**Consignes par étape de lecture (désactivées par défaut).** [`--lean-read-study`](../../tools/neverd-harness/README.md#step-specific-guidance-for-read-only-files) raccourcit les consignes sans tronquer les éléments de preuve. La recherche reste disponible si le chemin est inconnu. Après vérification de la dernière lecture, le modèle est invité à contrôler les filtres, les séparateurs ou le sens de la correspondance. Une citation invalide entraîne un échec au contrôle strict même si la réponse est juste. Seule une contradiction avérée justifie un réexamen.
+
+**Nouveaux cas, 4 séries (lecture séquentielle → consignes par étape).** Sur 256 tours : réponses exactes 107/128 → 120/128 ; réussites au contrôle strict 102/128 → 118/128 (21 gains, 5 régressions) ; P90 11500 → 11629 ms ; 362300 → 341452 jetons pour 128 paires comparables. Avec des identifiants communs : réussites au contrôle strict 16/20 → 17/20, P90 7247 → 7739 ms et 62032 → 60093 jetons. Les critères d’activation par défaut ne sont pas remplis.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet
