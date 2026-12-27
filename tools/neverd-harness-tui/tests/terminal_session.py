@@ -210,9 +210,11 @@ def exercise(tui, cli, root, server):
         view.expect("COPPER noted.")
         print(f"Restored prior assistant reply from saved session {session_id}.", flush=True)
         if os.name == "nt":
+            from windows_terminal import encode_text
+
             # ConPTY hosts the console and negotiates VT mode itself. Ctrl-N
             # and F5 work with either answer to the bracketed-paste query.
-            view.write(question.encode().replace(b"\n", b"\x0e") + F5)
+            view.write(encode_text(question.replace("\n", "\x0e")) + F5)
         else:
             assert view.paste_query, "The TUI did not query bracketed-paste support"
             view.write(b"\x1b[?2004;1$y")

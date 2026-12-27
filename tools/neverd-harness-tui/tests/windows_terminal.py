@@ -10,6 +10,7 @@ from ctypes import wintypes as w
 import msvcrt
 import os
 import queue
+import struct
 import subprocess
 import threading
 
@@ -142,6 +143,21 @@ def launch(command, cwd, console):
         yield process
     finally:
         process.close()
+
+
+def encode_text(text):
+    # Some ConPTY hosts turn non-BMP UTF-8 input into Alt+numpad keys
+    # with no UnicodeChar. Send those scalars as Win32 input events, one
+    # press and release per UTF-16 unit (CSI Vk;Sc;Uc;Kd;Cs;Rc _).
+    data = bytearray()
+    for char in text:
+        if ord(char) <= 0xffff:
+            data.extend(char.encode())
+            continue
+        for unit in struct.unpack("<HH", char.encode("utf-16-le")):
+            for down in (1, 0):
+                data.extend(f"\x1b[0;0;{unit};{down};0;1_".encode("ascii"))
+    return bytes(data)
 
 
 class WindowsTerminal:
