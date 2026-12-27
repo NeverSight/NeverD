@@ -225,9 +225,10 @@ SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
   if (const auto Known = Widened.lookup(Low.index()))
     return Known;
   // Two unshifted variable projections need neither a wide mask
-  // nor a traversal of the leaves. A sum or bitwise operation uses
-  // only the corresponding low input bits to produce its low bits.
-  if (Width > 64 && (Ctx.op(Low) == SymOp::Add || isBitwise(Ctx.op(Low))) &&
+  // nor a traversal of the leaves. The low bits of a sum, product or
+  // bitwise operation depend only on the corresponding low input bits.
+  if ((Ctx.op(Low) == SymOp::Add || Ctx.op(Low) == SymOp::Mul ||
+       isBitwise(Ctx.op(Low))) &&
       Ctx.numOperands(Low) == 2) {
     auto Word = [&](SymRef V) -> SymRef {
       if (Ctx.op(V) != SymOp::Extract || Ctx.node(V).Aux)
