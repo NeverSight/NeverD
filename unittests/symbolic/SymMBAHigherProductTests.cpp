@@ -122,6 +122,60 @@ TEST(SymMBAHigherProduct, SharesProvedQuotientsAcrossSixtyFourProducts) {
   }
 }
 
+TEST(SymMBAHigherProduct, DistinctNonzeroCornersRejectOnlyOneQuadraticProduct) {
+  for (unsigned W : {4u, 64u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W);
+    auto D = C.mkVar("d", W), E = C.mkVar("e", W);
+    std::array<SymRef, 4> Vars{A, B, D, E};
+    std::array<uint32_t, 4> Ids{C.varId(A), C.varId(B), C.varId(D), C.varId(E)};
+    MBAOptions Opts;
+    Opts.MaxAtoms = Opts.MaxSynthesisAtoms = 4;
+    Opts.VerifySamples = 0;
+    auto P = C.mkMul(A, B);
+    // The first two rows disagree at a corner even if their
+    // coefficients sum to zero. The third has nested supports.
+    for (auto Other :
+         {C.mkMul(D, E), C.mkNeg(C.mkMul(D, E)), C.mkMul(C.mkAnd(A, B), D)}) {
+      detail::WorkBudget Small(32);
+      EXPECT_FALSE(detail::solvePolynomial(C, C.mkAdd(P, Other), Ids, Vars,
+                                           Opts, Small));
+      EXPECT_LT(Small.used(), 32u);
+      EXPECT_FALSE(Small.exhausted());
+    }
+    // Shared factors still have an arithmetic reading outside this
+    // single-product search. Equal and opposite nested supports can
+    // also have a genuine one-product reading.
+    auto Shared = C.mkAdd(P, C.mkMul(A, D));
+    auto Partition =
+        C.mkAdd(C.mkMul(C.mkAnd(A, B), C.mkOr(A, B)),
+                C.mkMul(C.mkAnd(A, C.mkNot(B)), C.mkAnd(C.mkNot(A), B)));
+    auto Product = simplifyMBADeep(C, Shared, Opts);
+    EXPECT_EQ(Product.Expr, C.mkMul(A, C.mkAdd(B, D)));
+    auto Nested = C.mkAdd(P, C.mkNeg(C.mkMul(A, C.mkAnd(B, D))));
+    for (auto Root : {Nested, Partition}) {
+      SCOPED_TRACE(C.toString(Root));
+      detail::WorkBudget Budget(65536);
+      auto V = detail::solvePolynomial(C, Root, Ids, Vars, Opts, Budget);
+      ASSERT_TRUE(V);
+      EXPECT_EQ(*V, Root == Nested ? C.mkMul(A, C.mkAnd(B, C.mkNot(D))) : P);
+    }
+    // Incomparable supports at the sign weight yield only
+    // one nonzero value, even though their sum vanishes.
+    auto H = C.mkConst(llvm::APInt::getSignMask(W));
+    auto Pair = C.mkAdd(C.mkMul({H, A, B}), C.mkMul({H, A, D}));
+    detail::WorkBudget Full(65536);
+    auto Single = detail::solvePolynomial(C, Pair, Ids, Vars, Opts, Full);
+    ASSERT_TRUE(Single);
+    SymEvalPlan Plan(C, *Single);
+    for (unsigned I = 0; I < 8; ++I) {
+      uint64_t X = I & 1, Y = (I >> 1) & 1, Z = (I >> 2) & 1;
+      EXPECT_EQ(Plan.evalU64({X, Y, Z, 0}), (X * (Y ^ Z)) << (W - 1));
+    }
+  }
+}
+
 // Expand each free slot as a choice of A or B, independently of any
 // coefficient recurrence. Index i denotes the exponent of B.
 auto powerRow(unsigned Degree, const llvm::APInt &Scale, unsigned FixedA = 0,

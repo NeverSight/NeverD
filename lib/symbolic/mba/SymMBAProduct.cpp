@@ -814,6 +814,53 @@ recoverCubicProduct(const HigherCoefficients &Higher, unsigned NumAtoms,
                                 : std::nullopt;
 }
 
+// At a 0/-1 corner a product of two Boolean words takes only
+// the values 0 and its coefficient. Two distinct nonzero readings
+// rule it out before building minterm tables. Work in the abstract
+// variables only. Cofactor extraction starts at degree three, so a bare
+// quadratic must be recovered as one product;
+// no other degree or independent remainder can absorb it here.
+static bool incompatibleCorners(const SymContext &Ctx,
+                                llvm::ArrayRef<PolyTerm> Terms,
+                                WorkBudget &Budget) {
+  if (Terms.size() != 2 || Terms[0].Factors.size() != 2 ||
+      Terms[1].Factors.size() != 2 || Terms[0].Coeff.isZero() ||
+      Terms[1].Coeff.isZero())
+    return false;
+  llvm::SmallVector<SymRef, 4> A, B;
+  auto Variables = [&](const PolyTerm &T, auto &Input) {
+    for (auto X : T.Factors) {
+      if (Ctx.isVar(X)) {
+        Input.push_back(X);
+        continue;
+      }
+      if (Ctx.op(X) != SymOp::And || Ctx.numOperands(X) != 2)
+        return false;
+      for (auto Y : Ctx.operands(X)) {
+        if (!Ctx.isVar(Y))
+          return false;
+        Input.push_back(Y);
+      }
+    }
+    return true;
+  };
+  if (!Variables(Terms[0], A) || !Variables(Terms[1], B))
+    return false;
+  auto CanIsolate = [](const auto &L, const auto &R) {
+    return llvm::any_of(R, [&](SymRef V) { return !llvm::is_contained(L, V); });
+  };
+  const bool OnlyA = CanIsolate(A, B), OnlyB = CanIsolate(B, A);
+  // Enable both conjunctions, then the smaller support alone. If
+  // both can be isolated compare their own coefficients as well.
+  const auto &K = Terms[0].Coeff, &Q = Terms[1].Coeff;
+  if (!OnlyA && !OnlyB)
+    return false;
+  if ((K + Q).isZero() && !(OnlyA && OnlyB && K != Q))
+    return false;
+  const unsigned Work = 4 + A.size() + B.size();
+  return Budget.canConsume(Work) && Budget.consume(Work);
+}
+
 std::optional<SymRef> solvePolynomial(SymContext &Ctx, SymRef Body,
                                       llvm::ArrayRef<uint32_t> AtomIds,
                                       llvm::ArrayRef<SymRef> Atoms,
@@ -843,6 +890,8 @@ std::optional<SymRef> solvePolynomial(SymContext &Ctx, SymRef Body,
     return std::nullopt;
 
   const uint32_t Width = Ctx.width(Body);
+  if (Width <= 64 && incompatibleCorners(Ctx, *Terms, Budget))
+    return std::nullopt;
   // A product contributes monomials of exactly its own degree. Split before
   // expansion so a degree's minterm basis contains only its own inputs. A
   // linear opaque mask otherwise doubles every factor's table and multiplies
