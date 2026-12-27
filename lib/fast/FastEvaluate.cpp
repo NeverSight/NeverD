@@ -84,29 +84,6 @@ bool isPure(NdOp Opcode) {
   return Pure[static_cast<uint8_t>(Opcode)];
 }
 
-/// Cells covered by a register output. A partial write touches its
-/// whole cell, and a wide one can extend over the cells that follow.
-uint64_t outputCells(const RegisterModel &Registers, const WalkVar &Out,
-                     uint32_t &First) {
-  unsigned Within = 0;
-  if (!Registers.locate(Out.Offset, First, Within))
-    return 0;
-  unsigned Width = Registers.cellBytes(First);
-  // Whoever is told of the cells knows no other than those of the ranges.
-  if (Registers.holdsVector(First)) {
-    Width = VectorFile::PartBytes;
-    First += Within / Width;
-    Within %= Width;
-  }
-  if (First >= 64)
-    return 0;
-  uint64_t Mask = uint64_t(1) << First;
-  for (unsigned Byte = Width, C = First + 1; Byte < Within + Out.Size && C < 64;
-       Byte += Width, ++C)
-    Mask |= uint64_t(1) << C;
-  return Mask;
-}
-
 } // namespace
 
 BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
@@ -1967,20 +1944,14 @@ void BlockEvaluator::snapshotResults(Statement &S) {
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
 }
 
-TemplateLiveness::TemplateLiveness(const RegisterModel &Registers,
-                                   const X64Templates::Table &Templates)
-    : Registers(Registers), Templates(Templates),
-      Slots(std::make_unique<Mark[]>(Templates->scalarCount() +
-                                     X64Templates::X64ControlSlots)) {}
-
 void BlockEvaluator::markAllUnseen() {
   const FunctionGraph &G = *Graph;
   Unseen.assign(Function->Ops.size(), 0);
   // The number of a template is local to its table. A module save can
   // also change Extra, which the cached transfer does not record.
-  Marks = Shared && Shared->Templates == Function->Ops.templates() &&
+  Marks = Shared && Shared == Function->Ops.templates().get() &&
                   Registers.ModuleSave >= 64
-              ? Shared->Slots.get()
+              ? Shared->Lifts.get()
               : nullptr;
   // Until the reverse walk reaches a successor, it may read every flag.
   FlagsIn.assign(G.Blocks.size(), AllFlags);
@@ -2064,11 +2035,11 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         return 0;
       return uint64_t(1) << (Delta / TmpStride);
     };
-    using Mark = TemplateLiveness::Mark;
+    using Mark = X64Templates::Lift;
     Mark *Publish = nullptr;
     if (Insn.Template && Marks) {
       Mark &M = Marks[Insn.Template - 1];
-      auto Status = M.Status.load(std::memory_order_acquire);
+      auto Status = M.Marked.load(std::memory_order_acquire);
       // Only the flags written by the lift can change which operations
       // survive. Other live flags flow through unchanged.
       if (Status == Mark::Ready && (LiveFlags & M.Own) == M.Out) {
@@ -2082,7 +2053,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       }
       // Never wait on a worker or overwrite a published result.
       if (Status == Mark::Empty &&
-          M.Status.compare_exchange_strong(Status, Mark::Filling,
+          M.Marked.compare_exchange_strong(Status, Mark::Filling,
                                            std::memory_order_relaxed)) {
         Publish = &M;
         M.Out = LiveFlags;
@@ -2111,7 +2082,8 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       } else if (Op.Output.isReg() && Op.Output.Size) {
         const WalkVar To = Op.written();
         uint32_t Cell = UINT32_MAX;
-        const uint64_t Writes = outputCells(Registers, To, Cell);
+        const uint64_t Writes =
+            Registers.cellsWritten(To.Offset, To.Size, Cell);
         // What a call returns, its callee wrote.
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
           LocalWrites |= Writes;
@@ -2166,7 +2138,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       Publish->Seen = static_cast<uint8_t>(SeenOperations - Prior);
       if (Publish->Seen != Ops.size())
         std::memcpy(Publish->Dead, Unseen.data() + First, Ops.size());
-      Publish->Status.store(Mark::Ready, std::memory_order_release);
+      Publish->Marked.store(Mark::Ready, std::memory_order_release);
     }
   }
   RegisterWrites |= Own;
@@ -2286,7 +2258,8 @@ static va_t lastWriter(const ExploredFunction &Function,
         const WalkVar To = Op.written();
         uint32_t First;
         if (To.isReg() && To.Size &&
-            (outputCells(Registers, To, First) & (uint64_t(1) << Cell)))
+            (Registers.cellsWritten(To.Offset, To.Size, First) &
+             (uint64_t(1) << Cell)))
           return Insn.Address;
       }
   return InvalidVA;
@@ -3721,7 +3694,7 @@ uint64_t BlockEvaluator::operationWrites(const ExploredFunction &Walk) const {
           Op.Opcode != NdOp::INDIR_CALL) {
         const WalkVar To = Op.written();
         uint32_t Cell = UINT32_MAX;
-        All |= outputCells(Registers, To, Cell);
+        All |= Registers.cellsWritten(To.Offset, To.Size, Cell);
       }
   return All;
 }

@@ -547,31 +547,6 @@ struct Assumptions {
 /// different one. Both prevent an ordinary cleanup summary.
 enum class ReturnStackFailure : uint8_t { None, Unplaced, Displaced };
 
-/// Liveness belongs to one register model and one table of immutable
-/// lifts. Keep the first result for each lift. Other workers can reuse
-/// it when the same written flags are live on exit.
-class TemplateLiveness {
-public:
-  TemplateLiveness(const RegisterModel &Registers,
-                   const X64Templates::Table &Templates);
-
-private:
-  friend class BlockEvaluator;
-  struct Mark {
-    static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
-    enum State : uint8_t { Empty, Filling, Ready };
-    std::atomic<State> Status{Empty};
-    uint8_t Seen;
-    uint8_t Dead[limits::kMaxX64TemplateOps];
-    uint64_t Out;
-    uint64_t In;
-    uint64_t Own;
-  };
-  const RegisterModel &Registers;
-  X64Templates::Table Templates;
-  std::unique_ptr<Mark[]> Slots;
-};
-
 /// By the address of a format: what its conversions name, or nothing where
 /// the strict reading does not read it.
 using FormatCache = llvm::DenseMap<va_t, std::optional<FormatArguments>>;
@@ -593,11 +568,12 @@ class BlockEvaluator {
 public:
   BlockEvaluator(const RegisterModel &Registers, ValueGraph &Graph);
 
-  /// The reading owns the table for the lifetime of its workers. \p Of is
-  /// the model the evaluator's own was copied from.
-  void shareLiveness(const TemplateLiveness &Marks, const RegisterModel &Of) {
-    if (&Of == &Marks.Registers)
-      Shared = &Marks;
+  /// Has the evaluations take what reading a shared lift of \p Table backwards
+  /// found from whichever of them read it first, on any worker. The reading
+  /// owns the table for the lifetime of its workers. \p Of is the model the
+  /// evaluator's own was copied from.
+  void shareLiveness(X64Templates::Storage &Table, const RegisterModel &Of) {
+    Shared = Table.marksFor(Of) ? &Table : nullptr;
   }
   /// Has \p Own, which is the model this was made with, hold the vector
   /// registers of each function as that function does from its evaluation on
@@ -1101,8 +1077,8 @@ private:
   /// Consecutive dead operations from this one within its instruction,
   /// capped at one byte. A live operation has count zero.
   std::vector<uint8_t> Unseen;
-  const TemplateLiveness *Shared = nullptr;
-  TemplateLiveness::Mark *Marks = nullptr;
+  X64Templates::Storage *Shared = nullptr;
+  X64Templates::Lift *Marks = nullptr;
   /// By block: the flags that may be read where it starts, once
   /// markAllUnseen() has reached it.
   std::vector<uint64_t> FlagsIn;

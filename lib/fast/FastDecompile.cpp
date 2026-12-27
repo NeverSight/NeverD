@@ -379,15 +379,12 @@ public:
   }
 
   ExploredFunction take(FunctionExplorer &Explorer, BlockEvaluator &Evaluator,
-                        const RegisterModel &Registers, size_t Count) {
+                        const RegisterModel &Registers) {
     std::lock_guard<std::mutex> Hold(Lock);
     Explorer.setUnwindRecords(UnwindRecords);
     Explorer.shareTemplates(Templates);
-    if (Templates && Count >= fast::limits::kMinSharedLivenessFunctions) {
-      if (!Liveness)
-        Liveness.emplace(Registers, Templates);
-      Evaluator.shareLiveness(*Liveness, Registers);
-    }
+    if (Templates)
+      Evaluator.shareLiveness(*Templates, Registers);
     if (Returns)
       Explorer.shareReturns(*Returns);
     if (Free.empty())
@@ -413,7 +410,6 @@ public:
 private:
   std::mutex Lock;
   X64Templates::Table Templates;
-  std::optional<TemplateLiveness> Liveness;
   std::vector<ExploredFunction> Free;
   std::vector<const ExceptionFunction *> UnwindRecords;
 };
@@ -434,6 +430,7 @@ public:
         Evaluator(Registers, Values), Flow(Registers, Values, &Image),
         ParameterReader(Image, Registers, Values),
         Printer(Image, Registers, Values, Names) {
+    Explorer.setRegisters(Model);
     // A code address held as a value may carry the low bits a jump
     // through it clears.
     if (!Entries.empty())
@@ -441,7 +438,7 @@ public:
     Explorer.setAlsoNeverReturn(&NeverReturns);
     Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
     if (Storage)
-      Function = Storage->take(Explorer, Evaluator, Model, Entries.size());
+      Function = Storage->take(Explorer, Evaluator, Model);
     Explorer.setImportStubs(Names.ImportStubs);
     Explorer.setStubSlots(&Names.StubSlots, &Names.NeverReturningStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
@@ -1796,7 +1793,10 @@ bool Worker::walkOnly(va_t Entry, const CallFacts &Facts, Summary &Out,
              (!Function.UsesUnfollowed || Registers.RebaseStack != nullptr);
   if (Out.WalkFailed)
     return false;
-  Out.Writes = Evaluator.operationWrites(Function);
+  // Two instructions made one may write less than each of them did.
+  Out.Writes = Function.FusedRuns.empty() ? Function.Writes
+                                          : Evaluator.operationWrites(Function);
+  assert(Out.Writes == Evaluator.operationWrites(Function));
   // What a call comes back to could not be read: nobody knows what is there.
   // The cases found so far do not prove where a computed jump goes, which
   // what the values say later has to bear out of the registers written.
@@ -2020,6 +2020,20 @@ bool Worker::savesArguments(unsigned &Named) const {
         return static_cast<int>(I);
     return -1;
   };
+  const bool SavesFloats =
+      Registers.ListsUseFloatRegisters && Registers.positionalFloats() &&
+      Flow.parameters(Graph).Floats >= Registers.positionalFloats();
+  // Most functions store no argument whole into their frame, and one that
+  // does not saves none.
+  if (!SavesFloats && llvm::none_of(Graph.Order, [&](uint32_t Id) {
+        return llvm::any_of(Body.statements(Body.Blocks[Id]),
+                            [&](const Statement &S) {
+                              return S.Kind == StatementKind::Store &&
+                                     S.Space == 0 && S.Size == Width &&
+                                     Values.isStack(S.A) && Position(S.B) >= 0;
+                            });
+      }))
+    return false;
   auto Use = [&](Value V) {
     if (const int P = Position(V); P >= 0)
       Used[P] = 1;
@@ -2124,9 +2138,6 @@ bool Worker::savesArguments(unsigned &Named) const {
           SavedAt[Named] == SavedAt[Named - 1] + int64_t(Width)))
     --Named;
   const bool SavesIntegers = Named != Cells.size() && KeepsStackArguments;
-  const bool SavesFloats =
-      Registers.ListsUseFloatRegisters && Registers.positionalFloats() &&
-      Flow.parameters(Graph).Floats >= Registers.positionalFloats();
   if (!SavesIntegers && SavesFloats) {
     // Every floating cell is read: the integer ones past the last one
     // used are not named either.

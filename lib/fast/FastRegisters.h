@@ -732,6 +732,31 @@ struct RegisterModel {
     return Cell < CellWidths.size() ? CellWidths[Cell] : 0;
   }
 
+  /// The cells below 64 a write of \p Size bytes at \p Offset touches, by
+  /// bit: a partial write touches its whole cell, and a wide one can extend
+  /// over the cells that follow. Whoever is told of the cells knows no other
+  /// than those of the ranges, however many the model holds in one. \p First
+  /// is the first of them; UINT32_MAX where the model has none there.
+  uint64_t cellsWritten(uint64_t Offset, unsigned Size, uint32_t &First) const {
+    unsigned Within = 0;
+    First = UINT32_MAX;
+    if (!locate(Offset, First, Within))
+      return 0;
+    unsigned Width = cellBytes(First);
+    if (holdsVector(First)) {
+      Width = VectorFile::PartBytes;
+      First += Within / Width;
+      Within %= Width;
+    }
+    if (First >= 64)
+      return 0;
+    uint64_t Mask = uint64_t(1) << First;
+    for (unsigned Byte = Width, C = First + 1; Byte < Within + Size && C < 64;
+         Byte += Width, ++C)
+      Mask |= uint64_t(1) << C;
+    return Mask;
+  }
+
   /// The register-file offset of the first byte of \p Cell.
   uint64_t cellOffset(uint32_t Cell) const {
     return Cell < CellOffsets.size() ? CellOffsets[Cell] : 0;

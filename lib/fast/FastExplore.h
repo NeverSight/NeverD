@@ -50,6 +50,8 @@ class NoReturnTargetIndex;
 
 namespace fast {
 
+struct RegisterModel;
+
 /// How control leaves an instruction.
 enum class Transfer : uint8_t {
   /// Falls through to the next instruction.
@@ -126,7 +128,7 @@ struct ExploredInstruction {
   /// A return: the bytes it takes off the stack beside the address it
   /// returns to.
   uint16_t Pops = 0;
-  /// One-based scalar template index. The operations stay immutable.
+  /// One-based number of a shared lift. The operations stay immutable.
   /// Address and Displacement supply any site-specific constants.
   uint16_t Template = 0;
 
@@ -166,11 +168,11 @@ public:
   /// Retain a shared lift. No two occurrences share evaluation bits.
   bool use(ExploredInstruction &Insn, const X64Templates::Entry &Slot,
            int64_t Delta) {
-    static_assert(X64Templates::Slots <= UINT16_MAX);
+    static_assert(X64Templates::Slots < UINT16_MAX);
     if (SharedSize > UINT32_MAX)
       return false;
     Insn.Displacement = static_cast<int32_t>(Delta);
-    Insn.Template = static_cast<uint16_t>(&Slot - Templates->Entries.get() + 1);
+    Insn.Template = Slot.Number;
     Insn.First = static_cast<uint32_t>(SharedSize);
     Insn.Count = static_cast<uint32_t>(Slot.Count);
     SharedSize += Insn.Count;
@@ -180,7 +182,7 @@ public:
     assert(Insn.First + Insn.Count <= (Insn.Template ? SharedSize : size()) &&
            "operations read after they were released");
     if (Insn.Template)
-      return Templates->Entries[Insn.Template - 1].ops();
+      return Templates->Lifts[Insn.Template - 1].ops();
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
@@ -330,6 +332,10 @@ struct WalkMarks {
   bool Intrinsics = false;
   /// An operation writes a whole vector register.
   bool WritesVectors = false;
+  /// The register cells below 64 the operations write, but for what a call
+  /// returns, where the walk is told of the cells
+  /// (FunctionExplorer::setRegisters()).
+  uint64_t Writes = 0;
   /// The first stack register supplies a proven floating argument.
   bool TakesStackInput = false;
   /// An instruction whose stack inputs or continuation could not be
@@ -506,6 +512,9 @@ public:
   /// The bytes of a whole vector register, which the walk notes writes of
   /// (WalkMarks::WritesVectors); zero where it need not.
   void setVectorBytes(unsigned Bytes) { VectorBytes = Bytes; }
+  /// Has the walk note which cells of \p Model, which outlives the explorer,
+  /// the operations write (WalkMarks::Writes).
+  void setRegisters(const RegisterModel &Model) { Registers = &Model; }
 
   /// Has every instruction lifted where it lies, with no lift of the same
   /// bytes elsewhere taken for it: what a check of those holds them against.
@@ -695,6 +704,8 @@ public:
 
 private:
   void walk(ExploredFunction &Function);
+  /// The cells below 64 that \p Ops write (WalkMarks::Writes).
+  uint64_t cellsWritten(llvm::ArrayRef<WalkOp> Ops) const;
   /// Sets the bounds of the code around the entry the walk is at. \p After
   /// is the first listed entry past it.
   void bound(const va_t *After) {
@@ -763,6 +774,7 @@ private:
   bool GuardsInstructions = false;
   bool KeepsRuns = false;
   unsigned VectorBytes = 0;
+  const RegisterModel *Registers = nullptr;
   bool ReusesLifts = true;
   ElementRuns Runs;
   va_t (*ResolveTarget)(const BinaryImage &Image, va_t Target,

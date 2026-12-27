@@ -22,7 +22,9 @@
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -30,9 +32,12 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <type_traits>
 
 namespace neverd::fast {
+
+struct RegisterModel;
 
 namespace x86detail {
 
@@ -113,12 +118,35 @@ constexpr bool dwordMove(uint64_t Word, uint8_t Opcode, bool Rex) {
 class X64Templates {
 public:
   struct VariableField {
-    uint8_t Bytes = 0;
-    uint8_t Operation = 0;
+    uint8_t Bytes : 3 = 0;
+    uint8_t Operation : 5 = 0;
     uint8_t Relative : 1 = false;
     uint8_t Literal : 6 = 0;
     uint8_t Immediate : 1 = false;
   };
+  static_assert(limits::kMaxX64TemplateOps <= 32);
+
+  /// What the evaluation of an occurrence needs of a shared lift, in one line
+  /// of the cache: its operations, and what reading them backwards found.
+  /// The lifts lie in the order they were published in, so the ones that
+  /// recur most, which are met first, lie together.
+  struct alignas(64) Lift {
+    const WalkOp *Data = nullptr;
+    uint8_t Count = 0;
+    // Which operations nothing reads where the flags Out, of those the lift
+    // writes, are read after it (BlockEvaluator::markUnseen()): the flags In
+    // are read before it then, and Own are the cells it writes.
+    enum State : uint8_t { Empty, Filling, Ready };
+    std::atomic<State> Marked{Empty};
+    uint8_t Seen;
+    uint8_t Dead[limits::kMaxX64TemplateOps];
+    uint64_t Out;
+    uint64_t In;
+    uint64_t Own;
+
+    llvm::ArrayRef<WalkOp> ops() const { return {Data, Count}; }
+  };
+  static_assert(sizeof(Lift) == 64);
 
   struct Entry {
     uint64_t Bytes = 0;
@@ -138,9 +166,10 @@ public:
     bool Intrinsic : 1 = false;
     bool WritesVector : 1 = false;
     uint8_t Count = 0;
-    const WalkOp *Data = nullptr;
-
-    llvm::ArrayRef<WalkOp> ops() const { return {Data, Count}; }
+    // The set of register cells its operations write (Storage::WriteSets).
+    uint8_t Writes = 0;
+    // One-based, among Storage::Lifts.
+    uint16_t Number = 0;
 
     // Pack the bytes on either side of the displacement into the same
     // word. Both the opcode and the complete literal participate in the
@@ -210,15 +239,68 @@ public:
   static constexpr size_t Slots = ScalarLiftSlots + X64ControlSlots;
   static_assert(limits::kX86TemplateIndexBits <= limits::kX64TemplateIndexBits);
   struct Storage {
-    Storage(bool Wide, bool BindImmediates)
-        : IndexBits(Wide ? limits::kX64TemplateIndexBits
+    Storage(bool Wide, bool BindImmediates, uint64_t CodeBytes)
+        : IndexBits(Wide ? indexBits(CodeBytes)
                          : limits::kX86TemplateIndexBits),
           Entries(std::make_unique<Entry[]>(scalarCount() + X64ControlSlots)),
-          Controls(Entries.get() + scalarCount()), Wide(Wide),
-          BindImmediates(BindImmediates) {}
+          Controls(Entries.get() + scalarCount()),
+          Lifts(static_cast<Lift *>(::operator new[](
+              slotCount() * sizeof(Lift), std::align_val_t(alignof(Lift))))),
+          Wide(Wide), BindImmediates(BindImmediates) {}
 
     size_t scalarCount() const {
       return (size_t{1} << IndexBits) * limits::kX64TemplateWays;
+    }
+    size_t slotCount() const { return scalarCount() + X64ControlSlots; }
+
+    /// The operations of \p Slot, which is published.
+    llvm::ArrayRef<WalkOp> ops(const Entry &Slot) const {
+      return Lifts[Slot.Number - 1].ops();
+    }
+    // Every slot is filled once at most, and has room for its lift.
+    Lift &publish(Entry &Slot) {
+      const uint32_t Number = NumLifts.fetch_add(1, std::memory_order_relaxed);
+      assert(Number < slotCount());
+      Slot.Number = static_cast<uint16_t>(Number + 1);
+      return *new (&Lifts[Number]) Lift;
+    }
+    /// Whether the marks of the lifts are those of \p Registers, as they are
+    /// of the first model asked for: its cells are what they name.
+    bool marksFor(const RegisterModel &Registers) {
+      if (!MarkedFor)
+        MarkedFor = &Registers;
+      return MarkedFor == &Registers;
+    }
+
+    // A small image has few lifts to keep, and a table of every worker's
+    // first reading that is mostly left empty would still be written once.
+    static unsigned indexBits(uint64_t CodeBytes) {
+      const uint64_t Buckets = CodeBytes / (limits::kX64TemplateCodeBytes *
+                                            limits::kX64TemplateWays);
+      return std::clamp(static_cast<unsigned>(llvm::Log2_64_Ceil(Buckets | 1)),
+                        limits::kX86TemplateIndexBits,
+                        limits::kX64TemplateIndexBits);
+    }
+
+    // Lifts write few different sets of registers. An entry names its own by
+    // the place it has here; zero names none, for a set that found no place.
+    // An entry is published after its set was written, under the lock.
+    static constexpr uint8_t WritesNothing = 1;
+    uint8_t placeOf(uint64_t Cells) {
+      if (!Cells)
+        return WritesNothing;
+      constexpr unsigned First = WritesNothing + 1, Tries = 8;
+      const unsigned Places = static_cast<unsigned>(WriteSets.size()) - First;
+      std::lock_guard Hold(Lock);
+      unsigned At = (Cells * 0x9e3779b97f4a7c15ULL >> 32) % Places;
+      for (unsigned Try = 0; Try < Tries; ++Try, At = (At + 1) % Places) {
+        uint64_t &Set = WriteSets[First + At];
+        if (!Set)
+          Set = Cells;
+        if (Set == Cells)
+          return static_cast<uint8_t>(First + At);
+      }
+      return 0;
     }
 
     // A worker allocates from its own arena. The table retains all of
@@ -228,8 +310,20 @@ public:
     const unsigned IndexBits;
     std::unique_ptr<Entry[]> Entries;
     Entry *const Controls;
+    // Room for as many as there are slots, which takes no memory until they
+    // are published.
+    struct FreeLifts {
+      void operator()(Lift *All) const {
+        static_assert(std::is_trivially_destructible_v<Lift>);
+        ::operator delete[](All, std::align_val_t(alignof(Lift)));
+      }
+    };
+    std::unique_ptr<Lift[], FreeLifts> Lifts;
+    std::atomic<uint32_t> NumLifts{0};
+    const RegisterModel *MarkedFor = nullptr;
     const bool Wide;
     const bool BindImmediates;
+    std::array<uint64_t, 256> WriteSets{};
   };
   using Table = std::shared_ptr<Storage>;
 
@@ -249,7 +343,7 @@ public:
         Wide && Image.Format == BinaryFormat::COFF && !Image.LoadsAtLinkAddress;
     Table &Owner = Shared ? *Shared : Local;
     if (!Owner)
-      Owner = std::make_shared<Storage>(Wide, BindImmediates);
+      Owner = std::make_shared<Storage>(Wide, BindImmediates, codeBytes(Image));
     if (Owner->Wide != Wide || Owner->BindImmediates != BindImmediates)
       return;
     if (Cache != Owner.get())
@@ -261,6 +355,16 @@ public:
   /// Only workers of the same reading can retain operations by reference.
   const Table &published() const { return Published; }
   bool enabled() const { return Cache != nullptr; }
+
+  /// The operations of \p Slot; whether the cells they write are noted, and
+  /// which they are.
+  llvm::ArrayRef<WalkOp> ops(const Entry &Slot) const {
+    return Cache->ops(Slot);
+  }
+  static bool notesWrites(const Entry &Slot) { return Slot.Writes != 0; }
+  uint64_t writes(const Entry &Slot) const {
+    return Cache->WriteSets[Slot.Writes];
+  }
 
   /// Each plain transfer opcode has one lift. Its only variable operand
   /// is the destination of the final operation. Keep all control decisions
@@ -277,7 +381,7 @@ public:
     }
 
     void remember(const X64Templates &Owner, const DecodedInsn &DI,
-                  llvm::ArrayRef<WalkOp> Lifted) const {
+                  llvm::ArrayRef<WalkOp> Lifted, uint64_t Writes) const {
       if (DI.Size != Size || Lifted.empty() ||
           Lifted.size() > limits::kMaxX64TemplateOps)
         return;
@@ -301,6 +405,7 @@ public:
       auto Copy = Owner.copy(*Slot, Lifted);
       if (Size != 1)
         Copy.back().Bind = WalkOp::Binding::Target;
+      Slot->Writes = Owner.Cache->placeOf(Writes);
       Slot->Status.store(Entry::Ready, std::memory_order_release);
     }
   };
@@ -475,8 +580,8 @@ public:
 
   void remember(Entry &Slot, uint64_t Word, const uint8_t *Code,
                 const DecodedInsn &DI, llvm::ArrayRef<WalkOp> Ops,
-                bool Floating, bool Calls, bool Intrinsic,
-                bool WritesVector) const {
+                bool Floating, bool Calls, bool Intrinsic, bool WritesVector,
+                uint64_t Writes) const {
     if (DI.Size > sizeof(Word) + sizeof(Slot.Tail) ||
         (!Cache->Wide && DI.Size > sizeof(Word)) || Ops.empty() ||
         Ops.size() > limits::kMaxX64TemplateOps ||
@@ -750,6 +855,7 @@ public:
     Slot.WritesVector = WritesVector;
     Slot.CallsIndirectly = Calls;
     Slot.Intrinsic = Intrinsic;
+    Slot.Writes = Cache->placeOf(Writes);
     auto Copy = copy(Slot, Ops, Extra);
     if (Field.Bytes) {
       Copy[Field.Operation].Bind = Field.Immediate
@@ -762,6 +868,13 @@ public:
   }
 
 private:
+  static uint64_t codeBytes(const BinaryImage &Image) {
+    uint64_t Bytes = 0;
+    for (const Segment *Code : Image.getExecutableSegments())
+      Bytes += Code->Size;
+    return Bytes;
+  }
+
   static bool hasSSEMoveEncoding(uint64_t Word, bool Wide) {
     const uint8_t Prefix = Word;
     if (Prefix == 0x66 || Prefix == 0xf2 || Prefix == 0xf3)
@@ -874,7 +987,9 @@ private:
       }
     }
     Slot.Count = static_cast<uint8_t>(Ops.size());
-    Slot.Data = Data;
+    Lift &To = Cache->publish(Slot);
+    To.Data = Data;
+    To.Count = Slot.Count;
     return Copy;
   }
 

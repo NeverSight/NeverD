@@ -13,6 +13,7 @@
 
 #include "FastKeys.h"
 #include "FastOperation.h"
+#include "FastRegisters.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 #include "X86/FastX86Gaps.h"
 
@@ -961,6 +962,19 @@ bool FunctionExplorer::stopsBeforeStackUse(va_t Address) const {
   return !StackStops.empty() && llvm::is_contained(StackStops, Address);
 }
 
+uint64_t FunctionExplorer::cellsWritten(llvm::ArrayRef<WalkOp> Ops) const {
+  uint64_t Cells = 0;
+  if (Registers)
+    for (const WalkOp &Op : Ops)
+      if (Op.Output.isReg() && Op.Output.Size && Op.Opcode != NdOp::CALL &&
+          Op.Opcode != NdOp::INDIR_CALL) {
+        const WalkVar To = Op.written();
+        uint32_t First = UINT32_MAX;
+        Cells |= Registers->cellsWritten(To.Offset, To.Size, First);
+      }
+  return Cells;
+}
+
 void FunctionExplorer::walk(ExploredFunction &Function) {
   const va_t Entry = Function.Entry;
   std::vector<ExploredInstruction> &Instructions = Function.Instructions;
@@ -996,6 +1010,12 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         InferredEnds.size() < limits::kMaxInferredEnds)
       InferredEnds.push_back(
           {Part.Address, Part.Address + Part.Size, Dec.currentMode()});
+  };
+
+  const auto NoteWrites = [&](const X64Templates::Entry &Lift) {
+    Function.Writes |= X64Templates::notesWrites(Lift)
+                           ? Templates.writes(Lift)
+                           : cellsWritten(Templates.ops(Lift));
   };
 
   if (ReusesLifts && !Templates.enabled())
@@ -1154,7 +1174,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         uint64_t Register = 0;
         if (Control.ready() &&
             !(ReturnsCallAddress &&
-              Control.Slot->ops().back().Opcode == NdOp::CALL &&
+              Templates.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
               ReturnsCallAddress(Image, Control.Target, Register)) &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
@@ -1163,8 +1183,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Address = Cur;
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          const auto Ops = Control.Slot->ops();
+          const auto Ops = Templates.ops(*Control.Slot);
           const NdOp Opcode = Ops.back().Opcode;
+          NoteWrites(*Control.Slot);
           if (!Share || !Function.Ops.use(Insn, *Control.Slot, 0)) {
             Function.Ops.appendTemplate(Insn, Ops);
             if (Opcode != NdOp::RETURN) {
@@ -1208,17 +1229,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Unrelocated(Cur, Slot->Size) &&
             (!Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
              Slot->Field.Relative ||
-             Slot->ops()[Slot->Field.Operation].Inputs[1].Offset ==
+             Templates.ops(*Slot)[Slot->Field.Operation].Inputs[1].Offset ==
                  static_cast<uint64_t>(Delta))) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           if (!Share || !Function.Ops.use(Insn, *Slot, Delta)) {
-            Function.Ops.appendTemplate(Insn, Slot->ops());
+            Function.Ops.appendTemplate(Insn, Templates.ops(*Slot));
             if (Slot->Field.Bytes)
               Slot->rebind(Function.Ops.edit(Insn), Cur + Insn.Size, Delta);
           }
+          NoteWrites(*Slot);
           Function.Floating |= Slot->Floating;
           Function.Intrinsics |= Slot->Intrinsic;
           Function.WritesVectors |= Slot->WritesVector;
@@ -1916,6 +1938,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               return;
             Run.Guard = Instructions.size();
             Function.Ops.append(Insn, Ops);
+            Function.Writes |= cellsWritten(Function.Ops[Insn]);
             Instructions.push_back(Insn);
             Rest.Address = Cur + 1;
             Rest.Size = static_cast<uint16_t>(Size - 1);
@@ -2016,15 +2039,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Function.Ops.appendRuns(Insn, Ops, Runs);
       else
         Function.Ops.append(Insn, Ops);
+      const uint64_t Writes = cellsWritten(Function.Ops[Insn]);
+      Function.Writes |= Writes;
       if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size) &&
           AsLifted())
-        Control.remember(Templates, DI, Function.Ops[Insn]);
+        Control.remember(Templates, DI, Function.Ops[Insn], Writes);
       if (Vacant && Insn.Size <= Available && Insn.Leaves == Transfer::None &&
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
           Unrelocated(Cur, Insn.Size) && AsLifted())
         Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
-                           Floating, Insn.Calls, Insn.Intrinsic, WritesVector);
+                           Floating, Insn.Calls, Insn.Intrinsic, WritesVector,
+                           Writes);
       Instructions.push_back(Insn);
       if (!Continues)
         break;

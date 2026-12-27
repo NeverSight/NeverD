@@ -2598,30 +2598,40 @@ uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
   // the cells it reads.
   const size_t Nodes = Values.size();
   Leaves.assign(Nodes, 0);
-  LoadLeaves = 0;
+  // Which of a node's three numbers are operands, by its kind. One that is
+  // none is taken for NoValue, which has no leaves: what comes next in a
+  // function is hard to foresee, and this looks at every value of it.
+  struct Taken {
+    uint32_t A = 0, B = 0, C = 0;
+    uint64_t Loaded = 0;
+  };
+  static constexpr auto Operands = [] {
+    std::array<Taken, 256> ByKind{};
+    constexpr uint32_t All = ~uint32_t(0);
+    ByKind[static_cast<uint8_t>(ValueKind::Load)] = {All, 0, 0, ~uint64_t(0)};
+    ByKind[static_cast<uint8_t>(ValueKind::Operation)] = {All, All, All, 0};
+    ByKind[static_cast<uint8_t>(ValueKind::Piece)] = {All, All, 0, 0};
+    return ByKind;
+  }();
+  static_assert(NoValue == 0);
+  uint64_t *const Leaf = Leaves.data();
+  uint64_t Loaded = 0;
+  const ValueNode *const Node = Values.nodes().data();
   for (Value V = 1; V < Nodes; ++V) {
-    const ValueNode &N = Values.node(V);
-    switch (N.Kind) {
-    case ValueKind::Entry:
-      if (ownsAtLandingPad(Graph, N))
-        break;
-      if (const unsigned Index = track(N.A); Index < 64)
-        Leaves[V] = uint64_t(1) << Index;
-      break;
-    case ValueKind::Load:
-      Leaves[V] = Leaves[N.A];
-      LoadLeaves |= Leaves[N.A];
-      break;
-    case ValueKind::Operation:
-      Leaves[V] = Leaves[N.A] | Leaves[N.B] | Leaves[N.C];
-      break;
-    case ValueKind::Piece:
-      Leaves[V] = Leaves[N.A] | Leaves[N.B];
-      break;
-    default:
-      break;
+    const ValueNode &N = Node[V];
+    if (N.Kind == ValueKind::Entry) {
+      if (!ownsAtLandingPad(Graph, N))
+        if (const unsigned Index = track(N.A); Index < 64)
+          Leaf[V] = uint64_t(1) << Index;
+      continue;
     }
+    const Taken &Of = Operands[static_cast<uint8_t>(N.Kind)];
+    const uint64_t Cells =
+        Leaf[N.A & Of.A] | Leaf[N.B & Of.B] | Leaf[N.C & Of.C];
+    Leaf[V] = Cells;
+    Loaded |= Cells & Of.Loaded;
   }
+  LoadLeaves = Loaded;
 
   // The cells that carry results, and those a block writes, have a place
   // in the masks whether or not anything reads their incoming value.

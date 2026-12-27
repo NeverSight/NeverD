@@ -48,12 +48,13 @@ inline constexpr unsigned kX86TemplateIndexBits = 9;
 inline constexpr unsigned kX64TemplateIndexBits = 13;
 inline constexpr size_t kX64TemplateWays = 4;
 
+/// Bytes of an image's code for each slot of its table of 64-bit lifts,
+/// which has at least the 32-bit table's index and at most its own.
+inline constexpr size_t kX64TemplateCodeBytes = 4;
+
 /// Include integer shifts with their flag writes.
 /// Longer sequences still lift normally without occupying a slot.
 inline constexpr size_t kMaxX64TemplateOps = 24;
-
-/// Amortize the shared liveness table over a batch of functions.
-inline constexpr size_t kMinSharedLivenessFunctions = 256;
 
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.

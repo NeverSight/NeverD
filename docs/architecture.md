@@ -18229,8 +18229,10 @@ ranges once when the ranges are valid and disjoint. The resulting table
 includes entries inside a frame and gaps between frames. A tie, overlap
 or malformed range discards the table. Bounded reads and the fallback
 use the loader's exact entry and containing-range queries. Workers share
-the table for that read only. Each worker keeps its own liveness results
-keyed by immutable lift and outgoing flags, including single operations.
+the table for that read only. Which operations of an instruction only
+flags nobody reads need is found once for each lift the walks share and
+the flags read after it, by the worker that meets it first; each worker
+keeps its own results for the other lifts it reads.
 On full visits, workers claim long walks individually and take nearby
 short walks in batches. Each block drains its touched register mask in
 cell order, including on failure. The printer follows operands in
