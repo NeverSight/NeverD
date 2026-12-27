@@ -138,6 +138,10 @@ def terminal(tui, root, columns=125, language="en", rows=40, *, project="book"):
             finally:
                 if process.poll() is None:
                     process.kill()
+            if sys.platform == "darwin":
+                # Restoring ICANON sets PENDIN on Darwin. A readiness poll
+                # lets the kernel process it without reading or flushing input.
+                select.select([slave], [], [], 0)
             assert termios.tcgetattr(slave) == previous, "The TUI left its terminal in raw mode"
     finally:
         os.close(slave)
