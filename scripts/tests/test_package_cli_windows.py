@@ -165,6 +165,9 @@ class WindowsRuntimeTests(unittest.TestCase):
                             "msvcp140_1.dll", "vcruntime140.dll"}
                 if arch == "x64":
                     expected.add("vcruntime140_1.dll")
+                skill = files.pop("skills/neverd-cli/SKILL.md")
+                canonical = Path(pack.__file__).resolve().parents[1] / "resources/skills/neverd-cli/SKILL.md"
+                self.assertEqual(skill, canonical.read_bytes())
                 self.assertEqual(set(files), expected)
                 self.assertFalse(any("signature" in name.split("/") for name in names))
                 for name, content in files.items():

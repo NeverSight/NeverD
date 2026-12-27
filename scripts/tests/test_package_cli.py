@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -106,7 +108,8 @@ class PackageCliTests(unittest.TestCase):
             files = {p.relative_to(payload / "bin").as_posix()
                      for p in (payload / "bin").rglob("*") if p.is_file()}
             self.assertEqual(files, {"neverd.exe", "libsample.dll", "libsample.so",
-                                     "libsample.dylib", "sdk/marker", "licenses/marker"})
+                                     "libsample.dylib", "sdk/marker", "licenses/marker",
+                                     "skills/neverd-cli/SKILL.md"})
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
@@ -138,6 +141,86 @@ class PackageCliTests(unittest.TestCase):
                 # Verify package contents without executing a foreign-target fixture.
                 with mock.patch.object(pack.os, "access", return_value=False):
                     pack.verify_standalone(payload, platform_id)
+
+    def test_all_cli_archives_contain_the_skill(self):
+        relative = Path("skills/neverd-cli/SKILL.md")
+        canonical = Path(pack.__file__).resolve().parents[1] / "resources" / relative
+        expected = canonical.read_bytes()
+        for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
+                            "windows-x64", "windows-arm64"):
+            for staged in (False, True):
+                with self.subTest(platform=platform_id, staged=staged), \
+                        tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    prefix = root / "stage"
+                    cli = "neverd.exe" if platform_id.startswith("windows-") else "neverd"
+                    write_exe(prefix / "bin" / cli)
+                    content = expected
+                    if staged:
+                        skill = prefix / "bin" / relative
+                        skill.parent.mkdir(parents=True)
+                        content += b"\n<!-- staged version -->\n"
+                        skill.write_bytes(content)
+                    archive = pack.package_cli(source=prefix, release_id="test",
+                                               output=root / "dist", platform_id=platform_id,
+                                               verify=False)
+                    member = f"{pack.payload_root_name('test', platform_id)}/bin/{relative.as_posix()}"
+                    if platform_id.startswith("windows-"):
+                        with zipfile.ZipFile(archive) as zipped:
+                            self.assertEqual(zipped.read(member), content)
+                    else:
+                        with tarfile.open(archive) as tar:
+                            self.assertEqual(tar.extractfile(member).read(), content)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja")
+                         and (shutil.which("cc") or shutil.which("cl")),
+                         "CMake, Ninja and a C compiler are required")
+    def test_cmake_build_and_install_skill(self):
+        repo = Path(pack.__file__).resolve().parents[1]
+        relative = Path("skills/neverd-cli/SKILL.md")
+        expected = (repo / "resources" / relative).read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module = root / "cmake/NeverDCliSkill.cmake"
+            module.parent.mkdir()
+            shutil.copy2(repo / "cmake/NeverDCliSkill.cmake", module)
+            skill = root / "resources" / relative
+            skill.parent.mkdir(parents=True)
+            skill.write_bytes(expected)
+            (root / "main.c").write_text("int main(void) { return 0; }\n")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(SkillFixture C)\n"
+                'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n'
+                "add_executable(neverd main.c)\n"
+                "include(cmake/NeverDCliSkill.cmake)\n"
+                "neverd_stage_cli_skill(neverd)\n"
+                "install(TARGETS neverd RUNTIME DESTINATION bin)\n"
+                "neverd_install_cli_skill()\n")
+
+            def cmake(*args):
+                result = subprocess.run(["cmake", *map(str, args)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            for generator, config_dir in (("Ninja", ""), ("Ninja Multi-Config", "Release")):
+                with self.subTest(generator=generator):
+                    build = root / ("build-" + generator.replace(" ", "-"))
+                    install = root / ("install-" + generator.replace(" ", "-"))
+                    skill.write_bytes(expected)
+                    cmake("-S", root, "-B", build, "-G", generator)
+                    cmake("--build", build, "--config", "Release", "--target", "neverd")
+                    staged = build / "bin" / config_dir / relative
+                    self.assertEqual(staged.read_bytes(), expected)
+                    changed = expected + b"\n<!-- updated -->\n"
+                    skill.write_bytes(changed)
+                    cmake("--build", build, "--config", "Release", "--target", "neverd")
+                    self.assertEqual(staged.read_bytes(), changed)
+                    staged.unlink()
+                    cmake("--build", build, "--config", "Release", "--target", "neverd")
+                    self.assertEqual(staged.read_bytes(), changed)
+                    cmake("--install", build, "--config", "Release", "--prefix", install)
+                    self.assertEqual((install / "bin" / relative).read_bytes(), changed)
 
     def test_verify_rejects_harness_aliases_and_qt_network(self):
         with tempfile.TemporaryDirectory() as directory:
