@@ -11,6 +11,7 @@
 
 include(${CMAKE_CURRENT_LIST_DIR}/NeverDMimalloc.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/NeverDPerformance.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/NeverDElfStart.cmake)
 neverd_add_task_scheduler()
 
 # Global list that accumulates every component library target.
@@ -91,6 +92,7 @@ function(add_neverd_tool name)
   add_executable(${name} ${ARG_UNPARSED_ARGUMENTS})
   neverd_link_mimalloc(${name})
   neverd_stage_performance_notices(${name})
+  neverd_shorten_elf_start(${name})
 
   target_compile_features(${name} PRIVATE cxx_std_20)
 

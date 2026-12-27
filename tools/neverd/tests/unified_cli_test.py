@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -317,6 +318,25 @@ class UnifiedCLI(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), b"keep")
         self.assertFalse(list(self.root.glob("*.tmp")))
         self.cli("cil", CIL / "Methods.dll", "-o", self.root / "missing" / "out", status=1)
+
+    def test_cli_and_library_share_the_number_formats(self):
+        # LLVM tells a number's format by the address of an object that both
+        # the CLI and libneverd may define. With one on each side, the library
+        # takes a 32-bit number for an 80-bit one and drops its sign and
+        # exponent.
+        code = struct.pack("<3I",
+                           0xD2F00008,  # mov x8, #0x8000000000000000
+                           0x9E220100,  # scvtf s0, x8
+                           0xD65F03C0)  # ret
+        base, start = 0x400000, 64 + 56
+        header = b"\x7fELF\x02\x01\x01".ljust(16, b"\0") + struct.pack(
+            "<HHIQQQIHHHHHH", 2, 183, 1, base + start, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+        size = start + len(code)
+        segment = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, size, size, 0x1000)
+        image = self.root / "scvtf.elf"
+        image.write_bytes(header + segment + code)
+        # The bits of -0x1p63f.
+        self.assertIn("return 0xdf000000;", self.cli("fast-decompile", image).stdout)
 
     def test_process_request_validation_precedes_guest_execution(self):
         request = self.root / "options file.json"

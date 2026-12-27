@@ -330,21 +330,45 @@ endif()
 
 # Calls inside libneverd reach its own functions directly rather than through
 # the PLT, as they do on macOS and Windows; the indirection cost an ELF build
-# up to a tenth of its decompile time.  LLVM's functions stay preemptible
-# (preemptible-symbols.list), and data binds as before.  The other functions
-# that programs export over libneverd's are template instances and stateless
-# helpers compiled from the same sources.  This needs GNU ld 2.35 or lld 14.
-if(UNIX AND NOT APPLE)
-    set(_neverd_preemptible_symbols
-        "${CMAKE_CURRENT_SOURCE_DIR}/preemptible-symbols.list")
+# up to a tenth of its decompile time.  What LLVM's support library defines
+# stays preemptible: a program that links it statically next to libneverd, as
+# the neverd CLI does, exports its own copies and keeps the one instance of
+# LLVM's process-wide state: the command-line option registry, the fatal
+# error handler, the standard streams and the timers.  The library is shared
+# as a whole, functions and data alike, for the two sides would otherwise each
+# keep a state of their own, and LLVM tells a floating-point format and the
+# class of an error by the address of an object.  The classes of errors that
+# its other libraries define are shared as well.  Every other symbol binds
+# here: the functions that programs export over libneverd's are template
+# instances and stateless helpers compiled from the same sources, and GNU ld
+# binds the data outside such a list too, where lld leaves it preemptible.
+# This needs GNU ld 2.35 or lld 14.
+if(UNIX AND NOT APPLE AND CMAKE_NM AND TARGET LLVMSupport)
+    set(_neverd_probe_symbols "${CMAKE_CURRENT_BINARY_DIR}/probe-symbols.list")
+    file(WRITE "${_neverd_probe_symbols}" "{ main; };\n")
     include(CheckCXXSourceCompiles)
     set(CMAKE_REQUIRED_LINK_OPTIONS
         "LINKER:-Bsymbolic-functions"
-        "LINKER:--export-dynamic-symbol-list=${_neverd_preemptible_symbols}")
+        "LINKER:--export-dynamic-symbol-list=${_neverd_probe_symbols}")
     check_cxx_source_compiles("int main() { return 0; }"
         NEVERD_LINKER_BINDS_OWN_FUNCTIONS)
     unset(CMAKE_REQUIRED_LINK_OPTIONS)
     if(NEVERD_LINKER_BINDS_OWN_FUNCTIONS)
+        set(_neverd_preemptible_symbols
+            "${CMAKE_CURRENT_BINARY_DIR}/preemptible-symbols-$<CONFIG>.list")
+        set(_neverd_symbol_list_script
+            "${PROJECT_SOURCE_DIR}/cmake/NeverDWriteSymbolList.cmake")
+        add_custom_command(OUTPUT "${_neverd_preemptible_symbols}"
+            COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}"
+                    "-DLIBRARY=$<TARGET_FILE:LLVMSupport>"
+                    "-DEXTRA=_ZN4llvm*2IDE"
+                    "-DOUTPUT=${_neverd_preemptible_symbols}"
+                    -P "${_neverd_symbol_list_script}"
+            DEPENDS LLVMSupport "${_neverd_symbol_list_script}"
+            COMMENT "Listing the symbols of LLVM's support library" VERBATIM)
+        add_custom_target(neverd_sdk_preemptible_symbols
+            DEPENDS "${_neverd_preemptible_symbols}")
+        add_dependencies(neverd_shared neverd_sdk_preemptible_symbols)
         target_link_options(neverd_shared PRIVATE
             "LINKER:-Bsymbolic-functions"
             "LINKER:--export-dynamic-symbol-list=${_neverd_preemptible_symbols}")
@@ -353,30 +377,7 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
-# Relative relocations, about nine tenths of libneverd's, are packed into a
-# bitmap (DT_RELR) that the dynamic linker applies without reading 24 bytes
-# for each: the table shrinks from megabytes to kilobytes, and so does what
-# every process that loads the library maps of it. glibc applies the packed
-# form from 2.36, and the library then needs GLIBC_ABI_DT_RELR by name; the
-# linkers that write it are GNU ld 2.38 and lld 15. The probe runs a program
-# whose pointer only a packed relocation sets, so a C library that would
-# leave it unset keeps the old table.
-if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
-    include(CheckCXXSourceRuns)
-    set(CMAKE_REQUIRED_FLAGS "-fPIE")
-    set(CMAKE_REQUIRED_LINK_OPTIONS "-pie" "LINKER:-z,pack-relative-relocs")
-    check_cxx_source_runs("
-        static int Value;
-        static int *Pointer = &Value;
-        int main() { return Pointer == &Value ? 0 : 1; }"
-        NEVERD_LINKER_PACKS_RELATIVE_RELOCATIONS)
-    unset(CMAKE_REQUIRED_FLAGS)
-    unset(CMAKE_REQUIRED_LINK_OPTIONS)
-    if(NEVERD_LINKER_PACKS_RELATIVE_RELOCATIONS)
-        target_link_options(neverd_shared PRIVATE
-            "LINKER:-z,pack-relative-relocs")
-    endif()
-endif()
+neverd_shorten_elf_start(neverd_shared)
 
 # On ELF the initializers already sit together in .text.startup, but the
 # llvm::cl templates they call are spread over .text, and each start maps
