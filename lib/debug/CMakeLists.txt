@@ -1,6 +1,7 @@
 include(${CMAKE_SOURCE_DIR}/cmake/NeverDZlib.cmake)
 add_neverd_component_library(NeverDDebugInfo
   CompressedSections.cpp
+  DWARFContexts.cpp
   DWARFLoader.cpp
   DWARFReaderPool.cpp
   DebugFileIdentity.cpp

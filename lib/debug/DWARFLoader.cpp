@@ -11,6 +11,7 @@
 
 #include "neverd/debug/DWARFLoader.h"
 
+#include "DWARFContexts.h"
 #include "DWARFReaderPool.h"
 
 #include "neverd/debug/CompressedSections.h"
@@ -725,6 +726,7 @@ static std::shared_ptr<const llvm::DenseSet<std::pair<uint64_t, va_t>>>
 changedCopies(const llvm::object::ObjectFile &Object) {
   auto Copies = std::make_shared<llvm::DenseSet<std::pair<uint64_t, va_t>>>();
   const bool Relocatable = Object.isRelocatableObject();
+  const std::vector<va_t> Loaded = loadedSectionAddresses(Object);
   for (const llvm::object::SymbolRef &Symbol : Object.symbols()) {
     auto Name = Symbol.getName();
     if (!Name) {
@@ -735,11 +737,14 @@ changedCopies(const llvm::object::ObjectFile &Object) {
       continue;
     auto Address = Symbol.getAddress();
     auto Section = Symbol.getSection();
-    if (Address && Section && *Section != Object.section_end())
-      Copies->insert({Relocatable
-                          ? (*Section)->getIndex()
-                          : llvm::object::SectionedAddress::UndefSection,
-                      *Address});
+    if (Address && Section && *Section != Object.section_end()) {
+      const uint64_t Index = (*Section)->getIndex();
+      const va_t Moved =
+          Index < Loaded.size() ? Loaded[Index] - (*Section)->getAddress() : 0;
+      Copies->insert(
+          {Relocatable ? Index : llvm::object::SectionedAddress::UndefSection,
+           *Address + Moved});
+    }
     if (!Address)
       llvm::consumeError(Address.takeError());
     if (!Section)
@@ -809,7 +814,7 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
   Ctx->PImpl->DwarfFramePointerReg = dwarfFramePointerRegister(MainArch);
 
   Obj = withExpandedSections(std::move(Obj), Ctx->PImpl->ExpandedBytes);
-  Ctx->PImpl->DwarfCtx = llvm::DWARFContext::create(*Obj);
+  Ctx->PImpl->DwarfCtx = openDWARF(*Obj);
   if (!Ctx->PImpl->DwarfCtx) {
     llvm::WithColor::warning() << "debug: cannot create DWARFContext for "
                                << pathToUTF8(BinaryPath) << "\n";
@@ -834,7 +839,7 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
               dwarfStackPointerRegister(DSYMObj->getArch());
           Ctx->PImpl->DwarfFramePointerReg =
               dwarfFramePointerRegister(DSYMObj->getArch());
-          Ctx->PImpl->DwarfCtx = llvm::DWARFContext::create(*DSYMObj);
+          Ctx->PImpl->DwarfCtx = openDWARF(*DSYMObj);
           HasDwarf = Ctx->PImpl->DwarfCtx &&
                      Ctx->PImpl->DwarfCtx->getNumCompileUnits() > 0;
           const std::optional<std::array<uint8_t, 16>> DSYMUUID =
@@ -2994,7 +2999,19 @@ void DWARFDebugContext::Impl::parseGlobalVariable(llvm::DWARFDie Die,
 
   std::optional<va_t> Address;
   if (Code == llvm::dwarf::DW_OP_addr) {
-    Address = Operands[0];
+    // A relocatable object's relocation gives the operand, which the bytes of
+    // the expression do not hold: it is read where it lies in its section.
+    const llvm::DWARFDataExtractor Section = Unit->getDebugInfoExtractor();
+    const auto Block =
+        llvm::dwarf::toBlock(Die.find(llvm::dwarf::DW_AT_location));
+    const uint8_t *const Start = Section.getData().bytes_begin();
+    const uint8_t *const End = Section.getData().bytes_end();
+    if (Block && Block->data() >= Start && Block->data() < End) {
+      uint64_t Operand = Block->data() - Start + 1;
+      Address = Section.getRelocatedAddress(&Operand);
+    } else {
+      Address = Operands[0];
+    }
   } else if (Code == llvm::dwarf::DW_OP_addrx &&
              Operands[0] <= std::numeric_limits<uint32_t>::max()) {
     if (auto Resolved =
@@ -3270,7 +3287,7 @@ void DWARFDebugContext::Impl::parseCompileUnits(
         return;
       }
       auto Part = std::make_unique<Impl>();
-      Part->DwarfCtx = llvm::DWARFContext::create(**Object);
+      Part->DwarfCtx = openDWARF(**Object);
       if (!Part->DwarfCtx || Part->DwarfCtx->getNumCompileUnits() != Units)
         return;
       Part->MachineArch = MachineArch;
@@ -3322,7 +3339,7 @@ void DWARFDebugContext::Impl::parseCompileUnits(
   indexDataObjects();
   // The units parsed above keep every DIE. Signatures and frame bases no
   // longer reference them, so the next query starts from the mapped file.
-  if (auto Fresh = llvm::DWARFContext::create(InputObject))
+  if (auto Fresh = openDWARF(InputObject))
     DwarfCtx = std::move(Fresh);
 }
 
@@ -3709,7 +3726,7 @@ llvm::Error DWARFDebugContext::withDWARFContext(
   // owned facts, so release that reader when the walk ends rather than
   // retaining the full debug graph beside the imported type library. The
   // line and local-variable query readers keep their independent caches.
-  auto Reader = llvm::DWARFContext::create(*PImpl->Object);
+  auto Reader = openDWARF(*PImpl->Object);
   return Use(*Reader);
 }
 
