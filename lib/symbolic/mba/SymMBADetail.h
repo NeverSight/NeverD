@@ -592,6 +592,12 @@ SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
                        llvm::DenseMap<uint32_t, SymRef> &Widened,
                        WorkBudget &Budget, size_t &Storage);
 
+/// In a total logical right shift, X >> X is zero: X < 2^X for every
+/// unsigned X, including zero. The count must be the very same word.
+inline bool isLogicalSelfShift(const SymContext &Ctx, SymRef R) {
+  return Ctx.op(R) == SymOp::LShr && Ctx.operand(R, 0) == Ctx.operand(R, 1);
+}
+
 /// Only the direct band fold can use general suffix expansion as an
 /// independent check. A result of that expansion must not verify itself.
 enum class ProductFold { Partial, Complete, Bands };

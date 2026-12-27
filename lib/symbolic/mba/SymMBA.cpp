@@ -489,6 +489,13 @@ SymRef foldObservedWindow(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   }
   const SymOp Outer = Ctx.op(Root);
   if (Outer == SymOp::LShr || Outer == SymOp::AShr) {
+    if (isLogicalSelfShift(Ctx, Root)) {
+      const auto Words = llvm::APInt::getNumWords(Ctx.width(Root));
+      if (Words > Storage / sizeof(uint64_t) || !Budget.consume(1 + Words))
+        return Root;
+      Storage -= Words * sizeof(uint64_t);
+      return Ctx.mkZero(Ctx.width(Root));
+    }
     const SymRef Inner = Ctx.operand(Root, 0);
     const SymOp Op = Ctx.op(Inner);
     if (Op != SymOp::LShr && (Op != SymOp::AShr || Outer != SymOp::AShr))
