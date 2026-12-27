@@ -503,6 +503,7 @@ void HarnessLoop::configureReadTrial() {
         ReadBinding = graph && policy["readBinding"] == true;
         ReadCitation = ReadBinding && policy["readCitation"] == true;
         ReadAnchor = ReadCitation && policy["readAnchor"] == true;
+        ReadRoles = ReadAnchor && policy["readRoles"] == true;
       }
     }
   }

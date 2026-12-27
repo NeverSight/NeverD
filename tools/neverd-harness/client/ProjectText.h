@@ -27,6 +27,7 @@ public:
   QString path() const;
   QString relativePath() const { return Relative; }
   QString root() const { return Root; }
+  QString canonicalRoot() const { return CanonicalRoot; }
   QString encoding() const;
   bool newFile() const { return NewFile; }
   bool conflict() const { return Conflict; }

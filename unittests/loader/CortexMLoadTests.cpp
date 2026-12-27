@@ -339,5 +339,43 @@ TEST(CortexMLoad, TheImagesAddressesPlaceItAfterABootloader) {
   EXPECT_EQ(cortexMHandlerName(Vectors.back().Exception), "IRQ1_Handler");
 }
 
+// A firmware may keep its table in other memory than its code, behind other
+// data of the segment. It ends with the last word that names code.
+TEST(CortexMLoad, ALoadedImagesTableEndsWithItsLastHandler) {
+  constexpr va_t Code = 0x08008000, Ram = 0x20000000;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.ARMMicrocontrollerProfile = true;
+  Segment Text, Data;
+  Text.VA = Code;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xbf);
+  Data.VA = Ram;
+  Data.Size = 0x200;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.assign(Data.Size, 0);
+  // The stack pointer, Reset, NMI and HardFault, then interrupts 0 and 2,
+  // a word of data and another address of code.
+  put32(Data.Data, 0x80, Ram + 0x1000);
+  for (const size_t Word : {1, 2, 3, 16, 18, 20})
+    put32(Data.Data, 0x80 + Word * 4, Code + 0x20 * (Word % 5) + 1);
+  put32(Data.Data, 0x80 + 19 * 4, 5);
+  Image.Segments = {Text, Data};
+  EXPECT_TRUE(cortexMVectorTables(Image).empty());
+  Section Vectors;
+  Vectors.Name = ".isr_vector";
+  Vectors.VA = Ram + 0x80;
+  Vectors.Size = 21 * 4;
+  Vectors.Flags = SegmentFlags::Readable;
+  Image.Sections = {Vectors};
+  EXPECT_EQ(
+      cortexMVectorTables(Image),
+      (std::vector<std::pair<va_t, va_t>>{{Ram + 0x80, Ram + 0x80 + 19 * 4}}));
+  Image.ARMMicrocontrollerProfile = false;
+  EXPECT_TRUE(cortexMVectorTables(Image).empty());
+}
+
 } // namespace
 } // namespace neverd

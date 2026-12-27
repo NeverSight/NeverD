@@ -8724,10 +8724,6 @@ Destinazione %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>Caricare le informazioni di debug DWARF?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8738,10 +8734,6 @@ Destinazione %1</translation>
     <message>
         <source>Load the symbol table?</source>
         <translation>Caricare la tabella dei simboli?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1: %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9506,10 +9498,6 @@ Destinazione %1</translation>
     <message>
         <source>Load the MAP file?</source>
         <translation>Caricare il file MAP?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>
@@ -15014,7 +15002,7 @@ Il grafo precedente è ancora disponibile.</translation>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>Scegli i comandi da mostrare direttamente nel menu contestuale. Gli altri sono raggruppati sotto Plugins → nome del plugin. Le icone accettano builtin:name o file locali PNG, ICO o SVG.</translation>
+        <translation>Scegli i comandi da mostrare direttamente nel menu contestuale. Gli altri sono raggruppati sotto Plugin → nome del plugin. Le icone accettano builtin:name o file locali PNG, ICO o SVG.</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15114,7 +15102,7 @@ Il grafo precedente è ancora disponibile.</translation>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>Sottomenu Plugins</translation>
+        <translation>Sottomenu Plugin</translation>
     </message>
     <message>
         <source>Position</source>

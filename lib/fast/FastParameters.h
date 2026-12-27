@@ -44,6 +44,34 @@ struct BinaryImage;
 
 namespace fast {
 
+/// One read or write of memory outside the frame.
+struct MemoryAccess {
+  Value Address;
+  /// What is read there, or what is written.
+  Value Data;
+  uint8_t Size;
+  bool Written;
+};
+
+/// An address as C counts to it from a pointer: `*Base`, `Base[Distance]` or
+/// `Base[Index + Distance]`.
+struct ElementAddress {
+  Value Base = NoValue;
+  /// The elements the function counts on from there, or no value.
+  Value Index = NoValue;
+  /// And a number of them the code names beside those.
+  int64_t Distance = 0;
+};
+
+/// Reads \p Address as that of an element of what a value points to: the value
+/// itself, or a count of whole elements added to it. \p Width says of a value
+/// how many bytes each element it points to takes, zero where it is no such
+/// pointer. One that \p Opaque answers for is not looked into.
+std::optional<ElementAddress>
+elementAddress(const ValueGraph &Values, Value Address,
+               llvm::function_ref<unsigned(Value)> Width,
+               llvm::function_ref<bool(Value)> Opaque);
+
 class ParameterReads {
 public:
   ParameterReads(const BinaryImage &Image, const RegisterModel &Registers,
@@ -70,6 +98,7 @@ public:
     HomesKnown = false;
     Numbers.clear();
     FrameStoresKnown = false;
+    Elements.clear();
   }
 
   /// Whether the text assigns \p Cell: a block leaves in it, for a later
@@ -146,12 +175,47 @@ public:
     uint8_t Seen;
     /// The function reaches bytes a variable number of them on from it.
     bool Indexed = false;
+    /// How wide what the function reads and writes through it is, where all
+    /// of it is of one width and lies at what it points to or a number of
+    /// whole elements on (elementAddress); Unlike where it does not, zero
+    /// where there is none.
+    uint8_t Element = 0;
+    static constexpr uint8_t Unlike = UINT8_MAX;
+    /// Whether some of it is counted to from there, as in an array, and
+    /// whether some lies a number of elements on that the code names, as in an
+    /// array too but as a field of a record does as well.
+    bool Array = false;
+    bool Beside = false;
+    /// Whether the function passes on the address of what lies a number of
+    /// bytes on from it, as code does with a field of a record.
+    bool Further = false;
+    /// Whether some of it is a floating number.
+    bool Floating = false;
+    /// ParameterFact's bits for what the destinations it is passed on to do
+    /// with the words as wide as an address it points to.
+    uint8_t Words = 0;
+    void reaches(unsigned Size, bool IsElement) {
+      const uint8_t Width = IsElement ? static_cast<uint8_t>(Size) : Unlike;
+      Element = Element == 0 || Element == Width ? Width : Unlike;
+    }
     /// Whether what was seen so far of the function's own code says it points
     /// to bytes, whatever a destination it is passed on to does with it.
     bool isBytes() const {
       return !(Seen & ParameterFact::ReadsOther) &&
              (Indexed || (Seen & ParameterFact::IsString));
     }
+    /// Whether what it points to may be an array of words as wide as an
+    /// address, of \p AddressBytes, or one: what is done with such words is
+    /// asked for only then.
+    bool mayPointToWords(unsigned AddressBytes) const {
+      return Element == AddressBytes && (Array || !Beside);
+    }
+    /// What the function's callers are told lies where it points, of which it
+    /// does with the words there what ParameterFact's bits \p Words say, in
+    /// code whose addresses are \p AddressBytes wide.
+    ElementFact told(unsigned Words, unsigned AddressBytes) const;
+    /// Adds what the destinations it is passed on to find there.
+    void addTold(const ElementFact &Told);
   };
   /// Adds to each of \p Candidates what the function's memory accesses say
   /// of it, \p Accesses being each address read or written outside the
@@ -159,11 +223,9 @@ public:
   /// each destination it is passed on to does with it. \p ValueBits,
   /// needed where a candidate is kept in a slot, has \p MemoryBit set for
   /// each value that contains a read of memory. \p Records says whether a
-  /// register that memory is reached at may be told to point to a record:
-  /// where it may not, one that is no pointer to bytes is looked at no
-  /// further.
+  /// register that memory is reached at may be told to point to a record.
   void pointers(llvm::MutableArrayRef<Candidate> Candidates,
-                llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
+                llvm::ArrayRef<MemoryAccess> Accesses,
                 llvm::ArrayRef<uint8_t> ValueBits, uint8_t MemoryBit,
                 llvm::ArrayRef<uint8_t> LeftOut, bool Records);
 
@@ -178,15 +240,62 @@ public:
   /// \p Accesses is each address read or written outside the frame with
   /// the bytes accessed there.
   void slots(llvm::MutableArrayRef<Candidate> Slots,
-             llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
+             llvm::ArrayRef<MemoryAccess> Accesses,
              llvm::ArrayRef<uint32_t> Stores, llvm::ArrayRef<uint8_t> LeftOut);
+
+  /// Adds to each of \p Variables what is read through the values \p Named
+  /// gives it for, as slots() does for the values the text names as a slot.
+  template <typename NamedFn>
+  void reached(llvm::MutableArrayRef<Candidate> Variables, NamedFn Named,
+               llvm::ArrayRef<MemoryAccess> Accesses,
+               llvm::ArrayRef<uint8_t> LeftOut);
+
+  /// What the function reads or writes at an element of what a candidate
+  /// points to (Candidate::Element), as slots() and pointers() found it.
+  struct Element {
+    Value Data;
+    Candidate *Of;
+    bool Written;
+  };
+  llvm::ArrayRef<Element> elements() const { return Elements; }
+
+  /// Adds to each of \p Words, one for each of \p Of, what the function does
+  /// with the words as wide as an address it reads and writes where that one
+  /// points, for those \p Of that \p May answers for: what is done with a word
+  /// read there, as reached() finds it, and what \p Uses says, by
+  /// ParameterFact's bits, of a value written there. \p Of has the candidates
+  /// elements() names. Whether there is any such word.
+  bool words(llvm::ArrayRef<Candidate> Of,
+             llvm::MutableArrayRef<Candidate> Words,
+             llvm::function_ref<bool(const Candidate &)> May,
+             llvm::function_ref<uint8_t(Value)> Uses,
+             llvm::ArrayRef<MemoryAccess> Accesses,
+             llvm::ArrayRef<uint8_t> LeftOut);
+  /// The one of Words that words() added what is done with \p V to, a word
+  /// read; or null.
+  Candidate *word(Value V) const;
+
+  /// Says of each of \p Of whose elements are as wide as a floating number
+  /// whether they are such numbers: a floating operation reads one or makes
+  /// it. In a function that has such operations nothing is known of those that
+  /// no operation reads as integers either.
+  void floatingElements(llvm::MutableArrayRef<Candidate> Of);
 
   /// Each address the function reads or writes memory at outside its
   /// frame, with the bytes accessed there: those made from a register one
   /// of \p Candidates may be read in, which are all that say anything of
   /// them. Nothing is walked where no address is made from one.
   void accesses(llvm::ArrayRef<Candidate> Candidates,
-                std::vector<std::pair<Value, uint8_t>> &Out);
+                std::vector<MemoryAccess> &Out);
+
+  /// What a variable is that is given \p V, the result of a routine of the C
+  /// library, by ParameterFact's bits.
+  uint8_t givenResult(Value V) const {
+    const DeclaredResult Returns = declaredResult(V);
+    return Returns == DeclaredResult::String    ? ParameterFact::IsString
+           : Returns == DeclaredResult::Pointer ? ParameterFact::IsPointer
+                                                : 0;
+  }
 
 private:
   /// Adds to what the function itself does with \p W what the destinations
@@ -194,11 +303,17 @@ private:
   /// a routine that takes a string, outrank what else a destination does: an
   /// array of bytes handed to code that takes a pointer to anything, and
   /// reaches a record through it, is an array of bytes still.
-  static void addTold(Candidate &W, uint8_t Told) {
+  struct ToldUses {
+    uint8_t Uses = 0;
+    ElementFact At;
+  };
+  static void addTold(Candidate &W, ToldUses By) {
     if (W.isBytes() || (!(W.Seen & ParameterFact::ReadsOther) &&
-                        (Told & ParameterFact::IsString)))
-      Told &= static_cast<uint8_t>(~ParameterFact::ReadsOther);
-    W.Seen |= Told;
+                        (By.Uses & ParameterFact::IsString)))
+      By.Uses &= static_cast<uint8_t>(~ParameterFact::ReadsOther);
+    else
+      W.addTold(By.At);
+    W.Seen |= By.Uses;
   }
   /// Whether \p V, a value as wide as an address, is a number, so that what it
   /// is added to in an address is the address; of any other two values, either
@@ -222,13 +337,6 @@ private:
   /// What the routine of the C library \p V is the integer result of a call
   /// of is declared to return.
   DeclaredResult declaredResult(Value V) const;
-  /// What a variable is that is given such a result, by ParameterFact's bits.
-  uint8_t givenResult(Value V) const {
-    const DeclaredResult Returns = declaredResult(V);
-    return Returns == DeclaredResult::String    ? ParameterFact::IsString
-           : Returns == DeclaredResult::Pointer ? ParameterFact::IsPointer
-                                                : 0;
-  }
   /// What the format the transfer \p S passes \p Callee, if it names what
   /// follows it, says of each integer argument register, by the same bits.
   std::array<uint8_t, kParameterFacts>
@@ -247,6 +355,15 @@ private:
   unsigned WidestStore = 0;
   bool FrameStoresKnown = false;
   void findFrameStores();
+  /// Adds to each of \p Variables what each destination it is passed on to
+  /// does with it, as far as the facts know the destination: the routine's
+  /// own declaration, for a routine of the C library, and what was settled of
+  /// its body for a function of the image. \p Named has the variable the text
+  /// names a value as, or null, and \p Skipped the transfers, by the
+  /// statement's index, that pass none of them.
+  template <typename NamedFn, typename SkippedFn>
+  void askDestinations(llvm::MutableArrayRef<Candidate> Variables,
+                       NamedFn Named, SkippedFn Skipped);
   /// The registers \p W may be read in, as a mask of the cells the flow
   /// tracks: its own, and those the function keeps it in. \p Unplaced is
   /// set where the flow has no bit for one.
@@ -318,6 +435,16 @@ private:
     return Index < 64 && ((Flow->keptIn(At) >> Index) & 1) &&
            (Copy || !((Flow->rebinds(Graph->Entry) >> Index) & 1));
   }
+  /// Whether \p V is an address of the image, or a number that can only be
+  /// one.
+  bool isImageAddress(Value V) const;
+  /// What elements() gives.
+  std::vector<Element> Elements;
+  /// The words words() found read, by value.
+  std::vector<std::pair<Value, Candidate *>> ReadWords;
+  /// Adds to \p W the width of what \p Access reaches through it, where the
+  /// address reads the variable as \p Read.
+  void addElement(Candidate &W, const MemoryAccess &Access, Value Read);
   /// Scratch of pointers(): by value, whether memory is reached at it
   /// itself or a number of bytes from it.
   std::vector<uint8_t> IsBase;

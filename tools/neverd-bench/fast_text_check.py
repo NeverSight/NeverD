@@ -527,19 +527,20 @@ class Function:
         # slot, with the register it arrives in after it: `uint32_t local_c
         # /* rdi */`. The rewrite takes the register as passed, like any
         # other, and stores it in the slot before the body runs; `homes`
-        # has each such slot with its type and register. A pointer's star
-        # goes with its type here: `uint8_t* rdi`.
+        # has each such slot with its type and register. A pointer's stars
+        # go with its type here: `uint8_t* rdi`.
         self.homes = []
 
         def kept(m):
-            kind = m.group(1).strip() + (" *" if m.group(2).strip() else "")
+            stars = m.group(2).strip()
+            kind = m.group(1).strip() + (" " + stars if stars else "")
             self.homes.append((m.group(3), kind, m.group(4)))
-            return "%s%s %s" % (m.group(1), m.group(2).strip(), m.group(4))
+            return "%s%s %s" % (m.group(1), stars, m.group(4))
 
         params = re.sub(
             r"([^,()*]*[^,()* ])(\s*\**\s*)(%s) /\* (\w+) \*/" % SLOT,
             kept, params)
-        self.params = re.sub(r"\s*\*\s*(?=\w+\s*(?:,|$))", "* ", params)
+        self.params = re.sub(r"\s*(\*+)\s*(?=\w+\s*(?:,|$))", r"\1 ", params)
         self.body = body
         self.called = set()
         self.facts = collections.Counter()
@@ -856,14 +857,14 @@ def transform(f, names, imports, machine, import_slots, takes,
     slots = {}
 
     # A slot the text declares a pointer holds one: `uint8_t *local_10;`,
-    # or `void *local_10;`.
+    # `void *local_10;`, or `uint8_t **local_10;`.
     def declared(m):
-        slots[m.group(3)] = ("uint8_t[]" if m.group(4) else
-                             m.group(1) + (" *" if m.group(2) else ""))
+        slots[m.group(3)] = ("uint8_t[]" if m.group(4) else m.group(1) +
+                             (" " + m.group(2) if m.group(2) else ""))
         return ""
 
     body = re.sub(
-        r"^    (u?int\d+_t|long double|double|float|void) (\*)?(%s)"
+        r"^    (u?int\d+_t|long double|double|float|void) (\*+)?(%s)"
         r"(\[\d+\])?;$" % LOCAL, declared, body, flags=re.M)
     # The registers the text assigns, which it declares at the top of the
     # body, those of one width on a line: the rewrite declares every

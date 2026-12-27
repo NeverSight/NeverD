@@ -441,6 +441,11 @@ struct RegisterModel {
   /// entry leaves in the result registers: only a call of it in the image
   /// reads its result, as an M-profile processor's reset vector shows.
   bool EntryResultUnread = false;
+  /// The tables, by their first address and the one behind them, of the
+  /// functions the processor calls itself, as for an interrupt: it reads
+  /// nothing they leave in the registers, which it puts back to what they
+  /// held.
+  std::vector<std::pair<va_t, va_t>> HandlerTables;
   /// A function with a variable argument list is passed the further
   /// arguments as named ones of their kind, each integer and pointer one
   /// in the next integer register, each `double` in the next floating one,

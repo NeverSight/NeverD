@@ -599,8 +599,8 @@ TEST(FastMIPS, ReadsFPXXCodeAsItsEvenRegistersMeanUnderEitherMode) {
   const std::string Text = decompileFPXX(5);
   EXPECT_NE(Text.find("2 functions, 1 left out"), std::string::npos) << Text;
   const std::string Twice = functionText(Text, "twice");
-  EXPECT_NE(Twice.find("double u1 = *(double *)a0;"), std::string::npos)
-      << Text;
+  EXPECT_NE(Twice.find("twice(double *a0)\n"), std::string::npos) << Text;
+  EXPECT_NE(Twice.find("double u1 = *a0;"), std::string::npos) << Text;
   EXPECT_NE(Twice.find("return u1 + u1;"), std::string::npos) << Text;
   EXPECT_NE(Text.find("// odd at 0x401010 is left out: unlifted instruction "
                       "at 0x401010: lwc1"),

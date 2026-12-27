@@ -555,6 +555,7 @@ private:
   // Git change review and history.
   void gitSelection();
   void gitRange(bool split);
+  bool gitFileModified() const;
   bool gitCanEdit() const;
   bool matchesPatch(const OpenFile &file) const;
   bool reviewingFile() const;

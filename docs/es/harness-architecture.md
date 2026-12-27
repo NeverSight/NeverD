@@ -120,6 +120,10 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Tareas nuevas, 4 rondas (lectura secuencial → plantilla).** En 128 pares, las respuestas correctas pasaron de 109 a 111 y en ambos grupos 106 superaron el control estricto. El P90 subió de 9,726 a 10,013 s y el consumo de 355 694 a 361 934 tokens. En 32 consultas directas, los aciertos estrictos bajaron de 26 a 25. Dos respuestas correctas citaron un número de registro erróneo. No se repitieron los cinco fallos anteriores.
 
+**Identificadores compartidos entre columnas (desactivado por defecto).** Si un identificador aparece en ambas columnas, [`--role-read-study`](../../tools/neverd-harness/README.md#separating-overlapping-lookup-roles) indica, en el orden del archivo, dónde buscar la clave y dónde leer el valor de esa misma fila. La referencia mantiene el orden clave → valor. El modelo determina el número de registro y el valor. Una referencia no válida sigue sin superar el control estricto. Solo se revisa la respuesta si se demuestra una contradicción.
+
+**Tareas nuevas, 4 rondas (lectura secuencial → indicaciones de columna).** En 256 turnos: respuestas exactas 106/128 → 115/128, controles estrictos superados 101/128 → 108/128, P90 12,311 → 11,209 s y consumo de 373 016 → 384 383 tokens en 126 pares comparables. Con identificadores compartidos: controles estrictos superados 14/20 → 18/20. En seis pares solo el control superó la prueba estricta y aumentó el consumo total de tokens. La opción sigue desactivada por defecto.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

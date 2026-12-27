@@ -8716,10 +8716,6 @@ Target %1</source>
         <source>Load DWARF debug information?</source>
         <translation>DWARF デバッグ情報を読み込みますか？</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>（%1）</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8730,10 +8726,6 @@ Target %1</source>
     <message>
         <source>Load the symbol table?</source>
         <translation>シンボルテーブルを読み込みますか？</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>（%1：%2）</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9487,10 +9479,6 @@ Target %1</source>
     <message>
         <source>Load the MAP file?</source>
         <translation>MAP ファイルを読み込みますか？</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>（%1）</translation>
     </message>
 </context>
 <context>
@@ -14977,7 +14965,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>コンテキストメニューに直接表示するコマンドを選択します。他のコマンドは Plugins → プラグイン名にまとめられます。アイコンには builtin:name またはローカルの PNG、ICO、SVG ファイルを指定できます。</translation>
+        <translation>コンテキストメニューに直接表示するコマンドを選択します。他のコマンドは「プラグイン → プラグイン名」にまとめられます。アイコンには builtin:name またはローカルの PNG、ICO、SVG ファイルを指定できます。</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15077,7 +15065,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>Plugins サブメニュー</translation>
+        <translation>プラグインのサブメニュー</translation>
     </message>
     <message>
         <source>Position</source>

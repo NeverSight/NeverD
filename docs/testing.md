@@ -8031,8 +8031,13 @@ the same control in Lua, Python and JVM windows, including a disabled
 path and no empty result selector. The three recovery suites cover the
 populated selectors. `NeverDGuiPlugins` exercises the icon field in a table
 cell and `NeverDGuiAnalysisSections` the section file field beside OK.
+In plugin menu settings, compare the visible reset arrow with the error
+mark. The hit area starts before the glyph. Return on Restore Defaults
+must reset the draft without accepting the dialog.
 The IR reference, x87 and Unwind information tests check that Copy,
-Reload and Refresh stay secondary to Close. The model dialog checks Tab
+Reload and Refresh stay secondary to Close. In `NeverDGuiUnwindInfo`,
+`sourcePanelsTrackThemeAndKeyboardFocus` checks each source after Tab
+and a click in all five theme choices. The model dialog checks Tab
 from each path to its own file picker. Check on Cocoa too: an offscreen
 pass does not establish native tab order.
 

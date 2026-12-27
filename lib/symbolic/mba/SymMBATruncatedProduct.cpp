@@ -24,6 +24,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -216,6 +217,28 @@ SymRef widenWindow(SymContext &Ctx, SymRef Source, uint64_t Offset,
 
 } // namespace
 
+std::array<SymRef, 2> projectedVariables(const SymContext &Ctx, SymRef Low,
+                                         unsigned Width,
+                                         std::array<unsigned, 2> *Offsets) {
+  const auto Op = Ctx.op(Low);
+  if ((Op != SymOp::Add && Op != SymOp::Mul && !isBitwise(Op)) ||
+      Ctx.numOperands(Low) != 2)
+    return {};
+  std::array<SymRef, 2> Words;
+  for (unsigned I = 0; I < Words.size(); ++I) {
+    auto V = Ctx.operand(Low, I);
+    if (Ctx.op(V) != SymOp::Extract || (!Offsets && Ctx.node(V).Aux))
+      return {};
+    if (Offsets)
+      (*Offsets)[I] = Ctx.node(V).Aux;
+    auto X = Ctx.operand(V, 0);
+    if (!Ctx.isVar(X) || Ctx.width(X) != Width)
+      return {};
+    Words[I] = X;
+  }
+  return Words;
+}
+
 // A narrow sum, product or bitwise expression is congruent to the same
 // operation on word-sized representatives modulo its original width. Pick
 // common representatives so different high lanes can share a polynomial.
@@ -225,26 +248,16 @@ SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
   if (const auto Known = Widened.lookup(Low.index()))
     return Known;
   // Two unshifted variable projections need neither a wide mask
-  // nor a traversal of the leaves. A sum or bitwise operation uses
-  // only the corresponding low input bits to produce its low bits.
-  if (Width > 64 && (Ctx.op(Low) == SymOp::Add || isBitwise(Ctx.op(Low))) &&
-      Ctx.numOperands(Low) == 2) {
-    auto Word = [&](SymRef V) -> SymRef {
-      if (Ctx.op(V) != SymOp::Extract || Ctx.node(V).Aux)
-        return {};
-      auto X = Ctx.operand(V, 0);
-      return Ctx.isVar(X) && Ctx.width(X) == Width ? X : SymRef();
-    };
-    auto A = Word(Ctx.operand(Low, 0)), B = Word(Ctx.operand(Low, 1));
-    if (A && B) {
-      constexpr size_t Cost = sizeof(SymNode) + 8 * sizeof(SymRef);
-      if (Cost > Storage || !Budget.consume(3))
-        return {};
-      Storage -= Cost;
-      auto Wide = Ctx.rebuild(Low, {A, B});
-      Widened.try_emplace(Low.index(), Wide);
-      return Wide;
-    }
+  // nor a traversal of the leaves. The low bits of a sum, product or
+  // bitwise operation depend only on the corresponding low input bits.
+  if (auto Args = projectedVariables(Ctx, Low, Width); Args[0]) {
+    constexpr size_t Cost = sizeof(SymNode) + 8 * sizeof(SymRef);
+    if (Cost > Storage || !Budget.consume(3))
+      return {};
+    Storage -= Cost;
+    auto Wide = Ctx.rebuild(Low, Args);
+    Widened.try_emplace(Low.index(), Wide);
+    return Wide;
   }
   llvm::SmallVector<std::pair<SymRef, bool>, 16> Stack{{Low, false}};
   const size_t Words = llvm::APInt::getNumWords(Width);

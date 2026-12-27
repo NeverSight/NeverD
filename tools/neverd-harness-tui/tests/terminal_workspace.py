@@ -1,6 +1,7 @@
 """Exercise local commands, side chat ownership, branches, archive and Markdown export."""
 
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,9 +49,11 @@ def exercise(tui, cli, root, server):
         view.expect("草稿🗂!Z")
         command(view, "pin", "F4 Evidence")
         view.write(CTRL_K)
-        view.expect("Pinned", "Draft", "Project notes")
+        # Wait for the actual conversation row. Pinned and Drafts also
+        # appear in the filter strip while the list is still being drawn.
+        view.expect(re.compile(r"Project notes[^\n]*Pinned[^\n]*Draft"), "F6 Conversation menu")
         view.write(ESC)
-        view.expect("F4 Evidence")
+        view.expect("F4 Evidence", "草稿🗂!Z")
         view.write(CTRL_B)
         view.expect("Side chat history", "New side chat")
         view.write(b"\r")

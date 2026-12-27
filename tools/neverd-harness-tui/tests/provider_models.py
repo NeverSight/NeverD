@@ -19,7 +19,8 @@ class Catalog(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.paths.append(self.path)
         self.server.auth.append(self.headers.get("Authorization"))
-        if len(self.server.paths) == 1:
+        cancelled = len(self.server.paths) == 1
+        if cancelled:
             self.server.requested.set()
             self.server.release.wait(timeout=10)
             entries = [{"id": "obsolete-result"}]
@@ -27,14 +28,15 @@ class Catalog(BaseHTTPRequestHandler):
             entries = [{"id": "fixture-base"}, {"id": "fixture-next", "max_output_tokens": 8192},
                        {"id": "中文模型"}]
         body = json.dumps({"data": entries}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
         try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
-            pass  # Leaving the picker cancels the first request.
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            if not cancelled:  # Leaving the picker cancels only the first request.
+                raise
 
     def log_message(self, *args):
         pass
@@ -102,7 +104,10 @@ def run(tui, cli, root, server):
             narrow.write(F2 + "配置模型服务".encode() + b"\r")
             narrow.expect("F3 模型", "F5 保存", "Esc 返回")
             narrow.write(b"\x1b")
-            narrow.expect("就绪", "F5 发送/排队")
+            # ConPTY enables bracketed paste directly. This POSIX fixture
+            # withholds DECRQM, so Enter edits the draft there.
+            send = "Enter" if os.name == "nt" else "F5"
+            narrow.expect("就绪", f"{send} 发送/排队", "中文模型-备用")
             narrow.quit()
         try:
             workspace.open()

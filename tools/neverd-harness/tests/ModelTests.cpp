@@ -298,6 +298,53 @@ private slots:
       QCOMPARE(read->citedConclusion("Gold", bad).Status, V::Unknown);
   }
 
+  void citationRolesUseTheTwoDomainsNotTheSelectedEdge() {
+    using V = ReadCheck::Verdict;
+    const auto query = ReadCheck::parseRelation(
+        u"Use read_project_file on chart. Give only exit where "
+        u"entry = \"K01\".",
+        {});
+    QVERIFY(query);
+    query->trackDiscourse(true);
+    const auto lookup = [&](const QString &csv) {
+      auto read = *query;
+      read.observe("read", "chart", csv);
+      return read;
+    };
+    auto read = lookup("exit,tag,entry\nK01,M,Lime\nMint,N,K01\nLime,P,Mint");
+    QVERIFY(read.canCite() && read.graph()->SharedRoles);
+    const auto cue = read.citationAnchor(true);
+    QVERIFY(cue != read.citationAnchor());
+    QVERIFY(cue.contains("C1(exit)=answer, C3(entry)=\"K01\""));
+    QVERIFY(cue.endsWith("[[cite:<record>|entry|K01|exit|<value>]]"));
+    QVERIFY(!cue.contains("Mint") && !cue.contains("Lime"));
+    // A number from the inverse row cannot justify even a correct reply.
+    QCOMPARE(read.citedConclusion("Mint", "2|entry|K01|exit|Mint").Status,
+             V::Unknown);
+    QCOMPARE(read.citedConclusion("Lime", "2|entry|K01|exit|Lime").Status,
+             V::Unknown);
+    QCOMPARE(read.citedConclusion("Lime", "3|entry|K01|exit|Lime").Status,
+             V::Conflict);
+    QCOMPARE(read.citedConclusion("Mint", "3|entry|K01|exit|Mint").Status,
+             V::Match);
+    // Even overlap elsewhere gives the same cue. Neither the selected
+    // record nor its value may influence the layout.
+    for (const auto &rows : {"Rose,E,K01\nMoss,F,Sky\nOak,G,Moss",
+                             "Sky,G,Moss\nOak,F,Sky\nRose,E,K01",
+                             "Rose,E,K01\nSky,F,Sky\nOak,G,Moss"})
+      QCOMPARE(lookup(QString("exit,tag,entry\n") + rows).citationAnchor(true),
+               cue);
+    read = lookup("entry,exit\nK01,B\nB,K01");
+    QVERIFY(read.citationAnchor(true).contains(
+        "C1(entry)=\"K01\", C2(exit)=answer"));
+    // Near matches, or collisions in unrelated columns, do not count.
+    read = lookup("entry,tag,exit\nK01,Mint,K1\nK02,K01,k01");
+    QVERIFY(read.canCite() && !read.graph()->SharedRoles);
+    QCOMPARE(read.citationAnchor(true), read.citationAnchor());
+    read = lookup("entry,exit\nK01,B\nK01,C\nC,K01");
+    QVERIFY(read.citationAnchor(true).isEmpty());
+  }
+
   void citationBindsThePublicAnswerToTheSelectedRecord() {
     using V = ReadCheck::Verdict;
     auto read = ReadCheck::parseRelation(

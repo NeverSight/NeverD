@@ -730,7 +730,8 @@ helper:
   ASSERT_TRUE(Whole.ok()) << Whole.err;
   EXPECT_FALSE(Whole.errContains("lies inside")) << Whole.err;
   const std::string FromEntry = Read(Pseudo);
-  EXPECT_NE(FromEntry.find("helper(uint64_t rdi)"), std::string::npos)
+  // The sum is taken of 32 bits, which are all it reads of its parameter.
+  EXPECT_NE(FromEntry.find("helper(uint32_t rdi)"), std::string::npos)
       << FromEntry;
   EXPECT_NE(FromEntry.find("rdi + rdi * 2"), std::string::npos) << FromEntry;
 

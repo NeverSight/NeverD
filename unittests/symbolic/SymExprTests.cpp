@@ -362,6 +362,30 @@ TEST(SymExpr, SumsCollectLikeTerms) {
   EXPECT_EQ(Ctx.mkAdd(XY, XY), Ctx.mkMul(Ctx.mkConst(W32, 2), XY));
 }
 
+TEST(SymExpr, AppendedProductsAreOrderedByTheirUnscaledBases) {
+  for (unsigned W : {8u, 65u, 257u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Old = C.mkMul(X, X);
+    auto XY = C.mkMul(X, Y);
+    auto Sum = C.mkAdd(XY, C.mkMul(Y, Y));
+    for (unsigned I = 0; I < 40; ++I) {
+      auto V = C.mkVar("v" + std::to_string(I), W);
+      auto Term = C.mkMul({C.mkConst(W, 3), X, V});
+      auto Next = C.mkAdd(Sum, Term);
+      // A variadic sum forces the coefficient collector.
+      EXPECT_EQ(Next, C.mkAdd({Term, Sum, C.mkZero(W)}));
+      Sum = Next;
+    }
+    // Both products are new, but neither base belongs at the end.
+    auto Rescaled = C.mkMul(C.mkConst(W, 5), Old);
+    EXPECT_EQ(C.mkAdd(Sum, Rescaled), C.mkAdd(Rescaled, Sum));
+    auto Remove = C.mkNeg(XY);
+    EXPECT_EQ(C.mkAdd(Sum, Remove), C.mkAdd({Sum, Remove, C.mkZero(W)}));
+  }
+}
+
 TEST(SymExpr, SumCollectionKeepsCanonicalOrderAcrossTableGrowth) {
   std::mt19937_64 Random(0x73756d73);
   for (unsigned Width : {1u, 7u, 8u, 16u, 32u, 64u, 65u, 257u}) {
@@ -2038,6 +2062,51 @@ TEST(SymExpr, WideScaledFieldsRespectEveryConsumerAndPartialProductLimb) {
       const auto L = Scale * S * U * P;
       EXPECT_EQ(Narrow.eval(Values), L);
       EXPECT_EQ(Shared.eval(Values), L + (P ^ (S + U)) + WideScale * S * P);
+    }
+  }
+}
+
+TEST(SymExpr, ReusedWidePlansOverwriteShiftedAndWrappedLimbs) {
+  for (unsigned W : {13u, 63u, 64u, 65u, 127u, 128u, 129u, 193u}) {
+    for (unsigned CW : {8u, 193u}) {
+      SCOPED_TRACE(::testing::Message() << W << ':' << CW);
+      SymContext C;
+      auto X = C.mkVar("x", W);
+      // Keep all the results live in a wide plan, including native-width
+      // lanes and a separate use of the unmodified source.
+      auto Pack = [&](SymRef N) {
+        return C.mkConcat({C.mkNot(X), C.mkShl(X, N), C.mkLShr(X, N),
+                           C.mkAShr(X, N), C.mkRol(X, N), C.mkRor(X, N), X});
+      };
+      SymEvalPlan Dynamic(C, Pack(C.mkVar("count", CW)));
+      SymEvalPlan Aliased(C, Pack(X));
+      const auto Pattern =
+          llvm::APInt::getSignMask(W) | llvm::APInt::getLowBitsSet(W, W / 2);
+      for (const auto &Count :
+           {llvm::APInt(CW, 0), llvm::APInt(CW, 1), llvm::APInt(CW, 63),
+            llvm::APInt(CW, 64), llvm::APInt(CW, 65), llvm::APInt(CW, W - 1),
+            llvm::APInt(CW, W), llvm::APInt(CW, W + 1),
+            llvm::APInt::getSignMask(CW) + 3}) {
+        SymEvalPlan Fixed(C, Pack(C.mkConst(Count)));
+        auto Same = Count.zextOrTrunc(W);
+        EXPECT_EQ(Aliased.eval({Same}),
+                  Dynamic.eval({Same, Same.zextOrTrunc(CW)}));
+        const unsigned Shift =
+            Count.uge(W) ? W : unsigned(Count.getZExtValue());
+        const unsigned Turn = Count.urem(W);
+        SCOPED_TRACE(::testing::Message() << Shift << ':' << Turn);
+        for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                              Pattern, ~Pattern}) {
+          auto Expected = (~V).concat(V.shl(Shift))
+                              .concat(V.lshr(Shift))
+                              .concat(V.ashr(std::min(Shift, W - 1)))
+                              .concat(V.rotl(Turn))
+                              .concat(V.rotr(Turn))
+                              .concat(V);
+          EXPECT_EQ(Fixed.eval({V}), Expected);
+          EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
+        }
+      }
     }
   }
 }

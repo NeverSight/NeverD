@@ -118,6 +118,26 @@ TEST(SymParse, WideDecimalLiteralsAccumulateAtTheirDeclaredWidth) {
   }
 }
 
+TEST(SymParse, PackedDecimalGroupsKeepCarriesAndTokenBoundaries) {
+  SymContext C;
+  for (unsigned I = 0; I < 19; ++I) {
+    SCOPED_TRACE(I);
+    const std::string Digits = std::string(76 + I, '9') + "0123456789";
+    const llvm::APInt Exact(4 * Digits.size(), Digits, 10);
+    for (unsigned W : {8u, 64u, 65u, 127u, 257u, 513u})
+      EXPECT_EQ(C.constValue(parse(C, Digits + "+1", W)),
+                Exact.zextOrTrunc(W) + 1);
+    // A high digit can be insignificant to the value but never to the
+    // syntax. This covers every byte lane of the block scanner.
+    const auto Prefix = Digits.substr(0, 16 + I);
+    for (char Bad : {char(0), ':', '@', 'A', char(0x80), char(0xff)}) {
+      const auto R = parseSymExpr(C, Prefix + Bad + Digits, 8);
+      EXPECT_FALSE(R.ok());
+      EXPECT_EQ(R.ErrorOffset, Prefix.size());
+    }
+  }
+}
+
 TEST(SymParse, LongProductsAvoidRetainingEveryPrefix) {
   for (unsigned Width : {8u, 16u, 64u, 257u}) {
     SCOPED_TRACE(Width);

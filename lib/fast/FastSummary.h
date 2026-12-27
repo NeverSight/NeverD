@@ -106,6 +106,49 @@ inline void setStackArgumentBytes(ArgumentShape &Shape, unsigned K,
   Shape.StackWidths |= uint64_t(Code) << (2 * K);
 }
 
+/// What lies where an integer argument register points, as far as a function,
+/// and those it passes the register on to, read and write there: numbers of
+/// one width, each at what the register points to or a number of whole
+/// elements of that width on (elementAddress()), or something else.
+struct ElementFact {
+  enum Kind : uint8_t {
+    /// Nothing but bytes is read or written there. Beside says that a function
+    /// passes on the address of what lies further on.
+    None,
+    Integer2,
+    Integer4,
+    Integer8,
+    /// One of them is a floating number.
+    Float4,
+    Float8,
+    /// They are not all of one width, or lie elsewhere.
+    Unlike,
+  };
+  uint8_t Of : 3;
+  /// Some are counted to, as in an array.
+  uint8_t Array : 1;
+  /// Some lie a number of elements on that the code names, as in an array too
+  /// but as a field of a record does as well.
+  uint8_t Beside : 1;
+  /// Of words as wide as an address: bytes are reached through one, or a
+  /// routine takes it as a string; something else is; and one is a pointer.
+  uint8_t Strings : 1;
+  uint8_t Others : 1;
+  uint8_t Pointers : 1;
+  constexpr ElementFact(Kind Of = None)
+      : Of(Of), Array(0), Beside(0), Strings(0), Others(0), Pointers(0) {}
+  /// How wide each is, or zero where that is not one width.
+  constexpr unsigned bytes() const {
+    constexpr uint8_t Bytes[] = {0, 2, 4, 8, 4, 8, 0, 0};
+    return Bytes[Of];
+  }
+  constexpr bool isFloating() const { return Of == Float4 || Of == Float8; }
+  /// Adds what another function finds where the same register points, in code
+  /// whose addresses are \p AddressBytes wide.
+  void add(const ElementFact &Other, unsigned AddressBytes);
+  bool operator==(const ElementFact &Other) const = default;
+};
+
 /// What a function does with the integer argument register at one
 /// position, as far as a caller that passes a value there can tell: its own
 /// body read together with what the functions it passes the register on to
@@ -124,7 +167,8 @@ struct ParameterFact {
     /// An imported routine of the C library takes it as a string, by its
     /// declaration or by the format of the call.
     IsString = 4,
-    /// Memory is reached at it itself or a number of bytes from it.
+    /// Memory is reached at it itself or as many bytes from it as some number
+    /// says.
     IsBase = 8,
     /// It is added to an address of the image: an index into what lies
     /// there.
@@ -138,17 +182,17 @@ struct ParameterFact {
   /// nothing is known.
   uint8_t Low : 2;
   uint8_t Uses : 6;
+  /// What lies where it points.
+  ElementFact At;
   constexpr ParameterFact() : Low(0), Uses(0) {}
-  constexpr ParameterFact(unsigned Bytes, unsigned Uses)
+  constexpr ParameterFact(unsigned Bytes, unsigned Uses, ElementFact At = {})
       : Low(static_cast<uint8_t>(Bytes == 4   ? 3
                                  : Bytes <= 2 ? Bytes
                                               : 0)),
-        Uses(static_cast<uint8_t>(Uses)) {}
+        Uses(static_cast<uint8_t>(Uses)), At(At) {}
   /// 1, 2 or 4, or zero for the whole register.
   constexpr unsigned bytes() const { return Low == 3 ? 4 : Low; }
-  bool operator==(const ParameterFact &Other) const {
-    return Low == Other.Low && Uses == Other.Uses;
-  }
+  bool operator==(const ParameterFact &Other) const = default;
 };
 
 /// The integer argument positions a function's ParameterFacts cover.
@@ -294,6 +338,9 @@ struct CallFacts {
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.
   llvm::function_ref<bool(va_t)> Later;
+  /// While a function is read a second time in the first pass: the register
+  /// cells below 64 one whose facts are still to come may write.
+  llvm::function_ref<uint64_t(va_t)> LaterWrites;
 
   FunctionDependencies *Dependencies = nullptr;
   /// Direct callees whose entry consumes the top floating stack value.

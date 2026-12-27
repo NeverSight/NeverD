@@ -15,6 +15,7 @@
 #include "DialogReturnKey.h"
 #include "ElidedLabel.h"
 #include "FlowLayout.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "LineageGraph.h"
 #include "LineagePageView.h"
@@ -23,6 +24,7 @@
 #include "ScreenRoom.h"
 #include "ShrinkableRow.h"
 #include "WorkbenchStyle.h"
+#include "WrappingDialog.h"
 
 #include <QCloseEvent>
 #include <QComboBox>
@@ -31,6 +33,7 @@
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QLabel>
@@ -302,6 +305,9 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   RL->addWidget(Reviews, 1);
   Details = new QPlainTextEdit(ReviewPane);
   Details->setReadOnly(true);
+  Details->setProperty("readPanel", true);
+  Details->setTabChangesFocus(true);
+  Details->hide();
   Details->setAccessibleName(tr("Original assessment note and reference"));
   Details->setMaximumHeight(Details->fontMetrics().height() * 7);
   RL->addWidget(Details);
@@ -470,6 +476,11 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
           [this](const QJsonObject &R) { source(R["report"].toString()); });
   connect(Reviews, &LineagePageView::selectionChanged, this,
           [this](const QJsonObject &R) {
+            Details->setVisible(!R.isEmpty());
+            if (R.isEmpty()) {
+              Details->clear();
+              return;
+            }
             Details->setPlainText(
                 tr("Note: %1\nReference: %2\nPrimary: %3  Secondary: "
                    "%4\nSupersedes: %5")
@@ -555,6 +566,7 @@ void LineageDialog::loaded(bool Appended) {
   Graph->setCurrentReport({});
   Graph->setReports({});
   Details->clear();
+  Details->hide();
   Versions->setQuery({{"kind", "versions"}}, SelectedVersion, VersionOffset);
   Sources->setQuery({{"kind", "reports"}});
   Conflicts->setQuery({{"kind", "conflicts"}});
@@ -869,11 +881,14 @@ void LineageDialog::metadata() {
                                         {"branch", Branch->text()}}}}});
 }
 void LineageDialog::options() {
-  QDialog D(this);
+  WrappingDialog D(this);
   D.setWindowTitle(tr("Version graph resource settings"));
   D.setWindowIcon(icon("options"));
   D.setMinimumWidth(::neverd::limits::gui_config::kMainWindowInputDialogWidth);
-  auto *L = new QFormLayout(&D);
+  auto *Root = new QVBoxLayout(&D);
+  auto *L = new QFormLayout;
+  Root->addLayout(L);
+  L->setRowWrapPolicy(QFormLayout::WrapLongRows);
   QMap<QString, QLineEdit *> Inputs;
   const auto AddField = [&](const QString &Key, const QString &Title,
                             qint64 Default) {
@@ -882,6 +897,10 @@ void LineageDialog::options() {
     E->setValidator(
         new QRegularExpressionValidator(QRegularExpression("[0-9]{1,19}"), E));
     E->setObjectName("lineageOption_" + Key);
+    // Keep a full work allowance and the text insets in view. A size hint
+    // alone still lets a long label squeeze the last digits off screen.
+    E->setMinimumWidth(E->fontMetrics().horizontalAdvance(
+        QStringLiteral("  %1  ").arg(std::numeric_limits<qint64>::max())));
     Inputs[Key] = E;
     L->addRow(Title, E);
   };
@@ -894,17 +913,48 @@ void LineageDialog::options() {
   AddField("max_work", tr("Processing work allowance"),
            ::neverd::limits::diff::kDefaultLineageWork);
   AddField("timeout_ms", tr("Deadline (milliseconds, 0: none)"), 0);
-  L->addRow(label(
+  auto *Hint = label(
       tr("Replacement accounts for the current collection, its trace and the "
          "candidate. A limit stops the operation and preserves the current "
          "graph. Report text allowance is not a process-memory limit."),
-      &D));
-  auto *Buttons = new QDialogButtonBox(
-      QDialogButtonBox::Save | QDialogButtonBox::Cancel, &D);
-  L->addRow(Buttons);
+      &D);
+  Hint->setProperty("statusLine", true);
+  Root->addWidget(Hint);
+  auto *Notice = new QHBoxLayout;
+  auto *Mark = new IconLabel(icon("message_critical"), &D);
+  Mark->hide();
   auto *Error = label({}, &D);
   Error->setObjectName("lineageOptionsError");
-  L->insertRow(L->rowCount() - 1, Error);
+  Notice->addWidget(Mark, 0, Qt::AlignTop);
+  Notice->addWidget(Error, 1);
+  Root->addLayout(Notice);
+  Root->addStretch();
+  auto *Buttons = new QDialogButtonBox(
+      QDialogButtonBox::Save | QDialogButtonBox::Cancel, &D);
+  Root->addWidget(Buttons);
+
+  // A text selection only identifies the rejected field until focus moves.
+  QLineEdit *Invalid = nullptr;
+  const auto Report = [&](QLineEdit *Field, QString Text) {
+    if (Invalid && Invalid != Field) {
+      setStatusTone(*static_cast<QLabel *>(L->labelForField(Invalid)), {});
+      Invalid->setAccessibleDescription({});
+    }
+    Invalid = Field;
+    if (Field) {
+      auto *Caption = static_cast<QLabel *>(L->labelForField(Field));
+      setStatusTone(*Caption, QStringLiteral("error"));
+      Text.prepend(Caption->text() + QStringLiteral(" — "));
+      Field->setAccessibleDescription(Text);
+    }
+    Mark->setVisible(Field != nullptr);
+    setStatusMessage(*Error, *Mark, Text);
+  };
+  for (auto *E : std::as_const(Inputs))
+    connect(E, &QLineEdit::textChanged, &D, [&, E] {
+      if (Invalid == E)
+        Report(nullptr, {});
+    });
   QJsonObject Next;
   connect(Buttons, &QDialogButtonBox::accepted, &D, [&] {
     Next = {};
@@ -920,10 +970,10 @@ void LineageDialog::options() {
               ? qint64(std::numeric_limits<uint32_t>::max() - 1)
               : std::numeric_limits<qint64>::max();
       if (!OK || N < 0 || N > Maximum || (It.key() != "timeout_ms" && N == 0)) {
-        Error->setText(
-            tr("Enter a value from %1 to %2 for the highlighted field.")
-                .arg(It.key() == "timeout_ms" ? 0 : 1)
-                .arg(Maximum));
+        Report(It.value(),
+               tr("Enter a value from %1 to %2 for the highlighted field.")
+                   .arg(It.key() == "timeout_ms" ? 0 : 1)
+                   .arg(Maximum));
         It.value()->setFocus();
         It.value()->selectAll();
         return;

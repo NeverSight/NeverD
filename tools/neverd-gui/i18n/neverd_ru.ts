@@ -8732,10 +8732,6 @@ Target %1</source>
         <source>Load DWARF debug information?</source>
         <translation>Загрузить отладочную информацию DWARF?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8746,10 +8742,6 @@ Target %1</source>
     <message>
         <source>Load the symbol table?</source>
         <translation>Загрузить таблицу символов?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1: %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9525,10 +9517,6 @@ Target %1</source>
     <message>
         <source>Load the MAP file?</source>
         <translation>Загрузить файл MAP?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>
@@ -15051,7 +15039,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>Выберите команды для прямого показа в контекстном меню. Остальные сгруппированы в Plugins → имя плагина. Значком может быть builtin:name или локальный файл PNG, ICO либо SVG.</translation>
+        <translation>Выберите команды для прямого показа в контекстном меню. Остальные сгруппированы в разделе «Плагины → имя плагина». Значком может быть builtin:name или локальный файл PNG, ICO либо SVG.</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15151,7 +15139,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>Подменю Plugins</translation>
+        <translation>Подменю «Плагины»</translation>
     </message>
     <message>
         <source>Position</source>

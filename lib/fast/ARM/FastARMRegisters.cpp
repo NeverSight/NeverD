@@ -15,6 +15,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/Raw/CortexM.h"
 
 #include "llvm/ADT/bit.h"
 
@@ -61,6 +62,8 @@ RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image) {
   // An M-profile processor leaves reset for the image's entry with a
   // return address that faults: no one reads what the entry hands back.
   Model.EntryResultUnread = Image.ARMMicrocontrollerProfile;
+  // Leaving a handler restores r0 to r3 from the frame it was entered with.
+  Model.HandlerTables = cortexMVectorTables(Image);
   // A push of one register more than is saved keeps the stack aligned.
   Model.PushesUnreadArguments = true;
   // An argument of 64 bits starts at an even register, named or not.

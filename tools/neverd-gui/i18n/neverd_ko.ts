@@ -8716,10 +8716,6 @@ Target %1</source>
         <source>Load DWARF debug information?</source>
         <translation>DWARF 디버그 정보를 불러오시겠습니까?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8730,10 +8726,6 @@ Target %1</source>
     <message>
         <source>Load the symbol table?</source>
         <translation>심볼 테이블을 불러오시겠습니까?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1: %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9487,10 +9479,6 @@ Target %1</source>
     <message>
         <source>Load the MAP file?</source>
         <translation>MAP 파일을 불러오시겠습니까?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>
@@ -14977,7 +14965,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>컨텍스트 메뉴에 직접 표시할 명령을 선택하세요. 다른 명령은 Plugins → 플러그인 이름 아래에 그룹화됩니다. 아이콘은 builtin:name 또는 로컬 PNG, ICO, SVG 파일을 사용할 수 있습니다.</translation>
+        <translation>컨텍스트 메뉴에 직접 표시할 명령을 선택하세요. 다른 명령은 플러그인 → 플러그인 이름 아래에 그룹화됩니다. 아이콘은 builtin:name 또는 로컬 PNG, ICO, SVG 파일을 사용할 수 있습니다.</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15077,7 +15065,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>Plugins 하위 메뉴</translation>
+        <translation>플러그인 하위 메뉴</translation>
     </message>
     <message>
         <source>Position</source>

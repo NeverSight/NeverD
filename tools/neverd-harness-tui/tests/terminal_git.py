@@ -18,6 +18,14 @@ def exercise(tui, cli, root, server):
     if not shutil.which("git"):
         print("Git is unavailable on this host")
         return
+    if os.name == "posix":
+        # Exercise a project reached through an alias such as /var on macOS.
+        # Its editor still needs Git markers and the unsaved-file guard.
+        directory = root / "workspaces"
+        directory.mkdir()
+        alias = root / "projects"
+        alias.symlink_to(directory, target_is_directory=True)
+        root = alias
     server.plan, server.requests, server.times = [], [], []
     ws = Workspace(cli, server, root)
     for name in list(os.environ):

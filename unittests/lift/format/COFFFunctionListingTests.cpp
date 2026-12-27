@@ -850,6 +850,66 @@ extern "C" __declspec(dllexport) long long drive(int n, long long m) {
   EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
 }
 
+TEST_F(COFFFunctionListingTest, AConstructorRunsWhereItBuildsPartOfAnObject) {
+  // A constructor returns its object, so what it leaves behind prints as the
+  // object: an element, `&Table[64]`, or a member, `&O->First`. A name that
+  // prints as a part of an object needs no statement of its own; the call
+  // that built it does.
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the x64 PE fixture requires cross-target clang";
+  if (!exec("lld-link", {"--version"}).ok())
+    GTEST_SKIP() << "lld-link is unavailable";
+  const fs::path Source = tmpFile("part-constructors.cpp");
+  std::ofstream(Source) << R"(
+struct Entry {
+  int Id, Size;
+  Entry(int Id, int Size);
+};
+struct Owner {
+  long long Count;
+  Entry First;
+};
+inline void *operator new(unsigned long long, void *Where) { return Where; }
+extern "C" __declspec(noinline) int next(int V) {
+  static volatile int Last;
+  return Last += V;
+}
+__declspec(noinline) Entry::Entry(int Id, int Size)
+    : Id(next(Id)), Size(Size) {}
+int Table[64];
+extern "C" __declspec(dllexport) void fillTable() {
+  new (&Table[16]) Entry(3, 4);
+  Table[0] = 1;
+}
+extern "C" __declspec(dllexport) void openOwner(Owner *O) {
+  new (&O->First) Entry(5, 6);
+  O->Count = 7;
+}
+)";
+  const fs::path Object = tmpFile("part-constructors.obj"),
+                 DLL = tmpFile("part-constructors.dll"),
+                 C = tmpFile("part-constructors.c");
+  const auto Compiled = exec(
+      NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc", "-g", "-gcodeview",
+                          "-O1", "-c", Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+  const auto Linked =
+      exec("lld-link", {"/dll", "/noentry", "/nodefaultlib", "/machine:x64",
+                        "/debug", "/out:" + DLL.string(), Object.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  const auto Decompiled =
+      exec(ndBin(), {"decompile", "-o", C.string(), DLL.string()});
+  ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+  std::ifstream Input(C);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  EXPECT_NE(Text.find(", 3, 4);"), std::string::npos) << Text;
+  EXPECT_NE(Text.find(", 5, 6);"), std::string::npos) << Text;
+  const auto Checked =
+      exec(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc",
+                               "-fsyntax-only", "-w", "-x", "c", C.string()});
+  EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
+}
+
 TEST_F(COFFFunctionListingTest, APDBClassPointerReturnIsAPointer) {
   // CodeView gives a function that returns a class through a hidden pointer
   // the class itself as its return type, with the returns-UDT option. A

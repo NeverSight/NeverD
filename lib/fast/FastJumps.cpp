@@ -2103,6 +2103,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     Jump.Kind = Win64 ? JumpKind::Runtime : JumpKind::Unresolved;
     Jump.OpenTarget = !Win64;
     Jump.Why = "its destination depends on a register left by a call";
+    Jump.LeftByCall = true;
     return;
   }
   Jump.Kind = JumpKind::Tail;

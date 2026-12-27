@@ -146,15 +146,16 @@ def launch(command, cwd, console):
 
 
 def encode_text(text):
-    # Some ConPTY hosts turn non-BMP UTF-8 input into Alt+numpad keys
-    # with no UnicodeChar. Send those scalars as Win32 input events, one
-    # press and release per UTF-16 unit (CSI Vk;Sc;Uc;Kd;Cs;Rc _).
+    # ConPTY can synthesize Alt+numpad keys with no UnicodeChar even for
+    # a BMP symbol such as ✨. Send Unicode as Win32 key records, one press
+    # and release per UTF-16 unit (CSI Vk;Sc;Uc;Kd;Cs;Rc _). Leave the
+    # ASCII VT sequences for movement, mouse and function keys intact.
     data = bytearray()
     for char in text:
-        if ord(char) <= 0xffff:
+        if char.isascii():
             data.extend(char.encode())
             continue
-        for unit in struct.unpack("<HH", char.encode("utf-16-le")):
+        for (unit,) in struct.iter_unpack("<H", char.encode("utf-16-le")):
             for down in (1, 0):
                 data.extend(f"\x1b[0;0;{unit};{down};0;1_".encode("ascii"))
     return bytes(data)
@@ -174,7 +175,12 @@ class WindowsTerminal:
         # A draft can also be typed directly, without an eventual submit.
         # Translate at the console boundary so both paths type the same text.
         data = bytes(data)
-        self.input_requests.put(data if data.isascii() else encode_text(data.decode()))
+        if data == b"\x1b":
+            # A lone Escape is a key, not the start of a pending VT sequence.
+            data = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_"
+        elif not data.isascii():
+            data = encode_text(data.decode())
+        self.input_requests.put(data)
 
     def read(self, timeout):
         try:
