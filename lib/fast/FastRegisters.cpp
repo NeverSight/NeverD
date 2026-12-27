@@ -120,29 +120,29 @@ void RegisterModel::bindConvention() {
   CallPreserved.assign(CellCount, 0);
   TruthValued.assign(CellCount, 0);
   // Each operand the evaluator reads or writes is found by these: what the
-  // ranges say of each byte and cell, read once here.
-  ByteCells.clear();
+  // ranges say of each byte and cell, read once here. A byte or a cell is of
+  // the first range that has it, which is written last.
   const uint64_t TableBytes =
       std::min(Ranges.empty() ? uint64_t{0} : Ranges.back().End,
                limits::kMaxRegisterTableBytes);
   ByteCells.assign(TableBytes, NoByteCell);
-  for (uint64_t Offset = 0; Offset < TableBytes; ++Offset) {
-    uint32_t Cell = 0;
-    unsigned Within = 0;
-    if (locateInRanges(Offset, Cell, Within))
-      ByteCells[Offset] = Cell << 8 | Within;
-  }
   CellWidths.assign(CellCount, 0);
   CellOffsets.assign(CellCount, 0);
-  for (uint32_t Cell = 0; Cell < CellCount; ++Cell)
-    for (const CellRange &Range : Ranges)
-      if (Cell <
-          Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes) {
+  for (const CellRange &Range : llvm::reverse(Ranges)) {
+    uint32_t Cell = Range.FirstCell;
+    for (uint64_t Offset = Range.Begin; Offset < Range.End;
+         Offset += Range.CellBytes, ++Cell) {
+      const uint64_t Bytes =
+          std::min<uint64_t>(Range.CellBytes, Range.End - Offset);
+      if (Bytes == Range.CellBytes && Cell < CellCount) {
         CellWidths[Cell] = Range.CellBytes;
-        CellOffsets[Cell] =
-            Range.Begin + uint64_t(Cell - Range.FirstCell) * Range.CellBytes;
-        break;
+        CellOffsets[Cell] = Offset;
       }
+      for (uint32_t Within = 0; Within < Bytes && Offset + Within < TableBytes;
+           ++Within)
+        ByteCells[Offset + Within] = Cell << 8 | Within;
+    }
+  }
 
   const auto CellOf = [&](uint64_t Offset) {
     uint32_t Cell = UINT32_MAX;

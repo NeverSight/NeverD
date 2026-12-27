@@ -749,9 +749,14 @@ private:
   const RegisterModel &Registers;
   const ValueGraph &Values;
   const ImageNames &Names;
+  /// The names registerName() has made, by cell. A pass over a small program
+  /// makes several printers, of which most print nothing.
   std::vector<std::string> CellNames;
-  /// Names the vector registers as the function being printed has them, and
-  /// how those CellNames has now are held.
+  const std::string &registerName(uint32_t Cell);
+  std::string spellRegister(uint32_t Cell) const;
+  /// Drops the names of the vector registers that the function being printed
+  /// has otherwise than the one before, and how those are held that
+  /// CellNames has now.
   void nameVectors();
   VectorView NamedVectors = 0;
   /// The name of the first part of the vector register whose low bytes

@@ -159,43 +159,44 @@ FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
     : ParameterReader(Image, Registers, Values), Image(Image),
       Registers(Registers), Values(Values), Names(Names) {
   CellNames.resize(Registers.CellCount);
-  for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell) {
-    const uint64_t Offset = Registers.cellOffset(Cell);
-    const unsigned Width = Registers.cellBytes(Cell);
-    const char *Name = Registers.Target->GetRegName
-                           ? Registers.Target->GetRegName(Offset, Width)
-                           : nullptr;
-    std::string &Text = CellNames[Cell];
-    if (Name && *Name && Name[0] != '?')
-      Text = llvm::StringRef(Name).lower();
-    else
-      Text = "reg_" + llvm::utohexstr(Offset, /*LowerCase=*/true);
-  }
+}
+
+std::string FunctionPrinter::spellRegister(uint32_t Cell) const {
+  for (const auto &[Named, Name] : Registers.CellNames)
+    if (Named == Cell)
+      return Name;
+  const TargetRegInfo &Target = *Registers.Target;
+  const uint64_t Offset = Registers.cellOffset(Cell);
+  const unsigned Width = Registers.cellBytes(Cell);
+  const auto NameOf = [&](uint64_t At, unsigned Bytes) {
+    return Target.GetRegName
+               ? Target.GetRegName(At, static_cast<uint16_t>(Bytes))
+               : nullptr;
+  };
   // The cells of a wider register after its first have no name of their
-  // own: name them after the register and their place in it.
-  if (Registers.Target->VecRegCount && Registers.Target->GetRegName)
-    for (unsigned I = 0; I < Registers.Target->VecRegCount; ++I) {
-      const uint64_t Base = Registers.Target->VecRegBase +
-                            uint64_t(I) * Registers.Target->VecRegStride;
-      const char *Name = Registers.Target->GetRegName(Base, PartsNamedAfter);
-      if (!Name)
-        continue;
-      constexpr unsigned PartBytes = sizeof(uint64_t);
-      const unsigned Stride = Registers.Target->VecRegStride;
-      for (unsigned Part = 0; Part * PartBytes < Stride; ++Part) {
-        uint32_t Cell = 0;
-        unsigned Within = 0;
-        // A scalar bank names even its single eight-byte part. A vector
-        // held in one wider cell already has its full architectural name.
-        if (Registers.locate(Base + Part * PartBytes, Cell, Within) &&
-            Within == 0 &&
-            (Stride <= PartBytes || Registers.cellBytes(Cell) < Stride))
-          CellNames[Cell] =
-              llvm::StringRef(Name).lower() + "_" + std::to_string(Part);
-      }
-    }
-  for (const auto &[Cell, Name] : Registers.CellNames)
-    CellNames[Cell] = Name;
+  // own: name them after the register and their place in it. A scalar bank
+  // names even its single eight-byte part. A vector held in one wider cell
+  // has its full architectural name.
+  const uint64_t Stride = Target.VecRegStride;
+  if (!Registers.holdsVector(Cell) && Offset >= Target.VecRegBase &&
+      Offset - Target.VecRegBase < Target.VecRegCount * Stride &&
+      (Stride <= VectorFile::PartBytes || Width < Stride)) {
+    const uint64_t Within = (Offset - Target.VecRegBase) % Stride;
+    if (Within % VectorFile::PartBytes == 0)
+      if (const char *Name = NameOf(Offset - Within, PartsNamedAfter))
+        return llvm::StringRef(Name).lower() + "_" +
+               std::to_string(Within / VectorFile::PartBytes);
+  }
+  if (const char *Name = NameOf(Offset, Width); Name && *Name && Name[0] != '?')
+    return llvm::StringRef(Name).lower();
+  return "reg_" + llvm::utohexstr(Offset, /*LowerCase=*/true);
+}
+
+const std::string &FunctionPrinter::registerName(uint32_t Cell) {
+  std::string &Name = CellNames[Cell];
+  if (Name.empty())
+    Name = spellRegister(Cell);
+  return Name;
 }
 
 void FunctionPrinter::nameVectors() {
@@ -206,15 +207,8 @@ void FunctionPrinter::nameVectors() {
     const uint64_t Offset = File.Begin + uint64_t(R) * File.Stride;
     uint32_t Cell = 0;
     unsigned Within = 0;
-    if (!Registers.locate(Offset, Cell, Within))
-      continue;
-    CellNames[Cell] =
-        Registers.holdsVector(Cell)
-            ? llvm::StringRef(
-                  Registers.Target->GetRegName(
-                      Offset, static_cast<uint16_t>(Registers.cellBytes(Cell))))
-                  .lower()
-            : firstPartName(Cell);
+    if (Registers.locate(Offset, Cell, Within))
+      CellNames[Cell].clear();
   }
   NamedVectors = Registers.heldVectors();
 }
@@ -286,7 +280,7 @@ void FunctionPrinter::cellName(uint32_t Cell) {
       slot(Offset);
       return;
     }
-  Out->append(CellNames[Cell]);
+  Out->append(registerName(Cell));
   if (!Dry && Cell < CellNamed.size())
     CellNamed[Cell] = 1;
 }
@@ -3921,7 +3915,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
         if (Name && *Name && Name[0] != '?')
           Out->append(llvm::StringRef(Name).lower());
         else if (Cell < Registers.CellCount)
-          Out->append(CellNames[Cell]);
+          Out->append(registerName(Cell));
         else
           decimal(Cell - Registers.CellCount);
         Out->append("();\n");
@@ -8488,7 +8482,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     // register it arrives in follows.
     if (llvm::is_contained(llvm::make_first_range(Homes), Cell)) {
       Text.append(" /* ");
-      Text.append(CellNames[Cell]);
+      Text.append(registerName(Cell));
       Text.append(" */");
     }
   };
@@ -8644,7 +8638,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         continue;
       Declarations.append(First ? " " : ", ");
       First = false;
-      Declarations.append(CellNames[Cell]);
+      Declarations.append(registerName(Cell));
     }
     Declarations.append(";\n");
   }
@@ -8652,7 +8646,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Declarations.append("    ");
     typeName(Declarations, Registers.cellBytes(Cell), /*Signed=*/false);
     Declarations.push_back(' ');
-    Declarations.append(CellNames[Cell]);
+    Declarations.append(registerName(Cell));
     Declarations.append(" = ");
     Declarations.append(firstPartName(Cell));
     Declarations.append(";\n");
@@ -8661,7 +8655,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Declarations.append("    ");
     Declarations.append(floatTypeName(CellFloat[Cell]));
     Declarations.push_back(' ');
-    Declarations.append(CellNames[Cell]);
+    Declarations.append(registerName(Cell));
     Declarations.append(";\n");
   }
   for (const auto &[Offset, Bytes, Room] : Declared) {
