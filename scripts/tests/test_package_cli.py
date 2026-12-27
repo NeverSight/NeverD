@@ -488,7 +488,7 @@ class PackageCliTests(unittest.TestCase):
 
     def test_macos_standalone_drops_build_and_desktop_search_paths(self):
         binary = Path("bin/neverd-mcp")
-        stale = ["/Users/builder/project/build/bin",
+        stale = ["/fixture-build/project/bin",
                  "@loader_path/../NeverD.app/Contents/Frameworks"]
         with mock.patch.object(pack, "is_macho", return_value=True), \
                 mock.patch.object(pack, "macho_dependencies", return_value=[]), \
