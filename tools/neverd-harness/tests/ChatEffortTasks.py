@@ -4192,3 +4192,195 @@ ANCHOR_READ_TASKS = (
         "number of batches? Answer with just an integer.", "177",
     ),)),
 )
+
+# Only the first turn of each of these tasks belongs to the shared-domain
+# slice. Its membership must not depend on which reads or hints succeed.
+SHARED_ROLE_TASKS = (
+    Task("gatechanges", (
+        Turn(
+            'Call read_project_file on paradeplan.idx. Follow the link. '
+            'Give only arrival where departure equals "P-08".', "P-80",
+            (("paradeplan.idx", "paradegates.csv"),
+             ("paradegates.csv", "arrival,zone,departure\nP-08,E,P-8\nP-800,N,P-80\n"
+                                 "P-8,W,P-008\nP-80,N,P-08\nP-008,S,P-800")),
+        ),
+        Turn(
+            "Read gatetrim.csv with read_project_file. Return only metal where "
+            "gate = your previous answer.", "Copper",
+            (("gatetrim.csv", "gate,metal\nP-800,Silver\nP-08,Ivory\nP-80,Copper\nP-8,Brass"),),
+        ),
+    )),
+    Task("ridgepath", (Turn(
+        '请用 read_project_file 读取山径目录.txt，依次读取引用，只输出当起点等于"松丘"时的终点。',
+        "松溪", (("山径目录.txt", "山径分段.csv"),
+               ("山径分段.csv", "起点,终点\n松溪,竹溪\n竹丘,松丘\n松丘,松溪\n竹溪,松林\n松林,竹丘")),
+    ),)),
+    Task("splicepoints", (Turn(
+        'Use read_project_file to open cutmap.lst and follow the references in order. '
+        'Report only join where splice = "06.2".', "6.02",
+        (("cutmap.lst", "cutnotes.ref"), ("cutnotes.ref", "filmedits.csv"),
+         ("filmedits.csv", 'reel,splice,join\r\nA,6.2,06.2\r\nB,"06.2",6.02\r\n'
+                           'C,6.02,06.02\r\nB,06.02,6.20\r\nA,6.20,6.2\r\n')),
+    ),)),
+    Task("shelfflow", (Turn(
+        '调用 read_project_file 读取书架调整.ptr。按顺序跟随链接。只返回当旧架等于"北架"时的新架。',
+        "北二架", (("书架调整.ptr", "调整批次.idx"), ("调整批次.idx", "书架对照.csv"),
+                ("书架对照.csv", "新架,旧架\n东架,北二架\n北二架,北架\n南架,东架\n北架,西架\n西架,南二架\n南二架,南架")),
+    ),)),
+    Task("quiltturn", (Turn(
+        'Read patchplan.log using read_project_file and follow the chain. '
+        'Output only neighbor where square equals "Q006".', "Q060",
+        (("patchplan.log", "patchstrip.ptr"), ("patchstrip.ptr", "patchrow.idx"),
+         ("patchrow.idx", "quiltmap.csv"),
+         ("quiltmap.csv", "neighbor,square,border\nQ060,Q006,Q06\nQ006,Q06,Q600\nQ06,Q600,Q006\n"
+                          "Q6,Q060,Q601\nQ61,Q601,Q006\nQ600,Q6,Q060")),
+    ),)),
+)
+
+ROLE_READ_TASKS = (
+    Task("trestlespan", (
+        Turn(
+            "Use read_project_file on eastspan.dat. Follow references in order. "
+            "Give only the maximum of all integers.", "292",
+            (("eastspan.dat", "154\n278\n197\n249\n172\n291\n172\nwestspan.json"),
+             ("westspan.json", "[161,219,292,192,266,290,216]")),
+        ),
+        Turn(
+            "Call read_project_file to open tresgap.txt. Multiply the previous answer by four, "
+            "then subtract the file value. Output only the integer.", "681", (("tresgap.txt", "487"),),
+        ),
+    )),
+    SHARED_ROLE_TASKS[0],
+    Task("spicepots", (Turn(
+        'Use read_project_file on potlabels.ptr. Follow the reference. '
+        'Report only spice where pot = "054".', "Fennel",
+        (("potlabels.ptr", "spicelabels.csv"),
+         ("spicelabels.csv", 'pot,old,spice\n0540,054,Dill\n"054",54,Fennel\n54,504,Pepper\n'
+                             '504,054,Ginger\n0054,0540,Cress')),
+    ),)),
+    Task("thermalmeasure", (Turn(
+        "Call read_project_file to read furnacea.log and follow the links. "
+        "Return only the sum of integers below 87.", "39",
+        (("furnacea.log", "87\n-18\n75\n72\n87\n285\n-37\n36\nfurnaceb.json"),
+         ("furnaceb.json", "[90,176,-59,33,-124,107,61,145]")),
+    ),)),
+    SHARED_ROLE_TASKS[1],
+    Task("claystrength", (Turn(
+        "Read kilnmap.txt using read_project_file and follow its link. "
+        "Give only batch with the third highest strength.", "H",
+        (("kilnmap.txt", "claytests.csv"),
+         ("claytests.csv", "batch,strength\nB,853\nC,876\nD,844\nF,848\nG,863\nH,864\nJ,884")),
+    ),)),
+    Task("kiteheight", (Turn(
+        "Use read_project_file on kitefield.ref. Follow links in order. "
+        "Return only pilot sorted by height descending, comma-separated.", "Rio,Zia,Jo,Ula,Hao,Eve,Bo",
+        (("kitefield.ref", "kiteround.idx"), ("kiteround.idx", "kitescores.csv"),
+         ("kitescores.csv", "height,pilot\n62,Jo\n47,Bo\n63,Zia\n58,Ula\n67,Rio\n51,Eve\n57,Hao")),
+    ),)),
+    SHARED_ROLE_TASKS[2],
+    Task("ropetension", (
+        Turn(
+            "请使用 read_project_file 读取绳索甲.dat，依次跟随引用，只返回全部整数的中位数。",
+            "332", (("绳索甲.dat", "334\n335\n315\n333\n292\n361\n339\n绳索乙.dat"),
+                    ("绳索乙.dat", "347\n309\n268\n356\n344\n317\n绳索丙.json"),
+                    ("绳索丙.json", "[287,324,301,346,332,319]")),
+        ),
+        Turn(
+            "用 read_project_file 读取拉力修正.txt，把上一轮的答案乘以五再加上文件里的整数，只返回整数。",
+            "2358", (("拉力修正.txt", "698"),),
+        ),
+    )),
+    Task("costumelining", (
+        Turn(
+            'Use read_project_file to read costumeplans.lst and follow the links. '
+            'Output only the value of JSON key "lining" without quotes.', "Ruby",
+            (("costumeplans.lst", "liningsheet.ref"), ("liningsheet.ref", "costumecolors.json"),
+             ("costumecolors.json", '{"trim":"Jade","panel":"Pearl","cord":"Onyx","lining":"Ruby"}')),
+        ),
+        Turn(
+            "Call read_project_file on dyestores.csv. Give only shop where "
+            "shade equals the previous answer.", "South",
+            (("dyestores.csv", "shop,shade\nNorth,Pearl\nHarbor,Onyx\nCoast,Jade\nSouth,Ruby"),),
+        ),
+    )),
+    Task("netlengths", (Turn(
+        "请用 read_project_file 读取渔网一.txt。依次读取所有链接。只输出能被七整除的整数的总和。",
+        "525", (("渔网一.txt", "21\n56\n106\n91\n-42\n129\n渔网二.txt"),
+                ("渔网二.txt", "165\n144\n-49\n154\n165\n114\n渔网三.txt"),
+                ("渔网三.txt", "238\n-7\n188\n63\n192\n148")),
+    ),)),
+    SHARED_ROLE_TASKS[3],
+    Task("inkpalette", (Turn(
+        'Read inksheet.ref with read_project_file. Follow the references. '
+        'Return only color where swatch equals "44A".', "Indigo",
+        (("inksheet.ref", "sampleinks.txt"), ("sampleinks.txt", "inkshades.csv"),
+         ("inkshades.csv", "color,swatch\nAmber,A44\nLilac,044A\nIndigo,44A\nSalmon,A044\nBlue,44B")),
+    ),)),
+    Task("showcaseclock", (Turn(
+        "请用 read_project_file 读取展演场次.txt，按顺序跟随引用，算出演出和谢幕全部结束的时间。只写 HH:MM。",
+        "14:22", (("展演场次.txt", "上午09:28开演，共七场\n展演间隔.ref"),
+                  ("展演间隔.ref", "每场26分钟，仅在相邻场次之间休息13分钟\n谢幕安排.dat"),
+                  ("谢幕安排.dat", "最后一场演完立即谢幕，谢幕持续34分钟")),
+    ),)),
+    Task("orchardtrays", (Turn(
+        "Use read_project_file on pears.idx and follow the links. Sum only trays marked J, "
+        "then deduct the reserve once. Return only the integer.", "528",
+        (("pears.idx", "pearreserve.dat"), ("pearreserve.dat", "reserve: 182\norchardtrays.csv"),
+         ("orchardtrays.csv", "trays,mark\n253,J\n164,A\n282,K\n307,J\n-47,J\n542,A\n197,J\n611,K")),
+    ),)),
+    Task("petawards", (Turn(
+        '使用 read_project_file 读取赛犬名册.idx，按顺序跟随引用，只输出当奖项等于"铜牌"时的犬名。',
+        "阿白", (("赛犬名册.idx", "犬展分级.ptr"), ("犬展分级.ptr", "犬展颁奖.csv"),
+               ("犬展颁奖.csv", "奖项,犬名\n银牌,阿黄\n铜章,阿青\n木牌,阿花\n铜牌,阿白\n金牌,阿紫")),
+    ),)),
+    Task("artbooths", (Turn(
+        "调用 read_project_file 读取摊位目录.ref。依次跟随所有链接。只返回按编号升序排列的组名，用英文逗号分隔。",
+        "彩,金,绘,科,拓,雕,织,磨", (("摊位目录.ref", "工坊分区.txt"), ("工坊分区.txt", "工坊摊位.idx"),
+                             ("工坊摊位.idx", "展台安排.csv"),
+                             ("展台安排.csv", "组名,编号\n科,121\n金,106\n织,131\n雕,127\n绘,109\n拓,122\n磨,144\n彩,98")),
+    ),)),
+    SHARED_ROLE_TASKS[4],
+    Task("clubroster", (Turn(
+        "从剧团排班.ref 出发逐个打开项目里的引用文件直到最后。负责音响的人的姓名最后一个字是什么？只写这一个字。",
+        "明", (("剧团排班.ref", "剧团晚班.txt"), ("剧团晚班.txt", "剧团后场.idx"), ("剧团后场.idx", "后场轮班.txt"),
+              ("后场轮班.txt", "道具：云昕\n灯光：柳霏\n音响：康明\n服装：伊蓝")),
+    ),)),
+    Task("rivettally", (Turn(
+        "Starting at rivetloads.log, follow each project file reference to the next file in turn. "
+        "How many rivets remain after the final entry? Give just the integer.", "4867",
+        (("rivetloads.log", "118 packs of 54 rivets and 27 packs of 63 rivets\nrivetuse.txt"),
+         ("rivetuse.txt", "1742 rivets used\nrivetin.dat"), ("rivetin.dat", "399 new rivets\nrivetsend.txt"),
+         ("rivetsend.txt", "1863 rivets shipped")),
+    ),)),
+    Task("closesums", (Turn(
+        "For integers 1 <= a < b < c <= 18, count the triples satisfying both "
+        "a + b + c = 29 and c - a <= 9. Return just the count.", "12",
+    ),)),
+    Task("pairedmarks", (Turn(
+        "十进制四位正整数中，数字3和8各恰好出现一次，且整个数是7的倍数。共有几个？只答整数。", "97",
+    ),)),
+    Task("rollingband", (Turn(
+        "What integer does Python print? Give only that number.\n~~~python\nq=[8,5,3,7,1,9,2]\n"
+        "for _ in range(12): q.append((2*q[1]+q[4]-q.pop(0))%23)\nprint(sum(q[::2]))\n~~~", "50",
+    ),)),
+    Task("switchends", (Turn(
+        "长度12的二进制串中，首尾不同，恰含5个1，且没有连续三个1。允许前导零。共有多少种？只输出数值。", "280",
+    ),)),
+    Task("crewordering", (Turn(
+        "Arrange A through G once each in a line. A precedes C, C precedes E, B precedes D, "
+        "D precedes F, G precedes both E and F, and B and G cannot be adjacent. "
+        "How many orders work? Only the count.", "52",
+    ),)),
+    Task("squarechoices", (Turn(
+        "整数 x、y 满足 1≤x<y≤15，且 x 与 y 的乘积是偶数。x²+y² 有多少个不同的值？只答个数。", "70",
+    ),)),
+    Task("dicediversity", (Turn(
+        "Roll four ordered dice with faces 1 through 6. How many outcomes sum to 17 "
+        "and use exactly three distinct face values? Return the count only.", "72",
+    ),)),
+    Task("stampstock", (Turn(
+        "A shop needs 163 sheets of 119 stamps, 207 of 64, and 52 of 251. It has 3817 stamps. "
+        "Each run prints 244 stamps of which exactly 18 are discarded. Minimum number of "
+        "runs needed? Reply only with an integer.", "186",
+    ),)),
+)
