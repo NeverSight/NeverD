@@ -1,10 +1,10 @@
-//===- HarnessMemoryController.cpp - Memory preferences and idle scheduling -===//
+//===- HarnessMemoryController.cpp - Memory feedback and scheduling ------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
-#include "HarnessController.h"
 #include "Config.h"
+#include "HarnessController.h"
 #include "project/MemoryStore.h"
 
 namespace neverd::harness {
@@ -31,7 +31,7 @@ bool HarnessController::updateMemorySettings(bool use, bool generate) {
   return true;
 }
 bool HarnessController::editMemory(const QString &objectId, const QString &id,
-                                 const QString &text) {
+                                   const QString &text) {
   const auto *project = findProject(ActiveId);
   if (!project)
     return false;
@@ -45,7 +45,8 @@ bool HarnessController::editMemory(const QString &objectId, const QString &id,
   refreshMemory();
   return true;
 }
-bool HarnessController::forgetMemory(const QString &objectId, const QString &id) {
+bool HarnessController::forgetMemory(const QString &objectId,
+                                     const QString &id) {
   const auto *project = findProject(ActiveId);
   if (!project)
     return false;
@@ -59,7 +60,8 @@ bool HarnessController::forgetMemory(const QString &objectId, const QString &id)
   return true;
 }
 void HarnessController::queueMemory(const QString &projectId,
-                                  const QJsonObject &source) {
+                                    const QJsonObject &source,
+                                    const QJsonObject &reads) {
   if (!GenerateMemory)
     return;
   const auto *project = findProject(projectId);
@@ -69,6 +71,8 @@ void HarnessController::queueMemory(const QString &projectId,
   if (!MemoryLearner::enqueue(*project, source, CachedKey, error))
     MemoryStatus =
         tr("Cannot save memory for later organization: %1").arg(error);
+  else if (!MemoryStore::commitReads(*project, reads, error))
+    MemoryStatus = error;
   else
     MemoryStatus = tr("Analysis record saved. Memory will be organized when "
                       "idle.");

@@ -1,4 +1,4 @@
-//===- MemoryStore.h - Scoped durable Harness memories ------------*- C++ -*-===//
+//===- MemoryStore.h - Scoped durable Harness memories ----------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -36,13 +36,19 @@ public:
                           QString &error);
   static bool sourceApplied(const Project &project, const QJsonObject &source,
                             bool &applied, QString &error);
+  // An exact read is a relevance signal, not evidence. Track the revision
+  // opened per notebook and ID, once per completed run.
+  static void noteRead(QJsonObject &reads, const QJsonObject &record);
+  static bool commitReads(const Project &project, const QJsonObject &reads,
+                          QString &error);
   static bool collect(const Project &project, const QString &objectId,
                       const QJsonArray &shared, QJsonArray &records,
                       QString &error);
+  // Search full active notes; return a bounded index, not source packets.
   static QJsonArray search(const QJsonArray &records, const QString &query,
-                           qsizetype characterBudget);
+                           qsizetype byteBudget);
   static QString recall(const QJsonArray &records, const QString &query,
-                        qsizetype characterBudget);
+                        qsizetype byteBudget);
   static QString redact(QString text, const QString &credential = {});
   static QString sourceDirectory(const Project &project);
 };

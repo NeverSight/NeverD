@@ -697,6 +697,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ReviewAllGaps = options.ReviewAllGaps;
   GenerateMemory = options.GenerateMemory && Access == ToolAccess::Full;
   MemoryEvidence = {};
+  MemoryReads = {};
   for (auto *loop : Nodes)
     loop->deleteLater();
   Nodes.clear();
@@ -977,7 +978,7 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
           for (const auto &value : MemoryEvidence)
             if (objectId.isEmpty() || value.toObject()["objectId"] == objectId)
               evidence.append(value);
-          emit memorySource(QJsonObject{
+          const QJsonObject source{
               {"version", 1},
               {"projectId", ProjectValue.Id},
               {"objectId", objectId},
@@ -992,7 +993,10 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
                MemoryStore::redact(
                    objectId.isEmpty() ? UserPrompt : loop->requestText(), Key)},
               {"answer", MemoryStore::redact(answer, Key)},
-              {"evidence", evidence}});
+              {"evidence", evidence}};
+          // Only a successful root can credit the notes opened by this run.
+          emit memorySource(source,
+                            objectId.isEmpty() ? MemoryReads : QJsonObject{});
         });
   // Replace the role, not the operating contract. Trust, access, side-chat
   // isolation, goals and tool restrictions still come from this run. Insert
@@ -1180,7 +1184,7 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
                              SharedMemory, records, issue)
             ? MemoryStore::recall(
                   records, prompt,
-                  qMin<qint64>(kMemoryRecallCharacters,
+                  qMin<qint64>(kMemoryRecallBytes,
                                (Profile.ContextTokens - Profile.OutputTokens) /
                                    4))
             : "\nHistorical memory is temporarily unavailable: " + issue;
@@ -1443,8 +1447,8 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
   if (UseMemory) {
     const QString scope = object ? object->Id : SelectedId;
     add("search_memory",
-        "Search relevant project/object memories. Historical "
-        "leads only; validate current binary/ND state before relying on them.",
+        "Search project/object memories for matching excerpts and IDs. Use "
+        "read_memory for details. Historical leads only; verify current state.",
         {param("query", "Question, API, address or research topic")},
         [this, scope](Call call) {
           QJsonArray records;
@@ -1455,7 +1459,7 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           else
             reply(call, {{"records", MemoryStore::search(
                                          records, argument(this, call, "query"),
-                                         model_limits::kMaxToolTextCharacters)},
+                                         kMemoryRecallBytes)},
                          {"historical", true}});
         });
     add("read_memory",
@@ -1471,8 +1475,11 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
             reply(call, {{"error", issue}});
             return;
           }
+          const auto id = argument(this, call, "id");
           for (const auto &entry : records)
-            if (entry.toObject()["id"] == argument(this, call, "id")) {
+            if (entry.toObject()["id"] == id) {
+              if (GenerateMemory)
+                MemoryStore::noteRead(MemoryReads, entry.toObject());
               reply(call, {{"record", entry}, {"historical", true}});
               return;
             }

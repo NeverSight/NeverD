@@ -2989,13 +2989,29 @@ ignored; different text under the same topic key is marked **Conflict needs conf
 excluded from automatic recall until the user edits/confirms a version. The
 other versions remain visible as superseded notes.
 
-At task start, deterministic lexical/API/CJK matching injects a small relevant
-index, rather than entire conversation histories. `search_memory` retrieves
-matching records and `read_memory` returns a selected note with its attribution.
-Project decisions are available within that project; object notes are restricted
-by object identity, with optional same-hash shared notes. This first version
-does not use embeddings, semantic similarity deduplication or automatic proof
-of contradictions under different topic keys.
+Harness searches the **whole note** before choosing a short excerpt. For example,
+asking about `GetMessageW` can surface a call site at the end of a long note,
+even when the API name touches Chinese text. The initial memory block fits
+within 6,000 UTF-8 bytes including instructions and JSON. Standing preferences
+can fill space left after matches. A targeted `search_memory` returns only matches;
+`read_memory` opens a note by ID with its original quote and evidence identities
+when available. These are historical leads, not fresh ND evidence. Project
+decisions stay in that project; object notes require the matching object or
+opt-in sharing for identical bytes.
+
+If recall and generation are both on, opening the same ID repeatedly during
+a successful run counts once. Among equally relevant hits, Harness prefers
+notes opened more often, then more recently. A preview or search alone earns
+no credit. Popularity cannot make an unrelated note match or establish its
+truth. The counts and timestamps stay in the local notebook, outside model
+requests, shared records and exports. Editing or forgetting a note clears
+its ranking history. No extra model call is made.
+
+Idle organization uses the same search to find active notes related to the
+completed exchange. It receives whole index rows, not the foreground prompt
+or a transcript. Under context pressure it drops lower-ranked rows before
+shortening the source. There are no embeddings, semantic deduplication or
+automatic contradiction checks across different topic keys.
 
 Open the **Memory** sidebar to inspect project/object notes, view source quotes and
 ND evidence, add/edit/confirm or forget notes, import/export object notes and
@@ -3006,11 +3022,14 @@ source packets are diagnostic history, not deleted by forgetting a note.
 Credentials are redacted before completed exchanges enter memory storage; never
 intentionally put secrets into notes or exports. Review an export before sharing.
 
-The background-extraction and independent use/generation controls follow the
+The background extractor and separate read/write controls follow the
 documented [Codex memory behavior](https://learn.chatgpt.com/docs/customization/memories).
-This is an independent implementation using the existing NeverD model client,
-project persistence and evidence store; it does not read Codex private memories
-or copy a Codex runtime/storage format.
+Like the [Codex read path](https://github.com/openai/codex/tree/60f833706f78dd3b923817d27484e6c6b1d79684/codex-rs/ext/memories),
+Harness separates the small index from its sources. Where
+[Codex](https://github.com/openai/codex/blob/60f833706f78dd3b923817d27484e6c6b1d79684/codex-rs/core/src/stream_events_utils.rs#L215-L227)
+tracks citations to source threads for later consolidation, Harness counts
+observed note opens only to break retrieval ties. It uses its own model
+client, project persistence and evidence store, not Codex files or services.
 
 **Global sharing** defaults off. Enabling it builds an index of objects in
 successfully bound projects and displays matching memories from other projects

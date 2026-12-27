@@ -446,7 +446,8 @@ private:
   void removeCredential(const QString &id);
   bool writeCatalog(QString &error);
   void readMemoryViews();
-  void queueMemory(const QString &projectId, const QJsonObject &source);
+  void queueMemory(const QString &projectId, const QJsonObject &source,
+                   const QJsonObject &reads);
   void scheduleMemory();
   void drainMemory();
   void foregroundStarted();

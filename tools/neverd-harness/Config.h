@@ -158,9 +158,12 @@ inline constexpr int kGoalStallRounds = 3;
 inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;
 // Memory maintenance waits for an idle interaction, outside foreground work.
 inline constexpr int kMemoryIdleDelayMs = 15000;
-// Retrieval is a compact index. Complete records are fetched with read_memory.
-inline constexpr int kMemoryRecallCharacters = 6000;
+// UTF-8 byte cap on the initial memory block and on a compact search index.
+// Only read_memory expands individual records with their source attribution.
+inline constexpr int kMemoryRecallBytes = 6000;
 inline constexpr int kMemoryIndexExcerptCharacters = 240;
+// One hit in a topic key/title outweighs a few incidental body matches.
+inline constexpr int kMemoryTitleMatchWeight = 4;
 // Bound the extraction input to one completed exchange, never a full session.
 inline constexpr int kMemorySourceCharacters = 24000;
 // Memory text replaces the configured API key only when it is at least this
