@@ -22,6 +22,7 @@
 #include "neverd/lift/X86/X86Lifter.h"
 
 #include <algorithm>
+#include <optional>
 
 #define DEBUG_TYPE "neverd-lift-x86"
 
@@ -29,38 +30,70 @@ namespace neverd {
 
 namespace {
 
+/// A compare of packed integers into an opmask register.
 struct EvexPackedCompareSpec {
+  uint8_t Map = 0;
   uint8_t Opcode = 0;
   uint16_t ElementSize = 0;
   bool W = false;
   bool Signed = false;
+  /// What it compares for, in the numbers of the immediate the others take
+  /// it from.
+  std::optional<uint8_t> Predicate;
 };
+
+constexpr uint8_t kCompareEqual = 0;
+constexpr uint8_t kCompareGreater = 6;
 
 bool getEvexPackedCompareSpec(unsigned InsnId, EvexPackedCompareSpec &Spec) {
   switch (InsnId) {
   case X86_INS_VPCMPB:
-    Spec = {0x3f, 1, false, true};
+    Spec = {3, 0x3f, 1, false, true, std::nullopt};
     return true;
   case X86_INS_VPCMPUB:
-    Spec = {0x3e, 1, false, false};
+    Spec = {3, 0x3e, 1, false, false, std::nullopt};
     return true;
   case X86_INS_VPCMPW:
-    Spec = {0x3f, 2, true, true};
+    Spec = {3, 0x3f, 2, true, true, std::nullopt};
     return true;
   case X86_INS_VPCMPUW:
-    Spec = {0x3e, 2, true, false};
+    Spec = {3, 0x3e, 2, true, false, std::nullopt};
     return true;
   case X86_INS_VPCMPD:
-    Spec = {0x1f, 4, false, true};
+    Spec = {3, 0x1f, 4, false, true, std::nullopt};
     return true;
   case X86_INS_VPCMPUD:
-    Spec = {0x1e, 4, false, false};
+    Spec = {3, 0x1e, 4, false, false, std::nullopt};
     return true;
   case X86_INS_VPCMPQ:
-    Spec = {0x1f, 8, true, true};
+    Spec = {3, 0x1f, 8, true, true, std::nullopt};
     return true;
   case X86_INS_VPCMPUQ:
-    Spec = {0x1e, 8, true, false};
+    Spec = {3, 0x1e, 8, true, false, std::nullopt};
+    return true;
+  case X86_INS_VPCMPEQB:
+    Spec = {1, 0x74, 1, false, true, kCompareEqual};
+    return true;
+  case X86_INS_VPCMPEQW:
+    Spec = {1, 0x75, 2, false, true, kCompareEqual};
+    return true;
+  case X86_INS_VPCMPEQD:
+    Spec = {1, 0x76, 4, false, true, kCompareEqual};
+    return true;
+  case X86_INS_VPCMPEQQ:
+    Spec = {2, 0x29, 8, true, true, kCompareEqual};
+    return true;
+  case X86_INS_VPCMPGTB:
+    Spec = {1, 0x64, 1, false, true, kCompareGreater};
+    return true;
+  case X86_INS_VPCMPGTW:
+    Spec = {1, 0x65, 2, false, true, kCompareGreater};
+    return true;
+  case X86_INS_VPCMPGTD:
+    Spec = {1, 0x66, 4, false, true, kCompareGreater};
+    return true;
+  case X86_INS_VPCMPGTQ:
+    Spec = {2, 0x37, 8, true, true, kCompareGreater};
     return true;
   default:
     return false;
@@ -315,6 +348,205 @@ bool liftEvexFPCompare(X86Lifter &L, X86Lifter::LiftState &S,
   return true;
 }
 
+/// AVX-512 packed integer compare into an opmask. Validate the complete EVEX
+/// shape before emitting IR: the writemask controls both destination bits and
+/// memory fault suppression, while a broadcast source performs at most one
+/// scalar access when any selected lane is active.
+bool liftEvexPackedCompare(X86Lifter &L, X86Lifter::LiftState &S,
+                           const cs_insn *Insn, const cs_x86 &X86) {
+  EvexPackedCompareSpec Spec;
+  if (!getEvexPackedCompareSpec(Insn->id, Spec))
+    return false;
+
+  const bool HasWriteMask =
+      X86.op_count >= 4 && isX86OpmaskOperand(X86.operands[1]);
+  const unsigned BaseOperandCount = HasWriteMask ? 4 : 3;
+  const bool HasImmediate = !Spec.Predicate &&
+                            X86.op_count == BaseOperandCount + 1 &&
+                            X86.operands[X86.op_count - 1].type == X86_OP_IMM;
+  if ((X86.op_count != BaseOperandCount && !HasImmediate) || X86.avx_sae ||
+      X86.avx_rm != X86_AVX_RM_INVALID)
+    return false;
+
+  CanonicalEvexEncodingInfo Encoding;
+  const uint8_t Tail = Spec.Predicate ? 0 : 1;
+  // The width of a byte or a word is in the opcode of a compare without an
+  // immediate, which leaves W open.
+  const uint8_t Form = Spec.Predicate && Spec.ElementSize < 4 ? 0x07 : 0x87;
+  if (!parseCanonicalEvexEncodingInfo(Insn, X86, L.targetArch(), Encoding) ||
+      (Encoding.P0 & 0x07) != Spec.Map || (Encoding.P0 & 0x90) != 0x90 ||
+      ((Encoding.P1 | 0x04) & Form) != ((Spec.W ? 0x85 : 0x05) & Form) ||
+      Encoding.Opcode != Spec.Opcode ||
+      X86.encoding.imm_offset != (Tail ? Insn->size - 1 : 0) ||
+      X86.encoding.imm_size != Tail || (Encoding.P2 & 0x80) != 0)
+    return false;
+
+  unsigned Predicate = 8;
+  if (Spec.Predicate) {
+    Predicate = *Spec.Predicate;
+  } else {
+    const uint8_t RawImmediate = Insn->bytes[Insn->size - 1];
+    if (X86.avx_cc >= X86_AVX_CC_EQ && X86.avx_cc <= X86_AVX_CC_ORD)
+      Predicate = static_cast<unsigned>(X86.avx_cc - X86_AVX_CC_EQ);
+    else if (X86.avx_cc != X86_AVX_CC_INVALID)
+      return false;
+    if (HasImmediate) {
+      const cs_x86_op &Immediate = X86.operands[X86.op_count - 1];
+      if (Immediate.size != 1 ||
+          static_cast<uint8_t>(Immediate.imm) != RawImmediate)
+        return false;
+      const unsigned ImmediatePredicate = RawImmediate & 7;
+      if (Predicate != 8 && Predicate != ImmediatePredicate)
+        return false;
+      Predicate = ImmediatePredicate;
+    }
+    if (Predicate >= 8 || (RawImmediate & 7) != Predicate)
+      return false;
+  }
+
+  const cs_x86_op &DstOp = X86.operands[0];
+  const cs_x86_op &AOp = X86.operands[HasWriteMask ? 2 : 1];
+  const cs_x86_op &BOp = X86.operands[HasWriteMask ? 3 : 2];
+  const uint8_t EncodedLength = Encoding.P2 & 0x60;
+  if (EncodedLength == 0x60)
+    return false;
+  const uint16_t VectorSize = EncodedLength == 0      ? 16
+                              : EncodedLength == 0x20 ? 32
+                                                      : 64;
+  const bool MemoryForm = BOp.type == X86_OP_MEM;
+  const bool Broadcast = (Encoding.P2 & 0x10) != 0;
+  if (!isX86OpmaskOperand(DstOp) || !isVectorRegisterOfSize(AOp, VectorSize) ||
+      ((Encoding.ModRM >> 3) & 7) !=
+          static_cast<unsigned>(DstOp.reg - X86_REG_K0) ||
+      Encoding.vvvvIndex() != vectorRegisterIndex(AOp))
+    return false;
+
+  if (MemoryForm) {
+    if ((Encoding.ModRM & 0xc0) == 0xc0 ||
+        (Broadcast && Spec.ElementSize < 4) ||
+        BOp.size != (Broadcast ? Spec.ElementSize : VectorSize) ||
+        !validateCanonicalEvexMemoryTail(
+            Insn, X86, Encoding, BOp, Broadcast ? Spec.ElementSize : VectorSize,
+            Tail))
+      return false;
+  } else if (!isVectorRegisterOfSize(BOp, VectorSize) || Broadcast ||
+             Encoding.rmIndex() != vectorRegisterIndex(BOp) ||
+             !validateCanonicalEvexRegisterTail(Insn, X86, Encoding, Tail)) {
+    return false;
+  }
+
+  const unsigned Lanes = VectorSize / Spec.ElementSize;
+  const uint16_t MaskSize = static_cast<uint16_t>((Lanes + 7) / 8);
+  if (DstOp.size != MaskSize ||
+      (HasWriteMask && X86.operands[1].size != MaskSize))
+    return false;
+
+  const uint8_t EncodedMask = Encoding.P2 & 7;
+  if (HasWriteMask) {
+    const cs_x86_op &Mask = X86.operands[1];
+    if (!isX86OpmaskOperand(Mask) || Mask.reg == X86_REG_K0 ||
+        EncodedMask != static_cast<uint8_t>(Mask.reg - X86_REG_K0))
+      return false;
+  } else if (EncodedMask != 0) {
+    return false;
+  }
+
+  const x86_avx_bcast ExpectedBroadcast =
+      Broadcast ? broadcastForLaneCount(Lanes) : X86_AVX_BCAST_INVALID;
+  if (BOp.avx_bcast != ExpectedBroadcast)
+    return false;
+  for (uint8_t Index = 0; Index < X86.op_count; ++Index) {
+    const cs_x86_op &Operand = X86.operands[Index];
+    if (&Operand != &BOp && Operand.avx_bcast != X86_AVX_BCAST_INVALID)
+      return false;
+    if (Operand.avx_zero_opmask)
+      return false;
+  }
+
+  const RegInfo DestinationInfo =
+      mapCapstoneReg(static_cast<x86_reg>(DstOp.reg));
+  if (DestinationInfo.Size != 8)
+    return false;
+  const NdVar Dst = NdVar::reg(DestinationInfo.Offset, DestinationInfo.Size);
+  NdVar A = L.operandRead(S, AOp);
+  NdVar ActiveMask = NdVar::cst(
+      Lanes == 64 ? UINT64_MAX : ((UINT64_C(1) << Lanes) - 1), MaskSize);
+  if (HasWriteMask)
+    ActiveMask = L.operandRead(S, X86.operands[1]);
+  NdVar B = MemoryForm
+                ? emitEvexMaskedMemoryLoad(
+                      S, BOp, ActiveMask, VectorSize, Spec.ElementSize,
+                      Broadcast ? Spec.ElementSize : VectorSize, Broadcast)
+                : L.operandRead(S, BOp);
+  if (A.Size != VectorSize || B.Size != VectorSize ||
+      ActiveMask.Size != MaskSize)
+    return false;
+
+  NdVar Packed = NdVar::cst(0, MaskSize);
+  for (unsigned Lane = 0; Lane < Lanes; ++Lane) {
+    NdVar LaneA = S.makeTemp(Spec.ElementSize);
+    NdVar LaneB = S.makeTemp(Spec.ElementSize);
+    S.emit(NdOp::SUBBYTES, LaneA, {A, NdVar::cst(Lane * Spec.ElementSize, 4)});
+    S.emit(NdOp::SUBBYTES, LaneB, {B, NdVar::cst(Lane * Spec.ElementSize, 4)});
+    NdVar Matches = S.makeTemp(1);
+    switch (Predicate) {
+    case 0: // EQ
+      S.emit(NdOp::INT_EQUAL, Matches, {LaneA, LaneB});
+      break;
+    case 1: // LT
+      S.emit(Spec.Signed ? NdOp::INT_SLESS : NdOp::INT_LESS, Matches,
+             {LaneA, LaneB});
+      break;
+    case 2: // LE
+      S.emit(Spec.Signed ? NdOp::INT_SLESSEQUAL : NdOp::INT_LESSEQUAL, Matches,
+             {LaneA, LaneB});
+      break;
+    case 3: // FALSE
+      S.emit(NdOp::COPY, Matches, {NdVar::cst(0, 1)});
+      break;
+    case 4: // NEQ
+      S.emit(NdOp::INT_NOTEQUAL, Matches, {LaneA, LaneB});
+      break;
+    case 5: // NLT
+      S.emit(Spec.Signed ? NdOp::INT_SLESSEQUAL : NdOp::INT_LESSEQUAL, Matches,
+             {LaneB, LaneA});
+      break;
+    case 6: // NLE
+      S.emit(Spec.Signed ? NdOp::INT_SLESS : NdOp::INT_LESS, Matches,
+             {LaneB, LaneA});
+      break;
+    case 7: // TRUE
+      S.emit(NdOp::COPY, Matches, {NdVar::cst(1, 1)});
+      break;
+    default:
+      return false;
+    }
+    NdVar Bit = S.makeTemp(MaskSize);
+    S.emit(NdOp::INT_ZEXT, Bit, {Matches});
+    if (Lane != 0) {
+      NdVar Shifted = S.makeTemp(MaskSize);
+      S.emit(NdOp::INT_LEFT, Shifted, {Bit, NdVar::cst(Lane, MaskSize)});
+      Bit = Shifted;
+    }
+    NdVar Next = S.makeTemp(MaskSize);
+    S.emit(NdOp::INT_OR, Next, {Packed, Bit});
+    Packed = Next;
+  }
+  if (HasWriteMask) {
+    NdVar Masked = S.makeTemp(MaskSize);
+    S.emit(NdOp::INT_AND, Masked, {Packed, ActiveMask});
+    Packed = Masked;
+  }
+  if (Packed.Size == Dst.Size) {
+    S.emit(NdOp::COPY, Dst, {Packed});
+  } else {
+    NdVar Cleared = S.makeTemp(Dst.Size);
+    S.emit(NdOp::INT_ZEXT, Cleared, {Packed});
+    S.emit(NdOp::COPY, Dst, {Cleared});
+  }
+  return true;
+}
+
 } // namespace
 
 bool liftSIMDCompare(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
@@ -329,6 +561,8 @@ bool liftSIMDCompare(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
   case X86_INS_VPCMPEQQ: {
     if (X86.op_count < 3)
       break;
+    if (isX86OpmaskOperand(X86.operands[0]))
+      return liftEvexPackedCompare(L, S, Insn, X86);
     NdVar Dst = L.operandWrite(X86.operands[0]);
     NdVar A = L.operandRead(S, X86.operands[1]);
     NdVar B = L.operandRead(S, X86.operands[2]);
@@ -541,10 +775,7 @@ bool liftSIMDCompare(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
         L, S, Insn, X86, InsnId == X86_INS_VCMPPD || InsnId == X86_INS_VCMPSD,
         InsnId == X86_INS_VCMPSS || InsnId == X86_INS_VCMPSD, true);
 
-  // AVX-512 packed integer compare into an opmask. Validate the complete EVEX
-  // shape before emitting IR: the writemask controls both destination bits and
-  // memory fault suppression, while a broadcast source performs at most one
-  // scalar access when any selected lane is active.
+  // AVX-512 packed integer compare into an opmask.
   case X86_INS_VPCMP:
     return false;
   case X86_INS_VPCMPB:
@@ -554,193 +785,8 @@ bool liftSIMDCompare(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
   case X86_INS_VPCMPUD:
   case X86_INS_VPCMPUQ:
   case X86_INS_VPCMPW:
-  case X86_INS_VPCMPUW: {
-    EvexPackedCompareSpec Spec;
-    if (!getEvexPackedCompareSpec(InsnId, Spec))
-      return false;
-
-    const bool HasWriteMask =
-        X86.op_count >= 4 && isX86OpmaskOperand(X86.operands[1]);
-    const unsigned BaseOperandCount = HasWriteMask ? 4 : 3;
-    const bool HasImmediate = X86.op_count == BaseOperandCount + 1 &&
-                              X86.operands[X86.op_count - 1].type == X86_OP_IMM;
-    if ((X86.op_count != BaseOperandCount && !HasImmediate) || X86.avx_sae ||
-        X86.avx_rm != X86_AVX_RM_INVALID)
-      return false;
-
-    CanonicalEvexEncodingInfo Encoding;
-    if (!parseCanonicalEvexEncodingInfo(Insn, X86, L.targetArch(), Encoding) ||
-        (Encoding.P0 & 0x07) != 0x03 || (Encoding.P0 & 0x90) != 0x90 ||
-        ((Encoding.P1 | 0x04) & 0x87) != (Spec.W ? 0x85 : 0x05) ||
-        Encoding.Opcode != Spec.Opcode ||
-        X86.encoding.imm_offset != Insn->size - 1 ||
-        X86.encoding.imm_size != 1 || (Encoding.P2 & 0x80) != 0)
-      return false;
-
-    const uint8_t RawImmediate = Insn->bytes[Insn->size - 1];
-    unsigned Predicate = 8;
-    if (X86.avx_cc >= X86_AVX_CC_EQ && X86.avx_cc <= X86_AVX_CC_ORD)
-      Predicate = static_cast<unsigned>(X86.avx_cc - X86_AVX_CC_EQ);
-    else if (X86.avx_cc != X86_AVX_CC_INVALID)
-      return false;
-    if (HasImmediate) {
-      const cs_x86_op &Immediate = X86.operands[X86.op_count - 1];
-      if (Immediate.size != 1 ||
-          static_cast<uint8_t>(Immediate.imm) != RawImmediate)
-        return false;
-      const unsigned ImmediatePredicate = RawImmediate & 7;
-      if (Predicate != 8 && Predicate != ImmediatePredicate)
-        return false;
-      Predicate = ImmediatePredicate;
-    }
-    if (Predicate >= 8 || (RawImmediate & 7) != Predicate)
-      return false;
-
-    const cs_x86_op &DstOp = X86.operands[0];
-    const cs_x86_op &AOp = X86.operands[HasWriteMask ? 2 : 1];
-    const cs_x86_op &BOp = X86.operands[HasWriteMask ? 3 : 2];
-    const uint8_t EncodedLength = Encoding.P2 & 0x60;
-    if (EncodedLength == 0x60)
-      return false;
-    const uint16_t VectorSize = EncodedLength == 0      ? 16
-                                : EncodedLength == 0x20 ? 32
-                                                        : 64;
-    const bool MemoryForm = BOp.type == X86_OP_MEM;
-    const bool Broadcast = (Encoding.P2 & 0x10) != 0;
-    if (!isX86OpmaskOperand(DstOp) ||
-        !isVectorRegisterOfSize(AOp, VectorSize) ||
-        ((Encoding.ModRM >> 3) & 7) !=
-            static_cast<unsigned>(DstOp.reg - X86_REG_K0) ||
-        Encoding.vvvvIndex() != vectorRegisterIndex(AOp))
-      return false;
-
-    if (MemoryForm) {
-      if ((Encoding.ModRM & 0xc0) == 0xc0 ||
-          (Broadcast && Spec.ElementSize < 4) ||
-          BOp.size != (Broadcast ? Spec.ElementSize : VectorSize) ||
-          !validateCanonicalEvexMemoryTail(
-              Insn, X86, Encoding, BOp,
-              Broadcast ? Spec.ElementSize : VectorSize, 1))
-        return false;
-    } else if (!isVectorRegisterOfSize(BOp, VectorSize) || Broadcast ||
-               Encoding.rmIndex() != vectorRegisterIndex(BOp) ||
-               !validateCanonicalEvexRegisterTail(Insn, X86, Encoding, 1)) {
-      return false;
-    }
-
-    const unsigned Lanes = VectorSize / Spec.ElementSize;
-    const uint16_t MaskSize = static_cast<uint16_t>((Lanes + 7) / 8);
-    if (DstOp.size != MaskSize ||
-        (HasWriteMask && X86.operands[1].size != MaskSize))
-      return false;
-
-    const uint8_t EncodedMask = Encoding.P2 & 7;
-    if (HasWriteMask) {
-      const cs_x86_op &Mask = X86.operands[1];
-      if (!isX86OpmaskOperand(Mask) || Mask.reg == X86_REG_K0 ||
-          EncodedMask != static_cast<uint8_t>(Mask.reg - X86_REG_K0))
-        return false;
-    } else if (EncodedMask != 0) {
-      return false;
-    }
-
-    const x86_avx_bcast ExpectedBroadcast =
-        Broadcast ? broadcastForLaneCount(Lanes) : X86_AVX_BCAST_INVALID;
-    if (BOp.avx_bcast != ExpectedBroadcast)
-      return false;
-    for (uint8_t Index = 0; Index < X86.op_count; ++Index) {
-      const cs_x86_op &Operand = X86.operands[Index];
-      if (&Operand != &BOp && Operand.avx_bcast != X86_AVX_BCAST_INVALID)
-        return false;
-      if (Operand.avx_zero_opmask)
-        return false;
-    }
-
-    const RegInfo DestinationInfo =
-        mapCapstoneReg(static_cast<x86_reg>(DstOp.reg));
-    if (DestinationInfo.Size != 8)
-      return false;
-    const NdVar Dst = NdVar::reg(DestinationInfo.Offset, DestinationInfo.Size);
-    NdVar A = L.operandRead(S, AOp);
-    NdVar ActiveMask = NdVar::cst(
-        Lanes == 64 ? UINT64_MAX : ((UINT64_C(1) << Lanes) - 1), MaskSize);
-    if (HasWriteMask)
-      ActiveMask = L.operandRead(S, X86.operands[1]);
-    NdVar B = MemoryForm
-                  ? emitEvexMaskedMemoryLoad(
-                        S, BOp, ActiveMask, VectorSize, Spec.ElementSize,
-                        Broadcast ? Spec.ElementSize : VectorSize, Broadcast)
-                  : L.operandRead(S, BOp);
-    if (A.Size != VectorSize || B.Size != VectorSize ||
-        ActiveMask.Size != MaskSize)
-      return false;
-
-    NdVar Packed = NdVar::cst(0, MaskSize);
-    for (unsigned Lane = 0; Lane < Lanes; ++Lane) {
-      NdVar LaneA = S.makeTemp(Spec.ElementSize);
-      NdVar LaneB = S.makeTemp(Spec.ElementSize);
-      S.emit(NdOp::SUBBYTES, LaneA,
-             {A, NdVar::cst(Lane * Spec.ElementSize, 4)});
-      S.emit(NdOp::SUBBYTES, LaneB,
-             {B, NdVar::cst(Lane * Spec.ElementSize, 4)});
-      NdVar Matches = S.makeTemp(1);
-      switch (Predicate) {
-      case 0: // EQ
-        S.emit(NdOp::INT_EQUAL, Matches, {LaneA, LaneB});
-        break;
-      case 1: // LT
-        S.emit(Spec.Signed ? NdOp::INT_SLESS : NdOp::INT_LESS, Matches,
-               {LaneA, LaneB});
-        break;
-      case 2: // LE
-        S.emit(Spec.Signed ? NdOp::INT_SLESSEQUAL : NdOp::INT_LESSEQUAL,
-               Matches, {LaneA, LaneB});
-        break;
-      case 3: // FALSE
-        S.emit(NdOp::COPY, Matches, {NdVar::cst(0, 1)});
-        break;
-      case 4: // NEQ
-        S.emit(NdOp::INT_NOTEQUAL, Matches, {LaneA, LaneB});
-        break;
-      case 5: // NLT
-        S.emit(Spec.Signed ? NdOp::INT_SLESSEQUAL : NdOp::INT_LESSEQUAL,
-               Matches, {LaneB, LaneA});
-        break;
-      case 6: // NLE
-        S.emit(Spec.Signed ? NdOp::INT_SLESS : NdOp::INT_LESS, Matches,
-               {LaneB, LaneA});
-        break;
-      case 7: // TRUE
-        S.emit(NdOp::COPY, Matches, {NdVar::cst(1, 1)});
-        break;
-      default:
-        return false;
-      }
-      NdVar Bit = S.makeTemp(MaskSize);
-      S.emit(NdOp::INT_ZEXT, Bit, {Matches});
-      if (Lane != 0) {
-        NdVar Shifted = S.makeTemp(MaskSize);
-        S.emit(NdOp::INT_LEFT, Shifted, {Bit, NdVar::cst(Lane, MaskSize)});
-        Bit = Shifted;
-      }
-      NdVar Next = S.makeTemp(MaskSize);
-      S.emit(NdOp::INT_OR, Next, {Packed, Bit});
-      Packed = Next;
-    }
-    if (HasWriteMask) {
-      NdVar Masked = S.makeTemp(MaskSize);
-      S.emit(NdOp::INT_AND, Masked, {Packed, ActiveMask});
-      Packed = Masked;
-    }
-    if (Packed.Size == Dst.Size) {
-      S.emit(NdOp::COPY, Dst, {Packed});
-    } else {
-      NdVar Cleared = S.makeTemp(Dst.Size);
-      S.emit(NdOp::INT_ZEXT, Cleared, {Packed});
-      S.emit(NdOp::COPY, Dst, {Cleared});
-    }
-    break;
-  }
+  case X86_INS_VPCMPUW:
+    return liftEvexPackedCompare(L, S, Insn, X86);
 
   // PTEST / VPTEST — set ZF/CF based on bit test.
   case X86_INS_PTEST:
@@ -792,6 +838,8 @@ bool liftSIMDCompare(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
   case X86_INS_VPCMPGTQ: {
     if (X86.op_count < 3)
       break;
+    if (isX86OpmaskOperand(X86.operands[0]))
+      return liftEvexPackedCompare(L, S, Insn, X86);
     NdVar Dst = L.operandWrite(X86.operands[0]);
     NdVar A = L.operandRead(S, X86.operands[1]);
     NdVar B = L.operandRead(S, X86.operands[2]);

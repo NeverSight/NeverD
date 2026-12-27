@@ -414,6 +414,64 @@ TEST(X86EVEXCompare, EveryIntegerFamilySupportsAllPredicatesAndVectorWidths) {
   }
 }
 
+// Equal and greater also have forms of their own, without an immediate. They
+// write an opmask as the others do, a bit for each lane, and leave W open
+// where their elements are bytes or words.
+TEST(X86EVEXCompare, TheFormsWithoutAnImmediateWriteOneKBitPerLane) {
+  struct Family {
+    const char *Name;
+    uint8_t EvexP0;
+    uint8_t EvexP1;
+    uint8_t Opcode;
+    size_t ElementSize;
+    bool Greater;
+  };
+  const std::array<Family, 10> Families = {{
+      {"vpcmpeqb", 0xf1, 0x6d, 0x74, 1, false},
+      {"vpcmpeqb with W", 0xf1, 0xed, 0x74, 1, false},
+      {"vpcmpeqw", 0xf1, 0x6d, 0x75, 2, false},
+      {"vpcmpeqd", 0xf1, 0x6d, 0x76, 4, false},
+      {"vpcmpeqq", 0xf2, 0xed, 0x29, 8, false},
+      {"vpcmpgtb", 0xf1, 0x6d, 0x64, 1, true},
+      {"vpcmpgtw", 0xf1, 0x6d, 0x65, 2, true},
+      {"vpcmpgtw with W", 0xf1, 0xed, 0x65, 2, true},
+      {"vpcmpgtd", 0xf1, 0x6d, 0x66, 4, true},
+      {"vpcmpgtq", 0xf2, 0xed, 0x37, 8, true},
+  }};
+  constexpr uint64_t WriteMask = UINT64_C(0xA55AA55AA55AA55A);
+  for (const Family &F : Families) {
+    for (const uint8_t Length : {0x08, 0x28, 0x48}) {
+      const size_t Bytes = size_t{16} << (Length >> 5);
+      SCOPED_TRACE(testing::Message() << F.Name << " on " << Bytes);
+      std::vector<uint8_t> Left(Bytes), Right(Bytes);
+      uint64_t Expected = 0;
+      // By turns equal, greater as a signed number only, and less.
+      for (size_t Lane = 0; Lane != Bytes / F.ElementSize; ++Lane) {
+        constexpr int64_t Pairs[3][2] = {{-5, -5}, {1, -1}, {-2, 1}};
+        setLane(Left, Lane, F.ElementSize,
+                static_cast<uint64_t>(Pairs[Lane % 3][0]));
+        setLane(Right, Lane, F.ElementSize,
+                static_cast<uint64_t>(Pairs[Lane % 3][1]));
+        if (Lane % 3 == (F.Greater ? 1u : 0u))
+          Expected |= UINT64_C(1) << Lane;
+      }
+      expectKResult({0x62, F.EvexP0, F.EvexP1, Length, F.Opcode, 0xcb}, Left,
+                    Right, Expected);
+      expectKResult({0x62, F.EvexP0, F.EvexP1, static_cast<uint8_t>(Length | 2),
+                     F.Opcode, 0xcb},
+                    Left, Right, Expected & WriteMask, WriteMask);
+    }
+  }
+  // vpcmpeqb (%rax), %ymm2, %k1
+  expectStrictlyLifted({0x62, 0xf1, 0x6d, 0x28, 0x74, 0x08});
+  // vpcmpeqd (%rax){1to16}, %zmm2, %k1
+  expectStrictlyLifted({0x62, 0xf1, 0x6d, 0x58, 0x76, 0x08});
+  // vpcmpgtq (%rax){1to4}, %ymm2, %k1 {%k2}
+  expectStrictlyLifted({0x62, 0xf2, 0xed, 0x3a, 0x37, 0x08});
+  // vpcmpgtw (%rax), %zmm2, %k1 {%k2}
+  expectStrictlyLifted({0x62, 0xf1, 0x6d, 0x4a, 0x65, 0x08});
+}
+
 TEST(X86EVEXCompare, EveryIntegerFamilyUsesAZeroingKWriteMask) {
   struct Family {
     uint8_t EvexP1;
