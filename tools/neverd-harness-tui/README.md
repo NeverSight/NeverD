@@ -45,9 +45,12 @@ Existing installations use their saved model and tool access settings.
 
 ## Resume, check a source and follow up
 
-1. Press **Ctrl-K** to search conversations across projects. Titles, pin
-   status, drafts and pending approvals appear together. Select a chat with
-   Enter. Use **Ctrl-S** to put a draft aside before trying another question.
+1. Press **Ctrl-K** to search conversations across projects. If you already
+   typed a filter in the **F2** workspace, **Ctrl-K** searches all projects
+   with that text. **Esc** restores the workspace filter and selection.
+   Titles, pin status, drafts and pending approvals appear together. Select
+   a chat with Enter. Use **Ctrl-S** to put a draft aside before trying
+   another question.
 2. Ask a question and press **F5**. For an earlier answer, press **Ctrl-F**,
    type a phrase and press Enter. **F6** in search offers a case-sensitive
    filter and a choice of questions, replies or both. After a jump,

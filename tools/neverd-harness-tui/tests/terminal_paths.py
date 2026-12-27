@@ -42,7 +42,15 @@ def exercise(tui, cli, root, server):
 
     with terminal(tui, root) as view:
         view.expect("Keep the draft")
-        view.write(F2 + b"add analysis object\r")
+        # Returning from cross-project search restores the second matching
+        # row as well as the text, so Enter still opens the selected action.
+        view.write(F2 + b"object\x1b[B")
+        view.expect("Workspace", "object▎", "› + Add analysis object")
+        view.write(CTRL_K)
+        view.expect("Search projects and conversations", "object▎")
+        view.write(ESC)
+        view.expect("Workspace", "object▎", "› + Add analysis object")
+        view.write(b"\r")
         view.expect("Analysis object path", "F3 Browse")
         # Cancelling a request also restores the cursor, even if a listing
         # arrives after the dialog has closed.
@@ -101,10 +109,14 @@ def exercise(tui, cli, root, server):
         view.expect("Keep the draft", "record.md")
         assert "From the conversation." in (output / "record.md").read_text(encoding="utf-8")
 
+        # F2 lists only this project's chats. Expand a failed search to
+        # other projects with Ctrl-K without retyping the conversation name.
+        view.write(F2 + b"history route")
+        view.expect("Workspace", "history route", "No matches.")
+        view.write(CTRL_K)
+        view.expect("Search projects and conversations", "history route▎", "History route", "F6")
         # Exporting a different project's chat must default to that project
         # without switching the currently open conversation.
-        view.write(CTRL_K + b"history route")
-        view.expect("History route", "F6")
         view.write(F6 + b"export conversation\r")
         view.expect("F3 Browse", ".md")
         view.write(b"other.md" + F3)
@@ -118,7 +130,10 @@ def exercise(tui, cli, root, server):
         view.expect("History route", "F6")
         assert "From the other project." in (copies / "other.md").read_text(encoding="utf-8")
         view.write(ESC)
-        view.expect("Keep the draft", "Path fixture")
+        view.expect("Workspace", "history route", "No matches.", "Ctrl-K")
+        view.write(CTRL_K + b"\r")
+        view.expect("Other project", "History route", "From the other project.")
+        command(view, "back", "Keep the draft", "Path fixture")
         view.quit()
 
     try:

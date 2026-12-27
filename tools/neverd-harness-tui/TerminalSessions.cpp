@@ -255,8 +255,10 @@ void WorkspaceScreen::sessionActions(QVariantMap project, QVariantMap row) {
   const auto pid = field(project, "id"), id = field(row, "id");
   const bool pinned = row.value("pinned").toBool();
   const auto name = conversationName(row);
-  auto restore = [this, query = Filter, section = Section, pid, id] {
+  auto restore = [this, query = Filter, section = Section, pid, id,
+                  back = Back] {
     sessions(query);
+    Back = back;
     Section = section;
     const auto items = matches();
     for (size_t i = 0; i < items.size(); ++i)

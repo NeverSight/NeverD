@@ -2063,6 +2063,13 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
                   ? TerminalText::tr("No matches.")
                   : TerminalText::tr("No pending items.")) |
         color(Muted));
+  if (Current == Page::Workspace && !count && PageRows >= 2 && !Ticket) {
+    auto action =
+        "Ctrl-K " + guiText("Main", "Search projects and conversations");
+    if (columns(action) > column)
+      action = "Ctrl-K " + guiText("ProjectSidebar", "Conversations");
+    rows.push_back(shortcuts(action, column));
+  }
   const int start =
       std::clamp(Selected - PageRows / 2, 0, std::max(0, count - PageRows));
   for (int i = start; i < count && i < start + PageRows; ++i) {
@@ -2559,6 +2566,8 @@ Element WorkspaceScreen::render() {
   case Page::Workspace:
   case Page::Picker:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Back");
+    if (Current == Page::Workspace && Filter.isEmpty())
+      hint += "   Ctrl-K " + guiText("ProjectSidebar", "Conversations");
     if (Browsing)
       hint = "F6 " + guiText("PathDialog", "Locations") + "   " + hint;
     if (ListedFiles && hasDetails)
@@ -2974,10 +2983,24 @@ bool WorkspaceScreen::handle(Event event) {
     prompts();
     return true;
   }
-  if (event == Event::CtrlK && Current == Page::Chat && !Ticket) {
-    saveDraft();
-    sessions();
-    return true;
+  if (event == Event::CtrlK && !Ticket) {
+    if (Current == Page::Chat) {
+      saveDraft();
+      sessions();
+      return true;
+    }
+    if (Current == Page::Workspace || Current == Page::Home) {
+      // F2 lists conversations for the active project only. Let the
+      // same query search the other projects and keep Esc reversible.
+      auto restore = [this, query = Filter, index = Selected] {
+        workspace();
+        Filter = query;
+        Selected = index;
+      };
+      sessions(Filter);
+      Back = std::move(restore);
+      return true;
+    }
   }
   if (event == Event::F2) {
     chat();
