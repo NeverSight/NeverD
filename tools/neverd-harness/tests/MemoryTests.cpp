@@ -382,6 +382,24 @@ private slots:
     QVERIFY(!hit.contains("source"));
     QCOMPARE(note["text"], body);
   }
+  void overlappingHitsCountOnceAndKeepTheirOriginalCase() {
+    // Five overlapping body terms outrank one title term, even when that
+    // title repeats in the body and scope. Repeated occurrences score once.
+    const QJsonArray notes{
+        QJsonObject{{"id", "repeat"}, {"text", QString("AB ").repeated(300)}},
+        QJsonObject{{"id", "title"},
+                    {"title", "BC"},
+                    {"scopeName", "bc"},
+                    {"text", QString(400, 'z') + "bC"}},
+        QJsonObject{{"id", "body"}, {"text", QString(400, 'z') + "aBcDef"}}};
+    const auto index = MemoryStore::search(notes, "ab BC cd de ef AB", 2048);
+    QCOMPARE(index.size(), 3);
+    QCOMPARE(index.at(0).toObject()["id"], "body");
+    QVERIFY(index.at(0).toObject()["text"].toString().endsWith("aBcDef"));
+    QCOMPARE(index.at(1).toObject()["id"], "title");
+    QVERIFY(index.at(1).toObject()["text"].toString().endsWith("bC"));
+    QCOMPARE(index.at(2).toObject()["id"], "repeat");
+  }
   void recallAndSearchRespectStateAndHaveDifferentPreferencePolicies() {
     auto pref = preference();
     pref["id"] = uid();

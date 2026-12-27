@@ -13,9 +13,11 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStringView>
 #include <QUuid>
 #include <algorithm>
 #include <cstddef>
@@ -623,6 +625,30 @@ QString excerpt(const QString &text, qsizetype at = 0, qsizetype length = 0) {
   return result;
 }
 
+// A completed answer can contain thousands of same-width symbols. Do not
+// rescan the entire notebook for each one. A direct search costs a pass per
+// term; a window scan hashes width code units per position. Choose by shape,
+// without dropping terms or changing substring/overlap semantics.
+using TermGroups = QHash<qsizetype, QSet<QStringView>>;
+template <typename Hit>
+void visitHits(const TermGroups &groups, QStringView field, Hit hit) {
+  for (const auto &[width, words] : groups.asKeyValueRange()) {
+    if (width > field.size())
+      continue;
+    if (words.size() <= width) {
+      for (const auto word : words)
+        if (const auto pos = field.indexOf(word); pos >= 0)
+          hit(word, pos);
+      continue;
+    }
+    for (qsizetype pos = 0; pos <= field.size() - width; ++pos) {
+      const auto window = field.sliced(pos, width);
+      if (words.contains(window))
+        hit(window, pos);
+    }
+  }
+}
+
 QJsonArray matchingIndex(const QJsonArray &records, const QString &query,
                          qsizetype byteBudget, bool includePreferences) {
   struct Match {
@@ -633,6 +659,9 @@ QJsonArray matchingIndex(const QJsonArray &records, const QString &query,
   if (records.isEmpty() || byteBudget < 2)
     return {};
   const auto terms = queryTerms(query);
+  TermGroups groups;
+  for (const auto &term : terms)
+    groups[term.size()].insert(term);
   QList<Match> ranked;
   for (const auto &value : records) {
     const auto record = value.toObject();
@@ -645,21 +674,28 @@ QJsonArray matchingIndex(const QJsonArray &records, const QString &query,
                           .toString()
                           .normalized(QString::NormalizationForm_KC)
                           .simplified();
+    const auto folded = text.toCaseFolded();
     qsizetype score = 0, at = 0, longest = 0;
-    for (const auto &term : terms) {
-      const auto pos = text.indexOf(term, 0, Qt::CaseInsensitive);
-      if (title.contains(term))
-        score += kMemoryTitleMatchWeight;
-      else if (pos >= 0 || scope.contains(term))
-        ++score;
-      // A long API name or phrase is a better anchor than its fragments.
-      // Break ties by position, not the order of QSet iteration.
-      if (pos >= 0 &&
-          (term.size() > longest || (term.size() == longest && pos < at))) {
-        at = pos;
-        longest = term.size();
-      }
-    }
+    // The views borrow from the query or these three fields for this row.
+    // Count a term once at its strongest weight, even across multiple fields.
+    QSet<QStringView> seen;
+    auto consider = [&](QStringView field, qsizetype weight, bool body) {
+      visitHits(groups, field, [&](QStringView term, qsizetype pos) {
+        if (!seen.contains(term)) {
+          seen.insert(term);
+          score += weight;
+        }
+        // Keep the earliest longest body hit, even for a title match.
+        if (body &&
+            (term.size() > longest || (term.size() == longest && pos < at))) {
+          at = pos;
+          longest = term.size();
+        }
+      });
+    };
+    consider(title, kMemoryTitleMatchWeight, false);
+    consider(folded, 1, true);
+    consider(scope, 1, false);
     // An unrelated standing preference can fill space left over by real hits.
     if (score || terms.isEmpty() ||
         (includePreferences && record["category"] == "preference"))
