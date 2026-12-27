@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 using namespace neverd;
@@ -120,6 +121,23 @@ LowFunc lift(const BinaryImage &Image) {
   }
   return CFGBuilder().build(Image, Dec, Entry);
 }
+
+/// The labels of the switch that the pipeline makes of a machine's jump.
+std::optional<HighFunc::SwitchLabels> switchLabels(const Machine &M) {
+  BinaryImage Image = fixedAddressSwitch(M);
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.OnlyFunctionEntries = {Entry};
+  const auto Result = Pipeline().run(Image, Context, Options);
+  EXPECT_TRUE(Result.Success) << Result.Error;
+  for (const HighFunc &Func : Result.HighFuncs)
+    if (Func.Entry == Entry)
+      if (const auto At = Func.SwitchLabelsByJump.find(M.dispatch());
+          At != Func.SwitchLabelsByJump.end())
+        return At->second;
+  return std::nullopt;
+}
 } // namespace
 
 TEST(JumpTableFixedAddress, UnrelocatedAbsoluteTableResolves) {
@@ -168,22 +186,24 @@ TEST(JumpTableFixedAddress, FieldOffsetOfAScaledPointerStaysANumber) {
 TEST(JumpTableFixedAddress, SwitchPublishesTheSourceCaseOfEachEntry) {
   for (const Machine &M : Machines) {
     SCOPED_TRACE(M.Name);
-    BinaryImage Image = fixedAddressSwitch(M);
-    llvm::LLVMContext Context;
-    PipelineOptions Options;
-    Options.EmitDumpOutput = false;
-    Options.OnlyFunctionEntries = {Entry};
-    const auto Result = Pipeline().run(Image, Context, Options);
-    ASSERT_TRUE(Result.Success) << Result.Error;
-    const auto Func =
-        std::find_if(Result.HighFuncs.begin(), Result.HighFuncs.end(),
-                     [](const HighFunc &F) { return F.Entry == Entry; });
-    ASSERT_NE(Func, Result.HighFuncs.end());
-    const auto Labels = Func->SwitchLabelsByJump.find(M.dispatch());
-    ASSERT_NE(Labels, Func->SwitchLabelsByJump.end());
-    EXPECT_EQ(Labels->second.Values,
+    const auto Labels = switchLabels(M);
+    EXPECT_TRUE(Labels);
+    if (!Labels)
+      continue;
+    EXPECT_EQ(Labels->Values,
               (std::vector<uint64_t>{10, 11, 12, 13, 14, 15, 16, 17, 18}));
-    EXPECT_EQ(Labels->second.DefaultPosition, 3);
-    EXPECT_EQ(Labels->second.SelectorBits, 32U);
+    EXPECT_EQ(Labels->DefaultPosition, 3);
+    EXPECT_EQ(Labels->SelectorBits, 32U);
   }
+}
+
+TEST(JumpTableFixedAddress, ACheckThatSkipsToTheJumpNamesTheDefault) {
+  // The x86-64 row with jbe .+2; jmp default in place of ja default.
+  Machine M = Machines[0];
+  M.Head = {0x83, 0xef, 0x0a, 0x83, 0xff, 0x08, 0x76, 0x02, 0xeb,
+            0x31, 0xff, 0x24, 0xfd, 0x00, 0x20, 0x40, 0x00};
+  M.Jump = 10;
+  const auto Labels = switchLabels(M);
+  ASSERT_TRUE(Labels);
+  EXPECT_EQ(Labels->DefaultPosition, 3);
 }

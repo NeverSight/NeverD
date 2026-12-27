@@ -3792,6 +3792,12 @@ only one that takes the address of another part of the function, as a `return`
 from a `__try` does for the unwinder, so what it names is decoded and the jumps
 are read again.
 
+A table has an entry for every value up to its bound, and the unused ones hold
+the address the range check leaves for. `lowerSwitchFromJumpTable` gives those
+values no case: they belong to `default`. The check may branch there itself, or
+skip to the dispatch over a branch that does, as an ARM branch under a condition
+lifts.
+
 A direct branch, or the end of a block, can reach an address where the image
 maps no code: data, bytes the file does not hold, the end of a section.
 `CFGBuilder` records the address in `LowFunc::TruncatedPathAddresses` and
