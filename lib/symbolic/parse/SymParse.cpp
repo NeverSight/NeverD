@@ -301,10 +301,12 @@ SymRef Parser::parsePrimary() {
       switch (Reuse) {
       case CallReuse::Disabled:
       case CallReuse::OutsideProduct:
-      case CallReuse::Factor:
         return parseGroup(Offset);
+      case CallReuse::Factor:
       case CallReuse::InsideGroup: {
-        const auto Spelling = Lex.simpleSpelling(Offset);
+        const auto Spelling = Reuse == CallReuse::Factor
+                                  ? Lex.coefficientSpelling(Offset)
+                                  : Lex.simpleSpelling(Offset);
         if (Spelling.empty())
           return parseGroup(Offset);
         return reuseSpelling(Spelling, [&] { return parseGroup(Offset); });
