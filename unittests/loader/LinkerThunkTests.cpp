@@ -8,9 +8,11 @@
 #include "neverd/loader/LinkerThunk.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 
 #include <cstring>
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <vector>
 
 using namespace neverd;
@@ -95,6 +97,34 @@ TEST(LinkerThunk, AArch64RangeThunksNameTheirTargetAndSize) {
       Arch::AArch64, InstructionMode::Default,
       {{{0x90000010, 0x91040210, 0xD61F0200}, 0x1100, false, 12},
        {{0x58000050, 0xD61F0200, 0x1100, 0}, 0x1100, false, 16}});
+}
+
+TEST(LinkerThunk, AFunctionThatOnlyJumpsOnLeadsToAnother) {
+  std::vector<uint8_t> Data(0x60, 0xcc);
+  const auto Put = [&](size_t Offset, std::initializer_list<uint8_t> Code) {
+    llvm::copy(Code, Data.begin() + Offset);
+  };
+  Put(0x00, {0xe9, 0x1b, 0, 0, 0});                      // jmp 0x1020
+  Put(0x10, {0xf3, 0x0f, 0x1e, 0xfa,                     // endbr64
+             0xeb, 0xea});                               // jmp short 0x1000
+  Put(0x20, {0x31, 0xc0, 0xc3});                         // xor eax, eax; ret
+  Put(0x30, {0xff, 0xc1, 0xe9, 0xe9, 0xff, 0xff, 0xff}); // inc ecx; jmp 0x1020
+  Put(0x40, {0xeb, 0xfe});                               // jmp short 0x1040
+  Put(0x50, {0xe9, 0xab, 0xff, 0xff, 0x7f});             // jmp out of the image
+  BinaryImage Image = codeImage(Arch::X64, Data);
+  Image.Bits = Bitness::Bits64;
+  EXPECT_EQ(forwardedEntry(Image, 0x1000), 0x1020u);
+  EXPECT_EQ(forwardedEntry(Image, 0x1010), 0x1020u);
+  // One that does something, or jumps to itself or to no code, leads nowhere
+  // else.
+  for (const va_t Entry : {0x1020, 0x1030, 0x1040, 0x1050, 0x5000})
+    EXPECT_EQ(forwardedEntry(Image, Entry), Entry);
+
+  std::vector<uint8_t> A64(0x20, 0);
+  putWord(A64, 0x00, 0xd503245f); // bti c
+  putWord(A64, 0x04, 0x14000003); // b 0x1010
+  putWord(A64, 0x10, 0xd65f03c0); // ret
+  EXPECT_EQ(forwardedEntry(codeImage(Arch::AArch64, A64), 0x1000), 0x1010u);
 }
 
 // A direct jump is a thunk where a branch enters it, but its form alone, which

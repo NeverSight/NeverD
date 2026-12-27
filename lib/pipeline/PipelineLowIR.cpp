@@ -60,6 +60,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
@@ -4910,15 +4911,24 @@ ImportPrototypeArguments importPrototypeArguments(
       // declaration explicitly bound to this address.
       if (!Dbg)
         return;
-      const bool IsExported = Exported(Addr);
-      const auto BoundEntries = Dbg->boundFunctionEntries();
-      if (!IsExported && !Dbg->hasAuthenticatedFunctionSignatures() &&
-          !std::binary_search(BoundEntries.begin(), BoundEntries.end(), Addr))
-        return;
-      const auto Function = Dbg->resolveFunction(Addr);
+      const auto DeclaredAt = [&](va_t Entry) -> std::optional<FunctionSym> {
+        const auto BoundEntries = Dbg->boundFunctionEntries();
+        if (!Exported(Entry) && !Dbg->hasAuthenticatedFunctionSignatures() &&
+            !std::binary_search(BoundEntries.begin(), BoundEntries.end(),
+                                Entry))
+          return std::nullopt;
+        return Dbg->resolveFunction(Entry);
+      };
+      // One that only jumps on, as an incremental linker's thunk does, is
+      // called as the function it reaches.
+      va_t Callee = Addr;
+      std::optional<FunctionSym> Function = DeclaredAt(Callee);
+      if (!Function)
+        if (Callee = forwardedEntry(Img, Addr); Callee != Addr)
+          Function = DeclaredAt(Callee);
       if (!Function)
         return;
-      if (Function->Addr == Addr && Convention &&
+      if (Function->Addr == Callee && Convention &&
           Convention->ImportArgumentsFromPrototype) {
         if (auto Arguments = declaredCallArguments(*Function, Img, Dbg)) {
           if (auto *Integer =
@@ -4945,7 +4955,7 @@ ImportPrototypeArguments importPrototypeArguments(
         }
       }
       if (!PrototypeOwnsArguments) {
-        if (!RegisterArguments || !IsExported ||
+        if (!RegisterArguments || !Exported(Callee) ||
             Function->PrototypeLibrary.empty())
           return;
         Routine = SignatureArguments(*Function);
