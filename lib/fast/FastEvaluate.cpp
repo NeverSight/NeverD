@@ -2888,6 +2888,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                             Registers.cellBytes(Registers.IntegerResult)
                       : Known->Returns != StatedFunction::Result::Unknown;
           }
+        if (Facts && Named && Facts->LaterWrites)
+          Written &= Facts->LaterWrites(*Named);
         if (Facts && Named &&
             std::binary_search(Facts->CookieChecks.begin(),
                                Facts->CookieChecks.end(), *Named)) {

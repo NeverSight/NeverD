@@ -266,6 +266,9 @@ struct Summary {
   /// on past a call that is not yet known never to return, into whatever
   /// follows the call, which need not be code.
   bool WalkFailed = false;
+  /// It was not read because a computed jump of it reads a register a call
+  /// was taken to leave anything in (ResolvedJump::LeftByCall).
+  bool JumpLost = false;
   bool MayReturn = true;
   /// It may return, but only by a path through a call of itself: once
   /// that call is taken never to return, nothing of it does. Then it never
@@ -773,6 +776,7 @@ private:
   /// from that may hold a constant there; false when there are none new.
   bool assume(Value Destination);
   bool WalkFailed = false;
+  bool JumpLost = false;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   /// The function returns a value on the register stack, as its reading
   /// of that stack found.
@@ -1118,7 +1122,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
 bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
                         const JumpFindings *Known, const JumpFindings *Settled,
                         const std::string *FloatingFailure) {
-  FailedFloating = false;
+  FailedFloating = JumpLost = false;
   JumpsSettled = FollowedEnds = false;
   FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
@@ -1323,6 +1327,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         }
         Function.Refusal = "the computed jump at 0x" +
                            llvm::utohexstr(S.Address) + ": " + Jump.Why;
+        JumpLost = Jump.LeftByCall;
         break;
       }
       // Another entry is not a local case. Keep its original selector
@@ -1514,6 +1519,7 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   if (High)
     *High = PairSummary();
   Out.WalkFailed = WalkFailed;
+  Out.JumpLost = JumpLost;
   // A function the evaluator left out may still show what it calls or takes
   // off the stack. A failed walk supplies no such first-pass facts.
   if (WalkFailed) {
@@ -4761,6 +4767,104 @@ llvm::Error run(const BinaryImage &Image,
     });
   }
 
+  // The register cells below 64 each function or what it calls may write.
+  std::vector<uint64_t> Writes(Count);
+  const auto ResolveWrites = [&] {
+    // A callee that never returns cannot change the registers the caller
+    // sees on return. Keep the edge for argument and reachability analysis
+    // but exclude it from the transitive write set. The caller's code may
+    // still go on after a call of one: what it finds in the result register
+    // is then what the last of the callee's own calls left there.
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      Writes[I] = S.Read && !S.CallsUnknown && S.ThunkSlot == InvalidVA
+                      ? S.Writes
+                      : ~uint64_t(0);
+      if ((!S.MayReturn || S.ReturnsOnlyThroughItself) && !S.Callees.empty() &&
+          Registers.IntegerResult < 64)
+        Writes[I] |= uint64_t(1) << Registers.IntegerResult;
+    }
+    // The functions each one calls, found once; one that calls something
+    // not known may write anything.
+    std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
+    for (size_t I = 0; I < Count; ++I) {
+      if (Writes[I] == ~uint64_t(0)) {
+        CalleeFrom[I + 1] = CalleeOf.size();
+        continue;
+      }
+      for (va_t Callee : Summaries[I].Callees) {
+        if (NeverReturns.contains(Callee))
+          continue;
+        const auto Index = IndexOf.find(Callee);
+        if (Index == IndexOf.end()) {
+          Writes[I] = ~uint64_t(0);
+          break;
+        }
+        CalleeOf.push_back(Index->second);
+      }
+      CalleeFrom[I + 1] = CalleeOf.size();
+    }
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      for (size_t I = 0; I < Count; ++I) {
+        uint64_t Mask = Writes[I];
+        if (Mask == ~uint64_t(0))
+          continue;
+        for (size_t K = CalleeFrom[I]; K < CalleeFrom[I + 1]; ++K)
+          Mask |= Writes[CalleeOf[K]];
+        if (Mask != Writes[I]) {
+          Writes[I] = Mask;
+          Changed = true;
+        }
+      }
+    }
+  };
+  // A compiler that sees a function and what it calls keeps values across
+  // the call in registers the convention lets any function change. One left
+  // out because a computed jump reads such a register is read once more, now
+  // that what each function writes is known. What its callers were read with
+  // stays as it was: a reading that says otherwise of the function is not
+  // taken.
+  for (size_t I = 0; I < Count; ++I)
+    if (Summaries[I].JumpLost) {
+      Todo.push_back(I);
+      TodoWeight.push_back(Weight[I]);
+    }
+  if (!Todo.empty()) {
+    ResolveWrites();
+    const auto WritesOf = [&](va_t Callee) {
+      const auto Index = IndexOf.find(Callee);
+      return Index == IndexOf.end() ? ~uint64_t(0) : Writes[Index->second];
+    };
+    Facts.LaterWrites = WritesOf;
+    Schedule([&](auto Claim, size_t Total) {
+      ReadOnlyBytesScope Reads(Fixups);
+      Worker W(Image, Listed, Owners, NoReturn, Registers, Names, NeverReturns,
+               Budget, &Walks);
+      for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
+        const size_t I = Todo[Slot];
+        Summary Again;
+        PairSummary AgainHigh;
+        const Summary &Was = Summaries[I];
+        if (!W.readSummary(Entries[I], Facts, Again,
+                           High.empty() ? nullptr : &AgainHigh,
+                           JumpsFound[I].get()) ||
+            !Again.MayReturn || Again.ReturnsOnlyThroughItself ||
+            Again.OwnPops != Was.OwnPops ||
+            Again.ReturnsOnStack != Was.ReturnsOnStack ||
+            Again.TakesStackInput != Was.TakesStackInput)
+          continue;
+        Summaries[I] = std::move(Again);
+        if (!High.empty())
+          High[I] = std::move(AgainHigh);
+        JumpsFound[I] = W.findings();
+      }
+    });
+    Facts.LaterWrites = nullptr;
+    Todo.clear();
+    TodoWeight.clear();
+  }
+
   // An unseen thunk of an import may bind its slot to the argument shape
   // of a same-named definition. Another jump through the very same slot
   // provides no such evidence. Other bindings need the whole-image read.
@@ -5172,57 +5276,6 @@ llvm::Error run(const BinaryImage &Image,
           if (const auto Index = IndexOf.find(Tail); Index != IndexOf.end())
             StackEdges.push_back(
                 {I, Index->second, Summaries[I].StackPassedOn});
-    }
-  };
-  std::vector<uint64_t> Writes(Count);
-  const auto ResolveWrites = [&] {
-    // A callee that never returns cannot change the registers the caller
-    // sees on return. Keep the edge for argument and reachability analysis
-    // but exclude it from the transitive write set. The caller's code may
-    // still go on after a call of one: what it finds in the result register
-    // is then what the last of the callee's own calls left there.
-    for (size_t I = 0; I < Count; ++I) {
-      const Summary &S = Summaries[I];
-      Writes[I] = S.Read && !S.CallsUnknown && S.ThunkSlot == InvalidVA
-                      ? S.Writes
-                      : ~uint64_t(0);
-      if ((!S.MayReturn || S.ReturnsOnlyThroughItself) && !S.Callees.empty() &&
-          Registers.IntegerResult < 64)
-        Writes[I] |= uint64_t(1) << Registers.IntegerResult;
-    }
-    // The functions each one calls, found once; one that calls something
-    // not known may write anything.
-    std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
-    for (size_t I = 0; I < Count; ++I) {
-      if (Writes[I] == ~uint64_t(0)) {
-        CalleeFrom[I + 1] = CalleeOf.size();
-        continue;
-      }
-      for (va_t Callee : Summaries[I].Callees) {
-        if (NeverReturns.contains(Callee))
-          continue;
-        const auto Index = IndexOf.find(Callee);
-        if (Index == IndexOf.end()) {
-          Writes[I] = ~uint64_t(0);
-          break;
-        }
-        CalleeOf.push_back(Index->second);
-      }
-      CalleeFrom[I + 1] = CalleeOf.size();
-    }
-    for (bool Changed = true; Changed;) {
-      Changed = false;
-      for (size_t I = 0; I < Count; ++I) {
-        uint64_t Mask = Writes[I];
-        if (Mask == ~uint64_t(0))
-          continue;
-        for (size_t K = CalleeFrom[I]; K < CalleeFrom[I + 1]; ++K)
-          Mask |= Writes[CalleeOf[K]];
-        if (Mask != Writes[I]) {
-          Writes[I] = Mask;
-          Changed = true;
-        }
-      }
     }
   };
   const auto Bounds = [&] {

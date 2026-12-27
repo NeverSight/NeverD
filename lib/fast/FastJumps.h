@@ -50,6 +50,9 @@ struct ResolvedJump {
   bool OpenTarget = false;
   /// Keep the evidence for a runtime source in the listing.
   bool Describe = false;
+  /// The destination is read from a register a call was taken to leave
+  /// anything in.
+  bool LeftByCall = false;
 };
 
 /// How a jump table's destination is formed from its index, as an

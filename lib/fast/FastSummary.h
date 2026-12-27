@@ -338,6 +338,9 @@ struct CallFacts {
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.
   llvm::function_ref<bool(va_t)> Later;
+  /// While a function is read a second time in the first pass: the register
+  /// cells below 64 one whose facts are still to come may write.
+  llvm::function_ref<uint64_t(va_t)> LaterWrites;
 
   FunctionDependencies *Dependencies = nullptr;
   /// Direct callees whose entry consumes the top floating stack value.

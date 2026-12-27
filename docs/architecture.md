@@ -19599,6 +19599,18 @@ function whose text takes more arguments than its callers were told. How a
 function reaches memory through a register only decides how a caller's own
 parameter is declared and is not checked again.
 
+A compiler that sees a function and what it calls keeps values across the
+call in registers the convention lets any function change, and code may then
+jump through one: `mov %rdx, %r10; call compare; jmp *%r10`. For the first
+pass the call loses the register, so where the jump goes is not known and the
+function is left out. One left out for that alone
+(`ResolvedJump::LeftByCall`) is read once more when what each function writes
+is known: a call then loses only what its callee, and whatever that calls,
+writes (`CallFacts::LaterWrites`). That reading is taken where it says of the
+function what its callers were read with: that it returns, what it takes off
+the stack, and whether it takes or leaves anything there. No other round
+follows.
+
 The search costs little where it finds nothing. The value graph records
 each first read of the low bytes of what a block was entered with, so a
 function with no such read of an argument register it is entered with,
