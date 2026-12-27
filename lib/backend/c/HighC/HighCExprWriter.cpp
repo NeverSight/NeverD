@@ -842,8 +842,19 @@ CFrameBounds HighCWriter::collectFrameRecordMembers(
   // Choose the bounds before an untyped last address grows to the end.
   CFrameBounds Window{0, StorageSize};
   if (Storage && DebugTypes.empty()) {
-    if (const auto Bounds =
+    if (auto Bounds =
             frameStorageBounds(*Storage, FrameBaseOffset, StorageSize)) {
+      // A bounded indexed address can still print its unadjusted base.
+      // Retain that base without losing the independent proof at the
+      // other end. A real access or transfer outside the proof still
+      // invalidates the window below.
+      if (!Addresses.empty()) {
+        const auto First = *Addresses.begin();
+        const auto Offset = static_cast<uint64_t>(FrameBaseOffset) + First;
+        if (Offset < Bounds->Begin && !Accesses.count(First) &&
+            !OutPointers.count(First))
+          Bounds->Begin = Offset & ~(kSyntheticStackAlignment - 1);
+      }
       const auto Holds = [&](int64_t Disp, uint64_t Size) {
         return Bounds->contains(static_cast<uint64_t>(FrameBaseOffset) + Disp,
                                 Size);

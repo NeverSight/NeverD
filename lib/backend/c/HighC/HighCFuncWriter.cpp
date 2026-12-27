@@ -2055,7 +2055,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   std::map<int64_t, TypeRef> InferredSlotTypes;
   auto Note = [&](const HighExpr *Addr, const TypeRef &Ty,
                   bool AddressTaken = false, bool IsStore = false,
-                  uint64_t Bytes = 0) {
+                  uint64_t Bytes = 0, bool IntegerAddress = false) {
     if (!Addr)
       return;
     const auto Disp = frameDisplacement(*Addr);
@@ -2072,6 +2072,8 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     if (Bytes && certifiedFrameStorageDisplacement(*Addr) != Disp)
       Bytes = 0;
     if (AddressTaken) {
+      Slot.IntegerAddressOnly =
+          IntegerAddress && (!Slot.AddressTaken || Slot.IntegerAddressOnly);
       Slot.TransferExtent = std::max(Slot.TransferExtent, Bytes);
       if (!Slot.AddressTaken || !Bytes)
         Slot.BorrowedBytes = Bytes;
@@ -2144,7 +2146,9 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     }
     if (!AsAddress && frameDisplacement(E)) {
       Note(&E, Bytes ? nullptr : E.Type, /*AddressTaken=*/true,
-           /*IsStore=*/false, Bytes);
+           /*IsStore=*/false, Bytes,
+           /*IntegerAddress=*/!Bytes && E.Type &&
+               E.Type->Kind == NdTypeKind::Int);
       return;
     }
     // A run-time choice of an access's address (`(p & m) | (&slot & ~m)`,
@@ -2305,10 +2309,24 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     }
   }
   CollectAliases();
-  for (auto &[Disp, Slot] : FrameSlots)
+  int64_t MemoryEnd = INT64_MIN;
+  for (auto &[Disp, Slot] : FrameSlots) {
     if (!Slot.Type)
       Slot.Type = NdType::makeInt(4);
-  for (auto &[Disp, Slot] : FrameSlots) {
+    const std::string Id = "stack:" + std::to_string(Disp);
+    // The width of an integer cursor inside a real access is not a second
+    // access width. A descending cursor can start at the last byte before a
+    // save. Set its extent before publishing source identities or grouping
+    // overlaps. Actual accesses, typed addresses and edits keep their width.
+    if (Slot.UsedAsMemory && Disp < 0)
+      MemoryEnd = std::max(MemoryEnd, Disp + int64_t(Slot.Type->Size));
+    else if (!Slot.UsedAsMemory && Func.FrameStorage &&
+             Func.FrameStorage->Saved && Disp < MemoryEnd &&
+             Slot.IntegerAddressOnly && !debugTypeForDisplacement(Func, Disp) &&
+             (!Opts.FrameVariables || !Opts.FrameVariables->count(Disp)) &&
+             (!Opts.VariableTypes ||
+              !Opts.VariableTypes->Locals.count({Func.Entry, Id})))
+      Slot.Type = NdType::makeInt(1, false);
     if (Opts.FrameVariables)
       if (const auto It = Opts.FrameVariables->find(Disp);
           It != Opts.FrameVariables->end()) {
@@ -2319,7 +2337,6 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
         Slot.Type = It->second.Type;
         StatedLocalTypes[Slot.Name] = Slot.Type;
       }
-    const std::string Id = "stack:" + std::to_string(Disp);
     if (Opts.SourceMap && !sourceBodyOrigin(Func)) {
       SourceVariable Variable;
       Variable.Function = Func.Entry;

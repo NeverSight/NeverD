@@ -698,6 +698,10 @@ struct MedFunc {
   /// Bytes reserved below and above the synthetic entry stack pointer.
   int64_t FrameSize = 0;
   int64_t FrameHeadroom = 0;
+  /// Source projection only. At a fixed call SP, the proved outgoing
+  /// argument area, including register homes and unobserved alignment.
+  /// This is a limit on a layout cut, not a change to FrameSize or SP.
+  int64_t SourceOutgoingBytes = 0;
 
   TypeRef ReturnType;
   /// The MIPS scalar entry declaration supplies the integer return width and

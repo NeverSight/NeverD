@@ -2185,6 +2185,8 @@ public:
     /// noncapturing byte transfer. Zero for any other address use.
     uint64_t BorrowedBytes = 0;
     bool AddressTaken = false;
+    /// Every address use is the integer value of an address, never &object.
+    bool IntegerAddressOnly = false;
     bool UsedAsMemory = false;
     /// A run-time choice (`(p & m) | (&slot & ~m)`, `csel` between slots)
     /// picks this slot's address for accesses of the slot's width: it stays a

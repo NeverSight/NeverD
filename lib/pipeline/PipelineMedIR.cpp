@@ -1259,7 +1259,7 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       recoverSpilledTransferCounts(Func, Image,
                                    Result.CallUserPrototypes.get());
       markUnreadStackArgumentStores(Func, Image,
-                                    Result.CallUserPrototypes.get());
+                                    Result.CallUserPrototypes.get(), Callees);
     }
     markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat(),
                                Result.UnreadHomeSpills.get());

@@ -195,8 +195,10 @@ void markCalleeSavesNoCalleeReads(
 /// In a source projection an explicit scalar call already passes its stack
 /// arguments. Omit the duplicate stores only when all memory observations
 /// (including borrowed byte spans) are known and miss those private words.
-void markUnreadStackArgumentStores(MedFunc &Func, const BinaryImage &Image,
-                                   const std::set<va_t> &UserPrototypes);
+void markUnreadStackArgumentStores(
+    MedFunc &Func, const BinaryImage &Image,
+    const std::set<va_t> &UserPrototypes,
+    const std::map<va_t, const MedFunc *> &Callees = {});
 
 /// In source mode, mark each push nothing reads as a PrologueSave, whose
 /// value then counts as no use of the register it holds. A compiler pushes

@@ -10751,6 +10751,111 @@ void describeSavedFrame(BinaryImage &Image, va_t Limit, unsigned Bytes) {
   Image.ExceptionMetadata.rebuildIndex();
 }
 
+TEST(Win64CallContract, FrameStorageDoesNotImplementTheSameArgumentTwice) {
+  // A borrowed two-field record after a fifth argument. Its first word
+  // and last word must stay 24 bytes apart. Either the caller or a callee
+  // can also read the slot through memory independently of that argument.
+  constexpr va_t Reader = Text + 0x50;
+  enum Shape { Argument, Reload, Borrow, StackRecord, StackBorrow };
+  for (Shape Kind : {Argument, Reload, Borrow, StackRecord, StackBorrow}) {
+    SCOPED_TRACE(int(Kind));
+    std::vector<uint8_t> Code(0x80, 0xCC);
+    std::vector<uint8_t> Caller{
+        0x53, 0x48, 0x83, 0xEC, 0x60,          // push rbx; sub rsp,60h
+        0xC7, 0x44, 0x24, 0x30, 11,   0, 0, 0, // record[0] = 11
+        0xC7, 0x44, 0x24, 0x48, 19,   0, 0, 0, // record[6] = 19
+        0x48, 0x8D, 0x4C, 0x24, 0x30,          // rcx = &record
+        0xBA, 1,    0,    0,    0,             // edx = 1
+        0x41, 0xB8, 2,    0,    0,    0,       // r8d = 2
+        0x41, 0xB9, 3,    0,    0,    0,       // r9d = 3
+        0xC7, 0x44, 0x24, 0x20, 7,    0, 0, 0, // fifth argument = 7
+        0xE8};
+    if (Kind == StackRecord || Kind == StackBorrow)
+      Caller.insert(Caller.end() - 1, {0x48, 0x89, 0x4C, 0x24, 0x28});
+    const auto ToReader = rel32(Text + Caller.size() + 4, Reader);
+    Caller.insert(Caller.end(), ToReader.begin(), ToReader.end());
+    if (Kind == Reload)
+      Caller.insert(Caller.end(), {0x03, 0x44, 0x24, 0x20});
+    Caller.insert(Caller.end(), {0x48, 0x83, 0xC4, 0x60, 0x5B, 0xC3});
+    put(Code, Text, Caller);
+    std::vector<uint8_t> Sum{
+        0x8B, 0x01, 0x03, 0x41, 0x18, // eax = [rcx] + [rcx+24]
+        0x01, 0xD0, 0x44, 0x01, 0xC0, 0x44, 0x01, 0xC8, // + edx, r8d, r9d
+        0x03, 0x44, 0x24, 0x28};                        // add eax,[rsp+28h]
+    if (Kind == Borrow)
+      Sum.insert(Sum.end(), {0x03, 0x41, 0xF0}); // add eax,[rcx-16]
+    if (Kind == StackRecord || Kind == StackBorrow)
+      Sum.insert(Sum.end(), {0x4C, 0x8B, 0x54, 0x24, 0x30, // r10 = sixth
+                             0x41, 0x03, 0x42,
+                             uint8_t(Kind == StackBorrow ? 0xF0 : 0x18)});
+    Sum.push_back(0xC3);
+    put(Code, Reader, Sum);
+    auto Image =
+        makeImage(Code, {{Text, "send_record"}, {Reader, "sum_record"}}, {});
+    describeSavedFrame(Image, Text + Caller.size(), 0x60);
+    for (const auto &[Route, Source] : bothViews(Image, {Text, Reader})) {
+      SCOPED_TRACE(Route);
+      EXPECT_NE(Source.find("var_m38"), std::string::npos) << Source;
+      if (Kind == Argument || Kind == StackRecord) {
+        EXPECT_EQ(Source.find("var_m48"), std::string::npos) << Source;
+        EXPECT_EQ(Source.find("gap0["), std::string::npos) << Source;
+      } else
+        ASSERT_NE(Source.find("var_m48"), std::string::npos) << Source;
+      const int Expected = Kind == Argument      ? 43
+                           : Kind == StackRecord ? 62
+                                                 : 50;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return (uint32_t)send_record() != " +
+              std::to_string(Expected) + "; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
+TEST(Win64CallContract, LastIndexedByteCanEndImmediatelyBeforeASave) {
+  // Same eight bytes, walked in each direction. A cursor into the last
+  // byte doesn't make it a pointer-width read of the following save.
+  constexpr va_t Reader = Text + 0x40;
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    std::vector<uint8_t> Code(0x50, 0xCC);
+    std::vector<uint8_t> Caller{
+        0x53, 0x48, 0x83, 0xEC, 0x60, // push rbx; sub rsp,60h
+        0x48, 0xBA, 1,    2,    3,
+        4,    5,    6,    7,    8,    // bytes in increasing order
+        0x48, 0x89, 0x54, 0x24, 0x58, // [rsp+58h] = rdx
+        0xE8};
+    const auto ToReader = rel32(Text + Caller.size() + 4, Reader);
+    Caller.insert(Caller.end(), ToReader.begin(), ToReader.end());
+    const uint8_t Start = Reverse ? 0x5F : 0x58;
+    const uint8_t Step = Reverse ? 0xFF : 1;
+    const uint8_t Loop[] = {
+        0xB9, 8,    0,    0,    0,     0x31, 0xC0, // ecx = 8; eax = 0
+        0x48, 0x8D, 0x54, 0x24, Start,             // rdx = first byte visited
+        0x44, 0x0F, 0xB6, 0x02,                    // movzx r8d,byte ptr [rdx]
+        0x44, 0x01, 0xC0,                          // add eax,r8d
+        0x48, 0x83, 0xC2, Step,                    // advance one byte
+        0x48, 0xFF, 0xC9, 0x75, 0xF0,              // dec rcx; jnz
+        0x48, 0x83, 0xC4, 0x60, 0x5B,  0xC3};
+    Caller.insert(Caller.end(), std::begin(Loop), std::end(Loop));
+    put(Code, Text, Caller);
+    put(Code, Reader, {0x89, 0xC8, 0xC3}); // mov eax,ecx; ret
+    auto Image =
+        makeImage(Code, {{Text, "sum_bytes"}, {Reader, "identity"}}, {});
+    describeSavedFrame(Image, Text + Caller.size(), 0x60);
+    for (const auto &[Route, Source] : bothViews(Image, {Text, Reader})) {
+      SCOPED_TRACE(Route);
+      EXPECT_EQ(Source.find("gap0[104]"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("gap40[8]"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("frame0[120]"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("frame0[72]"), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return sum_bytes(0) != 36; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
 TEST(Win64CallContract, FrameStorageKeepsInteriorPointersAndObservedHomes) {
   // The argument points between the words the callee reads. Keep their
   // distance and the address's low bits. Include two different uses of the

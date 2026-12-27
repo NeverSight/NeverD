@@ -4034,16 +4034,20 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         FrameScalarWidths[Start] = static_cast<uint16_t>(End - Start);
     }
   }
-  // A frame that must stay one object still names its slots: as members of
-  // one record laid out exactly like the frame bytes.
-  if (SyntheticFrame && Analysis.RawFrameAllocas.count(SyntheticFrame) &&
+  // Unrolling an indexed access can leave only overlapping constant
+  // accesses. They still share the allocation, even if no raw pointer
+  // escaped. Check the final widths before rebasing either representation.
+  if (SyntheticFrame &&
       llvm::isa<llvm::ArrayType>(SyntheticFrame->getAllocatedType())) {
-    FrameRecord = true;
-    FrameRecordName = getName(SyntheticFrame);
-    if (!FrameRecordBounds && KnownFrameWidths && !HasFrameEdits &&
-        !Fn.hasPersonalityFn())
+    const bool Raw = Analysis.RawFrameAllocas.count(SyntheticFrame);
+    if ((Raw || !OverlappingFrameAccessOffsets.empty()) && !FrameRecordBounds &&
+        KnownFrameWidths && !HasFrameEdits && !Fn.hasPersonalityFn())
       FrameRecordBounds =
           privateFrameRecordBounds(CanCompact && !BorrowedBytes.empty());
+    if (Raw || FrameRecordBounds) {
+      FrameRecord = true;
+      FrameRecordName = getName(SyntheticFrame);
+    }
   }
   ReturnsNoValue = analyzeVoidReturn(Analysis, Fn);
   InferredVoid = !Opts.PreserveLLVMFunctionTypes && ReturnsNoValue;

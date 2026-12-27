@@ -15922,18 +15922,38 @@ call summary. At a fixed call SP the ABI's outgoing homes belong to the
 call. A use of a home extends the interval back to that byte. At the other
 end, only consecutive register saves up to entry SP, covered by both
 complete fixed-frame unwind information and the suppressed prologue
-stores, can bound the locals. These rules neither delete argument stores
-nor infer a buffer's size from a pointer type or a transfer count.
+stores, can bound the locals. Neither a pointer type nor the first
+transfer through an address defines the end of a buffer.
+
+The source-only `markUnreadStackArgumentStores` pass can extend the lower
+cut past the Win64 register homes. A positional stack argument must match
+its unique same-block setup store at the actual call SP, including width
+and value. A full register prefix and observed stack positions at an import
+stub describe that call, not a declaration for other callers. All calls
+must agree with their ABI records. Before suppressing any setup, the pass
+checks the entire frame for other observations, including partial accesses
+on other paths and saved registers. A native callee receiving a frame
+address in a register or stack slot must not be able to reach back into
+the candidate words. Only verified imports use the external C object
+boundary. Unknown targets, conflicting edits, unresolved aliases and
+incomplete proofs keep the stores. The C call still evaluates the
+arguments. Padding after the last word is removable only up to the first
+real use; `SourceOutgoingBytes` does not change the physical frame size.
 
 Both C writers recheck their own accesses before rebasing. The cut is
 aligned so every retained address keeps its residue, including on ABIs
 without register homes. A gap can contain raw loads, stores or part of
 an array; all interior bytes stay together.
 A counted cursor can establish a lower bound without justifying removal
-of the upper margin. A missing bound, frame edits or shared exception
-storage keep the original layout. HighIR carries the bounds separately
-from frame size; LLVM C accepts them only on the matching allocation in
-its owner. The physical LLVM allocation and stack coordinates do not move.
+of the upper margin. For the latter, every indexed start plus its full
+access width must fit below the saves, in either direction. An exposed
+pointer with no proven extent keeps that margin. An intermediate address
+is not itself a pointer-sized load; conversely, overlapping constant
+accesses after unrolling still require a common object. Frame edits and
+shared exception storage keep the original layout. HighIR carries the
+bounds separately from frame size; LLVM C accepts them only on the matching
+allocation in its owner. The physical LLVM allocation and stack coordinates
+do not move.
 
 For a stack argument load, the last store must be in the same block.
 Its address may use a final zero extension of the native SP computation,

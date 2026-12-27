@@ -6342,6 +6342,316 @@ TEST(SourceFrameBorrows, OnlyImmutableWideFormatsBoundOutgoingWords) {
   }
 }
 
+TEST(SourceFrameBorrows, OnlyTheActualPositionalArgumentStoreDisappears) {
+  enum class Case {
+    Direct,
+    Explicit,
+    Narrow,
+    Mismatch,
+    Width,
+    Offset,
+    StackPointer,
+    Overwrite,
+    ReadBack,
+    Interior,
+    Escape,
+    Observed,
+    Ordered,
+    Tail,
+    Hint,
+    HeaderOverride,
+    NoSummary,
+    UnknownTarget,
+    OtherEntry,
+    OtherPath,
+    OtherUnknown,
+    OtherTail,
+    OtherOperand,
+    Promoted,
+    Saved,
+    Stub,
+    StubNoOffsets,
+    StubOverride,
+    Padding,
+    LastByte
+  };
+  for (Case Which :
+       {Case::Direct,         Case::Explicit,     Case::Narrow,
+        Case::Mismatch,       Case::Width,        Case::Offset,
+        Case::StackPointer,   Case::Overwrite,    Case::ReadBack,
+        Case::Interior,       Case::Escape,       Case::Observed,
+        Case::Ordered,        Case::Tail,         Case::Hint,
+        Case::HeaderOverride, Case::NoSummary,    Case::UnknownTarget,
+        Case::OtherEntry,     Case::OtherPath,    Case::OtherUnknown,
+        Case::OtherTail,      Case::OtherOperand, Case::Promoted,
+        Case::Saved,          Case::Stub,         Case::StubNoOffsets,
+        Case::StubOverride,   Case::Padding,      Case::LastByte}) {
+    SCOPED_TRACE(int(Which));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits64;
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.CC = CallingConv::Win64;
+    F.FrameSize = 104;
+    F.Blocks.reserve(2);
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = F.Entry;
+    const auto Word = [](unsigned N) { return MedVar::makeConst(N, 8); };
+    const auto Slot = temp(10), Local = temp(11), Part = temp(12);
+    auto Byte = temp(13);
+    Byte.Size = 1;
+    auto Value = rcx(0);
+    if (Which == Case::Narrow)
+      Value = MedVar::makeConst(201, 1);
+    const auto Target = Word(0x3000);
+    // The first local may start in alignment padding, or overlap only the
+    // last byte of the argument word. The two cases have different owners.
+    const unsigned FirstLocal = Which == Case::Padding    ? 43
+                                : Which == Case::LastByte ? 39
+                                                          : 48;
+    B.Ops = {op(NdOp::INT_SUB, sp(1), {sp(0), Word(104)}),
+             op(NdOp::INT_ADD, Slot, {sp(1), Word(32)}),
+             op(NdOp::INT_ADD, Local, {sp(1), Word(FirstLocal)}),
+             op(NdOp::INT_ADD, Part, {Slot, Word(3)}),
+             op(NdOp::STORE, none(), {Local, Word(19)}),
+             op(NdOp::STORE, none(), {Slot, Value})};
+    if (Which == Case::Overwrite)
+      B.Ops.push_back(op(NdOp::STORE, none(), {Part, MedVar::makeConst(7, 1)}));
+    if (Which == Case::Escape)
+      B.Ops.push_back(op(NdOp::STORE, none(), {rbx(0), Part}));
+    if (Which == Case::StackPointer)
+      B.Ops.push_back(op(NdOp::INT_ADD, sp(2), {sp(1), Word(16)}));
+    if (Which == Case::Observed)
+      B.Ops[5].SourceObserved = true;
+    if (Which == Case::Ordered)
+      B.Ops[5].MemoryOrdering = NdMemoryOrdering::Release;
+    if (Which == Case::OtherEntry)
+      F.ModuleAnalysisRoots.insert(F.Entry + 4);
+    if (Which == Case::Saved) {
+      // An unwind-defined save overlaps the argument even in the absence
+      // of any explicit reload in the source projection.
+      auto &EH = F.ExceptionMetadata.emplace();
+      EH.CodeRange = {F.Entry, F.Entry + 32};
+      EH.Encoding = ExceptionEncoding::X64UnwindV1;
+      EH.UnwindVersion = 1;
+      EH.PrologueSize = 9;
+      UnwindOperation Save, Allocate;
+      Save.Kind = UnwindOperationKind::SaveNonVolatile;
+      Save.Register = 3;
+      Save.StackOffset = 32;
+      Save.CodeOffset = 9;
+      Allocate.Kind = UnwindOperationKind::AllocateSmall;
+      Allocate.CodeOffset = 4;
+      Allocate.StackOffset = F.FrameSize;
+      EH.UnwindOperations = {Save, Allocate};
+    }
+    F.CallInfos.reserve(2);
+    auto &C = F.CallInfos.emplace_back();
+    C.BlockId = B.Id;
+    C.OpIdx = B.Ops.size();
+    C.TargetAddr = Target.ConstVal;
+    C.Args = {Which == Case::Interior ? Part : Word(1), Word(2), Word(3),
+              Word(4), Value};
+    if (Which == Case::Mismatch)
+      ++C.Args.back().SSAVer;
+    if (Which == Case::Width)
+      C.Args.back().Size = 4;
+    MedOp Call = op(NdOp::CALL, none(), {Target});
+    Call.CalleeRegisterArgs = 4;
+    Call.CalleeStackArgs = Which == Case::NoSummary ? -1 : 5;
+    Call.CalleeVectorArgs = 0;
+    for (unsigned I = 0; I < 4; ++I)
+      Call.addInput(C.Args[I]);
+    if (Which == Case::Explicit || Which == Case::Offset) {
+      Call.addInput(Value);
+      C.ArgumentsFromPrototype = true;
+      C.IntegerRegisterArgCount = 4;
+      C.FloatingRegisterArgCount = 0;
+      C.StackArgumentOffsets = {Which == Case::Offset ? 8 : 0};
+      C.StackArgumentSlotBytes = 8;
+    }
+    if (Which == Case::Tail)
+      Call.IsTailCall = true;
+    if (Which == Case::Hint)
+      C.VarArgFixedCount = 3;
+    if (Which == Case::UnknownTarget)
+      Call.Inputs[0] = rbx(0);
+    if (Which == Case::Stub || Which == Case::StubNoOffsets ||
+        Which == Case::StubOverride) {
+      Image.Imports.push_back({"example.dll", "consume", 0, 0x4000});
+      auto &Code = Image.Segments.emplace_back();
+      Code.VA = C.TargetAddr;
+      Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      Code.Data.resize(8);
+      Code.Size = Code.FileSz = Code.Data.size();
+      Image.ImportStubIndices.emplace(Code.VA, 0);
+      ASSERT_NE(Image.findImportStubAt(Code.VA), nullptr);
+      Call = op(NdOp::CALL, none(), {Target});
+      if (Which != Case::StubNoOffsets) {
+        C.IntegerRegisterArgCount = 4;
+        C.FloatingRegisterArgCount = 0;
+        C.StackArgumentOffsets = {0};
+        C.StackArgumentSlotBytes = 8;
+      }
+    }
+    B.Ops.push_back(Call);
+    if (Which == Case::OtherUnknown || Which == Case::OtherTail ||
+        Which == Case::OtherOperand) {
+      auto &Later = F.CallInfos.emplace_back();
+      Later.BlockId = B.Id;
+      Later.OpIdx = B.Ops.size();
+      Later.TargetAddr = 0x5000;
+      auto Next = op(NdOp::CALL, none(), {Word(Later.TargetAddr)});
+      if (Which == Case::OtherTail)
+        Next.CalleeStackArgs = 5;
+      if (Which == Case::OtherOperand) {
+        // The actual borrowed address is absent from CallInfos.
+        Next.CalleeStackArgs = 0;
+        Next.CalleeRegisterArgs = 1;
+        Next.CalleeVectorArgs = 0;
+        Next.addInput(Local);
+        Later.Args = {Word(1)};
+      }
+      B.Ops.push_back(Next);
+    }
+    if (Which == Case::Promoted) {
+      auto StackWord = temp(15);
+      StackWord.Kind = MedVar::Stack;
+      B.Ops.push_back(op(NdOp::COPY, temp(16), {StackWord}));
+    }
+    if (Which == Case::ReadBack)
+      B.Ops.push_back(op(NdOp::LOAD, Byte, {Part}));
+    if (Which == Case::OtherPath) {
+      auto &Next = F.Blocks.emplace_back();
+      Next.Id = 1;
+      Next.StartAddr = F.Entry + 16;
+      B.Succs = {1};
+      Next.Preds = {0};
+      Next.Ops.push_back(op(NdOp::LOAD, Byte, {Part}));
+    }
+    auto &End = F.Blocks.back().Ops;
+    End.push_back(op(NdOp::LOAD, temp(14), {Local}));
+    End.push_back(op(NdOp::RETURN, none(), {temp(14)}));
+    std::set<va_t> Overrides;
+    if (Which == Case::HeaderOverride)
+      Overrides.insert(C.TargetAddr);
+    if (Which == Case::StubOverride)
+      Overrides.insert(Image.Imports[0].IATAddr);
+    markUnreadStackArgumentStores(F, Image, Overrides);
+    const bool Hidden = Which == Case::Direct || Which == Case::Explicit ||
+                        Which == Case::Narrow || Which == Case::Stub ||
+                        Which == Case::Padding;
+    EXPECT_EQ(F.SourceOutgoingBytes != 0, Hidden);
+    EXPECT_EQ(B.Ops[5].PrologueSave, Hidden);
+    EXPECT_FALSE(B.Ops[4].PrologueSave);
+    if (Hidden) {
+      const auto Bounds = sourceFrameStorage(F, Image.Arch, Image.Format);
+      ASSERT_TRUE(Bounds);
+      EXPECT_EQ(Bounds->Depth, 104u - FirstLocal);
+      EXPECT_EQ(C.Args.back(), Value);
+    }
+  }
+}
+
+TEST(SourceFrameBorrows, AccountForEveryViewOfABorrowedArgument) {
+  enum class Case {
+    Seed,
+    Unseeded,
+    Narrow,
+    Negative,
+    Double,
+    Join,
+    Stack,
+    RawReload,
+    Unbound
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  const auto Word = [](uint64_t N) { return MedVar::makeConst(N, 8); };
+  for (const auto Which :
+       {Case::Seed, Case::Unseeded, Case::Narrow, Case::Negative, Case::Double,
+        Case::Join, Case::Stack, Case::RawReload, Case::Unbound}) {
+    SCOPED_TRACE(int(Which));
+    MedFunc F, Body;
+    F.Entry = 0x1000;
+    Body.Entry = 0x2000;
+    F.CC = Body.CC = CallingConv::Win64;
+    F.FrameSize = 88;
+    const auto Slot = temp(11), Object = temp(12);
+    const bool Stack = Which == Case::Stack || Which == Case::RawReload ||
+                       Which == Case::Unbound;
+    auto &B = F.Blocks.emplace_back();
+    B.StartAddr = F.Entry;
+    B.Id = 0;
+    auto &C = F.CallInfos.emplace_back();
+    C.BlockId = B.Id;
+    C.TargetAddr = Body.Entry;
+    C.Args = {Stack ? Word(9) : Object, Word(2), Word(3), Word(4),
+              Stack ? Object : Word(5)};
+    B.Ops = {op(NdOp::INT_SUB, sp(1), {sp(0), Word(F.FrameSize)}),
+             op(NdOp::INT_ADD, Slot, {sp(1), Word(32)}),
+             op(NdOp::INT_ADD, Object, {sp(1), Word(48)}),
+             op(NdOp::STORE, none(), {Slot, C.Args.back()})};
+    C.OpIdx = B.Ops.size();
+    auto Call =
+        op(NdOp::CALL, none(),
+           {Word(Body.Entry), C.Args[0], C.Args[1], C.Args[2], C.Args[3]});
+    Call.CalleeRegisterArgs = 4;
+    Call.CalleeStackArgs = 5;
+    Call.CalleeVectorArgs = 0;
+    B.Ops.push_back(Call);
+    B.Ops.push_back(op(NdOp::RETURN, none(), {}));
+
+    auto &Entry = Body.Blocks.emplace_back();
+    Entry.StartAddr = Body.Entry;
+    Entry.Id = 0;
+    Body.Params.resize(C.Args.size());
+    auto &P = Body.Params[Stack ? 4 : 0];
+    P = rcx(0);
+    P.Kind = MedVar::Param;
+    if (Stack) {
+      P.Id = 4;
+      P.RegOff = kNoParamReg;
+    } else if (Which != Case::Unseeded) {
+      Entry.Ops.push_back(op(NdOp::COPY, rcx(1), {rcx(0)}));
+    }
+    auto Base = Stack ? P : rcx(1);
+    if (Which == Case::Narrow)
+      Base.Size = 4;
+    if (Which == Case::Unbound)
+      ++Base.Id;
+    const auto Offset = Word(Which == Case::Negative ? uint64_t(-16) : 1);
+    Entry.Ops.push_back(op(NdOp::INT_ADD, temp(20), {Offset, Base}));
+    Entry.Ops.push_back(op(NdOp::LOAD, temp(21), {temp(20)}));
+    if (Which == Case::Double)
+      Entry.Ops.push_back(op(NdOp::INT_ADD, temp(22), {Base, Base}));
+    if (Which == Case::Join) {
+      auto &Phi = Entry.Phis.emplace_back();
+      Phi.Output = temp(23);
+      Phi.Args.emplace_back(0, Base);
+    }
+    if (Which == Case::RawReload) {
+      // An independent, unprojected reload can recover the same pointer.
+      const auto Layout =
+          getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.Format);
+      Entry.Ops.push_back(
+          op(NdOp::INT_ADD, temp(24), {sp(0), Word(Layout.EntryStackBase)}));
+      Entry.Ops.push_back(op(NdOp::LOAD, temp(25), {temp(24)}));
+      Entry.Ops.push_back(op(NdOp::INT_SUB, temp(26), {temp(25), Word(16)}));
+      Entry.Ops.push_back(op(NdOp::LOAD, temp(27), {temp(26)}));
+    }
+    Entry.Ops.push_back(op(NdOp::RETURN, none(), {temp(21)}));
+    markUnreadStackArgumentStores(F, Image, {}, {{Body.Entry, &Body}});
+    EXPECT_EQ(B.Ops[3].PrologueSave,
+              Which == Case::Seed || Which == Case::Stack);
+  }
+}
+
 TEST(SourceFrameBorrows, OnlyUnreadPrivateArgumentWordsDisappear) {
   enum class Use {
     Bound,
@@ -7790,6 +8100,7 @@ TEST(MedSourceStackAccesses, OnlyUnobservedMatchingSavesBoundTheLocals) {
   Args.clear();
   Func.FrameSize = 72;
   Ops[5].Inputs[1] = Ops[7].Inputs[1] = MedVar::makeConst(64, 8);
+  Ops.reserve(Ops.size() + 4);
   auto &Store = Ops[4];
   Store.Addr = Func.Entry;
   Store.PrologueSave = true;
@@ -7816,6 +8127,24 @@ TEST(MedSourceStackAccesses, OnlyUnobservedMatchingSavesBoundTheLocals) {
     EXPECT_EQ(Bounds->Saved, Saved);
   };
   Check(40, 8);
+  // Bounded starts are not bounded accesses: the last byte fits exactly
+  // below the save but a wider load reaches it. An unbounded borrow still
+  // needs the upper margin, even with a bounded direct index.
+  auto Element = temp(93);
+  Element.Size = 1;
+  Ops.insert(Ops.begin() + 7,
+             {op(NdOp::INT_ADD, temp(90), {sp(2), MedVar::makeConst(32, 8)}),
+              op(NdOp::INT_AND, temp(91), {rcx(0), MedVar::makeConst(31, 8)}),
+              op(NdOp::INT_ADD, temp(92), {temp(90), temp(91)}),
+              op(NdOp::LOAD, Element, {temp(92)})});
+  Check(40, 8);
+  Ops[10].Output.Size = 2;
+  Check(40, 0);
+  Ops[10].Output.Size = 1;
+  Args = {sp(2)};
+  Check(72, 0);
+  Args.clear();
+  Ops.erase(Ops.begin() + 7, Ops.begin() + 11);
   // An otherwise dead restore now feeds the return value.
   Ops.back().Inputs[0] = rbx(2);
   Check(40, 0);
