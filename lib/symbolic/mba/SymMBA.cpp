@@ -585,10 +585,10 @@ SymRef foldKnownBits(SymContext &Ctx, SymRef Root, SymKnownBits &Known,
   if (!HasMask && !isPredicate(Op) && Op != SymOp::Extract)
     return Root;
   constexpr size_t FactBytes = 128;
-  unsigned Available = unsigned(
-      std::min<size_t>(SymKnownBits::MaxQueryWork, Storage / FactBytes));
-  while (Available && !Budget.canConsume(Available))
-    Available /= 2;
+  // Offer exactly the remaining work. Rounding down to a power of
+  // two can reject a guard proof on replay at its actual measured cost.
+  const unsigned Available = unsigned(std::min<size_t>(
+      {SymKnownBits::MaxQueryWork, Storage / FactBytes, Budget.available()}));
   if (!Available)
     return Root;
   // The terms beside the constant, as one value: 2 * p and 256 * p share no bit
