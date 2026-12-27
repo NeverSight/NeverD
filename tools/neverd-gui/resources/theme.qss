@@ -118,8 +118,9 @@ QPlainTextEdit[readPanel="true"] { padding: 6px 7px; }
 /* Catalogs and diagnostics use lighter paper than docked lists. */
 QListWidget[readPanel="true"] { padding: 3px; }
 QListWidget[readPanel="true"]::item { padding: 3px 5px; margin: 1px 0; border-radius: 3px; }
-QListWidget[readPanel="true"]::item:hover:!selected { background: ${ReadPanelHover}; }
-QListWidget[readPanel="true"]::item:selected { background: ${ReadPanelSelection}; }
+QListView[readPanel="true"]::item:hover:!selected,
+QTreeView[readPanel="true"]::item:hover:!selected { background: ${ReadPanelHover}; }
+QListView[readPanel="true"]::item:selected { background: ${ReadPanelSelection}; }
 /* Leave the command row breathing room without reducing the visible log. */
 QPlainTextEdit#outputLog { padding: 1px 4px; border-radius: 0; }
 QLineEdit, QAbstractSpinBox, QPlainTextEdit[readOnly="false"], QTextEdit[readOnly="false"] { font: ${CodeFont}; }
@@ -157,6 +158,8 @@ QComboBox QAbstractItemView::item:disabled { color: ${DisabledText}; }
    hit height and tighter padding. */
 QPushButton { background: transparent; color: ${ButtonSecondaryText}; border: 1px solid transparent; padding: 4px 14px; }
 QPushButton[flat="true"] { color: ${ButtonText}; padding: 4px 9px; }
+/* Align the visible label even when Qt hides a trailing mnemonic. */
+QPushButton#setTypeReset { text-align: left; }
 /* Let the icon use some of the old padding in dense rows. Keep room for
    the inspector's page count and wrap comparison commands by group. */
 QWidget#objectInspector > QPushButton[flat="true"],

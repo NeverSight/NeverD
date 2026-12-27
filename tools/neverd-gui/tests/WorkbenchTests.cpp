@@ -15962,6 +15962,72 @@ private slots:
     return map.open(QIODevice::WriteOnly) && map.write(text) == text.size();
   }
 
+  void mapQuestionKeepsWarningWithKeyboardFocus() {
+    const auto direction = QGuiApplication::layoutDirection();
+    const auto restore = qScopeGuard(
+        [direction] { QGuiApplication::setLayoutDirection(direction); });
+    QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+    const auto path = QStringLiteral("/studio/") + QString(160, 'x') +
+                      QStringLiteral("/Layers & Ink.map");
+    MapPromptDialog dialog(QJsonObject{
+        {"path", path},
+        {"dialect", "lld"},
+        {"match", "mismatch"},
+        {"reason", "stamp"},
+        {"stamp", QJsonObject{{"map", "20261221"}, {"image", "20261225"}}},
+        {"functions", 2},
+        {"names", QJsonArray{"first", "last"}}});
+    dialog.setFixedWidth(380);
+    QFont font = dialog.font();
+    font.setPixelSize(18);
+    dialog.setFont(font);
+    dialog.show();
+    dialog.activateWindow();
+    auto *question = dialog.findChild<QLabel *>("question");
+    auto *file = dialog.findChild<QLabel *>("path");
+    auto *warning = dialog.findChild<QLabel *>("description");
+    auto *no = dialog.findChild<QPushButton *>("no");
+    auto *yes = dialog.findChild<QPushButton *>("yes");
+    QVERIFY(question && file && warning && no && yes);
+    QTRY_VERIFY(no->hasFocus() && no->isDefault());
+    // Latin text should start on the same side as the question in RTL.
+    QCOMPARE(file->alignment(), question->alignment());
+    QCOMPARE(warning->alignment(), question->alignment());
+    QVERIFY(file->text().contains("Ink.map"));
+    QVERIFY(warning->height() >= warning->heightForWidth(warning->width()));
+    for (const auto *answer : {no, yes}) {
+      const auto context = answer->accessibleDescription();
+      QVERIFY(context.contains(QDir::toNativeSeparators(path)));
+      QVERIFY(context.contains(warning->text()));
+      QVERIFY(context.contains("first\nlast"));
+    }
+    QTest::keyClick(no, Qt::Key_Tab);
+    QTRY_VERIFY(yes->hasFocus() && yes->isDefault());
+    QTest::keyClick(yes, Qt::Key_Escape);
+    QVERIFY(!dialog.isVisible());
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
+  }
+
+  void symbolQuestionKeepsTableOutsideElidedSamples() {
+    // A long sample list used to cut the closing parenthesis off the table.
+    const auto sample = QStringLiteral("Canvas::render") + QString(150, 'x');
+    SymbolTablePromptDialog dialog(QJsonObject{
+        {"table", ".symtab"}, {"names", QJsonArray{sample, "last"}}});
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *question = dialog.findChild<QLabel *>("question");
+    auto *names = dialog.findChild<QLabel *>("names");
+    auto *yes = dialog.findChild<QPushButton *>("yes");
+    QVERIFY(question && names && yes && yes->isDefault());
+    QVERIFY(question->text().contains(".symtab"));
+    QVERIFY(names->text().startsWith("Canvas::render"));
+    QVERIFY(names->text().size() < sample.size());
+    QCOMPARE(names->toolTip(), sample + QStringLiteral("\nlast"));
+    QVERIFY(yes->accessibleDescription().contains(names->toolTip()));
+    QTest::keyClick(&dialog, Qt::Key_Return);
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+  }
+
   void mapQuestionAtStartupGreetsAlone_data() {
     QTest::addColumn<QByteArray>("map");
     QTest::addColumn<bool>("accept");
@@ -17437,7 +17503,11 @@ private slots:
           QVERIFY(buttons);
           auto *reset = buttons->button(QDialogButtonBox::RestoreDefaults);
           QVERIFY(reset && reset->isFlat() && !reset->icon().isNull());
-          reset->click();
+          reset->setFocus(Qt::TabFocusReason);
+          QTRY_VERIFY(reset->hasFocus());
+          QVERIFY(!reset->isDefault());
+          QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
+          QTest::keyClick(reset, Qt::Key_Enter, Qt::KeypadModifier);
           QVERIFY(picker->isVisible());
           const auto defaults = Theme::defaultCodeFont();
           QCOMPARE(picker->currentFont().family(), defaults.family());

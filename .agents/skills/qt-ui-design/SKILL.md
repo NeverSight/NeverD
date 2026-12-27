@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.145"
+  version: "1.146"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep drafts visible under pickers, errors next to the right target and the sample instruction legible at maximum zoom."
+  changelog: "Align footer artwork and captions with the row above, and keep keyboard focus in view when a picker narrows."
 ---
 # Qt UI Design
 
@@ -24,6 +24,9 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Check a flat footer command against the line above it. Do the actual icons
+and first letters line up, even before hover reveals the hit area? Try the
+same check with the keyboard, a mirrored layout and fractional scaling.
 Can you tell a jump from a list without color? Narrow the list until the
 addresses shorten. Filter two names with the same long prefix. Can you see
 the hit, tell the endings apart and still copy the full value? Press Down

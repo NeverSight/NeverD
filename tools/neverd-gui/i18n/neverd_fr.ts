@@ -8724,10 +8724,6 @@ Cible %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>Charger les informations de débogage DWARF ?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8738,10 +8734,6 @@ Cible %1</translation>
     <message>
         <source>Load the symbol table?</source>
         <translation>Charger la table des symboles ?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1 : %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9506,10 +9498,6 @@ Cible %1</translation>
     <message>
         <source>Load the MAP file?</source>
         <translation>Charger le fichier MAP ?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>

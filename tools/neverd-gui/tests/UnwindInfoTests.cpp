@@ -16,10 +16,12 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFontInfo>
+#include <QImage>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -344,6 +346,10 @@ private slots:
     H.reply(0, Frame);
     QTRY_VERIFY(dwarf(Dialog)->toPlainText().contains(Diagnostic));
     QTRY_VERIFY(dwarf(Dialog)->verticalScrollBar()->maximum() > 0);
+    for (auto *Panel : {dwarf(Dialog), compact(Dialog)}) {
+      const auto *Scroll = Panel->verticalScrollBar();
+      QCOMPARE(Scroll->value(), Scroll->minimum());
+    }
     QVERIFY(Dialog.rect().contains(dwarf(Dialog)->geometry()));
     QVERIFY(Dialog.rect().contains(compact(Dialog)->geometry()));
     const auto Capture = qEnvironmentVariable(fixture::kCaptureEnvironment);
@@ -387,6 +393,55 @@ private slots:
     Dialog.setProviderAvailable(false, false);
     QCOMPARE(status(Dialog)->text(), translated(unwind_info::kDisconnected));
     QVERIFY(H.requests().isEmpty());
+  }
+
+  void sourcePanelsTrackThemeAndKeyboardFocus() {
+    auto &Palette = Theme::instance();
+    const auto Previous = Palette.choice();
+    const auto Restore = qScopeGuard([&] { Palette.setChoice(Previous); });
+    Palette.apply();
+    Harness H;
+    UnwindInfoDialog Dialog(H.Queries, fixture::kHighPC);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.requests().size(), 1);
+    H.reply(0, report(fixture::kStates));
+    auto *Instruction =
+        Dialog.findChild<QPlainTextEdit *>(unwind_info::kInstructionObject);
+    QVERIFY(Instruction);
+    QTRY_VERIFY(Instruction->isVisible());
+
+    for (auto Choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System}) {
+      Palette.setChoice(Choice);
+      status(Dialog)->setFocus();
+      for (auto *Panel : {dwarf(Dialog), Instruction, compact(Dialog)}) {
+        Panel->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(Panel->hasFocus());
+        const auto Viewport = Panel->viewport()->geometry();
+        const auto Focused = Panel->grab().toImage();
+        const int X = Focused.width() / 2;
+        // Sample the paper in the inset, above any report text.
+        QCOMPARE(Focused.pixelColor(X, qRound(3 * Focused.devicePixelRatio())),
+                 Palette.chrome("ReadPanel"));
+        QCOMPARE(Focused.pixelColor(X, Focused.height() - 1),
+                 Palette.chrome("FieldFocus"));
+        QCOMPARE(Focused.pixelColor(X, 0) == Palette.chrome("FieldFocus"),
+                 Palette.highContrast());
+
+        QTest::mouseClick(Panel->viewport(), Qt::LeftButton);
+        QVERIFY(Panel->hasFocus());
+        const auto Clicked = Panel->grab().toImage();
+        QCOMPARE(Clicked.pixelColor(X, Clicked.height() - 1),
+                 Palette.chrome(Palette.highContrast() ? "FieldFocus"
+                                                       : "InputBorder"));
+        QCOMPARE(Panel->viewport()->geometry(), Viewport);
+      }
+    }
+    QCOMPARE(H.requests().size(), 1);
   }
 };
 

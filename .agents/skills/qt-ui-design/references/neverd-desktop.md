@@ -618,6 +618,13 @@ Edit a different row, then correct the path and try Restore Defaults.
 Only the relevant change clears the message. Compare the draft icon with
 the live command after Cancel.
 
+Compare the visible glyphs and the starts of both captions, not just the
+left edges of the label and button widgets. In plugin settings the round
+reset arrow sits under the error mark. Use the same heading gap for its
+text. Let only its hit padding extend into the margin. Check hover, Tab,
+Return and a mirrored layout: the ink stays still, Return activates the
+focused command and the primary button keeps its accent.
+
 In Object Inspector, show Previous and Next together only for a table
 with more than one page. Keep both in place but disabled while paging,
 including when going back to page one. Check zero, one, exactly 100
@@ -650,7 +657,10 @@ Unwind information starts with a compact, selectable status. Only a
 valid report shows the explanatory text and source sections. Preserve
 an explicitly absent source inside a valid report; it is not the same
 as a missing report. Keep Refresh and Close available as appropriate,
-and do not collapse an open report on refresh.
+and do not collapse an open report on refresh. Give longer sources more
+of the available height. Check the first line after loading at a large
+font in a second script. Tab and scroll through each read-only panel;
+resizing must not send the reader back to the top.
 
 Pair `MenuSelection` with `MenuSelectionText` in menus, submenus and
 context menus. The menu bar marks an open menu with `MenuBarSelection`.
@@ -2013,7 +2023,9 @@ replacement and deletion with Cancel as the default.
   banner. Align supporting text with the question. Use the symbols, DWARF,
   MAP and PDB glyphs; reserve the warning triangle for a mismatch and keep
   **No** as its default. Paths elide in the middle, sample names at the end.
-  Keep full details accessible. Never leave an empty path line in a PDB
+  Keep the symbol table name with the question, outside those samples.
+  On either answer, check the accessible description for the complete
+  detail and any mismatch. Never leave an empty path line in a PDB
   question when only the file name is available.
 - Switch the theme while the question is visible. Its `IconLabel` should
   match a fresh window. Check the focused button and what Return activates,
@@ -2102,7 +2114,8 @@ replacement and deletion with Cancel as the default.
   Chinese at a larger font and a right-to-left locale. Never test width by
   counting characters or matching a localized button name.
 - In **Options → Font**, **Restore Defaults** changes the preview, not the
-  saved choice. Use the flat `undo` command like the other reset controls.
+  saved choice. Use the flat `refresh` command as in plugin settings.
+  Keep `undo` for removing an explicit type in **Set type**.
   Check the minimum window size in both regular and both high contrast
   themes. Cancel must discard the preview; OK must apply it.
 
@@ -2794,6 +2807,12 @@ the workbench.
   active, so a choice made in the workbench is the Agent's too.
 
 ### The Harness window
+
+- In **Add analysis context**, give each attachment its own full-width
+  target. Keep a long filename legible at both ends. On keyboard focus
+  show the basename above its folder, without the translated command in
+  the path. Keep the action in the accessible name. Narrow only the
+  width. Wrapped labels above it must not push the focus out of view.
 
 - Use Microsoft `chrome-close` on the caption in Widgets and Quick, not two
   intersecting pen strokes. Keep the 16-unit source grid. In Quick size

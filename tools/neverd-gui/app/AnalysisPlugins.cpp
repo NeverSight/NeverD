@@ -682,10 +682,9 @@ void AnalysisPlugins::configureMenus() {
       new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
                                QDialogButtonBox::RestoreDefaults,
                            &dialog);
-  layout->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   auto *restore = buttons->button(QDialogButtonBox::RestoreDefaults);
-  styleCommandButton(*restore, QStringLiteral("undo"));
+  layout->addItem(resetCommandRow(*buttons, *restore));
   connect(restore, &QPushButton::clicked, &dialog, [&rows] {
     for (const auto &row : rows) {
       row.placement->setCurrentIndex(0);
