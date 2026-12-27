@@ -1,3 +1,6 @@
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDPerformance.cmake)
+neverd_add_item_packing()
+
 add_neverd_component_library(NeverDFast
   FastBytecode.cpp
   FastDecompile.cpp
@@ -7,6 +10,7 @@ add_neverd_component_library(NeverDFast
   FastGraph.cpp
   FastImageBytes.cpp
   FastJumps.cpp
+  FastKept.cpp
   FastLoopTests.cpp
   FastParameters.cpp
   FastPrint.cpp
@@ -46,6 +50,8 @@ add_neverd_component_library(NeverDFast
   LibC
   Loader
   Types
+
+  LINK_LIBS neverd_item_packing
 )
 
 # Derive i386 import adjustments and Win64 kernel arguments from the

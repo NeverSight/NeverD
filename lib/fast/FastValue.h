@@ -97,6 +97,24 @@ public:
   /// rebuilds the table without changing any value numbers.
   void releaseValueIndex() { std::vector<Value>().swap(Index); }
 
+  /// Gives \p Visit each array of what the graph holds. The index is not
+  /// among them: once these are replaced, forgetValueIndex() has the next
+  /// insertion rebuild it.
+  template <typename Fn> void eachArray(Fn Visit) {
+    Visit(Nodes);
+    Visit(Watched);
+    Visit(LowEntryReads);
+    Visit(LowArithmetic);
+    Visit(Loads);
+    Visit(Pieces);
+    Visit(NamedLanes);
+    Visit(OnlyCounted);
+  }
+  void forgetValueIndex() {
+    Index.clear();
+    IndexEntries = false;
+  }
+
   /// How a call's second integer result and its floating one are numbered,
   /// and where the numbers of an instruction's results after the first
   /// start: none of them is one of a call's.
@@ -158,11 +176,6 @@ public:
   /// Other clients use entry(), which can revisit any block.
   Value entryOnFirstCellRead(uint32_t Cell, uint32_t Block, unsigned Size);
   Value entry(uint32_t Cell, uint32_t Block, unsigned Size);
-  /// An incoming cell for a client that names it only in values of its own
-  /// and compares it with none the evaluation made: where the first reads
-  /// are not indexed yet it is a node apart from the evaluation's, made
-  /// without indexing them all to look one up.
-  Value entryApart(uint32_t Cell, uint32_t Block, unsigned Size);
   Value load(Value Address, uint32_t Order, unsigned Size, uint8_t Space);
   Value result(uint32_t Statement, uint32_t Number, unsigned Size);
   Value clobbered(uint32_t Statement, uint32_t Cell, unsigned Size);
@@ -357,7 +370,11 @@ private:
   std::vector<Value> Loads;
   std::vector<Value> Pieces;
   /// Each named operation, in the order they were made, with its lanes.
-  std::vector<std::pair<Value, Value>> NamedLanes;
+  struct NamedOperation {
+    Value Named = NoValue;
+    Value Lanes = NoValue;
+  };
+  std::vector<NamedOperation> NamedLanes;
   /// By value: a constant inside the watched range that only counter()
   /// has made.
   std::vector<uint8_t> OnlyCounted;

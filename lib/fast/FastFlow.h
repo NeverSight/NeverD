@@ -578,6 +578,12 @@ private:
   /// The argument cells \p S finds as the function was passed them or as
   /// its caller happened to leave them, numbered as forwarded() does.
   uint16_t leftAlone(const Statement &S) const;
+  /// While the facts of later functions are to come, whether \p S follows a
+  /// call BlockBody::LeftSome counts on some path: what a register holds that
+  /// nothing wrote since is not passed on for that.
+  bool leftByChance(const Statement &S) const {
+    return !LeftSomeIn.empty() && (S.LeftSome || LeftSomeIn[S.Block]);
+  }
   /// Whether the transfer \p S goes to a function read from a table that the
   /// object at its first integer argument points to, as a virtual call does.
   bool passesItsObject(const Statement &S) const;
@@ -678,6 +684,10 @@ private:
   std::vector<uint64_t> ReadsNow;
   std::vector<uint64_t> ChangedIn;
   std::vector<uint64_t> ChangedOut;
+  /// Where they are filled, whether some path to the block, or through it,
+  /// made a call BlockBody::LeftSome counts.
+  std::vector<uint8_t> LeftSomeIn;
+  std::vector<uint8_t> LeftSomeOut;
   /// By statement of LaterBody, the body analyzed while those facts are to
   /// come: whether it goes to such a function.
   const FunctionBody *LaterBody = nullptr;
@@ -693,7 +703,10 @@ private:
   /// holds what an instruction wrote and nothing read since, and whether
   /// on some or all paths the floating one does. The latter distinguishes
   /// a fresh floating result on a subset of the paths from none at all.
-  enum : uint8_t { SomePath = 1, AllPaths = 2 };
+  /// While the facts of later functions are to come, also whether some path
+  /// made a call after which the integer one holds what the call left, or
+  /// what it held before where the call leaves it alone.
+  enum : uint8_t { SomePath = 1, AllPaths = 2, PastCall = 4 };
   std::vector<uint8_t> IntegerUnread;
   std::vector<uint8_t> FloatUnread;
   /// By block: what clearedResults() answers.

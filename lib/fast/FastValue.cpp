@@ -264,10 +264,6 @@ Value ValueGraph::entryOnFirstCellRead(uint32_t Cell, uint32_t Block,
   return V;
 }
 
-Value ValueGraph::entryApart(uint32_t Cell, uint32_t Block, unsigned Size) {
-  return entryOnFirstCellRead(Cell, Block, Size);
-}
-
 Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
   // A landing pad can name a shared cell and a jump resolver can ask
   // about a predecessor. Include all first reads before looking one up.
@@ -755,16 +751,16 @@ Value ValueGraph::named(uint8_t Name, Value Lanes, Value A, Value B, Value C) {
   const Value V = make(ValueKind::Operation, NdOp::INTRINSIC, Nodes[Lanes].Size,
                        Name, A, B, C);
   if (Nodes.size() != Before)
-    NamedLanes.emplace_back(V, Lanes);
+    NamedLanes.push_back({V, Lanes});
   return V;
 }
 
 Value ValueGraph::lanesOf(Value V) const {
   // The operations were made in the order of their numbers.
   const auto At = llvm::partition_point(
-      NamedLanes, [&](const auto &Made) { return Made.first < V; });
-  assert(At != NamedLanes.end() && At->first == V && "not a named operation");
-  return At->second;
+      NamedLanes, [&](const NamedOperation &Made) { return Made.Named < V; });
+  assert(At != NamedLanes.end() && At->Named == V && "not a named operation");
+  return At->Lanes;
 }
 
 Value ValueGraph::joined(Value High, Value Low) {

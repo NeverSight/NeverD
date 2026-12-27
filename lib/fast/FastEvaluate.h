@@ -151,6 +151,8 @@ struct Statement {
   bool OneResult : 1 = false;
   /// Its block made a call before it.
   bool AfterCall : 1 = false;
+  /// Its block made one before it that BlockBody::LeftSome counts.
+  bool LeftSome : 1 = false;
   /// A store of the address of the instruction after its own, by an
   /// instruction that only takes that address: a call of the next
   /// instruction pushes it for the code there to pick up.
@@ -168,6 +170,10 @@ struct Statement {
   uint8_t ResultBytes : 4 = 0;
   /// Whether running it changes memory, which ends its memory order.
   bool ChangesMemory : 1 = false;
+  /// It takes arguments after a call its block made, and one of them may be
+  /// the second result of that call: the call left the register alone the
+  /// code before it had set, or another before it, only by chance.
+  bool PassesSecond : 1 = false;
   /// A call where the convention passes arguments on the stack: how many
   /// words of them the call lists. Their values follow the stack pointer
   /// among the statement's operands, the one at the stack pointer first.
@@ -285,6 +291,12 @@ enum ResultUse : uint8_t {
   /// (RegisterModel::PopsRoom), or left something else there it was not run
   /// for.
   ResultLeftOver = 16,
+  /// The block's last call came after what the others say, and leaves the
+  /// cell alone, though the convention lets it change it. The check of a
+  /// stack cookie is no such call.
+  ResultPastCall = 32,
+  /// An instruction read it since that call.
+  ResultReadPastCall = 64,
 };
 
 struct BlockBody {
@@ -314,6 +326,11 @@ struct BlockBody {
   /// left in them, and whether the wider cells a call does not preserve do.
   uint64_t Lost = 0;
   bool WideLost = false;
+  /// Whether it calls a function of which only the walk says that it leaves
+  /// some of the registers alone integer arguments are passed in. Those still
+  /// hold what they did by chance: no code keeps an argument there, as it may
+  /// across a routine known for it, such as one that checks a stack cookie.
+  bool LeftSome = false;
   /// Argument positions, as in a statement's ArgumentsWritten: those whose
   /// cell it wrote after its last call, and those a call of it left
   /// undefined and nothing wrote since.
@@ -375,13 +392,14 @@ struct StackEquation {
   llvm::SmallVector<std::pair<uint32_t, int32_t>, 4> Terms;
 };
 
-/// The evaluated form of one function.
-struct FunctionBody {
-  /// A pointer's signing, authenticating or stripping was read as the
-  /// pointer.
+/// What an evaluation says of the function as a whole. All of it is plain
+/// data: a member added here is cleared with the rest and copied with it.
+struct BodyMarks {
   /// The address of the function's module that the convention gives it in
   /// a register where it starts, as a value; NoValue where it has none.
   Value Module = NoValue;
+  /// A pointer's signing, authenticating or stripping was read as the
+  /// pointer.
   bool LeavesOutSigning = false;
   /// A path ends at a machine return whose destination is not proved
   /// to be the caller. Such an exit supplies no return value or ABI.
@@ -424,14 +442,19 @@ struct FunctionBody {
   /// An instruction read one, or a write of part of the register kept the
   /// rest of it: another value may be made of one.
   bool ReadsSecondResults = false;
+  /// One of FunctionBody::FrameStores may keep an integer argument: as wide
+  /// as an address, it stores what an argument register holds where a block
+  /// starts, or another register where a block that control reaches again or
+  /// later does.
+  bool KeepsArguments = false;
+};
+
+/// The evaluated form of one function.
+struct FunctionBody : BodyMarks {
   std::vector<Statement> Statements;
   /// The stores to the frame at an offset known from where the function
   /// starts, by statement, in order.
   std::vector<uint32_t> FrameStores;
-  /// One of those may keep an integer argument: as wide as an address, it
-  /// stores what an argument register holds where a block starts, or another
-  /// register where a block that control reaches again or later does.
-  bool KeepsArguments = false;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
   /// Sorted incoming and outgoing facts share storage. A successor with
@@ -445,28 +468,20 @@ struct FunctionBody {
   std::vector<StackEquation> Equations;
 
   void clear() {
-    Unknowns.clear();
+    static_cast<BodyMarks &>(*this) = {};
+    eachArray([](auto &Array) { Array.clear(); });
     Equations.clear();
-    LeavesOutSigning = false;
-    UnverifiedReturn = false;
-    FirstExposedSlot = 0;
-    ConditionalStack = false;
-    StoppedAtGap = false;
-    OpaqueFloating = false;
-    BeforeCall = {};
-    LeavesOutChecks = ChecksDivisions = false;
-    ReadIntrinsics = false;
-    FormatsFloats = false;
-    HasSecondResults = ReadsSecondResults = false;
-    Module = NoValue;
-    Statements.clear();
-    FrameStores.clear();
-    KeepsArguments = false;
-    Operands.clear();
-    Outs.clear();
-    Facts.clear();
-    Assumed.clear();
-    Blocks.clear();
+  }
+  /// Gives \p Visit each array whose items are plain data: all but Equations.
+  template <typename Fn> void eachArray(Fn Visit) {
+    Visit(Statements);
+    Visit(FrameStores);
+    Visit(Operands);
+    Visit(Outs);
+    Visit(Facts);
+    Visit(Assumed);
+    Visit(Blocks);
+    Visit(Unknowns);
   }
   /// An effect that survives even if the next transfer cannot be
   /// followed. Frame setup alone gives no useful prefix.
@@ -590,6 +605,31 @@ public:
   /// The register cells below 64 that the function's operations write,
   /// before accounting for callees and the module save slot.
   uint64_t ownWrites() const;
+  /// The same of the operations of \p Walk, evaluated or not.
+  uint64_t operationWrites(const ExploredFunction &Walk) const;
+  /// Appends to \p Taken what an evaluation takes from \p Facts of the
+  /// function at \p Target, or of the import bound to the slot there, which a
+  /// call or a jump that leaves the function names; with \p Bounds, what the
+  /// function's computed jumps are resolved with as well. Facts that give the
+  /// same for each such destination, and for the function itself
+  /// (ownFactsTaken()), evaluate it to the same body.
+  ///
+  /// The words a function takes on the stack that came to be known only
+  /// after its callers were evaluated (CalleeFacts::CameLater) are left out
+  /// unless \p Words asks for them: the body then only lacks them where it
+  /// calls the function, and is told them. Returns whether it has to be.
+  bool factsTaken(const CallFacts &Facts, va_t Target, bool ThroughSlot,
+                  bool Bounds, bool Words,
+                  llvm::SmallVectorImpl<uint64_t> &Taken) const;
+  /// Adds to each call in \p Body, and each jump that leaves the function,
+  /// the words that factsTaken() left out of \p Known: as the evaluation of
+  /// \p Graph that made the body lists them where it knows them.
+  void tellStackArguments(const FunctionGraph &Graph, const CallFacts &Known,
+                          FunctionBody &Body);
+  /// The same of the function at \p Entry itself. \p Leaves says that it
+  /// leaves for another by a jump, which passes on what it was passed.
+  void ownFactsTaken(const CallFacts &Facts, va_t Entry, bool Leaves,
+                     llvm::SmallVectorImpl<uint64_t> &Taken) const;
   /// The cells the last evaluation was given to assume and found not to
   /// hold.
   uint64_t droppedCells() const { return DroppedCells; }
@@ -629,6 +669,10 @@ public:
   bool evaluate(const ExploredFunction &Function, const FunctionGraph &Graph,
                 const CallFacts *Facts, FunctionBody &Body, std::string &Why,
                 bool Listing = false);
+
+  /// Takes every call to write all the cells the convention lets it,
+  /// whatever \p Facts says of the callee.
+  void setCallsWriteAll(bool All) { CallsWriteAll = All; }
 
   /// The bytes the last evaluation found the callee of the call at \p Call
   /// to take off the stack from what the function's returns, joins and loops
@@ -784,6 +828,8 @@ private:
   void memoryChanged(bool StackOnly);
   uint32_t addStatement(StatementKind Kind, va_t At);
   void snapshotArguments(Statement &S);
+  /// Statement::PassesSecond, of the transfer about to be made.
+  bool passesSecond() const;
   /// Whether argument register \p Cell holds only low bytes of the block's
   /// own, fewer than the convention widens an argument to: no argument then.
   bool worksInArgument(uint32_t Cell) const;
@@ -793,9 +839,27 @@ private:
   void formatArguments(Statement &S);
   void snapshotResults(Statement &S);
   /// Where the convention passes arguments on the stack: appends to the
-  /// transfer statement \p Id the words of them it lists. \p Leaves says
-  /// that it is a jump that leaves the function, not a call.
-  void listStackArguments(uint32_t Id, bool Leaves);
+  /// transfer statement \p Id the words of them it lists, which start at
+  /// \p StackPointer, what that register holds there. \p Leaves says that it
+  /// is a jump that leaves the function, not a call.
+  void listStackArguments(uint32_t Id, bool Leaves, Value StackPointer);
+  /// Whether what a call passes on the stack can be told a body evaluated
+  /// without it (tellStackArguments()). Where arguments are pushed, a call
+  /// lists the words it shows as well as the ones its callee takes; and a
+  /// slot the convention keeps in the frame reads as what it holds.
+  bool tellsStackArguments() const {
+    return Registers.ListsStackArguments && !Registers.ArgumentsOnStack &&
+           Registers.ModuleSave == UINT32_MAX;
+  }
+  /// Whether \p Target only checks a stack cookie.
+  static bool checksCookie(const CallFacts &Facts, va_t Target) {
+    return std::binary_search(Facts.CookieChecks.begin(),
+                              Facts.CookieChecks.end(), Target);
+  }
+  /// The register cells below 64 a call of the function at \p Target, of
+  /// which \p Callee is known, or null, may write.
+  uint64_t writtenBy(const CallFacts &Facts, const CalleeFacts *Callee,
+                     va_t Target) const;
   bool fail(std::string Reason);
   /// The cells below 64, as a mask, that the blocks of the loop \p Head
   /// heads write: the blocks that reach an edge back to it.
@@ -972,6 +1036,11 @@ private:
   bool AddressRead = false;
   /// The cells below 64 the convention lets a callee change.
   uint64_t Unpreserved = 0;
+  /// The cells below 64 that only pass arguments: of those the integer ones
+  /// are passed in, all but the one that also has the result.
+  uint64_t OnlyArguments = 0;
+  /// BlockBody::LeftSome, so far.
+  bool LeftSome = false;
   /// The count of writes and calls in the block so far.
   uint32_t Tick = 0;
   uint32_t LastCall = NoStatement;
@@ -1045,6 +1114,8 @@ private:
   va_t UnbalancedCallAt = InvalidVA;
   va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
+  /// See setCallsWriteAll().
+  bool CallsWriteAll = false;
   uint32_t preparedRegister(bool IncludeSaved = false) const;
   bool copiedReturnAt(Value Top) const;
   void recordRegisterWriter();

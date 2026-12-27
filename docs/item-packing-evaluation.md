@@ -41,8 +41,8 @@ to the worker and is used again.
 Measure it with what the caller keeps, not with synthetic items: the share a
 word takes depends on how alike neighbouring items are. In the pull request or
 commit, report the whole request's time and peak memory beside the primitive's.
-An image whose kept data passes the limit (`kKeptReadingBytes`) belongs to the
-inputs, because only that one shows what is read twice.
+An image whose kept data passes the limit (`keptBound`) belongs to the inputs,
+because only that one shows what is read twice.
 
 ## Validation boundaries
 

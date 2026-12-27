@@ -2684,6 +2684,93 @@ TEST(FastDecompile, AWin64FunctionNamesTheStackWordsItReads) {
   EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
+// The routine that touches a large frame leaves the size of the frame in the
+// register the convention returns a value in: the stack pointer it is taken
+// from is known, and so are the words above the frame.
+TEST(FastDecompile, AWin64FunctionBehindAStackProbeNamesTheStackWordsItReads) {
+  constexpr uint8_t Code[] = {
+      0x4c, 0x8d, 0x54, 0x24, 0x08,                // lea r10, [rsp+8]
+      0x49, 0x29, 0xc2,                            // sub r10, rax
+      0x41, 0xc6, 0x02, 0x00,                      // mov byte [r10], 0
+      0xc3,                                        // ret
+      0xcc, 0xcc, 0xcc,                            // to 0x401010
+      0xb8, 0,    0x10, 0,    0,                   // mov eax, 0x1000
+      0xe8, 0xe6, 0xff, 0xff, 0xff,                // call 0x401000
+      0x48, 0x29, 0xc4,                            // sub rsp, rax
+      0x48, 0x8b, 0x84, 0x24, 0x28, 0x10, 0, 0,    // mov rax, [rsp+0x1028]
+      0x48, 0x01, 0xc8,                            // add rax, rcx
+      0x48, 0x81, 0xc4, 0,    0x10, 0,    0,       // add rsp, 0x1000
+      0xc3,                                        // ret
+      0x48, 0x83, 0xec, 0x38,                      // sub rsp, 0x38
+      0x48, 0xc7, 0x44, 0x24, 0x20, 7,    0, 0, 0, // mov qword [rsp+0x20], 7
+      0xb9, 1,    0,    0,    0,                   // mov ecx, 1
+      0xba, 2,    0,    0,    0,                   // mov edx, 2
+      0x41, 0xb8, 3,    0,    0,    0,             // mov r8d, 3
+      0x41, 0xb9, 4,    0,    0,    0,             // mov r9d, 4
+      0xe8, 0xb8, 0xff, 0xff, 0xff,                // call 0x401010
+      0x48, 0x83, 0xc4, 0x38,                      // add rsp, 0x38
+      0xc3,                                        // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "Sleep");
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "probe"}, {0x401010, "deep"}, {0x401030, "calls"}});
+  EXPECT_NE(Out.find("deep(uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t "
+                     "r9, uint64_t stack_28)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(fasttest::functionText(Out, "calls").find("deep(1, 2, 3, 4, 7)"),
+            std::string::npos)
+      << Out;
+}
+
+// A number made from a stack address by adding one no frame is as large as,
+// as a kernel finds the page table entry that maps the address, is no address
+// of a word above the frame: the function still names those it reads. The
+// number is known past the call, as the function called leaves it alone.
+TEST(FastDecompile, AWin64FunctionNamesStackWordsBesideANumberMadeOfAnAddress) {
+  constexpr uint8_t Code[] = {
+      0x31, 0xc0, 0xc3,                               // xor eax, eax; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,             //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       // to 0x401010
+      0x53,                                           // push rbx
+      0x48, 0x83, 0xec, 0x20,                         // sub rsp, 0x20
+      0x48, 0x89, 0xcb,                               // mov rbx, rcx
+      0x49, 0xba, 0,    0,    0,    0,    0x80, 9,    // mov r10,
+      0,    0,                                        //   0x98000000000
+      0xe8, 0xd9, 0xff, 0xff, 0xff,                   // call 0x401000
+      0x48, 0x8d, 0x54, 0x24, 0x20,                   // lea rdx, [rsp+0x20]
+      0x4c, 0x01, 0xd2,                               // add rdx, r10
+      0x48, 0x89, 0x13,                               // mov [rbx], rdx
+      0x48, 0x8b, 0x44, 0x24, 0x50,                   // mov rax, [rsp+0x50]
+      0x48, 0x03, 0x44, 0x24, 0x58,                   // add rax, [rsp+0x58]
+      0x48, 0x83, 0xc4, 0x20,                         // add rsp, 0x20
+      0x5b, 0xc3,                                     // pop rbx; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       // to 0x401050
+      0x48, 0x83, 0xec, 0x38,                         // sub rsp, 0x38
+      0x48, 0xc7, 0x44, 0x24, 0x20, 7,    0,    0, 0, // mov qword [rsp+0x20], 7
+      0x48, 0xc7, 0x44, 0x24, 0x28, 8,    0,    0, 0, // mov qword [rsp+0x28], 8
+      0xba, 2,    0,    0,    0,                      // mov edx, 2
+      0x41, 0xb8, 3,    0,    0,    0,                // mov r8d, 3
+      0x41, 0xb9, 4,    0,    0,    0,                // mov r9d, 4
+      0xe8, 0x94, 0xff, 0xff, 0xff,                   // call 0x401010
+      0x48, 0x83, 0xc4, 0x38,                         // add rsp, 0x38
+      0xc3,                                           // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "Sleep");
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "zero"}, {0x401010, "entry"}, {0x401050, "calls"}});
+  EXPECT_NE(Out.find("entry(void *rcx, uint64_t rdx, uint64_t r8, uint64_t r9, "
+                     "uint64_t stack_28, uint64_t stack_30)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(fasttest::functionText(Out, "calls").find("2, 3, 4, 7, 8)"),
+            std::string::npos)
+      << Out;
+}
+
 // A word the function stores to on every path before it reads it is room
 // it uses, as Go's spills of register arguments are: it takes no argument
 // there, and its callers list none.
@@ -4668,6 +4755,55 @@ TEST(FastDecompile, EndsAPathAtAFunctionThatReturnsOnlyThroughItself) {
   const std::string Caller = functionText(Text, "onward");
   EXPECT_EQ(Caller.find("does not return"), std::string::npos) << Caller;
   EXPECT_NE(Caller.find("again(rdi) + 1"), std::string::npos) << Caller;
+}
+
+// The code a compiler put after a call that never returns is read, however
+// many such calls lead to it one after the other. What does not decode is no
+// such code: the call ends its path, and nothing of the function is missing.
+TEST(FastDecompile, GoesOnAfterCallsThatNeverReturnWhereThereIsCode) {
+  constexpr uint8_t Code[] = {
+      0xc7, 0x07, 1,    0,    0,    0,                // mov dword [rdi], 1
+      0xeb, 0xfe,                                     // jmp to itself
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401010
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x85, 0xf6,                                     // test esi, esi
+      0x74, 0x0a,                                     // je 0x401022
+      0xe8, 0xe3, 0xff, 0xff, 0xff,                   // call 0x401000
+      0x06, 0x07, 0x0e, 0x16, 0x17, // no instructions in 64-bit code
+      0x8b, 0x03,                   // mov eax, [rbx]
+      0x5b, 0xc3,                   // pop rbx; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401030
+      0x53,                                                       // push rbx
+      0x48, 0x89, 0xfb,                      // mov rbx, rdi
+      0x85, 0xf6,                            // test esi, esi
+      0x74, 0x18,                            // je 0x401050
+      0xe8, 0xc3, 0xff, 0xff, 0xff,          // call 0x401000
+      0xc7, 0x43, 0x04, 5,    0,    0,    0, // mov dword [rbx+4], 5
+      0xe8, 0xb7, 0xff, 0xff, 0xff,          // call 0x401000
+      0xc7, 0x43, 0x08, 6,    0,    0,    0, // mov dword [rbx+8], 6
+      0x8b, 0x03,                            // mov eax, [rbx]
+      0x5b, 0xc3,                            // pop rbx; ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "dies"}, {0x401010, "ends"}, {0x401030, "goes"}});
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  const std::string Ends = functionText(Text, "ends");
+  EXPECT_NE(Ends.find("dies(rdi); // does not return"), std::string::npos)
+      << Ends;
+  EXPECT_EQ(Ends.find("Incomplete path"), std::string::npos) << Ends;
+  const std::string Goes = functionText(Text, "goes");
+  EXPECT_EQ(Goes.find("does not return"), std::string::npos) << Goes;
+  EXPECT_NE(Goes.find("+ 4) = 5;"), std::string::npos) << Goes;
+  EXPECT_NE(Goes.find("+ 8) = 6;"), std::string::npos) << Goes;
 }
 
 TEST(FastDecompile, WritesAJumpToAnotherFunctionWithItsArguments) {
@@ -9185,6 +9321,61 @@ TEST(FastDecompile, BoundsAJumpTableByTheGuardsOfEveryWayIn) {
   EXPECT_NE(Counted.find("case 3:\n"), std::string::npos) << Counted;
   EXPECT_EQ(Counted.find("case 4:"), std::string::npos) << Counted;
   EXPECT_EQ(Counted.find("0x5f"), std::string::npos) << Counted;
+}
+
+// Each of two ways to the jump has its own guard of the masked index, and the
+// mask alone lets through what follows the table's four entries in memory.
+// Read as cases, those would lead between the comparison of a guard and its
+// branch, and so past every guard: they are never taken for cases.
+TEST(FastDecompile, WhatFollowsAJumpTableDoesNotHideItsGuards) {
+  constexpr uint8_t Code[] = {
+      0x8b, 0x07,                            // mov eax, [rdi]
+      0x85, 0xf6,                            // test esi, esi
+      0x74, 0x0c,                            // je 0x401012
+      0x89, 0xc1,                            // mov ecx, eax
+      0x83, 0xe1, 0x7f,                      // and ecx, 0x7f
+      0x83, 0xf9, 3,                         // cmp ecx, 3
+      0x76, 0x12,                            // jbe 0x401022
+      0xeb, 0x3b,                            // jmp 0x40104d
+      0x41, 0x89, 0xc0,                      // mov r8d, eax
+      0x41, 0x83, 0xe0, 0x7f,                // and r8d, 0x7f
+      0x41, 0x83, 0xf8, 3,                   // cmp r8d, 3
+      0x44, 0x89, 0xc0,                      // mov eax, r8d
+      0x77, 0x2b,                            // ja 0x40104d
+      0x83, 0xe0, 0x7f,                      // and eax, 0x7f
+      0x48, 0x8d, 0x15, 0xd4, 0x0f, 0,    0, // lea rdx, [rip+0xfd4]: 0x402000
+      0x48, 0x63, 0x0c, 0x82,                // movsxd rcx, dword [rdx+rax*4]
+      0x48, 0x01, 0xd1,                      // add rcx, rdx
+      0xff, 0xe1,                            // jmp rcx
+      0xb8, 10,   0,    0,    0,    0xc3,    // mov eax, 10; ret
+      0xb8, 11,   0,    0,    0,    0xc3,    // mov eax, 11; ret
+      0xb8, 12,   0,    0,    0,    0xc3,    // mov eax, 12; ret
+      0xb8, 13,   0,    0,    0,    0xc3,    // mov eax, 13; ret
+      0x31, 0xc0, 0xc3,                      // xor eax, eax; ret
+  };
+  constexpr va_t TableAt = 0x402000;
+  std::vector<uint8_t> Table;
+  for (unsigned I = 0; I < 0x80; ++I) {
+    const va_t Target = I < 4 ? 0x401035 + 6 * I : 0x40101d;
+    const auto Offset = static_cast<uint32_t>(Target - TableAt);
+    for (unsigned Byte = 0; Byte < sizeof(Offset); ++Byte)
+      Table.push_back(static_cast<uint8_t>(Offset >> (8 * Byte)));
+  }
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".rodata", TableAt, SegmentFlags::Readable,
+                     Table.data(), Table.data() + Table.size());
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Pick =
+      functionText(fasttest::decompile(Image, {{0x401000, "pick"}}), "pick");
+  EXPECT_NE(Pick.find("case 3:\n        return 0xd;"), std::string::npos)
+      << Pick;
+  EXPECT_EQ(Pick.find("case 4:"), std::string::npos) << Pick;
 }
 
 // based keeps its table's address in rbx across a loop that the jump's

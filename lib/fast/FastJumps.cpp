@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -80,6 +81,9 @@ public:
         Function(Function), Facts(Facts) {}
 
   void resolve(uint32_t Index, ResolvedJump &Jump);
+  /// Whether a jump resolved so far asked for the bound of what a function
+  /// returns, and to forget it.
+  bool takeAskedResults() { return std::exchange(AskedResults, false); }
 
 private:
   /// What register cell \p Cell holds where \p Block ends, in the values of
@@ -162,6 +166,14 @@ private:
   /// of them unguarded.
   std::optional<uint64_t> boundBySources(Value Index);
   bool FromCallClobber = false;
+  bool AskedResults = false;
+  /// Whether the last search for guards ended at a block paths the graph
+  /// leaves out lead to, with an index they bring there: one of them may hold
+  /// a tighter guard (Block::Joined).
+  bool LeftOut = false;
+  /// Whether \p V, a value of a block, is made from what a register or a slot
+  /// of the frame held where the block starts.
+  bool broughtIn(Value V, unsigned Depth) const;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index,
                                     unsigned Depth = 0);
@@ -998,6 +1010,27 @@ void Resolver::leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves,
   }
 }
 
+bool Resolver::broughtIn(Value V, unsigned Depth) const {
+  if (V == NoValue)
+    return false;
+  if (Depth > fast::limits::kMaxGuardExpressionDepth)
+    return true;
+  const ValueNode &N = Values.node(V);
+  switch (N.Kind) {
+  case ValueKind::Entry:
+    return true;
+  case ValueKind::Load:
+    return Values.isStack(N.A);
+  case ValueKind::Piece:
+    return broughtIn(N.A, Depth + 1) || broughtIn(N.B, Depth + 1);
+  case ValueKind::Operation:
+    return broughtIn(N.A, Depth + 1) || broughtIn(N.B, Depth + 1) ||
+           broughtIn(N.C, Depth + 1);
+  default:
+    return false;
+  }
+}
+
 std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block,
                                           bool &ByFormOnly) {
   // The guards on the ways in may let through less than the index's form
@@ -1008,9 +1041,12 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block,
   const std::optional<uint64_t> ByForm = boundByForm(Index, 0);
   unsigned Budget = fast::limits::kMaxGuardSteps;
   llvm::SmallVector<Passed, 8> Path;
+  LeftOut = false;
   const std::optional<uint64_t> ByGuards =
       guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
-  ByFormOnly = ByForm && (!ByGuards || *ByGuards == *ByForm);
+  ByFormOnly = !LeftOut && ByForm && (!ByGuards || *ByGuards == *ByForm);
+  if (LeftOut)
+    return std::nullopt;
   if (ByGuards)
     return ByGuards;
   if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
@@ -1033,6 +1069,7 @@ std::optional<uint64_t> Resolver::boundBySources(Value Index) {
     if (!Facts)
       return std::nullopt;
     const va_t Target = Body.Statements[Call].Target;
+    AskedResults = true;
     if (Facts->Dependencies)
       Facts->Dependencies->Functions.insert(Target);
     const auto Known = Facts->ResultBounds.find(Target);
@@ -1144,6 +1181,7 @@ std::optional<uint64_t> Resolver::guardsBack(
   // names code that is not its cases. Every way into a block that several
   // lead to must bound it, and a bound too large for a table is none.
   const fast::Block &G = Graph.Blocks[Block];
+  LeftOut |= G.Joined && broughtIn(Index, 0);
   if (G.PredCount == 0 || Path.size() >= fast::limits::kMaxGuardChain)
     return std::nullopt;
   Path.push_back({Block, Index});
@@ -2221,6 +2259,7 @@ void neverd::fast::resolveComputedJumps(
     if (Body.Statements[I].Kind == StatementKind::ComputedJump) {
       Jumps.emplace_back();
       R.resolve(I, Jumps.back());
+      Jumps.back().AsksResults = R.takeAskedResults();
     }
 }
 
@@ -2259,7 +2298,7 @@ bool neverd::fast::sourcesOf(const RegisterModel &Registers,
       // What the blocks before leave in the register; where paths start,
       // what the function was entered with, which may be anything.
       const Block &B = Graph.Blocks[N.B];
-      if (B.Dominator == NoBlock)
+      if (B.Dominator == NoBlock || B.PredCount == 0)
         return false;
       for (uint32_t Pred : Graph.preds(B))
         Work.push_back(cellAtEnd(Registers, Body, Values, Pred, N.A));

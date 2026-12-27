@@ -18222,7 +18222,7 @@ it answers as the ordinary scan of every relocation does:
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first, and where the others are live is solved from the values themselves (`solveWideLiveness`). |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
-| Driver | `FastDecompile`, `FastSummary`, `FastTextStore` | Two passes over the functions, with the facts of each kept between them, and the finished texts until all are written. |
+| Driver | `FastDecompile`, `FastSummary`, `FastKept`, `FastTextStore` | A walk of every function and two passes over them, with the facts, the walk and the evaluated body of each kept between them, and the finished texts until all are written. |
 
 For a whole-image read, the driver merges the sorted entries and unwind
 ranges once when the ranges are valid and disjoint. The resulting table
@@ -19158,28 +19158,67 @@ The loader supplies the image format, ABI and executable ranges. EVM and SBF
 use their bytecode decoders and instruction C emitters. Changing a VM session
 profile invalidates its cached FAST text. See [Fast decompile checks](testing.md#fast-decompile-checks).
 
-The first pass reads every function and keeps a summary: the argument cells it
-reads as passed, the cells it passes on unchanged, its callees, the register
-cells it writes and whether it can return. Fixed points over the summaries
-give each function its parameters, the registers a call of it may change, and
-the functions that never return, after which their callers are read again. A
-function never returns when no path of it reaches a return, a jump to
-something that may return, or a computed jump it does not know; nor when
-every such path runs through a call of the function itself, since each
-return would then need an earlier one. A path that unwinding enters counts
-from where it enters: each place the loader's exception tables name inside
-the function, but a 32-bit SEH scope's filter and `__finally` body, which
-lie among the function's code but are routines the runtime, and for a
-`__finally` the function itself, calls and that return to their caller. An
-`__except` body starts with the frame pointer the runtime gives it, 16
-bytes above the registration record the function's first block put in
-`fs:[0]`, and with each frame slot only that block stores holding what it
-stored there, as the slot the function saved its stack pointer in does,
-which the body puts back; a callee and a store through a pointer are taken
-to leave such a slot alone, as with a saved register. A registration is the
-frame of the function it starts only, not of another function of the list
-that lies among its code. The second pass reads each function with those facts
-and writes its text.
+Every function is walked before any is evaluated (`Worker::walkOnly`). The
+operations alone say which functions a function calls or leaves for, which
+register cells it writes and whether a path of it may return, but for what a
+computed jump or call hides. Closed over the calls, that gives most of the
+functions that never return, and what each may write (`WalkWrites`): the
+first evaluation of a caller then ends its paths where they end, and finds a
+value kept across a call in a register the callee leaves alone. The walk goes
+on to the cases of a jump table that the code on the way to the jump shows by
+itself (`FunctionGraph::wayTo`, `Worker::guessCases`). It is a guess until
+the values of the whole function name the same cases, and the function is
+read again without it where they do not. So the guess must find no more than
+they would: where paths left out of the way join it, one of them may hold a
+tighter guard, and the index they bring there has no bound.
+
+The first pass evaluates every function from its walk and keeps a summary: the
+argument cells it reads as passed, the cells it passes on unchanged, its
+callees, the register cells it writes and whether it can return. Fixed points
+over the summaries give each function its parameters, the registers a call of
+it may change, and any more functions that never return, after which their
+callers are read again.
+
+What only the walk of a callee says it leaves alone is used for values and
+not as evidence. A register the convention lets the call change still holds
+what it did by chance: it is no argument passed on to the next call
+(`BlockBody::LeftSome`) and no result handed back (`ResultPastCall`). The
+check of a stack cookie, which stands between a result and its return, is no
+such call.
+
+The second pass writes the text. It starts from the body the first evaluated
+where nothing that evaluation took of the function's callees has changed
+since. `BlockEvaluator::factsTaken` lists all it takes of one, each fact as
+the evaluation uses it, and a body is kept with a hash of them: a fact an
+evaluation newly reads has to be added there. The words a function takes on
+the stack come to be known only after its callers were evaluated, and are
+added to the kept calls (`tellStackArguments`).
+
+Walks and bodies are kept packed (`ItemPacking.h`): each 32-bit word of an
+item as the bits it differs in from the same word of the item before it, in
+none, one, two or four bytes. That is about a third of what the arrays take,
+and as fast to write and read back as a copy, which touches three times the
+memory. Together they take up to `kKeptReadingBytes`, or up to
+`kKeptBytesPerCodeByte` for each byte of a large image's code
+(`KeptReadings`): with too few kept, walking first would cost more than it
+saves. A function whose walk or body is not kept is read again, to the same
+text, which every test of the route checks.
+
+A function never returns when no path of it reaches a return, a jump to
+something that may return, or a computed jump it does not know; nor when every
+such path runs through a call of the function itself, since each return would
+then need an earlier one. A path that unwinding enters counts from where it
+enters: each place the loader's exception tables name inside the function, but
+a 32-bit SEH scope's filter and `__finally` body, which lie among the
+function's code but are routines the runtime, and for a `__finally` the
+function itself, calls and that return to their caller. An `__except` body
+starts with the frame pointer the runtime gives it, 16 bytes above the
+registration record the function's first block put in `fs:[0]`, and with each
+frame slot only that block stores holding what it stored there, as the slot the
+function saved its stack pointer in does, which the body puts back; a callee
+and a store through a pointer are taken to leave such a slot alone, as with a
+saved register. A registration is the frame of the function it starts only, not
+of another function of the list that lies among its code.
 
 The argument pass resolves tail destinations and named aliases once in
 entry order. It drops these edges before growing the callee table. The
@@ -19615,9 +19654,10 @@ parameter is declared and is not checked again.
 
 A compiler that sees a function and what it calls keeps values across the
 call in registers the convention lets any function change, and code may then
-jump through one: `mov %rdx, %r10; call compare; jmp *%r10`. For the first
-pass the call loses the register, so where the jump goes is not known and the
-function is left out. One left out for that alone
+jump through one: `mov %rdx, %r10; call compare; jmp *%r10`. Where the walks
+do not show that the callee leaves the register alone, the call loses it for
+the first pass: where the jump goes is not known and the function is left out.
+One left out for that alone
 (`ResolvedJump::LeftByCall`) is read once more when what each function writes
 is known: a call then loses only what its callee, and whatever that calls,
 writes (`CallFacts::LaterWrites`). That reading is taken where it says of the

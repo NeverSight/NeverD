@@ -130,6 +130,10 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
   for (uint32_t Cell = 0; Cell < 64 && Cell < Registers.CellCount; ++Cell)
     if (!Registers.CallPreserved[Cell])
       Unpreserved |= uint64_t(1) << Cell;
+  for (uint32_t Cell : Registers.IntegerArguments)
+    if (Cell < 64 && Cell != Registers.IntegerResult)
+      OnlyArguments |= uint64_t(1) << Cell;
+  OnlyArguments &= Unpreserved;
 }
 
 bool BlockEvaluator::fail(std::string Reason) {
@@ -439,6 +443,8 @@ void BlockEvaluator::noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes) {
       ResultReader = Instruction;
     Use |= ResultReadSince;
   }
+  if (Use & ResultPastCall)
+    Use |= ResultReadPastCall;
   // An instruction reads an integer result a call left.
   const uint32_t Lost = K != 1 ? lostTick(Cell) : 0;
   if (Lost == 0 || (Cells[Cell].Touched && Cells[Cell].Stamp > Lost))
@@ -1375,6 +1381,25 @@ bool BlockEvaluator::worksInArgument(uint32_t Cell) const {
                                           Registers.cellBytes(Cell));
 }
 
+bool BlockEvaluator::passesSecond() const {
+  const uint32_t High = Registers.IntegerResultHigh;
+  if (LastCall == NoStatement || High >= Registers.CellCount)
+    return false;
+  const unsigned Position = ArgumentPosition[High];
+  if (Position == 0 || Position > Registers.IntegerArguments.size() ||
+      (High < 64 ? LostBy[High] : WideLostBy) != LastCall)
+    return false;
+  // Whatever the call may change, code that sets one argument for the next
+  // one sets those before it: a compiler that sees what the call leaves
+  // alone is no reason to take what stands there for an argument.
+  return llvm::all_of(
+      llvm::ArrayRef(Registers.IntegerArguments).take_front(Position - 1),
+      [&](uint32_t Cell) {
+        return Cell == Registers.IntegerResult ||
+               Cells[Cell].Stamp > WideLostTick;
+      });
+}
+
 void BlockEvaluator::snapshotArguments(Statement &S) {
   // Evaluation can resolve an indirect target the floating stack pass
   // could not name. An opaque bank cannot supply that callee's ST0.
@@ -1387,6 +1412,8 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   S.ArgumentsUntouched = static_cast<uint16_t>(~ArgumentsTouched);
   S.SinceCall = SinceCall;
   S.AfterCall = LastCall != NoStatement;
+  S.LeftSome = LeftSome;
+  S.PassesSecond = passesSecond();
   unsigned Position = 0;
   // Where the convention leaves the rest of a narrower argument's register
   // unspecified, low bytes written over what the register merely still held
@@ -1525,7 +1552,8 @@ void BlockEvaluator::formatArguments(Statement &S) {
   Body->FormatsFloats |= Floats != 0;
 }
 
-void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
+void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
+                                        Value StackPointer) {
   const unsigned Word = Registers.stackWord();
   const unsigned Address = Registers.AddressBytes;
   // A call's words start at the stack pointer, past any room the
@@ -1535,10 +1563,9 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   const unsigned Past =
       Leaves ? Registers.StackArgumentsAtEntry : Registers.StackArgumentsFrom;
   const auto First = [&] {
-    return Past ? Values.operation(NdOp::INT_ADD, Address,
-                                   cell(Registers.StackPointer),
+    return Past ? Values.operation(NdOp::INT_ADD, Address, StackPointer,
                                    Values.constant(Past, Address))
-                : cell(Registers.StackPointer);
+                : StackPointer;
   };
   // Where arguments are pushed, what the call shows: the words from the
   // stack pointer up that the block stored since its last call, as far as
@@ -1650,6 +1677,199 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   S.StackArgumentsTaken = static_cast<uint8_t>(std::min(Taken, Count));
   S.OperandCount =
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
+}
+
+void BlockEvaluator::tellStackArguments(const FunctionGraph &Graph,
+                                        const CallFacts &Known,
+                                        FunctionBody &B) {
+  Body = &B;
+  Facts = &Known;
+  Given = nullptr;
+  const auto Lacks = [&](const Statement &S) {
+    if ((S.Kind != StatementKind::Call && S.Kind != StatementKind::TailCall &&
+         S.Kind != StatementKind::RunsInto) ||
+        S.A != NoValue || S.ThroughSlot)
+      return false;
+    const CalleeFacts *Callee = Known.find(S.Target, false);
+    return Callee && Callee->CameLater && Callee->ArgumentsKnown &&
+           Callee->Arguments.Stack != 0;
+  };
+  for (uint32_t Id : Graph.Order) {
+    BlockBody &Block = B.Blocks[Id];
+    if (llvm::none_of(B.statements(Block), Lacks))
+      continue;
+    // The frame as each call found it, and the words above it stored to by
+    // then, from the stores before the call.
+    Current = Id;
+    clearFrame();
+    const uint32_t Stored = std::exchange(Block.IncomingStored, 0);
+    for (uint32_t K = Block.FirstStatement, End = K + Block.StatementCount;
+         K != End; ++K) {
+      Statement &S = B.Statements[K];
+      if (Lacks(S)) {
+        // They follow its other operands, the last of which is the stack
+        // pointer.
+        const uint32_t From = S.FirstOperand;
+        S.FirstOperand = static_cast<uint32_t>(B.Operands.size());
+        for (uint32_t J = 0; J != S.OperandCount; ++J)
+          B.Operands.push_back(Value(B.Operands[From + J]));
+        Order = S.Order;
+        listStackArguments(K, S.Kind != StatementKind::Call, B.Operands.back());
+      }
+      if (!S.ChangesMemory)
+        continue;
+      if (S.Kind != StatementKind::Store || S.Space != 0 ||
+          !Values.isStackRelative(S.A)) {
+        clearFrame();
+        continue;
+      }
+      const int64_t Offset = Values.stackOffset(S.A);
+      const uint32_t After = Values.stackAfter(S.A);
+      storeInFrame(Offset, After, S.B);
+      if (After == 0)
+        Block.IncomingStored |= incomingWords(Offset, S.Size);
+    }
+    Block.IncomingStored = Stored;
+  }
+}
+
+/// Whether \p Callee, what is known of a function called, or null, says that
+/// it returns nothing, or a value of one register.
+static bool returnsOne(const RegisterModel &Registers,
+                       const CalleeFacts *Callee) {
+  const StatedFunction *Known = Callee ? Callee->Stated : nullptr;
+  if (!Known)
+    return false;
+  return Known->Returns == StatedFunction::Result::Integer
+             ? Known->ResultBytes <=
+                   Registers.cellBytes(Registers.IntegerResult)
+             : Known->Returns != StatedFunction::Result::Unknown;
+}
+
+// For a function whose body was read, the cells it or its callees write;
+// otherwise all the convention lets it.
+uint64_t BlockEvaluator::writtenBy(const CallFacts &Facts,
+                                   const CalleeFacts *Callee,
+                                   va_t Target) const {
+  uint64_t Written = Unpreserved;
+  if (!CallsWriteAll) {
+    if (Callee && Callee->WritesKnown)
+      Written &= Callee->Writes;
+    if (Facts.LaterWrites)
+      Written &= Facts.LaterWrites(Target);
+  }
+  if (checksCookie(Facts, Target)) {
+    // An x64 check rotates its argument, which a PE32 one only reads.
+    Written &= AllFlags | (Registers.IntegerArguments.empty()
+                               ? 0
+                               : uint64_t(1) << Registers.IntegerArguments[0]);
+  }
+  return Written;
+}
+
+// Everything an evaluation reads of a callee has a place here, each as the
+// evaluation uses it: what is not known often reads as something known does,
+// and a body need not be read again to find that out.
+bool BlockEvaluator::factsTaken(const CallFacts &Facts, va_t Target,
+                                bool ThroughSlot, bool Bounds, bool Words,
+                                llvm::SmallVectorImpl<uint64_t> &Taken) const {
+  uint64_t Flags = 0;
+  unsigned At = 0;
+  const auto Flag = [&](uint64_t Bits, unsigned Width) {
+    Flags |= Bits << At;
+    At += Width;
+    assert(At <= 64 && Bits <= llvm::maskTrailingOnes<uint64_t>(Width));
+  };
+  const auto Has = [&](const llvm::DenseSet<va_t> &Direct,
+                       const llvm::DenseSet<va_t> &Slots) {
+    return (ThroughSlot ? Slots : Direct).contains(Target);
+  };
+  const CalleeFacts *Callee = Facts.find(Target, ThroughSlot);
+  // How it returns.
+  Flag(!ThroughSlot && returnsOne(Registers, Callee), 1);
+  Flag(Registers.returnsPairs() &&
+           Has(Facts.PairResults, Facts.SlotPairResults),
+       1);
+  // What its register arguments are cut to.
+  const bool Declared = Callee && Callee->Declared;
+  Flag(Declared, 1);
+  Flag(Declared && Callee->Stated, 1);
+  Flag(Declared ? Callee->Arguments.Integers : 0, 8);
+  // The further arguments a format names, and the messages a lookup returns.
+  const bool Shape = Callee && Callee->ArgumentsKnown;
+  const uint8_t Format = Callee && Callee->Variadic ? Callee->Format : 0;
+  Flag(Format, 8);
+  Flag(Format && Shape, 1);
+  Flag(Callee ? Callee->Messages : 0, 8);
+  // The words it is passed on the stack. Where arguments are pushed, a call
+  // of what nothing is known of passes the ones it shows, and one of a
+  // function whose facts are still to come passes none yet.
+  const unsigned Takes =
+      Registers.ListsStackArguments && Shape ? Callee->Arguments.Stack : 0;
+  const bool Told = Takes && !Words && !ThroughSlot && Callee->CameLater &&
+                    tellsStackArguments();
+  const bool Pushed = Registers.ArgumentsOnStack;
+  Flag(Told ? 0 : Takes, 8);
+  Flag(Pushed && (Shape ? Callee->Variadic || Callee->Counted
+                        : Callee || ThroughSlot || !Facts.Later ||
+                              !Facts.Later(Target)),
+       1);
+  // Whether the caller's cleanup can be told, which only a listing asks.
+  Flag(Pushed && !ThroughSlot && Facts.UnbalancedStack.contains(Target), 1);
+  if (Registers.RebaseStack) {
+    Flag(!ThroughSlot && Facts.StackInputs.contains(Target), 1);
+    Flag(Has(Facts.StackResults, Facts.SlotStackResults), 1);
+  }
+  Taken.push_back(Flags);
+  if (!ThroughSlot)
+    Taken.push_back(writtenBy(Facts, Callee, Target));
+  if (Declared) {
+    uint64_t Bytes = 0;
+    static_assert(sizeof(Callee->Arguments.RegisterBytes) == sizeof(Bytes));
+    std::memcpy(&Bytes, Callee->Arguments.RegisterBytes.data(), sizeof(Bytes));
+    Taken.push_back(Bytes);
+  }
+  if (Takes && !Told) {
+    Taken.push_back(Callee->Arguments.StackWidths);
+    Taken.push_back(Callee->Arguments.StackSkipped);
+  }
+  if (Pushed) {
+    const llvm::DenseMap<va_t, int> &Known =
+        ThroughSlot ? Facts.SlotPops : Facts.Pops;
+    const auto Pops = Known.find(Target);
+    Taken.push_back(
+        static_cast<uint64_t>(Pops != Known.end() ? Pops->second
+                              : ThroughSlot && Registers.CalleesMayTakeArguments
+                                  ? CallFacts::UnknownPops
+                                  : 0));
+  }
+  if (Bounds && !ThroughSlot) {
+    const auto Bound = Facts.ResultBounds.find(Target);
+    const bool Known = Bound != Facts.ResultBounds.end();
+    Taken.push_back(Known);
+    Taken.push_back(Known ? Bound->second : 0);
+  }
+  return Told;
+}
+
+void BlockEvaluator::ownFactsTaken(
+    const CallFacts &Facts, va_t Entry, bool Leaves,
+    llvm::SmallVectorImpl<uint64_t> &Taken) const {
+  const CalleeFacts *Stated = Facts.stated(Entry);
+  Taken.push_back(
+      (Stated ? 1 + static_cast<uint64_t>(Stated->Stated->Returns) : 0) |
+      uint64_t(Registers.returnsPairs() && Facts.PairResults.contains(Entry))
+          << 8 |
+      uint64_t(Stated ? Stated->Stated->ResultBytes : 0) << 32);
+  if (!Leaves || !Registers.ListsStackArguments || !Registers.ArgumentsOnStack)
+    return;
+  const CalleeFacts *Own = Facts.find(Entry, false);
+  const unsigned Words = Own ? Own->Arguments.Stack : 0;
+  Taken.push_back(Words);
+  if (Words) {
+    Taken.push_back(Own->Arguments.StackWidths);
+    Taken.push_back(Own->Arguments.StackSkipped);
+  }
 }
 
 void BlockEvaluator::snapshotResults(Statement &S) {
@@ -2710,7 +2930,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             Function->MissingStackInputs.contains(Insn.Address);
         snapshotArguments(Body->Statements[Id]);
         if (Registers.ListsStackArguments)
-          listStackArguments(Id, /*Leaves=*/true);
+          listStackArguments(Id, /*Leaves=*/true, cell(Registers.StackPointer));
       }
       break;
     case NdOp::INDIR_BR:
@@ -2814,7 +3034,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Body->Statements[Id].Target = *Named;
         snapshotArguments(Body->Statements[Id]);
         if (Registers.ListsStackArguments)
-          listStackArguments(Id, /*Leaves=*/true);
+          listStackArguments(Id, /*Leaves=*/true, cell(Registers.StackPointer));
         break;
       }
       {
@@ -2862,48 +3082,35 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         snapshotArguments(S);
       }
       if (Calls && Registers.ListsStackArguments)
-        listStackArguments(Id, /*Leaves=*/false);
+        listStackArguments(Id, /*Leaves=*/false, cell(Registers.StackPointer));
       // A jump through an import's slot leaves for the import with the
       // frame given back: it passes on the words above the address its own
       // caller is returned to, as many as the import takes.
       if (!Calls && Registers.ListsStackArguments &&
           !Registers.ArgumentsOnStack && Body->Statements[Id].ThroughSlot &&
           Body->Statements[Id].A == NoValue)
-        listStackArguments(Id, /*Leaves=*/true);
+        listStackArguments(Id, /*Leaves=*/true, cell(Registers.StackPointer));
       if (Calls) {
         Body->Statements[Id].ChangesMemory = true;
         LastCall = Id;
-        // What the callee may write: for one whose body was read, the
-        // cells it or its callees write; otherwise all the convention
-        // lets it.
         uint64_t Written = Unpreserved;
-        if (Facts && Named)
-          if (const CalleeFacts *Callee = Facts->find(*Named, false)) {
-            if (Callee->WritesKnown)
-              Written &= Callee->Writes;
-            if (const StatedFunction *Known = Callee->Stated)
-              Body->Statements[Id].OneResult =
-                  Known->Returns == StatedFunction::Result::Integer
-                      ? Known->ResultBytes <=
-                            Registers.cellBytes(Registers.IntegerResult)
-                      : Known->Returns != StatedFunction::Result::Unknown;
-          }
-        if (Facts && Named && Facts->LaterWrites)
-          Written &= Facts->LaterWrites(*Named);
-        if (Facts && Named &&
-            std::binary_search(Facts->CookieChecks.begin(),
-                               Facts->CookieChecks.end(), *Named)) {
-          // An x64 check rotates its argument, which a PE32 one only reads.
-          Written &=
-              AllFlags | (Registers.IntegerArguments.empty()
-                              ? 0
-                              : uint64_t(1) << Registers.IntegerArguments[0]);
+        // The check of a stack cookie stands between what a function
+        // returns and its return.
+        bool Checks = false, ByWalk = false;
+        if (Facts && Named) {
+          const CalleeFacts *Callee = Facts->find(*Named, false);
+          Written = writtenBy(*Facts, Callee, *Named);
+          Checks = checksCookie(*Facts, *Named);
+          ByWalk =
+              Facts->LaterWrites && !Checks && !(Callee && Callee->WritesKnown);
+          Body->Statements[Id].OneResult = returnsOne(Registers, Callee);
         }
         // What is called returns with the module register as it found it.
         if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
             Registers.ModuleRegister < 64)
           Written &= ~(uint64_t(1) << Registers.ModuleRegister);
         SinceCall = {};
+        LeftSome |= ByWalk && (Written & OnlyArguments) != OnlyArguments;
         const uint32_t Now = ++Tick;
         LostCells |= Written;
         for (uint64_t Left = Written; Left; Left &= Left - 1) {
@@ -2915,11 +3122,15 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         WideLostBy = Id;
         for (unsigned K = 0; K < 3; ++K) {
           const uint32_t Cell = resultCell(K);
-          if (Cell != UINT32_MAX &&
-              (Cell < 64 ? (Written >> Cell) & 1
-                         : !Registers.CallPreserved[Cell]))
+          if (Cell == UINT32_MAX)
+            continue;
+          if (Cell < 64 ? (Written >> Cell) & 1
+                        : !Registers.CallPreserved[Cell])
             ResultUses[K] =
                 (ResultUses[K] & ResultReadFirst) | ResultLeftByCall;
+          else if (!Checks)
+            ResultUses[K] =
+                (ResultUses[K] & ~ResultReadPastCall) | ResultPastCall;
         }
         memoryChanged(false);
         // The callee took its own arguments off the stack, where it does:
@@ -3060,7 +3271,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Function->MissingStackInputs.contains(Insn.Address);
     snapshotArguments(Body->Statements[Id]);
     if (Registers.ListsStackArguments)
-      listStackArguments(Id, /*Leaves=*/true);
+      listStackArguments(Id, /*Leaves=*/true, cell(Registers.StackPointer));
   } else if (Insn.Leaves == Transfer::Stop) {
     addStatement(StatementKind::Stop, Insn.Address);
   }
@@ -3094,6 +3305,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   BeforeRead = {};
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
+  LeftSome = false;
   AfterChecker = false;
   if (LostCells) {
     std::fill(std::begin(LostTick), std::end(LostTick), 0);
@@ -3146,6 +3358,13 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (ConstantCell != UINT32_MAX)
       EntryFacts[ConstantCell] =
           Values.constant(ConstantBits, Registers.cellBytes(ConstantCell));
+  } else if (B.Joined) {
+    // What paths left out of the graph bring here is most often the same
+    // where it is an address, and another number where it is a number.
+    for (const CellValue &Fact : Body->facts(Body->Blocks[B.Dominator]))
+      if (!Values.isConstant(Fact.V) ||
+          Values.node(Fact.V).Aux == ValueGraph::IsAddress)
+        EntryFacts[Fact.Cell] = Fact.V;
   } else if (B.PredCount == 1 &&
              Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated) {
     SinglePred = Graph->Preds[B.FirstPred];
@@ -3327,6 +3546,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   // What the calls left, less what the block wrote after them.
   Out.Lost = LostCells;
   Out.WideLost = WideLostTick != 0;
+  Out.LeftSome = LeftSome;
   Out.SinceCall = SinceCall;
   Out.ArgumentsSet = Out.ArgumentsLost = 0;
   unsigned Position = 0;
@@ -3426,9 +3646,13 @@ uint64_t BlockEvaluator::ownWrites() const {
     return RegisterWrites;
   // The summary covers the entire walk, even blocks no path reaches
   // after a computed jump is resolved.
+  return operationWrites(*Function);
+}
+
+uint64_t BlockEvaluator::operationWrites(const ExploredFunction &Walk) const {
   uint64_t All = 0;
-  for (const ExploredInstruction &Insn : Function->Instructions)
-    for (const WalkOp &Op : Function->Ops[Insn])
+  for (const ExploredInstruction &Insn : Walk.Instructions)
+    for (const WalkOp &Op : Walk.Ops[Insn])
       if (Op.Output.isReg() && Op.Output.Size && Op.Opcode != NdOp::CALL &&
           Op.Opcode != NdOp::INDIR_CALL) {
         uint32_t Cell = UINT32_MAX;

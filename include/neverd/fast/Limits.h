@@ -79,6 +79,18 @@ inline constexpr size_t kMaxListingReserveBytes = size_t{8} << 20;
 /// (FastTextStore.h).
 inline constexpr size_t kHeldTextBytes = size_t{8} << 20;
 
+/// Bytes of packed walks and evaluated bodies a whole-image reading keeps from
+/// one pass to the next, which reads the functions past it again
+/// (FastKept.h): all those of some 45 MB of code.
+inline constexpr size_t kKeptReadingBytes = size_t{512} << 20;
+/// What it keeps for each byte of a larger image's code, where that is more:
+/// about half of them. Below a quarter, walking every function first costs
+/// more than it saves.
+inline constexpr size_t kKeptBytesPerCodeByte = 6;
+/// How many times its packed size a reading was seen to take as it is, at
+/// most. Where not even that share of one is left, it is not packed to see.
+inline constexpr size_t kMostPackedTimes = 5;
+
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
@@ -167,6 +179,16 @@ inline constexpr unsigned kMaxGuardExpressionDepth = 32;
 
 /// Times a function is read again after its jump tables named new code.
 inline constexpr unsigned kMaxJumpTableRounds = 16;
+
+/// Instructions on the way to a computed jump that a walk evaluates to find
+/// the cases it goes on to: first those that usually hold the guard and the
+/// table's address, then those a table's address is kept over.
+inline constexpr size_t kJumpWayInstructions = 24;
+inline constexpr size_t kLongJumpWayInstructions = 512;
+
+/// Instructions of a function that is read whole where it is walked, if all
+/// it does is jump on by an address it computes, as the stub of an import.
+inline constexpr size_t kStubInstructions = 8;
 
 /// Values looked at to find what a value may be where it is read: the
 /// constants and call results it is carried from through the registers of
@@ -333,6 +355,11 @@ inline constexpr unsigned kTestedArgumentPositions = 3;
 /// arguments on the stack. A callee that reads further up its caller's
 /// frame than that is written as taking a variable number.
 inline constexpr unsigned kMaxStackArguments = 32;
+
+/// Bytes above a frame at which an address still is one of the stack: as far
+/// as an instruction's displacement reaches. One further up is a number made
+/// from an address, as that of the page table entry that maps it.
+inline constexpr int64_t kMaxStackReach = int64_t{1} << 31;
 
 /// Words of a table whose ends one function passes another that are read to
 /// find it holds nothing but functions.

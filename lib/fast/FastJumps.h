@@ -53,6 +53,8 @@ struct ResolvedJump {
   /// The destination is read from a register a call was taken to leave
   /// anything in.
   bool LeftByCall = false;
+  /// What a function it calls returns was asked for, to bound its index.
+  bool AsksResults = false;
 };
 
 /// How a jump table's destination is formed from its index, as an

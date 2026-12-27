@@ -986,6 +986,61 @@ TEST(FastAArch64, ReturnsAResultACallTakesWhereItWasLeft) {
   EXPECT_NE(Main.find("consume("), std::string::npos) << Main;
 }
 
+// Go's compiler calls a routine that saves every argument register, for what
+// it is called by may hold a value in any. What some other call left in them
+// by chance is no argument of a function between the two: nor does clears
+// return what it leaves in the first.
+TEST(FastAArch64, WhatACallLeavesAloneByChanceIsNoArgument) {
+  constexpr uint32_t Words[] = {
+      0xd28000a0,
+      0xd65f03c0, // five: mov x0, #5; ret
+      0xd10143ff,
+      0xa90007e0, // saves: sub sp, sp, #0x50
+      0xa9010fe2,
+      0xa90217e4,
+      0xa9031fe6, //   stp x0, x1, [sp]; and so on
+      0xf90023fe,
+      0x97fffff8, //   str x30, [sp, #0x40]; bl five
+      0xf94023fe,
+      0xa94007e0, //   ldr x30, [sp, #0x40]
+      0xa9410fe2,
+      0xa94217e4,
+      0xa9431fe6, //   ldp x0, x1, [sp]; and so on
+      0x910143ff,
+      0xd65f03c0, //   add sp, sp, #0x50; ret
+      0xa9bf7bfd,
+      0x97ffffef,
+      0x97fffff0, // middle: bl five; bl saves
+      0xa8c17bfd,
+      0xd65f03c0, //   ret
+      0xf9400000,
+      0xf900001f,
+      0xd65f03c0, // clears: ldr x0, [x0];
+                  //   str xzr, [x0]; ret
+      0xa9bf7bfd,
+      0x97fffffc,
+      0x97fffff6, // work: bl clears; bl middle
+      0xa8c17bfd,
+      0xd65f03c0, //   ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401060;
+  const auto *Code = reinterpret_cast<const uint8_t *>(Words);
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable, Code,
+                     Code + sizeof(Words));
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "five"},
+                                                       {0x401008, "saves"},
+                                                       {0x401040, "middle"},
+                                                       {0x401054, "clears"},
+                                                       {0x401060, "work"}});
+  EXPECT_NE(Text.find("void clears("), std::string::npos) << Text;
+}
+
 TEST(FastAArch64, ReadsTheSameEntryInLinkedImagesAndMappedCode) {
   for (BinaryFormat Platform :
        {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {

@@ -336,7 +336,7 @@ uint16_t FunctionFlow::passed(const Statement &S) const {
 
 bool FunctionFlow::forwardsResultAddress(const Statement &S) const {
   // As forwarded(): neither the block nor any path to it wrote the cell.
-  if (!(S.ResultAddress & AddressInherited))
+  if (!(S.ResultAddress & AddressInherited) || leftByChance(S))
     return false;
   const uint8_t Index = CellIndex[Registers.ResultAddress];
   return Index == Unread ||
@@ -544,6 +544,8 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
 uint16_t FunctionFlow::leftAlone(const Statement &S) const {
   // A cell neither the block before the transfer nor any path to the block
   // wrote or lost to a call still holds what the function was passed.
+  if (leftByChance(S))
+    return 0;
   const uint16_t Inherited = S.ArgumentsInherited & InheritedIn[S.Block];
   uint16_t Mask = 0;
   const unsigned Integers = Registers.IntegerArguments.size();
@@ -825,8 +827,9 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
       Shared = Id;
     }
     AllFloat &= (FloatUnread[Id] & AllPaths) != 0;
-    ClearFloat |= (FloatUnread[Id] & AllPaths) && !IntegerUnread[Id];
-    IntegerExit |= IntegerUnread[Id] != 0;
+    ClearFloat |=
+        (FloatUnread[Id] & AllPaths) && !(IntegerUnread[Id] & SomePath);
+    IntegerExit |= (IntegerUnread[Id] & SomePath) != 0;
     FloatExit |= (FloatUnread[Id] & SomePath) != 0;
     IntegerWritten |= writtenBefore(Id, Integer);
     FloatWritten |= writtenBefore(Id, Float);
@@ -892,10 +895,15 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
     return true;
   if (!writtenBefore(S.Block, Registers.FloatResult))
     return false;
+  // Of two cells a call may have left its result in, neither says more: that
+  // the one called leaves the integer one alone is no floating result handed
+  // back.
   if (Registers.IntegerResult == UINT32_MAX ||
-      !writtenBefore(S.Block, Registers.IntegerResult))
+      !(writtenBefore(S.Block, Registers.IntegerResult) ||
+        (IntegerUnread[S.Block] & PastCall)))
     return true;
-  return (FloatUnread[S.Block] & AllPaths) && !IntegerUnread[S.Block];
+  return (FloatUnread[S.Block] & AllPaths) &&
+         !(IntegerUnread[S.Block] & SomePath);
 }
 
 void FunctionFlow::markUses(const FunctionGraph &Graph,
@@ -2721,11 +2729,15 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   const bool Later = Facts && Facts->Later;
   ChangedIn.assign(Later ? Blocks : 0, 0);
   ChangedOut.assign(Later ? Blocks : 0, 0);
+  LeftSomeIn.assign(Later ? Blocks : 0, 0);
+  LeftSomeOut.assign(Later ? Blocks : 0, 0);
   // Each forward fact depends only on predecessor outputs. Propagate
   // them together. The integer result may be unread on some path, but
   // the floating result normally has to be unread on every path. Keep
   // both facts for it: a join can mix a fresh result and a pass-through.
-  auto StillUnread = [](uint8_t Use, bool In) {
+  auto StillUnread = [Later](uint8_t Use, bool In) {
+    if (Later && (Use & ResultPastCall))
+      return false;
     if (Use & ResultWritten)
       return !(Use & (ResultReadSince | ResultLeftOver));
     return !(Use & ResultLeftByCall) && In && !(Use & ResultReadFirst);
@@ -2791,15 +2803,19 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     uint64_t In = 0, Touched = 0, Kept = 0;
     uint64_t Lost = Root ? 0 : ~uint64_t(0);
     bool Integer = false, AnyFloat = false, EveryFloat = !Root;
+    uint8_t Past = 0, Some = 0;
     uint16_t Set = Root ? 0 : 0xffff, Untouched = Set, Inherited = 0xffff;
     ArgumentHistory Since{static_cast<uint8_t>(Set), 0, 0};
     for (uint32_t Pred : Preds) {
       In |= WrittenOut[Pred];
       Lost &= LostOut[Pred];
       Kept |= KeptOut[Pred];
-      if (Later)
+      if (Later) {
         Touched |= ChangedOut[Pred];
-      Integer |= IntegerUnread[Pred] != 0;
+        Some |= LeftSomeOut[Pred];
+      }
+      Integer |= (IntegerUnread[Pred] & SomePath) != 0;
+      Past |= IntegerUnread[Pred] & PastCall;
       AnyFloat |= (FloatUnread[Pred] & SomePath) != 0;
       EveryFloat &= (FloatUnread[Pred] & AllPaths) != 0;
       Set &= SetOut[Pred];
@@ -2827,7 +2843,10 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     const BlockBody &B = Body.Blocks[Id];
     const uint64_t Out = In | Writes[Id] | (CallWrites[Id] & Results);
     const uint64_t Left = (Lost & ~Writes[Id]) | (CallWrites[Id] & ~Results);
-    const uint8_t IntResult = StillUnread(B.ResultUses[0], Integer);
+    if (Later && (B.ResultUses[0] & ResultPastCall))
+      Past = PastCall;
+    const uint8_t IntResult =
+        (StillUnread(B.ResultUses[0], Integer) ? SomePath : 0) | Past;
     const uint8_t FloatResult =
         (StillUnread(B.ResultUses[1], AnyFloat) ? SomePath : 0) |
         (StillUnread(B.ResultUses[1], EveryFloat) ? AllPaths : 0);
@@ -2860,6 +2879,10 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
       const uint64_t Gone = Touched | Writes[Id] | CallWrites[Id];
       Changed |= Gone != ChangedOut[Id];
       ChangedOut[Id] = Gone;
+      LeftSomeIn[Id] = Some;
+      Some |= B.LeftSome;
+      Changed |= Some != LeftSomeOut[Id];
+      LeftSomeOut[Id] = Some;
     }
     return Changed;
   });
