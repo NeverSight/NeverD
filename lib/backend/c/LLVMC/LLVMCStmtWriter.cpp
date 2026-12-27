@@ -8252,10 +8252,14 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
                      ? "0"
                      : "(" + Param + ")(uintptr_t)(" + Argument + ")";
     // A synthetic member declaration takes an object pointer even if the
-    // address came from integer arithmetic on an establisher frame.
-    else if (Synthetic && Integer && !PointerSpelling &&
-             msvcTypesCallArgAsPointer(*Synthetic, ArgIdx))
-      Argument = Null ? "0" : "(void *)(uintptr_t)(" + Argument + ")";
+    // address came from integer arithmetic on an establisher frame, or is
+    // that of bytes of the frame, whose own pointer type C converts to no
+    // other.
+    else if (Synthetic && msvcTypesCallArgAsPointer(*Synthetic, ArgIdx) &&
+             (PointerSpelling ? spellsFrameBytes(*Operand, Argument) : Integer))
+      Argument = Null              ? "0"
+                 : PointerSpelling ? "(void *)" + Argument
+                                   : "(void *)(uintptr_t)(" + Argument + ")";
     // An address, such as a string literal, passed where the callee is
     // declared to take an integer converts to it.
     else if (PointerSpelling &&
@@ -9534,6 +9538,17 @@ bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,
       Callee ? Callee->getFunctionType() : Call.getFunctionType();
   return ArgIdx < Type->getNumParams() &&
          Type->getParamType(ArgIdx)->isIntegerTy();
+}
+
+bool LLVMCWriter::spellsFrameBytes(const llvm::Value &Address,
+                                   llvm::StringRef Text) {
+  const auto Peeled = peelPointerOffset(&Address);
+  const auto *Frame =
+      Peeled ? llvm::dyn_cast<llvm::AllocaInst>(Peeled->first) : nullptr;
+  if (!Frame || !Frame->getAllocatedType()->isArrayTy())
+    return false;
+  const std::string Name = "&" + getName(Frame);
+  return Text == Name || Text.starts_with("((char*)" + Name + " ");
 }
 
 std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,

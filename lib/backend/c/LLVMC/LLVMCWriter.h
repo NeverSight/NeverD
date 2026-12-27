@@ -854,6 +854,9 @@ public:
   bool declaredParameterIsInteger(const llvm::CallBase &Call,
                                   llvm::StringRef CalleeName,
                                   unsigned ArgIdx) const;
+  /// Whether \p Text is how valueStr spells \p Address as one of the frame's
+  /// bytes: a pointer to the frame's array, or to a `char` in it.
+  bool spellsFrameBytes(const llvm::Value &Address, llvm::StringRef Text);
   /// Pass an address to a header's object-pointer parameter without
   /// narrowing a buffer to a synthetic member or changing its address.
   std::string headerFrameArgument(const llvm::Value &Pointer, std::string Text,

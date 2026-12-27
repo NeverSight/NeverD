@@ -687,6 +687,7 @@ add_neverd_unittest(NeverDLiftTests
   format/ELFObjectBranchRelocationTests.cpp
   format/ELFObjectDebugInfoTests.cpp
   format/COFFFunctionListingTests.cpp
+  format/PDBCallTests.cpp
   format/PDBTypeTests.cpp
   format/RegistrationFunctionSelectionTests.cpp
   format/MachOLLVMNameBoundaryTests.cpp
