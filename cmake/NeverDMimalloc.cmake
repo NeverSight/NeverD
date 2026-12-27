@@ -179,6 +179,10 @@ function(neverd_fetch_mimalloc)
     set(MI_BUILD_OBJECT ON)
   endif()
   set(MI_BUILD_TESTS OFF)
+  # The allocator lives in an executable, whose memory the system takes back
+  # whole when it ends. Giving it back piece by piece first is for one in a
+  # shared library that a process loads and unloads.
+  set(MI_SKIP_COLLECT_ON_EXIT ON)
   set(MI_OVERRIDE ON)
   set(MI_OSX_ZONE ON)
   set(MI_OSX_INTERPOSE ON)
