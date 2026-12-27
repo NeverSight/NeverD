@@ -6446,18 +6446,25 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
       !FS.ReturnType->IsEnum && FS.ReturnType->Size > 2 * Word)
     return false;
   // i386 passes a double in two stack slots, which a call lists apart.
+  // Windows x64 gives every parameter a place of its own, whichever register
+  // file its type selects there, so both kinds may meet.
   bool Integers = true, Floats = Opts.TheArch != Arch::X86;
+  bool Scalars = Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   for (const auto &[Name, Type] : FS.Params) {
     (void)Name;
     if (!Type)
       return false;
-    Integers &=
+    const bool Integer =
         Type->Size <= Word &&
         (Type->Kind == NdTypeKind::Int || Type->Kind == NdTypeKind::Ptr ||
          (Type->Kind == NdTypeKind::Struct && Type->IsEnum));
-    Floats &= Type->Kind == NdTypeKind::Float && Type->Size <= sizeof(double);
+    const bool Float =
+        Type->Kind == NdTypeKind::Float && Type->Size <= sizeof(double);
+    Integers &= Integer;
+    Floats &= Float;
+    Scalars &= Integer || Float;
   }
-  if (Integers || Floats)
+  if (Integers || Floats || Scalars)
     return true;
   if (const auto Layout = c_library::standaloneIntegerRecord(FS, Opts)) {
     if (!Call)
@@ -6488,6 +6495,30 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
                                      : 0;
                         });
   return false;
+}
+
+std::optional<FloatingCallTypes>
+HighCWriter::boundCallTypes(const HighExpr &Call) const {
+  const FloatingCallArguments *Signature = Call.FloatingCallSignature.get();
+  // A record's calls name its fields apart, and a variadic call its own
+  // arguments: neither lists its callee's parameters.
+  if (Call.Kind != ExprKind::Call || Call.IsIndirectCall || !Signature ||
+      Signature->FixedCount || Signature->ReturnElements ||
+      !Signature->ParameterElements.empty())
+    return std::nullopt;
+  auto Types = floatingCallTypes(Opts.TheArch, Opts.Format, *Signature);
+  if (!Types || Types->Parameters.size() != Call.Operands.size())
+    return std::nullopt;
+  return Types;
+}
+
+bool HighCWriter::boundCallDeclares(
+    llvm::StringRef Identifier,
+    const std::optional<FloatingCallTypes> &Bound) const {
+  return Bound && (!msvcMember(Identifier) ||
+                   llvm::any_of(Bound->Parameters, [](const TypeRef &Type) {
+                     return Type->Kind == NdTypeKind::Float;
+                   }));
 }
 
 TypeRef HighCWriter::emittedParamType(const HighFunc &Func,

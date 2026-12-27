@@ -316,6 +316,86 @@ TEST(HighCParamUsage, UnreadFloatingSuffixKeepsItsDeclaredInterface) {
       }
 }
 
+TEST(HighCParamUsage, AFloatParametersRegisterIsReadByItsBits) {
+  // Code may read the register a float or a double arrives in at any width,
+  // as an integer or as a floating value it takes apart.  The text declares
+  // the parameter the value it is, which C would convert.
+  struct Reading {
+    uint16_t Declared, Bytes;
+    bool Floating;
+  };
+  const std::vector<Reading> Readings = {
+      {4, 8, false}, {4, 2, false}, {4, 8, true},   {4, 16, false},
+      {8, 4, false}, {8, 4, true},  {8, 16, false}, {8, 16, true}};
+  const TypeRef Word = NdType::makeInt(8, false);
+  HighFunc Function;
+  Function.Name = "bits";
+  Function.Entry = 0x401000;
+  Function.ReturnType = Word;
+  RecordParametersDebug Debug;
+  Debug.Function.Addr = Function.Entry;
+  Debug.Function.Name = Function.Name;
+  Debug.Function.ReturnType = Function.ReturnType;
+  ExprPtr Sum = HighExpr::makeConst(0, 8);
+  std::string Arguments, Expected;
+  for (size_t I = 0; I < Readings.size(); ++I) {
+    const auto [Declared, Bytes, Floating] = Readings[I];
+    const std::string Name = "Value" + std::to_string(I);
+    const TypeRef Type = NdType::makeFloat(Declared);
+    Function.Params.push_back({Name, Type, x86reg::vectorReg(I), 0});
+    Debug.Function.Params.push_back({Name, Type});
+    MedVar Register;
+    Register.Kind = MedVar::Param;
+    Register.Id = static_cast<int>(I);
+    Register.Size = Bytes;
+    Register.TheArch = Arch::X64;
+    const TypeRef Integer = NdType::makeInt(Bytes, false);
+    ExprPtr Read =
+        Floating ? HighExpr::makeBitCast(
+                       HighExpr::makeVar(Register, NdType::makeFloat(Bytes)),
+                       Integer)
+                 : HighExpr::makeVar(Register, Integer);
+    // What the register holds past the declared value is nobody's.
+    if (Bytes > 8)
+      Read =
+          HighExpr::makeBinop(NdOp::SUBBYTES, Read, HighExpr::makeConst(0, 4));
+    else if (Bytes < 8)
+      Read = HighExpr::makeUnary(NdOp::INT_ZEXT, Read);
+    Read->Type = Word;
+    const uint64_t Kept =
+        std::min(Declared, Bytes) < 8
+            ? (uint64_t{1} << 8 * std::min(Declared, Bytes)) - 1
+            : ~uint64_t{0};
+    Read =
+        HighExpr::makeBinop(NdOp::INT_AND, Read, HighExpr::makeConst(Kept, 8));
+    Read->Type = Word;
+    Sum = HighExpr::makeBinop(NdOp::INT_ADD, Sum, Read);
+    Sum->Type = Word;
+    const std::string Argument =
+        std::to_string(I + 1) + (Declared == 4 ? ".3f" : ".3");
+    Arguments += (I ? ", " : "") + Argument;
+    Expected += std::string(I ? " + " : "") + "(__builtin_bit_cast(" +
+                (Declared == 4 ? "uint32_t" : "uint64_t") + ", " + Argument +
+                ") & " + std::to_string(Kept) + "ull)";
+  }
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = std::move(Sum);
+  Function.Body.push_back(std::move(Return));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter(Out, Options, &Debug).writeAll({Function});
+  // Only the parameters are floating values: nothing is made one on the way.
+  for (const char *Made : {"(float)", "(double)", "long double"})
+    EXPECT_EQ(Text.find(Made), std::string::npos) << Text;
+  source_call_execution_test::compileAndRun(
+      Text + "\nint main(void) {\n  return bits(" + Arguments +
+      ") != " + Expected + ";\n}\n");
+}
+
 TEST(HighCParamUsage, UnplacedSignatureDoesNotInventUnreadFloatingParameters) {
   HighFunc Function;
   Function.Name = "custom_tick";

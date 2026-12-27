@@ -15,6 +15,7 @@
 #include "PDBViewFixture.h"
 #include "gtest/gtest.h"
 
+#include <regex>
 #include <string>
 
 using namespace neverd::pdb_view_test;
@@ -22,6 +23,883 @@ using namespace neverd::pdb_view_test;
 namespace {
 class PDBCallTest : public PDBViewTest {};
 } // namespace
+
+TEST_F(PDBCallTest, FloatArgumentsArriveAsFloats) {
+  // C passes a float as a double where the callee's declaration lists no
+  // parameters or ends in `...`, which the callee would read half of.  Records
+  // that travel as an integer or by address, a result's room, the object of a
+  // method and integers stand beside the floats here.
+  build(R"(
+extern "C" int _fltused = 1;
+struct Vec { float X, Y; };
+struct Big { float M[6]; };
+struct Item {
+  float S;
+  int N;
+  Item(Vec V, float F);
+  float scale(Vec V, float F) const;
+};
+#define OUT extern "C" __declspec(noinline)
+__declspec(noinline) Item::Item(Vec V, float F) : S(V.X * F), N((int)V.Y) {}
+__declspec(noinline) float Item::scale(Vec V, float F) const {
+  return S * V.Y + F * N;
+}
+volatile float Placed;
+OUT void place(Vec V, float F, int K) { Placed = V.X * K + F; }
+OUT Big make(float S, int K) {
+  Big B = {{S, S * K, S + K, S - K, 1, 2}};
+  return B;
+}
+OUT float wide(Big B, float F) { return B.M[0] * F + B.M[3]; }
+OUT int four(float A, int B) { return (int)(A * 4) + B; }
+OUT float three(float A, double B, int C) { return A * C + (float)B; }
+extern "C" __declspec(dllexport) float use(Vec *P, Big *Q, float *F) {
+  place(P[0], F[0], 7);
+  Item I(P[1], 2.5f);
+  *Q = make(F[1], 3);
+  return I.scale(P[2], F[2]) + wide(*Q, 0.5f) + four(F[3], (int)F[0]) +
+         three(F[2], F[1], 9);
+}
+)");
+  if (HasFailure())
+    return;
+  const std::string Main = R"(
+#include <stdint.h>
+#include <string.h>
+typedef struct { float X, Y; } Vec;
+typedef struct { float M[6]; } Big;
+typedef struct { float S; int N; } Item;
+static float Placed;
+static Vec vec(int64_t Bits) {
+  Vec V;
+  memcpy(&V, &Bits, sizeof(V));
+  return V;
+}
+void *construct(void *, int64_t, float) __asm__("??0Item@@QEAA@UVec@@M@Z");
+void *construct(void *At, int64_t V, float F) {
+  Item I = {vec(V).X * F, (int)vec(V).Y};
+  return memcpy(At, &I, sizeof(I));
+}
+float scale(void *, int64_t, float) __asm__("?scale@Item@@QEBAMUVec@@M@Z");
+float scale(void *I, int64_t V, float F) {
+  return ((Item *)I)->S * vec(V).Y + F * ((Item *)I)->N;
+}
+void place(int64_t V, float F, int K) { Placed = vec(V).X * K + F; }
+void *make(void *Result, float S, int K) {
+  Big B = {{S, S * K, S + K, S - K, 1, 2}};
+  return memcpy(Result, &B, sizeof(B));
+}
+float wide(void *B, float F) { return ((Big *)B)->M[0] * F + ((Big *)B)->M[3]; }
+int four(float A, int B) { return (int)(A * 4) + B; }
+float three(float A, double B, int C) { return A * C + (float)B; }
+float use(Vec *, Big *, float *);
+int main(void) {
+  Vec P[3] = {{1.5f, 2}, {3.25f, 4}, {5, 6.5f}};
+  float F[4] = {2.5f, 1.25f, 0.75f, 8.5f};
+  Big Q;
+  const float Got = use(P, &Q, F);
+  if (Placed != 1.5f * 7 + 2.5f || Q.M[1] != 3.75f || Q.M[3] != -1.75f)
+    return 1;
+  return Got != (3.25f * 2.5f * 6.5f + 0.75f * 4) + (1.25f * 0.5f - 1.75f) +
+                    (34 + 2) + (0.75f * 9 + 1.25f)
+             ? 2
+             : 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"use"}, Main, Route);
+    // Every callee takes a float, and says so.
+    const std::string Text = view("use", Route);
+    for (const char *Name : {"Item_ctor", "Item_scale", "place", "make", "wide",
+                             "four", "three"}) {
+      const std::string Line = declaration(Text, Name);
+      EXPECT_NE(Line.find("float", Line.find('(')), std::string::npos)
+          << Name << ": " << Line;
+      EXPECT_EQ(Line.find("..."), std::string::npos) << Line;
+    }
+    // Nor does a result appear where the callee has none.
+    EXPECT_NE(declaration(Text, "place").find("void place("), std::string::npos)
+        << Text;
+    // Integers and floats each take a place of their own, so each argument is
+    // the parameter its place names.
+    if (Route.empty())
+      EXPECT_NE(Text.find(" three(float A, double B, int32_t C)"),
+                std::string::npos)
+          << Text;
+  }
+}
+
+TEST_F(PDBCallTest, CallsPassWhatTheirCalleesTake) {
+  // A signature says what each register and stack slot of a call holds: the
+  // object of a method, the room for a result, a small record's bytes, the
+  // address of a copy of any other, and of a small one too where copying it is
+  // more than copying its bytes.
+  build(R"(
+struct Small { int A, B; };
+struct Odd { char C[3]; };
+struct Wide { long long V[3]; };
+struct Id { int V; Id(int X) : V(X) {} };
+struct Ref { int V; Ref(int X); Ref(const Ref &From); };
+struct Item {
+  int A, B;
+  Wide get(int K) const;
+  int put(Wide W, Odd O, int N);
+};
+#define OUT extern "C" __declspec(noinline)
+#define API extern "C" __declspec(dllexport)
+volatile long long Seen;
+OUT int six(int A, Small B, Odd C, Wide D, int E, Small F) {
+  Seen = A;
+  return A + B.B + C.C[1] + (int)D.V[2] + E * F.A;
+}
+OUT Wide made(Small A, int B, int C, int D, int E) {
+  Seen = B;
+  Wide W = {{A.A + B, C - D, E}};
+  return W;
+}
+OUT int ids(Id A, int B) { Seen = B; return A.V * 3 + B; }
+OUT int refs(Ref A, int B) { Seen = B; return A.V * 5 + B; }
+__declspec(noinline) Ref::Ref(int X) : V(X) { Seen = X; }
+__declspec(noinline) Ref::Ref(const Ref &From) : V(From.V + 1) { Seen = V; }
+__declspec(noinline) Wide Item::get(int K) const {
+  Seen = K;
+  Wide W = {{A, B, K}};
+  return W;
+}
+__declspec(noinline) int Item::put(Wide W, Odd O, int N) {
+  Seen = N;
+  return A = (int)W.V[0] + O.C[2] + N;
+}
+API int stack(Small *S, Odd *O, Wide *W) {
+  return six(1, S[0], *O, *W, 5, S[1]) + 1;
+}
+API int room(Small *S, int N) { return (int)made(*S, N, 3, 4, 5).V[1]; }
+API int object(Item *I, Wide *W, Odd *O) {
+  return (int)I->get(7).V[2] + I->put(*W, *O, 9);
+}
+API int classes(int N, Ref *R) { return ids(Id(N + 1), 2) + refs(*R, 3); }
+)");
+  if (HasFailure())
+    return;
+  const std::string Main = R"(
+#include <stdint.h>
+#include <string.h>
+typedef struct { int A, B; } Small;
+typedef struct { char C[3]; } Odd;
+typedef struct { int64_t V[3]; } Wide;
+static Small small(int64_t Bits) {
+  Small S;
+  memcpy(&S, &Bits, sizeof(S));
+  return S;
+}
+int six(int A, int64_t B, void *C, void *D, int E, int64_t F) {
+  return A + small(B).B + ((Odd *)C)->C[1] + (int)((Wide *)D)->V[2] +
+         E * small(F).A;
+}
+void *made(void *Result, int64_t A, int B, int C, int D, int E) {
+  Wide W = {{small(A).A + B, C - D, E}};
+  return memcpy(Result, &W, sizeof(W));
+}
+int ids(int A, int B) { return A * 3 + B; }
+int refs(void *A, int B) { return *(int *)A * 5 + B; }
+void *copy(void *, void *) __asm__("??0Ref@@QEAA@AEBU0@@Z");
+void *copy(void *To, void *From) {
+  *(int *)To = *(int *)From + 1;
+  return To;
+}
+void *get(void *, void *, int) __asm__("?get@Item@@QEBA?AUWide@@H@Z");
+void *get(void *I, void *Result, int K) {
+  Wide W = {{((int *)I)[0], ((int *)I)[1], K}};
+  return memcpy(Result, &W, sizeof(W));
+}
+int put(void *, void *, void *, int) __asm__("?put@Item@@QEAAHUWide@@UOdd@@H@Z");
+int put(void *I, void *W, void *O, int N) {
+  return *(int *)I = (int)((Wide *)W)->V[0] + ((Odd *)O)->C[2] + N;
+}
+int stack(Small *, Odd *, Wide *), room(Small *, int),
+    object(int *, Wide *, Odd *), classes(int, int *);
+int main(void) {
+  Small S[2] = {{2, 30}, {4, 50}};
+  Odd O = {{1, 7, 9}};
+  Wide W = {{11, 12, 600}};
+  int Item[2] = {5, 6}, Ref = 40;
+  if (stack(S, &O, &W) != 1 + 30 + 7 + 600 + 5 * 4 + 1)
+    return 1;
+  if (room(S, 8) != -1)
+    return 2;
+  if (object(Item, &W, &O) != 7 + 11 + 9 + 9 || Item[0] != 29)
+    return 3;
+  return classes(6, &Ref) != (7 * 3 + 2) + (41 * 5 + 3) || Ref != 40 ? 4 : 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"stack", "room", "object", "classes"}, Main, Route);
+  }
+}
+
+TEST_F(PDBCallTest, SharedCodeTakesWhatAllItsFunctionsTake) {
+  // The linker gave two methods of the same code one address, which one of
+  // the names without its decoration stands for.  The code reads what both
+  // take: neither call needs the arguments only the other one has.
+  build(R"(
+struct Item {
+  int A, B;
+  int first() const;
+  int firstOf(int N, int M) const;
+};
+__declspec(noinline) int Item::first() const { return A; }
+__declspec(noinline) int Item::firstOf(int, int) const { return A; }
+extern "C" __declspec(dllexport) int folded(Item *I, int N) {
+  return I->first() * I[1].firstOf(N, 2);
+}
+)",
+        {"-ffunction-sections"}, "x86_64-pc-windows-msvc", "x64",
+        /*Folded=*/true);
+  if (HasFailure())
+    return;
+  const std::string Main = R"(
+int first(int *) __asm__("Item::first");
+int first(int *I) { return *I; }
+int folded(int *, int);
+int main(void) {
+  int Items[4] = {3, 0, 7, 0};
+  return folded(Items, 5) != 21;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"folded"}, Main, Route);
+    EXPECT_NE(declaration(view("folded", Route), "folded").find("N) {"),
+              std::string::npos);
+  }
+}
+
+TEST_F(PDBCallTest, FlagsNoDeclarationListsArePassedOn) {
+  // A constructor of a class with virtual bases takes whether it constructs
+  // those too, and a destructor may take whether it frees its object.
+  // Clang's types say neither, the records of the parameters do.
+  build(R"(
+#define API extern "C" __declspec(dllexport)
+struct Ground {
+  int Depth;
+  __declspec(noinline) Ground(int D) : Depth(D) {}
+};
+struct House : virtual Ground {
+  int Rooms;
+  __declspec(noinline) House(int R) : Ground(R + 5), Rooms(R) {}
+};
+struct Row : virtual Ground {
+  int Sum;
+  __declspec(noinline) Row(int Count, ...);
+};
+Row::Row(int Count, ...) : Ground(Count) {
+  __builtin_va_list List;
+  __builtin_va_start(List, Count);
+  Sum = 0;
+  while (Count--)
+    Sum = Sum * 10 + __builtin_va_arg(List, int);
+  __builtin_va_end(List);
+}
+API int counts(int R) {
+  House H(R);
+  return H.Rooms * 100 + H.Depth;
+}
+API int lists(int A, int B) {
+  Row R(3, A, B, 7);
+  return R.Sum * 10 + R.Depth;
+}
+extern "C" int Freed = 0;
+void operator delete(void *P, decltype(sizeof(0))) noexcept {
+  Freed += *(int *)((char *)P + 8);
+}
+struct Widget {
+  int Size;
+  Widget(int S) : Size(S) {}
+  virtual ~Widget();
+};
+__declspec(noinline) Widget::~Widget() { Size += 1; }
+API int keeps(int S) {
+  Widget W(S);
+  return Freed;
+}
+)");
+  // Each object begins with the address of the places of its virtual bases.
+  const std::string Main = R"(
+#include <stdarg.h>
+typedef struct { const int *Bases; int Rooms, Rest[8]; } House;
+void *house(House *, int, int) __asm__("??0House@@QEAA@H@Z");
+void *row(House *, int, int, ...) __asm__("??0Row@@QEAA@HZZ");
+static const int Bases[] = {0, 16};
+void *house(House *This, int R, int Whole) {
+  if (Whole == 1) {
+    This->Bases = Bases;
+    *(int *)((char *)This + Bases[1]) = R + 5;
+  }
+  This->Rooms = R;
+  return This;
+}
+void *row(House *This, int Whole, int Count, ...) {
+  if (Whole == 1) {
+    This->Bases = Bases;
+    *(int *)((char *)This + Bases[1]) = Count;
+  }
+  va_list List;
+  va_start(List, Count);
+  This->Rooms = 0;
+  while (Count--)
+    This->Rooms = This->Rooms * 10 + va_arg(List, int);
+  va_end(List);
+  return This;
+}
+int counts(int), lists(int, int);
+int main(void) { return counts(3) != 308 || lists(2, 5) != 2573; }
+)";
+  const std::regex Headings[] = {
+      std::regex(R"(House_ctor\(.* R, u?int32_t is_most_derived\) \{)"),
+      std::regex(R"(Row_ctor\(.* this, u?int32_t is_most_derived, .* Count,)"),
+      std::regex(R"(\(Widget\* this, u?int\d+_t should_call_delete\) \{)")};
+  for (const std::string Route : Routes) {
+    runViews({"counts", "lists"}, Main, Route);
+    const std::string Text = image(Route);
+    for (const std::regex &Heading : Headings)
+      EXPECT_TRUE(std::regex_search(Text, Heading)) << Text;
+  }
+}
+
+TEST_F(PDBCallTest, AThunkIsCalledAsTheFunctionItJumpsTo) {
+  // An incremental linker has every call go through a jump, which no record
+  // describes.  The function it reaches says what the call passes: also what
+  // that one never reads, more than its registers hold, and floats.
+  build(R"(
+extern "C" {
+#define API __declspec(dllexport) __declspec(noinline)
+#define THUNK(NAME, CODE)                                                      \
+  __asm__(".globl " #NAME "\n.p2align 4\n" #NAME ": " CODE);
+API int helper(int First, int Unused) { return First + 3; }
+API double scale(double By, int Times, double Add) { return By * Times + Add; }
+API int total(const char *Format, ...) {
+  __builtin_va_list List;
+  int Sum = 0;
+  __builtin_va_start(List, Format);
+  for (; *Format; ++Format)
+    Sum += __builtin_va_arg(List, int);
+  __builtin_va_end(List);
+  return Sum;
+}
+int to_helper(int, int);
+int to_thunk(int, int);
+int to_total(const char *, ...);
+double to_scale(double, int, double);
+THUNK(to_helper, "jmp helper")
+THUNK(to_thunk, "jmp to_helper")
+THUNK(to_total, "jmp total")
+THUNK(to_scale, "jmp scale")
+API int once(int A) { return to_helper(A, 37) + 1; }
+API int twice(int A) { return to_thunk(A * 2, A + 37) + 1; }
+API int report(const char *Format, int A, int B) {
+  return to_total(Format, A, B, 7, A + B, 5, B * 2) + 1;
+}
+API double grow(double A, int N, double Add) { return to_scale(A, N, Add) + A; }
+int _fltused = 1;
+}
+)");
+  const std::string Main = R"(
+int to_helper(int First, int Unused) { return First * 10 + Unused; }
+int to_thunk(int First, int Unused) { return First * 10 - Unused; }
+double to_scale(double By, int Times, double Add) { return By * Times + Add; }
+int to_total(const char *Format, ...) {
+  __builtin_va_list List;
+  int Sum = 0;
+  __builtin_va_start(List, Format);
+  for (; *Format; ++Format)
+    Sum = Sum * 3 + __builtin_va_arg(List, int);
+  __builtin_va_end(List);
+  return Sum;
+}
+int once(int), twice(int), report(const char *, int, int);
+double grow(double, int, double);
+int main(void) {
+  if (once(4) != 78 || twice(4) != 40 || grow(1.5, 4, 2.5) != 10)
+    return 1;
+  return report("dddddd", 2, 3) !=
+         ((((2 * 3 + 3) * 3 + 7) * 3 + 5) * 3 + 5) * 3 + 7;
+}
+)";
+  for (const char *Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"once", "twice", "report", "grow"}, Main, Route);
+  }
+}
+
+TEST_F(PDBCallTest, AnArgumentNobodyReadsNeedsNoValue) {
+  // A compiler that sees the callee's body leaves out the setup of an argument
+  // the body never reads.  Its register holds what the last call left there,
+  // or what the function was entered with where no parameter of its own
+  // arrives, and no run can tell.
+  build(R"(
+struct Item { int A, B; };
+struct Pair { short A; char B[2]; };
+struct List { Pair *First, *Last, *End; };
+#define OUT extern "C" __declspec(noinline)
+#define API extern "C" __declspec(dllexport)
+static Pair Room[64];
+OUT int adds(Item *I, int Unused, int N) { I->B += N; return I->A * N; }
+OUT int reads(Item *I, int Used, int N) { I->B += N + Used; return I->A * N; }
+OUT void grow(List *L, Pair *Unused, const Pair *Value) {
+  long long N = L->Last - L->First;
+  if (!L->First)
+    L->First = Room;
+  L->First[N] = *Value;
+  L->Last = L->First + N + 1;
+  L->End = L->First + (N + 1) * 2;
+}
+API int unset(void) {
+  Item I = {3, 4};
+  return adds(&I, 7, 5) + I.B;
+}
+API int after(int N) {
+  Item I = {N, 4};
+  int S = adds(&I, N, 5);
+  S += adds(&I, S, 6);
+  return S + I.B;
+}
+API int tails(Item *I) {
+  I->A = 3;
+  return adds(I, 11, 9);
+}
+API int passes(Item *I, int Mine, int N) { return adds(I, Mine, N) + Mine; }
+API int uses(Item *I, int Mine, int N) {
+  return reads(I, Mine, N) + reads(I, N, 3);
+}
+API int collect(const char *S, const char *E) {
+  List L = {0, 0, 0};
+  for (; S != E; ++S) {
+    Pair X = {*S, {1, 2}};
+    if (L.Last == L.End)
+      grow(&L, L.Last, &X);
+    else
+      *L.Last++ = X;
+  }
+  int Sum = 0;
+  for (Pair *I = L.First; I != L.Last; ++I)
+    Sum = Sum * 3 + I->A;
+  return Sum;
+}
+)");
+  if (HasFailure())
+    return;
+  const std::string Main = R"(
+#include <stdint.h>
+typedef struct { int A, B; } Item;
+typedef struct { short A; char B[2]; } Pair;
+typedef struct { Pair *First, *Last, *End; } List;
+static Pair Room[64];
+int adds(Item *I, int Unused, int N) { I->B += N; return I->A * N; }
+int reads(Item *I, int Used, int N) { I->B += N + Used; return I->A * N; }
+void grow(List *L, Pair *Unused, const Pair *Value) {
+  int64_t N = L->Last - L->First;
+  if (!L->First)
+    L->First = Room;
+  L->First[N] = *Value;
+  L->Last = L->First + N + 1;
+  L->End = L->First + (N + 1) * 2;
+}
+int unset(void), after(int), tails(Item *), passes(Item *, int, int),
+    uses(Item *, int, int), collect(const char *, const char *);
+int main(void) {
+  Item I = {2, 1};
+  const char Text[] = {5, -3, 9, 0, 7, 1, -1, 4, 2};
+  if (unset() != 24)
+    return 1;
+  if (after(6) != 81)
+    return 2;
+  if (tails(&I) != 27 || I.A != 3 || I.B != 10)
+    return 3;
+  if (passes(&I, 100, 2) != 106 || I.B != 12)
+    return 4;
+  if (uses(&I, 5, 2) != 15 || I.B != 24)
+    return 5;
+  int Sum = 0;
+  for (int N = 0; N < 9; ++N)
+    Sum = Sum * 3 + Text[N];
+  if (collect(Text, Text + 9) != Sum || collect(Text, Text))
+    return 6;
+  return 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"unset", "after", "tails", "passes", "uses", "collect"}, Main,
+             Route);
+    for (const std::string Function : {"unset", "after", "tails", "collect"}) {
+      const std::string Text = body(view(Function, Route));
+      EXPECT_EQ(Text.find("arg"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("trap"), std::string::npos) << Text;
+    }
+    const std::string Passes = body(view("passes", Route));
+    EXPECT_NE(Passes.find(", Mine, N)"), std::string::npos) << Passes;
+  }
+}
+
+TEST_F(PDBCallTest, AFloatArgumentNobodyReadsNeedsNoValue) {
+  // As above, of arguments in the vector registers, which a caller without a
+  // floating parameter of its own leaves as it was entered with them.
+  const std::string Functions = R"(
+typedef struct { int A, B; } Item;
+OUT float weigh(Item *I, float Unused, float F) { I->B += 3; return F * (float)I->A; }
+OUT double scale(double Unused, double F, int N) { return F * (double)N; }
+OUT float reads(Item *I, float Used, float F) { I->B += 5; return Used - F; }
+API float entry(Item *I) { return weigh(I, 9.0f, (float)I->B); }
+API double first(const long long *P) { return scale(3.0, (double)*P, (int)P[1]); }
+API double loops(Item *I, int N) {
+  double Sum = 0;
+  while (N-- > 0)
+    Sum += scale(5.0, (double)I->A, N);
+  return Sum;
+}
+API float uses(Item *I, float F) { return reads(I, F, (float)I->A); }
+)";
+  build(R"(
+extern "C" int _fltused = 1;
+#define OUT extern "C" __declspec(noinline)
+#define API extern "C" __declspec(dllexport)
+)" + Functions);
+  if (HasFailure())
+    return;
+  const std::vector<std::string> Names = {"entry", "first", "loops", "uses",
+                                          "weigh", "scale", "reads"};
+  std::string Main;
+  for (const std::string &Name : Names)
+    Main += "#define " + Name + " original_" + Name + "\n";
+  Main += "#define OUT static __attribute__((noinline))\n#define API static\n" +
+          Functions;
+  for (const std::string &Name : Names)
+    Main += "#undef " + Name + "\n";
+  Main += R"(
+float entry(Item *), uses(Item *, float);
+double first(const long long *), loops(Item *, int);
+int main(void) {
+  for (int N = -9; N < 12; N += 3) {
+    Item One = {N, N * 5 + 2}, Two = One;
+    const long long Wide[2] = {N * 0x3456789abLL, N * 7 - 4};
+    if (entry(&One) != original_entry(&Two) || One.B != Two.B)
+      return 1;
+    if (first(Wide) != original_first(Wide))
+      return 2;
+    if (loops(&One, N + 5) != original_loops(&Two, N + 5))
+      return 3;
+    if (uses(&One, N * 0.5f) != original_uses(&Two, N * 0.5f) || One.B != Two.B)
+      return 4;
+  }
+  return 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews(Names, Main, Route);
+    for (const std::string Function : {"entry", "first", "loops"}) {
+      const std::string Text = body(view(Function, Route));
+      EXPECT_EQ(Text.find("arg"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("trap"), std::string::npos) << Text;
+    }
+  }
+}
+
+TEST_F(PDBCallTest, AStackArgumentNobodyReadsNeedsNoValue) {
+  // As above, of the arguments past the registers, whose slots a caller leaves
+  // as its frame held them.
+  const std::string Functions = R"(
+typedef struct { int A, B; } Item;
+OUT int holes(Item *I, int B, int C, int D, int Unused, int F, int Last) {
+  I->B += F;
+  return I->A * B + C - D;
+}
+OUT int hands(Item *I, int B, int C, int D, int E, int F, int G) {
+  I->A += 3;
+  return holes(I, D, C, B, E, F, G);
+}
+OUT int takes(Item *I, int B, int C, int D, int E, int F) {
+  I->B -= E;
+  return I->A + B * C - D * F;
+}
+OUT float weighs(Item *I, int B, int C, int D, float Unused, float F) {
+  I->B += B;
+  return (float)(I->A * C - D) * F;
+}
+API int skips(Item *I, int N) {
+  return holes(I, N, 2, 3, N * 5, N + 6, N * 7) + I->B;
+}
+API int handed(Item *I, int N) {
+  return hands(I, 1, N, 3, N * 5, N + 6, N * 7) + I->B;
+}
+API int taken(Item *I, int N) {
+  return takes(I, 1, 2, N, N * 5, N + 6) + I->B;
+}
+API int again(Item *I, int N) {
+  int S = takes(I, 1, 2, 3, N, 5);
+  return holes(I, S, 2, N, 9, S + 1, 8) + I->B;
+}
+API int weighed(Item *I, int N) {
+  return (int)weighs(I, 1, 2, N, 5.0f, (float)(N + 2)) + I->B;
+}
+)";
+  build(R"(
+extern "C" int _fltused = 1;
+#define OUT extern "C" __declspec(noinline)
+#define API extern "C" __declspec(dllexport)
+)" + Functions);
+  if (HasFailure())
+    return;
+  const std::vector<std::string> Names = {"skips", "handed", "taken", "again",
+                                          "weighed"};
+  std::string Main;
+  for (const std::string &Name : Names)
+    Main += "#define " + Name + " original_" + Name + "\n";
+  Main +=
+      "#define OUT __attribute__((noinline))\n#define API static\n" + Functions;
+  for (const std::string &Name : Names)
+    Main += "#undef " + Name + "\n";
+  Main += R"(
+int skips(Item *, int), handed(Item *, int), taken(Item *, int),
+    again(Item *, int), weighed(Item *, int);
+int main(void) {
+  int (*const Views[])(Item *, int) = {skips, handed, taken, again, weighed};
+  int (*const Originals[])(Item *, int) = {original_skips, original_handed,
+                                           original_taken, original_again,
+                                           original_weighed};
+  for (int I = 0; I < 5; ++I)
+    for (int N = -9; N < 12; N += 3) {
+      Item One = {N, N * 5 + 2}, Two = One;
+      if (Views[I](&One, N) != Originals[I](&Two, N) || One.A != Two.A ||
+          One.B != Two.B)
+        return I + 1;
+    }
+  return 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews(Names, Main, Route);
+    for (const std::string &Name : Names) {
+      const std::string Text = body(view(Name, Route));
+      EXPECT_EQ(Text.find("trap"), std::string::npos) << Text;
+    }
+  }
+}
+
+TEST_F(PDBCallTest, TheDeclaredResultIsTheOneReturned) {
+  // Both return registers can hold something at the end: an integer a call
+  // left beside the float kept over it, or a float the function compared
+  // beside the address it returns.  The declaration says which is the result.
+  build(R"(
+extern "C" int _fltused = 1;
+struct Entry { double Key; int Value; };
+#define OUT extern "C" __declspec(noinline)
+#define API extern "C" __declspec(dllexport) __attribute__((naked))
+volatile int Seen;
+OUT int count(int N) { return Seen = N + 1; }
+OUT float half(float X) { Seen = 1; return X * 0.5f; }
+API float keeps(int N, float X) {
+  __asm__("subq $56, %rsp\n"
+          "movaps %xmm6, 32(%rsp)\n"
+          "movaps %xmm1, %xmm6\n"
+          "callq count\n"
+          "movaps %xmm6, %xmm0\n"
+          "movaps 32(%rsp), %xmm6\n"
+          "addq $56, %rsp\n"
+          "retq");
+}
+API float chooses(int N, float X, float Y) {
+  __asm__("subq $72, %rsp\n"
+          "movaps %xmm6, 32(%rsp)\n"
+          "movaps %xmm7, 48(%rsp)\n"
+          "movaps %xmm1, %xmm6\n"
+          "movaps %xmm2, %xmm7\n"
+          "callq count\n"
+          "testl %eax, %eax\n"
+          "movaps %xmm6, %xmm0\n"
+          "jne 1f\n"
+          "movaps %xmm7, %xmm0\n"
+          "callq half\n"
+          "1: movaps 32(%rsp), %xmm6\n"
+          "movaps 48(%rsp), %xmm7\n"
+          "addq $72, %rsp\n"
+          "retq");
+}
+API float asks(float (**F)(), int N, float X) {
+  __asm__("subq $40, %rsp\n"
+          "movaps %xmm2, %xmm0\n"
+          "testl %edx, %edx\n"
+          "je 1f\n"
+          "callq *(%rcx)\n"
+          "1: addq $40, %rsp\n"
+          "retq");
+}
+API Entry *find(Entry *E, int N, int Key) {
+  __asm__("xorps %xmm0, %xmm0\n"
+          "cvtsi2sdl %r8d, %xmm0\n"
+          "1: ucomisd (%rcx), %xmm0\n"
+          "je 2f\n"
+          "addq $16, %rcx\n"
+          "decl %edx\n"
+          "jne 1b\n"
+          "xorl %ecx, %ecx\n"
+          "2: movq %rcx, %rax\n"
+          "retq");
+}
+)");
+  if (HasFailure())
+    return;
+  const std::string Main = R"(
+typedef struct { double Key; int Value; } Entry;
+static int Seen;
+int count(int N) { return Seen = N + 1; }
+float half(float X) { return X * 0.5f; }
+static float nine(void) { return 9; }
+float keeps(int, float), chooses(int, float, float),
+    asks(float (**)(void), int, float);
+Entry *find(Entry *, int, int);
+int main(void) {
+  float (*F)(void) = nine;
+  Entry E[3] = {{1, 10}, {5, 50}, {9, 90}};
+  if (keeps(4, 2.5f) != 2.5f || Seen != 5)
+    return 1;
+  if (chooses(3, 1.5f, 8) != 1.5f || chooses(-1, 1.5f, 8) != 4)
+    return 2;
+  if (asks(&F, 0, 3) != 3 || asks(&F, 1, 3) != 9)
+    return 3;
+  return find(E, 3, 5) != &E[1] || find(E, 3, 7) ? 4 : 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"keeps", "chooses", "asks", "find"}, Main, Route);
+  }
+}
+
+TEST_F(PDBCallTest, AFloatParameterKeepsItsValue) {
+  // A float waits for a call to return in a register that holds more than the
+  // float, and comes back out of it as the float, a double or its bits.
+  build(R"(
+extern "C" int _fltused = 1;
+#define OUT extern "C" __declspec(noinline)
+#define API extern "C" __declspec(dllexport)
+volatile int Seen;
+OUT int touch(int A) { return Seen = A + 1; }
+OUT float scale(float A, float B) { Seen = 1; return A * B + 1; }
+OUT double scaled(double A, double B) { Seen = 1; return A * B + 1; }
+API float keep(int N, float X) { return touch(N) == 3 ? 0 : scale(X, 2); }
+API float direct(int N, float X, float Y) { touch(N); return X * Y; }
+API double keepd(int N, double X) { return touch(N) == 3 ? 0 : scaled(X, 2.5); }
+API unsigned bits(int N, float X) {
+  union { float F; unsigned U; } V = {X};
+  return V.U ^ (unsigned)touch(N);
+}
+API unsigned lowhalf(int N, double X) {
+  union { double F; unsigned long long U; } V = {X};
+  return (unsigned)V.U ^ (unsigned)touch(N);
+}
+)");
+  if (HasFailure())
+    return;
+  const std::string Main = R"(
+int touch(int A) { return A + 1; }
+float scale(float A, float B) { return A * B + 1; }
+double scaled(double A, double B) { return A * B + 1; }
+float keep(int, float), direct(int, float, float);
+double keepd(int, double);
+unsigned bits(int, float), lowhalf(int, double);
+int main(void) {
+  union { double F; unsigned long long U; } V = {0.1};
+  if (keep(2, 5) != 0 || keep(1, 5) != 11 || direct(1, 1.5f, 3) != 4.5f)
+    return 1;
+  if (keepd(2, 5) != 0 || keepd(1, 0.1) != 0.1 * 2.5 + 1)
+    return 2;
+  return bits(6, 1) != (0x3f800000u ^ 7) ||
+                 lowhalf(6, V.F) != ((unsigned)V.U ^ 7)
+             ? 3
+             : 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"keep", "direct", "keepd", "bits", "lowhalf"}, Main, Route);
+  }
+  // The register that held it all along is the parameter.
+  const std::string Keep = body(view("keep"));
+  EXPECT_NE(Keep.find("scale(X, 2.0f)"), std::string::npos) << Keep;
+}
+
+TEST_F(PDBCallTest, ASavedRegisterIsNoArgument) {
+  // A function saves the register it is about to use where a call's fifth
+  // argument goes.  What it saves is its caller's, and so no argument; a value
+  // it computed is one.
+  build(R"(
+extern "C" int _fltused = 1;
+struct Shape {
+  virtual float left();
+  virtual float right();
+  virtual float scaled(int A, int B, int C, float D);
+  float Side;
+};
+#define API extern "C" __declspec(dllexport) __attribute__((naked))
+API float two(Shape *S) {
+  __asm__("pushq %rbx\n"
+          "subq $48, %rsp\n"
+          "movq (%rcx), %rax\n"
+          "movq %rcx, %rbx\n"
+          "movaps %xmm6, 32(%rsp)\n"
+          "callq *(%rax)\n"
+          "movq (%rbx), %rax\n"
+          "movq %rbx, %rcx\n"
+          "movaps %xmm0, %xmm6\n"
+          "callq *8(%rax)\n"
+          "subss %xmm0, %xmm6\n"
+          "movaps %xmm6, %xmm0\n"
+          "movaps 32(%rsp), %xmm6\n"
+          "addq $48, %rsp\n"
+          "popq %rbx\n"
+          "retq");
+}
+API float five(Shape *S) {
+  __asm__("pushq %rbx\n"
+          "subq $64, %rsp\n"
+          "movaps %xmm6, 48(%rsp)\n"
+          "movq (%rcx), %rax\n"
+          "movq %rcx, %rbx\n"
+          "movl $1, %edx\n"
+          "movl $2, %r8d\n"
+          "movl $3, %r9d\n"
+          "movss 8(%rcx), %xmm6\n"
+          "movss %xmm6, 32(%rsp)\n"
+          "callq *16(%rax)\n"
+          "addss %xmm6, %xmm0\n"
+          "movaps 48(%rsp), %xmm6\n"
+          "addq $64, %rsp\n"
+          "popq %rbx\n"
+          "retq");
+}
+float Shape::left() { return Side; }
+float Shape::right() { return Side + 1; }
+float Shape::scaled(int A, int B, int C, float D) { return A + B * C + D; }
+Shape Kept;
+)");
+  if (HasFailure())
+    return;
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    const std::string Two = body(view("two", Route));
+    EXPECT_EQ(Two.find("trap"), std::string::npos) << Two;
+    EXPECT_EQ(Two.find("no definition"), std::string::npos) << Two;
+    const std::string Five = body(view("five", Route));
+    EXPECT_EQ(Five.find("trap"), std::string::npos) << Five;
+    // Both the call and the sum read the member.
+    EXPECT_NE(Five.find("->Side"), std::string::npos) << Five;
+    EXPECT_NE(Five.find("3, "), std::string::npos) << Five;
+  }
+}
 
 TEST_F(PDBCallTest, AResultsRoomIsOneObject) {
   // The callee fills the record its caller made room for.  Every access of
@@ -147,5 +1025,132 @@ int main(void) {
     SCOPED_TRACE(Route);
     runViews({"high", "middle", "copied", "changed", "parts", "pair"}, Main,
              Route);
+  }
+}
+
+TEST_F(PDBCallTest, ALocalFunctionTakesTheParametersLeftOfIt) {
+  // The compiler drops parameters that a function of the unit's own never
+  // reads, and may pass what a pointer addresses in its place, while the
+  // function's type goes on listing them all.  Callers and callees, each as
+  // its view alone gives it, still agree on every argument.
+  const std::string Functions = R"(
+typedef struct { int A, B; } Item;
+OWN int between(int A, float Unused, int B) { return A * 3 - B; }
+OWN int behind(int Unused, const long long *P, int N) {
+  return (int)(*P >> 33) * N;
+}
+OWN double mixed(double Unused, int N, double F) { return F * N; }
+OWN int many(int Unused, int A, int B, int C, int D, int E, int F) {
+  return A + B * 3 + C * 5 + D * 7 + E * 9 - F;
+}
+OWN int pair(int Unused, Item I, int N) { return I.A * 3 + I.B * 5 + N; }
+OWN int again(int A, int B, int *At) {
+  A = *At;
+  *At = B;
+  return A * 3 + B;
+}
+API int betweens(int N, int M) {
+  return between(N, 2.0f, M) * 7 + between(M, 3.0f, N + 1);
+}
+API int behinds(const long long *P, int N) {
+  return behind(1, P, N) * 7 + behind(2, P + 1, 7);
+}
+API double mixes(int N, double F) {
+  return mixed(1.0, N, F) - mixed(2.0, N + 1, F + F);
+}
+API int manys(int N, int M) {
+  return many(1, N, M, 3, 4, 5, N) * 7 + many(2, M, N, 5, 6, 7, M + 1);
+}
+API int pairs(Item I, int N) {
+  Item Other = {N, I.A};
+  return pair(1, I, N) * 7 + pair(2, Other, N + 1);
+}
+API int agains(int N, int M) {
+  int At = 9;
+  return again(N, M, &At) * 7 + again(M, N + 1, &At);
+}
+)";
+  // A function called through a pointer, or by other units, is given them all.
+  const std::string Kept = R"(
+KEEP int step(void *Unused, int A, int B) { return A * 5 - B; }
+KEEP int last(int Unused, void *Other, int B) { return B * 9; }
+)";
+  build(R"(
+extern "C" int _fltused = 1;
+#define OWN static __attribute__((noinline))
+#define API extern "C" __declspec(dllexport)
+#define KEEP static __attribute__((noinline))
+)" + Functions +
+            Kept + R"(
+typedef int (*Step)(void *, int, int);
+typedef int (*Last)(int, void *, int);
+API void sets(Step *First, Last *Second) { *First = step; *Second = last; }
+API __declspec(noinline) double scale(double Unused, double F, int N) {
+  return F * N;
+}
+API double scaled(double F, int N) { return scale(1, F, N); }
+)",
+        {"-O3", "-fno-vectorize", "-fno-slp-vectorize"});
+  if (HasFailure())
+    return;
+  const std::vector<std::string> Callers = {"betweens", "behinds", "mixes",
+                                            "manys",    "pairs",   "agains"};
+  const std::vector<std::string> Callees = {"between", "behind", "mixed",
+                                            "many",    "pair",   "again",
+                                            "step",    "last",   "scale"};
+  std::vector<std::string> Names = Callers;
+  Names.insert(Names.end(), Callees.begin(), Callees.end());
+  std::string Main;
+  for (const std::string &Name : Names)
+    Main += "#define " + Name + " original_" + Name + "\n";
+  Main += "#define OWN static __attribute__((noinline))\n#define API static\n" +
+          Functions;
+  for (const std::string &Name : Names)
+    Main += "#undef " + Name + "\n";
+  Main += R"(
+int betweens(int, int), behinds(const long long *, int), manys(int, int),
+    pairs(Item, int), agains(int, int), step(void *, int, int),
+    last(int, void *, int);
+double mixes(int, double), scale(double, double, int);
+int main(void) {
+  for (int N = -30; N < 40; N += 7) {
+    const long long Wide[2] = {N * 0x123456789abLL, N * -0x23456789abcLL};
+    const Item I = {N, N * 3 + 1};
+    const int M = N * N - 50;
+    if (betweens(N, M) != original_betweens(N, M))
+      return 1;
+    if (behinds(Wide, M) != original_behinds(Wide, M))
+      return 2;
+    if (mixes(N, M * 0.5) != original_mixes(N, M * 0.5))
+      return 3;
+    if (manys(N, M) != original_manys(N, M))
+      return 4;
+    if (pairs(I, M) != original_pairs(I, M))
+      return 5;
+    if (agains(N, M) != original_agains(N, M))
+      return 6;
+    if (step(0, N, M) != N * 5 - M || last(1, 0, M) != M * 9 ||
+        scale(1, M * 0.25, N) != M * 0.25 * N)
+      return 7;
+  }
+  return 0;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews(Names, Main, Route);
+  }
+  // Each name is its own parameter's.
+  const std::pair<const char *, const char *> Headings[] = {
+      {"between", "int32_t between(int32_t A, int32_t B) {"},
+      {"mixed", "double mixed(int32_t N, double F) {"},
+      {"many", "int32_t many(int32_t A, int32_t B, int32_t C, int32_t D, "
+               "int32_t E, int32_t F) {"},
+      {"again", "int32_t again(int32_t B, int32_t* At) {"},
+      {"step", "int32_t step(void* arg0, int32_t A, int32_t B) {"},
+      {"scale", "double scale(double arg0, double F, int32_t N) {"}};
+  for (const auto &[Name, Heading] : Headings) {
+    const std::string Text = body(view(Name));
+    EXPECT_EQ(Text.substr(0, Text.find('\n')), Heading) << Text;
   }
 }

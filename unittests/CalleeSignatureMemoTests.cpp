@@ -165,6 +165,7 @@ TEST(CalleeSignatureMemo, ASourceProjectionKeepsTheCompleteReadSet) {
   Source.CallEntryFloatingArguments.clear();
   Source.CallEntryVariadicArguments[0x2000] = {8, 4};
   Source.CallEntryStackArgs[0x2000] = 2;
+  Source.CallUnreadStackWords[0x2000] = 1;
   Source.CallEntryStackSlots.insert(0x2000);
 
   OmittedCalleeMemo::Callee Callee;
@@ -178,6 +179,8 @@ TEST(CalleeSignatureMemo, ASourceProjectionKeepsTheCompleteReadSet) {
   const auto *Hit = Callee.conversionFor(Projection);
   ASSERT_TRUE(Hit);
   EXPECT_EQ(Hit->Body, Body);
+  EXPECT_EQ(Projection.CallUnreadStackWords.get(),
+            Source.CallUnreadStackWords.get());
   // Losing either the unread fact or the image-wide typed declarations must
   // invalidate the conversion. The SDK used to omit all three from its copy.
   Projection.CallUnreadGPRs.clear();

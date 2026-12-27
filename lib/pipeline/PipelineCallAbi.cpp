@@ -91,6 +91,7 @@ void copyCallSignatureFacts(const PipelineResult &Source,
   COPY_SIGNATURE_FACT(CallExitConstants);
   COPY_SIGNATURE_FACT(CallEntryReadGPRs);
   COPY_SIGNATURE_FACT(CallUnreadGPRs);
+  COPY_SIGNATURE_FACT(CallUnreadStackWords);
   COPY_SIGNATURE_FACT(CallEntryStackArgs);
   COPY_SIGNATURE_FACT(CallEntryStackArgImports);
   COPY_SIGNATURE_FACT(CallEntryStackSlots);

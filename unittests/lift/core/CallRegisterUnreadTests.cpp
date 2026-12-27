@@ -701,4 +701,179 @@ TEST(CallRegisterUnread, APushedArgumentIsReadWhereACallMayReadItsSlot) {
   }
 }
 
+TEST(CallRegisterUnread, AStatedParameterNobodyReadsIsNoReadOfTheCaller) {
+  // Debug information states two parameters of the callee, which reads the
+  // first and leaves the second alone, or passes both on to code nothing
+  // describes.  The callee takes both.  A caller that sets neither passes on
+  // what it was entered with only in the registers the callee may read, and
+  // the callee's type says that its result is not in the second one.
+  constexpr va_t Caller = 0x1000, Callee = 0x2000;
+  constexpr unsigned First = x86reg::RCX / 8, Second = x86reg::RDX / 8;
+  constexpr auto SecondBit = GPRFamilyMask{1} << Second;
+  constexpr auto Arguments = (GPRFamilyMask{1} << First) | SecondBit;
+  for (const bool PassesOn : {false, true}) {
+    SCOPED_TRACE(PassesOn);
+    RegisterStep Read, Call;
+    Read.Reads[First] = 8;
+    Read.UnknownCall = PassesOn;
+    Call.Callee = Callee;
+    const auto Passes = body({Call}), Takes = body({Read});
+    const LocalRegisterEffectRefs Bodies{{Caller, &Passes}, {Callee, &Takes}};
+    StatedCallRegisters Stated;
+    Stated.Parameters[First] = 8;
+    Stated.Parameters[Second] = 4;
+    Stated.Results[x86reg::RAX / 8] = 8;
+
+    const auto Alone = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+    EXPECT_EQ(Alone.EntryReads.at(Callee)[Second], 0u);
+    EXPECT_FALSE(Alone.Unread.count(Callee) &&
+                 (Alone.Unread.at(Callee) & SecondBit));
+
+    const auto Known = solveCallRegisterEffects(
+        Bodies, Arguments, Arguments, {}, {}, {}, {}, {{Callee, Stated}});
+    EXPECT_EQ(Known.EntryReads.at(Callee), Stated.Parameters);
+    EXPECT_EQ(Known.EntryReads.at(Caller)[First], 8u);
+    EXPECT_EQ(Known.EntryReads.at(Caller)[Second], PassesOn ? 4u : 0u);
+    EXPECT_EQ(Known.Unread.count(Callee) &&
+                  (Known.Unread.at(Callee) & SecondBit),
+              !PassesOn);
+    // The first result register may still hand a value back.
+    EXPECT_FALSE(
+        Known.Unread.count(Callee) &&
+        (Known.Unread.at(Callee) & (GPRFamilyMask{1} << (x86reg::RAX / 8))));
+
+    // A documented prototype decides alone.
+    GPRReadWidths Fixed{};
+    Fixed[First] = 8;
+    const auto Documented =
+        solveCallRegisterEffects(Bodies, Arguments, Arguments, {},
+                                 {{Callee, Fixed}}, {}, {}, {{Callee, Stated}});
+    EXPECT_EQ(Documented.EntryReads.at(Callee), Fixed);
+    EXPECT_EQ(Documented.EntryReads.at(Caller)[Second], 0u);
+  }
+}
+
+TEST(CallRegisterUnread, AStatedVectorParameterNobodyReadsIsNoReadOfTheCaller) {
+  // As above, of a parameter in the second vector register.  A scalar takes
+  // the first four or eight bytes of it, and an instruction may write or read
+  // four of those alone.
+  constexpr va_t Caller = 0x1000, Callee = 0x2000;
+  constexpr unsigned First = kX64VectorFamilyBase, Second = First + 1;
+  constexpr auto SecondBit = GPRFamilyMask{1} << Second;
+  constexpr auto Arguments = (GPRFamilyMask{1} << First) | SecondBit;
+  const auto Reads = [&](uint8_t Bytes) {
+    RegisterStep Step;
+    Step.Reads[Second] = Bytes;
+    return Step;
+  };
+  const auto Writes = [&](uint8_t Bytes) {
+    RegisterStep Step;
+    Step.LowWrites[Second] = Bytes;
+    return Step;
+  };
+  RegisterStep Overwrites, Copies, Combines, Calls;
+  Overwrites.Kills = SecondBit;
+  Copies.VectorCopy = {First, Second};
+  Combines.Bitwise = {First, First, Second};
+  Calls.UnknownCall = true;
+  struct Case {
+    const char *What;
+    std::vector<RegisterStep> Steps;
+    bool FloatUnread, DoubleUnread;
+  };
+  const Case Cases[] = {
+      {"no read", {RegisterStep{}}, true, true},
+      {"a read of the float", {Reads(4)}, false, false},
+      {"a read of the double", {Reads(8)}, false, false},
+      {"a read of all", {Reads(16)}, false, false},
+      {"overwritten", {Overwrites, Reads(16)}, true, true},
+      {"overwritten too late", {Reads(4), Overwrites}, false, false},
+      {"a float over it", {Writes(4), Reads(4)}, true, true},
+      // The bytes above a float are none of its own.
+      {"a float over a double", {Writes(4), Reads(8)}, true, false},
+      {"a double over it", {Writes(8), Reads(8)}, true, true},
+      {"a byte over it", {Writes(1), Reads(4)}, false, false},
+      {"a copy", {Copies}, false, false},
+      {"an operand", {Combines}, false, false},
+      {"an undescribed call", {Calls}, false, false},
+  };
+  RegisterStep Call;
+  Call.Callee = Callee;
+  const auto Passes = body({Call});
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.What);
+    const auto Takes = body(C.Steps);
+    const LocalRegisterEffectRefs Bodies{{Caller, &Passes}, {Callee, &Takes}};
+    const auto Alone = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+    for (const uint8_t Bytes : {4, 8, 16}) {
+      SCOPED_TRACE(static_cast<unsigned>(Bytes));
+      StatedCallRegisters Stated;
+      Stated.Parameters[Second] = Bytes;
+      const auto Known = solveCallRegisterEffects(
+          Bodies, Arguments, Arguments, {}, {}, {}, {}, {{Callee, Stated}});
+      // Nothing proves a whole vector unread.
+      const bool Unread = Bytes == 4   ? C.FloatUnread
+                          : Bytes == 8 ? C.DoubleUnread
+                                       : false;
+      const auto Proof = Known.Unread.find(Callee);
+      EXPECT_EQ(Proof != Known.Unread.end() &&
+                    provesUnread(Proof->second, Second, Bytes),
+                Unread);
+      EXPECT_GE(Known.EntryReads.at(Callee)[Second], Bytes);
+      // The caller reads what the callee's body does, statement or not.
+      if (Unread)
+        EXPECT_EQ(Known.EntryReads.at(Caller), Alone.EntryReads.at(Caller));
+      else
+        EXPECT_GE(Known.EntryReads.at(Caller)[Second], Bytes);
+    }
+  }
+}
+
+TEST(CallRegisterUnread, AStatedResultTellsWhichRegistersReturnsRead) {
+  // A return hands back what is in the result's registers alone.  Without a
+  // statement it may be in any of those a result takes.
+  constexpr va_t Callee = 0x2000;
+  constexpr unsigned Vector = kX64VectorFamilyBase;
+  const auto Leaves = body({RegisterStep{}});
+  const LocalRegisterEffectRefs Bodies{{Callee, &Leaves}};
+  const auto Unread = [&](const std::map<va_t, StatedCallRegisters> &Stated,
+                          unsigned Family) {
+    const auto Proof = proveUnreadCallRegisters(Bodies, Stated);
+    const auto At = Proof.find(Callee);
+    return At != Proof.end() && provesUnread(At->second, Family, 4);
+  };
+  constexpr unsigned Word = x86reg::RAX / 8, Pair = x86reg::RDX / 8;
+  for (const unsigned Family : {Word, Pair, Vector, Vector + 1, Vector + 3})
+    EXPECT_FALSE(Unread({}, Family)) << Family;
+  EXPECT_TRUE(Unread({}, Vector + 4));
+  StatedCallRegisters Nothing, Integer, Float;
+  Integer.Results[Word] = 8;
+  Float.Results[Vector] = 4;
+  for (const unsigned Family : {Word, Pair, Vector, Vector + 1}) {
+    EXPECT_TRUE(Unread({{Callee, Nothing}}, Family)) << Family;
+    EXPECT_EQ(Unread({{Callee, Integer}}, Family), Family != Word) << Family;
+    EXPECT_EQ(Unread({{Callee, Float}}, Family), Family != Vector) << Family;
+  }
+  // The second half of the register the float is in is no part of it.
+  const auto Proof = proveUnreadCallRegisters(Bodies, {{Callee, Float}});
+  EXPECT_TRUE(Proof.at(Callee) &
+              (GPRFamilyMask{1} << (Vector + kX64VectorArgumentFamilies)));
+}
+
+TEST(CallRegisterUnread, ASavedVectorArgumentIsRead) {
+  // The prologue of a variadic function saves the vector registers where its
+  // argument list reads them, which its steps do not show.
+  constexpr va_t Callee = 0x2000;
+  auto Saves = body({RegisterStep{}});
+  Saves.SavesVectorArguments = true;
+  StatedCallRegisters Stated;
+  const auto Proof =
+      proveUnreadCallRegisters({{Callee, &Saves}}, {{Callee, Stated}});
+  const auto At = Proof.find(Callee);
+  for (unsigned K = 0; K < kX64VectorArgumentFamilies; ++K)
+    EXPECT_FALSE(At != Proof.end() &&
+                 provesUnread(At->second, kX64VectorFamilyBase + K, 4))
+        << K;
+}
+
 } // namespace

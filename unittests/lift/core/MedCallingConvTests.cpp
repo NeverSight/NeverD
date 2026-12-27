@@ -2900,6 +2900,7 @@ TEST(MedABIPass, CoveredCallSetupNeedsNoPredecessor) {
                                    CI,
                                    TRI,
                                    A,
+                                   BinaryFormat::ELF,
                                    Layout,
                                    Found,
                                    FoundMask,
@@ -3772,9 +3773,20 @@ TEST(MedABIPass, ARMMixedVariadicStoresNeedTheSameCompleteOutgoingSlot) {
       return 4;
     return std::nullopt;
   };
-  const AbiCallContext Context{F, Call,   0,      CI,        TRI,
-                               A, Layout, Found,  FoundMask, FromStackScan,
-                               6, Offset, &Blocks};
+  const AbiCallContext Context{F,
+                               Call,
+                               0,
+                               CI,
+                               TRI,
+                               A,
+                               BinaryFormat::ELF,
+                               Layout,
+                               Found,
+                               FoundMask,
+                               FromStackScan,
+                               6,
+                               Offset,
+                               &Blocks};
   EXPECT_EQ(armJoinedVariadicDoubleword(Context), SP);
   Call.ExceptionalPreds.emplace_back();
   EXPECT_FALSE(armJoinedVariadicDoubleword(Context));
@@ -12922,6 +12934,34 @@ TEST(CallRegisterEffects, VzeroupperKeepsTheLowLanesInPlace) {
   };
   EXPECT_EQ(Reads(false), 0u);
   EXPECT_EQ(Reads(true), 16u);
+}
+
+TEST(CallRegisterEffects, AVectorRegisterTheBodyReadsIsAParameter) {
+  // The summary of what a function reads of its caller's registers keeps out
+  // what a call passes on to code that reads none of it.  What the function
+  // stores itself is a parameter whatever the summary lists.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const NdVar Xmm1 = NdVar::reg(x86reg::VectorBase + 64, 16);
+  LowFunc Low = makeOneBlockLow(0x1000, "store", [&](auto Push) {
+    Push(NdOp::SUBBYTES, NdVar::tmp(1, 4), {Xmm1, NdVar::cst(0, 4)});
+    Push(NdOp::STORE, NdVar(), {NdVar::reg(x86reg::RCX, 8), NdVar::tmp(1, 4)});
+    Push(NdOp::RETURN, NdVar(), {NdVar::reg(x86reg::RAX, 8)});
+  });
+  std::map<va_t, GPRReadWidths> Reads;
+  Reads[0x1000][x86reg::RCX / 8] = 8;
+  for (const uint8_t Listed : {0, 4}) {
+    SCOPED_TRACE(unsigned(Listed));
+    Reads[0x1000][kX64VectorFamilyBase + 1] = Listed;
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Img);
+    Converter.setCallEntryReadGPRs(&Reads);
+    const MedFunc Func = Converter.convert(Low, Img.Arch, Img.Format);
+    ASSERT_EQ(Func.Params.size(), 2u);
+    EXPECT_EQ(Func.Params[0].RegOff, x86reg::RCX);
+    EXPECT_EQ(Func.Params[1].RegOff, x86reg::VectorBase + 64);
+  }
 }
 
 TEST(GuardedZeroSelect, ANonzeroSourceDecidesTheBsrSelect) {

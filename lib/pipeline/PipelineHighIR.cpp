@@ -145,6 +145,7 @@ void settleFloatReturnsByCallers(const BinaryImage &Img, PipelineResult &Result,
   for (MedFunc &MF : Result.MedFuncs)
     if (floatReturnBytes(MF) && !MF.SourceTypeHint &&
         !MF.SourceParametersBound && !MF.CallersReadIntegerResult &&
+        !MF.DeclaredFloatReturnBytes &&
         !Result.CallFloatReturns.get().count(MF.Entry))
       Inferred.emplace(MF.Entry, &MF);
   if (Inferred.empty())
@@ -232,49 +233,130 @@ void settleFloatReturnsByCallers(const BinaryImage &Img, PipelineResult &Result,
     }
 }
 
-/// A function whose debug declaration gives it a result the Microsoft x64
-/// convention returns in RAX, an integer, a pointer, an enumeration or any
-/// record, returns no floating value.  A record of one, two, four or eight
-/// bytes comes back as its bytes and any other through a hidden pointer to
-/// the caller's copy, which the function hands back in RAX; an instance
-/// method returns every record so ("Return values" in Microsoft's x64
-/// calling convention).  A float its body leaves in XMM0, as a method that
-/// clamps floats and stores the result through that pointer does, is no
-/// result: the function is typed again without it.  A `__vectorcall`
-/// function, whose convention the debug information does not name here, may
-/// return a record of floats in vector registers and keeps what its body
-/// shows, as does one that returns a vector type such as `__m128`.
+/// The width of the scalar float \p Declared gives as the result of the
+/// function at \p Entry, where the platform's convention returns it in the
+/// floating-point return register, or 0.
+uint16_t declaredFloatReturnBytes(const BinaryImage &Img,
+                                  const FunctionSym &Declared, va_t Entry) {
+  if (!Declared.enteredAt(Entry) || !Declared.PlatformConvention ||
+      !Declared.ReturnType || Declared.ReturnType->Kind != NdTypeKind::Float ||
+      (Declared.ReturnType->Size != sizeof(float) &&
+       Declared.ReturnType->Size != sizeof(double)))
+    return 0;
+  if (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64)
+    return Declared.ReturnType->Size;
+  // The base AAPCS returns it in the core registers.
+  if (Img.Arch != Arch::ARM)
+    return 0;
+  const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
+  return Convention && Convention->ExternalFloatsInCoreRegisters &&
+                 !Convention->ExternalFloatsInCoreRegisters(Img)
+             ? Declared.ReturnType->Size
+             : 0;
+}
+
+/// Whether \p Declared gives the function at \p Entry a result that the
+/// platform's convention returns in the integer registers, whatever its body
+/// leaves in a floating-point one: an integer, a pointer or an enumeration.
+///
+/// The Microsoft x64 convention returns any record there too.  One of one,
+/// two, four or eight bytes comes back as its bytes and any other through a
+/// hidden pointer to the caller's copy, which the function hands back in RAX;
+/// an instance method returns every record so ("Return values" in Microsoft's
+/// x64 calling convention).  A `__vectorcall` function, whose convention the
+/// debug information does not name here, may return a record of floats in
+/// vector registers.
+bool declaresIntegerResult(const BinaryImage &Img, const FunctionSym &Declared,
+                           va_t Entry) {
+  if (!Declared.enteredAt(Entry) || !Declared.PlatformConvention ||
+      !Declared.ReturnType)
+    return false;
+  const bool Microsoft = Img.abiFormat() == BinaryFormat::COFF;
+  if (Declared.CallConv != DebugCallConv::Cdecl &&
+      Declared.CallConv != DebugCallConv::Thiscall &&
+      (Microsoft || Declared.CallConv != DebugCallConv::Unknown))
+    return false;
+  const NdType &Result = *Declared.ReturnType;
+  if (Result.Kind == NdTypeKind::Int || Result.Kind == NdTypeKind::Ptr)
+    return Result.Size && Result.Size <= getTargetRegInfo(Img.Arch).PointerSize;
+  if (Result.Kind != NdTypeKind::Struct || !Microsoft || Img.Arch != Arch::X64)
+    return false;
+  // The compiler's own vector types are unions it returns in XMM0 and its
+  // wider registers: `__m128`, `__m256i`, `__m512d`.  `__m64` comes back in
+  // RAX.
+  llvm::StringRef Vector = Result.SourceName;
+  return !Vector.consume_front("__m") ||
+         !(Vector.starts_with("128") || Vector.starts_with("256") ||
+           Vector.starts_with("512"));
+}
+
+/// Whether some operation of \p Func changes the floating-point return
+/// register: only then can a declaration say more of it than the body.
+bool touchesFloatReturnRegister(const MedFunc &Func, const TargetRegInfo &TRI) {
+  const auto Is = [&](const MedVar &Value) {
+    return Value.Kind == MedVar::Reg && Value.Size &&
+           Value.RegOff == TRI.FPReturnReg;
+  };
+  return llvm::any_of(Func.CallClobbers,
+                      [&](const MedCallClobber &Clobber) {
+                        return Is(Clobber.Value);
+                      }) ||
+         llvm::any_of(Func.Blocks, [&](const MedBlock &Block) {
+           return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+             return Is(Op.Output) || llvm::any_of(Op.IntrinsicOutputs, Is) ||
+                    Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+           });
+         });
+}
+
+/// The result a function's debug declaration states settles which register
+/// holds it, over what its body and its callers show.
+///
+/// A scalar float comes back in the floating-point return register.  A body
+/// that keeps it in a saved register while a call returns an integer
+/// (`movaps %xmm6, %xmm0` before the return) showed the integer as its
+/// result.
+///
+/// Where the result is an integer register's, a float the body leaves is
+/// none: a method that clamps floats and stores them through the hidden
+/// pointer it hands back leaves one in XMM0, and so does a table lookup that
+/// compares its key as a double before it returns the address of the entry.
 void settleFloatReturnsByDeclarations(const BinaryImage &Img,
                                       PipelineResult &Result,
+                                      const TargetRegInfo &TRI,
                                       const DebugContext *Dbg) {
-  if (!Dbg || Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF)
+  if (!Dbg)
     return;
-  for (MedFunc &MF : Result.MedFuncs) {
-    if (!floatReturnBytes(MF) || MF.SourceTypeHint ||
-        MF.SourceParametersBound || MF.CallersReadIntegerResult ||
-        Result.CallFloatReturns.get().count(MF.Entry))
-      continue;
-    const std::optional<FunctionSym> Declared = Dbg->resolveFunction(MF.Entry);
-    if (!Declared || !Declared->enteredAt(MF.Entry) ||
-        !Declared->PlatformConvention || !Declared->ReturnType ||
-        (Declared->CallConv != DebugCallConv::Cdecl &&
-         Declared->CallConv != DebugCallConv::Thiscall))
-      continue;
-    const NdTypeKind Kind = Declared->ReturnType->Kind;
-    if (Kind != NdTypeKind::Int && Kind != NdTypeKind::Ptr &&
-        Kind != NdTypeKind::Struct)
-      continue;
-    // The compiler's own vector types are unions it returns in XMM0 and its
-    // wider registers: `__m128`, `__m256i`, `__m512d`.  `__m64` comes back
-    // in RAX.
-    llvm::StringRef Vector = Declared->ReturnType->SourceName;
-    if (Kind == NdTypeKind::Struct && Vector.consume_front("__m") &&
-        (Vector.starts_with("128") || Vector.starts_with("256") ||
-         Vector.starts_with("512")))
-      continue;
-    MF.CallersReadIntegerResult = true;
-    inferMedTypes(MF, Img.Arch, &Result.CallFloatReturns.get());
-  }
+  const auto &Known = Result.CallFloatReturns.get();
+  parallelForEach(Result.MedFuncs.size(), [&](auto Claim, size_t Total) {
+    for (size_t I; (I = Claim()) < Total;) {
+      MedFunc &MF = Result.MedFuncs[I];
+      if (MF.SourceTypeHint || MF.SourceParametersBound ||
+          MF.CallersReadIntegerResult || !touchesFloatReturnRegister(MF, TRI))
+        continue;
+      // How it is called says more than its source's types do: which records
+      // a register returns, and what its caller made room for.
+      std::optional<FunctionSym> Declared = Dbg->resolveCallSignature(MF.Entry);
+      if (!Declared)
+        Declared = Dbg->resolveFunction(MF.Entry);
+      if (!Declared)
+        continue;
+      if (const uint16_t Bytes =
+              declaredFloatReturnBytes(Img, *Declared, MF.Entry)) {
+        if (!MF.MultiReturn.empty() || MF.FPReturnViaX87 ||
+            MF.ExplicitX87ReturnValue)
+          continue;
+        MF.DeclaredFloatReturnBytes = Bytes;
+        MF.ReturnsVectorRegister = false;
+        inferMedTypes(MF, Img.Arch, &Known);
+      } else if (declaresIntegerResult(Img, *Declared, MF.Entry)) {
+        // The body may show a float only later, once calls are bound.
+        MF.CallersReadIntegerResult = true;
+        if (floatReturnBytes(MF))
+          inferMedTypes(MF, Img.Arch, &Known);
+      }
+    }
+  });
 }
 
 /// The operations of a function that read each value, and the PHIs that
@@ -718,6 +800,63 @@ bool returnHoldsACalleesLeftover(const MedFunc &Func, const TargetRegInfo &TRI,
   }
   return false;
 }
+
+/// Whether an operation other than a return reads \p Value, or a value a
+/// join makes of it.
+bool readBeforeReturn(const ValueUses &Uses, const MedVar &Value) {
+  std::set<MedValueKey> Seen;
+  std::vector<MedVar> Work{Value};
+  while (!Work.empty()) {
+    const MedVar Current = Work.back();
+    Work.pop_back();
+    if (!Current.Size || !Seen.insert(medValueKey(Current)).second)
+      continue;
+    if (const auto Readers = Uses.Ops.find(medValueKey(Current));
+        Readers != Uses.Ops.end() &&
+        llvm::any_of(Readers->second, [](const MedOp *Reader) {
+          return Reader->Opcode != NdOp::RETURN;
+        }))
+      return true;
+    if (const auto Joins = Uses.Phis.find(medValueKey(Current));
+        Joins != Uses.Phis.end())
+      for (const PhiNode *Phi : Joins->second)
+        Work.push_back(Phi->Output);
+  }
+  return false;
+}
+
+/// Binds the scalar float \p MF is declared to return to the calls it hands
+/// that result back from: what such a call leaves in the register is the
+/// function's result, so its callee returns one of the same width, though
+/// nothing else says so, as of a call through a pointer.  \p Known tells the
+/// callees whose results are settled.
+template <typename KnownFn>
+bool bindHandedBackFloatResults(MedFunc &MF, const TargetRegInfo &TRI,
+                                Arch Target, KnownFn &&Known) {
+  if (!MF.DeclaredFloatReturnBytes)
+    return false;
+  std::optional<ValueUses> Uses;
+  bool Bound = false;
+  for (MedBlock &Block : MF.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      const MedOp &Op = Block.Ops[I];
+      if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
+          !Op.NumInputs || Op.SourceCallHint || Op.CalleeFloatReturnBytes ||
+          (Op.Inputs[0].isConst() && Known(Op.Inputs[0].ConstVal)) ||
+          !handsFloatRegisterBack(MF, Block, I, TRI, Target))
+        continue;
+      // A call whose integer result something reads returns that one.
+      if (!Uses)
+        Uses.emplace(MF);
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.IntReturnReg &&
+          readBeforeReturn(*Uses, Op.Output))
+        continue;
+      Bound |= promoteFloatCallResult(MF, Block, I, MF.DeclaredFloatReturnBytes,
+                                      Target);
+    }
+  return Bound;
+}
 } // namespace
 
 void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
@@ -727,7 +866,7 @@ void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
   if (isPowerPC(Img.Arch) || TRI.FPReturnReg == 0 || TRI.ReturnsFPInX87 ||
       !TRI.isVectorReg(TRI.fpReturnModelReg()))
     return;
-  settleFloatReturnsByDeclarations(Img, Result, Dbg);
+  settleFloatReturnsByDeclarations(Img, Result, TRI, Dbg);
   settleFloatReturnsByCallers(Img, Result, TRI);
   const FloatCallTargets Targets(Img, Result);
   promoteFloatReturnsByCallers(Img, Result, TRI, Targets);
@@ -745,6 +884,7 @@ void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
   const auto SettledFloatReturn = [&](MedFunc &MF) -> uint16_t {
     const uint16_t Bytes = FloatReturn(MF);
     if (!Bytes || MF.SourceTypeHint || MF.SourceParametersBound ||
+        MF.DeclaredFloatReturnBytes ||
         Result.CallFloatReturns.get().count(MF.Entry) ||
         !returnHoldsACalleesLeftover(MF, TRI, Img.Arch, FloatReturns, Lifted,
                                      Targets))
@@ -780,6 +920,10 @@ void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
             Bound |=
                 promoteFloatCallResult(MF, Blk, OI, Callee->second, Img.Arch);
         }
+      Bound |= bindHandedBackFloatResults(MF, TRI, Img.Arch, [&](va_t Callee) {
+        const va_t Body = Targets.body(Callee);
+        return FloatReturns.count(Body) || Lifted.count(Body);
+      });
       if (!Bound || MF.SourceParametersBound)
         continue;
       // A callee typed since may have turned what a return held from a
@@ -903,6 +1047,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   materializeKnownStructReturnCallSites(Img, Result);
   bindFloatCallResults(Img, Result, Dbg);
   keepCallersValueInReturnRegister(Img, Result);
+  passUnreadArguments(Img, Result);
   settleReturnContracts(Img, Result, Dbg, MedStackProjection::Source);
 
   // Imports name every selection the same way. The cache keeps that map;

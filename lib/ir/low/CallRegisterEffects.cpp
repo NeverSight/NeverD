@@ -827,6 +827,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   bool Unknown = false;
   bool ReturnsIncomingAddress = false;
   int StackArgs = 0, ExactStackArgs = 0;
+  StackWordMask StackWordsRead = 0;
   StackAddressFlow Flow(F, SP);
   auto ReadRange = [&](const StackValue &A, unsigned Bytes) {
     if (A.K == StackValue::Unknown) {
@@ -863,6 +864,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         StackArgs = std::max(StackArgs, static_cast<int>(Count));
         if (A.Lo == A.Hi)
           ExactStackArgs = std::max(ExactStackArgs, static_cast<int>(Count));
+        StackWordsRead |= stackArgumentWords(Layout, A.Lo, Last);
       }
     }
   };
@@ -1283,8 +1285,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   };
   // What lies above a function a processor exception enters is the machine
   // frame, no caller's arguments.
-  if (Exception && x64EntryMachineFrameBytes(*Exception, Entry, F.Blocks))
+  if (Exception && x64EntryMachineFrameBytes(*Exception, Entry, F.Blocks)) {
     StackArgs = ExactStackArgs = 0;
+    StackWordsRead = 0;
+  }
   // Only this body, and code it hands an address, sees the slots of a
   // function with no handler of its own.
   const bool OwnSlots =
@@ -1364,6 +1368,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   Effect.UnknownStackReads |= Unknown;
   Effect.StackArgs = StackArgs;
   Effect.ExactStackArgs = ExactStackArgs;
+  Effect.StackWordsRead = StackWordsRead;
 }
 // A constant SELECT consumes just one arm. Track scalar facts within a block
 // using the shared LowIR evaluator, so call-graph summaries and MedIR agree
@@ -3224,7 +3229,8 @@ CallRegisterSummaries solveCallRegisterEffects(
     GPRFamilyMask ArgumentFamilies, const std::set<va_t> &DispatchThunks,
     const std::map<va_t, GPRReadWidths> &PrototypeEntryReads,
     const std::map<va_t, int> &FixedEntryStackArgs,
-    const std::set<va_t> &VariadicImports) {
+    const std::set<va_t> &VariadicImports,
+    const std::map<va_t, StatedCallRegisters> &Stated) {
   // A Go function reads at entry exactly the register arguments its
   // stack-growth path spills, as a prototype fixes an import's reads.
   std::map<va_t, GPRReadWidths> WithGoArguments;
@@ -3239,7 +3245,7 @@ CallRegisterSummaries solveCallRegisterEffects(
     }
   const std::map<va_t, GPRReadWidths> &FixedEntryReads = *Fixed;
   CallRegisterSummaries Result;
-  Result.Unread = proveUnreadCallRegisters(Funcs);
+  Result.Unread = proveUnreadCallRegisters(Funcs, Stated);
   for (const auto &[Entry, Effect] : Funcs)
     if (!Effect->Incomplete && !Effect->ExitConstants.empty() &&
         !DispatchThunks.count(Entry))
@@ -3419,9 +3425,22 @@ CallRegisterSummaries solveCallRegisterEffects(
     }
   }
   std::map<va_t, GPRReadWidths> &Reads = Result.EntryReads;
+  // The stated parameters whose arrival the callers of \p Entry must see to.
+  const auto StatedAndRead = [&](va_t Entry) {
+    const auto Known = Stated.find(Entry);
+    if (Known == Stated.end())
+      return GPRReadWidths{};
+    GPRReadWidths Read = Known->second.Parameters;
+    if (const auto Unread = Result.Unread.find(Entry);
+        Unread != Result.Unread.end())
+      for (unsigned I = 0; I < Read.size(); ++I)
+        if (provesUnread(Unread->second, I, Read[I]))
+          Read[I] = 0;
+    return Read;
+  };
   for (const auto &[Entry, Effect] : Funcs)
     if (!UnknownReads.count(Entry))
-      Reads[Entry] = GPRReadWidths{};
+      Reads[Entry] = StatedAndRead(Entry);
   for (const auto &[Entry, Widths] : FixedEntryReads)
     Reads[Entry] = Widths;
   // A function whose entry reads are unknown, as one that ends in a jump
@@ -3435,7 +3454,7 @@ CallRegisterSummaries solveCallRegisterEffects(
   for (const auto &[Entry, Effect] : Funcs)
     if (UnknownReads.count(Entry) && !Effect->Incomplete &&
         !FixedEntryReads.count(Entry))
-      CertainReads[Entry] = GPRReadWidths{};
+      CertainReads[Entry] = StatedAndRead(Entry);
   std::set<va_t> VectorArgumentCallees;
   for (const auto &[Entry, Effect] : Funcs)
     if (Effect->SavesVectorArguments)
@@ -3516,6 +3535,11 @@ CallRegisterSummaries solveCallRegisterEffects(
         Pending.push_back(Reader);
       }
   }
+  // Its own parameters are all of them.
+  for (const auto &[Entry, Known] : Stated)
+    if (const auto Own = Reads.find(Entry);
+        Own != Reads.end() && !FixedEntryReads.count(Entry))
+      joinReads(Own->second, Known.Parameters);
 
   return Result;
 }

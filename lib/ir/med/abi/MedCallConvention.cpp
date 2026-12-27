@@ -55,6 +55,31 @@ const CallArgumentConvention *callArgumentConvention(Arch A, BinaryFormat F) {
   return nullptr;
 }
 
+/// Whether an operation, a join or a call of \p Func defines \p V.
+static bool isDefinedIn(const MedFunc &Func, const MedVar &V) {
+  const auto Defines = [&](const MedVar &Value) {
+    return Value.Kind == V.Kind && Value.Id == V.Id && Value.SSAVer == V.SSAVer;
+  };
+  if (llvm::any_of(Func.CallClobbers, [&](const MedCallClobber &Clobber) {
+        return Defines(Clobber.Value);
+      }))
+    return true;
+  for (const MedBlock &Block : Func.Blocks) {
+    if (llvm::any_of(Block.Phis,
+                     [&](const PhiNode &Phi) { return Defines(Phi.Output); }))
+      return true;
+    for (const MedOp &Op : Block.Ops) {
+      // An entry self-copy names the incoming value; it defines none.
+      if ((Defines(Op.Output) &&
+           !(Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
+             Op.Inputs[0] == Op.Output)) ||
+          llvm::any_of(Op.IntrinsicOutputs, Defines))
+        return true;
+    }
+  }
+  return false;
+}
+
 bool holdsUndefinedIncomingScratch(const MedFunc &Func, Arch TheArch,
                                    BinaryFormat Format, const MedVar &V) {
   const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
@@ -68,27 +93,16 @@ bool holdsUndefinedIncomingScratch(const MedFunc &Func, Arch TheArch,
                gprFamilyOf(TheArch, Param.RegOff) == Family;
       }))
     return false;
-  const auto Defines = [&](const MedVar &Value) {
-    return Value.Kind == V.Kind && Value.Id == V.Id && Value.SSAVer == V.SSAVer;
-  };
-  if (llvm::any_of(Func.CallClobbers, [&](const MedCallClobber &Clobber) {
-        return Defines(Clobber.Value);
-      }))
-    return false;
-  for (const MedBlock &Block : Func.Blocks) {
-    if (llvm::any_of(Block.Phis,
-                     [&](const PhiNode &Phi) { return Defines(Phi.Output); }))
-      return false;
-    for (const MedOp &Op : Block.Ops) {
-      // An entry self-copy names the incoming value; it defines none.
-      if ((Defines(Op.Output) &&
-           !(Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
-             Op.Inputs[0] == Op.Output)) ||
-          llvm::any_of(Op.IntrinsicOutputs, Defines))
-        return false;
-    }
-  }
-  return true;
+  return !isDefinedIn(Func, V);
+}
+
+bool isIncomingRegisterSave(const TargetRegInfo &TRI, BinaryFormat Format,
+                            const MedVar &V, const MedFunc *Func) {
+  return V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+         (TRI.isCalleeSaveReg(V.RegOff) || TRI.isLinkRegister(V.RegOff) ||
+          TRI.callPreservedPrefixSize(V.RegOff, V.Size, Format) != 0) &&
+         !isIncomingRegisterParameter(Func, V) &&
+         !(Func && isDefinedIn(*Func, V));
 }
 
 std::optional<CallingConv> callingConventionOf(Arch A, BinaryFormat F) {

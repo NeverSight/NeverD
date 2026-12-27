@@ -3680,6 +3680,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   const bool WindowsCall = !WindowsArgumentTexts.empty() &&
                            (Defined || !External.empty()) &&
                            PrintedArgs == E.Operands.size();
+  // The scalar signature the call is bound to, where that declares the callee.
+  std::optional<FloatingCallTypes> Bound;
+  if (!Defined && !Prototype && HeaderCallee.empty() &&
+      (!Callee || !positionalDebugSignature(*Callee, &E)))
+    if (Bound = boundCallTypes(E); !boundCallDeclares(Name, Bound))
+      Bound.reset();
   // The string an argument points to reads beside it, before the comma.
   std::string Note;
   for (size_t I = 0; I < PrintedArgs; ++I) {
@@ -4063,6 +4069,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     if (SlotFunction && I < SlotFunction->ParamTypes.size() &&
         SlotFunction->ParamTypes[I]) {
       S += exprStrAsTypedArg(*Op, SlotFunction->ParamTypes[I]);
+      continue;
+    }
+    if (Bound) {
+      S += exprStrAsTypedArg(*Op, Bound->Parameters[I]);
       continue;
     }
     // A special member the unit defines takes the parameters its
@@ -6378,8 +6388,14 @@ const HighExpr *HighCWriter::floatBitsSource(const HighExpr &Bits,
       return Inner;
     if (!Inner->Type)
       return nullptr;
+    // The low bytes of the register a parameter arrives in are the parameter
+    // however much of the register the code reads.
     if (Inner->Type->Kind == NdTypeKind::Float)
-      return equalSourceTypes(Inner->Type, Float) ? Inner : nullptr;
+      return equalSourceTypes(Inner->Type, Float) ||
+                     (Inner->Type->Size > Float->Size &&
+                      equalSourceTypes(namedFloatParameter(*Inner), Float))
+                 ? Inner
+                 : nullptr;
     if (Inner->Type->Size < Float->Size)
       return nullptr;
     const HighExpr *Operand =
@@ -6487,6 +6503,63 @@ const HighExpr *HighCWriter::floatBitsValue(const HighExpr &Bits,
              : nullptr;
 }
 
+std::optional<std::string> HighCWriter::floatBitsText(const HighExpr &Bits,
+                                                      const TypeRef &Float,
+                                                      int ParentPrec) {
+  const HighExpr *Value = floatBitsValue(Bits, Float);
+  if (!Value)
+    return std::nullopt;
+  if (!equalSourceTypes(Value->Type, Float))
+    return copyForwardName(varName(Value->Var));
+  if (computesWider(Float) && isFloatArithmetic(*Value))
+    return "(" + typeToC(Float) + ")(" + exprStr(*Value) + ")";
+  return exprStr(*Value, ParentPrec);
+}
+
+TypeRef HighCWriter::namedFloatParameter(const HighExpr &E) const {
+  if ((E.Kind != ExprKind::Var && E.Kind != ExprKind::Phi) || !CurrentFunc)
+    return nullptr;
+  const auto Scalar = [](const TypeRef &Type) {
+    return Type && Type->Kind == NdTypeKind::Float &&
+           (Type->Size == sizeof(float) || Type->Size == sizeof(double));
+  };
+  if (E.Var.Kind == MedVar::Param) {
+    const TypeRef Declared = declaredParamType(E.Var);
+    return Scalar(Declared) ? Declared : nullptr;
+  }
+  // A copy forwarded to a parameter prints as the parameter.
+  bindParams(*CurrentFunc);
+  if (llvm::none_of(EmittedParamTypes, Scalar))
+    return nullptr;
+  const std::string Name = copyForwardName(varName(E.Var));
+  if (ValueForward.count(Name))
+    return nullptr;
+  for (size_t I = 0; I < CurrentFunc->Params.size(); ++I) {
+    MedVar Parameter;
+    Parameter.Kind = MedVar::Param;
+    Parameter.Id = static_cast<int>(I);
+    if (Scalar(EmittedParamTypes[I]) && varName(Parameter) == Name)
+      return EmittedParamTypes[I];
+  }
+  return nullptr;
+}
+
+std::optional<std::string>
+HighCWriter::floatParameterBits(const HighExpr &E, const TypeRef &To) const {
+  const TypeRef Declared = namedFloatParameter(E);
+  if (!Declared || !E.Type || !To || E.Type->Size == Declared->Size ||
+      To->Size != E.Type->Size ||
+      (To->Kind != NdTypeKind::Int && To->Kind != NdTypeKind::Float))
+    return std::nullopt;
+  std::string Bits = "__builtin_bit_cast(" +
+                     typeToC(NdType::makeInt(Declared->Size, false)) + ", " +
+                     copyForwardName(varName(E.Var)) + ")";
+  if (To->Kind == NdTypeKind::Int)
+    return "(" + typeToC(To) + ")" + Bits;
+  return "__builtin_bit_cast(" + typeToC(To) + ", (" +
+         typeToC(NdType::makeInt(To->Size, false)) + ")" + Bits + ")";
+}
+
 std::optional<std::string>
 HighCWriter::floatConstantBitsText(const HighExpr &Bits,
                                    const TypeRef &Float) const {
@@ -6519,8 +6592,8 @@ HighCWriter::floatArgumentText(const HighExpr &Arg, const TypeRef &Expected) {
     return std::nullopt;
   // The bits of a value of the parameter's own type, or of a call returning
   // it, pass as that value.
-  if (const HighExpr *Value = floatBitsValue(Arg, Expected))
-    return exprStr(*Value);
+  if (const auto Value = floatBitsText(Arg, Expected))
+    return *Value;
   if (const auto Call = floatSourceText(Arg, Expected))
     return *Call;
   if (const auto Literal = floatConstantBitsText(Arg, Expected))
@@ -10344,6 +10417,10 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
              typeToC(
                  NdType::makeInt(DeclaredType->Size, DeclaredType->IsSigned)) +
              ", " + Name + ")";
+    if (const auto Bits = floatParameterBits(E, E.Type))
+      return isPlainInteger(E.Type)
+                 ? typedText(E, *Bits, E.Type->Size, E.Type->IsSigned)
+                 : *Bits;
     return Name;
   }
   case ExprKind::Const: {
@@ -10914,11 +10991,14 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     // of a value of this type are that value.
     if (const auto Call = floatSourceText(Src, E.Type))
       return *Call;
-    if (const HighExpr *Value = floatBitsValue(Src, E.Type)) {
-      if (computesWider(E.Type) && isFloatArithmetic(*Value))
-        return "(" + typeToC(E.Type) + ")(" + exprStr(*Value) + ")";
-      return exprStr(*Value, ParentPrec);
-    }
+    if (const auto Value = floatBitsText(Src, E.Type, ParentPrec))
+      return *Value;
+    // A floating parameter's register read at another width: C would convert
+    // the parameter's value.
+    if (const auto Bits = floatParameterBits(Src, E.Type))
+      return isPlainInteger(E.Type)
+                 ? typedText(E, *Bits, E.Type->Size, E.Type->IsSigned)
+                 : *Bits;
     // A float whose bits are a constant, or read from constant data, is that
     // constant.
     if (const auto Literal = floatConstantBitsText(Src, E.Type))

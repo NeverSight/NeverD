@@ -685,6 +685,7 @@ add_neverd_unittest(NeverDLiftTests
   format/ELFARM32ModeTests.cpp
   core/PathLeavesImageTests.cpp
   format/ELFObjectBranchRelocationTests.cpp
+  format/DWARFCallTests.cpp
   format/ELFObjectDebugInfoTests.cpp
   format/COFFFunctionListingTests.cpp
   format/PDBCallTests.cpp

@@ -232,6 +232,12 @@ bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
 void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
                                   PipelineResult &Result, bool CallersComplete);
 
+/// Passes zero for each argument a declaration gives a direct call that its
+/// callee never reads, in a register (PipelineResult::CallUnreadGPRs) or on
+/// the stack (PipelineResult::CallUnreadStackWords), where some way into the
+/// call brings in no value the caller computed or was given.
+void passUnreadArguments(const BinaryImage &Img, PipelineResult &Result);
+
 /// Remodel struct-return tail-call forwarders after call-ABI recovery so the
 /// forwarding call produces every field register the RETURN reassembles.
 /// 64-bit targets.

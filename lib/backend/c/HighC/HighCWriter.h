@@ -994,6 +994,14 @@ public:
   /// first, so another signature cannot type them by position.
   bool positionalDebugSignature(const FunctionSym &FS,
                                 const HighExpr *Call = nullptr) const;
+  /// The types of the scalar signature a direct \p Call is bound to as a
+  /// whole.  They declare a callee that nothing else does: C passes a float to
+  /// a function declared without parameters as a double.
+  std::optional<FloatingCallTypes> boundCallTypes(const HighExpr &Call) const;
+  /// Whether \p Bound declares the callee \p Identifier names.  A special
+  /// member's synthetic prototype does unless the member takes a float.
+  bool boundCallDeclares(llvm::StringRef Identifier,
+                         const std::optional<FloatingCallTypes> &Bound) const;
   /// The portable declaration the unit declares \p FS by under
   /// \p Identifier (debugExternPrototype), whose parameters' spellings a
   /// call's arguments convert to, or empty.
@@ -1464,6 +1472,18 @@ public:
   /// null.
   const HighExpr *floatBitsValue(const HighExpr &Bits,
                                  const TypeRef &Float) const;
+  /// The text of that value, or nullopt.
+  std::optional<std::string>
+  floatBitsText(const HighExpr &Bits, const TypeRef &Float, int ParentPrec = 0);
+  /// The floating type of 4 or 8 bytes the definition declares the parameter
+  /// \p E names with, or null where \p E is no name of such a parameter.
+  TypeRef namedFloatParameter(const HighExpr &E) const;
+  /// What \p E reads of the register such a parameter arrives in, as a value
+  /// of type \p To and of \p E's width, where that is not the parameter's: its
+  /// low bytes, or its bytes with zeros above, which no caller sets.  Null
+  /// otherwise.
+  std::optional<std::string> floatParameterBits(const HighExpr &E,
+                                                const TypeRef &To) const;
   /// The \p Float literal whose bits \p Bits are (floatBitsSource): a
   /// constant, or one read from constant data; else nullopt.
   std::optional<std::string> floatConstantBitsText(const HighExpr &Bits,

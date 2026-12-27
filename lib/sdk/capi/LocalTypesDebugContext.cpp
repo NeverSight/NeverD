@@ -1785,6 +1785,15 @@ LocalTypesDebugContext::resolveFunction(va_t Addr) const {
   return undeclared(Addr);
 }
 
+std::optional<FunctionSym>
+LocalTypesDebugContext::resolveCallSignature(va_t Entry) const {
+  if (DeclarationReads)
+    DeclarationReads->note(Entry);
+  return llvm::binary_search(BoundFunctionEntries, Entry)
+             ? std::nullopt
+             : Inner.resolveCallSignature(Entry);
+}
+
 bool LocalTypesDebugContext::hidesPrototype(va_t Entry) const {
   const std::optional<FunctionSym> Function = undeclared(Entry);
   return Function && !Function->PrototypeLibrary.empty();

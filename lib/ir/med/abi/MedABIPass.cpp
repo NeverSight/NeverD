@@ -4121,6 +4121,7 @@ void recoverCallAbi(
                          CI,
                          TRI,
                          TheArch,
+                         Fmt,
                          CallLayout,
                          Found,
                          FoundMask,
@@ -5110,7 +5111,7 @@ void recoverCallAbi(
       // the word that code pushed to read its own address.
       const auto NoIndirectArgument = [&](const MedVar &Value) {
         return CI.IsIndirect &&
-               (isIncomingRegisterSave(TRI, Value, &Func) ||
+               (isIncomingRegisterSave(TRI, Fmt, Value, &Func) ||
                 holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Value) ||
                 (Img && i386GetPcCall(*Img, Value)));
       };
@@ -5170,7 +5171,7 @@ void recoverCallAbi(
             SlotOff % StackSlotBytes == 0 && SlotIdx < RequiredWords &&
             Prev.Inputs[1].Size == StackSlotBytes;
         if (!CI.IsIndirect && !RequiredKernelWord &&
-            isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func)) {
+            isIncomingRegisterSave(TRI, Fmt, Prev.Inputs[1], &Func)) {
           // A prologue register save spills the callee-save register's
           // *incoming* (live-in, SSA version 0) value, as `push {r11, lr}`
           // spills the return address.  A non-zero version is a computed or

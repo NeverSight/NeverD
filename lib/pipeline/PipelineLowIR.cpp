@@ -4240,6 +4240,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::CallArgumentTransfers) ArgumentTransfers;
   decltype(PipelineResult::CallEntryReadGPRs) EntryReads;
   decltype(PipelineResult::CallUnreadGPRs) Unread;
+  decltype(PipelineResult::CallUnreadStackWords) UnreadStackWords;
   decltype(PipelineResult::UnreadHomeSpills) UnreadHomeSpills;
   decltype(PipelineResult::CallEntryStackArgs) EntryStackArgs;
   decltype(PipelineResult::CallVariadicFrom) VariadicFrom;
@@ -4271,6 +4272,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.ArgumentTransfers = std::move(Solved.CallArgumentTransfers);
   Image.EntryReads = std::move(Solved.CallEntryReadGPRs);
   Image.Unread = std::move(Solved.CallUnreadGPRs);
+  Image.UnreadStackWords = std::move(Solved.CallUnreadStackWords);
   Image.UnreadHomeSpills = std::move(Solved.UnreadHomeSpills);
   Image.EntryStackArgs = std::move(Solved.CallEntryStackArgs);
   Image.VariadicFrom = std::move(Solved.CallVariadicFrom);
@@ -4303,6 +4305,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallArgumentTransfers = Image.ArgumentTransfers;
   Result.CallEntryReadGPRs = Image.EntryReads;
   Result.CallUnreadGPRs = Image.Unread;
+  Result.CallUnreadStackWords = Image.UnreadStackWords;
   Result.UnreadHomeSpills = Image.UnreadHomeSpills;
   Result.CallEntryStackArgs = Image.EntryStackArgs;
   Result.CallEntryStackArgImports = Image.StackArgImports;
@@ -4421,6 +4424,35 @@ declaredCallArguments(const FunctionSym &Function, const BinaryImage &Image,
   return std::nullopt;
 }
 
+/// The registers a function returns \p Result in, and how many bytes of
+/// each.  One too wide for a register, which compilers return in different
+/// ones, has all of them, and so has a record, whose members decide.
+GPRReadWidths resultRegisterBytes(const NdType &Result,
+                                  const BinaryImage &Image) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Image.Arch);
+  GPRReadWidths Bytes{};
+  const auto Holds = [&](uint64_t Register, uint16_t Size) {
+    if (const auto Family = registerFamilyOf(Image.Arch, Register);
+        Family && Family->first < Bytes.size())
+      Bytes[Family->first] = static_cast<uint8_t>(Size);
+  };
+  if (Result.Kind == NdTypeKind::Void)
+    return Bytes;
+  const bool Word = Result.Size <= TRI.PointerSize;
+  if (Word && Result.Kind == NdTypeKind::Float) {
+    Holds(TRI.FPReturnReg, static_cast<uint16_t>(Result.Size));
+  } else if (Word && (Result.Kind == NdTypeKind::Int ||
+                      Result.Kind == NdTypeKind::Ptr || Result.IsEnum)) {
+    Holds(TRI.IntReturnReg, TRI.PointerSize);
+  } else {
+    for (const uint64_t Register : {TRI.IntReturnReg, TRI.IntReturnReg2})
+      Holds(Register, TRI.PointerSize);
+    for (const uint64_t Register : TRI.FPReturnRegs)
+      Holds(Register, kX64VectorFamilyBytes);
+  }
+  return Bytes;
+}
+
 /// The arguments of the libc imports that \p Funcs and the callees
 /// \p Effects summarizes call: the registers each reads, and with \p
 /// StackArguments the argument positions its stack arguments imply.
@@ -4437,6 +4469,9 @@ struct ImportPrototypeArguments {
   /// join what each body reads itself.
   std::map<va_t, GPRReadWidths> DeclaredReads;
   std::map<va_t, int> DeclaredStackArgs;
+  /// What debug information or the user states of the functions \p Effects
+  /// summarizes, as solveCallRegisterEffects takes it.
+  std::map<va_t, StatedCallRegisters> Stated;
   /// Where every argument is on the stack (i386), the StackArgs a typed
   /// prototype counts slot by slot, unlike the arity tables, which count a
   /// LONGLONG as one argument.
@@ -4783,6 +4818,9 @@ ImportPrototypeArguments importPrototypeArguments(
     std::optional<Arguments> Routine;
     // The summary of an exported routine's own body joins its prototype.
     bool Joins = false;
+    // The result registers of one whose calls debug information or the user
+    // states.
+    std::optional<GPRReadWidths> StatedResults;
     bool PrototypeOwnsArguments = false;
     bool UserDeclared = false;
     if (!Name.empty()) {
@@ -4912,6 +4950,8 @@ ImportPrototypeArguments importPrototypeArguments(
       if (!Dbg)
         return;
       const auto DeclaredAt = [&](va_t Entry) -> std::optional<FunctionSym> {
+        if (auto Stated = Dbg->resolveCallSignature(Entry))
+          return Stated;
         const auto BoundEntries = Dbg->boundFunctionEntries();
         if (!Exported(Entry) && !Dbg->hasAuthenticatedFunctionSignatures() &&
             !std::binary_search(BoundEntries.begin(), BoundEntries.end(),
@@ -4952,6 +4992,8 @@ ImportPrototypeArguments importPrototypeArguments(
           // its physical stack-slot count and stdcall cleanup.
           Routine = SignatureArguments(*Function);
           Joins = RegisterArguments && Effects.count(Addr) != 0;
+          if (Function->ReturnType)
+            StatedResults = resultRegisterBytes(*Function->ReturnType, Img);
         }
       }
       if (!PrototypeOwnsArguments) {
@@ -5008,7 +5050,10 @@ ImportPrototypeArguments importPrototypeArguments(
     if (!SlotVectors)
       for (size_t K = 0; K < Routine->Floats.size(); ++K)
         Widths[kX64VectorFamilyBase + K] = Routine->Floats[K];
-    (Joins ? Result.DeclaredReads : Result.Reads)[Addr] = Widths;
+    if (Joins && StatedResults)
+      Result.Stated[Addr] = {Widths, *StatedResults};
+    else
+      (Joins ? Result.DeclaredReads : Result.Reads)[Addr] = Widths;
     // Counted as positions, the registers' included, as the stack summary
     // counts them (LocalRegisterEffect::StackArgs); 0 for none on the stack.
     if (StackArguments)
@@ -6141,6 +6186,7 @@ bool computeCallRegisterEffects(
   std::map<va_t, int> FixedEntryStackArgs;
   // Imports whose FixedEntryStackArgs count only a variadic prefix.
   std::set<va_t> VariadicStackArgs;
+  std::map<va_t, StatedCallRegisters> Stated;
   std::map<va_t, FixedIntegerCallArguments> FixedEntryIntegerArguments;
   if (Win64) {
     DispatchThunks = GuardForwarders;
@@ -6263,6 +6309,7 @@ bool computeCallRegisterEffects(
       Kept.push_back(Changed);
       return Changed.get();
     };
+    Stated = std::move(Prototyped.Stated);
     // An exported routine's body reads its declared parameters at entry, as
     // its callers pass them, whatever else it reads.
     for (const auto &[Addr, Widths] : Prototyped.DeclaredReads)
@@ -6333,7 +6380,7 @@ bool computeCallRegisterEffects(
   }
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
-      FixedEntryStackArgs, VariadicStackArgs);
+      FixedEntryStackArgs, VariadicStackArgs, Stated);
   Result.CallDispatchThunks = std::move(DispatchThunks);
   Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);
   Result.CallBodyMayWriteGPRs = std::move(Summaries.BodyMayWrite);
@@ -6363,6 +6410,43 @@ bool computeCallRegisterEffects(
   Result.CallUnreadGPRs = std::move(Summaries.Unread);
   Result.CallEntryStackArgs = std::move(Summaries.EntryStackArgs);
   Result.CallVariadicFrom = std::move(Summaries.VariadicFrom);
+  const IntegerArgumentLayout StackLayout =
+      getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
+  // The exception handlers of a function read its stack arguments too.
+  const auto HandlerReads = [&](va_t Entry) -> StackWordMask {
+    const ExceptionFunction *EH =
+        Img.ExceptionMetadata.findFunctionEntry(Entry);
+    if (!EH || !coff_loader::callbacksReceiveFrame(*EH))
+      return 0;
+    const auto Used = Result.HandlerArguments.find(Entry);
+    if (Used == Result.HandlerArguments.end())
+      return ~StackWordMask{0};
+    StackWordMask Words = 0;
+    for (const std::set<int64_t> *Offsets :
+         {&Used->second.Read, &Used->second.Written})
+      for (int64_t Offset : *Offsets)
+        Words |= stackArgumentWords(StackLayout, Offset, Offset);
+    return Words;
+  };
+  std::map<va_t, StackWordMask> UnreadWords;
+  const auto NoteUnreadWords = [&](va_t Entry, const auto &Parameters) {
+    StackWordMask Declared = 0;
+    for (const auto &Parameter : Parameters)
+      if (Parameter.Kind == SourceABICarrierKind::Stack)
+        Declared |= stackArgumentWords(
+            StackLayout, Parameter.StackOffset,
+            Parameter.StackOffset + std::max<int64_t>(Parameter.Bytes, 1) - 1);
+    if (!Declared)
+      return;
+    if (const StackWordMask Unread =
+            Declared & unreadStackWords(Effects, Entry, HandlerReads))
+      UnreadWords.emplace(Entry, Unread);
+  };
+  for (const auto &[Entry, Arguments] : Result.CallEntryIntegerArguments.get())
+    NoteUnreadWords(Entry, Arguments.Parameters);
+  for (const auto &[Entry, Arguments] : Result.CallEntryFloatingArguments.get())
+    NoteUnreadWords(Entry, Arguments.Scalars);
+  Result.CallUnreadStackWords = std::move(UnreadWords);
   return true;
 }
 } // namespace

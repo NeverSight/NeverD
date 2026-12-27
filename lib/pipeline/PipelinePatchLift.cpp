@@ -327,6 +327,8 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   bindFloatCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
   keepCallersValueInReturnRegister(Img, Result);
+  if (Opts.SourceProjection && !Opts.PatchMode)
+    passUnreadArguments(Img, Result);
 
   // LLVM-to-C uses the same declared source returns as HighC. Binary lifting
   // keeps its machine contract; a display prototype cannot authorize a

@@ -68,7 +68,8 @@ void detectFPParams(
     MedFunc &Func, const MedBlock &Entry, const TargetRegInfo &TRI,
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat,
-    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact);
+    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact,
+    llvm::ArrayRef<uint64_t> Unread);
 
 // ---- MIPS fixed hard-float parameter order (MIPS/MedCallConventionMIPS.cpp)
 // ----
@@ -2375,9 +2376,20 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           : GoRegisterArguments || GoFixedOperands || GoArm64
               ? goFloatArgumentRegisters(TheArch)
               : llvm::ArrayRef<uint64_t>();
+      // A summary that lists the vector registers the function reads lists
+      // all of them.
+      llvm::SmallVector<uint64_t, kX64VectorArgumentFamilies> Unread;
+      if (Summary && Summary == OwnReads &&
+          Convention->VectorArgumentsFromCalleeSummary &&
+          !summaryListsNoParameters(*Convention, *Summary, GoRegisterArguments))
+        for (const auto &[K, Register] :
+             llvm::enumerate(TRI.floatingParamRegs(Fmt).take_front(
+                 kX64VectorArgumentFamilies)))
+          if (!(*Summary)[kX64VectorFamilyBase + K])
+            Unread.push_back(Register);
       if (!SpilledFloats || !Spilled.empty())
         detectFPParams(Func, Entry, TRI, RegVarMap, TargetArch, TargetFormat,
-                       GoFloats, /*Exact=*/SpilledFloats);
+                       GoFloats, /*Exact=*/SpilledFloats, Unread);
       if (SpilledFloats)
         for (const auto &[Register, Bytes] : GoArgumentSpillFloats) {
           if (llvm::none_of(Func.Params, [&](const MedVar &Parameter) {

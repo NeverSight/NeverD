@@ -140,7 +140,8 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
       return;
     // Nor does an indirect call take a prologue's save of a register's
     // incoming value (`push {r4, r6, r7, lr}` above the outgoing area).
-    if (Scan.Indirect && isIncomingRegisterSave(TRI, Stored, Scan.Function))
+    if (Scan.Indirect &&
+        isIncomingRegisterSave(TRI, Format, Stored, Scan.Function))
       return;
     // Nor the results an earlier Go call left in the frame
     // (storeGoStackCallResults): no callee says it reads their words.

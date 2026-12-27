@@ -157,6 +157,7 @@ struct AbiCallContext {
   const MedCallInfo &CI;
   const TargetRegInfo &TRI;
   Arch TheArch = Arch::Unknown;
+  BinaryFormat Format = BinaryFormat::Unknown;
   /// The integer argument registers and stack layout of the call.
   const IntegerArgumentLayout &Layout;
   /// The recovered argument of each position and whether it is known, and

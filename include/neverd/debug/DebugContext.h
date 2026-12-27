@@ -107,6 +107,14 @@ struct FunctionSym {
   bool PrototypeFromCLibrary = false;
   /// The function never returns, as its declaration says (`_Noreturn`).
   bool NoReturn = false;
+  /// The debug information of this image states how this exact function is
+  /// called, and Params and ReturnType are the scalars that pass
+  /// (DebugContext::resolveCallSignature), not the source's types.
+  bool StatesCall = false;
+  /// Where StatesCall: the one of Params whose value the function returns,
+  /// whatever its declaration says. A Microsoft constructor returns its
+  /// object, and a function given room for its result that room's address.
+  std::optional<unsigned> ReturnedParameter;
 
   /// Whether the function takes Params one after the other where the
   /// platform's convention puts them, so that the position of a call's
@@ -419,6 +427,20 @@ public:
   virtual std::optional<FunctionSym>
   resolvePrototypeABI(llvm::StringRef Name) const {
     return resolvePrototype(Name);
+  }
+
+  /// How the function entered at \p Entry is called, where the debug
+  /// information of this image states what it takes and returns: each of
+  /// Params is one scalar in the next place of the platform's convention,
+  /// the object it is called on, the address of room for its result and that
+  /// of a record its caller copied among them, and ReturnType what comes back
+  /// in a register.  A signature says neither the names nor the types its
+  /// source gives them, which resolveFunction does.  None where nothing
+  /// states it, where a bound declaration (boundFunctionEntries) takes its
+  /// place, and for an entry of functions that take different arguments.
+  virtual std::optional<FunctionSym> resolveCallSignature(va_t Entry) const {
+    (void)Entry;
+    return std::nullopt;
   }
 
   /// Sorted exact entries with an address-bound user or platform declaration.
