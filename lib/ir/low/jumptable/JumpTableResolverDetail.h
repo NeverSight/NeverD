@@ -251,9 +251,19 @@ uint64_t traceToRegister(const std::vector<LowOp> &Ops, int FromIdx, NdVar V);
 uint64_t traceRegSource(const std::vector<LowOp> &Ops, int FromIdx,
                         uint64_t RegOff);
 
+/// A 64-bit machine without an extending shift computes `zext(X) << K` for a
+/// 32-bit X as `(X << 32) >> (32 - K)`.  Whether \p Op is the first shift.
+bool raisesLowHalf(const LowOp &Op);
+/// K where \p Op has the form of the second shift.  Whether its operand is
+/// `X << 32` is for the caller to prove.
+std::optional<uint32_t> raisedHalfScale(const LowOp &Op);
+/// The index of the first shift where \p Ops[Second] is the second one of a
+/// pair, or -1.
+int raisedHalfSource(const std::vector<LowOp> &Ops, int Second);
+
 /// If a nd-var is a scaled index (traced through COPY/ZEXT/SEXT to an
-/// INT_MULT(reg, const>1) or INT_LEFT(reg, const)), return the source index
-/// register; otherwise InvalidVA.
+/// INT_MULT(reg, const>1), an INT_LEFT(reg, const) or the pair of shifts
+/// above), return the source index register; otherwise InvalidVA.
 uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
                         NdVar *IndexValue = nullptr,
                         va_t *IndexUseAddr = nullptr,

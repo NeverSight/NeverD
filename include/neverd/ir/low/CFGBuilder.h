@@ -1875,6 +1875,10 @@ private:
     /// predicates. This grants neither a finite mask nor predecessor-join
     /// ownership. The caller separately authenticates memory and addresses.
     GuardedUnsignedLessThan,
+    /// Discover one plain number of any width at the exact use, then prove it
+    /// against every feasible reaching value. An address or a part of one is
+    /// no number: its bits change when the program is linked again.
+    ConstantNumber,
   };
 
   struct JumpTableValueQuery {
@@ -2926,7 +2930,7 @@ private:
       uint32_t ResolverDepthLimit = 0,
       const std::map<va_t, std::vector<va_t>> *CertifiedEdgeOverrides = nullptr,
       bool UseGroupContext = true, ResolverQueryScope *ReadOnlyScope = nullptr,
-      std::vector<std::optional<va_t>> *QueryConstantAddresses = nullptr) const;
+      std::vector<std::optional<uint64_t>> *QueryConstants = nullptr) const;
   /// Prove that the actual INDIR_BR input is derived from the strategy's exact
   /// TargetLoad occurrence on every feasible path.  Mere address co-occurrence
   /// in static scans or emulation is not sufficient.

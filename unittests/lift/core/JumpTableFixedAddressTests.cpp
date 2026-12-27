@@ -14,6 +14,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/IR/LLVMContext.h"
 
 #include <algorithm>
@@ -236,6 +237,26 @@ const Machine Machines[] = {
      /*SelectorBits=*/32,
      InstructionMode::Thumb,
      {0xc0, 0x46, 0x10, 0x20, 0x40, 0x00}},
+    // addiu $4,$4,-10; sltiu $2,$4,9; beqz $2,default; sll $4,$4,2;
+    // lui $2,0x40; addu $2,$2,$4; lw $2,0x2010($2); jr $2; nop
+    {"MIPS",
+     Arch::MIPS32,
+     Bitness::Bits32,
+     4,
+     returnMIPS<false>,
+     {0x24, 0x84, 0xff, 0xf6, 0x2c, 0x82, 0x00, 0x09, 0x10, 0x40, 0x00, 0x14,
+      0x00, 0x04, 0x20, 0x80, 0x3c, 0x02, 0x00, 0x40, 0x00, 0x44, 0x10, 0x21,
+      0x8c, 0x42, 0x20, 0x10, 0x00, 0x40, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00},
+     28},
+    {"little-endian MIPS",
+     Arch::MIPS32EL,
+     Bitness::Bits32,
+     4,
+     returnMIPS<true>,
+     {0xf6, 0xff, 0x84, 0x24, 0x09, 0x00, 0x82, 0x2c, 0x14, 0x00, 0x40, 0x10,
+      0x80, 0x20, 0x04, 0x00, 0x40, 0x00, 0x02, 0x3c, 0x21, 0x10, 0x44, 0x00,
+      0x10, 0x20, 0x42, 0x8c, 0x08, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00},
+     28},
     // addi a0,a0,-10; li a5,8; bltu a5,a0,default; slli a0,a0,2;
     // lui a5,0x402; addi a5,a5,0x10; add a0,a0,a5; lw a0,0(a0); jr a0
     {"32-bit RISC-V",
@@ -246,7 +267,46 @@ const Machine Machines[] = {
      {0x59, 0x15, 0xa1, 0x47, 0x63, 0xef, 0xa7, 0x02, 0x0a, 0x05, 0xb7, 0x27,
       0x40, 0x00, 0x93, 0x87, 0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85},
      22},
+    // The same with addiw a0,a0,-10 and slli a0,a0,32; srli a0,a0,30, which
+    // extends the low half of a0 and scales it. The code lies below 2 GiB, so
+    // four bytes that `lw` extends hold an address.
+    {"64-bit RISC-V",
+     Arch::RISCV64,
+     Bitness::Bits64,
+     4,
+     returnRISCV,
+     {0x59, 0x35, 0xa1, 0x47, 0x63, 0xe0, 0xa7, 0x04, 0x02,
+      0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00, 0x93, 0x87,
+      0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85},
+     24},
+    // slli a0,a0,32; srli a0,a0,32; slli a0,a0,2
+    {"64-bit RISC-V that extends and scales apart",
+     Arch::RISCV64,
+     Bitness::Bits64,
+     4,
+     returnRISCV,
+     {0x59, 0x35, 0xa1, 0x47, 0x63, 0xe1, 0xa7, 0x04, 0x02, 0x15,
+      0x01, 0x91, 0x0a, 0x05, 0xb7, 0x27, 0x40, 0x00, 0x93, 0x87,
+      0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85},
+     26},
+    // li a3,8; beqz a1,1f; addi a2,a2,1; 1: addiw a0,a0,-10;
+    // bltu a3,a0,default and the rest of the first of these. A loop sets the
+    // bound this way, once before its first turn.
+    {"64-bit RISC-V with the bound of an earlier block",
+     Arch::RISCV64,
+     Bitness::Bits64,
+     4,
+     returnRISCV,
+     {0xa1, 0x46, 0x91, 0xc1, 0x05, 0x06, 0x59, 0x35, 0x63, 0xe0,
+      0xa6, 0x04, 0x02, 0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00,
+      0x93, 0x87, 0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85},
+     28},
 };
+
+const Machine &machine(llvm::StringRef Name) {
+  return *llvm::find_if(Machines,
+                        [&](const Machine &M) { return Name == M.Name; });
+}
 
 /// `switch (c)` over cases 10, 11, 12, 14, 15, 17 and 18. The executable is
 /// linked at a fixed address, so no relocation names the table or its entries.
@@ -403,6 +463,59 @@ TEST(JumpTableFixedAddress, OnlyAJumpThatTakesTheStateReadsBitZero) {
     if (!Low.JumpTables.empty())
       EXPECT_EQ(Low.JumpTables.front().Targets, M.targets());
   }
+}
+
+TEST(JumpTableFixedAddress, ABoundOfAnEarlierBlockHoldsOnEveryWay) {
+  // The second instruction of the row's beqz block, in place of addi a2,a2,1.
+  Machine M = machine("64-bit RISC-V with the bound of an earlier block");
+  const std::vector<uint8_t> Unchanged = M.Head;
+  auto Between = [&](std::vector<uint8_t> Code) {
+    M.Head = Unchanged;
+    llvm::copy(Code, M.Head.begin() + 4);
+    return lift(fixedAddressSwitch(M));
+  };
+  // li a3,20: one of the ways lets values through that no entry is for.
+  EXPECT_TRUE(Between({0xd1, 0x46}).JumpTables.empty());
+  // jalr a2: the routine may leave any number in a3.
+  EXPECT_TRUE(Between({0x02, 0x96}).JumpTables.empty());
+  // li a3,8: both ways bring the same number.
+  EXPECT_EQ(Between({0xa1, 0x46}).JumpTables.size(), 1U);
+
+  // The same call with the bound in s0, which every routine gives back:
+  // li s0,8 in front, bltu s0,a0,default behind.
+  M.Head = Unchanged;
+  M.Head[0] = 0x21, M.Head[1] = 0x44;
+  M.Head[4] = 0x02, M.Head[5] = 0x96;
+  M.Head[9] = 0x60, M.Head[10] = 0xa4;
+  const LowFunc Low = lift(fixedAddressSwitch(M));
+  ASSERT_EQ(Low.JumpTables.size(), 1U);
+  EXPECT_EQ(Low.JumpTables.front().Targets, M.targets());
+}
+
+TEST(JumpTableFixedAddress, ACheckOfAByteBoundsNoWiderIndex) {
+  // addiw a0,a0,-10; li a5,8; andi a4,a0,255; bltu a5,a4,default, then the
+  // table is read with all 32 bits of a0.
+  Machine M = machine("64-bit RISC-V");
+  M.Head = {0x59, 0x35, 0xa1, 0x47, 0x13, 0x77, 0xf5, 0x0f, 0x63, 0xe0,
+            0xe7, 0x04, 0x02, 0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00,
+            0x93, 0x87, 0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85};
+  M.Jump = 28;
+  EXPECT_TRUE(lift(fixedAddressSwitch(M)).JumpTables.empty());
+}
+
+TEST(JumpTableFixedAddress, AnIndexScaledOnOneWayOnlyIsNoIndex) {
+  // addiu $4,$4,-10; sltiu $2,$4,9; beqz $5,1f; nop; bnez $2,2f; nop;
+  // b default; nop; 1: beqz $2,default; sll $4,$4,2; 2: and the rest of the
+  // row. Both ways check the index, but one brings it as it was.
+  Machine M = machine("MIPS");
+  M.Head = {0x24, 0x84, 0xff, 0xf6, 0x2c, 0x82, 0x00, 0x09, 0x10, 0xa0,
+            0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x14, 0x40, 0x00, 0x05,
+            0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x16, 0x00, 0x00,
+            0x00, 0x00, 0x10, 0x40, 0x00, 0x14, 0x00, 0x04, 0x20, 0x80,
+            0x3c, 0x02, 0x00, 0x40, 0x00, 0x44, 0x10, 0x21, 0x8c, 0x42,
+            0x20, 0x10, 0x00, 0x40, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00};
+  M.Jump = 52;
+  EXPECT_TRUE(lift(fixedAddressSwitch(M)).JumpTables.empty());
 }
 
 TEST(JumpTableFixedAddress, FieldOffsetOfAScaledPointerStaysANumber) {

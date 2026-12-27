@@ -1269,8 +1269,13 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
     return false;
   // A cross-block (decoupled-dispatch) table is trusted only when an absolute
   // code-pointer reloc run confirms it; otherwise the widened op window could
-  // latch a coincidental scaled load on a non-jump-table indirect branch.
-  if (CrossBlockReloc && RelocRun < limits::kMinJumpTableEntries)
+  // latch a coincidental scaled load on a non-jump-table indirect branch.  An
+  // image that is loaded where it was linked has no such run to show.  There
+  // the proof of the finished table decides alone: every way into the jump
+  // brings this scaled index, and the guard bounds it.  MIPS code scales in
+  // the delay slot of that guard.
+  if (CrossBlockReloc && RelocRun < limits::kMinJumpTableEntries &&
+      !Img.numbersAreAddresses())
     return false;
   if (RelocRun >= limits::kMinJumpTableEntries) {
     Info.IsRelative = false;

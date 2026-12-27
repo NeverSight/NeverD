@@ -14104,6 +14104,16 @@ is refused. `tryCompactTable` reads ARM's tables of bytes and halfwords with
 AArch64's rules. A table that only trial runs of the emulator find must be one
 the code reads: every run has to load its entry from it (`readsEntry`).
 
+Compilers move the parts of a dispatch apart. A bound may stand in a register
+that is set before a loop and compared in it. The guard proof then asks which
+one number the register holds on every path
+(`JumpTableValueRelation::ConstantNumber`) and reads the comparison as one with
+that number. GCC extends and scales a 32-bit index with one pair of 64-bit
+shifts, `(x << 32) >> (32 - k)`: `raisedHalfScale` gives the scale, and the
+index is the low half of `x`. MIPS code scales in the delay slot of the branch
+that checks the index; the slot runs on both ways, so its operations belong to
+the check (`unitAt`).
+
 The compact table (`tryCompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,

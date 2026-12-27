@@ -2844,9 +2844,10 @@ bool CFGBuilder::tryConstBaseAbsoluteTable(
   }
   auto chargeScaledIndexTrace = [&]() {
     // scaledIndexReg can walk one quasi-copy chain, inspect one widening
-    // definition, then walk a second chain to the source register.
+    // definition or the four of a pair of shifts, then walk a second chain to
+    // the source register.
     return consumeProducts(
-        {{Ops.size(), size_t{2} * limits::kMaxQuasiCopyDepth + 1}});
+        {{Ops.size(), size_t{2} * limits::kMaxQuasiCopyDepth + 4}});
   };
   auto chargeRegisterTrace = [&]() {
     return consumeProducts({{Ops.size(), limits::kMaxQuasiCopyDepth}});
@@ -2908,6 +2909,9 @@ bool CFGBuilder::tryConstBaseAbsoluteTable(
       if (O.Opcode == NdOp::INT_LEFT && O.NumInputs >= 2 &&
           O.Inputs[1].isConst() && O.Inputs[1].Offset < 6)
         return 1u << O.Inputs[1].Offset;
+      if (const uint32_t Scale = raisedHalfScale(O).value_or(0);
+          Scale != 0 && Scale < 6 && raisedHalfSource(Ops, D) >= 0)
+        return 1u << Scale;
       if ((O.Opcode == NdOp::COPY || O.Opcode == NdOp::INT_ZEXT ||
            O.Opcode == NdOp::INT_SEXT) &&
           O.NumInputs >= 1) {

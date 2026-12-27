@@ -59,6 +59,7 @@
 #include <bit>
 #include <cassert>
 #include <charconv>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -2970,12 +2971,12 @@ struct CFGBuilder::ResolverGraphCache {
     std::optional<size_t> FiniteSymbolBudget;
     bool QueryCompletion;
     bool FeasibleMasks;
-    bool ConstantAddresses;
+    bool WithConstants;
     bool Complete;
     std::vector<bool> Results;
     std::vector<bool> Completions;
     std::vector<JumpTableFeasibleSet> Masks;
-    std::vector<std::optional<va_t>> Addresses;
+    std::vector<std::optional<uint64_t>> Constants;
     size_t Work;
     size_t Bytes;
 
@@ -2983,12 +2984,12 @@ struct CFGBuilder::ResolverGraphCache {
                  uint32_t InputDepth, size_t InputMatchBudget,
                  std::optional<size_t> InputFiniteSymbolBudget,
                  bool InputQueryCompletion, bool InputFeasibleMasks,
-                 bool InputConstantAddresses) const {
+                 bool InputConstants) const {
       return Depth == InputDepth && MatchBudget == InputMatchBudget &&
              FiniteSymbolBudget == InputFiniteSymbolBudget &&
              QueryCompletion == InputQueryCompletion &&
              FeasibleMasks == InputFeasibleMasks &&
-             ConstantAddresses == InputConstantAddresses && Queries == Input;
+             WithConstants == InputConstants && Queries == Input;
     }
   };
   static constexpr size_t MaxValueBatches =
@@ -3095,13 +3096,13 @@ struct CFGBuilder::ResolverGraphCache {
       const std::vector<JumpTableValueQuery> &Queries,
       const std::vector<bool> &Results, const std::vector<bool> *Completions,
       const std::vector<JumpTableFeasibleSet> *Masks,
-      const std::vector<std::optional<va_t>> *Addresses, bool Capacity) {
+      const std::vector<std::optional<uint64_t>> *Constants, bool Capacity) {
     size_t Bytes = sizeof(ValueBatch) + 8 * sizeof(void *);
     if (!accountValueVector(Bytes, Queries, Capacity) ||
         !accountValueVector(Bytes, Results, Capacity) ||
         (Completions && !accountValueVector(Bytes, *Completions, Capacity)) ||
         (Masks && !accountValueVector(Bytes, *Masks, Capacity)) ||
-        (Addresses && !accountValueVector(Bytes, *Addresses, Capacity)))
+        (Constants && !accountValueVector(Bytes, *Constants, Capacity)))
       return std::nullopt;
     for (const auto &Query : Queries)
       if (!accountValueVector(Bytes, Query.Alternatives, Capacity) ||
@@ -3138,7 +3139,7 @@ struct CFGBuilder::ResolverGraphCache {
   const ValueBatch *findValueBatch(
       const CFGBuilder &B, const std::vector<JumpTableValueQuery> &Queries,
       uint32_t Depth, size_t MatchBudget, bool QueryCompletion,
-      bool FeasibleMasks, bool ConstantAddresses, size_t RemainingWork) const {
+      bool FeasibleMasks, bool WithConstants, size_t RemainingWork) const {
     if (!valueContextMatches(B)) {
       clearValueBatches();
       return nullptr;
@@ -3147,7 +3148,7 @@ struct CFGBuilder::ResolverGraphCache {
       if (It->Work <= RemainingWork &&
           It->matches(Queries, Depth, MatchBudget,
                       B.FiniteSetSymbolEvidenceBudgetForTesting,
-                      QueryCompletion, FeasibleMasks, ConstantAddresses)) {
+                      QueryCompletion, FeasibleMasks, WithConstants)) {
         ValueBatches.splice(ValueBatches.begin(), ValueBatches, It);
         ++ValueHits;
         return &ValueBatches.front();
@@ -3161,13 +3162,13 @@ struct CFGBuilder::ResolverGraphCache {
                           const std::vector<bool> &Results,
                           const std::vector<bool> *Completions,
                           const std::vector<JumpTableFeasibleSet> *Masks,
-                          const std::vector<std::optional<va_t>> *Addresses,
+                          const std::vector<std::optional<uint64_t>> *Constants,
                           size_t ColdWork) const {
     const auto EstimatedContext =
         valueContextBytes(B.RelocatedInstructionAddressOccurrences,
                           B.RelocatedInstructionScalarModelOccurrences, false);
     const auto EstimatedBatch =
-        valueBatchBytes(Queries, Results, Completions, Masks, Addresses, false);
+        valueBatchBytes(Queries, Results, Completions, Masks, Constants, false);
     if (!EstimatedContext || !EstimatedBatch ||
         *EstimatedBatch > MaxValueBytes - *EstimatedContext)
       return;
@@ -3195,18 +3196,18 @@ struct CFGBuilder::ResolverGraphCache {
                      B.FiniteSetSymbolEvidenceBudgetForTesting,
                      Completions != nullptr,
                      Masks != nullptr,
-                     Addresses != nullptr,
+                     Constants != nullptr,
                      Complete,
                      Results,
                      Completions ? *Completions : std::vector<bool>{},
                      Masks ? *Masks : std::vector<JumpTableFeasibleSet>{},
-                     Addresses ? *Addresses
-                               : std::vector<std::optional<va_t>>{},
+                     Constants ? *Constants
+                               : std::vector<std::optional<uint64_t>>{},
                      ColdWork,
                      0};
     const auto Bytes =
         valueBatchBytes(Batch.Queries, Batch.Results, &Batch.Completions,
-                        &Batch.Masks, &Batch.Addresses, true);
+                        &Batch.Masks, &Batch.Constants, true);
     const auto ContextBytes = valueContextBytes(
         QueryContext->Addresses, QueryContext->ScalarModels, true);
     if (!Bytes || !ContextBytes || *Bytes > MaxValueBytes - *ContextBytes)
@@ -3958,9 +3959,43 @@ static uint64_t traceIndexToRegister(const std::vector<LowOp> &Ops, int FromIdx,
   return InvalidVA;
 }
 
+namespace {
+/// The width of the index a pair of shifts extends, half of a register.
+constexpr uint32_t kRaisedBits = sizeof(uint32_t) * CHAR_BIT;
+
+/// A shift of a whole 64-bit register by a constant.
+bool shiftsWholeRegister(const LowOp &Op, NdOp Opcode) {
+  return Op.Opcode == Opcode && Op.NumInputs >= 2 &&
+         Op.Output.Size == sizeof(uint64_t) &&
+         Op.Inputs[0].Size == sizeof(uint64_t) && Op.Inputs[1].isConst();
+}
+} // namespace
+
+bool raisesLowHalf(const LowOp &Op) {
+  return shiftsWholeRegister(Op, NdOp::INT_LEFT) &&
+         Op.Inputs[1].Offset == kRaisedBits;
+}
+
+std::optional<uint32_t> raisedHalfScale(const LowOp &Op) {
+  if (!shiftsWholeRegister(Op, NdOp::INT_RIGHT) || Op.Inputs[1].Offset == 0 ||
+      Op.Inputs[1].Offset > kRaisedBits)
+    return std::nullopt;
+  return kRaisedBits - static_cast<uint32_t>(Op.Inputs[1].Offset);
+}
+
+int raisedHalfSource(const std::vector<LowOp> &Ops, int Second) {
+  if (!raisedHalfScale(Ops[Second]))
+    return -1;
+  // The first shift writes a register, which is one copy.
+  int First = reachingDefIdx(Ops, Second - 1, Ops[Second].Inputs[0]);
+  if (First >= 0 && Ops[First].Opcode == NdOp::COPY)
+    First = reachingDefIdx(Ops, First - 1, Ops[First].Inputs[0]);
+  return First >= 0 && raisesLowHalf(Ops[First]) ? First : -1;
+}
+
 /// If a nd-var is a scaled index (traced through COPY/ZEXT/SEXT to an
-/// INT_MULT(reg, const>1) or INT_LEFT(reg, const)), return the source index
-/// register; otherwise InvalidVA.
+/// INT_MULT(reg, const>1), an INT_LEFT(reg, const) or a pair of shifts that
+/// also extends it), return the source index register; otherwise InvalidVA.
 uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
                         NdVar *IndexValue, va_t *IndexUseAddr,
                         int *IndexUseSeq) {
@@ -3971,6 +4006,22 @@ uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
     if (D < 0)
       return InvalidVA;
     const LowOp &Op = Ops[D];
+    // The index of a pair of shifts is what the first one raises, at the full
+    // width of its register.  The pair reads the low half only, which is the
+    // whole index because the table's proof bounds the register by far less.
+    auto indexRaisedBy = [&](int First) {
+      const LowOp &Raise = Ops[First];
+      if (IndexValue)
+        *IndexValue = Raise.Inputs[0];
+      if (IndexUseAddr)
+        *IndexUseAddr = Raise.Addr;
+      if (IndexUseSeq)
+        *IndexUseSeq = Raise.Seq;
+      return traceIndexToRegister(Ops, First - 1, Raise.Inputs[0]);
+    };
+    if (raisedHalfScale(Op).value_or(0) != 0)
+      if (const int First = raisedHalfSource(Ops, D); First >= 0)
+        return indexRaisedBy(First);
     bool Scaled = (Op.Opcode == NdOp::INT_MULT && Op.NumInputs >= 2 &&
                    Op.Inputs[1].isConst() && Op.Inputs[1].Offset > 1) ||
                   (Op.Opcode == NdOp::INT_LEFT && Op.NumInputs >= 2 &&
@@ -3994,6 +4045,13 @@ uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
         ExactIndex = Ops[WidenDef].Inputs[0];
         ExactUseAddr = Ops[WidenDef].Addr;
         ExactUseSeq = Ops[WidenDef].Seq;
+      } else if (WidenDef >= 0 && Ops[WidenDef].Opcode == NdOp::COPY) {
+        // A pair that only extends, in front of the shift that scales.
+        const int Second =
+            reachingDefIdx(Ops, WidenDef - 1, Ops[WidenDef].Inputs[0]);
+        if (Second >= 0 && raisedHalfScale(Ops[Second]) == 0)
+          if (const int First = raisedHalfSource(Ops, Second); First >= 0)
+            return indexRaisedBy(First);
       }
       if (IndexValue)
         *IndexValue = ExactIndex;
@@ -5517,7 +5575,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     uint32_t ResolverDepthLimit,
     const std::map<va_t, std::vector<va_t>> *CertifiedEdgeOverrides,
     bool UseGroupContext, ResolverQueryScope *ReadOnlyScope,
-    std::vector<std::optional<va_t>> *QueryConstantAddresses) const {
+    std::vector<std::optional<va_t>> *QueryConstants) const {
   if (UseGroupContext && GuardedGroupProofContext)
     CertifiedEdgeOverrides =
         CandidateTargetsOverride && CandidateTargetsOverride->empty()
@@ -5529,8 +5587,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     QueryAnalysisComplete->clear();
   if (QueryUnsignedFeasibleMasks)
     QueryUnsignedFeasibleMasks->clear();
-  if (QueryConstantAddresses)
-    QueryConstantAddresses->clear();
+  if (QueryConstants)
+    QueryConstants->clear();
   RequestedCompleteJumpTableProof = true;
   size_t ResultStorage = Queries.size();
   if (QueryAnalysisComplete) {
@@ -5549,7 +5607,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     }
     ResultStorage += Queries.size();
   }
-  if (QueryConstantAddresses) {
+  if (QueryConstants) {
     if (Queries.size() > std::numeric_limits<size_t>::max() - ResultStorage) {
       if (GraphWorkBudget)
         *GraphWorkBudget = 0;
@@ -5565,7 +5623,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   const size_t ResultFixedWork =
       (QueryAnalysisComplete ? size_t{4} : size_t{2}) +
       (QueryUnsignedFeasibleMasks ? size_t{2} : size_t{0}) +
-      (QueryConstantAddresses ? size_t{2} : size_t{0});
+      (QueryConstants ? size_t{2} : size_t{0});
   if ((ResultStorage != 0 &&
        3 > std::numeric_limits<size_t>::max() / ResultStorage) ||
       ResultStorage * 3 >
@@ -5582,8 +5640,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     QueryAnalysisComplete->assign(Queries.size(), false);
   if (QueryUnsignedFeasibleMasks)
     QueryUnsignedFeasibleMasks->assign(Queries.size(), JumpTableFeasibleSet{});
-  if (QueryConstantAddresses)
-    QueryConstantAddresses->assign(Queries.size(), std::nullopt);
+  if (QueryConstants)
+    QueryConstants->assign(Queries.size(), std::nullopt);
   if (!JumpTableProofContextComplete || !CurrentImg || Queries.empty())
     return Results;
   const bool NumbersAreAddresses = CurrentImg->numbersAreAddresses();
@@ -5723,8 +5781,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     if (const auto *Batch = ReusedGraph->findValueBatch(
             *this, Queries, MaxResolverDepth, InitialMatchBudget,
             QueryAnalysisComplete != nullptr,
-            QueryUnsignedFeasibleMasks != nullptr,
-            QueryConstantAddresses != nullptr,
+            QueryUnsignedFeasibleMasks != nullptr, QueryConstants != nullptr,
             GraphWorkBudget ? *GraphWorkBudget
                             : std::numeric_limits<size_t>::max())) {
       if (GraphWorkBudget)
@@ -5734,8 +5791,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         *QueryAnalysisComplete = Batch->Completions;
       if (QueryUnsignedFeasibleMasks)
         *QueryUnsignedFeasibleMasks = Batch->Masks;
-      if (QueryConstantAddresses)
-        *QueryConstantAddresses = Batch->Addresses;
+      if (QueryConstants)
+        *QueryConstants = Batch->Constants;
       if (AnalysisComplete)
         *AnalysisComplete = Batch->Complete;
       return Results;
@@ -6366,19 +6423,25 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   std::optional<bool> MemoTaintMode;
   bool ResolvingTaint = false;
   std::optional<ResolverPredicateMode> MemoEdgeConstraintMode;
-  auto predicateMode = [](const JumpTableValueQuery *Query) {
+  // These relations find the one constant themselves. Every other relation
+  // compares with alternatives the query names.
+  auto discoversConstant = [](JumpTableValueRelation Relation) {
+    return Relation == JumpTableValueRelation::ConstantAddress ||
+           Relation == JumpTableValueRelation::ConstantNumber;
+  };
+  auto predicateMode = [&](const JumpTableValueQuery *Query) {
     if (Query &&
         (Query->Relation == JumpTableValueRelation::JoinedUnsignedFeasibleSet ||
          Query->Relation == JumpTableValueRelation::GuardedUnsignedLessThan))
       return ResolverPredicateMode::Joined;
     if (Query && Query->Relation == JumpTableValueRelation::UnsignedFeasibleSet)
       return ResolverPredicateMode::Unsigned;
-    // ConstantAddress is a structural match of one discovered pointer. An
-    // edge constraint wraps that pointer and can only make an equal arm
-    // look different, while walking every equality predicate in a dispatch
-    // loop exhausts the proof before the base's own copies are joined.
+    // A discovered constant is a structural match of one value. An edge
+    // constraint wraps that value and can only make an equal arm look
+    // different, while walking every equality predicate in a dispatch loop
+    // exhausts the proof before the constant's own copies are joined.
     if (Query && (Query->Relation == JumpTableValueRelation::MustEqual ||
-                  Query->Relation == JumpTableValueRelation::ConstantAddress))
+                  discoversConstant(Query->Relation)))
       return ResolverPredicateMode::Unconstrained;
     return ResolverPredicateMode::Equality;
   };
@@ -11133,8 +11196,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         (Query.Relation != JumpTableValueRelation::UnsignedLessThan &&
          Query.Relation != JumpTableValueRelation::GuardedUnsignedLessThan &&
          Query.Relation != JumpTableValueRelation::ResolvableValue &&
-         Query.Relation != JumpTableValueRelation::ConstantAddress &&
-         !FiniteSet &&
+         !discoversConstant(Query.Relation) && !FiniteSet &&
          Query.Relation != JumpTableValueRelation::ExactUnsignedModuloRecipe &&
          Query.Relation != JumpTableValueRelation::AuthenticatedFrameMemory &&
          Query.Alternatives.empty()))
@@ -11247,7 +11309,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           Query.Alternatives.size())
         continue;
     } else if (Query.Candidate.isConst()) {
-      if (Query.Relation == JumpTableValueRelation::ConstantAddress) {
+      if (discoversConstant(Query.Relation)) {
         if (!consumeProofPointLookup()) {
           markIncomplete(QueryIndex);
           continue;
@@ -11381,18 +11443,21 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       continue;
     }
 
-    std::optional<va_t> DiscoveredAddress;
+    std::optional<uint64_t> DiscoveredConstant;
     std::vector<ResolverValue> AllowedValues;
-    if (Query.Relation == JumpTableValueRelation::ConstantAddress) {
+    if (discoversConstant(Query.Relation)) {
+      const bool IsAddress =
+          Query.Relation == JumpTableValueRelation::ConstantAddress;
       if (!Query.Alternatives.empty() ||
-          Query.Candidate.Size != CurrentImg->getPointerSize() ||
+          (IsAddress ? Query.Candidate.Size != CurrentImg->getPointerSize()
+                     : Query.Candidate.Size > sizeof(uint64_t)) ||
           Query.AllowZeroExtension || Query.AllowSignExtension ||
           Query.UseDefinedAlternativesAsOccurrenceRoots)
         continue;
       // A merge can propose any one of its arms: the existing all-path
-      // matcher below must then prove that every arm has that exact address.
+      // matcher below must then prove that every arm has that exact constant.
       // Following only the first arm avoids an independent graph search or
-      // an address-candidate inventory whose size depends on lexical layout.
+      // a candidate inventory whose size depends on lexical layout.
       ResolverValue Proposed = CandidateValue.Value;
       unsigned Depth = 0;
       while (Proposed && Proposed->K == ResolverValueExpr::Kind::Merge &&
@@ -11405,19 +11470,27 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         Proposed = Proposed->Inputs.front();
       }
       if (!Proposed || Proposed->K != ResolverValueExpr::Kind::Constant ||
-          Proposed->Size != CurrentImg->getPointerSize() ||
-          (!NumbersAreAddresses &&
-           !isExactAddressProvenance(Proposed->Provenance)) ||
-          Proposed->ScalarModelOrigin)
+          Proposed->Size != Query.Candidate.Size || Proposed->ScalarModelOrigin)
+        continue;
+      if (IsAddress
+              ? !NumbersAreAddresses &&
+                    !isExactAddressProvenance(Proposed->Provenance)
+              : Proposed->AddressOwnerVA != InvalidVA ||
+                    (Proposed->Provenance !=
+                         ConstantAddressProvenance::Unknown &&
+                     Proposed->Provenance != ConstantAddressProvenance::Scalar))
         continue;
       if (!consumeEvidence(3)) {
         markIncomplete(QueryIndex);
         continue;
       }
-      DiscoveredAddress = Proposed->Constant;
-      AllowedValues.push_back(budgetedResolverConstant(
-          *DiscoveredAddress, Proposed->Size,
-          ConstantAddressProvenance::Address, InvalidVA, consumeEvidence));
+      DiscoveredConstant = Proposed->Constant;
+      AllowedValues.push_back(
+          IsAddress
+              ? budgetedResolverConstant(*DiscoveredConstant, Proposed->Size,
+                                         ConstantAddressProvenance::Address,
+                                         InvalidVA, consumeEvidence)
+              : Proposed);
     }
     if (!consumeEvidenceProduct(Query.Alternatives.size(), 2) ||
         !consumeEvidence(2)) {
@@ -11713,9 +11786,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         EvidenceBudgetExhausted) {
       markIncomplete(QueryIndex, MatchBudgetExhausted && MatchBudget == 0 &&
                                      !EvidenceBudgetExhausted);
-    } else if (Results[QueryIndex] && DiscoveredAddress &&
-               QueryConstantAddresses) {
-      (*QueryConstantAddresses)[QueryIndex] = DiscoveredAddress;
+    } else if (Results[QueryIndex] && DiscoveredConstant && QueryConstants) {
+      (*QueryConstants)[QueryIndex] = DiscoveredConstant;
     }
     // A known producer is sufficient to establish MayDepend even beside an
     // unresolved input. A negative result must account for every input: an
@@ -11739,9 +11811,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     if (QueryUnsignedFeasibleMasks)
       std::fill(QueryUnsignedFeasibleMasks->begin(),
                 QueryUnsignedFeasibleMasks->end(), JumpTableFeasibleSet{});
-    if (QueryConstantAddresses)
-      std::fill(QueryConstantAddresses->begin(), QueryConstantAddresses->end(),
-                std::nullopt);
+    if (QueryConstants)
+      std::fill(QueryConstants->begin(), QueryConstants->end(), std::nullopt);
     Complete = false;
   }
   if (AnalysisComplete)
@@ -11758,8 +11829,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       !UsedCurrentImageEvidence && ReusedGraph)
     ReusedGraph->rememberValueBatch(
         *this, Queries, MaxResolverDepth, InitialMatchBudget, Complete, Results,
-        QueryAnalysisComplete, QueryUnsignedFeasibleMasks,
-        QueryConstantAddresses,
+        QueryAnalysisComplete, QueryUnsignedFeasibleMasks, QueryConstants,
         GraphWorkBudget ? ValueWorkBefore - *GraphWorkBudget : 0);
   return Results;
 }
@@ -13384,6 +13454,22 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
   };
   std::vector<JumpTableValueQuery> ScaleQueries;
   std::vector<ScaleProof> ScaleProofs;
+  auto proveScaleQueries = [&](const std::vector<JumpTableValueQuery> &Queries)
+      -> std::optional<std::vector<bool>> {
+    if (Queries.empty())
+      return std::vector<bool>{};
+    bool QueriesComplete = true;
+    std::vector<bool> Results = tableValuesMatchAtUses(
+        Queries, &QueriesComplete, nullptr, InvalidVA, nullptr,
+        AggregateEvidenceBudget, limits::kMaxJumpTableRoleMatchEvidenceWork,
+        nullptr, nullptr, limits::kMaxJumpTableLargeExpressionRoleResolverDepth,
+        CertifiedEdgeOverrides, UseGroupContext, &QueryScope);
+    if (!QueriesComplete || Results.size() != Queries.size()) {
+      Complete = false;
+      return std::nullopt;
+    }
+    return Results;
+  };
   if (!consumeWork(4))
     return false;
   for (size_t RoleIndex = 0; RoleIndex < Roles.size(); ++RoleIndex) {
@@ -13402,6 +13488,10 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
                                        Role.Indices.end());
       continue;
     }
+
+    // What the first shifts of `(X << 32) >> (32 - K)` leave, for an index
+    // recorded as such a shift's operand.
+    std::vector<JumpTableValueOccurrence> RaisedIndices;
 
     // Prefer the role's own exact index-use occurrences.  They identify the
     // scale feeding this LOAD without asking whether unrelated scale
@@ -13434,6 +13524,14 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
         continue;
       if (!consumeWork(9))
         return false;
+      if (raisesLowHalf(*ExactScale) &&
+          sameVar(guestAddressView(ExactScale->Inputs[0]),
+                  guestAddressView(Index.Value))) {
+        if (!ensureAppendCapacity(RaisedIndices) || !consumeWork())
+          return false;
+        RaisedIndices.push_back(occurrenceFor(*ExactScale));
+        continue;
+      }
       // An extended-register operand (AArch64 `[xN, wM, uxtw #s]`) widens the
       // recorded index before scaling it. Follow that one extension, when the
       // role allows it, to the scale in the same instruction that consumes
@@ -13537,6 +13635,54 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
     if (!State.DynamicAlternatives.empty())
       continue;
 
+    // A second shift that reads one of those on every path extends the index
+    // and scales it by 2^K, or only extends it for a scale of its own.
+    std::vector<JumpTableValueOccurrence> ExtendedIndices;
+    if (!RaisedIndices.empty()) {
+      if (!chargeInsnInventoryScan(/*OperationWork=*/9))
+        return false;
+      std::vector<JumpTableValueQuery> RaisedQueries;
+      std::vector<const LowOp *> SecondShifts;
+      for (const auto &[Addr, Insn] : Insns) {
+        (void)Addr;
+        if (Insn.IsInstructionGuard)
+          continue;
+        for (const LowOp &Op : Insn.Ops) {
+          const std::optional<uint32_t> Scale = raisedHalfScale(Op);
+          if (!Scale ||
+              (*Scale != 0 && (uint64_t{1} << *Scale) != Role.AddressScale))
+            continue;
+          if (!pushQuery(RaisedQueries, Op.Inputs[0], Op, RaisedIndices) ||
+              !ensureAppendCapacity(SecondShifts) || !consumeWork())
+            return false;
+          SecondShifts.push_back(&Op);
+        }
+      }
+      const std::optional<std::vector<bool>> ReadsRaised =
+          proveScaleQueries(RaisedQueries);
+      if (!ReadsRaised)
+        return false;
+      for (size_t I = 0; I < SecondShifts.size(); ++I) {
+        if (!(*ReadsRaised)[I])
+          continue;
+        auto &Found = raisedHalfScale(*SecondShifts[I]) == 0
+                          ? ExtendedIndices
+                          : State.DynamicAlternatives;
+        if (!ensureAppendCapacity(Found) || !consumeWork())
+          return false;
+        JumpTableValueOccurrence Extended = occurrenceFor(*SecondShifts[I]);
+        Extended.Value = guestAddressView(Extended.Value);
+        Found.push_back(Extended);
+      }
+      if (!State.DynamicAlternatives.empty())
+        continue;
+    }
+    if (!consumeWork(Role.Indices.size()))
+      return false;
+    std::vector<JumpTableValueOccurrence> ScaledValues = Role.Indices;
+    ScaledValues.insert(ScaledValues.end(), ExtendedIndices.begin(),
+                        ExtendedIndices.end());
+
     if (!chargeInsnInventoryScan(/*OperationWork=*/9))
       return false;
     for (const auto &[Addr, Insn] : Insns) {
@@ -13567,7 +13713,7 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
           continue;
         }
         auto Query =
-            pushQuery(ScaleQueries, IndexValue, Scale, Role.Indices,
+            pushQuery(ScaleQueries, IndexValue, Scale, ScaledValues,
                       Role.AllowZeroExtension, Role.AllowSignExtension);
         if (!Query)
           return false;
@@ -13577,21 +13723,16 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
       }
     }
   }
+  const std::optional<std::vector<bool>> ScalesIndex =
+      proveScaleQueries(ScaleQueries);
+  if (!ScalesIndex)
+    return false;
   if (!ScaleQueries.empty()) {
-    bool ScaleQueriesComplete = true;
-    const std::vector<bool> Results = tableValuesMatchAtUses(
-        ScaleQueries, &ScaleQueriesComplete, nullptr, InvalidVA, nullptr,
-        AggregateEvidenceBudget, limits::kMaxJumpTableRoleMatchEvidenceWork,
-        nullptr, nullptr, limits::kMaxJumpTableLargeExpressionRoleResolverDepth,
-        CertifiedEdgeOverrides, UseGroupContext, &QueryScope);
-    if (!ScaleQueriesComplete || Results.size() != ScaleQueries.size()) {
-      Complete = false;
-      return false;
-    }
     for (const ScaleProof &Proof : ScaleProofs) {
       if (!consumeWork())
         return false;
-      if (Proof.QueryIndex < Results.size() && Results[Proof.QueryIndex]) {
+      if (Proof.QueryIndex < ScalesIndex->size() &&
+          (*ScalesIndex)[Proof.QueryIndex]) {
         if (!ensureAppendCapacity(Roles[Proof.RoleIndex].DynamicAlternatives) ||
             !consumeWork())
           return false;

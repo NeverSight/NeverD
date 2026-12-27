@@ -14514,6 +14514,9 @@ Each row must publish its nine targets, and none where a loader moves the image.
 A slot that names no code and a table of both ARM states read by `bx` leave the
 jump unresolved. `SymDispatch.AnAddressIsAsWideAsTheMachineComputesOne` checks
 the shape alone, without an image.
+`ABoundOfAnEarlierBlockHoldsOnEveryWay` sets the bound in front of a branch and
+changes, moves or replaces it on one way. A check of a byte in front of a wider
+index, and an index scaled on one way only, leave the jump unresolved.
 
 `ResolverGraphCache.*` in `NeverDJumpTableTests` compares hot and cold answers
 and remaining budgets at every small-fixture budget boundary. Equal-size
