@@ -2063,17 +2063,36 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
         Registers.cellBytes(Cell) == Registers.AddressBytes &&
         Flow.liveIn(Graph.Entry, Cell))
       Candidates.push_back({Cell, 0, false, 0});
+  // What it does with the words as wide as an address one points to.
+  llvm::SmallVector<ParameterReads::Candidate, kParameterFacts> Words(
+      Candidates.size(), {ParameterReads::NoCell, 0, true, 0});
   if (!Candidates.empty()) {
     ParameterReader.accesses(Candidates, ParameterAccesses);
     ParameterReader.pointers(Candidates, ParameterAccesses, {}, 0, {},
                              Registers.AddressBytes > 4);
+    if (Function.Floating || Body.ReadIntrinsics)
+      ParameterReader.floatingElements(Candidates);
+    ParameterReader.words(
+        Candidates, Words,
+        [&](const ParameterReads::Candidate &W) {
+          return W.mayPointToWords(Registers.AddressBytes) &&
+                 !(W.Seen & ParameterFact::IsIndex);
+        },
+        [&](Value V) -> uint8_t {
+          return Values.isStack(V) ? uint8_t(ParameterFact::IsPointer)
+                                   : ParameterReader.givenResult(V);
+        },
+        ParameterAccesses, {});
   }
   for (unsigned P = 0; P < Integers; ++P) {
     const uint32_t Cell = Registers.IntegerArguments[P];
     unsigned Uses = 0;
+    ElementFact At;
     for (const ParameterReads::Candidate &W : Candidates)
       if (W.Cell == Cell) {
         Uses = W.Seen;
+        At =
+            W.told(Words[&W - Candidates.begin()].Seen, Registers.AddressBytes);
         // A pointer to bytes by what the function does itself is one to its
         // callers, whatever a destination it is passed on to does with it.
         if (Passes && W.isBytes())
@@ -2081,7 +2100,7 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
             if (Pass.From == P)
               Pass.Certain = false;
       }
-    Own[P] = ParameterFact(ParameterBytes[Cell], Uses);
+    Own[P] = ParameterFact(ParameterBytes[Cell], Uses, At);
   }
 }
 
@@ -4159,7 +4178,8 @@ llvm::Error run(const BinaryImage &Image,
                                        : 0,
                         Fact.Uses | (Shape == 's'   ? ParameterFact::IsString
                                      : Shape == 'v' ? ParameterFact::IsPointer
-                                                    : 0));
+                                                    : 0),
+                        Fact.At);
     }
     return Known;
   };
@@ -5408,14 +5428,17 @@ llvm::Error run(const BinaryImage &Image,
   // What each function does with the integer argument registers it takes:
   // what its own body does with one, and what each destination does with
   // one the function passes on to it whole, to a fixed point. The low bytes
-  // read only widen and the ways memory is reached only add up, so this
-  // ends; a register only passed around a cycle is read by nothing.
+  // read only widen and the ways memory is reached, with what lies there,
+  // only add up, so this ends; a register only passed around a cycle is
+  // read by nothing.
   {
     // By function and position: the low bytes read, zero while nothing
-    // reads the register and Whole for all of it; and the uses seen.
+    // reads the register and Whole for all of it; the uses seen; and what
+    // lies where it points.
     constexpr uint8_t Whole = 8;
     struct Seen {
       std::array<uint8_t, kParameterFacts> Low, Uses;
+      std::array<ElementFact, kParameterFacts> At;
     };
     std::vector<Seen> Of(Count);
     // The bytes a prototype gives the argument at position P.
@@ -5445,15 +5468,19 @@ llvm::Error run(const BinaryImage &Image,
                                                   : Bytes ? Bytes
                                                           : Whole);
         Of[I].Uses[P] = S.Parameters[P].Uses;
+        Of[I].At[P] = S.Parameters[P].At;
       }
       for (const ParameterPass &Pass : S.Passes) {
-        const auto Reads = [&](unsigned Bytes, unsigned Uses) {
+        const auto Reads = [&](unsigned Bytes, unsigned Uses,
+                               const ElementFact &At = {}) {
           uint8_t &Low = Of[I].Low[Pass.From];
           if (!Prototype[I])
             Low = std::max<uint8_t>(
                 Low, static_cast<uint8_t>(Bytes ? Bytes : Whole));
-          if (Pass.Certain)
-            Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
+          if (!Pass.Certain)
+            return;
+          Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
+          Of[I].At[Pass.From].add(At, Registers.AddressBytes);
         };
         size_t Callee = NoFunction;
         if (!Pass.ThroughSlot)
@@ -5488,7 +5515,8 @@ llvm::Error run(const BinaryImage &Image,
           // A routine of the library, by its declaration.
           if (Takes(Known->Arguments, Pass.To))
             Reads(Known->Parameters[Pass.To].bytes(),
-                  Known->Parameters[Pass.To].Uses);
+                  Known->Parameters[Pass.To].Uses,
+                  Known->Parameters[Pass.To].At);
           else if (Known->Variadic)
             Reads(Whole, 0);
         } else {
@@ -5505,19 +5533,24 @@ llvm::Error run(const BinaryImage &Image,
           Low = Read;
           Changed = true;
         }
+        if (!E.Certain)
+          continue;
         uint8_t &Uses = Of[E.From].Uses[E.FromPosition];
-        if (const uint8_t Read = E.Certain ? Of[E.To].Uses[E.ToPosition] : 0;
-            Read & ~Uses) {
+        if (const uint8_t Read = Of[E.To].Uses[E.ToPosition]; Read & ~Uses) {
           Uses |= Read;
           Changed = true;
         }
+        ElementFact &At = Of[E.From].At[E.FromPosition];
+        const ElementFact Was = At;
+        At.add(Of[E.To].At[E.ToPosition], Registers.AddressBytes);
+        Changed |= !(At == Was);
       }
     }
     const auto Settled = [&](size_t I) {
       ParameterFacts Told{};
       for (unsigned P = 0; P < kParameterFacts; ++P)
         Told[P] = ParameterFact(Of[I].Low[P] == Whole ? 0 : Of[I].Low[P],
-                                Of[I].Uses[P]);
+                                Of[I].Uses[P], Of[I].At[P]);
       return Told;
     };
     // A prototype's widths are told with it, a function that was not read
@@ -6440,7 +6473,7 @@ llvm::Error run(const BinaryImage &Image,
                 Bytes == FunctionPrinter::NoBytesRead ||
                 (Bytes && Bytes <= Before))
               continue;
-            Was = ParameterFact(Bytes, Was.Uses);
+            Was = ParameterFact(Bytes, Was.Uses, Was.At);
             Calls[I].Widened = true;
           }
         }

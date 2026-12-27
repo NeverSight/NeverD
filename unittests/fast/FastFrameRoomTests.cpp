@@ -164,7 +164,7 @@ void expectHas(const char *Name, std::initializer_list<const char *> Parts,
 // register the caller expects nothing in: the function takes and returns
 // nothing for it, and an argument register so popped is none of the jump's.
 TEST(FastFrameRoom, APushForTheRoomIsNoArgumentAndItsPopNoResult) {
-  expectHas("calls_only", {"void calls_only(void *rdi)\n", "sets(rdi);"});
+  expectHas("calls_only", {"void calls_only(uint32_t *rdi)\n", "sets(rdi);"});
   expectHas("leaves_by_jump", {"leaves_by_jump(void *rdi, uint64_t rsi)\n",
                                "+ 0x18))(rdi, rsi);"});
 }
@@ -182,7 +182,7 @@ TEST(FastFrameRoom, AVariableMayLiveInTheRoom) {
 // call, moves a value; one before a call that may read it passes it.
 TEST(FastFrameRoom, APushWhoseWordIsReadKeepsItsRegister) {
   expectHas("stores_unread", {"/* rdi */)\n"});
-  expectHas("gives_first", {"(void *", "/* rdi */)\n", "return "});
+  expectHas("gives_first", {"(uint32_t *", "/* rdi */)\n", "return "});
   expectHas("moves_by_stack", {"void *rsi)\n", "+ 0x10))(rsi);"});
   expectHas("passes_eight", {"/* r9 */)\n", "(rdi, 1, 2, 3, 4, 5);"});
 }
@@ -197,7 +197,7 @@ TEST(FastFrameRoom, AWordTakenBackIsWhatWasPushed) {
       {"puts_back(void *rdi, ", "/* rsi */)\n", "sets(rdi);", "+ 8))(rdi, "},
       keptText());
   expectHas("gives_second",
-            {"gives_second(void *rdi, ", "/* rsi */)\n", "return "},
+            {"gives_second(uint32_t *rdi, ", "/* rsi */)\n", "return "},
             keptText());
   expectHas("reads_it",
             {"reads_it(void *rdi, uint64_t rsi)\n", "gives_second(rdi, rsi);"},

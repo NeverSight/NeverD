@@ -189,8 +189,11 @@ public:
     /// Whether the function passes on the address of what lies a number of
     /// bytes on from it, as code does with a field of a record.
     bool Further = false;
-    /// Whether some of it is a floating number, which the text knows.
+    /// Whether some of it is a floating number.
     bool Floating = false;
+    /// ParameterFact's bits for what the destinations it is passed on to do
+    /// with the words as wide as an address it points to.
+    uint8_t Words = 0;
     void reaches(unsigned Size, bool IsElement) {
       const uint8_t Width = IsElement ? static_cast<uint8_t>(Size) : Unlike;
       Element = Element == 0 || Element == Width ? Width : Unlike;
@@ -201,6 +204,18 @@ public:
       return !(Seen & ParameterFact::ReadsOther) &&
              (Indexed || (Seen & ParameterFact::IsString));
     }
+    /// Whether what it points to may be an array of words as wide as an
+    /// address, of \p AddressBytes, or one: what is done with such words is
+    /// asked for only then.
+    bool mayPointToWords(unsigned AddressBytes) const {
+      return Element == AddressBytes && (Array || !Beside);
+    }
+    /// What the function's callers are told lies where it points, of which it
+    /// does with the words there what ParameterFact's bits \p Words say, in
+    /// code whose addresses are \p AddressBytes wide.
+    ElementFact told(unsigned Words, unsigned AddressBytes) const;
+    /// Adds what the destinations it is passed on to find there.
+    void addTold(const ElementFact &Told);
   };
   /// Adds to each of \p Candidates what the function's memory accesses say
   /// of it, \p Accesses being each address read or written outside the
@@ -208,14 +223,11 @@ public:
   /// each destination it is passed on to does with it. \p ValueBits,
   /// needed where a candidate is kept in a slot, has \p MemoryBit set for
   /// each value that contains a read of memory. \p Records says whether a
-  /// register that memory is reached at may be told to point to a record:
-  /// where it may not, one that is no pointer to bytes is looked at no
-  /// further, unless \p Widths asks for the width of what lies there.
+  /// register that memory is reached at may be told to point to a record.
   void pointers(llvm::MutableArrayRef<Candidate> Candidates,
                 llvm::ArrayRef<MemoryAccess> Accesses,
                 llvm::ArrayRef<uint8_t> ValueBits, uint8_t MemoryBit,
-                llvm::ArrayRef<uint8_t> LeftOut, bool Records,
-                bool Widths = false);
+                llvm::ArrayRef<uint8_t> LeftOut, bool Records);
 
   /// Adds to each of \p Slots, slots of the function's own frame as wide
   /// as an address, what is read through the values the text names as the
@@ -233,8 +245,8 @@ public:
 
   /// Adds to each of \p Variables what is read through the values \p Named
   /// gives it for, as slots() does for the values the text names as a slot.
-  void reached(llvm::MutableArrayRef<Candidate> Variables,
-               llvm::function_ref<Candidate *(Value)> Named,
+  template <typename NamedFn>
+  void reached(llvm::MutableArrayRef<Candidate> Variables, NamedFn Named,
                llvm::ArrayRef<MemoryAccess> Accesses,
                llvm::ArrayRef<uint8_t> LeftOut);
 
@@ -246,6 +258,28 @@ public:
     bool Written;
   };
   llvm::ArrayRef<Element> elements() const { return Elements; }
+
+  /// Adds to each of \p Words, one for each of \p Of, what the function does
+  /// with the words as wide as an address it reads and writes where that one
+  /// points, for those \p Of that \p May answers for: what is done with a word
+  /// read there, as reached() finds it, and what \p Uses says, by
+  /// ParameterFact's bits, of a value written there. \p Of has the candidates
+  /// elements() names. Whether there is any such word.
+  bool words(llvm::ArrayRef<Candidate> Of,
+             llvm::MutableArrayRef<Candidate> Words,
+             llvm::function_ref<bool(const Candidate &)> May,
+             llvm::function_ref<uint8_t(Value)> Uses,
+             llvm::ArrayRef<MemoryAccess> Accesses,
+             llvm::ArrayRef<uint8_t> LeftOut);
+  /// The one of Words that words() added what is done with \p V to, a word
+  /// read; or null.
+  Candidate *word(Value V) const;
+
+  /// Says of each of \p Of whose elements are as wide as a floating number
+  /// whether they are such numbers: a floating operation reads one or makes
+  /// it. In a function that has such operations nothing is known of those that
+  /// no operation reads as integers either.
+  void floatingElements(llvm::MutableArrayRef<Candidate> Of);
 
   /// Each address the function reads or writes memory at outside its
   /// frame, with the bytes accessed there: those made from a register one
@@ -269,11 +303,17 @@ private:
   /// a routine that takes a string, outrank what else a destination does: an
   /// array of bytes handed to code that takes a pointer to anything, and
   /// reaches a record through it, is an array of bytes still.
-  static void addTold(Candidate &W, uint8_t Told) {
+  struct ToldUses {
+    uint8_t Uses = 0;
+    ElementFact At;
+  };
+  static void addTold(Candidate &W, ToldUses By) {
     if (W.isBytes() || (!(W.Seen & ParameterFact::ReadsOther) &&
-                        (Told & ParameterFact::IsString)))
-      Told &= static_cast<uint8_t>(~ParameterFact::ReadsOther);
-    W.Seen |= Told;
+                        (By.Uses & ParameterFact::IsString)))
+      By.Uses &= static_cast<uint8_t>(~ParameterFact::ReadsOther);
+    else
+      W.addTold(By.At);
+    W.Seen |= By.Uses;
   }
   /// Whether \p V, a value as wide as an address, is a number, so that what it
   /// is added to in an address is the address; of any other two values, either
@@ -400,6 +440,8 @@ private:
   bool isImageAddress(Value V) const;
   /// What elements() gives.
   std::vector<Element> Elements;
+  /// The words words() found read, by value.
+  std::vector<std::pair<Value, Candidate *>> ReadWords;
   /// Adds to \p W the width of what \p Access reaches through it, where the
   /// address reads the variable as \p Read.
   void addElement(Candidate &W, const MemoryAccess &Access, Value Read);

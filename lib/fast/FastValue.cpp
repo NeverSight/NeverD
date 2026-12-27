@@ -86,6 +86,63 @@ size_t valueIndexSlots(size_t Expected) {
 
 } // namespace
 
+static constexpr uint8_t numbersRead(NdOp Op) {
+  switch (Op) {
+  case NdOp::FLOAT_ADD:
+  case NdOp::FLOAT_SUB:
+  case NdOp::FLOAT_MULT:
+  case NdOp::FLOAT_DIV:
+  case NdOp::FLOAT_NEG:
+  case NdOp::FLOAT_ABS:
+  case NdOp::FLOAT_SQRT:
+  case NdOp::FLOAT_CEIL:
+  case NdOp::FLOAT_FLOOR:
+  case NdOp::FLOAT_ROUND:
+  case NdOp::FLOAT_ROUNDEVEN:
+  case NdOp::FLOAT_MIN:
+  case NdOp::FLOAT_MAX:
+  case NdOp::FLOAT_MINNUM:
+  case NdOp::FLOAT_MAXNUM:
+  case NdOp::FLOAT_FMA:
+  case NdOp::FLOAT_FLOAT2FLOAT:
+    return ProducesFloat | ReadsFloat;
+  case NdOp::FLOAT_INT2FLOAT:
+  case NdOp::FLOAT_UINT2FLOAT:
+    return ProducesFloat | ReadsInteger;
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
+  case NdOp::FLOAT_TRUNC:
+  case NdOp::FLOAT_FLOAT2INT:
+  case NdOp::FLOAT_FLOAT2UINT:
+    return ReadsFloat;
+  case NdOp::INT_ADD:
+  case NdOp::INT_SUB:
+  case NdOp::INT_MULT:
+  case NdOp::INT_DIV:
+  case NdOp::INT_SDIV:
+  case NdOp::INT_REM:
+  case NdOp::INT_SREM:
+  case NdOp::INT_SEXT:
+  case NdOp::INT_LESS:
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESS:
+  case NdOp::INT_SLESSEQUAL:
+    return ReadsInteger;
+  default:
+    return 0;
+  }
+}
+
+constinit const std::array<uint8_t, 256> fast::OperationNumbers = [] {
+  std::array<uint8_t, 256> Of{};
+  for (unsigned Op = 0; Op != static_cast<unsigned>(NdOp::_COUNT); ++Op)
+    Of[Op] = numbersRead(static_cast<NdOp>(Op));
+  return Of;
+}();
+
 ValueGraph::ValueGraph() { clear(); }
 
 void ValueGraph::clear(size_t Expected) {

@@ -60,54 +60,6 @@ const char *floatSuffix(unsigned Bytes) {
   return Bytes == 4 ? "f" : Bytes == 8 ? "" : "l";
 }
 
-/// Whether operation \p Op computes a floating value of its own width.
-bool producesFloat(NdOp Op) {
-  switch (Op) {
-  case NdOp::FLOAT_ADD:
-  case NdOp::FLOAT_SUB:
-  case NdOp::FLOAT_MULT:
-  case NdOp::FLOAT_DIV:
-  case NdOp::FLOAT_NEG:
-  case NdOp::FLOAT_ABS:
-  case NdOp::FLOAT_SQRT:
-  case NdOp::FLOAT_CEIL:
-  case NdOp::FLOAT_FLOOR:
-  case NdOp::FLOAT_ROUND:
-  case NdOp::FLOAT_ROUNDEVEN:
-  case NdOp::FLOAT_MIN:
-  case NdOp::FLOAT_MAX:
-  case NdOp::FLOAT_MINNUM:
-  case NdOp::FLOAT_MAXNUM:
-  case NdOp::FLOAT_FMA:
-  case NdOp::FLOAT_FLOAT2FLOAT:
-  case NdOp::FLOAT_INT2FLOAT:
-  case NdOp::FLOAT_UINT2FLOAT:
-    return true;
-  default:
-    return false;
-  }
-}
-
-/// Whether operation \p Op reads its operands as floating values.
-bool readsFloat(NdOp Op) {
-  switch (Op) {
-  case NdOp::FLOAT_INT2FLOAT:
-  case NdOp::FLOAT_UINT2FLOAT:
-    return false;
-  case NdOp::FLOAT_EQUAL:
-  case NdOp::FLOAT_NOTEQUAL:
-  case NdOp::FLOAT_LESS:
-  case NdOp::FLOAT_LESSEQUAL:
-  case NdOp::FLOAT_ISNAN:
-  case NdOp::FLOAT_TRUNC:
-  case NdOp::FLOAT_FLOAT2INT:
-  case NdOp::FLOAT_FLOAT2UINT:
-    return true;
-  default:
-    return producesFloat(Op);
-  }
-}
-
 } // namespace
 
 namespace {
@@ -7524,7 +7476,7 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
   // function of the image, by its body.
   ParameterReader.pointers(
       llvm::MutableArrayRef(Candidates).take_front(Parameters), Dereferences,
-      Reads, ReadsMemory, Saves, Records, /*Widths=*/true);
+      Reads, ReadsMemory, Saves, Records);
   // A constant is one value with every other use of its number, and none is
   // floating by itself.
   for (const ParameterReads::Element &Each : ParameterReader.elements())
@@ -7627,7 +7579,7 @@ void FunctionPrinter::findPointersToPointers(
   // constant is that it writes.
   const auto MayBe = [&](const Wide &W) {
     const Pointee To = Points[&W - Candidates.begin()];
-    return W.Element == Registers.AddressBytes && (W.Array || !W.Beside) &&
+    return W.mayPointToWords(Registers.AddressBytes) &&
            (To == Pointee::Nothing || To == Pointee::Integer4 ||
             To == Pointee::Integer8 ||
             // A register of 32 bits memory is read at is told no pointer by
@@ -7643,45 +7595,31 @@ void FunctionPrinter::findPointersToPointers(
   };
   llvm::SmallVector<Wide, 8> Words(Candidates.size(),
                                    Wide{ParameterReads::NoCell, 0, true, 0});
-  llvm::SmallVector<std::pair<Value, Wide *>, 16> Read;
-  bool Any = false;
-  for (const ParameterReads::Element &Each : ParameterReader.elements()) {
-    if (!MayBe(*Each.Of))
-      continue;
-    Any = true;
-    Wide &Word = Words[Each.Of - Candidates.begin()];
-    if (!Each.Written) {
-      Read.emplace_back(Each.Data, &Word);
-      continue;
-    }
-    if (const std::optional<uint64_t> Address = Values.asConstant(Each.Data))
-      Word.Seen |= quoted(*Address).empty() ? 0 : ParameterFact::IsString;
-    else if (Values.isStack(Each.Data))
-      Word.Seen |= ParameterFact::IsPointer;
-    else
-      Word.Seen |=
-          Uses(pointee(Each.Data)) | ParameterReader.givenResult(Each.Data);
-  }
-  if (!Any)
-    return;
-  if (!Read.empty()) {
-    llvm::sort(Read, llvm::less_first());
-    const auto WordOf = [&](Value V) -> Wide * {
-      if (Values.node(V).Kind != ValueKind::Load)
-        return nullptr;
-      const auto Known = llvm::lower_bound(
-          Read, V, [](const auto &Each, Value V) { return Each.first < V; });
-      return Known != Read.end() && Known->first == V ? Known->second : nullptr;
-    };
-    ParameterReader.reached(Words, WordOf, Dereferences, Saves);
-    // One given to a variable is what that is.
+  bool Any = ParameterReader.words(
+      Candidates, Words, MayBe,
+      [&](Value V) -> uint8_t {
+        if (const std::optional<uint64_t> Address = Values.asConstant(V))
+          return quoted(*Address).empty() ? 0 : ParameterFact::IsString;
+        if (Values.isStack(V))
+          return ParameterFact::IsPointer;
+        return Uses(pointee(V)) | ParameterReader.givenResult(V);
+      },
+      Dereferences, Saves);
+  // One given to a variable is what that is.
+  if (Any)
     for (const uint32_t I : SlotStores)
       if (const Statement &S = Body->Statements[I]; !Saves[I])
-        if (Wide *Word = WordOf(S.B))
+        if (Wide *Word = ParameterReader.word(S.B))
           if (const auto Slot = SlotBytes.find(Values.stackOffset(S.A));
               Slot != SlotBytes.end())
             Word->Seen |= Uses(Slot->second.Points);
+  // And one in what a destination takes, what that does with it.
+  for (size_t K = 0; K != Candidates.size(); ++K) {
+    Words[K].Seen |= Candidates[K].Words;
+    Any |= Candidates[K].Words != 0;
   }
+  if (!Any)
+    return;
   for (size_t K = 0; K != Candidates.size(); ++K) {
     const Wide &W = Candidates[K];
     const uint8_t Seen = Words[K].Seen;

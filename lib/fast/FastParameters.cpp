@@ -831,6 +831,175 @@ void ParameterReads::addElement(Candidate &W, const MemoryAccess &Access,
   Elements.push_back({Access.Data, &W, Access.Written});
 }
 
+void ElementFact::add(const ElementFact &Other, unsigned AddressBytes) {
+  if (Of == Unlike)
+    return;
+  if (Of == None || Other.Of == None) {
+    const bool Further =
+        (Of == None && Beside) || (Other.Of == None && Other.Beside);
+    if (Of == None)
+      *this = Other;
+    // A word as wide as an address may be the first of several pointers, the
+    // next of which code passes on in the same way.
+    if (Further && (bytes() != AddressBytes || isFloating()))
+      Beside = true;
+    return;
+  }
+  if (Other.bytes() != bytes()) {
+    *this = Unlike;
+    return;
+  }
+  // Of two of one width a floating one says more.
+  Of = std::max(Of, Other.Of);
+  Array |= Other.Array;
+  Beside |= Other.Beside;
+  Strings |= Other.Strings;
+  Others |= Other.Others;
+  Pointers |= Other.Pointers;
+}
+
+ElementFact ParameterReads::Candidate::told(unsigned Words,
+                                            unsigned AddressBytes) const {
+  if (Element <= 1) {
+    ElementFact At;
+    At.Beside = Further;
+    return At;
+  }
+  if (Element == Unlike)
+    return ElementFact::Unlike;
+  ElementFact At = Element == 2 ? ElementFact::Integer2
+                   : Element == 4
+                       ? Floating ? ElementFact::Float4 : ElementFact::Integer4
+                   : Floating ? ElementFact::Float8
+                              : ElementFact::Integer8;
+  At.Array = Array;
+  At.Beside = Beside || (Further && (Element != AddressBytes || Floating));
+  At.Strings =
+      (Words & (ParameterFact::ReadsByte | ParameterFact::IsString)) != 0;
+  At.Others = (Words & ParameterFact::ReadsOther) != 0;
+  At.Pointers =
+      (Words & (ParameterFact::IsBase | ParameterFact::IsPointer)) != 0;
+  return At;
+}
+
+void ParameterReads::Candidate::addTold(const ElementFact &Told) {
+  if (Told.Of == ElementFact::None) {
+    Further |= Told.Beside;
+    return;
+  }
+  reaches(Told.bytes(), Told.Of != ElementFact::Unlike);
+  Array |= Told.Array;
+  Beside |= Told.Beside;
+  Floating |= Told.isFloating();
+  Words |= (Told.Strings ? ParameterFact::ReadsByte : 0) |
+           (Told.Others ? ParameterFact::ReadsOther : 0) |
+           (Told.Pointers ? ParameterFact::IsPointer : 0);
+}
+
+ParameterReads::Candidate *ParameterReads::word(Value V) const {
+  if (Values.node(V).Kind != ValueKind::Load)
+    return nullptr;
+  const auto Known = llvm::lower_bound(
+      ReadWords, V, [](const auto &Each, Value V) { return Each.first < V; });
+  return Known != ReadWords.end() && Known->first == V ? Known->second
+                                                       : nullptr;
+}
+
+bool ParameterReads::words(llvm::ArrayRef<Candidate> Of,
+                           llvm::MutableArrayRef<Candidate> Words,
+                           llvm::function_ref<bool(const Candidate &)> May,
+                           llvm::function_ref<uint8_t(Value)> Uses,
+                           llvm::ArrayRef<MemoryAccess> Accesses,
+                           llvm::ArrayRef<uint8_t> LeftOut) {
+  ReadWords.clear();
+  bool Any = false;
+  for (const Element &Each : Elements) {
+    if (!May(*Each.Of))
+      continue;
+    Any = true;
+    Candidate &Word = Words[Each.Of - Of.begin()];
+    if (Each.Written)
+      Word.Seen |= Uses(Each.Data);
+    else
+      ReadWords.emplace_back(Each.Data, &Word);
+  }
+  if (!ReadWords.empty()) {
+    llvm::sort(ReadWords, llvm::less_first());
+    reached(Words, [&](Value V) { return word(V); }, Accesses, LeftOut);
+  }
+  return Any;
+}
+
+void ParameterReads::floatingElements(llvm::MutableArrayRef<Candidate> Of) {
+  const auto Asks = [](const Candidate &W) {
+    return W.Element == 4 || W.Element == 8;
+  };
+  if (llvm::none_of(Of, Asks))
+    return;
+  // How the function's operations take each element they read, or make it. A
+  // constant written there is one value with every other use of its number,
+  // which say nothing of it.
+  enum : uint8_t { AsFloat = 1, AsInteger = 2 };
+  const auto IsConstant = [&](Value V) {
+    return V == NoValue || Values.isConstant(V);
+  };
+  llvm::SmallVector<std::pair<Value, uint8_t>, 16> Data;
+  for (const Element &Each : Elements)
+    if (!IsConstant(Each.Data) && Asks(*Each.Of))
+      Data.push_back({Each.Data, 0});
+  llvm::sort(Data);
+  const auto Known = [&](Value V) {
+    return llvm::lower_bound(
+        Data, V, [](const auto &Each, Value V) { return Each.first < V; });
+  };
+  // By the low bits of a value: most are none of them.
+  uint64_t MayBe = 0;
+  const auto Bit = [](Value V) { return uint64_t(1) << (V % 64); };
+  for (const auto &[V, How] : Data)
+    MayBe |= Bit(V);
+  const auto Takes = [&](Value V, uint8_t How) {
+    if (!(MayBe & Bit(V)))
+      return;
+    if (const auto At = Known(V); At != Data.end() && At->first == V)
+      At->second |= How;
+  };
+  bool Any = false;
+  const llvm::ArrayRef<ValueNode> Nodes = Values.nodes();
+  for (Value V = 1; V < Nodes.size(); ++V) {
+    const ValueNode &N = Nodes[V];
+    if (N.Kind != ValueKind::Operation)
+      continue;
+    // One of constants alone, as code clears the x87 stack with, says
+    // nothing.
+    const uint8_t Numbers = numbersOf(N.Opcode);
+    if (!Numbers || (IsConstant(N.A) && IsConstant(N.B) && IsConstant(N.C)))
+      continue;
+    if (Numbers & ProducesFloat)
+      Takes(V, AsFloat);
+    if (Numbers & (ReadsFloat | ReadsInteger)) {
+      const uint8_t How = Numbers & ReadsFloat ? AsFloat : AsInteger;
+      Takes(N.A, How);
+      Takes(N.B, How);
+      Takes(N.C, How);
+    }
+    Any |= (Numbers & (ProducesFloat | ReadsFloat)) != 0;
+  }
+  // Without such an operation none of the function's numbers is floating.
+  if (!Any)
+    return;
+  llvm::SmallVector<const Candidate *, kParameterFacts> Integers;
+  for (const Element &Each : Elements)
+    if (!IsConstant(Each.Data) && Asks(*Each.Of)) {
+      const uint8_t How = Known(Each.Data)->second;
+      Each.Of->Floating |= (How & AsFloat) != 0;
+      if (How & AsInteger)
+        Integers.push_back(Each.Of);
+    }
+  for (Candidate &W : Of)
+    if (Asks(W) && !W.Floating && !llvm::is_contained(Integers, &W))
+      W.Element = Candidate::Unlike;
+}
+
 void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
                               std::vector<MemoryAccess> &Out) {
   Out.clear();
@@ -1209,8 +1378,9 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
   reached(Slots, SlotOf, Accesses, LeftOut);
 }
 
+template <typename NamedFn>
 void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
-                             llvm::function_ref<Candidate *(Value)> Named,
+                             NamedFn Named,
                              llvm::ArrayRef<MemoryAccess> Accesses,
                              llvm::ArrayRef<uint8_t> LeftOut) {
   enum : uint8_t {
@@ -1297,7 +1467,7 @@ void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
 template <typename NamedFn, typename SkippedFn>
 void ParameterReads::askDestinations(llvm::MutableArrayRef<Candidate> Variables,
                                      NamedFn Named, SkippedFn Skipped) {
-  llvm::SmallVector<uint8_t, 16> Told(Variables.size(), 0);
+  llvm::SmallVector<ToldUses, 16> Told(Variables.size());
   const auto Tell = llvm::scope_exit([&] {
     for (size_t K = 0; K != Variables.size(); ++K)
       addTold(Variables[K], Told[K]);
@@ -1341,8 +1511,9 @@ void ParameterReads::askDestinations(llvm::MutableArrayRef<Candidate> Variables,
       if (Further) {
         W->Further = true;
       } else if (Callee) {
-        Told[W - Variables.begin()] |=
-            Callee->Parameters[K].Uses | Formatted[K];
+        ToldUses &By = Told[W - Variables.begin()];
+        By.Uses |= Callee->Parameters[K].Uses | Formatted[K];
+        By.At.add(Callee->Parameters[K].At, Registers.AddressBytes);
       }
     }
   }
@@ -1352,8 +1523,7 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
                               llvm::ArrayRef<MemoryAccess> Accesses,
                               llvm::ArrayRef<uint8_t> ValueBits,
                               uint8_t MemoryBit,
-                              llvm::ArrayRef<uint8_t> LeftOut, bool Records,
-                              bool Widths) {
+                              llvm::ArrayRef<uint8_t> LeftOut, bool Records) {
   if (Candidates.empty())
     return;
   findHomes();
@@ -1419,11 +1589,11 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
   // Nothing more is asked of one that is no pointer to bytes once nothing
   // more can be told of it: an index is a number whatever else is read
   // through it, and so is one kept in a slot, or one of code whose
-  // addresses say nothing of what holds them. But where the width of what
-  // lies there is asked for, every access has a say in it.
+  // addresses say nothing of what holds them. But every access has a say in
+  // the width of what lies there.
   const auto Undecided = [&](const Candidate &W) {
     return !(W.Seen & Other) ||
-           (Widths && !(W.Seen & Indexed) && W.Element != Candidate::Unlike);
+           (!(W.Seen & Indexed) && W.Element != Candidate::Unlike);
   };
   const auto Settle = [&](Candidate &W) {
     if (Undecided(W) || (Records && !W.Kept && !(W.Seen & Indexed)))
@@ -1582,8 +1752,7 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
       // from. So it is where all that is added to it is a number.
       if (Plain && (Offsets || Counted))
         W->Seen |= Based;
-      if (Widths)
-        addElement(*W, Access, Read);
+      addElement(*W, Access, Read);
       // In front of what it points to lies nothing of that, as the header an
       // allocator keeps there: it is a pointer, to nothing told.
       if (Records && Plain && Offsets && Distance < 0) {

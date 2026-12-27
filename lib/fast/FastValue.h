@@ -23,6 +23,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -364,6 +365,21 @@ private:
   /// stay out until a general lookup. NoValue marks an empty slot.
   std::vector<Value> Index;
 };
+
+/// What an operation says of the numbers it works on, by its opcode: a set of
+/// the values below.
+extern const std::array<uint8_t, 256> OperationNumbers;
+enum : uint8_t { ProducesFloat = 1, ReadsFloat = 2, ReadsInteger = 4 };
+inline uint8_t numbersOf(NdOp Op) {
+  return OperationNumbers[static_cast<uint8_t>(Op)];
+}
+/// Whether operation \p Op computes a floating value of its own width.
+inline bool producesFloat(NdOp Op) { return numbersOf(Op) & ProducesFloat; }
+/// Whether operation \p Op reads its operands as floating values.
+inline bool readsFloat(NdOp Op) { return numbersOf(Op) & ReadsFloat; }
+/// Whether operation \p Op reads its operands as integers, as one that only
+/// moves, masks or shifts bits does not say.
+inline bool readsInteger(NdOp Op) { return numbersOf(Op) & ReadsInteger; }
 
 } // namespace neverd::fast
 

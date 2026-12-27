@@ -5026,7 +5026,7 @@ TEST(FastDecompile, LeavesOutTheRegistersSavedForAVariableArgumentList) {
                                                {0x4010c0, "sink"},
                                                {0x4010d0, "caller"}}),
                    "logf");
-  EXPECT_NE(Function.find("logf(void *rdi, ...)"), std::string::npos)
+  EXPECT_NE(Function.find("logf(uint32_t *rdi, ...)"), std::string::npos)
       << Function;
   EXPECT_EQ(Function.find("if ("), std::string::npos) << Function;
   EXPECT_EQ(Function.find("xmm"), std::string::npos) << Function;
@@ -6974,7 +6974,7 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
   Has("lowp", "lowp(uint32_t rdi, uint32_t *rsi)\n{\n"
               "    *rsi = rdi;\n"
               "    return none(); // jumps there");
-  Has("lowc", "lowc(uint32_t rdi, void *rsi)\n{\n"
+  Has("lowc", "lowc(uint32_t rdi, uint32_t *rsi)\n{\n"
               "    return lowp(rdi, rsi); // jumps there");
   // A register a call leaves alone still holds what the function was
   // passed, which only the text pass knows: where the text then reads more
@@ -8433,7 +8433,7 @@ TEST(FastDecompile, WhatACalleeLeftAndNoCallerReadsIsNoResult) {
                                           {0x401050, "f2"}},
                                          /*Entry=*/0x401000, Data);
   const std::string F = functionText(Text, "f");
-  EXPECT_NE(F.find("void f(void *rdi)\n"), std::string::npos) << Text;
+  EXPECT_NE(F.find("void f(uint32_t *rdi)\n"), std::string::npos) << Text;
   EXPECT_NE(F.find("    g(rdi);\n"), std::string::npos) << Text;
   EXPECT_EQ(F.find("return"), std::string::npos) << Text;
   // The callee keeps the result another function reads.
@@ -11015,7 +11015,7 @@ TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
                                   {0x401010, "nd_fixture_359"},
                                   {0x401018, "nd_fixture_360"}});
   for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t xmm1_0, "
-                              "uint64_t r8, void *r9)\n",
+                              "uint64_t r8, uint32_t *r9)\n",
                               "nd_fixture_358(uint32_t rcx, uint64_t xmm1_0, "
                               "uint64_t r8, uint32_t *r9)\n",
                               "return nd_fixture_358(r8, xmm1_0, r8, r9);"})

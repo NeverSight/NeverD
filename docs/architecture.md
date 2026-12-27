@@ -19797,6 +19797,18 @@ says nothing of, keeps the slot a number, and so do pointers to different
 things, and an index made of it. A slot declared so says the same of one its
 value is stored in, `kMaxPointerMoves` slots on at most.
 
+A function tells its callers what it reads and writes where a parameter
+points (`ElementFact`) beside what it does with the parameter: how wide the
+numbers there are, whether it counts to any, whether one is a floating
+number, and what it does with words as wide as an address. A variable passed
+on to it is then what the parameter is there, by the same rules and through
+any number of functions, together with what the caller itself reads through
+it: where two of them read different widths it points to a record. A string,
+and what the caller's own code reads as an array of bytes, stays that. The
+first pass, which finds these facts, does not follow floating values. In a
+function that computes with such, it tells of numbers four or eight bytes
+wide only where a floating operation reads or makes one of them.
+
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes
