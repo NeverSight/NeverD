@@ -671,6 +671,156 @@ TEST(SymMBAHigherProduct, OptionalBasisIsPricedForBothBranches) {
   }
 }
 
+TEST(SymMBAHigherProduct, ChecksTheMixedResidualAtEveryPower) {
+  // The free slots are expanded independently by powerRow. Use both
+  // orientations, a missing column and two exterior factors. The wide
+  // periodic coefficients also exercise compression across limb edges.
+  for (unsigned W : {65u, 512u, 513u})
+    for (unsigned N : {3u, 6u, 8u})
+      for (bool Reverse : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << W << '/' << N << '/' << Reverse);
+        SymContext C;
+        auto X = C.mkVar("x", W), M = C.mkVar("m", W);
+        auto A = C.mkAnd(X, M), B = C.mkAnd(X, C.mkNot(M));
+        const auto P = Reverse ? B : A, Q = Reverse ? A : B;
+        const unsigned Outer = N == 6 ? 1 : 0, D = N + 2 * Outer;
+        llvm::APInt Pattern(W, 0);
+        for (unsigned I = 0; I < W; I += 2)
+          Pattern.setBit(I);
+        const auto U = Outer ? llvm::APInt(W, 1) : Pattern + 3;
+        const llvm::APInt V(W, 5);
+        const auto T = Outer ? -(U * (N - 1) + V) : Pattern.shl(1) + 7;
+        auto Row = powerRow(D, U, Outer + 1, Outer);
+        auto Right = powerRow(D, V, Outer, Outer + 1);
+        auto Mixed = powerRow(D, T, Outer + 1, Outer + 1);
+        for (unsigned I = 0; I <= D; ++I)
+          Row[I] += Right[I] + Mixed[I];
+        if (Outer)
+          ASSERT_TRUE(Row[Outer + 1].isZero());
+        auto Input = expandedPower(C, P, Q, Row);
+
+        // S^(n-2) * (S*(U*P+V*Q) + T*P*Q), with S=P+Q=X.
+        auto Linear =
+            C.mkAdd(C.mkMul(C.mkConst(U), P), C.mkMul(C.mkConst(V), Q));
+        auto Core = C.mkAdd(C.mkMul(X, Linear), C.mkMul({C.mkConst(T), P, Q}));
+        llvm::SmallVector<SymRef, 9> Parts(N - 2, X);
+        Parts.append(Outer, P);
+        Parts.append(Outer, Q);
+        Parts.push_back(Core);
+        auto Expected = C.mkMul(Parts);
+        auto Check = [&](SymRef Root, size_t Units) {
+          MBAOptions Options;
+          Options.VerifySamples = 0;
+          Options.MaxWork = Units;
+          detail::WorkBudget Budget(Units);
+          auto Status = detail::ProductFold::Partial;
+          auto Out =
+              detail::foldPartitionPowers(C, Root, Options, Budget, Status);
+          EXPECT_LE(Budget.used(), Units);
+          if (Out != Root) {
+            auto Expanded = C.substitute(
+                Out,
+                {{A.index(), A}, {B.index(), B}, {X.index(), C.mkAdd(A, B)}});
+            detail::WorkBudget Proof(1u << 20);
+            EXPECT_TRUE(
+                detail::proveArithmeticIdentity(C, Root, Expanded, Proof));
+          }
+          return Out;
+        };
+        EXPECT_EQ(Check(Input, 1), Input);
+        auto Out = Check(Input, W == 65 ? 512 : 128);
+        EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Expected));
+        auto Full = Check(Input, 65536);
+        EXPECT_LE(C.readabilityCost(Full), C.readabilityCost(Expected));
+
+        if (N == 8 && W > 65) {
+          // Both endpoints, both neighbours and the low limb of every
+          // coefficient are unchanged. An inner column still differs.
+          Row[4].flipBit(64);
+          auto Near = expandedPower(C, P, Q, Row);
+          auto Changed = Check(Near, 65536);
+          std::array<llvm::APInt, 2> Values{llvm::APInt(W, 3),
+                                            llvm::APInt(W, 1)};
+          ASSERT_NE(C.eval(Near, Values), C.eval(Expected, Values));
+          EXPECT_EQ(C.eval(Changed, Values), C.eval(Near, Values));
+        }
+      }
+}
+
+TEST(SymMBAHigherProduct, FoldsOneIndependentPowerInsideAProductRemainder) {
+  for (unsigned W : {65u, 257u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), G = C.mkVar("g", W);
+    auto Y = C.mkVar("y", W), H = C.mkVar("h", W);
+    auto A = C.mkAnd(X, G), B = C.mkAnd(X, C.mkNot(G));
+    auto P = C.mkAnd(Y, H), Q = C.mkAnd(Y, C.mkNot(H));
+    auto Check = [&](SymRef Root, size_t Units) {
+      MBAOptions Options;
+      Options.VerifySamples = 0;
+      Options.MaxWork = Units;
+      detail::WorkBudget Budget(Units);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldPartitionPowers(C, Root, Options, Budget, Status);
+      EXPECT_LE(Budget.used(), Units);
+      if (Out != Root) {
+        // Freeze both mask pairs. Their sources expand independently.
+        auto Expanded = C.substitute(Out, {{A.index(), A},
+                                           {B.index(), B},
+                                           {P.index(), P},
+                                           {Q.index(), Q},
+                                           {X.index(), C.mkAdd(A, B)},
+                                           {Y.index(), C.mkAdd(P, Q)}});
+        detail::WorkBudget Proof(1u << 20);
+        EXPECT_TRUE(detail::proveArithmeticIdentity(C, Root, Expanded, Proof));
+      }
+      return Out;
+    };
+
+    // A*X*(3*X^2 + 5*A*B) leaves the B^4 slot free for a live
+    // product whose last factor is the independent Y^2*(7*Y^2 + 13*P*Q).
+    auto Outer = powerRow(4, llvm::APInt(W, 3), 1);
+    auto Extra = powerRow(4, llvm::APInt(W, 5), 2, 1);
+    auto Inner = powerRow(4, llvm::APInt(W, 7));
+    auto Layer = powerRow(4, llvm::APInt(W, 13), 1, 1);
+    for (unsigned I = 0; I <= 4; ++I) {
+      Outer[I] += Extra[I];
+      Inner[I] += Layer[I];
+    }
+    auto Left = expandedPower(C, A, B, Outer);
+    auto Right = expandedPower(C, P, Q, Inner);
+    auto Join = [&](SymRef L, SymRef R) {
+      return C.mkAdd(L, C.mkMul({C.mkConst(W, 11), A, A, B, R}));
+    };
+    auto Root = Join(Left, Right);
+    auto ShortLeft = Check(Left, 65536), ShortRight = Check(Right, 65536);
+    ASSERT_NE(ShortLeft, Left);
+    ASSERT_NE(ShortRight, Right);
+    auto First = Join(ShortLeft, Right), Both = Join(ShortLeft, ShortRight);
+    ASSERT_LT(C.readabilityCost(Both), C.readabilityCost(First));
+    EXPECT_EQ(Check(Root, 1), Root);
+    EXPECT_EQ(Check(Root, 32), First);
+    EXPECT_EQ(Check(Root, 128), Both);
+    EXPECT_EQ(Check(Root, 65536), Both);
+
+    // A changed centre survives multiplication by all the exterior factors.
+    Inner[2].flipBit(W - 8);
+    auto Near = Join(Left, expandedPower(C, P, Q, Inner));
+    std::array<llvm::APInt, 4> Values{llvm::APInt(W, 3), llvm::APInt(W, 1),
+                                      llvm::APInt(W, 3), llvm::APInt(W, 1)};
+    ASSERT_NE(C.eval(Near, Values), C.eval(Root, Values));
+    auto Out = Check(Near, 128);
+    EXPECT_NE(Out, Near);
+    EXPECT_EQ(C.eval(Out, Values), C.eval(Near, Values));
+
+    // A child that would itself need a remainder must stay intact.
+    // Its own product contains a foldable Add, not an opaque variable.
+    auto Open = expandedPower(C, P, Q, powerRow(4, llvm::APInt(W, 7), 1));
+    auto Nested = C.mkAdd(Open, C.mkMul({P, P, Q, Left}));
+    EXPECT_EQ(Check(Join(Left, Nested), 65536), Join(ShortLeft, Nested));
+  }
+}
+
 TEST(SymMBAHigherProduct, CompressesSharedBooleanSwitchesWithinLimits) {
   SymContext C;
   std::array<SymRef, 6> Vars;
@@ -723,6 +873,326 @@ TEST(SymMBAHigherProduct, CompressesSharedBooleanSwitchesWithinLimits) {
   Refuse(C.mkOr(A, C.mkAdd(Vars[0], Vars[1])));
   Refuse(C.mkAnd(A, C.mkConst(64, 0x55)));
   Refuse(C.mkXor(A, C.mkVar("extra", 64)));
+}
+
+SymRef foldPowerRow(SymContext &C, SymRef Root, size_t Work) {
+  MBAOptions Opts;
+  Opts.MaxWork = Work;
+  Opts.VerifySamples = 0;
+  detail::WorkBudget Budget(Work);
+  auto Status = detail::ProductFold::Partial;
+  auto Out = detail::foldPartitionPowers(C, Root, Opts, Budget, Status);
+  EXPECT_LE(Budget.used(), Work);
+  return Out;
+}
+
+TEST(SymMBAHigherProduct, ChecksMissingCellsBesideImplicitUnits) {
+  for (unsigned W : {5u, 4097u, 32769u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), M = C.mkVar("m", W);
+    auto S = C.mkLShr(X, C.mkConst(W, 2));
+    auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+    // S^2 * (S * (4*A + 2*B) - 9*A*B). The middle prediction
+    // 3*4 + 3*2 + 2*(-9) wraps to zero, even in a packed word.
+    llvm::SmallVector<llvm::APInt, 5> Row;
+    for (unsigned K : {4u, 5u, 0u, 1u, 2u})
+      Row.emplace_back(W, K);
+    for (bool Changed : {false, true}) {
+      SCOPED_TRACE(Changed);
+      if (Changed)
+        Row[2].setBit(W - 3);
+      auto Root = expandedPower(C, A, B, Row);
+      auto Out = foldPowerRow(C, Root, 128);
+      if (!Changed)
+        EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Root));
+
+      // At A=1, B=2, the extra cell changes exactly the sign bit.
+      std::array<llvm::APInt, 2> V{llvm::APInt(W, 12), llvm::APInt(W, 1)};
+      auto Want = llvm::APInt(W, 54, false, true);
+      if (Changed)
+        Want.flipBit(W - 1);
+      EXPECT_EQ(C.eval(Root, V), Want);
+      EXPECT_EQ(C.eval(Out, V), Want);
+      if (W == 5) {
+        SymEvalPlan Plan(C, Out);
+        for (unsigned I = 0; I != 32; ++I)
+          for (unsigned J = 0; J != 32; ++J) {
+            unsigned T = I >> 2, L = T & J, H = T & ~J;
+            unsigned N = T * T * (T * (4 * L + 2 * H) - 9 * L * H);
+            if (Changed)
+              N += 4 * L * L * H * H;
+            ASSERT_EQ(Plan.evalU64({I, J}), N & 31);
+          }
+      }
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, BoundsShiftedMasksInsideAnIndependentPower) {
+  constexpr unsigned W = 257;
+  enum class Shape { And, Or, MaskedArm };
+  for (auto Form : {Shape::And, Shape::Or, Shape::MaskedArm}) {
+    SCOPED_TRACE(static_cast<unsigned>(Form));
+    SymContext C;
+    auto X = C.mkVar("x", W), G = C.mkVar("g", W), M = C.mkVar("m", W);
+    auto A = C.mkAnd(X, G), B = C.mkAnd(X, C.mkNot(G));
+    llvm::SmallVector<SymRef, 8> Inputs;
+    for (unsigned I = 0; I != 256; ++I)
+      Inputs.push_back(C.mkVar("p" + std::to_string(I), W));
+    auto Source = Form == Shape::Or ? C.mkOr(Inputs) : C.mkAnd(Inputs);
+    if (Form == Shape::MaskedArm)
+      Source = C.mkOr(Source, C.mkOne(W));
+    auto S = C.mkLShr(Source, C.mkConst(W, 2));
+    ASSERT_EQ(C.op(S), SymOp::LShr);
+    ASSERT_EQ(C.operand(S, 0), Source);
+    auto P = C.mkAnd(S, M), Q = C.mkAnd(S, C.mkNot(M));
+
+    // A*X^2 + A*B*(S^3 + 4*P*Q*S). Forming 4*S in isolation can
+    // clear the low bits of Source and copy the entire conjunction,
+    // including one hidden inside an OR with a discarded low bit.
+    auto Outer = expandedPower(C, A, B, powerRow(3, llvm::APInt(W, 1), 1));
+    auto Row = powerRow(3, llvm::APInt(W, 1));
+    Row[1] = Row[2] = 7;
+    auto Tail = C.mkMul({A, B, expandedPower(C, P, Q, Row)});
+    auto Root = C.mkAdd(Outer, Tail);
+    auto OuterOnly = C.mkAdd(C.mkMul({A, X, X}), Tail);
+    const auto First = C.numNodes();
+    auto Low = foldPowerRow(C, Root, 128);
+    for (size_t I = First; I < C.numNodes(); ++I)
+      EXPECT_LT(C.numOperands(SymRef(I)), Inputs.size());
+    EXPECT_LE(C.readabilityCost(Low), C.readabilityCost(OuterOnly));
+    auto High = foldPowerRow(C, Root, 65536);
+    EXPECT_LT(C.readabilityCost(High), C.readabilityCost(OuterOnly));
+
+    // Both pairs are (1,2): 9 + 2*(27 + 24).
+    llvm::SmallVector<llvm::APInt, 8> V(C.numVars(), llvm::APInt(W, 12));
+    V[C.varId(X)] = 3;
+    V[C.varId(G)] = V[C.varId(M)] = 1;
+    for (auto E : {Root, Low, High})
+      EXPECT_EQ(C.eval(E, V), llvm::APInt(W, 111));
+  }
+}
+
+TEST(SymMBAHigherProduct, ProvesMaskedAliasesButKeepsAnUnequalEndFactor) {
+  for (unsigned W : {65u, 513u})
+    for (bool Reverse : {false, true})
+      for (bool Flat : {false, true})
+        for (bool Near : {false, true}) {
+          SCOPED_TRACE(::testing::Message()
+                       << W << '/' << Reverse << '/' << Flat << '/' << Near);
+          SymContext C;
+          auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+          auto U = C.mkVar("u", W), V = C.mkVar("v", W), G = C.mkVar("g", W);
+          auto Maj = [&](SymRef I, SymRef J, SymRef K) {
+            return C.mkOr({C.mkAnd(I, J), C.mkAnd(J, K), C.mkAnd(I, K)});
+          };
+          auto P = Maj(X, Y, Z), Q = Maj(Y, Z, U);
+          auto S = C.mkOr(C.mkAnd(V, P), C.mkAnd(V, Q));
+          auto R = C.mkOr(P, Q);
+          auto T =
+              Flat ? C.mkAnd(V, R) : C.mkNot(C.mkOr(C.mkNot(V), C.mkNot(R)));
+          auto M = Reverse ? C.mkNot(G) : G;
+          // Intern the outlier and both alternate spellings first. Neither
+          // the first two factor IDs nor operand zero identify the basis.
+          auto D = C.mkAnd(C.mkNot(T), M);
+          auto AA = C.mkAnd(T, M), BB = C.mkAnd(T, C.mkNot(M));
+          auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+          ASSERT_NE(A, AA);
+          ASSERT_NE(B, BB);
+          if (Flat)
+            ASSERT_GT(C.numOperands(AA), 2u);
+          // Each bit in the low limb is a different six-input assignment.
+          std::array<llvm::APInt, 6> Plane{
+              llvm::APInt(W, 0xaaaaaaaaaaaaaaaaULL),
+              llvm::APInt(W, 0xccccccccccccccccULL),
+              llvm::APInt(W, 0xf0f0f0f0f0f0f0f0ULL),
+              llvm::APInt(W, 0xff00ff00ff00ff00ULL),
+              llvm::APInt(W, 0xffff0000ffff0000ULL),
+              llvm::APInt(W, 0xffffffff00000000ULL)};
+          ASSERT_EQ(C.eval(A, Plane), C.eval(AA, Plane));
+          ASSERT_EQ(C.eval(B, Plane), C.eval(BB, Plane));
+          ASSERT_NE(C.eval(D, Plane), C.eval(A, Plane));
+
+          auto K = C.mkConst(W, 3), L = C.mkConst(W, 12);
+          auto Input = C.mkAdd(
+              {C.mkMul({K, A, A, A, Near ? D : AA}), C.mkMul({L, A, A, AA, B}),
+               C.mkMul({C.mkConst(W, 18), A, AA, B, B}),
+               C.mkMul({L, A, B, B, BB}), C.mkMul({K, B, B, B, BB})});
+          auto Whole = C.mkMul({K, S, S, S, S});
+          auto Check = [&](size_t Limit) {
+            MBAOptions Options;
+            Options.VerifySamples = 0;
+            Options.MaxWork = Limit;
+            detail::WorkBudget Budget(Limit);
+            auto Status = detail::ProductFold::Partial;
+            auto Out =
+                detail::foldPartitionPowers(C, Input, Options, Budget, Status);
+            EXPECT_LE(Budget.used(), Limit);
+            return Out;
+          };
+          EXPECT_EQ(Check(1), Input);
+          // Isolate the algebraic fold from optional finite-budget resynthesis.
+          auto Out = Check(MBAOptions::UnlimitedWork);
+          EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Input));
+          if (!Near)
+            EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Whole));
+          auto Sum = C.mkAdd(A, B);
+          auto Expand = [&](SymRef E) {
+            return C.substitute(E, {{A.index(), A},
+                                    {B.index(), B},
+                                    {D.index(), D},
+                                    {AA.index(), A},
+                                    {BB.index(), B},
+                                    {S.index(), Sum},
+                                    {T.index(), Sum}});
+          };
+          detail::WorkBudget Proof(1u << 20);
+          EXPECT_TRUE(detail::proveArithmeticIdentity(C, Expand(Input),
+                                                      Expand(Out), Proof));
+          const auto Ones = llvm::APInt::getAllOnes(W);
+          Plane.fill(Ones);
+          if (Reverse)
+            Plane.back() = 0;
+          auto Bounded = Check(65536);
+          EXPECT_LT(C.readabilityCost(Bounded), C.readabilityCost(Input));
+          EXPECT_EQ(C.eval(Bounded, Plane), C.eval(Input, Plane));
+          if (Near)
+            EXPECT_NE(C.eval(Bounded, Plane), C.eval(Whole, Plane));
+        }
+}
+
+TEST(SymMBAHigherProduct, ProvesPolarizedPairsBeforeClosingAPowerRow) {
+  enum Shape {
+    Same,
+    Opposite,
+    Different,
+    Even,
+    BadCube,
+    Arithmetic,
+    Tail,
+    Tree
+  };
+  for (auto Form :
+       {Same, Opposite, Different, Even, BadCube, Arithmetic, Tail, Tree}) {
+    SCOPED_TRACE(int(Form));
+    SymContext C;
+    std::array<SymRef, 8> V;
+    for (unsigned I = 0; I < V.size(); ++I)
+      V[I] = C.mkVar("v" + std::to_string(I), 64);
+    const unsigned N = Form == Opposite ? 5 : Form == Even ? 4 : 3;
+    auto Arm = [&](unsigned Signs, bool Gated) {
+      llvm::SmallVector<SymRef, 5> L;
+      for (unsigned I = 0; I < N; ++I) {
+        auto X = Form == Different && Gated && I == 1 ? V[4] : V[I];
+        if (Form == Arithmetic && I == 2)
+          X = C.mkAdd(X, V[4]);
+        L.push_back(Signs & (1u << I) ? C.mkNot(X) : X);
+      }
+      auto P = C.mkXor(L);
+      if (Form == BadCube && Gated)
+        L[1] = C.mkNot(L[1]);
+      return C.mkAnd(P, C.mkNot(C.mkAnd(L)));
+    };
+    auto Pair = [&](unsigned Signs) {
+      auto A = Arm(Signs, false);
+      auto B = Arm(Signs ^ (Form == Same ? 3u : 1u), true);
+      return C.mkXor(A, C.mkAnd(C.mkNot(V[N]), B));
+    };
+    auto S = Pair(1);
+    if (Form == Tail)
+      S = C.mkXor(S, C.mkAnd(V[6], C.mkXor(V[2], V[4])));
+    if (Form == Tree) {
+      std::array<SymRef, 8> T;
+      for (unsigned I = 0; I < T.size(); ++I)
+        T[I] = Pair(I);
+      for (unsigned K = 4, J = 4; K; K /= 2, ++J)
+        for (unsigned I = 0; I < K; ++I)
+          T[I] = C.mkXor(T[2 * I], C.mkAnd(V[J], T[2 * I + 1]));
+      S = T[0];
+    }
+
+    auto A = C.mkAnd(S, V[7]), B = C.mkAnd(S, C.mkNot(V[7]));
+    auto Input = expandedPower(C, A, B, powerRow(3, llvm::APInt(64, 1)));
+    auto Run = [&](size_t Limit, bool Closed) {
+      MBAOptions Opts;
+      Opts.MaxWork = Limit;
+      Opts.VerifySamples = 0;
+      detail::WorkBudget Budget(Limit);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldPartitionPowers(C, Input, Opts, Budget, Status);
+      EXPECT_EQ(Status, Closed ? detail::ProductFold::Complete
+                               : detail::ProductFold::Partial);
+      EXPECT_FALSE(Budget.exhausted());
+      EXPECT_LT(Budget.used(), Limit);
+      return std::pair{Out, Budget.used()};
+    };
+    EXPECT_EQ(Run(1, false).first, Input);
+    // Isolate the price of the cubic fold, then exercise the local reader
+    // rather than the larger full-column search, even on the small words.
+    auto [Cube, Work] = Run(MBAOptions::UnlimitedWork, false);
+    ASSERT_EQ(Cube, C.mkMul({S, S, S}));
+    const auto Limit =
+        Form == Tree ? 512u : Work + 2 * C.readabilityCost(S) - 1;
+    const bool Closed = Form == Same || Form == Opposite || Form == Tree;
+    auto [Out, Used] = Run(Limit, Closed);
+    EXPECT_GT(Used, Work);
+    if (Closed || Form == Tail)
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Cube));
+    else
+      EXPECT_EQ(Out, Cube);
+
+    // Check every Boolean assignment separately: cubing packed columns
+    // would mix adjacent assignments through arithmetic carries.
+    SymEvalPlan Before(C, Input), After(C, Out);
+    for (unsigned Pattern = 0; Pattern < 256; ++Pattern) {
+      std::array<uint64_t, 8> Values;
+      for (unsigned I = 0; I < Values.size(); ++I)
+        Values[I] = uint64_t{0} - ((Pattern >> I) & 1u);
+      EXPECT_EQ(After.evalU64(Values), Before.evalU64(Values)) << Pattern;
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, KeepsCommonPowersOnMaskedShifts) {
+  for (unsigned W : {32u, 257u}) {
+    for (unsigned Mode : {0u, 1u, 2u}) {
+      SCOPED_TRACE(W);
+      SCOPED_TRACE(Mode);
+      SymContext C;
+      auto M = C.mkVar("m", W);
+      llvm::SmallVector<SymRef, 8> Inputs;
+      for (unsigned I = 0; I != 256; ++I)
+        Inputs.push_back(C.mkVar("v" + std::to_string(I), W));
+      auto X = C.mkAnd(Inputs);
+      auto S = C.mkLShr(X, C.mkConst(W, Mode == 1 ? W - 1 : 2));
+      auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+      auto K = llvm::APInt::getSignMask(W);
+      llvm::SmallVector<llvm::APInt, 4> Row;
+      for (unsigned V : {0u, 4u, 4u, 0u})
+        Row.emplace_back(W, V);
+      if (Mode == 1)
+        Row = {K, llvm::APInt(W, 0), llvm::APInt(W, 0), K};
+      else if (Mode == 2)
+        Row = {llvm::APInt(W, 4), llvm::APInt(W, 5), llvm::APInt(W, 0),
+               llvm::APInt(W, 2)};
+      auto Input = expandedPower(C, A, B, Row);
+      auto First = C.numNodes();
+      auto Result = foldPowerRow(C, Input, 128);
+      if (!Mode)
+        EXPECT_EQ(Result, C.mkMul({C.mkConst(W, 4), A, B, S}));
+      if (Mode == 1)
+        EXPECT_EQ(Result, C.mkMul({C.mkConst(K), S, S, S}));
+      for (size_t I = First; I < C.numNodes(); ++I)
+        EXPECT_LT(C.numOperands(SymRef(I)), Inputs.size());
+      llvm::SmallVector<llvm::APInt, 8> Args(
+          C.numVars(), Mode == 1 ? K : llvm::APInt(W, 12));
+      Args[C.varId(M)] = 1;
+      const auto Want = Mode == 1 ? K : llvm::APInt(W, Mode == 0 ? 24 : 30);
+      EXPECT_EQ(C.eval(Input, Args), Want);
+      EXPECT_EQ(C.eval(Result, Args), Want);
+    }
+  }
 }
 
 TEST(SymMBAHigherProduct, ProvesTheChosenSplitWithOriginalColumns) {
@@ -940,6 +1410,28 @@ TEST(SymMBAHigherProduct, PricesTheWideEmissionBeforeChoosingTheFullSplit) {
     EXPECT_EQ(Out, Want);
     EXPECT_LT(Work.used(), Allowance);
   }
+}
+
+TEST(SymMBAHigherProduct, KeepsPendingWindowsInTheDeepWalk) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), M = C.mkVar("m", W);
+  auto Right = C.mkLShr(X, C.mkConst(W, 33));
+  auto S = C.mkLShr(Right, C.mkConst(W, 32));
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  auto Input = expandedPower(C, A, B, powerRow(3, llvm::APInt(W, 1)));
+  MBAOptions Options;
+  Options.VerifySamples = 0;
+  Options.MaxWork = 65536;
+  EXPECT_EQ(simplifyMBADeep(C, Input, Options).Expr, C.mkZero(W));
+
+  auto Count = C.mkAnd(X, C.mkConst(W, 3));
+  auto First = C.numCachedReadabilityNodes();
+  detail::WorkBudget Limited(3);
+  size_t Storage = 0;
+  EXPECT_EQ(detail::refineWordInput(C, Count, Limited, Storage), Count);
+  EXPECT_EQ(C.numCachedReadabilityNodes(), First);
+  EXPECT_LE(Limited.used(), 3u);
 }
 
 TEST(SymMBAHigherProduct, ChecksRemainingWorkAfterReadingAView) {
