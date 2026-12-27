@@ -6824,6 +6824,7 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
   // definition clears before its own: clear them once instead of copying.
   PrintedIntegerTypes.clear();
   UnsignedCarrierTexts.clear();
+  WiderMemberTexts.clear();
   parallelForEachWeighted(Weight, [&](auto Claim, size_t Total) {
     // The unit's declarations are written: each definition reads only what
     // they prepared and resets the rest, so a copy of this writer prints it

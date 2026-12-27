@@ -1,0 +1,123 @@
+//===- HighCMemberValueTests.cpp - The value a member's text has ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// A load prints as the member of a described record only where C reads the
+// same value there: every byte the load has, extended as the machine extends
+// it.  Each kernel is compiled with debug information, decompiled to HighC and
+// run on the host against its own C.
+//
+//===----------------------------------------------------------------------===//
+
+#include "HighCHostExecution.h"
+
+class HighCMemberValues : public HighCHostExecutionTest {
+protected:
+  const std::vector<std::string> Flags = {"-target", "x86_64-linux-gnu", "-g"};
+};
+
+// A compiler copies a record of two halves as one word.  No member is as wide,
+// and the first one is only half of it.
+TEST_F(HighCMemberValues, AWordOfTwoMembersIsNotTheFirst) {
+  expectHighCRunsLikeSource(Flags, R"C(
+struct Floats { float X, Y; };
+struct Ints { int A, B; };
+struct Both { int Tag; struct Ints Middle; struct Floats Last; };
+__attribute__((noinline)) void copyFloats(struct Floats *To,
+                                          const struct Floats *From) {
+  *To = *From;
+}
+__attribute__((noinline)) void copyInts(struct Ints *To,
+                                        const struct Ints *From) {
+  *To = *From;
+}
+__attribute__((noinline)) void copyParts(struct Both *To,
+                                         const struct Both *From) {
+  To->Last = From->Last;
+  To->Middle = From->Middle;
+}
+int copies(int N) {
+  struct Floats F = {N, N * 3}, G;
+  struct Ints I = {N * 5, N ^ 0x5A5A5A5A}, J;
+  struct Both B = {1, {N + 7, N - 7}, {N * 2, N * 4}}, C;
+  copyFloats(&G, &F);
+  copyInts(&J, &I);
+  copyParts(&C, &B);
+  return (int)G.X + (int)G.Y * 3 + J.A * 5 + J.B * 7 + C.Middle.A * 11 +
+         C.Middle.B * 13 + (int)C.Last.X * 17 + (int)C.Last.Y * 19;
+}
+)C",
+                            "copies",
+                            {"copies", "copyFloats", "copyInts", "copyParts"},
+                            {0, 1, -3, 77, 1000, -12345});
+}
+
+// Part of a wider member is the member converted, never the whole of it.
+TEST_F(HighCMemberValues, ANarrowerReadConvertsTheMember) {
+  expectHighCRunsLikeSource(Flags, R"C(
+struct Wide { long long Size; unsigned long long Mask; int Count; };
+__attribute__((noinline)) int low(const struct Wide *W) {
+  int S = (int)W->Size;
+  return S > 100 ? S * 3 : W->Count;
+}
+__attribute__((noinline)) void parts(const struct Wide *W, long long *To) {
+  To[0] = (unsigned)W->Size;
+  To[1] = (int)W->Mask;
+  To[2] = (unsigned char)W->Count;
+  To[3] = (short)W->Size;
+}
+int narrower(int N) {
+  struct Wide W = {(long long)N * 0x100000001LL, ~(unsigned long long)N, N};
+  long long To[4];
+  parts(&W, To);
+  long long Sum = To[0] + To[1] * 3 + To[2] * 5 + To[3] * 7;
+  return low(&W) + (int)Sum + (int)(Sum >> 32) * 11;
+}
+)C",
+                            "narrower", {"narrower", "low", "parts"},
+                            {0, 1, -3, 101, 0x8080, -12345});
+}
+
+// C extends a member as its type says.  Where the machine extends it the other
+// way, the text converts it first.
+TEST_F(HighCMemberValues, AMemberKeepsTheExtensionItsLoadHas) {
+  expectHighCRunsLikeSource(Flags, R"C(
+struct Fields {
+  unsigned Bits; int Kind; short S; unsigned short U; signed char C;
+  unsigned char B; float F;
+};
+__attribute__((noinline)) unsigned long long scaled(const struct Fields *F,
+                                                    unsigned long long N) {
+  unsigned long long V = (unsigned)F->Kind;
+  return V * N + (V >> 3);
+}
+__attribute__((noinline)) long long signedBits(const struct Fields *F,
+                                               long long N) {
+  long long V = (int)F->Bits;
+  return V < N ? V * 3 : N;
+}
+__attribute__((noinline)) void extended(const struct Fields *F, long long *To) {
+  To[0] = (unsigned)F->Kind;
+  To[1] = (int)F->Bits;
+  To[2] = (unsigned short)F->S;
+  To[3] = (short)F->U;
+  To[4] = (unsigned char)F->C;
+  To[5] = (signed char)F->B;
+  To[6] = F->Kind;
+  To[7] = F->Bits;
+}
+int extensions(int N) {
+  struct Fields F = {N, N, N, N, N, N, N};
+  long long To[8], Sum = scaled(&F, 5) + signedBits(&F, N * 7LL);
+  extended(&F, To);
+  for (int I = 0; I != 8; ++I)
+    Sum = Sum * 31 + To[I];
+  return (int)Sum ^ (int)(Sum >> 32);
+}
+)C",
+                            "extensions",
+                            {"extensions", "scaled", "signedBits", "extended"},
+                            {0, 1, -3, 200, 0x8765, -12345, -2147483647});
+}

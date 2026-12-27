@@ -910,6 +910,60 @@ extern "C" __declspec(dllexport) void openOwner(Owner *O) {
   EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
 }
 
+TEST_F(COFFFunctionListingTest, AFixedAddressNeedsNoAlignmentCheck) {
+  // An aligned instruction faults on an unaligned address, which the C checks
+  // for.  A linked image fixes its objects' addresses up to whole pages, so
+  // an operand at one is aligned or faults every time; where the linker still
+  // places the section, the check stays.  A call that only decides about such
+  // a check runs all the same.
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the x64 PE fixture requires cross-target clang";
+  if (!exec("lld-link", {"--version"}).ok())
+    GTEST_SKIP() << "lld-link is unavailable";
+  const fs::path Source = tmpFile("fixed-alignment.c");
+  std::ofstream(Source) << R"(
+#define LOAD(At) __asm__ volatile("movdqa %0, %%xmm1" : : "m"(At) : "xmm1")
+_Alignas(16) const int Table[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+__declspec(noinline) int next(int V) {
+  static volatile int Last;
+  return Last += V;
+}
+__declspec(dllexport) void aligned(void) { LOAD(Table[4]); }
+__declspec(dllexport) void decided(int V) {
+  if (next(V))
+    LOAD(Table);
+}
+__declspec(dllexport) void faults(void) { LOAD(Table[1]); }
+__declspec(dllexport) void given(const int *At) { LOAD(*At); }
+)";
+  const fs::path Object = tmpFile("fixed-alignment.obj"),
+                 DLL = tmpFile("fixed-alignment.dll");
+  const auto Compiled = exec(
+      NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc", "-g", "-gcodeview",
+                          "-O2", "-c", Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+  const auto Linked =
+      exec("lld-link", {"/dll", "/noentry", "/nodefaultlib", "/machine:x64",
+                        "/debug", "/out:" + DLL.string(), Object.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  const auto body = [&](const fs::path &Input, const std::string &Function) {
+    const auto One =
+        exec(ndBin(), {"decompile", "--func", Function, Input.string()});
+    EXPECT_TRUE(One.ok()) << One.err;
+    const size_t At = One.out.find(" " + Function + "(");
+    EXPECT_NE(At, std::string::npos) << One.out;
+    return At == std::string::npos ? One.out : One.out.substr(At);
+  };
+  const std::string Check = "__builtin_trap()";
+  EXPECT_EQ(body(DLL, "aligned").find(Check), std::string::npos);
+  EXPECT_NE(body(DLL, "faults").find(Check), std::string::npos);
+  EXPECT_NE(body(DLL, "given").find(Check), std::string::npos);
+  EXPECT_NE(body(Object, "decided").find(Check), std::string::npos);
+  const std::string Decided = body(DLL, "decided");
+  EXPECT_EQ(Decided.find(Check), std::string::npos) << Decided;
+  EXPECT_NE(Decided.find("next("), std::string::npos) << Decided;
+}
+
 TEST_F(COFFFunctionListingTest, APDBClassPointerReturnIsAPointer) {
   // CodeView gives a function that returns a class through a hidden pointer
   // the class itself as its return type, with the returns-UDT option. A

@@ -1016,6 +1016,15 @@ public:
   std::optional<std::string> loadedMemberAccess(const HighExpr &Load) const;
   /// The type of the member loadedMemberAccess names.
   TypeRef loadedMemberType(const HighExpr &Load) const;
+  /// The integer member that starts where \p Load, a narrower integer, does
+  /// and whose low bytes it therefore reads.
+  std::optional<std::string> widerMemberRead(const HighExpr &Load) const;
+  /// Whether the text of a member of the type \p Member, read by \p Read,
+  /// has the value of \p Value, integer views of \p Read, wherever C wants an
+  /// integer as wide: no view narrows it, and each widens it as C converts
+  /// the member.
+  static bool readsAsDeclared(const HighExpr &Value, const HighExpr &Read,
+                              const TypeRef &Member);
   /// The union alternative of floating type \p Float that holds the bits
   /// the code reads by \p Bits, an ordinary load, or writes to \p Addr, as
   /// `v->d` holds those of `v->i`; none where no such alternative of that
@@ -1041,6 +1050,10 @@ public:
   void collectBitFieldStatements(const HighFunc &Function);
   std::map<const HighStmt *, std::string> BitFieldStatements;
   std::optional<std::string> typedMemberAddress(const HighExpr &Addr) const;
+  /// The type of the member of \p Record that \p Text, as typedMemberAccess
+  /// spells one, names at \p Offset, or null.
+  TypeRef memberNamedAt(const TypeRef &Record, llvm::StringRef Text,
+                        uint64_t Offset) const;
   TypeRef typedMemberType(const HighExpr &Addr, uint16_t AccessSize = 0,
                           NdAccessClass Class = NdAccessClass::Unknown) const;
   /// The function type of the typed member an indirect call's \p Callee
@@ -1202,6 +1215,9 @@ public:
   /// (`(int32_t)(int8_t)v` is not `v`).
   const HighExpr *sameWidthVariable(const HighExpr &E) const;
   const HighExpr *forwardedExpr(const HighExpr *E) const;
+  /// The value the variable \p E stands for where it prints as a read of
+  /// memory (printedForwardedVar); null for any other expression.
+  const HighExpr *forwardedRead(const HighExpr &E) const;
   /// A width-preserving view or arithmetic identity can name the original
   /// comparison operand. All other operations retain their result.
   const HighExpr *comparisonOperand(const HighExpr &E) const;
@@ -1533,6 +1549,9 @@ public:
   /// Whether the ABI or the projected frame layout proves the alignment
   /// precondition \p Call without observing a C object's address.
   bool frameStorageAlignmentHolds(const HighExpr &Call);
+  /// Whether the alignment precondition \p Call tests a fixed address of a
+  /// linked image that is aligned there, and so wherever the image is loaded.
+  bool imageAddressAlignmentHolds(const HighExpr &Call) const;
   /// The va_start forwarder \p Func is, as C prints it (`T f(named, ...)`):
   /// none where a source or debug signature declares its parameters.
   const HighFunc::VaStartForwarder *
@@ -1797,6 +1816,9 @@ public:
   /// See signedCarrierResult: the carrier text and its precedence.
   std::unordered_map<const HighExpr *, std::pair<std::string, int>>
       UnsignedCarrierTexts;
+  /// Loads printed as a conversion of a wider member (widerMemberRead): the
+  /// member's text, for a consumer that converts it otherwise.
+  std::unordered_map<const HighExpr *, std::string> WiderMemberTexts;
   CEmitterOptions Opts;
   std::optional<va_t> sourceBodyOrigin(const HighFunc &Function) const {
     if (!Opts.SourceBodyOrigins || Function.Entry)

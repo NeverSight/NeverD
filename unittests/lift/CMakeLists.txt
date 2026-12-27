@@ -657,6 +657,7 @@ add_neverd_unittest(NeverDLiftTests
   core/IntegerCallArgumentsTests.cpp
   core/HighCIntegerWidthTests.cpp
   core/HighCDemandedBytesTests.cpp
+  core/HighCMemberValueTests.cpp
   core/CSourceDefinitionTests.cpp
   core/CStringCommentTests.cpp
   core/CSourcePresentationTests.cpp
@@ -686,6 +687,7 @@ add_neverd_unittest(NeverDLiftTests
   format/ELFObjectBranchRelocationTests.cpp
   format/ELFObjectDebugInfoTests.cpp
   format/COFFFunctionListingTests.cpp
+  format/PDBTypeTests.cpp
   format/RegistrationFunctionSelectionTests.cpp
   format/MachOLLVMNameBoundaryTests.cpp
   format/COFFImportStorageBoundaryTests.cpp

@@ -788,6 +788,32 @@ bool declaresLocal(const std::string &Source, const std::string &Name) {
                                               Name + "(\\[[0-9]+\\])?;"));
 }
 
+TEST(NdTypeDisplayPaths, AnEmptyBaseHidesNoMember) {
+  // An empty base takes one byte where the first member starts, as a
+  // container's allocator does before the pointers it holds.  An access that
+  // byte cannot hold is the member's.
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Values = NdType::makeNamedRecord("VALUES_LIKE", 16);
+  Values->FieldDisplayNames = {"Head", "Count"};
+  Values->FieldDisplayOffsets = {0, 8};
+  Values->FieldDisplayTypes = {Pointer, NdType::makeInt(8, false)};
+  auto Holder = NdType::makeNamedRecord("HOLDER_LIKE", 16);
+  Holder->FieldDisplayNames = {"Allocator", "Values"};
+  Holder->FieldDisplayOffsets = {0, 0};
+  Holder->FieldDisplayTypes = {NdType::makeNamedRecord("EMPTY_LIKE", 1),
+                               Values};
+  auto Tree = NdType::makeNamedRecord("TREE_LIKE", 24);
+  Tree->FieldDisplayNames = {"Kind", "Items"};
+  Tree->FieldDisplayOffsets = {0, 8};
+  Tree->FieldDisplayTypes = {NdType::makeInt(8), Holder};
+  EXPECT_EQ(Tree->displayFieldPathAt(8, 8), "Items.Values.Head");
+  EXPECT_EQ(Tree->displayFieldTypeAt(8, 8), Pointer);
+  EXPECT_EQ(Tree->displayFieldPathAt(16, 8), "Items.Values.Count");
+  // Two records that both hold the access stay raw.
+  Holder->FieldDisplayTypes[0] = Values;
+  EXPECT_EQ(Tree->displayFieldPathAt(8, 8), std::nullopt);
+}
+
 TEST(NdTypeDisplayPaths, FlexibleArrayMembersHoldTheirElements) {
   // libgcc's fde_vector ends in `const fde *array[]`, an array of no stated
   // length: an access at or past its start reads an element, which a store
@@ -43602,7 +43628,7 @@ TEST(LLVMCPointerAddresses, LeftoverEaxNarrowStoreThenWideCopyTakesCallResult) {
   EXPECT_EQ(PeriodCalls, 1u) << Source;
 }
 
-TEST(LLVMCPointerAddresses, DistantArgListCopyOfNarrowCallPrintsTypes) {
+TEST(LLVMCPointerAddresses, DistantArgListCopyKeepsANarrowStoreNarrow) {
   auto ArgTy = NdType::makeNamedRecord("ArgList", 16);
   ArgTy->FieldDisplayNames = {"types_", "values_"};
   ArgTy->FieldDisplayOffsets = {0, 8};
@@ -43722,9 +43748,11 @@ TEST(LLVMCPointerAddresses, DistantArgListCopyOfNarrowCallPrintsTypes) {
       LLVMCEmitter().emit(Module, OS, Options, &Dbg, nullptr, Function));
   OS.flush();
   const std::string Body = sourceFunctionDefinition(Source, "adjustment_level");
-  EXPECT_NE(Body.find("var_m50.types_"), std::string::npos) << Source;
-  EXPECT_EQ(Body.find("var_m50 = var_mC8"), std::string::npos) << Source;
-  EXPECT_EQ(Body.find("var_mC8.types_"), std::string::npos) << Source;
+  // The store writes four of the member's eight bytes, and the copy takes the
+  // record with whatever the rest of it holds.
+  EXPECT_NE(Body.find("*(uint32_t *)&var_mC8 = "), std::string::npos) << Source;
+  EXPECT_NE(Body.find("var_m50 = var_mC8"), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("types_ ="), std::string::npos) << Source;
   unsigned Calls = 0;
   for (size_t At = 0;
        (At = Body.find("GetAdjustmentLevel(", At)) != std::string::npos;

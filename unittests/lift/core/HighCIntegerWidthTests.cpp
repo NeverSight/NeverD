@@ -1166,7 +1166,7 @@ TEST(HighCIntegerWidths, ArithmeticRightShiftRestoresTypeBeforeComparison) {
 TEST(HighCIntegerWidths, GuardInsideImageBackingKeepsItsAddressResidue) {
   // Naming a captured import can leave only its alignment precondition.
   // Its address is still part of the backing even without a typed load
-  // at the guarded address.
+  // at the guarded address, whose residue decides the check.
   constexpr va_t Base = 0x140002000;
   BinaryImage Image;
   Image.Arch = Arch::X64;
@@ -1200,13 +1200,13 @@ TEST(HighCIntegerWidths, GuardInsideImageBackingKeepsItsAddressResidue) {
       "require_aligned", 0,
       {HighExpr::makeConst(Base + 16, 8,
                            ConstantAddressProvenance::DataAddress),
-       HighExpr::makeConst(8, 8)});
+       HighExpr::makeConst(32, 8)});
   Guard.CallExpr->IntrinsicId = Intrinsic::RequireAligned;
   F.Body.push_back(std::move(Guard));
   returnValue(F, HighExpr::makeConst(Base + 8, 8,
                                      ConstantAddressProvenance::DataAddress));
   const auto Source = emitFunctions({F}, &Image);
-  EXPECT_NE(Source.find("_Alignas(8) unsigned char entries[24]"),
+  EXPECT_NE(Source.find("_Alignas(32) unsigned char entries[24]"),
             std::string::npos)
       << Source;
   EXPECT_NE(Source.find("entries[16]"), std::string::npos) << Source;

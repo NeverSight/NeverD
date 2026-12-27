@@ -1297,6 +1297,12 @@ const HighExpr &HighCWriter::lowBytesSource(const HighExpr &E,
                                             uint16_t Width) const {
   const HighExpr *Cur = &E;
   for (unsigned Peel = 0; Peel < limits::kMaxIntegerViewUnwrapDepth; ++Peel) {
+    if (const HighExpr *Read = forwardedRead(*Cur);
+        Read && isPlainInteger(Read->Type) && isPlainInteger(Cur->Type) &&
+        Read->Type->Size == Cur->Type->Size && Read->Type->Size >= Width) {
+      Cur = Read;
+      continue;
+    }
     const bool Extension =
         Cur->Kind == ExprKind::UnaryOp &&
         (Cur->Op == NdOp::INT_ZEXT || Cur->Op == NdOp::INT_SEXT);
@@ -1392,6 +1398,9 @@ std::string HighCWriter::integerView(const HighExpr &E, const TypeRef &To,
   if (const auto Printed = printedIntegerType(*Source);
       Printed && Printed->first == Width && Printed->second == Signed)
     return Text;
+  if (const auto Wider = WiderMemberTexts.find(Source);
+      Wider != WiderMemberTexts.end() && Width <= Source->Type->Size)
+    return "(" + typeToC(To) + ")" + castOperandText(Wider->second);
   // The unsigned carrier under a signed result has the same low bytes.
   if (Source->Type && Width <= Source->Type->Size)
     if (auto Carrier = unsignedCarrierText(*Source, ParentPrec)) {
@@ -4917,7 +4926,12 @@ TypeRef HighCWriter::printedPointerType(const HighExpr &Value) const {
   // (`def.opaque`), which the storage's record view reads once the storage
   // replaces the slot.
   if (Value.Kind == ExprKind::Load && !Value.Operands.empty() &&
-      Value.Operands[0] && Value.Type)
+      Value.Operands[0] && Value.Type) {
+    // A scalar member of the frame's record prints as the integer it is
+    // declared, whatever record a call's parameter says lies there.
+    if (Value.Type->Kind != NdTypeKind::Ptr &&
+        frameRecordMember(*Value.Operands[0], Value.Type))
+      return nullptr;
     if (const auto Disp = frameDisplacement(*Value.Operands[0]))
       for (const auto *Slots : {&FrameSlots, &FrameStorageSlots}) {
         auto Holder = Slots->upper_bound(*Disp);
@@ -4943,6 +4957,7 @@ TypeRef HighCWriter::printedPointerType(const HighExpr &Value) const {
             Member && Member->Kind == NdTypeKind::Ptr)
           return Member;
       }
+  }
   if (Value.Kind != ExprKind::Load || Value.Operands.empty() ||
       !Value.Operands[0] || !Value.Type)
     return nullptr;
@@ -6613,61 +6628,18 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
           Inner->Kind != ExprKind::Load && typedMemberAccess(*Inner))
         if (const auto Peeled = typedPointerOffset(*Inner))
           if (const TypeRef Record = declaredRecordPointee(*Peeled->first)) {
-            const std::string Wanted = typeToC(Expected->Pointee);
-            TypeRef Outermost;
-            bool Matches = false, Unspelled = false;
-            TypeRef Level = Record;
-            uint64_t Offset = Peeled->second;
-            for (unsigned Depth = 0;
-                 Level && Depth < limits::kMaxIntegerViewUnwrapDepth &&
-                 !Matches;
-                 ++Depth) {
-              if (Dbg)
-                Dbg->completeType(Level);
-              TypeRef Next;
-              uint64_t NextOffset = 0;
-              for (size_t K = 0; K < Level->FieldDisplayOffsets.size() &&
-                                 K < Level->FieldDisplayTypes.size();
-                   ++K) {
-                const TypeRef &Member = Level->FieldDisplayTypes[K];
-                const uint64_t Start = Level->FieldDisplayOffsets[K];
-                if (!Member || Start > Offset || Offset >= Start + Member->Size)
-                  continue;
-                if (Start == Offset) {
-                  // A member C cannot spell, as an untagged record the debug
-                  // information gives no layout, is no type the text has.
-                  if (!hasCSpelling(Member)) {
-                    Unspelled = true;
-                    continue;
-                  }
-                  if (!Outermost)
-                    Outermost = Member;
-                  if (typeToC(Member) == Wanted)
-                    Matches = true;
-                }
-                if (Member->Kind == NdTypeKind::Struct && !Next) {
-                  Next = Member;
-                  NextOffset = Offset - Start;
-                }
-              }
-              Level = Next;
-              Offset = NextOffset;
+            // Several members can start there, as a base without data and
+            // the first member do: the text's own path says which it names.
+            if (const TypeRef Member =
+                    memberNamedAt(Record, llvm::StringRef(Text).drop_front(),
+                                  Peeled->second)) {
+              // A member C cannot spell, as an untagged record the debug
+              // information gives no layout, is no type the text has.
+              if (!hasCSpelling(Member))
+                CastsAcross = true;
+              else
+                Held = NdType::makePtr(Member);
             }
-            // The text names the outermost member as typedMemberAccess
-            // spells it without entering a nested one; a nested one of the
-            // parameter's type where it names another.
-            const auto Outer =
-                typedMemberAccess(*Inner, 0, /*EnterNestedAtZero=*/false);
-            const bool NamesOutermost =
-                Outer && llvm::StringRef(Text).drop_front() == *Outer;
-            if (NamesOutermost ? Outermost && typeToC(Outermost) == Wanted
-                               : Matches)
-              return Text;
-            if (Outermost)
-              Held = NdType::makePtr(Outermost);
-            // The address of a member of no spelled type converts by a cast.
-            else if (Unspelled)
-              CastsAcross = true;
           }
     }
     // A pointer to the same record, whatever its qualifiers, converts as C
@@ -7628,9 +7600,9 @@ HighCWriter::typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize,
   if (Base->Kind == ExprKind::Load && !Base->Operands.empty() &&
       Base->Operands[0] && Base->MemoryOrdering == NdMemoryOrdering::None &&
       Base->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-    if (auto Member = typedMemberAccess(*Base->Operands[0])) {
+    if (auto Member = loadedMemberAccess(*Base)) {
       BasePath = *Member;
-      PtrTy = typedMemberType(*Base->Operands[0]);
+      PtrTy = loadedMemberType(*Base);
       if (PtrTy && PtrTy->Kind != NdTypeKind::Ptr)
         PtrTy = nullptr;
       if (!PtrTy && Base->Type && Base->Type->Kind == NdTypeKind::Ptr)
@@ -7651,9 +7623,9 @@ HighCWriter::typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize,
     auto TakeLoad = [&](const HighExpr *E) {
       if (BasePath.empty() && E && E->Kind == ExprKind::Load &&
           !E->Operands.empty() && E->Operands[0]) {
-        if (auto Member = typedMemberAccess(*E->Operands[0])) {
+        if (auto Member = loadedMemberAccess(*E)) {
           BasePath = *Member;
-          TypeRef Ty = typedMemberType(*E->Operands[0]);
+          TypeRef Ty = loadedMemberType(*E);
           if (Ty && Ty->Kind == NdTypeKind::Ptr)
             PtrTy = std::move(Ty);
         }
@@ -7773,7 +7745,8 @@ std::optional<std::string> interiorFieldPath(const TypeRef &Ty, uint64_t Rel,
   if (Ty->Size != 0 && Rel >= Ty->Size)
     return std::nullopt;
   auto Field = Ty->displayFieldPathAt(Rel, AccessSize);
-  if (!Field)
+  if (!Field || readsWholeRecord(*Ty, Rel, AccessSize,
+                                 /*EnterNestedAtZero=*/true))
     return std::nullopt;
   return canonicalizeDisplayPath(*Field);
 }
@@ -8268,7 +8241,7 @@ HighCWriter::recordMemberAccess(const HighExpr &Expression,
                        ")(uintptr_t)(" + BaseName + "))";
         }
     if (BaseName.empty()) {
-      auto Inner = typedMemberAccess(*Base->Operands[0]);
+      auto Inner = loadedMemberAccess(*Base);
       if (!Inner)
         return std::nullopt;
       BaseName = *Inner;
@@ -8371,17 +8344,68 @@ HighCWriter::loadedMemberAccess(const HighExpr &Load) const {
   if (Load.Operands.empty() || !Load.Operands[0])
     return std::nullopt;
   const HighExpr &Addr = *Load.Operands[0];
-  if (auto Member =
-          typedMemberAccess(Addr, Load.Type ? Load.Type->Size : 0,
-                            /*EnterNestedAtZero=*/true, accessClassOf(&Load)))
+  const uint16_t Size = Load.Type ? Load.Type->Size : 0;
+  if (auto Member = typedMemberAccess(Addr, Size, /*EnterNestedAtZero=*/true,
+                                      accessClassOf(&Load)))
     return Member;
-  // Nor is a record or an array that no scalar of the load's width reads
-  // the value: C reads no array as one, and an array read is its address.
-  if (const TypeRef Type = typedMemberType(Addr);
-      Type && ((Type->Kind == NdTypeKind::Struct && !Type->IsEnum) ||
-               Type->Kind == NdTypeKind::Array))
+  // Another member that starts there holds the value only where it is as wide
+  // as the load: a compiler copies two floats as one word, and the first of
+  // them is half of it. Nor is a record or an array that no scalar of the
+  // load's width reads the value: C reads no array as one, and an array read
+  // is its address.
+  const TypeRef Type = typedMemberType(Addr);
+  if (!Type || (Size && Type->Size != Size) ||
+      (Type->Kind == NdTypeKind::Struct && !Type->IsEnum) ||
+      Type->Kind == NdTypeKind::Array)
     return std::nullopt;
   return typedMemberAccess(Addr);
+}
+
+std::optional<std::string>
+HighCWriter::widerMemberRead(const HighExpr &Load) const {
+  if (!archLittleEndian(Opts.TheArch) || !isPlainInteger(Load.Type) ||
+      Load.Operands.empty() || !Load.Operands[0])
+    return std::nullopt;
+  const TypeRef Member = typedMemberType(*Load.Operands[0]);
+  if (!isPlainInteger(Member) || Member->Size <= Load.Type->Size)
+    return std::nullopt;
+  return typedMemberAccess(*Load.Operands[0]);
+}
+
+bool HighCWriter::readsAsDeclared(const HighExpr &Value, const HighExpr &Read,
+                                  const TypeRef &Member) {
+  llvm::SmallVector<const HighExpr *, 8> Views;
+  for (const HighExpr *E = &Value; E != &Read; E = E->Operands[0].get()) {
+    if (Views.size() >= limits::kMaxIntegerViewUnwrapDepth ||
+        E->Operands.empty() || !E->Operands[0])
+      return false;
+    Views.push_back(E);
+  }
+  const bool Integer = Member && Member->Kind == NdTypeKind::Int;
+  // The bits of a floating member print as an unsigned integer
+  // (reinterpretedBits), and the high bytes of a zero extension are zero
+  // under either further one.
+  const bool Unsigned =
+      Integer ? !Member->IsSigned : Member && Member->Kind == NdTypeKind::Float;
+  bool Widened =
+      Member && Member->Size && Read.Type && Member->Size < Read.Type->Size;
+  for (const HighExpr *View : llvm::reverse(Views)) {
+    const TypeRef &From = View->Operands[0]->Type;
+    const TypeRef &To = View->Kind == ExprKind::Cast && View->CastTo
+                            ? View->CastTo
+                            : View->Type;
+    if (!To || !To->Size || !From || !From->Size || To->Size < From->Size)
+      return false;
+    if (To->Size == From->Size)
+      continue;
+    const bool ZeroExtends = View->Kind == ExprKind::UnaryOp
+                                 ? View->Op != NdOp::INT_SEXT
+                                 : !From->IsSigned;
+    if (Unsigned ? !ZeroExtends && !Widened : !Integer || ZeroExtends)
+      return false;
+    Widened = true;
+  }
+  return true;
 }
 
 std::optional<std::string>
@@ -8407,7 +8431,58 @@ TypeRef HighCWriter::loadedMemberType(const HighExpr &Load) const {
   if (typedMemberAccess(Addr, Size, /*EnterNestedAtZero=*/true,
                         accessClassOf(&Load)))
     return typedMemberType(Addr, Size, accessClassOf(&Load));
-  return typedMemberType(Addr);
+  const TypeRef Type = typedMemberType(Addr);
+  return Type && Size && Type->Size != Size ? nullptr : Type;
+}
+
+TypeRef HighCWriter::memberNamedAt(const TypeRef &Record, llvm::StringRef Text,
+                                   uint64_t Offset) const {
+  // The member \p Path names from the record on, by the names its
+  // declaration and those of the records in it give.
+  const auto follow = [&](llvm::StringRef Path) -> TypeRef {
+    TypeRef Type = Record;
+    uint64_t At = 0;
+    while (!Path.empty()) {
+      const auto [Step, Rest] = Path.split('.');
+      const llvm::StringRef Name =
+          Step.take_until([](char C) { return C == '['; });
+      if (Dbg)
+        Dbg->completeType(Type);
+      if (!Type || Type->Kind != NdTypeKind::Struct || Type->IsEnum ||
+          Type->FieldDisplayNames.size() != Type->FieldDisplayOffsets.size() ||
+          Type->FieldDisplayTypes.size() != Type->FieldDisplayOffsets.size())
+        return nullptr;
+      const auto Found = llvm::find(Type->FieldDisplayNames, Name);
+      if (Found == Type->FieldDisplayNames.end())
+        return nullptr;
+      const size_t Index = Found - Type->FieldDisplayNames.begin();
+      At += Type->FieldDisplayOffsets[Index];
+      Type = Type->FieldDisplayTypes[Index];
+      for (llvm::StringRef Elements = Step.drop_front(Name.size());
+           !Elements.empty();) {
+        uint64_t Element = 0;
+        if (!Elements.consume_front("[") ||
+            Elements.consumeInteger(10, Element) ||
+            !Elements.consume_front("]") || !Type ||
+            Type->Kind != NdTypeKind::Array || !Type->ElemType)
+          return nullptr;
+        Type = Type->ElemType;
+        At += Element * Type->Size;
+      }
+      Path = Rest;
+    }
+    return At == Offset ? Type : nullptr;
+  };
+  // The path begins after the pointer, or after the name of the object, which
+  // may be a member of the frame's record itself.
+  if (const size_t Arrow = Text.rfind("->"); Arrow != llvm::StringRef::npos)
+    return follow(Text.drop_front(Arrow + 2));
+  while (Text.contains('.')) {
+    Text = Text.split('.').second;
+    if (TypeRef Member = follow(Text))
+      return Member;
+  }
+  return nullptr;
 }
 
 TypeRef HighCWriter::typedMemberType(const HighExpr &Addr, uint16_t AccessSize,
@@ -9210,6 +9285,18 @@ std::string HighCWriter::floatOperandStr(const HighExpr &Operand,
   return exprStr(Operand, ParentPrec);
 }
 
+const HighExpr *HighCWriter::forwardedRead(const HighExpr &E) const {
+  if (E.Kind != ExprKind::Var && E.Kind != ExprKind::Phi)
+    return nullptr;
+  const std::string Name = copyForwardName(varName(E.Var));
+  const auto Forward = ValueForward.find(Name);
+  if (Forward == ValueForward.end() || !Forward->second ||
+      ReachingCatchFields.count(Name) || ReachingCatchPtrs.count(Name))
+    return nullptr;
+  const HighExpr *Read = peelIntegerViewOps(Forward->second);
+  return Read && Read->Kind == ExprKind::Load ? Forward->second : nullptr;
+}
+
 const HighExpr *HighCWriter::forwardedExpr(const HighExpr *E) const {
   unsigned Depth = 0;
   while (E && Depth++ < limits::kMaxIntegerViewUnwrapDepth) {
@@ -9817,6 +9904,23 @@ bool HighCWriter::frameStorageAlignmentHolds(const HighExpr &Call) {
   return ((static_cast<uint64_t>(*Disp) + Residue) & (Bytes - 1)) == 0;
 }
 
+bool HighCWriter::imageAddressAlignmentHolds(const HighExpr &Call) const {
+  // The linker still places the sections of an object file.
+  if (!Opts.Image || Opts.Image->IsRelocatable ||
+      Call.IntrinsicId != Intrinsic::RequireAligned ||
+      Call.Operands.size() < 2 || !Call.Operands[0] || !Call.Operands[1] ||
+      Call.Operands[1]->Kind != ExprKind::Const ||
+      Call.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  // A loader moves an image by whole pages. The object the address lies in
+  // is declared with the alignment the check asks for (AlignedBytes).
+  const uint64_t Bytes = Call.Operands[1]->ConstVal;
+  if (!llvm::isPowerOf2_64(Bytes) || Bytes > kPageSize4K)
+    return false;
+  const auto Address = constAddress(*Call.Operands[0]);
+  return Address && (*Address & (Bytes - 1)) == 0;
+}
+
 const HighFunc::VaStartForwarder *
 HighCWriter::vaStartForwarder(const HighFunc &Func) const {
   if (!Func.VaStart || Func.SourceTypeHint || (Dbg && debugFunction(Func)))
@@ -9993,6 +10097,7 @@ std::string HighCWriter::exprStr(const HighExpr &E, int ParentPrec,
   PrintedIntegerTypes.erase(&E);
   UntypedArithmeticTexts.erase(&E);
   UnsignedCarrierTexts.erase(&E);
+  WiderMemberTexts.erase(&E);
   // A load or call feeding the index still addresses its own objects.
   std::optional<llvm::SaveAndRestore<bool>> Flat;
   if (InSegmentOffset &&
@@ -10502,23 +10607,23 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         }
       }
     }
+    // A member or an element has the type its record declares.
+    const auto Declared = [&](std::string Text, const TypeRef &Type) {
+      if (const auto Bits = reinterpretedBits(E.Type, Type, Text))
+        return Access(*Bits);
+      return isPlainInteger(Type)
+                 ? typedText(E, std::move(Text), Type->Size, Type->IsSigned)
+                 : Text;
+    };
     if (E.MemoryOrdering == NdMemoryOrdering::None &&
         E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-      if (auto Member = typedMemberAccess(
-              *E.Operands[0], E.Type ? E.Type->Size : 0,
-              /*EnterNestedAtZero=*/true, accessClassOf(&E))) {
-        if (const auto Bits =
-                reinterpretedBits(E.Type, loadedMemberType(E), *Member))
-          return Access(*Bits);
-        return *Member;
-      }
+      if (auto Member =
+              typedMemberAccess(*E.Operands[0], E.Type ? E.Type->Size : 0,
+                                /*EnterNestedAtZero=*/true, accessClassOf(&E)))
+        return Declared(std::move(*Member), loadedMemberType(E));
       if (auto Index = typedIndexAccess(
-              *E.Operands[0], E.Type ? E.Type->Size : 0, accessClassOf(&E))) {
-        if (const auto Bits =
-                reinterpretedBits(E.Type, Index->ElemType, Index->text()))
-          return Access(*Bits);
-        return Index->text();
-      }
+              *E.Operands[0], E.Type ? E.Type->Size : 0, accessClassOf(&E)))
+        return Declared(Index->text(), Index->ElemType);
       if (auto Field = cxxCatchFieldAccess(*E.Operands[0]))
         return *Field;
     }
@@ -10559,6 +10664,12 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
             return "(" + typeToC(E.Type) + ")" + *Name;
           return *Name;
         }
+      }
+      if (auto Wider = widerMemberRead(E)) {
+        std::string Text =
+            "(" + typeToC(E.Type) + ")" + castOperandText(*Wider);
+        WiderMemberTexts[&E] = std::move(*Wider);
+        return typedText(E, std::move(Text), E.Type->Size, E.Type->IsSigned);
       }
       const TypeRef &AddressType = E.Operands[0]->Type;
       if (AddressType && AddressType->Kind == NdTypeKind::Ptr &&
@@ -11264,9 +11375,11 @@ std::string HighCWriter::printedForwardedVar(const std::string &Name,
     const HighExpr *Inner = peelIntegerViewOps(Fwd->second);
     if (Inner && Inner->Kind == ExprKind::Load && !Inner->Operands.empty() &&
         Inner->Operands[0]) {
-      if (auto Member = loadedMemberAccess(*Inner)) {
-        if (const auto Bits = reinterpretedBits(
-                Fwd->second->Type, loadedMemberType(*Inner), *Member))
+      const TypeRef MemberType = loadedMemberType(*Inner);
+      if (auto Member = loadedMemberAccess(*Inner);
+          Member && readsAsDeclared(*Fwd->second, *Inner, MemberType)) {
+        if (const auto Bits =
+                reinterpretedBits(Fwd->second->Type, MemberType, *Member))
           Member = *Bits;
         return SourceRecorder && CurrentFunc
                    ? SourceRecorder->expression(CurrentFunc->Entry,
@@ -12632,6 +12745,9 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
   if (Analysis.DeadStmts.count(&Stmt) || Stmt.Kind == StmtKind::Nop)
     return true;
   if (vaStartStatement(Stmt))
+    return true;
+  if (Stmt.Kind == StmtKind::Call && Stmt.CallExpr &&
+      imageAddressAlignmentHolds(*Stmt.CallExpr))
     return true;
   if (Stmt.Kind == StmtKind::Block)
     return stmtsEffectivelyEmpty(Stmt.Body);
