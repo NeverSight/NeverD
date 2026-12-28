@@ -176,7 +176,14 @@ struct CEmitterOptions {
     /// best. The C assumes a target that accesses scalars at any alignment
     /// (x86, AArch64) and -fno-strict-aliasing; 16-byte accesses, which
     /// compilers move with aligned vector instructions, stay byte copies.
+    /// Where the target's C moves eight bytes as a pair of registers, the
+    /// writers take PairAliasTypes instead.
     StandardTypes,
+    /// The standard types, but the alias types for eight bytes. Compilers of
+    /// 32-bit targets move those in halves and tell the halves of two
+    /// accesses apart by the alignment the type promises: copies of an array
+    /// to a place four bytes away would trade places.
+    PairAliasTypes,
     /// Clang/GCC aligned(1), may_alias alias types, `*(_QWORD *)p`, which
     /// keep unaligned and overlapping storage exact under any GCC/Clang
     /// build without asserting an effective type. Generated sources that

@@ -10812,7 +10812,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
            E.Type->Size == 16 || E.Type->Size == 32 || E.Type->Size == 64) &&
           equalSourceTypes(AddressType->Pointee, E.Type))
         return Access(bareLoad(
-            "(*(" + memoryTypeName(E.Type) + " *)(" + Addr + "))", ParentPrec));
+            "(*(" + accessTypeName(E.Type) + " *)(" + Addr + "))", ParentPrec));
     }
     // Typed members, image objects and saved values above keep their own
     // types. Only the raw scalar access can take the consumer's view.

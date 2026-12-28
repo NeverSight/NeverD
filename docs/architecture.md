@@ -24428,9 +24428,17 @@ retain their transfers.
 
 Inline and materialized LLVM GEP expressions share data-layout-derived byte
 offsets, including nested aggregates and signed dynamic indices. Ordinary raw
-scalar accesses with insufficient alignment use Clang/GCC `aligned(1)`,
-`may_alias` scalar types by default (`CEmitterOptions::UseUnalignedPointers`),
-and exact-width byte copies for other widths or when that option is cleared.
+scalar accesses name a scalar type by default
+(`CEmitterOptions::UseUnalignedPointers`), as `CEmitterOptions::ScalarPointers`
+says, and are exact-width byte copies for other widths or when that option is
+cleared. The standard types (`*(uint64_t *)p`) assume a target that accesses
+scalars at any alignment. The Clang/GCC `aligned(1)`, `may_alias` types
+(`*(_QWORD *)p`) promise nothing. A target whose registers are 32 bits wide and
+whose C aligns `uint64_t` to eight bytes (32-bit ARM, Windows on x86, 32-bit
+PowerPC, SPARC and RISC-V) takes them for eight bytes: its compilers move those
+in halves and tell the halves of two accesses apart by the promised alignment,
+so copies to a place four bytes away would trade places
+(`c_memory::applyTargetAlignment`, `lib/backend/c/UnalignedMemory.h`).
 Ordinary raw wide-integer accesses (129-512 bits) assemble and disassemble
 unsigned bytes using the LLVM data layout's byte order. They access exactly
 the LLVM store size even when the C `_BitInt` carrier contains padding, and
@@ -28717,7 +28725,8 @@ An ordinary ARM64 frame proof can also include an exact `__stack_chk_fail` exit,
 
 LowIR owns exact call occurrence identity: instruction address, operation sequence, opcode and static target. Native state and source result proofs share this identity while retaining separate permissions. An ARM64 single-bit result proof checks every reachable path before treating zeroed bits 63:1 as unobservable; a permitted call clobber does not establish that the callee overwrote those bits. When a difference reaches a call, every volatile general-purpose, vector and flag byte may differ afterward; preserved bytes retain their prior facts. Ordinary calls still need independently established complete ABIs. The separately authenticated Swift comparison candidate records the compiler's raw one-bit result and exact import provider; it does not publish a byte-return declaration or authorize a source projection by itself.
 
-HighC and LLVMC emit ordinary raw scalar accesses as inline byte copies.
+With `CEmitterOptions::UseUnalignedPointers` cleared, HighC and LLVMC emit
+ordinary raw scalar accesses as inline byte copies.
 Machine addresses and LLVM alignment do not establish C effective type.
 Both backends share the copy spelling in `lib/backend/c/UnalignedMemory.h`;
 proven source objects still use typed accesses. Copies use exact-type carriers,

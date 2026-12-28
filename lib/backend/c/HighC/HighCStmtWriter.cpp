@@ -4385,7 +4385,7 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
     return *Member + Op + Imm;
   if (!Ty)
     return {};
-  return "*(" + memoryTypeName(Ty) + " *)(" + addrStr(Addr) + ")" + Op + Imm;
+  return "*(" + accessTypeName(Ty) + " *)(" + addrStr(Addr) + ")" + Op + Imm;
 }
 
 void HighCWriter::hideIncrementOnlyLoads(const HighFunc &Func) {

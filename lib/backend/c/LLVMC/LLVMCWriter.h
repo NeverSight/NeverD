@@ -19,6 +19,7 @@
 #include "../CValueAvailability.h"
 #include "../CallArgumentConstants.h"
 #include "../DebugParamBinding.h"
+#include "../UnalignedMemory.h"
 #include "LLVMCSourceFunctions.h"
 
 #include "neverd/backend/LLVMSourceUnknownValue.h"
@@ -1237,9 +1238,9 @@ public:
   bool UsesMicroMIPSAttribute = false;
   bool UsesMicroMIPSReferenceAttribute = false;
   bool UsesMIPS16Attribute = false;
-  /// A simple load or store has a type with an aligned(1), may_alias alias,
-  /// so the aliases are declared when UseUnalignedPointers is set.
-  bool NeedsUnalignedTypes = false;
+  /// The scalars simple loads and stores access, which are declared when
+  /// UseUnalignedPointers is set.
+  c_memory::AccessedScalars AccessedScalars;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
   c_detail::WindowsConstants WindowsConstants;

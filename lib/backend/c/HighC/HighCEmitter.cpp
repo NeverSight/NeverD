@@ -712,6 +712,15 @@ std::string HighCWriter::memoryTypeName(const TypeRef &Ty) const {
   return Name == "void" ? "uint32_t" : Name;
 }
 
+std::string HighCWriter::accessTypeName(const TypeRef &Ty) const {
+  std::string Name = memoryTypeName(Ty);
+  if (UnalignedTypesWritten)
+    if (std::string Alias = c_memory::alias(Name, Opts.ScalarPointers);
+        !Alias.empty())
+      return Alias;
+  return Name;
+}
+
 std::optional<c_float::Conversion>
 HighCWriter::floatToIntegerConversion(const HighExpr &E) const {
   if (E.Kind != ExprKind::UnaryOp ||
@@ -748,7 +757,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   AtomicStoreTypes.clear();
   HasSegmentedMemory = false;
   WritesMISA = false;
-  NeedsUnalignedTypes = false;
+  AccessedScalars = {};
   Has256BitInteger = false;
   Has512BitInteger = false;
   Int128AsBitInt = false;
@@ -933,8 +942,8 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       const bool OrdinaryMemory =
           E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
           E.MemoryOrdering == NdMemoryOrdering::None;
-      NeedsUnalignedTypes |=
-          OrdinaryMemory && !c_memory::alias(Type, Opts.ScalarPointers).empty();
+      if (OrdinaryMemory)
+        AccessedScalars.note(Type, Opts.ScalarPointers);
       const TypeRef AddressType =
           !E.Operands.empty() && E.Operands[0] ? E.Operands[0]->Type : nullptr;
       const bool DirectTypedLoad =
@@ -960,10 +969,9 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       std::string Type = memoryTypeName(E.Operands[1]->Type);
       validateMemoryAddressSpaceForC(E.MemoryAddressSpace, Opts.TheArch);
       Names.insert(Type);
-      NeedsUnalignedTypes |=
-          E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-          E.MemoryOrdering == NdMemoryOrdering::None &&
-          !c_memory::alias(Type, Opts.ScalarPointers).empty();
+      if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          E.MemoryOrdering == NdMemoryOrdering::None)
+        AccessedScalars.note(Type, Opts.ScalarPointers);
       if (E.MemoryAddressSpace != NdMemoryAddressSpace::Default)
         SegmentedMemoryTypes.insert({Type, E.MemoryAddressSpace});
       if (E.MemoryOrdering != NdMemoryOrdering::None)
@@ -1014,10 +1022,9 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         std::string Type = memoryTypeName(Stmt.StoreVal->Type);
         validateMemoryAddressSpaceForC(Stmt.MemoryAddressSpace, Opts.TheArch);
         Names.insert(Type);
-        NeedsUnalignedTypes |=
-            Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            Stmt.MemoryOrdering == NdMemoryOrdering::None &&
-            !c_memory::alias(Type, Opts.ScalarPointers).empty();
+        if (Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Stmt.MemoryOrdering == NdMemoryOrdering::None)
+          AccessedScalars.note(Type, Opts.ScalarPointers);
         if (Stmt.MemoryAddressSpace != NdMemoryAddressSpace::Default)
           SegmentedMemoryTypes.insert({Type, Stmt.MemoryAddressSpace});
         if (Stmt.MemoryOrdering != NdMemoryOrdering::None)
@@ -1030,10 +1037,9 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         validateMemoryAddressSpaceForC(Stmt.Dst->MemoryAddressSpace,
                                        Opts.TheArch);
         Names.insert(Type);
-        NeedsUnalignedTypes |=
-            Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None &&
-            !c_memory::alias(Type, Opts.ScalarPointers).empty();
+        if (Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None)
+          AccessedScalars.note(Type, Opts.ScalarPointers);
         if (Stmt.Dst->MemoryAddressSpace != NdMemoryAddressSpace::Default)
           SegmentedMemoryTypes.insert({Type, Stmt.Dst->MemoryAddressSpace});
         if (Stmt.Dst->MemoryOrdering != NdMemoryOrdering::None)
@@ -1112,9 +1118,9 @@ void HighCWriter::writeMemoryHelpers() {
   writeMIPSScalarHelpers(OS, Opts.TheArch, MIPSScalarHelpers, Opts.Image);
   // The accesses' types or assumptions are written only when an access can
   // name a type; otherwise every access keeps its portable byte copy.
-  UnalignedTypesWritten = Opts.UseUnalignedPointers && NeedsUnalignedTypes;
+  UnalignedTypesWritten = Opts.UseUnalignedPointers && AccessedScalars.any();
   if (UnalignedTypesWritten)
-    c_memory::writeTypes(OS, Opts.ScalarPointers);
+    c_memory::writeTypes(OS, Opts.ScalarPointers, AccessedScalars);
   if (HasSegmentedMemory)
     OS << "#if !defined(__clang__)\n"
           "#error \"segmented-memory output requires Clang target address "
@@ -6618,7 +6624,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     return recordTypeName(Name);
   };
   CRecordNameSpelling Names(TypeName);
-  c_memory::applyMIPSVectorAlignment(Opts, Opts.Image);
+  c_memory::applyTargetAlignment(Opts, Opts.Image);
   // The unit spells the records it declares no typedef of, as a function or
   // an object has the name, by their tags.
   const auto TagKeyword = [this](llvm::StringRef Name) {

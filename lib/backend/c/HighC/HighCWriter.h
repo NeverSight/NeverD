@@ -24,6 +24,7 @@
 #include "../FloatConversion.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../StdcallImportPops.h"
+#include "../UnalignedMemory.h"
 #include "../X86/Win32Cxx.h"
 #include "../X86/Win32SSE2Math.h"
 #include "HighCValueNames.h"
@@ -357,6 +358,8 @@ public:
   /// number (no symbol sizes the target, so C declares no object for it).
   std::string relocatedTargetNote(va_t Slot) const;
   std::string memoryTypeName(const TypeRef &Ty) const;
+  /// The type an ordinary access to \p Ty names through a pointer.
+  std::string accessTypeName(const TypeRef &Ty) const;
   void writeIncludes(const std::vector<HighFunc> &Funcs,
                      llvm::ArrayRef<TypeRef> FramePointers);
   void writeMemoryHelpers();
@@ -2183,9 +2186,9 @@ public:
       AtomicStoreTypes;
   bool HasSegmentedMemory = false;
   bool WritesMISA = false;
-  /// An ordinary load or store has a type with an aligned(1), may_alias
-  /// alias, so the aliases are declared when UseUnalignedPointers is set.
-  bool NeedsUnalignedTypes = false;
+  /// The scalars ordinary loads and stores access, which are declared when
+  /// UseUnalignedPointers is set.
+  c_memory::AccessedScalars AccessedScalars;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
   bool Has256BitInteger = false;
