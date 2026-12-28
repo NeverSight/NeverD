@@ -160,6 +160,7 @@ bool hasBoundedSemanticTerminator(
   const Segment *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
+  const auto Ownership = func_detect_detail::codeIntervalAround(Img, Addr);
   const bool FixedAArch64Mode = Img.Arch == Arch::AArch64;
   if (FixedAArch64Mode && !Dec.selectMode(Img, Addr))
     return false;
@@ -187,7 +188,8 @@ bool hasBoundedSemanticTerminator(
       const DecodedInsn &DI = Unit.Head;
       if (Sz <= 0 || !DI.Raw)
         return false;
-      if (!Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
+      if (!Ownership.contains(Cur, Sz) &&
+          !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
         return false;
       if (!mips::codeModeRangeMatches(Img, Cur, Sz, Dec.currentMode()) ||
           (Img.Arch == Arch::ARM &&
@@ -1479,9 +1481,7 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
   const auto *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
-  const auto Ownership = FixedAArch64Mode
-                             ? func_detect_detail::codeIntervalAround(Img, Addr)
-                             : func_detect_detail::CodeInterval{};
+  const auto Ownership = func_detect_detail::codeIntervalAround(Img, Addr);
   // No AArch64 function begins with UDF: a word that reads as one is a zero
   // or small constant, or padding.
   if (FixedAArch64Mode) {
