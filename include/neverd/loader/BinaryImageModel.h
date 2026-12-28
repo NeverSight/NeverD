@@ -2183,45 +2183,7 @@ struct BinaryImage {
   /// A function an export names is listed by it.
   /// Loading calls this, and so does a change to the symbols that can name
   /// functions (applyDebugSymbols).
-  void numberSharedFunctionNames() {
-    SharedFunctionNames.clear();
-    std::set<va_t> Exported;
-    for (const Export &Exp : Exports)
-      if (!Exp.Name.empty())
-        Exported.insert(Exp.Addr);
-    // The first stated function symbol at an address names it, as
-    // functionNameRank chooses.
-    std::map<va_t, const Symbol *> Named;
-    for (const Symbol &Sym : Symbols)
-      if (Sym.IsFunc && !Sym.Name.empty() &&
-          Sym.Origin != NameOrigin::Synthesized && !Exported.count(Sym.Addr))
-        Named.try_emplace(Sym.Addr, &Sym);
-    std::map<llvm::StringRef, std::vector<va_t>> Entries;
-    for (const auto &[Addr, Sym] : Named)
-      Entries[Sym->Name].push_back(Addr);
-    std::set<std::string> Held;
-    for (auto &[Name, Addrs] : Entries) {
-      if (Addrs.size() < 2)
-        continue;
-      std::stable_partition(Addrs.begin(), Addrs.end(), [&](va_t Addr) {
-        return Named.find(Addr)->second->Origin >= NameOrigin::Stated;
-      });
-      if (Held.empty()) {
-        for (const Symbol &Sym : Symbols)
-          Held.insert(Sym.Name);
-        for (const Export &Exp : Exports)
-          Held.insert(Exp.Name);
-      }
-      unsigned Number = 0;
-      for (size_t I = 1; I < Addrs.size(); ++I) {
-        std::string Listed;
-        do
-          Listed = (Name + "_" + llvm::Twine(Number++)).str();
-        while (!Held.insert(Listed).second);
-        SharedFunctionNames[Addrs[I]] = {Name.str(), std::move(Listed)};
-      }
-    }
-  }
+  void numberSharedFunctionNames();
 
   /// Register an executable import veneer without changing Import::IATAddr.
   bool recordImportStub(va_t StubAddr, size_t ImportIndex) {

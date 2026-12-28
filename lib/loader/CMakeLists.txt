@@ -183,6 +183,7 @@ add_neverd_component_library(NeverDLoader
   ExecutableCodeOwnerIndex.cpp
   ImageProfile.cpp
   ExceptionEdge.cpp
+  FunctionNames.cpp
   Go/GoDeferInfo.cpp
   Go/GoFuncTable.cpp
   Go/GoInterfaceMethods.cpp
