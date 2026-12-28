@@ -828,6 +828,7 @@ find() { return 0; }
         for needle in ("fail-fast: false", "persist-credentials: false",
                        "contents: read", "scripts/build.py", "--no-tests=error",
                        "ChatAutomatic", "ChatMemory", "ChatEffort",
+                       "ChatBudgetTests", "ChatRelease", "ChatResumeTests", "ChatLongPanelTests",
                        "ChatCompactionQuality", "ChatQuality",
                        "ChatDiagnostics", "ChatSideDiagnostics",
                        "ChatArena", "ChatStudies", "--output-junit",

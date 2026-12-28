@@ -91,6 +91,7 @@ jobs:
                   ChatArena ChatStudies ChatStudyContracts ChatPanelContracts ChatLifecycle
                   ChatScore ChatScoreAccounting ChatRetention ChatDelivery ChatBounded ChatEndings
                   ChatReopen ChatExact ChatIntentReview
+                  ChatBudgetTests ChatRelease ChatResumeTests ChatLongPanelTests
               """,
           }
           lane = sys.argv[1]
