@@ -274,26 +274,33 @@ static void initSubRegs() {
     initX86RegInfoTables();
     initAArch64RegInfoTables();
     initARMRegInfoTables();
-    static SubRegIndex Indexes[4];
-    indexSubRegs(X64RegInfo, Indexes[0]);
-    indexSubRegs(X86RegInfo, Indexes[1]);
-    indexSubRegs(A64RegInfo, Indexes[2]);
-    indexSubRegs(ARMRegInfo, Indexes[3]);
     return true;
   }();
 }
 
+/// \p TRI, its tables set and its sub-registers indexed. The index is built
+/// when a program first asks for the architecture: one that reads code of a
+/// single architecture builds one.
+template <TargetRegInfo &TRI> static const TargetRegInfo &indexed() {
+  [[maybe_unused]] static const bool Indexed = [] {
+    initSubRegs();
+    static SubRegIndex Index;
+    indexSubRegs(TRI, Index);
+    return true;
+  }();
+  return TRI;
+}
+
 const TargetRegInfo &getTargetRegInfo(Arch TheArch) {
-  initSubRegs();
   switch (TheArch) {
   case Arch::X64:
-    return X64RegInfo;
+    return indexed<X64RegInfo>();
   case Arch::X86:
-    return X86RegInfo;
+    return indexed<X86RegInfo>();
   case Arch::AArch64:
-    return A64RegInfo;
+    return indexed<A64RegInfo>();
   case Arch::ARM:
-    return ARMRegInfo;
+    return indexed<ARMRegInfo>();
 #define NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling) case Arch::Name:
 #include "neverd/ELFIntegerTargets.def"
     return getELFIntegerRegInfo(TheArch);
