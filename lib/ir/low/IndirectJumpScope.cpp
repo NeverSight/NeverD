@@ -238,11 +238,18 @@ class JumpScope {
       const auto Word = wordAt(Slot, Size);
       if (!Word || !keepsItsWord(Slot))
         break;
+      const bool Address = holdsAddress(Slot, *Word);
+      // A word that names a function, or that a relocation makes a pointer, is
+      // no distance.
+      if (Image.CodePtrRelocSlots.count(Slot) ||
+          (Address && isCallee(codeAt(*Word)))) {
+        Own += ownCode(*Word);
+        continue;
+      }
       const auto Distance =
           static_cast<uint64_t>(llvm::SignExtend64(*Word, Size * 8u));
       Own +=
-          (holdsAddress(Slot, *Word) && ownCode(*Word)) ||
-          ownCode(At + Distance, true) ||
+          (Address && ownCode(*Word)) || ownCode(At + Distance, true) ||
           (GlobalOffsetTable && ownCode(*GlobalOffsetTable + Distance, true));
     }
     return Own >= limits::kMinJumpTableEntries;
@@ -557,6 +564,9 @@ public:
     if (Entries) {
       const auto Next = Entries->upper_bound(Function.Entry);
       UpToNext = {Function.Entry, Next == Entries->end() ? InvalidVA : *Next};
+      // The last function goes no further than the code it stands in.
+      if (const Segment *Code = Image.getSegmentFor(Function.Entry))
+        UpToNext.End = std::min(UpToNext.End, Code->VA + Code->Size);
     }
   }
 

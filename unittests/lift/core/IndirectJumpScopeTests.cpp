@@ -470,6 +470,61 @@ TEST(IndirectJumpScope, ACaseOfAnInterpreterFindsTheTableInItsRegister) {
   }
 }
 
+// The address of a table and a pointer in it have no sum that means anything.
+// Nothing but the code's end stands behind the last function to rule it out.
+TEST(IndirectJumpScope, ATableOfFunctionsIsNoTableOfDistances) {
+  // The jump of a function at Run: *Slots[a0 & 1](a1).
+  const auto Leaves = [](const BinaryImage &Image, va_t First, va_t Run) {
+    Decoder Dec;
+    if (!Dec.init(Image))
+      return false;
+    const std::set<va_t> Entries = {First, First + 4, Run};
+    CFGBuilder Builder;
+    Builder.setKnownFuncEntries(&Entries);
+    unsigned Calls = 0;
+    for (const LowBlock &Block : Builder.build(Image, Dec, Run).Blocks)
+      for (const LowOp &Op : Block.Ops) {
+        EXPECT_NE(Op.Opcode, NdOp::INDIR_BR);
+        Calls += Op.Opcode == NdOp::INDIR_CALL;
+      }
+    return Calls == 1;
+  };
+  // li a0,1; ret; li a0,2; ret; auipc a5,1; addi a5,a5,8; andi a0,a0,1;
+  // slli a0,a0,3; add a0,a0,a5; ld a5,0(a0); mv a0,a1; jr a5
+  BinaryImage Moved = interpreter(
+      {"RISC-V", Arch::RISCV64, {0x05, 0x45, 0x82, 0x80, 0x09, 0x45, 0x82,
+                                 0x80, 0x97, 0x17, 0x00, 0x00, 0xa1, 0x07,
+                                 0x05, 0x89, 0x0e, 0x05, 0x3e, 0x95, 0x1c,
+                                 0x61, 0x2e, 0x85, 0x82, 0x87}},
+      {Entry, Entry + 4});
+  Moved.Symbols = {Symbol::makeFunc(Entry, 4), Symbol::makeFunc(Entry + 4, 4)};
+  EXPECT_TRUE(Leaves(Moved, Entry, Entry + 8));
+
+  // Firmware near address zero, with the table among its code:
+  // auipc a5,0xfffff; addi a5,a5,8; andi a0,a0,1; slli a0,a0,3; add a0,a0,a5;
+  // ld a5,0(a0); mv a0,a1; jr a5
+  constexpr va_t Low = 0x1000, Slots = 0x1108, Run = 0x2100;
+  BinaryImage Fixed = image({"RISC-V",
+                             Arch::RISCV64,
+                             {0x05, 0x45, 0x82, 0x80, 0x09, 0x45, 0x82, 0x80}});
+  Fixed.Symbols.clear();
+  Fixed.Entry = Fixed.Sections[0].VA = Fixed.Segments[0].VA = Low;
+  std::vector<uint8_t> &Bytes = Fixed.Segments[0].Data;
+  Bytes.resize(Run - Low);
+  Bytes[Slots - Low + 1] = Bytes[Slots - Low + 9] = Low >> 8;
+  Bytes[Slots - Low + 8] = 4;
+  Bytes.insert(Bytes.end(),
+               {0x97, 0xf7, 0xff, 0xff, 0xa1, 0x07, 0x05, 0x89, 0x0e, 0x05,
+                0x3e, 0x95, 0x1c, 0x61, 0x2e, 0x85, 0x82, 0x87});
+  for (uint64_t *Size : {&Fixed.Segments[0].Size, &Fixed.Segments[0].FileSz,
+                         &Fixed.Sections[0].Size, &Fixed.Sections[0].FileSz})
+    *Size = Bytes.size();
+  // As distances from the table both would lead into that function.
+  ASSERT_GT(Slots + Low, Run);
+  ASSERT_LT(Slots + Low + 4, Low + Bytes.size());
+  EXPECT_TRUE(Leaves(Fixed, Low, Run));
+}
+
 TEST(IndirectJumpScope, ALabelFindsWhatEveryJumpToItLeft) {
   // auipc a5,1; addi a5,a5,16; bnez a2,1f; auipc a6,0; addi a6,a6,248;
   // li a5,0; jr a6; 1: lbu a4,0(a0); slli a4,a4,3; add a4,a4,a5; ld a4,0(a4);

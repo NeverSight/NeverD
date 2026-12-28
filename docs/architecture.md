@@ -15360,7 +15360,9 @@ An interpreter goes from each case to the next through a table of labels, and
 only the code before the first case puts the table's address in a register. No
 branch leads to such a label, so the pass takes what every jump without known
 destinations leaves in the registers to each label whose address the image's
-data holds (`addressTakenLabels`).
+data holds (`addressTakenLabels`). A word that names a function, or that a
+relocation makes a pointer, is no distance: a function that only jumps through
+a table of functions still makes tail calls.
 
 The CLI parses commands once in `tools/neverd`. Session-based commands
 create a `neverd_session_t` and call the public API in
