@@ -532,7 +532,7 @@ void HighCWriter::prepareFunctionReturns(std::vector<HighFunc> &Funcs) const {
     // Removing the return observation can make only some definitions of a
     // reused local dead. Reuse the source graph's per-definition proof before
     // unknown-value transport gives those dead PHI inputs availability flags.
-    eliminateHighDeadPhiCopies(Func);
+    eliminateHighDeadResults(Func);
   };
   if (Funcs.size() < limits::kMinParallelCFunctionDefinitions ||
       workerThreadCount() < 2) {
