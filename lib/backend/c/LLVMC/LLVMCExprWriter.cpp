@@ -32,6 +32,7 @@
 #include "neverd/backend/c/MsvcCallee.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/llvm/LLVMName.h"
+#include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/DataSymbolBinding.h"
@@ -564,6 +565,10 @@ std::optional<va_t> LLVMCWriter::imageDataVA(const llvm::Value *V) const {
   // Numeric addresses need an image; named carriers need a module global.
   // Without either root, recursive local-storage walks cannot find one.
   if (!V || (!Img && CurMod && CurMod->global_empty()))
+    return std::nullopt;
+  // An address in a thread's segment counts from the segment's base.
+  if (V->getType()->isPointerTy() &&
+      isLLVMX86SegmentedAddressSpace(V->getType()->getPointerAddressSpace()))
     return std::nullopt;
   V = V->stripPointerCasts();
   // A home may copy a load from another home that eventually copies this

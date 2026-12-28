@@ -4098,6 +4098,53 @@ int main(void) {
   }
 }
 
+TEST(LLVMCIntrinsicSemantics, ASegmentHoldsNoBytesOfTheImage) {
+  // A shared object is mapped from address zero on: %fs:0x28, a thread's
+  // stack guard, is no field of the file header those bytes begin with.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Segment Header;
+  Header.VA = 0;
+  Header.Data.assign(64, 0x57);
+  Header.Size = Header.FileSz = Header.Data.size();
+  Header.Flags = SegmentFlags::Readable;
+  Image.Segments.push_back(Header);
+  llvm::LLVMContext C;
+  llvm::Module M("segment-read", C);
+  M.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(C);
+  const auto Reads = [&](const char *Name, unsigned Space) {
+    auto *Fn =
+        llvm::Function::Create(llvm::FunctionType::get(B.getInt64Ty(), false),
+                               llvm::GlobalValue::ExternalLinkage, Name, M);
+    B.SetInsertPoint(llvm::BasicBlock::Create(C, "entry", Fn));
+    B.CreateRet(B.CreateLoad(
+        B.getInt64Ty(), B.CreateIntToPtr(B.getInt64(40), B.getPtrTy(Space))));
+  };
+  Reads("read_guard", kLLVMX86FSAddressSpace);
+  Reads("read_header", 0);
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.EmitIncludes = false;
+  ASSERT_TRUE(LLVMCEmitter().emit(M, OS, Options, nullptr, &Image));
+  EXPECT_EQ(occurrences(Text, "0x5757575757575757"), 1u) << Text;
+  if (!kNativeSegmentReads)
+    return;
+  compileAndCheck("#include <stdint.h>\n" + Text + R"(
+int main(void) {
+  uint64_t guard;
+  __asm__("movq %%fs:0x28, %0" : "=r"(guard));
+  return read_guard() != guard ||
+         read_header() != UINT64_C(0x5757575757575757);
+}
+)");
+}
+
 TEST(LLVMCIntrinsicSemantics, AtomicSegmentLoadsFailClearly) {
   for (unsigned AS : {kLLVMX86GSAddressSpace, kLLVMX86FSAddressSpace}) {
     SCOPED_TRACE(AS);
