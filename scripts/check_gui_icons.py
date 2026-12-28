@@ -193,7 +193,14 @@ def check_icon(path: Path, allowed: set[str]) -> list[str]:
             return
         stroked = paint.get("stroke", "none") != "none"
         filled = paint.get("fill", "black") != "none"
-        stroke_width = float(paint.get("stroke-width", 1))
+        try:
+            stroke_width = float(paint.get("stroke-width", 1))
+        except ValueError as error:
+            problems.append(f"{path.name}: <{tag}> invalid stroke-width: {error}")
+            return
+        if not math.isfinite(stroke_width) or stroke_width < 0:
+            problems.append(f"{path.name}: <{tag}> stroke-width must be finite and nonnegative")
+            return
         try:
             segments = element_segments(element, tag)
         except ValueError as error:
