@@ -17746,6 +17746,15 @@ one it used before the call, registers set before a branch, which of a
 position's two registers has the argument, an argument after an empty position,
 and a register that an earlier call may have changed, on Windows and on System
 V.
+`FastDecompileTests.cpp` holds what a function passes on without setting it:
+an argument only some path leaves for a function whose facts come later, which
+the callers list from the first text on (`FastDecompileStats::Rewritten` is
+zero there); a register written in part on some path, which is none; the
+integer register of a Win64 position the function reads as a floating one,
+which is none either; and what a landing pad leaves alone, which is no
+argument of the function with the pad.
+`FastX86.TakesNoRegisterBelowTheOnesItPassesOn` has a 32-bit function pass on a
+register that comes after others the callee does not take.
 `FastLeavingJumpTests.cpp` covers a conditional jump to another function: it
 passes that function's arguments and returns its result, also where the other
 way out is a jump to a third function that takes others.

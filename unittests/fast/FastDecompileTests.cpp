@@ -1980,6 +1980,33 @@ TEST(FastDecompile, ABlockPastAPadReadsTheRegistersTheUnwinderRestored) {
   EXPECT_EQ(F.find("h(rbx)"), std::string::npos) << Out;
 }
 
+// A register a pad leaves alone for the function it calls holds nothing the
+// function with the pad was passed: a call that did not return lost it.
+TEST(FastDecompile, APadPassesOnNoneOfTheFunctionsArguments) {
+  std::vector<uint8_t> Code = {
+      0x53,                   // 0x401000 f: push rbx
+      0x48, 0x89, 0xfb,       //   mov rbx, rdi
+      0xe8, 0x37, 0,    0, 0, //   call g
+      0x5b,                   //   pop rbx
+      0xc3,                   //   ret
+      0x48, 0x89, 0xdf,       // 0x40100b pad: mov rdi, rbx
+      0xe8, 0x3d, 0,    0, 0, //   call h
+      0x0f, 0x0b,             //   ud2
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x8d, 0x04, 0x37, 0xc3}) // 0x401050 h
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401004, 0x401009}}, 0x40100b});
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+  EXPECT_NE(Out.find("void f()\n"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("h(uint64_t rdi, uint64_t rsi)\n"), std::string::npos)
+      << Out;
+}
+
 // Every pad starts with one value of each register a call keeps: what the
 // unwinder put back for the exception that entered. A block two pads jump to
 // reads it by that name too, though the way from one of them changed the
@@ -9100,6 +9127,135 @@ TEST(FastDecompile, TakesWhatALaterFunctionIsPassedOnlyWhereItTakesIt) {
   const std::string Flag = functionText(Text, "flag");
   EXPECT_NE(Flag.find("flag(uint32_t rdi)"), std::string::npos) << Flag;
   EXPECT_NE(Flag.find("consume(rdi)"), std::string::npos) << Flag;
+}
+
+// A register one path to a call of a function read later writes and another
+// leaves as it was, at 0x401000:
+//
+//   some:    test %edi, %edi; je 1f; mov $7, %esi; 1: jmp consume
+//   consume: lea (%rdi,%rsi), %eax; ret
+//   outer:   sub $8, %rsp; mov $1, %edi; mov $2, %esi; call some;
+//            add $8, %rsp; ret
+constexpr uint8_t SomePathCode[] = {
+    0x85, 0xff, 0x74, 0x05, 0xbe, 0x07, 0x00, 0x00, 0x00, 0xe9, 0x12, 0x00,
+    0x00, 0x00, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x8d, 0x04, 0x37, 0xc3,
+    0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90,
+    0x48, 0x83, 0xec, 0x08, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xbe, 0x02, 0x00,
+    0x00, 0x00, 0xe8, 0xbd, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+};
+
+// The text of some reads the rsi it was passed on the path that leaves it
+// alone, because consume takes it.  The first pass finds that once it knows
+// consume, before it tells outer what some takes, so no text is written twice.
+TEST(FastDecompile, TellsCallersWhatOnlySomePathLeavesForALaterFunction) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SomePathCode), std::end(SomePathCode));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "some"}, {0x401020, "consume"}, {0x401030, "outer"}},
+      &Stats);
+  EXPECT_NE(Text.find("some(uint32_t rdi, uint32_t rsi)"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "outer").find("some(1, 2)"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
+// One path writes the low byte of rsi and the other loses rsi to a call, at
+// 0x401000:
+//
+//   part:  push %rbx; mov %edi, %ebx; test %edi, %edi; je 1f; mov $7, %sil;
+//          jmp 2f; 1: call other; 2: mov %ebx, %edi; call low; pop %rbx; ret
+//   other: xor %esi, %esi; ret
+//   low:   movzbl %sil, %eax; add %edi, %eax; ret
+constexpr uint8_t SomePartCode[] = {
+    0x53, 0x89, 0xfb, 0x85, 0xff, 0x74, 0x05, 0x40, 0xb6, 0x07, 0xeb,
+    0x05, 0xe8, 0x0f, 0x00, 0x00, 0x00, 0x89, 0xdf, 0xe8, 0x18, 0x00,
+    0x00, 0x00, 0x5b, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x31,
+    0xf6, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x66, 0x90, 0x40, 0x0f, 0xb6, 0xc6, 0x01, 0xf8, 0xc3,
+};
+
+// The rest of rsi is still what part was passed, but low reads none of that:
+// part takes its one argument.
+TEST(FastDecompile, TheRestOfAPartWrittenOnSomePathIsNoArgument) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SomePartCode), std::end(SomePartCode));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "part"}, {0x401020, "other"}, {0x401030, "low"}},
+      &Stats);
+  EXPECT_NE(Text.find("part(uint32_t rdi)"), std::string::npos) << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
+// The argument a Win64 function reads itself in a floating register, where a
+// function it leaves for takes the integer register of the same position, at
+// 0x140001000:
+//
+//   scale:   mulsd (%rcx), %xmm1; movsd %xmm1, (%rcx); jmp middle
+//   middle:  test %ecx, %ecx; je 1f; mov $7, %edx; 1: jmp consume
+//   consume: lea (%rcx,%rdx), %rax; ret
+//   outer:   sub $0x28, %rsp; movsd factor(%rip), %xmm1;
+//            lea cell(%rip), %rcx; call scale; add $0x28, %rsp; ret
+//   factor:  .double 1.5
+//   cell:    .double 2.0
+constexpr uint8_t OwnFloatCode[] = {
+    0xf2, 0x0f, 0x59, 0x09, 0xf2, 0x0f, 0x11, 0x09, 0xeb, 0x16, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f,
+    0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x90, 0x85, 0xc9, 0x74, 0x05,
+    0xba, 0x07, 0x00, 0x00, 0x00, 0xeb, 0x15, 0x66, 0x2e, 0x0f, 0x1f, 0x84,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x90, 0x48, 0x8d, 0x04, 0x11, 0xc3, 0x66, 0x2e, 0x0f,
+    0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x48, 0x83, 0xec, 0x28, 0xf2, 0x0f, 0x10, 0x0d, 0x14, 0x00, 0x00, 0x00,
+    0x48, 0x8d, 0x0d, 0x15, 0x00, 0x00, 0x00, 0xe8, 0x88, 0xff, 0xff, 0xff,
+    0x48, 0x83, 0xc4, 0x28, 0xc3, 0x0f, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+};
+
+// middle takes the rdx one path leaves it, and scale leaves it what it was
+// passed there. No caller of scale sets rdx: its second argument is the one
+// it multiplies by.
+TEST(FastDecompile, AWin64PositionReadAsAFloatingOneIsNoIntegerPassedOn) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(OwnFloatCode), std::end(OwnFloatCode));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "scale"},
+                                  {Image.Base + 0x1020, "middle"},
+                                  {Image.Base + 0x1040, "consume"},
+                                  {Image.Base + 0x1060, "outer"}});
+  EXPECT_NE(Text.find("middle(uint64_t rcx, uint64_t rdx)"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("scale(double *rcx, double xmm1_0)"), std::string::npos)
+      << Text;
+  EXPECT_NE(
+      functionText(Text, "outer").find("scale(&g_140001088, qword_140001080)"),
+      std::string::npos)
+      << Text;
 }
 
 // Jump tables whose index the guards bound in other forms, with the

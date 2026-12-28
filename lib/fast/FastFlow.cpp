@@ -321,10 +321,11 @@ uint16_t FunctionFlow::listed(const Statement &S) const {
 uint16_t FunctionFlow::passed(const Statement &S) const {
   const uint16_t Set =
       S.ArgumentsWritten | (S.ArgumentsInherited & SetIn[S.Block]);
+  // Nothing is known of such a function yet.
+  if (later(S))
+    return Set;
   const CalleeFacts *Callee =
       Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot) : nullptr;
-  if (!Callee && later(S))
-    return Set;
   const uint16_t Counted = listed(S);
   // A callee with known parameters reads those and no more, and so does a
   // printf-family routine whose format names its further ones.
@@ -392,29 +393,86 @@ ArgumentShape FunctionFlow::parameters(const FunctionGraph &Graph) const {
   return Shape;
 }
 
-uint8_t FunctionFlow::integerReads(const FunctionGraph &Graph) const {
+bool fast::refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
+                           ArgumentShape Reads) {
+  // Where the function takes the floating register of a position, an integer
+  // one its text reads there is one it only passes on.
+  if (const uint8_t Floats = floatingPositions(Registers, Told)) {
+    Reads.Skipped |= Floats & lowWords(std::min(Reads.Integers, 8u));
+    Reads.FloatSkipped &= static_cast<uint8_t>(~Floats);
+    Reads.Floats = std::max<unsigned>(Reads.Floats, llvm::bit_width(Floats));
+  }
+  ArgumentShape Refined = Told;
+  Refined.Integers = std::max(Told.Integers, Reads.Integers);
+  Refined.Floats = std::max(Told.Floats, Reads.Floats);
+  Refined.ResultAddress |= Reads.ResultAddress;
+  // A cell its callers leave out as padding stays left out only while the
+  // text does not read it, and so does the floating cell of a position an
+  // integer argument takes.
+  Refined.Skipped =
+      leftOutStill(Told.Skipped, Told.Integers, Reads.Skipped, Reads.Integers);
+  Refined.FloatSkipped = leftOutStill(Told.FloatSkipped, Told.Floats,
+                                      Reads.FloatSkipped, Reads.Floats);
+  sharedArgumentPositions(Registers, Refined);
+  if (Refined.Integers == Told.Integers && Refined.Floats == Told.Floats &&
+      Refined.ResultAddress == Told.ResultAddress &&
+      Refined.Skipped == Told.Skipped &&
+      Refined.FloatSkipped == Told.FloatSkipped)
+    return false;
+  Told = Refined;
+  return true;
+}
+
+uint8_t FunctionFlow::readsItself(const FunctionGraph &Graph,
+                                  llvm::ArrayRef<uint32_t> Cells,
+                                  unsigned First) const {
   uint8_t Mask = 0;
   if (Graph.Entry == NoBlock)
     return Mask;
-  for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I) {
-    const uint32_t Cell = Registers.IntegerArguments[I];
-    const bool Read = Deferred && CellIndex[Cell] < 64
-                          ? ((OwnReads >> I) & 1) != 0
-                          : liveIn(Graph.Entry, Cell);
+  for (unsigned I = 0; I < Cells.size() && I < 8; ++I) {
+    const bool Read = Deferred && CellIndex[Cells[I]] < 64
+                          ? ((OwnReads >> (First + I)) & 1) != 0
+                          : liveIn(Graph.Entry, Cells[I]);
     if (Read)
       Mask |= static_cast<uint8_t>(1u << I);
   }
   return Mask;
 }
 
+uint8_t FunctionFlow::integerReads(const FunctionGraph &Graph) const {
+  return readsItself(Graph, Registers.IntegerArguments, 0);
+}
+
+uint8_t FunctionFlow::floatReads(const FunctionGraph &Graph) const {
+  return readsItself(Graph,
+                     llvm::ArrayRef(Registers.FloatArguments)
+                         .take_front(Registers.positionalFloats()),
+                     8);
+}
+
 bool FunctionFlow::later(const Statement &S) const {
-  if (!Facts || !Facts->Later || S.A != NoValue || S.ThroughSlot)
+  if (!Facts || !Facts->Later || !S.isNamedTransfer() || S.ThroughSlot)
     return false;
   // Asked of a statement of the body analyzed: as analyze() found.
   if (LaterBody && &S >= LaterBody->Statements.data() &&
       &S < LaterBody->Statements.data() + LaterBody->Statements.size())
     return LaterStatement[&S - LaterBody->Statements.data()];
   return !Facts->find(S.Target, false) && Facts->Later(S.Target);
+}
+
+template <typename VisitT>
+void FunctionFlow::forEachArgument(VisitT Visit) const {
+  const auto Argument = [&](uint32_t Cell, uint32_t Bit) {
+    if (Cell == UINT32_MAX)
+      return;
+    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
+      Visit(Bit, uint32_t(Index));
+  };
+  for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I)
+    Argument(Registers.IntegerArguments[I], I);
+  for (unsigned I = 0; I < Registers.positionalFloats() && I < 8; ++I)
+    Argument(Registers.FloatArguments[I], 8 + I);
+  Argument(Registers.ResultAddress, 16);
 }
 
 uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
@@ -433,30 +491,109 @@ uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
   return From & ~OwnReads;
 }
 
+uint64_t FunctionFlow::keptBySome(uint32_t Block) const {
+  return Block == EntryBlock ? LeftCells
+                             : LeftCells & KeptIn[Block] & ~Rebinds[EntryBlock];
+}
+
+uint16_t FunctionFlow::passedBySome(const Statement &S) const {
+  if (!keptBySome(S.Block))
+    return 0;
+  const unsigned Integers = Registers.IntegerArguments.size();
+  const uint16_t Alone = forwarded(S);
+  const uint32_t Counted =
+      passed(S) | (Alone & 0xff) | (uint32_t(Alone >> 8) << Integers);
+  return static_cast<uint16_t>(
+      lowWords(Integers + Registers.positionalFloats()) & ~Counted);
+}
+
+uint32_t FunctionFlow::laterFromSome(const FunctionBody &Body,
+                                     const Statement &S,
+                                     unsigned Position) const {
+  const llvm::ArrayRef<Value> Operands = Body.operands(S);
+  const uint64_t Kept = keptBySome(S.Block);
+  if (Position >= Operands.size() || !(Leaves[Operands[Position]] & Kept))
+    return 0;
+  const uint64_t Cell = movedCell(Operands[Position]) & Kept;
+  uint32_t From = 0;
+  if (Cell)
+    forEachArgument([&](uint32_t Bit, uint32_t Index) {
+      From |= static_cast<uint32_t>((Cell >> Index) & 1) << Bit;
+    });
+  return From;
+}
+
+// Visit every reachable block once in flow order. A changed output
+// invalidates only the blocks that use it. Repeat only for edges back
+// to a block already visited, including a block's edge to itself.
+template <bool Forward, typename Transfer>
+static void propagate(const FunctionGraph &Graph, Transfer Update) {
+  const auto InOrder = [&](auto &Visit) {
+    if constexpr (Forward) {
+      for (uint32_t Id : Graph.Order)
+        Visit(Id);
+    } else {
+      for (uint32_t Id : llvm::reverse(Graph.Order))
+        Visit(Id);
+    }
+  };
+  if (Graph.Topological) {
+    InOrder(Update);
+    return;
+  }
+  llvm::SmallVector<uint8_t> Pending(Graph.Blocks.size(), 1);
+  for (bool Again = true; Again;) {
+    Again = false;
+    auto Visit = [&](uint32_t Id) {
+      if (!Pending[Id])
+        return;
+      Pending[Id] = 0;
+      if (!Update(Id))
+        return;
+      const Block &B = Graph.Blocks[Id];
+      auto Schedule = [&](uint32_t Other) {
+        Pending[Other] = 1;
+        const uint32_t At = Graph.Blocks[Other].OrderIndex;
+        Again |= At != NoBlock &&
+                 (Forward ? At <= B.OrderIndex : At >= B.OrderIndex);
+      };
+      if constexpr (Forward)
+        Graph.forEachSuccessor(B, Schedule);
+      else
+        for (uint32_t Pred : Graph.preds(B))
+          Schedule(Pred);
+    };
+    InOrder(Visit);
+  }
+}
+
 void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
                                    const FunctionBody &Body) {
-  Deferred = true;
+  Deferred = Facts && Facts->Later;
   HeldArguments.clear();
   Held.clear();
   OwnReads = 0;
-  if (EntryBlock == NoBlock)
+  LeftCells = 0;
+  if (!Deferred || EntryBlock == NoBlock)
     return;
+  findOwnReads(Graph, Body);
+  // What the function reads itself its callers are told in any case.
+  forEachArgument([&](uint32_t Bit, uint32_t Index) {
+    if (!((OwnReads >> Bit) & 1))
+      LeftCells |= uint64_t(1) << Index;
+  });
+}
+
+void FunctionFlow::findOwnReads(const FunctionGraph &Graph,
+                                const FunctionBody &Body) {
   // The argument cells the function reads as passed, counting what it
   // passes later functions: nothing else can be read of what it was
   // passed.
   llvm::SmallVector<std::pair<uint32_t, uint32_t>, 17> Live;
-  const auto Argument = [&](uint32_t Cell, uint32_t Bit) {
-    if (Cell == UINT32_MAX)
-      return;
-    if (const uint8_t Index = CellIndex[Cell];
-        Index < 64 && ((LiveIn[EntryBlock] >> Index) & 1))
+  forEachArgument([&](uint32_t Bit, uint32_t Index) {
+    if ((LiveIn[EntryBlock] >> Index) & 1)
       Live.push_back({Bit, Index});
-  };
-  for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I)
-    Argument(Registers.IntegerArguments[I], I);
-  for (unsigned I = 0; I < Registers.positionalFloats() && I < 8; ++I)
-    Argument(Registers.FloatArguments[I], 8 + I);
-  Argument(Registers.ResultAddress, 16);
+  });
   const auto EndsUnknown = [&](uint32_t Id) {
     const llvm::ArrayRef<Statement> Statements =
         Body.statements(Body.Blocks[Id]);
@@ -500,30 +637,26 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
   const size_t K = HeldArguments.size();
   Held.assign(Blocks * K, 0);
   HeldOut.assign(Blocks * K, 0);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : Graph.Order) {
-      const BlockBody &B = Body.Blocks[Id];
-      const uint64_t Killed = Writes[Id] | CallWrites[Id];
-      for (size_t A = 0; A < K; ++A) {
-        uint64_t In =
-            Id == EntryBlock ? uint64_t(1) << HeldArguments[A].second : 0;
-        for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
-          In |= HeldOut[Pred * K + A];
-        Held[Id * K + A] = In;
-        uint64_t Out = In & ~Killed;
-        if (In)
-          for (const CellValue &C : Body.outs(B))
-            if (const unsigned Index = CellIndex[C.Cell];
-                Index < 64 && (Leaves[C.V] & In))
-              Out |= uint64_t(1) << Index;
-        if (Out != HeldOut[Id * K + A]) {
-          HeldOut[Id * K + A] = Out;
-          Changed = true;
-        }
-      }
+  propagate</*Forward=*/true>(Graph, [&](uint32_t Id) {
+    const uint64_t Kept = ~(Writes[Id] | CallWrites[Id]);
+    bool Changed = false;
+    for (size_t A = 0; A < K; ++A) {
+      uint64_t In =
+          Id == EntryBlock ? uint64_t(1) << HeldArguments[A].second : 0;
+      for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+        In |= HeldOut[Pred * K + A];
+      Held[Id * K + A] = In;
+      uint64_t Out = In & Kept;
+      if (In)
+        for (const CellValue &C : Body.outs(Body.Blocks[Id]))
+          if (const unsigned Index = CellIndex[C.Cell];
+              Index < 64 && (Leaves[C.V] & In))
+            Out |= uint64_t(1) << Index;
+      Changed |= Out != HeldOut[Id * K + A];
+      HeldOut[Id * K + A] = Out;
     }
-  }
+    return Changed;
+  });
   // What it reads of them: every use but what it passes later functions,
   // as each block's mask of those has it, and everything where a jump
   // nothing knows the destinations of goes.
@@ -1990,50 +2123,6 @@ void FunctionFlow::computeLiveness(const FunctionGraph &Graph,
   solveLiveness(Graph, Body);
 }
 
-// Visit every reachable block once in flow order. A changed output
-// invalidates only the blocks that use it. Repeat only for edges back
-// to a block already visited, including a block's edge to itself.
-template <bool Forward, typename Transfer>
-static void propagate(const FunctionGraph &Graph, Transfer Update) {
-  const auto InOrder = [&](auto &Visit) {
-    if constexpr (Forward) {
-      for (uint32_t Id : Graph.Order)
-        Visit(Id);
-    } else {
-      for (uint32_t Id : llvm::reverse(Graph.Order))
-        Visit(Id);
-    }
-  };
-  if (Graph.Topological) {
-    InOrder(Update);
-    return;
-  }
-  llvm::SmallVector<uint8_t> Pending(Graph.Blocks.size(), 1);
-  for (bool Again = true; Again;) {
-    Again = false;
-    auto Visit = [&](uint32_t Id) {
-      if (!Pending[Id])
-        return;
-      Pending[Id] = 0;
-      if (!Update(Id))
-        return;
-      const Block &B = Graph.Blocks[Id];
-      auto Schedule = [&](uint32_t Other) {
-        Pending[Other] = 1;
-        const uint32_t At = Graph.Blocks[Other].OrderIndex;
-        Again |= At != NoBlock &&
-                 (Forward ? At <= B.OrderIndex : At >= B.OrderIndex);
-      };
-      if constexpr (Forward)
-        Graph.forEachSuccessor(B, Schedule);
-      else
-        for (uint32_t Pred : Graph.preds(B))
-          Schedule(Pred);
-    };
-    InOrder(Visit);
-  }
-}
-
 void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
                                  const FunctionBody &Body) {
   const size_t Blocks = Graph.Blocks.size();
@@ -2070,6 +2159,24 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
   });
   if (UndemandedArguments && EntryBlock < Blocks)
     LiveIn[EntryBlock] &= ~UndemandedArguments;
+}
+
+uint64_t FunctionFlow::movedCell(Value V) const {
+  for (;;) {
+    const ValueNode &N = Values.node(V);
+    Value Old = NoValue, New = NoValue;
+    if (N.Kind == ValueKind::Entry)
+      return Leaves[V];
+    if (Values.lowBytesWritten(V, Old, New))
+      V = New;
+    else if (N.Kind == ValueKind::Piece ||
+             (N.Kind == ValueKind::Operation &&
+              (N.Opcode == NdOp::INT_ZEXT || N.Opcode == NdOp::INT_SEXT ||
+               (N.Opcode == NdOp::SUBBYTES && Values.constantBits(N.B) == 0))))
+      V = N.A;
+    else
+      return 0;
+  }
 }
 
 void FunctionFlow::solveWideLiveness(const FunctionGraph &Graph,
@@ -2558,9 +2665,7 @@ void FunctionFlow::reviseLiveness(const FunctionGraph &Graph,
       blockReads(Body, Id);
   }
   solveLiveness(Graph, Body);
-  Deferred = false;
-  if (Facts && Facts->Later)
-    deferLaterReads(Graph, Body);
+  deferLaterReads(Graph, Body);
 }
 
 void FunctionFlow::forgetCells() {
@@ -2817,7 +2922,9 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     uint64_t Lost = Root ? 0 : ~uint64_t(0);
     bool Integer = false, AnyFloat = false, EveryFloat = !Root;
     uint8_t Past = 0, Some = 0;
-    uint16_t Set = Root ? 0 : 0xffff, Untouched = Set, Inherited = 0xffff;
+    uint16_t Set = Root ? 0 : 0xffff, Untouched = Set;
+    // Where unwinding enters, a call lost them all.
+    uint16_t Inherited = Graph.Blocks[Id].ExceptionEntry ? 0 : 0xffff;
     ArgumentHistory Since{static_cast<uint8_t>(Set), 0, 0};
     for (uint32_t Pred : Preds) {
       In |= WrittenOut[Pred];
@@ -2934,7 +3041,5 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   Analyzed = true;
   // Where the facts of the functions of the image are still to come, what
   // the function passes one of them is read only where it takes it.
-  Deferred = false;
-  if (Facts && Facts->Later)
-    deferLaterReads(Graph, Body);
+  deferLaterReads(Graph, Body);
 }

@@ -131,6 +131,14 @@ struct Statement {
             (Jump == JumpKind::Unresolved || Jump == JumpKind::Runtime)) ||
            (Kind == StatementKind::Gap && Jump == JumpKind::Runtime);
   }
+  /// Whether it is a call or a jump that leaves the function for a
+  /// destination its instruction names.
+  bool isNamedTransfer() const {
+    return A == NoValue &&
+           (Kind == StatementKind::Call || Kind == StatementKind::TailCall ||
+            Kind == StatementKind::RunsInto ||
+            (Kind == StatementKind::ComputedJump && Jump == JumpKind::Tail));
+  }
   StatementKind Kind = StatementKind::Stop;
   JumpKind Jump = JumpKind::Unresolved;
   NdOp Opcode = NdOp::NOP;

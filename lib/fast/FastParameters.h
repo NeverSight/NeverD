@@ -85,7 +85,7 @@ public:
   /// passed on to a destination with no facts is read as nothing, and
   /// widths() lists it.
   /// \p Transfers has the body's calls and jumps to named destinations, by
-  /// statement: see isNamedTransfer().
+  /// statement: see Statement::isNamedTransfer().
   void start(const FunctionGraph &Graph, const FunctionBody &Body,
              const FunctionFlow &Flow, bool Settled,
              llvm::ArrayRef<uint32_t> Transfers) {
@@ -111,16 +111,6 @@ public:
   /// or taken from it (FunctionFlow::reassigns). A pointer moved so is a
   /// pointer still; what a call leaves the text assigns nothing of.
   bool reassigns(uint32_t Cell) const;
-
-  /// Whether \p S is a call or a jump that leaves the function for a
-  /// destination its instruction names.
-  static bool isNamedTransfer(const Statement &S) {
-    return S.A == NoValue && (S.Kind == StatementKind::Call ||
-                              S.Kind == StatementKind::TailCall ||
-                              S.Kind == StatementKind::RunsInto ||
-                              (S.Kind == StatementKind::ComputedJump &&
-                               S.Jump == JumpKind::Tail));
-  }
 
   /// Whether \p V is an integer argument register as a block was entered
   /// with it, on some path with what the function was passed there or that

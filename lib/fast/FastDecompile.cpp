@@ -147,6 +147,9 @@ struct Summary {
   struct LaterPass {
     va_t Target;
     uint8_t Position;
+    /// Not every path to the call set it for that: it is passed only to a
+    /// function known to take it, not to one that may take any.
+    bool BySome;
     uint32_t From;
   };
   llvm::SmallVector<LaterPass, 0> LaterPasses;
@@ -2269,6 +2272,12 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
     }
   }
   Out.MayReturn = false;
+  // Where each position has one register, the ones whose floating register its
+  // own instructions read and whose integer one they do not: the integer one
+  // it leaves alone for a function it calls is none it was passed.
+  const uint8_t Floats = Registers.SharesArgumentPositions
+                             ? Flow.floatReads(Graph) & ~Out.IntegerReads
+                             : 0;
   size_t Count = 0;
   const Statement *Only = nullptr;
   NamedTransfers.clear();
@@ -2276,7 +2285,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   for (uint32_t Id : Graph.Order)
     for (const Statement &S : Body.statements(Body.Blocks[Id])) {
       // What readParameters() goes by.
-      if (ParameterReads::isNamedTransfer(S))
+      if (S.isNamedTransfer())
         NamedTransfers.push_back(
             static_cast<uint32_t>(&S - Body.Statements.data()));
       OpaqueBody |= S.Kind == StatementKind::Gap || S.hasUnknownSuccessor();
@@ -2314,18 +2323,31 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
         if (Leaves && !neverReturnsFrom(S))
           Out.MayReturn = true;
         if (S.A == NoValue) {
-          const uint16_t Positions = Flow.forwarded(S);
+          const uint16_t Positions = Flow.forwarded(S) & ~Floats;
           const bool Address = Flow.forwardsResultAddress(S);
           if (Positions || Address)
             Out.Forwards.push_back(
                 {S.Target, S.ThroughSlot, Positions, Address});
-          if (Flow.defersAny() && Flow.later(S))
-            for (uint16_t Set = Flow.passed(S); Set; Set &= Set - 1) {
-              const unsigned Position = llvm::countr_zero(Set);
-              if (const uint32_t From = Flow.laterFrom(Body, S, Position))
+          if (Flow.later(S)) {
+            const auto Pass = [&](unsigned Position, bool BySome,
+                                  uint32_t From) {
+              if (From)
                 Out.LaterPasses.push_back(
-                    {S.Target, static_cast<uint8_t>(Position), From});
+                    {S.Target, static_cast<uint8_t>(Position), BySome, From});
+            };
+            if (Flow.defersAny())
+              for (uint16_t Set = Flow.passed(S); Set; Set &= Set - 1) {
+                const unsigned Position = llvm::countr_zero(Set);
+                Pass(Position, false, Flow.laterFrom(Body, S, Position));
+              }
+            for (uint16_t Set = Flow.passedBySome(S); Set; Set &= Set - 1) {
+              const unsigned Position = llvm::countr_zero(Set);
+              uint32_t From = Flow.laterFromSome(Body, S, Position);
+              if (Position < 8)
+                From &= ~(uint32_t(1) << Position & Floats);
+              Pass(Position, true, From);
             }
+          }
         }
         break;
       default:
@@ -2380,7 +2402,7 @@ void Worker::findNamedTransfers() {
   OpaqueBody = false;
   for (uint32_t Id : Graph.Order)
     for (const Statement &S : Body.statements(Body.Blocks[Id])) {
-      if (ParameterReads::isNamedTransfer(S))
+      if (S.isNamedTransfer())
         NamedTransfers.push_back(
             static_cast<uint32_t>(&S - Body.Statements.data()));
       OpaqueBody |= S.Kind == StatementKind::Gap || S.hasUnknownSuccessor();
@@ -3793,32 +3815,6 @@ void Worker::walk(std::string &Text) const {
     }
     Line(Insn.Address, Insn.SlotAt, Rest);
   }
-}
-
-/// Add the incoming cells read with settled call facts to the first pass.
-bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
-                     const ArgumentShape &Reads) {
-  // A cell its callers leave out as padding stays left out only
-  // while the text does not read it.
-  const uint8_t Skipped =
-      leftOutStill(Told.Skipped, Reads.Skipped, Reads.Integers);
-  // So does the floating cell of a position an integer argument takes.
-  const uint8_t FloatSkipped =
-      leftOutStill(Told.FloatSkipped, Reads.FloatSkipped, Reads.Floats);
-  ArgumentShape Refined = Told;
-  Refined.Integers = std::max(Told.Integers, Reads.Integers);
-  Refined.Floats = std::max(Told.Floats, Reads.Floats);
-  Refined.ResultAddress |= Reads.ResultAddress;
-  Refined.Skipped = Skipped;
-  Refined.FloatSkipped = FloatSkipped;
-  sharedArgumentPositions(Registers, Refined);
-  if (Refined.Integers == Told.Integers && Refined.Floats == Told.Floats &&
-      Refined.ResultAddress == Told.ResultAddress &&
-      Refined.Skipped == Told.Skipped &&
-      Refined.FloatSkipped == Told.FloatSkipped)
-    return false;
-  Told = Refined;
-  return true;
 }
 
 /// What a routine declared by the Windows headers takes, by its name.
@@ -5642,6 +5638,11 @@ llvm::Error run(const BinaryImage &Image,
         else
           Implied[I] |= static_cast<uint8_t>(1u << K);
       }
+    // Where the registers are not filled in order, those between are not
+    // passed.  One that is comes before the last, and was raised to first.
+    if (Registers.TakesAnyArgumentRegister)
+      for (unsigned K = Of.Integers; K + 1 < To && K < 8; ++K)
+        Of.Skipped |= static_cast<uint8_t>(1u << K);
     Of.Integers = To;
   };
   // The floating cell at position \p P is one the function takes, unless an
@@ -5727,6 +5728,8 @@ llvm::Error run(const BinaryImage &Image,
     uint8_t Position;
   };
   std::vector<ResolvedLater> Laters;
+  // Those of what only some path to a call set for the function called.
+  std::vector<ResolvedLater> SomeLaters;
   const auto ResolveLater = [&] {
     Laters.reserve(LaterCount.load(std::memory_order_relaxed));
     for (size_t I = 0; I < Count; ++I) {
@@ -5735,22 +5738,28 @@ llvm::Error run(const BinaryImage &Image,
       for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
         const ArgumentShape *Target = nullptr;
         const size_t Callee = Defined(L.Target);
+        // Whether the function called is known to take the position.
+        bool Known = false;
         if (Callee != NoFunction && HasArguments(Callee)) {
           if (Summaries[Callee].ThunkSlot == InvalidVA) {
-            if (!SavesAll[Callee])
+            if (!SavesAll[Callee] || L.BySome)
               Target = &Shape[Callee];
           } else if (SameName[Callee] != NoFunction) {
-            if (!SavesAll[SameName[Callee]])
+            if (!SavesAll[SameName[Callee]] || L.BySome)
               Target = &Shape[Callee];
           } else {
             const CalleeFacts *Import =
                 Facts.find(Summaries[Callee].ThunkSlot, true);
-            if (Import && Import->ArgumentsKnown && !Import->Variadic &&
-                !Takes(Import->Arguments, L.Position))
+            Known = Import && Import->ArgumentsKnown &&
+                    Takes(Import->Arguments, L.Position);
+            if (Import && Import->ArgumentsKnown && !Import->Variadic && !Known)
               continue;
           }
         }
-        Laters.push_back({I, Target, L.From, L.Position});
+        if (!L.BySome)
+          Laters.push_back({I, Target, L.From, L.Position});
+        else if (Target || Known)
+          SomeLaters.push_back({I, Target, L.From, L.Position});
       }
     }
   };
@@ -5789,151 +5798,178 @@ llvm::Error run(const BinaryImage &Image,
   // Named stubs can replace both skip masks, so keep replaying their edges.
   const bool RetireApplied =
       Registers.SharesArgumentPositions && NamedAliases.empty();
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    // The words on the stack are still there for a function another
-    // leaves for by a jump: the one that leaves is passed them too, as far
-    // as it leaves them in place as it was passed them.
-    for (const auto &[I, Target, Passed] : StackEdges) {
-      // It takes what it takes itself and the words it leaves in place
-      // that the other takes; any other below the last is none it
-      // takes. Words are only added, so this ends.
-      const ArgumentShape &To = Shape[Target];
-      const uint32_t Takes =
-          stackWordsTaken(Shape[I]) | (Passed & stackWordsTaken(To));
-      const unsigned Reach = std::max<unsigned>(
-          Shape[I].Stack, static_cast<unsigned>(32 - llvm::countl_zero(Takes)));
-      const uint32_t Skipped =
-          Registers.LeavesOutUntakenStackWords ? lowWords(Reach) & ~Takes : 0;
-      if (Shape[I].Stack < Reach || Shape[I].StackSkipped != Skipped) {
-        RaiseStack(I, To, Reach);
-        Shape[I].StackSkipped = Skipped;
-        TakeStackPositions(I);
-        Changed = true;
-      }
-    }
-    for (size_t I : NamedAliases) {
-      const ArgumentShape &Own = Shape[SameName[I]];
-      // The stub takes what the definition takes, its words as well.
-      const uint32_t Skipped =
-          lowWords(std::max(Shape[I].Stack, Own.Stack)) &
-          ~(stackWordsTaken(Shape[I]) | stackWordsTaken(Own));
-      if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
-          Shape[I].ResultAddress < Own.ResultAddress ||
-          Shape[I].Stack < Own.Stack || Shape[I].StackSkipped != Skipped) {
-        RaiseStack(I, Own, Own.Stack);
-        Shape[I].StackSkipped = Skipped;
-        // The stub only jumps there: what the definition leaves out it
-        // leaves out.
-        Shape[I].Skipped = Own.Skipped;
-        Shape[I].FloatSkipped = Own.FloatSkipped;
-        Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
-        Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
-        Shape[I].ResultAddress |= Own.ResultAddress;
-        Changed = true;
-      }
-    }
-    for (ResolvedForward &F : Forwards) {
-      const size_t I = F.Function;
-      const ArgumentShape &Callee = *F.Callee;
-      // A self-edge must see the positions from before any updates.
-      const unsigned Taken =
-          Positions(Callee.Integers, Callee.Skipped) |
-          (Positions(Callee.Floats, floatingSkips(Registers, Callee)) << 8);
-      const unsigned Ready = F.Positions & Taken;
-      if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
-        Shape[I].ResultAddress = true;
-        Changed = true;
-      }
-      // The cells past the named ones are the variable arguments.
-      if (!Ready || SavesAll[I])
-        continue;
-      // A position counted only to reach a later argument remains
-      // provisional in the caller. Keep the edge until the callee actually
-      // reads the integer cell or takes its floating counterpart.
-      const unsigned CountedOnly =
-          F.TracksImplied ? Implied[F.Callee - Shape.data()] : 0;
-      if (RetireApplied)
-        F.Positions &= ~(Ready & ~CountedOnly);
-      // A cell the callee reads and the function passes on as it was
-      // passed is one the function takes, also where its own reads
-      // left it out as padding.
-      for (unsigned Left = Ready & UINT8_MAX; Left; Left &= Left - 1) {
-        const unsigned P = llvm::countr_zero(Left);
-        const bool LastImplied = (CountedOnly >> P) & 1;
-        if (Shape[I].Integers < P + 1) {
-          RaiseIntegers(I, P + 1, LastImplied);
+  const auto PassOn = [&] {
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      // The words on the stack are still there for a function another
+      // leaves for by a jump: the one that leaves is passed them too, as far
+      // as it leaves them in place as it was passed them.
+      for (const auto &[I, Target, Passed] : StackEdges) {
+        // It takes what it takes itself and the words it leaves in place
+        // that the other takes; any other below the last is none it
+        // takes. Words are only added, so this ends.
+        const ArgumentShape &To = Shape[Target];
+        const uint32_t Takes =
+            stackWordsTaken(Shape[I]) | (Passed & stackWordsTaken(To));
+        const unsigned Reach = std::max<unsigned>(
+            Shape[I].Stack,
+            static_cast<unsigned>(32 - llvm::countl_zero(Takes)));
+        const uint32_t Skipped =
+            Registers.LeavesOutUntakenStackWords ? lowWords(Reach) & ~Takes : 0;
+        if (Shape[I].Stack < Reach || Shape[I].StackSkipped != Skipped) {
+          RaiseStack(I, To, Reach);
+          Shape[I].StackSkipped = Skipped;
+          TakeStackPositions(I);
           Changed = true;
         }
-        if (LastImplied)
+      }
+      for (size_t I : NamedAliases) {
+        const ArgumentShape &Own = Shape[SameName[I]];
+        // The stub takes what the definition takes, its words as well.
+        const uint32_t Skipped =
+            lowWords(std::max(Shape[I].Stack, Own.Stack)) &
+            ~(stackWordsTaken(Shape[I]) | stackWordsTaken(Own));
+        if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
+            Shape[I].ResultAddress < Own.ResultAddress ||
+            Shape[I].Stack < Own.Stack || Shape[I].StackSkipped != Skipped) {
+          RaiseStack(I, Own, Own.Stack);
+          Shape[I].StackSkipped = Skipped;
+          // The stub only jumps there: what the definition leaves out it
+          // leaves out.
+          Shape[I].Skipped = Own.Skipped;
+          Shape[I].FloatSkipped = Own.FloatSkipped;
+          Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
+          Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
+          Shape[I].ResultAddress |= Own.ResultAddress;
+          Changed = true;
+        }
+      }
+      for (ResolvedForward &F : Forwards) {
+        const size_t I = F.Function;
+        const ArgumentShape &Callee = *F.Callee;
+        // A self-edge must see the positions from before any updates.
+        const unsigned Taken =
+            Positions(Callee.Integers, Callee.Skipped) |
+            (Positions(Callee.Floats, floatingSkips(Registers, Callee)) << 8);
+        const unsigned Ready = F.Positions & Taken;
+        if (F.ResultAddress && Callee.ResultAddress &&
+            !Shape[I].ResultAddress) {
+          Shape[I].ResultAddress = true;
+          Changed = true;
+        }
+        // The cells past the named ones are the variable arguments.
+        if (!Ready || SavesAll[I])
           continue;
-        // Confirming a position can affect an earlier caller even when
-        // neither the argument count nor the skip mask changes.
-        Changed |= ((Implied[I] >> P) & 1) != 0;
-        Implied[I] &= static_cast<uint8_t>(~(1u << P));
-        if ((Shape[I].Skipped >> P) & 1) {
-          Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
-          Changed = true;
-        }
-      }
-      for (unsigned Left = Ready >> 8; Left; Left &= Left - 1)
-        Changed |= TakeFloat(I, llvm::countr_zero(Left));
-    }
-    // What it passes a function whose facts came later, made from what it
-    // was passed, it reads where that function takes the argument, as the
-    // second pass will tell its callers: a stub of the image's own
-    // definition as that, one of an import as the import. One left out, a
-    // stub of an import nothing is known of, or one that saves its
-    // argument registers for a variable list may take any.
-    size_t UnresolvedPassCount = 0;
-    for (const ResolvedLater &L : Laters) {
-      const size_t I = L.Function;
-      if (L.Callee && !Takes(*L.Callee, L.Position)) {
+        // A position counted only to reach a later argument remains
+        // provisional in the caller. Keep the edge until the callee actually
+        // reads the integer cell or takes its floating counterpart.
+        const unsigned CountedOnly =
+            F.TracksImplied ? Implied[F.Callee - Shape.data()] : 0;
         if (RetireApplied)
-          Laters[UnresolvedPassCount++] = L;
+          F.Positions &= ~(Ready & ~CountedOnly);
+        // A cell the callee reads and the function passes on as it was
+        // passed is one the function takes, also where its own reads
+        // left it out as padding.
+        for (unsigned Left = Ready & UINT8_MAX; Left; Left &= Left - 1) {
+          const unsigned P = llvm::countr_zero(Left);
+          const bool LastImplied = (CountedOnly >> P) & 1;
+          if (Shape[I].Integers < P + 1) {
+            RaiseIntegers(I, P + 1, LastImplied);
+            Changed = true;
+          }
+          if (LastImplied)
+            continue;
+          // Confirming a position can affect an earlier caller even when
+          // neither the argument count nor the skip mask changes.
+          Changed |= ((Implied[I] >> P) & 1) != 0;
+          Implied[I] &= static_cast<uint8_t>(~(1u << P));
+          if ((Shape[I].Skipped >> P) & 1) {
+            Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
+            Changed = true;
+          }
+        }
+        for (unsigned Left = Ready >> 8; Left; Left &= Left - 1)
+          Changed |= TakeFloat(I, llvm::countr_zero(Left));
+      }
+      // What it passes a function whose facts came later, made from what it
+      // was passed, it reads where that function takes the argument, as the
+      // second pass will tell its callers: a stub of the image's own
+      // definition as that, one of an import as the import. One left out, a
+      // stub of an import nothing is known of, or one that saves its
+      // argument registers for a variable list may take any.
+      size_t UnresolvedPassCount = 0;
+      for (const ResolvedLater &L : Laters) {
+        const size_t I = L.Function;
+        if (L.Callee && !Takes(*L.Callee, L.Position)) {
+          if (RetireApplied)
+            Laters[UnresolvedPassCount++] = L;
+          continue;
+        }
+        ArgumentShape &Own = Shape[I];
+        for (unsigned Left = L.From & UINT8_MAX; Left; Left &= Left - 1) {
+          const unsigned P = llvm::countr_zero(Left);
+          if (Own.Integers < P + 1) {
+            RaiseIntegers(I, P + 1);
+            Changed = true;
+          }
+          Changed |= ((Implied[I] >> P) & 1) != 0;
+          Implied[I] &= static_cast<uint8_t>(~(1u << P));
+          if ((Own.Skipped >> P) & 1) {
+            Own.Skipped &= static_cast<uint8_t>(~(1u << P));
+            Changed = true;
+          }
+        }
+        for (unsigned Left = (L.From >> 8) & UINT8_MAX; Left; Left &= Left - 1)
+          Changed |= TakeFloat(I, llvm::countr_zero(Left));
+        if (((L.From >> 16) & 1) && !Own.ResultAddress) {
+          Own.ResultAddress = true;
+          Changed = true;
+        }
+      }
+      if (RetireApplied)
+        Laters.resize(UnresolvedPassCount);
+      // The positions the integer arguments now take have no floating one.
+      if (!Registers.SharesArgumentPositions)
         continue;
-      }
-      ArgumentShape &Own = Shape[I];
-      for (unsigned Left = L.From & UINT8_MAX; Left; Left &= Left - 1) {
-        const unsigned P = llvm::countr_zero(Left);
-        if (Own.Integers < P + 1) {
-          // Where the registers are not filled in order, those between
-          // are not passed.
-          if (Registers.TakesAnyArgumentRegister)
-            for (unsigned Q = Own.Integers; Q < P; ++Q)
-              if (!((L.From >> Q) & 1))
-                Own.Skipped |= static_cast<uint8_t>(1u << Q);
-          RaiseIntegers(I, P + 1);
-          Changed = true;
-        }
-        Changed |= ((Implied[I] >> P) & 1) != 0;
-        Implied[I] &= static_cast<uint8_t>(~(1u << P));
-        if ((Own.Skipped >> P) & 1) {
-          Own.Skipped &= static_cast<uint8_t>(~(1u << P));
-          Changed = true;
-        }
-      }
-      for (unsigned Left = (L.From >> 8) & UINT8_MAX; Left; Left &= Left - 1)
-        Changed |= TakeFloat(I, llvm::countr_zero(Left));
-      if (((L.From >> 16) & 1) && !Own.ResultAddress) {
-        Own.ResultAddress = true;
-        Changed = true;
+      for (ArgumentShape &Of : Shape) {
+        const uint8_t Before = Of.FloatSkipped;
+        sharedArgumentPositions(Registers, Of);
+        Changed |= Of.FloatSkipped != Before;
       }
     }
-    if (RetireApplied)
-      Laters.resize(UnresolvedPassCount);
-    // The positions the integer arguments now take have no floating one.
-    if (!Registers.SharesArgumentPositions)
-      continue;
-    for (ArgumentShape &Of : Shape) {
-      const uint8_t Before = Of.FloatSkipped;
-      sharedArgumentPositions(Registers, Of);
-      Changed |= Of.FloatSkipped != Before;
+  };
+  PassOn();
+  // A text lists all that the functions it calls take, and so reads what
+  // only some path to a call set for one, or what a call before it left
+  // alone by chance. That says what the text takes, which its callers are
+  // told before any is written; it is too little to go by where the program
+  // is asked what it does with its results.
+  std::vector<std::pair<size_t, ArgumentShape>> TextTakes;
+  if (!SomeLaters.empty()) {
+    std::vector<ArgumentShape> Certain = Shape;
+    // A position taken by its floating register stays so, as
+    // refineArguments() has it, and no caller is asked for the integer one.
+    if (Registers.SharesArgumentPositions) {
+      for (ResolvedForward &F : Forwards)
+        F.Positions &= ~floatingPositions(Registers, Certain[F.Function]);
+      for (std::vector<ResolvedLater> *Passes : {&Laters, &SomeLaters})
+        for (ResolvedLater &L : *Passes)
+          L.From &= ~floatingPositions(Registers, Certain[L.Function]);
     }
+    Laters.insert(Laters.end(), SomeLaters.begin(), SomeLaters.end());
+    PassOn();
+    for (size_t I = 0; I < Count; ++I)
+      if (ArgumentShape Told = Certain[I];
+          Summaries[I].Read && !SavesAll[I] && !Declared[I] &&
+          Summaries[I].ThunkSlot == InvalidVA &&
+          refineArguments(Registers, Told, Shape[I]))
+        TextTakes.push_back({I, Told});
+    std::copy(Certain.begin(), Certain.end(), Shape.begin());
   }
   // Drop the propagation edges before adding to the maps they refer to.
   std::vector<ResolvedForward>().swap(Forwards);
   std::vector<ResolvedLater>().swap(Laters);
+  std::vector<ResolvedLater>().swap(SomeLaters);
   std::vector<StackEdge>().swap(StackEdges);
   std::vector<size_t>().swap(NamedAliases);
   Facts.Functions.reserve(Facts.Functions.size() + WithArguments);
@@ -6838,13 +6874,14 @@ llvm::Error run(const BinaryImage &Image,
   std::atomic<size_t> RuntimeJumps{0};
   std::atomic<size_t> AssemblyLeaves{0}, AssemblyExits{0}, Partial{0};
   std::atomic<uint64_t> Instructions{0}, Operations{0}, Evaluated{0};
+  size_t Rewritten = 0;
   std::atomic<bool> Signing{false}, Checks{false};
-  // What each function's own text reads as passed. The first pass counted
-  // what a function passes on to a callee whose facts were still to come
-  // only where no path had written it; the text lists what the callee
-  // takes, which may read more of what the function was passed. Then the
-  // function takes more than its callers were told, and they are written
-  // again with that said, until every heading and every call agree.
+  // What each function's own text reads as passed. The callers were told
+  // what the first pass can find of it: what a call of a function that is left
+  // out, or of an import nothing is known of, is seen to pass only the text
+  // tells. Then the function takes more than its callers were told, and they
+  // are written again with that said, until every heading and every call
+  // agree.
   bool CallerDependent = false;
   // And what its callers were told it does with each integer argument
   // register, which its text may likewise go beyond.
@@ -6853,6 +6890,37 @@ llvm::Error run(const BinaryImage &Image,
     if (const auto Known = Facts.Functions.find(Entries[I]);
         Known != Facts.Functions.end())
       ToldParameters[I] = Known->second.Parameters;
+  // Tells the callers of function \p I, and those of the stubs that stand for
+  // it, what it takes and reads now. \p Told gets the address of each, or the
+  // slot it is called through.
+  const auto Tell = [&](size_t I, auto Told) {
+    const auto Known = [&](CalleeFacts &Facts) {
+      Facts.Arguments = Shape[I];
+      Facts.Parameters = ToldParameters[I];
+    };
+    const auto Function = [&](size_t Of) {
+      Known(Facts.Functions[Entries[Of]]);
+      Told(Entries[Of], /*Slot=*/false);
+      if (const va_t Slot = Calls[Of].ThunkSlot; Slot != InvalidVA) {
+        Known(Facts.Slots[Slot]);
+        Told(Slot, /*Slot=*/true);
+      }
+    };
+    Function(I);
+    // A stub that only jumps to it takes what it takes.
+    for (size_t T : NamedStubsOf(I)) {
+      Shape[T] = Shape[I];
+      ToldParameters[T] = ToldParameters[I];
+      Function(T);
+    }
+    for (va_t Stub : OwnStubsOf(I)) {
+      Known(Facts.Functions[Stub]);
+      Told(Stub, /*Slot=*/false);
+    }
+  };
+  for (const auto &[I, Takes] : TextTakes)
+    if (refineArguments(Registers, Shape[I], Takes))
+      Tell(I, [](va_t, bool) {});
   // Refinement changes register argument reads and result liveness, not
   // stack widths, control flow or the evaluated operations of a listing
   // with no summary. Keep one large such body through the barrier. Every
@@ -6864,6 +6932,8 @@ llvm::Error run(const BinaryImage &Image,
     Todo[I] = I;
   TodoWeight.clear();
   for (bool First = true; !Todo.empty(); First = false) {
+    if (!First)
+      Rewritten += Todo.size();
     llvm::DenseSet<va_t> Needed;
     std::mutex NeededLock;
     Schedule([&](auto Claim, size_t Total) {
@@ -7076,36 +7146,15 @@ llvm::Error run(const BinaryImage &Image,
     // parameters on to such a function, taking it for as narrow, has a
     // text that says otherwise.
     llvm::DenseSet<va_t> Grown, GrownSlots, Widened, WidenedSlots;
-    const auto Tell = [&](size_t I, bool Takes) {
-      CalleeFacts &Known = Facts.Functions[Entries[I]];
-      Known.Arguments = Shape[I];
-      Known.Parameters = ToldParameters[I];
-      (Takes ? Grown : Widened).insert(Entries[I]);
-      if (Calls[I].ThunkSlot != InvalidVA) {
-        CalleeFacts &Slot = Facts.Slots[Calls[I].ThunkSlot];
-        Slot.Arguments = Shape[I];
-        Slot.Parameters = ToldParameters[I];
-        (Takes ? GrownSlots : WidenedSlots).insert(Calls[I].ThunkSlot);
-      }
-    };
-    for (size_t I : Todo) {
-      if (!Calls[I].Grew && !Calls[I].Widened)
-        continue;
-      const bool Takes = Calls[I].Grew;
-      Tell(I, Takes);
-      // A stub that only jumps to it takes what it takes.
-      for (size_t T : NamedStubsOf(I)) {
-        Shape[T] = Shape[I];
-        ToldParameters[T] = ToldParameters[I];
-        Tell(T, Takes);
-      }
-      for (va_t Stub : OwnStubsOf(I)) {
-        CalleeFacts &Known = Facts.Functions[Stub];
-        Known.Arguments = Shape[I];
-        Known.Parameters = ToldParameters[I];
-        (Takes ? Grown : Widened).insert(Stub);
-      }
-    }
+    for (size_t I : Todo)
+      if (Calls[I].Grew)
+        Tell(I, [&](va_t Of, bool Slot) {
+          (Slot ? GrownSlots : Grown).insert(Of);
+        });
+      else if (Calls[I].Widened)
+        Tell(I, [&](va_t Of, bool Slot) {
+          (Slot ? WidenedSlots : Widened).insert(Of);
+        });
     Todo.clear();
     TodoWeight.clear();
     if (Grown.empty() && Needed.empty() && Widened.empty())
@@ -7210,6 +7259,7 @@ llvm::Error run(const BinaryImage &Image,
     Stats->Instructions = Instructions;
     Stats->Operations = Operations;
     Stats->Evaluated = Evaluated;
+    Stats->Rewritten = Rewritten;
   }
   return llvm::Error::success();
 }

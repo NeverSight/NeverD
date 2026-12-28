@@ -8198,8 +8198,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         Dereferences.push_back(
             {S.A, S.B, static_cast<uint8_t>(S.Size), /*Written=*/true});
       }
-    } else if (ParameterReads::isNamedTransfer(S) &&
-               S.Block < G.Blocks.size() &&
+    } else if (S.isNamedTransfer() && S.Block < G.Blocks.size() &&
                G.Blocks[S.Block].OrderIndex != NoBlock) {
       // The calls and jumps to named destinations, for what the function
       // does with its parameters.
@@ -8286,22 +8285,13 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   bool Unprototyped = false;
   if (Known) {
     Variadic = Known->Variadic;
-    // What its callers leave out is what the facts say, as long as the text
-    // does not read it: what it does read its callers are told of next.
-    // Where each position has one register, the floating argument the facts
-    // found there keeps its place in the heading.
-    Takes.Skipped = Registers.SharesArgumentPositions
-                        ? Known->Arguments.Skipped
-                        : leftOutStill(Known->Arguments.Skipped, Takes.Skipped,
-                                       Takes.Integers);
-    Takes.FloatSkipped = Known->Arguments.FloatSkipped;
-    Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
-    Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
-    Takes.ResultAddress |= Known->Arguments.ResultAddress;
-    sharedArgumentPositions(Registers, Takes);
-    // A prototype says all it takes, whatever else its body reads.
-    if (Known->Declared)
-      Takes = Known->Arguments;
+    // What its callers were told, and what the text reads beside that, which
+    // they are told of next. A prototype says all it takes, whatever else
+    // its body reads.
+    const ArgumentShape Reads = Takes;
+    Takes = Known->Arguments;
+    if (!Known->Declared)
+      refineArguments(Registers, Takes, Reads);
   } else if (Fl.facts()) {
     // A listing without a closed summary can show register reads, but
     // callers were given no fixed prototype for this entry.

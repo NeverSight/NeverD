@@ -19171,15 +19171,31 @@ constants taken, and the walk check compares them with where a 32-bit x86
 image says its table of addresses lies.
 
 The text may read more of what a function was passed than its callers
-were told. The first pass counts what a function passes on to a callee whose
-facts are still to come only where no path wrote it; the text lists what
-the callee takes, also where one path wrote the cell and another did not,
-and a function that is left out, or a stub of an import nothing is known
-of, is passed what the call itself shows. So the second pass keeps what each
-function's text reads as passed, and where that is more than its callers
-were told, they are told and written again, with the stubs that stand for
-the function, until every heading and every call of it agree. What a
-function takes only grows, so this ends.
+were told. What a function passes on to a callee whose facts are still to come
+counts for certain only where no path wrote it; the text lists what the callee
+takes, also where one path wrote the cell and another did not. So the first
+pass keeps, apart from the certain ones, the arguments that only some path
+leaves in their registers (`Summary::LaterPass::BySome`), as
+`FunctionFlow::keptIn` has them. The decisions about
+the whole image, as which functions return nothing, use the certain ones; just
+before any text is written, a second propagation adds the others, and every
+caller is told what the text will read. A function that is left out, or a stub
+of an import nothing is known of, is passed what the call itself shows, which
+only the text finds. So the second pass keeps what each function's text reads
+as passed, and where that is still more than its callers were told, they are
+told and written again, with the stubs that stand for the function, until every
+heading and every call of it agree. What a function takes only grows, so this
+ends. `FastDecompileStats::Rewritten` counts the texts written again: each
+costs what it did the first time, so what the first pass can tell belongs there.
+
+Heading and callers merge two counts of a function's arguments by one rule,
+`refineArguments`. A position that one of them counts anew, and that no text
+reads, is listed as a register the function was not entered with a value in.
+On Win64 a position the function takes by its floating register stays a
+floating one: whatever the integer register of that position holds when it
+calls on is left there by chance, and is no argument of the function. Neither
+is what an argument register holds where unwinding enters: a call that did not
+return lost it.
 
 Neither does the first pass take a value a function passes, in a register it
 set, to a callee whose facts are still to come for something the function

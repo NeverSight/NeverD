@@ -43,17 +43,40 @@ inline uint8_t floatingSkips(const RegisterModel &Registers,
   return Shape.FloatSkipped | (((1u << Both) - 1) & ~Shape.Skipped);
 }
 
-/// The argument cells a function's callers leave out: the ones \p Told says,
-/// but for those the function turns out to read, which are the ones among its
-/// first \p Count that \p Read does not leave out.
-inline uint8_t leftOutStill(uint8_t Told, uint8_t Read, unsigned Count) {
-  return Told & (Read | static_cast<uint8_t>(~((1u << Count) - 1)));
+/// The argument cells a function's callers leave out: the ones \p Told says of
+/// the \p Counted first, but for those the function turns out to read, which
+/// are the ones among its first \p Count that \p Read does not leave out. Of a
+/// cell only the second count reaches, \p Read alone says it.
+inline uint8_t leftOutStill(uint8_t Told, unsigned Counted, uint8_t Read,
+                            unsigned Count) {
+  const auto Past = [](unsigned Cells) {
+    return static_cast<uint8_t>(~((1u << std::min(Cells, 8u)) - 1));
+  };
+  return (Told | Past(Counted)) & (Read | Past(Count)) &
+         static_cast<uint8_t>(~Past(std::max(Counted, Count)));
 }
 
 inline void sharedArgumentPositions(const RegisterModel &Registers,
                                     ArgumentShape &Shape) {
   Shape.FloatSkipped = floatingSkips(Registers, Shape);
 }
+
+/// Where each position has one register, the ones at which \p Shape takes the
+/// floating one. An integer register the function leaves there for one it
+/// calls is what its caller happened to leave.
+inline uint8_t floatingPositions(const RegisterModel &Registers,
+                                 const ArgumentShape &Shape) {
+  if (!Registers.SharesArgumentPositions)
+    return 0;
+  return static_cast<uint8_t>(lowWords(std::min(Shape.Floats, 8u)) &
+                              ~uint32_t(floatingSkips(Registers, Shape)));
+}
+
+/// Adds to \p Told, what a function's callers are told it takes, the argument
+/// registers \p Reads says its text reads as passed. Both the heading of the
+/// function and the calls of it go by that. True where it changes \p Told.
+bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
+                     ArgumentShape Reads);
 
 /// Calls \p Visit with each argument \p Shape takes in a register, as whether
 /// it is a floating one and its position among its kind, in the order a
@@ -116,6 +139,8 @@ public:
   /// The integer argument positions whose cells the function itself reads
   /// as passed, as parameters() finds them: it counts up to the last one.
   uint8_t integerReads(const FunctionGraph &Graph) const;
+  /// The same of the floating argument positions.
+  uint8_t floatReads(const FunctionGraph &Graph) const;
   /// Whether the transfer \p S goes to a function of the image whose facts
   /// are still to come, as they are in the first pass.
   bool later(const Statement &S) const;
@@ -125,6 +150,19 @@ public:
   /// bit 16 for the address of a result.
   uint32_t laterFrom(const FunctionBody &Body, const Statement &S,
                      unsigned Position) const;
+  /// The argument positions of such a transfer that hold something not every
+  /// path to it put there, or only by chance still hold what the function
+  /// was passed: neither passed() nor forwarded() counts them, but a function
+  /// that takes one of them reads it.  Numbered as passed() numbers them, and
+  /// none where nothing the function was passed is left on any path.
+  uint16_t passedBySome(const Statement &S) const;
+  /// For such a position: the arguments, numbered as laterFrom() numbers them,
+  /// that the function does not read itself and that may still stand there,
+  /// with other values added at most.  Whichever bytes the function called
+  /// reads, it reads some of theirs.  Of one that another block moved to
+  /// another register only the text will tell.
+  uint32_t laterFromSome(const FunctionBody &Body, const Statement &S,
+                         unsigned Position) const;
   /// Whether laterFrom() can find anything: some argument the function
   /// does not read itself may be passed on to such a function.
   bool defersAny() const { return !Held.empty(); }
@@ -594,8 +632,26 @@ private:
   /// to take.
   void countPositions(const Statement &S, uint16_t Passed,
                       ArgumentShape &Shape) const;
-  /// Fills what laterFrom() and the first pass's parameters() read.
+  /// The positions of the argument registers \p Cells the function itself
+  /// reads as passed; \p First is the bit of the first one in OwnReads.
+  uint8_t readsItself(const FunctionGraph &Graph,
+                      llvm::ArrayRef<uint32_t> Cells, unsigned First) const;
+  /// Fills what laterFrom(), passedBySome() and the first pass's parameters()
+  /// read, where the facts of functions of the image are still to come.
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Its first part: which arguments the function reads itself, and where the
+  /// others may be held.
+  void findOwnReads(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Calls \p Visit with the number laterFrom() has for each argument in a
+  /// register, and the bit of its cell among the tracked ones.
+  template <typename VisitT> void forEachArgument(VisitT Visit) const;
+  /// The cells of the arguments the function does not read itself that can
+  /// hold where \p Block starts what it was passed in them.
+  uint64_t keptBySome(uint32_t Block) const;
+  /// The cell, as a mask of tracked ones, whose value where its block starts
+  /// \p V has in its low bytes, whatever else was done with the others; none
+  /// where they are anything else.
+  uint64_t movedCell(Value V) const;
 
   const RegisterModel &Registers;
   using Result = StatedFunction::Result;
@@ -654,6 +710,8 @@ private:
   std::vector<uint64_t> Held;
   std::vector<uint64_t> HeldOut;
   uint32_t OwnReads = 0;
+  /// The tracked cells of the arguments it does not read itself.
+  uint64_t LeftCells = 0;
   /// What demandedBytes() found last, kept for its room.
   struct ByteDemand {
     /// By block and tracked cell, Block * Tracked.size() + index: the bytes
