@@ -31,6 +31,9 @@
 
 namespace llvm {
 class DWARFContext;
+namespace object {
+class ObjectFile;
+} // namespace object
 } // namespace llvm
 
 namespace neverd {
@@ -121,6 +124,12 @@ std::filesystem::path dSYMBundleFile(const std::filesystem::path &Bundle);
 /// Whether the object file at \p Path holds DWARF compile units, the test
 /// DWARFDebugContext::load applies to an image and to its .dSYM file.
 bool hasDWARFUnits(const std::filesystem::path &Path);
+
+/// Whether \p Obj has a section the DWARF reader takes units from. A reader
+/// keeps every section and looks up every name: an object without such a
+/// section, as most programs are shipped, needs none to say that it holds no
+/// unit.
+bool hasDWARFUnitSection(const llvm::object::ObjectFile &Obj);
 
 class DWARFDebugContext : public DebugContext {
 public:

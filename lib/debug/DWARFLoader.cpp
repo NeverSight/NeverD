@@ -711,13 +711,32 @@ withExpandedSections(std::unique_ptr<llvm::object::ObjectFile> Obj,
   return std::move(*Plain);
 }
 
+/// The section of DWARF units as an object format's reader names it, without
+/// the format's own prefix.
+static constexpr llvm::StringLiteral UnitSectionName("debug_info");
+
+bool hasDWARFUnitSection(const llvm::object::ObjectFile &Obj) {
+  for (const llvm::object::SectionRef &Section : Obj.sections()) {
+    llvm::Expected<llvm::StringRef> Name = Section.getName();
+    if (!Name) {
+      // The reader says what is wrong with it.
+      llvm::consumeError(Name.takeError());
+      return true;
+    }
+    if (Name->ends_with(UnitSectionName) ||
+        Obj.mapDebugSectionName(Name->ltrim("._")) == UnitSectionName)
+      return true;
+  }
+  return false;
+}
+
 bool hasDWARFUnits(const std::filesystem::path &Path) {
   auto Buffer = llvm::MemoryBuffer::getFile(pathToUTF8(Path), /*IsText=*/false,
                                             /*RequiresNullTerminator=*/false);
   if (!Buffer)
     return false;
   auto Object = getObjectFromBuffer(**Buffer);
-  if (!Object)
+  if (!Object || !hasDWARFUnitSection(*Object))
     return false;
   std::shared_ptr<const ExpandedObject> Expanded;
   Object = withExpandedSections(std::move(Object), Expanded);
@@ -725,11 +744,10 @@ bool hasDWARFUnits(const std::filesystem::path &Path) {
   return Context && Context->getNumCompileUnits() > 0;
 }
 
-static bool objectBytesEqual(const llvm::object::ObjectFile &Obj,
+static bool objectBytesEqual(llvm::StringRef Data,
                              std::span<const uint8_t> Bytes) {
   if (Bytes.empty())
     return false;
-  const llvm::StringRef Data = Obj.getData();
   return Data.size() == Bytes.size() &&
          std::equal(Bytes.begin(), Bytes.end(),
                     reinterpret_cast<const uint8_t *>(Data.data()));
@@ -886,22 +904,28 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
 
   const llvm::Triple::ArchType MainArch = Obj->getArch();
   const std::optional<std::array<uint8_t, 16>> MainUUID = machOUUID(*Obj);
-  const bool SnapshotMatches = objectBytesEqual(*Obj, ExpectedImageBytes);
+  // Asked only of an object that has debug information: the answer takes all
+  // of its bytes.
+  const auto SnapshotMatches = [Data = Obj->getData(), ExpectedImageBytes] {
+    return objectBytesEqual(Data, ExpectedImageBytes);
+  };
   Ctx->PImpl->DwarfStackPointerReg = dwarfStackPointerRegister(MainArch);
   Ctx->PImpl->MachineArch = MainArch;
   Ctx->PImpl->DwarfFramePointerReg = dwarfFramePointerRegister(MainArch);
 
-  Obj = withExpandedSections(std::move(Obj), Ctx->PImpl->Expanded);
-  Ctx->PImpl->DwarfCtx = openDWARF(*Obj);
-  if (!Ctx->PImpl->DwarfCtx) {
-    llvm::WithColor::warning() << "debug: cannot create DWARFContext for "
-                               << pathToUTF8(BinaryPath) << "\n";
-    return Ctx;
+  bool HasDwarf = hasDWARFUnitSection(*Obj);
+  if (HasDwarf) {
+    Obj = withExpandedSections(std::move(Obj), Ctx->PImpl->Expanded);
+    Ctx->PImpl->DwarfCtx = openDWARF(*Obj);
+    if (!Ctx->PImpl->DwarfCtx) {
+      llvm::WithColor::warning() << "debug: cannot create DWARFContext for "
+                                 << pathToUTF8(BinaryPath) << "\n";
+      return Ctx;
+    }
+    HasDwarf = Ctx->PImpl->DwarfCtx->getNumCompileUnits() > 0;
   }
-
-  bool HasDwarf = Ctx->PImpl->DwarfCtx->getNumCompileUnits() > 0;
   Ctx->PImpl->AuthenticatedObjectExtents =
-      HasDwarf && Trust == DWARFLoadTrust::InImage && SnapshotMatches;
+      HasDwarf && Trust == DWARFLoadTrust::InImage && SnapshotMatches();
 
   if (!HasDwarf && Format == BinaryFormat::MachO) {
     auto DSYMPath = findDSYMFile(BinaryPath);
@@ -923,8 +947,8 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
           const std::optional<std::array<uint8_t, 16>> DSYMUUID =
               machOUUID(*DSYMObj);
           Ctx->PImpl->AuthenticatedObjectExtents =
-              HasDwarf && Trust == DWARFLoadTrust::InImage && SnapshotMatches &&
-              MainUUID && DSYMUUID && *MainUUID == *DSYMUUID;
+              HasDwarf && Trust == DWARFLoadTrust::InImage && MainUUID &&
+              DSYMUUID && *MainUUID == *DSYMUUID && SnapshotMatches();
           Obj = std::move(DSYMObj);
         }
       }
