@@ -1041,6 +1041,7 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
         "The document hint is not evidence. Distinguish original text from "
         "reconstructed code. Page offsets are zero-based rows, not "
         "addresses.\n";
+  const auto backendStart = system.size();
   if (!replaceRole)
     system +=
         "Prefer static analysis. When static evidence is insufficient, use "
@@ -1051,9 +1052,13 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
       "built-in Unicorn software backend where supported.\n"
       "Use NeverD's interfaces for all emulation. Do not independently "
       "download, build, install or invoke Unicorn. Do not reimplement "
-      "capabilities already provided by NeverD.\n"
-      "Obtain explicit user approval before running samples outside "
-      "NeverD's emulation environment or performing live debugging.\n";
+      "capabilities already provided by NeverD.\n";
+  if (PlainTurn && depth == 0 && UseAnalysisRole && !replaceRole &&
+      Access == ToolAccess::ReadOnly && !SideConversation && Goal.isEmpty() &&
+      GuiAttachment.isEmpty() && !loop->OutputSchema)
+    loop->BackendAdvice = {backendStart, system.size() - backendStart};
+  system += "Obtain explicit user approval before running samples outside "
+            "NeverD's emulation environment or performing live debugging.\n";
   // A standing "propose changes" reads as a task: models then file review
   // items for questions that asked for none.
   system += Access == ToolAccess::Full && GuiAttachment.isEmpty()

@@ -78,7 +78,8 @@ jobs:
               "provider": """
                   ChatDeepSeek ChatDeepSeek.context ChatDeepSeek.responses ChatDeepSeek.messages
                   ChatDeepSeek.chat-completions ChatDeepSeek.deadlines ChatDeepSeekPolicy
-                  ChatEffort ChatAutomatic ChatJoinStudy ChatPolicy ChatPolicyGrid ChatSummaryTimeout
+                  ChatEffort ChatEffort.evidence ChatAutomatic ChatJoinStudy
+                  ChatPolicy ChatPolicyGrid ChatSummaryTimeout
                   ChatJsonRestart ChatCsvContinuation ChatRangeEcho ChatQuality ChatCompactionQuality
               """,
               "replay": """
@@ -91,6 +92,7 @@ jobs:
                   ChatArena ChatStudies ChatStudyContracts ChatPanelContracts ChatLifecycle
                   ChatScore ChatScoreAccounting ChatRetention ChatDelivery ChatBounded ChatEndings
                   ChatReopen ChatExact ChatIntentReview
+                  ChatBudgetTests ChatRelease ChatResumeTests ChatLongPanelTests
               """,
           }
           lane = sys.argv[1]

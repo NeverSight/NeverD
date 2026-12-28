@@ -5555,7 +5555,12 @@ manual precedence, advisor consent and answer-model isolation.
 withdrawals, ambiguous changes and repeated compaction.
 `NeverDHarness.ChatEffort` runs both comparisons against loopback, including
 a planted wrong answer and missing, stale, reordered, duplicate and parallel
-reads. `ChatPreview` tests 66 worker races and
+reads. `NeverDHarness.ChatEffort.evidence` checks local evidence, review,
+conclusions and mapping roles. Each has its own loopback server and the
+same 180-second deadline. Run both with `-R '^NeverDHarness[.]ChatEffort([.]evidence)?$'`.
+The script's `--self-test` still runs all checks; `--shard policy` or
+`--shard evidence` selects one group and cannot be used with `--live`.
+`ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
@@ -8771,6 +8776,113 @@ without the cue. On the 126 comparable pairs alone, strict passes were
 P90 and shared-ID P90 also rose, and only 91 of 96 file chains per arm
 passed. This compares the full candidate with serial reads on a new
 panel, not the hint alone with the earlier 16/20 → 13/20 panel.
+
+### Step-specific guidance for read-only files
+
+`--lean-read-study` compares **serial reads alone** with the complete
+opt-in evidence, role and guidance strategy. Neither arm is standard
+Auto. The comparison is not an ablation against `--role-read-study`.
+Ordinary Auto, manual levels, GUI defaults and older studies are unchanged.
+
+In the previous panel six pairs lost strict credit: one malformed
+citation, two ordered lists, one filtered sum, an extra search and a
+text-only attempt outside the single-answer contract. Only the first
+pair had different instructions in a scripted replay. A loss on a
+repeated prompt is not by itself evidence that the prompt caused it.
+The overlap group made the same number of requests on both arms. Its
+slowest four-file task cost more generated tokens with the role hint.
+
+The new study adds `readLean: true` on top of `readRoles`. The effort
+receipt reports the guidance actually used, not just policy selection:
+
+- `paths`: when the user hasn't specified the read tool, keep the
+  discovery catalog. Prefer a direct read for known paths unless the
+  user requested a search. Only the opening request gets this reminder.
+- `next`: an explicit command has a complete local interpretation but
+  still needs a receipt. Read one requested file at a time. Replace
+  guidance about unavailable backends, not the user's preferences,
+  trust rules, approval requirements or tool definitions.
+- `answer`: only after the ordered evidence resolves the operation.
+  Recheck ordering and separators for lists or signs and duplicates
+  for filters. For explicit lookups show the physical column layout
+  even on disjoint domains. Warn against reversing or chaining only
+  when the two domains overlap. Keep the five fields in **query**
+  order and end the instructions with the private template on its
+  own line. Never provide the selected row or target value.
+
+This does not rewrite a public answer or repair an invalid reference.
+Missing proof is not a conflict. Only a proved contradiction permits
+one tool-free recheck without hints. The guidance needs no extra request
+and does not change reasoning effort or the output limit. The same
+file evidence, prior conversation and call IDs travel with the request.
+
+```sh
+# Billable. Use a fresh file; the tasks are no longer unseen after use.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --lean-read-study --paired-rounds 4 \
+  --samples lean-read.jsonl
+```
+
+The report counts `guidance` by step. `sharedRoles` still includes every
+preassigned shared-ID attempt; `prompted` counts overlap warnings.
+`auto.allAttempts.vsBaseline.lostByReceipt` counts the first failed
+check for each strict loss, even if usage is incomplete. A receipt
+describes an observable failure, not its underlying cause.
+All earlier checks remain mandatory, including **no paired loss** in
+exact or strict answers and a verified cited repair. This study also
+requires a lower P90 and lower token use on the overlap group itself.
+
+**Offline calibration.** On the preceding 24 file turns, replaying the
+same calls preserved both the serial and earlier column-cue requests.
+The new policy changed instructions on 74 of 88 steps. Relative to serial
+reads, estimated input fell 11.51% overall on those files and 14.19% on
+shared IDs. These were local estimates, not metered usage. On the five
+old shared lookups each build accepted five valid synthetic citations
+and rejected 30 unsupported or corrupt ones. Across 432 further cases
+varying language, column order, ID overlap and CSV encoding, 48 valid
+references passed and 384 invalid or unsupported references failed.
+No live calibration or regrading of old answers was involved.
+
+**Four live rounds on new tasks.** With `morph-dsv41flash-1214`
+(Responses), each arm ran the same 32 new turns per round: 24 file
+turns including four follow-ups, plus eight untreated text controls.
+Each arm went first 16 times per round. All 256 attempts and all
+128 metered pairs count. P90 is nearest-rank end-to-end time. Tokens
+include assessments as well as answer and tool requests.
+
+| Serial reads → step guidance | Exact | Strict | Gains / losses (strict) | P90 (s) | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All turns | 107/128 → 120/128 | 102/128 → 118/128 | 21 / 5 | 11.500 → 11.629 | 362,300 → 341,452 |
+| File turns | 75/96 → 89/96 | 70/96 → 87/96 | 21 / 4 | 8.457 → 9.542 | 317,856 → 293,696 |
+| Explicit lookups | 20/32 → 29/32 | 19/32 → 29/32 | 12 / 2 | 7.671 → 8.356 | 98,292 → 92,817 |
+| Shared IDs | 16/20 → 17/20 | 16/20 → 17/20 | 3 / 2 | 7.247 → 7.739 | 62,032 → 60,093 |
+| Disjoint IDs | 4/12 → 12/12 | 3/12 → 12/12 | 9 / 0 | 8.951 → 11.941 | 36,260 → 32,724 |
+| Text controls | 32/32 → 31/32 | 32/32 → 31/32 | 0 / 1 | 16.601 → 15.710 | 44,444 → 47,756 |
+
+Net strict gains were +7, +4, +3 and +2 across rounds. There were five
+paired losses: a malformed reference and an unproved reference on
+shared IDs, an incomplete list, a wrong text control and a correct
+reply after extra tool use. The first four also lost exact credit.
+Neither a semantic reader nor a recheck ran. Verified file chains
+rose from 91 to 94 of 96. Across all turns, input fell from 301,221
+to 272,014 tokens but output rose from 61,079 to 69,438.
+
+**Shared-ID latency.** The warning appeared on all 20 designated turns
+and nowhere else. Both arms made 56 reads and 20 final requests.
+Aggregate read request time fell from 83.450 to 78.076 s. The final
+requests went the other way: 25.984 to 43.837 s. On these requests,
+time to first progress or completion was nearly flat in aggregate
+(14.718 to 14.331 s), while output rose from 2,104 to 6,408 tokens,
+including 1,850 to 5,898 reported reasoning tokens. Only five of
+20 paired turns were faster. Different tasks set the two P90s;
+these sums are not components of a percentile or proof of causation.
+
+**Keep disabled.** Token use fell 5.75% overall and 3.13% on shared
+IDs, but there were paired regressions and no demonstrated cited
+repair. Overall, file and shared-ID P90 rose 1.12%, 12.83% and 6.79%.
+Dropping one of the five shared-ID tasks at a time leaves zero to two
+net strict gains and a higher P90 in all five checks. The small gain on
+this new panel is not evidence that all six old misses were fixed.
 
 ### Comparing DeepSeek pre-compaction policies
 
