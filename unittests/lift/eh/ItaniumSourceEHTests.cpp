@@ -1753,6 +1753,63 @@ int main() {
 }
 )cpp";
 
+/// The handler reads the first of two results of one routine, the way out of
+/// the try the second.
+constexpr const char *CountFixture = R"cpp(
+#include <cstdio>
+
+extern "C" __attribute__((noinline)) long getcount(long n) {
+    if (n > 100)
+        throw 1;
+    return n * 3 + 1;
+}
+extern "C" __attribute__((noinline)) void risky(long n) {
+    if (n % 2)
+        throw 2;
+}
+extern "C" __attribute__((noinline)) void use(long n) {
+    std::printf("use %ld\n", n);
+}
+
+#ifndef NEVERD_TRANSLATED
+extern "C" __attribute__((noinline)) long counts(long n) {
+    long first = 0;
+    try {
+        first = getcount(n);
+        use(first);
+        long second = getcount(n + 5);
+        risky(second);
+        use(second);
+    } catch (...) {
+        use(first + 1000);
+        return first;
+    }
+    return 7;
+}
+#else
+extern "C" long counts(long n);
+#endif
+
+int main() {
+    for (long n = 4; n < 6; ++n) {
+        const long counted = counts(n);
+        std::printf("counts(%ld) = %ld\n", n, counted);
+    }
+}
+)cpp";
+
+TEST(ItaniumSourceEH, AHandlerReadsTheResultTheTryFoundFirst) {
+  for (const CxxCompiler Compiler : {CxxCompiler::Clang, CxxCompiler::Gnu}) {
+    CxxFixture F;
+    F.Source = CountFixture;
+    F.Functions = {"counts"};
+    F.Expected = "use 13\nuse 28\ncounts(4) = 7\n"
+                 "use 16\nuse 1016\ncounts(5) = 16\n";
+    F.Compiler = Compiler;
+    expectTranslatedRunsAsOriginal(F);
+  }
+}
+
 TEST(ItaniumSourceEH, ADestructorCatchesItsOwnExceptionDuringUnwind) {
   CxxFixture F;
   F.Source = CarefulFixture;

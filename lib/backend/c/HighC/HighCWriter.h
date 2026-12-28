@@ -1692,9 +1692,12 @@ public:
   /// prefers `if (b > a) else-arm else then-arm`.
   std::optional<std::string> preferGreaterIfElseCond(const HighExpr &E);
   std::string copyForwardName(const std::string &Name) const;
-  /// Whether \p E reads \p Name, itself or through the values already
-  /// forwarded into it.  A forward that does stands for itself: printing it
-  /// in place never ends.
+  /// Whether \p E reads a variable whose name is \p Wanted, itself or through
+  /// the values already forwarded into it.
+  bool anyNameRead(const HighExpr &E,
+                   llvm::function_ref<bool(const std::string &)> Wanted) const;
+  /// Whether \p E reads \p Name.  A forward that does stands for itself:
+  /// printing it in place never ends.
   bool readsThroughForwards(const HighExpr &E, const std::string &Name) const;
   std::optional<std::string>
   forwardedStoreValue(const HighExpr &Addr, const std::string &Printed) const;
@@ -1804,6 +1807,12 @@ public:
   void collectValueForward(const HighFunc &Func,
                            std::vector<ExprPtr> &CaptureConversions);
   void collectUnusedCallStoreAlias(const HighFunc &Func);
+  /// The pairs of the numbered \p Locals of which \p Func sets one while it
+  /// may still read the other, the smaller number first; nothing where its
+  /// control flow is not known.
+  std::optional<std::set<std::pair<unsigned, unsigned>>>
+  overwrittenInUse(const HighFunc &Func,
+                   const llvm::StringMap<unsigned> &Locals) const;
   void collectCallResultNames(const HighFunc &Func);
   /// \p PrintedFrom receives the expression whose exprStr text is returned.
   std::string printedForwardedVar(const std::string &Name, int ParentPrec,

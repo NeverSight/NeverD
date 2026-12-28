@@ -5096,6 +5096,14 @@ itself or allocates while it runs. Where variables of several scopes share a
 place, the answer has a name only if they have one, and a type only if they
 agree and no larger variable may begin there.
 
+HighC names a local after the call that sets it: what `Period_GetID()` returns
+is `ID` (`HighCResultNames.cpp`). Results of several such calls share the name,
+as a programmer reuses a variable, where they have one type and none is set
+while the function may still read another. Liveness over `HighFlowGraph` tells
+that, along loops, jumps and into the handlers of a `__try`; a function whose
+jumps are not all known shares none. A result that cannot share its name, or
+whose name something else in the function has, keeps its number.
+
 A declaration read twice gives two type graphs, and which worker reads it when
 differs from run to run, so nothing may depend on which object holds a type.
 `sameDeclaredType` tells whether two graphs declare one C type; the pointer

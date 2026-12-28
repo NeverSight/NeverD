@@ -4623,8 +4623,9 @@ void HighCWriter::foldSignedJleConds(std::vector<HighStmt> &Stmts) {
   Walk(Stmts);
 }
 
-bool HighCWriter::readsThroughForwards(const HighExpr &E,
-                                       const std::string &Name) const {
+bool HighCWriter::anyNameRead(
+    const HighExpr &E,
+    llvm::function_ref<bool(const std::string &)> Wanted) const {
   std::set<std::string> Followed;
   // Expressions share subexpressions: one explored without finding the name
   // does not read it from anywhere else either.
@@ -4635,7 +4636,7 @@ bool HighCWriter::readsThroughForwards(const HighExpr &E,
     if (Cur.Kind == ExprKind::Var || Cur.Kind == ExprKind::Phi) {
       const std::string Read = varName(Cur.Var);
       const std::string Printed = copyForwardName(Read);
-      if (Read == Name || Printed == Name)
+      if (Wanted(Read) || Wanted(Printed))
         return true;
       const auto Fwd = ValueForward.find(Printed);
       return Fwd != ValueForward.end() && Fwd->second &&
@@ -4647,6 +4648,11 @@ bool HighCWriter::readsThroughForwards(const HighExpr &E,
     return Found;
   };
   return Reads(E);
+}
+
+bool HighCWriter::readsThroughForwards(const HighExpr &E,
+                                       const std::string &Name) const {
+  return anyNameRead(E, [&](const std::string &Read) { return Read == Name; });
 }
 
 void HighCWriter::collectValueForward(
@@ -5942,139 +5948,6 @@ void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
         }
       };
   Alias(Func.Body);
-}
-
-namespace {
-
-bool isCallResultIdent(llvm::StringRef Name) {
-  if (Name.empty() ||
-      (!std::isalpha(static_cast<unsigned char>(Name.front())) &&
-       Name.front() != '_'))
-    return false;
-  for (char Ch : Name) {
-    if (!std::isalnum(static_cast<unsigned char>(Ch)) && Ch != '_')
-      return false;
-  }
-  return true;
-}
-
-std::string callResultStem(llvm::StringRef Target) {
-  const size_t Sep = Target.rfind('_');
-  llvm::StringRef Stem =
-      Sep == llvm::StringRef::npos ? Target : Target.drop_front(Sep + 1);
-  if (Stem.starts_with("Get") && Stem.size() > 3)
-    Stem = Stem.drop_front(3);
-  else if (Stem.starts_with("get") && Stem.size() > 3)
-    Stem = Stem.drop_front(3);
-  else
-    return {};
-  if (!isCallResultIdent(Stem) || isCProjectionKeyword(Stem))
-    return {};
-  return Stem.str();
-}
-
-} // namespace
-
-void HighCWriter::collectCallResultNames(const HighFunc &Func) {
-  CallResultNames.clear();
-  CallResultTypes.clear();
-  std::set<std::string> Taken;
-  for (const auto &Param : Func.Params)
-    if (!Param.Name.empty())
-      Taken.insert(Param.Name);
-  for (const auto &[Disp, Slot] : FrameSlots)
-    if (!Slot.Name.empty())
-      Taken.insert(Slot.Name);
-  for (const auto &[Id, Name] : ParamDisplayNames)
-    if (!Name.empty())
-      Taken.insert(Name);
-  Taken.insert({"this", "result", "item", "StackCookie", "retval"});
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (Analysis.DeadStmts.count(&S) || stmtHiddenFromC(S))
-      return;
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      return;
-    if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
-      return;
-    if (S.Val->Kind != ExprKind::Call || Analysis.OmittedCallResults.count(&S))
-      return;
-    // The destination does not receive a result: no type or name from it.
-    if (knownVoidCall(*S.Val))
-      return;
-    const std::string Name = varName(S.Dst->Var);
-    if (Name.empty() || ValueForward.count(Name) || FieldForward.count(Name) ||
-        CopyForward.count(Name) || CallResultNames.count(Name))
-      return;
-    TypeRef ReturnType = callResultType(*S.Val);
-    if (auto Carrier = integerCallResultCarrier(*S.Val, ReturnType))
-      ReturnType = std::move(Carrier);
-    if (ReturnType)
-      CallResultTypes[Name] = ReturnType;
-    std::string Stem = callResultStem(callIdentifier(*S.Val));
-    // A local of a file-scope name would hide it from the code: `msg` for
-    // td_ta_event_getmsg's result where it calls msg(), or `addrinfo` for
-    // getaddrinfo's where it casts to the record's typedef.
-    if (Stem.empty() || isReservedParamDisplayName(Stem) ||
-        namesFileScope(Stem))
-      return;
-    if (Taken.count(Stem)) {
-      auto Mentions = [&](const HighExpr *E, const std::string &Want) {
-        if (!E)
-          return false;
-        bool Hit = false;
-        std::function<void(const HighExpr &)> Rec = [&](const HighExpr &N) {
-          if (Hit)
-            return;
-          if ((N.Kind == ExprKind::Var || N.Kind == ExprKind::Phi) &&
-              varName(N.Var) == Want)
-            Hit = true;
-          for (const ExprPtr &Op : N.Operands)
-            if (Op)
-              Rec(*Op);
-          if (N.IndirectTarget)
-            Rec(*N.IndirectTarget);
-        };
-        Rec(*E);
-        return Hit;
-      };
-      bool Overlap = false;
-      for (const auto &[Prev, PrevStem] : CallResultNames) {
-        if (PrevStem != Stem)
-          continue;
-        bool Seen = false;
-        walkStmts(Func.Body, [&](const HighStmt &T) {
-          if (Overlap)
-            return;
-          if (&T == &S) {
-            Seen = true;
-            return;
-          }
-          if (!Seen)
-            return;
-          if (T.Kind == StmtKind::Assign && T.Dst &&
-              (T.Dst->Kind == ExprKind::Var || T.Dst->Kind == ExprKind::Phi) &&
-              varName(T.Dst->Var) == Prev)
-            return;
-          forEachRhsExpr(T, [&](const ExprPtr &E) {
-            if (Mentions(E.get(), Prev))
-              Overlap = true;
-          });
-        });
-        if (Overlap)
-          break;
-      }
-      if (Overlap)
-        return;
-      CallResultNames[Name] = Stem;
-      if (ReturnType && !CallResultTypes.count(Stem))
-        CallResultTypes[Stem] = ReturnType;
-      return;
-    }
-    Taken.insert(Stem);
-    if (ReturnType)
-      CallResultTypes[Stem] = ReturnType;
-    CallResultNames[Name] = std::move(Stem);
-  });
 }
 
 bool HighCWriter::debugCallReturnIsDeclared(const HighExpr &Call,

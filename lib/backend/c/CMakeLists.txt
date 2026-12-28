@@ -32,6 +32,7 @@ add_neverd_component_library(NeverDBackendC
   HighC/X86/HighCPortableX87.cpp
   HighC/HighCSourceCalls.cpp
   HighC/HighCSourceNames.cpp
+  HighC/HighCResultNames.cpp
   HighC/HighCFuncWriter.cpp
   HighC/HighCStmtWriter.cpp
   HighC/HighCValueAvailability.cpp

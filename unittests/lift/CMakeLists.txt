@@ -6101,6 +6101,9 @@ add_neverd_unittest(NeverDDebugCallReceiverTests
   core/DebugCallReceiverTests.cpp LINK_COMPONENTS Pipeline)
 add_neverd_unittest(NeverDCDisplayFrameRecordTests
   core/CDisplayFrameRecordTests.cpp LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDHighCFrameStorageTests
+  core/HighCResultNamesTests.cpp
+  LINK_COMPONENTS BackendC)
 
 add_neverd_unittest(NeverDCOFFOrdinalImportTests
   format/COFFOrdinalImportTests.cpp

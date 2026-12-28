@@ -16,8 +16,12 @@
 
 #include "neverd/ir/high/HighIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SparseBitVector.h"
+
 #include <functional>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -50,21 +54,69 @@ struct HighFlowGraph {
     // Jumps resolve once every do-while knows where its body starts: the
     // loop's own node is its test, which a jump to its label does not run.
     for (const auto &[Jump, Target] : PendingJumps) {
-      auto It = LabelAt.find(Target);
-      if (It == LabelAt.end()) {
+      if (const auto Label = labelEntry(Target))
+        Nodes[Jump].Successors = {*Label};
+      else
         Complete = false;
-        continue;
-      }
-      auto Body = DoWhileBody.find(It->second);
-      Nodes[Jump].Successors = {Body == DoWhileBody.end() ? It->second
-                                                          : Body->second};
     }
+  }
+
+  /// Where control goes on that enters the label at \p Address, if there is
+  /// one.
+  std::optional<size_t> labelEntry(va_t Address) const {
+    const auto Label = LabelAt.find(Address);
+    if (Label == LabelAt.end())
+      return std::nullopt;
+    return entryOf(Label->second);
+  }
+
+  /// Where the code of clause \p I of \p Try begins. A clause without a body
+  /// goes on at its handler, where that has a label.
+  size_t handlerEntry(const HighStmt &Try, size_t I) const {
+    const std::vector<HighStmt> &Handler = Try.EHClauseBodies[I];
+    if (!Handler.empty())
+      return entryOf(NodeOf.at(&Handler.front()));
+    const auto Label = labelEntry(Try.EHClauses[I].HandlerVA);
+    return Label ? *Label : ListNext.at(&Handler);
+  }
+
+  /// The variables, by number, that each node or one that control reaches from
+  /// it reads as they were before the node. \p Reads are those each node reads
+  /// itself, \p Assigns the one it assigns then.
+  std::vector<llvm::SparseBitVector<>>
+  liveBefore(std::vector<llvm::SparseBitVector<>> Reads,
+             llvm::ArrayRef<std::optional<unsigned>> Assigns) const {
+    std::vector<std::vector<size_t>> Before(Nodes.size());
+    std::vector<size_t> Work;
+    for (size_t N = 0; N < Nodes.size(); ++N) {
+      Work.push_back(N);
+      for (const size_t Next : Nodes[N].Successors)
+        Before[Next].push_back(N);
+    }
+    while (!Work.empty()) {
+      const size_t N = Work.back();
+      Work.pop_back();
+      for (const size_t P : Before[N]) {
+        llvm::SparseBitVector<> Kept = Reads[N];
+        if (Assigns[P])
+          Kept.reset(*Assigns[P]);
+        if ((Reads[P] |= Kept))
+          Work.push_back(P);
+      }
+    }
+    return Reads;
   }
 
 private:
   std::function<bool(const HighStmt &)> EndsPath;
   std::vector<std::pair<size_t, va_t>> PendingJumps;
   std::map<size_t, size_t> DoWhileBody;
+
+  /// Where the statement of node \p N begins: a do-while with its body.
+  size_t entryOf(size_t N) const {
+    const auto Loop = DoWhileBody.find(N);
+    return Loop == DoWhileBody.end() ? N : Loop->second;
+  }
 
   void number(const std::vector<HighStmt> &L, va_t Parent) {
     for (size_t I = 0; I < L.size(); ++I) {
