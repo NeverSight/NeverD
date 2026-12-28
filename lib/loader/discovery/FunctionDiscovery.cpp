@@ -316,7 +316,11 @@ void scanImportThunks(BinaryImage &Img) {
   for (size_t I = 0; I < Img.Imports.size(); ++I)
     if (Img.Imports[I].IATAddr != 0)
       TargetImports.try_emplace(Img.Imports[I].IATAddr, I);
-  if (TargetImports.empty() && Img.RuntimeCallablePointerSlots.empty())
+  const bool HasSlots =
+      !TargetImports.empty() || !Img.RuntimeCallablePointerSlots.empty();
+  // A console's module names the stub of an import and no slot; a linker's
+  // thunk can still lead there.
+  if (!HasSlots && Img.ImportStubIndices.empty())
     return;
 
   if (!Img.LoadOnlyFunctionEntries.empty() &&
@@ -330,7 +334,7 @@ void scanImportThunks(BinaryImage &Img) {
   [[maybe_unused]] size_t Added = 0;
 
   for (const auto &Seg : Img.Segments) {
-    if (!Seg.isExecutable())
+    if (!HasSlots || !Seg.isExecutable())
       continue;
     switch (Img.Arch) {
     case Arch::X64:

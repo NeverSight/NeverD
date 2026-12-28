@@ -18,6 +18,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
 #include "neverd/loader/RPX/RPXModule.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/patch/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/SHA256.h"
@@ -218,14 +219,23 @@ llvm::Expected<InputFile> InputFile::open(const std::filesystem::path &Path,
     ImageBytes = llvm::MemoryBufferRef((*Member)->Bytes,
                                        ImageBytes.getBufferIdentifier());
   }
-  // The image of a Wii U module lists none of the relocations that the system
-  // applies to it. A damaged one is no module: the system does not load it.
-  if (const auto Bytes = llvm::arrayRefFromStringRef(ImageBytes.getBuffer());
-      rpx::hasRPXHeader(Bytes)) {
+  // The image of a console's module lists few of the bytes that the system
+  // replaces as it loads it. A damaged one is no module: no system loads it.
+  const auto SystemReplaces =
+      [&](std::vector<std::pair<uint64_t, uint64_t>> Fields) {
+        File.UnrecordedFields =
+            std::make_shared<const std::vector<std::pair<uint64_t, uint64_t>>>(
+                std::move(Fields));
+      };
+  const auto Bytes = llvm::arrayRefFromStringRef(ImageBytes.getBuffer());
+  if (rpx::hasRPXHeader(Bytes)) {
     if (auto Module = rpx::readRPX(Bytes))
-      File.UnrecordedFields =
-          std::make_shared<const std::vector<std::pair<uint64_t, uint64_t>>>(
-              rpx::relocatedFieldsInFile(*Module));
+      SystemReplaces(rpx::relocatedFieldsInFile(*Module));
+    else
+      llvm::consumeError(Module.takeError());
+  } else if (vita::hasVitaHeader(Bytes)) {
+    if (auto Module = vita::readVitaModule(Bytes))
+      SystemReplaces(vita::relocatedFieldsInFile(*Module));
     else
       llvm::consumeError(Module.takeError());
   }

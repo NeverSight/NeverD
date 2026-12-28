@@ -36,6 +36,8 @@
 #include "neverd/loader/RPX/RPXLoader.h"
 #include "neverd/loader/RPX/RPXModule.h"
 #include "neverd/loader/Raw/RawLoader.h"
+#include "neverd/loader/Vita/VitaLoader.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
@@ -399,6 +401,31 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
           llvm::formatv(getLoadRowText(LoadRow::RPX).data(), Kind, Name).str();
       Rows.push_back(std::move(Row));
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               vita::hasVitaHeader(Bytes)) {
+      // An ELF file of the console's own types, or a signed file around one.
+      // Its headers are in plain where the rest of it is encrypted.
+      LoadCandidate Row;
+      Row.Row = LoadRow::Vita;
+      Row.Format = BinaryFormat::Raw;
+      Row.TheArch = Arch::ARM;
+      Row.Bits = 32;
+      Row.First = true;
+      llvm::Expected<vita::Headers> File = vita::readVitaHeaders(Bytes);
+      const LoadReason Kind =
+          File ? LoadReason::Unreadable : LoadReason::Malformed;
+      const std::optional<std::string> Reason =
+          File ? vita::unreadableReason(*File)
+               : llvm::toString(File.takeError());
+      Row.Loadable = !Reason;
+      if (Reason)
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(Kind).data(), *Reason).str();
+      const bool IsPlain = Bytes.front() == llvm::ELF::ElfMagic[0];
+      Row.Description = llvm::formatv(getLoadRowText(LoadRow::Vita).data(),
+                                      IsPlain ? "ELF" : "SELF")
+                            .str();
+      Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                img4::isImg4(Bytes)) {
       // An Image4 container's payload, decoded: a row for each row its own
       // loader gives it, as each image of a kernel collection's file set.
@@ -572,14 +599,19 @@ std::unique_ptr<Loader> Loader::create(BinaryFormat Format) {
 
 std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
   const BinaryFormat Fmt = detectFormat(Path);
-  // A Wii U module starts as an ELF file does. Only its header is read here,
-  // and any other ELF file goes to the loader it always did.
+  // A module of the Wii U or the PlayStation Vita starts as an ELF file does.
+  // Only its header is read here, and any other ELF file goes to the loader
+  // it always did.
   if (Fmt == BinaryFormat::ELF) {
     auto Header = llvm::MemoryBuffer::getFileSlice(
         pathToUTF8(Path), sizeof(llvm::ELF::Elf32_Ehdr), /*Offset=*/0);
-    if (Header &&
-        rpx::hasRPXHeader(llvm::arrayRefFromStringRef((*Header)->getBuffer())))
-      return std::make_unique<RPXLoader>();
+    if (Header) {
+      const auto Bytes = llvm::arrayRefFromStringRef((*Header)->getBuffer());
+      if (rpx::hasRPXHeader(Bytes))
+        return std::make_unique<RPXLoader>();
+      if (vita::hasVitaHeader(Bytes))
+        return std::make_unique<VitaLoader>();
+    }
   }
   if (Fmt != BinaryFormat::Unknown && Fmt != BinaryFormat::COFF)
     return create(Fmt);
@@ -596,6 +628,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
       return std::make_unique<psx::PSXDiscLoader>();
     if (xbe::hasXboxDisc(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<xbe::XboxDiscLoader>();
+    if (vita::hasVitaHeader(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<VitaLoader>();
     if (esp::isAppImage(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<ESPImageLoader>();
     if (img4::isImg4(llvm::arrayRefFromStringRef(Bytes)))

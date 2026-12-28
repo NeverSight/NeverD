@@ -19090,8 +19090,8 @@ registers it passes (Win64's 32 bytes, O32's 16, the 64-bit PowerPC header
 and the words that mirror the registers) and, on x86-64, the address the
 call returns to. A model lists them by the conventions the image is read
 under (`BinaryImage::abiFormat`), so a raw image whose loader gives it the
-ELF conventions, as an ESP app image, a PS-X EXE or a Wii U module, lists
-them as an ELF file does. The outgoing words lie in room the caller's frame
+ELF conventions, as an ESP app image, a PS-X EXE or a module of the Wii U or
+the PlayStation Vita, lists them as an ELF file does. The outgoing words lie in room the caller's frame
 keeps for them, as likely its lowest locals, so a call lists only the words
 its callee is known to take: those of a routine the Windows headers declare
 (`WindowsKernelRoutines.inc`, and for a Windows program's imports
@@ -28349,6 +28349,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
 | Image4 container (IMG4, IM4P) | `lib/loader/Apple`, `lib/loader/MachO` | none |
 | Wii U module (RPX, RPL) | `lib/loader/RPX` | none |
+| PlayStation Vita module (SELF, ELF) | `lib/loader/Vita` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 A hybrid PE image, ARM64EC or ARM64X, loads as AArch64 code
@@ -28537,6 +28538,71 @@ symbol that no module defines is zero, which code asks for before it
 branches there: only the branches name the routine, at a place of its own.
 The console maps every data section for writing, and modules mark them all
 so; the loader goes by the names the ELF convention keeps for constants.
+
+A PlayStation Vita module is a little-endian 32-bit ARM ELF file of a type
+that only this console has. It mostly comes in a signed file (SELF), which
+stores each segment plain, as a zlib stream or encrypted. `VitaLoader` reads
+both. The first bytes decide (`vita::hasVitaHeader`): a signed file states
+that it holds a program, and an ELF file states its type and its machine.
+
+`vita::readVitaModule` reads programs and libraries, `e_type` 0xFE00 and
+0xFE04. It holds every record to the file and to the module's memory, and a
+module to `kMaxVitaModuleBytes` for its segments and the records read from
+them. A segment expands to the size it states, by all of its stream and
+nothing more. A module that cannot be read is refused with the reason: it is
+encrypted, and only the console has the key, its code is for the console's
+security processor, or it is of another type, as a library of stubs is.
+A module's own record names it. It leads to the tables of its exports and
+imports, its unwind index and its thread-local storage. The reader knows
+each layout of these records that is documented, and refuses any other.
+
+The system puts a module where it has room, and the loader puts it at the
+addresses the file states, or from 0x81000000 on if it states none that a
+program could run at. Relocations come in ten formats, most of them packed.
+The public tools write the first one, so the tests of the others read
+modules that they pack themselves. A file linked for the addresses it states
+has the value of every relocation already, and a diagnostic counts the words
+that change there. It is in `Module::ChangedPlaces` too. The system passes
+over an entry of a type it does not have, and so does the loader, with a
+diagnostic: the public tools leave such entries for what their linker has
+settled. What a relocation stores is an address and never a number that may
+be one: the high half names it (`BinaryImage::InstructionPageAddressFragments`),
+as a word does (`recordAbsolutePointerRelocations`).
+
+A module knows a function or a variable of another module by the library and
+a number, and has no names. `VitaNames.inc` gives the names that the public
+headers have, by library, number and kind. It has no row for a number with
+two names, and `scripts/generate_vita_names.py` makes it. Any other symbol
+is called by its library and its number, as in `SceLibKernel_0000ABBA`. The
+system replaces the stub of an imported function with a jump, so the stub is
+that import (`BinaryImage::recordImportStub`) and no function of the module.
+An imported variable has a place behind the module, and its address is
+stored wherever the module lists a use of it. Only the system can place the
+thread-local variable of another module: the words that would refer to it
+stay as they are, and a function that has one among its instructions is
+refused.
+
+A module has no sections and few symbols. Its routines are those of the
+unwind index, its exports and what its relocations show (`ARMRelocatedCode`).
+The unwind tables, the module's records and the lists of uses lie beside the
+code in one segment, and so do the program's constants. A linker puts all the
+code of a segment first, and only the stubs of imports may stand among the
+constants, so the loader looks for the place between the two (`ConstantParts`).
+The code goes at least as far as relocated instructions, the routines that
+relocations lead to, the exports and the unwind index show. The constants begin
+at the first address behind it that the module takes and that is no code: one
+of a string, or an even one where no instruction stands that ARM code runs
+under any condition. Consecutive words with addresses, one of them of a place
+in the code, may be a table of labels, and only their strings count. The image
+gets the sections that this shows (`.text`, `.rodata` and `.data`), so every
+route reads a module's constants as those of another file. A segment where
+nothing shows a constant stays code. An ELF file that a linker made and no tool
+stripped still has its sections and symbols, and they are read as those of
+any linked ELF file are. The system's libraries take floating arguments in
+the VFP registers (`BinaryImage::ARMFloatsInVFPRegisters`): a signed file has
+lost the flag that says so. A byte patch over a relocated word, a stub or a
+use of an import is refused, since the system writes there as it loads the
+module, and so is one in a compressed segment.
 
 An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
 or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each

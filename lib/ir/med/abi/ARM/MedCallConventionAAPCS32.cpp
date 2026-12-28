@@ -25,13 +25,14 @@ namespace neverd {
 namespace {
 /// The base AAPCS passes an external routine's floating arguments in r0-r3,
 /// and AAPCS-VFP in the VFP registers.  An ELF image built for the VFP
-/// variant says so in its header; Apple's armv7 uses the base variant, and
-/// Windows on ARM the VFP one.
+/// variant says so in its header, or its loader knows the system it is for;
+/// Apple's armv7 uses the base variant, and Windows on ARM the VFP one.
 bool externalFloatsInCoreRegisters(const BinaryImage &Img) {
   switch (Img.abiFormat()) {
   case BinaryFormat::ELF:
-    return !Img.ELFMetadata ||
-           !(Img.ELFMetadata->Flags & llvm::ELF::EF_ARM_ABI_FLOAT_HARD);
+    return !Img.ARMFloatsInVFPRegisters &&
+           (!Img.ELFMetadata ||
+            !(Img.ELFMetadata->Flags & llvm::ELF::EF_ARM_ABI_FLOAT_HARD));
   case BinaryFormat::MachO:
     return true;
   default:

@@ -140,11 +140,16 @@ neverd::fast::formatArguments(const BinaryImage &Image, va_t At) {
 
 std::vector<va_t> neverd::fast::relativeAddresses(const BinaryImage &Image) {
   std::vector<va_t> At;
-  if (Image.Format != BinaryFormat::ELF || Image.IsRelocatable)
+  if (Image.abiFormat() != BinaryFormat::ELF || Image.IsRelocatable)
     return At;
   // Sorted by address, a slot that two relocations name shows as a run.
   std::vector<std::pair<va_t, bool>> Named;
   Named.reserve(Image.Relocations.size());
+  // The records of an ELF file are among the ones below. A module that a
+  // loader of its own places has only these, one for each address in it.
+  if (Image.Format != BinaryFormat::ELF)
+    for (const BaseRelocation &Entry : Image.BaseRelocations)
+      Named.emplace_back(Entry.Address, true);
   // A relative relocation names no symbol; one that does is not one the
   // loader's table speaks of.
   for (const RelocationEntry &Entry : Image.Relocations)
@@ -181,8 +186,8 @@ bool declaredReadOnly(const BinaryImage &Image, va_t At, unsigned Bytes) {
 std::optional<uint64_t> neverd::fast::settledAddress(
     const BinaryImage &Image, llvm::ArrayRef<va_t> RelocatedAt,
     llvm::ArrayRef<va_t> RelativeAt, va_t At, unsigned Bytes) {
-  if (Image.Format != BinaryFormat::ELF || Image.IsRelocatable || Bytes == 0 ||
-      Bytes > sizeof(uint64_t) ||
+  if (Image.abiFormat() != BinaryFormat::ELF || Image.IsRelocatable ||
+      Bytes == 0 || Bytes > sizeof(uint64_t) ||
       (!Image.readOnlyAfterRelocations(At, Bytes) &&
        !declaredReadOnly(Image, At, Bytes)))
     return std::nullopt;

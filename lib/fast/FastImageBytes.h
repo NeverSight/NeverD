@@ -65,11 +65,13 @@ std::optional<uint64_t> initialBytes(const BinaryImage &Image, va_t At,
 /// The addresses of a linked ELF image, ascending, that one relocation and
 /// no other names, of the kind that starts the slot there at an address of
 /// the image itself, as the loader's own table of relocation kinds has it.
+/// Those of a console's module that its loader places as the system does.
 /// Empty for any other image.
 std::vector<va_t> relativeAddresses(const BinaryImage &Image);
 
 /// The address that the slot of \p Bytes bytes at \p At of a linked ELF
-/// image holds once the image is loaded, where nothing changes it after.
+/// image, or of another that follows its conventions and has no format of its
+/// own here, holds once the image is loaded, where nothing changes it after.
 /// The slot lies in memory that is read-only by then, or that the linker
 /// declares so (PT_GNU_RELRO). And the loader either writes nothing over it, so
 /// that the file's bytes are the address, as in an executable linked for fixed

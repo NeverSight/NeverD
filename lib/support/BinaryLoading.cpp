@@ -24,6 +24,8 @@
 #include "neverd/loader/PSX/PSXLoader.h"
 #include "neverd/loader/RPX/RPXLoader.h"
 #include "neverd/loader/RPX/RPXModule.h"
+#include "neverd/loader/Vita/VitaLoader.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
@@ -238,6 +240,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     TheLoader = std::make_unique<xbe::XboxDiscLoader>();
   else if (rpx::hasRPXHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<RPXLoader>();
+  else if (vita::hasVitaHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<VitaLoader>();
   else if (esp::isAppImage(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<ESPImageLoader>();
   else if (img4::isImg4(llvm::arrayRefFromStringRef(Buffer.getBuffer())))

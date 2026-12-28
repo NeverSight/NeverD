@@ -317,11 +317,15 @@ struct BinaryImage {
   /// entry. ELF sets this because its symbols and mapping intervals are local
   /// proofs even when all proven entries happen to use the same mode.
   bool ARMModeRequiresLocalEvidence = false;
+  /// An AArch32 image of a system whose routines take floating arguments in
+  /// the VFP registers (AAPCS-VFP), where no ELF header says so.
+  bool ARMFloatsInVFPRegisters = false;
   /// Entry, function-symbol, and validated instruction-relocation evidence
   /// identifies one exact instruction address. It does not authorize decoding
   /// the rest of a function in that mode when mapping symbols are absent.
   std::map<va_t, InstructionMode> ARMCodeModeEntries;
-  /// Sorted, disjoint section-relative ELF mapping intervals, including $d.
+  /// Sorted, disjoint section-relative ELF mapping intervals, including $d,
+  /// and what the records of a PlayStation Vita module say is data or a stub.
   std::vector<ARMCodeRegion> ARMCodeRegions;
   /// A hybrid PE image's CHPE code map, sorted and disjoint: the machine
   /// each range of its code is for. Read as AArch64, as its native view is,
@@ -623,7 +627,8 @@ struct BinaryImage {
   /// unrelocated numeric immediate; target-VA coincidence supplies no role.
   std::optional<std::set<va_t>> ObjectRelocationWriteBytes;
   /// Relocation fields in the executable code of an ELF ET_REL object or of a
-  /// Wii U module that the loader left as the file has them, by mapped field
+  /// module of the Wii U or the PlayStation Vita that the loader left as the
+  /// file has them, by mapped field
   /// VA, with the relocation type: a type it does not model (a thread-local
   /// access, a MOVW group), or a conditional branch whose field cannot reach
   /// its target.  An instruction over such a field does not read as it will
@@ -845,8 +850,9 @@ struct BinaryImage {
   std::set<va_t> ContinuationCodeStarts;
   /// Starts of the data objects that debug information places in executable
   /// sections where the image's own code metadata gives no code: a kernel's
-  /// tables and UNICODE_STRINGs in PAGE and INIT.  An exact address of one is
-  /// data, though its section holds code (recordDataInCode).
+  /// tables and UNICODE_STRINGs in PAGE and INIT; and those of the variables
+  /// that a PlayStation Vita module exports from among its code.  An exact
+  /// address of one is data, though its section holds code (recordDataInCode).
   std::set<va_t> DataInCode;
   /// When nonempty, PE language-table decode and x64 unwind materialization
   /// are limited to these entries and the catch/unwind funclets they name.

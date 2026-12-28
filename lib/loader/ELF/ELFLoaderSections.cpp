@@ -479,5 +479,30 @@ template llvm::Error collectSymbols<llvm::object::ELF64BE>(
     BinaryImage &);
 
 } // namespace detail
+
+llvm::Error addLinkedSectionsAndSymbols(llvm::ArrayRef<uint8_t> Bytes,
+                                        BinaryImage &Img) {
+  using ELFT = llvm::object::ELF32LE;
+  auto File = llvm::object::ELFFile<ELFT>::create(llvm::toStringRef(Bytes));
+  if (!File)
+    return File.takeError();
+  auto Sections = File->sections();
+  if (!Sections)
+    return Sections.takeError();
+  if (Sections->empty())
+    return llvm::Error::success();
+  auto Names = File->getSectionStringTable(*Sections);
+  if (!Names)
+    return Names.takeError();
+  const std::vector<va_t> Stated(Sections->size(), 0);
+  if (llvm::Error E = detail::buildSections<ELFT>(
+          *Sections, *Names, Bytes.data(), Bytes.size(), Stated,
+          /*IsRelocatable=*/false, Img))
+    return E;
+  return detail::collectSymbols<ELFT>(*File, *Sections, *Sections, Bytes.size(),
+                                      Stated, /*IsRelocatable=*/false,
+                                      /*CommonSlots=*/{}, Img);
+}
+
 } // namespace elf_loader
 } // namespace neverd

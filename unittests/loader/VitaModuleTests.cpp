@@ -6,27 +6,41 @@
 /// \file
 /// Reading PlayStation Vita modules the tests lay out: what a module says in
 /// each version of its records, each form its relocations are stored in,
-/// modules that are signed, compressed, encrypted or damaged, and the names of
-/// the system's libraries.
+/// modules that are signed, compressed, encrypted or damaged, the names of
+/// the system's libraries, where the loader puts what the module imports,
+/// which code it finds, and how identify, a load and the fast route read one.
 //===----------------------------------------------------------------------===//
 
 #include "VitaModuleFixture.h"
 #include "gtest/gtest.h"
 
+#include "neverd/fast/FastDecompile.h"
+#include "neverd/loader/CodePointerSources.h"
+#include "neverd/loader/LoadCandidate.h"
+#include "neverd/loader/Loader.h"
+#include "neverd/loader/Vita/VitaLoader.h"
 #include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/Vita/VitaNames.h"
+#include "neverd/support/BinaryLoading.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <random>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -589,6 +603,93 @@ TEST(VitaModule, RefusesWhatDoesNotFitTogether) {
             std::string::npos);
 }
 
+/// Load \p File as the loader of modules does.
+llvm::Expected<BinaryImage> load(const Bytes &File) {
+  return VitaLoader().loadBuffer(
+      {llvm::StringRef(reinterpret_cast<const char *>(File.data()),
+                       File.size()),
+       "eboot.bin"});
+}
+
+BinaryImage loaded(const Bytes &File) {
+  llvm::Expected<BinaryImage> Img = load(File);
+  if (Img)
+    return std::move(*Img);
+  ADD_FAILURE() << llvm::toString(Img.takeError());
+  return {};
+}
+
+TEST(VitaModule, ReadsOrRefusesWhateverBytesItGets) {
+  // A module changed at random places: whatever the reader makes of it, it
+  // says so.
+  TestModule Packed = program();
+  Packed.Segments[1].Data.resize(0x200);
+  Packed.StoredRelocations =
+      words({0x10010201, 0x00011000, 0x00100212, 0x00000008, 0x00000106});
+  put32(Packed.Segments[1].Data, 0x120, kNames);
+  const Bytes Seeds[] = {Packed.file(), Packed.signedFile(),
+                         Packed.signedFile(/*IsCompressed=*/true)};
+  constexpr uint32_t Telling[] = {
+      0,          1,          2,          3,          4,          12,
+      16,         0x1C,       0x20,       0x24,       0x2C,       0x34,
+      0x40,       0xFF,       0x100,      0xFFFF,     0x10000,    0x3FFFFFFF,
+      0x40000000, 0x60000000, 0x7FFFFFFF, 0x80000000, 0x81000000, 0x81010000,
+      0xFFFFFFFC, 0xFFFFFFFE, 0xFFFFFFFF};
+  std::mt19937 Random(20261227);
+  const auto Below = [&](size_t Bound) { return Random() % Bound; };
+  size_t Read = 0, Refused = 0;
+  for (unsigned Round = 0; Round < 6000; ++Round) {
+    Bytes File = Seeds[Round % std::size(Seeds)];
+    for (size_t Changes = 1 + Below(3); Changes; --Changes) {
+      // Half of the changes are to the headers, on which all else rests.
+      const size_t At = Below(2) ? Below(0x180) : Below(File.size());
+      switch (Below(4)) {
+      case 0:
+        File[At] = static_cast<uint8_t>(Random());
+        break;
+      case 1:
+        File[At] ^= static_cast<uint8_t>(1u << Below(8));
+        break;
+      case 2:
+        put32(File, (At & ~size_t(3)) % (File.size() - 3),
+              Telling[Below(std::size(Telling))]);
+        break;
+      default:
+        put32(File, (At & ~size_t(3)) % (File.size() - 3),
+              static_cast<uint32_t>(Below(File.size() + 8)));
+        break;
+      }
+    }
+    if (!Below(16))
+      File.resize(Below(File.size()));
+    llvm::Expected<vita::Module> M = vita::readVitaModule(File);
+    if (!M) {
+      EXPECT_FALSE(llvm::toString(M.takeError()).empty());
+      ++Refused;
+      continue;
+    }
+    // A segment without bytes may well take half a gibibyte: that is not
+    // this test's to wait for.
+    uint64_t InMemory = 0;
+    for (const vita::Segment &S : M->File.Segments)
+      InMemory += S.isLoaded() ? S.MemorySize : 0;
+    if (InMemory > 0x1000000)
+      continue;
+    llvm::Expected<BinaryImage> Img = load(File);
+    if (!Img) {
+      EXPECT_FALSE(llvm::toString(Img.takeError()).empty());
+      ++Refused;
+      continue;
+    }
+    ++Read;
+    for (const Segment &S : Img->Segments)
+      ASSERT_EQ(S.Data.size(), S.Size);
+  }
+  // Both happen, or the changes are none to speak of.
+  EXPECT_GT(Read, 1000u);
+  EXPECT_GT(Refused, 1000u);
+}
+
 TEST(VitaNames, FindsASymbolByItsLibraryAndNumber) {
   const auto Name = [](llvm::StringRef Library, std::optional<uint32_t> NID,
                        uint32_t Symbol,
@@ -622,6 +723,469 @@ TEST(VitaNames, FindsASymbolByItsLibraryAndNumber) {
   Of.Name = "SceLibKernel";
   EXPECT_EQ(vita::symbolName(Of, {0xABBA, vita::SymbolKind::Function, 0, {}}),
             "SceLibKernel_0000ABBA");
+}
+
+std::optional<InstructionMode> modeAt(const BinaryImage &Img, va_t Address) {
+  const auto At = Img.ARMCodeModeEntries.find(Address);
+  return At == Img.ARMCodeModeEntries.end() ? std::nullopt
+                                            : std::optional(At->second);
+}
+
+/// The name and the address of each function that \p Img has a symbol for.
+std::map<va_t, std::string> functionsOf(const BinaryImage &Img) {
+  std::map<va_t, std::string> Out;
+  for (const Symbol &S : Img.Symbols)
+    if (S.IsFunc)
+      Out.emplace(S.Addr, S.Name);
+  return Out;
+}
+
+const Export *exportNamed(const BinaryImage &Img, llvm::StringRef Name) {
+  for (const Export &E : Img.Exports)
+    if (E.Name == Name)
+      return &E;
+  return nullptr;
+}
+
+/// Where \p Img has the symbol \p Name, or zero.
+va_t placeOf(const BinaryImage &Img, llvm::StringRef Name) {
+  for (const Symbol &S : Img.Symbols)
+    if (S.Name == Name)
+      return S.Addr;
+  return 0;
+}
+
+uint32_t wordAt(const BinaryImage &Img, va_t Address) {
+  const uint8_t *Bytes = Img.readVA(Address, 4);
+  EXPECT_NE(Bytes, nullptr) << llvm::utohexstr(Address);
+  return Bytes ? llvm::support::endian::read32le(Bytes) : 0;
+}
+
+void checkLoaded(const BinaryImage &Img) {
+  EXPECT_EQ(Img.Format, BinaryFormat::Raw);
+  EXPECT_EQ(Img.abiFormat(), BinaryFormat::ELF);
+  EXPECT_EQ(Img.Arch, Arch::ARM);
+  EXPECT_EQ(Img.Base, kText);
+  EXPECT_EQ(Img.Entry, kText);
+  EXPECT_EQ(Img.LoadDiagnostics.size(), 0u);
+  // The stubs are the functions the module imports, and none of its own.
+  ASSERT_EQ(Img.Imports.size(), 2u);
+  EXPECT_EQ(Img.Imports[0].Module, "SceLibKernel");
+  EXPECT_EQ(Img.Imports[0].Name, "sceClibPrintf");
+  EXPECT_EQ(Img.Imports[1].Name, "SceLibKernel_0000ABBA");
+  EXPECT_EQ(Img.findImportStubAt(kPrint), &Img.Imports[0]);
+  EXPECT_EQ(Img.findImportStubAt(kReport), &Img.Imports[1]);
+  const std::map<va_t, std::string> Functions = functionsOf(Img);
+  EXPECT_EQ(Functions.count(kPrint), 0u);
+  EXPECT_EQ(Functions.count(kReport), 0u);
+  EXPECT_EQ(Functions.at(kText), "module_start");
+  EXPECT_EQ(Functions.at(kStop), "module_stop");
+  EXPECT_EQ(Functions.at(kScale), "sample_000000A5");
+  // The records lie behind the code, in the segment that runs.
+  EXPECT_TRUE(Img.isCodeAddress(kPrint));
+  EXPECT_FALSE(Img.isCodeAddress(kIndex));
+  EXPECT_FALSE(Img.isCodeAddress(program().recordAt()));
+  // What it exports, and the mode of each function.
+  ASSERT_NE(exportNamed(Img, "sample_000000B6"), nullptr);
+  EXPECT_EQ(exportNamed(Img, "sample_000000B6")->Addr, kTotal);
+  EXPECT_NE(exportNamed(Img, "module_info"), nullptr);
+  EXPECT_EQ(modeAt(Img, kText), InstructionMode::Thumb);
+  EXPECT_EQ(modeAt(Img, kStop), InstructionMode::Thumb);
+  EXPECT_EQ(modeAt(Img, kNotify), InstructionMode::Thumb);
+  EXPECT_EQ(modeAt(Img, kScale), InstructionMode::ARM);
+  // The unwind index has every function, and the end of the code is none.
+  EXPECT_NE(Img.ExceptionMetadata.findFunctionEntry(kNotify), nullptr);
+  EXPECT_EQ(Img.ExceptionMetadata.findFunctionEntry(kMessage), nullptr);
+  const ExceptionFunction *Scale =
+      Img.ExceptionMetadata.findFunctionEntry(kScale);
+  ASSERT_NE(Scale, nullptr);
+  EXPECT_EQ(Scale->CodeRange.End, kMessage);
+}
+
+TEST(VitaLoader, NamesWhatTheModuleImportsAndExports) {
+  checkLoaded(loaded(program().file()));
+  checkLoaded(loaded(program().signedFile()));
+  checkLoaded(loaded(program().signedFile(/*IsCompressed=*/true)));
+  checkLoaded(loaded(lowered(program(), kText).file()));
+}
+
+/// The name, begin and end of a section.
+using Part = std::tuple<std::string, va_t, va_t>;
+
+/// The sections of the module itself. What it imports has places behind it.
+std::vector<Part> partsOf(const BinaryImage &Img) {
+  std::vector<Part> Out;
+  for (const Section &S : Img.Sections)
+    if (S.Name != "extern")
+      Out.emplace_back(S.Name, S.VA, S.VA + S.Size);
+  return Out;
+}
+
+// A module has no sections. A linker puts what runs first in the segment that
+// runs, and the constants behind it: the strings, the index, and the module's
+// records, with the stubs among them.
+TEST(VitaLoader, TellsTheConstantsFromTheCode) {
+  const std::pair<Bytes, bool> Files[] = {
+      {program().file(), false},
+      {program().signedFile(), false},
+      {program().signedFile(/*IsCompressed=*/true), true}};
+  for (const auto &[File, IsCompressed] : Files) {
+    const BinaryImage Img = loaded(File);
+    const Segment *Text = Img.getSegmentFor(kText);
+    ASSERT_NE(Text, nullptr);
+    EXPECT_EQ(partsOf(Img),
+              (std::vector<Part>{{".text", kText, kMessage},
+                                 {".rodata", kMessage, kPrint},
+                                 {".text", kPrint, kIndex},
+                                 {".rodata", kIndex, kText + Text->Size},
+                                 {".data", kData, kData + 0x1C}}));
+    EXPECT_FALSE(Img.isCodeAddress(kMessage));
+    EXPECT_TRUE(relocatesItsAddresses(Img));
+    for (const Section &S : Img.Sections) {
+      if (S.Name == "extern")
+        continue;
+      // What is compressed has no place of its own in the file.
+      ASSERT_EQ(S.FileOff == InvalidVA, IsCompressed) << S.Name;
+      if (IsCompressed)
+        continue;
+      ASSERT_LE(S.FileOff + S.FileSz, File.size()) << S.Name;
+      EXPECT_EQ(llvm::support::endian::read32le(File.data() + S.FileOff),
+                wordAt(Img, S.VA))
+          << S.Name;
+    }
+  }
+}
+
+TEST(VitaLoader, PlacesTheVariablesTheModuleImports) {
+  const BinaryImage Img = loaded(program().file());
+  const va_t Factor = placeOf(Img, "SceKernelStackChkGuard");
+  // Behind the module, with the instructions that use it telling where.
+  EXPECT_GE(Factor, kData + 12 + 0x10);
+  const uint32_t Low = wordAt(Img, kScale), High = wordAt(Img, kScale + 4);
+  const uint32_t Address = (Low & 0xFFF) | (Low >> 4 & 0xF000) |
+                           (High & 0xFFF) << 16 | (High >> 4 & 0xF000) << 16;
+  EXPECT_EQ(Address, Factor);
+  EXPECT_EQ(Low & 0xFFF0F000, 0xE3001000u);
+
+  // One of two libraries that name a variable alike says which it is of.
+  TestModule Two = program();
+  TestLibrary Other = Two.Imports[0];
+  Other.Name = "SceLibKernel2";
+  Other.Functions.clear();
+  Other.Variables[0].Uses = {{kTotal, R_ARM_ABS32, 4}};
+  Two.Imports.push_back(Other);
+  const BinaryImage Both = loaded(Two.file());
+  EXPECT_NE(placeOf(Both, "SceKernelStackChkGuard"), 0u);
+  const va_t Second = placeOf(Both, "SceKernelStackChkGuard@SceLibKernel2");
+  ASSERT_NE(Second, 0u);
+  EXPECT_EQ(wordAt(Both, kTotal), Second + 4);
+}
+
+TEST(VitaLoader, AWordForAnImportHasItsAddress) {
+  TestModule Test = program();
+  Test.Imports[0].Functions[0].Uses = {{kTotal, R_ARM_ABS32, 0}};
+  Test.Imports[0].ThreadLocals = {{0xC7, 0, {{kData + 12, R_ARM_ABS32, 0}}}};
+  const BinaryImage Img = loaded(Test.file());
+  EXPECT_EQ(wordAt(Img, kTotal), kPrint);
+  // Only the system knows the place of another module's thread-local
+  // variable: the word stays as it is, and the image says so.
+  EXPECT_EQ(wordAt(Img, kData + 12), 0u);
+  ASSERT_EQ(Img.LoadDiagnostics.size(), 1u);
+  EXPECT_EQ(Img.LoadDiagnostics[0].Code, "vita.relocation");
+}
+
+TEST(VitaLoader, APointerToAnOddByteIsNoFunction) {
+  const BinaryImage Img = loaded(program().file());
+  // The data holds an odd address of a string, and one of a function.
+  EXPECT_EQ(wordAt(Img, kData + 4) & 1, 1u);
+  EXPECT_FALSE(modeAt(Img, (kNames + 5) & ~1u));
+  // Without the unwind index the string would be Thumb code that runs on
+  // into the stub behind it, which is ARM code. That is no reason to doubt
+  // the other address.
+  TestModule Bare = program();
+  Bare.IndexBegin = Bare.IndexEnd = 0;
+  const BinaryImage Without = loaded(Bare.file());
+  EXPECT_FALSE(modeAt(Without, (kNames + 5) & ~1u));
+  EXPECT_EQ(functionsOf(Without).count((kNames + 5) & ~1u), 0u);
+  EXPECT_EQ(modeAt(Without, kNotify), InstructionMode::Thumb);
+  EXPECT_EQ(functionsOf(Without).count(kNotify), 1u);
+  EXPECT_EQ(modeAt(Without, kScale), InstructionMode::ARM);
+}
+
+// A module without an unwind index, whose routines only relocations name:
+//
+//   start:     push {r4, lr}; bl chosen; movw r0, callback;
+//              movt r0, callback; blx stub; pop {r4, pc}
+//   chosen:    cmp r0, #2; bhi 9f; adr r3, table;
+//              ldr.w pc, [r3, r0, lsl #2]; table: .word 1f, 2f, 3f;
+//              1: movs r0, #10; bx lr; 2: movs r0, #20; bx lr;
+//              3: movs r0, #30; bx lr; 9: movs r0, #0; bx lr
+//   callback:  adds r0, #2; bx lr
+//   unreached: push {r4, lr}; bl deep; cmp r0, #0; beq 1f;
+//              pop.w {r4, lr}; b.w saver; 1: b.w inner
+//   deep:      movs r0, #7; bx lr
+//   handler:   adds r0, #1; bx lr
+//   saver:     push {r4, lr}; bl deep;
+//   inner:     adds r0, #3; pop {r4, pc}
+//   text:      "one\0two\0"
+//   stub:      the stub of an import, in ARM code
+constexpr uint32_t kChosen = kText + 0x14, kDispatch = kText + 0x1C,
+                   kTable = kText + 0x20, kCallback = kText + 0x3C,
+                   kUnreached = kText + 0x40, kDeep = kText + 0x56,
+                   kHandler = kText + 0x5A, kSaver = kText + 0x5E,
+                   kInner = kText + 0x64, kWords = kText + 0x68,
+                   kStub = kText + 0x70;
+
+TestModule routines() {
+  TestModule M;
+  M.Segments = {
+      {kText, PF_R | PF_X,
+       words({0xF000B510, 0xF240F807, 0xF2C8003D, 0xF0001000, 0xBD10E830,
+              0xD80F2802, 0x0304F20F, 0xF020F853, 0x8100002D, 0x81000031,
+              0x81000035, 0x4770200A, 0x47702014, 0x4770201E, 0x47702000,
+              0x47703002, 0xF000B510, 0x2800F808, 0xE8BDD003, 0xF0004010,
+              0xF000B806, 0x2007B807, 0x30014770, 0xB5104770, 0xFFF9F7FF,
+              0xBD103003, 0x00656E6F, 0x006F7774, 0xE3E00000, 0xE12FFF1E,
+              0xE3E00000, 0x00000000})},
+      {kData, PF_R | PF_W, words({kHandler | kThumb, kWords})}};
+  M.Relocations = {
+      {kText + 0x02, R_ARM_THM_CALL, kChosen - 4},
+      {kText + 0x06, R_ARM_THM_MOVW_ABS_NC, kCallback | kThumb},
+      {kText + 0x0A, R_ARM_THM_MOVT_ABS, kCallback | kThumb},
+      {kText + 0x0E, R_ARM_THM_CALL, kStub - 2},
+      {kTable, R_ARM_ABS32, (kTable + 0x0C) | kThumb},
+      {kTable + 4, R_ARM_ABS32, (kTable + 0x10) | kThumb},
+      {kTable + 8, R_ARM_ABS32, (kTable + 0x14) | kThumb},
+      {kText + 0x42, R_ARM_THM_CALL, kDeep - 4},
+      {kText + 0x4E, R_ARM_THM_CALL, kSaver - 4},
+      {kText + 0x52, R_ARM_THM_CALL, kInner - 4},
+      {kText + 0x60, R_ARM_THM_CALL, kDeep - 4},
+      {kData, R_ARM_ABS32, kHandler | kThumb},
+      {kData + 4, R_ARM_ABS32, kWords},
+  };
+  M.Exports = {{"",
+                0,
+                {{kModuleStart, kText | kThumb}},
+                {{kModuleInformation}},
+                {},
+                0x8000}};
+  M.Imports = {{"SceLibKernel", 0xCAE9ACE6, {{0xFA26BC62, kStub}}}};
+  M.Start = kText | kThumb;
+  return M;
+}
+
+std::vector<va_t> startsOf(const BinaryImage &Img) {
+  std::vector<va_t> Out;
+  for (const auto &[Start, Name] : functionsOf(Img))
+    Out.push_back(Start);
+  return Out;
+}
+
+TEST(VitaLoader, RelocationsNameTheRoutinesOfAModule) {
+  const vita::Module Read = read(routines().file());
+  EXPECT_EQ(Read.ChangedPlaces, 0u);
+  const BinaryImage Img = loaded(routines().file());
+  EXPECT_EQ(Img.LoadDiagnostics.size(), 0u);
+  // A call leads to a routine, and so does a jump to code that saves the
+  // return address. An address names one, but for those a jump reads from its
+  // table. Nothing names the code that is never reached: only the calls in it
+  // are known.
+  const std::vector<va_t> Routines = {kText, kChosen,  kCallback,
+                                      kDeep, kHandler, kSaver};
+  EXPECT_EQ(startsOf(Img), Routines);
+  for (const va_t Start : Routines)
+    EXPECT_EQ(modeAt(Img, Start), InstructionMode::Thumb)
+        << llvm::utohexstr(Start);
+  EXPECT_EQ(modeAt(Img, kInner), InstructionMode::Thumb);
+  EXPECT_FALSE(modeAt(Img, kUnreached));
+  EXPECT_FALSE(modeAt(Img, kWords));
+  ASSERT_EQ(Img.JumpDispatchTableSources.size(), 3u);
+  for (const auto &[Slot, Jumps] : Img.JumpDispatchTableSources) {
+    EXPECT_TRUE(Slot >= kTable && Slot < kTable + 12) << llvm::utohexstr(Slot);
+    EXPECT_EQ(std::vector<va_t>(Jumps.begin(), Jumps.end()),
+              std::vector<va_t>{kDispatch});
+  }
+}
+
+TEST(VitaLoader, OnlyConstantsEndTheCode) {
+  const BinaryImage Img = loaded(routines().file());
+  const Segment *Text = Img.getSegmentFor(kText);
+  ASSERT_NE(Text, nullptr);
+  const va_t End = kText + Text->Size;
+  const std::vector<Part> Expected = {{".text", kText, kWords},
+                                      {".rodata", kWords, kStub},
+                                      {".text", kStub, kStub + 0x10},
+                                      {".rodata", kStub + 0x10, End},
+                                      {".data", kData, kData + 8}};
+  EXPECT_EQ(partsOf(Img), Expected);
+
+  // Where a program jumps to its labels by a table of their addresses, these
+  // are even in Thumb code too, and nothing else shows that there is code.
+  TestModule Jumps = routines();
+  add32(Jumps.Segments[1].Data, 0);
+  for (const uint32_t Label : {kInner, kInner + 2}) {
+    Jumps.Relocations.push_back(
+        {kData + Jumps.Segments[1].size(), R_ARM_ABS32, Label});
+    add32(Jumps.Segments[1].Data, Label);
+  }
+  std::vector<Part> Labelled = Expected;
+  Labelled.back() = {".data", kData, kData + 20};
+  EXPECT_EQ(partsOf(loaded(Jumps.file())), Labelled);
+
+  // The start of a thread's variables is no code, wherever it stands.
+  TestModule Threads = routines();
+  Threads.ThreadImage = kTable;
+  Threads.ThreadImageBytes = 12;
+  Threads.ThreadBytes = 16;
+  std::vector<Part> Split = Expected;
+  Split.front() = {".text", kText, kTable};
+  Split.insert(std::next(Split.begin()), {{".rodata", kTable, kTable + 12},
+                                          {".text", kTable + 12, kWords}});
+  EXPECT_EQ(partsOf(loaded(Threads.file())), Split);
+}
+
+TEST(VitaLoader, OneMisleadingAddressCostsNoRoutine) {
+  // The last letters of the string would run on into the stub, which is ARM
+  // code: they are none.
+  const std::vector<va_t> Expected = startsOf(loaded(routines().file()));
+  for (const uint32_t Odd : {kWords + 1, kWords + 5}) {
+    TestModule Test = routines();
+    add32(Test.Segments[1].Data, Odd);
+    Test.Relocations.push_back({kData + 8, R_ARM_ABS32, Odd});
+    const BinaryImage Img = loaded(Test.file());
+    EXPECT_EQ(startsOf(Img), Expected) << Odd;
+    EXPECT_FALSE(modeAt(Img, Odd - 1));
+    EXPECT_EQ(modeAt(Img, kCallback), InstructionMode::Thumb);
+  }
+}
+
+TEST(VitaLoader, ARelocationItCannotApplyCostsOnlyItsFunction) {
+  TestModule Test = program();
+  Test.Relocations.push_back({kScale + 8, R_ARM_MOVT_ABS, kText});
+  Test.Relocations.push_back({kText, R_ARM_THM_JUMP11, kText});
+  const BinaryImage Img = loaded(Test.file());
+  EXPECT_EQ(Img.UnappliedCodeRelocations.size(), 1u);
+  EXPECT_EQ(Img.UnappliedCodeRelocations.count(kScale + 8), 1u);
+  ASSERT_EQ(Img.LoadDiagnostics.size(), 2u);
+  EXPECT_EQ(Img.LoadDiagnostics[0].Code, "vita.relocation_type");
+  EXPECT_NE(Img.LoadDiagnostics[0].Message.find("over: 1 of type 102"),
+            std::string::npos)
+      << Img.LoadDiagnostics[0].Message;
+  EXPECT_EQ(Img.LoadDiagnostics[1].Code, "vita.relocation");
+  EXPECT_NE(Img.LoadDiagnostics[1].Message.find("0x81000038"),
+            std::string::npos)
+      << Img.LoadDiagnostics[1].Message;
+}
+
+/// The fast route's text of the functions that \p Img has a symbol for.
+std::string fastText(const BinaryImage &Img) {
+  const std::map<va_t, std::string> Named = functionsOf(Img);
+  const std::vector<std::pair<va_t, std::string>> Functions(Named.begin(),
+                                                            Named.end());
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  llvm::Error Failure = fast::fastDecompile(Img, Functions, Out);
+  EXPECT_FALSE(static_cast<bool>(Failure))
+      << llvm::toString(std::move(Failure));
+  return Text;
+}
+
+TEST(VitaLoader, TheFastRouteNamesTheImports) {
+  const std::string Text = fastText(loaded(program().file()));
+  EXPECT_NE(Text.find("sceClibPrintf(\"total %d\\n\", r0)"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("SceLibKernel_0000ABBA("), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("left out:"), std::string::npos) << Text;
+  // Their stubs are no functions of the module.
+  EXPECT_EQ(Text.find("// sceClibPrintf at"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("// SceLibKernel_0000ABBA at"), std::string::npos)
+      << Text;
+}
+
+TEST(VitaLoader, AThunkThatLeadsToAStubIsTheImport) {
+  // What the linker writes for a jump that cannot change the instruction set:
+  //
+  //   thunk: bx pc; nop; b stub (in ARM code)
+  constexpr uint32_t kThunk = kText + 0x80;
+  TestModule Test = routines();
+  ASSERT_EQ(Test.Segments[0].Data.size(), kThunk - kText);
+  for (const uint32_t Word : {0x46C04778u, 0xEAFFFFF9u})
+    add32(Test.Segments[0].Data, Word);
+  // The call of the stub is one of the thunk, which is Thumb code.
+  ASSERT_EQ(Test.Relocations[3].Address, kText + 0x0E);
+  Test.Segments[0].Data[0x11] = 0xF8;
+  Test.Relocations[3].Target = kThunk - 4;
+  const BinaryImage Img = loaded(Test.file());
+  const auto Stub = Img.ImportStubIndices.find(kStub);
+  const auto Thunk = Img.ImportStubIndices.find(kThunk);
+  ASSERT_NE(Stub, Img.ImportStubIndices.end());
+  ASSERT_NE(Thunk, Img.ImportStubIndices.end());
+  EXPECT_EQ(Thunk->second, Stub->second);
+  EXPECT_NE(fastText(Img).find("sceClibPrintf("), std::string::npos)
+      << fastText(Img);
+}
+
+TEST(VitaLoader, TheFastRouteReadsARelocatedJumpTable) {
+  const std::string Text = fastText(loaded(routines().file()));
+  EXPECT_NE(Text.find("switch (r0) {"), std::string::npos) << Text;
+  for (const char *Case :
+       {"case 0:\n        return 0xa;", "case 1:\n        return 0x14;",
+        "case 2:\n        return 0x1e;"})
+    EXPECT_NE(Text.find(Case), std::string::npos) << Case << "\n" << Text;
+  EXPECT_EQ(Text.find("left out:"), std::string::npos) << Text;
+}
+
+TEST(VitaLoader, IdentifyNamesAModuleAndALoadPicksTheLoader) {
+  const auto OnDisk = [](const Bytes &File, const auto &Then) {
+    llvm::SmallString<128> Path;
+    ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("vita", "bin", Path));
+    {
+      std::ofstream Out(Path.str().str(), std::ios::binary);
+      Out.write(reinterpret_cast<const char *>(File.data()), File.size());
+    }
+    Then(Path.str().str());
+    llvm::sys::fs::remove(Path);
+  };
+  for (const bool IsSigned : {false, true}) {
+    SCOPED_TRACE(IsSigned ? "signed" : "plain");
+    const Bytes File = IsSigned ? program().signedFile() : program().file();
+    OnDisk(File, [&](const std::string &Path) {
+      const std::vector<LoadCandidate> Rows = identifyFile(Path);
+      ASSERT_FALSE(Rows.empty());
+      EXPECT_EQ(Rows[0].Row, LoadRow::Vita);
+      EXPECT_EQ(Rows[0].Description, IsSigned
+                                         ? "PlayStation Vita module (SELF)"
+                                         : "PlayStation Vita module (ELF)");
+      EXPECT_TRUE(Rows[0].Loadable);
+      EXPECT_EQ(Rows[0].TheArch, Arch::ARM);
+      const auto Picked = Loader::create(Path);
+      ASSERT_NE(dynamic_cast<VitaLoader *>(Picked.get()), nullptr);
+      llvm::Expected<BinaryImage> Img = Picked->load(Path);
+      ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+      EXPECT_EQ(Img->Entry, kText);
+    });
+    // Bytes in memory choose the same loader.
+    const auto Buffer = llvm::MemoryBuffer::getMemBuffer(
+        llvm::StringRef(reinterpret_cast<const char *>(File.data()),
+                        File.size()),
+        "eboot.bin", /*RequiresNullTerminator=*/false);
+    llvm::Expected<BinaryImage> InMemory =
+        loadBinaryBuffer(Buffer->getMemBufferRef(), {});
+    ASSERT_TRUE(static_cast<bool>(InMemory))
+        << llvm::toString(InMemory.takeError());
+    EXPECT_EQ(InMemory->Imports.size(), 2u);
+  }
+  // An encrypted one is still named, with the reason.
+  OnDisk(program().signedFile(false, /*IsEncrypted=*/true),
+         [&](const std::string &Path) {
+           const std::vector<LoadCandidate> Rows = identifyFile(Path);
+           ASSERT_FALSE(Rows.empty());
+           EXPECT_EQ(Rows[0].Row, LoadRow::Vita);
+           EXPECT_FALSE(Rows[0].Loadable);
+           EXPECT_EQ(Rows[0].Reason,
+                     "This file cannot be read: it is encrypted, and only the "
+                     "console has the key");
+         });
 }
 
 } // namespace
