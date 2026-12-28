@@ -42,6 +42,8 @@ struct BinaryImage;
 
 namespace pdb_loader_detail {
 
+struct FrameLocal;
+
 /// A CodeView symbol plus the exact byte offset where its validated record
 /// begins.  The record borrows its bytes from the owning PDB stream.
 struct IndexedSymbolRecord {
@@ -221,6 +223,8 @@ public:
       llvm::function_ref<void(llvm::StringRef)> Visit) const override;
   std::optional<VariableSym>
   resolveStackPointerVariable(va_t FuncAddr, int64_t Offset) const override;
+  std::optional<VariableSym>
+  resolveFrameVariable(va_t Entry, int64_t Offset) const override;
   void completeType(const TypeRef &Ty) const override;
   std::optional<TypeSym> resolveType(uint64_t TypeId) const override;
   std::optional<SourceLoc> sourceLocation(va_t Addr) const override;
@@ -273,9 +277,11 @@ private:
   loadImpl(const std::filesystem::path &PdbPath, const BinaryImage &Image,
            const LoadProgress &Progress, LoadPolicy Policy);
   void commitFunctions(std::vector<FunctionSym> Functions, bool Authenticated);
-  void commitDebugFacts(std::vector<FunctionSym> Functions,
-                        std::map<va_t, std::map<int64_t, VariableSym>> Locals,
-                        bool Authenticated, bool Signatures, bool Extents);
+  void commitDebugFacts(
+      std::vector<FunctionSym> Functions,
+      std::map<va_t, std::map<int64_t, VariableSym>> Locals,
+      std::map<va_t, std::vector<pdb_loader_detail::FrameLocal>> Frames,
+      bool Authenticated, bool Signatures, bool Extents);
   void ensureLocalsForAddress(va_t Addr) const;
   /// Leaves \p Function, code that several functions share under the name and
   /// type of one of them, the parameters all of them take: the code reads no

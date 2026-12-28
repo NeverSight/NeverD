@@ -163,6 +163,11 @@ public:
        DWARFLoadTrust Trust, std::span<const uint8_t> ExpectedImageBytes = {},
        std::optional<llvm::Triple::ArchType> RequiredArch = std::nullopt);
 
+  /// Read from \p Image, whose code the context describes, where the stack and
+  /// frame pointers of the functions stand, which their variables' places may
+  /// count from.  Call it before anyone asks for one.
+  void readFrameRegisters(const BinaryImage &Image);
+
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
   std::optional<VariableSym> resolveVariable(va_t FuncAddr,
                                              int64_t Offset) const override;
@@ -176,6 +181,8 @@ public:
   VariableExtentLookup
   resolveStackPointerVariableAt(va_t FuncAddr, va_t UsePC,
                                 int64_t Offset) const override;
+  std::optional<VariableSym>
+  resolveFrameVariable(va_t Entry, int64_t Offset) const override;
   VariableExtentLookup
   resolveFramePointerVariableAt(va_t FuncAddr, va_t UsePC,
                                 int64_t Offset) const override;

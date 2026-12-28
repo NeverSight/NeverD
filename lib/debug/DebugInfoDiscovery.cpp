@@ -320,14 +320,15 @@ DebugInfoResult loadPDB(const std::filesystem::path &P, const BinaryImage &Img,
 }
 
 DebugInfoResult
-loadDWARF(const std::filesystem::path &P, BinaryFormat Format,
+loadDWARF(const std::filesystem::path &P, const BinaryImage &Img,
           DWARFLoadTrust Trust,
           std::span<const uint8_t> ExpectedImageBytes = {},
           std::optional<llvm::Triple::ArchType> RequiredArch = std::nullopt) {
   DebugInfoResult R;
-  auto Ctx = DWARFDebugContext::load(P, Format, Trust, ExpectedImageBytes,
+  auto Ctx = DWARFDebugContext::load(P, Img.Format, Trust, ExpectedImageBytes,
                                      RequiredArch);
   if (Ctx && Ctx->hasInfo()) {
+    Ctx->readFrameRegisters(Img);
     R.Context = std::move(Ctx);
     R.Kind = DebugInfoKind::DWARF;
     R.Path = P;
@@ -417,7 +418,7 @@ DebugInfoResult loadNamedDWARF(const std::filesystem::path &Named,
               buildIdentityHex(Expected);
     return R;
   }
-  R = loadDWARF(File, Img.Format, DWARFLoadTrust::UnauthenticatedCompanion, {},
+  R = loadDWARF(File, Img, DWARFLoadTrust::UnauthenticatedCompanion, {},
                 Companion->Object->getArch());
   if (!R)
     R.Error = "no DWARF debug information in " + pathToUTF8(File);
@@ -454,8 +455,7 @@ DebugInfoResult discoverNativeDebugInfo(const std::filesystem::path &BinaryPath,
       break;
     // Covers in-image .debug_info and, for Mach-O, an adjacent .dSYM bundle,
     // in the order findDWARF reports.
-    Result =
-        loadDWARF(BinaryPath, Img.Format, DWARFLoadTrust::InImage, Img.Raw);
+    Result = loadDWARF(BinaryPath, Img, DWARFLoadTrust::InImage, Img.Raw);
     if (Result)
       return Result;
     for (const DWARFCandidate &C : matchingCompanions(BinaryPath)) {
@@ -464,8 +464,7 @@ DebugInfoResult discoverNativeDebugInfo(const std::filesystem::path &BinaryPath,
       // which build they are of, not that their extents are this image's.
       // dSYM discovery from the primary Mach-O is handled by DWARFDebugContext
       // and separately verifies LC_UUID.
-      Result = loadDWARF(C.Path, Img.Format,
-                         DWARFLoadTrust::UnauthenticatedCompanion);
+      Result = loadDWARF(C.Path, Img, DWARFLoadTrust::UnauthenticatedCompanion);
       if (Result)
         return Result;
     }

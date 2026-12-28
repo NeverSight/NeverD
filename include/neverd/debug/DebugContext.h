@@ -349,6 +349,17 @@ public:
     return V ? VariableExtentLookup::unique(std::move(*V))
              : VariableExtentLookup::notFound();
   }
+  /// The variable whose first byte lies \p Offset bytes from the stack
+  /// pointer the function at \p Entry is entered with, wherever in the
+  /// function it lives: what a decompiler, which knows a frame by that
+  /// pointer, calls the object there and how far it reaches.  It answers
+  /// nothing where variables disagree about the place, leaves the name empty
+  /// where several of one type share it, and the type where a larger variable
+  /// may begin there.
+  virtual std::optional<VariableSym>
+  resolveFrameVariable(va_t Entry, int64_t Offset) const {
+    return resolveVariable(Entry, Offset);
+  }
   /// Resolve a variable relative to the architecture's hardware frame-pointer
   /// register.  Providers must expose DW_OP_fbreg here only after proving the
   /// subprogram's frame-base expression names that register at UsePC.

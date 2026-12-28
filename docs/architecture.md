@@ -5076,6 +5076,26 @@ own, one that already holds the unit where there is one.
 `kDWARFReadersUnitBytes` how many contexts there are where units are long. The
 locals of the functions queried last stay read, two functions for each worker.
 
+A local can be asked for by its place in the frame:
+`DebugContext::resolveFrameVariable` gives the variable whose first byte lies a
+number of bytes from the stack pointer the function is entered with, which is
+where a lifted frame counts from. Debug files count from other places, and each
+reader converts (`debug/PDBProcedureFrame`, `debug/DWARFFrames`). An x64 or
+ARM64 PDB counts from the stack pointer of the body, which lies below the
+entry's by the size `S_FRAMEPROC` states and the bytes of the saved registers it
+states beside it; 32-bit x86 counts `VFRAME` from the entry stack pointer and
+EBP from one word below it. DWARF counts from a frame base: the canonical frame
+address, a register, or a register with a displacement. How far the frame
+pointer and the body's stack pointer lie from the entry stack pointer is the
+image's to say (`loader/FrameRegisters.h`): its unwind codes, its compact
+records or its call frame rows, those of the debug file's `.debug_frame` where
+the image has none, and on ARM64, whose rows count from X29 once it is set, the
+instructions of the prologue. A place that none of these states has no answer,
+and the local prints by its place, as do the locals of a frame that aligns
+itself or allocates while it runs. Where variables of several scopes share a
+place, the answer has a name only if they have one, and a type only if they
+agree and no larger variable may begin there.
+
 A declaration read twice gives two type graphs, and which worker reads it when
 differs from run to run, so nothing may depend on which object holds a type.
 `sameDeclaredType` tells whether two graphs declare one C type; the pointer
