@@ -246,6 +246,9 @@ public:
           Controls(Entries.get() + scalarCount()),
           Lifts(static_cast<Lift *>(::operator new[](
               slotCount() * sizeof(Lift), std::align_val_t(alignof(Lift))))),
+          KeptAtOnce(CodeBytes / limits::kX64TemplateCodeBytes <= scalarCount()
+                         ? slotCount()
+                         : slotCount() / limits::kX64TemplateOpenShare),
           Wide(Wide), BindImmediates(BindImmediates) {}
 
     size_t scalarCount() const {
@@ -320,6 +323,10 @@ public:
     };
     std::unique_ptr<Lift[], FreeLifts> Lifts;
     std::atomic<uint32_t> NumLifts{0};
+    // How many are kept the first time they are seen: all of them where every
+    // instruction of the code can have a slot. A larger image fills its table,
+    // and what comes after the first of its lifts has to recur.
+    const size_t KeptAtOnce;
     const RegisterModel *MarkedFor = nullptr;
     const bool Wide;
     const bool BindImmediates;
@@ -818,9 +825,10 @@ public:
       }
     }
     // A one-off immediate can otherwise occupy an immutable slot for
-    // the entire read. Wait for a repeated tag before copying the lift.
-    // Races and tag collisions affect only admission. Readers still check
-    // the complete encoding against the published mask.
+    // the entire read. Unless the table has slots to spare, wait for a
+    // repeated tag before copying the lift. Races and tag collisions affect
+    // only admission. Readers still check the complete encoding against the
+    // published mask.
     const bool Long = Matched > sizeof(Word);
     const uint64_t Mask =
         Long ? UINT64_MAX : UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
@@ -834,7 +842,8 @@ public:
                                : 0;
     const uint8_t Hash = ((Bytes ^ Tail) * 0x9e3779b97f4a7c15ULL) >> 56;
     const uint8_t Tag = Hash ? Hash : 1;
-    if (Slot.Candidate.load(std::memory_order_relaxed) != Tag) {
+    if (Cache->NumLifts.load(std::memory_order_relaxed) >= Cache->KeptAtOnce &&
+        Slot.Candidate.load(std::memory_order_relaxed) != Tag) {
       Slot.Candidate.store(Tag, std::memory_order_relaxed);
       return;
     }

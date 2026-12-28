@@ -52,6 +52,10 @@ inline constexpr size_t kX64TemplateWays = 4;
 /// which has at least the 32-bit table's index and at most its own.
 inline constexpr size_t kX64TemplateCodeBytes = 4;
 
+/// One part in this many of a table with fewer slots than that takes a
+/// lift the first time it is seen. The others wait for one that recurs.
+inline constexpr size_t kX64TemplateOpenShare = 4;
+
 /// Include integer shifts with their flag writes.
 /// Longer sequences still lift normally without occupying a slot.
 inline constexpr size_t kMaxX64TemplateOps = 24;

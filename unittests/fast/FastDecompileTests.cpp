@@ -515,7 +515,6 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
 
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
-  // One cold value should leave room for every recurring form.
   // Fill both the primary and the alternate bucket for this key.
   constexpr size_t Ways = 2 * fast::limits::kX64TemplateWays;
   std::vector<uint8_t> Code;
@@ -562,13 +561,27 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
       EXPECT_EQ(A.Ops.expand(Insn, Actual[I]),
                 B.Ops.expand(B.Instructions.front(), Expected[I]));
   };
+  // A table with a slot for every instruction keeps a lift at once.
+  for (size_t K = 0; K < Ways; ++K) {
+    Check(K, false);
+    Check(K, true);
+  }
+  // Even a repeated occurrence still has to decode if all slots are full.
+  Check(Ways, false);
+  Check(Ways, false);
+  Check(0, true);
+  // Once the open share of a larger image's table is taken, one cold value
+  // leaves room for every recurring form.
+  Table = std::make_shared<fast::X64Templates::Storage>(
+      /*Wide=*/true, /*BindImmediates=*/false, /*CodeBytes=*/UINT32_MAX);
+  ASSERT_LT(Table->KeptAtOnce, Table->slotCount());
+  Table->NumLifts = static_cast<uint32_t>(Table->KeptAtOnce);
   Check(Ways, false);
   for (size_t K = 0; K < Ways; ++K) {
     Check(K, false);
     Check(K, false);
     Check(K, true);
   }
-  // Even a repeated occurrence still has to decode if all slots are full.
   Check(Ways, false);
   Check(Ways, false);
   Check(Ways, false);
@@ -612,9 +625,9 @@ TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
     ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
     ASSERT_EQ(A.Instructions.size(), 4u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
-    // The first two occurrences admit the lift for the third.
-    EXPECT_EQ(A.Instructions[0].Template != 0, K == 2);
-    EXPECT_EQ(A.Instructions[1].Template != 0, K == 2);
+    // The first occurrence admits the lift for the others.
+    EXPECT_EQ(A.Instructions[0].Template != 0, K != 0);
+    EXPECT_EQ(A.Instructions[1].Template != 0, K != 0);
     for (size_t I = 0; I < A.Instructions.size(); ++I) {
       const auto &Insn = A.Instructions[I];
       const auto Actual = A.Ops[Insn];
@@ -683,7 +696,10 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
     EXPECT_EQ(X.Floating, Y.Floating);
     EXPECT_EQ(X.Intrinsics, Y.Intrinsics);
     EXPECT_EQ(X.UsesUnfollowed, Y.UsesUnfollowed);
-    EXPECT_EQ(X.Instructions[1].Template != 0, ExpectSharedLift);
+    // The first walk kept both. Only one form is a lift of the two.
+    const auto Shared = X.Instructions[1].Template;
+    EXPECT_EQ(Shared != 0 && Shared == X.Instructions[0].Template,
+              ExpectSharedLift);
     for (size_t I = 0; I < X.Instructions.size(); ++I) {
       const auto &Insn = X.Instructions[I];
       EXPECT_EQ(Insn.Calls, Y.Instructions[I].Calls);
@@ -760,9 +776,9 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
           {0x83, 0x79, 8, 0xff, 0x83, 0x79, 0xf0, 0xff, 0xc3});
   Compare(Arch::X64, false, {0x80, 0x79, 8, 0, 0x80, 0x79, 0xf0, 1, 0xc3},
           false);
-  // A zero displacement has no address addition. Its exact encoding
-  // collides with the packed key for the first instruction.
-  Compare(Arch::X64, false, {0x83, 0x79, 8, 0, 0x83, 0x79, 0, 0, 0xc3});
+  // A zero displacement has no address addition, so the lift is another one.
+  // Its exact encoding collides with the packed key for the first instruction.
+  Compare(Arch::X64, false, {0x83, 0x79, 8, 0, 0x83, 0x79, 0, 0, 0xc3}, false);
   // A displacement classified as an address needs its own lift.
   Compare(
       Arch::X64, true,
