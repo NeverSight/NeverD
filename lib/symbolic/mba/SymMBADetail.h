@@ -678,12 +678,24 @@ SymRef completeComplementarySums(SymContext &Ctx, SymRef Root,
 bool isDirectComplement(const SymContext &Ctx, SymRef A, SymRef B);
 bool isBitwiseComplement(const SymContext &Ctx, SymRef A, SymRef B);
 
-/// All columns use the same free-variable order. A successful comparison
-/// covers every bit of each literal-free bitwise operand.
-bool readBooleanColumns(const SymContext &Ctx, llvm::ArrayRef<SymRef> Values,
-                        llvm::MutableArrayRef<uint64_t> Columns,
-                        llvm::SmallVectorImpl<SymRef> &Inputs,
-                        const MBAOptions &Opts, WorkBudget &Budget);
+/// Request-local columns from an alias proof. Keep only exact input
+/// nodes with the original binding order, not the traversal memo.
+class BooleanColumns {
+  friend class WordBoundary;
+  SymRef A, B, Source;
+  uint64_t X = 0, Y = 0, S = 0;
+  llvm::SmallVector<SymRef, 6> Bindings;
+
+public:
+  bool active() const { return bool(A); }
+
+  /// All columns use the same free-variable order. A successful comparison
+  /// covers every bit of each literal-free bitwise operand.
+  bool read(const SymContext &Ctx, SymRef Shared, llvm::ArrayRef<SymRef> Values,
+            llvm::MutableArrayRef<uint64_t> Columns,
+            llvm::SmallVectorImpl<SymRef> &Inputs, const MBAOptions &Opts,
+            WorkBudget &Budget);
+};
 
 /// Validate an elementary word view and project observed count bits.
 /// Leave any other boundary to the ordinary deep walk.
@@ -694,6 +706,21 @@ SymRef refineWordInput(SymContext &Ctx, SymRef Word, WorkBudget &Budget,
 /// Recheck all columns against the proven bindings before acceptance.
 SymRef foldBooleanWord(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
                        WorkBudget &Budget, unsigned *NumAtoms = nullptr);
+
+/// Retain a checked boundary view while processing related words in
+/// the same context. Never reuse a plan, a candidate or its output proof.
+class WordBoundary {
+public:
+  explicit WordBoundary(SymContext &Ctx, const BooleanColumns *Proof = nullptr)
+      : Ctx(Ctx), Proof(Proof) {}
+  SymRef fold(SymRef E, const MBAOptions &Opts, WorkBudget &Budget,
+              unsigned *NumAtoms = nullptr);
+
+private:
+  SymContext &Ctx;
+  const BooleanColumns *Proof;
+  SymRef From, To;
+};
 
 /// Reassemble homogeneous products in two masked words as powers
 /// of their sum. A shared source replaces only complementary masks.

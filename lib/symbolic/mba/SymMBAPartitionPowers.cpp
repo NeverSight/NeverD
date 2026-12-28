@@ -231,9 +231,22 @@ struct PartitionPowers {
   SymRef A, B, Mask, OtherInput, Remainder, Proven;
   bool Left = true;
   MaskPair Inputs;
-  size_t Degree = 0, Edges = 0;
+  BooleanColumns Verified;
+  size_t Degree = 0, Edges = 0, Entries = 0;
   std::array<SymRef, MaxDegree + 1> Terms{};
   size_t First = MaxDegree, Last = 0;
+
+  // Keep the original product as a coefficient carrier. The exponent
+  // comes from either its canonical factor runs or proved word columns.
+  bool record(size_t K, SymRef Term) {
+    if (Terms[K])
+      return false;
+    ++Entries;
+    Terms[K] = Term;
+    First = std::min(First, K);
+    Last = std::max(Last, K);
+    return true;
+  }
 
   bool collect(const SymContext &Ctx, SymRef E) {
     const size_t N = Ctx.numOperands(E);
@@ -249,12 +262,24 @@ struct PartitionPowers {
         Degree = Factors.size();
         if (Degree < 3 || Degree > MaxDegree || N > Degree + 1)
           return false;
+      } else if (Factors.size() != Degree)
+        return false;
+      // The product holding an independent inner sum can sort before
+      // either pure endpoint. It cannot nominate a masked axis.
+      if (!B && (Ctx.op(Factors.front()) == SymOp::Add ||
+                 Ctx.op(Factors.back()) == SymOp::Add)) {
+        if (Remainder)
+          return false;
+        Remainder = Term;
+        Edges += 2;
+        continue;
+      }
+      if (!A) {
         A = Factors.front();
         if (Ctx.op(A) != SymOp::And || Ctx.numOperands(A) != 2 ||
             Ctx.isConst(Ctx.operand(A, 0)))
           return false;
-      } else if (Factors.size() != Degree)
-        return false;
+      }
       // In a canonical product, equality at both ends of a run
       // proves equality throughout. Check that no third factor
       // lies between the two runs, even if both endpoints match.
@@ -290,16 +315,17 @@ struct PartitionPowers {
         Remainder = Term;
         continue;
       }
-      if (Terms[K])
+      if (!record(K, Term))
         return false;
-      Terms[K] = Term;
-      First = std::min(First, K);
-      Last = std::max(Last, K);
     }
     if (!B || First >= Last || !Inputs.find(Ctx, A, B))
       return false;
     if (!isDirectComplement(Ctx, Inputs.First, Inputs.Second))
       return !Remainder && N > 2;
+    return bindMask(Ctx);
+  }
+
+  bool bindMask(const SymContext &Ctx) {
     if (Ctx.op(Inputs.Source) == SymOp::Mul)
       return false;
     Left = Ctx.op(Inputs.First) != SymOp::Not;
@@ -413,7 +439,7 @@ struct PartitionPowers {
   // once and its split gap a second time.
   SymRef group(SymContext &Ctx, SymRef E, SymRef Best,
                WorkBudget &Budget) const {
-    const size_t N = Ctx.numOperands(E);
+    const size_t N = Entries;
     const size_t Depth = std::bit_width(N - 1);
     const size_t Dense = N * (Depth + 1) - (size_t(1) << Depth);
     const auto S = Inputs.Source;
@@ -514,8 +540,8 @@ struct PartitionPowers {
   // can be cheaper to reduce each power before joining them.
   SymRef parity(SymContext &Ctx, SymRef E, WorkBudget &Budget) const {
     const unsigned W = Ctx.width(E);
-    if (First || Last != Degree || Ctx.numOperands(E) != 2 || W > Degree ||
-        (Degree & 1) || W > 6 || !Budget.canConsume(2 * Degree))
+    if (First || Last != Degree || Entries != 2 || W > Degree || (Degree & 1) ||
+        W > 6 || !Budget.canConsume(2 * Degree))
       return E;
     Budget.consume(2 * Degree);
     // Even words vanish. For odd X, X^2-1 is divisible by eight,
@@ -674,11 +700,177 @@ struct PartitionPowers {
   }
 };
 
+// Two products sharing an axis still admit exact factoring
+// when the remaining masks cannot be proved equal. Keep the two
+// largest observed multiplicities; no new column is inferred.
+struct CommonPower {
+  SymRef Axis, Left, Right;
+  size_t Largest = 0, Shared = 0;
+  void add(SymRef V, SymRef Term, size_t Count) {
+    if (Count <= Shared)
+      return;
+    Axis = V;
+    if (Count > Largest) {
+      std::swap(Largest, Count);
+      std::swap(Left, Term);
+    }
+    Shared = Count;
+    Right = Term;
+  }
+  SymRef product(SymContext &Ctx) const {
+    auto Tail = [&](SymRef Term) {
+      llvm::SmallVector<SymRef, MaxDegree + 1> Factors;
+      // Equal factors are consecutive. Copy just the two tails
+      // around the shared run, including any literal coefficient.
+      auto Args = Ctx.operands(Term);
+      auto First = llvm::find(Args, Axis);
+      assert(First != Args.end() && size_t(Args.end() - First) >= Shared);
+      Factors.append(Args.begin(), First);
+      Factors.append(First + Shared, Args.end());
+      assert(!Factors.empty());
+      if (Factors.size() != 1)
+        return Ctx.mkMul(Factors);
+      auto T = Factors.front();
+      // The addition builder may collect every edge of a variadic
+      // masked addend. Do not open such a mask in this fallback.
+      return Ctx.isConst(Ctx.operand(T, 0)) ? SymRef{} : T;
+    };
+    auto X = Tail(Left), Y = Tail(Right);
+    if (!X || !Y)
+      return {};
+    llvm::SmallVector<SymRef, MaxDegree + 1> Factors(Shared, Axis);
+    Factors.push_back(Ctx.mkAdd(X, Y));
+    return Ctx.mkMul(Factors);
+  }
+  bool uses(SymRef T) const { return Left == T || Right == T; }
+  SymRef group(SymContext &Ctx, SymRef E, const CommonPower *Other) const {
+    // A masked tail can rule out one side without ruling out the
+    // other. Remove only terms whose replacement was built.
+    auto A = product(Ctx);
+    auto B = Other ? Other->product(Ctx) : SymRef{};
+    if (!A && !B)
+      return E;
+    llvm::SmallVector<SymRef, MaxDegree + 1> Sum;
+    if (A)
+      Sum.push_back(A);
+    if (B)
+      Sum.push_back(B);
+    for (auto T : Ctx.operands(E))
+      if (!(A && uses(T)) && !(B && Other->uses(T)))
+        Sum.push_back(T);
+    auto Out = Ctx.mkAdd(Sum);
+    return readingScore(Ctx, Out) < readingScore(Ctx, E) ? Out : E;
+  }
+};
+
+// A correction is an arithmetic identity, not a guess about
+// nearby masks. Keep one unscaled difference pending so two
+// endpoints may share it without cancelling either coefficient.
+struct PowerCorrection {
+  SymContext &Ctx;
+  PartitionPowers &Row;
+  llvm::ArrayRef<SymRef> Inputs;
+  const MBAOptions &Limits;
+  unsigned Width;
+  size_t Blocks;
+  SymRef Pending{};
+
+  // Bit i of the discrepant assignment selects the polarity of
+  // input i in the same order used to build the truth columns.
+  SymRef minterm(uint64_t Column, WorkBudget &Proof) const {
+    const auto N = Inputs.size();
+    Column &= llvm::maskTrailingOnes<uint64_t>(1u << N);
+    const size_t Space = 4 * sizeof(uint64_t) * llvm::APInt::getNumWords(Width);
+    if (!std::has_single_bit(Column) || Limits.MaxTableBytes < Space ||
+        !Proof.canConsume(2 * N + (N + 1) * Blocks))
+      return {};
+    Proof.consume(2 * N + (N + 1) * Blocks);
+    size_t Storage = Limits.MaxTableBytes - Space;
+    llvm::SmallVector<SymRef, MaxDegree> Literals(Inputs);
+    const unsigned Assignment = std::countr_zero(Column);
+    for (auto [J, V] : llvm::enumerate(Literals)) {
+      if (!Ctx.isVar(V)) {
+        V = refineWordInput(Ctx, V, Proof, Storage);
+        if (!V || Ctx.isConst(V))
+          return {};
+      }
+      if (!(Assignment & (1u << J)))
+        V = Ctx.mkNot(V);
+    }
+    auto T = Ctx.mkAnd(Literals);
+    return Ctx.isConst(T) ? SymRef{} : T;
+  }
+
+  SymRef difference(SymRef Other, SymRef End, uint64_t Z, uint64_t P,
+                    WorkBudget &Proof) const {
+    if (auto T = minterm(Z ^ P, Proof)) {
+      Row.Proven = T;
+      return T;
+    }
+    if (!Z || !P)
+      return Z ? Other : End;
+    auto Expr = Ctx.mkXor(Other, End);
+    auto Out = foldBooleanWord(Ctx, Expr, Limits, Proof);
+    if (Out != Expr)
+      Row.Proven = Out;
+    return Out;
+  }
+
+  // Correct a product containing one foreign factor or its square.
+  // Z²-P²=(Z-P)(Z+P) in the original word ring, even at width one.
+  bool add(SymRef T, unsigned Count, unsigned Copies, SymRef Other, SymRef End,
+           uint64_t Z, uint64_t P, WorkBudget &Work) {
+    llvm::SmallVector<SymRef, MaxDegree + 1> Tail;
+    if (auto K = Ctx.operand(T, 0); Ctx.isConst(K))
+      Tail.push_back(K);
+    Tail.append(Row.Degree - Copies - Count, Row.A);
+    Tail.append(Count, Row.B);
+    bool Negative = false;
+    if (((Z & P) == Z || (Z & P) == P) && Work.canConsume(4 * Blocks)) {
+      // If one word is contained in the other, the signed
+      // difference is a single Boolean word.
+      Work.consume(4 * Blocks);
+      Tail.push_back(difference(Other, End, Z, P, Work));
+      Negative = (Z & P) == Z;
+      if (Negative) {
+        if (Ctx.isConst(Tail.front()))
+          Tail.front() = Ctx.mkConst(-Ctx.constValue(Tail.front()));
+        else
+          Tail.insert(Tail.begin(),
+                      Ctx.mkConst(llvm::APInt::getAllOnes(Width)));
+      }
+    } else
+      Tail.push_back(Ctx.mkSub(Other, End));
+    const auto Diff = Tail.back();
+    if (Copies == 2) {
+      const auto ZWord = Diff == Row.Proven ? (Negative ? Ctx.mkSub(End, Diff)
+                                                        : Ctx.mkAdd(End, Diff))
+                                            : Other;
+      Tail.push_back(Ctx.mkAdd(End, ZWord));
+    }
+    if (Row.Remainder) {
+      if (Diff != Pending || Diff != Row.Proven)
+        return false;
+      Tail.pop_back();
+      Row.Remainder =
+          Ctx.mkMul(Diff, Ctx.mkAdd(Row.Remainder, Ctx.mkMul(Tail)));
+      Pending = {};
+    } else {
+      Pending = Copies == 1 ? Diff : SymRef{};
+      if (Pending)
+        Tail.pop_back();
+      Row.Remainder = Ctx.mkMul(Tail);
+    }
+
+    return true;
+  }
+};
+
 // Different Boolean spellings can hide a row even when both axes
 // already occur in it. Use multiplicities only to nominate the axes.
 // Every substituted operand has to agree on all joint Boolean columns.
 bool collectAliases(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
-                    WorkBudget &Budget, PartitionPowers &Row) {
+                    WorkBudget &Budget, PartitionPowers &Row, SymRef *Partial) {
   const size_t N = Ctx.numOperands(E);
   auto First = Ctx.operand(E, 0);
   if (N < 3 || Ctx.op(First) != SymOp::Mul)
@@ -717,144 +909,184 @@ bool collectAliases(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
     return false;
   llvm::SmallVector<SymRef, MaxDegree> Inputs;
   std::array<uint64_t, MaxDegree + 1> Data;
-  // Three more factor buffers can be live while the residual
-  // is synthesized (terms, current monomial and its correction).
-  constexpr auto Extra = 4 * sizeof(All) + sizeof(Data) + sizeof(Row) +
-                         sizeof(Pair) + 2 * sizeof(Inputs);
+  // Count the known axes while collecting the columns. Store only
+  // foreign column numbers, including multiplicities. A mixed product
+  // may contain several spellings of either axis.
+  struct Monomial {
+    unsigned Power = 0, Used = 0;
+    std::array<unsigned char, MaxDegree> Other;
+  };
+  std::array<Monomial, MaxDegree + 1> Cells;
+  CommonPower Low, High;
+  constexpr auto Extra = 3 * sizeof(All) + 2 * sizeof(CommonPower) +
+                         sizeof(PowerCorrection) + sizeof(Cells) +
+                         sizeof(Data) + sizeof(Row) + sizeof(Pair) +
+                         2 * sizeof(Inputs);
   if (Opts.MaxTableBytes < Extra)
     return false;
   auto Limits = Opts;
   Limits.MaxTableBytes -= Extra;
   Budget.consume(Scan);
-  for (auto T : Ctx.operands(E)) {
+  All.push_back(A);
+  All.push_back(B);
+  size_t Resolve = N;
+  for (auto [I, T] : llvm::enumerate(Ctx.operands(E))) {
     auto Factors = Ctx.operands(T);
     if (Ctx.isConst(Factors.front()))
       Factors = Factors.drop_front();
+    auto &Cell = Cells[I];
     for (auto F : Factors) {
+      if (F == A)
+        continue;
+      if (F == B) {
+        ++Cell.Power;
+        continue;
+      }
       if (Ctx.op(F) != SymOp::And)
         return false;
-      if (!llvm::is_contained(All, F)) {
+      const auto At = llvm::find(All, F) - All.begin();
+      if (size_t(At) == All.size()) {
         if (All.size() == MaxDegree + 1)
           return false;
         All.push_back(F);
       }
+      Cell.Other[Cell.Used++] = static_cast<unsigned char>(At);
+      ++Resolve;
     }
+    Low.add(A, T, std::min(D - 1, D - Cell.Power - Cell.Used));
+    High.add(B, T, std::min<size_t>(D - 1, Cell.Power));
   }
   if (All.size() < 3)
     return false;
-  if (!readBooleanColumns(Ctx, All,
-                          llvm::MutableArrayRef(Data).take_front(All.size()),
-                          Inputs, Limits, Budget))
-    return false;
-  const auto Bits = [&](SymRef F) {
-    return Data[llvm::find(All, F) - All.begin()];
-  };
-  const auto X = Bits(A), Y = Bits(B);
   const size_t Blocks = llvm::divideCeil(llvm::APInt::getNumWords(Ctx.width(E)),
                                          PowerWindows::Block);
-  auto Cost = Scan + N * Blocks;
-  if (X == Y || !Budget.canConsume(Cost))
+  const auto &Pairing = Low.Shared >= High.Shared ? Low : High;
+  // Two tails (D - Shared each), the common run, untouched
+  // addends and fixed builder/width work. Keep one factor per
+  // tail so an unscaled term can never become an empty product.
+  auto Price = [&](const CommonPower &P) {
+    return 2 * D - P.Shared + 6 + 4 * Blocks;
+  };
+  const size_t Keep =
+      Partial && Pairing.Shared && !Budget.unlimited() ? N + Price(Pairing) : 0;
+  if (!Budget.canConsume(Keep))
     return false;
-  Budget.consume(Cost);
-  unsigned Columns = 0;
-  SymRef ExtraTerm;
-  llvm::SmallVector<SymRef, MaxDegree + 1> Terms;
+  auto Fallback = [&]() {
+    if (Keep && Budget.canConsume(Keep)) {
+      Budget.consume(Keep);
+      const auto &Peer = Low.Shared >= High.Shared ? High : Low;
+      // A factor from the opposite axis can be extracted in the same
+      // sum if neither monomial is already claimed by the first pair.
+      const bool Both = Peer.Shared && !Pairing.uses(Peer.Left) &&
+                        !Pairing.uses(Peer.Right) &&
+                        Budget.canConsume(Price(Peer));
+      if (Both)
+        Budget.consume(Price(Peer));
+      *Partial = Pairing.group(Ctx, E, Both ? &Peer : nullptr);
+    }
+    return false;
+  };
+  // A column proof is useful only if we can also classify every
+  // monomial and run the expansion. Reserve that work before reading
+  // the first word. The structural fallback can reuse the reservation.
+  const auto Pairs = D / 2;
+  const auto Expand = 1 + Pairs * (Pairs + 1) + 4 + (D - 1) / 2;
+  const size_t Reserve = std::max(Keep, Resolve + Expand);
+  // Each distinct factor is an AND: at least one node and two edges.
+  if (!Budget.canConsume(Reserve + 3 * All.size()))
+    return Fallback();
+  WorkBudget Columns(Budget.available() - Reserve);
+  bool Known = Row.Verified.read(
+      Ctx, Pair.Source, All, llvm::MutableArrayRef(Data).take_front(All.size()),
+      Inputs, Limits, Columns);
+  Budget.consume(Columns.used());
+  if (!Known)
+    return Fallback();
+  const auto X = Data[0], Y = Data[1];
+  if (X == Y)
+    return false;
+  Budget.consume(Resolve);
+  Row.A = A;
+  Row.B = B;
+  Row.Inputs = Pair;
+  Row.Degree = D;
+  const auto Width = Ctx.width(E);
+  const auto Active = llvm::maskTrailingOnes<uint64_t>(1u << Inputs.size());
+  PowerCorrection Correction{Ctx, Row, Inputs, Limits, Width, Blocks};
+  // Building the correction can move the operand pool.
   for (size_t I = 0; I < N; ++I) {
     const auto T = Ctx.operand(E, I);
-    llvm::SmallVector<SymRef, MaxDegree + 1> Factors(Ctx.operands(T));
-    SymRef Unmatched, End;
-    size_t At = 0;
-    bool Mixed = false;
-    unsigned Count = 0;
-    for (auto [J, F] : llvm::enumerate(Factors)) {
-      if (Ctx.isConst(F))
-        continue;
-      const auto V = Bits(F);
-      if (V != X && V != Y) {
-        if (ExtraTerm || Unmatched)
+    auto &Cell = Cells[I];
+    unsigned Count = Cell.Power;
+    unsigned Unmatched = 0, Copies = 0;
+    for (auto J : llvm::ArrayRef(Cell.Other).take_front(Cell.Used)) {
+      if (Data[J] == Y)
+        ++Count;
+      else if (Data[J] != X) {
+        if (!Partial || ++Copies > 2 ||
+            (Unmatched && Data[Unmatched] != Data[J]))
           return false;
-        Unmatched = F;
-        At = J;
-        continue;
+        Unmatched = J;
       }
-      F = V == X ? A : B;
-      Count += F == B;
-      Mixed |= End && F != End;
-      End = F;
     }
     if (Unmatched) {
-      // Complete just one pure endpoint: K*P^(d-1)*Z equals K*P^d
-      // plus K*P^(d-1)*(Z-P), even when Z differs at only one column.
-      if (Mixed || !Budget.canConsume(4 * Blocks))
+      if (Row.Remainder && (!Correction.Pending || Copies != 1))
         return false;
-      Budget.consume(4 * Blocks);
-      auto Tail = Factors;
-      auto Z = Bits(Unmatched), P = Bits(End);
-      if (((Z & P) == Z || (Z & P) == P) && Budget.canConsume(4 * Blocks)) {
-        // If one word is contained in the other, the signed
-        // difference is a single Boolean word.
-        Budget.consume(4 * Blocks);
-        // A single discrepant assignment is exactly its minterm.
-        // Read the shared truth columns in the same variable order:
-        // bit i of the assignment is the polarity of input i.
-        auto Cube = [&]() -> SymRef {
-          const auto N = Inputs.size();
-          uint64_t D = (Z ^ P) & llvm::maskTrailingOnes<uint64_t>(1u << N);
-          const size_t Space =
-              4 * sizeof(uint64_t) * llvm::APInt::getNumWords(Ctx.width(E));
-          if (!std::has_single_bit(D) || Limits.MaxTableBytes < Space ||
-              !Budget.canConsume(2 * N + (N + 1) * Blocks))
-            return {};
-          Budget.consume(2 * N + (N + 1) * Blocks);
-          size_t Storage = Limits.MaxTableBytes - Space;
-          auto Literals = Inputs;
-          const unsigned Assignment = std::countr_zero(D);
-          for (auto [J, V] : llvm::enumerate(Literals)) {
-            if (!Ctx.isVar(V)) {
-              V = refineWordInput(Ctx, V, Budget, Storage);
-              if (!V || Ctx.isConst(V))
-                return {};
-            }
-            if (!(Assignment & (1u << J)))
-              V = Ctx.mkNot(V);
-          }
-          auto T = Ctx.mkAnd(Literals);
-          return Ctx.isConst(T) ? SymRef{} : T;
-        };
-        if (auto T = Cube()) {
-          Tail[At] = T;
-          Row.Proven = T;
-        } else if (!Z || !P)
-          Tail[At] = Z ? Unmatched : End;
-        else {
-          auto Word = Ctx.mkXor(Unmatched, End);
-          Tail[At] = foldBooleanWord(Ctx, Word, Limits, Budget);
-          if (Tail[At] != Word)
-            Row.Proven = Tail[At];
-        }
-        if ((Z & P) == Z) {
-          if (Ctx.isConst(Tail.front()))
-            Tail.front() = Ctx.mkConst(-Ctx.constValue(Tail.front()));
-          else
-            Tail.push_back(Ctx.mkConst(llvm::APInt::getAllOnes(Ctx.width(E))));
-        }
-      } else
-        Tail[At] = Ctx.mkSub(Unmatched, End);
-      ExtraTerm = Ctx.mkMul(Tail);
-      Factors[At] = End;
-      Count += End == B;
+      // Fill the missing column and retain the *exact* error.
+      // For a mixed cell require a unique axis one assignment away.
+      const auto Z = Data[Unmatched];
+      bool UseB = Count != 0;
+      if (Count && Count + Copies != D) {
+        bool NearA = std::has_single_bit((Z ^ X) & Active);
+        bool NearB = std::has_single_bit((Z ^ Y) & Active);
+        if (NearA == NearB)
+          return false;
+        UseB = NearB;
+      }
+      auto End = UseB ? B : A;
+      const auto P = UseB ? Y : X;
+      const auto Charge =
+          D + (4 + (Copies == 2 ? 3 : 0) + (Row.Remainder ? 2 : 0)) * Blocks;
+      if (!Budget.canConsume(Charge + Expand))
+        return Fallback();
+      Budget.consume(Charge);
+      // A failed view refinement may use the entire allowance.
+      // Its fallback shares that budget, not the row reservation.
+      WorkBudget Proof(Budget.unlimited() ? Budget.available()
+                                          : Budget.available() - Expand);
+      bool Ok =
+          Correction.add(T, Count, Copies, All[Unmatched], End, Z, P, Proof);
+      Budget.consume(Proof.used());
+      if (!Ok)
+        return false;
+      if (UseB)
+        Count += Copies;
     }
-    if (Columns & (1u << Count))
+    if (Row.Terms[Count]) {
+      // Distinct products can have the same proved exponent. Add,
+      // never overwrite, their coefficients at the original width.
+      if (!Budget.canConsume(D + 3 * Blocks))
+        return false;
+      Budget.consume(D + 3 * Blocks);
+      auto Coeff = [&](SymRef V) {
+        auto K = Ctx.operand(V, 0);
+        return Ctx.isConst(K) ? K : Ctx.mkOne(Width);
+      };
+      auto Sum = Ctx.mkAdd(Coeff(T), Coeff(Row.Terms[Count]));
+      if (Ctx.isConstZero(Sum))
+        return false;
+      llvm::SmallVector<SymRef, MaxDegree + 1> Combined{Sum};
+      Combined.append(D - Count, A);
+      Combined.append(Count, B);
+      Row.Terms[Count] = Ctx.mkMul(Combined);
+    } else if (!Row.record(Count, T))
       return false;
-    Columns |= 1u << Count;
-    Terms.push_back(Ctx.mkMul(Factors));
   }
-  auto Body = Ctx.mkAdd(Terms);
-  if (Ctx.op(Body) != SymOp::Add || Ctx.numOperands(Body) != N ||
-      !Row.collect(Ctx, Body) || Row.Remainder)
+  if (Correction.Pending)
+    Row.Remainder = Ctx.mkMul(Row.Remainder, Correction.Pending);
+  if (Row.First >= Row.Last)
     return false;
-  Row.Remainder = ExtraTerm;
-  return true;
+  return Row.bindMask(Ctx);
 }
 
 struct PackedRow {
@@ -1413,7 +1645,7 @@ struct PowerExpansion {
 SymRef shareScale(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
                   WorkBudget &Budget) {
   const size_t Span = Row.Last - Row.First;
-  if (Ctx.numOperands(E) != 2 || Span < 2)
+  if (Row.Entries != 2 || Span < 2)
     return {};
   auto K = Row.literal(Ctx, Row.First);
   if (!K || K != Row.literal(Ctx, Row.Last))
@@ -1453,17 +1685,111 @@ SymRef recover(SymContext &Ctx, const PartitionPowers &Row, SymRef E, SymRef S,
         (Ctx.op(Out) == SymOp::Mul &&
          llvm::any_of(Ctx.operands(Out), [&](SymRef X) {
            return X != S && Ctx.op(X) == SymOp::Add;
-         })))
-      Offer(Row.split(Ctx, E, S, Opts, Budget));
+         }))) {
+      // Once the arithmetic has a shorter spelling, do not let a
+      // speculative interval split consume even the cost of reading
+      // the common word and checking a replacement.
+      size_t Reserve = 0;
+      if (Out != E && !Budget.unlimited() && !simpleInput(Ctx, S))
+        Reserve = 2 * std::min({readingCost(Ctx, S), bitwiseSynthesisWork(3),
+                                Budget.available() / 2});
+      // A speculative interval split should leave space for the
+      // source word if a read and a replacement would otherwise fit.
+      if (Reserve && Row.Verified.active() &&
+          readingCost(Ctx, S) <= Budget.available() / 2)
+        Reserve = std::min(Budget.available(),
+                           llvm::SaturatingAdd(2 * readingCost(Ctx, S),
+                                               2 * bitwiseSynthesisWork(3)));
+      WorkBudget Split(Budget.available() - Reserve);
+      Offer(Row.split(Ctx, E, S, Opts, Split));
+      Budget.consume(Split.used());
+    }
     if (Out == E)
       Offer(Row.parity(Ctx, E, Budget));
   } else if ((Out == E || Ctx.op(Out) == SymOp::Add ||
-              (Row.Mask && Row.Last - Row.First == 2 &&
-               Ctx.numOperands(E) == 3 &&
+              (Row.Mask && Row.Last - Row.First == 2 && Row.Entries == 3 &&
                Row.literal(Ctx, Row.First) != Row.literal(Ctx, Row.Last))) &&
-             (Ctx.numOperands(E) > 2 || Row.First || Row.Last != Row.Degree))
+             (Row.Entries > 2 || Row.First || Row.Last != Row.Degree))
     Offer(Row.group(Ctx, E, Out, Budget));
   return Out;
+}
+
+// A common coefficient can remain inside both the recovered row
+// and its signed correction. Strip one copy along every summand,
+// or keep the original. Compare small multiples at full width: even
+// scales are valid and never require division by a non-unit.
+SymRef shareResidualScale(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
+                          WorkBudget &Budget) {
+  const auto K = Row.literal(Ctx, Row.First);
+  if (!K || K != Row.literal(Ctx, Row.Last) || Ctx.op(E) != SymOp::Add)
+    return E;
+  const auto W = Ctx.width(E);
+  const size_t Blocks =
+      llvm::divideCeil(llvm::APInt::getNumWords(W), PowerWindows::Block);
+  if (!Budget.canConsume(4 * Blocks))
+    return E;
+  Budget.consume(4 * Blocks);
+  if (Ctx.isConstOnes(K))
+    return E;
+  const auto Scale = Ctx.constValue(K);
+  auto Divide = [&](SymRef X) -> SymRef {
+    if (!Budget.canConsume(2 * Blocks))
+      return {};
+    Budget.consume(2 * Blocks);
+    auto Value = Ctx.constValue(X);
+    if (Value == -Scale)
+      return Ctx.mkConst(llvm::APInt::getAllOnes(W));
+    auto Multiple = Scale;
+    for (size_t I = 2; I <= Row.Degree; ++I) {
+      if (!Budget.canConsume(2 * Blocks))
+        return {};
+      Budget.consume(2 * Blocks);
+      Multiple += Scale;
+      if (Multiple == Value)
+        return Ctx.mkConst(llvm::APInt(W, I, false, true));
+    }
+    return {};
+  };
+  auto Pull = [&](auto &Self, SymRef V, unsigned Depth) -> SymRef {
+    const auto Op = Ctx.op(V);
+    if ((Op != SymOp::Add && Op != SymOp::Mul) || !Depth)
+      return {};
+    llvm::SmallVector<SymRef, MaxDegree + 1> Terms;
+    auto N = Ctx.numOperands(V);
+    if (N > MaxDegree + 1 || !Budget.canConsume(2 * N + Blocks))
+      return {};
+    Budget.consume(2 * N + Blocks);
+    Terms.append(Ctx.operands(V).begin(), Ctx.operands(V).end());
+    if (Op == SymOp::Add) {
+      for (auto &T : Terms) {
+        T = Self(Self, T, Depth - 1);
+        if (!T)
+          return {};
+      }
+      return Ctx.mkAdd(Terms);
+    }
+    if (Ctx.isConst(Terms.front())) {
+      if (Terms.front() == K)
+        return Terms.size() == 2
+                   ? Terms[1]
+                   : Ctx.mkMul(llvm::ArrayRef(Terms).drop_front());
+      Terms.front() = Divide(Terms.front());
+      return Terms.front() ? Ctx.mkMul(Terms) : SymRef{};
+    }
+    for (auto &T : Terms)
+      if (Ctx.op(T) == SymOp::Add) {
+        T = Self(Self, T, Depth - 1);
+        return T ? Ctx.mkMul(Terms) : SymRef{};
+      }
+    return {};
+  };
+  // Outer sum, products, and at most one inner coefficient layer.
+  if (auto V = Pull(Pull, E, 4)) {
+    auto Out = Ctx.mkMul(K, V);
+    if (readingScore(Ctx, Out) < readingScore(Ctx, E))
+      return Out;
+  }
+  return E;
 }
 
 // One remaining monomial can itself carry a second power row. Give
@@ -1525,7 +1851,7 @@ SymRef refineRemainder(SymContext &Ctx, SymRef Term, const MBAOptions &Opts,
 // P ^ (G & R) is P & ~G if R=P, and P | G if R=~P. Prove the relation
 // by matching the entire multiset of unsigned inputs and counting signs.
 SymRef foldParityWord(SymContext &Ctx, SymRef E, WorkBudget &Budget,
-                      size_t Bytes, bool &Complete) {
+                      size_t Bytes, bool &Complete, bool RootOnly) {
   Complete = false;
   if (Ctx.op(E) != SymOp::Xor)
     return E;
@@ -1601,13 +1927,14 @@ SymRef foldParityWord(SymContext &Ctx, SymRef E, WorkBudget &Budget,
       return V;
     Frame F;
     auto &L = F.Plain, &R = F.Gated;
+    SymRef Plain;
     bool All = true;
     size_t Count = 0;
     // Snapshot the terms before any call that can extend the operand pool.
     for (auto T : Ctx.operands(V)) {
       auto &A = F.Item;
       A = {};
-      if (Inspect(T, A)) {
+      if (!(RootOnly && L.Parity && R.Parity) && Inspect(T, A)) {
         if (!A.Product) {
           F.Rest[Count++] = {T, A.Gate, A.Parity};
           continue;
@@ -1615,14 +1942,41 @@ SymRef foldParityWord(SymContext &Ctx, SymRef E, WorkBudget &Budget,
         auto &Slot = A.Gate ? R : L;
         if (!Slot.Parity) {
           Slot = A;
+          if (!A.Gate)
+            Plain = T;
+          if (RootOnly && Plain && !R.Parity) {
+            // A gated arm with K literals costs 3+1+K to read.
+            // Allow for the three gates, then the new nodes, their
+            // edges and both score queries before opening that arm.
+            const size_t K = Ctx.numOperands(L.Parity);
+            const size_t Score = 3 + 2 + (K + 1) + (N + 1) + 2;
+            if (!Budget.canConsume(4 + K + 3 * Blocks + Score))
+              break;
+          }
           continue;
         }
       }
       All = false;
       F.Rest[Count++] = {T, {}, {}};
     }
-    if (!L.Parity || !R.Parity || L.Base != R.Base)
+    if (!Plain)
       return V;
+    if (!R.Parity || L.Base != R.Base) {
+      // Even without a matching gated arm, P ^ T removes one
+      // complement. Keep every other product opaque and bounded.
+      if (!RootOnly || !Budget.canConsume(Blocks))
+        return V;
+      size_t Used = 0;
+      for (auto X : Ctx.operands(V)) {
+        if (Ctx.op(X) != SymOp::And || Ctx.numOperands(X) > 3 ||
+            Ctx.isConst(Ctx.operand(X, 0)))
+          return V;
+        F.Args[Used++] = X == Plain ? L.Parity : X;
+      }
+      F.Args[Used++] = L.Product;
+      Budget.consume(Blocks);
+      return Ctx.mkXor(llvm::ArrayRef<SymRef>(F.Args).take_front(Used));
+    }
     const bool Same = !((L.Negations ^ R.Negations) & 1);
     const auto G = R.Gate;
     const bool Negate = Same && Ctx.isVar(G);
@@ -1654,7 +2008,7 @@ SymRef foldParityWord(SymContext &Ctx, SymRef E, WorkBudget &Budget,
     return Ctx.mkXor(llvm::ArrayRef<SymRef>(F.Args).take_front(Count + 3));
   };
   bool Done;
-  auto Out = Visit(Visit, E, Bytes - Temp, MaxDegree, Done);
+  auto Out = Visit(Visit, E, Bytes - Temp, RootOnly ? 1 : MaxDegree, Done);
   if (Out == E)
     return E;
   const auto First = Ctx.numCachedReadabilityNodes();
@@ -1667,6 +2021,38 @@ SymRef foldParityWord(SymContext &Ctx, SymRef E, WorkBudget &Budget,
     return E;
   Complete = Done;
   return Out;
+}
+
+// A selector with its own Boolean gates can absorb a second copy
+// of the source during joint synthesis. Price its common spelling once
+// for both complementary arms.
+bool compositeSelector(const SymContext &Ctx, SymRef M) {
+  if (!M || Ctx.op(M) != SymOp::Xor ||
+      Ctx.numOperands(M) > limits::kMaxBooleanBoundaryNodes)
+    return false;
+  bool Gate = false;
+  for (auto V : Ctx.operands(M)) {
+    if (!simpleInput(Ctx, V))
+      return false;
+    Gate |= Ctx.op(V) == SymOp::And || Ctx.op(V) == SymOp::Or;
+  }
+  return Gate;
+}
+
+// Do not reopen an already usable power row for one stray factor.
+// Repeated foreign masks may supply a different spelling of both axes.
+bool mayContainAliases(const SymContext &Ctx, const PartitionPowers &Row) {
+  if (!Row.Remainder || Ctx.isVar(Row.Inputs.Source))
+    return false;
+  unsigned Foreign = 0;
+  for (auto T : Ctx.operands(Row.Remainder)) {
+    if (Ctx.isConst(T) || T == Row.A || T == Row.B)
+      continue;
+    if (Ctx.op(T) != SymOp::And)
+      return false;
+    ++Foreign;
+  }
+  return Foreign >= 2;
 }
 
 // A compact product can still spell a large selector many times.
@@ -1687,42 +2073,133 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
       Cost = llvm::SaturatingAdd(Cost, readingCost(Ctx, V));
     }
   }
-  // Leave small budgets to local rewrites unless we could at least
-  // read the printed operands and check a candidate of the same size.
-  if (Cost > Budget.available())
-    return {};
+  // When the full selector does not fit, a parity and a gated
+  // parity at its root can still be joined. Keep descendants opaque
+  // and leave the partial result open to the regular search.
+  const bool RootOnly = Cost > Budget.available();
   // A simple switch need not be synthesized a second time in both
   // polarities when there is only room to read one copy of its source.
   const bool Shared = Words.size() == 1 && Words.front().From == In.Source &&
-                      Cost > Budget.available() / 6;
+                      (Cost > Budget.available() / 6 ||
+                       !Budget.canConsume(6 * Cost + bitwiseSynthesisWork(3)));
   const bool Local = Cost > Budget.available() / 2;
-  if (!Local && !Shared) {
+  // Two parity networks can survive in three forms: S, S & M and
+  // S & ~M. If reading, rebuilding and checking those forms separately
+  // is too costly, process S and M once each and rebuild both arms.
+  const bool Staged =
+      !Local && Words.size() == 2 && Words.front().From == In.Source &&
+      Ctx.op(In.Source) == SymOp::Xor &&
+      Ctx.op(Words.back().From) == SymOp::Xor &&
+      Ctx.numOperands(Words.back().From) <= MaxDegree &&
+      llvm::any_of(Ctx.operands(Words.back().From),
+                   [&](SymRef V) { return Ctx.op(V) == SymOp::And; }) &&
+      llvm::SaturatingAdd(
+          llvm::SaturatingAdd(readingCost(Ctx, Row.A), readingCost(Ctx, Row.B)),
+          Row.Mask ? readingCost(Ctx, In.Source) : size_t(0)) >
+          Budget.available() / 3;
+  // Even a small selector can have a removable parity arm when
+  // the source itself is too large to open.
+  const bool Separate =
+      (!Local || (RootOnly && Shared)) && compositeSelector(Ctx, Row.Mask);
+  const bool Joint = !Local && !Shared && !Staged && !Separate;
+  if (Separate) {
+    Words.clear();
+    for (auto V : {In.Source, Row.Mask})
+      Words.push_back({V, {}});
+  } else if (Joint) {
     Words.clear();
     for (auto V : {Row.A, Row.B, In.Source})
       Words.push_back({V, {}});
   }
+  if (RootOnly && !llvm::any_of(Words, [&](const Word &Item) {
+        return Ctx.op(Item.From) == SymOp::Xor;
+      }))
+    return {};
   bool Covered = true;
-
   std::array<SymRef, limits::kMaxBooleanBoundaryNodes> Edges;
+  WordBoundary Boundary(Ctx, &Row.Verified);
   constexpr size_t Live = sizeof(Row) + sizeof(Words) + sizeof(Edges);
-  if (Opts.MaxTableBytes < Live)
+  if (Opts.MaxTableBytes < Live + sizeof(Boundary))
     return {};
   auto Limits = Opts;
   Limits.MaxTableBytes -= Live;
-  SymRef A, B;
-  size_t Next = 0;
+  SymRef A, B, Sum, RebuiltSum;
+  // Rewriting a descendant is useful only if the result can be
+  // propagated back through its parents. Do not spend their rebuild
+  // allowance on another split or on a lower-priority sibling.
+  size_t Next = 0, Pending = 0, SourceWork = 0;
+  const size_t Blocks = llvm::divideCeil(llvm::APInt::getNumWords(Ctx.width(E)),
+                                         PowerWindows::Block);
+  // Keep one read for the other network before choosing between a
+  // table and a local parity proof. A table must also accommodate two
+  // wide ternary joins. Limit an early table to leave the next word
+  // room to read and rebuild; only work actually done is charged.
+  auto TableAllowance = [&](SymRef V, size_t Free) -> size_t {
+    if (!Staged)
+      return Free;
+    const auto &Other = V == In.Source ? Words.back() : Words.front();
+    const auto Peer = Other.To ? 0 : readingCost(Ctx, Other.From);
+    const auto Extra = (llvm::APInt::getNumWords(Ctx.width(V)) - 1) /
+                       limits::kSynthesisMaskBlockLimbs;
+    const auto Reserve =
+        llvm::SaturatingAdd(Peer, 2 * Extra * bitwiseSynthesisWork(3));
+    // Two reads, selection, build and score.
+    if (Reserve > Free || readingCost(Ctx, V) > (Free - Reserve) / 5)
+      return 0;
+    return Free - std::min(Free / 2, llvm::SaturatingAdd(Peer, Peer));
+  };
   auto Visit = [&](auto &Self, SymRef V) -> SymRef {
     for (auto &W : Words) {
       if (W.From != V)
         continue;
       if (!W.To) {
-        if (Local) {
+        // A shorter source reaches both arms. Give its remaining
+        // copies priority over a selector on just one side.
+        if (RootOnly && Words.front().From == In.Source && Words.front().To &&
+            Words.front().To != In.Source) {
+          Covered = false;
+          return V;
+        }
+        const auto Free = Budget.available() - Pending;
+        const auto Allowance = TableAllowance(V, Free);
+        // If the source was already shortened, a simple selector can
+        // reuse that proof. A conditioned arm no longer has the original
+        // operands and cannot take this shortcut.
+        SymRef Gate;
+        if (SourceWork && !Row.OtherInput)
+          Gate = V == Row.A ? In.First : In.Second;
+        const bool Reuse = Gate && simpleInput(Ctx, Gate);
+        // Let the masked version use a cheaper split than the source:
+        // allow for dropping up to two ternary leaves, at most half
+        // the measured cost. Always try a cheaper rebuild on failure.
+        const bool Skip =
+            Reuse && Free < SourceWork - std::min(SourceWork / 2,
+                                                  2 * bitwiseSynthesisWork(3));
+        WorkBudget Child(Allowance ? Allowance : Free);
+        if (Local || (Staged && !Allowance)) {
           bool Done;
-          W.To = foldParityWord(Ctx, V, Budget, Limits.MaxTableBytes, Done);
+          W.To = foldParityWord(Ctx, V, Child,
+                                Limits.MaxTableBytes - sizeof(Boundary), Done,
+                                RootOnly);
           Covered &= Done;
-        } else
-          W.To = foldBooleanWord(Ctx, V, Limits, Budget);
-        Covered &= W.To != V;
+        } else if (Skip)
+          W.To = V;
+        else
+          W.To = Boundary.fold(V, Limits, Child);
+        Budget.consume(Child.used());
+        if (Reuse && W.To == V) {
+          const auto Source = Words.back().To;
+          const auto Price =
+              5 + Blocks +
+              (Ctx.op(Source) == SymOp::And ? Ctx.numOperands(Source) : 0);
+          if (Budget.available() - Pending >= Price) {
+            Budget.consume(Price);
+            W.To = Ctx.mkAnd(Source, Gate);
+          }
+        }
+        if (Joint && V == In.Source && W.To != V)
+          SourceWork = Child.used();
+        Covered &= W.To != V || (Separate && simpleInput(Ctx, V));
       }
       return W.To;
     }
@@ -1732,39 +2209,67 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
       return A;
     if (V == Row.B && B)
       return B;
-    if (simpleInput(Ctx, V))
+    if (V == Sum)
+      return RebuiltSum;
+    if (!(Separate &&
+          (V == Row.A || V == Row.B || V == In.First || V == In.Second)) &&
+        simpleInput(Ctx, V))
       return V;
     const auto Op = Ctx.op(V);
     if (Op != SymOp::Add && Op != SymOp::Mul && Op != SymOp::And &&
         Op != SymOp::Not)
       return {};
     const size_t N = Ctx.numOperands(V);
-    if (N > Edges.size() - Next || !Budget.canConsume(1 + N))
-      return {};
-    Budget.consume(1 + N);
+    const size_t Rebuild = N + Blocks;
+    if (N > Edges.size() - Next ||
+        !Budget.canConsume(Pending + Rebuild + 1 + (RootOnly ? 1 : N))) {
+      Covered = false;
+      return V;
+    }
+    Pending += Rebuild;
+    Budget.consume(RootOnly ? 1 : 1 + N);
     auto Args = llvm::MutableArrayRef(Edges).slice(Next, N);
     Next += N;
     bool Changed = false;
     for (size_t I = 0; I < N; ++I) {
+      // A partial pass need not open every sibling. Charge visits as
+      // they occur, reserving the full arity for copying and rebuilding.
+      if (RootOnly) {
+        if (Budget.available() == Pending) {
+          if (Changed)
+            llvm::copy(Ctx.operands(V).drop_front(I), Args.begin() + I);
+          Covered = false;
+          break;
+        }
+        Budget.consume();
+      }
       auto X = Ctx.operand(V, I);
-      Args[I] = Self(Self, X);
-      if (!Args[I])
+      auto Y = Self(Self, X);
+      if (!Y)
         return {};
-      Changed |= Args[I] != X;
+      Changed |= Y != X;
+      Args[I] = Y;
+      // Equal factors are contiguous. One proof covers the run.
+      if (RootOnly && Op == SymOp::Mul)
+        while (I + 1 < N && Ctx.operand(V, I + 1) == X)
+          Args[++I] = Y;
     }
+    Pending -= Rebuild;
     if (!Changed)
       return V;
-    const size_t Work =
-        N + llvm::divideCeil(llvm::APInt::getNumWords(Ctx.width(V)),
-                             PowerWindows::Block);
-    if (!Budget.canConsume(Work))
-      return {};
-    Budget.consume(Work);
+    Budget.consume(Rebuild);
     auto Result = Ctx.rebuild(V, Args);
     if (V == Row.A)
       A = Result;
     if (V == Row.B)
       B = Result;
+    // A raised overlapping partition repeats the sum itself.
+    if (!Row.Mask && Op == SymOp::Add && N == 2 &&
+        ((Ctx.operand(V, 0) == Row.A && Ctx.operand(V, 1) == Row.B) ||
+         (Ctx.operand(V, 0) == Row.B && Ctx.operand(V, 1) == Row.A))) {
+      Sum = V;
+      RebuiltSum = Result;
+    }
     return Result;
   };
   auto Out = Visit(Visit, E);
@@ -1783,11 +2288,27 @@ SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
       Opts.MaxTableBytes < PowerExpansion::storage(Ctx.width(E)))
     return E;
   PartitionPowers Row;
-  const bool Aliases = !Row.collect(Ctx, E);
+  bool Aliases = !Row.collect(Ctx, E);
   if (Aliases) {
     Row = {};
-    if (!collectAliases(Ctx, E, Opts, Budget, Row))
-      return E;
+    SymRef Partial;
+    if (!collectAliases(Ctx, E, Opts, Budget, Row, &Partial))
+      return Partial ? Partial : E;
+  } else if (Budget.canConsume(2 * (N * (Row.Degree + 1) + Row.Edges + 1)) &&
+             mayContainAliases(Ctx, Row)) {
+    // A single exceptional product can be an alias too. Keep the
+    // ordinary residual when no complete assignment proof is found.
+    PartitionPowers Candidate;
+    auto Limits = Opts;
+    Limits.MaxTableBytes -= sizeof(Candidate);
+    WorkBudget Spare(Budget.unlimited() ? Budget.available()
+                                        : Budget.available() / 2);
+    bool Ok = collectAliases(Ctx, E, Limits, Spare, Candidate, nullptr);
+    Budget.consume(Spare.used());
+    if (Ok) {
+      Row = Candidate;
+      Aliases = true;
+    }
   }
   if (!Budget.canConsume(Row.Edges + 1))
     return E;
@@ -1797,7 +2318,9 @@ SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   Row.condition(Ctx);
   const auto S = Row.Mask ? Row.Inputs.Source : Ctx.mkAdd(Row.A, Row.B);
   auto Original = E;
-  if (Row.Remainder || Aliases) {
+  // An alias row already counts its corrected endpoint in the
+  // original product. Only a separate summand reduces the row arity.
+  if (Row.Remainder && !Aliases) {
     llvm::SmallVector<SymRef, MaxDegree + 1> Terms;
     for (auto T : Row.Terms)
       if (T)
@@ -1808,7 +2331,10 @@ SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   if (Out == E)
     return Original;
   bool Open = false;
-  if (Row.Remainder) {
+  if (Aliases && Row.Proven) {
+    Out = Ctx.mkAdd(Out, Row.Remainder);
+    Out = shareResidualScale(Ctx, Row, Out, Budget);
+  } else if (Row.Remainder) {
     bool Closed = false;
     auto Rest = refineRemainder(Ctx, Row.Remainder, Opts, Budget,
                                 Row.Inputs.Source, Closed);
@@ -1839,7 +2365,9 @@ SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
                           llvm::count_if(Ctx.operands(V), [&](SymRef X) {
                             return Ctx.op(X) == SymOp::And;
                           }) >= 2;
-  if ((!Complete || Polynomial) && !Budget.unlimited()) {
+  if ((!Complete || Polynomial ||
+       (Aliases && compositeSelector(Ctx, Row.Mask))) &&
+      !Budget.unlimited()) {
     bool Closed = false;
     if (auto T = refineWords(Ctx, Row, Out, Opts, Budget, Closed)) {
       if (Closed && !Open)

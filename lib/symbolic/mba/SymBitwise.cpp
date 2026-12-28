@@ -308,14 +308,14 @@ struct WordPlan {
 
   static unsigned planningWork(unsigned N, bool Direct = false) {
     // The two ternary lookups, or a split with two or three child
-    // columns. Only the unrestricted search prices all fourteen joins.
+    // columns. Reserve all join and implication checks in a full split.
     unsigned Work = 2;
     for (unsigned I = 3; I < N; ++I)
       Work = Direct ? 6 + 2 * Work : 16 + 3 * Work;
     return Work;
   }
 
-  void plan(uint64_t F, unsigned N, unsigned I = 0, bool Direct = false) {
+  unsigned plan(uint64_t F, unsigned N, unsigned I = 0, bool Direct = false) {
     if (N == 3) {
       for (unsigned S = 0; S != 2; ++S) {
         const unsigned T = (F & 255) ^ (S ? 255 : 0);
@@ -324,61 +324,76 @@ struct WordPlan {
         unsigned Cost = TernaryReadings[T];
         Steps[I + S] = {Cost, 2 * (Cost / WordLeaf) - 1, Terminal, T, 0};
       }
-      return;
+      return 2;
     }
     const unsigned Half = 1u << (N - 1);
     const uint64_t All = (uint64_t{1} << Half) - 1;
     const uint64_t Lo = F & All, Hi = (F >> Half) & All, Diff = Lo ^ Hi;
     const unsigned L = 3 * I + 2, H = L + 2, D = L + 4;
-    // A tight budget can skip an entire subtree. Constant low
-    // halves use the high child; otherwise L and D suffice for
-    // the direct XOR expansion, including the degenerate cases.
-    plan(Lo, N - 1, L, Direct);
-    const bool Constant = !Lo || Lo == All;
-    if (!Direct || Constant)
-      plan(Hi, N - 1, H, Direct);
-    if (!Direct || !Constant)
-      plan(Diff, N - 1, D, Direct);
+    // A literal cofactor or constant difference needs only one
+    // subtree. Pick both signs together without reclassifying the
+    // complemented column.
+    auto Single = [&](unsigned J, uint64_t T, Form Pos, Form Neg) {
+      unsigned Used = 6 + plan(T, N - 1, J, Direct);
+      for (unsigned S = 0; S != 2; ++S) {
+        auto K = S ? Neg : Pos;
+        const auto Extra =
+            K == Pass
+                ? 0u
+                : WordLeaf + ((K == AndNot || K == OrNot) ? 2 : 1) * WordOp;
+        const auto &Child = Steps[J + S];
+        Steps[I + S] = {Child.Cost + Extra, Child.Work + Extra / WordLeaf, K,
+                        J + S, 0};
+      }
+      return Used;
+    };
+    if (!Diff)
+      return Single(L, Lo, Pass, Pass);
+    if (Diff == All)
+      return Single(L, Lo, Parity, Parity);
+    if (!Lo)
+      return Single(H, Hi, And, OrNot);
+    if (!Hi)
+      return Single(L, Lo, AndNot, Or);
+    if (Lo == All)
+      return Single(H, Hi, OrNot, And);
+    if (Hi == All)
+      return Single(L, Lo, Or, AndNot);
+    unsigned Work = 6 + plan(Lo, N - 1, L, Direct);
+    if (!Direct)
+      Work += 10 + plan(Hi, N - 1, H, Direct);
+    Work += plan(Diff, N - 1, D, Direct);
+    const auto Both = Lo & Hi;
     for (unsigned S = 0; S != 2; ++S) {
-      const uint64_t X = Lo ^ (S ? All : 0), Y = Hi ^ (S ? All : 0);
       const unsigned A = L + S, B = H + S;
-      Step &Best = Steps[I + S];
-      Best = {~0u, 0, Pass, 0, 0};
-      auto Offer = [&](Form K, unsigned Extra, unsigned P, unsigned Q = 0) {
-        const unsigned Cost = Extra + Steps[P].Cost + (Q ? Steps[Q].Cost : 0);
-        if (Cost < Best.Cost)
-          Best = {Cost,
-                  Extra / WordLeaf + Steps[P].Work + (Q ? Steps[Q].Work : 0), K,
-                  P, Q};
-      };
-      if (!Diff)
-        Offer(Pass, 0, A);
-      else if (Diff == All)
-        Offer(Parity, WordLeaf + WordOp, A);
-      else if (!X)
-        Offer(And, WordLeaf + WordOp, B);
-      else if (!Y)
-        Offer(AndNot, WordLeaf + 2 * WordOp, A);
-      else if (X == All)
-        Offer(OrNot, WordLeaf + 2 * WordOp, B);
-      else if (Y == All)
-        Offer(Or, WordLeaf + WordOp, A);
-      else {
+      const unsigned Join = WordLeaf + 2 * WordOp;
+      Step Best = {Join + Steps[A].Cost + Steps[D].Cost, Join / WordLeaf,
+                   Positive, A, D};
+      if (!Direct) {
         // F = L ^ (x & D) = H ^ (~x & D). Complementing both XOR
         // arguments exposes the OR duals without negating the result.
-        Offer(Positive, WordLeaf + 2 * WordOp, A, D);
-        if (Direct)
-          continue;
+        auto Offer = [&](Form K, unsigned Extra, unsigned P, unsigned Q) {
+          const unsigned Cost = Extra + Steps[P].Cost + Steps[Q].Cost;
+          if (Cost < Best.Cost)
+            Best = {Cost, Extra / WordLeaf, K, P, Q};
+        };
         Offer(Negative, WordLeaf + 3 * WordOp, B, D);
         Offer(DualPositive, WordLeaf + 3 * WordOp, A ^ 1, D + 1);
         Offer(DualNegative, WordLeaf + 2 * WordOp, B ^ 1, D + 1);
-        if ((X & Y) == X)
+        // The two-arm joins use the same children. When one cofactor
+        // implies the other a single selector is strictly cheaper.
+        // Complementation reverses the direction of implication.
+        if (Both == (S ? Hi : Lo))
           Offer(Rising, WordLeaf + 2 * WordOp, A, B);
-        if ((X & Y) == Y)
+        else if (Both == (S ? Lo : Hi))
           Offer(Falling, WordLeaf + 3 * WordOp, B, A);
-        Offer(Shannon, 2 * WordLeaf + 4 * WordOp, A, B);
+        else
+          Offer(Shannon, 2 * WordLeaf + 4 * WordOp, A, B);
       }
+      Best.Work += Steps[Best.A].Work + Steps[Best.B].Work;
+      Steps[I + S] = Best;
     }
+    return Work;
   }
 
   SymRef build(SymContext &Ctx, llvm::ArrayRef<SymRef> Atoms, uint32_t Width,
@@ -488,6 +503,185 @@ std::optional<uint64_t> readWord(const SymContext &Ctx, SymRef Root,
     return F;
   };
   return Visit(Visit, Root);
+}
+
+bool chargeWordScore(const SymContext &Ctx, detail::WorkBudget &Work) {
+  // Reading the new score extends the complete uncached prefix.
+  const size_t First = Ctx.numCachedReadabilityNodes();
+  if (!Work.canConsume(2 + Ctx.numNodes() - First))
+    return false;
+  Work.consume(2 + Ctx.numNodes() - First);
+  for (size_t I = First; I < Ctx.numNodes(); ++I) {
+    const auto N = Ctx.numOperands(SymRef(I));
+    if (!Work.canConsume(N))
+      return false;
+    Work.consume(N);
+  }
+  return true;
+}
+
+// With little work left a complete truth table can cost more than
+// the root. Pair literal products P and P&q under a single pivot q.
+// The two sets are disjoint and XOR(P ^ P&q) = XOR(P) & ~q.
+// All products must be literal-only. Unselected terms are copied
+// unchanged, so only the replacement needs a fresh column proof.
+SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
+                        detail::WorkBudget &Work, unsigned &Inputs) {
+  const bool Invert = Ctx.op(E) == SymOp::Not;
+  const auto Root = Invert ? Ctx.operand(E, 0) : E;
+  const size_t N = Ctx.numOperands(Root);
+  const size_t Blocks =
+      llvm::divideCeil(llvm::APInt::getNumWords(Ctx.width(E)),
+                       detail::limits::kSynthesisMaskBlockLimbs);
+  constexpr size_t Keys = size_t(1) << WordColumns.size();
+  // There is at most one product per non-empty support.
+  const auto Scan = 2 * N + 3 * Max + 5 * Blocks + 2;
+  if (Ctx.op(Root) != SymOp::Xor || N < 2 || N >= Keys ||
+      !Work.canConsume(Scan) ||
+      detail::readingCost(Ctx, E) / 2 > Work.available() - Scan)
+    return E;
+  WordAtoms Atoms;
+  uint64_t Present = 0;
+  std::array<SymRef, Keys> Terms;
+  unsigned Positive = 0, Negative = 0;
+  uint64_t Original = 0;
+  std::array<uint64_t, Keys> Columns;
+  for (size_t I = 0; I < N; ++I) {
+    auto Term = Ctx.operand(Root, I);
+    auto Factors = Ctx.op(Term) == SymOp::And ? Ctx.operands(Term)
+                                              : llvm::ArrayRef<SymRef>(Term);
+    const auto Cost = 1 + Ctx.numOperands(Term);
+    if (Factors.size() > Max || !Work.canConsume(Cost))
+      return E;
+    Work.consume(Cost);
+    unsigned Key = 0;
+    uint64_t Column = ~uint64_t{0};
+    for (auto T : Factors) {
+      const bool Neg = Ctx.op(T) == SymOp::Not;
+      auto U = Neg ? Ctx.operand(T, 0) : T;
+      if (!Ctx.isVar(U))
+        return E;
+      size_t J = llvm::find(Atoms, U) - Atoms.begin();
+      if (J == Atoms.size()) {
+        if (J == Max)
+          return E;
+        Atoms.push_back(U);
+      }
+      (Neg ? Negative : Positive) |= 1u << J;
+      Key |= 1u << J;
+      Column &= Neg ? ~WordColumns[J] : WordColumns[J];
+    }
+    if (Present & (uint64_t{1} << Key))
+      return E;
+    Present |= uint64_t{1} << Key;
+    Terms[Key] = Term;
+    Original ^= Column;
+    Columns[Key] = Column;
+  }
+  if (!Work.canConsume(Atoms.size()))
+    return E;
+  Work.consume(Atoms.size());
+  // Supports only nominate a group. A previous rewrite may
+  // have flipped just one literal: check each eligible pair in that
+  // case, and keep looking if the first pivot has no legal join.
+  unsigned Pivot = 0;
+  uint64_t Pairs = 0;
+  bool Negated = false;
+  for (unsigned J = 0; J < Atoms.size(); ++J) {
+    const auto Bit = WordColumns[J];
+    uint64_t Match = Present & ((Present & Bit) >> (1u << J));
+    if (std::popcount(Match) <= std::popcount(Pairs))
+      continue;
+    bool Negate = Negative & (1u << J);
+    if (Positive & Negative) {
+      if (!Work.canConsume(std::popcount(Match)))
+        break;
+      Work.consume(std::popcount(Match));
+      uint64_t Pos = 0, Neg = 0;
+      for (auto Bits = Match; Bits; Bits &= Bits - 1) {
+        unsigned P = std::countr_zero(Bits);
+        auto Joined = Columns[P | (1u << J)];
+        if ((Columns[P] & Bit) == Joined)
+          Pos |= uint64_t{1} << P;
+        if ((Columns[P] & ~Bit) == Joined)
+          Neg |= uint64_t{1} << P;
+      }
+      Negate = std::popcount(Neg) >= std::popcount(Pos);
+      Match = Negate ? Neg : Pos;
+      if (std::popcount(Match) <= std::popcount(Pairs))
+        continue;
+    }
+    Pairs = Match;
+    Pivot = J;
+    Negated = Negate;
+  }
+  if (!Pairs)
+    return E;
+  const size_t K = std::popcount(Pairs);
+  const auto Untouched = Present & ~(Pairs | (Pairs << (1u << Pivot)));
+  const size_t Emit =
+      N - K + Blocks * (1 + Invert + !Negated + (K > 1) + bool(Untouched));
+  if (!Work.canConsume(Emit + N + 2))
+    return E;
+  Work.consume(Emit);
+  WordMemo Memo;
+  std::array<SymRef, Keys> Args;
+  static_assert(sizeof(Terms) + sizeof(Columns) + sizeof(Args) <=
+                sizeof(WordPlan) + sizeof(RecipeMemo));
+  static_assert(Keys <= 64);
+  size_t Count = 0;
+  for (auto Bits = Pairs; Bits; Bits &= Bits - 1) {
+    unsigned P = std::countr_zero(Bits);
+    // Freeze the already verified literal products as leaves.
+    Memo.try_emplace(Terms[P].index(), Columns[P]);
+    Args[Count++] = Terms[P];
+  }
+  // Original xor the untouched columns is the exact contribution
+  // being replaced. Do not need a second walk over the paired arms.
+  auto Expected = Original;
+  for (auto Bits = Untouched; Bits; Bits &= Bits - 1) {
+    unsigned P = std::countr_zero(Bits);
+    Args[Count++] = Terms[P];
+    Expected ^= Columns[P];
+  }
+  // A binary XOR may expose A ^ (A & M). The builder then masks
+  // A again and can also materialize M from several literal factors.
+  // Account for those full-width operations on either side of the gate.
+  auto Join = [&](llvm::ArrayRef<SymRef> Parts) -> SymRef {
+    if (Parts.size() == 2) {
+      for (unsigned I = 0; I < 2; ++I) {
+        auto P = Parts[I];
+        if (Ctx.op(P) != SymOp::And ||
+            !llvm::is_contained(Ctx.operands(P), Parts[1 - I]))
+          continue;
+        const size_t Extra = (1 + size_t(Ctx.numOperands(P) > 2)) * Blocks;
+        if (!Work.canConsume(Extra))
+          return {};
+        Work.consume(Extra);
+        break;
+      }
+    }
+    return Ctx.mkXor(Parts);
+  };
+  auto Q = Atoms[Pivot];
+  auto X = K > 1 ? Join(llvm::ArrayRef(Args).take_front(K)) : Args[0];
+  if (!X)
+    return E;
+  auto Gate = Ctx.mkAnd(X, Negated ? Q : Ctx.mkNot(Q));
+  if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Memo) != Expected)
+    return E;
+  Args[K - 1] = Gate;
+  auto Out =
+      Untouched ? Join(llvm::ArrayRef(Args).slice(K - 1, Count - K + 1)) : Gate;
+  if (!Out)
+    return E;
+  if (Invert)
+    Out = Ctx.mkNot(Out);
+  if (!chargeWordScore(Ctx, Work) ||
+      detail::readingScore(Ctx, Out) >= detail::readingScore(Ctx, E))
+    return E;
+  Inputs = Atoms.size();
+  return Out;
 }
 
 /// Independent free inputs need one leaf each and binary joins connecting
@@ -1177,19 +1371,22 @@ uint32_t truthTableSupport(const TruthTable &Table) {
   return Support;
 }
 
-bool detail::readBooleanColumns(const SymContext &Ctx,
-                                llvm::ArrayRef<SymRef> Values,
-                                llvm::MutableArrayRef<uint64_t> Columns,
-                                llvm::SmallVectorImpl<SymRef> &Inputs,
-                                const MBAOptions &Opts, WorkBudget &Budget) {
-  assert(Values.size() == Columns.size());
+bool detail::BooleanColumns::read(const SymContext &Ctx, SymRef Shared,
+                                  llvm::ArrayRef<SymRef> Values,
+                                  llvm::MutableArrayRef<uint64_t> Columns,
+                                  llvm::SmallVectorImpl<SymRef> &Inputs,
+                                  const MBAOptions &Opts, WorkBudget &Budget) {
+  assert(Values.size() == Columns.size() && Values.size() >= 2);
+  assert(Bindings.empty() && !active());
   const auto Limits = resolveLimits(Opts);
   const unsigned Max =
       std::min<unsigned>(Limits.MaxSynthesisAtoms, WordColumns.size());
-  if (Opts.MaxTableBytes < sizeof(WordMemo) + sizeof(WordAtoms))
+  // The containing row already accounts for Bindings.
+  if (Opts.MaxTableBytes < sizeof(WordMemo))
     return false;
   WorkBudget Work(std::min(Budget.available(), Limits.SynthesisWork));
-  WordAtoms Atoms;
+  auto &Atoms = Bindings;
+  size_t Prefix = 0;
   WordMemo Seen;
   for (auto [I, V] : llvm::enumerate(Values)) {
     auto Bits = readWord(Ctx, V, Atoms, Max, Work, Seen);
@@ -1198,8 +1395,34 @@ bool detail::readBooleanColumns(const SymContext &Ctx,
       return false;
     }
     Columns[I] = *Bits;
+    // Only a dense five- or six-input axis needs the larger plan.
+    // Capture the original prefix before any alternate spelling can
+    // introduce another input. The masks are direct complements.
+    if (I != 1 || Atoms.size() <= 4)
+      continue;
+    const auto Body =
+        Ctx.op(Shared) == SymOp::Not ? Ctx.operand(Shared, 0) : Shared;
+    if (Ctx.numOperands(Body) <= Atoms.size())
+      continue;
+    Prefix = Atoms.size();
+    A = Values[0];
+    X = Columns[0];
+    const auto First = Ctx.operand(A, 0);
+    if (Ctx.operand(Values[1], 0) == First) {
+      B = Values[1];
+      Y = Columns[1];
+    }
+    // A leading source is a prefix. If its truth depends on the last
+    // binding, no column can have been appended by the selector.
+    if (First == Shared) {
+      const auto J = Prefix - 1;
+      S = Seen.find(Shared.index())->second;
+      if ((S ^ (S >> (1u << J))) & ~WordColumns[J])
+        Source = Shared;
+    }
   }
   Inputs.assign(Atoms.begin(), Atoms.end());
+  Bindings.resize(Prefix);
   Budget.consume(Work.used());
   return true;
 }
@@ -1207,30 +1430,63 @@ bool detail::readBooleanColumns(const SymContext &Ctx,
 SymRef detail::foldBooleanWord(SymContext &Ctx, SymRef E,
                                const MBAOptions &Opts, WorkBudget &Budget,
                                unsigned *NumAtoms) {
+  return WordBoundary(Ctx).fold(E, Opts, Budget, NumAtoms);
+}
+
+SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
+                                  WorkBudget &Budget, unsigned *NumAtoms) {
   const auto Limits = resolveLimits(Opts);
   const unsigned Max =
       std::min<unsigned>(Limits.MaxSynthesisAtoms, WordColumns.size());
   const size_t Limbs = llvm::APInt::getNumWords(Ctx.width(E));
   constexpr size_t Scratch = sizeof(WordAtoms) + sizeof(WordMemo) +
-                             sizeof(WordPlan) + sizeof(RecipeMemo);
+                             sizeof(WordPlan) + sizeof(RecipeMemo) +
+                             sizeof(WordBoundary);
   if (Max < 4 || Limits.MaxOptimalSynthesisAtoms < 3 ||
       Opts.MaxTableBytes < Scratch + 4 * Limbs * sizeof(uint64_t))
     return E;
   WorkBudget Work(std::min(Budget.available(), Limits.SynthesisWork));
-  // Keep a root's small allowances for local rewrites. Access to
-  // unrelated variables in the context must not change its split order.
-  if (NumAtoms && (!Work.canConsume(3 * optimalTableWork(3)) ||
-                   readingCost(Ctx, E) > Work.available() / 3))
-    return E;
-  if (!Work.canConsume(WordPlan::planningWork(4) + optimalTableWork(3)))
-    return E;
+  const size_t ExtraBlocks = (Limbs - 1) / limits::kSynthesisMaskBlockLimbs;
+  // Prefer a local rewrite for a tight root. A four-input
+  // candidate can need three wide joins and a complement. When a
+  // local proof would not even fit, keep the ordinary table route.
+  if (NumAtoms) {
+    // A tree score counts every occurrence of a signed literal.
+    // The column reader visits a shared literal only once. If one
+    // read and a direct split fit, let the DAG cost decide.
+    const size_t Read = readingCost(Ctx, E);
+    const size_t Plan = WordPlan::planningWork(Max, true) +
+                        (1u << (Max - 3)) * optimalTableWork(3);
+    bool Tight =
+        !Work.canConsume(3 * optimalTableWork(3)) ||
+        (Read > Work.available() / 3 &&
+         (Read > Work.available() / 2 || !Work.canConsume(Read + Plan)));
+    if (Tight || !Work.canConsume(3 * optimalTableWork(3) + 4 * ExtraBlocks)) {
+      auto Result = pairWordProducts(Ctx, E, Max, Work, *NumAtoms);
+      if (Tight || Result != E) {
+        Budget.consume(Work.used());
+        return Result;
+      }
+    }
+  }
   auto Finish = [&](SymRef Out) {
     Budget.consume(Work.used());
     return Out;
   };
+  if (!Work.canConsume(WordPlan::planningWork(4) + optimalTableWork(3)))
+    return Finish(E);
   WordAtoms Atoms;
   WordMemo Memo;
-  const auto F = readWord(Ctx, E, Atoms, Max, Work, Memo);
+  std::optional<uint64_t> F;
+  if (Proof && (E == Proof->A || E == Proof->B || E == Proof->Source)) {
+    const auto Price = Proof->Bindings.size() + 1;
+    if (Proof->Bindings.size() > Max || !Work.canConsume(Price))
+      return Finish(E);
+    Work.consume(Price);
+    Atoms = Proof->Bindings;
+    F = E == Proof->Source ? Proof->S : E == Proof->A ? Proof->X : Proof->Y;
+  } else
+    F = readWord(Ctx, E, Atoms, Max, Work, Memo);
   const unsigned N = Atoms.size();
   if (!F || !*F || *F == ~uint64_t{0} || N < 4 ||
       !Work.canConsume(WordPlan::planningWork(N, true) + optimalTableWork(3)))
@@ -1238,23 +1494,73 @@ SymRef detail::foldBooleanWord(SymContext &Ctx, SymRef E,
   size_t Storage = Opts.MaxTableBytes - Scratch - 4 * Limbs * sizeof(uint64_t);
   for (auto &T : Atoms)
     if (!Ctx.isVar(T)) {
+      // Only the exact, already validated view may share its
+      // projection. The emitted word still gets a fresh proof below.
+      if (T == From) {
+        if (!Work.canConsume(1))
+          return Finish(E);
+        Work.consume();
+        T = To;
+        continue;
+      }
+      const auto View = T;
       T = refineWordInput(Ctx, T, Work, Storage);
       if (!T || Ctx.isConst(T) || Work.exhausted())
         return Finish(E);
+      From = View;
+      To = T;
     }
-  // A plan that uses every input needs at least N-1 joins. Preserve
-  // their width-dependent cost before expanding the third subtree.
-  const size_t ExtraBlocks = (Limbs - 1) / limits::kSynthesisMaskBlockLimbs;
-  const bool Direct =
-      N > 4 && !Work.canConsume(WordPlan::planningWork(N) +
-                                (1u << (N - 3)) * optimalTableWork(3) +
-                                (N - 1) * ExtraBlocks);
+  // Reserve width-dependent work for the output before spending the
+  // third subtree. Each leaf uses a ternary recipe, each join at most
+  // four operations (Shannon), and the root may be complemented.
+  constexpr unsigned LeafOps = [] {
+    unsigned Ops = 0;
+    for (auto Cost : TernaryReadings)
+      Ops = std::max(Ops, Cost % WordLeaf);
+    return Ops;
+  }();
+  const unsigned Leaves = 1u << (N - 3);
+  const unsigned MaxOps = Leaves * LeafOps + 4 * (Leaves - 1) + 1;
+  // The table allowance already includes single-limb emission.
+  // Protect both the ordinary plan and a full pass over wide gates
+  // without charging the same emission twice. Only the chosen plan
+  // spends actual work.
+  const auto Reserve =
+      std::max(Leaves * (optimalTableWork(3) + 4 * ExtraBlocks),
+               MaxOps * (ExtraBlocks + 1));
+  const auto Full = WordPlan::planningWork(N);
+  bool Direct = N > 4 && !Work.canConsume(Full + Reserve);
+  // A small word in an already reduced row need not reserve a
+  // worst-case tree. Allow a full split with space for two leaves
+  // and one input-sized rebuild; still price the actual output below.
+  if (Direct && Proof && !Proof->active()) {
+    const auto Size = readingCost(Ctx, E);
+    if (Size <= optimalTableWork(3))
+      Direct = !Work.canConsume(Full + 2 * optimalTableWork(3) +
+                                Size * (6 + ExtraBlocks));
+  }
+  // For five inputs the high half that Direct omits consists
+  // of two ternary columns. If their difference needs no more
+  // than two literals and two gates, consider the extra split
+  // with just the joining tree reserved. Emission and the proof
+  // below still have to fit their actual costs.
+  if (Direct && N == 5 &&
+      Work.canConsume(Full + std::max(Leaves * optimalTableWork(3) +
+                                          4 * (Leaves - 1) * ExtraBlocks,
+                                      MaxOps * ExtraBlocks + 2 * N - 1))) {
+    const unsigned Diff = ((*F >> 16) ^ (*F >> 24)) & 255;
+    // Odd weight requires all three inputs. Skip the recipe read
+    // when even a two-input expression cannot cover the column.
+    if (!(std::popcount(Diff) & 1)) {
+      Work.consume();
+      Direct = TernaryReadings[Diff] > 2 * WordLeaf + 2 * WordOp;
+    }
+  }
   const auto Price = WordPlan::planningWork(N, Direct);
   if (!Work.canConsume(Price))
     return Finish(E);
-  Work.consume(Price);
   WordPlan Plan;
-  Plan.plan(*F, N, 0, Direct);
+  Work.consume(Plan.plan(*F, N, 0, Direct));
   // All four choices for the last variable lead straight into
   // the exact ternary table. Swap the two assignment axes by moving
   // only bits where their input values differ.
@@ -1278,14 +1584,14 @@ SymRef detail::foldBooleanWord(SymContext &Ctx, SymRef E,
                            6 * (Score(Sign) / WordLeaf));
   };
   if (N == 4 && Affordable(Inv)) {
-    unsigned Cost = Score(Inv);
+    unsigned Used = 0, Cost = Score(Inv);
     uint64_t Winner = *F;
     for (unsigned I = 0; I != 3; ++I) {
       const unsigned Shift = 8 - (1u << I);
       const uint64_t Flip =
           (*F ^ (*F >> Shift)) & WordColumns[I] & ~WordColumns[3];
       const uint64_t G = *F ^ Flip ^ (Flip << Shift);
-      Plan.plan(G, N);
+      Used += 6 + Plan.plan(G, N);
       auto Sign = Pick();
       if (Score(Sign) < Cost && Affordable(Sign)) {
         Cost = Score(Sign);
@@ -1294,8 +1600,19 @@ SymRef detail::foldBooleanWord(SymContext &Ctx, SymRef E,
         Winner = G;
       }
     }
-    Work.consume(Retry);
-    Plan.plan(Winner, N);
+    Work.consume(Used + Plan.plan(Winner, N));
+  }
+  // A compact plan on paper may leave too little work to read its
+  // result. Estimate one visit per node and incoming edge. On a tight
+  // row try the local literal pairing before materializing that plan.
+  // Both scratch tables must fit. A failed pairing is not a proof;
+  // retry the plan only if its actual emission is still affordable.
+  if (!NumAtoms && Direct && Storage >= Scratch &&
+      !Work.canConsume(Emit(Inv) + 2 * (Score(Inv) / WordLeaf))) {
+    unsigned Inputs = 0;
+    auto Local = pairWordProducts(Ctx, E, Max, Work, Inputs);
+    if (Local != E)
+      return Finish(Local);
   }
   if (!Work.canConsume(Emit(Inv)))
     return Finish(E);
@@ -1312,17 +1629,8 @@ SymRef detail::foldBooleanWord(SymContext &Ctx, SymRef E,
   if (Out == E || Ctx.width(Out) != Ctx.width(E) ||
       readWord(Ctx, Out, Atoms, N, Work, Memo) != F)
     return Finish(E);
-  // Reading the new score extends the complete uncached prefix.
-  const size_t First = Ctx.numCachedReadabilityNodes();
-  if (!Work.canConsume(2 + Ctx.numNodes() - First))
+  if (!chargeWordScore(Ctx, Work))
     return Finish(E);
-  Work.consume(2 + Ctx.numNodes() - First);
-  for (size_t I = First; I < Ctx.numNodes(); ++I) {
-    const auto N = Ctx.numOperands(SymRef(I));
-    if (!Work.canConsume(N))
-      return Finish(E);
-    Work.consume(N);
-  }
   return Finish(readingScore(Ctx, Out) < readingScore(Ctx, E) ? Out : E);
 }
 
