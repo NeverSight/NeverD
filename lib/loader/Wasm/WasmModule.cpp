@@ -898,6 +898,52 @@ const Import *Module::importedFunction(uint32_t Index) const {
   return nullptr;
 }
 
+std::optional<uint32_t> elementBase(const ConstantExpr &Offset,
+                                    std::optional<GlobalBinding> Binding) {
+  if (Offset.What == ConstantExpr::Kind::Number)
+    return uint32_t(Offset.Value);
+  if (Offset.What == ConstantExpr::Kind::Global && Binding &&
+      Binding->Index == Offset.Value)
+    return Binding->Value + uint32_t(Offset.Addend);
+  return std::nullopt;
+}
+
+llvm::Expected<uint32_t>
+initialTableFunction(const Module &M, uint32_t Table, uint32_t Slot,
+                     std::optional<GlobalBinding> Binding) {
+  const auto *T = M.table(Table);
+  auto Fail = [&](const llvm::Twine &Message) {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "table " + llvm::Twine(Table) + " slot " +
+                                       llvm::Twine(Slot) + ": " + Message);
+  };
+  if (!T || T->Element != ValueType::FuncRef)
+    return Fail("no such function table");
+  const bool Imported = Table < M.ImportedTables;
+  const uint64_t Bound =
+      Imported ? T->Size.Max.value_or(uint64_t(1) << 32) : T->Size.Min;
+  if (Slot >= Bound)
+    return Fail("out of bounds");
+  for (auto It = M.Elements.rbegin(); It != M.Elements.rend(); ++It) {
+    if (It->Placement != ElementSegment::Mode::Active || It->Table != Table ||
+        It->Functions.empty())
+      continue;
+    auto Base = elementBase(It->Offset, Binding);
+    if (!Base)
+      return Fail("unresolved element offset (global " +
+                  llvm::Twine(It->Offset.Value) + ")");
+    if (*Base > Bound || It->Functions.size() > Bound - *Base)
+      return Fail("element segment out of bounds");
+    if (Slot < *Base || Slot - *Base >= It->Functions.size())
+      continue;
+    const auto &Target = It->Functions[Slot - *Base];
+    if (!Target)
+      return Fail("null reference");
+    return *Target;
+  }
+  return Fail(Imported ? "unknown imported slot" : "uninitialized slot");
+}
+
 bool isWasmModule(llvm::ArrayRef<uint8_t> Bytes) {
   return Bytes.size() >= 8 &&
          std::equal(kMagic.begin(), kMagic.end(), Bytes.begin());
