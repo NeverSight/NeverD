@@ -4526,16 +4526,10 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     const Assignment &A = Pending.front();
     if (Returned != UINT32_MAX) {
       const Value Operand = Body->operands(Return)[Integer ? 0 : 2];
-      Value V = A.Cell == Returned ? Operand : NoValue;
-      // A shared epilogue may return the low word of a work register,
-      // not the ABI result register itself. Only a single, unchanged
-      // numeric literal can replace that projection.
-      if (Integer && A.V != NoValue &&
-          Values.node(A.V).Aux == ValueGraph::NotAddress)
-        if (auto Bits = Values.asConstant(A.V))
-          V = simpleReturnBase(Operand, Bits);
-      if (V != NoValue && Values.node(V).Kind == ValueKind::Entry &&
-          Values.node(V).A == A.Cell && Values.node(V).B == Tail) {
+      const ValueNode &N = Values.node(Operand);
+      if ((A.Cell == Returned && N.Kind == ValueKind::Entry && N.A == A.Cell &&
+           N.B == Tail) ||
+          returnsLiteral(Tail, A.Cell, A.V)) {
         mark(Return.Address);
         indent();
         Out->append("return ");
@@ -4944,6 +4938,22 @@ bool FunctionPrinter::unwrittenResult(uint32_t From, uint32_t To) const {
        !Graph->dominates(Graph->Entry, From)))
     return false;
   const ValueNode &N = Values.node(Body->operands(Return)[0]);
+  return N.Kind == ValueKind::Entry && N.A == Cell && N.B == Tail;
+}
+
+bool FunctionPrinter::returnsLiteral(uint32_t Tail, uint32_t Cell,
+                                     Value V) const {
+  auto Bits = Values.asConstant(V);
+  if (!Bits || Values.node(V).Aux != ValueGraph::NotAddress ||
+      (ResultBytes && !llvm::isUIntN(ResultBytes * 8, *Bits)))
+    return false;
+  const Statement &Return = Body->statements(Body->Blocks[Tail]).front();
+  if (!Flow->returnsInteger(Return))
+    return false;
+  const Value Base = simpleReturnBase(Body->operands(Return)[0], Bits);
+  if (Base == NoValue)
+    return false;
+  const auto &N = Values.node(Base);
   return N.Kind == ValueKind::Entry && N.A == Cell && N.B == Tail;
 }
 
@@ -5409,8 +5419,10 @@ void FunctionPrinter::select(uint32_t Next) {
     return;
   // A return of what each path set stays each path's own return.
   if (const uint32_t Tail = returnAt(Next);
-      Tail != NoBlock && HoldsCell == Registers.IntegerResult &&
-      returnsWhatEachPathSet(Tail))
+      Tail != NoBlock &&
+      ((HoldsCell == Registers.IntegerResult && returnsWhatEachPathSet(Tail)) ||
+       returnsLiteral(Tail, HoldsCell, Holds) ||
+       returnsLiteral(Tail, FailsCell, Fails)))
     return;
   Selected = {HoldsCell, Holds, Fails, Chosen.Taken, Chosen.Else};
 }
@@ -6071,8 +6083,14 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     // the paths to a shared return join: that return is written once,
     // there. A return of what each path set for it stays each path's own.
     if (Tail != NoBlock && Onward == Next && !returnsWhatEachPathSet(Tail) &&
-        !unwrittenResult(X, Onward) && !writtenReturn(X))
-      Tail = NoBlock;
+        !unwrittenResult(X, Onward) && !writtenReturn(X)) {
+      // A single assignment to a work register may itself be the return,
+      // even through a low-word projection in the common epilogue.
+      const auto Outputs = Body->outs(Body->Blocks[X]);
+      if (Outputs.size() != 1 ||
+          !returnsLiteral(Tail, Outputs.front().Cell, Outputs.front().V))
+        Tail = NoBlock;
+    }
     // Likewise where it runs on to where the loop's `break` goes: the
     // return after the loop is written once, and this way to it is the
     // `break`.

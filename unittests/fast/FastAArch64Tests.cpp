@@ -531,6 +531,7 @@ TEST(FastAArch64, SparseResultSwitchKeepsThePredecessorComparison) {
   const auto Code = Render(0x71000c3f, false); // cmp w1,#3
   SCOPED_TRACE(Code);
   EXPECT_EQ(Render(0x71000c3f, false, true), Code);
+  EXPECT_NE(Code.find("uint32_t test("), std::string::npos);
   EXPECT_NE(Code.find("switch ((uint32_t)x1)"), std::string::npos);
   EXPECT_EQ(llvm::StringRef(Code).count("case "), 3u);
   EXPECT_NE(Code.find("case 3: return 2;"), std::string::npos);

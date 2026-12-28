@@ -292,6 +292,9 @@ private:
   /// Register or literal at the base of a short integer view, or NoValue.
   /// With an incoming literal, require every view to preserve that value.
   Value simpleReturnBase(Value V, std::optional<uint64_t> Literal = {}) const;
+  /// Whether the integer return in Tail preserves the complete literal
+  /// written to Cell on this edge.
+  bool returnsLiteral(uint32_t Tail, uint32_t Cell, Value V) const;
   /// The block's statements and the registers it assigns where it ends.
   /// \p Tail: the block that only returns which the block goes straight on
   /// to, when it does. True when the block's text then ends with that

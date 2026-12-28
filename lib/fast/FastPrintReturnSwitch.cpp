@@ -33,6 +33,7 @@ struct ReturnTree {
   const FunctionGraph &Graph;
   uint32_t Cell;
   unsigned Bytes;
+  unsigned ResultBytes;
 
   // A low, unsigned view is a selector in its own width. A shifted view
   // or a different register is not the same input.
@@ -97,8 +98,14 @@ struct ReturnTree {
       Value V = Body.operands(S).front();
       while (Range.step()) {
         const auto &N = Values.node(V);
-        if (auto K = Values.asConstant(V); K && N.Aux == ValueGraph::NotAddress)
+        if (auto K = Values.asConstant(V);
+            K && N.Aux == ValueGraph::NotAddress) {
+          // A narrow result can discard bits of the register. Do not put
+          // the unprojected literal in a case if the caller sees less.
+          if (ResultBytes && !llvm::isUIntN(ResultBytes * 8, *K))
+            return std::nullopt;
           return Answer{*K, &S};
+        }
         if (N.Kind != ValueKind::Operation)
           return std::nullopt;
         if (N.Opcode == NdOp::INT_ZEXT) {
@@ -119,7 +126,8 @@ struct ReturnTree {
 } // namespace
 
 bool FunctionPrinter::writeReturnSwitch() {
-  if (ResultBytes || Values.size() > ::neverd::limits::ir::kSourceRegionWork ||
+  if (ResultBytes > sizeof(uint64_t) ||
+      Values.size() > ::neverd::limits::ir::kSourceRegionWork ||
       Graph->Blocks.size() < ::neverd::limits::kMinCompareTreeTargets ||
       Graph->Blocks.size() > ::neverd::limits::kMaxCompareTreeBlocks)
     return false;
@@ -158,7 +166,7 @@ bool FunctionPrinter::writeReturnSwitch() {
   }
   if (llvm::is_contained(Reads, 1))
     return false;
-  ReturnTree Tree{Values, *Body, *Graph, Input.A, Bytes};
+  ReturnTree Tree{Values, *Body, *Graph, Input.A, Bytes, ResultBytes};
   auto Cases = source_regions::collectReturnSwitch<Statement>(
       Bytes * 8, [&](SelectorInterval &Range) { return Tree.follow(Range); });
   if (!Cases)
@@ -183,7 +191,8 @@ bool FunctionPrinter::writeReturnSwitch() {
       Out->append("default");
     }
     Out->append(": return ");
-    literal(R.Value);
+    const Shown T = literal(R.Value);
+    returned(ResultBytes ? ResultBytes : T.Bytes);
     Out->append(";\n");
   };
   for (const auto &[Key, R] : Cases->Cases)
