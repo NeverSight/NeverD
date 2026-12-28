@@ -487,6 +487,7 @@ void FunctionExplorer::begin(const ExploredFunction &Function) {
   Seen.clear();
   SeenWords.clear();
   Pending.clear();
+  JumpModes.clear();
   OwnedParts.clear();
   InferredEnds.clear();
   Literals.clear();
@@ -659,11 +660,29 @@ bool FunctionExplorer::visit(va_t Address, InstructionMode Mode,
   return First;
 }
 
+std::optional<InstructionMode>
+FunctionExplorer::modeAt(const WalkTarget &Target) const {
+  const auto Jump = JumpModes.find(Target.From);
+  if (Jump == JumpModes.end())
+    return std::nullopt;
+  const auto [Mode, Decides] = Jump->second;
+  const bool ByLowBit = Decides == LowInstructionTargetMode::FromTargetBit0;
+  llvm::Expected<LowControlTarget> To = canonicalizeLowControlTarget(
+      Target.Address | va_t(ByLowBit && Target.LowBit), Mode, Decides,
+      getTargetRegInfo(Image.Arch).addressRegisterBytes());
+  if (To)
+    return To->Mode;
+  // The walk says what is wrong with such an address.
+  llvm::consumeError(To.takeError());
+  return std::nullopt;
+}
+
 void FunctionExplorer::extend(ExploredFunction &Function,
-                              llvm::ArrayRef<va_t> Targets) {
+                              llvm::ArrayRef<WalkTarget> Targets) {
   if (!Function.Refusal.empty())
     return;
-  for (va_t Target : Targets) {
+  for (const WalkTarget &To : Targets) {
+    const va_t Target = To.Address;
     if (startsAnotherFunction(Target)) {
       Function.clearInstructions();
       Pending.clear();
@@ -671,8 +690,11 @@ void FunctionExplorer::extend(ExploredFunction &Function,
                          ", where another function starts";
       return;
     }
-    if (!isAddressKey(Target) || !seen(Target))
-      Pending.push_back({Target, std::nullopt});
+    // The walk refuses code that two paths reach in different modes.
+    const std::optional<InstructionMode> Mode = modeAt(To);
+    if (!isAddressKey(Target) || !seen(Target) ||
+        (Mode && Seen.lookup(Target) != *Mode))
+      Pending.push_back({Target, Mode});
   }
   if (!Pending.empty())
     walk(Function);
@@ -1726,8 +1748,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           return Part.Leaves == Transfer::ConditionalJump;
         }
         case Transfer::IndirectJump:
-        case Transfer::Return:
+          if (ModeByAddress)
+            JumpModes.try_emplace(Part.Address, Dec.currentMode(),
+                                  Dec.controlTargetMode(DI, Dec.currentMode()));
           return false;
+        case Transfer::Return:
         case Transfer::Stop:
           return false;
         }

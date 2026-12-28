@@ -68,6 +68,17 @@ enum class Transfer : uint8_t {
   Stop,
 };
 
+/// A place in a function that no instruction names, where a computed jump of
+/// it goes on: a case of a jump table, or the one address the jump has.
+struct WalkTarget {
+  /// The jump.
+  va_t From = 0;
+  va_t Address = 0;
+  /// The lowest bit of what the jump takes for the address, on a machine
+  /// that has two instruction sets and may choose by it.
+  bool LowBit = false;
+};
+
 /// One decoded instruction and the operations the lifter gave for it.
 struct ExploredInstruction {
   va_t Address = 0;
@@ -688,9 +699,8 @@ public:
   }
 
   /// Continues the walk of the function last given to explore() from
-  /// \p Targets, addresses inside it that no instruction names, such as the
-  /// cases of a jump table.
-  void extend(ExploredFunction &Function, llvm::ArrayRef<va_t> Targets);
+  /// \p Targets, addresses inside it.
+  void extend(ExploredFunction &Function, llvm::ArrayRef<WalkTarget> Targets);
 
   /// The part before the next independent function entry. A transfer to
   /// a shared suffix outside it does not establish a caller's convention.
@@ -722,6 +732,9 @@ private:
   /// Records that it starts one at \p Address, in \p Mode; false, with the
   /// mode of the earlier visit in \p Before, where it already did.
   bool visit(va_t Address, InstructionMode Mode, InstructionMode &Before);
+  /// The mode that the jump to \p Target leaves the code there in, where the
+  /// walk notes that of its jumps.
+  std::optional<InstructionMode> modeAt(const WalkTarget &Target) const;
   /// Forgets the walk before and sets out on that of \p Function, with its
   /// entry given: the state no walk of a function shares with another's.
   void begin(const ExploredFunction &Function);
@@ -769,6 +782,11 @@ private:
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.
   bool ModeByAddress = false;
+  /// Of such an image, each computed jump of the walk by its address: the
+  /// mode it is in, and what decides the mode of the code it leads to.
+  llvm::SmallDenseMap<va_t,
+                      std::pair<InstructionMode, LowInstructionTargetMode>, 4>
+      JumpModes;
   /// The lifter writes an instruction that runs under a condition as a
   /// jump over the rest of its own operations.
   bool GuardsInstructions = false;

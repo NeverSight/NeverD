@@ -882,7 +882,7 @@ private:
   /// the stack.
   bool LacksWords = false;
   std::vector<JumpCases> CaseTargets, NewCases;
-  std::vector<va_t> NewTargets;
+  std::vector<WalkTarget> NewTargets;
   /// The calls through a register of the function being read that the walk
   /// ends a path at, by the address of their instruction.
   std::vector<va_t> EndingCalls;
@@ -1308,7 +1308,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     NewTargets.clear();
     for (const JumpCases &Jump : CaseTargets)
       for (const JumpCase &C : Jump.second)
-        NewTargets.push_back(C.Target);
+        NewTargets.push_back({Jump.first, C.Target, C.LowBit});
     Explorer.extend(Function, NewTargets);
     FollowedEnds =
         Settled->FollowedEnds && Explorer.followInferredEnds(Function);
@@ -1506,7 +1506,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
           break;
         }
         for (const JumpCase &C : Jump.Targets)
-          NewTargets.push_back(C.Target);
+          NewTargets.push_back({S.Address, C.Target, C.LowBit});
         NewCases.emplace_back(S.Address, std::move(Jump.Targets));
       }
     }
@@ -1746,7 +1746,7 @@ bool Worker::followTables(const CallFacts &Facts) {
         continue;
       }
       for (const JumpCase &C : Cases)
-        NewTargets.push_back(C.Target);
+        NewTargets.push_back({Last.Address, C.Target, C.LowBit});
       CaseTargets.emplace_back(Last.Address, std::move(Cases));
     }
     if (NewTargets.empty())

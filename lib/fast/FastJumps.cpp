@@ -220,6 +220,14 @@ private:
   /// memory that is read-only once the image is loaded and that the loader
   /// relocates nothing in.
   std::optional<uint64_t> offsetEntry(va_t At, unsigned Bytes) const;
+
+  /// The case \p Index of a jump that goes to \p Address. The machine clears
+  /// the low bits it keeps for itself in an address of code, as ARM's mark of
+  /// Thumb code.
+  JumpCase caseAt(va_t Address, uint32_t Index) const {
+    return {Address & ~va_t(Registers.JumpClears), Index,
+            Registers.ModeByAddress && (Address & 1)};
+  }
   /// Whether \p V, a value of \p Block, can only be the address of code
   /// outside the function: something a call returned, a pointer read from
   /// memory at an address no index scales, a register as the function
@@ -1833,15 +1841,12 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
         return true;
       }
 
-      // A jump through a register clears the low bits the machine keeps
-      // for itself in an address of code, as ARM's mark of Thumb code.
-      if (Shape.Entries == JumpTableShape::Entry::Address)
-        *Target &= ~Registers.JumpClears;
-      if (!Image.isCodeRange(*Target, 1) && excluded(Selector, I, Block)) {
+      const JumpCase Case = caseAt(*Target, static_cast<uint32_t>(I));
+      if (!Image.isCodeRange(Case.Target, 1) && excluded(Selector, I, Block)) {
         LeftOut = true;
         continue;
       }
-      Jump.Targets.push_back({*Target, static_cast<uint32_t>(I)});
+      Jump.Targets.push_back(Case);
     }
     if (OfTheTable && !ReadBefore && !LeftOut)
       LastTable = {Shape, First, Count, Unguarded, Jump};
@@ -1893,10 +1898,10 @@ bool Resolver::throughTablesBefore(const Statement &S, Value Destination,
       }
       // An address of code the way itself names is one destination.
       if (N.Kind == ValueKind::Constant && N.Aux == ValueGraph::IsAddress) {
-        const va_t To = Values.constantBits(Before) & ~Registers.JumpClears;
-        if (!Image.isCodeRange(To, 1) || Names.functionAt(To))
+        const JumpCase To = caseAt(Values.constantBits(Before), 0);
+        if (!Image.isCodeRange(To.Target, 1) || Names.functionAt(To.Target))
           return false;
-        Targets.push_back({To, 0});
+        Targets.push_back(To);
         continue;
       }
       ResolvedJump Way;
@@ -1956,7 +1961,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   // the current frame and registers, just like a direct branch.
   const auto ContinueAt = [&](va_t Target) {
     Jump.Kind = JumpKind::Table;
-    Jump.Targets.push_back({Target, 0});
+    Jump.Targets.push_back(caseAt(Target, 0));
   };
   const llvm::ArrayRef<Value> Operands = Body.operands(S);
   // The jump leaves the function only with the stack pointer where the

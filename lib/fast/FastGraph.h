@@ -29,6 +29,8 @@ inline constexpr uint32_t NoBlock = UINT32_MAX;
 struct JumpCase {
   va_t Target;
   uint32_t Index;
+  /// WalkTarget::LowBit.
+  bool LowBit = false;
   bool operator==(const JumpCase &) const = default;
 };
 

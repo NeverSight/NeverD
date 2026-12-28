@@ -287,6 +287,16 @@ TEST(FastDecompile, KeepsIntegerWorkAroundOpaqueWin64MMX) {
   EXPECT_NE(Walk.find("MMX registers"), std::string::npos);
 }
 
+/// \p Explorer goes on with \p Function at \p Starts, as if a jump at the start
+/// of the function led there.
+void goOnAt(fast::FunctionExplorer &Explorer, fast::ExploredFunction &Function,
+            llvm::ArrayRef<va_t> Starts) {
+  std::vector<fast::WalkTarget> Targets;
+  for (const va_t Start : Starts)
+    Targets.push_back({Function.Instructions.front().Address, Start});
+  Explorer.extend(Function, Targets);
+}
+
 TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
   constexpr va_t Text = 0x401000;
   constexpr uint8_t Code[] = {
@@ -315,11 +325,11 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
   ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
   ASSERT_EQ(Function.Instructions.size(), 1u);
   EXPECT_TRUE(Function.Instructions.front().LeavesFunction);
-  Explorer.extend(Function, {Text + 6});
+  goOnAt(Explorer, Function, {Text + 6});
   ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
   ASSERT_EQ(Function.Instructions.size(), 2u);
   EXPECT_TRUE(Function.Instructions.back().FallsIntoEntry);
-  Explorer.extend(Function, {Text + 7});
+  goOnAt(Explorer, Function, {Text + 7});
   EXPECT_NE(Function.Refusal.find("another function starts"),
             std::string::npos);
 }
@@ -888,8 +898,8 @@ TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
   for (unsigned Walk = 0; Walk < 2; ++Walk) {
     Budget = std::size(Starts);
     Explorer.explore(Entry, Function);
-    Explorer.extend(Function, Starts);
-    Explorer.extend(Function, Starts);
+    goOnAt(Explorer, Function, Starts);
+    goOnAt(Explorer, Function, Starts);
     ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
     ASSERT_EQ(Function.Instructions.size(), std::size(Starts));
     EXPECT_EQ(Budget, 0u);
@@ -926,10 +936,10 @@ TEST(FastDecompile, IndexesDenseExtensionsWithoutHidingEarlierDistantStarts) {
     // continuing a dense walk. Neither path should charge it twice.
     const va_t DistantInsnStart = Entry + Span + 128;
     if (DistantFirst)
-      Explorer.extend(Function, {DistantInsnStart});
-    Explorer.extend(Function, {Entry + 2});
-    Explorer.extend(Function, {Entry + 1});
-    Explorer.extend(Function, {DistantInsnStart, Entry + Span});
+      goOnAt(Explorer, Function, {DistantInsnStart});
+    goOnAt(Explorer, Function, {Entry + 2});
+    goOnAt(Explorer, Function, {Entry + 1});
+    goOnAt(Explorer, Function, {DistantInsnStart, Entry + Span});
     ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
     ASSERT_EQ(Function.Instructions.size(), Code.size());
     EXPECT_EQ(Budget, 0u);

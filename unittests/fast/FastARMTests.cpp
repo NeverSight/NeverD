@@ -1286,4 +1286,72 @@ TEST(FastARM, AJumpEveryThumbOperationSharesGoesByTheAddress) {
     EXPECT_NE(Runs.find(Part), std::string::npos) << Part << "\n" << All;
 }
 
+// Jumps whose cases the image says nothing of, neither by its mapping symbols
+// nor by one mode for all of it: the jump says how each of them is read.
+// Thumb code, at 0x401000:
+//
+//   bytes:    cmp r0, #3; bhi 9f; tbb [pc, r0]; four distances;
+//             four cases: movs r0, #10/#20/#30/#40; bx lr;
+//             9: movs r0, #0; bx lr
+//   halves:   the same with tbh; movs r0, #11/#21/#31/#41; 9: movs r0, #1
+//   words:    cmp r0, #3; bhi 9f; adr r2, table;
+//             ldr.w r3, [r2, r0, lsl #2]; add r3, r2; bx r3;
+//             table: four distances from it, each with the Thumb bit;
+//             movs r0, #12/#22/#32/#42; 9: movs r0, #2
+//   enters:   bx pc; nop; ARM code: add r0, r0, r1, lsl #2; bx lr
+constexpr uint8_t JumpCode[] = {
+    0x03, 0x28, 0x0b, 0xd8, 0xdf, 0xe8, 0x00, 0xf0, 0x02, 0x04, 0x06, 0x08,
+    0x0a, 0x20, 0x70, 0x47, 0x14, 0x20, 0x70, 0x47, 0x1e, 0x20, 0x70, 0x47,
+    0x28, 0x20, 0x70, 0x47, 0x00, 0x20, 0x70, 0x47, 0x03, 0x28, 0x0d, 0xd8,
+    0xdf, 0xe8, 0x10, 0xf0, 0x04, 0x00, 0x06, 0x00, 0x08, 0x00, 0x0a, 0x00,
+    0x0b, 0x20, 0x70, 0x47, 0x15, 0x20, 0x70, 0x47, 0x1f, 0x20, 0x70, 0x47,
+    0x29, 0x20, 0x70, 0x47, 0x01, 0x20, 0x70, 0x47, 0x03, 0x28, 0x15, 0xd8,
+    0x02, 0xa2, 0x52, 0xf8, 0x20, 0x30, 0x13, 0x44, 0x18, 0x47, 0x00, 0xbf,
+    0x11, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x19, 0x00, 0x00, 0x00,
+    0x1d, 0x00, 0x00, 0x00, 0x0c, 0x20, 0x70, 0x47, 0x16, 0x20, 0x70, 0x47,
+    0x20, 0x20, 0x70, 0x47, 0x2a, 0x20, 0x70, 0x47, 0x02, 0x20, 0x70, 0x47,
+    0x78, 0x47, 0x00, 0xbf, 0x01, 0x01, 0x80, 0xe0, 0x1e, 0xff, 0x2f, 0xe1,
+};
+
+std::string decompileJumps() {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Image.ARMModeRequiresLocalEvidence = true;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(JumpCode), std::end(JumpCode));
+  for (va_t Entry : {0x401000, 0x401020, 0x401044, 0x401078})
+    Image.ARMCodeModeEntries[Entry] = InstructionMode::Thumb;
+  return fasttest::decompile(Image, {{0x401000, "bytes"},
+                                     {0x401020, "halves"},
+                                     {0x401044, "words"},
+                                     {0x401078, "enters"}});
+}
+
+TEST(FastARM, ACaseIsReadInTheInstructionSetTheJumpGoesOnIn) {
+  const std::string All = decompileJumps();
+  for (const auto &[Name, Returned] :
+       {std::pair<const char *, std::vector<const char *>>{
+            "bytes", {"0xa", "0x14", "0x1e", "0x28", "0"}},
+        {"halves", {"0xb", "0x15", "0x1f", "0x29", "1"}},
+        {"words", {"0xc", "0x16", "0x20", "0x2a", "2"}}}) {
+    const std::string Function = functionText(All, Name);
+    EXPECT_NE(Function.find("switch (r0) {"), std::string::npos) << All;
+    for (size_t Case = 0; Case != Returned.size(); ++Case) {
+      std::string Wanted = std::string("return ") + Returned[Case] + ";\n";
+      if (Case != 4)
+        Wanted = "case " + std::to_string(Case) + ":\n        " + Wanted;
+      EXPECT_NE(Function.find(Wanted), std::string::npos) << Wanted << All;
+    }
+  }
+  EXPECT_NE(functionText(All, "enters").find("return r0 + (r1 << 2);"),
+            std::string::npos)
+      << All;
+}
+
 } // namespace
