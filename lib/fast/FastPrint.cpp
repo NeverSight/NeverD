@@ -8002,8 +8002,8 @@ void FunctionPrinter::findGivenPointers(
     if (Sum.Kind != ValueKind::Operation || Sum.Opcode != NdOp::INT_ADD ||
         Sum.B == NoValue)
       return std::nullopt;
-    for (const auto &[Base, Beside] :
-         {std::pair(Sum.A, Sum.B), std::pair(Sum.B, Sum.A)}) {
+    const std::pair<Value, Value> Orders[] = {{Sum.A, Sum.B}, {Sum.B, Sum.A}};
+    for (const auto &[Base, Beside] : Orders) {
       if (Known(Beside, In) != Pointee::None)
         continue;
       const ValueNode &N = Values.node(Base);
