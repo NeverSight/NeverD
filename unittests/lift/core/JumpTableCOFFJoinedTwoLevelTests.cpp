@@ -47,6 +47,7 @@ constexpr unsigned IndexEntries = 33;
 
 enum class Shape {
   JoinedTwoLevel,    // both paths bound the byte
+  ProbedFrame,       // past a page probe; the default jumps on
   UnboundedPath,     // path B jumps to the dispatch with any byte
   JoinedSingleLevel, // the same domain indexes the address table directly
 };
@@ -92,29 +93,48 @@ struct Fixture {
 
 Fixture makeFixture(Shape S) {
   Writer W;
-  W.put({0x48, 0x83, 0xec, 0x28}); // sub rsp, 28h
-  W.put({0x4c, 0x8d, 0x15});       // lea r10, [rip + __ImageBase]
+  const bool Probed = S == Shape::ProbedFrame;
+  constexpr uint32_t ProbedSize = 0x1048;
+  size_t ToProbe = 0;
+  if (Probed) {
+    W.put({0xb8}); // mov eax, 1048h; call __chkstk; sub rsp, rax
+    W.u32(ProbedSize);
+    W.put({0xe8});
+    ToProbe = W.u32(0);
+    W.put({0x48, 0x2b, 0xe0});
+  } else {
+    W.put({0x48, 0x83, 0xec, 0x28}); // sub rsp, 28h
+  }
+  const size_t PrologueSize = W.Code.size();
+  const auto GiveBack = [&] {
+    if (Probed) {
+      W.put({0x48, 0x81, 0xc4}); // add rsp, 1048h
+      W.u32(ProbedSize);
+    } else {
+      W.put({0x48, 0x83, 0xc4, 0x28}); // add rsp, 28h
+    }
+  };
+  W.put({0x4c, 0x8d, 0x15}); // lea r10, [rip + __ImageBase]
   W.u32(static_cast<uint32_t>(ImageBase - (Entry + W.Code.size() + 4)));
   W.put({0x0f, 0xb6, 0x01});       // movzx eax, byte ptr [rcx]
   W.put({0x84, 0xd2, 0x74, 0x00}); // test dl, dl; je path B
   const size_t ToPathB = W.Code.size() - 1;
+  std::vector<size_t> ToDefault;
   // Path A: a value in 1..15.
   W.put({0x24, 0x0f, 0x84, 0xc0}); // and al, 0Fh; test al, al
   W.put({0x0f, 0x84});             // je default
-  const size_t AZero = W.u32(0);
+  ToDefault.push_back(W.u32(0));
   W.put({0x3c, 0x20, 0x0f, 0x87}); // cmp al, 20h; ja default
-  const size_t AAbove = W.u32(0);
+  ToDefault.push_back(W.u32(0));
   W.put({0xeb, 0x00}); // jmp dispatch
   const size_t AToDispatch = W.Code.size() - 1;
   // Path B: exactly 20h, or any byte.
   W.rel8(ToPathB, W.Code.size());
-  size_t BNotEqual = 0;
   if (S != Shape::UnboundedPath) {
     W.put({0x24, 0x3f, 0x3c, 0x20, 0x0f, 0x85}); // and al, 3Fh; cmp al, 20h
-    BNotEqual = W.u32(0);                        // jne default
+    ToDefault.push_back(W.u32(0));               // jne default
   }
-  const size_t Dispatch = W.Code.size();
-  W.rel8(AToDispatch, Dispatch);
+  W.rel8(AToDispatch, W.Code.size());
   W.put({0x0f, 0xb6, 0xc0}); // movzx eax, al
   size_t IndexRVA = 0;
   if (S != Shape::JoinedSingleLevel) {
@@ -133,16 +153,23 @@ Fixture makeFixture(Shape S) {
     Cases.push_back(Entry + W.Code.size());
     W.put({0xb8}); // mov eax, case + 1
     W.u32(Case + 1);
-    W.put({0x48, 0x83, 0xc4, 0x28}); // add rsp, 28h
-    W.put({0xc3});                   // retn
+    GiveBack();
+    W.put({0xc3}); // retn
   }
   const size_t Default = W.Code.size();
-  W.rel32(AZero, Default);
-  W.rel32(AAbove, Default);
-  if (BNotEqual)
-    W.rel32(BNotEqual, Default);
-  W.put({0x31, 0xc0, 0x48, 0x83, 0xc4, 0x28, 0xc3}); // xor eax, eax; ...
+  for (const size_t Jump : ToDefault)
+    W.rel32(Jump, Default);
+  W.put({0x31, 0xc0}); // xor eax, eax
+  GiveBack();
+  if (Probed)
+    W.put({0x41, 0xff, 0x60, 0x08}); // jmp qword ptr [r8+8]
+  else
+    W.put({0xc3}); // retn
   const size_t CodeEnd = W.Code.size();
+  if (Probed) {
+    W.rel32(ToProbe, CodeEnd);
+    W.put({0xc3}); // the probe
+  }
   while (W.Code.size() % 4)
     W.put({0xcc});
   const size_t Table = W.Code.size();
@@ -179,11 +206,17 @@ Fixture makeFixture(Shape S) {
   Image.Symbols.push_back(Symbol::makeFunc(Entry, CodeEnd));
   Image.Symbols.front().Name = "joined_two_level_fixture";
   Image.KnownCodeRanges.emplace_back(Entry, Entry + CodeEnd);
+  if (Probed) {
+    Image.Symbols.push_back(Symbol::makeFunc(Entry + CodeEnd, 1));
+    Image.Symbols.back().Name = "__chkstk";
+    Image.Symbols.back().Origin = NameOrigin::Stated;
+  }
   ExceptionFunction Unwind;
   Unwind.CodeRange = {Entry, Entry + CodeEnd};
   Unwind.Kind = RuntimeFunctionKind::Primary;
   Unwind.Encoding = ExceptionEncoding::X64UnwindV1;
   Unwind.UnwindVersion = 1;
+  Unwind.PrologueSize = PrologueSize;
   Unwind.ParseStatus = ExceptionParseStatus::Complete;
   Image.ExceptionMetadata.Functions.push_back(std::move(Unwind));
   Image.ExceptionMetadata.rebuildIndex();
@@ -200,17 +233,20 @@ LowFunc recover(const Fixture &F) {
 }
 
 TEST(COFFJoinedTwoLevel, SeparatelyGuardedIndexBoundsByItsLastValue) {
-  const Fixture F = makeFixture(Shape::JoinedTwoLevel);
-  const LowFunc Low = recover(F);
-  ASSERT_EQ(Low.JumpTables.size(), 1u);
-  const JumpTable &Table = Low.JumpTables.front();
-  EXPECT_FALSE(Table.AnalysisOnly);
-  EXPECT_EQ(Table.InsnAddr, F.Branch);
-  // One target per index coordinate up to the last one a path reaches.
-  ASSERT_EQ(Table.Targets.size(), IndexEntries);
-  for (unsigned Index = 0; Index < IndexEntries; ++Index)
-    EXPECT_EQ(Table.Targets[Index], F.Cases[caseOf(Index)]) << Index;
-  EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+  for (const Shape S : {Shape::JoinedTwoLevel, Shape::ProbedFrame}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    const Fixture F = makeFixture(S);
+    const LowFunc Low = recover(F);
+    ASSERT_EQ(Low.JumpTables.size(), 1u);
+    const JumpTable &Table = Low.JumpTables.front();
+    EXPECT_FALSE(Table.AnalysisOnly);
+    EXPECT_EQ(Table.InsnAddr, F.Branch);
+    // One target per index coordinate up to the last one a path reaches.
+    ASSERT_EQ(Table.Targets.size(), IndexEntries);
+    for (unsigned Index = 0; Index < IndexEntries; ++Index)
+      EXPECT_EQ(Table.Targets[Index], F.Cases[caseOf(Index)]) << Index;
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+  }
 }
 
 TEST(COFFJoinedTwoLevel, AnUnboundedPathOrSingleLevelTableStaysUnresolved) {

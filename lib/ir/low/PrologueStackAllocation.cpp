@@ -14,30 +14,87 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <utility>
 
 namespace neverd {
 
-void canonicalizePrologueStackAllocation(const BinaryImage &Image,
-                                         LowFunc &Function) {
+namespace {
+
+/// The blocks a prologue that ends at \p End runs through.  A check of an
+/// argument may leave the function before its frame is made; the code after
+/// the check belongs to the prologue where nothing else enters it.
+std::vector<LowBlock *> prologueBlocks(LowFunc &Function, va_t End) {
+  std::vector<LowBlock *> Path{&Function.Blocks.front()};
+  while (Path.back()->EndAddr < End) {
+    const LowBlock &Last = *Path.back();
+    const auto Next = std::find_if(
+        Function.Blocks.begin(), Function.Blocks.end(),
+        [&](const auto &B) { return B.StartAddr == Last.EndAddr; });
+    if (Next == Function.Blocks.end() || Next->Preds.size() != 1 ||
+        Next->Preds.front() != Last.Id || !Next->ExceptionalPreds.empty() ||
+        Next->EndAddr <= Next->StartAddr)
+      break;
+    Path.push_back(&*Next);
+  }
+  return Path;
+}
+
+/// Whether the prologue goes on in the instruction after this one.
+bool prologueRunsOn(const LowInstructionBoundary &Boundary) {
+  const auto Is = [&](LowInstructionControlFlag Flag) {
+    return hasLowInstructionControlFlag(Boundary.ControlFlags, Flag);
+  };
+  switch (Boundary.Control) {
+  case LowInstructionControl::None:
+  case LowInstructionControl::Call:
+    return !Is(LowInstructionControlFlag::InstructionGuard);
+  case LowInstructionControl::Branch:
+    return Is(LowInstructionControlFlag::Conditional) &&
+           !Is(LowInstructionControlFlag::Indirect) &&
+           !Is(LowInstructionControlFlag::InstructionGuard);
+  default:
+    return false;
+  }
+}
+
+} // namespace
+
+std::vector<LowOp> canonicalizePrologueStackAllocation(const BinaryImage &Image,
+                                                       LowFunc &Function) {
   if (Image.Arch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
       !Function.ExceptionMetadata || Function.Blocks.empty() ||
       Function.Blocks.front().StartAddr != Function.Entry)
-    return;
+    return {};
   const uint64_t Size = Function.ExceptionMetadata->PrologueSize;
   if (!Size || Size > InvalidVA - Function.Entry)
-    return;
+    return {};
   const va_t End = Function.Entry + Size;
-  LowBlock &Block = Function.Blocks.front();
-  if (auto Error = validateLowInstructionBoundaries(
-          Block, LowInstructionBoundaryRequirement::Required)) {
-    llvm::consumeError(std::move(Error));
-    return;
-  }
+  const std::vector<LowBlock *> Path = prologueBlocks(Function, End);
   const TargetRegInfo &TRI = getTargetRegInfo(Image.Arch);
   const NdVar SP = NdVar::reg(TRI.StackPointer, TRI.PointerSize);
+  const auto Allocates = [&](const LowOp &Op) {
+    return Op.Opcode == NdOp::INT_SUB && Op.Output == SP && Op.NumInputs == 2 &&
+           Op.Inputs[0] == SP && Op.Inputs[1].Size == SP.Size &&
+           !Op.Inputs[1].isConst();
+  };
+  // Most prologues allocate a constant already.
+  if (std::none_of(Path.begin(), Path.end(), [&](const LowBlock *Block) {
+        const auto Found = std::find_if(
+            Block->Ops.begin(), Block->Ops.end(),
+            [&](const LowOp &Op) { return Op.Addr >= End || Allocates(Op); });
+        return Found != Block->Ops.end() && Found->Addr < End;
+      }))
+    return {};
+  for (const LowBlock *Block : Path)
+    if (auto Error = validateLowInstructionBoundaries(
+            *Block, LowInstructionBoundaryRequirement::Required)) {
+      llvm::consumeError(std::move(Error));
+      return {};
+    }
+  std::vector<LowOp> Changed;
   std::map<uint64_t, uint8_t> Registers;
   std::map<uint64_t, std::pair<uint16_t, uint64_t>> Temporaries;
   auto ValueOf = [&](const NdVar &V) -> std::optional<uint64_t> {
@@ -67,15 +124,14 @@ void canonicalizePrologueStackAllocation(const BinaryImage &Image,
     }
     return Bits;
   };
-  for (const auto &Boundary : Block.InstructionBoundaries) {
+  // Reads one instruction, and says whether the prologue goes on after it.
+  const auto Read = [&](LowBlock &Block,
+                        const LowInstructionBoundary &Boundary) {
     if (Boundary.Address >= End || Boundary.Size > End - Boundary.Address ||
         (Boundary.Address != Function.Entry &&
          Function.ModuleAnalysisRoots.count(Boundary.Address)) ||
-        (Boundary.Control != LowInstructionControl::None &&
-         Boundary.Control != LowInstructionControl::Call) ||
-        hasLowInstructionControlFlag(
-            Boundary.ControlFlags, LowInstructionControlFlag::InstructionGuard))
-      break;
+        !prologueRunsOn(Boundary))
+      return false;
     Temporaries.clear();
     for (size_t I = Boundary.FirstOp; I < Boundary.FirstOp + Boundary.OpCount;
          ++I) {
@@ -100,11 +156,11 @@ void canonicalizePrologueStackAllocation(const BinaryImage &Image,
         Registers.clear();
         Temporaries.clear();
       }
-      if (Op.Opcode == NdOp::INT_SUB && Op.Output == SP && Op.NumInputs == 2 &&
-          Op.Inputs[0] == SP && Op.Inputs[1].Size == SP.Size &&
-          !Op.Inputs[1].isConst())
-        if (const auto Bytes = ValueOf(Op.Inputs[1]))
+      if (Allocates(Op))
+        if (const auto Bytes = ValueOf(Op.Inputs[1])) {
           Op.Inputs[1] = NdVar::scalar(*Bytes, SP.Size);
+          Changed.push_back(Op);
+        }
       const auto Value = lowScalarConstantResult(Op, ValueOf);
       const NdVar &Output = Op.Output;
       if (Output.isTemp()) {
@@ -124,7 +180,13 @@ void canonicalizePrologueStackAllocation(const BinaryImage &Image,
             Registers.erase(Output.Offset + Byte);
       }
     }
-  }
+    return true;
+  };
+  for (LowBlock *Block : Path)
+    for (const auto &Boundary : Block->InstructionBoundaries)
+      if (!Read(*Block, Boundary))
+        return Changed;
+  return Changed;
 }
 
 } // namespace neverd

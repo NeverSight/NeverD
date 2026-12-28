@@ -1502,6 +1502,15 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   Func.CalleePopBytes = Dec.getX86RetPopBytes();
 
   rebuildBlocks(Func);
+  // A frame a page probe allocates has a constant size, too.  The records take
+  // it as well: the proofs below read them, and each later graph is made of
+  // them.
+  for (const LowOp &Allocation : canonicalizePrologueStackAllocation(Img, Func))
+    if (const auto It = Insns.find(Allocation.Addr); It != Insns.end())
+      for (LowOp &Op : It->second.Ops)
+        if (Op.Seq == Allocation.Seq && Op.Opcode == Allocation.Opcode &&
+            Op.Output == Allocation.Output)
+          Op = Allocation;
 
   size_t ScalarBranchWork = limits::kMaxScalarBranchEvidenceWork;
   size_t ComputedBranchWork = limits::kMaxComputedBranchEvidenceWork;

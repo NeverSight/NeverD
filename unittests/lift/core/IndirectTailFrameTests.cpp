@@ -16,6 +16,7 @@
 #include "llvm/Support/Error.h"
 
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 
 namespace {
@@ -85,6 +86,91 @@ TEST_F(X64IndirectTailFrame, RestoredStackPointerKeepsTheTailCall) {
     EXPECT_FALSE(hasOpcode(Low, neverd::NdOp::INDIR_BR));
     EXPECT_TRUE(hasOpcode(Low, neverd::NdOp::INDIR_CALL));
     EXPECT_TRUE(hasOpcode(Low, neverd::NdOp::RETURN));
+  }
+}
+
+// MSVC allocates a frame past the guard page with `mov eax, 56; call
+// __chkstk; sub rsp, rax`, also where the function then only jumps on.  The
+// probe keeps EAX, so the frame has a constant size and is given back before
+// the jump.  Any other callee may return what it likes in RAX.
+TEST(X64ProbedTailFrame, AFrameThroughThePageProbeIsGivenBackToo) {
+  enum class Way {
+    Probed,    // as above
+    LeftEarly, // test rcx, rcx; je past the jump: leaves before the frame
+    EnteredIn, // test rcx, rcx; je the call: RAX is unknown there
+    Ordinary,  // another callee
+  };
+  for (const Way How :
+       {Way::Probed, Way::LeftEarly, Way::EnteredIn, Way::Ordinary}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    constexpr neverd::va_t Entry = 0x140001000;
+    constexpr size_t Callee = 0x30;
+    std::vector<uint8_t> Code;
+    const auto Put = [&](std::initializer_list<uint8_t> Bytes) {
+      Code.insert(Code.end(), Bytes);
+    };
+    const bool Checks = How == Way::LeftEarly || How == Way::EnteredIn;
+    if (Checks) // test rcx, rcx; je
+      Put({0x48, 0x85, 0xc9, 0x74, 0});
+    const size_t Checked = Code.size();
+    Put({0xb8, 0x38, 0x00, 0x00, 0x00}); // mov eax, 56
+    if (How == Way::EnteredIn)
+      Code[Checked - 1] = static_cast<uint8_t>(Code.size() - Checked);
+    Put({0xe8, static_cast<uint8_t>(Callee - Code.size() - 5), 0, 0, 0});
+    Put({0x48, 0x2b, 0xe0}); // sub rsp, rax
+    const size_t PrologueSize = Code.size();
+    Put({0x4c, 0x8b, 0x51, 0x08}); // mov r10, [rcx+8]
+    Put({0x48, 0x83, 0xc4, 0x38}); // add rsp, 56
+    Put({0x41, 0xff, 0x62, 0x08}); // jmp [r10+8]
+    if (How == Way::LeftEarly) {
+      Code[Checked - 1] = static_cast<uint8_t>(Code.size() - Checked);
+      Put({0xc3});
+    }
+    const size_t CodeSize = Code.size();
+    Code.resize(Callee, 0xcc);
+    Code.push_back(0xc3);
+
+    neverd::BinaryImage Image;
+    Image.Arch = neverd::Arch::X64;
+    Image.Bits = neverd::Bitness::Bits64;
+    Image.Format = neverd::BinaryFormat::COFF;
+    Image.Base = 0x140000000;
+    Image.Entry = Entry;
+    neverd::Segment Text;
+    Text.Name = ".text";
+    Text.VA = Entry;
+    Text.Size = Text.FileSz = Code.size();
+    Text.Flags =
+        neverd::SegmentFlags::Readable | neverd::SegmentFlags::Executable;
+    Text.Data = Code;
+    Image.Segments.push_back(Text);
+    neverd::Section Section;
+    Section.Name = Text.Name;
+    Section.VA = Text.VA;
+    Section.Size = Text.Size;
+    Section.Flags = Text.Flags;
+    Image.Sections.push_back(Section);
+    Image.Symbols.push_back(neverd::Symbol::makeFunc(Entry, CodeSize));
+    Image.Symbols.back().Name = "jumps_on";
+    Image.Symbols.push_back(neverd::Symbol::makeFunc(Entry + Callee, 1));
+    Image.Symbols.back().Name =
+        How == Way::Ordinary ? "ordinary_callee" : "__chkstk";
+    Image.Symbols.back().Origin = neverd::NameOrigin::Stated;
+    neverd::ExceptionFunction Unwind;
+    Unwind.CodeRange = {Entry, Entry + CodeSize};
+    Unwind.Kind = neverd::RuntimeFunctionKind::Primary;
+    Unwind.Encoding = neverd::ExceptionEncoding::X64UnwindV1;
+    Unwind.UnwindVersion = 1;
+    Unwind.PrologueSize = PrologueSize;
+    Unwind.ParseStatus = neverd::ExceptionParseStatus::Complete;
+    Image.ExceptionMetadata.Functions.push_back(Unwind);
+    Image.ExceptionMetadata.rebuildIndex();
+
+    const auto Low = build(Image, "jumps_on");
+    const bool Proven = How == Way::Probed || How == Way::LeftEarly;
+    EXPECT_EQ(hasOpcode(Low, neverd::NdOp::INDIR_BR), !Proven);
+    EXPECT_EQ(hasOpcode(Low, neverd::NdOp::INDIR_CALL), Proven);
+    EXPECT_EQ(hasOpcode(Low, neverd::NdOp::RETURN), Proven);
   }
 }
 
