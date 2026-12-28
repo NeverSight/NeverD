@@ -202,7 +202,9 @@ int runPlain(const PlainArguments &Plain) {
 
 bool readsPlainly(int Argc, char *const Argv[]) {
   const auto Plain = plainArguments(Argc, Argv);
-  return Plain && !std::getenv("NEVERD_NATIVE_PHASES") &&
+  // Without HOME the symbol cache is looked for in the user database, which
+  // the C library reads by libraries that a static program must not load.
+  return Plain && !std::getenv("NEVERD_NATIVE_PHASES") && std::getenv("HOME") &&
          isPlainImage(Plain->Input) &&
          !hasProject(std::filesystem::u8path(Plain->Input));
 }

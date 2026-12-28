@@ -236,14 +236,21 @@ if(NOT _neverd_cli STREQUAL "neverd")
   target_compile_definitions(${_neverd_cli} PRIVATE
     NEVERD_CLI_ENTRY="$<TARGET_FILE_NAME:neverd>")
   add_dependencies(neverd ${_neverd_cli})
-  # The component archives refer to each other, as in libneverd.
+  # The component archives refer to each other, as in libneverd. The one that
+  # takes its cryptography from a shared library is not among those the entry
+  # runs, which can then be linked without any.
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDStaticEntry.cmake")
   get_property(_neverd_component_libs GLOBAL PROPERTY NEVERD_COMPONENT_LIBS)
+  neverd_components_without_shared_libraries(_neverd_component_libs
+    ${_neverd_component_libs})
   target_link_libraries(neverd PRIVATE
     "-Wl,--start-group" ${_neverd_component_libs} "-Wl,--end-group")
-  # Of those archives the entry keeps what it runs, and with the C++ runtime
-  # inside it the dynamic linker looks up no name but the C library's.
+  # Of those archives the entry keeps what it runs.
   target_link_options(neverd PRIVATE "LINKER:--gc-sections")
-  if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  neverd_link_static_entry(neverd _neverd_static_entry)
+  # A dynamic one has the C++ runtime inside it all the same, so that the
+  # dynamic linker looks up no name but the C library's.
+  if(NOT _neverd_static_entry AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     include(CheckCXXSourceCompiles)
     set(CMAKE_REQUIRED_LINK_OPTIONS -static-libstdc++ -static-libgcc)
     check_cxx_source_compiles("

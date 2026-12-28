@@ -50,7 +50,9 @@ class LightEntry(unittest.TestCase):
 
     def run_program(self, program, *args, **options):
         options.setdefault("stdout", subprocess.PIPE)
-        environment = dict(os.environ, **options.pop("extra", {}))
+        environment = {name: value for name, value in os.environ.items()
+                       if name not in options.get("without", ())}
+        options.pop("without", None)
         ran = subprocess.run([str(ENTRY), *map(str, args)], executable=str(program),
                              cwd=self.root, env=environment, stderr=subprocess.PIPE,
                              timeout=60, **options)
@@ -67,13 +69,13 @@ class LightEntry(unittest.TestCase):
         self.assertEqual(results[1], results[0], args)
         return results[0]
 
-    def alone(self, *args):
+    def alone(self, *args, **options):
         """Whether the entry runs the arguments without the other program."""
         copy = self.root / "alone" / "neverd"
         if not copy.exists():
             copy.parent.mkdir()
             shutil.copy2(ENTRY, copy)
-        status, _, errors = self.run_program(copy, *args)
+        status, _, errors = self.run_program(copy, *args, **options)
         if b"cannot run" in errors:
             self.assertEqual(status, 1)
             self.assertIn(str(copy.with_name("neverd-cli")).encode(), errors)
@@ -145,6 +147,12 @@ class LightEntry(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(self.alone("fast-decompile", name))
                 self.assertNotEqual(self.both("fast-decompile", name)[0], 0)
+
+    def test_without_a_home_directory(self):
+        # The user database names it then, which a static program cannot read.
+        self.assertFalse(self.alone("fast-decompile", X64, without=("HOME",)))
+        self.assertEqual(self.both("fast-decompile", X64, without=("HOME",)),
+                         self.both("fast-decompile", X64))
 
     def test_input_with_a_project(self):
         name = "libc calls"

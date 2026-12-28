@@ -15301,6 +15301,18 @@ without it: it links the loaders, the debug information readers, function
 discovery and the fast route from their component libraries and has no
 session. Elsewhere `neverd` is the whole command line.
 
+With glibc on x86-64 the entry holds the C library as well
+(`cmake/NeverDStaticEntry.cmake`), so that no dynamic linker runs for it: the
+program relocates itself, and its first code (`entry/StaticEntry.cpp`) has the
+pages for that made at once. Such a program must not load a library, which
+would bring a C library of its own. It therefore reads nothing that the C
+library finds through its modules, such as the user database, and hands over a
+run without `HOME`. With `-DNEVERD_STATIC_ENTRY=OFF`, on a system that lacks
+an archive of one of its libraries, and where a dependency of the components it
+runs is a shared library, the entry is dynamic and has the C++ runtime inside
+it. `cmake/NeverDZstd.cmake` has LLVM take Zstandard as an archive for that; a
+build tree configured before keeps `LLVM_USE_STATIC_ZSTD` as it was.
+
 An input is plain when the arguments are `fast-decompile FILE` with at most
 `-o OUTPUT`, the file's first bytes are those of an ELF, PE or thin Mach-O
 image, and no project belongs to it. The entry decides that by reading and
