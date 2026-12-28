@@ -288,7 +288,11 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       const bool AddressLoad =
           !Call->getType()->isVoidTy() &&
           validateAArch64AddressMemoryCall(Architecture, *Call);
-      if (Call->isInlineAsm() && !Supervisor && !AddressLoad &&
+      // A locked addition or an exchange writes its result register with what
+      // memory held.
+      const bool LockedRead =
+          x86AtomicRmwCallPlan(Architecture, *Call).has_value();
+      if (Call->isInlineAsm() && !Supervisor && !AddressLoad && !LockedRead &&
           !isAArch64SystemRegisterRead(Architecture, *Call) &&
           !x86LinuxEntryRegister(Architecture, *Call))
         return false;

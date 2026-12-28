@@ -4909,6 +4909,41 @@ TEST(LLVMCIntrinsicSemantics, NativeAdditionKeepsDeadWritesAndUnalignedBytes) {
   checkNativeRmwMemory(NdOp::ATOMIC_ADD);
 }
 
+TEST(LLVMCIntrinsicSemantics, AFreezeKeepsWhatALockedUpdateRead) {
+  if (llvm::Triple(llvm::sys::getDefaultTargetTriple()).getArch() !=
+      llvm::Triple::x86_64)
+    GTEST_SKIP() << "Native x64 memory operations require an x64 host";
+  for (const NdOp Opcode : {NdOp::ATOMIC_ADD, NdOp::ATOMIC_XCHG}) {
+    llvm::LLVMContext Context;
+    llvm::Module Module("frozen-rmw", Context);
+    Module.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> B(Context);
+    const auto Plan =
+        x86AtomicRmwPlan(Arch::X64, Opcode, 8, NdMemoryAddressSpace::Default);
+    ASSERT_TRUE(Plan);
+    auto *Type = llvm::FunctionType::get(B.getInt64Ty(),
+                                         {B.getPtrTy(), B.getInt64Ty()}, false);
+    auto *Fn = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                      "update", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Fn));
+    auto *Old = B.CreateCall(
+        llvm::InlineAsm::get(Type, Plan->assembly(), Plan->constraints(), true),
+        {Fn->getArg(0), Fn->getArg(1)});
+    B.CreateRet(B.CreateFreeze(B.CreateAdd(Old, B.getInt64(1))));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options));
+    Text += std::string("\nint main(void) {\n  uint64_t word = 40;\n"
+                        "  return update(&word, 2) != 41 || word != ") +
+            (Opcode == NdOp::ATOMIC_ADD ? "42" : "2") + ";\n}\n";
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndCheck(Text, false, {}, Level, true);
+  }
+}
+
 static void checkNativeRmwContract(NdOp Opcode) {
   for (bool Live : {false, true})
     for (unsigned Mutation = 0; Mutation < 10; ++Mutation) {
