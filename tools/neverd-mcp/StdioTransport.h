@@ -34,7 +34,9 @@ using Sink = std::function<bool(std::string_view Line)>;
 /// cancellations of waiting ones, while this thread answers them in order;
 /// between requests it runs the backend's idle analysis.  Returns 0, or 1 when
 /// the output closed first.
-int serve(Server &Service, Backend &Session, Source Read, Sink Write);
+/// An optional process-owned purge runs off the queue lock once per idle spell.
+int serve(Server &Service, Backend &Session, Source Read, Sink Write,
+          void (*IdlePurge)() = nullptr);
 
 } // namespace neverd::binmcp
 

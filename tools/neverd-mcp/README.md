@@ -94,7 +94,9 @@ If local sockets are unavailable, use `--no-share`. Workbench attachments
 never participate. Assuming new ARM/Thumb modes moves just that client to a
 private engine; other clients keep their own decoding choices.
 
-The shared engine exits when its last frontend disconnects or after **five minutes**
+After a quiet second the engine host and stdio process each ask their own
+allocator to return unused pages once. The loaded image and live caches remain
+available. The shared engine exits when its last frontend disconnects or after **five minutes**
 without file queries. It never applies this idle limit to running analysis.
 Override the interval with `--engine-idle-seconds N` (1–86400). A connected
 frontend still answers pings, lists tools and serves cached snapshots.

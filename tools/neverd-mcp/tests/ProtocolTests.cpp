@@ -1852,6 +1852,35 @@ MCP_TEST(IdleAnalysisRunsWhileNoRequestWaits) {
           "the ping is answered");
 }
 
+MCP_TEST(PurgeOncePerIdleSpellAndResume) {
+  FakeBackend Session;
+  Server Service(Session);
+  static std::atomic<unsigned> Purges;
+  Purges = 0;
+  std::string Output;
+  const auto Status = serve(
+      Service, Session,
+      [Calls = 0](char *Into, std::size_t Size) mutable -> std::size_t {
+        if (Calls++ != 0)
+          return 0;
+        for (int I = 0; I < 500 && !Purges.load(); ++I)
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::this_thread::sleep_for(std::chrono::milliseconds(
+            neverd::limits::mcp::kStdioIdlePurgeMilliseconds + 50));
+        const auto Ping = line(request("ping"));
+        std::copy_n(Ping.data(), std::min(Size, Ping.size()), Into);
+        return Ping.size();
+      },
+      [&](std::string_view Text) {
+        Output += Text;
+        return true;
+      },
+      [] { ++Purges; });
+  require(Status == 0 && Purges == 1, "idle purge does not repeat on a timer");
+  require(transport::parseJson(Output.substr(0, Output.find('\n')))["id"] == 1,
+          "accept requests after purging");
+}
+
 MCP_TEST(AnAnsweredIdMayBeSentAgain) {
   FakeBackend Session;
   Server Service(Session);

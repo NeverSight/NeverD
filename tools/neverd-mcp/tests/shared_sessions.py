@@ -133,6 +133,26 @@ def concurrent_reads(server, path):
         assert not mixed[2]["isError"] and mixed[3]["isError"]
         metadata, batches = wave([{}] * 22, "project_metadata")
         assert sum(batches) == 22 and all(not r["isError"] for r in metadata)
+        # Also verify the implicit first page independently of dispatch counts.
+        page = clients[0].request(
+            "tools/call", name="read_decompilation", arguments=dict(full, limit=1)
+        )
+        assert not page["isError"], page
+        text = page["content"][0]["text"]
+        header, body = text.split("\n", 1)
+        header = json.loads(header)
+        assert header.get("offset", 0) == header.get("prelude_lines", 0)
+        first_body = results[0]["content"][0]["text"].split("\n", 1)[1]
+        assert body == first_body.splitlines(True)[0]
+        # This trace belongs to the shared host, not a stdio frontend.
+        # Two quiet intervals with no intervening requests cause one purge.
+        time.sleep(2.25)
+        assert clients[0].call("project_metadata")["function_inventory"] == "discovered"
+        stack.close()
+        assert host.wait(timeout=10) == 0
+        trace = host.stderr.read().splitlines()
+        assert trace.count("neverd-mcp: idle purge") == 1, trace
+        assert trace[-1].startswith("neverd-mcp: requests="), trace
 
 
 def main(server):
