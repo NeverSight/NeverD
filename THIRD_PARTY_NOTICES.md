@@ -307,7 +307,7 @@ parameter attributes assigned to `swift_willThrow` by
 and description of each @comp.id record from richprint's
 [`comp_id.txt`](https://github.com/dishather/richprint/blob/d09bd12c40f7109a8512b2c65bd1de5ad58ab844/comp_id.txt)
 at revision `d09bd12c40f7109a8512b2c65bd1de5ad58ab844`.
-The table was updated on 2026-10-19 by
+The table was updated on 2026-12-27 by
 `scripts/generate_rich_comp_ids.py`'s deterministic record mapping.
 
 `lib/loader/COFF/RichHeader.cpp` decodes the Rich header as
