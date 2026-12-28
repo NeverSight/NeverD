@@ -7183,35 +7183,40 @@ private:
       const auto find = [&](const char *name) {
         return visibleItem(window->contentItem(), name);
       };
+      const auto middle = [](const QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+      };
+      const auto centerPixel = [&](const char *name) {
+        const auto frame = window->grabWindow();
+        const auto *item = find(name);
+        if (!item || item->size().isEmpty())
+          return QColor{};
+        const auto pixel =
+            (QPointF(middle(item)) * window->devicePixelRatio()).toPoint();
+        return frame.valid(pixel) ? frame.pixelColor(pixel) : QColor{};
+      };
       const auto clickImageControl = [&](const char *name) {
         QTRY_VERIFY(find(name) && find(name)->isEnabled());
-        auto *control = find(name);
-        QTest::mouseClick(
-            window, Qt::LeftButton, {},
-            control->mapToScene(control->boundingRect().center()).toPoint());
+        QTest::mouseClick(window, Qt::LeftButton, {}, middle(find(name)));
       };
+      // Decoding can enable the button while the strip is still zero pixels
+      // wide. Click the painted thumbnail, not its pre-layout position.
+      QTRY_COMPARE(centerPixel("imagePreview:0"), QColor(Qt::red));
       clickImageControl("imagePreview:0");
       QTRY_VERIFY(find("imageViewer"));
       // The popup must render the attachment, not just open a blank viewport.
       QTRY_VERIFY(find("imageFullPreview") &&
                   find("imageFullPreview")->property("ready").toBool());
+      QTRY_COMPARE(centerPixel("imageViewer"), QColor(Qt::red));
       const auto *viewport = find("imageViewer");
-      const auto center =
-          viewport->mapToScene(viewport->boundingRect().center()).toPoint();
-      const auto centerPixel = [&] {
-        const auto frame = window->grabWindow();
-        const auto pixel =
-            (QPointF(center) * window->devicePixelRatio()).toPoint();
-        return frame.valid(pixel) ? frame.pixelColor(pixel) : QColor{};
-      };
-      QTRY_COMPARE(centerPixel(), QColor(Qt::red));
+      const auto center = middle(viewport);
       QWheelEvent zoom(center, window->mapToGlobal(center), {}, {0, 120},
                        Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
       QCoreApplication::sendEvent(window, &zoom);
       QTRY_VERIFY(viewport->property("contentWidth").toReal() >
                   viewport->width());
       QVERIFY(waitForFrame(*window));
-      QCOMPARE(centerPixel(), QColor(Qt::red));
+      QCOMPARE(centerPixel("imageViewer"), QColor(Qt::red));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("imageViewer"));
 
