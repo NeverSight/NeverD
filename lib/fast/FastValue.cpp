@@ -1650,6 +1650,11 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
     break;
   case NdOp::FLOAT_INT2FLOAT:
   case NdOp::FLOAT_FLOAT2FLOAT:
+    // Widening keeps every value, so narrowing back gives what was widened.
+    if (Opcode == NdOp::FLOAT_FLOAT2FLOAT && Size < ASize &&
+        isOperation(A, NdOp::FLOAT_FLOAT2FLOAT) && Nodes[A].A != NoValue &&
+        Nodes[Nodes[A].A].Size == Size)
+      return Nodes[A].A;
     if (KA && Nodes[A].Aux == NotAddress)
       if (const std::optional<uint64_t> Bits =
               exactConversion(Opcode, *KA, ASize, Size))

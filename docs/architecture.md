@@ -20902,7 +20902,11 @@ variable argument list after the registers it names. So does one that stores
 them in order right below the stack arguments and takes the address of the
 first, as a convention that passes every variable argument in an integer
 register has it: what the function then reads of them it reads as variable
-arguments. The Windows x64 convention has no such pattern, and a variadic
+arguments. Where variable arguments use floating registers too
+(`RegisterModel::ListsUseFloatRegisters`), one that is passed all of those
+takes such a list as well, unless it computes with the last of them, or keeps
+it in a frame whose address it never takes: then it
+takes as many numbers. The Windows x64 convention has no such pattern, and a variadic
 function of a PE image is shown taking all four argument registers. Where nothing is known of
 a callee, the call lists the leading argument registers its block wrote and
 any register the block wrote that nothing read before the call. A call or a

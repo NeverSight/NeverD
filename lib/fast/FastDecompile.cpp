@@ -603,9 +603,17 @@ public:
   /// argument list: it stores the trailing integer argument cells in its
   /// frame, in order, never reads them back by address, and keeps the
   /// address of the arguments passed on the stack; or it reads every
-  /// floating argument cell. \p Named is then how many leading integer
-  /// argument cells it takes by name.
+  /// floating argument cell and does not compute with the last. \p Named is
+  /// then how many leading integer argument cells it takes by name.
   bool savesArguments(unsigned &Named) const;
+  /// Whether the last floating argument register brings the function a number
+  /// it uses. One with a variable argument list and one that keeps every
+  /// register for its callers only store the whole register in the frame.
+  bool computesWithLastFloat() const;
+  /// Whether the function takes the address of a place in its frame: stores
+  /// one, passes one on, counts from one what varies, or keeps one in a
+  /// register other than those that hold the frame.
+  bool pointsIntoFrame() const;
   /// Write the text after analyzeReturns, mapping it to the current walk.
   void print(llvm::StringRef Name, std::string &Text, FastFunctionText *Page,
              FastViewPages::ShortMap *Map);
@@ -2030,6 +2038,91 @@ bool Worker::assume(Value Destination) {
   return New;
 }
 
+bool Worker::computesWithLastFloat() const {
+  const llvm::ArrayRef<uint32_t> Cells =
+      llvm::ArrayRef(Registers.FloatArguments)
+          .take_front(Registers.positionalFloats());
+  const uint32_t Last = Cells.back();
+  // A vector register keeps a floating argument in the first of its cells.
+  const bool Vector = Cells.size() > 1 && Cells[Cells.size() - 2] + 1 != Last;
+  const auto CameIn = [&](Value V, uint32_t Cell) {
+    if (V == NoValue)
+      return false;
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Entry && N.A == Cell &&
+           !Flow.writtenOnEntry(N.B, Cell);
+  };
+  for (Value V = 1; V < Values.size(); ++V) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Operation && N.Kind != ValueKind::Piece)
+      continue;
+    // The register as a whole, of which only a store is looked at.
+    if (Vector && N.Kind == ValueKind::Operation && N.Opcode == NdOp::CONCAT &&
+        CameIn(N.B, Last) && CameIn(N.A, Last + 1))
+      continue;
+    if (CameIn(N.A, Last) || CameIn(N.B, Last) ||
+        (N.Kind == ValueKind::Operation && CameIn(N.C, Last)))
+      return true;
+  }
+  // A list keeps all of the register, of a vector register too. The frame
+  // holds the argument alone where a parameter has its place there; where a
+  // register is no wider, the code reads that place by its address, or takes
+  // no address of its frame, while the arguments of a list are reached by a
+  // pointer.
+  llvm::SmallVector<std::pair<int64_t, int64_t>, 4> Kept;
+  bool Used = false;
+  const auto Use = [&](Value V) { Used |= CameIn(V, Last); };
+  for (const uint32_t Id : Graph.Order)
+    for (const Statement &S : Body.statements(Body.Blocks[Id]))
+      if (S.Kind == StatementKind::Store && S.Space == 0 && !Vector &&
+          Values.isStack(S.A) && CameIn(S.B, Last))
+        Kept.emplace_back(Values.stackOffset(S.A),
+                          Values.stackOffset(S.A) + S.Size);
+      else
+        Flow.forEachUse(Body, S, Use);
+  if (Used || Kept.empty())
+    return Used;
+  if (!pointsIntoFrame())
+    return true;
+  return llvm::any_of(Values.loads(), [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    if (N.Aux != 0 || !Values.isStack(N.A))
+      return false;
+    const int64_t At = Values.stackOffset(N.A);
+    return llvm::any_of(Kept, [&](const std::pair<int64_t, int64_t> &Place) {
+      return At < Place.second && At + int64_t(N.Size) > Place.first;
+    });
+  });
+}
+
+bool Worker::pointsIntoFrame() const {
+  const auto IsPlace = [&](Value V) {
+    return V != NoValue && Values.isStackRelative(V);
+  };
+  for (Value V = 1; V < Values.size(); ++V)
+    if (const ValueNode &N = Values.node(V);
+        N.Kind == ValueKind::Operation &&
+        (IsPlace(N.A) || IsPlace(N.B) || IsPlace(N.C)))
+      return true;
+  bool Points = false;
+  const auto Use = [&](Value V) { Points |= IsPlace(V); };
+  for (const uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (const Statement &S : Body.statements(B))
+      if (S.Kind != StatementKind::Store)
+        Flow.forEachUse(Body, S, Use);
+      // A frame that is linked to its caller's holds where that one starts.
+      else if (!(Registers.LinksFrames && Values.isStack(S.B) &&
+                 Values.stackOffset(S.B) == 0))
+        Use(S.B);
+    for (const CellValue &Out : Body.outs(B))
+      if (Out.Cell != Registers.StackPointer &&
+          Out.Cell != Registers.FramePointer && Flow.liveOut(Id, Out.Cell))
+        Use(Out.V);
+  }
+  return Points;
+}
+
 bool Worker::savesArguments(unsigned &Named) const {
   const llvm::ArrayRef<uint32_t> Cells = Registers.IntegerArguments;
   const unsigned Width = Cells.empty() ? 0 : Registers.cellBytes(Cells[0]);
@@ -2058,7 +2151,8 @@ bool Worker::savesArguments(unsigned &Named) const {
   };
   const bool SavesFloats =
       Registers.ListsUseFloatRegisters && Registers.positionalFloats() &&
-      Flow.parameters(Graph).Floats >= Registers.positionalFloats();
+      Flow.parameters(Graph).Floats >= Registers.positionalFloats() &&
+      !computesWithLastFloat();
   // Every list found below but by its floating cells goes on to the last
   // register the convention has: that one is stored whole into the frame,
   // which few functions do.
