@@ -48,6 +48,26 @@ std::optional<uint64_t> unrelocatedBytes(const BinaryImage &Image,
                                          bool AmongCode = false,
                                          bool Writable = false);
 
+/// The number the \p Bytes bytes at \p At of the object file \p Image hold,
+/// where the program only reads them: no relocation writes there, or one that
+/// the loader applied and that makes them the distance from there to code.
+/// Nothing for a linked image.
+std::optional<uint64_t> objectNumber(const BinaryImage &Image, va_t At,
+                                     unsigned Bytes);
+
+/// A word that code keeps among its instructions.
+struct CodeLiteral {
+  uint64_t Bits = 0;
+  /// Whether a relocation made it an address of the image.
+  bool IsAddress = false;
+};
+
+/// The \p Bytes bytes at \p At among the code of \p Image, where
+/// unrelocatedBytes() reads none: a relocation makes them an address of the
+/// image, or \p Image is an object file and its relocations leave them alone.
+std::optional<CodeLiteral> relocatedLiteral(const BinaryImage &Image, va_t At,
+                                            unsigned Bytes);
+
 /// The characters of the string at \p At of \p Image: printable ones up to a
 /// zero, at least four of them, in memory the image never changes. Of a string
 /// far longer than the text quotes, its start. Empty where no string is, and

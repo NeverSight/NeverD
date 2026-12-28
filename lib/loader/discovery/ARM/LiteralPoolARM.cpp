@@ -7,6 +7,7 @@
 #include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include <memory>
 #include <optional>
@@ -58,6 +59,49 @@ BinaryImage::readImmutableARMLiteral(va_t Addr, uint16_t Size) const {
   for (uint16_t I = 0; I < Size; ++I)
     Value |= static_cast<uint64_t>(Bytes[I]) << (8 * I);
   return Value;
+}
+
+std::optional<ARMAddressLiteral>
+readARMAddressLiteral(const BinaryImage &Img, va_t Place,
+                      const ExecutableCodeOwnerIndex *Owners) {
+  if (Img.Arch != Arch::ARM)
+    return std::nullopt;
+  const Segment *Pool = Img.getSegmentFor(Place);
+  if (!Pool || !Pool->isReadable() || Pool->isWritable())
+    return std::nullopt;
+  // The loader takes a pool for code or for data, by what the file says of it.
+  const auto Code = Img.CodeAddressRelocOperands.find(Place);
+  const auto Data = Img.DataAddressRelocOperands.find(Place);
+  const bool InCode = Code != Img.CodeAddressRelocOperands.end();
+  const bool InData = Data != Img.DataAddressRelocOperands.end();
+  ARMAddressLiteral Literal;
+  Literal.IsCode = InCode || Img.CodePtrRelocSlots.count(Place);
+  if (Literal.IsCode == (InData || Img.DataPtrRelocSlots.count(Place)))
+    return std::nullopt;
+  const uint8_t *Bytes = Img.readVA(Place, sizeof(uint32_t));
+  if (!Bytes)
+    return std::nullopt;
+  Literal.Word = static_cast<uint32_t>(
+      readPtr(Bytes, /*Is64=*/false, archLittleEndian(Img.Arch)));
+  // Bit 0 is set in the address of a Thumb function and not in its owner's.
+  const va_t Target =
+      Literal.IsCode ? normalizeCodeAddress(Literal.Word, Img.Arch, Img.Mode)
+                     : Literal.Word;
+  if (InCode || InData) {
+    const RelocatedAddressField &Field = InCode ? Code->second : Data->second;
+    if (Field.TargetVA != Literal.Word || Field.Width != sizeof(uint32_t) ||
+        Field.PCRelativeFromInstructionEnd)
+      return std::nullopt;
+    Literal.OwnerVA = Field.TargetOwnerVA;
+  } else if (const auto Stated = Img.DataPtrRelocTargetOwners.find(Place);
+             Stated != Img.DataPtrRelocTargetOwners.end()) {
+    Literal.OwnerVA = Stated->second;
+  } else {
+    Literal.OwnerVA = Img.layoutAddressOwner(Target);
+  }
+  if (!Img.relocatedTargetBelongsToOwner(Target, Literal.OwnerVA, Owners))
+    return std::nullopt;
+  return Literal;
 }
 
 } // namespace neverd

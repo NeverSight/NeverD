@@ -18,6 +18,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 
 #include "AArch64/UnsignedGuard.h"
+#include "InstructionConstants.h"
 #include "LowStackOffsets.h"
 #include "MachO/DarwinThreadLocalCalls.h"
 #include "PrologueStackAllocation.h"
@@ -3081,6 +3082,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       }
       classifyInsn(Rec);
       foldXtensaLiteralRead(Img, Rec);
+      if (!Replacement)
+        foldARMAddressLiterals(Img, Rec);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGetPcThunkCall(Img, Rec, Next);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
@@ -4690,20 +4693,12 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
   // the ADD base on every feasible incoming path.
   for (const auto &[Addr, Rec] : Insns) {
     (void)Addr;
-    std::vector<std::pair<NdVar, uint32_t>> Known;
-    auto knownValue = [&](const NdVar &Value) -> std::optional<uint32_t> {
-      if (Value.isConst())
-        return static_cast<uint32_t>(Value.Offset);
-      for (auto It = Known.rbegin(); It != Known.rend(); ++It)
-        if (It->first == Value)
-          return It->second;
-      return std::nullopt;
-    };
+    InstructionConstants Known;
     for (const LowOp &Op : Rec.Ops) {
       if (Op.Opcode == NdOp::LOAD) {
         const LowMemoryOperandView Memory = lowMemoryOperands(Op);
         if (Memory.Complete && Memory.Address) {
-          const std::optional<uint32_t> Slot = knownValue(*Memory.Address);
+          const std::optional<uint32_t> Slot = Known.of(*Memory.Address);
           const auto Applied = Slot ? Img.ARMRelativeLiteralFields.find(*Slot)
                                     : Img.ARMRelativeLiteralFields.end();
           const Segment *SlotSegment =
@@ -4759,22 +4754,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
         }
       }
 
-      std::optional<uint32_t> Result;
-      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
-        Result = knownValue(Op.Inputs[0]);
-      } else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2) {
-        const auto Left = knownValue(Op.Inputs[0]);
-        const auto Right = knownValue(Op.Inputs[1]);
-        if (Left && Right)
-          Result = static_cast<uint32_t>(*Left + *Right);
-      } else if (Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2) {
-        const auto Left = knownValue(Op.Inputs[0]);
-        const auto Right = knownValue(Op.Inputs[1]);
-        if (Left && Right)
-          Result = static_cast<uint32_t>(*Left - *Right);
-      }
-      if (Result && Op.Output.Size == 4)
-        Known.emplace_back(Op.Output, *Result);
+      Known.note(Op);
     }
   }
   if (Literals.empty())
@@ -4794,15 +4774,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
       (void)Addr;
       if (Rec.IsInstructionGuard)
         continue;
-      std::vector<std::pair<NdVar, uint32_t>> Known;
-      auto knownValue = [&](const NdVar &Value) -> std::optional<uint32_t> {
-        if (Value.isConst())
-          return static_cast<uint32_t>(Value.Offset);
-        for (auto It = Known.rbegin(); It != Known.rend(); ++It)
-          if (It->first == Value)
-            return It->second;
-        return std::nullopt;
-      };
+      InstructionConstants Known;
       for (const LowOp &Op : Rec.Ops) {
         if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
             (Op.Output.isReg() || Op.Output.isTemp()) && Op.Output.Size == 4 &&
@@ -4810,7 +4782,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
           const uint32_t PC = armreg::pcReadValue(Op.Addr, Rec.Mode);
           int PCSide = -1;
           for (int Side = 0; Side < 2; ++Side) {
-            const std::optional<uint32_t> Value = knownValue(Op.Inputs[Side]);
+            const std::optional<uint32_t> Value = Known.of(Op.Inputs[Side]);
             if (!Value || *Value != PC)
               continue;
             if (PCSide != -1) {
@@ -4872,22 +4844,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
           }
         }
 
-        std::optional<uint32_t> Result;
-        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
-          Result = knownValue(Op.Inputs[0]);
-        } else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2) {
-          const auto Left = knownValue(Op.Inputs[0]);
-          const auto Right = knownValue(Op.Inputs[1]);
-          if (Left && Right)
-            Result = static_cast<uint32_t>(*Left + *Right);
-        } else if (Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2) {
-          const auto Left = knownValue(Op.Inputs[0]);
-          const auto Right = knownValue(Op.Inputs[1]);
-          if (Left && Right)
-            Result = static_cast<uint32_t>(*Left - *Right);
-        }
-        if (Result && Op.Output.Size == 4)
-          Known.emplace_back(Op.Output, *Result);
+        Known.note(Op);
       }
     }
     if (Queries.empty())

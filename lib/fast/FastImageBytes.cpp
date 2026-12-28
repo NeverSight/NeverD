@@ -13,6 +13,7 @@
 #include "FastImageBytes.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
@@ -101,6 +102,35 @@ neverd::fast::unrelocatedBytes(const BinaryImage &Image,
   if (Near != RelocatedAt.end() && *Near < At + Bytes)
     return std::nullopt;
   return numberAt(Image, Seg->Data.data() + (At - Seg->VA), Bytes);
+}
+
+std::optional<uint64_t> neverd::fast::objectNumber(const BinaryImage &Image,
+                                                   va_t At, unsigned Bytes) {
+  if (!Image.IsRelocatable || Bytes == 0 || Bytes > sizeof(uint64_t) ||
+      !Image.readOnlyAfterRelocations(At, Bytes))
+    return std::nullopt;
+  const bool ToCode =
+      Bytes == sizeof(uint32_t) && Image.RelCodeRelocSlots.count(At);
+  const uint8_t *First = ToCode || Image.isUnrelocatedObjectField(At, Bytes)
+                             ? Image.readVA(At, Bytes)
+                             : nullptr;
+  return First ? std::optional<uint64_t>(numberAt(Image, First, Bytes))
+               : std::nullopt;
+}
+
+std::optional<neverd::fast::CodeLiteral>
+neverd::fast::relocatedLiteral(const BinaryImage &Image, va_t At,
+                               unsigned Bytes) {
+  const Segment *Seg = Image.getSegmentFor(At);
+  if (!Seg || !Seg->isExecutable())
+    return std::nullopt;
+  if (const std::optional<uint64_t> Number = objectNumber(Image, At, Bytes))
+    return CodeLiteral{*Number, /*IsAddress=*/false};
+  if (Bytes == sizeof(ARMAddressLiteral::Word))
+    if (const std::optional<ARMAddressLiteral> Address =
+            readARMAddressLiteral(Image, At))
+      return CodeLiteral{Address->Word, /*IsAddress=*/true};
+  return std::nullopt;
 }
 
 std::optional<uint64_t> neverd::fast::initialBytes(const BinaryImage &Image,

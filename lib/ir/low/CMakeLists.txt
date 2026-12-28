@@ -137,6 +137,7 @@ add_neverd_component_library(NeverDIRLow
   SPARC/CFGBuilderSPARCGetPc.cpp
   AVR/CFGBuilderAVRPairs.cpp
   Xtensa/CFGBuilderXtensaLiterals.cpp
+  ARM/CFGBuilderARMLiterals.cpp
   X86/CFGBuilderX86ConstantSlots.cpp
   MachO/DarwinThreadLocalCalls.cpp
   X86/CFGBuilderX86GuardDispatch.cpp

@@ -4698,6 +4698,109 @@ total:
   }
 }
 
+// The words an object file's code keeps for itself: a relocation makes one the
+// address of a string, a variable or a function, and one is a number.
+TEST_F(ELFARM32ModeTest, ARelocatedLiteralNamesWhatStandsThere) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM literal words require cross-target clang";
+  auto Image = loadAssembly(R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+.endm
+.macro routines state
+routine \state\()_greet
+  push {r4, lr}
+  ldr r0, 1f
+  bl say
+  adds r0, r0, #1
+  pop {r4, pc}
+.p2align 2
+1: .word .Lgreeting
+routine \state\()_count
+  ldr r2, 1f
+  ldr r1, 1f+4
+  ldr r3, [r2]
+  adds r3, r3, #1
+  str r3, [r2]
+  ldr r1, [r1]
+  adds r0, r0, r1
+  bx lr
+.p2align 2
+1: .word calls
+  .word total
+routine \state\()_each
+  push {r4, lr}
+  mov r1, r0
+  ldr r0, 1f
+  bl apply
+  adds r0, r0, #1
+  pop {r4, pc}
+.p2align 2
+1: .word thumb_count
+routine \state\()_number
+  ldr r0, 1f
+  bx lr
+.p2align 2
+1: .word 0x12345678
+.endm
+.arm
+routines arm
+.thumb
+routines thumb
+.section .rodata.str1.1,"aMS",%progbits,1
+.Lgreeting:
+  .asciz "hello there"
+.bss
+.p2align 2
+.globl calls
+calls:
+  .skip 4
+.globl total
+total:
+  .skip 4
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto Object = tmpFile("mode.o").string();
+  struct Route {
+    std::string Name;
+    std::vector<std::string> Arguments;
+    llvm::StringRef Greets;
+    llvm::StringRef Applies;
+  };
+  for (const Route &R :
+       std::vector<Route>{{"high.c",
+                           {"decompile", "--language=c"},
+                           "say(\"hello there\")",
+                           "apply(thumb_count, "},
+                          {"llvm.c",
+                           {"decompile", "--language=c", "--llvm"},
+                           "say((uint32_t)(void*)unk_",
+                           "apply((uint32_t)(void*)thumb_count, "},
+                          {"fast.txt",
+                           {"fast-decompile"},
+                           "say(\"hello there\")",
+                           "apply(&thumb_count, "}}) {
+    SCOPED_TRACE(R.Name);
+    const auto Output = tmpFile(R.Name);
+    std::vector<std::string> Arguments = R.Arguments;
+    Arguments.insert(Arguments.end(), {Object, "-o", Output.string()});
+    const auto Result = exec(ndBin(), Arguments);
+    ASSERT_TRUE(Result.ok()) << Result.err;
+    std::ifstream Input(Output);
+    const std::string Written(std::istreambuf_iterator<char>(Input), {});
+    const llvm::StringRef Text = Written;
+    // Once in ARM and once in Thumb code.
+    EXPECT_EQ(Text.count(R.Greets), 2u) << Written;
+    EXPECT_EQ(Text.count(R.Applies), 2u) << Written;
+    EXPECT_EQ(Text.count("return 0x12345678;"), 2u) << Written;
+  }
+}
+
 // A linked file without symbols says nowhere which bytes among its code are
 // data. What the code loads from there is what the file holds, as nothing
 // relocates it: a number, or the distance to a string. A number may be as

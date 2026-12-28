@@ -10,6 +10,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/IR/LLVMContext.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <atomic>
@@ -528,6 +529,61 @@ TEST(ExecutableCodeOwnerIndex, ArmLiteralsNeedNoMappingSymbols) {
   // Nor does a word last that the program may write.
   Image.Segments[0].Flags = Text.Flags | SegmentFlags::Writable;
   EXPECT_FALSE(Reads(0x140, 4));
+}
+
+// The word a relocation makes an address is that one for good, and what it
+// names has to lie in the image.
+TEST(ExecutableCodeOwnerIndex, ArmLiteralsThatAreAddressesNameTheirOwner) {
+  constexpr va_t Code = 0x100, Data = 0x200, Pool = 0x140;
+  const auto Make = [&](uint32_t Word) {
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Mode = InstructionMode::MixedARMThumb;
+    for (const va_t VA : {Code, Data}) {
+      Segment Seg;
+      Seg.VA = VA;
+      Seg.Size = 0x80;
+      Seg.Data.resize(0x80);
+      Seg.Flags = VA == Code ? SegmentFlags::Readable | SegmentFlags::Executable
+                             : SegmentFlags::Readable | SegmentFlags::Writable;
+      Image.Segments.push_back(Seg);
+      Image.addSection(VA == Code ? ".text" : ".data", VA, 0x80, Seg.Flags);
+    }
+    llvm::support::endian::write32le(
+        Image.Segments[0].Data.data() + (Pool - Code), Word);
+    return Image;
+  };
+
+  // A variable, and the end of all of them.
+  for (const uint32_t Word : {0x204u, 0x280u}) {
+    BinaryImage Image = Make(Word);
+    Image.DataPtrRelocSlots.insert(Pool);
+    Image.DataPtrRelocTargetOwners[Pool] = Data;
+    const auto Literal = readARMAddressLiteral(Image, Pool);
+    ASSERT_TRUE(Literal);
+    EXPECT_EQ(Literal->Word, Word);
+    EXPECT_EQ(Literal->OwnerVA, Data);
+    EXPECT_FALSE(Literal->IsCode);
+    // The loader calls it both only where the file contradicts itself.
+    Image.CodePtrRelocSlots.insert(Pool);
+    EXPECT_FALSE(readARMAddressLiteral(Image, Pool));
+  }
+
+  // A Thumb function, with the bit that says so.
+  BinaryImage Image = Make(0x121);
+  EXPECT_FALSE(readARMAddressLiteral(Image, Pool));
+  Image.CodePtrRelocSlots.insert(Pool);
+  const auto Literal = readARMAddressLiteral(Image, Pool);
+  ASSERT_TRUE(Literal);
+  EXPECT_EQ(Literal->Word, 0x121u);
+  EXPECT_EQ(Literal->OwnerVA, Code);
+  EXPECT_TRUE(Literal->IsCode);
+
+  // The program may write another address there.
+  Image.Segments[0].Flags = Image.Segments[1].Flags;
+  EXPECT_FALSE(readARMAddressLiteral(Image, Pool));
 }
 
 TEST(ExecutableCodeOwnerIndex, FunctionEndsKeepExactRawEntriesAndSmallestEnd) {

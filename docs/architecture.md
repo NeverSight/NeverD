@@ -15957,6 +15957,13 @@ that no island or code interval covers can hold a literal. An image may keep a
 relocation for every branch, and `indexARMRelocations` notes once where they
 all write, before discovery asks for the first literal.
 
+A relocation can make a literal an address, in an object file as in a linked
+image. `readARMAddressLiteral` reads such a word. It says which section the
+address belongs to, of which it may be the end, and whether code stands there.
+`CFGBuilder::foldARMAddressLiterals` lifts the load as that address, so both C
+routes and the LLVM emitter name the string, the variable or the function that
+the literal stands for. The fast route asks the same query.
+
 The CFG builder proves an ARM `PC + literal` sum at the exact ADD output that
 forms it (`add rD, pc, rT`, or the address of `ldr rD, [pc, rT]`), on every
 path that reaches it, for three kinds of literal: an applied `R_ARM_REL32`

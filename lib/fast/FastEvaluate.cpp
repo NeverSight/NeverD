@@ -1360,11 +1360,16 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
         return Values.constant(*Bits, Size, ValueGraph::IsAddress);
   // A constant the code keeps among its instructions.
   if (LiteralImage && Space == 0)
-    if (const std::optional<uint64_t> At = Values.asConstant(Address))
+    if (const std::optional<uint64_t> At = Values.asConstant(Address)) {
       if (const std::optional<uint64_t> Bits =
               unrelocatedBytes(*LiteralImage, LiteralRelocations, *At, Size,
                                /*AmongCode=*/true))
         return Values.constant(*Bits, Size);
+      if (const std::optional<CodeLiteral> Literal =
+              relocatedLiteral(*LiteralImage, *At, Size))
+        return Values.constant(Literal->Bits, Size,
+                               Literal->IsAddress ? ValueGraph::IsAddress : 0);
+    }
   return Values.load(Address, Order, Size, Space);
 }
 
