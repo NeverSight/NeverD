@@ -1374,6 +1374,11 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_session_set_analysis_cache_limit",
+    "int",
+    ["neverd_session_t", "size_t"],
+)
+_declare(
     "neverd_session_set_load_options",
     "int",
     ["neverd_session_t", "const char *"],
