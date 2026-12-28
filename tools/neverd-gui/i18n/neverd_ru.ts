@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>Инспектор объектов</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Перейти к строке или PC инструкции</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8621,6 +8625,18 @@ Target %1</source>
             <numerusform>%n совпадения</numerusform>
             <numerusform>%n совпадений</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Байт-код: текущая функция и видимые PC</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Исходный текст с видимыми номерами строк</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Исходный код: отображаемый текст</translation>
     </message>
 </context>
 <context>
@@ -16721,6 +16737,26 @@ Install with: %2</source><translation>Загруженный пакет: %1
     <message>
         <source>Instructions: %1</source>
         <translation>Инструкций: %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Введите номер строки от %1 до %2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>PC инструкции:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>По этому PC нет инструкции</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Строка в оригинале:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Строка исходного кода:</translation>
     </message>
 </context>
 <context>

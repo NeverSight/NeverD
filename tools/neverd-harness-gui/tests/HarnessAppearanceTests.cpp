@@ -4021,18 +4021,30 @@ private:
     QTRY_VERIFY(find("scriptFunction") && find("inspect_source") &&
                 !find("evidenceQuery"));
     QVERIFY(find("scriptFunction")->setProperty("text", "2"));
+    QVERIFY(find("scriptFilter") && find("scriptScope"));
+    QVERIFY(find("scriptScope")->setProperty("currentIndex", 1));
+    QVERIFY(find("scriptFilter")->setProperty("text", "square"));
     const auto scriptTab = window->property("sideIndex");
     QVERIFY(scriptTab != nativeTab);
     QVERIFY(QMetaObject::invokeMethod(window, "selectSide",
                                       Q_ARG(QVariant, nativeTab)));
     QTRY_COMPARE(picker->property("currentValue").toString(), binary);
-    QTRY_VERIFY(find("evidenceQuery") && !find("inspect_source"));
+    QTRY_VERIFY(find("evidenceQuery") && !find("inspect_source") &&
+                !find("scriptFilter"));
     QCOMPARE(find("evidenceQuery")->property("text").toString(), "main");
     QVERIFY(QMetaObject::invokeMethod(window, "selectSide",
                                       Q_ARG(QVariant, scriptTab)));
     QTRY_COMPARE(picker->property("currentValue").toString(), selected);
     QTRY_VERIFY(find("inspect_source") && find("scriptFunction"));
     QCOMPARE(find("scriptFunction")->property("text").toString(), "2");
+    QCOMPARE(find("scriptFilter")->property("text").toString(), "square");
+    QCOMPARE(find("scriptScope")->property("currentValue").toString(),
+             "source");
+    find("scriptFunction")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(find("scriptFilter")->hasActiveFocus());
+    QCOMPARE(find("scriptFilter")->property("selectedText").toString(),
+             "square");
     QCOMPARE(workspace.draft(), draft);
     QVERIFY(!workspace.running() && workspace.messages().isEmpty());
 
@@ -14080,10 +14092,16 @@ EvidenceView {
     QVERIFY(!find("evidenceQuery") && !find("inspect_instructions") &&
             !find("scriptComponent"));
     QVERIFY(function->setProperty("text", "37"));
+    QVERIFY(find("scriptFilter") && find("scriptScope"));
+    QVERIFY(find("scriptFilter")->setProperty("text", "view"));
+    QVERIFY(find("scriptScope")->setProperty("currentIndex", 1));
     rail->setProperty("moveWeb", true);
     QVERIFY(waitForFrame(window));
     QCOMPARE(objects->property("currentValue").toString(), "web");
     QCOMPARE(function->property("text").toString(), "37");
+    QCOMPARE(find("scriptFilter")->property("text").toString(), "view");
+    QCOMPARE(find("scriptScope")->property("currentValue").toString(),
+             "source");
     QVERIFY(QMetaObject::invokeMethod(find("inspect_source"), "click"));
     QCOMPARE(rail->property("target").toString(), "web");
     QCOMPARE(request(), (QJsonObject{{"function", 37}, {"view", "source"}}));
@@ -14151,6 +14169,349 @@ EvidenceView {
     rail->setProperty("verified", false);
     QTRY_VERIFY(!find("openEvidenceInGui"));
     QCOMPARE(function->property("text").toString(), "9");
+  }
+
+  void scriptSearchReadsTheExactSavedHit() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+EvidenceView {
+    id: rail
+    width: 312; height: 680
+    LayoutMirroring.enabled: appearance.rightToLeft
+    LayoutMirroring.childrenInherit: true
+    property string request
+    property string kind
+    property string object
+    property var tabs: ({})
+    property var saved: ({})
+    function switchDuringRead(id) {
+        backend.evidenceBusy = true
+        activateTab(tabs[id] || null)
+        if (tabs[id]) backend.evidence = saved[id]
+    }
+    // As in Main, publish the record before activating its tab.
+    function publish(snapshot) {
+        backend.evidenceBusy = false
+        saved[snapshot.id] = snapshot
+        tabs[snapshot.id] = {key: snapshot.id, objectId: snapshot.objectId, evidenceId: snapshot.id}
+        backend.openEvidence(snapshot.id, 0)
+    }
+    backend: QtObject {
+        property bool evidenceBusy: false
+        property bool reviewBusy: false
+        property var evidence: ({})
+        property var activeProject: ({objects: [
+            {id:"one", name:"Gallery.jar", scriptLanguage:"java"},
+            {id:"web", name:"Gallery.js", scriptLanguage:"web"}]})
+        function inspectObject(id, query, representation) {
+            rail.request = query; rail.kind = representation; rail.object = id
+        }
+        function openEvidence(id, offset) {
+            evidence = rail.saved[id]
+            rail.activateTab(rail.tabs[id])
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/EvidenceView.qml"))
+            .resolved(QUrl("ScriptSearchTest.qml")));
+    QQuickWindow window;
+    window.resize(312, 680);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *rail = qobject_cast<QQuickItem *>(root.get());
+    rail->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(waitForFrame(window));
+    const auto find = [&](const QString &name) {
+      return visibleItem(rail, name);
+    };
+    const auto click = [&](const QString &name) {
+      auto *item = find(name);
+      return item && item->isEnabled() &&
+             QMetaObject::invokeMethod(item, "click");
+    };
+    const auto request = [&] {
+      return QJsonDocument::fromJson(rail->property("request").toByteArray())
+          .object();
+    };
+    const auto publish = [&](const QString &id, QJsonObject arguments,
+                             QJsonObject body) {
+      const bool web = rail->property("object").toString() == "web";
+      body["language"] = web ? "web" : "java";
+      body["revision"] = "7";
+      if (!web)
+        body["component"] = 4;
+      const QJsonObject record{
+          {"id", id},
+          {"objectId", web ? "web" : "one"},
+          {"objectName", web ? "Gallery.js" : "Gallery.jar"},
+          {"createdAt", "2026-01-30T12:00:00Z"},
+          {"revision", "7"},
+          {"offset", 0},
+          {"nextOffset", -1},
+          {"complete", true},
+          {"successful", true},
+          {"representation",
+           arguments.contains("part") ? "script-list" : "script-read"},
+          {"arguments", arguments},
+          {"hasWorkbenchLocation", true},
+          {"hasDocumentLocation", true},
+          {"text", QString::fromUtf8(
+                       QJsonDocument(body).toJson(QJsonDocument::Compact))}};
+      QVERIFY(QMetaObject::invokeMethod(
+          rail, "publish", Q_ARG(QVariant, record.toVariantMap())));
+    };
+    auto *field = find("scriptFilter");
+    auto *scope = find("scriptScope");
+    auto *member = find("scriptComponent");
+    QVERIFY(field && scope && member && find("scriptSearch") &&
+            find("scriptFunction"));
+    QVERIFY(!find("scriptSearch")->isEnabled());
+    QCOMPARE(scope->property("count").toInt(), 4);
+    QVERIFY(member->setProperty("text", "4"));
+    QVERIFY(find("scriptFunction")->setProperty("text", "44"));
+    field->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(field->setProperty("text", "Paint"));
+    QVERIFY(rail->property("request").toString().isEmpty());
+    QTest::keyClick(&window, Qt::Key_Return);
+    QCOMPARE(request(),
+             (QJsonObject{{"part", "components"}, {"filter", "Paint"}}));
+    QVERIFY(scope->setProperty("currentIndex", 1));
+    QVERIFY(click("scriptSearch"));
+    QCOMPARE(request(), (QJsonObject{{"part", "functions"},
+                                     {"filter", "Paint"},
+                                     {"component", 4}}));
+    auto names = request();
+    publish(
+        "names", names,
+        {{"part", "functions"},
+         {"offset", 0},
+         {"next_offset", 1},
+         {"complete", false},
+         {"total", 2},
+         {"columns",
+          QJsonArray{"id", "name", "status", "source_lines", "instructions"}},
+         {"rows", QJsonArray{QJsonValue(QJsonArray{7, "paint", "ok", 3, 8})}}});
+    QTRY_VERIFY(find("scriptRow0") && !find("scriptMatch0"));
+    QVERIFY(click("scriptNext"));
+    names["offset"] = 1;
+    QCOMPARE(request(), names);
+    QVERIFY(scope->setProperty("currentIndex", 3));
+    QVERIFY(click("scriptSearch"));
+    const QJsonObject search{{"part", "matches"},
+                             {"view", "instructions"},
+                             {"filter", "Paint"},
+                             {"component", 4}};
+    QCOMPARE(request(), search);
+    QCOMPARE(rail->property("kind").toString(), "script-list");
+    QCOMPARE(rail->property("object").toString(), "one");
+
+    QJsonArray rows;
+    for (int i = 0; i < 26; ++i)
+      rows.append(QJsonArray{
+          7, "gallery.Brush.draw()", i + 42,
+          QString("%1  invokevirtual  gallery.Surface.paint<T>()").arg(i * 5)});
+    QJsonObject page{{"part", "matches"},
+                     {"view", "instructions"},
+                     {"offset", 0},
+                     {"next_offset", 26},
+                     {"complete", false},
+                     {"total", 31},
+                     {"columns", QJsonArray{"id", "name", "offset", "text"}},
+                     {"rows", rows}};
+    publish("matches", search, page);
+    QTRY_VERIFY(find("scriptMatch0") && find("nextReferences"));
+    auto *range = find("referenceRange");
+    QVERIFY(range && !find("referenceCount"));
+    QCOMPARE(range->property("text").toString(), "1–24 / 31");
+    QVERIFY(!find("scriptRow0") && !find("scriptNext") &&
+            !find("openEvidenceInGui"));
+    QCOMPARE(field->property("text").toString(), "Paint");
+    QCOMPARE(scope->property("currentValue").toString(), "instructions");
+    QVERIFY(find("scriptMatch0")
+                ->property("text")
+                .toString()
+                .contains("VM row 43"));
+    auto *excerpt = visibleItem(find("scriptMatch0"), "pickerTitle");
+    QVERIFY(excerpt);
+    QTRY_VERIFY(excerpt->property("text").toString().contains("paint"));
+    field->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_VERIFY(find("scriptMatch0")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_VERIFY(find("scriptMatch1")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(field->hasActiveFocus());
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    const auto prefs = appearance.preferences();
+    if (!captures.isEmpty()) {
+      for (const auto *theme :
+           {"dark", "light", "hc-dark", "hc-light", "system"}) {
+        auto values = prefs;
+        values["theme"] = theme;
+        QCOMPARE(appearance.save(values), QString{});
+        window.setColor(
+            appearance.chromeColor("Window", appearance.themeMode()));
+        QVERIFY(waitForFrame(window));
+        QVERIFY(window.grabWindow().save(captures + "/script-search-" + theme +
+                                         ".png"));
+      }
+    }
+    auto large = prefs;
+    large["language"] = "ar";
+    large["interfacePx"] = 22;
+    QCOMPARE(appearance.save(large), QString{});
+    engine.retranslate();
+    window.resize(280, 680);
+    rail->setWidth(280);
+    QVERIFY(waitForFrame(window));
+    QVERIFY(scope->mapToItem(field, QPointF()).y() >= field->height());
+    QVERIFY(field->mapToItem(rail, QPointF()).x() >
+            find("scriptSearch")->mapToItem(rail, QPointF()).x());
+    QCOMPARE(scope->property("currentValue").toString(), "instructions");
+    auto *title = find("scriptMatchTitle0");
+    QVERIFY(title && title->width() > rail->width() / 2);
+    if (!captures.isEmpty()) {
+      window.setColor(appearance.chromeColor("Window", appearance.themeMode()));
+      QVERIFY(waitForFrame(window));
+      QVERIFY(window.grabWindow().save(captures + "/script-search-rtl.png"));
+    }
+    QCOMPARE(appearance.save(prefs), QString{});
+    engine.retranslate();
+    window.resize(312, 680);
+    rail->setWidth(312);
+    QVERIFY(waitForFrame(window));
+
+    // Wheel scrolling can hide the query without moving focus. Another
+    // Find command must bring the edit and its scope back into view.
+    auto *form = find("evidencePage");
+    QVERIFY(form);
+    auto *viewport = form->property("contentItem").value<QQuickItem *>();
+    QVERIFY(viewport);
+    QVERIFY(QMetaObject::invokeMethod(rail, "findInDocument"));
+    QTRY_VERIFY(field->hasActiveFocus());
+    QVERIFY(waitForFrame(window));
+    viewport->setProperty("contentY",
+                          viewport->property("contentHeight").toReal() -
+                              viewport->height());
+    QVERIFY(field->mapToItem(form, QPointF()).y() < 0);
+    QVERIFY(field->hasActiveFocus());
+    QVERIFY(QMetaObject::invokeMethod(rail, "findInDocument"));
+    QTRY_VERIFY(field->mapToItem(form, QPointF()).y() >= 0);
+    QCOMPARE(field->property("selectedText").toString(), "Paint");
+
+    // A draft changes neither saved paging nor the read target. Returning
+    // from the body restores both the local page and that unfinished draft.
+    QVERIFY(click("nextReferences"));
+    QTRY_VERIFY(find("scriptNext") && find("scriptMatch0"));
+    QCOMPARE(range->property("text").toString(), "25–26 / 31");
+    // Moving through already saved rows crosses the local page boundary
+    // without submitting a new search or reading the next worker page.
+    find("scriptMatch0")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Up);
+    QTRY_VERIFY(find("scriptMatch23") &&
+                find("scriptMatch23")->hasActiveFocus());
+    QVERIFY(!find("scriptNext"));
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_VERIFY(find("scriptNext") && find("scriptMatch0") &&
+                find("scriptMatch0")->hasActiveFocus());
+    QCOMPARE(request(), search);
+    QVERIFY(member->setProperty("text", "9"));
+    QVERIFY(field->setProperty("text", "unfinished"));
+    QVERIFY(scope->setProperty("currentIndex", 0));
+    QVERIFY(click("scriptNext"));
+    auto next = search;
+    next["offset"] = 26;
+    QCOMPARE(request(), next);
+    const QJsonObject read{{"view", "instructions"},
+                           {"component", 4},
+                           {"function", 7},
+                           {"offset", 66}};
+    // Stay here, visit a different saved record, or leave evidence for
+    // Files while the same worker request is in flight.
+    for (const auto &other : QStringList{"", "names", "files"}) {
+      find("scriptMatch0")->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(&window, Qt::Key_Return);
+      QCOMPARE(request(), read);
+      QCOMPARE(rail->property("kind").toString(), "script-read");
+      if (!other.isEmpty())
+        QVERIFY(QMetaObject::invokeMethod(rail, "switchDuringRead",
+                                          Q_ARG(QVariant, other)));
+      publish("body" + other, read,
+              {{"view", "instructions"},
+               {"function", 7},
+               {"offset", 66},
+               {"name", "draw"},
+               {"text", "120 invokevirtual paint"},
+               {"complete", true}});
+      QTRY_VERIFY(find("scriptBack") && find("openEvidenceInGui"));
+      QVERIFY(!find("proposeRename") && !find("scriptMatch0"));
+      QCOMPARE(field->property("text").toString(), "Paint");
+      QCOMPARE(member->property("text").toString(), "4");
+      QCOMPARE(find("scriptFunction")->property("text").toString(), "7");
+      QVERIFY(click("scriptBack"));
+      QTRY_VERIFY(find("scriptMatch0") && find("scriptNext"));
+      QVERIFY(find("scriptMatch0")
+                  ->property("text")
+                  .toString()
+                  .contains("VM row 67"));
+      QCOMPARE(field->property("text").toString(), "unfinished");
+      QCOMPARE(scope->property("currentValue").toString(), "components");
+      QCOMPARE(member->property("text").toString(), "9");
+    }
+
+    // Reopening a saved worker window counts from its own nonzero offset.
+    auto tail = search;
+    tail["offset"] = 5;
+    page["offset"] = 5;
+    page["complete"] = true;
+    page.remove("next_offset");
+    publish("tail", tail, page);
+    QTRY_COMPARE(range->property("text").toString(), "6–29 / 31");
+    QVERIFY(click("nextReferences"));
+    QTRY_COMPARE(range->property("text").toString(), "30–31 / 31");
+    QVERIFY(!find("scriptNext"));
+
+    QVERIFY(find("evidenceObjects")->setProperty("currentIndex", 1));
+    QTRY_VERIFY(!find("scriptComponent") && !find("scriptMatch0"));
+    QCOMPARE(scope->property("count").toInt(), 2);
+    QCOMPARE(field->property("text").toString(), QString{});
+    QVERIFY(scope->setProperty("currentIndex", 1));
+    QVERIFY(field->setProperty("text", "paint"));
+    QVERIFY(click("scriptSearch"));
+    const QJsonObject web{
+        {"part", "matches"}, {"view", "source"}, {"filter", "paint"}};
+    QCOMPARE(request(), web);
+    QCOMPARE(rail->property("object").toString(), "web");
+    page["offset"] = 0;
+    page["total"] = 1;
+    const QJsonArray webRows{
+        QJsonValue(QJsonArray{0, "Gallery", 0, "paint()"})};
+    page["rows"] = webRows;
+    publish("wrongView", web, page);
+    QTRY_VERIFY(find("evidenceText") && !find("scriptMatch0"));
+    page["view"] = "source";
+    page["rows"] =
+        QJsonArray{QJsonValue(QJsonArray{0, "Gallery", -1, "paint()"})};
+    publish("badOffset", web, page);
+    QTRY_VERIFY(find("evidenceText") && !find("scriptMatch0"));
+    page["rows"] = webRows;
+    publish("source", web, page);
+    QTRY_VERIFY(find("scriptMatch0"));
+    QVERIFY(!find("openEvidenceInGui"));
+    QVERIFY(click("scriptMatch0"));
+    QCOMPARE(rail->property("kind").toString(), "script-read");
+    QCOMPARE(request(),
+             (QJsonObject{{"view", "source"}, {"function", 0}, {"offset", 0}}));
   }
 
   void evidenceFitsACompactRail() {

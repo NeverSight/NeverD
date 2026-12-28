@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>Objektinspektor</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Zu einer Zeile oder einem Befehls-PC springen</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8613,6 +8617,18 @@ Ziel %1</translation>
             <numerusform>%n Treffer</numerusform>
             <numerusform>%n Treffer</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Bytecode: aktuelle Funktion mit sichtbaren PCs</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Originaltext mit sichtbaren Zeilennummern</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Quelltext: angezeigter Text</translation>
     </message>
 </context>
 <context>
@@ -16684,6 +16700,26 @@ Installieren mit: %2</translation></message></context>
     <message>
         <source>Instructions: %1</source>
         <translation>Befehle: %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Zeilennummer zwischen %1 und %2 eingeben</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>Befehls-PC:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>Kein Befehl an diesem PC</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Zeile im Original:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Quelltextzeile:</translation>
     </message>
 </context>
 <context>

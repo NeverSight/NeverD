@@ -116,6 +116,20 @@ usable parse the full file stays readable. Supported suffixes:
 `.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx` and `.tsx`. The
 reader does not fetch scripts, open URLs or run the page.
 
+Press `G` in either pane to jump to a number in its gutter. Enter a displayed
+line number for source, including the original line number in a Web section.
+For VM instructions, enter an exact decimal PC in the current function. A
+gap between instructions is not a destination. Use `Ctrl+P` to filter
+functions, browse with the arrow keys and press Enter to open the selection.
+Use `Ctrl+F` in the function list to filter names, or in a code pane to
+search its text. Back and Forward restore both cursors, even across
+members of the same JAR or Python package. If a member can no longer
+be verified, the current view and history stay in place.
+
+Opening a code citation raises just the target tab or floating pane.
+If only source or only instructions are available, the workbench chat
+uses the position in that pane.
+
 With the workbench chat plugin enabled, review the current member, function
 and line in the input chip. Remove the chip to omit that selection. Select a
 citation to preview it without leaving chat, then **Open in workbench** to

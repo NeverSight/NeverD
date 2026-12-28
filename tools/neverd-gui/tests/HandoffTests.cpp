@@ -12,6 +12,8 @@
 #include "ListingView.h"
 #include "MainWindow.h"
 #include "PluginServices.h"
+#include "Theme.h"
+#include "WindowFrame.h"
 #include "app/QuickMarkdownDocument.h"
 #include "client/WorkspaceClient.h"
 #include "mcp/GuiSessionBroker.h"
@@ -84,6 +86,9 @@ private slots:
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     qputenv("NEVERD_HARNESS_HOME", root.path().toUtf8());
+    // Exercise the same window chrome and palette as a normal workbench.
+    WindowFrame::frameDialogs(*qApp);
+    Theme::instance().apply();
     configureDocking();
     qmlRegisterSingletonType(QUrl::fromLocalFile(TEST_QML "Theme.qml"),
                              "NeverD.Harness", 1, 0, "Theme");
@@ -269,8 +274,8 @@ private slots:
     auto *field = control(panel.rootObject(), "scriptFunction");
     QVERIFY(field);
     QTRY_COMPARE(field->property("text").toString(), QString("0"));
-    if (const auto dir = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
-        !dir.isEmpty()) {
+    const auto dir = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    if (!dir.isEmpty()) {
       QTRY_VERIFY(QTest::qWaitForWindowExposed(&panel));
       QVERIFY(panel.grabWindow().save(dir + "/web-rail.png"));
     }
@@ -283,6 +288,51 @@ private slots:
     QCOMPARE(window.disassembly()->listing()->bytecodeRow(), 2);
     QVERIFY(!session.loaded() && !shared.enabled() &&
             !QApplication::activeModalWidget());
+
+    // Searching the original file must not jump to the first match,
+    // even if the only match is inside an indexed section. A deliberate
+    // read verifies that row; a separate action opens it in the workbench.
+    auto *filter = control(panel.rootObject(), "scriptFilter");
+    auto *scope = control(panel.rootObject(), "scriptScope");
+    QVERIFY(filter && scope);
+    QVERIFY(scope->setProperty("currentIndex", 1));
+    QCOMPARE(scope->property("currentValue").toString(), QString("source"));
+    QVERIFY(filter->setProperty("text", "WiDtH * n"));
+    QVERIFY(click(panel, "scriptSearch"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        control(panel.rootObject(), "scriptMatch0") || !error.isEmpty(), 10000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(!client.evidence()["hasDocumentLocation"].toBool());
+    QVERIFY(!control(panel.rootObject(), "openEvidenceInGui"));
+    QCOMPARE(code->cursorLine(), 2);
+    if (!dir.isEmpty()) {
+      QVERIFY(panel.grabWindow().save(dir + "/web-find.png"));
+    }
+    QVERIFY(click(panel, "scriptMatch0"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        client.evidence()["hasDocumentLocation"].toBool() || !error.isEmpty(),
+        10000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    id = client.evidence()["id"].toString();
+    QCOMPARE(client.evidence()["arguments"].toMap()["offset"].toInt(), 6);
+    QVERIFY(client.evidence()["text"].toString().contains("width * n"));
+    QCOMPARE(code->cursorLine(), 2);
+    QTRY_VERIFY(control(panel.rootObject(), "openEvidenceInGui"));
+    if (!dir.isEmpty())
+      QVERIFY(panel.grabWindow().save(dir + "/web-verified.png"));
+    QVERIFY(click(panel, "openEvidenceInGui"));
+    QTRY_COMPARE_WITH_TIMEOUT(code->cursorLine(), 6, 10000);
+    QCOMPARE(window.disassembly()->listing()->bytecodeRow(), 6);
+    if (!dir.isEmpty())
+      QVERIFY(window.grab().save(dir + "/web-return-line-7.png"));
+    // Inspecting the hit did not move either cursor or add an intermediate
+    // stop. One step takes both panes back to the original citation.
+    window.actions().action(ActionId::JumpBack)->trigger();
+    QCOMPARE(code->cursorLine(), 2);
+    QCOMPARE(window.disassembly()->listing()->bytecodeRow(), 2);
+    window.actions().action(ActionId::JumpForward)->trigger();
+    QCOMPARE(code->cursorLine(), 6);
+    QCOMPARE(window.disassembly()->listing()->bytecodeRow(), 6);
 
     // Engines with a JS parser also expose sections. The second function
     // begins on original line 6, not on the first line of the whole file.
@@ -307,8 +357,7 @@ private slots:
       QCOMPARE(window.disassembly()->listing()->bytecodeRow(), 5);
       QVERIFY(code->allText().contains("width * n"));
       QVERIFY(!code->allText().contains("function paint"));
-      if (const auto dir = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
-          !dir.isEmpty()) {
+      if (!dir.isEmpty()) {
         QVERIFY(window.grab().save(dir + "/web-return-line-6.png"));
       }
     }

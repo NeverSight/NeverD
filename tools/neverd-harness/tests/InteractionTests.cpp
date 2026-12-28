@@ -10,6 +10,7 @@
 #include "client/HarnessProcess.h"
 #include "client/HarnessProtocol.h"
 #include "client/WorkspaceClient.h"
+#include "common/binary/ResourceLimits.h"
 #include "models/ProviderCodec.h"
 #include "platform/AppPaths.h"
 #include "project/ProjectStore.h"
@@ -2724,7 +2725,12 @@ private slots:
            {"[]", R"({"path":"fixture"})", R"({"component":"0"})",
             R"({"component":-1})", R"({"offset":1.5})",
             R"({"offset":2147483648})", R"({"view":"native"})",
-            R"({"part":"unknown"})", R"({"function":false})"}) {
+            R"({"part":"matches","view":"source"})",
+            R"({"part":"matches","filter":"a"})",
+            R"({"part":"matches","view":"native","filter":"a"})",
+            R"({"part":"functions","view":"source","filter":"a"})",
+            R"({"filter":true})", R"({"part":"unknown"})",
+            R"({"function":false})"}) {
         controller.inspectObject(object.Id, QString::fromLatin1(query), kind);
         QCOMPARE(errors.size(), 1);
         QCOMPARE(errors.takeFirst().first().toString(),
@@ -2733,6 +2739,19 @@ private slots:
         QVERIFY(changes.isEmpty());
       }
     }
+    constexpr int limit = neverd::limits::binary_tools::kToolsFilterMaxLength;
+    const QJsonObject search{{"part", "matches"},
+                             {"view", "source"},
+                             {"filter", QString(limit + 1, 'a')}};
+    controller.inspectObject(object.Id,
+                             QString::fromUtf8(QJsonDocument(search).toJson()),
+                             "script-list");
+    QCOMPARE(errors.size(), 1);
+    QCOMPARE(errors.takeFirst().first().toString(),
+             QStringLiteral("Use at most %1 characters for this search.")
+                 .arg(limit));
+    QVERIFY(!controller.evidenceBusy());
+    QVERIFY(changes.isEmpty());
     // A saved script inspection must not offer a native action even when
     // the old record has plausible workbench coordinates.
     auto record = EvidenceStore::descriptor(
@@ -2754,6 +2773,54 @@ private slots:
     QVERIFY(saved["address"].toString().isEmpty());
   }
 
+  void longDocumentJsonPagesKeepTheStoredBytes() {
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("book"), "Preview", error);
+    QVERIFY2(project, qPrintable(error));
+    AnalysisObject object{QUuid::createUuid().toString(QUuid::WithoutBraces),
+                          "invoice.js", "fixture", QString(64, 'a')};
+    project->Objects.append(object);
+    auto record = EvidenceStore::descriptor(
+        *project, object, QUuid::createUuid().toString(QUuid::WithoutBraces),
+        "read_script_code", {{"format", "json"}, {"view", "source"}}, {});
+    const auto id = record["id"].toString();
+    // Page two starts inside this run of U+FEFF in both representations,
+    // independently of the JSON header's exact length.
+    const auto code = QString(kMaxPreviewBytes / 3 + 1, u'\ufeff') +
+                      QString::fromUtf8("例🧭\"\\").repeated(48000);
+    const QJsonObject value{
+        {"language", "web"}, {"function", 0}, {"text", code}};
+    const auto stored =
+        QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
+    QVERIFY(EvidenceStore::save(*project, record, stored, error));
+    for (const auto view :
+         {EvidenceStore::View::Reader, EvidenceStore::View::Stored}) {
+      QString joined;
+      qint64 offset = 0;
+      do {
+        QVERIFY2(EvidenceStore::read(*project, id, record, error, offset, view),
+                 qPrintable(error));
+        QCOMPARE(record["offset"].toInteger(), offset);
+        joined += record["text"].toString();
+        const auto next = record["nextOffset"].toInteger();
+        QVERIFY(next > offset || (offset > 0 && next < 0));
+        offset = next;
+      } while (offset >= 0);
+      if (view == EvidenceStore::View::Stored) {
+        QCOMPARE(joined, stored);
+      } else {
+        const auto end = joined.indexOf('\n');
+        QVERIFY(end > 0);
+        const auto header =
+            QJsonDocument::fromJson(joined.left(end).toUtf8()).object();
+        QCOMPARE(header["language"].toString(), "web");
+        QVERIFY(!header.contains("text"));
+        QCOMPARE(joined.mid(end + 1), code);
+      }
+    }
+  }
   void evidenceAndPlanSurviveRestartAndRejectWrongObject() {
     QTemporaryDir directory;
     QString error;

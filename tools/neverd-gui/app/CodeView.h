@@ -225,7 +225,9 @@ public:
   void setSearchHighlight(const ViewSearchQuery &query);
   QString searchSeed() const;
   /// Move the cursor to \p line and reveal it.
-  void setCursorLine(int line) { moveCursor(line, 0, false); }
+  void setCursorLine(int line, int column = 0) {
+    moveCursor(line, column, false);
+  }
   /// Select the whole text, as Ctrl+A does, without moving the view.
   void selectAll();
   /// The displayed line the cursor is on.

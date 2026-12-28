@@ -1768,6 +1768,14 @@ Analysis revision %3 · %4</source>
         <source>Propose rename</source>
         <translation>名前の変更を提案</translation>
     </message>
+    <message>
+        <source>L%1</source>
+        <translation>%1 行目</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 命令の %1 行目</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -4080,6 +4088,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Fork · %1</source>
         <translation>分岐 · %1</translation>
+    </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>このドキュメントのページはプレビューできません。</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>検索語は %1 文字以内で入力してください。</translation>
     </message>
 </context>
 <context>

@@ -201,10 +201,26 @@ List archive members first (`part: "components"`), then functions for one
 Use `view: "instructions"` for the original VM instructions or
 `view: "source"` for source text or the recovered body. Both use line
 offsets, starting at zero. No model-supplied paths or URLs are accepted.
+
+In the evidence panel, choose whether to find a name, source text or
+instructions. The filter is literal and ignores case. For example,
+`list_script_code` with `{"part":"matches","view":"source","filter":"subtotal"}`
+returns a row per matching line in the selected member. Open a result to
+read that line in context, or go back to the saved matches. The hit's
+`offset` selects a line in its function; the list's `next_offset` pages
+through the matches. A VM row number is not an instruction PC. Press
+`Ctrl+F` in a document's evidence panel to return to its search field.
+
+The evidence reader pages long lines as source, not as escaped JSON.
+For a saved JSON read larger than one preview page, it decodes the
+envelope within the 8 MiB project state limit. The original file and
+byte offsets used by `read_evidence` are unchanged.
+
 The workbench chat starts with the current member, function and row unless
-you remove that selection. Preview a citation before opening it. A verified
-code excerpt can select the same location in the workbench; an inventory,
-an empty page or a changed file cannot.
+you remove that selection. Preview a citation before opening it. Copy the
+selection or, without a selection, the displayed preview. Only a verified
+code excerpt can select the same location in the workbench. An inventory,
+a list of matches, an empty page or a changed file cannot.
 
 For native images the worker makes `inspect_binary_overview`, `search`,
 `read_disassembly`, `read_bytes` and `solve_constraints` available from the

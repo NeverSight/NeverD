@@ -1768,6 +1768,14 @@ Analysis revision %3 · %4</source>
         <source>Propose rename</source>
         <translation>اقتراح إعادة تسمية</translation>
     </message>
+    <message>
+        <source>L%1</source>
+        <translation>السطر %1</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>صف تعليمات الآلة الافتراضية %1</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -4080,6 +4088,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Fork · %1</source>
         <translation>فرع · %1</translation>
+    </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>تعذّرت معاينة هذه الصفحة من المستند.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>استخدم %1 حرفًا على الأكثر في هذا البحث.</translation>
     </message>
 </context>
 <context>

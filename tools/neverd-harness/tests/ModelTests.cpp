@@ -1485,17 +1485,37 @@ private slots:
     QVERIFY(advertises(server.Requests[1], "list_script_code"));
     QVERIFY(advertises(server.Requests[1], "read_script_code"));
     QVERIFY(!advertises(server.Requests[1], "read_decompilation"));
-    server.respond(1, response({toolCall("list_script_code", "list",
-                                         {{"part", "functions"}})}));
+    server.respond(
+        1,
+        response({toolCall("list_script_code", "list",
+                           {{"part", "functions"}, {"filter", "JavaScript"}}),
+                  toolCall("list_script_code", "find",
+                           {{"part", "matches"},
+                            {"view", "source"},
+                            {"filter", "n * 2"}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 60000);
     const auto list = EvidenceStore::resultMetadata(output(2, "list"));
     QCOMPARE(list["language"].toString(), "web");
     QCOMPARE(list["part"].toString(), "functions");
     const auto root = list["rows"].toArray().at(0).toArray().at(0);
     QCOMPARE(root.toInt(-1), 0);
-    server.respond(
-        2, response({toolCall("read_script_code", "source",
-                              {{"function", root}, {"view", "source"}})}));
+    const auto matches = output(2, "find");
+    const auto page = EvidenceStore::resultMetadata(matches);
+    QCOMPARE(page["part"].toString(), "matches");
+    QCOMPARE(page["total"].toInt(), 1);
+    const auto row = page["rows"].toArray().first().toArray();
+    QCOMPARE(row.at(0), root);
+    QCOMPARE(row.at(2).toInt(-1), 0);
+    QCOMPARE(row.at(3).toString().toUtf8(), source.trimmed());
+    QJsonObject hit;
+    QVERIFY2(EvidenceStore::read(*project, matches["evidence_id"].toString(),
+                                 hit, error),
+             qPrintable(error));
+    QVERIFY(!hit.contains("documentLocation") && !hit.contains("location"));
+    server.respond(2, response({toolCall("read_script_code", "source",
+                                         {{"function", row.at(0)},
+                                          {"offset", row.at(2)},
+                                          {"view", page["view"]}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 4, 60000);
     const auto result = output(3, "source");
     QCOMPARE(EvidenceStore::resultText(result).section('\n', 1).toUtf8(),

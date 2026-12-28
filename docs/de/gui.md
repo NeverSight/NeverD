@@ -51,6 +51,10 @@ Bei lokalen UTF-8-Webdateien (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.
 
 Bei einem Syntaxfehler in einem klassischen `.js`-Skript versucht der Leser die ES-Modulsyntax. Rechts erscheint zuerst der erste verfügbare Abschnitt mit den ursprünglichen Zeilennummern. Ein Klick auf den Dateinamen zeigt die ganze Datei.
 
+Mit `G` springen Sie in beiden Ansichten zu einer Zahl am linken Rand. Für Quelltext gilt die angezeigte Zeilennummer, bei Webausschnitten also die Zeile der Originaldatei. Bei VM-Befehlen muss der dezimale PC einen Befehl der aktuellen Funktion bezeichnen. Mit `Ctrl+P` filtern Sie Funktionen, mit den Pfeiltasten blättern Sie durch die Treffer und mit der Eingabetaste öffnen Sie die Auswahl. Mit `Ctrl+F` filtern Sie in der Funktionsliste Namen oder durchsuchen im Codefenster den dort angezeigten Text. Zurück und Vorwärts stellen beide Cursorpositionen auch beim Wechsel zwischen Einträgen derselben JAR-Datei oder desselben Python-Pakets wieder her. Lässt sich der Zieleintrag nicht mehr prüfen, bleiben Ansicht und Verlauf unverändert.
+
+Bei einem Codeverweis gelangt nur der betreffende Tab oder das schwebende Fenster in den Vordergrund. Stehen nur Quelltext oder nur Befehle zur Verfügung, verwendet der Chat der Werkbank die Position in dieser Ansicht.
+
 Im **Schnellstart** steht das Format im Dateisymbol. Außer bei Projekten erkennt NeverD das Format am Dateikopf. Ist es unbekannt, erscheint `BIN`. Im Menü **Datei** und im Dateiauswahldialog richtet sich das Symbol nur nach der Dateiendung.
 
 Klicken Sie mit der rechten Maustaste auf einen der zuletzt geöffneten Einträge und wählen Sie **Verlauf leeren**. Nach der Bestätigung werden nur die Pfade und die Zeitpunkte des letzten Öffnens aus der Liste entfernt, nicht die Dateien selbst.

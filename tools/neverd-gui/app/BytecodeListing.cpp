@@ -8,8 +8,8 @@
 /// method, prototype or code object; it must not enter native navigation.
 //===----------------------------------------------------------------------===//
 
-#include "ListingView.h"
 #include "CodeView.h"
+#include "ListingView.h"
 #include "WorkerCodes.h"
 
 #include <QJsonArray>
@@ -153,9 +153,20 @@ void ListingView::showBytecode(const QJsonArray &instructions) {
   emit cursorChanged();
 }
 
-void ListingView::selectBytecodeRow(int row) {
-  if (displaysBytecode() && row >= 0 && row < int(lines_.size()) &&
-      row != cursorLine_)
-    moveCursor(row, 0, false);
+int ListingView::bytecodeRowForPC(qint64 pc) const {
+  // The reader supplies instructions in decode order. Multi-byte opcodes
+  // and auxiliary words leave gaps, not additional jump destinations.
+  const auto found = std::lower_bound(
+      lines_.cbegin(), lines_.cend(), pc, [](const Line &line, qint64 value) {
+        return line.row["pc"].toInteger(-1) < value;
+      });
+  return found != lines_.cend() && found->row["pc"].toInteger(-1) == pc
+             ? int(found - lines_.cbegin())
+             : -1;
+}
+
+void ListingView::setBytecodeCursor(int row, int column) {
+  if (displaysBytecode() && row >= 0 && row < int(lines_.size()))
+    moveCursor(row, column, false);
 }
 } // namespace neverd::gui

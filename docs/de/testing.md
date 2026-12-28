@@ -2304,6 +2304,8 @@ Die Rückgabetypanalyse verfolgt kopierte Importadressen und geladene Aufrufziel
 
 `NeverDGuiBytecode` prüft das Ablegen und die Positionen, `NeverDWorkerScriptSession` und `NeverDWorkerWebDocument` die Leser. `documentChatPreviewsAndRevealsTheSelectedLine` in `NeverDGuiNativeUi` klickt mit einer lokalen Modellattrappe in allen sechs Formaten auf Beleg und Öffnen. `NeverDHarness.Handoff` prüft die Ablehnung nach einem Dateiaustausch.
 
+`NeverDGuiBytecode` prüft auch Sprünge zu angezeigten Zeilen und gültigen PCs, Lücken und den Navigationsverlauf. Die Worker-Tests prüfen gefilterte Seiten, Unicode-Auszüge und das erneute Lesen eines Treffers. `scriptSearchReadsTheExactSavedHit` in `NeverDHarness.Appearance` prüft Tastaturbedienung, Tabwechsel und die Rückkehr zum gespeicherten Treffer.
+
 Ersetzen Sie `BRANCH` in `gh workflow run gui.yml --ref BRANCH` durch den zu prüfenden
 Branch. Wenn beide Optionen deaktiviert sind, läuft die gesamte Desktop-Testsuite mit dem
 Test-SDK. Die nativen Mausgesten kommen vor CTest im Offscreen-Modus, da Systemdialoge aus

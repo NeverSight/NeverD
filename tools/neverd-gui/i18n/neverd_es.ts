@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>Inspector de objetos</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Ir a una línea o al PC de una instrucción</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8613,6 +8617,18 @@ Destino %1</translation>
             <numerusform>%n coincidencia</numerusform>
             <numerusform>%n coincidencias</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Bytecode: función actual con los PC visibles</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Fuente original con números de línea visibles</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Código fuente: texto mostrado</translation>
     </message>
 </context>
 <context>
@@ -16684,6 +16700,26 @@ Instalar con: %2</translation></message></context>
     <message>
         <source>Instructions: %1</source>
         <translation>Instrucciones: %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Introduce una línea del %1 al %2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>PC de la instrucción:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>No hay ninguna instrucción en este PC</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Línea original:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Línea de código fuente:</translation>
     </message>
 </context>
 <context>

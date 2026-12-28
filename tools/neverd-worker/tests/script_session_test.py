@@ -67,6 +67,17 @@ def documents(executable, root):
             assert len(page["rows"]) == 1
             if page["total"] > 1:
                 assert page["next_offset"] == 1 and not page["complete"]
+            # A hit names the same function and row as a normal read. It is
+            # neither a VM PC nor a virtual address, even for bytecode inputs.
+            query = dict(part="matches", view="instructions", filter=opcode.swapcase())
+            hits = json.loads(tool(client, "list_script_code", query))
+            assert hits["columns"] == ["id", "name", "offset", "text"]
+            assert hits["view"] == "instructions" and hits["part"] == "matches"
+            target, _, offset, excerpt = hits["rows"][0]
+            assert opcode in excerpt and "\n" not in excerpt and "address" not in hits
+            found = json.loads(tool(client, "read_script_code", dict(
+                function=target, view=hits["view"], offset=offset, limit=1, format="json")))
+            assert opcode in found["text"] and found["offset"] == offset
             text = tool(client, "read_script_code", {"view": "source"})
             header, body = text.split("\n", 1)
             assert snippet in body, text[:600]
@@ -94,6 +105,7 @@ def documents(executable, root):
                 rejected(client, "read_script_code", bad)
             path.write_bytes(b"not the same input")
             rejected(client, "read_script_code", {})
+            rejected(client, "list_script_code", query)
 
 
 def archive(executable, root):
@@ -107,14 +119,38 @@ def archive(executable, root):
         by_default = json.loads(tool(client, "list_script_code"))
         assert by_default["component"] == 3
         component = ids["META-INF/versions/11/Sample.class"]
+        # Filter before pagination; the second page must retain real IDs.
+        members = [row for row in parts["rows"] if "sample" in row[1].lower()]
+        assert len(members) >= 3
+        for i, member in enumerate(members):
+            matches = json.loads(tool(client, "list_script_code", dict(
+                part="components", filter="sAmPlE", limit=1, offset=i)))
+            assert matches["rows"] == [member] and matches["total"] == len(members)
+            assert matches["next_offset"] == (None if i + 1 == len(members) else i + 1)
         functions = json.loads(tool(client, "list_script_code", {"component": component}))
         method = next(i for i, name, *_ in functions["rows"] if name.startswith("bucket"))
+        names = json.loads(tool(client, "list_script_code", dict(component=component, filter="BuCkEt")))
+        assert names["component"] == component and names["rows"][0][0] == method
+        assert names["total"] == 1 and names["complete"]
+        assert not json.loads(tool(client, "list_script_code", {"filter": "absent"}))["rows"]
+        for bad in (dict(filter=[]), dict(filter="x" * 257), dict(filter="x", offset=999),
+                    dict(part="components", view="source"), dict(view="source"),
+                    dict(part="matches", filter="hello"), dict(part="matches", view="source"),
+                    dict(part="matches", view="source", filter=""),
+                    dict(part="matches", view="source", filter="a\nb"),
+                    dict(part="matches", view="instructions", filter="op", path=str(path))):
+            rejected(client, "list_script_code", bad)
         for view, expected in [("source", "case -8"), ("instructions", "lookupswitch")]:
             page = json.loads(tool(client, "read_script_code", {
                 "component": component, "function": method, "view": view, "format": "json",
             }))
             assert page["component"] == component and page["function"] == method
             assert expected in page["text"], page
+            hits = json.loads(tool(client, "list_script_code", dict(
+                component=component, part="matches", view=view, filter=expected)))
+            assert hits["component"] == component and hits["view"] == view
+            row = next(hit for hit in hits["rows"] if hit[0] == method)
+            assert expected in page["text"].splitlines()[row[2]] and expected in row[3]
             if view == "instructions":
                 assert "-8:28" in page["text"] and "default:34" in page["text"], page
         rejected(client, "read_script_code", {"component": 6, "view": "instructions"})
@@ -153,6 +189,10 @@ def vm_documents(executable, root):
             assert code["function"] == method and str(root) not in code["text"]
             insns = json.loads(tool(client, "read_script_code", dict(args, view="instructions")))
             assert arg in insns["text"] and insns["total_lines"] == 4, insns
+            hits = json.loads(tool(client, "list_script_code", {
+                "part": "matches", "view": "instructions", "filter": arg.upper()}))
+            row = next(hit for hit in hits["rows"] if hit[0] == method)
+            assert row[1] == name and row[2] == 1 and row[3] == insns["text"].splitlines()[1]
             for bad in ({"component": 1}, {"function": 0}, {"address": "0x1"}):
                 rejected(client, "read_script_code", bad)
             if language == "cil":

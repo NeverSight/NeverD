@@ -3871,6 +3871,10 @@ std::optional<QString> CodeText::linkedSymbol(const QString &name) const {
 }
 
 bool CodeText::labelsNameAddresses() const {
+  // Only a native function has HighC block labels. A source document can
+  // contain the same spelling, for example a Python annotation "L_ABC: int".
+  if (!function_)
+    return false;
   // LLVM C numbers its labels instead.
   return representation_ == QLatin1String("source") ||
          representation_ == QLatin1String("c") ||
@@ -3896,7 +3900,7 @@ CodeText::addressLabel(const QString &name) const {
 }
 
 std::optional<Address> CodeText::frameAddress(const QString &name) const {
-  if (!labelsNameAddresses() || !function_)
+  if (!labelsNameAddresses())
     return std::nullopt;
   // The record of the function's stack, and the storage of it.
   if (const auto record = frameRecordAddress(name))

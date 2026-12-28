@@ -7776,6 +7776,15 @@ double to click a citation and its reveal button for all six readers.
 `NeverDHarness.Handoff` tests the standalone return path, including
 refusal when the input has been replaced.
 
+`NeverDGuiBytecode` also checks jumps to displayed lines and exact PCs,
+gaps and navigation history. The worker tests cover filtered pages,
+Unicode excerpts and rereading a hit. In `NeverDHarness.Appearance`,
+`scriptSearchReadsTheExactSavedHit` checks keyboard navigation, switching
+tabs and returning to the saved result. In `NeverDGuiNativeUi`, run
+`documentChatPreviewsAndRevealsTheSelectedLine` for compact chat. In
+`NeverDHarness.Interactions`, `longDocumentJsonPagesKeepTheStoredBytes`
+compares a multi-page preview and the original stored result separately.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.

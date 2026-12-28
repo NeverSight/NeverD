@@ -514,8 +514,8 @@
         <translation>メッセージから新しいチャット…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>%1 でこの関数について質問できます。ボタンとタイトルバーはドラッグで移動できます。「⋯」からチャットを別ウィンドウで開いたり、位置をリセットしたりできます。</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>%1 でこのコードについて質問できます。ボタンとタイトルバーはドラッグで移動できます。「⋯」からチャットを別ウィンドウで開いたり、位置をリセットしたりできます。</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>この証拠には保存されたテキストがありません。</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>コンポーネント</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>プレビューをコピー</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>選択範囲をコピー</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>関数</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>命令の検索結果</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>ソースの検索結果</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 命令の %1 行目</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>検索を閉じる</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>プレビュー内を検索</translation>
     </message>
 </context>
 </TS>

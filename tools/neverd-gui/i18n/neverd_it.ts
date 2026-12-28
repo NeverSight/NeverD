@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>Ispettore oggetti</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Vai a una riga o al PC di un’istruzione</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8613,6 +8617,18 @@ Destinazione %1</translation>
             <numerusform>%n corrispondenza</numerusform>
             <numerusform>%n corrispondenze</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Bytecode: funzione corrente e PC visibili</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Sorgente originale e numeri di riga visibili</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Sorgente: testo visualizzato</translation>
     </message>
 </context>
 <context>
@@ -16684,6 +16700,26 @@ Installa con: %2</translation></message></context>
     <message>
         <source>Instructions: %1</source>
         <translation>Istruzioni: %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Inserisci una riga da %1 a %2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>PC dell’istruzione:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>Nessuna istruzione a questo PC</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Riga originale:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Riga del sorgente:</translation>
     </message>
 </context>
 <context>

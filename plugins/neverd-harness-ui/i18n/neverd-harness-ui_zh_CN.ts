@@ -514,8 +514,8 @@
         <translation>从消息新建会话…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>按 %1 询问当前函数。按钮和标题栏都可以拖动。点「⋯」可独立打开聊天或重置窗口位置。</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>按 %1 询问当前代码。按钮和标题栏都可以拖动。点「⋯」可独立打开聊天或重置窗口位置。</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>这条证据没有保存文本。</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>组件</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>复制预览内容</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>复制选中内容</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>函数</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>指令搜索结果</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>源码搜索结果</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>指令第 %1 行</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>关闭查找</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>在预览中查找</translation>
     </message>
 </context>
 </TS>

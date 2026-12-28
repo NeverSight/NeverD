@@ -514,8 +514,8 @@
         <translation>Новый чат с сообщения…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Нажмите %1, чтобы спросить об этой функции. Кнопку и заголовок окна можно перетаскивать. В меню «Ещё» (⋯) можно открыть чат в отдельном окне или сбросить его положение.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Нажмите %1, чтобы спросить об этом коде. Кнопку и заголовок окна можно перетаскивать. В меню «Ещё» (⋯) можно открыть чат в отдельном окне или сбросить его положение.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>Для этого источника не сохранён текст.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Компоненты</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Копировать предпросмотр</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Копировать выделенное</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Функции</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Совпадения в инструкциях</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Совпадения в исходном коде</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Строка ВМ %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Закрыть поиск</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Найти в предпросмотре</translation>
     </message>
 </context>
 </TS>

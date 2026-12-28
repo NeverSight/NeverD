@@ -51,6 +51,10 @@ Pour un fichier Web UTF-8 local (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`,
 
 Si la syntaxe d’un fichier `.js` est rejetée en mode script classique, le lecteur essaie celle des modules ES. Le volet droit affiche la première section disponible avec la numérotation d’origine. Sélectionnez le nom du fichier pour le lire en entier.
 
+Dans chaque volet, appuyez sur `G` et saisissez un numéro de la marge. Pour le code source, utilisez le numéro de ligne affiché, celui du fichier d’origine pour un extrait Web. Pour les instructions de la machine virtuelle, indiquez le PC décimal exact d’une instruction de la fonction active. Filtrez les fonctions avec `Ctrl+P`, parcourez les résultats avec les flèches et validez avec Entrée. Dans la liste des fonctions, `Ctrl+F` filtre les noms. Dans un volet de code, ce raccourci recherche du texte. Précédent et Suivant restaurent les deux curseurs, y compris entre membres du même fichier JAR ou paquet Python. Si la vérification du membre cible échoue, la vue et l’historique restent inchangés.
+
+Une référence de code ne fait passer au premier plan que l’onglet ou le volet flottant visé. Si seuls le code source ou les instructions sont disponibles, le chat de l’atelier utilise la position du volet qui contient du texte.
+
 Dans le **Démarrage rapide**, l’icône indique le format du fichier. Sauf pour les projets, le format est déduit de l’en-tête. Si celui-ci n’est pas reconnu, l’icône affiche `BIN`. Dans le menu **Fichier** et la boîte de sélection de fichiers, les icônes se fondent uniquement sur l’extension.
 
 Faites un clic droit sur un fichier récent et choisissez **Effacer l’historique**. Après confirmation, seuls les chemins et les dates d’ouverture sont effacés, pas les fichiers.

@@ -514,8 +514,8 @@
         <translation>بدء محادثة من رسالة…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>اضغط على %1 للسؤال عن هذه الدالة. يمكنك سحب الزر أو شريط العنوان لتحريكه. من «المزيد» (⋯) يمكنك فتح المحادثة في نافذة مستقلة أو إعادة ضبط موضعها.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>اضغط على %1 للسؤال عن هذا الرمز البرمجي. يمكنك سحب الزر أو شريط العنوان لتحريكه. من «المزيد» (⋯) يمكنك فتح المحادثة في نافذة مستقلة أو إعادة ضبط موضعها.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>لم يُحفظ أي نص لهذا الدليل.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>المكوّنات</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>نسخ المعاينة</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>نسخ التحديد</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>الدوال</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>نتائج البحث في التعليمات</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>نتائج البحث في الشيفرة المصدرية</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>صف تعليمات الآلة الافتراضية %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>إغلاق البحث</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>البحث في المعاينة</translation>
     </message>
 </context>
 </TS>

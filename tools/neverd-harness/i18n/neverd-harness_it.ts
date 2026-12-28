@@ -1768,6 +1768,14 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Propose rename</source>
         <translation>Proponi rinomina</translation>
     </message>
+    <message>
+        <source>L%1</source>
+        <translation>Riga %1</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Riga VM %1</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -4080,6 +4088,14 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Fork · %1</source>
         <translation>Ramo · %1</translation>
+    </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>Impossibile mostrare l’anteprima di questa pagina del documento.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>Usa al massimo %1 caratteri per questa ricerca.</translation>
     </message>
 </context>
 <context>

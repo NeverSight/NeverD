@@ -1768,6 +1768,14 @@ Revisión del análisis %3 · %4</translation>
         <source>Propose rename</source>
         <translation>Proponer cambio de nombre</translation>
     </message>
+    <message>
+        <source>L%1</source>
+        <translation>L%1</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Fila de VM %1</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -4080,6 +4088,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Fork · %1</source>
         <translation>Rama · %1</translation>
+    </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>No se puede previsualizar esta página del documento.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>Usa como máximo %1 caracteres en esta búsqueda.</translation>
     </message>
 </context>
 <context>

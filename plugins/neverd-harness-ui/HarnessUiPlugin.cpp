@@ -2116,6 +2116,10 @@ private:
     };
     keys->bind(Preferences, QKeySequence::Save,
                [this] { Preferences->save(); });
+    keys->bind(Evidence, QKeySequence::Copy,
+               [this] { Evidence->copyShortcut(); });
+    // Register before the broader Ctrl+F binding in the chat picker.
+    keys->bind(Evidence, QKeySequence::Find, [this] { Evidence->showFind(); });
     keys->bind(Find, QKeySequence("Alt+Down"),
                [this] { Search->showOptions(); });
     ModelId->bind(*Picker, *keys);
@@ -2125,11 +2129,11 @@ private:
     shortcut(QKeySequence("Ctrl+Shift+P"), [this] { CommandsButton->click(); });
     shortcut(QKeySequence("Ctrl+="), [this] { History->zoom(1); });
     shortcut(QKeySequence("Ctrl+G"), [this] {
-      if (Find->isVisible())
+      if (!Evidence->stepFind(1) && Find->isVisible())
         findMatch(1);
     });
     shortcut(QKeySequence("Ctrl+Shift+G"), [this] {
-      if (Find->isVisible())
+      if (!Evidence->stepFind(-1) && Find->isVisible())
         findMatch(-1);
     });
     keys->bind(panel, QKeySequence(Qt::Key_Escape), [this] {
@@ -2137,9 +2141,10 @@ private:
         closePreferences();
       else if (Picker->isVisible())
         Picker->dismiss();
-      else if (!EvidenceId.isEmpty())
-        closeEvidence();
-      else if (!CommandBar->isHidden())
+      else if (!EvidenceId.isEmpty()) {
+        if (!Evidence->closeFind())
+          closeEvidence();
+      } else if (!CommandBar->isHidden())
         closeCommand();
       else if (!EditingKey.isEmpty())
         endEdit();
@@ -2505,8 +2510,7 @@ private:
         ->setToolTip(tr("Drag to move · Double-click to put it back"));
     updatePromptHint();
     NoBinary->setText(tr("Open a file to ask about its analysis."));
-    IncludeContext->setToolTip(tr("Attach current selection"));
-    IncludeContext->setAccessibleName(IncludeContext->toolTip());
+    IncludeContext->setAccessibleName(tr("Attach current selection"));
     WelcomeTitle->setText(tr("Ask about the code you are reading"));
     WelcomeText->setText(tr(
         "NeverD Harness reads this analysis through the workbench and answers "
@@ -2515,7 +2519,7 @@ private:
     updateSuggestions();
     TeachingTitle->setText(Launcher::askLabel());
     TeachingText->setText(
-        tr("Press %1 to ask about this function. Drag the button or title bar "
+        tr("Press %1 to ask about this code. Drag the button or title bar "
            "to move it. Use More (⋯) to detach or reset the chat.")
             .arg(shortcut));
     TeachingDone->setText(tr("Got it"));
@@ -4073,12 +4077,15 @@ private:
       const auto name = position["name"].toString();
       if (!name.isEmpty() && name != caption)
         caption += QStringLiteral(" · ") + name;
+      if (position.contains("offset")) {
+        const auto row = position["original_line"].toInteger(
+            position["offset"].toInteger() + 1);
+        caption +=
+            QStringLiteral(" · ") +
+            ChatEvidence::documentRow(position["view"] == "instructions", row);
+      }
       if (position.contains("pc"))
         caption += QStringLiteral(" · PC %1").arg(position["pc"].toInteger());
-      else if (position.contains("offset"))
-        caption +=
-            QStringLiteral(" · L%1").arg(position["original_line"].toInteger(
-                position["offset"].toInteger() + 1));
     } else {
       subject = !function.isEmpty() ? function : address;
       caption = !function.isEmpty()  ? tr("Current function · %1").arg(function)
@@ -4087,6 +4094,10 @@ private:
     }
     IncludeContext->setText(caption);
     IncludeContext->setAccessibleDescription(caption);
+    IncludeContext->setToolTip(
+        Document ? Qt::convertFromPlainText(IncludeContext->accessibleName() +
+                                            u'\n' + caption)
+                 : IncludeContext->accessibleName());
     Ball->setSubject(HasProject ? subject : QString());
     updateControls();
     if (wasLoaded != HasProject)
@@ -4911,16 +4922,19 @@ private:
             if (!Body->isVisible() || id != EvidenceId || chat != ActiveChat ||
                 position != EvidenceDocument)
               return;
-            finishEvidenceNavigation(shown);
+            // The reader already activated its destination, which may be
+            // a floating pane separate from the window holding the button.
+            finishEvidenceNavigation(shown, nullptr);
           });
       return;
     }
     finishEvidenceNavigation(
         !binding["revision"].toString().isEmpty() &&
-        Host.navigate(target["address"].toString(), binding));
+            Host.navigate(target["address"].toString(), binding),
+        Ball->window());
   }
 
-  void finishEvidenceNavigation(bool shown) {
+  void finishEvidenceNavigation(bool shown, QWidget *window) {
     if (!shown) {
       if (EvidencePreview)
         return staleEvidence();
@@ -4933,7 +4947,8 @@ private:
     Panel->hide();
     Ball->setReturning(true);
     Ball->show();
-    auto *window = Ball->window();
+    if (!window)
+      return;
     if (window->isMinimized())
       window->showNormal();
     window->raise();

@@ -384,7 +384,7 @@ ApplicationWindow {
         sequence: "Ctrl+F"
         enabled: !window.editingFiles && !settingsDialog.visible && !filePicker.visible && !chatSwitcher.visible
         onActivated: {
-            if (!details.findInFocusedChat()) mainChat.findInChat()
+            if (!details.findInFocusedView()) mainChat.findInChat()
         }
     }
     Shortcut {

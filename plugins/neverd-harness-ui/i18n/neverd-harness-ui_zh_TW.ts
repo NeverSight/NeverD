@@ -514,8 +514,8 @@
         <translation>從訊息建立對話…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>按 %1 詢問目前的函式。按鈕和標題列都可以拖曳。按「⋯」即可在獨立視窗開啟聊天或重設視窗位置。</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>按 %1 詢問目前的程式碼。按鈕和標題列都可以拖曳。按「⋯」即可在獨立視窗開啟聊天或重設視窗位置。</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>這筆證據沒有儲存文字。</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>元件</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>複製預覽內容</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>複製選取內容</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>函式</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>指令搜尋結果</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>原始碼搜尋結果</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>指令第 %1 行</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>關閉搜尋</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>在預覽中尋找</translation>
     </message>
 </context>
 </TS>
