@@ -171,6 +171,11 @@ private:
   /// Writes the function's blocks as nested statements. With Dry set it
   /// writes nothing and only learns which blocks a goto names.
   void walk();
+  /// One unsigned selector and a complete set of constant answers.
+  bool writeReturnSwitch();
+  /// Once the dry walk has left internal labels, try a complete control
+  /// plan over the same blocks. Failure has not written or named anything.
+  bool writeRegions();
   /// Each writes a part and says whether control can run off its end into
   /// \p Next: a block and all it dominates; a block and the blocks written
   /// after it; a block and the blocks that alone follow it.
@@ -280,8 +285,13 @@ private:
   const Statement *endOf(uint32_t Id) const { return Ends[Id]; }
   void findEnds();
   static const Statement *endStatement(llvm::ArrayRef<Statement> Statements);
+  /// The ordinary successor of a block without an explicit terminator.
+  uint32_t onward(uint32_t Id) const;
   void condition(Value V, bool Negated, unsigned Parent);
   Shown comparison(Value V, bool Negated, unsigned Parent);
+  /// Register or literal at the base of a short integer view, or NoValue.
+  /// With an incoming literal, require every view to preserve that value.
+  Value simpleReturnBase(Value V, std::optional<uint64_t> Literal = {}) const;
   /// The block's statements and the registers it assigns where it ends.
   /// \p Tail: the block that only returns which the block goes straight on
   /// to, when it does. True when the block's text then ends with that
