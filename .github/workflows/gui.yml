@@ -545,9 +545,9 @@ jobs:
     name: Harness handoff (${{ matrix.runner }})
     if: ${{ inputs.handoff_only && (!inputs.handoff_head || inputs.handoff_head == github.sha) }}
     runs-on: ${{ matrix.runner }}
-    # A cold MSVC build reaches the SDK after two hours. Keep the
-    # individual CTest timeouts independent of this build allowance.
-    timeout-minutes: ${{ matrix.host == 'windows' && 210 || 120 }}
+    # A cold build of LLVM and the SDK can take over two hours.
+    # Keep the individual CTest timeouts independent of the build allowance.
+    timeout-minutes: ${{ matrix.host == 'windows' && 210 || 180 }}
     strategy:
       max-parallel: 2
       fail-fast: false
