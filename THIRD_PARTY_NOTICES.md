@@ -588,8 +588,10 @@ See [the profile and pinned sources](docs/web-bun-profile.md) and
 Enabled web builds ship the reference notice beside the binaries, in the SDK
 and under `share/neverd/licenses/bun`, including parser-disabled builds.
 Serialized-source decoding prefers the existing LLVM Support native Zstd
-backend. If LLVM omits Zstd, the optional exact 1.5.7 static SDK supplies the
-in-process decoder under the preserved [BSD license](LICENSES/zstd/LICENSE).
+backend, which takes the build system's Zstandard as an archive where there is
+one (`cmake/NeverDZstd.cmake`). If LLVM omits Zstd, the optional exact 1.5.7
+static SDK supplies the in-process decoder. Either is under the preserved
+[BSD license](LICENSES/zstd/LICENSE).
 The [dependency notice](LICENSES/zstd/README.md) is staged beside the binaries,
 in the SDK and under `share/neverd/licenses/zstd`. Both paths share NeverD's
 independent C++ envelope/budget preflight against the
