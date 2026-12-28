@@ -1482,13 +1482,24 @@ bool platformConvention(llvm::DWARFDie Die) {
           *Source == llvm::dwarf::DW_LANG_Rust);
 }
 
-/// Whether \p Die is of a Go unit.
+/// Whether \p Type is the type of what has none stated: GNU as gives every
+/// function of a source file one without a name.  C++'s std::nullptr_t, which
+/// has the same tag, has a name.
+bool isUnstatedType(llvm::DWARFDie Type) {
+  return Type.isValid() &&
+         Type.getTag() == llvm::dwarf::DW_TAG_unspecified_type &&
+         !Type.getShortName();
+}
+
 /// Whether \p Subprogram records its signature, itself or where its
 /// declaration or abstract instance does: a return type, a prototype, a
 /// parameter or `...`.
 bool describesOwnSignature(llvm::DWARFDie Subprogram) {
-  if (Subprogram.findRecursively(llvm::dwarf::DW_AT_type) ||
-      Subprogram.findRecursively(llvm::dwarf::DW_AT_prototyped))
+  if (Subprogram.findRecursively(llvm::dwarf::DW_AT_prototyped))
+    return true;
+  if (const auto Type = Subprogram.findRecursively(llvm::dwarf::DW_AT_type);
+      Type &&
+      !isUnstatedType(Subprogram.getAttributeValueAsReferencedDie(*Type)))
     return true;
   for (llvm::DWARFDie Child : Subprogram.children()) {
     const auto Tag = Child.getTag();
@@ -3187,6 +3198,10 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
   if (auto Go = goReturnValue(Die, Addr, Records)) {
     Sym.ReturnType = std::move(Go->first);
     ReturnState = Go->second;
+  } else if (ReturnType.TheStatus == DeclaredTypeResolution::Status::Found &&
+             isUnstatedType(ReturnType.TypeDie)) {
+    // An assembler knows its routines' names and extents alone.  As below, the
+    // return stays unknown.
   } else if (ReturnType.TheStatus == DeclaredTypeResolution::Status::Absent &&
              !UnitDescribesSignatures && !describesOwnSignature(Die)) {
     // A unit built with line tables only (rustc's -Cdebuginfo=1, clang's

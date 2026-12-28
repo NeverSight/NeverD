@@ -25225,7 +25225,9 @@ first part its ranges list, or at its `DW_AT_entry_pc`, with that part's
 extent, and an address of another part to begin no function.
 `DWARFLoad.AThumbRoutineStartsAtItsEvenAddress` gives an ARM routine a
 `DW_AT_low_pc` with bit 0 set, and an i386 one the same odd address, which
-stays.
+stays. `DWARFLoad.AnAssemblersRoutineStatesNoReturn` gives the routine GNU as's
+type without a name, which leaves the return unknown, a named one and a
+reference that leads nowhere, which do not.
 `NeverDMsvcSourceEHTests` builds C++ fixtures for x64 Windows with clang and
 lld-link, against import libraries it makes from module definitions of
 msvcrt, vcruntime140 and msvcp140, translates their functions with Microsoft

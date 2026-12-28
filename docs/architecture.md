@@ -8946,7 +8946,10 @@ through its declaration or abstract instance, states nothing about its return.
 Without an authenticated return state its declaration binds no argument
 (`hasFixedPlatformCallDeclaration`), and the lift's recovery decides, as it
 does without DWARF. A unit built with `-g` keeps every declaration, `void
-f(void)` included.
+f(void)` included. GNU as gives the routines of a source file a type without a
+name, DWARF's word for one that is not stated (`isUnstatedType`): it is no
+return type either, so the library prototype of a routine's name types it, as
+newlib's `memcpy` in a firmware image.
 
 For a recovered platform signature, HighC retains the positions preceding
 an observed integer register or stack argument when all carriers up to

@@ -3742,9 +3742,13 @@ TEST(DWARFParallelLoad, ReadersInTurnReadEveryUnitOnce) {
   }
 }
 
-// GNU as gives a Thumb routine's label for its DW_AT_low_pc, bit 0 set.  The
-// code is at the even address, where the symbol table and the calls have it.
-TEST(DWARFLoad, AThumbRoutineStartsAtItsEvenAddress) {
+/// The unit GNU as makes of a source file with the one routine `f2d`, of eight
+/// bytes from the label \p Label.  Its type is the one that DW_AT_type
+/// \p Reference finds in the unit, else the unit's unspecified type, which
+/// \p TypeName names if it is not empty.
+std::pair<std::vector<uint8_t>, std::vector<uint8_t>>
+makeAssemblyUnit(uint32_t Label, llvm::StringRef TypeName = {},
+                 std::optional<uint32_t> Reference = std::nullopt) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev, Info;
   appendULEB(Abbrev, 1);
@@ -3755,8 +3759,15 @@ TEST(DWARFLoad, AThumbRoutineStartsAtItsEvenAddress) {
   appendULEB(Abbrev, DW_TAG_subprogram);
   Abbrev.push_back(DW_CHILDREN_no);
   appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+  appendAttributeSpec(Abbrev, DW_AT_type, DW_FORM_ref4);
   appendAttributeSpec(Abbrev, DW_AT_low_pc, DW_FORM_addr);
   appendAttributeSpec(Abbrev, DW_AT_high_pc, DW_FORM_data4);
+  Abbrev.insert(Abbrev.end(), {0, 0});
+  appendULEB(Abbrev, 3);
+  appendULEB(Abbrev, DW_TAG_unspecified_type);
+  Abbrev.push_back(DW_CHILDREN_no);
+  if (!TypeName.empty())
+    appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
   Abbrev.insert(Abbrev.end(), {0, 0, 0});
   appendU32LE(Info, 0);
   appendU16LE(Info, 4);
@@ -3765,10 +3776,26 @@ TEST(DWARFLoad, AThumbRoutineStartsAtItsEvenAddress) {
   appendULEB(Info, 1);
   appendULEB(Info, 2);
   Info.insert(Info.end(), {'f', '2', 'd', 0});
-  appendU32LE(Info, 0x1001);
+  const size_t TypeAt = Info.size();
+  appendU32LE(Info, 0);
+  appendU32LE(Info, Label);
   appendU32LE(Info, 8);
+  patchU32LE(Info, TypeAt,
+             Reference.value_or(static_cast<uint32_t>(Info.size())));
+  appendULEB(Info, 3);
+  if (!TypeName.empty()) {
+    Info.insert(Info.end(), TypeName.begin(), TypeName.end());
+    Info.push_back(0);
+  }
   Info.push_back(0);
   patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
+  return {std::move(Abbrev), std::move(Info)};
+}
+
+// GNU as gives a Thumb routine's label for its DW_AT_low_pc, bit 0 set.  The
+// code is at the even address, where the symbol table and the calls have it.
+TEST(DWARFLoad, AThumbRoutineStartsAtItsEvenAddress) {
+  const auto [Abbrev, Info] = makeAssemblyUnit(0x1001);
   // On a machine whose labels tell nothing the address is what it says.
   for (const auto &[Machine, Entry] :
        {std::pair{uint16_t(llvm::ELF::EM_ARM), va_t(0x1000)},
@@ -3787,6 +3814,35 @@ TEST(DWARFLoad, AThumbRoutineStartsAtItsEvenAddress) {
     EXPECT_EQ(Functions[0].Addr, Entry);
     EXPECT_EQ(Functions[0].Size, 8u);
     EXPECT_TRUE(Context->resolveFunction(Entry + 6));
+  }
+}
+
+// GNU as gives its routines a type without a name, which states nothing: the
+// return stays open to what else declares the routine's name.  A type with a
+// name and a reference that leads nowhere are the unit's own word.
+TEST(DWARFLoad, AnAssemblersRoutineStatesNoReturn) {
+  struct Case {
+    llvm::StringRef TypeName;
+    std::optional<uint32_t> Reference;
+    bool Stated;
+  };
+  for (const Case &C : {Case{"", std::nullopt, false},
+                        Case{"decltype(nullptr)", std::nullopt, true},
+                        Case{"", 0x7fffffffu, true}}) {
+    SCOPED_TRACE(C.TypeName.str());
+    const auto [Abbrev, Info] =
+        makeAssemblyUnit(0x1000, C.TypeName, C.Reference);
+    ScratchDir Dir;
+    const auto Bytes = makeELFWithDWARFFor<llvm::object::ELF32LE>(
+        Abbrev, Info, uint16_t(llvm::ELF::EM_ARM));
+    const auto Context = DWARFDebugContext::load(
+        Dir.writeBytes("routine.elf", Bytes), BinaryFormat::ELF,
+        DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context && Context->hasInfo());
+    const auto Functions = Context->allFunctions();
+    ASSERT_EQ(Functions.size(), 1u);
+    EXPECT_EQ(Functions[0].ReturnType != nullptr, C.Stated);
+    EXPECT_TRUE(Functions[0].Params.empty());
   }
 }
 
