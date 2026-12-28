@@ -17482,6 +17482,8 @@ For a named ARM64 PE export, the FAST CLI can preselect the entry from the
 original export table. `NeverDPEProgramExportsTests` covers exact spellings,
 aliases, non-code targets and malformed tables. Compare named and address
 exports on the same file when checking CLI load performance.
+`SessionFunctionDiscovery.ImageAlone*` compares the function list a program
+without a session makes with a session's, on every platform.
 The `FastDecompile.PartialListing*` tests cover the skipped instruction's
 assembly, invalidated integer and flag values, exact successor, a sibling
 return beside an unknown transfer, and a truncated opcode with no invented

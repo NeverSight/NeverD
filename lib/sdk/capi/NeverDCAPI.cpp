@@ -1281,27 +1281,6 @@ const char *neverd_session_debug_info_path(neverd_session_t Sess) {
 }
 
 namespace {
-bool nativeDiscovery(const Session &S) {
-  // The COFF loader admits RISC-V only for linked EFI images. A raw image,
-  // as an ESP app image or a PS-X EXE, holds the code of the processor its
-  // loader names, and no list of functions beside its entry.
-  if (S.Img.isELF() || S.Img.Format == BinaryFormat::Raw ||
-      (S.Img.isCOFF() && isRISCV(S.Img.Arch)))
-    return archLiftSupported(S.Img.Arch);
-  return S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64 ||
-         S.Img.Arch == Arch::ARM || S.Img.Arch == Arch::AArch64;
-}
-
-std::optional<std::vector<std::pair<va_t, std::string>>>
-detectFunctions(BinaryImage &Image, const std::function<bool()> &Cancelled) {
-  Decoder Dec;
-  if (!Dec.init(Image))
-    throw std::runtime_error("failed to initialize a decoder for the image");
-  if (!Cancelled)
-    return FuncDetector().detect(Image, Dec);
-  return FuncDetector().detect(Image, Dec, Cancelled);
-}
-
 void publishDiscovery(Session &S,
                       std::vector<std::pair<va_t, std::string>> Functions) {
   // Discovery can withdraw provisional entries or supersede the name of an
@@ -1400,7 +1379,7 @@ int neverd_session_discover_functions_cancellable(neverd_session_t Sess,
         (void)takeDiscoveryJob(*S, true, [] { return true; });
       return Stopped();
     }
-    if (nativeDiscovery(*S) && !S->DiscoveredFunctions) {
+    if (detectsFunctions(S->Img) && !S->DiscoveredFunctions) {
       const auto Job = takeDiscoveryJob(*S, true, Cancelled);
       if (Job == DiscoveryJobState::Complete)
         return static_cast<int>(S->Functions.size());
@@ -1436,7 +1415,7 @@ int neverd_session_discover_functions_step(neverd_session_t Sess) {
     // Before the early answer: an image without native discovery, or with it
     // done, must not keep an earlier image's finished job.
     S->retireStaleDiscovery();
-    if (!nativeDiscovery(*S) || S->DiscoveredFunctions)
+    if (!detectsFunctions(S->Img) || S->DiscoveredFunctions)
       return 1;
     if (takeDiscoveryJob(*S, false) == DiscoveryJobState::Complete)
       return 1;

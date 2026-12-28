@@ -12,11 +12,9 @@
 
 #include "FastPrototypes.h"
 
+#include "DebugPrototypes.h"
 #include "LocalTypesDebugContext.h"
 #include "SessionImpl.h"
-
-#include "neverd/debug/PDBLoader.h"
-#include "neverd/debug/ProcedureSignature.h"
 
 #include <optional>
 #include <utility>
@@ -26,43 +24,6 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 namespace {
-/// What the debug information states of the session's functions.
-std::shared_ptr<const fast::StatedFunctions>
-debugInfoPrototypes(const Session &S) {
-  auto Table = std::make_shared<fast::StatedFunctions>();
-  if (S.DbgKind != DebugInfoKind::PDB || !S.Dbg || S.Img.Arch != Arch::X64 ||
-      S.Img.abiFormat() != BinaryFormat::COFF)
-    return Table;
-  const ProcedureSignatures Signatures =
-      static_cast<const PDBDebugContext &>(*S.Dbg).procedureSignatures();
-  std::vector<std::optional<fast::StatedFunction>> Placed(
-      Signatures.Distinct.size());
-  for (size_t I = 0; I < Placed.size(); ++I) {
-    const ProcedureSignature &Signature = Signatures.Distinct[I];
-    // Of the conventions a source can name, only a vector one places
-    // arguments otherwise here, and that has no name in the context.
-    if (Signature.Convention == DebugCallConv::Unknown)
-      continue;
-    const CallSignature Call = microsoftCallSignature(Signature);
-    Placed[I] = fast::statedFunction(S.Img.Arch, S.Img.abiFormat(), Call.Result,
-                                     Call.Parameters, Signature.Variadic);
-  }
-  const auto &Procedures = Signatures.Procedures;
-  Table->reserve(Procedures.size());
-  for (size_t I = 0; I < Procedures.size();) {
-    // One entry has the signature of each procedure the linker found alike.
-    const va_t Entry = Procedures[I].first;
-    std::optional<fast::StatedFunction> Function;
-    for (; I < Procedures.size() && Procedures[I].first == Entry; ++I)
-      if (const auto &One = Placed[Procedures[I].second])
-        Function =
-            Function ? fast::statedOfBoth(std::move(*Function), *One) : *One;
-    if (Function)
-      Table->add(Entry, std::move(*Function));
-  }
-  return Table;
-}
-
 /// What the user's declaration of the function at \p Entry states. None if
 /// the route cannot be told that, and reads the code.
 std::optional<fast::StatedFunction>
@@ -89,7 +50,7 @@ std::shared_ptr<const fast::StatedFunctions>
 neverd::sdk::statedFunctions(Session &S) {
   if (!S.FastStated) {
     auto Stated = std::make_shared<FastPrototypes>();
-    Stated->DebugInfo = debugInfoPrototypes(S);
+    Stated->DebugInfo = debugInfoPrototypes(S.Img, S.DbgKind, S.Dbg.get());
     Stated->All = Stated->DebugInfo;
     S.FastStated = std::move(Stated);
   }
