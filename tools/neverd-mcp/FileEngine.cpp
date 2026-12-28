@@ -216,11 +216,16 @@ public:
   bool idleStep() override { return Private && Private->idleStep(); }
 };
 
-// Merge only successful decompilation reads. Formatting, temporary names,
-// resource snapshots, cancellation and all request IDs stay in the frontend.
+// Only completed, successful reads. Formatting, temporary names, resource
+// snapshots, cancellation and all request IDs stay in the frontend.
 bool shareable(const Json &Request, const Json &Result) {
+  if (member(Result, "status") != "ok")
+    return false;
+  if (member(Request, "op") == "xrefs")
+    return member(Request, "named") == true &&
+           member(member(Result, "payload"), "source") == "index";
   return member(Request, "op") == "decompile" &&
-         member(Request, "text") == true && member(Result, "status") == "ok";
+         member(Request, "text") == true;
 }
 
 class Host {
@@ -329,12 +334,22 @@ class Host {
       std::size_t End;
     };
     std::map<std::string, Reply> Replies;
+    auto Named = Replies.end();
     std::size_t Remaining = kEngineBatchBytes, Executed = 0, Shared = 0;
     for (std::size_t Pos = 0; Pos < Ready.size(); ++Pos) {
       const auto Index = Ready[Pos];
       const auto &Peer = Clients[Index];
       try {
         auto Key = receiveBytes(Peer, transport::MaxJsonBytes);
+        // A different read can publish new virtual references without
+        // changing the project revision. Only adjacent, already admitted
+        // identical reads can share this page.
+        if (Named != Replies.end() &&
+            (Named->first != Key || Pos >= Named->second.End)) {
+          Remaining += Named->first.size() + Named->second.Bytes.size();
+          Replies.erase(Named);
+          Named = Replies.end();
+        }
         if (const auto It = Replies.find(Key);
             It != Replies.end() && Pos < It->second.End) {
           ++Shared;
@@ -359,6 +374,8 @@ class Host {
                     .insert_or_assign(std::move(Key),
                                       Reply{std::move(Bytes), Ready.size()})
                     .first;
+            if (member(Request, "op") == "xrefs")
+              Named = It;
             sendBytes(Peer, It->second.Bytes);
             continue;
           }

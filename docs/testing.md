@@ -13132,9 +13132,13 @@ against a recording backend and a stand-in workbench socket, and
 `NeverDMCPProcess`, which launches the executable on the test's own binary with
 the real engine and skips on Windows. `NeverDMCPSharedFile` runs 22 stdio
 sessions, checks their shared file engine, inventory snapshots, entry scan
-reuse, exact indexed label reads, idle recovery and file replacement, and
-on POSIX counts simultaneous reads. `NeverDWorkerEmbeddedReferences` checks
-outgoing pagination and reverse-only string aliases in the reference index.
+reuse, exact indexed label reads, idle recovery and file replacement.
+On POSIX it pauses its own host to check that 22 identical indexed label
+reads use one request per client and one execution per batch. It compares
+numeric and named pages, checks direction and offset, and requires fresh
+reads for later requests and separate refusals for stale or missing names.
+`NeverDWorkerEmbeddedReferences` checks outgoing pagination and reverse-only
+string aliases in the reference index.
 With a real engine, `NeverDMCP` also checks that an entry proof does not hide
 later virtual references or survive a rebuilt inventory, and that label
 resolution for indexed reads does not decode its owner.

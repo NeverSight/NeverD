@@ -68,10 +68,18 @@ on the same image can delay other callers. Use `--no-share` for the prior
 private in-process behavior when isolation or parallel execution matters more.
 
 When clients request the same decompilation page concurrently, the engine can run
-the read once and send each client the same successful result. It matches
+the read once and send each client the same successful result. For
+`list_xrefs` with a label and `source="index"`, the host resolves the exact
+address and reads the index in one round trip. Consecutive identical requests
+in the same batch can share that successful page. A different read ends
+this reuse: rendering another function can add virtual references without
+changing the project revision. Neither labels nor pages are cached between
+batches by the transport.
+
+For both kinds of reads the host matches
 the backend operation, payload, response shape and expected revision.
 The frontend applies presentation options such as `exact` to its own result.
-For example, different decompilation pages, source options, representations
+For example, different directions, offsets, labels, source options, representations
 or expected revisions never merge. There is no batching delay or persistent
 reply cache: only requests admitted before the first reply can reuse it.
 Each frontend still handles its own cancellation and assigns its own

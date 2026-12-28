@@ -133,6 +133,30 @@ def concurrent_reads(server, path):
         assert not mixed[2]["isError"] and mixed[3]["isError"]
         metadata, batches = wave([{}] * 22, "project_metadata")
         assert sum(batches) == 22 and all(not r["isError"] for r in metadata)
+        # Each name and its exact index page travel together. The host sees
+        # one request per stdio call, never a second wave for the same read.
+        named = {"address": "loc_400079", "source": "index", "direction": "from"}
+        labels, batches = wave([named] * 22, "list_xrefs")
+        assert not labels[0]["isError"] and labels == [labels[0]] * 22, labels
+        assert sum(batches) < 22 and all(n == 1 for n in batches), batches
+        print(f"22 indexed label reads: {sum(batches)} engine call(s)")
+        again, batches = wave([named], "list_xrefs")
+        assert batches == [1] and again == labels[:1], batches
+        numeric = dict(named, address="0x400079")
+        exact, _ = wave([numeric], "list_xrefs")
+        assert exact == again, exact
+        stale = dict(named, expected_revision="999")
+        unknown = dict(named, address="no_such_label")
+        errors, batches = wave([stale, unknown] * 11, "list_xrefs")
+        assert sum(batches) == 22 and all(r["isError"] for r in errors), errors
+        assert errors[:2] * 11 == errors and errors[0] != errors[1], errors
+        paged, batches = wave(
+            [named, dict(named, offset=1), dict(named, direction="to")] * 7,
+            "list_xrefs",
+        )
+        assert paged[:3] * 7 == paged and paged[0] == labels[0], paged
+        assert json.loads(paged[1]["content"][0]["text"])["offset"] == 1
+        assert json.loads(paged[2]["content"][0]["text"])["columns"][0] == "from"
         # Also verify the implicit first page independently of dispatch counts.
         page = clients[0].request(
             "tools/call", name="read_decompilation", arguments=dict(full, limit=1)
