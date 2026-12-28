@@ -18,6 +18,7 @@
 
 #include "PlainFast.h"
 
+#include "neverd/support/Parallel.h"
 #include "neverd/support/StackSizeMain.h"
 
 #include <cerrno>
@@ -65,5 +66,18 @@ int runWholeCommandLine(char *Argv[]) {
 int main(int Argc, char *Argv[]) {
   if (!readsPlainly(Argc, Argv))
     return runWholeCommandLine(Argv);
+  // The program's first thread runs it where it can: a thread in its place
+  // would start on another core, which knows nothing yet.
+  struct Arguments {
+    int Count;
+    char **Values;
+    int Status = 1;
+  } Given{Argc, Argv};
+  const auto Run = [](void *Context) {
+    Arguments &Given = *static_cast<Arguments *>(Context);
+    Given.Status = runPlainFast(Given.Count, Given.Values);
+  };
+  if (neverd::runOnNewStack(neverd::kDecompilerMainStackSize, Run, &Given))
+    return Given.Status;
   return neverd::runWithLargeStack(runPlainFast, Argc, Argv);
 }
