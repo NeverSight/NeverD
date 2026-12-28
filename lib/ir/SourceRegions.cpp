@@ -366,6 +366,31 @@ bool readable(List &Code, unsigned &Flags, bool ShareTransfers,
   return true;
 }
 
+// Compare the shapes first: a loop or a whole decision tree can be
+// a single list entry. For a pair of terminal arms we need not look
+// past the depth where guard ladders flatten. When moving a loop latch
+// under a guard, compare the complete heights within the same work budget.
+auto guardRank(const List &Code, size_t &Work, unsigned Limit) {
+  auto Height = [&](auto &&Self, const List &Arm, unsigned Depth) -> unsigned {
+    if (Depth >= Limit)
+      return Limit;
+    unsigned Best = Depth;
+    for (const auto &R : Arm) {
+      if (++Work > limits::ir::kSourceRegionWork)
+        break;
+      for (const auto &Child : R.Arms) {
+        if (Child.empty())
+          continue;
+        Best = std::max(Best, Self(Self, Child, Depth + 1));
+        if (Best >= Limit)
+          return Best;
+      }
+    }
+    return Best;
+  };
+  return std::pair{Height(Height, Code, 1), Code.size()};
+}
+
 // A deep choice with work after the nested decision isn't a guard ladder:
 // an early exit would also skip the suffix. Save the decisions, not the
 // operands. In particular, neither p nor q is safe to evaluate twice.
@@ -468,6 +493,65 @@ class GuardedSections {
       }
     }
     return Best;
+  }
+
+  // while (...) { while (true) { A; if (p) break; B; } C; }
+  // Both B and C retry the same header. They can share one loop if the
+  // extra trip through the outer test can only read an unchanged flag.
+  void joinRetries(Region &Outer, unsigned Depth, const auto &Keep) {
+    auto &Body = Outer.Arms.front();
+    if (Body.size() < 2 || Outer.Condition.K == Test::Branch ||
+        Body.front().K != Region::Loop ||
+        Body.front().Condition.K != Test::Constant)
+      return;
+    auto &Inner = Body.front().Arms.front();
+    auto Exit = Inner.end();
+    for (auto I = Inner.begin(); I != Inner.end(); ++I) {
+      if (!spend() || I->K == Region::Break)
+        return;
+      if (I->K != Region::If)
+        continue;
+      if (I->Arms[0].size() == 1 && I->Arms[0].front().K == Region::Break &&
+          I->Arms[1].empty()) {
+        if (Exit != Inner.end())
+          return;
+        Exit = I;
+        continue;
+      }
+      // Other choices must not be able to exit the inner loop. A
+      // nested switch or loop still owns its own breaks.
+      for (const auto &Arm : I->Arms)
+        if (!canSeparateCase(Arm, Depth + 3, false))
+          return;
+    }
+    auto ChangesTest = [&](const Region &R) {
+      return Outer.Condition.K == Test::Flag &&
+             (R.K == Region::Set || R.K == Region::Declare) &&
+             R.Index == Outer.Condition.Index;
+    };
+    if (Exit == Inner.end() || contains(Outer, Depth, [&](const Region &R) {
+          return Keep(R) || ChangesTest(R);
+        }))
+      return;
+
+    // Guard the shorter retry. Move the transfers on each path with it.
+    auto &Leave = Exit->Arms[0];
+    auto &Retry = Exit->Arms[1];
+    Leave.clear();
+    Leave.splice(Leave.end(), Body, std::next(Body.begin()), Body.end());
+    Retry.splice(Retry.end(), Inner, std::next(Exit), Inner.end());
+    auto Rank = [&](const List &Arm) {
+      return guardRank(Arm, Work, limits::ir::kSourceRegionNesting);
+    };
+    // On exhaustion keep the original latch outside the guard.
+    if (Rank(Retry) <= Rank(Leave) || Work > limits::ir::kSourceRegionWork) {
+      Leave.swap(Retry);
+      Exit->Condition = Exit->Condition.inverted();
+    }
+    Leave.emplace_back(Region::Continue);
+    Inner.splice(Inner.end(), Retry);
+    Body.splice(Body.begin(), Inner);
+    Body.pop_back();
   }
 
   // A retry through a post-test would evaluate the latch on the
@@ -676,8 +760,12 @@ public:
       }
       for (auto &Arm : I->Arms)
         run(Arm, Guarded, Depth + 1);
-      if (I->K == Region::Loop)
+      if (I->K == Region::Loop) {
+        joinRetries(*I, Depth, [&](const Region &R) {
+          return !Guarded.empty() && NeedsGuard(R);
+        });
         recoverLoopTest(*I, Depth);
+      }
       ++I;
     }
   }
@@ -786,27 +874,6 @@ class Planner {
     return true;
   }
 
-  // A loop or a whole decision tree can be a single list entry. If
-  // both paths exit, keep the deeper one out of the guard. There is
-  // no need to look beyond the depth where we flatten guard ladders.
-  unsigned guardDepth(const List &Code, unsigned Depth = 1) {
-    if (Depth >= limits::ir::kSourceRegionGuardDepth)
-      return Depth;
-    unsigned Best = Depth;
-    for (const auto &R : Code) {
-      if (++Work > limits::ir::kSourceRegionWork)
-        break;
-      for (const auto &Arm : R.Arms) {
-        if (Arm.empty())
-          continue;
-        Best = std::max(Best, guardDepth(Arm, Depth + 1));
-        if (Best >= limits::ir::kSourceRegionGuardDepth)
-          return Best;
-      }
-    }
-    return Best;
-  }
-
   // After a return, break or continue there is no fallthrough. Other arms
   // can fall through a choice only if they all reach the same continuation.
   bool close(unsigned Id) {
@@ -842,7 +909,7 @@ class Planner {
       auto &No = N.Paths[1];
       if (Yes.To == End || No.To == End) {
         auto Rank = [&](const Path &P) {
-          return std::pair{guardDepth(P.Code), P.Code.size()};
+          return guardRank(P.Code, Work, limits::ir::kSourceRegionGuardDepth);
         };
         const bool Flip =
             No.To == End && (Yes.To != End || Rank(No) < Rank(Yes));

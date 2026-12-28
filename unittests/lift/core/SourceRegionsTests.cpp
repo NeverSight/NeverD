@@ -252,6 +252,45 @@ TEST(SourceRegions, OnlyTheLastTestCanCloseARetry) {
   EXPECT_EQ(P->Code.front().K, Region::Loop);
 }
 
+unsigned loopCount(const Region::List &Code) {
+  unsigned Count = 0;
+  for (const auto &R : Code) {
+    Count += R.K == Region::Loop || R.K == Region::DoWhile;
+    for (const auto &Arm : R.Arms)
+      Count += loopCount(Arm);
+  }
+  return Count;
+}
+
+TEST(SourceRegions, TwoRetriesOfOneHeaderNeedOnlyOneLoop) {
+  // Block 2 can retry through 3, or through 4 after its own test.
+  // Only the path through 4 can exit. Both retries start at 1.
+  for (bool Flip : {false, true}) {
+    for (bool SlowFirst : {false, true}) {
+      std::vector<Block> G(6);
+      G[0].Edges = {{1, true}, {5, true}};
+      G[1].Edges = {{2, true}};
+      G[2].Edges = {{3, true}, {4, true}};
+      G[3].Edges = {{1, true}};
+      G[4].Edges = {{1, true}, {5, true}};
+      if (Flip)
+        std::swap(G[4].Edges[0], G[4].Edges[1]);
+      if (SlowFirst)
+        std::swap(G[2].Edges[0], G[2].Edges[1]);
+      for (bool Keep : {false, true}) {
+        G[3].KeepGuard = Keep;
+        for (auto Scope : {LocalScope::Block, LocalScope::Function}) {
+          auto P = build(G, 0, Scope);
+          ASSERT_TRUE(P);
+          compare(G, *P);
+          if (Scope == LocalScope::Function)
+            EXPECT_EQ(loopCount(P->Code), Keep ? 2u : 1u);
+        }
+      }
+    }
+  }
+}
+
 TEST(SourceRegions, InternalExitsContinueOrPublishTheirOwnCopies) {
   // The head chooses one of two latches. Each has both a continue edge
   // and a distinct exit; the latter lead to different observable blocks.
@@ -299,16 +338,7 @@ TEST(SourceRegions, BypassingAPrefixDoesNotMakeAnotherLoop) {
       G[4].ReturnOnly = SplitReturn;
       auto P = build(G, 0);
       ASSERT_TRUE(P);
-      unsigned Loops = 0;
-      auto Count = [&](auto &&Self, const Region::List &Code) -> void {
-        for (const auto &R : Code) {
-          Loops += R.K == Region::Loop || R.K == Region::DoWhile;
-          for (const auto &Arm : R.Arms)
-            Self(Self, Arm);
-        }
-      };
-      Count(Count, P->Code);
-      EXPECT_EQ(Loops, 1u);
+      EXPECT_EQ(loopCount(P->Code), 1u);
       compare(G, *P);
     }
   }

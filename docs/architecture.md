@@ -24297,6 +24297,11 @@ the condition. A computation before the test stays inside the loop.
 A trailing branch can become the latch only if no continue bypasses it.
 A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces.
+Two retries of the same header need not be two nested loops. If the
+inner loop has just one guarded exit, place the shallower retry under
+that guard and leave the other at loop scope. Preserve each path's
+copies. Never repeat an original test, bypass an availability guard or
+redirect a break owned by a switch or a different loop.
 Cases sharing a destination share its transfers. When either arm can
 exit early, prefer the shallower exit to wrapping a loop or another
 test inside the guard. Crossing choices can save the decision before
