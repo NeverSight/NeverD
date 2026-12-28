@@ -65,6 +65,12 @@ struct Names {
   std::map<va_t, std::string> Functions;
   std::vector<std::string> Globals;
   std::vector<std::string> Tables;
+  // Keep inventory and --function stable when C needs a private spelling.
+  std::map<va_t, std::string> Labels;
+  const std::string &label(va_t Entry) const {
+    auto It = Labels.find(Entry);
+    return It == Labels.end() ? Functions.at(Entry) : It->second;
+  }
 };
 
 Names nameModule(const wasm::Module &M) {
@@ -113,8 +119,14 @@ Names nameModule(const wasm::Module &M) {
     // its module names it apart.
     if (Imported && libc::isKnownFunction(identifier(Name)))
       Name = Imported->Module + "_" + Name;
-    N.Functions.emplace(WasmLayout::functionAddress(M, F),
-                        Unique(identifier(Name), "func", F));
+    const va_t Entry = WasmLayout::functionAddress(M, F);
+    const auto &Spelling =
+        N.Functions.emplace(Entry, Unique(identifier(Name), "func", F))
+            .first->second;
+    // When only a caller is emitted, HighC has no definition to distinguish
+    // this function from a same-named C library declaration.
+    if (!Imported && libc::isKnownFunction(Spelling))
+      N.Labels.emplace(Entry, Spelling);
   }
   for (uint32_t G = 0; G < M.globalCount(); ++G) {
     std::string Name = "global" + std::to_string(G);
@@ -140,6 +152,15 @@ Names nameModule(const wasm::Module &M) {
           Name = I.Name;
     }
     N.Tables.push_back(Unique(identifier(Name), "table", T));
+  }
+  // Allocate after the module's names so a pre-existing wasm_free, for
+  // example, keeps its own identifier regardless of selection order.
+  for (const auto &[Entry, Label] : N.Labels) {
+    const auto Stem = "wasm_" + Label;
+    auto Alias = Stem;
+    for (unsigned Suffix = 2; !Used.insert(Alias).second; ++Suffix)
+      Alias = Stem + "_" + std::to_string(Suffix);
+    N.Functions.at(Entry) = std::move(Alias);
   }
   return N;
 }
@@ -388,7 +409,7 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
   if (!Options.Named.empty()) {
     std::map<llvm::StringRef, uint32_t> Defined;
     for (uint32_t F = M->ImportedFunctions; F < M->functionCount(); ++F)
-      Defined.emplace(N.Functions.at(WasmLayout::functionAddress(*M, F)), F);
+      Defined.emplace(N.label(WasmLayout::functionAddress(*M, F)), F);
     for (const std::string &Name : Options.Named) {
       const auto It = Defined.find(Name);
       if (It == Defined.end())
@@ -408,7 +429,7 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
       Named.CodeOffset = Body.CodeOffset;
       Named.BodySize = Body.BodySize;
       Named.Entry = WasmLayout::functionAddress(*M, F);
-      Named.Name = N.Functions.at(Named.Entry);
+      Named.Name = N.label(Named.Entry);
       Named.Selected = false;
       Listed.Functions.push_back(std::move(Named));
     }
@@ -433,7 +454,7 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     Recovered.CodeOffset = M->Functions[F - M->ImportedFunctions].CodeOffset;
     Recovered.BodySize = M->Functions[F - M->ImportedFunctions].BodySize;
     Recovered.Entry = WasmLayout::functionAddress(*M, F);
-    Recovered.Name = N.Functions.at(Recovered.Entry);
+    Recovered.Name = N.label(Recovered.Entry);
     if (!Selected.empty() && !Selected.count(F)) {
       Recovered.Selected = false;
       Result.Functions.push_back(Recovered);
@@ -476,7 +497,7 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
       Refuse(Low.takeError());
       continue;
     }
-    Low->Name = Recovered.Name;
+    Low->Name = N.Functions.at(Recovered.Entry);
     // Each indirect call binds by the type its instruction names.
     std::map<uint64_t, uint32_t> IndirectTypes;
     for (const wasm::Instruction &I : Code->Instructions)

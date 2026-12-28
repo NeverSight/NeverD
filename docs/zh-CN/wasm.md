@@ -66,6 +66,8 @@ build-release/bin/neverd wasm module.wasm -o module.c
 
 导入函数如果与 C 库函数同名，也加上模块名前缀：`env.puts` 写作 `env_puts`，并按其 WebAssembly 类型声明（`int32_t env_puts(int32_t)`），因为它是宿主提供的函数，而不是 C 库的函数。全局变量取导出名或导入名，否则为 `globalN`。模块定义的函数或全局变量与 C 关键字或 C 库头文件中的声明同名时，按原生映像的同一规则改名。签名不被 C 接受的 `main` 改名为 `main_<地址>`。
 
+模块内部定义的函数若与 C 库函数同名，生成的 C 使用单独的标识符，即使只选择调用方也保留模块签名。函数清单和 `--function` 仍使用原有查询名。
+
 类型与数值：
 
 - `i32`、`i64`、`f32`、`f64` 分别对应 `int32_t`、`int64_t`、`float`、`double`。
