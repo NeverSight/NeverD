@@ -2247,69 +2247,74 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     break;
 
   case StmtKind::If:
+  case StmtKind::IfElse: {
     if (!Stmt.Cond)
       return;
-    if (stmtsEffectivelyEmpty(Stmt.Body))
+    const bool HasBody = !stmtsEffectivelyEmpty(Stmt.Body);
+    const bool HasElse =
+        Stmt.Kind == StmtKind::IfElse && !stmtsEffectivelyEmpty(Stmt.ElseBody);
+    if (!HasBody && !HasElse)
       return;
-    emitIndent(Indent);
+
+    // An actual label or a replacement statement still needs its own line.
+    // Only join the keywords: print the child through writeStmts as usual,
+    // including source positions and facts local to that path.
+    auto CanJoin = [&](const std::vector<HighStmt> &Arm) {
+      if (Arm.size() != 1 || GoLowered)
+        return false;
+      const HighStmt &First = Arm.front();
+      return (First.Kind == StmtKind::If || First.Kind == StmtKind::IfElse) &&
+             &First != FinallyTest && !GotoTargets.count(First.Addr) &&
+             !SEHLandings.count(&First) && !SEHLandingsBehind.count(&First) &&
+             !BitFieldStatements.count(&First);
+    };
+    if (ElseIf != &Stmt)
+      emitIndent(Indent);
+    const auto *Then = &Stmt.Body;
+    const auto *Other = HasElse ? &Stmt.ElseBody : nullptr;
+    std::string Condition;
+    if (!HasBody) {
+      Condition = invertCondStr(*Stmt.Cond);
+      Then = Other;
+      Other = nullptr;
+    } else if (HasElse && !CanJoin(*Other)) {
+      if (CanJoin(*Then)) {
+        Condition = invertCondStr(*Stmt.Cond);
+        std::swap(Then, Other);
+      } else if (auto Greater = preferGreaterIfElseCond(*Stmt.Cond)) {
+        Condition = std::move(*Greater);
+        std::swap(Then, Other);
+      }
+    }
+    if (Condition.empty())
+      Condition = condStr(*Stmt.Cond);
     if (FinallyTest == &Stmt) {
       OS << c_stub::ClangWinEH;
       emitIndent(Indent);
       OS << "if (!" << FinallyTestFlag << ")\n#else\n";
       emitIndent(Indent);
+      OS << "if (" << Condition << ")\n#endif\n";
+      emitIndent(Indent);
+      OS << "{\n";
+    } else {
+      OS << "if (" << Condition << ") {\n";
     }
-    OS << "if (" << condStr(*Stmt.Cond) << ")";
-    if (FinallyTest == &Stmt) {
-      OS << "\n#endif\n";
-      emitIndent(Indent);
-    } else
-      OS << " ";
-    OS << "{\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+    writeStmtsIsolated(*Then, Indent + 1);
     emitIndent(Indent);
-    OS << "}\n";
-    break;
-
-  case StmtKind::IfElse:
-    if (!Stmt.Cond)
-      return;
-    if (stmtsEffectivelyEmpty(Stmt.Body) &&
-        stmtsEffectivelyEmpty(Stmt.ElseBody))
-      return;
-    if (stmtsEffectivelyEmpty(Stmt.Body) &&
-        !stmtsEffectivelyEmpty(Stmt.ElseBody)) {
-      emitIndent(Indent);
-      OS << "if (" << invertCondStr(*Stmt.Cond) << ") {\n";
-      writeStmtsIsolated(Stmt.ElseBody, Indent + 1);
-      emitIndent(Indent);
-      OS << "}\n";
+    if (Other && CanJoin(*Other) && !stmtHiddenFromC(Other->front())) {
+      OS << "} else ";
+      llvm::SaveAndRestore<const HighStmt *> Inline(ElseIf, &Other->front());
+      writeStmtsIsolated(*Other, Indent);
       break;
     }
-    emitIndent(Indent);
-    if (!stmtsEffectivelyEmpty(Stmt.ElseBody)) {
-      if (auto Greater = preferGreaterIfElseCond(*Stmt.Cond)) {
-        OS << "if (" << *Greater << ") {\n";
-        writeStmtsIsolated(Stmt.ElseBody, Indent + 1);
-        emitIndent(Indent);
-        OS << "} else {\n";
-        writeStmtsIsolated(Stmt.Body, Indent + 1);
-        emitIndent(Indent);
-        OS << "}\n";
-        break;
-      }
+    if (Other) {
+      OS << "} else {\n";
+      writeStmtsIsolated(*Other, Indent + 1);
+      emitIndent(Indent);
     }
-    OS << "if (" << condStr(*Stmt.Cond) << ") {\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
-    emitIndent(Indent);
-    if (stmtsEffectivelyEmpty(Stmt.ElseBody)) {
-      OS << "}\n";
-      break;
-    }
-    OS << "} else {\n";
-    writeStmtsIsolated(Stmt.ElseBody, Indent + 1);
-    emitIndent(Indent);
     OS << "}\n";
     break;
+  }
 
   case StmtKind::While:
     // The header joins the back edge. A write later in the body makes a

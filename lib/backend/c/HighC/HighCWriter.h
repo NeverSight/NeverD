@@ -2472,6 +2472,9 @@ public:
   /// Only writeStmt establishes an observation point. Expressions moved by
   /// a statement-list rewrite must not borrow an enclosing statement's facts.
   const HighStmt *EmittingStmt = nullptr;
+  /// Only the first keyword shares the preceding "else" line. Keep the
+  /// ordinary statement observer and arm-local dataflow for the child.
+  const HighStmt *ElseIf = nullptr;
   struct DeferredAssignment {
     c_availability::FlagWrite Availability;
     std::string Source;

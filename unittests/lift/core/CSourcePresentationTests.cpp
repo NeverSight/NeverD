@@ -23,6 +23,7 @@
 #include "neverd/backend/llvm/SourceImageBytes.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -901,6 +902,141 @@ HighStmt flowAssign(ExprPtr Destination, ExprPtr Value) {
   S.Dst = Destination;
   S.Val = Value;
   return S;
+}
+
+TEST(CSourcePresentation, AHiddenChoiceStillSuppliesItsFrameAddress) {
+  const auto Word = NdType::makeInt(8, false);
+  MedVar SP;
+  SP.Kind = MedVar::Reg;
+  SP.Size = 8;
+  SP.TheArch = Arch::X64;
+  SP.RegOff = getTargetRegInfo(Arch::X64).StackPointer;
+  const auto Base = HighExpr::makeVar(SP, Word);
+  auto Slot = [](ExprPtr From, unsigned Offset) {
+    return HighExpr::makeBinop(NdOp::INT_SUB, From,
+                               HighExpr::makeConst(Offset, 8));
+  };
+  auto Copy = [&](unsigned Offset) {
+    HighStmt S = flowAssign(flowWord(12), Slot(Base, Offset));
+    S.IsPhiCopy = true;
+    S.KeepsName = false;
+    return S;
+  };
+  auto Emit = [&](bool Split, bool Distinct) {
+    HighFunc F;
+    F.Entry = 0x1000;
+    F.Name = "slot";
+    F.FrameSize = 64;
+    F.ReturnType = Word;
+    F.Params = {{"choose", Word}, {"value", Word}};
+    if (Split) {
+      HighStmt Branch;
+      Branch.Kind = StmtKind::IfElse;
+      Branch.Cond = flowWord(0, 8, true);
+      Branch.Body = {Copy(24)};
+      Branch.ElseBody = {Copy(Distinct ? 8 : 24)};
+      F.Body.push_back(std::move(Branch));
+    } else {
+      F.Body.push_back(Copy(24));
+    }
+    HighStmt Store, Return;
+    Store.Kind = StmtKind::Store;
+    Store.StoreAddr = Slot(flowWord(12), 8);
+    Store.StoreVal = flowWord(1, 8, true);
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeLoad(Slot(flowWord(12), 8), Word);
+    F.Body.push_back(std::move(Store));
+    F.Body.push_back(std::move(Return));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  const auto Simple = Emit(false, false);
+  const auto Same = Emit(true, false);
+  const auto Different = Emit(true, true);
+  EXPECT_EQ(Simple, Same);
+  EXPECT_EQ(Same.find("t12"), std::string::npos) << Same;
+  EXPECT_NE(Different.find("if ("), std::string::npos) << Different;
+  EXPECT_NE(Different.find("t12 ="), std::string::npos) << Different;
+}
+
+TEST(CSourcePresentation, ElseIfKeepsTheSecondTestOnItsOwnPath) {
+  HighFunc F;
+  F.Name = "decisions";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeVoid();
+  F.Params = {{"first", NdType::makeInt(8, false)},
+              {"second", NdType::makeInt(8, false)}};
+  auto Call = [](unsigned Id) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.Addr = 0x1020 + Id * 4;
+    S.CallExpr =
+        HighExpr::makeCall("observe", 0x3000, {HighExpr::makeConst(Id, 8)});
+    return S;
+  };
+  HighStmt A, B;
+  A.Kind = B.Kind = StmtKind::IfElse;
+  A.Cond = flowWord(0, 8, true);
+  B.Cond = flowWord(1, 8, true);
+  A.Addr = 0x1004;
+  B.Addr = 0x1010;
+  A.Body = {Call(1)};
+  B.Body = {Call(2)};
+  B.ElseBody = {Call(3)};
+  A.ElseBody = {B};
+  F.Body = {A, Call(4)};
+  F.Body.emplace_back().Kind = StmtKind::Return;
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {B.Addr, 0}, B)};
+  for (bool Reversed : {false, true}) {
+    SCOPED_TRACE(Reversed);
+    F.Body.front() = A;
+    if (Reversed) {
+      F.Body.front().Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, A.Cond);
+      F.Body.front().Body.swap(F.Body.front().ElseBody);
+    }
+    const auto Text = Emit();
+    EXPECT_NE(Text.find("if (first)"), std::string::npos) << Text;
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    EXPECT_EQ(Text, Emit(&Map));
+    const auto Joined = Text.find("} else if (");
+    ASSERT_NE(Joined, std::string::npos) << Text;
+    ASSERT_EQ(Map.Anchors.size(), 1u);
+    const auto &Anchor = Map.Anchors.front();
+    ASSERT_EQ(Anchor.Occurrences.size(), 1u);
+    EXPECT_EQ(Anchor.Occurrences.front().Address, B.Addr);
+    EXPECT_EQ(Anchor.Span.Begin, Joined + llvm::StringRef("} else ").size());
+    EXPECT_TRUE(llvm::StringRef(Text)
+                    .slice(Anchor.Span.Begin, Anchor.Span.End)
+                    .starts_with("if ("));
+  }
+  F.Body.front() = A;
+  // Neither a real preceding operation nor a label can be moved to the
+  // end of an if line. A direct jump must still enter the second test.
+  F.Body.front().ElseBody.insert(F.Body.front().ElseBody.begin(), Call(5));
+  EXPECT_EQ(Emit().find("} else if ("), std::string::npos);
+  F.Body.front() = A;
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = B.Addr;
+  F.Body.front().Body.push_back(Jump);
+  CSourceMap EnteredMap;
+  EnteredMap.HighSources = &Origins;
+  const auto Entered = Emit(&EnteredMap);
+  EXPECT_NE(Entered.find("L_1010:"), std::string::npos) << Entered;
+  EXPECT_EQ(Entered.find("} else if ("), std::string::npos) << Entered;
 }
 
 TEST(CSourcePresentation, AtomicRetryTestsOnlyTheOriginalExpectedWord) {

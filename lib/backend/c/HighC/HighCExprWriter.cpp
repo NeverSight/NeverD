@@ -12943,6 +12943,14 @@ void HighCWriter::markHiddenControlDead(const std::vector<HighStmt> &Stmts,
       std::function<void(const std::vector<HighStmt> &)> Kill =
           [&](const std::vector<HighStmt> &Inner) {
             for (const HighStmt &C : Inner) {
+              // A choice that only supplies a known frame address prints
+              // nothing. A later load or store can still need the alias.
+              // Leave its definitions to ordinary use analysis so the
+              // next frame-slot walk can recover the same displacement.
+              if (C.Kind == StmtKind::Assign && C.Dst &&
+                  isNamedValueExpr(*C.Dst) &&
+                  FrameAliases.count(varName(C.Dst->Var)))
+                continue;
               Analysis.DeadStmts.insert(&C);
               Kill(C.Body);
               Kill(C.ElseBody);
