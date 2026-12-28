@@ -3517,6 +3517,13 @@ void recoverCallAbi(
           CalleeArgs = AIt->second;
       const bool UseVariableArity =
           VariableEntry != InvalidVA && CalleeRegArgs >= 0 && CalleeArgs >= 0;
+      // What the first routine of a variable names stays what a variadic one
+      // names, however many registers the call passes beyond it.
+      const int FirstRegisters = CalleeRegArgs;
+      const auto NamedRegisters = [&] {
+        return UseVariableArity && MayCallAnother ? FirstRegisters
+                                                  : CalleeRegArgs;
+      };
       const auto PassesAtLeast = [&](int Registers) {
         CalleeRegArgs = std::max(CalleeRegArgs, Registers);
         CalleeArgs = std::max(CalleeArgs, CalleeRegArgs);
@@ -3696,7 +3703,7 @@ void recoverCallAbi(
         // fixed prefix is the register-argument count, after which every
         // variadic argument is stack-passed.
         if (DarwinVarArgBase < 0 && CalleeRegArgs >= 0 && OpenVariadicArity)
-          DarwinVarArgBase = CalleeRegArgs;
+          DarwinVarArgBase = NamedRegisters();
       }
       // Indirect call through a function pointer that provably holds a known
       // variadic intra-module function (`double (*fp)(int,...) = dsum;
@@ -7435,11 +7442,11 @@ void recoverCallAbi(
       // declaration of it where it is not emitted keeps: one made from a
       // call's own arguments would cut another call's.  Every register of a
       // routine that takes its vector ones (System V) is a parameter.
-      else if (OpenVariadicArity && CalleeRegArgs > 0 &&
-               CalleeRegArgs < NumIntParamRegs &&
+      else if (OpenVariadicArity && NamedRegisters() > 0 &&
+               NamedRegisters() < NumIntParamRegs &&
                !(VectorArgumentCallees &&
                  VectorArgumentCallees->count(VariadicEntry)))
-        CI.VarArgFixedCount = CalleeRegArgs;
+        CI.VarArgFixedCount = NamedRegisters();
       // The named prefix is a call contract on every platform, even where
       // unnamed values continue in independent register banks. Retain it for
       // the source emitters; it does not determine the tail's types or arity.

@@ -313,11 +313,19 @@ TEST(CallArgumentRecovery, FixedPointerContractsStillRequireUnwrittenInputs) {
 }
 
 TEST(CallArgumentRecovery, DarwinVariadicPointersUseTheNamedRegisterPrefix) {
-  for (bool Tail : {false, true}) {
+  for (const auto [Tail, Set] : {std::pair{false, -1},
+                                 {true, -1},
+                                 // Where the caller sets three registers.
+                                 {false, 3},
+                                 {true, 3}}) {
     SCOPED_TRACE(Tail);
+    SCOPED_TRACE(Set);
     auto Image = image(Arch::AArch64);
     Image.Format = BinaryFormat::MachO;
     auto Function = callWithSetup(Arch::AArch64, 2, true, Tail);
+    for (auto &Op : Function.Blocks.front().Ops)
+      if (Op.Opcode == NdOp::INDIR_CALL)
+        Op.CalleeRegisterArgs = Set;
     // Only x0 and x1 are named. The other register writes are scratch values;
     // Darwin passes both unnamed arguments at the start of the stack area.
     std::map<va_t, int> Registers{{Callee, 2}};
