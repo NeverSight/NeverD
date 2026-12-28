@@ -368,19 +368,29 @@ TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
   ASSERT_FALSE(llvm::sys::fs::remove(Output));
   const std::string Profile = "--" + std::string(process_cli::ProfileOption);
   const std::string File = "--" + std::string(process_cli::OptionsFileOption);
-  const llvm::StringRef Args[] = {NEVERD_PROCESS_CLI,
-                                  process_cli::Command,
-                                  Path,
-                                  Profile,
-                                  LinuxELF64,
-                                  File,
-                                  Input,
-                                  "-o",
-                                  Output};
-  EXPECT_EQ(
-      llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {}, 30),
-      process_cli::GuestFailure);
+  auto RunFile = [&](llvm::StringRef Destination) {
+    const llvm::StringRef Args[] = {NEVERD_PROCESS_CLI,
+                                    process_cli::Command,
+                                    Path,
+                                    Profile,
+                                    LinuxELF64,
+                                    File,
+                                    Input,
+                                    "-o",
+                                    Destination};
+    return llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {},
+                                     30);
+  };
+  EXPECT_EQ(RunFile(Output), process_cli::GuestFailure);
   ASSERT_NO_FATAL_FAILURE(CheckBytes());
+
+  // A valid report must not publish its guest status if commit fails.
+  const auto Occupied = Root / "occupied";
+  ASSERT_TRUE(std::filesystem::create_directories(Occupied / OutputFile));
+  EXPECT_EQ(RunFile(Occupied.string()), process_cli::Error);
+  EXPECT_TRUE(std::filesystem::is_directory(Occupied / OutputFile));
+  for (const auto &Entry : std::filesystem::directory_iterator(Root))
+    EXPECT_NE(Entry.path().extension(), ".tmp");
 
   // Reject a malformed request without publishing over the last report.
   {
@@ -388,9 +398,7 @@ TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
     ASSERT_FALSE(EC) << EC.message();
     Invalid << '{';
   }
-  EXPECT_EQ(
-      llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {}, 30),
-      process_cli::Error);
+  EXPECT_EQ(RunFile(Output), process_cli::Error);
   ASSERT_NO_FATAL_FAILURE(CheckBytes());
 }
 

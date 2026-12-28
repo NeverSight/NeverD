@@ -6617,9 +6617,11 @@ from a successful return. Keep the JSON report for exits 2 and 3; see
 
 `ProcessPublic.CLIResponsePreservesLargeJSONAndQuotedEnvironment` checks
 that `emulate` streams exactly the SDK's report and a single newline to
-stdout and to `-o`. It also checks that a rejected request leaves a previous
-report intact. The CLI selects its exit code from the typed process result,
-without building a second JSON tree to read the stop reason.
+stdout and to `-o`. A rejected request leaves a previous report intact.
+Publishing to an occupied directory must return a CLI error, not the guest
+status, and discard the temporary file. The CLI selects its exit code from
+the typed process result, without building a second JSON tree to read the
+stop reason.
 
 With a Release test build, exercise the real executable without any sibling
 language, signature, benchmark or probe drivers:
