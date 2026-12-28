@@ -56,6 +56,17 @@ void choice(List &Into, Test TestValue, List Yes, List No = {}) {
   // Even with no copies, testing an original condition can have effects.
   if (Yes.empty() && TestValue.K == Test::Flag)
     return;
+  if (Yes.size() == 1 && No.size() == 1) {
+    const auto &Y = Yes.front();
+    const auto &N = No.front();
+    if (Y.K == Region::Set && N.K == Region::Set && Y.Index == N.Index &&
+        Y.Condition.K == Test::Constant && N.Condition.K == Test::Constant &&
+        Y.Condition.Invert != N.Condition.Invert) {
+      Into.emplace_back(Region::Set, Y.Index).Condition =
+          Y.Condition.Invert ? TestValue.inverted() : TestValue;
+      return;
+    }
+  }
   auto &If = Into.emplace_back(Region::If);
   If.Condition = TestValue;
   If.Arms.resize(2);
@@ -71,16 +82,24 @@ bool linearStep(const Region &Op) {
   return Op.K == Region::Copies || Op.K == Region::Body || Op.K == Region::Set;
 }
 
-// The short exit may select a value before rejoining, but it must not
-// introduce another ladder or transfer. Keep that choice on its own edge.
+// Independent value choices along one arm need not indent everything
+// on the other arm. Keep their transfers on their own edges.
 bool ladderExit(const List &Arm) {
-  auto Tail = llvm::find_if_not(Arm, linearStep);
-  if (Tail == Arm.end())
-    return true;
-  return Tail->K == Region::If && std::next(Tail) == Arm.end() &&
-         llvm::all_of(Tail->Arms, [](const List &Branch) {
-           return llvm::all_of(Branch, linearStep);
-         });
+  return llvm::all_of(Arm, [](const Region &R) {
+    return linearStep(R) || R.K == Region::Declare ||
+           (R.K == Region::If && llvm::all_of(R.Arms, [](const List &Branch) {
+              return llvm::all_of(Branch, linearStep);
+            }));
+  });
+}
+
+bool guardsNestedWork(const Region &R, unsigned Side) {
+  const auto &Short = R.Arms[Side];
+  const auto &Long = R.Arms[!Side];
+  return llvm::any_of(Long,
+                      [](const Region &Op) { return !Op.Arms.empty(); }) &&
+         (llvm::all_of(Short, linearStep) ||
+          (ladderExit(Short) && !ladderExit(Long)));
 }
 
 // A long series of optional actions followed by one shared continuation
@@ -96,52 +115,95 @@ std::optional<unsigned> ladderArm(const Region &R) {
   return std::nullopt;
 }
 
-void flattenLadder(List &Code, List::iterator At, unsigned &Flags) {
-  auto &R = *At;
-  const Region *Next = &R;
-  unsigned Depth = 1;
-  while (auto Arm = ladderArm(*Next)) {
-    ++Depth;
-    Next = &Next->Arms[*Arm].back();
-  }
-  if (Depth < limits::ir::kSourceRegionGuardDepth)
-    return;
-
-  // The new one-pass scope can be inside a real loop. A short arm must
-  // leave for the common latch; an existing break must still leave the
-  // enclosing loop. Relay that transfer once, without copying the latch or
-  // reevaluating its condition. Don't capture a continue (even in a switch).
+// Before enclosing the arms in a switch or one-pass loop, preserve breaks
+// to the original scope. Only the latter would also capture a continue.
+// Call this before introducing the new scope's own breaks.
+bool protectExits(List &Code, List::iterator At, unsigned &Flags,
+                  bool FallsThrough = true) {
+  const bool Loop = At->K != Region::Switch;
   llvm::SmallVector<std::pair<List *, List::iterator>, 4> Breaks;
   struct Scope {
     List *Arm;
     bool InSwitch;
   };
-  llvm::SmallVector<Scope, 8> Pending{{&R.Arms[0], false}, {&R.Arms[1], false}};
+  llvm::SmallVector<Scope, 8> Pending;
+  for (auto &Arm : At->Arms)
+    Pending.push_back({&Arm, false});
   while (!Pending.empty()) {
     auto [Arm, InSwitch] = Pending.pop_back_val();
     for (auto I = Arm->begin(); I != Arm->end(); ++I) {
-      if (I->K == Region::Continue)
-        return;
+      if (Loop && I->K == Region::Continue)
+        return false;
       if (I->K == Region::Break && !InSwitch)
         Breaks.emplace_back(Arm, I);
       // A nested loop owns both transfers. A switch owns only break;
       // a continue in a case would still reach the enclosing loop.
-      if (I->K == Region::If || I->K == Region::Switch)
+      if (I->K == Region::If || (Loop && I->K == Region::Switch))
         for (auto &A : I->Arms)
           Pending.push_back({&A, InSwitch || I->K == Region::Switch});
     }
   }
-  if (!Breaks.empty()) {
-    const unsigned Exit = Flags++;
-    Code.emplace(At, Region::Declare, Exit);
-    Code.emplace(At, Region::Set, Exit)->Condition = {Test::Constant, 0, true};
-    for (auto &[Arm, Leave] : Breaks)
-      Arm->emplace(Leave, Region::Set, Exit)->Condition = {Test::Constant};
-    auto TestExit = Code.emplace(std::next(At), Region::If);
-    TestExit->Condition = {Test::Flag, Exit};
-    TestExit->Arms.resize(2);
-    TestExit->Arms[0].emplace_back(Region::Break);
+  if (Breaks.empty())
+    return true;
+  if (!FallsThrough) {
+    // Everywhere else returns or continues. Only the old outer breaks
+    // can reach the end of the switch, so there is nothing to remember.
+    Code.emplace(std::next(At), Region::Break);
+    return true;
   }
+  const unsigned Exit = Flags++;
+  Code.emplace(At, Region::Declare, Exit);
+  Code.emplace(At, Region::Set, Exit)->Condition = {Test::Constant, 0, true};
+  for (auto &[Arm, Leave] : Breaks)
+    Arm->emplace(Leave, Region::Set, Exit)->Condition = {Test::Constant};
+  auto TestExit = Code.emplace(std::next(At), Region::If);
+  TestExit->Condition = {Test::Flag, Exit};
+  TestExit->Arms.resize(2);
+  TestExit->Arms[0].emplace_back(Region::Break);
+  return true;
+}
+
+// Bounded look-ahead for a short ladder. Its final arm can contain a
+// whole loop nest, but a shallow choice is clearer without a new scope.
+bool deeplyNested(const List &Code, unsigned Depth) {
+  if (Depth > limits::ir::kSourceRegionSectionDepth)
+    return !Code.empty();
+  for (const auto &R : Code)
+    for (const auto &Arm : R.Arms)
+      if (deeplyNested(Arm, Depth + 1))
+        return true;
+  return false;
+}
+
+void flattenLadder(List &Code, List::iterator At, unsigned &Flags,
+                   unsigned Enclosing, bool SimpleOnly = false) {
+  auto &R = *At;
+  const Region *Next = &R;
+  unsigned Depth = 1;
+  while (auto Arm = ladderArm(*Next)) {
+    const auto &Path = Next->Arms[*Arm];
+    if (SimpleOnly &&
+        !std::all_of(Path.begin(), std::prev(Path.end()), linearStep))
+      return;
+    ++Depth;
+    Next = &Path.back();
+  }
+  if (Depth < limits::ir::kSourceRegionGuardDepth) {
+    if (SimpleOnly || Depth == 1)
+      return;
+    auto Buried = [&](unsigned Side) {
+      return guardsNestedWork(*Next, Side) &&
+             deeplyNested(Next->Arms[!Side], Enclosing + Depth);
+    };
+    if (!Buried(0) && !Buried(1))
+      return;
+  } else if (SimpleOnly &&
+             (!ladderExit(Next->Arms[0]) || !ladderExit(Next->Arms[1]))) {
+    return;
+  }
+  if (!protectExits(Code, At, Flags))
+    return;
+
   List Body;
   Body.push_back(std::move(R));
   while (auto Arm = ladderArm(Body.back())) {
@@ -165,9 +227,7 @@ void flattenLadder(List &Code, List::iterator At, unsigned &Flags) {
 void guardExit(List &Code, List::iterator At, Region::Kind Exit) {
   auto &Choice = *At;
   for (unsigned Side : {0u, 1u}) {
-    if (!llvm::all_of(Choice.Arms[Side], linearStep) ||
-        llvm::none_of(Choice.Arms[!Side],
-                      [](const Region &R) { return !R.Arms.empty(); }))
+    if (!guardsNestedWork(Choice, Side))
       continue;
     if (Side) {
       Choice.Arms[0].swap(Choice.Arms[1]);
@@ -175,6 +235,32 @@ void guardExit(List &Code, List::iterator At, Region::Kind Exit) {
     }
     Choice.Arms[0].emplace_back(Exit);
     Code.splice(std::next(At), Choice.Arms[1]);
+    return;
+  }
+}
+
+// A bypass that only sets a fresh decision to a literal can initialize
+// it instead. Wait until the final layout: a longer short-circuit chain
+// may have moved the declaration or turned the other arm into an else if.
+void initializeDecision(List &Code, List::iterator It) {
+  if (It->K != Region::If || It == Code.begin())
+    return;
+  const auto &Decl = *std::prev(It);
+  if (Decl.K != Region::Declare)
+    return;
+  for (unsigned Side : {0u, 1u}) {
+    auto &Bypass = It->Arms[Side];
+    const auto &Other = It->Arms[!Side];
+    if (Bypass.size() != 1 || Bypass.front().K != Region::Set ||
+        Bypass.front().Index != Decl.Index ||
+        Bypass.front().Condition.K != Test::Constant || Other.empty() ||
+        (Other.size() == 1 && Other.front().K == Region::If))
+      continue;
+    Code.splice(It, Bypass);
+    if (Side == 0) {
+      It->Condition = It->Condition.inverted();
+      It->Arms[0].swap(It->Arms[1]);
+    }
     return;
   }
 }
@@ -191,7 +277,7 @@ bool readable(List &Code, unsigned &Flags, unsigned Depth = 0,
       else if (Next != Code.end() &&
                (Next->K == Region::Break || Next->K == Region::Continue))
         guardExit(Code, It, Next->K);
-      flattenLadder(Code, It, Flags);
+      flattenLadder(Code, It, Flags, Depth);
     }
     // A real trailing condition is not an implicit exit. In particular
     // a renderer may test it inside the loop's closing brace.
@@ -204,18 +290,301 @@ bool readable(List &Code, unsigned &Flags, unsigned Depth = 0,
     for (auto &Arm : It->Arms)
       if (!readable(Arm, Flags, Depth + 1, Exit))
         return false;
+    initializeDecision(Code, It);
   }
   return true;
 }
 
+// A deep choice with work after the nested decision isn't a guard ladder:
+// an early exit would also skip the suffix. Save the decisions, not the
+// operands. In particular, neither p nor q is safe to evaluate twice.
+//
+//   if (p) { prefix; if (q) A; else B; suffix; } else C;
+//
+//   here = p; take = false;
+//   if (here) { prefix; take = q; if (!take) B; }
+//   if (take) A;
+//   if (here) suffix; else C;
+//
+// This layout needs caller values to be visible throughout the function.
+// Only declarations of our own flags can move; no initializer, original
+// computation, or edge copy moves off the path on which it runs.
+class GuardedSections {
+  unsigned &Flags;
+  size_t Work = 0;
+
+  struct Candidate {
+    List::iterator Inner;
+    unsigned Side;
+    unsigned Arm;
+    unsigned Size;
+  };
+
+  // Bound the optional search independently of contraction. If it runs
+  // out, keep the rest of the complete plan as it is.
+  bool spend() { return ++Work <= limits::ir::kSourceRegionWork; }
+
+  unsigned weight(const List &Code, unsigned Depth) {
+    if (Depth > limits::ir::kSourceRegionNesting)
+      return 0;
+    unsigned Size = 0;
+    for (const auto &R : Code) {
+      if (!spend())
+        return 0;
+      // Give buried operations extra weight, but do not let one very
+      // deep test outweigh a long sequence of statements.
+      if (Depth >= limits::ir::kSourceRegionSectionDepth &&
+          R.K != Region::Declare && R.K != Region::Break &&
+          R.K != Region::Continue)
+        Size += Depth == limits::ir::kSourceRegionSectionDepth ? 1 : 2;
+      for (const auto &Arm : R.Arms)
+        Size += weight(Arm, Depth + 1);
+    }
+    return Size;
+  }
+
+  // Failure to finish the search keeps the existing scope intact.
+  bool contains(const Region &R, unsigned Depth, const auto &Match) {
+    if (Depth > limits::ir::kSourceRegionNesting || !spend() || Match(R))
+      return true;
+    for (const auto &Arm : R.Arms)
+      for (const auto &Child : Arm)
+        if (contains(Child, Depth + 1, Match))
+          return true;
+    return false;
+  }
+
+  // Only a final switch break can become fallthrough in the new arm.
+  // Nested loops and switches own their breaks; continue still reaches
+  // the same enclosing loop on either side of the switch.
+  bool canSeparateCase(const List &Arm, unsigned Depth, bool Top = true) {
+    if (Depth > limits::ir::kSourceRegionNesting)
+      return false;
+    for (const auto &R : Arm) {
+      if (!spend())
+        return false;
+      if (R.K == Region::Break)
+        return Top && &R == &Arm.back();
+      if (R.K == Region::If)
+        for (const auto &A : R.Arms)
+          if (!canSeparateCase(A, Depth + 1, false))
+            return false;
+    }
+    return true;
+  }
+
+  std::optional<Candidate> choose(Region &Outer, unsigned Depth) {
+    std::optional<Candidate> Best;
+    for (unsigned Side : {0u, 1u}) {
+      auto &Seq = Outer.Arms[Side];
+      for (auto I = Seq.begin(); I != Seq.end(); ++I) {
+        if (!spend())
+          return std::nullopt;
+        bool Switch = I->K == Region::Switch;
+        if (I->K != Region::If && I->K != Region::DoWhile && !Switch &&
+            !(I->K == Region::Loop && I->Condition.K == Test::Constant))
+          continue;
+        for (auto [Arm, Child] : llvm::enumerate(I->Arms)) {
+          unsigned Size = weight(Child, Depth + 2);
+          if (Size < limits::ir::kSourceRegionSectionSize ||
+              (Best && Size <= Best->Size))
+            continue;
+          if (Switch && (Size < limits::ir::kSourceRegionCaseSize ||
+                         !canSeparateCase(Child, Depth + 2)))
+            continue;
+          Best = Candidate{I, Side, static_cast<unsigned>(Arm), Size};
+        }
+      }
+    }
+    return Best;
+  }
+
+  unsigned remember(List &Code, List::iterator At, Test Value) {
+    unsigned Flag = Flags++;
+    Code.emplace(At, Region::Declare, Flag);
+    Code.emplace(At, Region::Set, Flag)->Condition = Value;
+    return Flag;
+  }
+
+  const Region *separate(List &Code, List::iterator At, Candidate C,
+                         unsigned Depth, bool OwnsGate) {
+    auto &Seq = At->Arms[C.Side];
+    auto I = C.Inner;
+    auto After = std::next(At);
+    const bool Loop = I->K == Region::Loop || I->K == Region::DoWhile;
+    const bool Suffix = std::next(I) != Seq.end();
+    Test Gate = At->Condition;
+    if (Suffix || Loop) {
+      auto WritesGate = [&](const Region &R) {
+        return R.K == Region::Set && R.Index == Gate.Index;
+      };
+      if (Gate.K != Test::Flag || contains(*At, Depth, WritesGate)) {
+        Gate = {Test::Flag, remember(Code, At, Gate)};
+        At->Condition = Gate;
+      }
+      if (C.Side)
+        Gate = Gate.inverted();
+    }
+
+    // A locally declared selector can also indicate that the prefix
+    // ran. Give it the non-taking value on the path past the prefix.
+    const Test Select = C.Arm ? I->Condition.inverted() : I->Condition;
+    bool Local = false;
+    for (auto J = Seq.begin(); J != I;) {
+      auto Decl = J++;
+      if (Decl->K != Region::Declare)
+        continue;
+      if (I->K == Region::If && Select.K == Test::Flag &&
+          Decl->Index == Select.Index)
+        Local = true;
+      Code.splice(At, Seq, Decl);
+    }
+    if (Suffix) {
+      After = Code.emplace(After, Region::If);
+      After->Condition = Gate;
+      After->Arms.resize(2);
+      After->Arms.front().splice(After->Arms.front().end(), Seq, std::next(I),
+                                 Seq.end());
+      // Keep both exits of the original choice together. In particular a
+      // shared selector initialized by both tails is still definitely set.
+      // The earlier test sees only saved false on the unselected path.
+      After->Arms[1].swap(At->Arms[!C.Side]);
+    }
+    if (Loop) {
+      // Gate is a saved, unchanged flag, never a branch expression.
+      // A continue to this loop just reads the same truth again.
+      if (I->K == Region::Loop) {
+        I->Condition = Gate;
+      } else {
+        // Keep the latch expression on its old path. A skipped iteration
+        // must not execute it, even when it has side effects.
+        List Leave;
+        Leave.emplace_back(Region::Break);
+        List Start;
+        choice(Start, Gate.inverted(), std::move(Leave));
+        auto &Body = I->Arms.front();
+        Body.splice(Body.begin(), Start);
+      }
+      Code.splice(After, Seq, I);
+      return nullptr;
+    }
+    auto Part = Code.emplace(After, Region::If);
+    if (Local) {
+      Code.emplace(At, Region::Set, Select.Index)->Condition = {
+          Test::Constant, 0, !Select.Invert};
+      Part->Condition = Select;
+    } else {
+      // A selector made exclusively for this section is dead once we
+      // enter. If the section was skipped, it is already false.
+      const bool Reuse = OwnsGate && !Suffix && !C.Side && I->K == Region::If;
+      unsigned Take =
+          Reuse ? Gate.Index : remember(Code, At, {Test::Constant, 0, true});
+      Part->Condition = {Test::Flag, Take};
+    }
+    Part->Arms.resize(2);
+    auto &Taken = Part->Arms.front();
+    Taken.swap(I->Arms[C.Arm]);
+    if (I->K == Region::Switch) {
+      if (!Taken.empty() && Taken.back().K == Region::Break)
+        Taken.pop_back();
+      set(I->Arms[C.Arm], Part->Condition.Index, true);
+      I->Arms[C.Arm].emplace_back(Region::Break);
+      return &*Part;
+    }
+    if (!Local)
+      Seq.emplace(I, Region::Set, Part->Condition.Index)->Condition = Select;
+    if (I->Arms[!C.Arm].empty()) {
+      Seq.erase(I);
+    } else {
+      if (!C.Arm)
+        I->Arms[0].swap(I->Arms[1]);
+      I->Condition = Part->Condition.inverted();
+    }
+    return Local ? nullptr : &*Part;
+  }
+
+public:
+  explicit GuardedSections(unsigned &Flags) : Flags(Flags) {}
+
+  // A large nested case can carry breaks out of its enclosing loop. Once
+  // inside the switch those breaks have a different owner, so choose the
+  // case while its outgoing transfers are still unambiguous.
+  Path *largeCase(Fragment &N) {
+    Path *Best = nullptr;
+    unsigned Max = 0;
+    for (auto &P : N.Paths) {
+      unsigned Size = weight(P.Code, limits::ir::kSourceRegionSectionDepth);
+      if (Size >= limits::ir::kSourceRegionCaseSize && Size > Max &&
+          llvm::any_of(P.Code,
+                       [](const Region &R) { return !R.Arms.empty(); })) {
+        Best = &P;
+        Max = Size;
+      }
+    }
+    return Best;
+  }
+
+  void run(List &Code, llvm::ArrayRef<Block> Guarded, unsigned Depth = 0) {
+    if (Depth > limits::ir::kSourceRegionNesting)
+      return;
+    auto NeedsGuard = [&](const Region &R) {
+      if (R.K == Region::Body || R.K == Region::Switch)
+        return Guarded[R.Index].KeepGuard;
+      return R.Condition.K == Test::Branch &&
+             Guarded[R.Condition.Index].KeepGuard;
+    };
+    const Region *Fresh = nullptr;
+    for (auto I = Code.begin(); I != Code.end() && spend();) {
+      // Leave simple guard chains to ladder recovery. Do not wrap a
+      // pair of choices just because one still has a deep continuation.
+      if (I->K == Region::If) {
+        // At function scope two already saved guards can close the
+        // section directly, without copying the inner decision into
+        // yet another flag and obscuring what it proves.
+        auto Side = ladderArm(*I);
+        bool Saved = !Depth && Side && I->Condition.K == Test::Flag &&
+                     I->Arms[!*Side].empty() &&
+                     I->Arms[*Side].back().Condition.K == Test::Flag;
+        flattenLadder(Code, I, Flags, Depth, /*SimpleOnly=*/!Saved);
+      }
+      bool OwnsGate = std::exchange(Fresh, nullptr) == &*I;
+      if (I->K == Region::If) {
+        // Never move a use into a sibling of a path that can fail
+        // before its definition. Inner choices are still independent.
+        if (Guarded.empty() || !contains(*I, Depth, NeedsGuard)) {
+          while (auto C = choose(*I, Depth)) {
+            Fresh = separate(Code, I, *C, Depth, OwnsGate);
+            OwnsGate = false;
+          }
+        }
+        if (I->Arms.front().empty()) {
+          if (I->Arms.back().empty() && I->Condition.K == Test::Flag) {
+            I = Code.erase(I);
+            continue;
+          }
+          I->Condition = I->Condition.inverted();
+          I->Arms[0].swap(I->Arms[1]);
+        }
+      }
+      for (auto &Arm : I->Arms)
+        run(Arm, Guarded, Depth + 1);
+      ++I;
+    }
+  }
+};
+
 class Planner {
   std::vector<Fragment> Nodes;
   Plan Result;
+  GuardedSections Sections{Result.Flags};
+  llvm::ArrayRef<Block> Guarded;
   unsigned Entry;
+  LocalScope Scope;
+  unsigned Last = End;
   size_t Work = 0;
 
   bool privateToParent(unsigned Id) const {
-    return Id != End && Id != Entry && Nodes[Id].Incoming == 1;
+    return Id != End && Id != Entry && Id != Last && Nodes[Id].Incoming == 1;
   }
 
   void disconnect(Fragment &Node) {
@@ -231,6 +600,101 @@ class Planner {
       Node.Paths.emplace_back(To);
       ++Nodes[To].Incoming;
     }
+  }
+
+  void emitSwitch(Fragment &N, unsigned Retry, bool FallsThrough) {
+    auto *Chosen =
+        Scope == LocalScope::Function ? Sections.largeCase(N) : nullptr;
+    List Tail;
+    std::optional<unsigned> Take;
+    if (Chosen) {
+      append(Tail, Chosen->Code);
+      if (Chosen->To != End && Chosen->To == Retry)
+        Tail.emplace_back(Region::Continue);
+      // A returning or retrying sibling cannot fall into this tail. Only
+      // competing ordinary exits need to remember which case was taken.
+      if (llvm::any_of(N.Paths, [&](const Path &P) {
+            return &P != Chosen && P.To != End && P.To != Retry;
+          })) {
+        Take = Result.Flags++;
+        N.Code.emplace_back(Region::Declare, *Take);
+        set(N.Code, *Take, false);
+        set(Chosen->Code, *Take, true);
+      }
+    }
+    auto &Switch = N.Code.emplace_back(Region::Switch, N.Condition.Index);
+    Switch.Arms.reserve(N.Paths.size());
+    for (auto &P : N.Paths)
+      Switch.Arms.push_back(std::move(P.Code));
+    protectExits(N.Code, std::prev(N.Code.end()), Result.Flags,
+                 FallsThrough || Chosen);
+    for (auto [I, P] : llvm::enumerate(N.Paths)) {
+      if (&P == Chosen)
+        Switch.Arms[I].emplace_back(Region::Break);
+      else if (P.To != End)
+        Switch.Arms[I].emplace_back(P.To == Retry ? Region::Continue
+                                                  : Region::Break);
+    }
+    if (Take)
+      choice(N.Code, {Test::Flag, *Take}, std::move(Tail));
+    else
+      append(N.Code, Tail);
+  }
+
+  // A switch and a neighbouring branch can feed the same two shared
+  // continuations. Publish the choice on each live case after its copies.
+  // This makes the switch a binary fragment just like a paired test. A
+  // returning case does not fall through to the saved decision.
+  bool twoWaySwitch(unsigned Id) {
+    auto &N = Nodes[Id];
+    if (!N.Switch)
+      return false;
+    unsigned First = End, Second = End;
+    for (const auto &P : N.Paths) {
+      if (P.To == End || P.To == First || P.To == Second)
+        continue;
+      if (First == End)
+        First = P.To;
+      else if (Second == End)
+        Second = P.To;
+      else
+        return false;
+    }
+    if (Second == End)
+      return false;
+
+    const unsigned Flag = Result.Flags++;
+    N.Code.emplace_back(Region::Declare, Flag);
+    for (auto &P : N.Paths)
+      if (P.To != End)
+        set(P.Code, Flag, P.To == First);
+    emitSwitch(N, /*Retry=*/End, /*FallsThrough=*/true);
+    disconnect(N);
+    N.Condition = {Test::Flag, Flag};
+    connect(N, First);
+    connect(N, Second);
+    return true;
+  }
+
+  // A loop or a whole decision tree can be a single list entry. If
+  // both paths exit, keep the deeper one out of the guard. There is
+  // no need to look beyond the depth where we flatten guard ladders.
+  unsigned guardDepth(const List &Code, unsigned Depth = 1) {
+    if (Depth >= limits::ir::kSourceRegionGuardDepth)
+      return Depth;
+    unsigned Best = Depth;
+    for (const auto &R : Code) {
+      if (++Work > limits::ir::kSourceRegionWork)
+        break;
+      for (const auto &Arm : R.Arms) {
+        if (Arm.empty())
+          continue;
+        Best = std::max(Best, guardDepth(Arm, Depth + 1));
+        if (Best >= limits::ir::kSourceRegionGuardDepth)
+          return Best;
+      }
+    }
+    return Best;
   }
 
   // After a return, break or continue there is no fallthrough. Other arms
@@ -262,18 +726,16 @@ class Planner {
         return false;
     }
     if (N.Switch) {
-      auto &Switch = N.Code.emplace_back(Region::Switch, N.Condition.Index);
-      for (auto &P : N.Paths) {
-        if (P.To != End)
-          P.Code.emplace_back(P.To == Id ? Region::Continue : Region::Break);
-        Switch.Arms.push_back(std::move(P.Code));
-      }
+      emitSwitch(N, Id, Follow != End);
     } else if (N.Paths.size() == 2) {
       auto &Yes = N.Paths[0];
       auto &No = N.Paths[1];
       if (Yes.To == End || No.To == End) {
+        auto Rank = [&](const Path &P) {
+          return std::pair{guardDepth(P.Code), P.Code.size()};
+        };
         const bool Flip =
-            No.To == End && (Yes.To != End || No.Code.size() < Yes.Code.size());
+            No.To == End && (Yes.To != End || Rank(No) < Rank(Yes));
         choice(N.Code, Flip ? N.Condition.inverted() : N.Condition,
                std::move(N.Paths[Flip].Code));
         append(N.Code, N.Paths[!Flip].Code);
@@ -353,7 +815,11 @@ class Planner {
       if (N.Paths.size() == 1) {
         auto &P = N.Paths.front();
         append(N.Code, P.Code);
-        if (!privateToParent(P.To))
+        // A fallthrough cannot be absorbed into a loop or one arm of
+        // an unfinished choice. Its last edge must be unconditional.
+        const bool AtEnd = Id == Entry && P.To == Last && Last != End &&
+                           Nodes[Last].Incoming == 1;
+        if (!AtEnd && !privateToParent(P.To))
           return false;
         auto &Child = Nodes[P.To];
         Child.Live = false;
@@ -377,17 +843,50 @@ class Planner {
     return Changed;
   }
 
+  // A tests whether to run B, but some other edges enter B directly.
+  // Give those edges a path past A. Only an arrival at A evaluates its
+  // condition, and both of its transfers stay on that original choice.
+  // B now has a single entrance and can immediately be paired with A.
+  void shareChoice(llvm::ArrayRef<unsigned> Order, unsigned Id, unsigned Side) {
+    auto &A = Nodes[Id];
+    const unsigned Child = A.Paths[Side].To;
+    auto &B = Nodes[Child];
+    const unsigned Visit = Result.Flags++;
+    Result.Code.emplace_back(Region::Declare, Visit);
+    for (unsigned From : Order) {
+      if (!Nodes[From].Live || From == Id)
+        continue;
+      Work += Nodes[From].Paths.size();
+      for (auto &P : Nodes[From].Paths)
+        if (P.To == Id || P.To == Child) {
+          set(P.Code, Visit, P.To == Id);
+          P.To = Id;
+        }
+    }
+    A.Incoming += B.Incoming - 1;
+    B.Incoming = 1;
+    List First;
+    append(First, A.Code);
+    set(A.Paths[Side].Code, Visit, false);
+    choice(First, A.Condition, std::move(A.Paths[0].Code),
+           std::move(A.Paths[1].Code));
+    choice(A.Code, {Test::Flag, Visit}, std::move(First));
+    A.Condition = {Test::Flag, Visit, !Side};
+  }
+
   // Two tests can converge on the same pair of destinations, but carry
   // different values on their edges. Snapshot the decision, never the text
   // of an expression to be evaluated again after an intervening store/call.
-  bool paired(unsigned Id) {
+  bool paired(unsigned Id, llvm::ArrayRef<unsigned> Order = {}) {
     auto &N = Nodes[Id];
     if (N.Switch || N.Paths.size() != 2)
       return false;
     for (unsigned Side : {0u, 1u}) {
       const unsigned Child = N.Paths[Side].To;
       const unsigned Other = N.Paths[!Side].To;
-      if (!privateToParent(Child))
+      const bool Shared = !privateToParent(Child);
+      if (Shared &&
+          (Order.empty() || Child == End || Child == Entry || Id == Entry))
         continue;
       auto Binary = [&](unsigned At) {
         const auto &F = Nodes[At];
@@ -399,6 +898,11 @@ class Planner {
       const unsigned A = Nodes[Child].Paths[0].To;
       const unsigned B = Nodes[Child].Paths[1].To;
       const bool Both = Other != A && Other != B;
+      if (Shared) {
+        if (Both)
+          continue;
+        shareChoice(Order, Id, Side);
+      }
       if (Both && (!privateToParent(Other) || !Binary(Other) ||
                    !llvm::all_of(Nodes[Other].Paths, [&](const Path &P) {
                      return P.To == A || P.To == B;
@@ -450,24 +954,65 @@ class Planner {
     return false;
   }
 
+  // A terminal prefix cannot fall through to its neighbour. A loop can
+  // therefore guard one exit in front of another, even when they do not
+  // share a successor. Prefer keeping a continuing exit as the join.
+  unsigned sharedFinish(llvm::ArrayRef<unsigned> Order,
+                        llvm::ArrayRef<unsigned> Exits) const {
+    unsigned Finish = End, Follow = End;
+    for (unsigned Id : Exits.empty() ? Order : Exits) {
+      const auto &N = Nodes[Id];
+      if (!N.Live || Id == Entry)
+        continue;
+      if (N.Paths.empty()) {
+        if (N.Incoming > 1 &&
+            (Finish == End || N.Incoming > Nodes[Finish].Incoming))
+          Finish = Id;
+      } else if (!Exits.empty() &&
+                 (Follow == End || N.Incoming > Nodes[Follow].Incoming)) {
+        Follow = Id;
+      }
+    }
+    return Follow == End ? Finish : Follow;
+  }
+
   // A shared block X which always runs on to Y can live just inside Y:
   // enter-X edges set a flag; direct-to-Y edges clear it. This also handles
   // a retry that enters at the comparison once and at the reload thereafter.
   // Both kinds of edge still publish their own copies, including X -> Y.
-  bool guardSharedTail(llvm::ArrayRef<unsigned> Order,
+  bool guardSharedTail(llvm::ArrayRef<unsigned> Order, bool SplitExits,
                        llvm::ArrayRef<unsigned> Exits = {}) {
+    const unsigned Finish = SplitExits ? sharedFinish(Order, Exits) : End;
     unsigned Tail = End;
     size_t Cost = std::numeric_limits<size_t>::max();
+    std::vector<bool> Seen(Nodes.size());
     for (unsigned Id : Order) {
+      Seen[Id] = true;
       const auto &F = Nodes[Id];
-      if (!F.Live || Id == Entry || F.Switch || F.Paths.size() != 1)
+      if (!F.Live || Id == Entry || Id == Last || F.Switch ||
+          F.Paths.size() > 1)
         continue;
-      const unsigned Next = F.Paths.front().To;
+      const unsigned Next = F.Paths.empty() ? Finish : F.Paths.front().To;
       if (Next == Entry || Next == Id || Next == End)
         continue;
       if (!Exits.empty() &&
           (!llvm::is_contained(Exits, Id) || !llvm::is_contained(Exits, Next)))
         continue;
+      // A retreating edge can be the shared latch of a switch loop.
+      // Try splitting the exits before moving its work above the head,
+      // where it would precede the cases that supply its inputs.
+      if (!SplitExits && !F.Code.empty()) {
+        if (!Seen[Next])
+          continue;
+        // With a failing path, leave shared choices with their inputs
+        // until ordinary loop exits have had a chance to join them.
+        if (!Guarded.empty() && F.Incoming > 1) {
+          Work += F.Code.size();
+          if (llvm::any_of(F.Code,
+                           [](const Region &R) { return R.K == Region::If; }))
+            continue;
+        }
+      }
       const size_t Candidate =
           F.Code.empty() ? 0 : F.Incoming + Nodes[Next].Incoming;
       if (Candidate > Cost)
@@ -476,7 +1021,7 @@ class Planner {
         // Head can skip Action on the way to Latch, which retries at Head.
         // Guard Action before Latch, not Latch before Head: the latter
         // closes the short cycle first and nests a second loop around it.
-        if (!Cost || Next != Tail)
+        if (!Cost || Next != Tail || Nodes[Next].Paths.empty())
           continue;
         const auto &Retry = Nodes[Next].Paths.front();
         const auto &Head = Nodes[Retry.To];
@@ -492,12 +1037,22 @@ class Planner {
     if (Tail == End)
       return false;
     auto &F = Nodes[Tail];
-    const unsigned Next = F.Paths.front().To;
+    // An ordinary prefix already contributes one edge into the join.
+    // A terminal contributes none: all of its incoming edges are new.
+    const unsigned Next = F.Paths.empty() ? Finish : F.Paths.front().To;
     const bool Guard = !F.Code.empty();
     const unsigned Flag = Result.Flags;
+    // A large switch can otherwise assign every tail's flag in every
+    // case. Mark only the rarer route when initializing and consuming
+    // the mark costs fewer writes than repeating the common value.
+    const unsigned Bypasses = Nodes[Next].Incoming - F.Paths.size();
+    const bool Sparse = Guard && std::max(F.Incoming, Bypasses) > 2;
+    const bool MarkBypass = Sparse && F.Incoming > Bypasses;
     if (Guard) {
       ++Result.Flags;
       Result.Code.emplace_back(Region::Declare, Flag);
+      if (Sparse)
+        set(Result.Code, Flag, false);
     }
     for (unsigned Id : Order) {
       auto &N = Nodes[Id];
@@ -507,16 +1062,25 @@ class Planner {
       for (auto &P : N.Paths) {
         if (P.To != Tail && P.To != Next)
           continue;
-        if (Guard)
-          set(P.Code, Flag, P.To == Tail);
+        const bool Visit = P.To == Tail;
+        if (Guard && (!Sparse || Visit != MarkBypass))
+          set(P.Code, Flag, Sparse || Visit);
         P.To = Next;
       }
     }
     auto &Join = Nodes[Next];
-    Join.Incoming += F.Incoming - 1;
+    Join.Incoming = Bypasses + F.Incoming;
     if (Guard) {
-      List Prefix;
-      choice(Prefix, {Test::Flag, Flag}, std::move(F.Code));
+      List Prefix, Bypass;
+      if (Sparse) {
+        // Consume before a possible early exit or retry. Each mark is
+        // immediately followed by this join on the original edge.
+        auto &Marked = MarkBypass ? Bypass : F.Code;
+        Marked.emplace_front(Region::Set, Flag).Condition = {Test::Constant, 0,
+                                                             true};
+      }
+      choice(Prefix, {Test::Flag, Flag, MarkBypass}, std::move(F.Code),
+             std::move(Bypass));
       Join.Code.splice(Join.Code.begin(), Prefix);
     }
     F.Live = false;
@@ -565,7 +1129,8 @@ class Planner {
   // A strict postorder decrease on the remaining internal edges proves the
   // cut body acyclic; neither break nor continue can hit a nested open scope.
   enum class Cut { Unchanged, Reduced, Failed };
-  Cut cutLoop(llvm::ArrayRef<unsigned> Order, bool AllowAlternate = false) {
+  Cut cutLoop(llvm::ArrayRef<unsigned> Order, bool SplitExits,
+              bool AllowAlternate = false) {
     std::vector<llvm::SmallVector<unsigned, 2>> Preds(Nodes.size());
     std::vector<unsigned> Position(Nodes.size());
     for (auto [I, Id] : llvm::enumerate(Order)) {
@@ -591,7 +1156,11 @@ class Planner {
       for (unsigned From : Preds[Head])
         if (Position[From] < Position[Head])
           Include(From);
-      if (Body.empty())
+      // A sole switch can retry one case at its own head and still
+      // have multiple distinct exits. It needs a cut even without a
+      // second block on the backedge.
+      if (Body.empty() &&
+          (!SplitExits || !llvm::is_contained(Preds[Head], Head)))
         continue;
       unsigned Alternate = End;
       bool TooMany = false;
@@ -618,31 +1187,57 @@ class Planner {
         continue;
       Body.push_back(Head);
       llvm::SmallVector<unsigned, 2> Exits;
-      bool OpenScope = false;
-      for (unsigned Id : Body) {
-        if (Nodes[Id].Switch) {
-          OpenScope = true;
-          break;
-        }
-        for (const auto &P : Nodes[Id].Paths) {
-          if (P.To == End) {
-            OpenScope = true;
-            break;
+      auto CollectExits = [&] {
+        Exits.clear();
+        for (unsigned Id : Body) {
+          // Open terminal arms belong to an unfinished switch.
+          if (!SplitExits && Nodes[Id].Switch)
+            return false;
+          for (const auto &P : Nodes[Id].Paths) {
+            if (P.To == End) {
+              if (!SplitExits)
+                return false;
+            } else if (Member[P.To] == Head) {
+              if (P.To != Head && Position[P.To] >= Position[Id])
+                return false;
+            } else if (!llvm::is_contained(Exits, P.To)) {
+              Exits.push_back(P.To);
+              if (Exits.size() > 2)
+                return true;
+            }
           }
-          if (Member[P.To] == Head)
-            OpenScope |= P.To != Head && Position[P.To] >= Position[Id];
-          else if (!llvm::is_contained(Exits, P.To))
-            Exits.push_back(P.To);
         }
-        if (OpenScope || Exits.size() > 2)
-          break;
-      }
-      if (OpenScope)
+        return true;
+      };
+      if (!CollectExits())
         continue;
+      // A single continuation belongs after the loop, even when its
+      // only predecessors are inside the loop.
+      if (SplitExits && Exits.size() > 1) {
+        const size_t Original = Body.size();
+        // A private test beyond the retreating edges may itself lead
+        // to the same exits. Extend the acyclic body only along strictly
+        // decreasing edges, and only when *every* entrance is ours.
+        Work += Order.size();
+        for (unsigned Id : llvm::reverse(Order)) {
+          if (Id == Entry || Id == Last || !Nodes[Id].Live ||
+              Member[Id] == Head || Preds[Id].empty())
+            continue;
+          Work += Preds[Id].size();
+          if (Work > limits::ir::kSourceRegionWork)
+            return Cut::Failed;
+          if (llvm::all_of(Preds[Id], [&](unsigned From) {
+                return Member[From] == Head && Position[From] > Position[Id];
+              }))
+            Include(Id);
+        }
+        if (Body.size() != Original && !CollectExits())
+          continue;
+      }
       if (Exits.size() > 2) {
         // Collapse a shared exit prefix before moving unrelated tails.
         // Recompute the loop on the smaller graph, never reuse stale edges.
-        if (guardSharedTail(Order, Exits))
+        if (guardSharedTail(Order, SplitExits, Exits))
           return Cut::Reduced;
         continue;
       }
@@ -651,6 +1246,8 @@ class Planner {
         ++Result.Flags;
       for (unsigned Id : Body)
         for (auto &P : Nodes[Id].Paths) {
+          if (P.To == End)
+            continue;
           if (P.To == Head) {
             P.Code.emplace_back(Region::Continue);
           } else if (Member[P.To] != Head) {
@@ -696,30 +1293,36 @@ class Planner {
   // Spell each transfer as a break *after* its own copies. This keeps the
   // local values of independent arms inside their defining control paths
   // instead of sinking both arms into a sequence of correlated flags.
-  Cut cutFinish(llvm::ArrayRef<unsigned> Order) {
+  Cut cutFinish(llvm::ArrayRef<unsigned> Order, bool SplitExits) {
     unsigned Finish = End;
     std::vector<bool> Seen(Nodes.size());
     for (unsigned Id : Order) {
       const auto &N = Nodes[Id];
       if (!N.Live)
         continue;
-      // No new break may be captured by a switch or by an unclosed loop.
-      if (N.Switch)
+      if (!SplitExits && N.Switch)
         return Cut::Unchanged;
+      // A switch relays outer breaks as it closes. A cycle, however,
+      // would give those breaks a different enclosing loop.
       for (const auto &P : N.Paths)
-        if (P.To == End || !Seen[P.To])
+        if (P.To == End ? !SplitExits : !Seen[P.To])
           return Cut::Unchanged;
       Seen[Id] = true;
       if (N.Paths.empty() && N.Incoming > 1) {
-        if (Finish != End)
+        if (Finish != End && !SplitExits)
           return Cut::Unchanged;
-        Finish = Id;
+        // Other shared terminals may remain inside the prefix, provided
+        // the inner contraction accounts for all of them.
+        if (Finish == End || Id == Last ||
+            (Finish != Last && Nodes[Finish].Incoming < N.Incoming))
+          Finish = Id;
       }
     }
     // A scope needs a conditional exit. Splitting the joins of two
     // unconditional shared tails leaves two disconnected terminal nodes
     // instead of a useful early break.
-    if (Finish == End || llvm::none_of(Order, [&](unsigned Id) {
+    if (Finish == End || (Last != End && Finish != Last) ||
+        llvm::none_of(Order, [&](unsigned Id) {
           const auto &F = Nodes[Id];
           return F.Live && F.Paths.size() == 2 &&
                  (F.Paths[0].To == Finish || F.Paths[1].To == Finish);
@@ -747,16 +1350,22 @@ class Planner {
     return Cut::Reduced;
   }
 
-  bool contract(llvm::ArrayRef<unsigned> Order, bool FindLoops = true) {
-    bool AllowPaired = false;
+  bool contract(llvm::ArrayRef<unsigned> Input, bool FindLoops = true) {
+    // Keep the original postorder, but do not repeatedly visit the many
+    // statements already absorbed into a small set of live fragments.
+    llvm::SmallVector<unsigned, 32> Order(Input.begin(), Input.end());
+    bool AllowPaired = false, SplitExits = false;
     while (true) {
       bool Changed = false;
       Work += Order.size();
+      llvm::erase_if(Order, [&](unsigned Id) { return !Nodes[Id].Live; });
       for (unsigned Id : Order) {
         auto &N = Nodes[Id];
         if (!N.Live)
           continue;
-        while (simple(Id) || (AllowPaired && paired(Id))) {
+        while (
+            simple(Id) ||
+            (AllowPaired && (paired(Id) || (SplitExits && twoWaySwitch(Id))))) {
           if (++Work > limits::ir::kSourceRegionWork)
             return false;
           Changed = true;
@@ -771,7 +1380,7 @@ class Planner {
         continue;
       if (!AllowPaired) {
         if (FindLoops) {
-          switch (cutLoop(Order)) {
+          switch (cutLoop(Order, SplitExits)) {
           case Cut::Reduced:
             continue;
           case Cut::Failed:
@@ -784,16 +1393,32 @@ class Planner {
         continue;
       }
       if (FindLoops) {
-        const auto Finish = cutFinish(Order);
+        const auto Finish = cutFinish(Order, SplitExits);
         if (Finish != Cut::Unchanged)
           return Finish == Cut::Reduced;
       }
       // Prefer a simple join over a flag carried around a loop.
-      if (!guardSharedTail(Order) &&
-          (!FindLoops ||
-           cutLoop(Order, /*AllowAlternate=*/true) != Cut::Reduced))
-        return false;
       AllowPaired = false;
+      if (guardSharedTail(Order, SplitExits))
+        continue;
+      if (FindLoops) {
+        switch (cutLoop(Order, SplitExits, /*AllowAlternate=*/true)) {
+        case Cut::Reduced:
+          continue;
+        case Cut::Failed:
+          return false;
+        case Cut::Unchanged:
+          break;
+        }
+      }
+      // Split switch exits only when ordinary joins have stalled. A
+      // transparent edge or common latch may eliminate the need for a
+      // saved choice (and for another scope) altogether.
+      if (SplitExits && llvm::none_of(Order, [&](unsigned Id) {
+            return Nodes[Id].Live && paired(Id, Order);
+          }))
+        return false;
+      SplitExits = true;
     }
   }
 
@@ -842,11 +1467,14 @@ class Planner {
     if (!contract(Order))
       return false;
     append(Result.Code, Nodes[Entry].Code);
+    if (Scope == LocalScope::Function)
+      Sections.run(Result.Code, Guarded);
     return readable(Result.Code, Result.Flags);
   }
 
 public:
-  Planner(size_t Count, unsigned Entry) : Nodes(Count), Entry(Entry) {}
+  Planner(size_t Count, unsigned Entry, LocalScope Scope)
+      : Nodes(Count), Entry(Entry), Scope(Scope) {}
 
   std::optional<Plan> run(llvm::ArrayRef<Block> Blocks) {
     // Postorder makes a long line of diamonds one bottom-up pass. Use the
@@ -863,6 +1491,13 @@ public:
         if ((!B.Switch && B.Edges.size() > 2) ||
             (B.Edges.empty() ? B.Empty || B.Switch : B.ReturnOnly))
           return std::nullopt;
+        if (B.KeepGuard)
+          Guarded = Blocks;
+        if (B.MustBeLast) {
+          if (Last != End || !B.Edges.empty() || B.ReturnOnly)
+            return std::nullopt;
+          Last = Id;
+        }
         Order.push_back(Id);
         Stack.pop_back();
         continue;
@@ -899,10 +1534,11 @@ public:
 
 } // namespace
 
-std::optional<Plan> build(llvm::ArrayRef<Block> Blocks, unsigned Entry) {
+std::optional<Plan> build(llvm::ArrayRef<Block> Blocks, unsigned Entry,
+                          LocalScope Scope) {
   if (Entry >= Blocks.size() || Blocks.size() > limits::ir::kSourceRegionBlocks)
     return std::nullopt;
-  return Planner(Blocks.size(), Entry).run(Blocks);
+  return Planner(Blocks.size(), Entry, Scope).run(Blocks);
 }
 
 } // namespace neverd::source_regions

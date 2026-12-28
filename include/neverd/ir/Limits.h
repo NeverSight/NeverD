@@ -114,6 +114,12 @@ inline constexpr size_t kSourceRegionWork = 1 << 17;
 /// Decline a plan still too deep to display or visit as a statement tree.
 inline constexpr unsigned kSourceRegionGuardDepth = 4;
 inline constexpr unsigned kSourceRegionNesting = 24;
+/// Separate a large nested choice only when enough work would otherwise
+/// stay deeply indented to justify remembering another decision. A switch
+/// case loses proximity to its label, so require a larger saving there.
+inline constexpr unsigned kSourceRegionSectionDepth = 5;
+inline constexpr unsigned kSourceRegionSectionSize = 12;
+inline constexpr unsigned kSourceRegionCaseSize = 32;
 
 // lib/ir/SourceStackFrame.cpp
 inline constexpr int64_t kSourceStackFrameMaxFrame = 1 << 20;

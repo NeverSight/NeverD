@@ -122,7 +122,9 @@ bool FunctionPrinter::writeRegions() {
       }
     }
   }
-  auto Plan = source_regions::build(Blocks, Graph->Entry);
+  // blockBody declares some temporaries where it computes them.
+  auto Plan = source_regions::build(Blocks, Graph->Entry,
+                                    source_regions::LocalScope::Block);
   if (!Plan)
     return false;
   Level = 1;

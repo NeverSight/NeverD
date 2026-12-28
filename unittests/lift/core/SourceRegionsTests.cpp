@@ -17,6 +17,7 @@
 #include "llvm/ADT/ScopeExit.h"
 
 #include <algorithm>
+#include <iterator>
 #include <random>
 #include <tuple>
 #include <vector>
@@ -119,6 +120,8 @@ class Execution {
       }
       case Region::Loop:
       case Region::DoWhile:
+        if (R.K == Region::Loop && !evaluate(R.Condition))
+          break;
         do {
           if (++Steps > 4096) {
             ADD_FAILURE() << "loop without observable progress";
@@ -129,7 +132,7 @@ class Execution {
             break;
           if (Exit == Stop)
             return Stop;
-        } while (R.K == Region::Loop || evaluate(R.Condition));
+        } while (evaluate(R.Condition));
         break;
       case Region::Break:
         return Break;
@@ -221,6 +224,104 @@ TEST(SourceRegions, BypassingAPrefixDoesNotMakeAnotherLoop) {
   }
 }
 
+TEST(SourceRegions, ALoopIsNotTheShorterOfTwoExits) {
+  // The retry and its transfer take only one entry in the outer list.
+  // Keep the loop in the main sequence, not inside the first branch.
+  std::vector<Block> G(7);
+  G[0].Edges = {{1}, {2}};
+  G[1].Edges = {{1, true}, {3}};
+  G[2].Edges = {{4}};
+  G[4].Edges = {{5}};
+  G[5].Edges = {{6}};
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    if (Reverse)
+      std::swap(G[0].Edges[0], G[0].Edges[1]);
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    EXPECT_TRUE(
+        std::any_of(P->Code.begin(), P->Code.end(), [](const Region &R) {
+          return R.K == Region::Loop || R.K == Region::DoWhile;
+        }));
+  }
+}
+
+TEST(SourceRegions, ABypassLiteralInitializesTheShortCircuitDecision) {
+  // The outer test can go directly to 3 or let 1 make the decision.
+  // The other path needs a real copy before reaching the shared return.
+  std::vector<Block> G(5);
+  G[2].Empty = true;
+  G[2].Edges = {{4, true}};
+  G[3].Edges = {{4, true}};
+  for (bool Copy : {false, true}) {
+    for (unsigned Order = 0; Order < 4; ++Order) {
+      SCOPED_TRACE(Copy);
+      SCOPED_TRACE(Order);
+      G[0].Edges = {{3, Copy}, {1}};
+      G[1].Edges = {{2}, {3}};
+      if (Order & 1)
+        std::swap(G[0].Edges[0], G[0].Edges[1]);
+      if (Order & 2)
+        std::swap(G[1].Edges[0], G[1].Edges[1]);
+      auto P = build(G, 0);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+      const auto &Code = P->Code;
+      auto Decl = std::find_if(Code.begin(), Code.end(), [](const Region &R) {
+        return R.K == Region::Declare;
+      });
+      ASSERT_NE(Decl, Code.end());
+      const auto Next = std::next(Decl);
+      ASSERT_NE(Next, Code.end());
+      if (!Copy) {
+        EXPECT_EQ(Next->K, Region::Set);
+        EXPECT_EQ(Next->Index, Decl->Index);
+        EXPECT_EQ(Next->Condition.K, neverd::source_regions::Test::Constant);
+      } else {
+        // A real incoming transfer still has its own arm.
+        ASSERT_EQ(Next->K, Region::If);
+        EXPECT_FALSE(Next->Arms.front().empty());
+        EXPECT_FALSE(Next->Arms.back().empty());
+      }
+    }
+  }
+}
+
+TEST(SourceRegions, AnInitializerDoesNotBreakAnElseIfChain) {
+  // Test 1 is the only work on the other path. Keep it at the level
+  // of test 0, whether or not it sends a copy directly to 4.
+  std::vector<Block> G(6);
+  G[1].Empty = true;
+  G[2].Edges = {{3, true}, {4}};
+  G[3].Empty = true;
+  G[3].Edges = {{5, true}};
+  G[4].Edges = {{5, true}};
+  for (bool Copy : {false, true}) {
+    for (bool Reverse : {false, true}) {
+      SCOPED_TRACE(Copy);
+      SCOPED_TRACE(Reverse);
+      G[0].Edges = {{4}, {1}};
+      G[1].Edges = {{2}, {4, Copy}};
+      if (Reverse)
+        std::swap(G[0].Edges[0], G[0].Edges[1]);
+      auto P = build(G, 0);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+      auto First =
+          std::find_if(P->Code.begin(), P->Code.end(),
+                       [](const Region &R) { return R.K == Region::If; });
+      ASSERT_NE(First, P->Code.end());
+      EXPECT_TRUE(std::any_of(
+          First->Arms.begin(), First->Arms.end(), [](const Region::List &Arm) {
+            return Arm.size() == 1 && Arm.front().K == Region::If;
+          }));
+      EXPECT_FALSE(First->Arms[0].empty());
+      EXPECT_FALSE(First->Arms[1].empty());
+    }
+  }
+}
+
 TEST(SourceRegions, CrossedChoicesReuseTheLongerArmDecision) {
   // The right subtree has already saved which exit to take. Its sibling
   // can publish into that same flag, even with opposite edge order.
@@ -283,6 +384,159 @@ unsigned depth(const Region::List &Code) {
   return Result;
 }
 
+// Each outer choice owns a different suffix. Returning early, testing a
+// skipped predicate, or not running a suffix would all change the trace.
+TEST(SourceRegions, LongNestedArmsRunOnlyAfterTheirOwnTest) {
+  constexpr unsigned Layers = 8;
+  // Even a short innermost arm can bury several copies under every test.
+  for (unsigned End : {2 * Layers + 1, 36u})
+    for (bool Cases : {false, true})
+      for (bool Reverse : {false, true}) {
+        SCOPED_TRACE(End);
+        SCOPED_TRACE(Cases);
+        SCOPED_TRACE(Reverse);
+        std::vector<Block> G(End + 1);
+        for (unsigned I = 0; I < Layers; ++I) {
+          G[I].Edges = {{I + 1, true}, {End - 1 - I, true}};
+          if (Reverse)
+            std::swap(G[I].Edges[0], G[I].Edges[1]);
+          G[End - 1 - I].Edges = {{End - I, true}};
+        }
+        for (unsigned I = Layers; I < End - Layers; ++I)
+          G[I].Edges = {{I + 1, true}};
+        if (Cases) {
+          G[1].Switch = true;
+          G[1].Edges.push_back({End + 1, true});
+          G.emplace_back().Edges = {{End - 2, true}};
+        }
+        auto P = build(G, 0);
+        ASSERT_TRUE(P);
+        EXPECT_LE(depth(P->Code), 5u);
+        EXPECT_LE(P->Flags, Layers);
+        for (unsigned Seed = 1; Seed <= 512; ++Seed) {
+          SCOPED_TRACE(Seed);
+          Execution Structured(G, *P, Seed);
+          ASSERT_EQ(direct(G, Seed), Structured.trace());
+        }
+      }
+}
+
+TEST(SourceRegions, StandaloneCasesCanFinishOutsideTheSwitch) {
+  // The long arm either returns or retries the dispatch. The other arms
+  // either end separately or share a continuation. Only a competing
+  // fallthrough needs a saved choice.
+  constexpr unsigned Last = 40;
+  for (bool Shared : {false, true})
+    for (bool Retry : {false, true}) {
+      SCOPED_TRACE(Shared);
+      SCOPED_TRACE(Retry);
+      std::vector<Block> G(Last + 3);
+      G[0].Switch = true;
+      G[0].Edges = {{1, true}, {Last + 1, true}, {Last + 2, true}};
+      for (unsigned I = 1; I < Last; ++I)
+        G[I].Edges = {{I + 1, true}};
+      G[1].Edges.push_back({3, true});
+      if (Shared)
+        G[Last + 1].Edges = {{Last + 2, true}};
+      if (Retry)
+        G[Last].Edges = {{0, true}};
+      auto Inside = [](auto &&Self, const Region::List &Code,
+                       bool Case = false) -> bool {
+        for (const auto &R : Code) {
+          if (Case && R.K == Region::Body && R.Index == 1)
+            return true;
+          for (const auto &Arm : R.Arms)
+            if (Self(Self, Arm, Case || R.K == Region::Switch))
+              return true;
+        }
+        return false;
+      };
+      auto P = build(G, 0);
+      ASSERT_TRUE(P);
+      EXPECT_FALSE(Inside(Inside, P->Code));
+      if (!Shared)
+        EXPECT_EQ(P->Flags, 0u);
+      compare(G, *P);
+      auto Local = build(G, 0, LocalScope::Block);
+      ASSERT_TRUE(Local);
+      EXPECT_TRUE(Inside(Inside, Local->Code));
+      compare(G, *Local);
+    }
+}
+
+TEST(SourceRegions, ShallowChoicesKeepANaturalSharedContinuation) {
+  // A small diamond and its suffix are optional. They fit in three
+  // levels already; do not manufacture a loop just for its break.
+  std::vector<Block> G(7);
+  G[0].Edges = {{1, true}, {6, true}};
+  G[1].Edges = {{2, true}, {6, true}};
+  G[2].Edges = {{3, true}, {4, true}};
+  G[3].Edges = {{5, true}};
+  G[4].Edges = {{5, true}};
+  G[5].Edges = {{6, true}};
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    if (Reverse)
+      std::swap(G[1].Edges[0], G[1].Edges[1]);
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    EXPECT_EQ(P->Flags, 0u);
+    EXPECT_LE(depth(P->Code), 3u);
+    for (const auto &R : P->Code)
+      EXPECT_NE(R.K, Region::DoWhile);
+    compare(G, *P);
+  }
+}
+
+TEST(SourceRegions, SimpleLaddersNeedNoSavedChoices) {
+  constexpr unsigned End = 35;
+  std::vector<Block> G(End + 1);
+  for (unsigned I = 0; I < End - 1; ++I)
+    G[I].Edges = {{I + 1, true}, {End, true}};
+  G[End - 1].Edges = {{End, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  EXPECT_EQ(P->Flags, 0u);
+  EXPECT_LE(depth(P->Code), 2u);
+  compare(G, *P);
+}
+
+TEST(SourceRegions, AnOptionalInnerLoopDoesNotRepeatTheOuterDecision) {
+  // With copies on retry, the inner loop needs an explicit exit.
+  // Without them, its post-test must not run if the loop was skipped.
+  constexpr unsigned Layers = 3, Leave = 22;
+  std::vector<Block> G(Leave + Layers + 2);
+  for (unsigned I = 0; I < Layers; ++I) {
+    G[I].Edges = {{I + 1, true}};
+    G[Leave + 1 + I].Edges = {{Layers - 1 - I, true}, {Leave + 2 + I, true}};
+  }
+  G[Layers].Edges = {{Layers + 1, true}, {Leave, true}};
+  for (unsigned I = Layers + 1; I < Leave - 1; ++I)
+    G[I].Edges = {{I + 1, true}};
+  G[Leave - 1].Edges = {{Layers + 1, true}, {Leave, true}};
+  G[Leave].Edges = {{Leave + 1, true}};
+  for (bool Reverse : {false, true}) {
+    if (Reverse)
+      std::swap(G[Layers].Edges[0], G[Layers].Edges[1]);
+    for (bool Copies : {false, true}) {
+      SCOPED_TRACE(Reverse);
+      SCOPED_TRACE(Copies);
+      G[Leave - 1].Edges[0].HasCopies = Copies;
+      auto P = build(G, 0);
+      ASSERT_TRUE(P);
+      EXPECT_LE(depth(P->Code), 5u);
+      EXPECT_EQ(P->Flags, 1u);
+      compare(G, *P);
+      // A block-local definition in the selected prefix must stay in the
+      // scope from which the loop and its suffix read it.
+      auto Local = build(G, 0, LocalScope::Block);
+      ASSERT_TRUE(Local);
+      EXPECT_EQ(Local->Flags, 0u);
+      compare(G, *Local);
+    }
+  }
+}
+
 TEST(SourceRegions, GuardLadderKeepsTheSwitchBreakInsideItsCase) {
   // Entries 0..3 can each skip to the one common tail. The switch owns
   // its breaks even when the ladder itself gets a one-pass scope.
@@ -303,6 +557,170 @@ TEST(SourceRegions, GuardLadderKeepsTheSwitchBreakInsideItsCase) {
     Execution Structured(G, *P, Seed);
     ASSERT_EQ(direct(G, Seed), Structured.trace());
   }
+}
+
+TEST(SourceRegions, SwitchAndBranchChooseBetweenTheSameTwoContinuations) {
+  // The terminal case needs neither continuation. The other two cases
+  // publish different values from the branch on the opposite path.
+  std::vector<Block> G(6);
+  G[0].Edges = {{1, true}, {2, true}};
+  G[1].Edges = {{3, true}, {4, true}};
+  G[2].Switch = true;
+  G[2].Edges = {{4, true}, {3, true}, {5, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  EXPECT_LE(P->Flags, 1u);
+  EXPECT_LE(depth(P->Code), 2u);
+  compare(G, *P);
+}
+
+TEST(SourceRegions, CaseExitLeavesTheLoopBeforeTheSharedLatch) {
+  // Some cases can skip the latch entirely. A break from the switch alone
+  // would perform extra work at 4 before retesting or leaving the loop.
+  std::vector<Block> G(7);
+  G[0].Switch = true;
+  G[0].Edges = {{1, true}, {2, true}, {3, true}};
+  G[1].Edges = {{4, true}, {6, true}};
+  G[2].Edges = {{4, true}, {5, true}};
+  G[3].Edges = {{4, true}, {0, true}};
+  G[4].Edges = {{0, true}, {6, true}};
+  G[5].Edges = {{0, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  for (unsigned Seed = 1; Seed <= 512; ++Seed) {
+    SCOPED_TRACE(Seed);
+    Execution Structured(G, *P, Seed);
+    ASSERT_EQ(direct(G, Seed), Structured.trace());
+  }
+}
+
+TEST(SourceRegions, SharedTerminalChoicesAreNotFallthroughs) {
+  // None of 5, 6 and 7 can be copied to its users. Paths can select the
+  // same finish with different incoming values, even in different switches.
+  std::vector<Block> G(8);
+  G[0].Switch = G[3].Switch = true;
+  G[0].Edges = {{5, true}, {2, true}, {1, true}};
+  G[1].Edges = {{6, true}, {3, true}};
+  G[2].Edges = {{4, true}, {7, true}};
+  G[3].Edges = {{7, true}, {4, true}, {5, true}};
+  G[4].Edges = {{7, true}, {6, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+}
+
+TEST(SourceRegions, SelfRetryCanPrecedeTwoOtherSwitchExits) {
+  std::vector<Block> G(4);
+  G[0].Edges = {{1, true}, {2, true}};
+  G[1].Edges = {{2, true}, {3, true}};
+  G[2].Switch = true;
+  G[2].Edges = {{3, true}, {2, true}, {0, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+}
+
+TEST(SourceRegions, InnerLoopOwnsItsPrivateExitTest) {
+  // 1/2 retry at 1. Only that loop can reach the test at 3; it can go to
+  // the outer latch or leave without executing the latch. Entry can also
+  // reach 4 directly, so 4 itself must stay outside the inner loop.
+  std::vector<Block> G(6);
+  G[0].Edges = {{1, true}, {4, true}};
+  G[1].Switch = true;
+  G[1].Edges = {{2, true}, {0, true}, {4, true}};
+  G[2].Edges = {{3, true}, {1, true}};
+  G[3].Edges = {{4, true}, {5, true}};
+  G[4].Edges = {{5, true}, {0, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+}
+
+TEST(SourceRegions, TerminalAndRetryNeverBorrowEachOthersTransfers) {
+  std::vector<Block> G(5);
+  G[0].Edges = {{1, true}, {4, true}};
+  G[1].Edges = {{2, true}, {4, true}};
+  G[2].Switch = G[3].Switch = true;
+  G[2].Edges = {{3, true}, {0, true}, {1, true}};
+  G[3].Edges = {{4, true}, {2, true}, {1, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  for (unsigned Seed = 1; Seed <= 512; ++Seed) {
+    SCOPED_TRACE(Seed);
+    Execution Structured(G, *P, Seed);
+    ASSERT_EQ(direct(G, Seed), Structured.trace());
+  }
+}
+
+TEST(SourceRegions, ADirectEdgeSkipsTheEarlierOfTwoSharedTests) {
+  // Several different entries can reach a shared comparison without
+  // executing its predecessor. Only an edge through 2 evaluates its test.
+  std::vector<Block> G(6);
+  G[0].Edges = {{1, true}, {3, true}};
+  G[1].Edges = {{2, true}, {4, true}};
+  G[2].Edges = {{3, true}, {5, true}};
+  G[3].Edges = {{4, true}, {0, true}};
+  G[4].Edges = {{5, true}, {2, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+}
+
+TEST(SourceRegions, OneFunctionEndStaysOutsideTheReturningArm) {
+  std::vector<Block> G(4);
+  G[0].Edges = {{1, true}, {2, true}};
+  G[1].MustBeLast = true;
+  G[2].Edges = {{3, true}};
+  G[3].ReturnOnly = true;
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    if (Reverse)
+      std::swap(G[0].Edges[0], G[0].Edges[1]);
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    ASSERT_FALSE(P->Code.empty());
+    EXPECT_EQ(P->Code.back().K, Region::Body);
+    EXPECT_EQ(P->Code.back().Index, 1u);
+    compare(G, *P);
+  }
+  G[3].ReturnOnly = false;
+  G[3].MustBeLast = true;
+  EXPECT_FALSE(build(G, 0));
+  G[3].MustBeLast = false;
+  G[1].MustBeLast = false;
+  G[2].MustBeLast = true;
+  EXPECT_FALSE(build(G, 0));
+}
+
+TEST(SourceRegions, ASharedLatchFollowsTheCasesThatFeedIt) {
+  // Each retry executes 7. Keep it after its incoming definitions, not
+  // before 1 with an extra test that skips it on the first iteration.
+  // Both exits lead to 8, which belongs after the loop.
+  std::vector<Block> G(9);
+  G[0].Edges = {{1}};
+  G[1].Edges = {{2, true}, {8, true}};
+  G[2].Switch = true;
+  G[2].Edges = {{3}, {4}, {5}};
+  G[3].Edges = {{7, true}};
+  G[4].Edges = {{6, true}};
+  G[5].Edges = {{6, true}, {7, true}};
+  G[6].Edges = {{7, true}, {8, true}};
+  G[7].Edges = {{1}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+  auto Loop = std::find_if(P->Code.begin(), P->Code.end(),
+                           [](const Region &R) { return R.K == Region::Loop; });
+  ASSERT_NE(Loop, P->Code.end());
+  const auto &Body = Loop->Arms.front();
+  ASSERT_FALSE(Body.empty());
+  EXPECT_EQ(Body.front().K, Region::Body);
+  EXPECT_EQ(Body.front().Index, 1u);
+  EXPECT_EQ(Body.back().K, Region::Body);
+  EXPECT_EQ(Body.back().Index, 7u);
+  EXPECT_EQ(P->Code.back().K, Region::Body);
+  EXPECT_EQ(P->Code.back().Index, 8u);
+  EXPECT_LE(depth(P->Code), 3u);
 }
 
 TEST(SourceRegions, RetryingACaseSkipsTheSharedLatch) {

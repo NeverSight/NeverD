@@ -40,6 +40,12 @@ struct Block {
   /// A short unconditional path of local assignments. Only a direct
   /// successor marked ReturnOnly allows spelling these on incoming edges.
   bool ReturnPrefix = false;
+  /// A terminal which needs the end of the outer sequence. In particular,
+  /// falling off a function is not a return we can put inside an arm.
+  bool MustBeLast = false;
+  /// A required input can stop execution before the recorded transfer.
+  /// Keep dependent work inside its guard; do not remove the transfer.
+  bool KeepGuard = false;
 };
 
 struct Test {
@@ -69,7 +75,9 @@ struct Region {
   /// Body or switch block, edge source, or flag being declared/written.
   unsigned Index = 0;
   unsigned Target = 0; // Copies only.
-  Test Condition;
+  /// A loop starts unconditional. A pretest may instead read a saved
+  /// guard; a post-test can evaluate the original branch.
+  Test Condition{Test::Constant};
   /// Then/else, switch arms in edge order, or the sole loop body.
   std::vector<List> Arms;
 
@@ -82,10 +90,14 @@ struct Plan {
   unsigned Flags = 0;
 };
 
+/// Block-scoped temporaries must not be read in a sibling arm.
+enum class LocalScope { Function, Block };
+
 /// Recover complete single-entry regions. Block numbers are indices into
 /// Blocks. Failure leaves the original representation (including its labels
 /// and every edge) with the caller.
-std::optional<Plan> build(llvm::ArrayRef<Block> Blocks, unsigned Entry);
+std::optional<Plan> build(llvm::ArrayRef<Block> Blocks, unsigned Entry,
+                          LocalScope Scope = LocalScope::Function);
 
 } // namespace neverd::source_regions
 
