@@ -24329,6 +24329,10 @@ two starts, after the incoming copies; all retries use the normal start.
 If the head can skip an action on its way to a common latch, prefer to
 guard the action at the latch on a tie. Closing the short cycle back to
 the head first can make one loop look like two nested loops.
+After recovering the original loop tests, a saved choice that guards a
+final unconditional loop can double as its pretest. Keep the prefix and
+its edge transfers on entry only. Neither the prefix nor any retry may
+change the choice or leave a declaration out of scope.
 A long guard chain can use early exits from one block. A nested switch
 still owns its own breaks. When cases retry the switch or share a private
 latch that returns to the switch, a retry can continue the enclosing loop

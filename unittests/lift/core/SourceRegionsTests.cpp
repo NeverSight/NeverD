@@ -578,6 +578,46 @@ TEST(SourceRegions, TheSavedDecisionChoosesBothIncomingCopies) {
   }
 }
 
+TEST(SourceRegions, AFinalLoopCanUseTheSavedChoiceThatEntersIt) {
+  // The choice at 3 can enter a smaller loop through 4.
+  // Its incoming transfers must run once, not on every trip through 5.
+  std::vector<Block> G(7);
+  G[0].Edges = {{2, true}, {1, true}};
+  G[1].Edges = {{3, true}, {2, true}};
+  G[2].Edges = {{0, true}, {3, true}};
+  G[3].Edges = {{1, true}, {4, true}};
+  G[4].Edges = {{5, true}};
+  G[5].Edges = {{4, true}, {6, true}};
+  for (bool Keep : {false, true}) {
+    G[4].KeepGuard = Keep;
+    for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+      auto P = build(G, 0, Scope);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+      if (!Keep && Scope == LocalScope::Function) {
+        EXPECT_LE(depth(P->Code), 5u);
+        EXPECT_LE(P->Flags, 3u);
+      }
+    }
+  }
+}
+
+TEST(SourceRegions, AConsumedEntryChoiceCannotGuardARetry) {
+  // Two switch arms enter the 2-3 cycle. Its entrance flag is cleared
+  // on the way in. Testing it again would skip the loop on both paths.
+  std::vector<Block> G(7);
+  G[0].Edges = {{1, true}, {4, true}};
+  G[1].Switch = true;
+  G[1].Edges = {{4, true}, {6, true}, {5, true}, {3, true}, {2, true}};
+  G[2].Edges = {{3, true}};
+  G[3].Edges = {{4, true}, {2, true}};
+  G[4].Edges = {{0, true}};
+  G[5].Edges = {{4, true}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+}
+
 // Each outer choice owns a different suffix. Returning early, testing a
 // skipped predicate, or not running a suffix would all change the trace.
 TEST(SourceRegions, LongNestedArmsRunOnlyAfterTheirOwnTest) {

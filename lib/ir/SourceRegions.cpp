@@ -321,51 +321,6 @@ void joinTransfers(List &Code, List::iterator At, const Region &Known) {
   Arm.pop_back();
 }
 
-bool readable(List &Code, unsigned &Flags, bool ShareTransfers,
-              unsigned Depth = 0, std::optional<Region::Kind> AtEnd = {},
-              const Region *Known = nullptr) {
-  if (Depth > limits::ir::kSourceRegionNesting)
-    return false;
-  for (auto It = Code.begin(); It != Code.end(); ++It) {
-    if (It->K == Region::If) {
-      auto Next = std::next(It);
-      if (Next == Code.end() && AtEnd)
-        guardExit(Code, It, *AtEnd);
-      else if (Next != Code.end() &&
-               (Next->K == Region::Break || Next->K == Region::Continue))
-        guardExit(Code, It, Next->K);
-      flattenLadder(Code, It, Flags, Depth);
-      if (It->K == Region::If)
-        Known = initializeDecision(Code, It, Known);
-    }
-    // Remember only the latest literal through straight-line prefixes
-    // and into the arms of a choice. No fact crosses a join or a retry.
-    if (It->K == Region::Set) {
-      if (It->Condition.K == Test::Constant)
-        Known = &*It;
-      else if (Known && Known->Index == It->Index)
-        Known = nullptr;
-    }
-    // A real trailing condition is not an implicit exit. In particular
-    // a renderer may test it inside the loop's closing brace.
-    std::optional<Region::Kind> Exit;
-    if (It->K == Region::Loop)
-      Exit = Region::Continue;
-    else if (It->K == Region::DoWhile && It->Condition.K == Test::Constant &&
-             It->Condition.Invert)
-      Exit = Region::Break;
-    for (auto &Arm : It->Arms)
-      if (!readable(Arm, Flags, ShareTransfers, Depth + 1, Exit,
-                    It->K == Region::If ? Known : nullptr))
-        return false;
-    if (ShareTransfers && Known && It->K == Region::If)
-      joinTransfers(Code, It, *Known);
-    if (!It->Arms.empty())
-      Known = nullptr;
-  }
-  return true;
-}
-
 // Compare the shapes first: a loop or a whole decision tree can be
 // a single list entry. For a pair of terminal arms we need not look
 // past the depth where guard ladders flatten. When moving a loop latch
@@ -695,6 +650,27 @@ class GuardedSections {
     return Local ? nullptr : &*Part;
   }
 
+  // After recovering native loop tests and short-circuit ladders, a
+  // remaining unconditional loop at the end of a guarded arm can
+  // use the guard as its own pretest. Retries must observe the same
+  // saved choice, without repeating the prefix or its transfers.
+  // Skip shallow loops unless this removes the whole conditional.
+  bool canReuseGuard(const Region &Choice, unsigned Depth) {
+    const auto &Arm = Choice.Arms.front();
+    if (Choice.Condition.K != Test::Flag || !Choice.Arms.back().empty() ||
+        Arm.empty() || Arm.back().K != Region::Loop ||
+        Arm.back().Condition.K != Test::Constant ||
+        (Arm.size() != 1 && !weight(Arm.back().Arms.front(), Depth + 2)))
+      return false;
+    auto ChangesGuard = [&](const Region &R) {
+      return R.K == Region::Set && R.Index == Choice.Condition.Index;
+    };
+    // Keep declarations in scope for any uses in the loop.
+    return !contains(Choice, Depth, ChangesGuard) &&
+           llvm::none_of(
+               Arm, [](const Region &R) { return R.K == Region::Declare; });
+  }
+
 public:
   explicit GuardedSections(unsigned &Flags) : Flags(Flags) {}
 
@@ -768,6 +744,60 @@ public:
       }
       ++I;
     }
+  }
+
+  bool finish(List &Code, bool CanShare, unsigned Depth = 0,
+              std::optional<Region::Kind> AtEnd = {},
+              const Region *Known = nullptr) {
+    if (Depth > limits::ir::kSourceRegionNesting)
+      return false;
+    for (auto It = Code.begin(); It != Code.end(); ++It) {
+      if (It->K == Region::If) {
+        auto Next = std::next(It);
+        if (Next == Code.end() && AtEnd)
+          guardExit(Code, It, *AtEnd);
+        else if (Next != Code.end() &&
+                 (Next->K == Region::Break || Next->K == Region::Continue))
+          guardExit(Code, It, Next->K);
+        flattenLadder(Code, It, Flags, Depth);
+        if (It->K == Region::If)
+          Known = initializeDecision(Code, It, Known);
+      }
+      // Remember only the latest literal through straight-line prefixes
+      // and into the arms of a choice. No fact crosses a join or a retry.
+      if (It->K == Region::Set) {
+        if (It->Condition.K == Test::Constant)
+          Known = &*It;
+        else if (Known && Known->Index == It->Index)
+          Known = nullptr;
+      }
+      // A real trailing condition is not an implicit exit. In particular
+      // a renderer may test it inside the loop's closing brace.
+      std::optional<Region::Kind> Exit;
+      if (It->K == Region::Loop)
+        Exit = Region::Continue;
+      else if (It->K == Region::DoWhile && It->Condition.K == Test::Constant &&
+               It->Condition.Invert)
+        Exit = Region::Break;
+      for (auto &Arm : It->Arms)
+        if (!finish(Arm, CanShare, Depth + 1, Exit,
+                    It->K == Region::If ? Known : nullptr))
+          return false;
+      if (CanShare && It->K == Region::If) {
+        if (Known)
+          joinTransfers(Code, It, *Known);
+        if (canReuseGuard(*It, Depth)) {
+          auto &Arm = It->Arms.front();
+          Arm.back().Condition = It->Condition;
+          Code.splice(std::next(It), Arm, std::prev(Arm.end()));
+          // Both the prefix and the loop have already been visited.
+          It = Arm.empty() ? Code.erase(It) : std::next(It);
+        }
+      }
+      if (!It->Arms.empty())
+        Known = nullptr;
+    }
+    return true;
   }
 };
 
@@ -1656,8 +1686,8 @@ class Planner {
       Sections.run(Result.Code, Guarded);
     // A sibling arm cannot see block-local values. Keep transfers
     // behind their original guards when any input can fail early.
-    return readable(Result.Code, Result.Flags,
-                    Scope == LocalScope::Function && Guarded.empty());
+    return Sections.finish(Result.Code,
+                           Scope == LocalScope::Function && Guarded.empty());
   }
 
 public:
