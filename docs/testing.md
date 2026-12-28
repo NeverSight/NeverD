@@ -27095,6 +27095,15 @@ backends are skips. `*LinuxNetwork*` checks x64/AArch64 shared descriptors,
 failed-admission atomicity, full byte streams and strict JSON. Tests never use
 host networking. Run the complete affected owners before review.
 
+`LinuxNetwork.ShortSendChecksOnlyTheAdmittedWindow` distinguishes an
+unmapped byte inside the `max_send` window from one just beyond it. A failed
+send must leave the stream intact; a successful retry advances both aliases
+by exactly the accepted count.
+`LinuxPoll.QuietDurationStartsAtConnectAndIsSharedByAliases` splits six
+seconds of silence into 2999 and 3001 ms, then waits the full 6000 ms on a
+recycled FD. It checks both parts of the millisecond conversion and a
+deadline beyond the range of 32-bit nanoseconds.
+
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,
 including an unmatched suffix beyond the current transfer window and retry
@@ -28214,10 +28223,14 @@ must stay pending with bytes supplied only to the other socket, then return
 the byte count once the selected stream has its own input.
 
 The short-send case follows `sendto` or `syscall` into `write` on a duplicate
-and `poll` on the original FD. It checks the exact accepted byte count and
-mismatch offset. A wrong byte or a quiet interval one nanosecond short must
-leave both call lists unchanged. At the deadline, silence yields a timeout
-while an arrival yields readable data that the duplicate can still receive.
+and `poll` on the original FD. The return-point check follows the initial
+connect before the `errno` seed, both two-byte transfers, the timeout or
+readiness result and any reconnect. It matches each return to its call in
+order on the main thread and checks `errno` even when the same `syscall`
+thunk serves both send and connect. Pending calls must have no return
+record. A wrong byte or a quiet interval one nanosecond short must leave
+both call lists unchanged. At the deadline, silence yields a
+timeout while an arrival yields readable data the duplicate can still receive.
 Both outcomes must advance the monotonic clock by exactly one millisecond,
 including when the wait crosses a second boundary.
 
@@ -28226,7 +28239,7 @@ peer on the recycled FD. An explicit failure must replace the caller's
 `errno`; success must preserve it. A zero-timeout `poll` on the new socket
 still needs its own readiness observation, even at the old quiet deadline.
 Select `--backend hvf` on Apple Silicon to repeat the check with the signed
-native probe.
+CLI.
 
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,
