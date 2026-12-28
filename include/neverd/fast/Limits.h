@@ -45,11 +45,12 @@ inline constexpr size_t kRetainedWalkChunks = 1;
 /// a smaller table. Adjacent slots let recurring forms with the same
 /// index share the bucket even when their full encodings differ.
 inline constexpr unsigned kX86TemplateIndexBits = 9;
+inline constexpr unsigned kMinX64TemplateIndexBits = 6;
 inline constexpr unsigned kX64TemplateIndexBits = 13;
 inline constexpr size_t kX64TemplateWays = 4;
 
 /// Bytes of an image's code for each slot of its table of 64-bit lifts,
-/// which has at least the 32-bit table's index and at most its own.
+/// whose index has no fewer and no more bits than the limits above.
 inline constexpr size_t kX64TemplateCodeBytes = 4;
 
 /// One part in this many of a table with fewer slots than that takes a

@@ -281,7 +281,7 @@ public:
       const uint64_t Buckets = CodeBytes / (limits::kX64TemplateCodeBytes *
                                             limits::kX64TemplateWays);
       return std::clamp(static_cast<unsigned>(llvm::Log2_64_Ceil(Buckets | 1)),
-                        limits::kX86TemplateIndexBits,
+                        limits::kMinX64TemplateIndexBits,
                         limits::kX64TemplateIndexBits);
     }
 
