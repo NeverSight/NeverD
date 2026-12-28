@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "CSourceText.h"
+#include "FrameObjects.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
@@ -4637,8 +4638,8 @@ TEST(LLVMCPointerAddresses, SpAlignDeltaDoesNotRenameNeighborSlot) {
       return FS;
     }
     std::optional<VariableSym>
-    resolveStackPointerVariable(va_t FuncAddr, int64_t Off) const override {
-      if (FuncAddr != 0x140001000 || Off != 32)
+    resolveFrameVariable(va_t FuncAddr, int64_t Off) const override {
+      if (FuncAddr != 0x140001000 || Off != -16)
         return std::nullopt;
       VariableSym Var;
       Var.Name = "strAdjustmentRecord";
@@ -15296,6 +15297,7 @@ TEST(LLVMCPointerAddresses, RegisterChainArgListValuesStoreUsesField) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 168), nullptr, "frame");
   auto *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 88), "frame_end");
+  stateFrameObjects(Frame, 88, {{-40, -24}, {-24, -8}});
   auto *RSP = Builder.CreateAlloca(I64, nullptr, "RSP");
   auto *RSP1 = Builder.CreateAlloca(I64, nullptr, "RSP1");
   auto *RSP2 = Builder.CreateAlloca(I64, nullptr, "RSP2");
@@ -15400,6 +15402,7 @@ TEST(LLVMCPointerAddresses,
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 168), nullptr, "frame");
   auto *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 88), "frame_end");
+  stateFrameObjects(Frame, 88, {{-40, -24}, {-24, -8}});
   auto *RSP = Builder.CreateAlloca(I64, nullptr, "RSP");
   auto *RSP1 = Builder.CreateAlloca(I64, nullptr, "RSP1");
   auto *RSP2 = Builder.CreateAlloca(I64, nullptr, "RSP2");
@@ -15503,6 +15506,7 @@ TEST(LLVMCPointerAddresses, ZeroPastEightByteCallArgumentIsOmitted) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 128), nullptr, "frame");
   auto *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 80), "frame_end");
+  stateFrameObjects(Frame, 80, {{-64, -48}, {-32, -24}, {-24, -16}});
   llvm::Value *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
   llvm::Value *StrSlot =
       Builder.CreateSub(Rsp, llvm::ConstantInt::get(I64, 32));
@@ -42494,8 +42498,8 @@ TEST(LLVMCPointerAddresses, SPFrameLocalOwnsNameOverStaleFrameProcOffset) {
       return Var;
     }
     std::optional<VariableSym>
-    resolveStackPointerVariable(va_t FuncAddr, int64_t Off) const override {
-      if (FuncAddr != 0x140001000 || Off != 40)
+    resolveFrameVariable(va_t FuncAddr, int64_t Off) const override {
+      if (FuncAddr != 0x140001000 || Off != -48)
         return std::nullopt;
       VariableSym Var;
       Var.Name = "pAuxData";
@@ -42531,6 +42535,7 @@ TEST(LLVMCPointerAddresses, SPFrameLocalOwnsNameOverStaleFrameProcOffset) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 208), nullptr, "frame");
   llvm::Value *FrameEnd = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 96), "frame_end");
+  stateFrameObjects(Frame, 96, {{-48, -32}, {-32, -16}});
   auto *EntrySP = Builder.CreateAlloca(I64, nullptr, "RSP");
   Builder.CreateStore(Builder.CreatePtrToInt(FrameEnd, I64), EntrySP);
   llvm::Value *Actual = Builder.CreateInBoundsGEP(
@@ -42621,6 +42626,7 @@ TEST(LLVMCPointerAddresses, WideArgListCopyViewsReusedPtrBoxStorage) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 208), nullptr, "frame");
   llvm::Value *FrameEnd = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 96), "frame_end");
+  stateFrameObjects(Frame, 96, {{-48, -32}, {-24, -8}});
   auto *EntrySP = Builder.CreateAlloca(I64, nullptr, "RSP");
   Builder.CreateStore(Builder.CreatePtrToInt(FrameEnd, I64), EntrySP);
   llvm::Value *Aux = Builder.CreateInBoundsGEP(
@@ -43042,6 +43048,7 @@ TEST(LLVMCPointerAddresses, ExtraClippedArgListHomeTakesCallType) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 168), nullptr, "frame");
   llvm::Value *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 56), "frame_end");
+  stateFrameObjects(Frame, 56, {{-24, -8}, {-8, 8}});
   llvm::Value *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
   llvm::Value *Slot =
       Builder.CreateSub(Rsp, llvm::ConstantInt::get(I64, 24), "slot");
@@ -43974,6 +43981,7 @@ TEST(LLVMCPointerAddresses, CtorHomeSlotDeclaresClassRecord) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 168), nullptr, "frame");
   llvm::Value *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 56), "frame_end");
+  stateFrameObjects(Frame, 56, {{-8, 0}});
   llvm::Value *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
   llvm::Value *Slot =
       Builder.CreateSub(Rsp, llvm::ConstantInt::get(I64, 8), "slot");
@@ -44040,6 +44048,7 @@ TEST(LLVMCPointerAddresses, FindDestSlotTakesDebugPointee) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 168), nullptr, "frame");
   llvm::Value *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 56), "frame_end");
+  stateFrameObjects(Frame, 56, {{-24, -16}});
   llvm::Value *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
   llvm::Value *Slot =
       Builder.CreateSub(Rsp, llvm::ConstantInt::get(I64, 24), "slot");
@@ -44109,6 +44118,7 @@ TEST(LLVMCPointerAddresses, FindSiblingSlotTakesCStringT) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 168), nullptr, "frame");
   llvm::Value *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 56), "frame_end");
+  stateFrameObjects(Frame, 56, {{-24, -16}, {-8, 0}});
   llvm::Value *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
   llvm::Value *Named = Builder.CreateIntToPtr(
       Builder.CreateSub(Rsp, llvm::ConstantInt::get(I64, 8)), Ptr);
@@ -44178,8 +44188,12 @@ TEST(LLVMCPointerAddresses, WideFrameCopyPrintsSyntheticSlot) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, OS, Options, nullptr, nullptr, Function));
   OS.flush();
-  EXPECT_NE(Source.find("CStringT var_m8"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("var_m18"), std::string::npos) << Source;
+  // The copy reads eight bytes past the string: no local holds what it reads.
+  EXPECT_NE(Source.find("CStringT_ctor(&frame0.var_m8, "), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("(&frame0.var_m8), 16);"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("frame0.var_m18 = wide0;"), std::string::npos)
+      << Source;
   EXPECT_EQ(Source.find("(char*)&frame"), std::string::npos) << Source;
 }
 
@@ -47209,27 +47223,18 @@ int main(void) { copy_wide(); return !checked; }
 )");
 }
 
-TEST(LLVMCPointerAddresses, OverlappingSameNameSPCandidatesKeepSlotsDistinct) {
+TEST(LLVMCPointerAddresses, SlotsOfOneNameStayDistinct) {
+  // Two scopes with a variable of the same name.
   class SameNameDbg : public NullDebugContext {
   public:
-    std::optional<VariableSym> resolveVariable(va_t FuncAddr,
-                                               int64_t Disp) const override {
+    std::optional<VariableSym>
+    resolveFrameVariable(va_t FuncAddr, int64_t Disp) const override {
       if (FuncAddr != 0x140001000 || (Disp != -56 && Disp != -48))
         return std::nullopt;
       VariableSym Var;
       Var.Name = "shared";
       Var.Type = NdType::makeInt(8, false);
       Var.StackOffset = Disp;
-      return Var;
-    }
-    std::optional<VariableSym>
-    resolveStackPointerVariable(va_t FuncAddr, int64_t Offset) const override {
-      if (FuncAddr != 0x140001000 || (Offset != 24 && Offset != 32))
-        return std::nullopt;
-      VariableSym Var;
-      Var.Name = "shared";
-      Var.Type = NdType::makeInt(8, false);
-      Var.StackOffset = Offset;
       return Var;
     }
     bool hasInfo() const override { return true; }
@@ -47253,6 +47258,7 @@ TEST(LLVMCPointerAddresses, OverlappingSameNameSPCandidatesKeepSlotsDistinct) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 128), nullptr, "frame");
   llvm::Value *FrameEnd = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 96), "frame_end");
+  stateFrameObjects(Frame, 96, {{-56, -48}, {-48, -40}});
   auto *EntrySP = Builder.CreateAlloca(I64, nullptr, "RSP");
   Builder.CreateStore(Builder.CreatePtrToInt(FrameEnd, I64), EntrySP);
   llvm::Value *First = Builder.CreateInBoundsGEP(
@@ -47271,8 +47277,7 @@ TEST(LLVMCPointerAddresses, OverlappingSameNameSPCandidatesKeepSlotsDistinct) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, OS, Options, &Dbg, nullptr, Function));
   OS.flush();
-  EXPECT_EQ(Source.find("UseSlot(&shared)"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("UseSlot(&var_m38)"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("UseSlot(&shared)"), std::string::npos) << Source;
   EXPECT_NE(Source.find("UseSlot(&var_m30)"), std::string::npos) << Source;
 }
 

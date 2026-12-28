@@ -56,7 +56,9 @@ add_neverd_component_library(NeverDBackendC
   LLVMC/X86/LLVMCRegistrationCallbacks.cpp
   LLVMC/LLVMCVariableEdits.cpp
   LLVMC/LLVMCExprWriter.cpp
+  LLVMC/LLVMCFrameStorage.cpp
   LLVMC/LLVMCFuncWriter.cpp
+  LLVMC/LLVMCLocalNames.cpp
   LLVMC/LLVMCMemoryUpdates.cpp
   LLVMC/LLVMCScalarRegions.cpp
   LLVMC/LLVMCScalarExpressions.cpp

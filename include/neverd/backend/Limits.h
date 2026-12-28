@@ -311,10 +311,6 @@ inline constexpr int kLLVMCEmitterPromoteCallResultHomesDepthLimit = 8;
 
 // lib/backend/c/LLVMC/LLVMCExprWriter.cpp
 inline constexpr int kLLVMCExprWriterLLVMCWriterImageDataVAActiveSizeLimit = 64;
-inline constexpr int
-    kLLVMCExprWriterLLVMCWriterDiscoverSyntheticFrameOffFrameOffDepthLimit = 8;
-inline constexpr int
-    kLLVMCExprWriterLLVMCWriterDiscoverSyntheticFrameScanEndMinArgument2 = 4096;
 inline constexpr int kLLVMCExprWriterLLVMCWriterPeelPointerOffsetSeenSizeLimit =
     64;
 inline constexpr int kLLVMCExprWriterPeelMulScaleSeenSizeLimit = 64;

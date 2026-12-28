@@ -5076,7 +5076,7 @@ own, one that already holds the unit where there is one.
 `kDWARFReadersUnitBytes` how many contexts there are where units are long. The
 locals of the functions queried last stay read, two functions for each worker.
 
-A local can be asked for by its place in the frame:
+Both C views ask for a local by its place in the frame:
 `DebugContext::resolveFrameVariable` gives the variable whose first byte lies a
 number of bytes from the stack pointer the function is entered with, which is
 where a lifted frame counts from. Debug files count from other places, and each
@@ -5094,7 +5094,9 @@ instructions of the prologue. A place that none of these states has no answer,
 and the local prints by its place, as do the locals of a frame that aligns
 itself or allocates while it runs. Where variables of several scopes share a
 place, the answer has a name only if they have one, and a type only if they
-agree and no larger variable may begin there.
+agree and no larger variable may begin there. The views used to hand the readers
+the place as it was, counted from another origin: a slot took the name and the
+type of the variable one word below it, or none.
 
 An object goes by the name the debug information gives it, spelled as C
 (`cVariableName`), whether it prints as a member of the storage or as a local. A
@@ -5103,7 +5105,9 @@ name that already stands for something else in the function takes a `_`
 routine or object at file scope that the function's code uses, which C would
 hide behind the local. A second object of one name, from another scope, goes by
 its place, as does one without a name. No name is refused, and the order in
-which the writer meets the objects decides none of them.
+which the writer meets the objects decides none of them. The routines that
+LLVM's own copies and fills print as, `memcpy`, `memmove` and `memset`, are among
+those the code uses.
 
 HighC names a local after the call that sets it: what `Period_GetID()` returns
 is `ID` (`HighCResultNames.cpp`). Results of several such calls share the name,
@@ -16157,7 +16161,7 @@ and the return address. The compiler of the printed C allocates its own of each,
 so storage that spans the original's doubles them, and a rebuilt function takes
 more stack than the original. `settleFrameRegions` (`MedFrameRegions.h`) finds
 the runs of frame bytes that hold objects, once both views' MedIR is final, and
-both can lay their storage out by them (`MedFunc::ObjectRegions`):
+both lay their storage out by them (`MedFunc::ObjectRegions`):
 
 - The area each call passes its arguments in, the saved registers and the return
   address are reserved: no object crosses them. Nor does what the views do not
@@ -16237,7 +16241,12 @@ without the region's idle bytes, and the other regions as one record,
 name in either. A function that still names its frame by the original's layout
 keeps the record laid out exactly like the frame's bytes: one whose filter gets
 `frame_base - N`, a Microsoft C++ establisher frame, a Go activation with
-defers, and one with a rounded frame address.
+defers, and one with a rounded frame address. LLVM C splits the `frame`
+allocation the emitter made in the optimizer, before SROA
+(`SplitPrivateFramePass`): one allocation holds the regions whose address goes
+somewhere, each other object gets its own, and a frame with a use the regions do
+not explain stays whole. `frame0` prints the first. An allocation of its own
+lets LLVM unroll loops over it, so source views turn the unroller off.
 
 Every frame access and address the writer can certify names a member of the
 record:
@@ -24509,7 +24518,7 @@ callable and registration-owned storage keep their original-image contracts.
 
 `LLVMCStorage` shares explicit over-alignment across local and global objects and their declarations. String definitions retain the complete LLVM array extent, including trailing zero bytes. LLVM global values denote addresses in expressions and initializers; only object declarations and direct loads/stores use bare C names. Imported data bindings retain their existing address representation.
 
-The lifted stack frame prints as the byte array `frame0`. Its named slots become separate C locals only while a type bounds every frame address the function passes to a call or stores to memory: the callee's prototype, a debug-typed local passed in the same position of the same callee, or the debug type of the local at that offset. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out exactly like the frame bytes. Such a member prints as `frame0.var_m10`, and the gaps are named `gapXX`, as IDA names structure gaps. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record type keeps its bytes raw, because its layout comes from the reader's headers. A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
+The lifted stack frame prints as the byte array `frame0`. Its named slots become separate C locals only while something tells the extent of every object whose address the function passes to a call or stores to memory: the debug type of the local at that place, or of one passed in the same position of the same callee. The type a callee's parameter points to is no such answer by itself, because `T *` takes an array of them as well (`writev`); it is one where it fills the region that begins at the address. Nor is the local's own type one where its place holds more than that: bytes left open behind it, more than the alignment of the next thing accounts for, belong to a larger temporary the debug information does not describe, and an address the function takes right behind it may be the end a callee compares with. A local whose address a callee takes has every byte the callee may reach, however few of them the function itself uses. Each word an access touches beside those objects is a local of its own as well, so the frame is never declared a second time next to them; where accesses there share bytes, or a pointer may lead to one of several places, everything stays in the one record. The analyst's variables are such objects too, and take their places before anything else does. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out like the regions of the frame that hold objects (`getFrameAllocationPieces`), or like the whole frame where they are not known. Such a member prints as `frame0.var_m10`. A run of bytes between them that an access or a block copy touches, or an address leads to, is an array under the name of its place, `frame0.var_m30`, and bytes nothing uses are named `gapXX`, as IDA names structure gaps, where C would not leave them out by itself. In a frame that stays whole an address leads only to the next thing the function uses, because the bytes behind that may be a saved register's. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record whose layout comes from the reader's headers keeps its bytes raw. One the unit defines prints its fields, `frame0.var_m30.length`, for an integer or pointer access of exactly a field's bytes, and so do the bytes a call takes for such a record where every access the function makes there fits its fields (`collectFrameArgumentRecords`). A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
 
 An instruction that moves an object's bytes through a register of the other
 class moves its bits. C converts a value it assigns, so an access of another
@@ -24517,6 +24526,16 @@ class than the field or local it names is a view of the object
 (`LLVMCWriter::accessedAs`): `*(uint64_t *)&p->ratio = bits;`. A constant moved
 into a floating object prints as the number it is, `p->ratio = 6.5;`, in both C
 views (`cFloatConstant`), and as its bits where C has no number for it.
+
+One that moves a whole record of a local moves its bits too: a read prints as
+the record's bits (`LLVMCWriter::memberAsAccessed`) and a store of such a value
+as the record those bits make (`storedInRecord`). It prints as a copy of the
+record it was read from only where the read prints at the store. What a variable
+holds was read earlier, and the record may have changed since. The debug
+information describes the record of C's `typedef struct {...} Name;` without a
+tag. No definition can name its type, so a local of it is declared as its bytes
+(`localRecordIsBytes`), and a pointer to a function that takes one as `void *`
+(`declarableType`).
 
 An x86 load through FS or GS reads the thread's block at an offset. The offset
 is no address of the image, whose bytes at such a small address, the ELF
@@ -24540,6 +24559,13 @@ No named local may hold any raw byte. A frame record lays its members out as
 the frame does, so there a write through the pointer reaches the named member
 where it is, and only the place a read through one starts at stays unnamed
 (`RawFrameLocationsInRecord`).
+
+The original's frame aligns an object by its place, C aligns a local by its
+type. So an access of sixteen bytes, which compilers make with instructions that
+fault on another address, relies on the alignment the original states only where
+the C object has it (`LLVMCWriter::holdsAlignment`, `localAlignment`): in the
+frame's record, in a long array on x86-64, and in memory that is not the
+function's. In another local it goes through a packed type, or is a copy.
 
 A read of a record's member or of an element through a pointer
 (`typedLoadAccess`, `typedIndexAccess`) prints as the member at each use of

@@ -123,6 +123,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -3384,6 +3385,8 @@ bool LLVMCWriter::precedesInLayout(const llvm::BasicBlock *Earlier,
 }
 
 void LLVMCWriter::setupFunction(llvm::Function &Fn) {
+  CurrentFunction = &Fn;
+  FileScopeNames.reset();
   DeferredUnknownFlags.clear();
   ObservedKnownBits.clear();
   CheckedJoinCallReads.clear();
@@ -3485,9 +3488,6 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   }
   SyntheticFrame = nullptr;
   FrameBaseOffset = 0;
-  SpLocalOwner.clear();
-  SpLocalNameCandidates.clear();
-  SpLocalAmbiguousNames.clear();
   FrameSlots.clear();
   SlotReadAtUses.clear();
   forgetReadCrossings();
@@ -3495,6 +3495,8 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   IndirectFrameRecord = false;
   FrameRecordName.clear();
   FrameRecordBounds.reset();
+  FrameArgumentRecords.clear();
+  HandedObjects.clear();
   OverlappingFrameAccessOffsets.clear();
   FrameAccessExtents.clear();
   FrameScalarWidths.clear();
@@ -3714,40 +3716,60 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
 
   std::map<uint64_t, uint64_t> BorrowedBytes;
   bool OnlyByteTransfers = true;
-  // A frame address passed on can reach any byte of the frame, unless a type
-  // bounds the object it starts: the callee's prototype, or the debug type of
-  // the local there. Named C locals would hide the other bytes from the
-  // consumer, so an unbounded escape keeps one backing array.
+  // A frame address passed on can reach any byte of the object it leads to.
+  // The debug type of the local there tells its extent. A parameter `T *` does
+  // not: it takes the first of many as well, and is an object of its own only
+  // where it fills its region of the frame. Named C locals would hide the
+  // other bytes from the consumer, so an unbounded escape keeps one backing
+  // array.
   if (SyntheticFrame) {
-    // The size of the debug-described local at a frame offset, whatever its
-    // name: an ambiguous name still states the object's extent.
-    auto DebugObjectSize = [&](int64_t Offset) -> uint64_t {
-      const int64_t Disp = Offset - static_cast<int64_t>(FrameBaseOffset);
-      if (const auto Var = debugFrameVariable(Disp); Var && Var->Type)
-        return Var->Type->Size;
-      if (!Dbg || !FunctionEntry)
-        return 0;
-      auto Var = Dbg->resolveVariable(*FunctionEntry, Disp);
-      if (!Var || !Var->Type)
-        return 0;
-      Dbg->completeType(Var->Type);
-      return Var->Type->Size;
+    const auto SizeOf = [](const TypeRef &Type) -> uint64_t {
+      return Type ? Type->Size : 0;
+    };
+    // The type of the one local the address at a frame offset can mean. Where
+    // another ends there, it may be the address past that one.
+    auto DebugObject = [&](int64_t Offset) -> TypeRef {
+      if (Offset < 0)
+        return nullptr;
+      const int64_t Disp = frameDisplacement(static_cast<uint64_t>(Offset));
+      TypeRef Type = debugTypeAt(Disp);
+      if (!SizeOf(Type) ||
+          (!FramePieces.empty() &&
+           Type->Size > frameRegionAt(static_cast<uint64_t>(Offset))))
+        return nullptr;
+      if (FramePieces.empty())
+        for (uint64_t Before = 1;
+             Before <= limits::backend::kLLVMCExprWriterMaxInterior; ++Before)
+          if (SizeOf(debugTypeAt(Disp - static_cast<int64_t>(Before))) ==
+              Before)
+            return nullptr;
+      return Type;
     };
     // A parameter has one type: a debug-typed local passed in the same
     // position of the same callee states it for every call.
-    std::set<std::pair<const llvm::Value *, unsigned>> TypedParameters;
+    std::map<std::tuple<const llvm::Value *, unsigned, uint64_t>, TypeRef>
+        TypedParameters;
     for (const auto &Escape : Analysis.FrameEscapes)
       if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Escape.User);
           Call && Escape.UnresolvedFrames.empty() &&
           Escape.Locations.size() == 1 &&
-          Escape.Locations.begin()->first == SyntheticFrame &&
-          DebugObjectSize(Escape.Locations.begin()->second))
-        TypedParameters.emplace(Call->getCalledOperand()->stripPointerCasts(),
-                                Escape.Operand);
+          Escape.Locations.begin()->first == SyntheticFrame)
+        if (TypeRef Type = DebugObject(Escape.Locations.begin()->second)) {
+          const uint64_t Size = Type->Size;
+          TypedParameters.try_emplace(
+              {Call->getCalledOperand()->stripPointerCasts(), Escape.Operand,
+               Size},
+              std::move(Type));
+        }
     auto Bounded = [&](const LLVMCAnalysisState::FrameAddressEscape &Escape,
                        int64_t Offset) {
       if (llvm::isa<llvm::CatchPadInst>(Escape.User))
         return false;
+      // The local the debug information describes there, or else what the
+      // callee takes, where that is all the frame holds there.
+      TypeRef Object = DebugObject(Offset);
+      const uint64_t Region =
+          Offset < 0 ? 0 : frameRegionAt(static_cast<uint64_t>(Offset));
       if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Escape.User)) {
         // A debug local at the frame address does not bound the slots
         // accessed by the Microsoft C++ runtime and its funclets.
@@ -3765,15 +3787,25 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
           Bytes = std::max(Bytes, Escape.BorrowedBytes);
           return true;
         }
-        if (const TypeRef Expected = expectedCallArgType(*Call, Escape.Operand);
-            Expected && Expected->Pointee && Expected->Pointee->Size)
-          return true;
-        if (TypedParameters.count(
-                {Call->getCalledOperand()->stripPointerCasts(),
-                 Escape.Operand}))
-          return true;
+        const TypeRef Expected = expectedCallArgType(*Call, Escape.Operand);
+        const TypeRef Taken = Expected ? Expected->Pointee : nullptr;
+        // Another of the function's scopes may keep more in these bytes than
+        // the local that has a type there.
+        if (SizeOf(Taken) > SizeOf(Object))
+          Object = Taken->Size == Region ? Taken : nullptr;
+        if (!Object && Region)
+          if (const auto Known = TypedParameters.find(
+                  {Call->getCalledOperand()->stripPointerCasts(),
+                   Escape.Operand, Region});
+              Known != TypedParameters.end())
+            Object = Known->second;
       }
-      return DebugObjectSize(Offset) != 0;
+      if (!Object)
+        return false;
+      TypeRef &Known = HandedObjects[static_cast<uint64_t>(Offset)];
+      if (SizeOf(Known) < Object->Size)
+        Known = std::move(Object);
+      return true;
     };
     for (const auto &Escape : Analysis.FrameEscapes) {
       bool Unbounded = Escape.UnresolvedFrames.count(SyntheticFrame) != 0;
@@ -3832,22 +3864,6 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         OnlyByteTransfers &=
             Store->isSimple() &&
             Store->getValueOperand()->getType()->isIntegerTy(Size * 8);
-      // Debug types describe views, not the extent of the machine storage.
-      // A wider access cannot use a separately declared narrow local: even a
-      // memcpy would overrun it. Keep one byte backing allocation for the frame
-      // so calls, overlapping views and wide copies still share all bytes.
-      if (auto Var = debugFrameVariable(static_cast<int64_t>(Offset) -
-                                        static_cast<int64_t>(FrameBaseOffset));
-          Var && Var->Type && Var->Type->Size && Var->Type->Size < Size)
-        Analysis.RawFrameAllocas.insert(SyntheticFrame);
-      // So does one that runs into a variable from below, as LLVM merges the
-      // store of an alignment push's slot with a local's beside it.
-      for (uint16_t Byte = 1;
-           Byte < Size && !Analysis.RawFrameAllocas.count(SyntheticFrame);
-           ++Byte)
-        if (debugFrameVariable(static_cast<int64_t>(Offset + Byte) -
-                               static_cast<int64_t>(FrameBaseOffset)))
-          Analysis.RawFrameAllocas.insert(SyntheticFrame);
       if (Offset > std::numeric_limits<uint64_t>::max() - Size) {
         OverlappingFrameAccessOffsets.insert(Offset);
         continue;
@@ -3859,6 +3875,19 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   FrameAccesses.erase(std::unique(FrameAccesses.begin(), FrameAccesses.end()),
                       FrameAccesses.end());
   FrameAccessExtents = FrameAccesses;
+  if (SyntheticFrame && !Analysis.RawFrameAllocas.count(SyntheticFrame)) {
+    if (!HandedObjects.empty())
+      placeAnalystVariables();
+    // Debug types describe views, not the extent of the machine storage. An
+    // access that runs past a local, or into one, cannot use locals that are
+    // declared separately: even a memcpy would overrun them. Keep one byte
+    // backing allocation for the frame so calls, overlapping views and wide
+    // copies still share all bytes.
+    if (!llvm::all_of(FrameAccesses, [&](const auto &Access) {
+          return keepsToOneObject(Access.first, Access.second);
+        }))
+      Analysis.RawFrameAllocas.insert(SyntheticFrame);
+  }
   if (!BorrowedBytes.empty() &&
       !Analysis.RawFrameAllocas.count(SyntheticFrame) &&
       !hasOnlyBoundedFrameAccesses(Analysis, *SyntheticFrame))
@@ -3880,11 +3909,11 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       ++End;
     }
     if (End - First > 1 && PlainFrame && Analysis.FrameEscapes.empty() &&
-        Limit <= FrameBaseOffset &&
+        frameDisplacement(Limit - 1) < 0 &&
         FrameAccesses[End - 1].first == FrameAccesses[First].first &&
         Limit - FrameAccesses[First].first <= 8) {
       const auto Start = FrameAccesses[First].first;
-      const auto Disp = -static_cast<int64_t>(FrameBaseOffset - Start);
+      const auto Disp = frameDisplacement(Start);
       const bool Scalar = llvm::all_of(
           llvm::ArrayRef(FrameAccesses).slice(First, End - First),
           [&](const auto &Access) {
@@ -3914,11 +3943,9 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     const uint64_t Size = It != FrameAccesses.end() && It->first == Offset
                               ? It->second - Offset
                               : 0;
-    if (Offset >= FrameBaseOffset ||
+    if (frameDisplacement(Offset) >= 0 ||
         OverlappingFrameAccessOffsets.count(Offset) ||
-        !frameScalarHoldsBytes(static_cast<int64_t>(Offset) -
-                                   static_cast<int64_t>(FrameBaseOffset),
-                               Size, Bytes)) {
+        !frameScalarHoldsBytes(frameDisplacement(Offset), Size, Bytes)) {
       Analysis.RawFrameAllocas.insert(SyntheticFrame);
       break;
     }
@@ -3931,9 +3958,10 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   if (CanCompact && !FrameScalarWidths.empty() &&
       !Analysis.RawFrameAllocas.count(SyntheticFrame))
     for (const auto &[Start, End] : FrameAccesses) {
-      if (End > FrameBaseOffset || FrameScalarWidths.count(Start))
+      const auto Disp = frameDisplacement(Start);
+      if (Disp + static_cast<int64_t>(End - Start) > 0 ||
+          FrameScalarWidths.count(Start))
         continue;
-      const auto Disp = -static_cast<int64_t>(FrameBaseOffset - Start);
       if (frameScalarHoldsBytes(Disp, End - Start, End - Start) &&
           !debugFrameVariable(Disp))
         FrameScalarWidths[Start] = static_cast<uint16_t>(End - Start);
@@ -3946,9 +3974,9 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       const auto [Start, End] = Access;
       const auto Borrow = BorrowedBytes.find(Start);
       Accounted += Borrow != BorrowedBytes.end();
-      return End <= FrameBaseOffset &&
-             Span.add(-static_cast<int64_t>(FrameBaseOffset - Start),
-                      End - Start,
+      const int64_t Disp = frameDisplacement(Start);
+      return Disp + static_cast<int64_t>(End - Start) <= 0 &&
+             Span.add(Disp, End - Start,
                       Borrow == BorrowedBytes.end() ? 0 : Borrow->second);
     });
     if (Complete && Span.complete() && Accounted == BorrowedBytes.size()) {
@@ -3958,12 +3986,20 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         FrameScalarWidths[Start] = static_cast<uint16_t>(End - Start);
     }
   }
+  if (SyntheticFrame && !Analysis.RawFrameAllocas.count(SyntheticFrame) &&
+      !separateFrameObjects())
+    Analysis.RawFrameAllocas.insert(SyntheticFrame);
   // A frame that must stay one object still names its slots: as members of
   // one record laid out exactly like the frame bytes.
   if (SyntheticFrame && Analysis.RawFrameAllocas.count(SyntheticFrame) &&
       llvm::isa<llvm::ArrayType>(SyntheticFrame->getAllocatedType())) {
     FrameRecord = true;
     FrameRecordName = getName(SyntheticFrame);
+    HandedObjects.clear();
+    if (HasFrameEdits)
+      placeAnalystVariables();
+    else
+      collectFrameArgumentRecords(Fn);
   }
   ReturnsNoValue = analyzeVoidReturn(Analysis, Fn);
   InferredVoid = !Opts.PreserveLLVMFunctionTypes && ReturnsNoValue;
@@ -4497,7 +4533,8 @@ bool LLVMCWriter::isResultParamValue(const llvm::Value *V) const {
     Inner = V;
   auto NamedResult = [&](const llvm::Value *Cur) {
     auto It = ValNames.find(Cur);
-    return It != ValNames.end() && It->second == "result";
+    return llvm::isa<llvm::Argument>(Cur) && It != ValNames.end() &&
+           It->second == "result";
   };
   if (NamedResult(V) || NamedResult(Inner))
     return true;
@@ -4832,23 +4869,6 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
   AllocaLastValues.clear();
   AllocaImmediates.clear();
 
-  std::vector<std::pair<uint64_t, uint64_t>> FrameMemory;
-  for (const auto &BB : Fn)
-    for (const auto &I : BB) {
-      const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&I);
-      const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&I);
-      const auto *Pointer = Load    ? Load->getPointerOperand()
-                            : Store ? Store->getPointerOperand()
-                                    : nullptr;
-      if (!Pointer)
-        continue;
-      const auto At = peelPointerOffset(Pointer);
-      const auto Bytes = llvmAccessSize(
-          Load ? Load->getType() : Store->getValueOperand()->getType());
-      if (At && At->first == SyntheticFrame && Bytes)
-        FrameMemory.emplace_back(At->second, Bytes);
-    }
-
   auto applyCallSlotType = [&](llvm::Value *Arg, const TypeRef &Expected) {
     if (!isNamedPointerDisplay(Expected))
       return;
@@ -4873,20 +4893,6 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
         (It->second.Type && It->second.Type->FieldDisplayNames.size() >
                                 Next->FieldDisplayNames.size()))
       return;
-    if (FrameRecord && Next->Kind == NdTypeKind::Struct && !Next->IsEnum &&
-        Next->Size &&
-        (!It->second.MemberType ||
-         (It->second.MemberType->Kind == NdTypeKind::Array &&
-          It->second.MemberType->Size >= Next->Size)) &&
-        !llvm::any_of(FrameMemory,
-                      [&](const auto &Access) {
-                        return Access.first <= Peeled->second
-                                   ? Peeled->second - Access.first <
-                                         Access.second
-                                   : Access.first - Peeled->second < Next->Size;
-                      }) &&
-        frameRecordAdmits(Peeled->second, Next))
-      It->second.MemberType = Next;
     It->second.Type = std::move(Next);
   };
   auto frameSlotOff = [&](const llvm::Value *V) -> std::optional<uint64_t> {
@@ -10342,12 +10348,6 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
                             SI->getValueOperand()->getType());
     }
   }
-  for (const auto &[_, Slot] : FrameSlots) {
-    if (Slot.Name.empty())
-      continue;
-    UsedNames.insert(Slot.Name);
-  }
-
   for (auto &BB : Fn)
     for (auto &Inst : BB)
       if (const auto *AI = llvm::dyn_cast<llvm::AllocaInst>(&Inst))

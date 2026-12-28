@@ -16,6 +16,7 @@
 #include "../CFloatConstant.h"
 #include "../COFFSEHTransfer.h"
 #include "../OriginalImageSlotNotes.h"
+#include "../UnalignedMemory.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "LLVMCAtomicOrdering.h"
 #include "LLVMCFrameLayout.h"
@@ -35,6 +36,7 @@
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/ir/NdTypes.h"
+#include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/RelocationProvenance.h"
@@ -275,10 +277,32 @@ std::string peelOperandWrap(std::string S) {
   return Inner;
 }
 
-std::string syntheticFrameSlotName(int64_t Disp) {
-  const uint64_t Mag =
-      Disp < 0 ? static_cast<uint64_t>(-Disp) : static_cast<uint64_t>(Disp);
-  return (Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
+/// The name \p V had before scalar replacement put that of the allocation it
+/// reads, and the place there, in front of it.
+llvm::StringRef nameBeforeSplit(const llvm::Value &V) {
+  llvm::StringRef Name = V.getName();
+  const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&V);
+  const auto *Slot =
+      Load ? llvm::dyn_cast<llvm::AllocaInst>(
+                 llvm::getUnderlyingObject(Load->getPointerOperand()))
+           : nullptr;
+  llvm::StringRef Object = Slot ? Slot->getName() : llvm::StringRef();
+  while (!Object.empty()) {
+    llvm::StringRef Rest = Name;
+    if (Rest.consume_front(Object) && Rest.consume_front(".")) {
+      const size_t Digits = Rest.find_first_not_of("0123456789");
+      if (Digits && Digits != llvm::StringRef::npos && Rest[Digits] == '.' &&
+          Digits + 1 < Rest.size()) {
+        Name = Rest.drop_front(Digits + 1);
+        continue;
+      }
+    }
+    // It was split off another before.
+    Object = Object.substr(0, Object.rfind(".sroa.") == llvm::StringRef::npos
+                                  ? 0
+                                  : Object.rfind(".sroa."));
+  }
+  return Name;
 }
 
 const llvm::Value *losslessIntegerView(const llvm::CastInst *Cast,
@@ -468,6 +492,18 @@ LLVMCWriter::imageDataSymbolName(va_t Addr) const {
                    CName.str()};
 }
 
+std::pair<std::string, std::string>
+LLVMCWriter::imageObjectSymbol(va_t Addr) const {
+  if (const std::string *User = Opts.userName(Addr); User && !User->empty())
+    return {*User, *User};
+  if (Dbg)
+    if (auto Data = Dbg->resolveDataObject(Addr);
+        Data && !Data->Name.empty() && !isStringLiteralName(Data->Name))
+      return {Data->Name, Data->Name};
+  return imageDataSymbolName(Addr).value_or(
+      std::pair<std::string, std::string>());
+}
+
 std::string LLVMCWriter::namedImageObject(va_t Addr) const {
   if (auto It = ImageObjectNames.find(Addr); It != ImageObjectNames.end())
     return It->second;
@@ -483,19 +519,7 @@ std::string LLVMCWriter::namedImageObject(va_t Addr) const {
     ImageObjectNames[Addr] = Name;
     return Name;
   }
-  if (const std::string *User = Opts.userName(Addr))
-    Raw = *User;
-  if (Raw.empty() && Dbg) {
-    if (auto Data = Dbg->resolveDataObject(Addr);
-        Data && !Data->Name.empty() && !isStringLiteralName(Data->Name))
-      Raw = Data->Name;
-  }
-  Spelling = Raw;
-  if (Raw.empty())
-    if (auto Named = imageDataSymbolName(Addr)) {
-      Raw = std::move(Named->first);
-      Spelling = std::move(Named->second);
-    }
+  std::tie(Raw, Spelling) = imageObjectSymbol(Addr);
   if (Raw.empty()) {
     // As the listing names it: a pointer slot, or the size of its accesses.
     const auto Use = ImageDataUses.find(Addr);
@@ -998,9 +1022,20 @@ std::string LLVMCWriter::rawSourceName(const llvm::Value *V) {
   if (It != ValNames.end())
     return It->second;
 
+  // An object of the frame that stays in memory by itself.
+  if (const auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(V))
+    if (const auto Disp = getFrameAllocationSlot(*Slot)) {
+      const auto Known = debugFrameVariable(*Disp);
+      const uint16_t Bytes = llvmAccessSize(Slot->getAllocatedType());
+      const bool Holds =
+          Known && Bytes && (!Known->Type || Known->Type->Size == Bytes);
+      return ValNames[V] = frameObjectName(
+                 *Disp, Holds ? llvm::StringRef(Known->Name) : "");
+    }
+
   std::string Hint = "v";
   if (V->hasName()) {
-    std::string Raw = V->getName().str();
+    std::string Raw = nameBeforeSplit(*V).str();
     std::string Clean;
     for (char Ch : Raw) {
       if (std::isalnum(static_cast<unsigned char>(Ch)) || Ch == '_')
@@ -1500,8 +1535,7 @@ LLVMCWriter::foldImmediate(const llvm::Value *V) const {
   return Rec(Rec, V);
 }
 
-namespace {
-void completeDisplayRecord(DebugContext *Dbg, const TypeRef &Ty) {
+void llvmc::completeDisplayRecord(DebugContext *Dbg, const TypeRef &Ty) {
   if (!Dbg || !Ty)
     return;
   TypeRef Cur = Ty;
@@ -1525,8 +1559,6 @@ void completeDisplayRecord(DebugContext *Dbg, const TypeRef &Ty) {
   }
 }
 
-} // namespace
-
 uint16_t LLVMCWriter::llvmAccessSize(const llvm::Type *Ty) const {
   // Source-map discovery also visits EH tokens. They identify control-flow
   // state and have no storage extent for DataLayout to measure.
@@ -1544,15 +1576,32 @@ uint16_t LLVMCWriter::llvmAccessSize(const llvm::Type *Ty) const {
   return 0;
 }
 
-bool LLVMCWriter::isReservedFrameName(llvm::StringRef Name) const {
-  if (Name.empty() || Name == "this" || Name == "result")
-    return true;
-  if (!DebugFn)
-    return false;
-  for (const auto &Param : DebugFn->Params)
-    if (!Param.first.empty() && Name == Param.first)
-      return true;
-  return false;
+int64_t LLVMCWriter::frameDisplacement(uint64_t Off) const {
+  for (const FramePiece &Piece : FramePieces)
+    if (Off >= Piece.Offset && Off - Piece.Offset < Piece.size())
+      return Piece.Region.Begin + static_cast<int64_t>(Off - Piece.Offset);
+  return static_cast<int64_t>(Off) - static_cast<int64_t>(FrameBaseOffset);
+}
+
+uint64_t LLVMCWriter::frameBytesFrom(uint64_t Off) const {
+  for (const FramePiece &Piece : FramePieces)
+    if (Off >= Piece.Offset && Off - Piece.Offset < Piece.size())
+      return Piece.size() - (Off - Piece.Offset);
+  const auto *Bytes =
+      SyntheticFrame && FramePieces.empty()
+          ? llvm::dyn_cast<llvm::ArrayType>(SyntheticFrame->getAllocatedType())
+          : nullptr;
+  return Bytes && Off < Bytes->getNumElements() ? Bytes->getNumElements() - Off
+                                                : 0;
+}
+
+uint64_t LLVMCWriter::frameRegionAt(uint64_t Off) const {
+  if (NamesRegionEnds)
+    return 0;
+  const auto At = llvm::find_if(FramePieces, [&](const FramePiece &Piece) {
+    return Piece.Offset == Off;
+  });
+  return At == FramePieces.end() ? 0 : At->size();
 }
 
 void LLVMCWriter::discoverFrameAndCalls(
@@ -1561,6 +1610,8 @@ void LLVMCWriter::discoverFrameAndCalls(
       Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes;
   SyntheticFrame = nullptr;
   FrameBaseOffset = 0;
+  FramePieces.clear();
+  NamesRegionEnds = false;
   const llvm::AllocaInst *Named = nullptr;
   const llvm::AllocaInst *Largest = nullptr;
   uint64_t LargestN = 0;
@@ -1580,7 +1631,8 @@ void LLVMCWriter::discoverFrameAndCalls(
       const uint64_t N = Arr->getNumElements();
       if (AI->getName().starts_with("frame"))
         Named = AI;
-      if (N > LargestN) {
+      // One object of a frame that was taken apart is not the frame.
+      if (N > LargestN && !getFrameAllocationSlot(*AI)) {
         LargestN = N;
         Largest = AI;
       }
@@ -1595,160 +1647,10 @@ void LLVMCWriter::discoverFrameAndCalls(
   FrameBaseOffset =
       llvmc::syntheticFrameBaseOffset(*SyntheticFrame, Mod->getDataLayout())
           .value_or(0);
-  SpLocalOwner.clear();
-  SpLocalNameCandidates.clear();
-  SpLocalAmbiguousNames.clear();
-  if (!Dbg || !FunctionEntry || !SyntheticFrame || FrameBaseOffset == 0)
-    return;
-  const uint64_t Residue =
-      syntheticEntryStackResidue(Opts.TheArch, Opts.Format);
-  if (FrameBaseOffset <= Residue)
-    return;
-  const int64_t Aligned = static_cast<int64_t>(FrameBaseOffset - Residue);
-  std::map<int64_t, std::set<uint64_t>> Owners;
-  std::set<uint64_t> Taken;
-  std::set<const llvm::Value *> Seen;
-  auto frameOff = [&](auto &&self, const llvm::Value *V,
-                      int Depth) -> std::optional<uint64_t> {
-    if (!V ||
-        Depth >
-            ::neverd::limits::backend::
-                kLLVMCExprWriterLLVMCWriterDiscoverSyntheticFrameOffFrameOffDepthLimit ||
-        !Seen.insert(V).second)
-      return std::nullopt;
-    if (const auto Peeled = peelPointerOffset(V)) {
-      if (Peeled->first == SyntheticFrame)
-        return Peeled->second;
-    }
-    if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(V))
-      if (auto Off = self(self, Cast->getOperand(0), Depth + 1))
-        return Off;
-    if (const auto *BO = llvm::dyn_cast<llvm::BinaryOperator>(V)) {
-      const bool Add = BO->getOpcode() == llvm::Instruction::Add;
-      const bool Sub = BO->getOpcode() == llvm::Instruction::Sub;
-      if (Add || Sub) {
-        if (const auto *CI =
-                llvm::dyn_cast<llvm::ConstantInt>(BO->getOperand(1))) {
-          if (auto Base = self(self, BO->getOperand(0), Depth + 1))
-            return Add ? *Base + CI->getZExtValue()
-                       : *Base - CI->getZExtValue();
-        }
-      }
-    }
-    const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V);
-    if (!LI)
-      return std::nullopt;
-    const llvm::AllocaInst *Slot = asAllocaPointer(LI->getPointerOperand());
-    if (!Slot)
-      return std::nullopt;
-    for (const llvm::User *U : Slot->users()) {
-      const auto *SI = llvm::dyn_cast<llvm::StoreInst>(U);
-      if (!SI || SI->getPointerOperand() != Slot)
-        continue;
-      if (auto Off = self(self, SI->getValueOperand(), Depth + 1))
-        return Off;
-    }
-    return std::nullopt;
-  };
-  for (llvm::BasicBlock &BB : Fn) {
-    for (llvm::Instruction &Inst : BB) {
-      const auto *CB = llvm::dyn_cast<llvm::CallBase>(&Inst);
-      if (!CB)
-        continue;
-      for (const llvm::Use &Arg : CB->args())
-        if (auto Off = frameOff(frameOff, Arg.get(), 0))
-          Taken.insert(*Off);
-    }
+  if (auto Pieces = getFrameAllocationPieces(*SyntheticFrame)) {
+    FramePieces = std::move(Pieces->Pieces);
+    NamesRegionEnds = Pieces->NamesEnds;
   }
-  for (uint64_t Off : Taken) {
-    const int64_t Disp =
-        static_cast<int64_t>(Off) - static_cast<int64_t>(FrameBaseOffset);
-    for (int Delta = 0; Delta < 16 && Aligned - Delta > 0; ++Delta) {
-      const int64_t Query = Disp + (Aligned - Delta);
-      if (auto Var = Dbg->resolveStackPointerVariable(*FunctionEntry, Query))
-        Owners[Var->StackOffset].insert(Off);
-    }
-  }
-  for (const auto &[Stack, Offs] : Owners)
-    if (Offs.size() == 1)
-      SpLocalOwner[Stack] = *Offs.begin();
-  // Only a small alignment residue is unknown here. Enumerate exact PDB SP
-  // locations once, then reject a second S_FRAMEPROC-relative spelling of
-  // the same name when it is outside every possible SP-relative slot.
-  const int64_t ScanEnd = std::min<int64_t>(
-      Aligned,
-      ::neverd::limits::backend::
-          kLLVMCExprWriterLLVMCWriterDiscoverSyntheticFrameScanEndMinArgument2);
-  std::map<std::string, int64_t> FirstSPNameOffset;
-  for (int64_t Stack = -15; Stack <= ScanEnd; ++Stack) {
-    const auto Var = Dbg->resolveStackPointerVariable(*FunctionEntry, Stack);
-    if (!Var || Var->IsParam || Var->Name.empty() ||
-        isReservedFrameName(Var->Name))
-      continue;
-    auto [First, Inserted] = FirstSPNameOffset.emplace(Var->Name, Stack);
-    if (!Inserted && First->second != Stack)
-      SpLocalAmbiguousNames.insert(Var->Name);
-    auto &Candidates = SpLocalNameCandidates[Var->Name];
-    for (int64_t Delta = 0; Delta < 16; ++Delta) {
-      const int64_t Off = Stack + static_cast<int64_t>(Residue) + Delta;
-      if (Off >= 0)
-        Candidates.insert(static_cast<uint64_t>(Off));
-    }
-  }
-  FrameDebugCache.clear();
-}
-
-std::optional<VariableSym> LLVMCWriter::debugFrameVariable(int64_t Disp) const {
-  if (auto Hit = FrameDebugCache.find({Disp, 0}); Hit != FrameDebugCache.end())
-    return Hit->second;
-  auto Accept =
-      [this](std::optional<VariableSym> Var) -> std::optional<VariableSym> {
-    if (!Var || Var->IsParam || Var->Name.empty())
-      return std::nullopt;
-    const std::string Name = canonicalizeCProjectionIdentifier(Var->Name, "");
-    if (Name.empty() || Name != Var->Name || isReservedFrameName(Name) ||
-        SpLocalAmbiguousNames.count(Name))
-      return std::nullopt;
-    if (Dbg && Var->Type)
-      Dbg->completeType(Var->Type);
-    Var->Type = Var->Type;
-    Var->Name = Name;
-    return Var;
-  };
-  std::optional<VariableSym> Found;
-  if (Dbg && FunctionEntry)
-    Found = Accept(Dbg->resolveVariable(*FunctionEntry, Disp));
-  if (Found) {
-    const auto Candidates = SpLocalNameCandidates.find(Found->Name);
-    const uint64_t AccessOff =
-        static_cast<uint64_t>(static_cast<int64_t>(FrameBaseOffset) + Disp);
-    if (Candidates != SpLocalNameCandidates.end() &&
-        !Candidates->second.count(AccessOff))
-      Found = std::nullopt;
-  }
-  if (!Found && Dbg && FunctionEntry && FrameBaseOffset) {
-    const uint64_t Residue =
-        syntheticEntryStackResidue(Opts.TheArch, Opts.Format);
-    const int64_t Aligned = static_cast<int64_t>(
-        FrameBaseOffset > Residue ? FrameBaseOffset - Residue : 0);
-    // MedLLVM aligns FrameSize; PDB S_LOCAL RSP offsets use the unaligned
-    // total.  A local already claimed by an address-taken frame slot is not
-    // reused for a different offset.
-    for (int64_t Delta = 0; !Found && Delta < 16 && Aligned - Delta > 0;
-         ++Delta) {
-      Found = Accept(Dbg->resolveStackPointerVariable(
-          *FunctionEntry, Disp + (Aligned - Delta)));
-      if (!Found)
-        continue;
-      const auto Owned = SpLocalOwner.find(Found->StackOffset);
-      const uint64_t AccessOff =
-          static_cast<uint64_t>(static_cast<int64_t>(FrameBaseOffset) + Disp);
-      if (Owned != SpLocalOwner.end() && Owned->second != AccessOff)
-        Found = std::nullopt;
-    }
-  }
-  FrameDebugCache[{Disp, 0}] = Found;
-  return Found;
 }
 
 const char *argListStandardField(const TypeRef &Ty, uint64_t Rel,
@@ -1763,43 +1665,6 @@ const char *argListStandardField(const TypeRef &Ty, uint64_t Rel,
     return "values_";
   return nullptr;
 }
-
-namespace {
-
-/// The bytes a frame record member of type \p Ty (`uint64_t` when null)
-/// takes; zero when it cannot be a member. A member is an integer, or an
-/// array of them, so it reads and writes integer values as they are. A
-/// record's layout comes from the reader's headers, so its bytes stay raw.
-uint64_t frameMemberSize(const TypeRef &Ty) {
-  if (!Ty)
-    return 8;
-  switch (Ty->Kind) {
-  case NdTypeKind::Int:
-    return llvm::is_contained({1, 2, 4, 8, 16}, Ty->Size) ? Ty->Size : 0;
-  case NdTypeKind::Array: {
-    const uint64_t Element = frameMemberSize(Ty->ElemType);
-    return Element && Element * Ty->ArrayCount == Ty->Size ? Ty->Size : 0;
-  }
-  case NdTypeKind::Struct:
-    return isCDisplayFrameRecord(Ty) ? Ty->Size : 0;
-  default:
-    return 0;
-  }
-}
-
-/// The alignment the frame offset of that member needs for C to place it
-/// there.
-uint64_t frameMemberAlignment(const TypeRef &Ty) {
-  if (!Ty)
-    return 8;
-  if (Ty->Kind == NdTypeKind::Struct)
-    return cDisplayFrameRecordAlignment(Ty);
-  if (Ty->Kind == NdTypeKind::Array)
-    return frameMemberAlignment(Ty->ElemType);
-  return Ty->Size;
-}
-
-} // namespace
 
 std::string LLVMCWriter::slotText(const NamedFrameSlot &Slot) const {
   if (!FrameRecord)
@@ -2187,80 +2052,23 @@ bool LLVMCWriter::readCrossesItsStore(const llvm::LoadInst &Load) const {
   return ReadCrossesItsStore[&Load] = Decide();
 }
 
-bool LLVMCWriter::frameRecordAdmits(uint64_t Off, const TypeRef &Ty) const {
-  const uint64_t Size = frameMemberSize(Ty);
-  const auto *Bytes =
-      SyntheticFrame
-          ? llvm::dyn_cast<llvm::ArrayType>(SyntheticFrame->getAllocatedType())
-          : nullptr;
-  if (!Size || !Bytes || Off % frameMemberAlignment(Ty) ||
-      Size > Bytes->getNumElements() || Off > Bytes->getNumElements() - Size)
-    return false;
-  for (const auto &[Other, Slot] : FrameSlots)
-    if (Other != Off && !Slot.Name.empty() && Other < Off + Size &&
-        Off < Other + frameMemberSize(Slot.MemberType))
-      return false;
-  return true;
-}
-
-std::string LLVMCWriter::frameRecordByteAddress(uint64_t Off) const {
-  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
-  return "((uint8_t *)" +
-         (IndirectFrameRecord ? FrameRecordName : "&" + FrameRecordName) +
-         " + " + std::to_string(Off - Begin) + ")";
-}
-
-std::string
-LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
-  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
-  const uint64_t Size =
-      FrameRecordBounds ? FrameRecordBounds->second - Begin
-                        : llvm::cast<llvm::ArrayType>(Frame.getAllocatedType())
-                              ->getNumElements();
-  std::set<std::string> Names;
-  for (const auto &[Off, Slot] : FrameSlots)
-    if (!Slot.Name.empty())
-      Names.insert(Slot.Name);
-  // Gaps are named by their offset, as IDA names a structure's gaps.
-  auto Gap = [&](uint64_t At, uint64_t Bytes) {
-    std::string Name = "gap" + llvm::utohexstr(At);
-    while (Names.count(Name))
-      Name += '_';
-    return "        uint8_t " + Name + "[" + std::to_string(Bytes) + "];\n";
-  };
-  std::string Members;
-  uint64_t At = 0;
-  for (const auto &[Original, Slot] : FrameSlots) {
-    if (Slot.Name.empty())
-      continue;
-    const uint64_t Off = Original - Begin;
-    if (Off > At)
-      Members += Gap(At, Off - At);
-    noteRecordValue(Slot.MemberType);
-    Members += "        " +
-               (Slot.MemberType ? declarationToC(Slot.MemberType, Slot.Name)
-                                : "uint64_t " + Slot.Name) +
-               ";\n";
-    At = Off + frameMemberSize(Slot.MemberType);
-  }
-  if (IndirectFrameRecord) {
-    if (Size > At)
-      Members += Gap(At, Size - At);
-    const std::string Tag = "struct __neverd_" + FrameRecordName;
-    return "    " + Tag + " {\n" + Members + "    };\n" +
-           c_stub::win32AlignedRecord(Tag, FrameRecordName);
-  }
-  const std::string Alignment = llvmc::storageAlignment(
-      Frame.getAllocatedType(), Frame.getModule()->getDataLayout(),
-      Frame.getAlign());
-  // No slot became a member: the frame stays the byte array it is.
-  if (Members.empty())
-    return "    " + Alignment + "uint8_t " + FrameRecordName + "[" +
-           std::to_string(Size) + "];\n";
-  if (Size > At)
-    Members += Gap(At, Size - At);
-  return "    " + Alignment + "struct {\n" + Members + "    } " +
-         FrameRecordName + ";\n";
+const LLVMCWriter::NamedFrameSlot &
+LLVMCWriter::accessedSlot(uint64_t Off, const TypeRef &Type) const {
+  NamedFrameSlot &Slot = FrameSlots[Off];
+  if (!Slot.Name.empty())
+    return Slot;
+  const int64_t Disp = frameDisplacement(Off);
+  auto Known = debugFrameVariable(Disp);
+  if (Opts.FrameVariables)
+    if (const auto Edit = Opts.FrameVariables->find(Disp);
+        Edit != Opts.FrameVariables->end())
+      Known = VariableSym{Edit->second.Name};
+  Slot.Off = Off;
+  Slot.Name = frameObjectName(Disp, Known ? llvm::StringRef(Known->Name) : "");
+  Slot.Type = declarableType(Type);
+  if (FrameRecord)
+    Slot.MemberType = Slot.Type;
+  return Slot;
 }
 
 namespace {
@@ -2327,6 +2135,16 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
   return Object;
 }
 
+bool LLVMCWriter::holdsAlignment(const llvm::Value &Address, uint16_t Bytes,
+                                 llvm::Align Stated) const {
+  if (Stated.value() < Bytes)
+    return false;
+  const auto Place = peelPointerOffset(&Address);
+  return !Place || Place->first != SyntheticFrame ||
+         Analysis.RawFrameAllocas.count(SyntheticFrame) ||
+         frameSlotAccess(&Address, Bytes, /*AddressOf=*/false).has_value();
+}
+
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
                              bool AddressOf, bool Synthesize, bool Overlay,
@@ -2375,11 +2193,18 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
   // affected record in the original backing array.
   if (RawTouches(Off, 1))
     return std::nullopt;
-  const int64_t Disp =
-      static_cast<int64_t>(Off) - static_cast<int64_t>(FrameBaseOffset);
-  // The bytes at \p Address as the access reads or writes them.
-  const auto ViewOf = [&](const std::string &Address) {
-    const TypeRef Type = viewType(accessClassOf(ValueType), AccessSize);
+  const int64_t Disp = frameDisplacement(Off);
+  // Of a union's members of one width, the one the access is of.
+  const NdAccessClass Class = accessClassOf(ValueType);
+  // The bytes at \p Address, a multiple of \p Alignment, as the access reads
+  // or writes them. A 16-byte view asks the alignment C gives its integer:
+  // bytes that do not have it take a copy (writeRawMemoryCopy), as an optimized
+  // store of the view may need it.
+  const auto ViewOf = [&](const std::string &Address,
+                          uint64_t Alignment) -> std::optional<TypedAccess> {
+    if (c_memory::assumesAlignment(AccessSize) && Alignment < AccessSize)
+      return std::nullopt;
+    const TypeRef Type = viewType(Class, AccessSize);
     return TypedAccess{"*(" + typeToC(Type) + " *)" + Address, Type, {}};
   };
 
@@ -2393,21 +2218,18 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
       if (!frameRecordAdmits(SlotOff, Var.Type))
         return false;
     }
-    // A variable names one object: another slot the lookup gives its name
-    // keeps bytes of its own.
-    for (const auto &[Other, Named] : FrameSlots)
-      if (Other != SlotOff && Named.Name == Var.Name)
-        return false;
     NamedFrameSlot &Slot = FrameSlots[SlotOff];
     Slot.Off = SlotOff;
-    Slot.Name = Var.Name;
+    Slot.Name =
+        frameObjectName(frameDisplacement(SlotOff), Var.Name, Slot.Name);
     // A whole unit without the program's record definitions declares a
     // record incomplete, which no object or member access can use: a record,
     // or an array of them, is its bytes there. One function shown alone
     // keeps the record's name and members, as the record's definition comes
     // with the unit it is read beside.
-    TypeRef Type = Var.Type;
-    if (localRecordIsBytes(Type))
+    // A separate local is declared as such bytes with its type at hand.
+    TypeRef Type = declarableType(Var.Type);
+    if (FrameRecord && localRecordIsBytes(Type))
       Type =
           NdType::makeArray(NdType::makeInt(1, false), Type->Size, Type->Size);
     if (Type && (!Slot.Type || Type->FieldDisplayNames.size() >
@@ -2435,20 +2257,19 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
       Owner = &FrameSlots[Off];
     }
   uint64_t Rel = 0;
-  if (auto Exact =
-          Owner ? std::optional<VariableSym>() : debugFrameVariable(Disp)) {
-    bool WidthOk = true;
-    if (AccessSize && !AddressOf && Exact->Type && Exact->Type->Size &&
-        Exact->Type->Size != AccessSize) {
-      completeDisplayRecord(Dbg, Exact->Type);
-      WidthOk = Exact->Type->displayFieldNameAt(0, AccessSize).has_value();
-    }
-    if (WidthOk) {
-      if (!Remember(Off, *Exact))
-        return std::nullopt;
-      Owner = &FrameSlots[Off];
-      Rel = 0;
-    }
+  // What a callee gets is the object there, known by now, whatever another
+  // scope of the function keeps in some of its bytes.
+  auto Exact = Owner || inHandedObject(Off) ? std::optional<VariableSym>()
+                                            : debugFrameVariable(Disp);
+  // One of unknown extent is as long as the access to it.
+  if (Exact && !Exact->Type) {
+    Synthesize = true;
+  } else if (Exact) {
+    // What is described there is one object, whichever of its bytes an access
+    // takes.
+    if (!Remember(Off, *Exact))
+      return std::nullopt;
+    Owner = &FrameSlots[Off];
   }
   // An object that holds the access without a field naming it, a debug
   // symbol's or the record a callee's parameter says lies there: the access
@@ -2465,16 +2286,21 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
         Cover = 16;
       if (Cover && Candidate >= Cover)
         continue;
-      completeDisplayRecord(Dbg, Slot.Type);
-      // An array's display fields name its first element only.
+      // A member of a frame record holds what it was laid out with.
+      if (FrameRecord && Candidate &&
+          (!Slot.MemberType || Candidate >= Slot.MemberType->Size))
+        continue;
+      llvmc::completeDisplayRecord(Dbg, Slot.Type);
+      // An array's display fields name its first element only. A frame record
+      // names what its members hold itself.
       const bool Array = Slot.Type && Slot.Type->Kind == NdTypeKind::Array;
       const bool Hit =
-          Candidate == 0 ||
+          Candidate == 0 || FrameRecord ||
           (!Array && (argListStandardField(Slot.Type, Candidate, AccessSize) ||
                       (Slot.Type && Slot.Type->displayFieldPathAt(
                                         Candidate, AccessSize,
                                         /*EnterNestedAtZero=*/true,
-                                        /*ArrayElements=*/false))));
+                                        /*ArrayElements=*/false, Class))));
       if (!Hit) {
         if (Cover && !Slot.Name.empty() && !Container &&
             (Slot.DebugType ||
@@ -2491,23 +2317,34 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
     }
   }
   if (!Owner && !Container && Dbg && FunctionEntry) {
+    // What the analyst declares at a place stands for what is described there.
+    const auto ObjectAt = [&](int64_t Begin) -> std::optional<VariableSym> {
+      if (Opts.FrameVariables)
+        if (const auto It = Opts.FrameVariables->find(Begin);
+            It != Opts.FrameVariables->end())
+          return VariableSym{It->second.Name, It->second.Type};
+      return debugFrameVariable(Begin);
+    };
     for (uint64_t Candidate = 1;
          Candidate <= ::neverd::limits::backend::kLLVMCExprWriterMaxInterior;
          ++Candidate) {
-      auto Var = debugFrameVariable(Disp - static_cast<int64_t>(Candidate));
+      if (Candidate > Off || Candidate >= frameBytesFrom(Off - Candidate))
+        break;
+      auto Var = ObjectAt(Disp - static_cast<int64_t>(Candidate));
       if (!Var)
         continue;
-      completeDisplayRecord(Dbg, Var->Type);
+      llvmc::completeDisplayRecord(Dbg, Var->Type);
       if (!Var->Type || (Var->Type->Size && Candidate >= Var->Type->Size))
         continue;
-      if (Var->Type->Kind == NdTypeKind::Array ||
-          (!Var->Type->displayFieldPathAt(Candidate, AccessSize,
-                                          /*EnterNestedAtZero=*/true,
-                                          /*ArrayElements=*/false) &&
-           !(AccessSize == 0 &&
-             Var->Type->displayFieldPathAt(Candidate, 0,
+      if (!FrameRecord &&
+          (Var->Type->Kind == NdTypeKind::Array ||
+           (!Var->Type->displayFieldPathAt(Candidate, AccessSize,
                                            /*EnterNestedAtZero=*/true,
-                                           /*ArrayElements=*/false)))) {
+                                           /*ArrayElements=*/false, Class) &&
+            !(AccessSize == 0 &&
+              Var->Type->displayFieldPathAt(Candidate, 0,
+                                            /*EnterNestedAtZero=*/true,
+                                            /*ArrayElements=*/false))))) {
         if (Var->Type->Size && Remember(Off - Candidate, *Var)) {
           Container = &FrameSlots[Off - Candidate];
           ContainerRel = Candidate;
@@ -2521,6 +2358,16 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
       break;
     }
   }
+  // The record a callee takes the address of names the bytes there.
+  if (!Owner && !Container && FrameRecord && FrameBaseOffset != 0)
+    if (const auto After = FrameArgumentRecords.upper_bound(Off);
+        After != FrameArgumentRecords.begin()) {
+      const auto &[Begin, Record] = *std::prev(After);
+      if (Off - Begin < Record->Size && frameRecordAdmits(Begin, Record)) {
+        Owner = &accessedSlot(Begin, Record);
+        Rel = Off - Begin;
+      }
+    }
   // A record this unit declares as its bytes, as a callee's parameter types
   // a local (applyCallSlotType), names no member: an access inside it is a
   // view of its bytes, as one no member names is.
@@ -2544,7 +2391,8 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
     if (AccessSize != 1 && AccessSize != 2 && AccessSize != 4 &&
         AccessSize != 8 && AccessSize != 16)
       return std::nullopt;
-    return ViewOf(Bytes);
+    return ViewOf(
+        Bytes, llvm::MinAlign(localAlignment(Container->Type), ContainerRel));
   }
   if (!Owner && Synthesize && FrameBaseOffset != 0) {
     if (OverlappingFrameAccessOffsets.count(Off))
@@ -2557,35 +2405,22 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
           return Extent.first < Off && Extent.second > Off;
         }))
       return std::nullopt;
-    const std::string Syn = syntheticFrameSlotName(Disp);
-    if (!Syn.empty() && !isReservedFrameName(Syn)) {
-      // An integer SIMD spill owns all sixteen bytes even when later reads
-      // select only one word. Leaving its type unknown declares an eight-byte
-      // local and truncates the store before that selection.
-      uint16_t Width = AccessSize;
-      if (!FrameRecord || FrameRecordBounds)
-        if (auto It = FrameScalarWidths.find(Off);
-            It != FrameScalarWidths.end())
-          Width = It->second;
-      const TypeRef SynType =
-          Width && Width <= 16 ? NdType::makeInt(Width, false) : nullptr;
-      if (const auto Known = FrameSlots.find(Off);
-          FrameRecord &&
-          (Known == FrameSlots.end() || Known->second.Name.empty()) &&
-          !frameRecordAdmits(Off, SynType))
-        return std::nullopt;
-      NamedFrameSlot &Slot = FrameSlots[Off];
-      if (Slot.Name.empty()) {
-        Slot.Off = Off;
-        Slot.Name = Syn;
-        if (!Slot.Type && SynType)
-          Slot.Type = SynType;
-        if (FrameRecord)
-          Slot.MemberType = SynType;
-      }
-      Owner = &Slot;
-      Rel = 0;
-    }
+    // An integer SIMD spill owns all sixteen bytes even when later reads
+    // select only one word. Leaving its type unknown declares an eight-byte
+    // local and truncates the store before that selection.
+    uint16_t Width = AccessSize;
+    if (!FrameRecord || FrameRecordBounds)
+      if (auto It = FrameScalarWidths.find(Off); It != FrameScalarWidths.end())
+        Width = It->second;
+    const TypeRef SynType =
+        Width && Width <= 16 ? NdType::makeInt(Width, false) : nullptr;
+    if (const auto Known = FrameSlots.find(Off);
+        FrameRecord &&
+        (Known == FrameSlots.end() || Known->second.Name.empty()) &&
+        !frameRecordAdmits(Off, SynType))
+      return std::nullopt;
+    Owner = &accessedSlot(Off, SynType);
+    Rel = 0;
   }
   if (!Owner || Owner->Name.empty())
     return std::nullopt;
@@ -2603,12 +2438,18 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
       recordSourceVariable(Opts.SourceMap->Variables, std::move(Variable));
   }
   // A frame record member names only its own bytes, as the type it was laid
-  // out with: the whole member, its address, or a narrower view of its start.
+  // out with: the whole member, a field or an element of it, its address, or a
+  // narrower view of its start.
   if (FrameRecord) {
     const TypeRef Member =
         Owner->MemberType ? Owner->MemberType : NdType::makeInt(8, false);
-    const uint64_t Extent = frameMemberSize(Member);
-    if (Rel != 0 || !Extent || AccessSize > Extent)
+    const uint64_t Extent = llvmc::frameMemberSize(Member);
+    if (AccessSize > Extent || Rel > Extent - AccessSize)
+      return std::nullopt;
+    if (Rel != 0 || (AccessSize && !AddressOf))
+      if (auto Field = frameRecordField(*Owner, Rel, AccessSize, AddressOf))
+        return Field;
+    if (Rel != 0 || !Extent)
       return std::nullopt;
     TypedAccess Out;
     if (AddressOf) {
@@ -2632,8 +2473,9 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
     if (AccessSize != 1 && AccessSize != 2 && AccessSize != 4 &&
         AccessSize != 8)
       return std::nullopt;
-    return ViewOf("&" + OwnerText);
+    return ViewOf("&" + OwnerText, llvmc::frameMemberAlignment(Member));
   }
+  const uint64_t Alignment = localAlignment(Owner->Type);
   uint64_t Cover = Owner->Type && Owner->Type->Size ? Owner->Type->Size : 8;
   if (Owner->Type && Owner->Type->SourceName == "ArgList" && Cover < 16)
     Cover = 16;
@@ -2641,9 +2483,9 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
     return std::nullopt;
   if (AddressOf)
     FrameSlots[Owner->Off].AddressTaken = true;
-  completeDisplayRecord(Dbg, Owner->Type);
+  llvmc::completeDisplayRecord(Dbg, Owner->Type);
   if (Overlay)
-    completeDisplayRecord(Dbg, Owner->CallType);
+    llvmc::completeDisplayRecord(Dbg, Owner->CallType);
   const TypeRef Display =
       Overlay && Owner->CallType ? Owner->CallType : Owner->Type;
   const bool ReinterpretRecord =
@@ -2665,7 +2507,9 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
   if (Rel == 0) {
     if (AddressOf) {
       Out.Text = "&" + OwnerText;
-      Out.Type = Owner->Type ? NdType::makePtr(Owner->Type) : nullptr;
+      if (Owner->Type)
+        Out.Type = NdType::makePtr(
+            lacksTag(Owner->Type) ? NdType::makeInt(1, false) : Owner->Type);
       return Out;
     }
     // A short store updates the bytes at this address, not the complete
@@ -2675,7 +2519,7 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
         AccessSize < Owner->Type->Size) {
       if (!llvm::isPowerOf2_32(AccessSize))
         return std::nullopt;
-      return ViewOf("&" + OwnerText);
+      return ViewOf("&" + OwnerText, Alignment);
     }
     // A value access to an array, or to a record this unit declares as its
     // bytes, reads its leading bytes.
@@ -2684,29 +2528,23 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
       if (AccessSize != 1 && AccessSize != 2 && AccessSize != 4 &&
           AccessSize != 8 && AccessSize != 16)
         return std::nullopt;
-      // A 16-byte view asks the alignment C gives its integer, which the
-      // bytes of a record of eight-byte words do not have: they take a copy
-      // (writeRawMemoryCopy), as an optimized store of the view may need it.
-      if (AccessSize == 16 && localRecordIsBytes(Owner->Type) &&
-          localRecordBytesAlignment(Owner->Type) < AccessSize)
-        return std::nullopt;
-      return ViewOf("&" + OwnerText);
+      return ViewOf("&" + OwnerText, Alignment);
     }
     if (AccessSize && Owner->Type && Owner->Type->Size &&
         Owner->Type->Size < AccessSize &&
         (!Display || !Display->Size || Display->Size < AccessSize) &&
         (AccessSize == 2 || AccessSize == 4 || AccessSize == 8 ||
          AccessSize == 16)) {
-      return ViewOf("&" + OwnerText);
+      return ViewOf("&" + OwnerText, Alignment);
     }
     if (AccessSize && Display) {
-      if (auto Field = Display->displayFieldPathAt(0, AccessSize,
-                                                   /*EnterNestedAtZero=*/true,
-                                                   /*ArrayElements=*/false)) {
+      if (auto Field = Display->displayFieldPathAt(
+              0, AccessSize, /*EnterNestedAtZero=*/true,
+              /*ArrayElements=*/false, Class)) {
         if (auto Path = canonicalizeDisplayPath(*Field)) {
           Out.Text = FieldText(*Path);
-          Out.Type = Display->displayFieldTypeAt(0, AccessSize,
-                                                 /*ArrayElements=*/false);
+          Out.Type = Display->displayFieldTypeAt(
+              0, AccessSize, /*ArrayElements=*/false, Class);
           return Out;
         }
       }
@@ -2743,7 +2581,7 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
         !Owner->Type->IsEnum && AccessSize && Owner->Type->Size > AccessSize) {
       if (AccessSize == 1 || AccessSize == 2 || AccessSize == 4 ||
           AccessSize == 8)
-        return ViewOf("&" + OwnerText);
+        return ViewOf("&" + OwnerText, Alignment);
       // A wider one, as a 16-byte store clearing the first two words of
       // Go's addrRanges, has no scalar of the record's alignment to view
       // it: its bytes are copied (writeRawMemoryCopy).
@@ -2756,7 +2594,7 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
   const bool EnterNested = !AddressOf;
   auto Field = Display
                    ? Display->displayFieldPathAt(Rel, AccessSize, EnterNested,
-                                                 /*ArrayElements=*/false)
+                                                 /*ArrayElements=*/false, Class)
                    : std::nullopt;
   if (!Field && AccessSize == 0 && Display)
     Field = Display->displayFieldPathAt(Rel, 0, EnterNested,
@@ -2764,12 +2602,12 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
   auto Path = Field ? canonicalizeDisplayPath(*Field) : std::nullopt;
   if (!Path && Owner->Type && Display.get() != Owner->Type.get()) {
     Field = Owner->Type->displayFieldPathAt(Rel, AccessSize, EnterNested,
-                                            /*ArrayElements=*/false);
+                                            /*ArrayElements=*/false, Class);
     Path = Field ? canonicalizeDisplayPath(*Field) : std::nullopt;
     if (Path) {
       Out.Text = OwnerText + "." + *Path;
-      Out.Type = Owner->Type->displayFieldTypeAt(Rel, AccessSize,
-                                                 /*ArrayElements=*/false);
+      Out.Type = Owner->Type->displayFieldTypeAt(
+          Rel, AccessSize, /*ArrayElements=*/false, Class);
       if (AddressOf)
         Out.Text = "&" + Out.Text;
       return Out;
@@ -2788,8 +2626,8 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
     return std::nullopt;
   }
   Out.Text = FieldText(*Path);
-  Out.Type = Display ? Display->displayFieldTypeAt(Rel, AccessSize,
-                                                   /*ArrayElements=*/false)
+  Out.Type = Display ? Display->displayFieldTypeAt(
+                           Rel, AccessSize, /*ArrayElements=*/false, Class)
                      : nullptr;
   if (AddressOf)
     Out.Text = "&" + Out.Text;
@@ -2804,12 +2642,52 @@ uint64_t LLVMCWriter::localRecordBytesAlignment(const TypeRef &Type) const {
                                        : kSyntheticStackAlignment;
 }
 
+uint64_t LLVMCWriter::localAlignment(const TypeRef &Type) const {
+  if (!Type)
+    return 8;
+  if (localRecordIsBytes(Type))
+    return localRecordBytesAlignment(Type);
+  // The x86-64 ABI asks sixteen for a local array of as many bytes.
+  if (Opts.TheArch == Arch::X64 && Type->Kind == NdTypeKind::Array &&
+      Type->Size >= kSyntheticStackAlignment)
+    return kSyntheticStackAlignment;
+  return std::max<uint64_t>(llvmc::frameMemberAlignment(Type), 1);
+}
+
+/// The record \p Type is, or is an array of; null where it is neither.
+static const TypeRef *recordOf(const TypeRef &Type) {
+  const TypeRef *Element = &Type;
+  while (*Element && (*Element)->Kind == NdTypeKind::Array)
+    Element = &(*Element)->ElemType;
+  return *Element && (*Element)->Kind == NdTypeKind::Struct &&
+                 !(*Element)->IsEnum
+             ? Element
+             : nullptr;
+}
+
+bool LLVMCWriter::lacksTag(const TypeRef &Type) {
+  const TypeRef *Record = recordOf(Type);
+  return Record && (*Record)->SourceName.empty() &&
+         !sourceComplexComponentBytes(*Record);
+}
+
 bool LLVMCWriter::localRecordIsBytes(const TypeRef &Type) const {
-  const NdType *Element = Type.get();
-  while (Element && Element->Kind == NdTypeKind::Array)
-    Element = Element->ElemType.get();
-  return Type && !Opts.RecordDefinitions && !OnlyFunction && Element &&
-         Element->Kind == NdTypeKind::Struct && !Element->IsEnum && Type->Size;
+  return recordOf(Type) && Type->Size &&
+         ((!Opts.RecordDefinitions && !OnlyFunction) || lacksTag(Type));
+}
+
+TypeRef LLVMCWriter::declarableType(const TypeRef &Type) {
+  if (!Type || (Type->Kind != NdTypeKind::Array &&
+                (Type->Kind != NdTypeKind::Ptr || hasCSpelling(Type))))
+    return Type;
+  const bool Array = Type->Kind == NdTypeKind::Array;
+  const TypeRef &Held = Array ? Type->ElemType : Type->Pointee;
+  const TypeRef Written = Array ? declarableType(Held) : NdType::makeVoid();
+  if (Written == Held)
+    return Type;
+  auto Declared = std::make_shared<NdType>(*Type);
+  (Array ? Declared->ElemType : Declared->Pointee) = Written;
+  return Declared;
 }
 
 std::optional<std::pair<const llvm::Value *, uint64_t>>
@@ -2963,7 +2841,7 @@ TypeRef LLVMCWriter::typeOfValue(const llvm::Value *V) const {
     return nullptr;
   if (Peeled->second == 0 && DebugFn && !DebugFn->Params.empty())
     return DebugFn->Params[0].second;
-  completeDisplayRecord(Dbg, DebugThisRecord);
+  llvmc::completeDisplayRecord(Dbg, DebugThisRecord);
   return DebugThisRecord->displayFieldTypeAt(Peeled->second, 0,
                                              /*ArrayElements=*/false);
 }
@@ -3092,7 +2970,7 @@ LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     BaseName = Name->second;
   } else
     return std::nullopt;
-  completeDisplayRecord(Dbg, Rec);
+  llvmc::completeDisplayRecord(Dbg, Rec);
   auto Field =
       Rec->displayFieldPathAt(Peeled->second, AccessSize, EnterNestedAtZero,
                               /*ArrayElements=*/true, Class);
@@ -3227,8 +3105,8 @@ LLVMCWriter::typedIndexAccess(const llvm::Value *Ptr) {
   if (!Elem->Pointee || Elem->Pointee->Kind != NdTypeKind::Struct ||
       Elem->Pointee->SourceName.empty())
     return std::nullopt;
-  completeDisplayRecord(Dbg, Elem);
-  completeDisplayRecord(Dbg, Elem->Pointee);
+  llvmc::completeDisplayRecord(Dbg, Elem);
+  llvmc::completeDisplayRecord(Dbg, Elem->Pointee);
   std::string BaseName;
   if (auto Acc = typedRecordAccess(Base, 8))
     BaseName = Acc->Text;
@@ -3973,7 +3851,55 @@ std::string LLVMCWriter::memberAsAccessed(const llvm::LoadInst &Load,
   if ((Member->Kind == NdTypeKind::Ptr && Type->isIntegerTy()) ||
       (Member->Kind == NdTypeKind::Int && Type->isPointerTy()))
     return "((" + typeToCLLVM(Type) + ")(uintptr_t)(" + Text + "))";
+  // A record read whole gives its bits.
+  if (Member->Kind == NdTypeKind::Struct && !Member->IsEnum &&
+      Type->isSingleValueType())
+    return "__builtin_bit_cast(" + typeToCLLVM(Type) + ", " + Text + ")";
   return Text;
+}
+
+std::optional<LLVMCWriter::TypedAccess>
+LLVMCWriter::copiedRecord(const llvm::Value &Stored,
+                          llvm::StringRef Text) const {
+  const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Stored);
+  if (!Load)
+    return std::nullopt;
+  std::string Storage;
+  const llvm::StringRef Printed =
+      SourceRecorder ? SourceRecorder->plain(Text, Storage) : Text;
+  const uint16_t Bytes = llvmAccessSize(Load->getType());
+  auto Read = frameSlotAccess(Load->getPointerOperand(), Bytes,
+                              /*AddressOf=*/false, /*Synthesize=*/false,
+                              /*Overlay=*/false, Load->getType());
+  if (!Read || !Read->Type || Read->Type->Kind != NdTypeKind::Struct ||
+      Read->Type->IsEnum || Read->Type->Size != Bytes ||
+      memberAsAccessed(*Load, Read->Text, Read->Type) != Printed)
+    return std::nullopt;
+  return Read;
+}
+
+std::string LLVMCWriter::castTypeOf(const TypedAccess &Object) {
+  return hasCSpelling(Object.Type) ? typeToC(Object.Type)
+                                   : "__typeof__(" + Object.Text + ")";
+}
+
+std::string LLVMCWriter::storedInRecord(const TypedAccess &Object,
+                                        const llvm::Value &Stored,
+                                        std::string Text) const {
+  const NdType *Record = Object.Type.get();
+  if (!Record || Record->Kind != NdTypeKind::Struct || Record->IsEnum ||
+      !Stored.getType()->isSingleValueType() ||
+      Record->Size != llvmAccessSize(Stored.getType()))
+    return Text;
+  const std::string Type = Record->SourceName.empty()
+                               ? "__typeof__(" + Object.Text + ")"
+                               : cNamedTypeSpelling(Record->SourceName);
+  if (const auto Copied = copiedRecord(Stored, Text))
+    return cNamedTypeSpelling(Copied->Type->SourceName) == Type
+               ? Copied->Text
+               : "*((" + Type + " *)&" + Copied->Text + ")";
+  return "__builtin_bit_cast(" + Type + ", (" + typeToCLLVM(Stored.getType()) +
+         ")(" + Text + "))";
 }
 
 std::string LLVMCWriter::bitCastSourceStr(const llvm::Value *V) {
@@ -4372,9 +4298,17 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
 }
 
 std::string LLVMCWriter::globalNameStr(const llvm::GlobalValue *Global) {
-  if (const auto *Function = llvm::dyn_cast<llvm::Function>(Global))
+  if (std::string Name = globalIdentifier(*Global); !Name.empty())
+    return Name;
+  return Global->hasName() ? resolveNdDataName(Global->getName())
+                           : getName(Global);
+}
+
+std::string
+LLVMCWriter::globalIdentifier(const llvm::GlobalValue &Global) const {
+  if (const auto *Function = llvm::dyn_cast<llvm::Function>(&Global))
     return functionIdentifier(*Function);
-  if (const auto *Variable = llvm::dyn_cast<llvm::GlobalVariable>(Global)) {
+  if (const auto *Variable = llvm::dyn_cast<llvm::GlobalVariable>(&Global)) {
     if (const auto It = ExternalDataIdentifiers.find(Variable);
         It != ExternalDataIdentifiers.end())
       return It->second;
@@ -4382,13 +4316,11 @@ std::string LLVMCWriter::globalNameStr(const llvm::GlobalValue *Global) {
         It != CallableImportIdentifiers.end())
       return It->second;
   }
-  std::string Name = Global->getName().str();
-  if (Name.empty())
-    return getName(Global);
-  if (std::string Resolved = resolveNdDataName(Name); !Resolved.empty())
-    return Resolved;
+  std::string Name = Global.getName().str();
+  if (Name.empty() || parseNdDataSymbol(Name))
+    return {};
   // External symbols keep their C names, including meaningful underscores.
-  if (Global->isDeclaration())
+  if (Global.isDeclaration())
     return canonicalizeCProjectionIdentifier(cNameOfGlobal(Name, true),
                                              "nd_symbol");
   if (Name[0] == '_')

@@ -2244,7 +2244,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     const uint64_t Bytes =
         CurMod->getDataLayout().getTypeStoreSize(Load->getType());
     if (!Load->isAtomic() && !Declared && c_memory::assumesAlignment(Bytes) &&
-        Load->getAlign().value() < Bytes) {
+        !holdsAlignment(*Address, Bytes, Load->getAlign())) {
       emitIndent(Indent);
       if (isDiscardedRead(*Load))
         OS << "(void)";
@@ -2748,54 +2748,6 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             Stored, FrameRecord || (Member->Type &&
                                     Member->Type->Kind == NdTypeKind::Int));
         const std::string IntegerText = StoredText;
-        const TypeRef StoredPrinted = typeOfValue(Stored);
-        if (Size >= 16 && Member->Type &&
-            Member->Type->Kind == NdTypeKind::Struct &&
-            !Member->Type->SourceName.empty()) {
-          const std::string PlainText = StoredText;
-          const llvm::Value *Source = Stored;
-          while (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Source))
-            Source = Cast->getOperand(0);
-          if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Source)) {
-            auto SourceRecord = frameSlotAccess(
-                Load->getPointerOperand(), Size, /*AddressOf=*/false,
-                /*Synthesize=*/false, /*Overlay=*/false, Load->getType());
-            auto SourceAddress = frameSlotAccess(Load->getPointerOperand(), 0,
-                                                 /*AddressOf=*/true);
-            const bool SameRecord =
-                SourceRecord && SourceRecord->Type &&
-                SourceRecord->Type->Kind == NdTypeKind::Struct &&
-                SourceRecord->Type->Size == Size &&
-                cNamedTypeSpelling(SourceRecord->Type->SourceName) ==
-                    cNamedTypeSpelling(Member->Type->SourceName);
-            if (SourceAddress && Member->Type->Size == Size && !SameRecord) {
-              StoredText = "*((" +
-                           cNamedTypeSpelling(Member->Type->SourceName) +
-                           " *)" + SourceAddress->Text + ")";
-            }
-          }
-          if (StoredText == PlainText) {
-            const NamedFrameSlot *SourceSlot = nullptr;
-            bool Ambiguous = false;
-            for (const auto &[_, Slot] : FrameSlots) {
-              if (Slot.Name.empty() || slotText(Slot) != PlainText)
-                continue;
-              if (SourceSlot)
-                Ambiguous = true;
-              SourceSlot = &Slot;
-            }
-            if (!Ambiguous && SourceSlot && SourceSlot->Type &&
-                Member->Type->Size == Size &&
-                (SourceSlot->Type->Kind != NdTypeKind::Struct ||
-                 SourceSlot->Type->Size != Size ||
-                 cNamedTypeSpelling(SourceSlot->Type->SourceName) !=
-                     cNamedTypeSpelling(Member->Type->SourceName))) {
-              StoredText = "*((" +
-                           cNamedTypeSpelling(Member->Type->SourceName) +
-                           " *)&" + SourceSlot->Name + ")";
-            }
-          }
-        }
         // The printed call prototype can be narrower or a pointer even when
         // the lifted store carries i64 machine bits. Keep the call expression
         // readable, but make the field assignment's conversion explicit.
@@ -2860,7 +2812,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                 Stored->getType()->isIntegerTy()) {
               // Preserve all LLVM truncation and extension in StoredText;
               // the final field conversion must not bypass those operations.
-              StoredText = "(" + typeToC(Member->Type) + ")(uintptr_t)(" +
+              StoredText = "(" + castTypeOf(*Member) + ")(uintptr_t)(" +
                            StoredText + ")";
             } else if (ReturnType) {
               if (Member->Type->Kind == NdTypeKind::Int &&
@@ -2878,26 +2830,16 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           // integer.
           if (Member->Type->Kind == NdTypeKind::Ptr &&
               Stored->getType()->isIntegerTy())
-            StoredText = "(" + typeToC(Member->Type) + ")(uintptr_t)(" +
-                         StoredText + ")";
+            StoredText =
+                "(" + castTypeOf(*Member) + ")(uintptr_t)(" + StoredText + ")";
           else if (Member->Type->Kind == NdTypeKind::Int &&
                    Stored->getType()->isPointerTy())
             StoredText = "(uintptr_t)(" + StoredText + ")";
           // A record the store writes whole from an integer, as the two
-          // words a 16-byte move carries into Go's funcInfo, takes its bits;
-          // a value printed as a record already, as a copy of another local
-          // of the record, is itself.
-          else if (Member->Type->Kind == NdTypeKind::Struct &&
-                   !Member->Type->IsEnum && !Member->Type->SourceName.empty() &&
-                   Stored->getType()->isIntegerTy() &&
-                   StoredText == IntegerText &&
-                   !(StoredPrinted &&
-                     StoredPrinted->Kind == NdTypeKind::Struct &&
-                     !StoredPrinted->IsEnum))
-            StoredText = "__builtin_bit_cast(" +
-                         cNamedTypeSpelling(Member->Type->SourceName) + ", (" +
-                         typeToCLLVM(Stored->getType()) + ")(" + StoredText +
-                         "))";
+          // words a 16-byte move carries into Go's funcInfo, takes its bits.
+          else if (StoredText == IntegerText)
+            StoredText =
+                storedInRecord(*Member, *Stored, std::move(StoredText));
         }
         emitIndent(Indent);
         if (const auto Number = storedNumber(*Member, Stored))
@@ -2970,7 +2912,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             CurMod->getDataLayout().getTypeStoreSize(Stored->getType());
         emitIndent(Indent);
         if (SI->isVolatile() && c_memory::assumesAlignment(Bytes) &&
-            SI->getAlign().value() < Bytes)
+            !holdsAlignment(*SI->getPointerOperand(), Bytes, SI->getAlign()))
           OS << c_memory::packedObject(Type, "volatile", "(" + Pointer + ")");
         else
           OS << "*(" << Type << "*)" << Pointer;
@@ -4601,6 +4543,19 @@ bool LLVMCWriter::isInlineFrameFill(const llvm::CallBase &Call) const {
          Count->getZExtValue() <= Size->getFixedValue() - uint64_t(Offset);
 }
 
+llvm::StringRef LLVMCWriter::memoryRoutine(const llvm::CallBase &Call) const {
+  switch (Call.getIntrinsicID()) {
+  case llvm::Intrinsic::memcpy:
+    return "memcpy";
+  case llvm::Intrinsic::memmove:
+    return "memmove";
+  case llvm::Intrinsic::memset:
+    return isInlineFrameFill(Call) ? "__builtin_memset_inline" : "memset";
+  default:
+    return {};
+  }
+}
+
 bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if (const auto UD0 = renderX86UD0Call(Opts.TheArch, Call)) {
     emitIndent(Indent);
@@ -5310,18 +5265,9 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
     }
     return true;
   }
-  if (IID == llvm::Intrinsic::memcpy || IID == llvm::Intrinsic::memmove) {
+  if (const auto Routine = memoryRoutine(Call); !Routine.empty()) {
     emitIndent(Indent);
-    OS << (IID == llvm::Intrinsic::memmove ? "memmove(" : "memcpy(")
-       << valueStr(Call.getArgOperand(0)) << ", "
-       << valueStr(Call.getArgOperand(1)) << ", "
-       << valueStr(Call.getArgOperand(2)) << ");\n";
-    return true;
-  }
-  if (IID == llvm::Intrinsic::memset) {
-    emitIndent(Indent);
-    OS << (isInlineFrameFill(Call) ? "__builtin_memset_inline(" : "memset(")
-       << valueStr(Call.getArgOperand(0)) << ", "
+    OS << Routine << "(" << valueStr(Call.getArgOperand(0)) << ", "
        << valueStr(Call.getArgOperand(1)) << ", "
        << valueStr(Call.getArgOperand(2)) << ");\n";
     return true;
@@ -9584,14 +9530,15 @@ std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,
       (!Opts.FrameVariables || Opts.FrameVariables->empty())) {
     const auto Location = peelPointerOffset(&Pointer);
     const auto Slot = FrameSlots.find(Location->second);
-    if (Slot != FrameSlots.end() && !Slot->second.DebugType)
-      return "(void *)" + frameRecordByteAddress(Slot->first);
+    if (Slot == FrameSlots.end() || !Slot->second.DebugType)
+      return "(void *)" + frameRecordByteAddress(Location->second);
   }
   // A void * parameter takes any object pointer, and one of the member's own
   // type takes its address as it is.
   if (!Declared || Declared->Kind != NdTypeKind::Ptr ||
       (Declared->Pointee && Declared->Pointee->Kind != NdTypeKind::Void &&
-       typeToC(Declared) != typeToC(Address->Type)))
+       (!hasCSpelling(Declared) ||
+        typeToC(Declared) != typeToC(Address->Type))))
     return "(void *)" + Text;
   return Text;
 }

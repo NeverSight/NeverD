@@ -24,6 +24,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
+#include "neverd/analysis/LLVMPrivateFrameRegions.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
 #include "neverd/backend/LLVMControlFlowFailure.h"
 #include "neverd/backend/LLVMSourceUnknownValue.h"
@@ -667,6 +668,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
           llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx), StorageSize);
       FrameAlloca = FrameB.CreateAlloca(FrameTy, nullptr, "frame");
       FrameAlloca->setAlignment(llvm::Align(FrameAlignment));
+      if (Func.ObjectRegions)
+        setFrameRegions(*FrameAlloca, *Func.ObjectRegions);
       auto *FrameEnd = FrameB.CreateInBoundsGEP(
           llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
           llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), FrameBaseOffset),
