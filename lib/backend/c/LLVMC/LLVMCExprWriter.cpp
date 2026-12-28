@@ -1687,8 +1687,10 @@ bool LLVMCWriter::slotReadAtUses(const llvm::LoadInst &Load) const {
       return true;
     };
     // The statements that print the value: its users, through expressions
-    // printed inside theirs. A call may later print inside its own user. A
-    // copy stored to a scalar home can print again where the home is read.
+    // printed inside theirs. A call may later print inside its own user, and
+    // so may an expression whose users are all printed inside theirs
+    // (markComposedPrints). A copy stored to a scalar home can print again
+    // where the home is read.
     const llvm::BasicBlock *Block = Load.getParent();
     const llvm::Instruction *Last = nullptr;
     llvm::SmallVector<const llvm::Instruction *, 8> Work{&Load};
@@ -1730,7 +1732,7 @@ bool LLVMCWriter::slotReadAtUses(const llvm::LoadInst &Load) const {
         const bool Inline = Analysis.Inlinable.count(Use) != 0;
         if (!Inline && (!Last || Last->comesBefore(Use)))
           Last = Use;
-        if (Inline || llvm::isa<llvm::CallBase>(Use))
+        if (Inline || llvm::isa<llvm::CallBase>(Use) || mayPrintComposed(*Use))
           Work.push_back(Use);
       }
     }

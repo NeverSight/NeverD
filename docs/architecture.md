@@ -24599,6 +24599,13 @@ is also stored to a local, which may print as the member wherever it is read.
 A PHI has no statement but its copies, so the source map
 records its occurrences there.
 
+A read of a frame place that has a name (`slotReadAtUses`) prints at its uses
+where no write to the frame can run between the load and the last statement that
+prints it. An expression with several users has no statement of its own either
+where each of them prints it, which is settled after the reads are
+(`markComposedPrints`), so the walk goes on behind every expression that may end
+that way (`mayPrintComposed`).
+
 ## Cross-architecture translation contract
 
 `support/LLVMCodegenTargets.def` owns the LLVM backends NeverD links for

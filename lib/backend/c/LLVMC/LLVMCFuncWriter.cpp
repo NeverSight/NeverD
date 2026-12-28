@@ -5445,6 +5445,66 @@ bool LLVMCWriter::usersOnlyFeedInlinable(const llvm::Value *V) const {
   return true;
 }
 
+/// Whether \p Inst computes a value from its operands alone that C can compute
+/// again in every statement that reads it.
+static bool composesFromOperands(const llvm::Instruction &Inst) {
+  if (llvm::isa<llvm::CastInst>(&Inst))
+    return true;
+  const auto *Operation = llvm::dyn_cast<llvm::BinaryOperator>(&Inst);
+  if (!Operation)
+    return false;
+  switch (Operation->getOpcode()) {
+  case llvm::Instruction::Add:
+  case llvm::Instruction::Sub:
+  case llvm::Instruction::Mul:
+  case llvm::Instruction::Shl:
+  case llvm::Instruction::UDiv:
+  case llvm::Instruction::SDiv:
+  case llvm::Instruction::URem:
+  case llvm::Instruction::SRem:
+  case llvm::Instruction::And:
+  case llvm::Instruction::Or:
+  case llvm::Instruction::Xor:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool LLVMCWriter::mayPrintComposed(const llvm::Instruction &Inst) const {
+  if (MaterializedExpressions.count(&Inst))
+    return false;
+  // These compose whoever reads them: a comparison, a remainder, a cast that
+  // prints as its operand's text, and `x & x`.
+  if (llvm::isa<llvm::ICmpInst>(&Inst))
+    return true;
+  if (!composesFromOperands(Inst))
+    return false;
+  if (llvm::isa<llvm::CastInst>(&Inst)) {
+    if (!llvm::isa<llvm::TruncInst, llvm::ZExtInst, llvm::SExtInst>(&Inst))
+      return true;
+  } else if (Inst.getOpcode() == llvm::Instruction::URem ||
+             Inst.getOpcode() == llvm::Instruction::SRem ||
+             (Inst.getOpcode() == llvm::Instruction::And &&
+              !llvm::isa<llvm::Constant>(Inst.getOperand(1)))) {
+    return true;
+  }
+  // The others compose where each user does, or stores the value to a local.
+  return llvm::all_of(Inst.users(), [&](const llvm::User *User) {
+    const auto *Use = llvm::dyn_cast<llvm::Instruction>(User);
+    if (!Use)
+      return false;
+    if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(Use)) {
+      const auto *Home = asAllocaPointer(Store->getPointerOperand());
+      return Home && !allocaAddressTaken(Home);
+    }
+    return Analysis.Inlinable.count(Use) || OmittedUnknowns.count(Use) ||
+           OmittedInlined.count(Use) ||
+           llvm::isa<llvm::LoadInst, llvm::ICmpInst>(Use) ||
+           composesFromOperands(*Use);
+  });
+}
+
 void LLVMCWriter::markComposedPrints(llvm::Function &Fn) {
   auto Mark = [&](const llvm::Instruction &Inst) {
     return !MaterializedExpressions.count(&Inst) &&
@@ -5486,20 +5546,7 @@ void LLVMCWriter::markComposedPrints(llvm::Function &Fn) {
         if (Inst.getType()->isVoidTy() || Analysis.Inlinable.count(&Inst) ||
             isFloatingPointBitcast(Inst))
           continue;
-        const bool Chain = llvm::isa<llvm::CastInst>(&Inst) ||
-                           (llvm::isa<llvm::BinaryOperator>(&Inst) &&
-                            (Inst.getOpcode() == llvm::Instruction::Add ||
-                             Inst.getOpcode() == llvm::Instruction::Sub ||
-                             Inst.getOpcode() == llvm::Instruction::Mul ||
-                             Inst.getOpcode() == llvm::Instruction::Shl ||
-                             Inst.getOpcode() == llvm::Instruction::UDiv ||
-                             Inst.getOpcode() == llvm::Instruction::SDiv ||
-                             Inst.getOpcode() == llvm::Instruction::URem ||
-                             Inst.getOpcode() == llvm::Instruction::SRem ||
-                             Inst.getOpcode() == llvm::Instruction::And ||
-                             Inst.getOpcode() == llvm::Instruction::Or ||
-                             Inst.getOpcode() == llvm::Instruction::Xor));
-        if (Chain && usersOnlyFeedInlinable(&Inst))
+        if (composesFromOperands(Inst) && usersOnlyFeedInlinable(&Inst))
           Changed |= Mark(Inst);
       }
     }

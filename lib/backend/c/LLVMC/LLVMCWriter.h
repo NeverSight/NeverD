@@ -439,6 +439,9 @@ public:
   bool isRedundantFlagAnd(const llvm::Instruction &Inst) const;
   bool usersOnlyFeedInlinable(const llvm::Value *V) const;
   void markComposedPrints(llvm::Function &Fn);
+  /// Whether markComposedPrints, which runs later, may print \p Inst inside
+  /// the statements of its users instead of in one of its own.
+  bool mayPrintComposed(const llvm::Instruction &Inst) const;
   void markRedundantPhiCopies(llvm::Function &Fn);
   /// A temp whose one composed value is copied into another slot, and whose
   /// other uses are only flag tests, is not printed.

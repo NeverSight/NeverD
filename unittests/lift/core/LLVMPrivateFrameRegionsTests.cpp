@@ -2226,6 +2226,56 @@ TEST(LLVMFrameRegions, AnObjectIsWholeWhicheverPartAnAccessTakesFirst) {
   Edited.runs("\nint main(void) { return f(5) != 35; }\n");
 }
 
+TEST(LLVMFrameRegions, AReadPrintsBeforeTheWriteThatFollowsIt) {
+  const auto Runs = [](const std::string &Reads, const char *Text,
+                       int Expected) {
+    Locals Debug;
+    Debug.has("first", -56, word());
+    Debug.has("second", -48, word());
+    Lifted L("i64 @f(i64 %a)", at("p", -56) + at("q", -48) + R"(
+  store volatile i64 %a, ptr %p
+  store volatile i64 5, ptr %q
+  %x = load i64, ptr %q
+)" + Reads + R"(
+  store volatile i64 %first, ptr %q
+  %r = load volatile i64, ptr %q
+  %both = add i64 %second, %r
+  %all = add i64 %both, %third
+  ret i64 %all
+)");
+    L.Debug = &Debug;
+    L.prints({"    uint64_t first;\n", "    uint64_t second;\n", Text});
+    L.runs("\nint main(void) { return f(3) != " + std::to_string(Expected) +
+           "; }\n");
+  };
+  // The sum has several users and yet no statement of its own: each prints
+  // it. Some do so behind the store to the bytes it read.
+  Runs(R"(
+  %sum = add i64 %x, %a
+  %first = mul i64 %sum, 3
+  %second = xor i64 %sum, 7
+  %third = shl i64 %sum, 1
+)",
+       " = second;\n", 24 + 15 + 16);
+  // So has one of its users.
+  Runs(R"(
+  %sum = add i64 %x, %a
+  %odd = xor i64 %sum, 7
+  %first = mul i64 %odd, 3
+  %second = add i64 %odd, 1
+  %third = shl i64 %sum, 1
+)",
+       " = second;\n", 45 + 16 + 16);
+  // A value with a statement of its own is read there.
+  Runs(R"(
+  %sum = lshr i64 %x, 1
+  %first = mul i64 %sum, 3
+  %second = xor i64 %sum, 7
+  %third = shl i64 %sum, 1
+)",
+       " = (uint64_t)(second) >> 1;\n", 6 + 5 + 4);
+}
+
 TEST(LLVMFrameRegions, AnAnalystsVariablesAreLocalsBesideOthers) {
   const auto Printed =
       [](TypeRef Known, std::map<int64_t, CEmitterOptions::FrameVariable> Edits,
