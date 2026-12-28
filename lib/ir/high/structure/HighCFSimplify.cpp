@@ -23,6 +23,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/SourceABI.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
@@ -172,6 +173,66 @@ static bool removeTrivialGotos(std::vector<HighStmt> &Stmts,
     Changed |= removeTrivialGotos(S.DefaultBody, Entered, Starts, Late);
     for (auto &ClauseBody : S.EHClauseBodies)
       Changed |= removeTrivialGotos(ClauseBody, Entered, Starts, Late);
+  }
+  return Changed;
+}
+
+// Both predecessors of a cleanup can save the same incoming exception:
+//
+//   saved = exception; goto join;
+//   pad: saved = exception;
+//   join: ...
+//
+// Fall through the existing copy. The unwinder still enters at pad. This is
+// not a license to enter a handler which does any additional work.
+bool shareLandingPadCopies(HighFunc &Function) {
+  auto &Body = Function.Body;
+  auto Incoming = [](const HighStmt &S) {
+    return S.IsPhiCopy && S.Kind == StmtKind::Assign &&
+           !S.NonEntryInstruction && S.Dst && S.Dst->Kind == ExprKind::Var &&
+           (S.Dst->Var.Kind == MedVar::Reg ||
+            S.Dst->Var.Kind == MedVar::Temp) &&
+           S.Val && S.Val->Kind == ExprKind::Var &&
+           (S.Val->Var.Kind == MedVar::EHException ||
+            S.Val->Var.Kind == MedVar::EHSelector);
+  };
+  auto Same = [](const ExprPtr &A, const ExprPtr &B) {
+    return A->Var.Size == B->Var.Size && A->structuralEq(*B) &&
+           equalSourceTypes(A->Type, B->Type);
+  };
+  std::optional<LabelStarts> Starts;
+  bool Changed = false;
+  for (size_t I = 1; I + 2 < Body.size(); ++I) {
+    auto &Jump = Body[I];
+    auto &First = Body[I - 1];
+    if (Jump.Kind != StmtKind::Goto || Jump.LeavesTry || Jump.AbnormalExit ||
+        Jump.NonEntryInstruction || !Jump.Addr || Jump.Addr == InvalidVA ||
+        Jump.Addr != First.Addr || !Incoming(First))
+      continue;
+    size_t Next = I + 1;
+    while (Next < Body.size() && Body[Next].Kind == StmtKind::Block &&
+           Body[Next].Body.empty())
+      ++Next;
+    if (Next + 1 >= Body.size())
+      continue;
+    const auto &Copy = Body[Next];
+    va_t Target = Jump.GotoTarget;
+    if (Target != Body[Next + 1].Addr || Target == Copy.Addr ||
+        !Incoming(Copy) || !Same(First.Dst, Copy.Dst) ||
+        !Same(First.Val, Copy.Val))
+      continue;
+    if (!Starts)
+      Starts.emplace(Body);
+    if (!Starts->unique(Target))
+      continue;
+    // Keep both the original address group and the landing pad. No label
+    // is added, moved or removed, so the start counts remain valid.
+    auto Address = First.Addr;
+    First = HighStmt{};
+    First.Addr = Address;
+    Jump = HighStmt{};
+    Jump.Addr = Address;
+    Changed = true;
   }
   return Changed;
 }
@@ -556,6 +617,11 @@ static bool isPureValue(const HighExpr &E, unsigned Depth = 0) {
   }
 }
 
+bool isUnanchoredValueReturn(const HighStmt &S) {
+  return S.Kind == StmtKind::Return && !S.sourceAddress() &&
+         (!S.RetVal || isPureValue(*S.RetVal));
+}
+
 /// A value a return tail may copy: pure, or reading memory, with no call,
 /// store or atomic.  Each path executes exactly one copy, so duplicating a
 /// load is as exact as duplicating arithmetic.
@@ -927,6 +993,15 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
         }
       };
   Collect(Body, 0, 0, TryContext());
+  // A private copy of A ends with a fresh jump to B. Copying B in the
+  // same round would give that jump several candidate entry labels.
+  // Keep the original shared tail for this round, including its address.
+  std::set<va_t> Shared;
+  for (const auto &[Addr, Tail] : Tails)
+    if (Tails.count(Tail.back().GotoTarget))
+      Shared.insert(Tail.back().GotoTarget);
+  for (va_t Addr : Shared)
+    Tails.erase(Addr);
   if (Tails.empty())
     return false;
   // A copy falling off an arm can introduce a jump to the next
@@ -2536,7 +2611,7 @@ bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool flattenHighReturnGuards(HighFunc &Function) {
+bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
   auto &Body = Function.Body;
   if (Body.size() < 2 || Body.back().Kind != StmtKind::Return)
     return false;
@@ -2546,6 +2621,21 @@ bool flattenHighReturnGuards(HighFunc &Function) {
       (Value->Kind != ExprKind::Var && Value->Kind != ExprKind::Const))
     return false;
 
+  // One failure arm may supply the error code instead of leaving
+  // the current result untouched. Keep its copy on that path.
+  auto SuppliesResult = [&](llvm::ArrayRef<HighStmt> Arm) {
+    while (!Arm.empty() && isEmptyAnchor(Arm.front()))
+      Arm = Arm.drop_front();
+    while (!Arm.empty() && isEmptyAnchor(Arm.back()))
+      Arm = Arm.drop_back();
+    if (Arm.size() != 1 || Value->Kind != ExprKind::Var)
+      return false;
+    const auto &Copy = Arm.front();
+    return Copy.IsPhiCopy && Copy.Kind == StmtKind::Assign && Copy.Dst &&
+           Copy.Dst->structuralEq(*Value) && Copy.Val &&
+           (Copy.Val->Kind == ExprKind::Var ||
+            Copy.Val->Kind == ExprKind::Const);
+  };
   struct Step {
     size_t Index;
     bool LeaveOnTrue;
@@ -2562,12 +2652,17 @@ bool flattenHighReturnGuards(HighFunc &Function) {
       break;
     bool Yes = std::all_of(S.Body.begin(), S.Body.end(), isEmptyAnchor);
     bool No = std::all_of(S.ElseBody.begin(), S.ElseBody.end(), isEmptyAnchor);
+    if (!Yes && !No) {
+      Yes = SuppliesResult(S.Body);
+      No = SuppliesResult(S.ElseBody);
+    }
     if (Yes == No)
       break;
     Path.push_back({Part.size() - 1, Yes});
     Part = Yes ? S.ElseBody : S.Body;
   }
-  if (Path.size() < limits::ir::kSourceRegionGuardDepth)
+  if (Path.empty() ||
+      (!Deep && Path.size() < limits::ir::kSourceRegionGuardDepth))
     return false;
 
   // Move each prefix once. The only native entry to the return stays

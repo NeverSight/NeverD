@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -379,13 +380,67 @@ class SourceFlow {
       edge(Index, No, Fact, false);
   }
 
+  // Copy cleanup can leave an empty block inside another empty block.
+  // Neither is an independent instruction. Keep a labelled child or a
+  // block with an actual operation distinct.
+  static bool emptyEntry(const HighStmt &S) {
+    return S.Kind == StmtKind::Block &&
+           llvm::all_of(S.Body, [](const HighStmt &Child) {
+             return Child.Kind == StmtKind::Block && !Child.Addr &&
+                    Child.Body.empty();
+           });
+  }
+
+  // A branch may still have addressless PHI copies in front of the
+  // redundant anchor. They are private to the taken edge; the entry is
+  // before the test, never between the copies and its first instruction.
+  static bool branchEntry(const HighStmt &Test, const HighStmt &Anchor) {
+    if ((Test.Kind != StmtKind::If && Test.Kind != StmtKind::IfElse) ||
+        !emptyEntry(Anchor))
+      return false;
+    for (const auto *Arm : {&Test.Body, &Test.ElseBody}) {
+      for (const auto &S : *Arm) {
+        if (&S == &Anchor)
+          return true;
+        if (S.Kind != StmtKind::Assign || !S.IsPhiCopy || S.Addr)
+          break;
+      }
+    }
+    return false;
+  }
+
+  // If the missing arm falls through, its PHI copies and empty
+  // instruction anchor can be siblings of the test. They must belong
+  // to this exact straight edge, not a later test or another entry.
+  bool fallthroughAnchor(const HighStmt &Test, size_t Next, size_t Anchor) {
+    if (Test.Kind != StmtKind::If || !emptyEntry(*Nodes[Anchor].Statement))
+      return false;
+    while (Next && Next != Anchor) {
+      spend();
+      const auto &N = Nodes[Next];
+      const auto *S = N.Statement;
+      if (!S || S->Kind != StmtKind::Assign || !S->IsPhiCopy ||
+          S->sourceAddress() || N.Next.size() != 1)
+        return false;
+      Next = N.Next.front();
+    }
+    return Next == Anchor;
+  }
+
   size_t block(const std::vector<HighStmt> &Body, size_t Next, Control Scope,
                unsigned Depth) {
     if (Depth > ::neverd::limits::ir::kHighSourceFlowBlockDepthLimit)
       fail("method control flow exceeds the source projection depth limit",
            HighSourceFlowIssue::Budget);
-    for (auto It = Body.rbegin(); It != Body.rend(); ++It)
+    for (auto It = Body.rbegin(); It != Body.rend(); ++It) {
+      // A loop ending in an explicit continue can still have the
+      // structurer's synthetic break after it. No edge enters that break.
+      if (ForRegions && It->Kind == StmtKind::Break && !It->sourceAddress() &&
+          std::next(It) != Body.rend() &&
+          std::next(It)->Kind == StmtKind::Continue)
+        continue;
       Next = statement(*It, Next, Scope, Depth);
+    }
     return Next;
   }
   size_t statement(const HighStmt &Statement, size_t Next, Control Scope,
@@ -398,17 +453,26 @@ class SourceFlow {
     if (Statement.Addr && Statement.Addr != InvalidVA) {
       auto [It, Fresh] = Labels.emplace(Statement.Addr, Index);
       if (!Fresh) {
-        // An empty branch-entry anchor left by copy cleanup at the very
-        // start of an if arm can share the if's printed entry. The label
-        // precedes the test, not its empty child. Never resolve two distinct
-        // instructions this way or weaken validation of the input body.
+        // The printed label is either on the test or immediately before
+        // it. In the latter case reverse traversal saw the nested copy
+        // first. Only the region graph uses this emission rule.
         const HighStmt *Owner =
             It->second == NoNode ? nullptr : Nodes[It->second].Statement;
-        if (!(ForRegions && Owner &&
-              (Owner->Kind == StmtKind::If ||
-               Owner->Kind == StmtKind::IfElse) &&
-              Statement.Kind == StmtKind::Block && Statement.Body.empty() &&
-              !Owner->Body.empty() && &Owner->Body.front() == &Statement))
+        if (ForRegions && Owner && emptyEntry(Statement) && Next &&
+            Nodes[Next].Statement && !Nodes[Next].Statement->Addr &&
+            branchEntry(*Nodes[Next].Statement, *Owner))
+          It->second = Index;
+        else if (ForRegions && Owner &&
+                 fallthroughAnchor(Statement, Next, It->second))
+          It->second = Index;
+        else if (!ForRegions || !Owner ||
+                 !(branchEntry(*Owner, Statement) ||
+                   (Owner->Kind == StmtKind::While &&
+                    truth(Owner->Cond) == true &&
+                    Owner->LoopHeaderAddr == Owner->Addr &&
+                    !Owner->Body.empty() &&
+                    !Owner->Body.front().sourceAddress() &&
+                    branchEntry(Owner->Body.front(), Statement))))
           It->second = NoNode;
       }
     }

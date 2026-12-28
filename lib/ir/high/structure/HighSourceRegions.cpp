@@ -13,6 +13,8 @@
 
 #include "HighSourceRegions.h"
 
+#include "HighCFSimplifyDetail.h"
+
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceRegions.h"
@@ -20,6 +22,8 @@
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/loader/SourceUnwind.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
@@ -55,10 +59,55 @@ bool controlOnly(const HighSourceFlowNode &Node) {
   }
 }
 
+// A structured body may not have a single residual jump. In that
+// case keep the existing spelling unless a new plan actually shortens
+// the deepest path. A chain printed as else-if has just one level.
+unsigned nesting(llvm::ArrayRef<HighStmt> Body) {
+  unsigned Max = 0;
+  for (const auto &S : Body) {
+    auto Visit = [&](const auto &Arm, bool Joined = false) {
+      if (!Arm.empty())
+        Max = std::max(Max, unsigned(!Joined) + nesting(Arm));
+    };
+    auto CanJoin = [](llvm::ArrayRef<HighStmt> Arm) {
+      return Arm.size() == 1 && (Arm.front().Kind == StmtKind::If ||
+                                 Arm.front().Kind == StmtKind::IfElse);
+    };
+    const bool JoinElse = CanJoin(S.ElseBody);
+    Visit(S.Body, !S.ElseBody.empty() && !JoinElse && CanJoin(S.Body));
+    Visit(S.ElseBody, JoinElse);
+    for (const auto &C : S.Cases)
+      Visit(C.Body);
+    Visit(S.DefaultBody);
+  }
+  return Max;
+}
+
+unsigned nesting(const Region::List &Code) {
+  unsigned Max = 0;
+  for (const auto &R : Code) {
+    bool Joined = false;
+    for (const auto &Arm : llvm::reverse(R.Arms)) {
+      if (Arm.empty())
+        continue;
+      bool Join = R.K == Region::If && !R.Arms[1].empty() && !Joined &&
+                  Arm.size() == 1 && Arm.front().K == Region::If;
+      Max = std::max(Max, unsigned(!Join) + nesting(Arm));
+      Joined |= Join;
+    }
+  }
+  return Max;
+}
+
 class HighRegions {
   const HighSourceFlowGraph &Graph;
   const MovingBranchObserver &BeforeMove;
   std::vector<ExprPtr> Flags;
+  struct Run {
+    size_t First;
+    size_t Last;
+  };
+  std::vector<Run> Runs;
 
   // Both the IR identity and the name after phi coalescing must be fresh,
   // including with respect to the results of a multi-output intrinsic.
@@ -111,7 +160,7 @@ class HighRegions {
     if (T.K == Test::Flag) {
       E = Flags[T.Index];
     } else {
-      const auto &Node = Graph.Nodes[T.Index + 1];
+      const auto &Node = Graph.Nodes[Runs[T.Index].Last];
       E = Node.Test;
       From = Node.Statement;
       if (From) {
@@ -140,11 +189,19 @@ class HighRegions {
     for (const auto &R : Code) {
       if (R.K == Region::Declare)
         continue; // HighIR locals are declared by their uses.
+      if (R.K == Region::Body) {
+        const auto [First, Last] = Runs[R.Index];
+        for (auto I = First;; I = Graph.Nodes[I].Successors.front()) {
+          const auto &Node = Graph.Nodes[I];
+          if (!controlOnly(Node))
+            Out.push_back(*Node.Statement);
+          if (I == Last)
+            break;
+        }
+        continue;
+      }
       HighStmt &S = Out.emplace_back();
       switch (R.K) {
-      case Region::Body:
-        S = *Graph.Nodes[R.Index + 1].Statement;
-        break;
       case Region::If:
         S.Body = materialize(R.Arms[0]);
         S.ElseBody = materialize(R.Arms[1]);
@@ -157,7 +214,7 @@ class HighRegions {
         }
         break;
       case Region::Switch: {
-        const auto &Original = *Graph.Nodes[R.Index + 1].Statement;
+        const auto &Original = *Graph.Nodes[Runs[R.Index].Last].Statement;
         S.Kind = StmtKind::Switch;
         S.Addr = Original.Addr;
         S.NonEntryInstruction = Original.NonEntryInstruction;
@@ -176,7 +233,7 @@ class HighRegions {
       case Region::Loop:
       case Region::DoWhile:
         S.Kind = R.K == Region::Loop ? StmtKind::While : StmtKind::DoWhile;
-        if (R.K == Region::DoWhile)
+        if (R.K == Region::DoWhile || R.Condition.K == Test::Flag)
           setCondition(R.Condition, S, S.Cond);
         S.Body = materialize(R.Arms.front());
         break;
@@ -192,6 +249,7 @@ class HighRegions {
         S.Dst = Flags[R.Index];
         setCondition(R.Condition, S, S.Val);
         break;
+      case Region::Body:
       case Region::Declare:
       case Region::Copies:
         llvm_unreachable("not a HighIR region operation");
@@ -212,31 +270,146 @@ public:
               const MovingBranchObserver &BeforeMove)
       : Graph(Graph), BeforeMove(BeforeMove) {}
 
-  bool rewrite(HighFunc &Function) {
-    if (!Graph.Diagnostics.Complete || !Graph.Entry ||
-        Graph.Nodes.size() - 1 > limits::ir::kSourceRegionBlocks)
+  bool rewrite(HighFunc &Function, unsigned OriginalDepth = 0) {
+    if (!Graph.Diagnostics.Complete || !Graph.Entry)
       return false;
-    // Node zero is not a statement. A reachable implicit end of function
-    // cannot simply become an empty arm of an earlier conditional.
-    std::vector<Block> Blocks(Graph.Nodes.size() - 1);
+    // One node in the flow oracle is one statement. The planner needs
+    // blocks, not a new control decision for every register assignment.
+    // Only join a node to its sole, unconditional predecessor. A test or
+    // a second entrance always starts a new run on the incoming edge.
+    std::vector<unsigned> Incoming(Graph.Nodes.size());
+    Incoming[Graph.Entry] = 2;
+    for (const auto &Node : Graph.Nodes) {
+      const bool Branch =
+          Node.Successors.size() != 1 ||
+          (Node.Statement && Node.Statement->Kind == StmtKind::Switch);
+      for (size_t To : Node.Successors)
+        Incoming[To] += Branch ? 2 : 1;
+    }
+    // A final return can survive even after every arm has grown its
+    // own exit. Keep that detached suffix after the complete plan, with
+    // no invented edge into it. This is never valid for a fallthrough.
+    const HighStmt *TrailingReturn = nullptr;
+    size_t Covered = 0;
+    std::vector<unsigned> Start(Graph.Nodes.size());
     for (size_t I = 1; I < Graph.Nodes.size(); ++I) {
-      const auto &Node = Graph.Nodes[I];
-      auto &B = Blocks[I - 1];
-      B.Empty = controlOnly(Node);
-      B.Switch = Node.Statement && Node.Statement->Kind == StmtKind::Switch;
-      for (auto To : Node.Successors) {
-        if (!To)
+      if (Incoming[I] == 1)
+        continue;
+      if (!Incoming[I]) {
+        // A switch whose cases all leave can strand a copy of the
+        // returned value inside a loop. The exact graph accounts for
+        // every case, default and jump. Do not drop an entry anchor,
+        // another statement, or the final return of the function.
+        const auto &N = Graph.Nodes[I];
+        if (N.Statement && N.Statement != &Function.Body.back() &&
+            isUnanchoredValueReturn(*N.Statement)) {
+          ++Covered;
+          continue;
+        }
+        size_t At = I;
+        if (N.Statement && N.Statement->Kind == StmtKind::Block &&
+            N.Statement->Body.empty() && N.Successors.size() == 1 &&
+            Incoming[N.Successors.front()] == 1) {
+          At = N.Successors.front();
+          ++Covered;
+        }
+        const auto *S = Graph.Nodes[At].Statement;
+        if (Incoming[0] || !S || S != &Function.Body.back() ||
+            S->Kind != StmtKind::Return)
           return false;
-        B.Edges.push_back({static_cast<unsigned>(To - 1)});
+        TrailingReturn = S;
+        ++Covered;
+        continue;
       }
-      if (const auto *S = Node.Statement; S && S->Kind == StmtKind::Return)
+      if (Runs.size() == limits::ir::kSourceRegionBlocks)
+        return false;
+      Start[I] = Runs.size();
+      Runs.push_back({I, I});
+    }
+
+    // Node zero means falling off the end of the function. Retain a
+    // distinct terminal marker and remove it only at the very end of
+    // the outer sequence, never inside an earlier arm.
+    const bool Fallthrough = Incoming[0] != 0;
+    Start[0] = Runs.size();
+    std::vector<Block> Blocks(Runs.size() + Fallthrough);
+    if (Fallthrough)
+      Blocks.back().MustBeLast = true;
+    llvm::SmallVector<unsigned, 8> Stops;
+    for (auto &Run : Runs) {
+      auto &B = Blocks[Start[Run.First]];
+      unsigned Statements = 0;
+      const HighStmt *LastEffect = nullptr;
+      while (true) {
+        const auto &Node = Graph.Nodes[Run.Last];
+        ++Covered;
+        if (!controlOnly(Node)) {
+          ++Statements;
+          LastEffect = Node.Statement;
+        }
+        if (Node.Successors.size() != 1 || !Node.Successors.front() ||
+            Incoming[Node.Successors.front()] != 1)
+          break;
+        Run.Last = Node.Successors.front();
+      }
+      const auto &Node = Graph.Nodes[Run.Last];
+      B.Empty = Statements == 0;
+      B.Switch = Node.Statement && Node.Statement->Kind == StmtKind::Switch;
+      if (!B.Switch && Node.Successors.size() == 1 && Node.Successors.front() &&
+          LastEffect &&
+          (LastEffect->Kind == StmtKind::Call ||
+           LastEffect->Kind == StmtKind::Assign ||
+           LastEffect->Kind == StmtKind::ExprStmt)) {
+        const auto &Call = LastEffect->Kind == StmtKind::Call
+                               ? LastEffect->CallExpr
+                               : LastEffect->Val;
+        if (Call && Call->Kind == ExprKind::Call && !Call->IsIndirectCall &&
+            !Call->SourceCallHint && Call->IntrinsicId == Intrinsic::None &&
+            highStmtEndsItsBlock(*LastEffect))
+          Stops.push_back(Start[Run.First]);
+      }
+      for (size_t To : Node.Successors)
+        B.Edges.push_back({Start[To]});
+      if (const auto *S = Node.Statement;
+          Statements == 1 && S && S->Kind == StmtKind::Return)
         B.ReturnOnly = !S->RetVal || S->RetVal->Kind == ExprKind::Const ||
                        S->RetVal->Kind == ExprKind::Var;
     }
-    auto Plan = build(Blocks, Graph.Entry - 1);
-    if (!Plan || !allocateFlags(Function, Plan->Flags))
+    // A disconnected cycle of single-successor statements has no start.
+    if (Covered != Graph.Nodes.size() - 1)
       return false;
-    Function.Body = materialize(Plan->Code);
+    // A non-returning call at the end of a run cannot select the next
+    // normal exit. Keep the call itself, and the original join and all of
+    // its live entries. Do not cut the sole entrance to a suffix.
+    for (unsigned Id : Stops) {
+      const size_t To = Graph.Nodes[Runs[Id].Last].Successors.front();
+      if (Incoming[To] > 1) {
+        --Incoming[To];
+        Blocks[Id].Edges.clear();
+      }
+    }
+    auto Plan = build(Blocks, Start[Graph.Entry]);
+    if (!Plan)
+      return false;
+    if (Fallthrough) {
+      if (Plan->Code.empty() || Plan->Code.back().K != Region::Body ||
+          Plan->Code.back().Index != Start[0])
+        return false;
+      Plan->Code.pop_back();
+    }
+    // Keep a jump-free body unless the new layout gets shallower,
+    // at a cost of at most one saved decision per level removed.
+    if (OriginalDepth) {
+      const unsigned Planned = nesting(Plan->Code);
+      if (Planned >= OriginalDepth || Planned + Plan->Flags > OriginalDepth)
+        return false;
+    }
+    if (!allocateFlags(Function, Plan->Flags))
+      return false;
+    auto Body = materialize(Plan->Code);
+    if (TrailingReturn)
+      Body.push_back(*TrailingReturn);
+    Function.Body = std::move(Body);
     return true;
   }
 };
@@ -246,7 +419,7 @@ bool recoverHighSourceRegions(HighFunc &Function,
                               const MovingBranchObserver &BeforeMove) {
   // A plain frame description adds no handler edge to the statement graph.
   // Leave the record attached; both output and navigation still need it.
-  if (Function.Body.size() > limits::ir::kSourceRegionBlocks ||
+  if (Function.Body.size() >= limits::ir::kHighSourceFlowMaxNodes ||
       (Function.ExceptionMetadata &&
        !isPlainSourceUnwind(*Function.ExceptionMetadata)) ||
       Function.HasUnresolvedSEHFrame ||
@@ -274,9 +447,22 @@ bool recoverHighSourceRegions(HighFunc &Function,
       return Changed;
     if (!HasLoop && HasSwitch && recoverHighReturnSwitch(Function))
       return true;
-    return flattenHighReturnGuards(Function) || Changed;
+    if (Count < limits::ir::kSourceRegionGuardDepth)
+      return Changed;
+    unsigned Depth = nesting(Function.Body);
+    if (flattenHighReturnGuards(
+            Function, Depth > limits::ir::kSourceRegionSectionDepth)) {
+      Changed = true;
+      Depth = nesting(Function.Body);
+    }
+    if (Count < limits::ir::kSourceRegionSectionSize)
+      return Changed;
+    if (Depth <= limits::ir::kSourceRegionSectionDepth)
+      return Changed;
+    const auto Graph = buildHighRegionGraph(Function);
+    return HighRegions(Graph, BeforeMove).rewrite(Function, Depth) || Changed;
   }
-  if (Count > limits::ir::kSourceRegionBlocks)
+  if (Count >= limits::ir::kHighSourceFlowMaxNodes)
     return false;
   const auto Graph = buildHighRegionGraph(Function);
   return HighRegions(Graph, BeforeMove).rewrite(Function);

@@ -26,13 +26,22 @@ using MovingBranchObserver =
 HighSourceFlowGraph buildHighRegionGraph(const HighFunc &Function);
 
 /// Let failed guards read the same plain return without indenting the
-/// entire successful path. No other entry may target the nested arms.
-bool flattenHighReturnGuards(HighFunc &Function);
+/// entire successful path. A deep body can benefit even from a short
+/// guard chain. No other entry may target the nested arms.
+bool flattenHighReturnGuards(HighFunc &Function, bool Deep);
 
 /// Place trailing break tests at their latch once no other edge can
 /// enter the test or its child.
 bool recoverHighLoopLatches(HighFunc &Function,
                             const MovingBranchObserver &BeforeMove);
+
+/// An addressless return without a call or memory read. The caller must
+/// still prove that neither fallthrough nor another edge reaches it.
+bool isUnanchoredValueReturn(const HighStmt &S);
+
+/// Share the same incoming exception copy on adjacent exits without
+/// moving the landing pad or the common cleanup.
+bool shareLandingPadCopies(HighFunc &Function);
 
 /// A final PHI transfer of a Boolean literal, followed immediately by an
 /// identity read of the same local at the edge's return.
@@ -41,7 +50,8 @@ bool foldHighBooleanExit(const HighStmt &Copy, HighStmt &Return);
 /// Coalesce pure nested decisions with a switch on the same integer input.
 bool recoverHighReturnSwitch(HighFunc &Function);
 
-/// Replace residual explicit jumps only when a complete plan covers the body.
+/// Recover local guards and latches. Replace the full body only with a
+/// complete plan, and keep a jump-free body unless it becomes shallower.
 bool recoverHighSourceRegions(HighFunc &Function,
                               const MovingBranchObserver &BeforeMove = {});
 

@@ -55,6 +55,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LanguageRuntime.h"
+#include "neverd/loader/SourceUnwind.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -2724,8 +2725,26 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     restoreWindowsStartupExit(Func, Startup);
   // Structure the remaining explicit edges only after copy coalescing and
   // naming. The final flow oracle must see precisely the new control scopes.
-  if (!Startup.Exit && Dispatchers.empty())
+  if (!Startup.Exit && Dispatchers.empty()) {
+    // Late loop recovery can turn the last falling path into a retry.
+    // Reuse the entry-aware cleanup: a jump into the following statements
+    // still keeps its destination, including nested labels.
+    if (!Func.StructuredExceptionRegions &&
+        !Func.UnstructuredExceptionRegions && !Func.HasUnresolvedSEHFrame &&
+        Func.CxxContinuationTargets.empty() &&
+        (!Func.ExceptionMetadata ||
+         isPlainSourceUnwind(*Func.ExceptionMetadata)) &&
+        llvm::any_of(Func.Body, isEndlessLoop) &&
+        !gotoTargets(Func.Body).empty())
+      removeUnreachableCode(Func.Body);
     recoverHighSourceRegions(Func, MovingBranchObserver);
+  } else if (!Startup.Exit && Func.ExceptionMetadata &&
+             Func.ExceptionMetadata->Itanium &&
+             Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
+             Func.ExceptionMetadata->Itanium->ParseStatus ==
+                 ExceptionParseStatus::Complete) {
+    shareLandingPadCopies(Func);
+  }
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
 
