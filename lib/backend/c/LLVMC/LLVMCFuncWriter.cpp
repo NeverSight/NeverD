@@ -13604,9 +13604,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       InlinedFallthroughBlocks.insert(&BB);
   }
 
-  const bool WroteScalarRegions = DeferredUnknownFlags.empty() &&
-                                  EHWraps.empty() && !UseRanges &&
-                                  tryWriteScalarRegions(Fn, 1);
+  const bool WroteRegions =
+      !BlockScopes && EHWraps.empty() && !UseRanges &&
+      ((DeferredUnknownFlags.empty() && tryWriteScalarRegions(Fn, 1)) ||
+       tryWriteImageRegions(Fn, 1));
   if (BlockScopes) {
     std::string NormalExit;
     if (llvm::any_of(BlockScopes->Clauses, [](const auto &Entry) {
@@ -14370,7 +14371,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         }
       }
     }
-  } else if (WroteScalarRegions) {
+  } else if (WroteRegions) {
     // The complete region plan owns all blocks and PHI edges.
   } else if (!UseRanges) {
     EHSkippedMainBlocks.insert(SkipInTry.begin(), SkipInTry.end());
@@ -14669,7 +14670,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       EHFallthroughLabels);
   // Removed prediction-only declarations need no empty prefix before the
   // first actual scalar statement. This changes whitespace only.
-  if (WroteScalarRegions)
+  if (WroteRegions)
     while (DeclInsertPos < Final.size() && Final[DeclInsertPos] == '\n')
       Final.erase(DeclInsertPos, 1);
   if (!EHInvokeNormalGotos.empty()) {

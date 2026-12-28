@@ -7,6 +7,7 @@
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/high/HighIR.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -73,6 +74,58 @@ TEST(CSourceAnchors, ArithmeticNavigationDoesNotSupplyLibraryCoverage) {
       EXPECT_FALSE(Map.Regions[0].Mapped);
       EXPECT_TRUE(Map.Regions[0].Spans.empty());
     }
+  }
+}
+
+TEST(CSourceAnchors, FoldedExchangeKeepsBothInstructionAnchors) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+define i32 @exercise(ptr %p) {
+entry:
+  br label %retry
+retry:
+  %observed = load volatile i32, ptr %p, align 4
+  %pair = cmpxchg weak volatile ptr %p, i32 %observed, i32 0 acq_rel acquire
+  %won = extractvalue {i32, i1} %pair, 1
+  br i1 %won, label %done, label %retry
+done:
+  ret i32 %observed
+})",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("exercise");
+  LLVMSourceMap Sources;
+  Sources.Functions[0x1000] = Function;
+  for (auto &Block : *Function)
+    for (auto &I : Block)
+      if (I.getName() == "pair" || I.getName() == "won")
+        Sources.Observations.push_back(
+            {0x1000, {I.getName() == "pair" ? 0x1010u : 0x1014u, 0}, &I});
+  CEmitterOptions Options;
+  BinaryImage Image;
+  Options.Image = &Image;
+  Options.PreserveLLVMFunctionTypes = true;
+  Options.LLVMSources = &Sources;
+  std::string Plain, Mapped;
+  llvm::raw_string_ostream PlainOS(Plain), MappedOS(Mapped);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, PlainOS, Options, nullptr, &Image));
+  CSourceMap Map;
+  Options.SourceMap = &Map;
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, MappedOS, Options, nullptr, &Image));
+  EXPECT_EQ(Plain, Mapped);
+  ASSERT_EQ(llvm::StringRef(Mapped).count("__atomic_compare_exchange_n("), 1u);
+  ASSERT_EQ(Mapped.find(".field_"), std::string::npos) << Mapped;
+  const auto Call = Mapped.find("__atomic_compare_exchange_n(");
+  const auto Begin = Mapped.rfind('\n', Call) + 1;
+  const auto End = Mapped.find('\n', Call);
+  for (va_t Address : {0x1010, 0x1014}) {
+    bool Anchored = false;
+    for (const auto &Anchor : Map.Anchors)
+      if (Anchor.Span.Begin < End && Anchor.Span.End > Begin)
+        for (const auto &Occ : Anchor.Occurrences)
+          Anchored |= Occ.Address == Address;
+    EXPECT_TRUE(Anchored) << llvm::utohexstr(Address) << ": " << Mapped;
   }
 }
 

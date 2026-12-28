@@ -57,6 +57,8 @@ add_neverd_component_library(NeverDBackendC
   LLVMC/LLVMCFuncWriter.cpp
   LLVMC/LLVMCMemoryUpdates.cpp
   LLVMC/LLVMCScalarRegions.cpp
+  LLVMC/LLVMCSourceRegions.cpp
+  LLVMC/LLVMCSourceReturnSwitch.cpp
   LLVMC/LLVMCScalarExpressions.cpp
   LLVMC/LLVMCStmtWriter.cpp
   LLVMC/LLVMCAnalysisDispatch.cpp
