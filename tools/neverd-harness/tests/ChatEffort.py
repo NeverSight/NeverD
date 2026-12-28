@@ -3896,11 +3896,14 @@ def check_comparison_inputs(cli):
 
 
 def self_test(cli, shard=None):
-    # A full local run keeps the original order. CTest gives each independent
-    # group a fresh loopback server and the same per-test deadline.
-    policy_checks = shard != "evidence"
-    if policy_checks:
+    # Preserve the two original selectors and the full run's order. CTest
+    # runs their four parts separately; CI checks each RUN appears once.
+    if shard in (None, "policy", "preflight"):
+        print("RUN effort.preflight", flush=True)
         check_comparison_inputs(cli)
+        if shard == "preflight":
+            return
+    policy_checks = shard in (None, "policy", "trials")
     model = dict(
         protocol="responses",
         url="https://api.morphllm.com",
@@ -3927,21 +3930,25 @@ def self_test(cli, shard=None):
                 level="medium",
             )
             if policy_checks:
+                print("RUN effort.trials", flush=True)
                 check_trial_guards(cli, model, server, policy["route"])
                 check_serial_reads(cli, model, server, policy["route"])
                 check_read_scope(cli, model, server, policy["route"])
                 check_lean_reads(cli, model, server, policy["route"])
-            if shard != "policy":
+            if shard in (None, "evidence", "claims"):
+                print("RUN effort.claims", flush=True)
                 check_read_review(cli, model, server, policy["route"])
                 check_local_reads(cli, model, server, policy["route"])
                 check_read_relations(cli, model, server, policy["route"])
                 check_read_conclusions(cli, model, server, policy["route"])
                 check_read_conclusions(cli, model, server, policy["route"], discourse=True)
+            if shard in (None, "evidence", "judge"):
+                print("RUN effort.judge", flush=True)
                 check_read_judge(cli, model, server, policy["route"], candidate_study=True,
                                  locator_study=True, choice_study=True, graph_study=True,
                                  binding_study=True, citation_study=True, role_study=True)
             if not policy_checks:
-                print("PASS: file evidence, review, conclusions and role checks")
+                print(f"PASS: {shard} checks")
                 return
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
@@ -4293,7 +4300,8 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--self-test", action="store_true")
     parser.add_argument(
-        "--shard", choices=("policy", "evidence"), help="Run part of the offline self-test"
+        "--shard", choices=("policy", "evidence", "preflight", "trials", "claims", "judge"),
+        help="Offline only: policy = preflight + trials; evidence = claims + judge",
     )
     action.add_argument("--live", choices=["morph"])
     parser.add_argument("--samples", type=Path)
