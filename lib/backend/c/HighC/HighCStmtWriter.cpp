@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../CLogicalCondition.h"
 #include "../COFFSEHStates.h"
 #include "../COFFSEHTransfer.h"
 #include "../render/X86/I386SegmentPair.h"
@@ -779,8 +780,8 @@ std::string HighCWriter::failClosedComment(llvm::StringRef Reason,
   return "/* " + Reason.str() + " at 0x" + llvm::utohexstr(Addr) + " */";
 }
 
-void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent) {
-  writeMappedStmt(Stmt, [&] { writeStmtImpl(Stmt, Indent); });
+void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent, va_t Next) {
+  writeMappedStmt(Stmt, [&] { writeStmtImpl(Stmt, Indent, Next); });
 }
 
 void HighCWriter::writeMappedStmt(const HighStmt &Stmt,
@@ -1189,10 +1190,10 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
     c_stub::endSEHTransfer(OS, Indent);
 }
 
-void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
+void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
-  if (!ItaniumInvokes.empty() && writeItaniumInvoke(Stmt, Indent))
+  if (!ItaniumInvokes.empty() && writeItaniumInvoke(Stmt, Indent, Next))
     return;
   // So does a call of a Go runtime entry, through its Go routine.
   if (GoLowered && writeGoStatement(Stmt, Indent))
@@ -2167,16 +2168,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     OS << callStatementText(*Stmt.CallExpr) << "\n";
     break;
 
-  case StmtKind::Return:
+  case StmtKind::Return: {
+    auto MissingLocal = [&](const MedVar &V) {
+      // A normal invoke result is a field of the call record, not an
+      // unassigned function local. Its substitution is scoped to this use.
+      if (V.Kind == MedVar::Temp && SubstitutedVarNames.count(V.Id))
+        return false;
+      return !Analysis.AssignedVars.count(varName(V)) &&
+             (V.Kind != MedVar::Param ||
+              (InEHClauseBody && !exceptionClausesUseFunctionFrame()));
+    };
     // A va_start forwarder ends its va_list before it returns, after the
     // returned value, which may read the list, is taken.
     if (currentVaStart()) {
-      const bool Unknown =
-          !Stmt.RetVal || Stmt.RetVal->Kind == ExprKind::Undef ||
-          (Stmt.RetVal->Kind == ExprKind::Var &&
-           !Analysis.AssignedVars.count(varName(Stmt.RetVal->Var)) &&
-           (Stmt.RetVal->Var.Kind != MedVar::Param ||
-            (InEHClauseBody && !exceptionClausesUseFunctionFrame())));
+      const bool Unknown = !Stmt.RetVal ||
+                           Stmt.RetVal->Kind == ExprKind::Undef ||
+                           (Stmt.RetVal->Kind == ExprKind::Var &&
+                            MissingLocal(Stmt.RetVal->Var));
       if (IndirectReturnName.empty() && !InferredVoid && !Unknown) {
         const std::string Value = formatReturnExpr(*Stmt.RetVal);
         if (Value.find("arguments") != std::string::npos) {
@@ -2208,9 +2216,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     if (!IndirectReturnName.empty() &&
         (InferredVoid || !Stmt.RetVal || Stmt.RetVal->Kind == ExprKind::Undef ||
          (Stmt.RetVal->Kind == ExprKind::Var &&
-          !Analysis.AssignedVars.count(varName(Stmt.RetVal->Var)) &&
-          (Stmt.RetVal->Var.Kind != MedVar::Param ||
-           (InEHClauseBody && !exceptionClausesUseFunctionFrame())))))
+          MissingLocal(Stmt.RetVal->Var))))
       OS << "return " << IndirectReturnName << ";\n";
     else if (InferredVoid) {
       // A function inferred `void` can return what a callee left in the
@@ -2234,9 +2240,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                (Stmt.RetVal->Kind == ExprKind::Var &&
                 !isPlatformRegisterEntry(*Stmt.RetVal) &&
                 !isCallerFrameEntry(*Stmt.RetVal) &&
-                !Analysis.AssignedVars.count(varName(Stmt.RetVal->Var)) &&
-                (Stmt.RetVal->Var.Kind != MedVar::Param ||
-                 (InEHClauseBody && !exceptionClausesUseFunctionFrame()))))
+                MissingLocal(Stmt.RetVal->Var)))
       OS << "__builtin_trap(); "
          << failClosedComment("no recovered result", Stmt.sourceAddress())
          << "\n";
@@ -2245,6 +2249,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     if (!IndirectReturnName.empty() && !InEHClauseBody && !InCxxCleanupBody)
       PrintedIndirectReturn = true;
     break;
+  }
 
   case StmtKind::If:
   case StmtKind::IfElse: {
@@ -2270,6 +2275,40 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
+    // Two small tests with the same bypass require just one level.
+    // The second operand remains short-circuited and owns its source span.
+    auto Simple = [](const ExprPtr &E) {
+      if (!E)
+        return false;
+      if (E->Kind == ExprKind::Var)
+        return true;
+      if (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT)
+        return E->Operands.size() == 1 && E->Operands[0] &&
+               E->Operands[0]->Kind == ExprKind::Var;
+      return E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
+             E->Operands[0] && E->Operands[1] &&
+             E->Operands[0]->Kind == ExprKind::Var &&
+             E->Operands[1]->Kind == ExprKind::Const;
+    };
+    if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
+      const HighStmt &Inner = Stmt.Body.front();
+      if (Inner.Kind == StmtKind::If && Simple(Inner.Cond) &&
+          !stmtHiddenFromC(Inner) && !stmtSuppressedAsDead(Inner) &&
+          !stmtsEffectivelyEmpty(Inner.Body)) {
+        OS << "if ("
+           << logicalConditionOperand(condStr(*Stmt.Cond), /*IsAnd=*/true)
+           << " && ";
+        writeMappedStmt(Inner, [&] {
+          OS << logicalConditionOperand(condStr(*Inner.Cond), /*IsAnd=*/true);
+        });
+        OS << ") {\n";
+        writeStmtsIsolated(Inner.Body, Indent + 1);
+        emitIndent(Indent);
+        OS << "}\n";
+        break;
+      }
+    }
+
     const auto *Then = &Stmt.Body;
     const auto *Other = HasElse ? &Stmt.ElseBody : nullptr;
     std::string Condition;
@@ -2594,13 +2633,28 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     OS << "/* Itanium try [0x" << llvm::utohexstr(Stmt.EHRange.Begin) << ", 0x"
        << llvm::utohexstr(Stmt.EHRange.End)
        << ") recovered from the call-site table */\n";
-    emitIndent(Indent);
-    OS << "{\n";
-    // A try body like any other: a trailing goto to what follows the region
-    // is left out, as goto-target collection leaves its label out.
-    writeTryBody(Stmt.Body, Indent + 1);
-    emitIndent(Indent);
-    OS << "}\n";
+    // A single bridged call already encloses its record in a scope.
+    // Keep the try's observation and its usual handling of trailing jumps.
+    const auto First = Stmt.Body.empty()
+                           ? ItaniumInvokes.end()
+                           : ItaniumInvokes.find(&Stmt.Body.front());
+    if (Stmt.Body.size() == 1 && First != ItaniumInvokes.end()) {
+      writeTryBody(Stmt.Body, Indent);
+    } else {
+      auto *Exit =
+          First == ItaniumInvokes.end() ? nullptr : First->second.NormalExit;
+      // Multiple failures can leave the existing scope without a chain
+      // of nested success arms, a copied cleanup or a state variable.
+      emitIndent(Indent);
+      OS << (Exit ? "do {\n" : "{\n");
+      writeTryBody(Stmt.Body, Indent + 1);
+      if (Exit) {
+        writeStmts(Exit->Statements, Indent + 1, Exit->End, Exit->Begin);
+        Exit->Printed = true;
+      }
+      emitIndent(Indent);
+      OS << (Exit ? "} while (0);\n" : "}\n");
+    }
     // Every clause of an Itanium region enters the same landing pad, which is
     // ordinary code in this function rather than a funclet.  Naming the pad is
     // therefore the whole of what a clause adds: the pad selects between the
@@ -2874,7 +2928,7 @@ bool HighCWriter::tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts,
 }
 
 void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                             size_t End) {
+                             size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
   if (End > Stmts.size())
     End = Stmts.size();
@@ -2925,8 +2979,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         return true;
     return false;
   };
-  size_t Start = 0;
-  if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+  size_t Start = First;
+  if (!First && (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
       Opts.Format == BinaryFormat::ELF && CurrentFunc &&
       &Stmts == &CurrentFunc->Body && End >= 2) {
     llvm::SmallVector<X86EntryWord, X86EntryWord::Registers> Words;
@@ -3483,7 +3537,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         Stmts[I + 1].Kind == StmtKind::Store &&
         !IsGotoTarget(Stmts[I + 1].Addr);
     const auto Before = Observe ? OS.tell() : 0;
-    writeStmt(S, Indent);
+    if (ItaniumInvokes.empty() || !CurrentFunc ||
+        &Stmts != &CurrentFunc->Body || !tryWriteItaniumExit(I, End, Indent))
+      writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);
     if (Reuse)
@@ -3531,13 +3587,13 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
 }
 
 void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,
-                                     int Indent, bool FreshEntry) {
+                                     int Indent, bool FreshEntry, size_t End) {
   const auto SavedPtrs = ReachingCatchPtrs;
   const auto SavedFields = ReachingCatchFields;
   const auto SavedProved = DeferredFlagsProvedOne;
   if (FreshEntry)
     DeferredFlagsProvedOne.clear();
-  writeStmts(Stmts, Indent);
+  writeStmts(Stmts, Indent, End);
   ReachingCatchPtrs = SavedPtrs;
   ReachingCatchFields = SavedFields;
   DeferredFlagsProvedOne = SavedProved;

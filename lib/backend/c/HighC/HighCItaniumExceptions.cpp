@@ -9,7 +9,7 @@
 /// chose. The C view states how it is entered: each call that may unwind into
 /// a landing pad calls through neverd_eh_invoke
 /// (resources/c-support/neverd_eh.h), whose frame takes the exception for that
-/// pad as __gxx_personality_v0 would, and a nonzero return jumps to the pad
+/// pad as __gxx_personality_v0 would, and a nonzero return reaches the pad
 /// with what it receives. A thunk written before the function makes the
 /// original call, as the function would print it, from the operands its
 /// argument record carries. LLVM C does the same on its source clone
@@ -24,7 +24,9 @@
 #include "neverd/libc/LibCUnwind.h"
 #include "neverd/loader/SymbolDecoration.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -520,7 +522,176 @@ void HighCWriter::writeBridgeThunks(const HighFunc &Func) {
   }
 }
 
-bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
+// A break must reach the actual pad, not another instance of its
+// address or the exit of a nested switch, loop or protected scope.
+void HighCWriter::collectItaniumLoopExits(
+    size_t Index, llvm::SmallVectorImpl<ItaniumInvoke *> &Calls) {
+  const auto Targets = tryLeaveTargets(CurrentFunc->Body, Index);
+  if (Targets.empty())
+    return;
+  auto Visit = [&](auto &&Self, const auto &Arm) -> void {
+    for (const auto &T : Arm) {
+      if (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse) {
+        Self(Self, T.Body);
+        Self(Self, T.ElseBody);
+      } else if (auto I = ItaniumInvokes.find(&T);
+                 I != ItaniumInvokes.end() &&
+                 llvm::is_contained(Targets, I->second.Landing) &&
+                 !MsvcInvokes.count(&T))
+        Calls.push_back(&I->second);
+    }
+  };
+  Visit(Visit, CurrentFunc->Body[Index].Body);
+}
+
+// Keep the original statements: their identities own their observations,
+// variable bindings and visibility decisions. Never move a pad into a
+// call record, or step across another possible entry.
+bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent) {
+  const auto &Body = CurrentFunc->Body;
+  const auto &S = Body[Index];
+  llvm::SmallVector<ItaniumInvoke *, 2> Calls;
+  auto WithExit = [&](ItaniumExit &Exit, auto Write) {
+    for (auto *I : Calls)
+      I->NormalExit = &Exit;
+    llvm::scope_exit Clear([&] {
+      for (auto *I : Calls)
+        I->NormalExit = nullptr;
+    });
+    Write();
+  };
+
+  if (S.Kind == StmtKind::While && End == Body.size()) {
+    collectItaniumLoopExits(Index, Calls);
+    if (Calls.empty())
+      return false;
+    ItaniumExit Exit{Body, 0, 0, /*UseBreak=*/true};
+    WithExit(Exit, [&] { writeStmt(S, Indent); });
+    return true;
+  }
+
+  auto SingleEntry = [&](const HighStmt &T) {
+    return !isLabelAddress(T.Addr) && !T.AbnormalExit && !T.LeavesTry;
+  };
+  auto Straight = [&](const HighStmt &T) {
+    return SingleEntry(T) &&
+           (T.Kind == StmtKind::Assign || T.Kind == StmtKind::Store ||
+            T.Kind == StmtKind::Call || T.Kind == StmtKind::Nop ||
+            T.Kind == StmtKind::Return ||
+            (T.Kind == StmtKind::Block && T.Body.empty()));
+  };
+  // A failed check can stop execution (for example a stack check).
+  // It must not bring another entry or an unwind edge into this arm.
+  auto StopCheck = [&](const HighStmt &T) {
+    return T.Kind == StmtKind::If && T.Cond && SingleEntry(T) &&
+           T.ElseBody.empty() && T.Body.size() == 1 &&
+           Straight(T.Body.front()) && isNoReturnCallStmt(T.Body.front()) &&
+           !ItaniumInvokes.count(&T.Body.front());
+  };
+  auto Ends = [&](const HighStmt &T) {
+    return T.Kind == StmtKind::Return || isNoReturnCallStmt(T);
+  };
+  const bool Try = S.Kind == StmtKind::ItaniumTry && !S.Body.empty();
+  const bool Guard = S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
+                     !S.AbnormalExit && !S.LeavesTry && !GoLowered &&
+                     !BitFieldStatements.count(&S);
+  size_t First = 0;
+  if (Guard) {
+    // The selected arm must have a single entry and a single bridge.
+    for (; First < S.Body.size(); ++First) {
+      const auto &T = S.Body[First];
+      if (StopCheck(T))
+        continue;
+      if (!Straight(T))
+        return false;
+      if (ItaniumInvokes.count(&T))
+        break;
+      if (Ends(T))
+        return false;
+    }
+    if (First == S.Body.size() || stmtHiddenFromC(S.Body[First]) ||
+        stmtSuppressedAsDead(S.Body[First]))
+      return false;
+  }
+  const auto *Call = Guard ? &S.Body[First] : Try ? &S.Body.front() : &S;
+  const auto It = ItaniumInvokes.find(Call);
+  if (It == ItaniumInvokes.end() || MsvcInvokes.count(Call))
+    return false;
+  const bool OnlyUnwind = Guard && First + 1 == S.Body.size() &&
+                          Call->Kind != StmtKind::Return &&
+                          isNoreturnCallExpr(*itaniumStatementCall(*Call));
+  if (!OnlyUnwind && Ends(*Call))
+    return false;
+  const va_t Landing = It->second.Landing;
+  if (!Landing || EmittedLabels.count(Landing))
+    return false;
+  Calls.push_back(&It->second);
+  if (Try && S.Body.size() > 1) {
+    // Reuse the existing try scope for several exits to the same pad.
+    for (const auto &T : llvm::drop_begin(S.Body)) {
+      if (!Straight(T) || Ends(T))
+        return false;
+      if (auto I = ItaniumInvokes.find(&T); I != ItaniumInvokes.end()) {
+        if (I->second.Landing != Landing || MsvcInvokes.count(&T))
+          return false;
+        Calls.push_back(&I->second);
+      }
+    }
+    if (Calls.size() == 1)
+      return false;
+  }
+  auto Terminal = [&](const auto &List, size_t From, size_t Limit) {
+    for (size_t J = From; J < Limit; ++J) {
+      const auto &T = List[J];
+      if (StopCheck(T))
+        continue;
+      if (!Straight(T) || ItaniumInvokes.count(&T))
+        break;
+      if (Ends(T)) {
+        if (T.CxxContinuationReturnTargets.empty() && !stmtHiddenFromC(T))
+          return J + 1;
+        break;
+      }
+    }
+    return size_t{0};
+  };
+  const size_t Pad = Terminal(Body, Index + 1, End);
+  if (!Pad || Pad >= End || Body[Pad].Addr != Landing)
+    return false;
+  if (Guard) {
+    // Return or resume first on a mismatch. It cannot reach the
+    // protected call, so none of its assignments reach that call.
+    if (!OnlyUnwind &&
+        Terminal(S.Body, First + 1, S.Body.size()) != S.Body.size())
+      return false;
+    writeMappedStmt(S, [&] {
+      emitIndent(Indent);
+      OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
+      llvm::SaveAndRestore Ptrs(ReachingCatchPtrs);
+      llvm::SaveAndRestore Fields(ReachingCatchFields);
+      llvm::SaveAndRestore Proved(DeferredFlagsProvedOne);
+      writeStmts(Body, Indent + 1, Pad, Index + 1);
+      emitIndent(Indent);
+      OS << "}\n";
+    });
+    ItaniumExit Exit{S.Body, First + 1, S.Body.size(), /*UseBreak=*/false};
+    WithExit(Exit, [&] {
+      writeStmtsIsolated(S.Body, Indent, /*FreshEntry=*/false, First + 1);
+    });
+    if (!Exit.Printed)
+      refuse("the guarded call did not emit its bridge");
+    Index = Pad - 1;
+    return true;
+  }
+  ItaniumExit Exit{Body, Index + 1, Pad, Calls.size() > 1};
+  WithExit(Exit, [&] { writeStmt(S, Indent); });
+  if (Exit.Printed)
+    Index = Pad - 1;
+  return true;
+}
+
+bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
+                                     va_t Next) {
   auto It = ItaniumInvokes.find(&Stmt);
   if (It == ItaniumInvokes.end())
     return false;
@@ -545,6 +716,25 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
                             Operand.Type);
   }
   OS << "};\n";
+  // A call that returns nothing still leaves its destination unknown, as
+  // the assignment printer says.
+  const HighExpr *Viewed = peelIntegerViewOps(&Made);
+  if (!Viewed || Viewed->Kind != ExprKind::Call)
+    Viewed = &Made;
+  const bool VoidDestination =
+      !Invoke.Result && Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
+      (knownVoidCall(Made) || knownVoidCall(*Viewed)) &&
+      !isNoreturnCallExpr(*Viewed) &&
+      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi);
+  // A destination nothing declares is not assigned: the call alone prints.
+  bool Copies = Invoke.Result != nullptr && Stmt.Kind == StmtKind::Assign;
+  if (Copies && Stmt.Dst &&
+      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
+    const std::string Dest = varName(Stmt.Dst->Var);
+    Copies = isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
+             DeclaredCNames.count(printedForwardedVar(Dest, 0));
+  }
+  bool NormalArm = false;
   if (MsvcInvokes.count(&Stmt)) {
     writeMsvcInvokeCall(Stmt, Invoke.Thunk, Indent + 1);
   } else {
@@ -553,16 +743,39 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
     emitIndent(Indent + 1);
     OS << "intptr_t neverd_eh_selector;\n";
     emitIndent(Indent + 1);
-    // A call an exception ends the program at enters no pad: the support
-    // routine returns 0 or does not return.
-    if (!Invoke.Landing) {
-      OS << "(void)neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
-         << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector);\n";
-    } else {
-      OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
-         << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
+    // A direct return must still run only after success. The pad stays
+    // outside the record's scope, available to every other incoming edge.
+    auto *Exit = Invoke.NormalExit;
+    const bool Leave = Exit && Exit->UseBreak;
+    if (Exit && !Leave) {
+      // An empty continuation belongs to a guarded non-returning call.
+      // The other arm already returned, so the pad now follows the call.
+      NormalArm = Exit->Begin != Exit->End;
+      if (!NormalArm)
+        Next = Invoke.Landing;
+      Exit->Printed = true;
+    }
+    const bool NextPad =
+        Invoke.Landing && Invoke.Landing == Next && !EmittedLabels.count(Next);
+    if (NextPad && (Copies || VoidDestination || Stmt.Kind == StmtKind::Return))
+      NormalArm = true;
+    const bool Capture = ItaniumException || ItaniumSelector;
+    // The bridge returns zero only if the thunk returns. For a
+    // non-returning callee the next pad can run only after capture.
+    const bool Direct =
+        !Invoke.Landing ||
+        (NextPad && !NormalArm && (!Capture || isNoreturnCallExpr(Made)));
+    const bool SuccessOnly = NormalArm && !Capture;
+    OS << (Direct        ? "(void)"
+           : SuccessOnly ? "if (!"
+                         : "if (")
+       << "neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
+       << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)"
+       << (Direct ? ";\n" : ") {\n");
+    if (Invoke.Landing && !SuccessOnly) {
+      const int Failure = Indent + (Direct ? 1 : 2);
       if (ItaniumException) {
-        emitIndent(Indent + 2);
+        emitIndent(Failure);
         // The exception's pointer converts to the variable's type as an
         // assignment converts it. The code may pass it on as a record's
         // `this` (an empty class's destructor at -O2 takes whatever X0
@@ -579,33 +792,25 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
         OS << "neverd_eh_exception;\n";
       }
       if (ItaniumSelector) {
-        emitIndent(Indent + 2);
+        emitIndent(Failure);
         OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
       }
-      emitIndent(Indent + 2);
-      OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
-      emitIndent(Indent + 1);
-      OS << "}\n";
+      if (!NextPad && !NormalArm) {
+        emitIndent(Failure);
+        if (Leave)
+          OS << "break;\n";
+        else
+          OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+      }
+      if (!Direct) {
+        emitIndent(Indent + 1);
+        OS << (NormalArm ? "} else {\n" : "}\n");
+      }
     }
   }
-  // A call that returns nothing still leaves its destination unknown, as
-  // the assignment printer says.
-  const HighExpr *Viewed = peelIntegerViewOps(&Made);
-  if (!Viewed || Viewed->Kind != ExprKind::Call)
-    Viewed = &Made;
-  if (!Invoke.Result && Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
-      (knownVoidCall(Made) || knownVoidCall(*Viewed)) &&
-      !isNoreturnCallExpr(*Viewed) &&
-      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi))
-    writeVoidCallDestination(Stmt, Indent + 1);
-  // A destination nothing declares is not assigned: the call alone prints.
-  bool Copies = Invoke.Result != nullptr && Stmt.Kind == StmtKind::Assign;
-  if (Copies && Stmt.Dst &&
-      (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
-    const std::string Dest = varName(Stmt.Dst->Var);
-    Copies = isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
-             DeclaredCNames.count(printedForwardedVar(Dest, 0));
-  }
+  const int Success = Indent + (NormalArm ? 2 : 1);
+  if (VoidDestination)
+    writeVoidCallDestination(Stmt, Success);
   if (Stmt.Kind == StmtKind::Return) {
     // The return, of the call's value when the call has one.
     HighStmt Copy = Stmt;
@@ -619,7 +824,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
       SubstitutedVarNames[Returned.Id] = "neverd_eh_call.result";
       Copy.RetVal = HighExpr::makeVar(Returned, Invoke.Result);
     }
-    writeStmt(Copy, Indent + 1);
+    writeStmt(Copy, Success);
   } else if (Copies) {
     // The result, assigned as the statement would assign the call's value.
     MedVar Returned;
@@ -630,7 +835,13 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
     llvm::scope_exit ForgetNames([this] { SubstitutedVarNames.clear(); });
     HighStmt Copy = Stmt;
     Copy.Val = HighExpr::makeVar(Returned, Invoke.Result);
-    writeStmt(Copy, Indent + 1);
+    writeStmt(Copy, Success);
+  }
+  if (NormalArm) {
+    if (auto *Exit = Invoke.NormalExit)
+      writeStmts(Exit->Statements, Success, Exit->End, Exit->Begin);
+    emitIndent(Indent + 1);
+    OS << "}\n";
   }
   emitIndent(Indent);
   OS << "}\n";

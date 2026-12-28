@@ -476,10 +476,10 @@ public:
   std::vector<size_t> unreadDeclaredParams(const HighFunc &Func) const;
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
-  void writeStmt(const HighStmt &Stmt, int Indent);
+  void writeStmt(const HighStmt &Stmt, int Indent, va_t Next = 0);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
-  void writeStmtImpl(const HighStmt &Stmt, int Indent);
+  void writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next);
   /// One `__try` statement with its `__except` or `__finally`.
   void writeSEHTry(const HighStmt &Stmt, int Indent);
   void writeCxxThrowExpr(const HighStmt &Stmt, const HighExpr &ThrowCall);
@@ -678,7 +678,7 @@ public:
   void writeItaniumPads(const HighFunc &Func);
   void writeBridgeThunks(const HighFunc &Func);
   /// \p Stmt's call through neverd_eh_invoke, when it is one of them.
-  bool writeItaniumInvoke(const HighStmt &Stmt, int Indent);
+  bool writeItaniumInvoke(const HighStmt &Stmt, int Indent, va_t Next);
   /// The call \p S makes as its value, read through an integer view or not.
   const HighExpr *itaniumStatementCall(const HighStmt &S) const;
   /// Whether \p E is a compiler builtin that names a part of the function's
@@ -697,6 +697,14 @@ public:
     bool Cleanup = false;
     std::vector<ItaniumClause> Clauses;
   };
+  // The normal path ends just before a pad, or a break already
+  // reaches it. Print the original statements, not copies of them.
+  struct ItaniumExit {
+    const std::vector<HighStmt> &Statements;
+    size_t Begin, End;
+    bool UseBreak;
+    bool Printed = false;
+  };
   struct ItaniumInvoke {
     std::string Thunk;
     std::string Pad;
@@ -712,6 +720,7 @@ public:
     std::vector<Operand> Operands;
     /// The type of the call's value its statement assigns, if it assigns it.
     TypeRef Result;
+    ItaniumExit *NormalExit = nullptr;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
   std::vector<ItaniumPad> ItaniumPads;
@@ -732,13 +741,17 @@ public:
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;
   void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                  size_t End = static_cast<size_t>(-1));
+                  size_t End = static_cast<size_t>(-1), size_t First = 0);
+  void collectItaniumLoopExits(size_t Index,
+                               llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
+  bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
   /// \p FreshEntry starts from no proved flag. A handler did not run the
   /// assignments of the protected body.
   void writeStmtsIsolated(const std::vector<HighStmt> &Stmts, int Indent,
-                          bool FreshEntry = false);
+                          bool FreshEntry = false,
+                          size_t End = static_cast<size_t>(-1));
   void writeTryBody(const std::vector<HighStmt> &Stmts, int Indent,
                     bool FreshEntry = false);
   /// Handler bodies printed outside writeStmtsIsolated. Facts from the

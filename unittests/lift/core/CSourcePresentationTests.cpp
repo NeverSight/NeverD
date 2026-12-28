@@ -963,6 +963,60 @@ TEST(CSourcePresentation, AHiddenChoiceStillSuppliesItsFrameAddress) {
   EXPECT_NE(Different.find("t12 ="), std::string::npos) << Different;
 }
 
+TEST(CSourcePresentation, PairedGuardsKeepBothTestsOnTheHeader) {
+  HighFunc F;
+  F.Name = "paired";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeVoid();
+  F.Params = {{"first", NdType::makeInt(8, false)},
+              {"second", NdType::makeInt(8, false)}};
+  HighStmt Outer, Inner, Call;
+  Outer.Kind = Inner.Kind = StmtKind::If;
+  Outer.Addr = 0x1004;
+  Inner.Addr = 0x1008;
+  Outer.Cond = flowWord(0, 8, true);
+  Inner.Cond = flowWord(1, 8, true);
+  Call.Kind = StmtKind::Call;
+  Call.Addr = 0x100c;
+  Call.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Inner.Body = {Call};
+  Outer.Body = {Inner};
+  F.Body = {Outer};
+  F.Body.emplace_back().Kind = StmtKind::Return;
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  const auto Text = Emit();
+  HighSourceMap Origins = {
+      observeHighStatement(F.Entry, {Inner.Addr, 0}, Inner)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  EXPECT_EQ(Text, Emit(&Map));
+  const auto Line = Text.find("if (first && second)");
+  ASSERT_NE(Line, std::string::npos) << Text;
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  EXPECT_EQ(Map.Anchors.front().Span.Begin, Text.find("second", Line));
+  ASSERT_EQ(Map.Anchors.front().Occurrences.size(), 1u);
+  EXPECT_EQ(Map.Anchors.front().Occurrences.front().Address, Inner.Addr);
+
+  // Both a real action and a jump into the second test require a new line.
+  F.Body.front().Body.insert(F.Body.front().Body.begin(), Call);
+  EXPECT_EQ(Emit().find(" && "), std::string::npos);
+  F.Body.front() = Outer;
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = Inner.Addr;
+  F.Body.insert(F.Body.begin(), Jump);
+  const auto Entered = Emit();
+  EXPECT_EQ(Entered.find(" && "), std::string::npos) << Entered;
+  EXPECT_NE(Entered.find("L_1008:"), std::string::npos) << Entered;
+}
+
 TEST(CSourcePresentation, ElseIfKeepsTheSecondTestOnItsOwnPath) {
   HighFunc F;
   F.Name = "decisions";
