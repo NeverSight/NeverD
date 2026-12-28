@@ -1614,6 +1614,36 @@ static bool resolverNumericOccurrenceExtensionMatches(
              : SameAllowedValue(Value, Extended, RequireExactAddressOwner);
 }
 
+/// Whether the low \p Size bytes of a constrained value compare with the low
+/// bytes of the constraint's number as the whole value does with all of it.
+static bool lowBytesKeepConstraint(const ResolverValueExpr &Constraint,
+                                   uint16_t Size) {
+  const uint64_t Number = Constraint.Constant;
+  const uint64_t Low = Number & resolverWidthMask(Size);
+  // No value up to such a bound has a bit above its low bytes.
+  if (Number == Low &&
+      (Constraint.ConstraintKind == ResolverConstraintKind::UnsignedLessThan ||
+       Constraint.ConstraintKind ==
+           ResolverConstraintKind::UnsignedLessOrEqual))
+    return true;
+  // An extension of the low bytes keeps their order (resolverExtend), so it
+  // stands for them where it also makes the number.
+  const ResolverValueExpr *Value = Constraint.Input.get();
+  while (Value && Value->K == ResolverValueExpr::Kind::Constraint)
+    Value = Value->Input.get();
+  if (!Value || !Value->Input || Value->Input->Size > Size ||
+      Size >= sizeof(uint64_t))
+    return false;
+  if (Value->K == ResolverValueExpr::Kind::ZeroExtend)
+    return Number == Low;
+  if (Value->K != ResolverValueExpr::Kind::SignExtend ||
+      Constraint.Size > sizeof(uint64_t))
+    return false;
+  const uint64_t Signed =
+      static_cast<uint64_t>(llvm::SignExtend64(Low, Size * 8));
+  return ((Signed ^ Number) & resolverWidthMask(Constraint.Size)) == 0;
+}
+
 static ResolverValue
 resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
               const std::function<bool(size_t)> &ConsumeWork = {},
@@ -1693,9 +1723,10 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
       ResolverValue Sliced = Slice(Node->Input, CurrentOffset, Depth + 1);
       if (!Sliced)
         return {};
-      // Equality implies equality of every slice. Neither inequality nor an
-      // unsigned range does: discarded high bits may change their truth.
-      if (Node->ConstraintKind != ResolverConstraintKind::Equal)
+      // Equality implies equality of every slice. Any other comparison holds
+      // for the low bytes only where those left out cannot change its truth.
+      if (Node->ConstraintKind != ResolverConstraintKind::Equal &&
+          (CurrentOffset != 0 || !lowBytesKeepConstraint(*Node, Size)))
         return remember(Node, CurrentOffset, std::move(Sliced));
       const uint64_t SlicedConstant =
           CurrentOffset >= sizeof(uint64_t)
@@ -1703,7 +1734,7 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
               : Node->Constant >> (unsigned(CurrentOffset) * 8u);
       return remember(Node, CurrentOffset,
                       budgetedResolverConstraint(Sliced, SlicedConstant,
-                                                 ResolverConstraintKind::Equal,
+                                                 Node->ConstraintKind,
                                                  consume));
     }
     if (Node->K == ResolverValueExpr::Kind::Merge) {
@@ -6559,6 +6590,14 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         Result.Value->Constant, Result.Value->Size,
         ConstantAddressProvenance::Scalar, InvalidVA, consumeEvidence));
   };
+  // Whether a value is a register at an entry of the graph, or a part of one.
+  auto isEntryRegister = [](const ResolverValue &Value) {
+    const ResolverValueExpr *Root = Value.get();
+    if (Root && Root->K == ResolverValueExpr::Kind::Slice)
+      Root = Root->Input.get();
+    return Root && Root->K == ResolverValueExpr::Kind::Root &&
+           Root->Root.starts_with("L:");
+  };
   std::function<bool(const ResolverValue &, const ResolverValue &, unsigned)>
       sameResolverValueForEdge = [&](const ResolverValue &A,
                                      const ResolverValue &B,
@@ -6591,8 +6630,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         A->Size == B->Size && !B->Inputs.empty() &&
         (B->Root.empty()
              ? A->K != ResolverValueExpr::Kind::Merge || !A->Root.empty()
-             : A->K == ResolverValueExpr::Kind::Root &&
-                   A->Root.starts_with("L:")))
+             : isEntryRegister(A)))
       return std::all_of(B->Inputs.begin(), B->Inputs.end(),
                          [&](const ResolverValue &Arm) {
                            return sameResolverValueForEdge(A, Arm, Depth + 1);
@@ -6845,6 +6883,17 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     return sameResolverValueForEdge(Named, Low, 0) ? EdgeLane{Carried}
                                                    : EdgeLane{};
   };
+  // Whether the value on an edge is the low bytes of the wider value a fact
+  // names. A number that fits those bytes is then the number they hold.
+  auto carriesLowBytes = [&](const ResolverValue &Named,
+                             const ResolverValue &Carried) {
+    if (Named->Size <= Carried->Size)
+      return false;
+    const ResolverValue Low =
+        resolverSlice(Named, 0, Carried->Size, consumeEvidence,
+                      &QueryResolverAnalysisIncomplete);
+    return Low && sameResolverValueForEdge(Low, Carried, 0);
+  };
   auto constrainedLane = [&](const ResolverValue &Constrained,
                              const EdgeLane &Lane,
                              uint16_t Size) -> ResolverResult {
@@ -7004,11 +7053,11 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       return Value;
     if (Constant->Size != Compared->Size)
       return Value;
-    const std::optional<EdgeLane> Lane =
+    std::optional<EdgeLane> Lane =
         namedEdgeLane(Compared, Value.Value, JoinedGuard);
     if (!Lane)
       return resolverInvalid();
-    if (!Lane->Value)
+    if (!Lane->Value && !JoinedGuard)
       return Value;
     ResolverConstraintKind Kind = ResolverConstraintKind::None;
     switch (Predicate->Opcode) {
@@ -7037,6 +7086,16 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     default:
       return Value;
     }
+    // An upper bound of a value also bounds its low bytes where it fits them.
+    if (!Lane->Value &&
+        (Kind == ResolverConstraintKind::Equal ||
+         Kind == ResolverConstraintKind::UnsignedLessThan ||
+         Kind == ResolverConstraintKind::UnsignedLessOrEqual) &&
+        Constant->Constant <= resolverWidthMask(Value.Value->Size) &&
+        carriesLowBytes(Compared, Value.Value))
+      Lane->Value = Value.Value;
+    if (!Lane->Value)
+      return Value;
     return constrainedLane(budgetedResolverConstraint(Lane->Value,
                                                       Constant->Constant, Kind,
                                                       consumeEvidence),
@@ -7106,15 +7165,10 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           namedEdgeLane(Named, Value.Value, /*MatchLowBytes=*/true);
       if (!Lane)
         return resolverInvalid();
-      // A number that fits a narrower view of the index is that view's too.
-      if (!Lane->Value && Named->Size > Value.Value->Size &&
-          Runs.back().second <= resolverWidthMask(Value.Value->Size)) {
-        const ResolverValue Low =
-            resolverSlice(Named, 0, Value.Value->Size, consumeEvidence,
-                          &QueryResolverAnalysisIncomplete);
-        if (Low && sameResolverValueForEdge(Low, Value.Value, 0))
-          Lane->Value = Value.Value;
-      }
+      if (!Lane->Value &&
+          Runs.back().second <= resolverWidthMask(Value.Value->Size) &&
+          carriesLowBytes(Named, Value.Value))
+        Lane->Value = Value.Value;
       if (Lane->Value) {
         std::vector<ResolverValue> Arms;
         for (const auto &[First, Last] : Runs) {
@@ -9901,8 +9955,20 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
                 : 0,
             V, Depth + 1));
       if (MeetsHere && V.isReg() && IsRootBlock[Block]) {
-        ResolverValue EntryRoot =
-            namedResolverRoot(V.Size, "L", {B.Start, V.Offset, V.Size});
+        // Reads of two widths at one entry are parts of one register. Name the
+        // whole register, so that a check of EDX bounds what a copy of RDX
+        // carries on.
+        const LaneView Lane = viewOf(V);
+        const bool Part = Lane.Valid && Lane.Size < Lane.ContainerSize &&
+                          Lane.ContainerSize <= sizeof(uint64_t);
+        const uint16_t RootSize = Part ? Lane.ContainerSize : V.Size;
+        ResolverValue EntryRoot = namedResolverRoot(
+            RootSize, "L",
+            {B.Start, Part ? Lane.Container : V.Offset, RootSize});
+        if (Part && EntryRoot)
+          EntryRoot =
+              resolverSlice(EntryRoot, Lane.Begin, V.Size, consumeEvidence,
+                            &QueryResolverAnalysisIncomplete);
         if (!EntryRoot || !consumeEvidence()) {
           Incoming.clear();
         } else {
