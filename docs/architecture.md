@@ -18316,8 +18316,8 @@ tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
 widths and floating formats. What a caller of the route states of a
 function's arguments and result it writes as stated (`StatedFunctions`,
-below). `lib/fast` owns everything after LowIR, and
-`include/neverd/fast/Limits.h` owns its bounds. Each worker holds a
+below). `lib/fast` owns the value model and printing;
+`include/neverd/fast/Limits.h` owns its route-specific bounds. Each worker holds a
 `ReadOnlyBytesScope` over records that all of them share
 (`ReadOnlyBytesIndex`), whatever the image's format and up to
 `kMaxSharedReadOnlyVectorFixups` relocations, so a read of a jump table's
@@ -18333,7 +18333,7 @@ it answers as the ordinary scan of every relocation does:
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first, and where the others are live is solved from the values themselves (`solveWideLiveness`). |
 | Structure | `FastStructure` | Loops and where each block is written. |
-| Text | `FastPrint` | Nested statements and expressions. |
+| Text | `FastPrint`, `FastPrintRegions` | Nested statements and expressions. |
 | Driver | `FastDecompile`, `FastSummary`, `FastKept`, `FastTextStore` | A walk of every function and two passes over them, with the facts, the walk and the evaluated body of each kept between them, and the finished texts until all are written. |
 
 For a whole-image read, the driver merges the sorted entries and unwind
@@ -18375,6 +18375,18 @@ function called is known for that: a compiler puts a function's data after
 such a call and nothing between. The path ends at the call, which the text
 marks `// does not return`; reading on took the data for instructions and
 left the function out when one of its words decoded as nothing.
+
+The dry print walk identifies internal labels. Where ordinary direct
+branches still need them, `FastPrintRegions` can ask the shared
+[source region planner](../include/neverd/ir/SourceRegions.h) for a layout.
+Fast still emits the register assignments, tests, return values and instruction
+anchors. A literal on a return edge can replace a register view only if it
+survives every mask, extension and low-byte selection unchanged. A pure
+decision tree over one unwritten argument can use the same interval proof
+as native C, including a select on the comparison from the actual preceding
+block. Computed jumps, external destinations, jump tables and exception
+entries keep their existing layout. This does not admit any previously
+omitted function.
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
@@ -24248,6 +24260,76 @@ chain.
 | `lift` | Binary -> LowIR -> MedIR -> LLVM IR | `.ll` |
 | `decompile --llvm` | Binary -> LowIR -> MedIR -> LLVM IR | LLVM-derived C |
 | `patch` | Binary -> LowIR -> MedIR -> LLVM IR -> codegen | Rewritten binary |
+
+Both native C routes can structure residual branches with the
+[source region planner](../include/neverd/ir/SourceRegions.h).
+HighIR supplies the final statement graph before source-flow predicate
+refinement. The LLVM image writer supplies blocks and edge-specific PHI
+transfers when the scalar writer cannot handle the function. The planner
+contracts single-entry regions without copying effects: retry transfers
+stay on their backedges, cases sharing a destination share its transfers,
+and crossing choices can save their decision before a common continuation.
+A second loop entrance can skip a prefix on the first iteration when all
+remaining internal edges form an acyclic body. One flag distinguishes the
+two starts, after the incoming copies; all retries use the normal start.
+If the head can skip an action on its way to a common latch, prefer to
+guard the action at the latch on a tie. Closing the short cycle back to
+the head first can make one loop look like two nested loops.
+A long guard chain can use early exits from one block. A nested switch
+still owns its own breaks. When cases retry the switch or share a private
+latch that returns to the switch, a retry can continue the enclosing loop
+without running the latch. Each case first publishes its own transfers.
+A chain ending at a plain HighIR return can instead return the current value
+at the first failed check. A short return can go on its incoming branches.
+This includes an inlined integer conversion or sum passed from a loop exit
+to a return PHI. If splitting obscures a shared join, the planner tries the
+unsplit return within the same work budget. A partial plan,
+ambiguous entry, unsupported exception scope or exhausted budget retains the
+original control flow, including necessary labels. An indirect transfer with
+no proven target remains a failure site.
+
+A frame description need not imply a handler. HighIR retains a complete
+DWARF or compact-unwind record classified by
+[isPlainSourceUnwind](../include/neverd/loader/SourceUnwind.h) and can
+structure its ordinary branches. A language table, unresolved frame or
+exception scope still prevents this last layout pass.
+
+In LLVM C, both region planners ask the PHI writer which transfers
+need assignments. After coalescing, the live transfers on a direct or
+split scalar edge can all be identities. Check the coalescer's groups,
+not printed names. When only one arm has work, use a single guard and
+the normal condition inverter. When a post-tested loop exits to its own
+return, publish the edge's copies before leaving the loop and print the
+return once.
+An unused missing-state marker is not an action to guard. Observing missing
+state still follows the value-availability rules.
+
+HighIR can remove a repeated guard only if it tests the same bits. Testing a
+low word for zero does not establish that the full register is zero, even
+when both views name the same SSA value or field load. A widening integer
+extension preserves a zero test, but may change a signed comparison.
+
+A final conditional break in an unconditional HighIR loop can become its
+trailing test only if no `continue` bypasses the test. For a strong exchange,
+testing the old word against the same unchanged expected value can use the
+success bit directly. LLVM C can write a sole adjacent success extraction as
+the result of the builtin; it still materializes the original pair if the old
+word is observed. Both forms preserve the ordering of success and failure.
+A zero test on one incoming path can use the merged value only when the
+other path proves its incoming value nonzero. Keep each continuation's
+PHI transfers on the arm that actually reaches it.
+
+Instruction navigation follows a moved test by its surviving predicate or
+the assignment that saves it. A post-tested loop's branch belongs on the
+trailing condition. When LLVM C combines a compare-exchange and its success
+extraction, the operation and its result name keep their own occurrences.
+
+A pure integer decision tree mixing branches, selects and switches can
+become one return switch. Each comparison partitions the selector's domain;
+the adapters must establish literal results over the entire domain and a
+common default outside isolated keys. This is source projection, not an
+LLVM optimization: it does not change the lifted module or the optional
+control-flow recovery pass.
 
 LLVMC normalizes ordinary vector memory accesses and lane operations on a
 private module clone. Packed vector casts use the source data layout both

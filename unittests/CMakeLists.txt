@@ -384,6 +384,12 @@ if(TARGET neverd AND Python3_EXECUTABLE)
       --neverd $<TARGET_FILE:neverd>)
   set_tests_properties(NeverDAArch64ShadowCallStack PROPERTIES
     TIMEOUT 120 LABELS "NeverDAArch64ShadowCallStack")
+  add_test(NAME NeverDAArch64SourceRegions
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_source_regions.py"
+      --neverd $<TARGET_FILE:neverd>)
+  set_tests_properties(NeverDAArch64SourceRegions PROPERTIES
+    TIMEOUT 120 LABELS "NeverDAArch64SourceRegions")
   add_test(NAME NeverDFunctionListingCLI
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/scripts/tests/test_function_listing_cli.py"

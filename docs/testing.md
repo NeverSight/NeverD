@@ -8421,9 +8421,10 @@ pointer-event checks. Keys enter
 through `QWindow` so forwarding to the focused widget cannot
 silently reset the sequence.
 
-`LibraryCodeViewTests` checks that generated frame and complete exception-detail
-folds preserve full-text copy and exact source-row navigation, keep cleanup
-statements visible, and leave warnings expanded. The workbench frame-record
+`LibraryCodeViewTests` checks that long local lists, generated frames and
+complete exception-detail folds preserve full-text copy and exact source-row
+navigation. Short lists, calls, labels, general initializers, cleanup statements
+and warnings stay visible. The workbench frame-record
 test exercises default folding, search expansion, refresh state and member
 navigation in both themes. Run it on Cocoa and offscreen; optional captures
 use `NEVERD_SHORTCUT_CAPTURES` with the existing fractional-scale runs.
@@ -16366,6 +16367,46 @@ remain nonnegative and the floating oracle stays finite.
 
 ## Structured C control and call checks
 
+Run the `NeverDHighControlFlowTests`, `NeverDLLVMCPhiTests` and
+`NeverDCSourcePresentationTests` labels together for native C structuring.
+`SourceRegions.*` compares block, decision and edge-transfer traces against
+direct CFG execution. `HighControlFlowSemantics` covers shared switch labels,
+non-byte decisions, Boolean return edges, a switch-local continuation that
+bypasses the trailing test, and unresolved or ambiguous transfers.
+Pair the same branch with a complete plain frame record and with a
+personality, a language table, an LSDA or an incomplete record: only the
+plain frame permits the rewrite. Check both directions of a loop branch
+whose bypass copies coalesce, and keep a real observer on the other path.
+Check a split bypass too: neither a dead PHI cycle nor an unused missing-state
+marker should produce an empty guard. In both projections, test a switch
+case that retries before a shared latch. The retry must skip the latch but
+keep its own assignments; a normal case must still reach the latch.
+When checking implied guards, test both orders of the low-word and full-width
+views, including a value with only bit 32 set. Check that the other arm is
+still reachable. Test both possible first iterations of a two-entry cycle,
+with values carried to the other half and to the exit.
+`LLVMCImageRegions.*` checks whole-module and selected-function output,
+then compares LLVM and C against independent result and call-order oracles
+at O0 and O2. Check both sides of the sign boundary and the maximum selector
+when folding return trees; a side effect or differing range defaults must
+prevent the value-only fold.
+`CSourcePresentation.AtomicRetryTestsOnlyTheOriginalExpectedWord` runs both
+outcomes of a strong exchange, distinguishes a test of the original expected
+word from a comparison with another value and checks the resulting memory.
+`HighIRSources.RetryBranchFollowsItsTrailingTest` and
+`CSourceAnchors.FoldedExchangeKeepsBothInstructionAnchors` check navigation
+at the bottom of a retry and on the combined assignment respectively.
+
+Use the same control-flow fixtures for HighC and LLVMC. The
+`NeverDAArch64SourceRegions` CLI test feeds both routes the same two-entry
+loop in both branch directions. Each output must contain both stores and a
+single loop, with no jumps or labels. Check unoptimized LLVMC as well.
+For a binary regression compare the function sets first, then count jumps
+per function in each route, including single-function output and the
+workbench's paged text. Count the emitted text, not the folded display.
+Check branch-specific assignments, effects and diagnostics independently
+of layout.
+
 `NeverDSourceCallIntegerViewTests` executes narrow integer call-result views
 through conditions, returns and full-width arithmetic. Header declarations,
 direct/indirect call lowering, expression carriers and local storage must agree
@@ -17460,6 +17501,15 @@ The genuine WDK `driver_kmdf_pnp.c` file modes cover filter-default, explicit en
 Legacy cancellation tests retain the API continuation across cancellation, nested cleanup and final destruction; Ex still returns cancellation without callback delivery for an already canceled request. `KernelFrameworkRequestAccessorTests.cpp` and `KernelRequestMDLTests.cpp` check shared 64-bit Information, completion-time length validation, originating queue/IRP identity, NULL WDF file handles, retained-handle getter results, buffered MDL caching and first-direction ByteCount, direct descriptor identity and deferred mapping, completion retirement and rejected WDM-completion bypass. Genuine control-fixture modes L, M, D and C exercise legacy cancellation, buffered MDL/information, direct READ/WRITE MDLs and accessors after completion in normal/active-CFG images.
 
 ## Fast decompile checks
+
+`FastAArch64.CrossedDecisionsKeepTheRegisterAndTheBranchLines` in
+`NeverDFastDecompileTests` checks the two assignments feeding a shared pair
+of branches, the common return and the instruction anchors in both the listing
+and the single-function view. Check that a narrowed constant that loses bits
+still passes through its conversion. For sparse results, vary the register
+being compared and put a store on the path: neither tree may be collapsed.
+Check omitted-function diagnostics separately; an omission is not a successful
+reduction of the jump count.
 
 `NeverDGuiController` clicks Fast on linked ARM64 ELF, Mach-O and PE
 fixtures using the real worker. It checks the resulting arithmetic and
