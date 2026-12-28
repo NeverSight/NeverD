@@ -2086,6 +2086,8 @@ std::string HighCWriter::renderUnaryOp(const HighExpr &E, int ParentPrec) {
   case NdOp::FLOAT_FLOAT2FLOAT:
     if (const auto Helper = x87HelperFor(E))
       return useX87Helper(*Helper) + "(" + exprStr(*E.Operands[0]) + ")";
+    if (const auto Literal = widenedConstantText(E))
+      return *Literal;
     return "(" + typeToC(E.Type) + ")" + exprStr(*E.Operands[0], 99);
   default:
     return "/* unary " + std::to_string(static_cast<int>(E.Op)) + " */ " +
@@ -6820,10 +6822,16 @@ HighCWriter::floatParameterBits(const HighExpr &E, const TypeRef &To) const {
          typeToC(NdType::makeInt(To->Size, false)) + ")" + Bits + ")";
 }
 
-std::optional<std::string>
-HighCWriter::floatConstantBitsText(const HighExpr &Bits,
-                                   const TypeRef &Float) const {
+std::optional<uint64_t>
+HighCWriter::floatConstantBits(const HighExpr &Bits,
+                               const TypeRef &Float) const {
   const HighExpr *Source = floatBitsSource(Bits, Float);
+  // Bits written as the number they stand for have the float's type already.
+  for (unsigned Step = 0; Source && Source->Kind == ExprKind::BitCast &&
+                          Source->Operands.size() == 1 &&
+                          Step < limits::kMaxIntegerViewUnwrapDepth;
+       ++Step)
+    Source = Source->Operands[0].get();
   if (!Source || !Source->Type || Source->Type->Size < Float->Size)
     return std::nullopt;
   std::optional<uint64_t> Value;
@@ -6835,12 +6843,42 @@ HighCWriter::floatConstantBitsText(const HighExpr &Bits,
            !Source->Operands.empty() && Source->Operands[0])
     if (const auto VA = constAddress(*Source->Operands[0]))
       Value = foldReadonlyScalar(*VA, Source->Type->Size);
-  if (!Value)
+  if (Value && Float->Size < 8)
+    *Value &= (uint64_t{1} << (Float->Size * 8)) - 1;
+  return Value;
+}
+
+std::optional<std::string>
+HighCWriter::floatConstantBitsText(const HighExpr &Bits,
+                                   const TypeRef &Float) const {
+  const auto Value = floatConstantBits(Bits, Float);
+  return Value ? floatConstantText(*Value, Float) : std::nullopt;
+}
+
+std::optional<std::string>
+HighCWriter::widenedConstantText(const HighExpr &Widening) const {
+  const TypeRef &To = Widening.Type;
+  const HighExpr &Narrow = *Widening.Operands[0];
+  if (!To || To->Kind != NdTypeKind::Float || To->Size != sizeof(double) ||
+      !Narrow.Type || Narrow.Type->Kind != NdTypeKind::Float ||
+      Narrow.Type->Size != sizeof(float))
     return std::nullopt;
-  return floatConstantText(
-      *Value & (Float->Size >= 8 ? ~uint64_t{0}
-                                 : (uint64_t{1} << (Float->Size * 8)) - 1),
-      Float);
+  const auto Bits = floatConstantBits(Narrow, Narrow.Type);
+  if (!Bits)
+    return std::nullopt;
+  llvm::APFloat Value(llvm::APFloat::IEEEsingle(), llvm::APInt(32, *Bits));
+  if (!Value.isFinite())
+    return std::nullopt;
+  const bool Whole = Value.isInteger();
+  bool Inexact = false;
+  Value.convert(llvm::APFloat::IEEEdouble(), llvm::APFloat::rmNearestTiesToEven,
+                &Inexact);
+  auto Text = floatConstantText(Value.bitcastToAPInt().getZExtValue(), To);
+  // A decimal the narrower format rounded, as 0.1f, says more than all the
+  // digits of what it rounded to.
+  return Whole || floatConstantText(*Bits, Narrow.Type) == *Text + "f"
+             ? Text
+             : std::nullopt;
 }
 
 std::optional<std::string>

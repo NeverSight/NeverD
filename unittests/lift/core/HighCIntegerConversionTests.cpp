@@ -510,6 +510,32 @@ int main(void) {
 )");
 }
 
+TEST(HighCIntegerConversion, AWidenedConstantIsTheNumberItHolds) {
+  // A single constant a double takes: one its literal gives exactly, whole
+  // ones, which its own literal may give fewer digits of than they have, and
+  // one it rounded, whose own literal says what was meant.
+  const struct {
+    uint32_t Bits;
+    const char *Text;
+  } Cases[] = {{0x40200000, "return 2.5;"},
+               {0xc0a00000, "return -5.0;"},
+               {0x59800004, "return 4503601774854144.0;"},
+               {0x3dcccccd, "return (double)0.1f;"}};
+  for (const auto &Case : Cases) {
+    const auto Narrow =
+        HighExpr::makeBitCast(constant(Case.Bits, 4), NdType::makeFloat(4));
+    const std::string Source = emit(function(
+        "widened", NdType::makeFloat(8),
+        {result(typed(HighExpr::makeUnary(NdOp::FLOAT_FLOAT2FLOAT, Narrow),
+                      NdType::makeFloat(8)))}));
+    EXPECT_NE(Source.find(Case.Text), std::string::npos) << Source;
+    compileAndRun(Source +
+                  "int main(void) {\n  return widened(0) != "
+                  "(double)__builtin_bit_cast(float, " +
+                  std::to_string(Case.Bits) + "u);\n}\n");
+  }
+}
+
 TEST(HighCIntegerConversion, RecoveredFloatingCallOverridesUnplacedDebug) {
   const TypeRef Bits = integer(4, false), Float = NdType::makeFloat(4);
   auto Parameter = local(0, Bits);

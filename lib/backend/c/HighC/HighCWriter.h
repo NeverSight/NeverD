@@ -1526,14 +1526,21 @@ public:
   /// otherwise.
   std::optional<std::string> floatParameterBits(const HighExpr &E,
                                                 const TypeRef &To) const;
-  /// The \p Float literal whose bits \p Bits are (floatBitsSource): a
-  /// constant, or one read from constant data; else nullopt.
+  /// The bits of the \p Float that \p Bits are (floatBitsSource): a constant,
+  /// or one read from constant data; else nullopt.
+  std::optional<uint64_t> floatConstantBits(const HighExpr &Bits,
+                                            const TypeRef &Float) const;
+  /// The \p Float literal whose bits \p Bits are (floatConstantBits).
   std::optional<std::string> floatConstantBitsText(const HighExpr &Bits,
                                                    const TypeRef &Float) const;
   /// The number whose bits the constant \p Value moves into \p Object, a
   /// floating object as wide.
   std::optional<std::string> storedNumber(const HighExpr &Value,
                                           const TypeRef &Object) const;
+  /// The double a constant of single precision is widened to, where the
+  /// literal says it as well: `(double)2.5f` is `2.5`.
+  std::optional<std::string>
+  widenedConstantText(const HighExpr &Widening) const;
   /// \p Arg passed to a parameter of floating type \p Expected, when its
   /// integer bits carry the value.
   std::optional<std::string> floatArgumentText(const HighExpr &Arg,
