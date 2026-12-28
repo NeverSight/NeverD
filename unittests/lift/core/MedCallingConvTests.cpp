@@ -13016,6 +13016,35 @@ TEST(CallRegisterEffects, AVectorRegisterTheBodyReadsIsAParameter) {
   }
 }
 
+TEST(CallRegisterEffects, AReturnedParameterIsAsWideAsCallersPassIt) {
+  // `movaps xmm0, xmm1; ret` hands back a whole register.  What callers take
+  // the function to read of it, where another return shows a scalar, is the
+  // parameter's type.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const NdVar Xmm0 = NdVar::reg(x86reg::VectorBase, 16);
+  const NdVar Xmm1 = NdVar::reg(x86reg::VectorBase + 64, 16);
+  LowFunc Low = makeOneBlockLow(0x1000, "second", [&](auto Push) {
+    Push(NdOp::COPY, Xmm0, {Xmm1});
+    Push(NdOp::RETURN, NdVar(), {NdVar::reg(x86reg::RAX, 8)});
+  });
+  std::map<va_t, GPRReadWidths> Reads;
+  for (const uint8_t Listed : {4, 8, 16}) {
+    SCOPED_TRACE(unsigned(Listed));
+    Reads[0x1000][kX64VectorFamilyBase + 1] = Listed;
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Img);
+    Converter.setCallEntryReadGPRs(&Reads);
+    const MedFunc Func = Converter.convert(Low, Img.Arch, Img.Format);
+    ASSERT_FALSE(Func.Params.empty());
+    EXPECT_EQ(Func.Params.back().RegOff, x86reg::VectorBase + 64);
+    const auto Scalar = Func.FPParamScalarBytes.find(x86reg::VectorBase + 64);
+    EXPECT_EQ(Scalar == Func.FPParamScalarBytes.end() ? 0 : Scalar->second,
+              Listed == 16 ? 0 : Listed);
+  }
+}
+
 TEST(GuardedZeroSelect, ANonzeroSourceDecidesTheBsrSelect) {
   // `test rdi, rdi; je zero; bsr r8, rdi`: on the path where RDI is nonzero,
   // the select bsr lifts to never keeps the old R8.

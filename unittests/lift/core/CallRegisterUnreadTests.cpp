@@ -949,4 +949,94 @@ TEST(CallRegisterUnread, ASavedVectorArgumentIsRead) {
         << K;
 }
 
+TEST(CallRegisterUnread, AResultCopiedBeforeABranchIsReadFromItsRegister) {
+  // `movaps xmm0, xmm1; cmp ecx, 4; jge done; cvtsd2ss xmm0, xmm2; done: ret`
+  // returns its second argument on one way: nothing but the return reads the
+  // copy, and callers passed zero for the argument.  The float beside it says
+  // how much of the argument the result is.  A copy that every way overwrites
+  // or that only calls follow is no result, and neither is one in XMM1.
+  constexpr va_t Function = 0x1000, Callee = 0x2000;
+  constexpr unsigned Result = kX64VectorFamilyBase, Argument = Result + 2;
+  constexpr uint8_t All = kX64VectorFamilyBytes;
+  const auto Bit = [](unsigned Family) { return GPRFamilyMask{1} << Family; };
+  const auto Copies = [&](unsigned Into) {
+    RegisterStep Step;
+    Step.VectorCopy = {static_cast<uint8_t>(Into),
+                       static_cast<uint8_t>(Argument)};
+    Step.Kills = Bit(Into);
+    return Step;
+  };
+  const auto Converts = [&](uint8_t Bytes) {
+    RegisterStep Step;
+    Step.LowWrites[Result] = Bytes;
+    return Step;
+  };
+  RegisterStep Overwrites, ReadsFloat, Calls, Imports, Leaves;
+  Overwrites.Kills = Bit(Result);
+  ReadsFloat.Reads[Result] = 4;
+  Calls.Callee = Callee;
+  Imports.UnknownCall = true;
+  Leaves.Callee = Callee;
+  Leaves.TailCallee = true;
+  // The ways from the entry block join in the last one, or each returns.
+  using Steps = std::vector<RegisterStep>;
+  struct Case {
+    const char *What;
+    Steps Entry, OneWay, OtherWay;
+    bool Joins;
+    uint8_t Read;
+  };
+  const Steps Copy = {Copies(Result)};
+  const Case Cases[] = {
+      {"returned both ways", Copy, {}, {}, true, All},
+      {"beside a float", Copy, {Converts(4)}, {}, true, 4},
+      {"beside a double", Copy, {Converts(8)}, {}, true, 8},
+      {"beside a float over another value",
+       Copy,
+       {Overwrites, Converts(4)},
+       {},
+       true,
+       4},
+      {"beside a value", Copy, {Overwrites}, {}, true, All},
+      {"beside a float a call follows",
+       Copy,
+       {Converts(4), Calls},
+       {},
+       true,
+       All},
+      {"beside a float another value follows",
+       Copy,
+       {Converts(4), Overwrites},
+       {},
+       true,
+       All},
+      {"returned at once beside a float", {}, {Converts(4)}, Copy, false, 4},
+      {"returned at once beside a value", {}, {Overwrites}, Copy, false, All},
+      {"half of a pair beside a float",
+       {},
+       {Converts(4)},
+       {Copies(Result), Copies(Result + 1)},
+       false,
+       All},
+      {"read as a float", Copy, {ReadsFloat}, {}, true, 4},
+      {"overwritten both ways", Copy, {Converts(4)}, {Overwrites}, true, 0},
+      {"called both ways", Copy, {Calls}, {Imports}, true, 0},
+      {"left for another function", Copy, {Leaves}, {Leaves}, false, 0},
+      {"a copy for no result", {Copies(Result + 1)}, {}, {}, true, 0},
+  };
+  const auto Nothing = body({RegisterStep{}});
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.What);
+    LocalRegisterEffect Effect;
+    const std::vector<size_t> Then =
+        C.Joins ? std::vector<size_t>{3} : std::vector<size_t>{};
+    Effect.Blocks = {
+        {C.Entry, {1, 2}}, {C.OneWay, Then}, {C.OtherWay, Then}, {{}, {}}};
+    const auto Summaries = solveCallRegisterEffects(
+        LocalRegisterEffectRefs{{Function, &Effect}, {Callee, &Nothing}},
+        Bit(Result) | Bit(Result + 1), Bit(Argument));
+    EXPECT_EQ(Summaries.EntryReads.at(Function)[Argument], C.Read);
+  }
+}
+
 } // namespace

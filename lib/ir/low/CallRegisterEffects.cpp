@@ -1958,6 +1958,19 @@ bool isPlainStep(const RegisterStep &Step) {
          !Step.FixedArguments && !Step.FixedTailCall &&
          !Step.CpuidIgnoresSubleaf && Step.SlotRead < 0;
 }
+
+/// Whether \p Step enters code of its own.  A call writes its result after
+/// its callee has read what it was entered with.
+bool entersCallee(const RegisterStep &Step) {
+  return Step.FixedArguments || Step.UnknownTailCall || Step.UnknownCall ||
+         Step.Callee != InvalidVA;
+}
+
+/// Whether \p Step writes XMM0, or part of it.
+bool writesVectorResult(const RegisterStep &Step) {
+  return ((Step.Kills >> kX64VectorFamilyBase) & 1) ||
+         Step.LowWrites[kX64VectorFamilyBase];
+}
 } // namespace
 
 /// Join each run of plain steps into one step with the same effect on the
@@ -1975,9 +1988,15 @@ bool isPlainStep(const RegisterStep &Step) {
 void joinPlainSteps(LocalRegisterEffect &Effect) {
   for (RegisterBlock &Block : Effect.Blocks) {
     std::vector<RegisterStep> &Steps = Block.Steps;
+    // The write that leaves XMM0 as the block ends keeps its own width, which
+    // is the result's (returnedScalarBytes).
+    size_t Result = Steps.size();
+    while (Result-- > 0 && !writesVectorResult(Steps[Result]))
+      ;
     size_t Kept = 0;
     for (size_t I = 0; I < Steps.size(); ++I) {
-      if (Kept && isPlainStep(Steps[Kept - 1]) && isPlainStep(Steps[I])) {
+      if (Kept && I != Result && isPlainStep(Steps[Kept - 1]) &&
+          isPlainStep(Steps[I])) {
         RegisterStep &First = Steps[Kept - 1];
         const RegisterStep &Second = Steps[I];
         for (size_t Family = 0; Family < First.Reads.size(); ++Family) {
@@ -2871,6 +2890,43 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
 } // namespace
 
 namespace {
+/// The width of the scalar \p F returns in XMM0: that of the scalar writes
+/// that reach a return, where all agree, or 0. `cvtsd2ss xmm0, xmm2; ret` on
+/// one way makes `movaps xmm0, xmm1; ret` on another return a float too.
+static uint8_t returnedScalarBytes(const LocalRegisterEffect &F) {
+  // Whether what a block enters with in XMM0 reaches a return.
+  std::vector<bool> Returned(F.Blocks.size());
+  uint8_t Width = 0;
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (size_t B = F.Blocks.size(); B-- > 0;) {
+      const RegisterBlock &Block = F.Blocks[B];
+      bool Reaches =
+          Block.Succs.empty() || llvm::any_of(Block.Succs, [&](size_t S) {
+            return S < Returned.size() && Returned[S];
+          });
+      for (auto It = Block.Steps.rbegin(); Reaches && It != Block.Steps.rend();
+           ++It) {
+        if (It->Exits || entersCallee(*It))
+          Reaches = false;
+        if (!Reaches || !writesVectorResult(*It))
+          continue;
+        Reaches = false;
+        const uint8_t Written = It->LowWrites[kX64VectorFamilyBase];
+        if (((It->Kills >> kX64VectorFamilyBase) & 1) ||
+            (Written != sizeof(float) && Written != sizeof(double)))
+          continue;
+        if (Width && Width != Written)
+          return 0;
+        Width = Written;
+      }
+      if (Reaches && !Returned[B])
+        Returned[B] = Changed = true;
+    }
+  }
+  return Width;
+}
+
 /// Bytes of each family live on entry to \p F, given the current callee
 /// summaries.  A call to one of \p VectorArgumentCallees reads the vector
 /// registers its AL counts.
@@ -2942,12 +2998,14 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               const std::set<va_t> &VariadicImports) {
   const GPRFamilyMask VolatileFamilies =
       F.CallClobbers.value_or(ConventionVolatile);
-  // The low bytes of each family that are live, and the vector families a
+  // The low bytes of each family that are live, the vector families a
   // bitwise operation reads whole unless the function wrote their low lane
-  // (RegisterStep::Bitwise).
+  // (RegisterStep::Bitwise), and whether a return hands XMM0 back as it is
+  // here.
   struct LiveFamilies {
     GPRReadWidths Widths{};
     GPRFamilyMask Whole = 0;
+    bool ReturnsVector = false;
     bool operator==(const LiveFamilies &) const = default;
   };
   auto Clear = [](LiveFamilies &Live, GPRFamilyMask Mask) {
@@ -2957,6 +3015,8 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
     Live.Whole &= ~Mask;
   };
   auto EndLives = [&](LiveFamilies &Live, const RegisterStep &Step) {
+    if (writesVectorResult(Step))
+      Live.ReturnsVector = false;
     Clear(Live, Step.Kills);
     for (size_t I = 0; I < Live.Widths.size(); ++I) {
       if (Step.LowWrites[I] && Live.Widths[I] <= Step.LowWrites[I])
@@ -2964,6 +3024,15 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       if (Step.LowWrites[I] >= sizeof(float))
         Live.Whole &= ~(GPRFamilyMask(1) << I);
     }
+  };
+  // How much of a register a return reads whose value nothing else does.
+  std::optional<uint8_t> KnownResultBytes;
+  auto ResultBytes = [&] {
+    if (!KnownResultBytes) {
+      const uint8_t Scalar = returnedScalarBytes(F);
+      KnownResultBytes = Scalar ? Scalar : kX64VectorFamilyBytes;
+    }
+    return *KnownResultBytes;
   };
   auto Transfer = [&](const RegisterBlock &Block, LiveFamilies State) {
     GPRReadWidths &Live = State.Widths;
@@ -2984,10 +3053,12 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       // entered with: the write ends no read of the callee's.  Go passes its
       // first argument in the register it returns its first result in, so a
       // function that passes RAX on as it came reads it.
-      const bool CallsFirst = Step.FixedArguments || Step.UnknownTailCall ||
-                              Step.UnknownCall || Step.Callee != InvalidVA;
-      if (CallsFirst)
+      const bool CallsFirst = entersCallee(Step);
+      if (CallsFirst) {
         EndLives(State, Step);
+        // What a return hands back after a call is the callee's.
+        State.ReturnsVector = false;
+      }
       if (Step.FixedArguments) {
         // A call with fixed arguments reads exactly those; a tail call
         // passes nothing else on.
@@ -3031,9 +3102,15 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       }
       // The bytes of the copy, or of the bitwise result, that later reads
       // need, before the step's write ends their life.
-      const uint8_t Copied = Step.VectorCopy ? Live[Step.VectorCopy->first]
-                             : Step.Bitwise  ? Live[Step.Bitwise->Output]
-                                             : 0;
+      uint8_t Copied = Step.VectorCopy ? Live[Step.VectorCopy->first]
+                       : Step.Bitwise  ? Live[Step.Bitwise->Output]
+                                       : 0;
+      // A copy into XMM0 that nothing else reads and a later block returns is
+      // the result there: `movaps xmm0, xmm1; cmp ecx, 4; jge done; ...;
+      // done: ret`.
+      if (!Copied && State.ReturnsVector && Step.VectorCopy &&
+          Step.VectorCopy->first == kX64VectorFamilyBase)
+        Copied = ResultBytes();
       const bool CopiedWhole =
           Step.VectorCopy && ((State.Whole >> Step.VectorCopy->first) & 1);
       if (!CallsFirst)
@@ -3078,9 +3155,17 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
         if (S < LiveIn.size()) {
           joinReads(LiveOut.Widths, LiveIn[S].Widths);
           LiveOut.Whole |= LiveIn[S].Whole;
+          LiveOut.ReturnsVector |= LiveIn[S].ReturnsVector;
         }
-      if (F.Blocks[B].Succs.empty())
+      if (F.Blocks[B].Succs.empty()) {
         LiveOut.Widths = returnedVectorCopies(F.Blocks[B]);
+        LiveOut.ReturnsVector = true;
+        // The second half of a pair is as wide as the first, whatever a
+        // scalar beside it is.
+        if (LiveOut.Widths[kX64VectorFamilyBase] &&
+            !LiveOut.Widths[kX64VectorFamilyBase + 1])
+          LiveOut.Widths[kX64VectorFamilyBase] = ResultBytes();
+      }
       const LiveFamilies In = Transfer(F.Blocks[B], LiveOut);
       if (!(In == LiveIn[B])) {
         LiveIn[B] = In;

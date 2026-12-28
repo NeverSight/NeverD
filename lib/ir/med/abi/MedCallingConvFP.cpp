@@ -30,14 +30,15 @@ void detectFPParams(
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat,
     llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact,
-    llvm::ArrayRef<uint64_t> Unread);
+    llvm::function_ref<std::optional<uint8_t>(uint64_t)> ListedBytes);
 
 void detectFPParams(
     MedFunc &Func, const MedBlock &Entry, const TargetRegInfo &TRI,
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat) {
   detectFPParams(Func, Entry, TRI, RegVarMap, TargetArch, TargetFormat, {},
-                 /*Exact=*/false, /*Unread=*/{});
+                 /*Exact=*/false,
+                 /*ListedBytes=*/[](uint64_t) { return std::nullopt; });
 }
 
 void detectFPParams(
@@ -45,7 +46,7 @@ void detectFPParams(
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat,
     llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact,
-    llvm::ArrayRef<uint64_t> Unread) {
+    llvm::function_ref<std::optional<uint8_t>(uint64_t)> ListedBytes) {
   // FP/vector arguments arrive in a dedicated vector register class under
   // clang's -O2 conventions: x86-64 XMM0-7, AArch64 V0-7, ARM VFP D0-7 — all
   // observed as live-in self-copies.  A function that takes its arguments in
@@ -756,6 +757,18 @@ void detectFPParams(
     return Width;
   };
 
+  // What the function's callers take it to read of the register \p Op names
+  // decides where the body alone cannot: `return x` hands back all of XMM0,
+  // of which a float is the first four bytes.
+  auto ScalarBytes = [&](const MedOp &Op) -> uint16_t {
+    if (const uint16_t Read = scalarLaneBytes(Op.Output))
+      return Read;
+    const std::optional<uint8_t> Listed = ListedBytes(Op.Output.RegOff);
+    return Listed && (*Listed == sizeof(float) || *Listed == sizeof(double))
+               ? *Listed
+               : 0;
+  };
+
   std::set<uint64_t> AlreadyParam;
   for (const auto &P : Func.Params)
     AlreadyParam.insert(P.RegOff);
@@ -792,7 +805,7 @@ void detectFPParams(
       Param.TheArch = TargetArch;
       FPParams.push_back(Param);
       AlreadyParam.insert(ROff);
-      if (const uint16_t Scalar = scalarLaneBytes(Op.Output))
+      if (const uint16_t Scalar = ScalarBytes(Op))
         Func.FPParamScalarBytes[ROff] = Scalar;
     }
   };
@@ -811,14 +824,15 @@ void detectFPParams(
     // the argument slots; each still carries a scalar or a vector.
     if (AlreadyParam.count(ROff)) {
       if (!Func.FPParamScalarBytes.count(ROff))
-        if (const uint16_t Scalar = scalarLaneBytes(Op.Output))
+        if (const uint16_t Scalar = ScalarBytes(Op))
           Func.FPParamScalarBytes[ROff] = Scalar;
       continue;
     }
     // Skip a scratch vector register whose incoming value is never read.  A
-    // call that passes on one of \p Unread reads nothing of it either.
+    // call that passes on one the function is listed to read nothing of
+    // reads nothing of it either.
     if (!liveInValueUsed(Op.Output,
-                         /*CalleesRead=*/!llvm::is_contained(Unread, ROff))) {
+                         /*CalleesRead=*/ListedBytes(ROff).value_or(1) != 0)) {
       if (Exact)
         Unused.push_back(&Op);
       continue;
