@@ -16,7 +16,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from check_docs_i18n import LOCALES
-from check_gui_i18n import messages, validate_entries
+from check_gui_i18n import extract_messages, messages, validate_entries
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 AGENT = REPOSITORY / "tools" / "neverd-harness"
@@ -87,24 +87,21 @@ def check(name, directory, stem, sources, lupdate, errors):
             # guiText() reuses an existing desktop message at runtime. Ask Qt
             # to extract its actual context and source, including split strings.
             aliases = ["-tr-function-alias", "translate+=guiText"] if directory == HARNESS_TUI / "i18n" else []
-            result = subprocess.run([lupdate, *sources(), *aliases, "-no-obsolete", "-source-language", "en",
-                                     "-ts", str(catalog)], capture_output=True, text=True, timeout=120)
-            if result.returncode:
-                errors.append(f"{name}: lupdate failed: {result.stderr}")
-            else:
-                try:
-                    _, extracted = messages(catalog)
-                    found = set(extracted)
-                    if aliases:
-                        _, desktop = messages(AGENT / "i18n/neverd-harness_en.ts")
-                        found -= set(desktop) - set(reference)
-                except (OSError, ET.ParseError, ValueError) as error:
-                    errors.append(f"{name}: {error}")
-                    return len(reference)
-                if found != set(reference):
-                    errors.append(f"{name}: English catalog is stale: missing "
-                                  f"{sorted(found - set(reference))!r}; obsolete "
-                                  f"{sorted(set(reference) - found)!r}")
+            try:
+                _, extracted = extract_messages(
+                    [lupdate, *sources(), *aliases, "-no-obsolete", "-source-language", "en", "-ts", str(catalog)],
+                    catalog, 120)
+                found = set(extracted)
+                if aliases:
+                    _, desktop = messages(AGENT / "i18n/neverd-harness_en.ts")
+                    found -= set(desktop) - set(reference)
+            except (OSError, ET.ParseError, ValueError, subprocess.TimeoutExpired) as error:
+                errors.append(f"{name}: {error}")
+                return len(reference)
+            if found != set(reference):
+                errors.append(f"{name}: English catalog is stale: missing "
+                              f"{sorted(found - set(reference))!r}; obsolete "
+                              f"{sorted(set(reference) - found)!r}")
     return len(reference)
 
 
