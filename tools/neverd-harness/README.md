@@ -2504,10 +2504,10 @@ explicit nonempty label, the same selected object and version, a direct
 signal or the same latest successful project text read (path **and** bytes).
 The last match exposes only a flag. A card can include a temporary peer and
 run ID, mode, label, phase, activity category, object ID and digest, and
-result references. It does not forward titles, prompts, drafts, command
-arguments or other chats' transcripts. The projection is live request
-data, not a saved message, instruction, approval or memory. The usual
-request audit applies, and a model can quote what it sees in its reply.
+result references. It does not forward titles, prompts, drafts, image
+attachments, command arguments or other chats' transcripts. The projection
+is live request data, not a saved message, instruction, approval or memory.
+The usual request audit applies, and a model can quote what it sees in its reply.
 
 * `list_peer_work` requests a page on the next model step. Use the returned
   `next` peer as `after` to continue. The saved tool result is just a refresh

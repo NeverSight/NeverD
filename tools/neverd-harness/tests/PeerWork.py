@@ -1,5 +1,7 @@
 """Two independent main chats in one real workspace, no live model or secrets."""
 
+from base64 import b64encode
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -9,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ChatReplay as replay
 import ChatStudies as studies
 import expert_batch
+from ImageInput import png
 
 
 class HeldReply(list):
@@ -142,6 +145,43 @@ def protocol_cards():
             body = json.dumps(req["input" if protocol == "responses" else "messages"])
             assert "D71D" not in body
             assert body.index(label) < body.index(question)
+
+
+def image_cards():
+    # The same shared label must not make either chat's image a peer resource.
+    for protocol in ("chat-completions", "responses", "messages"):
+        plan = [replay.protocol_reply(protocol, "Seen.") for _ in range(3)]
+        with replay.case(
+            f"peer_images_{protocol}", plan, protocol=protocol, model="test-vision"
+        ) as c:
+            project = c.state["activeId"]
+            label = "diagram-review-185A"
+            images = [png(19), png(207)]
+            for index, image in enumerate(images):
+                if index:
+                    assert c.invoke("createSession", project)
+                assert join(c, topic=label)
+                session = c.state["activeProject"]["sessionId"]
+                assert c.invoke(
+                    "attachImage",
+                    project,
+                    session,
+                    False,
+                    f"private-{index}.png",
+                    b64encode(image).decode(),
+                )
+                c.ask("")
+            assert c.invoke("selectSession", project, "")
+            c.ask("Check my original diagram again.")
+            for step, request in enumerate(c.requests):
+                own = step % 2
+                body = json.dumps(request)
+                assert body.count(b64encode(images[own]).decode()) == 1
+                assert b64encode(images[1 - own]).decode() not in body
+                assert sha256(images[1 - own]).hexdigest() not in body
+                assert f"private-{1 - own}.png" not in body
+                if step:
+                    assert label in body
 
 
 def queued():
@@ -449,6 +489,7 @@ def batch():
 def check():
     live_peers()
     protocol_cards()
+    image_cards()
     queued()
     compaction()
     memory()
