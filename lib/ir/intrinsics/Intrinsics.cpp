@@ -12,7 +12,9 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
+#include "neverd/support/ConstantNames.h"
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
@@ -22,6 +24,21 @@ namespace neverd {
 namespace {
 
 constexpr size_t kCount = static_cast<size_t>(Intrinsic::_Count);
+
+/// A name for each intrinsic, null where it has none, for the compiler alone:
+/// a program finds them as text (ConstantTexts).
+using NameRows = std::array<const char *, kCount>;
+
+constexpr std::string_view textOfRow(const char *Name) {
+  return Name ? std::string_view(Name) : std::string_view();
+}
+
+/// The name \p Texts has for \p Id, or null.
+template <typename Texts> const char *nameIn(const Texts &, Intrinsic Id) {
+  const auto Row = static_cast<size_t>(Id);
+  return Row >= kCount || Texts::at(Row).empty() ? nullptr
+                                                 : Texts::cString(Row);
+}
 
 } // anonymous namespace
 
@@ -50,7 +67,7 @@ const char *intrinsicName(Intrinsic Id) {
 namespace {
 
 struct CNameTable {
-  const char *names[kCount] = {};
+  NameRows names = {};
   size_t Duplicate = kCount;
 
   constexpr CNameTable() {
@@ -119,15 +136,18 @@ struct CNameTable {
   }
 };
 
-constexpr CNameTable kCNames;
-static_assert(kCNames.Duplicate == kCount, "duplicate intrinsic ID in C names");
+constexpr NameRows kCNameRows = CNameTable().names;
+static_assert(CNameTable().Duplicate == kCount,
+              "duplicate intrinsic ID in C names");
+constexpr auto kCNames =
+    constantTexts<kCNameRows>([](const char *Name) { return textOfRow(Name); });
 
 } // anonymous namespace
 
 namespace {
 
 struct AsmTable {
-  const char *names[kCount] = {};
+  NameRows names = {};
 
   constexpr AsmTable() {
     auto A = [this](Intrinsic Id, const char *N) {
@@ -140,24 +160,18 @@ struct AsmTable {
   }
 };
 
-constexpr AsmTable kAsm;
+constexpr NameRows kAsmRows = AsmTable().names;
+constexpr auto kAsm =
+    constantTexts<kAsmRows>([](const char *Name) { return textOfRow(Name); });
 
 } // anonymous namespace
 
-const char *intrinsicAsmMnemonic(Intrinsic Id) {
-  auto Idx = static_cast<size_t>(Id);
-  if (Idx >= kCount)
-    return nullptr;
-  return kAsm.names[Idx];
-}
+const char *intrinsicAsmMnemonic(Intrinsic Id) { return nameIn(kAsm, Id); }
 
 const char *intrinsicCName(Intrinsic Id, std::optional<uint64_t> Operand) {
   if (Id == Intrinsic::Brk && isAArch64ResumableBreakCode(Operand))
     return isAArch64DebugBreakCode(Operand) ? "__builtin_debugtrap" : nullptr;
-  auto Idx = static_cast<size_t>(Id);
-  if (Idx >= kCount)
-    return nullptr;
-  return kCNames.names[Idx];
+  return nameIn(kCNames, Id);
 }
 
 bool isUnconditionalTrapIntrinsic(Intrinsic Id,
@@ -190,16 +204,21 @@ static_assert([] {
   return true;
 }());
 
+constexpr auto kLlvmNames =
+    constantNames<kLlvmCNames>([](const LlvmCNameEntry &Entry) {
+      return std::string_view(Entry.LlvmName);
+    });
+constexpr auto kCNamesOfLlvm = constantTexts<kLlvmCNames>(
+    [](const LlvmCNameEntry &Entry) { return std::string_view(Entry.CName); });
+
 } // anonymous namespace
 
 const char *llvmIntrinsicToCName(const char *LLVMName) {
   if (!LLVMName ||
       std::strncmp(LLVMName, LlvmPrefix.data(), LlvmPrefix.size()) != 0)
     return nullptr;
-  for (auto &E : kLlvmCNames)
-    if (std::strcmp(E.LlvmName, LLVMName) == 0)
-      return E.CName;
-  return nullptr;
+  const size_t Row = kLlvmNames.find(LLVMName);
+  return Row == kLlvmNames.size() ? nullptr : kCNamesOfLlvm.cString(Row);
 }
 
 namespace {
