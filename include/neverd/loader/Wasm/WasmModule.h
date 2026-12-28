@@ -217,6 +217,22 @@ struct Module {
   const TableType *table(uint32_t Index) const;
 };
 
+/// One imported i32 global whose value is known to the caller.
+struct GlobalBinding {
+  uint32_t Index;
+  uint32_t Value;
+};
+
+/// The initial position of an active segment, if statically known.
+std::optional<uint32_t> elementBase(const ConstantExpr &Offset,
+                                    std::optional<GlobalBinding> Binding);
+
+/// Resolve an initial table slot. A later segment takes precedence; a dynamic
+/// write that may cover the slot makes it unknown, never a nearby function.
+llvm::Expected<uint32_t>
+initialTableFunction(const Module &M, uint32_t Table, uint32_t Slot,
+                     std::optional<GlobalBinding> Binding = std::nullopt);
+
 /// The module \p Bytes hold. Fails clearly for any other file, another
 /// version, a malformed section or a proposal the reader does not read
 /// (garbage-collected and exception types, tables with an initializer).

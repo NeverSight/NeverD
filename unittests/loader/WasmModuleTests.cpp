@@ -66,6 +66,44 @@ std::string failure(const Bytes &Module) {
   return Parsed ? std::string() : llvm::toString(Parsed.takeError());
 }
 
+TEST(WasmModule, InitialTableSlotTracksTheLastActiveWrite) {
+  auto Parsed = parseModule(sample());
+  ASSERT_TRUE(bool(Parsed)) << llvm::toString(Parsed.takeError());
+  auto &M = *Parsed;
+  auto Fail = [&](unsigned Slot) {
+    auto Result = initialTableFunction(M, 0, Slot);
+    EXPECT_FALSE(bool(Result));
+    return llvm::toString(Result.takeError());
+  };
+  EXPECT_NE(Fail(0).find("out of bounds"), std::string::npos);
+  M.Tables[0].Size.Min = 4;
+  M.Tables[0].Size.Max = 4;
+  auto F = initialTableFunction(M, 0, 1);
+  ASSERT_TRUE(bool(F)) << llvm::toString(F.takeError());
+  EXPECT_EQ(*F, 1u);
+  EXPECT_NE(Fail(0).find("uninitialized"), std::string::npos);
+  auto Dynamic = M.Elements.front();
+  Dynamic.Offset.What = ConstantExpr::Kind::Global;
+  Dynamic.Offset.Value = 2;
+  Dynamic.Offset.Addend = 1;
+  Dynamic.Functions = {2};
+  M.Elements.push_back(Dynamic);
+  EXPECT_NE(Fail(1).find("unresolved"), std::string::npos);
+  auto Bound = initialTableFunction(M, 0, 1, GlobalBinding{2, 0});
+  ASSERT_TRUE(bool(Bound)) << llvm::toString(Bound.takeError());
+  EXPECT_EQ(*Bound, 2u);
+  M.Elements.push_back(M.Elements.front());
+  M.Elements.back().Functions = {std::nullopt};
+  EXPECT_NE(Fail(1).find("null"), std::string::npos);
+  M.Elements.back().Placement = ElementSegment::Mode::Passive;
+  EXPECT_NE(Fail(1).find("unresolved"), std::string::npos);
+  M.Elements.pop_back();
+  M.Elements.back().Table = 1;
+  auto Original = initialTableFunction(M, 0, 1);
+  ASSERT_TRUE(bool(Original)) << llvm::toString(Original.takeError());
+  EXPECT_EQ(*Original, 1u);
+}
+
 TEST(WasmModule, ReadsEverySectionOfAModule) {
   const Bytes Module = sample();
   auto Parsed = parseModule(Module);

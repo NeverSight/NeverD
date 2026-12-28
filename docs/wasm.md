@@ -78,6 +78,15 @@ The readers refuse the following, with a message:
 - Function bodies that use SIMD, atomics, exception handling, tail calls,
   typed function references, reference or table instructions.
 
+## Initial function table slots
+
+The module reader's `initialTableFunction` returns a function index for an
+initial funcref table slot. Active segments apply in module order. An
+unresolved offset that might cover the slot, a null reference or a missing
+target yields a diagnostic. A caller can supply a known imported i32 global
+for the base of a segment. This describes initialization only. An indirect
+call still reads the runtime table and checks its signature.
+
 ## How the C reads
 
 Functions take the names the module gives them, in this order:
