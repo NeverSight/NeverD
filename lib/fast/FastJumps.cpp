@@ -254,6 +254,8 @@ private:
   /// entries that say so are those from the first one on.
   bool holdsFunctions(const JumpTableShape &Shape, uint64_t First,
                       std::optional<uint64_t> Last, bool Checked);
+  /// The listed function whose address the slot at \p Slot holds for good.
+  std::optional<va_t> functionHeldAt(va_t Slot) const;
   /// Whether a pointer this function loads may name a place in it other than
   /// its entry.
   bool mayLeadBack();
@@ -1395,6 +1397,18 @@ std::optional<uint64_t> Resolver::destinationOf(const JumpTableShape &Shape,
   return Slot;
 }
 
+std::optional<va_t> Resolver::functionHeldAt(va_t Slot) const {
+  std::optional<uint64_t> Held = readImmutableImageCodePointer(Image, Slot);
+  // The loader's reader takes no ELF image.
+  if (!Held)
+    Held = settledAddress(Image, Names.RelocatedAt, Names.RelativeAt, Slot,
+                          Registers.AddressBytes);
+  if (!Held)
+    return std::nullopt;
+  const va_t Entry = *Held & ~Registers.JumpClears;
+  return Names.Functions.count(Entry) ? std::optional(Entry) : std::nullopt;
+}
+
 bool Resolver::mayLeadBack() {
   if (!LeadsBack) {
     llvm::SmallVector<va_t, 32> Reached;
@@ -1560,9 +1574,8 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block) {
       if (!Slot || Names.importAt(*Slot) ||
           !Image.readOnlyAfterRelocations(*Slot, Registers.AddressBytes))
         continue;
-      const std::optional<va_t> Fixed =
-          readImmutableImageCodePointer(Image, *Slot);
-      if (!Fixed || *Fixed == FunctionEntry || !Names.Functions.count(*Fixed))
+      const std::optional<va_t> Fixed = functionHeldAt(*Slot);
+      if (!Fixed || *Fixed == FunctionEntry)
         return false;
       continue;
     }
@@ -2172,9 +2185,8 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     }
     if (!Names.importAt(S.Target) &&
         Image.readOnlyAfterRelocations(S.Target, Registers.AddressBytes)) {
-      const std::optional<va_t> Fixed =
-          readImmutableImageCodePointer(Image, S.Target);
-      if (!Fixed || *Fixed == FunctionEntry || !Names.Functions.count(*Fixed)) {
+      const std::optional<va_t> Fixed = functionHeldAt(S.Target);
+      if (!Fixed || *Fixed == FunctionEntry) {
         // Preserve the indirection as written. An unknown data slot is
         // neither a local case nor evidence of a tail-call convention.
         if (const Section *Slot =

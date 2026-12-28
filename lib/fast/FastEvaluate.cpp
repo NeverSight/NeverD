@@ -399,6 +399,20 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
                              ImportSlots->ImportStubs.end(), Address));
 }
 
+std::optional<va_t> BlockEvaluator::functionHeldAt(va_t Slot) const {
+  if (!FixedImage || !ImportSlots || ImportSlots->importAt(Slot))
+    return std::nullopt;
+  const std::optional<uint64_t> Held =
+      settledAddress(*FixedImage, ImportSlots->RelocatedAt,
+                     ImportSlots->RelativeAt, Slot, Registers.AddressBytes);
+  if (!Held)
+    return std::nullopt;
+  const va_t Entry = *Held & ~Registers.JumpClears;
+  return isAddressKey(Entry) && ImportSlots->Functions.count(Entry)
+             ? std::optional(Entry)
+             : std::nullopt;
+}
+
 uint8_t BlockEvaluator::resultBytesRead(unsigned Bytes) const {
   if (Bytes > sizeof(int32_t) && Registers.widensResults())
     return 0;
@@ -3046,6 +3060,20 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             Values.node(Target).Size == Registers.AddressBytes &&
             isAddressKey(Values.constantBits(Target) & ~Registers.JumpClears))
           Named = Values.constantBits(Target) & ~Registers.JumpClears;
+      // Or what a slot at a constant address holds for good: a pointer to a
+      // function that the image may know by that pointer alone.
+      if (Op.Opcode != NdOp::CALL && !Named) {
+        if (Destination == NoValue) {
+          Named = functionHeldAt(Op.Inputs[0].Offset);
+        } else {
+          const ValueNode &Read =
+              Values.node(jumpTarget(Values, Registers, Destination));
+          if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
+              Read.Size == Registers.AddressBytes)
+            if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A))
+              Named = functionHeldAt(*Slot);
+        }
+      }
       // A call of linkage code that goes on through a slot at a register
       // of this function's is a call through that slot, where the register
       // holds a constant there and the slot is an import's.

@@ -928,6 +928,9 @@ private:
   FormatCache Formats;
   /// Whether \p Address starts a function other than the one evaluated.
   bool startsAnother(va_t Address) const;
+  /// The listed function whose address the slot at \p Slot, which no import
+  /// has, holds once the image is loaded and ever after.
+  std::optional<va_t> functionHeldAt(va_t Slot) const;
   /// By cell: its argument position plus one, or zero.
   std::vector<uint8_t> ArgumentPosition;
   /// By cell: its place among the result cells as ResultUses numbers them,

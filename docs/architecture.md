@@ -19268,7 +19268,10 @@ nonreturning call or an x87 result still triggers the usual propagation.
 
 The loader reads entries of 32-bit PE jump tables through
 `readImmutablePE32JumpTableTarget`, which proves the relocation and the
-bytes it names. A jump through a fixed, readable data slot can still
+bytes it names. Where no import has a slot and nothing writes it once the
+image is loaded, a transfer through it goes to the listed function whose
+address it holds (`functionHeldAt`). A jump through a fixed, readable data
+slot can still
 appear as a runtime transfer when the image cannot prove its destination.
 The listing preserves the indirection and supplies no call signature.
 Every return must find the stack pointer at its entry

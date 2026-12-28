@@ -10001,7 +10001,10 @@ TEST(FastDecompile, SeesAnOverlapAcrossTheEntryStackPointer) {
   EXPECT_NE(Text.find("return return_address;"), std::string::npos) << Text;
 }
 
-std::string decompileBoundSlot() {
+/// BoundSlotCode, where \p Record starts the slot, in memory of \p Flags, at
+/// \p Held.
+std::string decompileSlot(RelocationEntry Record, va_t Held = 0x401000,
+                          SegmentFlags Flags = SegmentFlags::Readable) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
@@ -10011,9 +10014,19 @@ std::string decompileBoundSlot() {
   fasttest::mapBytes(Image, ".text", 0x401000,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(BoundSlotCode), std::end(BoundSlotCode));
-  constexpr uint8_t Slot[] = {0x00, 0x10, 0x40, 0, 0, 0, 0, 0};
-  fasttest::mapBytes(Image, ".got", 0x402000, SegmentFlags::Readable,
-                     std::begin(Slot), std::end(Slot));
+  uint8_t Slot[8];
+  llvm::support::endian::write64le(Slot, Held);
+  fasttest::mapBytes(Image, ".got", 0x402000, Flags, std::begin(Slot),
+                     std::end(Slot));
+  Record.Address = 0x402000;
+  Image.Relocations.push_back(std::move(Record));
+  return fasttest::decompile(Image, {{0x401000, "own"},
+                                     {0x401010, "listed"},
+                                     {0x401030, "tail"},
+                                     {0x401040, "pointer"}});
+}
+
+std::string decompileBoundSlot() {
   ELFRelocationSymbol Own;
   Own.SectionIndex = 1;
   Own.Binding = llvm::ELF::STB_GLOBAL;
@@ -10021,17 +10034,12 @@ std::string decompileBoundSlot() {
   Own.Value = 0x401000;
   Own.Name = "own";
   RelocationEntry Binding;
-  Binding.Address = 0x402000;
   Binding.Type = llvm::ELF::R_X86_64_GLOB_DAT;
   Binding.HasExplicitAddend = true;
   Binding.SymbolName = "own";
   Binding.ELF = ELFRelocationProvenance{};
   Binding.ELF->Symbol = Own;
-  Image.Relocations.push_back(Binding);
-  return fasttest::decompile(Image, {{0x401000, "own"},
-                                     {0x401010, "listed"},
-                                     {0x401030, "tail"},
-                                     {0x401040, "pointer"}});
+  return decompileSlot(std::move(Binding));
 }
 
 // A jump or a load through the slot is of own by its name: another module
@@ -10049,6 +10057,35 @@ TEST(FastDecompile, CallsThroughASlotBoundToAnOwnFunctionByItsName) {
   EXPECT_NE(functionText(Text, "pointer").find("return &own;"),
             std::string::npos)
       << Text;
+}
+
+// A slot whose record names no symbol holds the image's own address, for good
+// where nothing may write it later. A jump through it goes to the function
+// listed there, though nothing else of the image may name that. A slot the
+// program can change, or one that holds the address of no function, says no
+// such thing.
+TEST(FastDecompile, JumpsThroughASlotToTheFunctionItHoldsForGood) {
+  RelocationEntry Relative;
+  Relative.Type = llvm::ELF::R_X86_64_RELATIVE;
+  Relative.HasExplicitAddend = true;
+  Relative.Addend = 0x401000;
+  const std::string Text = decompileSlot(Relative);
+  EXPECT_NE(Text.find("4 functions, 0 left out"), std::string::npos) << Text;
+  for (const char *Name : {"listed", "tail"})
+    EXPECT_NE(functionText(Text, Name).find("return own(rdi);"),
+              std::string::npos)
+        << Text;
+
+  const std::string Writable = decompileSlot(
+      Relative, 0x401000, SegmentFlags::Readable | SegmentFlags::Writable);
+  EXPECT_NE(functionText(Writable, "listed").find("return (*g_402000)("),
+            std::string::npos)
+      << Writable;
+
+  Relative.Addend = 0x401002;
+  const std::string Inside = decompileSlot(Relative, 0x401002);
+  EXPECT_NE(Inside.find("4 functions, 2 left out"), std::string::npos)
+      << Inside;
 }
 
 // A function that keeps the callback it is passed in rbx across a loop and
