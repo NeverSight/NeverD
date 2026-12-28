@@ -3112,7 +3112,11 @@ struct CFGBuilder::ResolverGraphCache {
           !accountValueVector(Bytes, Query.AuthenticatedFrameStoreWriters,
                               Capacity) ||
           !accountValueVector(Bytes, Query.AuthenticatedFrameMemcpyWriters,
-                              Capacity))
+                              Capacity) ||
+          !accountValueVector(Bytes, Query.TableEdges, Capacity) ||
+          !llvm::all_of(Query.TableEdges, [&](const JumpTableEdgeFact &Fact) {
+            return accountValueVector(Bytes, Fact.Entries, Capacity);
+          }))
         return std::nullopt;
     return Bytes;
   }
@@ -6494,6 +6498,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   std::optional<bool> MemoTaintMode;
   bool ResolvingTaint = false;
   std::optional<ResolverPredicateMode> MemoEdgeConstraintMode;
+  const std::vector<JumpTableEdgeFact> *MemoTableEdges = nullptr;
   // These relations find the one constant themselves. Every other relation
   // compares with alternatives the query names.
   auto discoversConstant = [](JumpTableValueRelation Relation) {
@@ -6806,6 +6811,50 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     return Constant;
   };
 
+  // The part of the value on an edge that a fact about the edge names: all of
+  // it, what it zero-extends, or its low bytes where the others are zero. A
+  // fact that names nothing in the value leaves the lane empty, and one whose
+  // comparison did not finish gives no lane.
+  struct EdgeLane {
+    ResolverValue Value;
+    bool ZeroExtended = false;
+  };
+  auto namedEdgeLane = [&](const ResolverValue &Named,
+                           const ResolverValue &Carried,
+                           bool MatchLowBytes) -> std::optional<EdgeLane> {
+    if (Named->Size == Carried->Size &&
+        sameResolverValueForEdge(Named, Carried, 0))
+      return EdgeLane{Carried};
+    // The branch checks the narrow register before its architectural zero
+    // extension. Constrain that exact lane, then re-extend it for the use.
+    if (Carried->K == ResolverValueExpr::Kind::ZeroExtend && Carried->Input &&
+        Named->Size == Carried->Input->Size &&
+        sameResolverValueForEdge(Named, Carried->Input, 0))
+      return EdgeLane{Carried->Input, /*ZeroExtended=*/true};
+    if (!MatchLowBytes || Named->Size >= Carried->Size ||
+        !hasZeroUpperBytes(Carried, Named->Size))
+      return EdgeLane{};
+    const ResolverValue Low =
+        resolverSlice(Carried, 0, Named->Size, consumeEvidence,
+                      &QueryResolverAnalysisIncomplete);
+    if (!Low)
+      return std::nullopt;
+    // The low lane identifies the compared value, and every incoming arm has
+    // zero high bytes. Apply an unsigned constraint to the original wide graph
+    // so none of its existing path predicates are discarded.
+    return sameResolverValueForEdge(Named, Low, 0) ? EdgeLane{Carried}
+                                                   : EdgeLane{};
+  };
+  auto constrainedLane = [&](const ResolverValue &Constrained,
+                             const EdgeLane &Lane,
+                             uint16_t Size) -> ResolverResult {
+    ResolverValue Result = Constrained;
+    if (Lane.ZeroExtended && Result)
+      Result = resolverExtend(Result, Size, /*Signed=*/false, consumeEvidence,
+                              &QueryResolverAnalysisIncomplete);
+    return Result ? resolverValue(std::move(Result)) : resolverInvalid();
+  };
+
   std::function<ResolverResult(ResolverResult, ResolverResult, bool, unsigned)>
       constrainPredicate;
   constrainPredicate = [&](ResolverResult Value, ResolverResult Condition,
@@ -6953,38 +7002,14 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     if (!Compared || !Constant ||
         Constant->Provenance != ConstantAddressProvenance::Scalar)
       return Value;
-    ResolverValue MatchedValue = Value.Value;
-    bool Reextend = false;
-    if (Compared->Size == Value.Value->Size &&
-        Constant->Size == Value.Value->Size &&
-        sameResolverValueForEdge(Compared, Value.Value, 0)) {
-      // Exact-width comparison of the full incoming value.
-    } else if (Value.Value->K == ResolverValueExpr::Kind::ZeroExtend &&
-               Value.Value->Input &&
-               Compared->Size == Value.Value->Input->Size &&
-               Constant->Size == Value.Value->Input->Size &&
-               sameResolverValueForEdge(Compared, Value.Value->Input, 0)) {
-      // The branch checks the narrow register before its architectural zero
-      // extension. Constrain that exact lane, then re-extend it for the use.
-      MatchedValue = Value.Value->Input;
-      Reextend = true;
-    } else if (JoinedGuard && Compared->Size < Value.Value->Size &&
-               Constant->Size == Compared->Size) {
-      if (!hasZeroUpperBytes(Value.Value, Compared->Size))
-        return Value;
-      const ResolverValue Low =
-          resolverSlice(Value.Value, 0, Compared->Size, consumeEvidence,
-                        &QueryResolverAnalysisIncomplete);
-      if (!Low)
-        return resolverInvalid();
-      if (!sameResolverValueForEdge(Compared, Low, 0))
-        return Value;
-      // The low lane identifies the compared value, and every incoming arm
-      // has zero high bytes. Apply the unsigned constraint to the original
-      // wide graph so none of its existing path predicates are discarded.
-    } else {
+    if (Constant->Size != Compared->Size)
       return Value;
-    }
+    const std::optional<EdgeLane> Lane =
+        namedEdgeLane(Compared, Value.Value, JoinedGuard);
+    if (!Lane)
+      return resolverInvalid();
+    if (!Lane->Value)
+      return Value;
     ResolverConstraintKind Kind = ResolverConstraintKind::None;
     switch (Predicate->Opcode) {
     case NdOp::INT_EQUAL:
@@ -7012,18 +7037,146 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     default:
       return Value;
     }
-    ResolverValue Constrained = budgetedResolverConstraint(
-        MatchedValue, Constant->Constant, Kind, consumeEvidence);
-    if (Reextend && Constrained)
-      Constrained = resolverExtend(Constrained, Value.Value->Size,
-                                   /*Signed=*/false, consumeEvidence,
-                                   &QueryResolverAnalysisIncomplete);
-    return Constrained ? resolverValue(Constrained) : resolverInvalid();
+    return constrainedLane(budgetedResolverConstraint(Lane->Value,
+                                                      Constant->Constant, Kind,
+                                                      consumeEvidence),
+                           *Lane, Value.Value->Size);
   };
 
   auto constrainOnCondition = [&](ResolverResult Value,
                                   ResolverResult Condition, bool Taken) {
     return constrainPredicate(std::move(Value), std::move(Condition), Taken, 0);
+  };
+
+  // Control left a resolved jump for this successor, so the index the jump
+  // dispatched on was the number of an entry that names the successor. Look
+  // for the carried value in what the index was computed from.
+  auto constrainOnTableEdge = [&](ResolverResult Value, int Pred, int Successor,
+                                  unsigned Depth) -> ResolverResult {
+    const std::vector<JumpTableEdgeFact> &Facts = ActiveValueQuery->TableEdges;
+    const va_t Branch = Graph.Blocks[Pred].LastInsn->Addr;
+    const va_t Target = Graph.Blocks[Successor].Start;
+    if (!consumeEvidence(orderedSetLookupWork(Facts.size())))
+      return resolverInvalid();
+    const auto Fact = std::lower_bound(
+        Facts.begin(), Facts.end(), Branch,
+        [](const JumpTableEdgeFact &F, va_t Addr) { return F.Branch < Addr; });
+    if (Fact == Facts.end() || Fact->Branch != Branch)
+      return Value;
+    if (!consumeEvidence(orderedSetLookupWork(Fact->Entries.size())))
+      return resolverInvalid();
+    llvm::SmallVector<std::pair<uint64_t, uint64_t>, 4> Runs;
+    for (auto Entry =
+             std::lower_bound(Fact->Entries.begin(), Fact->Entries.end(),
+                              std::pair(Target, uint32_t{0}));
+         Entry != Fact->Entries.end() && Entry->first == Target; ++Entry) {
+      if (!consumeEvidence())
+        return resolverInvalid();
+      if (!Runs.empty() && Runs.back().second + 1 == Entry->second)
+        Runs.back().second = Entry->second;
+      else
+        Runs.emplace_back(Entry->second, Entry->second);
+    }
+    if (Runs.empty())
+      return Value;
+    if (Runs.size() > limits::kMaxJumpTableEdgeRuns) {
+      Runs.front().second = Runs.back().second;
+      Runs.truncate(1);
+    }
+    if (!consumeProofPointLookup())
+      return resolverInvalid();
+    // The index is the one of this very jump only within the jump's block.
+    const auto Point = Graph.findPoint({Fact->Index.Addr, Fact->Index.Seq});
+    if (!Point || Point->first != Pred)
+      return Value;
+    const ResolverResult Index =
+        resolvePredicate(Pred, Point->second, Fact->Index.Value, Depth + 1);
+    if (Index.Kind != ResolverResultKind::Value)
+      return Value;
+    for (ResolverValue Named = Index.Value; Named; ++Depth) {
+      if (Depth > MaxResolverDepth || !consumeEvidence()) {
+        QueryResolverAnalysisIncomplete = true;
+        QueryResolverDepthExceeded |= Depth > MaxResolverDepth;
+        return resolverInvalid();
+      }
+      const uint64_t Mask = resolverWidthMask(Named->Size);
+      if (Runs.back().second > Mask)
+        return Value;
+      std::optional<EdgeLane> Lane =
+          namedEdgeLane(Named, Value.Value, /*MatchLowBytes=*/true);
+      if (!Lane)
+        return resolverInvalid();
+      // A number that fits a narrower view of the index is that view's too.
+      if (!Lane->Value && Named->Size > Value.Value->Size &&
+          Runs.back().second <= resolverWidthMask(Value.Value->Size)) {
+        const ResolverValue Low =
+            resolverSlice(Named, 0, Value.Value->Size, consumeEvidence,
+                          &QueryResolverAnalysisIncomplete);
+        if (Low && sameResolverValueForEdge(Low, Value.Value, 0))
+          Lane->Value = Value.Value;
+      }
+      if (Lane->Value) {
+        std::vector<ResolverValue> Arms;
+        for (const auto &[First, Last] : Runs) {
+          ResolverValue Arm = Lane->Value;
+          if (First == Last) {
+            Arm = budgetedResolverConstraint(
+                Arm, First, ResolverConstraintKind::Equal, consumeEvidence);
+          } else {
+            if (First != 0)
+              Arm = budgetedResolverConstraint(
+                  Arm, First, ResolverConstraintKind::UnsignedGreaterOrEqual,
+                  consumeEvidence);
+            Arm = budgetedResolverConstraint(
+                Arm, Last, ResolverConstraintKind::UnsignedLessOrEqual,
+                consumeEvidence);
+          }
+          if (!Arm)
+            return resolverInvalid();
+          Arms.push_back(std::move(Arm));
+        }
+        // Several runs are alternatives of one path, not a predecessor choice.
+        return constrainedLane(Arms.size() == 1
+                                   ? Arms.front()
+                                   : budgetedResolverMerge(Lane->Value->Size,
+                                                           "", std::move(Arms),
+                                                           consumeEvidence),
+                               *Lane, Value.Value->Size);
+      }
+      // The low bytes of an extended value are the value it extends.
+      if (Named->K == ResolverValueExpr::Kind::ZeroExtend ||
+          Named->K == ResolverValueExpr::Kind::SignExtend) {
+        Named = Named->Input;
+        continue;
+      }
+      // The compiler counts entries from the lowest case.
+      if (Named->K != ResolverValueExpr::Kind::Transform || !Named->HasOpcode ||
+          Named->Inputs.size() != 2 ||
+          (Named->Opcode != NdOp::INT_ADD && Named->Opcode != NdOp::INT_SUB))
+        return Value;
+      const bool Added = Named->Opcode == NdOp::INT_ADD;
+      const bool Swapped =
+          Added && Named->Inputs[0] &&
+          Named->Inputs[0]->K == ResolverValueExpr::Kind::Constant;
+      const ResolverValue Number = Named->Inputs[Swapped ? 0 : 1];
+      const ResolverValue Counted = Named->Inputs[Swapped ? 1 : 0];
+      if (!Number || !Counted ||
+          Number->K != ResolverValueExpr::Kind::Constant ||
+          isAddressProvenance(Number->Provenance) ||
+          Number->Size != Named->Size || Counted->Size != Named->Size)
+        return Value;
+      const uint64_t Offset = Added ? 0 - Number->Constant : Number->Constant;
+      const uint64_t Span = Runs.back().second - Runs.front().first;
+      for (auto &[First, Last] : Runs) {
+        First = (First + Offset) & Mask;
+        Last = (Last + Offset) & Mask;
+      }
+      if (Runs.back().second < Runs.front().first ||
+          Runs.back().second - Runs.front().first != Span)
+        return Value;
+      Named = Counted;
+    }
+    return Value;
   };
 
   // Register transport, reaching frame stores and equivalent reloads share
@@ -7038,7 +7191,10 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       return resolverInvalid();
     const auto Edges = resolverConditionEdges(*PredBlock.LastInsn);
     if (!Edges)
-      return Value;
+      return ActiveValueQuery && !ActiveValueQuery->TableEdges.empty()
+                 ? constrainOnTableEdge(std::move(Value), Pred, Successor,
+                                        Depth)
+                 : Value;
     const bool IsTaken = Graph.Blocks[Successor].Start == Edges->TrueTarget;
     const bool IsFalse = Graph.Blocks[Successor].Start == Edges->FalseTarget;
     if (IsTaken == IsFalse)
@@ -11309,6 +11465,12 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       ++ResolverMemoGeneration;
     }
     MemoEdgeConstraintMode = EdgeConstraintMode;
+    if (MemoTableEdges && *MemoTableEdges != Query.TableEdges) {
+      ValueMemo.clear();
+      MemoryMemo.clear();
+      ++ResolverMemoGeneration;
+    }
+    MemoTableEdges = &Query.TableEdges;
     if (Query.Candidate.Size == 0 ||
         (Query.Relation != JumpTableValueRelation::UnsignedLessThan &&
          Query.Relation != JumpTableValueRelation::GuardedUnsignedLessThan &&
