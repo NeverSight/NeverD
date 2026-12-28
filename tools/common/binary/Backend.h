@@ -40,6 +40,12 @@ public:
   /// session itself fails.
   virtual Json query(const std::string &Operation, const Json &Payload,
                      const std::optional<std::string> &ExpectedRevision) = 0;
+  /// Tools consume only the text and header of decompilation pages.
+  /// Resource reads still use query() and retain navigation tables.
+  virtual Json decompileText(const Json &Payload,
+                             const std::optional<std::string> &Revision) {
+    return query("decompile", Payload, Revision);
+  }
   /// Whether the session is a workbench's, which offers its selection and
   /// navigation.
   virtual bool attached() const = 0;
@@ -55,11 +61,15 @@ public:
 
 /// An engine of this process with one input open read-only.
 class EngineBackend final : public Backend {
+  Json execute(const std::string &Operation, const Json &Payload,
+               const std::optional<std::string> &Revision, bool TextPage);
   std::unique_ptr<worker::Engine> OwnedEngine;
   worker::Engine *Engine;
 
 public:
   explicit EngineBackend(std::unique_ptr<worker::Engine> Owned);
+  Json decompileText(const Json &Payload,
+                     const std::optional<std::string> &Revision) override;
   explicit EngineBackend(worker::Engine &Session);
   ~EngineBackend() override;
   Json query(const std::string &Operation, const Json &Payload,
@@ -183,6 +193,10 @@ public:
   void setNaming(bool On) { Naming = On; }
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
+  Json decompileText(const Json &Payload,
+                     const std::optional<std::string> &Revision) override {
+    return Inner.decompileText(Payload, Revision);
+  }
   bool attached() const override { return Inner.attached(); }
   bool offers(const std::string &Operation) const override {
     return Inner.offers(Operation);

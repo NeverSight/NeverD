@@ -1,0 +1,199 @@
+"""Independent stdio sessions share analysis, not lifecycle or file authority."""
+
+import concurrent.futures
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from analysis_queries import ENTRY, McpSession, elf
+
+
+class Session(McpSession):
+    def start(self):
+        self.request("initialize", protocolVersion="2025-11-25",
+                     capabilities={}, clientInfo={})
+        self.request("notifications/initialized")
+
+
+class Client(Session):
+    def __enter__(self):
+        self.process = subprocess.Popen(
+            [
+                self.server,
+                "--file",
+                str(self.path),
+                "--engine-idle-seconds",
+                "2",
+                "--trace-engine",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        return self
+
+    def __exit__(self, *args):
+        try:
+            super().__exit__(*args)
+        finally:
+            self.process.stderr.close()
+
+    def engine(self):
+        line = self.process.stderr.readline().strip()
+        assert line.startswith("neverd-mcp: engine pid="), line
+        return int(line.split("=")[-1])
+
+
+def concurrent_reads(server, path):
+    """Queue a wave before dispatch, without relying on decompilation speed."""
+    if os.name != "posix":
+        return
+    with subprocess.Popen(
+        [server, "--file", str(path), "--engine-host", "--trace-engine"],
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as host, contextlib.ExitStack() as stack:
+        assert host.stderr.readline().strip() == f"neverd-mcp: listening pid={host.pid}"
+        clients = [stack.enter_context(Session(server, path)) for _ in range(22)]
+        for c in clients:
+            c.start()
+
+        def wave(arguments, name="read_decompilation", **extra):
+            # Only the private test host is paused. Each frontend still does
+            # its own initialization, JSON parsing and request-ID handling.
+            host.send_signal(signal.SIGSTOP)
+            try:
+                os.waitpid(host.pid, os.WUNTRACED)
+                for i, (c, args) in enumerate(zip(clients, arguments)):
+                    message = {
+                        "jsonrpc": "2.0",
+                        "id": 100 + i,
+                        "method": "tools/call",
+                        "params": {"name": name, "arguments": args, **extra},
+                    }
+                    print(json.dumps(message), file=c.process.stdin, flush=True)
+                time.sleep(0.15)
+            finally:
+                host.send_signal(signal.SIGCONT)
+            replies = []
+            for i, c in enumerate(clients[: len(arguments)]):
+                r = json.loads(c.process.stdout.readline())
+                assert r["id"] == 100 + i, r
+                replies.append(r["result"])
+            count = 0
+            executions = []
+            while count < len(arguments):
+                line = host.stderr.readline()
+                assert line, "missing dispatch counters"
+                if line.startswith("neverd-mcp: requests="):
+                    _, n, m = line.split()
+                    count += int(n.split("=")[1])
+                    executions.append(int(m.split("=")[1]))
+            assert count == len(arguments)
+            return replies, executions
+
+        full = {"address": ENTRY, "representation": "c", "exact": True}
+        reordered = dict(reversed(list(full.items())))
+        results, batches = wave([full, reordered] * 11)
+        assert not results[0]["isError"] and results == [results[0]] * 22
+        # A slow frontend may miss the wave. Each batch must still run once.
+        runs = sum(batches)
+        assert runs < 22, f"expected shared execution, got {runs}/22"
+        assert all(n == 1 for n in batches), batches
+        print(f"22 identical reads: {runs} engine call(s)")
+        # A late repeat is a new execution. Pages, exact spelling and
+        # expected revision must all participate in identifying a request.
+        repeat, batches = wave([full])
+        assert batches == [1] and repeat == results[:1]
+        # Large client metadata is local; both streams remain reusable.
+        large, _ = wave([full, full], _meta={"pad": "x" * (256 * 1024)})
+        assert large == results[:2]
+        different = [
+            full,
+            dict(full, limit=1),
+            dict(full, exact=False),
+            dict(full, expected_revision="999"),
+        ]
+        mixed, batches = wave(different * 5)
+        # Exact spelling is local presentation. The two backend pages
+        # differ, and none of the five revision errors may be combined.
+        assert sum(batches) >= 7 and mixed[:4] * 5 == mixed
+        assert mixed[0] == results[0] and mixed[1] != mixed[0]
+        assert not mixed[2]["isError"] and mixed[3]["isError"]
+        metadata, batches = wave([{}] * 22, "project_metadata")
+        assert sum(batches) == 22 and all(not r["isError"] for r in metadata)
+
+
+def main(server):
+    with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
+        path = Path(temp) / "shared sample.elf"
+        other = Path(temp) / "copy.elf"
+        data = elf(bytes.fromhex("b807000000 c3"))
+        path.write_bytes(data)
+        other.write_bytes(data)
+        concurrent_reads(server, path)
+        # Start the first client alone so that we know which process
+        # launched the engine. Then exercise the other 21 all at once.
+        launcher = stack.enter_context(Client(server, path))
+        launcher.start()
+        old = launcher.engine()
+        clients = [stack.enter_context(Client(server, path)) for _ in range(21)]
+
+        def query(client):
+            client.start()
+            assert (
+                client.call("project_metadata")["sha256"]
+                == hashlib.sha256(data).hexdigest()
+            )
+            return client.engine()
+
+        with concurrent.futures.ThreadPoolExecutor(22) as pool:
+            owners = set(pool.map(query, clients))
+            assert owners == {old}, owners
+            # The original launcher can leave while the peers are alive.
+            launcher.process.stdin.close()
+            assert launcher.process.wait(timeout=5) == 0
+            peer = clients[0]
+            assert (
+                peer.call("project_metadata")["sha256"]
+                == hashlib.sha256(data).hexdigest()
+            )
+            with Client(server, other) as separate:
+                assert query(separate) != old
+            # This client has a different generation of the same path.
+            path.write_bytes(elf(bytes.fromhex("31c0 c3")))
+            with Client(server, path) as fresh:
+                fresh.start()
+                assert fresh.engine() != old
+                assert (
+                    fresh.call("project_metadata")["sha256"]
+                    != hashlib.sha256(data).hexdigest()
+                )
+            time.sleep(2.5)
+            assert peer.request("ping") == {}
+            # A sleeping session must not silently switch to the new input.
+            refused = peer.request("tools/call", name="project_metadata", arguments={})
+            assert refused["isError"], refused
+            with Client(server, other) as parked:
+                before = query(parked)
+                time.sleep(2.5)
+                assert parked.request("ping") == {}
+                assert (
+                    parked.call("project_metadata")["sha256"]
+                    == hashlib.sha256(data).hexdigest()
+                )
+                assert parked.engine() != before
+    print("PASS: shared file engines, independent sessions and idle recovery")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

@@ -13114,8 +13114,15 @@ runs the worker's engine in process. `ctest -L '^mcp$'` runs `NeverDMCP`, the
 protocol, tool, result-shape, reading-view and workbench-attachment cases
 against a recording backend and a stand-in workbench socket, and
 `NeverDMCPProcess`, which launches the executable on the test's own binary with
-the real engine and skips on Windows. Changes to the worker engine or its
-operations also run `NeverDMCPProcess`.
+the real engine and skips on Windows. `NeverDMCPSharedFile` runs 22 stdio
+sessions, checks their shared file engine, idle recovery and file replacement,
+and on POSIX counts simultaneous reads. With a real engine, `NeverDMCP`
+also opens the `entry_notype_elf_x64` fixture to check idle quiescence,
+immediate function discovery and on-demand source and reference reads.
+`SessionCAPITest.AnalysisCacheLimitSurvivesLoadsAndIsSessionLocal` and
+`CalleeSignatureMemo.ASessionLimitOnlyEvictsItsOwnOldBodies` check the
+per-session cache policy below the adapter. Changes to the worker engine
+or its operations also run `NeverDMCPProcess`.
 
 `WebNexe.*` covers pinned EOF framing, strict first-shim JSON, malformed binary64
 lengths, first-sentinel window boundaries, private paths, overlap/alias coverage

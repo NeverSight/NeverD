@@ -457,6 +457,24 @@ bool PipelineRunner::run(PipelineOptions Opts, std::string &Err,
 
 neverd_session_t neverd_session_create(void) { return new Session(); }
 
+int neverd_session_set_analysis_cache_limit(neverd_session_t Sess,
+                                            size_t Bytes) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return 0;
+  S->clearError();
+  if (S->Loaded) {
+    S->setError("Set the analysis cache limit before loading an image");
+    return 0;
+  }
+  if (Bytes && Bytes < kMinAnalysisCacheLimit) {
+    S->setError("Analysis cache limit must be zero or at least 1 MiB");
+    return 0;
+  }
+  S->AnalysisCache.setRetentionLimit(Bytes);
+  return 1;
+}
+
 void neverd_session_destroy(neverd_session_t Sess) {
   auto *S = toSession(Sess);
   if (!S)

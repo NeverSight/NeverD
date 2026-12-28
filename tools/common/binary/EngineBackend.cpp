@@ -34,6 +34,17 @@ bool EngineBackend::offers(const std::string &Operation) const {
 
 Json EngineBackend::query(const std::string &Operation, const Json &Payload,
                           const std::optional<std::string> &ExpectedRevision) {
+  return execute(Operation, Payload, ExpectedRevision, false);
+}
+
+Json EngineBackend::decompileText(const Json &Payload,
+                                  const std::optional<std::string> &Revision) {
+  return execute("decompile", Payload, Revision, true);
+}
+
+Json EngineBackend::execute(const std::string &Operation, const Json &Payload,
+                            const std::optional<std::string> &ExpectedRevision,
+                            bool TextPage) {
   // The worker's response, as its executor builds one.
   Json Response{
       {"protocol_major", 1}, {"type", "response"}, {"operation", Operation}};
@@ -49,17 +60,36 @@ Json EngineBackend::query(const std::string &Operation, const Json &Payload,
       const auto Metadata = Engine->execute("metadata", Json::object());
       Engine->execute("open", {{"path", member(Metadata, "path")},
                                {"read_only", true},
-                               {"warm", true},
+                               {"analysis", !OwnedEngine},
+                               {"warm", !OwnedEngine},
                                {"arm_function_modes",
                                 member(Payload, "arm_function_modes")}});
       Response["payload"] = Json::object();
     } else {
+      // Function pages, name resolution and code must see the discovered
+      // entries even if the first request arrives immediately after opening.
+      // Reference reads already discover in Listing. Queries about raw bytes
+      // or standalone expressions have no reason to walk the binary.
+      if (OwnedEngine &&
+          (Operation == "functions" || Operation == "resolve" ||
+           Operation == "disasm" || Operation == "decompile" ||
+           Operation == "cfg" || Operation == "call_paths" ||
+           Operation == "call_tree" || Operation == "symbolic_explore" ||
+           Operation == "concolic_execute" ||
+           (Operation == "search" && Payload.value("kind", "") == "immediate")))
+        Engine->discoverFunctions();
       auto Reply = Engine->executeResponse(Operation, Payload);
-      // A cached page comes encoded, as the worker frames it.
-      Response["payload"] = Reply.encoded
-                                ? transport::parseJson(Reply.encoded->text(),
-                                                       worker::MaxBackendBytes)
-                                : std::move(Reply.value);
+      if (!Reply.encoded)
+        Response["payload"] = std::move(Reply.value);
+      else if (TextPage)
+        // The worker already serialized the named view. Don't rebuild row
+        // and navigation tables just to print the page's text and header.
+        Response["payload"] = transport::projectGeneratedObject(
+            Reply.encoded->text(), worker::MaxBackendBytes,
+            {"rows", "references", "code_names", "source_names"});
+      else
+        Response["payload"] = transport::parseJson(Reply.encoded->text(),
+                                                   worker::MaxBackendBytes);
     }
     Response["status"] = "ok";
   } catch (const transport::Error &Failure) {

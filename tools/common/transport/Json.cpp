@@ -17,6 +17,7 @@
 #include "simdjson.h"
 #endif
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -247,6 +248,39 @@ Json parseJson(std::string_view Text, std::size_t MaxBytes) {
   } catch (const Json::exception &) {
     throw Error("invalid_json", "Malformed UTF-8 JSON frame");
   }
+}
+
+Json projectGeneratedObject(std::string_view Text, std::size_t MaxBytes,
+                            std::initializer_list<const char *> Omit) {
+#if NEVERD_USE_SIMDJSON
+  checkJsonFrameBounds(Text, MaxBytes);
+  // The tape validates the entire document. Only materialize the fields
+  // the caller needs; use the regular decoder for native number semantics.
+  if (Text.find("-0") == std::string_view::npos) {
+    Json::object_t Result;
+    if (visitSIMDDocument(Text, [&](simdjson::dom::element Root) {
+          simdjson::dom::object Object;
+          if (Root.get_object().get(Object))
+            return false;
+          bool NeedsNumberParser = false;
+          for (const auto Field : Object) {
+            if (std::ranges::find(Omit, Field.key) != Omit.end())
+              continue;
+            Result.emplace(std::string(Field.key),
+                           copySIMDValue(Field.value, NeedsNumberParser,
+                                         DuplicateKeys::Reject));
+            if (NeedsNumberParser)
+              return false;
+          }
+          return true;
+        }))
+      return Json(std::move(Result));
+  }
+#endif
+  auto Result = parseJson(Text, MaxBytes);
+  for (const char *Key : Omit)
+    Result.erase(Key);
+  return Result;
 }
 
 Json parseBackendJson(std::string_view Text) {
