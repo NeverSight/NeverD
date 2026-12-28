@@ -4792,9 +4792,9 @@ TypeRef HighCWriter::callResultPointerType(const HighExpr &Value) const {
   if (Value.Kind != ExprKind::Var && Value.Kind != ExprKind::Phi)
     return nullptr;
   const std::string Name = varName(Value.Var);
-  const auto Renamed = CallResultNames.find(Name);
+  const auto Renamed = ProjectedResultNames.find(Name);
   return callResultPointerTypeNamed(
-      Renamed == CallResultNames.end() ? Name : Renamed->second);
+      Renamed == ProjectedResultNames.end() ? Name : Renamed->second);
 }
 
 TypeRef HighCWriter::callResultPointerTypeNamed(const std::string &Name) const {
@@ -6917,7 +6917,7 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
         if (auto Unknown = unknownVarUse(*Inner, Name, varName(Inner->Var));
             !Unknown.empty())
           Text = std::move(Unknown);
-      // A local its call's result names (CallResultNames: gpgrt_getcwd's
+      // A local its call's result names (ProjectedResultNames: gpgrt_getcwd's
       // `cwd`) is the variable under that name, of the type C declares.
       return AsPointer(From ? *From : *Inner, std::move(Text));
     }
@@ -7639,6 +7639,17 @@ HighCWriter::typedPointerOffset(const HighExpr &Addr) const {
         break;
       }
     }
+    if (Cur->Kind == ExprKind::BinOp && Cur->Op == NdOp::SELECT &&
+        recordPointerLocation(*Cur)) {
+      // Use the proven displacement of the entire address, including any
+      // common interior offset in the arms and arithmetic following it.
+      // Choices with only an explicit declaration keep their usual view.
+      if (const auto *Location = recordPointerLocation(Addr))
+        Acc = Location->ByteOffset;
+      else
+        return std::nullopt;
+      break;
+    }
     if (Cur->Kind != ExprKind::BinOp || Cur->Operands.size() != 2 ||
         !Cur->Operands[0] || !Cur->Operands[1] ||
         (Cur->Op != NdOp::INT_ADD && Cur->Op != NdOp::INT_SUB))
@@ -8217,10 +8228,81 @@ TypeRef HighCWriter::frameTypedMemberType(int64_t Disp,
   return Ty;
 }
 
+// Rebase the captured bits, without reading either source object again.
+static std::string recordBaseText(const std::string &Type, std::string Value,
+                                  int64_t Offset) {
+  if (!Offset)
+    return "((" + Type + ")(uintptr_t)(" + Value + "))";
+  const uint64_t Magnitude =
+      Offset < 0 ? uint64_t(0) - uint64_t(Offset) : uint64_t(Offset);
+  return "((" + Type + ")(uintptr_t)((uintptr_t)(" + Value + ")" +
+         (Offset < 0 ? " + 0x" : " - 0x") + llvm::utohexstr(Magnitude) + "))";
+}
+
+// The result of choosing between two declared record parameters already has
+// their pointer type in C. Keep the machine view for computed addresses.
 std::optional<std::string>
-HighCWriter::typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
-                               bool EnterNestedAtZero,
-                               NdAccessClass Class) const {
+HighCWriter::recordChoiceText(const HighExpr &Choice, const TypeRef &Pointer) {
+  if (Choice.Kind != ExprKind::BinOp || Choice.Op != NdOp::SELECT)
+    return std::nullopt;
+  const auto *Location = recordPointerLocation(Choice);
+  if (!Location || Location->ByteOffset ||
+      !sameDeclaredType(Location->Type, Pointer))
+    return std::nullopt;
+  auto Parameter = [&](const ExprPtr &Arm) -> const HighExpr * {
+    const auto *E = unwrapIntegerView(Arm.get());
+    if (!E || E->Kind != ExprKind::Var || E->Var.Kind != MedVar::Param ||
+        E->Var.SSAVer || ValueForward.count(varName(E->Var)))
+      return nullptr;
+    const auto Declared = declaredParamType(E->Var);
+    if (sameDeclaredType(Declared, Pointer))
+      return E;
+    return nullptr;
+  };
+  const auto *Left = Parameter(Choice.Operands[1]);
+  const auto *Right = Parameter(Choice.Operands[2]);
+  if (!Left || !Right)
+    return std::nullopt;
+  auto L = addrStr(*Left), R = addrStr(*Right);
+  if (!isBarePointerName(*Left, L) || !isBarePointerName(*Right, R))
+    return std::nullopt;
+  // Reverse the arms of a plain zero test. Keep the operand's actual width
+  // and never discard a named comparison or duplicate a condition.
+  const HighExpr *Test = Choice.Operands[0].get();
+  if (Test->Kind == ExprKind::BinOp && Test->Op == NdOp::INT_EQUAL &&
+      Test->Operands.size() == 2 && !comparisonConstant(*Test)) {
+    auto A = Test->Operands[0], B = Test->Operands[1];
+    if (A && A->Kind == ExprKind::Const)
+      std::swap(A, B);
+    if (A && A->Kind == ExprKind::Var && A->Type &&
+        A->Type->Kind == NdTypeKind::Int && B && B->Kind == ExprKind::Const &&
+        B->ConstVal == 0) {
+      Test = A.get();
+      std::swap(L, R);
+    }
+  }
+  return condStr(*Test) + " ? " + L + " : " + R;
+}
+
+std::optional<std::string>
+HighCWriter::renderMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
+                                NdAccessClass Class) {
+  auto RenderChoice = [&](const HighExpr &Choice,
+                          const HighPointerLocation &Location) {
+    if (const auto Text = recordChoiceText(Choice, Location.Type))
+      return "(" + *Text + ")";
+    return recordBaseText(typeToC(Location.Type), exprStr(Choice),
+                          Location.ByteOffset);
+  };
+  return typedMemberAccess(Addr, AccessSize, true, Class, RenderChoice);
+}
+
+std::optional<std::string> HighCWriter::typedMemberAccess(
+    const HighExpr &Addr, uint16_t AccessSize, bool EnterNestedAtZero,
+    NdAccessClass Class,
+    llvm::function_ref<std::string(const HighExpr &,
+                                   const HighPointerLocation &)>
+        RenderChoice) const {
   // A frame member holding a record's pointer reads as itself, the pointer.
   if (const FrameRecordMember *Member =
           statedFrameRecordMember(Addr, AccessSize))
@@ -8253,6 +8335,9 @@ HighCWriter::typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
   if (!Path)
     return std::nullopt;
   auto Access = recordMemberAccess(*Base, *Path);
+  if (RenderChoice && Base->Kind == ExprKind::BinOp && Base->Op == NdOp::SELECT)
+    if (const auto *Location = recordPointerLocation(*Base))
+      Access = RenderChoice(*Base, *Location) + "->" + *Path;
   // A local the unit declares a pointer to another record, as Go's itab
   // and its type share an interface's first word, reads this record's
   // member through a pointer to it: its declaration does not have it.
@@ -8323,22 +8408,15 @@ HighCWriter::recordMemberAccess(const HighExpr &Expression,
       }
     }
     // A local its call's result names prints by that name, as it does
-    // anywhere else (CallResultNames).
-    if (auto It = CallResultNames.find(BaseName); It != CallResultNames.end())
+    // anywhere else (ProjectedResultNames).
+    if (auto It = ProjectedResultNames.find(BaseName);
+        It != ProjectedResultNames.end())
       BaseName = It->second;
     if (!statedVariableType(Base->Var)) {
       if (const auto *Location = recordPointerLocation(*Base);
           Location && Location->ByteOffset) {
-        // Use the captured carrier, not its earlier source, which may since
-        // have changed. Restore the record's base with unsigned byte
-        // arithmetic.
-        const int64_t Offset = Location->ByteOffset;
-        const uint64_t Magnitude =
-            Offset < 0 ? uint64_t(0) - uint64_t(Offset) : uint64_t(Offset);
-        BaseName = "((" + typeToC(Location->Type) +
-                   ")(uintptr_t)((uintptr_t)(" + BaseName + ")" +
-                   (Offset < 0 ? " + 0x" : " - 0x") +
-                   llvm::utohexstr(Magnitude) + "))";
+        BaseName = recordBaseText(typeToC(Location->Type), BaseName,
+                                  Location->ByteOffset);
       } else if (Location) {
         auto Declared = declaredTypeOf(*Base, BaseName);
         if (!Declared)
@@ -8354,8 +8432,7 @@ HighCWriter::recordMemberAccess(const HighExpr &Expression,
         // not both read the same graph of its type.
         if (!Declared || Declared->Kind != NdTypeKind::Ptr ||
             !sameDeclaredType(Declared, Location->Type))
-          BaseName = "((" + typeToC(Location->Type) + ")(uintptr_t)(" +
-                     BaseName + "))";
+          BaseName = recordBaseText(typeToC(Location->Type), BaseName, 0);
       }
     }
   } else if (Base->Kind == ExprKind::Load && !Base->Operands.empty() &&
@@ -10750,9 +10827,8 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     };
     if (E.MemoryOrdering == NdMemoryOrdering::None &&
         E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-      if (auto Member =
-              typedMemberAccess(*E.Operands[0], E.Type ? E.Type->Size : 0,
-                                /*EnterNestedAtZero=*/true, accessClassOf(&E)))
+      if (auto Member = renderMemberAccess(
+              *E.Operands[0], E.Type ? E.Type->Size : 0, accessClassOf(&E)))
         return Declared(std::move(*Member), loadedMemberType(E));
       if (auto Index = typedIndexAccess(
               *E.Operands[0], E.Type ? E.Type->Size : 0, accessClassOf(&E)))
@@ -10849,11 +10925,11 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     }
     if (E.MemoryOrdering == NdMemoryOrdering::None &&
         E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-      if (auto Member = typedMemberAccess(
+      if (auto Member = renderMemberAccess(
               *E.Operands[0],
               E.Operands[1] && E.Operands[1]->Type ? E.Operands[1]->Type->Size
                                                    : 0,
-              /*EnterNestedAtZero=*/true, accessClassOf(E.Operands[1].get()))) {
+              accessClassOf(E.Operands[1].get()))) {
         const TypeRef MemberType =
             typedMemberType(*E.Operands[0], E.Operands[1]->Type->Size,
                             accessClassOf(E.Operands[1].get()));
@@ -11531,7 +11607,8 @@ std::string HighCWriter::printedForwardedVar(const std::string &Name,
       return "(" + *Text + ")";
     return exprStr(*Fwd->second, ParentPrec);
   }
-  if (auto It = CallResultNames.find(Name); It != CallResultNames.end())
+  if (auto It = ProjectedResultNames.find(Name);
+      It != ProjectedResultNames.end())
     return It->second;
   return Name;
 }
