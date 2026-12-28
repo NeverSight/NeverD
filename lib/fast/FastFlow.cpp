@@ -470,18 +470,24 @@ bool FunctionFlow::later(const Statement &S) const {
 }
 
 template <typename VisitT>
-void FunctionFlow::forEachArgument(VisitT Visit) const {
+void FunctionFlow::forEachArgumentCell(VisitT Visit) const {
   const auto Argument = [&](uint32_t Cell, uint32_t Bit) {
-    if (Cell == UINT32_MAX)
-      return;
-    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
-      Visit(Bit, uint32_t(Index));
+    if (Cell != UINT32_MAX)
+      Visit(Bit, Cell);
   };
   for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I)
     Argument(Registers.IntegerArguments[I], I);
   for (unsigned I = 0; I < Registers.positionalFloats() && I < 8; ++I)
     Argument(Registers.FloatArguments[I], 8 + I);
   Argument(Registers.ResultAddress, 16);
+}
+
+template <typename VisitT>
+void FunctionFlow::forEachArgument(VisitT Visit) const {
+  forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
+      Visit(Bit, uint32_t(Index));
+  });
 }
 
 uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
@@ -503,7 +509,7 @@ uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
 uint32_t FunctionFlow::argumentsMoved(Value V, uint64_t Kept) const {
   uint32_t From = 0;
   for (uint64_t Cells = movedCell(V) & Kept; Cells; Cells &= Cells - 1)
-    From |= uint32_t(1) << LeftArgument[llvm::countr_zero(Cells)];
+    From |= uint32_t(1) << ArgumentOf[Tracked[llvm::countr_zero(Cells)]];
   return From;
 }
 
@@ -563,10 +569,8 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
   findOwnReads(Graph, Body);
   // What the function reads itself its callers are told in any case.
   forEachArgument([&](uint32_t Bit, uint32_t Index) {
-    if (!((OwnReads >> Bit) & 1)) {
+    if (!((OwnReads >> Bit) & 1))
       LeftCells |= uint64_t(1) << Index;
-      LeftArgument[Index] = static_cast<uint8_t>(Bit);
-    }
   });
 }
 
@@ -2788,8 +2792,14 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // Every cell the function before this one gave a place, or found no
   // place for, starts again as unread.
   forgetCells();
-  CellIndex.resize(Registers.CellCount, Unread);
-  WideIndex.resize(Registers.CellCount);
+  if (CellIndex.size() != Registers.CellCount) {
+    CellIndex.resize(Registers.CellCount, Unread);
+    WideIndex.resize(Registers.CellCount);
+    ArgumentOf.resize(Registers.CellCount);
+    forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+      ArgumentOf[Cell] = static_cast<uint8_t>(Bit);
+    });
+  }
   uint64_t Results = collectCells(Graph, Body);
   // One without a place counts as read where the function starts. Where the
   // function names more than the masks have bits for, as one that works in

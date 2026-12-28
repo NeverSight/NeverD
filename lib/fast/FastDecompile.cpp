@@ -2315,7 +2315,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
     uint32_t From;
   };
   llvm::SmallVector<StoredArgument, 8> Stored;
-  const bool StoresWords =
+  const bool ListsWords =
       Registers.ListsStackArguments && !Registers.ArgumentsOnStack;
   const int64_t Word = Registers.stackWord();
   const auto StoresArgument = [&](const Statement &S, uint32_t Id) {
@@ -2337,6 +2337,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   };
   for (uint32_t Id : Graph.Order) {
     Stored.clear();
+    const bool StoresWords = ListsWords && Flow.leavesAny(Id);
     for (const Statement &S : Body.statements(Body.Blocks[Id])) {
       // What readParameters() goes by.
       if (S.isNamedTransfer())

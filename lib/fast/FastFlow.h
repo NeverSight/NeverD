@@ -27,7 +27,6 @@
 #include "llvm/ADT/bit.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -187,6 +186,8 @@ public:
     const uint64_t Kept = keptBySome(Block);
     return Leaves[V] & Kept ? argumentsMoved(V, Kept) : 0;
   }
+  /// Whether laterFromSome() can find anything in what \p Block computes.
+  bool leavesAny(uint32_t Block) const { return keptBySome(Block) != 0; }
   /// Whether laterFrom() can find anything: some argument the function
   /// does not read itself may be passed on to such a function.
   bool defersAny() const { return !Held.empty(); }
@@ -681,7 +682,10 @@ private:
   /// others may be held.
   void findOwnReads(const FunctionGraph &Graph, const FunctionBody &Body);
   /// Calls \p Visit with the number laterFrom() has for each argument in a
-  /// register, and the bit of its cell among the tracked ones.
+  /// register, and its cell.
+  template <typename VisitT> void forEachArgumentCell(VisitT Visit) const;
+  /// The same with the bit of the cell among the tracked ones, for those that
+  /// are.
   template <typename VisitT> void forEachArgument(VisitT Visit) const;
   /// The cells of the arguments the function does not read itself that can
   /// hold where \p Block starts what it was passed in them.
@@ -755,10 +759,10 @@ private:
   std::vector<uint64_t> Held;
   std::vector<uint64_t> HeldOut;
   uint32_t OwnReads = 0;
-  /// The tracked cells of the arguments it does not read itself, and by
-  /// such a cell the bit of its argument.
+  /// The tracked cells of the arguments it does not read itself.
   uint64_t LeftCells = 0;
-  std::array<uint8_t, 64> LeftArgument;
+  /// By cell that holds an argument: the number laterFrom() has for it.
+  std::vector<uint8_t> ArgumentOf;
   /// What demandedBytes() found last, kept for its room.
   struct ByteDemand {
     /// By block and tracked cell, Block * Tracked.size() + index: the bytes
