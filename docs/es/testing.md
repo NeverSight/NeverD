@@ -2289,6 +2289,8 @@ El análisis del tipo de retorno sigue las copias de las direcciones de importac
 
 `NeverDGuiBytecode` comprueba el arrastre y las posiciones; `NeverDWorkerScriptSession` y `NeverDWorkerWebDocument`, la lectura. En `NeverDGuiNativeUi`, `documentChatPreviewsAndRevealsTheSelectedLine` simula el modelo en local y pulsa las referencias y el botón de apertura para los seis formatos. `NeverDHarness.Handoff` comprueba el rechazo tras sustituir el archivo.
 
+`NeverDGuiBytecode` también comprueba los saltos a las líneas visibles y a los PC exactos, los huecos entre instrucciones y el historial. Las pruebas del proceso de trabajo cubren las páginas filtradas, los extractos Unicode y la relectura de resultados. En `NeverDHarness.Appearance`, `scriptSearchReadsTheExactSavedHit` comprueba el uso del teclado, el cambio de pestaña y el regreso al resultado guardado.
+
 Ejecute `gh workflow run gui.yml --ref BRANCH` con la rama que va a revisar. Deje ambas
 opciones desactivadas para ejecutar todas las pruebas de escritorio con el SDK de prueba. Los
 gestos nativos se comprueban antes de ejecutar CTest sin pantalla, porque un diálogo del

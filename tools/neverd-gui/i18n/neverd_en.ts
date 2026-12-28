@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>Object Inspector</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Jump to a line or instruction PC</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8613,6 +8617,18 @@ Target %1</translation>
             <numerusform>%n matches</numerusform>
             <numerusform>%n matches</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Bytecode: current function, including visible PCs</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Original source: including visible line numbers</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Source: displayed text</translation>
     </message>
 </context>
 <context>
@@ -16684,6 +16700,26 @@ Install with: %2</translation></message></context>
     <message>
         <source>Instructions: %1</source>
         <translation>Instructions: %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Enter a line from %1 to %2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>Instruction PC:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>No instruction at this PC</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Original line:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Source line:</translation>
     </message>
 </context>
 <context>

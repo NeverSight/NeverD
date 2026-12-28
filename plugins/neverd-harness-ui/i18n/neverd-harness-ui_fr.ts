@@ -514,8 +514,8 @@
         <translation>Nouvelle conversation à partir d’un message…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Appuyez sur %1 pour poser une question sur cette fonction. Faites glisser le bouton ou la barre de titre pour les déplacer. Le menu Plus (⋯) permet de détacher la discussion ou de réinitialiser sa position.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Appuyez sur %1 pour poser une question sur ce code. Faites glisser le bouton ou la barre de titre pour les déplacer. Le menu Plus (⋯) permet de détacher la discussion ou de réinitialiser sa position.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>Aucun texte n’a été enregistré pour cette preuve.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Composants</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Copier l’aperçu</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Copier la sélection</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Fonctions</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Résultats dans les instructions</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Résultats dans le code source</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Ligne VM %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Fermer la recherche</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Rechercher dans l’aperçu</translation>
     </message>
 </context>
 </TS>

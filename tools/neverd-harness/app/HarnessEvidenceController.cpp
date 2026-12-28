@@ -4,7 +4,9 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "Config.h"
 #include "HarnessController.h"
+#include "common/binary/ResourceLimits.h"
 #include "runtime/EvidenceCapture.h"
 #include "runtime/WorkbenchLink.h"
 
@@ -14,6 +16,8 @@
 
 namespace neverd::harness {
 namespace {
+static_assert(limits::binary_tools::kDocumentTableBytes <= kMaxPreviewBytes);
+
 const QHash<QString, QString> kInspectionTools{
     {"c", "read_decompilation"},
     {"disasm", "read_disassembly"},
@@ -33,6 +37,10 @@ bool scriptArguments(const QString &query, bool list, QJsonObject &arguments) {
   if (!document.isObject())
     return false;
   arguments = document.object();
+  const bool matches = list && arguments.value("part") == "matches";
+  if (list && (matches != arguments.contains("view") ||
+               (matches && arguments.value("filter").toString().isEmpty())))
+    return false;
   for (auto it = arguments.constBegin(); it != arguments.constEnd(); ++it) {
     const auto key = it.key();
     const auto value = it.value();
@@ -40,9 +48,12 @@ bool scriptArguments(const QString &query, bool list, QJsonObject &arguments) {
       if (value.toInt(-1) < 0)
         return false;
     } else if (list && key == "part") {
-      if (value != "components" && value != "functions")
+      if (value != "components" && value != "functions" && !matches)
         return false;
-    } else if (!list && key == "view") {
+    } else if (list && key == "filter") {
+      if (!value.isString())
+        return false;
+    } else if ((!list || matches) && key == "view") {
       if (value != "source" && value != "instructions")
         return false;
     } else {
@@ -59,7 +70,8 @@ bool HarnessController::openEvidence(const QString &id, qint64 offset) {
     return false;
   QJsonObject value;
   QString error;
-  if (!EvidenceStore::read(*project, id, value, error, offset)) {
+  if (!EvidenceStore::read(*project, id, value, error, offset,
+                           EvidenceStore::View::Reader)) {
     emit operationError(error);
     return false;
   }
@@ -100,6 +112,13 @@ void HarnessController::inspectObject(const QString &objectId,
   if (scriptInspection(representation)) {
     if (!scriptArguments(query, representation == "script-list", arguments)) {
       emit operationError(tr("Invalid script inspection parameters."));
+      return;
+    }
+    // Count Unicode characters like the worker, not UTF-16 code units.
+    constexpr int limit = limits::binary_tools::kToolsFilterMaxLength;
+    if (arguments.value("filter").toString().toUcs4().size() > limit) {
+      emit operationError(
+          tr("Use at most %1 characters for this search.").arg(limit));
       return;
     }
   } else if (!kInspectionTools.contains(representation) ||

@@ -135,6 +135,8 @@ class PackageCliTests(unittest.TestCase):
                     root = Path(directory)
                     source = root / "stage" / "bin"
                     expected = {name + suffix for name in ("neverd", *available)} | {alias}
+                    if platform_id.startswith("linux-"):
+                        expected.add("neverd-cli")
                     for name in expected:
                         write_exe(source / name)
                     for name in excluded:
@@ -332,6 +334,14 @@ class PackageCliTests(unittest.TestCase):
             stale = subprocess.run(command, text=True, capture_output=True)
             self.assertNotEqual(stale.returncode, 0)
             self.assertIn("SKILL.md", stale.stderr)
+            shutil.copy2(repo / "resources/skills/neverd-cli/SKILL.md", bundle)
+            # On Linux neverd becomes neverd-cli for most commands.
+            command.insert(1, "-DCPACK_NEVERD_SYSTEM=Linux")
+            alone = subprocess.run(command, text=True, capture_output=True)
+            self.assertNotEqual(alone.returncode, 0)
+            self.assertIn("missing bin/neverd-cli", alone.stderr)
+            write_exe(product / "bin/neverd-cli")
+            subprocess.run(command, check=True)
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja")
                          and (shutil.which("c++") or shutil.which("cl")),
@@ -522,8 +532,13 @@ class PackageCliTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 pack.verify_standalone(payload, "linux-x86_64")
             write_exe(payload / "bin" / "neverd")
+            # On Linux neverd becomes neverd-cli for most commands.
+            with self.assertRaisesRegex(SystemExit, "missing .*neverd-cli"):
+                pack.verify_standalone(payload, "linux-x86_64")
+            write_exe(payload / "bin" / "neverd-cli")
+            pack.verify_standalone(payload, "linux-x86_64")
             (payload / "signature").mkdir()
-            with self.assertRaises(SystemExit):
+            with self.assertRaisesRegex(SystemExit, "signature"):
                 pack.verify_standalone(payload, "linux-x86_64")
 
 
@@ -550,6 +565,17 @@ Dynamic section at offset 0x100 contains 3 entries:
 
 
 class LinuxDependencyTests(unittest.TestCase):
+    def test_search_path_is_added_only_where_a_library_is_searched(self):
+        for needed, searched in (("", False), ("libm.so.6\nlibc.so.6\n", False),
+                                 ("libneverd.so\nlibc.so.6\n", True)):
+            with self.subTest(needed=needed), \
+                    mock.patch.object(pack, "is_elf", return_value=True), \
+                    mock.patch.object(pack.shutil, "which", return_value="/usr/bin/patchelf"), \
+                    mock.patch.object(pack, "run_text", return_value=needed), \
+                    mock.patch.object(pack.subprocess, "run") as run:
+                pack.rewrite_linux(Path("bin/neverd"))
+                self.assertEqual(run.called, searched)
+
     def test_system_library_check_keeps_libpython(self):
         for path in ("/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0",
                      "/lib/aarch64-linux-gnu/libpython3.12.so.1.0",

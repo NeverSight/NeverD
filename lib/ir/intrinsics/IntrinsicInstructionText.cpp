@@ -8,6 +8,7 @@
 
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/support/AArch64LinuxBug.h"
+#include "neverd/support/ConstantNames.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -33,6 +34,19 @@ constexpr SystemRegister SystemRegisters[] = {
   {Name, Encoding, Readable, Writable},
 #include "neverd/ir/intrinsics/AArch64/AArch64SystemOperands.def"
 };
+constexpr auto kSystemRegisterNames = constantTexts<SystemRegisters>(
+    [](const SystemRegister &Register) { return Register.Name; });
+/// The rows without their names.
+struct SystemRegisterAccess {
+  uint16_t Encoding;
+  bool Readable;
+  bool Writable;
+};
+constexpr auto kSystemRegisterAccess =
+    constantColumn<SystemRegisters>([](const SystemRegister &Register) {
+      return SystemRegisterAccess{Register.Encoding, Register.Readable,
+                                  Register.Writable};
+    });
 
 struct SystemAlias {
   const char *Mnemonic;
@@ -46,6 +60,19 @@ constexpr SystemAlias SystemAliases[] = {
   {Mnemonic, Name, Encoding, TakesRegister},
 #include "neverd/ir/intrinsics/AArch64/AArch64SystemOperands.def"
 };
+constexpr auto kSystemAliasMnemonics = constantTexts<SystemAliases>(
+    [](const SystemAlias &Alias) { return Alias.Mnemonic; });
+constexpr auto kSystemAliasNames = constantTexts<SystemAliases>(
+    [](const SystemAlias &Alias) { return Alias.Name; });
+/// The rows without their names.
+struct SystemAliasForm {
+  uint16_t Encoding;
+  bool TakesRegister;
+};
+constexpr auto kSystemAliasForms =
+    constantColumn<SystemAliases>([](const SystemAlias &Alias) {
+      return SystemAliasForm{Alias.Encoding, Alias.TakesRegister};
+    });
 
 struct PStateField {
   const char *Name;
@@ -157,10 +184,11 @@ std::optional<uint64_t> armBarrierOptionValue(llvm::StringRef Text) {
 std::string aarch64SystemRegisterName(uint64_t Encoding, bool Write) {
   // Where two names share an encoding, the first that may be read, or
   // written, is the listing's.
-  for (const SystemRegister &Register : SystemRegisters)
-    if (Register.Encoding == Encoding &&
+  for (size_t Row = 0; Row < kSystemRegisterAccess.size(); ++Row)
+    if (const SystemRegisterAccess &Register = kSystemRegisterAccess[Row];
+        Register.Encoding == Encoding &&
         (Write ? Register.Writable : Register.Readable))
-      return Register.Name;
+      return kSystemRegisterNames.cString(Row);
   const SystemField F(Encoding);
   return "s" + std::to_string(F.Op0) + "_" + std::to_string(F.Op1) + "_c" +
          std::to_string(F.CRn) + "_c" + std::to_string(F.CRm) + "_" +
@@ -285,11 +313,11 @@ std::string aarch64SystemInstructionAsm(Intrinsic Id, uint64_t Field,
       return {};
     if (HasOutput)
       return HasRegister ? std::string() : "sysl $0, " + sysOperation(F);
-    for (const SystemAlias &Alias : SystemAliases)
-      if (Alias.Encoding == (Field & 0x3FFF) &&
-          Alias.TakesRegister == HasRegister)
-        return std::string(Alias.Mnemonic) + " " + Alias.Name +
-               (HasRegister ? ", $0" : "");
+    for (size_t Row = 0; Row < kSystemAliasForms.size(); ++Row)
+      if (kSystemAliasForms[Row].Encoding == (Field & 0x3FFF) &&
+          kSystemAliasForms[Row].TakesRegister == HasRegister)
+        return std::string(kSystemAliasMnemonics.at(Row)) + " " +
+               kSystemAliasNames.cString(Row) + (HasRegister ? ", $0" : "");
     return "sys " + sysOperation(F) + (HasRegister ? ", $0" : "");
   }
   default:

@@ -159,14 +159,21 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
-      tool("list_script_code", ScriptListOperation,
-           "List functions in a source or bytecode document (default), or "
-           "its archive members (part components). Pass a numeric component "
-           "id for that member's functions; omit it for the default member. "
-           "IDs are local to this object, not addresses. Page at next_offset.",
-           page({{"part",
-                  {{"type", "string"}, {"enum", {"components", "functions"}}}},
-                 {"component", integer(0, std::numeric_limits<int>::max())}})),
+      tool(
+          "list_script_code", ScriptListOperation,
+          "List functions (default) or archive components, optionally by "
+          "name filter. For matching lines use part=matches, view=source "
+          "or instructions and a nonempty literal filter. Matches ignore "
+          "case. Read a hit with read_script_code using its id as function, "
+          "its row offset, view and component (default member if omitted). "
+          "IDs are not addresses. Continue this list at next_offset.",
+          page({{"part",
+                 {{"type", "string"},
+                  {"enum", {"components", "functions", "matches"}}}},
+                {"component", integer(0, std::numeric_limits<int>::max())},
+                {"filter", Filter},
+                {"view",
+                 {{"type", "string"}, {"enum", {"source", "instructions"}}}}})),
       tool("read_script_code", ScriptCodeOperation,
            "Read one function from list_script_code by numeric component "
            "and function id. Defaults to the document root. Request source "
@@ -572,6 +579,23 @@ void copy(const Json &Payload, Ordered &Out,
   for (const char *Key : Keys)
     if (Payload.contains(Key))
       Out[Key] = Ordered(Payload[Key]);
+}
+
+// A JSON list split across file pages is no longer a usable table. For
+// wide pages shorten the result at a row boundary and let the caller follow
+// next_offset. Never split a name, change the total or drop a single row.
+std::string documentTable(Ordered Page) {
+  auto Text = encode(Page);
+  while (Text.size() > limits::binary_tools::kDocumentTableBytes) {
+    auto &Rows = Page.at("rows");
+    if (Rows.size() < 2)
+      break;
+    Rows.erase(Rows.begin() + Rows.size() / 2, Rows.end());
+    Page["next_offset"] = Page.at("offset").get<std::size_t>() + Rows.size();
+    Page["complete"] = false;
+    Text = encode(Page);
+  }
+  return Text;
 }
 
 std::string code(Ordered Header, const std::string &Text, bool AsJSON = false) {
@@ -1222,8 +1246,8 @@ compactResult(const std::string &Operation, const Json &Arguments,
          {"language", "dialect", "component", "component_name", "offset",
           "next_offset", "complete"});
     if (Operation == ScriptListOperation) {
-      copy(Payload, Out, {"part", "total", "columns", "rows"});
-      return {encode(Out), false};
+      copy(Payload, Out, {"part", "view", "total", "columns", "rows"});
+      return {documentTable(std::move(Out)), false};
     }
     copy(Payload, Out,
          {"function", "name", "view", "status", "total_lines", "original_line",

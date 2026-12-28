@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -86,6 +88,7 @@ Surface {
                 wrapMode: Text.Wrap
             }
             Label {
+                id: detailValue
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 textFormat: Text.PlainText
@@ -95,7 +98,7 @@ Surface {
                 font.pointSize: Theme.smallPointSize
                 elide: Text.ElideMiddle
                 HoverHandler { id: valueHover }
-                ThemedToolTip { visible: valueHover.hovered && parent.truncated; text: detail.value }
+                ThemedToolTip { visible: valueHover.hovered && detailValue.truncated; text: detail.value }
             }
         }
         ActionButton {
@@ -136,6 +139,7 @@ Surface {
             Layout.fillWidth: true
             spacing: 0
             Label {
+                id: projectName
                 Layout.leftMargin: Theme.spaceSmall
                 textFormat: Text.PlainText
                 text: panel.backend.activeProject.name || qsTr("Open a project first")
@@ -148,7 +152,7 @@ Surface {
                 Layout.minimumWidth: 0
                 elide: Text.ElideMiddle
                 HoverHandler { id: projectHover }
-                ThemedToolTip { visible: projectHover.hovered && parent.truncated; text: parent.text }
+                ThemedToolTip { visible: projectHover.hovered && projectName.truncated; text: projectName.text }
             }
             FileTool {
                 objectName: "openCodeEditor"
@@ -231,6 +235,7 @@ Surface {
                 Layout.fillWidth: true
                 spacing: 0
                 Label {
+                    id: directoryLabel
                     Layout.rightMargin: Theme.spaceTiny
                     text: panel.directory
                     textFormat: Text.PlainText
@@ -241,7 +246,7 @@ Surface {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     HoverHandler { id: pathHover }
-                    ThemedToolTip { visible: pathHover.hovered && parent.truncated; text: parent.text }
+                    ThemedToolTip { visible: pathHover.hovered && directoryLabel.truncated; text: directoryLabel.text }
                 }
                 ActionButton {
                     objectName: "copyProjectDirectory"
@@ -427,10 +432,13 @@ Surface {
     }
     function focusChat() { sideConversation.focusComposer() }
     readonly property bool canLeaveChat: !sideConversation.visible || sideConversation.canLeave
-    function findInFocusedChat() {
-        if (!sideConversation.visible) return false
+    function findInFocusedView() {
         for (let item = Window.activeFocusItem; item; item = item.parent) {
-            if (item === sideConversation) {
+            if (item === inspector && inspector.visible && inspector.scriptMode) {
+                inspector.findInDocument()
+                return true
+            }
+            if (item === sideConversation && sideConversation.visible) {
                 sideConversation.findInChat()
                 return true
             }

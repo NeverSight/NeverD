@@ -18,6 +18,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDProfileGuided.cmake)
 # archive is unnecessary (our archive is produced during the build).
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDZlib.cmake)
 set(HAVE_ZLIB 1)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDZstd.cmake)
 
 # --- LLVM ---
 # Keep the diagnostic cache field accurate when reconfiguring an old build.

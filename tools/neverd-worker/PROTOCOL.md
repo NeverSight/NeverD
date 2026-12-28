@@ -45,7 +45,18 @@ does not grant document or local-file access.
 - `list_script_code` lists `part: "functions"` by default. For archives,
   `part: "components"` lists members. Pass a numeric `component` from that
   listing to choose one for subsequent queries. Pages contain `columns`,
-  `rows` and `total` (default 100 rows).
+  `rows` and `total` (default 100 rows). An optional `filter` matches a
+  literal substring of the displayed name, ignoring case. Paging applies
+  to the filtered list; IDs do not change. A wide table can return fewer
+  rows than requested to fit a 256 KiB preview. A single row stays intact.
+- On the same tool, use `part: "matches"` with `view: "source"` or
+  `"instructions"` and a nonempty single-line `filter` (up to 256 Unicode
+  characters). Each matching row appears once as `[id, name, offset, text]`.
+  The excerpt keeps the original spelling around the first match. Web
+  searches the whole source once (function 0), not its overlapping sections.
+  Pass the row's `id` as `function`, its `offset`, the same `view` and any
+  resolved `component` to `read_script_code`. The list's `next_offset`
+  advances through hits, not lines of code.
 - `read_script_code` selects a numeric `function` from the listing, defaulting
   to the document root. For Web source, `original_line` identifies the
   first returned row in the original file (one-based); `offset` still

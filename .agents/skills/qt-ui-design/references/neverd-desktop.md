@@ -239,6 +239,30 @@ Build refinement through proportion, alignment, typography, and coherent states.
   viewer. Compare an inline script with its original lines and a managed
   method with its actual instructions. Keep source language distinct from
   the language of a recovered body. Don't fabricate a mapping for a brace.
+- Test **G** from each pane. The value must match its gutter: the original
+  Web line even in a section, or an actual instruction PC, never a row
+  index disguised as a PC. Try a gap, then jump and go back with pane
+  synchronization off. Browsing filter candidates should not move the code.
+  Follow a citation into another archive member, then go back. Verify the
+  member before moving either cursor or consuming history. Try a tabbed
+  reader and a floating one; don't reopen unrelated panels. If one side
+  has no content, the chat chip should follow the side that does.
+  Repeat Return and Escape without taking a screenshot in between. The
+  extra event loop used for a capture can mask a lost-focus race. Start
+  typing a new filter while a different member is still being read.
+- Find a name, a source line and an instruction in a narrow Harness rail.
+  Test a second page: an excerpt is not a verified location. Read the hit,
+  return to the same result and check that switching objects clears its
+  context. In compact chat, preview and copy without losing the draft.
+  Find text in the preview with a chat search already open. Esc should
+  dismiss one layer at a time and leave the transcript match intact.
+  Check a long member name, wrapped code, keyboard focus, RTL and all themes.
+  Check the first visible title against its actual contents rectangle,
+  not just its accessible text. Assert the requested test width after the
+  host has laid out the panel. Show one range across local and saved pages.
+  Scroll the focused field out of sight, then repeat Find. Try a minified
+  line longer than one preview page: copy and compare the original text
+  across the page boundary, including non-ASCII characters.
 - Give paired copy and save glyphs the same quiet toolbar ink. Reserve a
   success check for the button that just copied. Keep its width and its
   neighbors fixed. Repeat the copy, wait for its tooltip and icon to reset,

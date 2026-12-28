@@ -202,6 +202,14 @@ ActionId lockColorAction(int slot) {
 constexpr char LayoutFileName[] = "desktop.json";
 enum class DesktopFrame { Keep, Restore };
 
+QWidget *raiseWorkbenchWindow(QWidget *owner) {
+  if (owner->isMinimized())
+    owner->setWindowState(owner->windowState() & ~Qt::WindowMinimized);
+  owner->raise();
+  owner->activateWindow();
+  return owner;
+}
+
 QJsonObject layoutRect(const QRect &rect) {
   return {{"x", rect.x()},
           {"y", rect.y()},
@@ -2809,6 +2817,10 @@ void MainWindow::navigateExpression(const QString &text) {
 }
 
 void MainWindow::navigateHistory(bool forward, std::size_t steps) {
+  if (hasBytecode()) {
+    bytecode_->navigateHistory(forward, steps);
+    return;
+  }
   const auto serial = ++codeNavigationSerial_;
   hexFollower_.clear();
   if (forward ? !disassembly_->canGoForward() : !disassembly_->canGoBack())
@@ -2868,6 +2880,28 @@ void MainWindow::addHistoryLists(QToolBar &toolbar) {
 
 void MainWindow::showHistoryList(QMenu &menu, bool forward) {
   menu.clear();
+  if (hasBytecode()) {
+    const auto version = bytecode_->code()->text()->documentVersion();
+    std::size_t steps = 0;
+    for (auto title : bytecode_->stops(forward)) {
+      // Keep a long member's line or PC visible. A tab in its name
+      // isn't a menu shortcut.
+      title.replace(u'\t', u' ');
+      auto label = menu.fontMetrics().elidedText(
+          title, Qt::ElideMiddle,
+          ::neverd::limits::gui_config::kMenuLabelWidth);
+      auto *item = menu.addAction(label.replace(u'&', QStringLiteral("&&")));
+      item->setToolTip(Qt::convertFromPlainText(title));
+      item->setStatusTip(title);
+      connect(item, &QAction::triggered, this,
+              [this, forward, steps = ++steps, version] {
+                if (hasBytecode() && !session_.opening() &&
+                    bytecode_->code()->text()->documentVersion() == version)
+                  bytecode_->navigateHistory(forward, steps);
+              });
+    }
+    return;
+  }
   const auto stops = disassembly_->stops(forward);
   const int digits = session_.bitness() == 64 ? 16 : 8;
   // The code in focus goes back along: a stop it left names the line it
@@ -3234,6 +3268,11 @@ void MainWindow::connectActions() {
   on(ActionId::JumpByName,
      [this] { chooseLocation(ChooserKind::Names, ActionId::JumpByName); });
   on(ActionId::JumpFunction, [this] {
+    if (hasBytecode()) {
+      openDock(docks_.value(FunctionsDock), KDDockWidgets::Location_OnLeft);
+      bytecode_->focusFilter();
+      return;
+    }
     chooseLocation(ChooserKind::Functions, ActionId::JumpFunction);
   });
   on(ActionId::JumpSegment,
@@ -3310,7 +3349,12 @@ void MainWindow::connectActions() {
     auto *source = browserView();
     if (!FindDialog)
       FindDialog = new FindInViewDialog(source);
-    FindDialog->search(code ? code->text() : nullptr, disassembly_->listing());
+    using Content = FindInViewDialog::Content;
+    const auto kind = !hasBytecode()             ? Content::Native
+                      : bytecode_->webDocument() ? Content::Web
+                                                 : Content::Bytecode;
+    FindDialog->search(code ? code->text() : nullptr, disassembly_->listing(),
+                       kind);
     showModelessDialog(FindDialog, source, &session_);
   });
 
@@ -3907,7 +3951,11 @@ void MainWindow::updateActions() {
   for (const auto id :
        {ActionId::PathfinderNewPath, ActionId::PathfinderAddWaypoint})
     enable(id, callPaths && pathfinderTarget().has_value());
-  if (hasBytecode() && !session_.opening())
+  if (hasBytecode() && !session_.opening()) {
+    enable(ActionId::JumpAnywhere, bytecode_->canJump());
+    enable(ActionId::JumpFunction, bytecode_->hasFunctions());
+    enable(ActionId::JumpBack, bytecode_->canGoBack());
+    enable(ActionId::JumpForward, bytecode_->canGoForward());
     for (const auto id :
          {ActionId::FileReload, ActionId::FileClose, ActionId::EditCopy,
           ActionId::SearchInView, ActionId::JumpPseudocode,
@@ -3915,6 +3963,7 @@ void MainWindow::updateActions() {
           ActionId::ViewDisassembly, ActionId::ViewPseudocode,
           ActionId::ViewFunctions})
       enable(id, true);
+  }
   for (size_t index = 0; index < states.size(); ++index)
     if (states[index])
       actions_.action(static_cast<ActionId>(index))->setEnabled(*states[index]);
@@ -4030,12 +4079,17 @@ bool MainWindow::hasBytecode() const {
 }
 
 void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
+  // Replacing one document with another reuses the panes without unloading
+  // a native session. Retire the old query before showing the new text.
+  if (hasBytecode() && FindDialog)
+    FindDialog->reject();
   pendingCommands_.clear();
   pendingLink_.reset();
   pseudocodeAfterJump_.reset();
   disassembly_ = primaryDisassembly_;
   const bool first = !hasBytecode();
   if (first) {
+    actions_.setDocumentNavigation(true);
     closeTransientDocks();
     bandWasVisible_ = !navigationToolbar_->isHidden();
     navigationToolbar_->hide();
@@ -4045,12 +4099,36 @@ void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
   if (!bytecode_) {
     auto *view = codeView(CodeView::pseudocodeRepresentation());
     bytecode_ = new BytecodeView(session_, *functions_, *disassembly_, *view);
+    bytecode_->addAction(actions_.action(ActionId::SearchInView));
     bytecode_->setSynchronized(synchronizeCode_);
     connect(bytecode_, &BytecodeView::notice, output_, &OutputWindow::append);
     connect(bytecode_, &BytecodeView::positionChanged,
             &session_.pluginServices(), &PluginServices::contextChanged);
+    connect(
+        bytecode_, &BytecodeView::paneRequested, this, [this](bool listing) {
+          // A jump should not move a reader into the other reader's
+          // floating window. Reopen only a genuinely closed pane.
+          auto *dock = docks_.value(listing ? DisassemblyDock : PseudocodeDock);
+          if (dock->isOpen())
+            dock->setAsCurrentTab();
+          else if (listing)
+            openDock(dock);
+          else
+            openCodeDock(dock);
+          auto *target =
+              listing ? static_cast<QWidget *>(disassembly_->listing())
+                      : static_cast<QWidget *>(bytecode_->code()->text());
+          // A fast Return can close the jump dialog before its queued
+          // activation arrives. Make this reader the last requested owner
+          // even when Qt still reports it as the active window.
+          raiseWorkbenchWindow(target->window());
+          target->setFocus();
+        });
+    connect(bytecode_, &BytecodeView::historyChanged, this,
+            &MainWindow::updateActions);
     connect(bytecode_, &BytecodeView::functionChanged, this, [this] {
       docks_.value(DisassemblyDock)->setTitle(bytecode_->listingTitle());
+      updateActions();
       updateStatusBar();
       emit session_.pluginServices().contextChanged();
       emit codeDocumentOpened(bytecode_->code());
@@ -4068,16 +4146,9 @@ void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
 QFuture<bool> MainWindow::locateDocument(const QJsonObject &position) {
   if (!hasBytecode() || session_.opening())
     return QtFuture::makeReadyValueFuture(false);
-  const bool source = position["view"] == "source";
-  return bytecode_->locate(position).then(this, [this, source](bool shown) {
-    if (!shown)
-      return false;
-    showBytecodePanes();
-    auto *target = source ? static_cast<QWidget *>(bytecode_->code()->text())
-                          : static_cast<QWidget *>(disassembly_->listing());
-    target->setFocus();
-    return true;
-  });
+  // A verified jump activates just its own tab or floating window. Reusing
+  // the opening layout here would reopen Functions and raise source last.
+  return bytecode_->locate(position);
 }
 
 void MainWindow::showBytecodePanes() {
@@ -4118,6 +4189,7 @@ void MainWindow::closeBytecode() {
     return;
   session_.pluginServices().setDocumentProvider({});
   bytecode_->closeDocument();
+  actions_.setDocumentNavigation(false);
   resetWorkspaceHistory();
   primaryDisassembly_->addressSpaceChanged();
   docks_.value(DisassemblyDock)->setTitle(tr("NeverD View-A"));
@@ -4828,6 +4900,10 @@ void MainWindow::comment() {
 }
 
 void MainWindow::jumpAnywhere() {
+  if (hasBytecode()) {
+    bytecode_->jumpAnywhere(browserView());
+    return;
+  }
   if (!session_.loaded())
     return;
   const auto epoch = session_.epoch();
@@ -5959,12 +6035,7 @@ QWidget *MainWindow::browserView() const {
 QWidget *MainWindow::raiseWorkspace() {
   // External requests have no focused command widget. In focus mode the
   // workbench surface is the workspace that covers the original window.
-  auto *owner = focusSidebar_ ? focusSidebar_->window() : this;
-  if (owner->isMinimized())
-    owner->setWindowState(owner->windowState() & ~Qt::WindowMinimized);
-  owner->raise();
-  owner->activateWindow();
-  return owner;
+  return raiseWorkbenchWindow(focusSidebar_ ? focusSidebar_->window() : this);
 }
 
 QWidget *MainWindow::commandWindow() const {
@@ -6627,6 +6698,8 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
     menu.addAction(actions_.action(ActionId::EditCopy));
     menu.addAction(actions_.action(ActionId::SearchInView));
     menu.addSeparator();
+    menu.addAction(actions_.action(ActionId::JumpAnywhere));
+    menu.addAction(actions_.action(ActionId::JumpFunction));
     menu.addAction(actions_.action(ActionId::JumpPseudocode));
     addSynchronization(&menu);
     menu.exec(globalPosition);
@@ -8341,6 +8414,8 @@ void MainWindow::changeEvent(QEvent *event) {
 
 void MainWindow::retranslateUi() {
   actions_.retranslate();
+  if (hasBytecode())
+    actions_.setDocumentNavigation(true);
   if (bytecode_)
     bytecode_->retranslate();
   for (auto it = docks_.cbegin(); it != docks_.cend(); ++it) {

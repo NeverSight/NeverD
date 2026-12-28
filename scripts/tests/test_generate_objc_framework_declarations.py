@@ -40,10 +40,11 @@ class ObjCFrameworkDeclarationTests(unittest.TestCase):
             ("A", "a", [fixed] * 4),
             ("C", "c", [fixed, {}, fixed, {}]),
         ], "test", "test")
-        self.assertIn('{"A", "a", "value", "Q16@0:8", "Q16@0:8"}', text)
-        self.assertIn('{"B", "b", "value", "", ""}', text)
-        self.assertNotIn('{"C",', text)
-        self.assertLess(text.index('{"A",'), text.index('{"B",'))
+        self.assertIn('OBJC_FRAMEWORK("A", "a")\n'
+                      'OBJC_DECLARATION("value", "Q16@0:8", "Q16@0:8")\n'
+                      'OBJC_FRAMEWORK("B", "b")\n'
+                      'OBJC_DECLARATION("value", "", "")\n', text)
+        self.assertNotIn('OBJC_FRAMEWORK("C"', text)
 
 
 if __name__ == "__main__":

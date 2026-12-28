@@ -1034,6 +1034,9 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
         "For a source or VM object, use inspect_binary_overview to discover "
         "its available readers. Use list_script_code for member and function "
         "IDs and read_script_code for source or instructions when offered. "
+        "Filter names with filter. To find lines, use part=matches with "
+        "a literal filter and view=source or instructions. Verify a hit "
+        "by reading the returned function id, component, view and row offset. "
         "The document hint is not evidence. Distinguish original text from "
         "reconstructed code. Page offsets are zero-based rows, not "
         "addresses.\n";

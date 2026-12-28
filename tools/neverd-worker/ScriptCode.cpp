@@ -13,13 +13,15 @@
 
 #include "DocumentLines.h"
 #include "ScriptRecovery.h"
-
+#include "TextFold.h"
 #include "common/DocumentKind.h"
 #include "common/binary/ResourceLimits.h"
 #include "common/binary/Tools.h"
 
 #include <algorithm>
 #include <fstream>
+#include <functional>
+#include <string_view>
 #include <utility>
 
 namespace neverd::worker {
@@ -79,6 +81,14 @@ std::size_t lineCount(std::string_view source, bool web) {
   return lines;
 }
 
+std::size_t advanceLines(std::string_view text, bool web, std::size_t at,
+                         std::size_t lines) {
+  while (at < text.size() && lines)
+    if (endsDocumentLine(text, at++, web))
+      --lines;
+  return at;
+}
+
 // An instruction always takes one row, even if an operand represents a
 // multiline string. Use the VM's operand names, not native memory addresses.
 std::string instruction(const Json &instructions, std::size_t i) {
@@ -132,22 +142,30 @@ std::string instruction(const Json &instructions, std::size_t i) {
   return text + '\n';
 }
 
-/// Bound paging independently of the transport's byte/snapshot limit.
-std::pair<std::size_t, std::size_t> range(Json &page, const Json &arguments,
-                                          std::size_t total, bool list) {
-  const auto offset = arguments.value("offset", std::size_t{0});
-  if (offset > total)
-    throw Error("invalid_request", "Offset past the end of this document page");
-  const auto limit =
-      arguments.value("limit", std::size_t(list ? limits::kDocumentRows
-                                                : limits::kDocumentLines));
-  const auto end = std::min(total, offset + limit);
-  page[list ? "total" : "total_lines"] = total;
-  page["offset"] = offset;
-  page["next_offset"] = end < total ? Json(end) : Json(nullptr);
-  page["complete"] = end == total;
-  return {offset, end};
-}
+/// Filtered totals are known only after the scan. Keep only this window
+/// of matching rows, never a second copy of the full recovery report.
+struct Window {
+  std::size_t first, past;
+
+  Window(const Json &arguments, std::size_t defaultLimit)
+      : first(arguments.value("offset", std::size_t{0})),
+        past(first + arguments.value("limit", defaultLimit)) {}
+
+  bool includes(std::size_t i) const { return first <= i && i < past; }
+
+  std::size_t finish(Json &page, std::size_t total,
+                     const char *key = "total") const {
+    if (first > total)
+      throw Error("invalid_request",
+                  "Offset past the end of this document page");
+    const auto end = std::min(total, past);
+    page[key] = total;
+    page["offset"] = first;
+    page["next_offset"] = end < total ? Json(end) : Json(nullptr);
+    page["complete"] = end == total;
+    return end;
+  }
+};
 
 void list(Json &page, const Json &arguments, const Json &rows,
           bool components) {
@@ -156,26 +174,116 @@ void list(Json &page, const Json &arguments, const Json &rows,
                                : Json::array({"id", "name", "status",
                                               "source_lines", "instructions"});
   auto &result = page["rows"] = Json::array();
-  const auto [first, end] = range(page, arguments, rows.size(), true);
+  const Window window(arguments, limits::kDocumentRows);
+  const auto filter = foldText(arguments.value("filter", ""));
+  const auto first = filter.empty() ? window.first : 0;
+  const auto end =
+      filter.empty() ? std::min(rows.size(), window.past) : rows.size();
+  std::size_t matches = 0;
   for (auto i = first; i < end; ++i) {
     const auto &row = rows.at(i);
+    auto name = components ? row.at("name").get<std::string>() : label(row);
+    if (!components && page["language"] == "web" && row.at("id") != 0)
+      name += " · L" + row.at("original_line").dump();
+    if (!filter.empty() && (foldText(name).find(filter) == std::string::npos ||
+                            !window.includes(matches++)))
+      continue;
     if (components) {
       result.push_back(Json::array(
-          {row.at("id"), row.at("name"), row.at("kind"), row.at("status")}));
+          {row.at("id"), std::move(name), row.at("kind"), row.at("status")}));
     } else {
       const auto &source = member(row, "source");
       const auto lines = source.is_string()
                              ? lineCount(source.get_ref<const std::string &>(),
                                          page["language"] == "web")
                              : 0;
-      auto name = label(row);
-      if (page["language"] == "web" && row.at("id") != 0)
-        name += " · L" + row.at("original_line").dump();
       result.push_back(
           Json::array({row.at("id"), std::move(name), row.at("status"), lines,
                        member(row, "instructions").size()}));
     }
   }
+  window.finish(page, filter.empty() ? rows.size() : matches);
+}
+
+/// Unicode simple folding preserves code points one for one but can
+/// change their UTF-8 widths. Cut the original, not the folded string.
+std::string excerpt(std::string_view line, std::string_view folded,
+                    std::size_t at, std::size_t length) {
+  constexpr auto context = limits::kDocumentMatchContext;
+  if (line.size() <= context)
+    return std::string(line);
+  const auto leading = [](unsigned char byte) { return (byte & 0xc0) != 0x80; };
+  const auto count = [&](std::string_view value) {
+    return std::size_t(std::count_if(value.begin(), value.end(), leading));
+  };
+  const auto before = count(folded.substr(0, at));
+  const auto start = before > context ? before - context : 0;
+  const auto stop = before + count(folded.substr(at, length)) + context;
+  std::size_t begin = 0, end = line.size(), index = 0;
+  for (std::size_t i = 0; i < line.size(); ++i) {
+    if (!leading(line[i]))
+      continue;
+    if (index == start)
+      begin = i;
+    if (index++ == stop) {
+      end = i;
+      break;
+    }
+  }
+  return (begin ? "…" : "") + std::string(line.substr(begin, end - begin)) +
+         (end < line.size() ? "…" : "");
+}
+
+void search(Json &page, const Json &arguments, const Json &functions,
+            const std::function<bool()> &cancelled) {
+  const bool source = arguments.at("view") == "source";
+  const bool web = page["language"] == "web";
+  const auto filter =
+      foldText(arguments.at("filter").get_ref<const std::string &>());
+  const Window window(arguments, limits::kDocumentRows);
+  page["part"] = "matches";
+  page["view"] = arguments.at("view");
+  page["columns"] = Json::array({"id", "name", "offset", "text"});
+  auto &rows = page["rows"] = Json::array();
+  std::size_t total = 0;
+  for (const auto &function : functions) {
+    // Web sections are slices of the complete source at id 0. A physical
+    // line is a single result even when it contains several declarations.
+    if (web && function.at("id") != 0)
+      continue;
+    const auto check = [&](std::size_t offset, std::string_view line) {
+      if (cancelled && cancelled())
+        throw Error("cancelled", "Document search cancelled");
+      if (line.ends_with('\n'))
+        line.remove_suffix(1);
+      if (line.ends_with('\r'))
+        line.remove_suffix(1);
+      if (web &&
+          (line.ends_with("\xe2\x80\xa8") || line.ends_with("\xe2\x80\xa9")))
+        line.remove_suffix(3);
+      const auto folded = foldText(line);
+      const auto at = folded.find(filter);
+      if (at != std::string::npos && window.includes(total++))
+        rows.push_back(Json::array({function.at("id"), label(function), offset,
+                                    excerpt(line, folded, at, filter.size())}));
+    };
+    if (source) {
+      const auto &body = member(function, "source");
+      if (!body.is_string())
+        continue;
+      const std::string_view text = body.get_ref<const std::string &>();
+      for (std::size_t at = 0, i = 0; at < text.size(); ++i) {
+        const auto end = advanceLines(text, web, at, 1);
+        check(i, text.substr(at, end - at));
+        at = end;
+      }
+    } else {
+      const auto &body = member(function, "instructions");
+      for (std::size_t i = 0; i < body.size(); ++i)
+        check(i, instruction(body, i));
+    }
+  }
+  window.finish(page, total);
 }
 
 void readBody(Json &page, const Json &arguments, const Json &function) {
@@ -187,30 +295,25 @@ void readBody(Json &page, const Json &arguments, const Json &function) {
   page["name"] = label(function);
   page["status"] = function.at("status");
   page["view"] = view;
+  const Window window(arguments, limits::kDocumentLines);
+  const auto first = window.first;
   if (view == "source") {
     if (!source.is_string())
       throw Error("unavailable",
                   "No source for this function; check the instruction count");
     const auto &text = source.get_ref<const std::string &>();
     const bool web = page["language"] == "web";
-    const auto [first, end] =
-        range(page, arguments, lineCount(text, web), false);
+    const auto end = window.finish(page, lineCount(text, web), "total_lines");
     if (web)
       page["original_line"] =
           function.at("original_line").get<std::size_t>() + first;
-    const auto advance = [&](std::size_t at, std::size_t lines) {
-      while (at < text.size() && lines)
-        if (endsDocumentLine(text, at++, web))
-          --lines;
-      return at;
-    };
-    const auto begin = advance(0, first);
-    page["text"] = text.substr(begin, advance(begin, end - first) - begin);
+    const auto begin = advanceLines(text, web, 0, first);
+    page["text"] =
+        text.substr(begin, advanceLines(text, web, begin, end - first) - begin);
   } else {
     if (!instructions.is_array() || instructions.empty())
       throw Error("unavailable", "No VM instructions for this function");
-    const auto [first, end] =
-        range(page, arguments, instructions.size(), false);
+    const auto end = window.finish(page, instructions.size(), "total_lines");
     std::string text;
     for (auto i = first; i < end; ++i)
       text += instruction(instructions, i);
@@ -283,6 +386,20 @@ class DocumentBackend final : public binary_tools::Backend {
 
   Json page(bool listing, const Json &args) const {
     const bool components = listing && member(args, "part") == "components";
+    const bool matches = listing && member(args, "part") == "matches";
+    if (listing && matches != args.contains("view"))
+      throw Error("invalid_request",
+                  "Specify a search view only for part=matches");
+    if (matches) {
+      const auto filter = args.value("filter", "");
+      if (filter.empty() || filter.find_first_of("\r\n") != std::string::npos ||
+          filter.find("\xe2\x80\xa8") != std::string::npos ||
+          filter.find("\xe2\x80\xa9") != std::string::npos)
+        throw Error("invalid_request",
+                    "Search requires a nonempty single-line filter");
+      if (kind_ == Kind::Web && args.at("view") != "source")
+        throw Error("invalid_request", "Web documents have no instructions");
+    }
     const bool archive = kind_ == Kind::Java || kind_ == Kind::Python;
     if ((!archive && (components || args.contains("component"))) ||
         (components && args.contains("component")))
@@ -322,6 +439,10 @@ class DocumentBackend final : public binary_tools::Backend {
           output["component_name"] = member(item, "name");
           break;
         }
+    }
+    if (matches) {
+      search(output, args, functions, engine_.cancellationProbe());
+      return output;
     }
     if (listing) {
       list(output, args, functions, false);

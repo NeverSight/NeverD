@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>فاحص الكائنات</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>الانتقال إلى سطر أو إلى عدّاد التعليمة (PC)</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8645,6 +8649,18 @@ Target %1</source>
             <numerusform>%n تطابقًا</numerusform>
             <numerusform>%n تطابق</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>الشيفرة البايتية: الدالة الحالية مع قيم PC الظاهرة</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>المصدر الأصلي مع أرقام الأسطر الظاهرة</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>المصدر: النص المعروض</translation>
     </message>
 </context>
 <context>
@@ -16832,6 +16848,26 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     <message>
         <source>Instructions: %1</source>
         <translation>التعليمات: %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>أدخل رقم سطر بين %1 و%2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>عدّاد التعليمة (PC):</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>لا توجد تعليمة عند قيمة PC هذه</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>السطر الأصلي:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>سطر الشيفرة المصدرية:</translation>
     </message>
 </context>
 <context>

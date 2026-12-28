@@ -37,7 +37,9 @@ public:
   explicit FindInViewDialog(QWidget *parent);
   ~FindInViewDialog() override;
   QSize sizeHint() const override;
-  void search(CodeText *code, ListingView *listing);
+  enum class Content { Native, Bytecode, Web };
+  void search(CodeText *code, ListingView *listing,
+              Content content = Content::Native);
 
 protected:
   bool eventFilter(QObject *object, QEvent *event) override;
@@ -54,6 +56,7 @@ private:
   std::pair<int, int> selection() const;
   QPointer<CodeText> Code;
   QPointer<ListingView> Listing;
+  Content Kind = Content::Native;
   QVector<QMetaObject::Connection> Connections;
   QLineEdit *Input;
   QCheckBox *MatchCase, *WholeWords, *Wrap;

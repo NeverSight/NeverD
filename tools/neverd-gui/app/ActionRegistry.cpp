@@ -192,6 +192,16 @@ QToolBar *ActionRegistry::buildFocusToolbar(QWidget *parent) const {
   return toolbar;
 }
 
+void ActionRegistry::setDocumentNavigation(bool document) {
+  auto *jump = action(ActionId::JumpAnywhere);
+  const auto *tip =
+      document
+          ? QT_TRANSLATE_NOOP("Actions", "Jump to a line or instruction PC")
+          : Specs[static_cast<int>(ActionId::JumpAnywhere)].tip;
+  jump->setProperty("sourceTip", QString::fromUtf8(tip));
+  jump->setStatusTip(translated("Actions", tip));
+}
+
 void ActionRegistry::retranslate() {
   for (std::size_t i = 0; i < std::size(Specs); ++i) {
     auto *action = actions_[i];

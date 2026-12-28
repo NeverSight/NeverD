@@ -464,6 +464,18 @@ endif()
 
 target_compile_definitions(neverd_shared PRIVATE NEVERD_EXPORTS)
 neverd_own_task_scheduler(neverd_shared)
+# A Zstandard inside the library stays its own in a process that has another.
+if(NEVERD_ZSTD_ARCHIVE_IN_SHARED_LIBRARY)
+  get_filename_component(_neverd_zstd_archive "${NEVERD_ZSTD_ARCHIVE}" NAME)
+  target_link_options(neverd_shared PRIVATE
+    "LINKER:--exclude-libs,${_neverd_zstd_archive}")
+  # Web analysis brings the same notices.
+  if(NOT NEVERD_ENABLE_WEB_ANALYSIS)
+    neverd_stage_notices(neverd_shared zstd "${CMAKE_SOURCE_DIR}/LICENSES/zstd")
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/LICENSES/zstd/"
+            DESTINATION share/neverd/licenses/zstd)
+  endif()
+endif()
 neverd_stage_performance_notices(neverd_shared)
 
 set_target_properties(neverd_shared PROPERTIES

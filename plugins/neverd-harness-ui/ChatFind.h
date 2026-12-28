@@ -25,7 +25,11 @@ public:
   ChatFind(const AppearanceContext *appearance, QWidget *parent);
   QLineEdit *field() const { return Field; }
   ChatTranscript::Query query() const;
-  void display(qsizetype current, qsizetype count);
+  void display(qsizetype current, qsizetype count) {
+    display(Field, Count, current, count);
+  }
+  static void display(QLineEdit *field, QLabel *label, qsizetype current,
+                      qsizetype count);
   void showOptions();
   void updateOptions();
   void reset();

@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>Inspecteur d’objets</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Aller à une ligne ou au PC d’une instruction</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8613,6 +8617,18 @@ Cible %1</translation>
             <numerusform>%n correspondance</numerusform>
             <numerusform>%n correspondances</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Bytecode : fonction active et PC visibles</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Source d’origine et numéros de ligne visibles</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Source : texte affiché</translation>
     </message>
 </context>
 <context>
@@ -16684,6 +16700,26 @@ Installer avec : %2</translation></message></context>
     <message>
         <source>Instructions: %1</source>
         <translation>Instructions : %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Saisissez un numéro de ligne de %1 à %2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>PC de l’instruction :</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>Aucune instruction à ce PC</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Ligne d’origine :</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Ligne de code source :</translation>
     </message>
 </context>
 <context>

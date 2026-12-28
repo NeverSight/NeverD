@@ -514,8 +514,8 @@
         <translation>메시지에서 새 채팅 시작…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>%1 키를 눌러 이 함수에 대해 질문하세요. 버튼이나 제목 표시줄을 끌어 이동할 수 있습니다. 더 보기(⋯)에서 채팅을 별도 창으로 열거나 위치를 초기화하세요.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>%1 키를 눌러 이 코드에 대해 질문하세요. 버튼이나 제목 표시줄을 끌어 이동할 수 있습니다. 더 보기(⋯)에서 채팅을 별도 창으로 열거나 위치를 초기화하세요.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>이 근거에 저장된 텍스트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>구성 요소</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>미리 보기 복사</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>선택 영역 복사</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>함수</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>명령어 검색 결과</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>소스 검색 결과</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 명령어 %1행</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>검색 닫기</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>미리 보기에서 찾기</translation>
     </message>
 </context>
 </TS>

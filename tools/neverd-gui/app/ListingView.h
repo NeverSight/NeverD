@@ -118,7 +118,16 @@ public:
   void showOriginal(const CodeText &source);
   bool displaysBytecode() const { return bytecodeColumns_ >= 0; }
   int bytecodeRow() const { return cursorLine_; }
-  void selectBytecodeRow(int row);
+  int bytecodeColumn() const { return cursorColumn_; }
+  int bytecodeRowCount() const { return int(lines_.size()); }
+  /// Exact method-local PC only; neither a row number nor a file offset.
+  int bytecodeRowForPC(qint64 pc) const;
+  void setBytecodeCursor(int row, int column);
+  /// Synchronization keeps an existing cursor on a matching row.
+  void selectBytecodeRow(int row) {
+    if (row != cursorLine_)
+      setBytecodeCursor(row, 0);
+  }
   /// Find \p text forward from the cursor among the loaded lines.
   bool findInLoaded(const QString &text, bool forward);
   /// Searchable loaded rows, including the currently visible address prefixes.

@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>오브젝트 검사기</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>줄 번호 또는 명령어 PC로 이동</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8605,6 +8609,18 @@ Target %1</source>
         <translation>
             <numerusform>일치 항목 %n개</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>바이트코드: 현재 함수와 표시된 PC</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>원본 소스: 표시된 줄 번호 포함</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>소스: 표시된 텍스트</translation>
     </message>
 </context>
 <context>
@@ -16647,6 +16663,26 @@ Install with: %2</source><translation>다운로드한 패키지: %1
     <message>
         <source>Instructions: %1</source>
         <translation>명령어 수: %1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>%1에서 %2 사이의 줄 번호를 입력하세요</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>명령어 PC:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>이 PC에 명령어가 없습니다</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>원본 줄 번호:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>소스 줄 번호:</translation>
     </message>
 </context>
 <context>

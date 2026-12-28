@@ -110,7 +110,8 @@ The GUI's CMake install runs Qt deployment and then completes and audits the
 runtime dependency closure. `NEVERD_BUNDLE_DESKTOP_RUNTIME` defaults to `ON`.
 Standalone builds import the matching engine through `NEVERD_ENGINE_LIBRARY`
 (and `NEVERD_ENGINE_IMPLIB` on Windows); set `NEVERD_DESKTOP_CLI` to include its
-matching CLI executable. An integrated build includes the `neverd` target.
+matching CLI executable, on Linux with the `neverd-cli` beside it. An integrated
+build includes the `neverd` target.
 `NEVERD_DESKTOP_QT_LICENSES` supplies the matching Qt license/attribution catalog;
 the checked-in catalog is selected automatically only for Qt 6.11.1.
 `NEVERD_DESKTOP_EXTRA_LICENSES` supplies notices for additional bundled runtime

@@ -51,6 +51,10 @@ Para archivos web UTF-8 locales (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`,
 
 Si la sintaxis de un archivo `.js` no es válida como script clásico, el lector prueba la de los módulos ES. A la derecha se muestra la primera sección disponible con la numeración original. Selecciona el nombre del archivo para verlo entero.
 
+Pulsa `G` en cualquiera de los paneles para ir a un número del margen. En el código fuente, introduce la línea que se muestra, que en un fragmento web es la del archivo original. En las instrucciones de la máquina virtual, el PC decimal debe corresponder a una instrucción de la función actual. Usa `Ctrl+P` para filtrar funciones, las flechas para recorrerlas e Intro para abrir la selección. Con `Ctrl+F` puedes filtrar nombres en la lista de funciones o buscar texto en el panel de código activo. Atrás y Adelante restauran ambos cursores incluso al cambiar de miembro dentro del mismo JAR o paquete de Python. Si ya no se puede verificar el destino, la vista y el historial se mantienen intactos.
+
+Al abrir una referencia de código, solo pasa al frente la pestaña o el panel flotante de destino. Si solo hay código fuente o solo hay instrucciones, el chat del área de trabajo usa la posición del panel con contenido.
+
 En **Inicio rápido**, el icono indica el formato del archivo. Salvo en los proyectos, el formato se reconoce por la cabecera. Si no se reconoce, aparece `BIN`. En el menú **Archivo** y en el selector de archivos, los iconos solo se basan en la extensión.
 
 Haga clic con el botón derecho en un archivo reciente y elija **Borrar historial**. Tras la confirmación, solo se borran las rutas y las fechas de apertura, no los archivos.

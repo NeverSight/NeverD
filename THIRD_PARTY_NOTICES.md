@@ -109,6 +109,20 @@ The unchanged [MIT notice](LICENSES/nlohmann-json/LICENSE.MIT) is staged
 beside both executables and installed under `share/neverd/licenses`.
 No external JSON executable or language runtime is invoked.
 
+## GNU C Library
+
+On Linux x86-64 the program `neverd` contains the parts it uses of the
+[GNU C Library](https://www.gnu.org/software/libc/) of the system it is built
+on, Copyright (C) the Free Software Foundation, Inc. and others, under the
+GNU Lesser General Public License, version 2.1 or later. The build writes a
+notice with the library's version and where its source is
+([template](LICENSES/glibc/SOURCE.md.in)) and stages it beside the program and
+in installed licenses, together with the [license](LICENSES/glibc/COPYING.LIB)
+and the [notices of parts with other owners](LICENSES/glibc/LICENSES). Who
+distributes such a program provides that source as the license asks.
+`neverd-cli`, `libneverd` and the other programs load the system's library,
+and so does `neverd` built with `-DNEVERD_STATIC_ENTRY=OFF`.
+
 ## mimalloc
 
 Linux and macOS executables embed the NeverSight mimalloc fork's single-object
@@ -588,8 +602,10 @@ See [the profile and pinned sources](docs/web-bun-profile.md) and
 Enabled web builds ship the reference notice beside the binaries, in the SDK
 and under `share/neverd/licenses/bun`, including parser-disabled builds.
 Serialized-source decoding prefers the existing LLVM Support native Zstd
-backend. If LLVM omits Zstd, the optional exact 1.5.7 static SDK supplies the
-in-process decoder under the preserved [BSD license](LICENSES/zstd/LICENSE).
+backend, which takes the build system's Zstandard as an archive where there is
+one (`cmake/NeverDZstd.cmake`). If LLVM omits Zstd, the optional exact 1.5.7
+static SDK supplies the in-process decoder. Either is under the preserved
+[BSD license](LICENSES/zstd/LICENSE).
 The [dependency notice](LICENSES/zstd/README.md) is staged beside the binaries,
 in the SDK and under `share/neverd/licenses/zstd`. Both paths share NeverD's
 independent C++ envelope/budget preflight against the

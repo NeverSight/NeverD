@@ -59,6 +59,27 @@ inline std::filesystem::path path(const std::filesystem::path &Input, File Id) {
   return (folder(Input) / std::string(describe(Id).Path)).make_preferred();
 }
 
+/// Whether \p Input has a project: its folder, or a file an older NeverD
+/// kept beside the input, which migrate() moves there. A folder or a file
+/// that cannot be asked about counts as one.
+inline bool present(const std::filesystem::path &Input) {
+  const auto Exists = [](const std::filesystem::path &Path) {
+    std::error_code Error;
+    return std::filesystem::exists(Path, Error) || Error;
+  };
+  if (Exists(folder(Input)))
+    return true;
+  for (const Description &File : Files) {
+    if (File.Legacy.empty())
+      continue;
+    std::filesystem::path Old = Input;
+    Old += std::string(File.Legacy);
+    if (Exists(Old))
+      return true;
+  }
+  return false;
+}
+
 /// What the folder's .gitignore and .gitattributes say: each user's own
 /// files stay out of version control, and git merges the project's files
 /// row by row once a clone names the driver (`neverd setup-git`).

@@ -51,6 +51,10 @@ Per i file Web locali UTF-8 (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.j
 
 Se la sintassi di un file `.js` non è valida per uno script classico, il lettore prova la sintassi dei moduli ES. A destra appare la prima sezione disponibile con i numeri di riga originali. Seleziona il nome del file per leggerlo per intero.
 
+Premi `G` in uno dei due riquadri e inserisci un numero del margine. Per il sorgente indica la riga visualizzata, che per una sezione Web è quella del file originale. Per le istruzioni della VM inserisci il PC decimale esatto di un’istruzione della funzione corrente. Filtra le funzioni con `Ctrl+P`, scorri i risultati con le frecce e premi Invio per aprire la selezione. Con `Ctrl+F` puoi filtrare i nomi nell’elenco delle funzioni o cercare testo nel riquadro del codice attivo. Indietro e Avanti ripristinano entrambi i cursori anche passando da una voce all’altra nello stesso JAR o pacchetto Python. Se non è possibile verificare la voce di destinazione, la vista e la cronologia restano invariate.
+
+Aprendo un riferimento al codice, solo la scheda o il riquadro mobile di destinazione passa in primo piano. Se sono disponibili solo i sorgenti o solo le istruzioni, la chat dell’area di lavoro usa la posizione nel riquadro che contiene il codice.
+
 In **Avvio rapido**, l’icona indica il formato del file. Tranne che per i progetti, il formato viene riconosciuto dall’intestazione. Se è sconosciuto, compare `BIN`. Nel menu **File** e nella finestra di selezione dei file, le icone si basano solo sull’estensione.
 
 Fare clic con il pulsante destro su un file recente e scegliere **Cancella cronologia**. Dopo la conferma vengono rimossi solo i percorsi e le date di apertura, non i file.

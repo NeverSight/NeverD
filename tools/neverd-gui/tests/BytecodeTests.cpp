@@ -7,11 +7,12 @@
 /// The real worker and the regular workbench docks, without a recovery dialog.
 //===----------------------------------------------------------------------===//
 
+#include "../Config.h"
 #include "BytecodeView.h"
 #include "CodeTextTestAccess.h"
 #include "CodeView.h"
-#include "DocumentFixtures.h"
 #include "Docking.h"
+#include "DocumentFixtures.h"
 #include "InputFormat.h"
 #include "Language.h"
 #include "ListingView.h"
@@ -31,6 +32,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -41,11 +43,13 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
-#include <QLocalSocket>
 #include <QListWidget>
+#include <QLocalSocket>
 #include <QMenu>
 #include <QMimeData>
 #include <QPlainTextEdit>
+#include <QPointer>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollBar>
 #include <QSet>
@@ -101,12 +105,14 @@ struct Workbench {
     return file.fileName();
   }
 
-  void capture(const QString &name) {
+  void capture(const QString &name, QWidget *target = nullptr) {
     const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     if (folder.isEmpty())
       return;
     QTest::qWait(120);
-    QVERIFY(window.grab().save(QDir(folder).filePath(name + ".png")));
+    QVERIFY((target ? target : &window)
+                ->grab()
+                .save(QDir(folder).filePath(name + ".png")));
   }
 
   void checkLocalizedDocument(const QString &name) {
@@ -152,6 +158,29 @@ struct Workbench {
       if (listing->isVisible())
         return listing;
     return nullptr;
+  }
+
+  void checkPCJump() {
+    auto *pane = listing();
+    QVERIFY(pane && pane->cursorLine());
+    pane->setFocus();
+    QTRY_VERIFY(pane->hasFocus());
+    QTest::keyClick(pane, Qt::Key_End, Qt::ControlModifier);
+    const int last = pane->bytecodeRow();
+    const auto pc = pane->cursorLine()->row["pc"].toInteger(-1);
+    QVERIFY(pc >= 0);
+    QTest::keyClick(pane, Qt::Key_Home, Qt::ControlModifier);
+    QTest::keyClick(pane, Qt::Key_G);
+    QPointer<QDialog> dialog = window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog);
+    auto *field = dialog->findChild<QLineEdit *>();
+    QVERIFY(field);
+    QTRY_VERIFY(field->hasFocus());
+    field->setText(QString::number(pc));
+    QTest::keyClick(field, Qt::Key_Return);
+    QTRY_VERIFY(!dialog && pane->hasFocus());
+    QCOMPARE(pane->bytecodeRow(), last);
+    QVERIFY(!pane->currentAddress());
   }
 };
 
@@ -291,6 +320,7 @@ private slots:
     QCOMPARE(QSettings().value(settings::RecentFiles).toStringList().first(),
              path);
     bench.capture(name);
+    bench.checkPCJump();
     bench.action(ActionId::FileClose)->trigger();
     QVERIFY(!bench.source());
     QVERIFY(!bench.listing()->displaysBytecode());
@@ -413,6 +443,7 @@ private slots:
     QCOMPARE(cursor["offset"].toInt(), 2);
     bench.capture("wasm-document");
     bench.checkLocalizedDocument("wasm-document");
+    bench.checkPCJump();
 
     const auto dll = QStringLiteral(TEST_MANIFESTS "/Inputs/cil/Methods.dll");
     QVERIFY(dropFile(bench.source()->viewport(), dll));
@@ -434,11 +465,25 @@ private slots:
     QCOMPARE(listing->bytecodeRow(), 2);
     bench.capture("cil-document");
     bench.checkLocalizedDocument("cil-document");
+    bench.checkPCJump();
     const int guarded = method->findText("L::Guarded", Qt::MatchStartsWith);
     QVERIFY(guarded >= 0);
+    // The last focused pane has no body in the next method. The chat chip
+    // must still refer to the instruction that is actually on screen.
+    bench.source()->setFocus();
+    QTRY_VERIFY(bench.source()->hasFocus());
     method->setCurrentIndex(guarded);
     QVERIFY(!listing->searchText().isEmpty());
     QVERIFY(!bench.source());
+    const auto onlyVM = view->context()["document_selection"].toObject();
+    QCOMPARE(onlyVM["view"].toString(), QString("instructions"));
+    QCOMPARE(onlyVM["offset"].toInt(-1), listing->bytecodeRow());
+    QCOMPARE(onlyVM["pc"], listing->cursorLine()->row.value("pc"));
+    QSignalSpy changes(view, &BytecodeView::positionChanged);
+    listing->selectBytecodeRow(1);
+    QVERIFY(!changes.isEmpty());
+    QCOMPARE(view->context()["document_selection"].toObject()["offset"].toInt(),
+             1);
   }
 
   void pythonSignatures() {
@@ -621,8 +666,278 @@ private slots:
     QVERIFY(!source->complete());
     QVERIFY(source->allText().isEmpty());
     QVERIFY(listing->searchText().isEmpty());
+    QVERIFY(!bench.action(ActionId::JumpAnywhere)->isEnabled());
+    QVERIFY(bench.action(ActionId::JumpFunction)->isEnabled());
     method->setCurrentIndex(0);
+    QVERIFY(bench.action(ActionId::JumpAnywhere)->isEnabled());
     QVERIFY(source->allText().contains("super();"));
+  }
+
+  void jumpByDisplayedLineAndPC() {
+    Workbench bench;
+    bench.window.openFile(bench.write(
+        "Sample.class", fixture("jvm/fixtures/classes", "java-17")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *code = bench.source();
+    auto *listing = bench.listing();
+    QVERIFY(listing);
+    QVERIFY(bench.action(ActionId::JumpAnywhere)->isEnabled());
+    QVERIFY(!bench.action(ActionId::JumpByName)->isEnabled());
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    QTest::keyClick(code, Qt::Key_Right);
+    QCOMPARE(code->cursorColumn(), 1);
+    QTest::keyClick(code, Qt::Key_G);
+    QPointer<QDialog> dialog =
+        bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog && dialog->isVisible() && !dialog->isModal());
+    auto *field = dialog->findChild<QLineEdit *>();
+    auto *buttons = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(field && buttons);
+    QTRY_VERIFY(field->hasFocus());
+    auto *jump = buttons->button(QDialogButtonBox::Ok);
+    QVERIFY(jump);
+    for (const auto *bad : {"", "0", "-1", "0x3", "999999999999999999999"}) {
+      field->setText(bad);
+      QVERIFY(!jump->isEnabled());
+    }
+    field->setText(QString::number(code->lineCount() + 1));
+    QVERIFY(!jump->isEnabled());
+    QTest::keyClick(field, Qt::Key_Return);
+    QVERIFY(dialog && dialog->isVisible());
+    QCOMPARE(code->cursorLine(), 0);
+    field->setText("3");
+    QVERIFY(jump->isEnabled());
+    QTest::keyClick(field, Qt::Key_Return);
+    QTRY_VERIFY(!dialog && code->hasFocus());
+    QCOMPARE(code->cursorLine(), 2);
+    QCOMPARE(listing->bytecodeRow(), 2);
+    QCOMPARE(listing->cursorLine()->row.value("pc").toInt(), 4);
+    QVERIFY(bench.action(ActionId::JumpBack)->isEnabled());
+    QTest::keyClick(code, Qt::Key_Escape);
+    QCOMPARE(code->cursorLine(), 0);
+    QCOMPARE(code->cursorColumn(), 1);
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    QVERIFY(bench.action(ActionId::JumpForward)->isEnabled());
+    QTest::keyClick(code, Qt::Key_Return, Qt::ControlModifier);
+    QCOMPARE(code->cursorLine(), 2);
+
+    // Simulate a long title containing QMenu control characters. The
+    // target must stay recognizable and the tooltip keeps the whole name.
+    auto *methods = bench.window.findChild<QComboBox *>("bytecodeMethod");
+    QVERIFY(methods);
+    methods->setItemText(methods->currentIndex(),
+                         "a&b\t" + QString(180, 'W') + "_method");
+    listing->setFocus();
+    QTRY_VERIFY(listing->hasFocus());
+    QTest::keyClick(listing, Qt::Key_G);
+    dialog = bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog && dialog->isVisible());
+    field = dialog->findChild<QLineEdit *>();
+    buttons = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(field && buttons);
+    // The third row is PC 4. A row index must not resolve as an instruction.
+    field->setText("0002");
+    QVERIFY(!buttons->button(QDialogButtonBox::Ok)->isEnabled());
+    QVERIFY(!field->accessibleDescription().isEmpty());
+    bench.capture("jump-pc-gap", dialog);
+    field->setText("0000");
+    QTest::keyClick(field, Qt::Key_Return);
+    QTRY_VERIFY(!dialog && listing->hasFocus());
+    QCOMPARE(listing->bytecodeRow(), 0);
+    // A cursor move updates the place we leave; it isn't another stop.
+    listing->selectBytecodeRow(1);
+    QTest::keyClick(listing, Qt::Key_Escape);
+    QCOMPARE(listing->bytecodeRow(), 2);
+    QTest::keyClick(listing, Qt::Key_Return, Qt::ControlModifier);
+    QCOMPARE(listing->bytecodeRow(), 1);
+    QVERIFY(!listing->currentAddress());
+    QVERIFY(!code->currentAddress());
+    QMenu *menu = nullptr;
+    for (auto *bar : bench.window.findChildren<QToolBar *>())
+      if (auto *button = qobject_cast<QToolButton *>(
+              bar->widgetForAction(bench.action(ActionId::JumpBack))))
+        menu = button->menu();
+    QVERIFY(menu);
+    emit menu->aboutToShow();
+    QCOMPARE(menu->actions().size(), 2);
+    QVERIFY(menu->actions().first()->text().endsWith("PC 4"));
+    const auto *item = menu->actions().first();
+    QVERIFY(!item->text().contains(u'\t'));
+    QVERIFY(item->text().contains("a&&b"));
+    QVERIFY(item->text().size() < item->statusTip().size());
+    QVERIFY(item->statusTip().contains(QString(180, 'W')));
+    QVERIFY(menu->actions().last()->text().endsWith(":1"));
+    menu->actions().last()->trigger();
+    QTRY_VERIFY(code->hasFocus());
+    QCOMPARE(code->cursorLine(), 0);
+    QCOMPARE(code->cursorColumn(), 1);
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    QVERIFY(bench.action(ActionId::JumpForward)->isEnabled());
+  }
+
+  void cancelJumpKeepsReader() {
+    Workbench bench;
+    bench.window.openFile(bench.write(
+        "Sample.class", fixture("jvm/fixtures/classes", "java-17")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *listing = bench.listing();
+    QVERIFY(listing);
+    listing->setFocus();
+    QTRY_VERIFY(listing->hasFocus());
+    const auto row = listing->bytecodeRow();
+    QTest::keyClick(listing, Qt::Key_G);
+    QPointer<QDialog> dialog =
+        bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog);
+    auto *field = dialog->findChild<QLineEdit *>();
+    QVERIFY(field);
+    QTRY_VERIFY(field->hasFocus());
+    field->setText("99999");
+    QTest::keyClick(field, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog && listing->hasFocus());
+    QCOMPARE(listing->bytecodeRow(), row);
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+  }
+
+  void jumpToOriginalWebLine() {
+    Workbench bench;
+    bench.window.openFile(bench.write(
+        "demo.js",
+        "// header\r\nfunction increment(n) {\r\n  return n + 1;\r\n}\r\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *code = bench.source();
+    auto *listing = bench.listing();
+    QVERIFY(listing);
+    QVERIFY(bench.action(ActionId::JumpAnywhere)->isEnabled());
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    const int first = CodeTextTestAccess::gutterNumber(*code, 0);
+    QVERIFY(first == 1 || first == 2);
+    QTest::keyClick(code, Qt::Key_G);
+    QPointer<QDialog> dialog =
+        bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog);
+    auto *field = dialog->findChild<QLineEdit *>();
+    QVERIFY(field);
+    field->setText("3");
+    QTest::keyClick(field, Qt::Key_Return);
+    QTRY_VERIFY(!dialog);
+    QCOMPARE(code->cursorLine(), 3 - first);
+    QCOMPARE(listing->bytecodeRow(), 2);
+    listing->setFocus();
+    QTRY_VERIFY(listing->hasFocus());
+    QTest::keyClick(listing, Qt::Key_G);
+    dialog = bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog);
+    field = dialog->findChild<QLineEdit *>();
+    QVERIFY(field);
+    field->setText("1");
+    QTest::keyClick(field, Qt::Key_Return);
+    QTRY_VERIFY(!dialog && listing->hasFocus());
+    QCOMPARE(listing->bytecodeRow(), 0);
+    // No section covers the comment. A source-only SDK shows the whole file.
+    QCOMPARE(code->cursorLine(), first == 1 ? 0 : 3 - first);
+    QTest::keyClick(listing, Qt::Key_Escape);
+    QCOMPARE(listing->bytecodeRow(), 2);
+    QCOMPARE(code->cursorLine(), 3 - first);
+  }
+
+  void jumpFunctionAndEvidenceHistory() {
+    Workbench bench;
+    bench.window.openFile(bench.write(
+        "Sample.class", fixture("jvm/fixtures/classes", "java-17")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *code = bench.source();
+    auto *view = bench.window.findChild<BytecodeView *>();
+    auto *method = bench.window.findChild<QComboBox *>("bytecodeMethod");
+    auto *filter = bench.window.findChild<QLineEdit *>("bytecodeFilter");
+    auto *functions = bench.dock("functions");
+    QVERIFY(view && method && filter && functions);
+    QVERIFY(bench.action(ActionId::JumpFunction)->isEnabled());
+    functions->forceClose();
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    code->setCursorLine(1);
+    auto position = view->context()["document_selection"].toObject();
+    position.insert("document", view->identity()["document"]);
+    QTest::keyClick(code, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(filter->hasFocus());
+    QTest::keyClick(filter, Qt::Key_Down);
+    QVERIFY(filter->hasFocus());
+    QCOMPARE(method->currentIndex(), 0);
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    QTest::keyClicks(filter, "arith");
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTRY_VERIFY(code->hasFocus());
+    QVERIFY(method->currentText().startsWith("arithmetic"));
+    code->setCursorLine(3);
+    QCOMPARE(bench.listing()->bytecodeRow(), 4);
+    view->setSynchronized(false);
+    bench.listing()->selectBytecodeRow(2);
+    auto outside = position;
+    outside.insert("offset", 99999);
+    QVERIFY(!view->locate(outside).result());
+    QVERIFY(method->currentText().startsWith("arithmetic"));
+    QVERIFY(view->locate(position).result());
+    QCOMPARE(method->currentIndex(), 0);
+    QCOMPARE(code->cursorLine(), 1);
+    bench.action(ActionId::JumpBack)->trigger();
+    QVERIFY(method->currentText().startsWith("arithmetic"));
+    QCOMPARE(code->cursorLine(), 3);
+    QCOMPARE(bench.listing()->bytecodeRow(), 2);
+    bench.action(ActionId::JumpBack)->trigger();
+    QCOMPARE(method->currentIndex(), 0);
+    QCOMPARE(code->cursorLine(), 1);
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    QVERIFY(bench.action(ActionId::JumpForward)->isEnabled());
+    QTest::keyClick(code, Qt::Key_G);
+    QPointer<QDialog> dialog =
+        bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog && dialog->isVisible());
+    method->setCurrentIndex(2);
+    QTRY_VERIFY(!dialog);
+    QVERIFY(!bench.action(ActionId::JumpForward)->isEnabled());
+    bench.action(ActionId::FileClose)->trigger();
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    QVERIFY(!bench.action(ActionId::JumpAnywhere)->isEnabled());
+  }
+
+  void sourceOnlyJumpNeverTreatsLabelAsAddress() {
+    Workbench bench;
+    bench.window.openFile(
+        bench.write("hello.py", "# typed value\nL_ABC: int = 2\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *code = bench.source();
+    auto *listing = bench.listing();
+    QVERIFY(listing);
+    QVERIFY(!code->addressLabel("L_ABC"));
+    listing->setFocus();
+    QTRY_VERIFY(listing->hasFocus());
+    QTest::keyClick(listing, Qt::Key_G);
+    QPointer<QDialog> dialog =
+        bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog);
+    auto *field = dialog->findChild<QLineEdit *>();
+    QVERIFY(field);
+    field->setText("2");
+    QTest::keyClick(field, Qt::Key_Return);
+    QTRY_VERIFY(!dialog && code->hasFocus());
+    QCOMPARE(code->cursorLine(), 1);
+    QVERIFY(!code->currentAddress());
+    QVERIFY(!listing->cursorLine());
+    QVERIFY(bench.action(ActionId::JumpBack)->isEnabled());
+    QTest::keyClick(code, Qt::Key_G);
+    dialog = bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog);
+    bench.window.openFile(bench.write("next.py", "print(1)\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.source() && bench.source()->allText() == "print(1)", 10000);
+    QTRY_VERIFY(!dialog);
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    QVERIFY(!bench.action(ActionId::JumpForward)->isEnabled());
   }
 
   void sourceOnlyAndFailedReplacement() {
@@ -673,14 +988,33 @@ private slots:
     auto other = view->context()["document_selection"].toObject();
     other.insert("document", "python");
     QVERIFY(entry["component"] != other["component"]);
+    auto local = other;
+    local["offset"] = 1;
+    QVERIFY(view->locate(local).result());
+    QVERIFY(bench.action(ActionId::JumpBack)->isEnabled());
     auto *filter = bench.window.findChild<QLineEdit *>("bytecodeFilter");
     QVERIFY(filter);
     filter->setText("mismatch");
     QVERIFY(view->locate(entry).result());
     QVERIFY(filter->text().isEmpty());
+    QVERIFY(bench.action(ActionId::JumpBack)->isEnabled());
+    QVERIFY(view->stops(false).first().contains("owned.child"));
+    QVERIFY(!bench.action(ActionId::JumpForward)->isEnabled());
     QCOMPARE(box->currentText(), QString("entry"));
     QVERIFY(bench.source());
     QCOMPARE(bench.source()->allText(), first);
+    // Re-read the correct member and the actual line, not just its root.
+    bench.action(ActionId::JumpBack)->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(box->currentIndex(), child, 10000);
+    const auto restored = view->context()["document_selection"].toObject();
+    QCOMPARE(restored["component"], other["component"]);
+    QCOMPARE(restored["function"], other["function"]);
+    QCOMPARE(restored["view"], other["view"]);
+    QCOMPARE(restored["offset"].toInt(-1), 1);
+    bench.action(ActionId::JumpForward)->trigger();
+    QTRY_COMPARE(box->currentText(), QString("entry"));
+    QCOMPARE(bench.source()->allText(), first);
+    const auto stops = view->stops(false);
     // A non-initial member is re-read. Its existence isn't proof that a
     // requested row exists. Wait for verification before acknowledging it.
     QLocalSocket peer;
@@ -703,6 +1037,7 @@ private slots:
         QString("rejected"));
     QCOMPARE(box->currentText(), QString("entry"));
     QCOMPARE(bench.source()->allText(), first);
+    QCOMPARE(view->stops(false), stops);
 
     request["position"] = other;
     peer.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
@@ -715,10 +1050,127 @@ private slots:
     other["component"] = 123456;
     QVERIFY(!view->locate(other).result());
     QCOMPARE(box->currentIndex(), child);
+    bench.action(ActionId::JumpBack)->trigger();
+    QTRY_COMPARE(box->currentText(), QString("entry"));
+    QCOMPARE(view->stops(false), stops);
+  }
+
+  void memberHistoryVerifiesBeforeReplacing() {
+    Workbench bench;
+    const auto bytes = fixture("python/fixtures/artifacts", "owned.pkg");
+    const auto path = bench.write("owned.pkg", bytes);
+    bench.window.openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *box = bench.window.findChild<QComboBox *>("bytecodeComponent");
+    auto *view = bench.window.findChild<BytecodeView *>();
+    QVERIFY(box && view);
+    const int child = box->findText("owned.child");
+    QVERIFY(child >= 0);
+    const auto entry = bench.source()->allText();
+    box->setCurrentIndex(child);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.source() && bench.source()->allText().contains("conditional"),
+        10000);
+    QVERIFY(view->canGoBack());
+    bench.action(ActionId::JumpBack)->trigger();
+    QTRY_COMPARE(box->currentText(), QString("entry"));
+    const auto forward = view->stops(true);
+    QCOMPARE(forward.size(), 1);
+    QSignalSpy notice(view, &BytecodeView::notice);
+    QCOMPARE(bench.write("owned.pkg",
+                         fixture("python/fixtures/artifacts", "members.pyz")),
+             path);
+    bench.action(ActionId::JumpForward)->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(!notice.isEmpty(), 10000);
+    QCOMPARE(box->currentText(), QString("entry"));
+    QCOMPARE(bench.source()->allText(), entry);
+    QVERIFY(!view->canGoBack());
+    QCOMPARE(view->stops(true), forward);
+    // The failed stop wasn't consumed. Retry once the same file is back.
+    QCOMPARE(bench.write("owned.pkg", bytes), path);
+    bench.action(ActionId::JumpForward)->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(box->currentIndex(), child, 10000);
+    QVERIFY(!view->canGoForward());
+    QVERIFY(bench.source()->allText().contains("conditional"));
+  }
+
+  void filterSupersedesPendingHistory_data() {
+    QTest::addColumn<int>("key");
+    QTest::newRow("open-filter") << int(Qt::Key_P);
+    QTest::newRow("edit-filter") << int(Qt::Key_B);
+    QTest::newRow("confirm-current-function") << int(Qt::Key_Return);
+  }
+
+  void filterSupersedesPendingHistory() {
+    QFETCH(int, key);
+    Workbench bench;
+    bench.window.openFile(
+        bench.write("multi.jar", fixture("jvm/fixtures/jars", "multi")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *view = bench.window.findChild<BytecodeView *>();
+    auto *box = bench.window.findChild<QComboBox *>("bytecodeComponent");
+    auto *filter = bench.window.findChild<QLineEdit *>("bytecodeFilter");
+    QVERIFY(view && box && filter);
+    auto *code = bench.source();
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    box->setCurrentIndex(box->findText("META-INF/versions/11/Sample.class"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->status().contains("Java 11"), 10000);
+    bench.action(ActionId::JumpBack)->trigger();
+    QTRY_VERIFY(code->hasFocus() && code->status().contains("Java 8"));
+    const auto forward = view->stops(true);
+    QCOMPARE(forward.size(), 1);
+    if (key != Qt::Key_P) {
+      QTest::keyClick(code, Qt::Key_P, Qt::ControlModifier);
+      QTRY_VERIFY(filter->hasFocus());
+    }
+    auto &queries = bench.session.queries();
+    QTRY_VERIFY(!queries.hasPending());
+    // Queue the member read and interact before yielding to its delivery.
+    bench.action(ActionId::JumpForward)->trigger();
+    QVERIFY(queries.hasPending());
+    if (key == Qt::Key_P)
+      QTest::keyClick(code, Qt::Key_P, Qt::ControlModifier);
+    else if (key == Qt::Key_B)
+      QTest::keyClicks(filter, "b");
+    else
+      QTest::keyClick(filter, Qt::Key_Return);
+    QTRY_VERIFY(!queries.hasPending());
+    QCOMPARE(box->currentText(), QString("Sample.class"));
+    QCOMPARE(view->stops(true), forward);
+    QVERIFY(!view->canGoBack());
+    QCOMPARE(filter->text(), key == Qt::Key_B ? QString("b") : QString());
+    QTRY_VERIFY(key == Qt::Key_Return ? code->hasFocus() : filter->hasFocus());
+  }
+
+  void filterWhileLoadingMember() {
+    Workbench bench;
+    bench.window.openFile(
+        bench.write("multi.jar", fixture("jvm/fixtures/jars", "multi")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *box = bench.window.findChild<QComboBox *>("bytecodeComponent");
+    auto *method = bench.window.findChild<QComboBox *>("bytecodeMethod");
+    auto *filter = bench.window.findChild<QLineEdit *>("bytecodeFilter");
+    auto *tree = bench.window.findChild<QTreeView *>("bytecodeList");
+    QVERIFY(box && method && filter && tree);
+    filter->setFocus();
+    QTRY_VERIFY(filter->hasFocus());
+    box->setCurrentIndex(box->findText("META-INF/versions/11/Sample.class"));
+    QVERIFY(bench.session.queries().hasPending());
+    QTest::keyClicks(filter, "bucket");
+    QTRY_VERIFY(!bench.session.queries().hasPending());
+    QVERIFY(bench.source() && bench.source()->status().contains("Java 11"));
+    QCOMPARE(filter->text(), QString("bucket"));
+    QCOMPARE(tree->model()->rowCount(), 1);
+    QVERIFY(!method->currentText().startsWith("bucket"));
+    QTest::keyClick(filter, Qt::Key_Return);
+    QVERIFY(method->currentText().startsWith("bucket"));
   }
 
   void nativeAndScriptAreIndependent() {
     Workbench bench;
+    const auto jumpTip = bench.action(ActionId::JumpAnywhere)->statusTip();
     const auto native = bench.write(
         "owned.so", fixture("python/fixtures/artifacts", "owned.so"));
     const auto script =
@@ -732,10 +1184,12 @@ private slots:
     QVERIFY(!bench.session.loaded());
     QVERIFY(!bench.listing()->currentAddress());
     QVERIFY(!bench.action(ActionId::FileSave)->isEnabled());
+    QVERIFY(bench.action(ActionId::JumpAnywhere)->statusTip() != jumpTip);
     bench.window.openFile(native);
     QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), 15000);
     QVERIFY(bench.listing());
     QVERIFY(!bench.listing()->displaysBytecode());
+    QCOMPARE(bench.action(ActionId::JumpAnywhere)->statusTip(), jumpTip);
     QVERIFY(!bench.source());
     QVERIFY(bench.window.findChild<QTreeView *>("functionsList")->isVisible());
     QVERIFY(!bench.window.findChild<QTreeView *>("bytecodeList")->isVisible());
@@ -1041,12 +1495,154 @@ private slots:
     QVERIFY(title.startsWith("arithmetic"));
     bench.action(ActionId::EditCopy)->trigger();
     QCOMPARE(QApplication::clipboard()->text(), title);
-    bench.action(ActionId::SearchInView)->trigger();
+    QTest::keyClick(tree, Qt::Key_F, Qt::ControlModifier);
     QTRY_VERIFY(filter->hasFocus());
+    QVERIFY(!bench.window.findChild<QDialog *>("findInViewDialog"));
     QTest::keyClicks(filter, "bucket");
     QTest::keyClick(filter, Qt::Key_Return);
     QVERIFY(bench.listing()->searchText().contains("lookupswitch"));
     QCOMPARE(tree->model()->rowCount(), 1);
+  }
+
+  void findInDocumentPanes() {
+    Workbench bench;
+    bench.window.openFile(bench.write(
+        "Sample.class", fixture("jvm/fixtures/classes", "java-17")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *listing = bench.listing();
+    auto *method = bench.window.findChild<QComboBox *>("bytecodeMethod");
+    QVERIFY(listing && method);
+    QVERIFY(!bench.action(ActionId::SearchText)->isEnabled());
+    listing->setFocus();
+    QTRY_VERIFY(listing->hasFocus());
+    QTest::keyClick(listing, Qt::Key_F, Qt::ControlModifier);
+    QPointer<QDialog> dialog =
+        bench.window.findChild<QDialog *>("findInViewDialog");
+    QVERIFY(dialog && dialog->isVisible());
+    auto *field = dialog->findChild<QLineEdit *>("findInViewText");
+    auto *scope = dialog->findChild<QLabel *>("findInViewScope");
+    auto *status = dialog->findChild<QLabel *>("findInViewStatus");
+    auto *next = dialog->findChild<QPushButton *>("findInViewNext");
+    QVERIFY(field && scope && status && next);
+    QVERIFY(scope->text().startsWith("Bytecode:"));
+    QTRY_VERIFY(field->hasFocus());
+    field->setText("invokespecial");
+    QTRY_COMPARE(listing->selectedText(), QString("invokespecial"));
+    QVERIFY(!bench.action(ActionId::JumpBack)->isEnabled());
+    bench.capture("find-bytecode", dialog);
+    method->setCurrentIndex(
+        method->findText("sampleNative", Qt::MatchStartsWith));
+    QCOMPARE(status->text(), QString("No searchable text available"));
+    QVERIFY(!next->isEnabled());
+    method->setCurrentIndex(0);
+    QTRY_VERIFY(next->isEnabled());
+
+    // A new document reuses both docks, but not the previous search.
+    bench.window.openFile(
+        bench.write("demo.js", "// start\nconst value = 7;\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.source() && bench.source()->allText().contains("value"), 10000);
+    QTRY_VERIFY(!dialog);
+    auto *code = bench.source();
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    QTest::keyClick(code, Qt::Key_F, Qt::ControlModifier);
+    dialog = bench.window.findChild<QDialog *>("findInViewDialog");
+    QVERIFY(dialog);
+    field = dialog->findChild<QLineEdit *>("findInViewText");
+    scope = dialog->findChild<QLabel *>("findInViewScope");
+    QVERIFY(field && scope && scope->text().startsWith("Source:"));
+    QTRY_VERIFY(field->hasFocus());
+    field->setText("value");
+    QTRY_COMPARE(code->selectedText(), QString("value"));
+    QTest::keyClick(field, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog && code->hasFocus());
+    listing->setFocus();
+    QTRY_VERIFY(listing->hasFocus());
+    QTest::keyClick(listing, Qt::Key_F, Qt::ControlModifier);
+    dialog = bench.window.findChild<QDialog *>("findInViewDialog");
+    QVERIFY(dialog);
+    field = dialog->findChild<QLineEdit *>("findInViewText");
+    scope = dialog->findChild<QLabel *>("findInViewScope");
+    QVERIFY(field && scope && scope->text().startsWith("Original source:"));
+    field->setText("start");
+    QTRY_COMPARE(listing->selectedText(), QString("start"));
+    QVERIFY(!listing->currentAddress());
+    bench.capture("find-original", dialog);
+    bench.action(ActionId::FileClose)->trigger();
+    QTRY_VERIFY(!dialog);
+  }
+
+  void instructionHandoffKeepsFunctionsClosed_data() {
+    QTest::addColumn<bool>("floating");
+    QTest::newRow("tabbed") << false;
+    QTest::newRow("floating") << true;
+  }
+
+  void instructionHandoffKeepsFunctionsClosed() {
+    QFETCH(bool, floating);
+    Workbench bench;
+    bench.window.openFile(bench.write(
+        "Sample.class", fixture("jvm/fixtures/classes", "java-17")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *view = bench.window.findChild<BytecodeView *>();
+    auto *functions = bench.dock("functions");
+    auto *assembly = bench.dock("disassembly-a");
+    auto *pseudo = bench.dock("pseudocode-a");
+    auto *code = bench.source();
+    auto *listing = bench.listing();
+    QVERIFY(view && functions && assembly && pseudo && listing);
+    functions->forceClose();
+    if (floating) {
+      assembly->setFloating(true);
+      QTRY_VERIFY(listing->window() != &bench.window && listing->isVisible());
+      listing->window()->resize(680, 490);
+      bench.window.activateWindow();
+    } else {
+      assembly->addDockWidgetAsTab(pseudo);
+      pseudo->setAsCurrentTab();
+      QTRY_VERIFY(!listing->isVisible());
+    }
+    auto *owner = listing->window();
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    auto position = view->context()["document_selection"].toObject();
+    position["document"] = view->identity()["document"];
+    position["view"] = "instructions";
+    position["offset"] = 2;
+
+    QLocalSocket peer;
+    peer.connectToServer(bench.window.instanceServer().serverName());
+    QTRY_COMPARE(peer.state(), QLocalSocket::ConnectedState);
+    peer.write("{\"cmd\":\"get_info\"}\n");
+    QTRY_VERIFY(peer.canReadLine());
+    auto request =
+        QJsonDocument::fromJson(peer.readLine()).object()["reader"].toObject();
+    QVERIFY(!request.isEmpty());
+    request["cmd"] = "handoff";
+    request["kind"] = "document";
+    request["position"] = position;
+    peer.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+    QTRY_VERIFY(peer.canReadLine());
+    QCOMPARE(
+        QJsonDocument::fromJson(peer.readLine()).object()["status"].toString(),
+        QString("revealed"));
+    QTRY_VERIFY(listing->isVisible() && listing->hasFocus());
+    QCOMPARE(listing->bytecodeRow(), 2);
+    const auto shown = view->context()["document_selection"].toObject();
+    QCOMPARE(shown["view"].toString(), QString("instructions"));
+    QCOMPARE(shown["offset"].toInt(-1), 2);
+    QVERIFY(!functions->isOpen());
+    QCOMPARE(listing->window(), owner);
+    bench.capture(floating ? "floating-handoff" : "tabbed-handoff", owner);
+    QTest::keyClick(listing, Qt::Key_Escape);
+    QTRY_VERIFY(code->isVisible() && code->hasFocus());
+    QCOMPARE(code->cursorLine(), 0);
+    QTest::keyClick(code, Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY(listing->isVisible() && listing->hasFocus());
+    QCOMPARE(listing->bytecodeRow(), 2);
+    QCOMPARE(listing->window(), owner);
+    QVERIFY(!functions->isOpen());
   }
 
   void groupedDesktopIsNotReplacedByBytecode() {
@@ -1143,12 +1739,48 @@ private slots:
     bench.listing()->selectBytecodeRow(4);
     QCOMPARE(bench.source()->cursorLine(), 5);
     bench.capture("switch");
+    bench.listing()->setFocus();
+    QTRY_VERIFY(bench.listing()->hasFocus());
     component->setCurrentIndex(component->findText("Sample.java"));
     QTRY_VERIFY_WITH_TIMEOUT(
         bench.source() && bench.source()->allText().contains("class Sample"),
         10000);
     QCOMPARE(method->count(), 1);
     QVERIFY(bench.listing()->searchText().isEmpty());
+    auto *view = bench.window.findChild<BytecodeView *>();
+    QVERIFY(view);
+    const auto onlySource = view->context()["document_selection"].toObject();
+    QCOMPARE(onlySource["view"].toString(), QString("source"));
+    QCOMPARE(onlySource["offset"].toInt(-1), bench.source()->cursorLine());
+    QCOMPARE(onlySource["component_name"].toString(), QString("Sample.java"));
+    QVERIFY(!onlySource.contains("pc"));
+    QSignalSpy changes(view, &BytecodeView::positionChanged);
+    bench.source()->setCursorLine(1);
+    QVERIFY(!changes.isEmpty());
+    QCOMPARE(view->context()["document_selection"].toObject()["offset"].toInt(),
+             1);
+    // The same Java method name and PC occur in both releases. History
+    // must keep the member and the pane, not just the method index.
+    QVERIFY(view->canGoBack());
+    const auto last = view->stops(false).first();
+    QVERIFY(last.contains("versions/11/Sample.class"));
+    QVERIFY(last.contains("bucket"));
+    QVERIFY(last.endsWith("PC 31"));
+    bench.capture("member-source");
+    bench.action(ActionId::JumpBack)->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(component->currentText(),
+                              QString("META-INF/versions/11/Sample.class"),
+                              10000);
+    QVERIFY(method->currentText().startsWith("bucket"));
+    QTRY_VERIFY(bench.listing()->hasFocus());
+    QCOMPARE(bench.listing()->bytecodeRow(), 4);
+    QCOMPARE(bench.source()->cursorLine(), 5);
+    bench.capture("member-return");
+    bench.action(ActionId::JumpForward)->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(component->currentText(), QString("Sample.java"),
+                              10000);
+    QTRY_VERIFY(bench.source() && bench.source()->hasFocus());
+    QCOMPARE(bench.source()->cursorLine(), 1);
     component->setCurrentIndex(component->findText("Sample.class"));
     QTRY_VERIFY(bench.source() &&
                 bench.listing()->searchText().contains("invokespecial"));
@@ -1227,6 +1859,8 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(!notice.isEmpty(), 10000);
     QVERIFY(!bench.source());
     QVERIFY(bench.listing()->searchText().isEmpty());
+    QVERIFY(!bench.action(ActionId::JumpAnywhere)->isEnabled());
+    QVERIFY(!bench.action(ActionId::JumpFunction)->isEnabled());
     for (auto *label : bench.window.findChildren<QLabel *>())
       QVERIFY(!label->isVisible() || !label->text().contains("Loading…"));
     bench.capture("changed");
@@ -1499,11 +2133,43 @@ private slots:
     QTRY_COMPARE(top(bench.listing()->viewport()),
                  top(bench.source()->viewport()));
     bench.capture(QString::fromLatin1(QTest::currentDataTag()));
+    // The lens is part of the filter, not an inert action sitting on top
+    // of the edit. Test the actual hit target including mirrored layouts.
+    auto *filter = bench.window.findChild<QLineEdit *>("bytecodeFilter");
+    QVERIFY(filter && filter->isVisible());
+    tree->setFocus();
+    QTRY_VERIFY(tree->hasFocus());
+    constexpr int lens = ::neverd::limits::gui_config::kTitleBarCenterPadding +
+                         ::neverd::limits::gui_config::kTitleBarLensSize / 2;
+    const QPoint point(filter->isRightToLeft() ? filter->width() - lens : lens,
+                       filter->height() / 2);
+    QTest::mouseClick(bench.window.windowHandle(), Qt::LeftButton, {},
+                      filter->mapTo(&bench.window, point));
+    QTRY_VERIFY(filter->hasFocus());
+    tree->setFocus();
     QTest::keyClick(tree, Qt::Key_Down);
     QCOMPARE(box->currentIndex(), 1);
     QVERIFY(bench.source()->allText().contains("return"));
     QVERIFY(bench.listing()->searchReady());
     QCOMPARE(bench.source()->language(), QString("python"));
+    auto *code = bench.source();
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    QTest::keyClick(code, Qt::Key_G);
+    QPointer<QDialog> dialog =
+        bench.window.findChild<QDialog *>("documentJump");
+    QVERIFY(dialog && dialog->isVisible());
+    auto *field = dialog->findChild<QLineEdit *>();
+    QVERIFY(field && !field->accessibleName().isEmpty());
+    QTRY_VERIFY(field->hasFocus());
+    const auto tag = QString::fromLatin1(QTest::currentDataTag());
+    bench.capture("jump-line-" + tag, dialog);
+    field->setText("0");
+    QVERIFY(!field->accessibleDescription().isEmpty());
+    bench.capture("jump-line-error-" + tag, dialog);
+    QTest::keyClick(field, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog);
+    QCOMPARE(box->currentIndex(), 1);
   }
 };
 

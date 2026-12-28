@@ -35,21 +35,21 @@ constexpr uint32_t constantNameHash(std::string_view Name) {
 
 /// The text \p TextOf gives for each row of \p Rows, a constant array.
 ///
-/// The compiler lays the characters out whole, and the table holds no
-/// pointer: an array of strings is written over by relocation, page after
-/// page, every time a program that has it starts, whoever reads it.
+/// The compiler lays the characters out whole, a NUL after each text, and the
+/// table holds no pointer: an array of strings is written over by relocation,
+/// page after page, every time a program that has it starts, whoever reads it.
 template <const auto &Rows, typename TextOf> class ConstantTexts {
 protected:
   static constexpr size_t RowCount = std::size(Rows);
 
 private:
-  /// Where the text of each row starts, and where the last one ends.
+  /// Where the text of each row starts, and where one after the last would.
   static constexpr auto Starts = [] {
     std::array<uint32_t, RowCount + 1> Table{};
     uint32_t At = 0;
     for (size_t Row = 0; Row < RowCount; ++Row) {
       At += static_cast<uint32_t>(std::string_view(TextOf{}(Rows[Row])).size());
-      Table[Row + 1] = At;
+      Table[Row + 1] = ++At;
     }
     return Table;
   }();
@@ -57,9 +57,11 @@ private:
   static constexpr auto Characters = [] {
     std::array<char, Starts[RowCount]> Table{};
     char *At = Table.data();
-    for (const auto &Row : Rows)
+    for (const auto &Row : Rows) {
       for (const char C : std::string_view(TextOf{}(Row)))
         *At++ = C;
+      *At++ = '\0';
+    }
     return Table;
   }();
 
@@ -67,7 +69,10 @@ public:
   static constexpr size_t size() { return RowCount; }
 
   static constexpr std::string_view at(size_t Row) {
-    return {Characters.data() + Starts[Row], Starts[Row + 1] - Starts[Row]};
+    return {cString(Row), Starts[Row + 1] - Starts[Row] - 1};
+  }
+  static constexpr const char *cString(size_t Row) {
+    return Characters.data() + Starts[Row];
   }
 };
 

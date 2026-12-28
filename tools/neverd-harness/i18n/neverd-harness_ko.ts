@@ -1768,6 +1768,14 @@ Analysis revision %3 · %4</source>
         <source>Propose rename</source>
         <translation>이름 변경 제안</translation>
     </message>
+    <message>
+        <source>L%1</source>
+        <translation>%1행</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 명령어 %1행</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -4080,6 +4088,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Fork · %1</source>
         <translation>분기 · %1</translation>
+    </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>이 문서 페이지를 미리 볼 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>검색어를 %1자 이내로 입력하세요.</translation>
     </message>
 </context>
 <context>

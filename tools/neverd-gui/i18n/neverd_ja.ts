@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>オブジェクトインスペクター</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>行番号または命令 PC に移動</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8605,6 +8609,18 @@ Target %1</source>
         <translation>
             <numerusform>%n 件の一致</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>バイトコード：現在の関数と表示中の PC</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>元のソース：表示中の行番号を含む</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>ソース：表示中のテキスト</translation>
     </message>
 </context>
 <context>
@@ -16647,6 +16663,26 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
     <message>
         <source>Instructions: %1</source>
         <translation>命令数：%1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>%1～%2 の行番号を入力してください</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>命令 PC:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>この PC に命令はありません</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>元の行番号:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>ソースの行番号:</translation>
     </message>
 </context>
 <context>

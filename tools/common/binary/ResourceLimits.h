@@ -139,6 +139,11 @@ inline constexpr std::size_t kToolsWasmInlineDataBytes = 64;
 /// listing tools the caller may request up to the shared page limit.
 inline constexpr int kDocumentRows = 100;
 inline constexpr int kDocumentLines = 200;
+/// Aim to keep a complete JSON table in one desktop text preview.
+inline constexpr std::size_t kDocumentTableBytes = 256 * 1024;
+/// Keep the full literal plus this many Unicode characters on either side.
+/// A single minified line must not fill a results page.
+inline constexpr std::size_t kDocumentMatchContext = 48;
 /// Lines of a Python input's code one read_python_code page shows, and rows
 /// of one list_python_code page.
 inline constexpr int kToolsCatalogReadPythonCodeLimitDefault = 400;

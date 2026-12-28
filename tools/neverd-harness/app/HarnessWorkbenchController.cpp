@@ -19,29 +19,65 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QStringList>
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace neverd::harness {
 namespace {
-// A complete inventory can be read without decoding the transport JSON.
-// Names remain inert plain text; there is no navigation target in a list.
-QString documentInventory(const QJsonObject &page, const QString &fallback) {
+// Format only the saved page. Names and excerpts remain inert plain text;
+// neither a function ID nor a match is authority to open a location.
+std::optional<QString> documentInventory(const QJsonObject &page) {
   const auto columns = page["columns"].toArray();
   const auto rows = page["rows"].toArray();
+  const bool matches = page["part"] == "matches";
+  const bool instructions = page["view"] == "instructions";
   if (columns.size() < 2 || columns[0] != "id" || columns[1] != "name" ||
-      rows.isEmpty())
-    return fallback;
+      !page["rows"].isArray())
+    return std::nullopt;
+  if (matches) {
+    if (columns.size() != 4 || columns[2] != "offset" || columns[3] != "text" ||
+        (!instructions && page["view"] != "source"))
+      return std::nullopt;
+  } else if (page["part"] != "functions" && page["part"] != "components") {
+    return std::nullopt;
+  }
   QStringList lines;
+  const auto separator = QStringLiteral("  ·  ");
+  if (const auto component = page["component"].toInt(-1); component >= 0) {
+    auto heading = QCoreApplication::translate("EvidenceView", "Component ID") +
+                   u' ' + QString::number(component);
+    const auto member = page["component_name"].toString().simplified();
+    if (!member.isEmpty())
+      heading += separator + member;
+    lines << heading;
+  }
+  if (rows.isEmpty())
+    lines << QCoreApplication::translate("EvidenceView", "No results.");
   for (const auto &value : rows) {
     const auto row = value.toArray();
     if (row.size() != columns.size() || row[0].toInteger(-1) < 0 ||
         !row[1].isString())
-      return fallback;
-    lines << QString::number(row[0].toInteger()) + QStringLiteral("  ·  ") +
-                 row[1].toString().simplified();
+      return std::nullopt;
+    const auto label = QString::number(row[0].toInteger()) + separator +
+                       row[1].toString().simplified();
+    if (!matches) {
+      lines << label;
+      continue;
+    }
+    // Offsets count rows, not VM PCs. Keep the excerpt on its own line
+    // so it can be selected without picking up an invented source prefix.
+    const qint64 offset = row[2].toInt(-1);
+    if (offset < 0 || !row[3].isString())
+      return std::nullopt;
+    const auto line =
+        instructions ? QCoreApplication::translate("EvidenceView", "VM row %1")
+                     : QCoreApplication::translate("EvidenceView", "L%1");
+    lines << label + separator + line.arg(offset + 1) << row[3].toString();
   }
   return lines.join(u'\n');
 }
@@ -148,7 +184,8 @@ HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
 
   QJsonObject record;
   QString error;
-  if (!EvidenceStore::read(*project, id, record, error))
+  if (!EvidenceStore::read(*project, id, record, error, 0,
+                           EvidenceStore::View::Reader))
     return {{"error", error}};
 
   // Scope both previews and jumps to the displayed chat. A Markdown
@@ -172,22 +209,65 @@ HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
   QJsonObject header;
   if (text.startsWith('{') && (end > 0 || document || inventory))
     header = QJsonDocument::fromJson(text.left(end).toUtf8()).object();
+  // A saved read can still describe the page after its runtime has closed.
+  // Verify it against the original request, but only export a navigation
+  // target below if the live runtime also owns this attachment.
+  const auto position =
+      document ? workbench::attachedDocument(record, header) : QJsonObject{};
   if (includePage) {
     // Strip only a matching transport header. Text itself is always inert.
-    if (header["revision"] == record["revision"]) {
-      if (inventory && record["offset"].toInteger() == 0 &&
-          record["nextOffset"].toInteger(-1) < 0)
-        text = documentInventory(header, text);
-      else if (document && header.contains("function") &&
-               header.contains("language")) {
-        if (end > 0)
-          text.remove(0, end + 1);
-        else if (header["text"].isString())
-          text = header["text"].toString();
-      } else if (end > 0 && (header.contains("representation") ||
-                             header.contains("address"))) {
-        text.remove(0, end + 1);
+    const bool matching = header["revision"] == record["revision"];
+    if (inventory) {
+      // Don't decode a partial JSON row or forward a transport dump.
+      const auto list = matching && record["nextOffset"].toInteger(-1) < 0
+                            ? documentInventory(header)
+                            : std::nullopt;
+      if (!list)
+        return {{"error", tr("Cannot preview this document page.")}};
+      text = *list;
+      result.insert("documentPart", header["part"]);
+      if (header["part"] == "matches")
+        result.insert("documentView", header["view"]);
+      // A complete saved file can hold only one window of the results.
+      // Keep this count out of the selectable, copyable text.
+      const auto total = header["total"].toInteger(-1);
+      const auto offset = header["offset"].toInteger(-1);
+      const auto count = header["rows"].toArray().size();
+      if (total > count && offset >= 0 && offset <= total - count) {
+        const auto range = count ? QStringLiteral("%1–%2 / %3")
+                                       .arg(offset + 1)
+                                       .arg(offset + count)
+                                       .arg(total)
+                                 : QStringLiteral("0 / %1").arg(total);
+        result.insert("documentRange", range);
       }
+    } else if (document) {
+      if (!matching || !header.contains("function") ||
+          !header.contains("language") ||
+          (end < 0 && !header["text"].isString()))
+        return {{"error", tr("Cannot preview this document page.")}};
+      text = end > 0 ? text.mid(end + 1) : header["text"].toString();
+      if (!position.isEmpty()) {
+        const auto name = header["name"].toString().simplified();
+        const auto member = header["component_name"].toString().simplified();
+        QString label = name.isEmpty() ? record["objectName"].toString() : name;
+        if (!member.isEmpty() && member != label)
+          label = member + QStringLiteral(" · ") + label;
+        result.insert("documentLabel", label);
+        result.insert("documentLanguage", position["document"]);
+        result.insert("documentView", position["view"]);
+        result.insert("documentFunction", position["function"]);
+        result.insert("documentRow", position["offset"].toInt() + 1);
+        if (header["language"] == "web") {
+          result.insert("documentDialect", header["dialect"].toString());
+          if (header["original_line"].toInt() > 0)
+            result.insert("originalLine", header["original_line"]);
+        }
+      }
+    } else if (matching && end > 0 &&
+               (header.contains("representation") ||
+                header.contains("address"))) {
+      text.remove(0, end + 1);
     }
     result.insert("text", text);
     result.insert("tool", record["tool"]);
@@ -197,27 +277,10 @@ HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
   if (runtime && !WorkbenchAttachment.isEmpty() &&
       runtime->ownsAttachedSession(record["objectId"].toString(),
                                    record["analysisSession"].toString())) {
-    if (document) {
-      const auto position = workbench::attachedDocument(record, header);
-      if (!position.isEmpty()) {
-        result.insert("documentLocation", position);
-        if (includePage) {
-          const auto name = header["name"].toString().simplified();
-          const auto member = header["component_name"].toString().simplified();
-          QString label =
-              name.isEmpty() ? record["objectName"].toString() : name;
-          if (!member.isEmpty() && member != label)
-            label = member + QStringLiteral(" · ") + label;
-          result.insert("documentLabel", label);
-          if (header["language"] == "web") {
-            result.insert("documentDialect", header["dialect"].toString());
-            if (header["original_line"].toInt() > 0)
-              result.insert("originalLine", header["original_line"]);
-          }
-        }
-        result.insert("revision", record["revision"]);
-        return result;
-      }
+    if (!position.isEmpty()) {
+      result.insert("documentLocation", position);
+      result.insert("revision", record["revision"]);
+      return result;
     }
     if (const auto location = workbench::attachedLocation(record);
         !location.isEmpty()) {

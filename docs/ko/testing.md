@@ -2178,6 +2178,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 `NeverDGuiBytecode`는 드롭과 명령어 위치를, `NeverDWorkerScriptSession`과 `NeverDWorkerWebDocument`는 읽기를 검사합니다. `NeverDGuiNativeUi`의 `documentChatPreviewsAndRevealsTheSelectedLine`은 로컬 모의 응답으로 여섯 형식의 근거와 이동 버튼을 클릭합니다. `NeverDHarness.Handoff`는 파일 교체 후 이동 거부를 확인합니다.
 
+`NeverDGuiBytecode`는 표시된 줄과 정확한 PC로의 이동, 명령어 사이의 빈 위치 거부, 탐색 기록도 확인합니다. 작업자 테스트는 필터링된 페이지, 유니코드 발췌문과 검색된 줄의 재확인을 다룹니다. `NeverDHarness.Appearance`의 `scriptSearchReadsTheExactSavedHit`는 키보드 탐색, 탭 전환, 저장된 결과로 돌아가기를 확인합니다.
+
 검토할 브랜치로 `BRANCH`를 바꾸고 `gh workflow run gui.yml --ref BRANCH`를 실행합니다. 두 옵션을 모두 끄면 테스트용 SDK로 전체 데스크톱 테스트를 실행합니다. 백그라운드 테스트가 띄운 시스템 대화 상자가 부동 창의 클릭을 가로채지 않도록 오프스크린 CTest 전에 네이티브 마우스 동작을 검증합니다. CTest 결과와 네이티브 도킹 로그를 모두 확인하세요. 창을 최대화해도 스크롤 막대의 트랙은 클릭에 반응하므로 크기를 조절하려면 같은 가장자리의 노출된 부분을 드래그합니다. `handoff_only`만 켜면 Windows, Linux, macOS에서 실제 엔진으로 인계 과정을 검증합니다.
 
 이 저장소의 브랜치에서 `dev`로 보내는 PR에 [대상 경로](../../.github/workflows/harness-handoff-pr.yml) 변경이 포함되면 인계 테스트가 자동으로 요청됩니다. 요청 성공 여부만 보지 말고 PR의 최신 커밋에서 세 작업이 모두 통과했는지 확인하세요. 수동 실행 시에는 `handoff_head`를 비워 둡니다.

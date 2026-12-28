@@ -514,8 +514,8 @@
         <translation>Nuevo chat desde un mensaje…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Pulsa %1 para preguntar por esta función. Arrastra el botón o la barra de título para moverlos. En Más (⋯), puedes abrir el chat en otra ventana o restablecer su posición.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Pulsa %1 para preguntar por este código. Arrastra el botón o la barra de título para moverlos. En Más (⋯), puedes abrir el chat en otra ventana o restablecer su posición.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -1201,6 +1201,42 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>No se guardó texto para esta evidencia.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Componentes</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Copiar vista previa</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Copiar selección</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Funciones</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Coincidencias en instrucciones</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Coincidencias en el código fuente</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Fila de VM %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Cerrar búsqueda</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Buscar en la vista previa</translation>
     </message>
 </context>
 </TS>

@@ -29,6 +29,16 @@ view and row, never a native address. The receiving workbench verifies
 the binding before navigating. Preview does not change the workbench.
 [Reader tools](../tools/neverd-harness/README.md#tool-discovery).
 
+In the evidence panel, filter member or function names, or find literal
+text in source or instructions. Matching ignores case. Opening a result
+reads the corresponding row in context. Back returns to the saved results.
+Only a verified read can navigate the workbench, not the list of hits.
+In workbench chat, copy a selection or the entire preview without changing
+the draft. Click the magnifying glass or press `Ctrl+F` in the preview to
+search the current page without changing the chat search. Use Enter and
+Shift+Enter to move between matches. Esc closes this search; press it
+again to dismiss the preview.
+
 The workbench can show saved model choices without contacting a provider.
 Opening the model list explicitly asks the runtime to read the saved
 connection and fetch its catalog. The plugin gets IDs, local family labels

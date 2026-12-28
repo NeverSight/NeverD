@@ -9,7 +9,6 @@ import json
 import os
 import platform
 import select
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -17,6 +16,8 @@ import tempfile
 import threading
 import time
 import unittest
+
+from cli_files import copy_cli
 
 
 CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
@@ -106,7 +107,7 @@ class UpdateCli(unittest.TestCase):
         env[lib_path] = os.pathsep.join(paths)
         exe = root / "installation/bin/neverd"
         exe.parent.mkdir(parents=True)
-        shutil.copy2(CLI, exe)
+        copy_cli(CLI, exe)
         skill = exe.parent / "skills/neverd-cli/SKILL.md"
         platform_id = ("macos-arm64" if sys.platform == "darwin" else
                        "linux-arm64" if platform.machine().lower() in ("arm64", "aarch64")
@@ -176,7 +177,7 @@ class UpdateCli(unittest.TestCase):
             self.assertEqual(output.count("AI skill:"), int(show), output)
             if show:
                 self.assertIn(f"AI skill: {skill}\n", output)
-            shutil.copy2(CLI, exe)
+            copy_cli(CLI, exe)
             if show:
                 self.assertNotIn("AI skill:", self.terminal(exe, ["--version"], env))
 
@@ -302,7 +303,7 @@ class UpdateCli(unittest.TestCase):
                 # Exercise its pipe handoff in a disposable CLI installation.
                 executable = root / "portable" / "bin" / "neverd"
                 executable.parent.mkdir(parents=True)
-                shutil.copy2(CLI, executable)
+                copy_cli(CLI, executable)
             payload = b"portable-or-package-bytes"
             digest = hashlib.sha256(payload).hexdigest()
             machine = platform.machine().lower()

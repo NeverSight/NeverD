@@ -7776,6 +7776,15 @@ double to click a citation and its reveal button for all six readers.
 `NeverDHarness.Handoff` tests the standalone return path, including
 refusal when the input has been replaced.
 
+`NeverDGuiBytecode` also checks jumps to displayed lines and exact PCs,
+gaps and navigation history. The worker tests cover filtered pages,
+Unicode excerpts and rereading a hit. In `NeverDHarness.Appearance`,
+`scriptSearchReadsTheExactSavedHit` checks keyboard navigation, switching
+tabs and returning to the saved result. In `NeverDGuiNativeUi`, run
+`documentChatPreviewsAndRevealsTheSelectedLine` for compact chat. In
+`NeverDHarness.Interactions`, `longDocumentJsonPagesKeepTheStoredBytes`
+compares a multi-page preview and the original stored result separately.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.
@@ -17482,6 +17491,13 @@ For a named ARM64 PE export, the FAST CLI can preselect the entry from the
 original export table. `NeverDPEProgramExportsTests` covers exact spellings,
 aliases, non-code targets and malformed tables. Compare named and address
 exports on the same file when checking CLI load performance.
+On Linux `NeverDLightEntryCLI` runs `neverd` and `neverd-cli` with the same
+arguments under one name: images of each format and several processors, other
+commands and options, a response file, inputs that are damaged or cannot be
+read, one with a project, a run without a home directory, and output that
+cannot be written. Both must give
+the same text, messages and exit status. A copy of the entry without the
+other program shows which runs it takes by itself.
 `SessionFunctionDiscovery.ImageAlone*` compares the function list a program
 without a session makes with a session's, on every platform.
 The `FastDecompile.PartialListing*` tests cover the skipped instruction's

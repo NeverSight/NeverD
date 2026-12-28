@@ -1494,6 +1494,10 @@
         <source>Object Inspector</source>
         <translation>对象检查器</translation>
     </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>跳转到指定行或指令 PC</translation>
+    </message>
 </context>
 <context>
     <name>Choosers</name>
@@ -8605,6 +8609,18 @@ Target %1</source>
         <translation>
             <numerusform>%n 个匹配项</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>字节码：当前函数，含显示的指令 PC</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>原文：包含显示的行号</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>源码：当前显示的文本</translation>
     </message>
 </context>
 <context>
@@ -16647,6 +16663,26 @@ Install with: %2</source><translation>已下载的软件包：%1
     <message>
         <source>Instructions: %1</source>
         <translation>指令数：%1</translation>
+    </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>请输入 %1 到 %2 之间的行号</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>指令 PC：</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>此 PC 处没有指令</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>原文行号：</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>源码行号：</translation>
     </message>
 </context>
 <context>

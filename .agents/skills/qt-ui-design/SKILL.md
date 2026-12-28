@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.148"
+  version: "1.149"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Show source and VM instructions together without carrying over native controls or changing a saved desktop."
+  changelog: "Keep document jumps, search hits and chat previews in the same coordinates as the reader."
 ---
 # Qt UI Design
 
