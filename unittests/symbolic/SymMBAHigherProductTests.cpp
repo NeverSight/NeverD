@@ -2335,6 +2335,42 @@ TEST(SymMBAHigherProduct, KeepsTheAffordablePairWhileNominatingOtherAxes) {
   EXPECT_LE(Work.used(), 45u);
 }
 
+TEST(SymMBAHigherProduct, ReusesTheSourceBelowAnIndependentSelector) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto U = C.mkVar("u", W), M = C.mkVar("m", W), F = C.mkVar("f", W);
+  auto S = C.mkXor({Y, C.mkAnd(X, Z), C.mkAnd(Y, Z), C.mkAnd({X, Y, Z}),
+                    C.mkAnd(Y, U), C.mkAnd({X, Y, U}), C.mkAnd(Z, U),
+                    C.mkAnd({Y, Z, U})});
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  auto L = C.mkAnd(C.mkXor(S, C.mkAnd(F, C.mkNot(M))), M);
+  auto R = C.mkAnd(C.mkXor(S, C.mkAnd(F, M)), C.mkNot(M));
+  auto Scale = [&](int K) { return C.mkConst(llvm::APInt(W, K, true)); };
+  // S^3 * (3A - 5B). The selector is a fifth input, and
+  // the sixth occurs only in the alternate spelling of A.
+  auto Input = C.mkAdd(
+      {C.mkMul({Scale(3), A, A, A, L}), C.mkMul({Scale(4), A, A, A, B}),
+       C.mkMul({Scale(-6), A, A, B, B}), C.mkMul({Scale(-12), A, B, B, B}),
+       C.mkMul({Scale(-5), B, B, B, R})});
+  auto Lower = foldPowerRow(C, Input, 512);
+  detail::WorkBudget Work(10000);
+  auto Status = detail::ProductFold::Partial;
+  auto Full = detail::foldPartitionPowers(C, Input, {}, Work, Status);
+  EXPECT_LT(C.readabilityCost(Lower), C.readabilityCost(Input));
+  EXPECT_LE(C.readabilityCost(Full), C.readabilityCost(Lower));
+  EXPECT_LT(Work.used(), 512u);
+  expectBooleanColumns(C, Input, Full);
+  std::mt19937_64 Gen(509);
+  for (unsigned I = 0; I < 12; ++I) {
+    std::array<llvm::APInt, 6> V;
+    for (auto &Arg : V)
+      Arg = llvm::APInt(W, Gen()).rotl(I);
+    EXPECT_EQ(C.eval(Input, V), C.eval(Full, V));
+    EXPECT_EQ(C.eval(Input, V), C.eval(Lower, V));
+  }
+}
+
 TEST(SymMBAHigherProduct, KeepsPendingWindowsInTheDeepWalk) {
   constexpr unsigned W = 65;
   SymContext C;

@@ -232,7 +232,7 @@ bool simpleInput(const SymContext &Ctx, SymRef V) {
 // examines at most d+1 products and never opens a masked operand.
 struct PartitionPowers {
   SymRef A, B, Mask, OtherInput, Remainder, Proven;
-  bool Left = true;
+  bool Left = true, Independent = false;
   MaskPair Inputs;
   BooleanColumns Verified;
   size_t Degree = 0, Edges = 0, Entries = 0;
@@ -1180,7 +1180,18 @@ bool collectAliases(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
     while (!Row.Weights[Row.Last])
       --Row.Last;
   }
-  return Row.bindMask(Ctx);
+  if (!Row.bindMask(Ctx))
+    return false;
+  // For a fresh selector the two halves of the source column
+  // differ only by the selector bit of the assignment index.
+  if (Row.Verified.active() && Ctx.isVar(Row.Mask)) {
+    auto I = llvm::find(Inputs, Row.Mask);
+    if (I != Inputs.end()) {
+      auto Distance = 1u << (I - Inputs.begin());
+      Row.Independent = Row.Left ? (X >> Distance) == Y : (Y >> Distance) == X;
+    }
+  }
+  return true;
 }
 
 struct PackedRow {
@@ -2278,12 +2289,19 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
         if (SourceWork && !Row.OtherInput)
           Gate = V == Row.A ? In.First : In.Second;
         const bool Reuse = Gate && simpleInput(Ctx, Gate);
-        // Let the masked version use a cheaper split than the source:
-        // allow for dropping up to two ternary leaves, at most half
-        // the measured cost. Always try a cheaper rebuild on failure.
+        // An independent selector needs only an AND. The negative
+        // arm may still save a NOT with ~(M | ~S); reopen it only
+        // with room for both halves and a check, priced at the
+        // measured source work. For other masks allow a cheaper
+        // split that drops up to two ternary leaves.
+        const bool TryInverse = Reuse && Row.Independent &&
+                                Ctx.op(Gate) == SymOp::Not &&
+                                SourceWork <= Free / 3;
         const bool Skip =
-            Reuse && Free < SourceWork - std::min(SourceWork / 2,
-                                                  2 * bitwiseSynthesisWork(3));
+            Reuse &&
+            ((Row.Independent && !TryInverse) ||
+             Free < SourceWork -
+                        std::min(SourceWork / 2, 2 * bitwiseSynthesisWork(3)));
         WorkBudget Child(Allowance ? Allowance : Free);
         if (Local || (Staged && !Allowance)) {
           bool Done;
@@ -2296,14 +2314,22 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
         else
           W.To = Boundary.fold(V, Limits, Child);
         Budget.consume(Child.used());
-        if (Reuse && W.To == V) {
+        // The source, the selector, NOT and AND form an upper
+        // bound even if the larger synthesis succeeded.
+        if (Reuse && (W.To == V ||
+                      (TryInverse && readingCost(Ctx, W.To) >
+                                         llvm::SaturatingAdd(
+                                             readingCost(Ctx, Words.back().To),
+                                             size_t(3))))) {
           const auto Source = Words.back().To;
           const auto Price =
               5 + Blocks +
               (Ctx.op(Source) == SymOp::And ? Ctx.numOperands(Source) : 0);
           if (Budget.available() - Pending >= Price) {
             Budget.consume(Price);
-            W.To = Ctx.mkAnd(Source, Gate);
+            auto Candidate = Ctx.mkAnd(Source, Gate);
+            if (readingScore(Ctx, Candidate) < readingScore(Ctx, W.To))
+              W.To = Candidate;
           }
         }
         if (Joint && V == In.Source && W.To != V)

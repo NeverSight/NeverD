@@ -26944,6 +26944,13 @@ serve another word in the same context, but a different mask still
 requires its own proof. Reusing a shorter source under an existing
 mask does not require the two masks to be complementary.
 
+On a proved dense row with a variable selector, the pass can compare
+the two masked columns with just the selector bit of the assignment
+index flipped. If they agree, it can reuse the shorter source and
+reattach the selector instead of synthesizing both arms again. On the
+negative arm, `~(M | ~S)` may save an inversion. The pass compares that
+alternative with `~M & S` when the larger table is affordable.
+
 When an AND `T` and an XOR `P` use the same odd-sized set of literals,
 `T` implies `P`, so `P & ~T = P ^ T`. The pass checks every operand
 and its polarity before combining gated parities. If only one arm fits,
