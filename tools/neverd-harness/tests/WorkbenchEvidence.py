@@ -11,7 +11,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatReplay import Handler, Workspace, response_item
+from ChatReplay import Handler, Workspace, chat, response_item
 
 
 @contextmanager
@@ -245,6 +245,35 @@ def document(cli, root, server, context, attachment):
             content.write_bytes(original)
             path.write_bytes(descriptor)
     assert len(server.requests) == before
+
+    # The floating workbench chat uses its own runtime process. Check that
+    # a field rejected by a gateway is corrected here as well, including
+    # subsequent questions, without modifying the shared profile.
+    server.requests, server.times = [], []
+    server.plan = [(400, dict(code="unsupported_parameter", param="max_tokens")),
+                   chat("OK"), chat("Ready")]
+    probe = root / "chat"
+    probe.mkdir()
+    workspace = Workspace(cli, server, probe)
+    workspace.create(dict(model="notes", completionTokenField="max_tokens",
+                          reasoningEffort="xhigh", timeoutSeconds=30))
+    workspace.close()
+    home = probe / "home"
+    saved = (home / "config.json").read_bytes()
+    with conversation(cli, home, binding) as (invoke, until, ready):
+        invoke("prepare", attachment)
+        until("analysis_ready")
+        for question in ("mock下试试", "Ready?"):
+            invoke("send", question, context)
+            while until("state")["running"]:
+                pass
+        first, retry, followup = server.requests
+        assert first["max_tokens"] == retry["max_completion_tokens"]
+        assert "max_tokens" not in retry and "max_tokens" not in followup
+        assert retry["messages"] == first["messages"]
+        assert retry["reasoning_effort"] == "xhigh"
+        assert "OK" in str(followup["messages"])
+        assert (home / "config.json").read_bytes() == saved
 
 
 def run(cli, root, server, context, attachment):

@@ -31,6 +31,9 @@ struct ModelProfile {
   void useAdvisorModel(const QString &model);
   QString AnthropicVersion = "2026-10-21";
   QString CompletionTokenField = "auto";
+  // A server-directed correction lives on the run copy, never in settings.
+  QString ChatTokenTrial;
+  bool ShareChatTokenField = true;
   QString ReasoningEffort;
   // Model-scoped, advisory values. The user's output allowance is preserved
   // even when a provider advertises a smaller per-response ceiling.
@@ -43,6 +46,7 @@ struct ModelProfile {
   QString deepSeekEffort() const;
   bool deepSeekChat() const;
   QString chatTokenField() const;
+  void confirmChatTokenField() const;
   int chatOutputLimit() const;
   // Resolve the empty (Auto) setting only on a copy for one model request.
   enum class EffortTask { Quick, Conversation, Analysis, Deep };

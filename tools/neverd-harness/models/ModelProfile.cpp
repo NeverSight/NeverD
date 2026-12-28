@@ -13,6 +13,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QHash>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -78,6 +79,27 @@ bool deepSeekId(const QString &model) {
   return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
          model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
 }
+
+// A numeric output limit says nothing about the parameter name. Some
+// compatible catalogs explicitly advertise the accepted request keys.
+QString declaredChatField(const QJsonObject &entry) {
+  const auto parameters = entry["supported_parameters"].toArray();
+  const bool legacy = parameters.contains("max_tokens");
+  const bool modern = parameters.contains("max_completion_tokens");
+  if (legacy == modern)
+    return {};
+  return legacy ? QStringLiteral("max_tokens")
+                : QStringLiteral("max_completion_tokens");
+}
+
+bool legacyChatEndpoint(const QUrl &url) {
+  if (url.scheme() != "https" || url.port(443) != 443)
+    return false;
+  const auto host = url.host();
+  return host == "api.together.ai" || host == "api.together.xyz" ||
+         host == "api.z.ai" || host == "open.bigmodel.cn" ||
+         host == "integrate.api.nvidia.com" || host == "llm.chutes.ai";
+}
 } // namespace
 
 QString ModelProfile::protocolName() const {
@@ -138,6 +160,8 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   }
   if (limit)
     result["max_output_tokens"] = limit;
+  if (const auto field = declaredChatField(entry); !field.isEmpty())
+    result["supported_parameters"] = QJsonArray{field};
   // A declaration is scoped to this model and protocol. Do not synthesize
   // native capabilities for a proxy from the name or owner of its model.
   const auto messages =
@@ -187,10 +211,38 @@ bool ModelProfile::deepSeekChat() const {
          (officialDeepSeek() || deepSeekId(Model));
 }
 
+namespace {
+// Like chat cooldowns, a confirmed spelling is local to this event loop.
+// Keep models and accounts on the same gateway independent. Changing the
+// selected field must also give that preference its own first request.
+using ChatRoute = QPair<QPair<QUrl, QString>, QPair<QString, QString>>;
+thread_local QHash<ChatRoute, QString> ConfirmedChatFields;
+ChatRoute chatRoute(const ModelProfile &profile) {
+  return {{profile.endpoint(), profile.CredentialId},
+          {profile.Model, profile.CompletionTokenField}};
+}
+} // namespace
+
 QString ModelProfile::chatTokenField() const {
+  if (!ChatTokenTrial.isEmpty())
+    return ChatTokenTrial;
+  if (ShareChatTokenField && !ConfirmedChatFields.isEmpty()) {
+    const auto it = ConfirmedChatFields.constFind(chatRoute(*this));
+    if (it != ConfirmedChatFields.cend())
+      return *it;
+  }
   if (CompletionTokenField != "auto")
     return CompletionTokenField;
-  return deepSeekChat() ? "max_tokens" : "max_completion_tokens";
+  if (const auto field = declaredChatField(Capabilities); !field.isEmpty())
+    return field;
+  return deepSeekChat() || legacyChatEndpoint(endpoint())
+             ? "max_tokens"
+             : "max_completion_tokens";
+}
+
+void ModelProfile::confirmChatTokenField() const {
+  if (ShareChatTokenField && !ChatTokenTrial.isEmpty())
+    ConfirmedChatFields.insert(chatRoute(*this), ChatTokenTrial);
 }
 
 int ModelProfile::chatOutputLimit() const {
@@ -201,6 +253,7 @@ int ModelProfile::chatOutputLimit() const {
 void ModelProfile::useAdvisorModel(const QString &model) {
   if (model.trimmed() != Model) {
     Model = model.trimmed();
+    ChatTokenTrial.clear();
     Capabilities = {};
     ReasoningEffort.clear();
     const auto defaults = modelDefaults(Model, QUrl(BaseUrl));
