@@ -41,6 +41,18 @@ struct BlockType {
   std::vector<ValueType> Results;
 };
 
+/// Integer accesses with sequentially consistent ordering. The validated
+/// alignment gives the exact access width, including sub-word operations.
+enum class AtomicOp : uint8_t {
+  None,
+  Load,
+  Store,
+  Add,
+  Sub,
+  Exchange,
+  CompareExchange
+};
+
 struct Instruction {
   /// Where it lies in the file, and its size in bytes.
   uint64_t Offset = 0;
@@ -69,6 +81,7 @@ struct Instruction {
   }
   /// A memory access's alignment, as a power of two.
   uint32_t Align = 0;
+  AtomicOp Atomic = AtomicOp::None;
   /// For block, loop and if: their types, and the instruction indices of
   /// their else (if one) and end. For else and end: the index of the block,
   /// loop or if they close. For br and br_if: the index of the block, loop

@@ -806,6 +806,91 @@ TEST(WasmRecovery, AnImportedMemoryHoldsOnlyTheSegmentsBytes) {
   EXPECT_EQ(C.find("byte_150"), std::string::npos) << C;
 }
 
+TEST(WasmRecovery, AtomicAccessesObserveOldBitsAndTrapBeforeWriting) {
+  const Bytes Types = section(1, vec({{FuncType, 2, I32, I32, 1, I32},
+                                      {FuncType, 3, I32, I32, I32, 1, I32},
+                                      {FuncType, 2, I32, I64, 1, I64}}));
+  const Bytes Pair{Get, 0, Get, 1};
+  const Bytes Input =
+      header() + Types + section(3, vec({{0}, {1}, {0}, {0}, {2}})) +
+      section(5, vec({{3, 2, 2}})) +
+      section(
+          7, vec({name("addbyte") + Bytes{0, 0}, name("casbyte") + Bytes{0, 1},
+                  name("halfword") + Bytes{0, 2}, name("subword") + Bytes{0, 3},
+                  name("swapword") + Bytes{0, 4}})) +
+      section(10, vec({body({}, Pair + Bytes{0xFE, 0x20, 0, 1, End}),
+                       body({}, Pair + Bytes{Get, 2, 0xFE, 0x4A, 0, 1, End}),
+                       body({}, Pair + Bytes{0xFE, 0x1A, 1, 2, Get, 0, 0xFE,
+                                             0x13, 1, 2, End}),
+                       body({}, Pair + Bytes{0xFE, 0x25, 2, 4, End}),
+                       body({}, Pair + Bytes{0xFE, 0x47, 2, 8, End})}));
+  auto Result = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  ASSERT_EQ(Result->Functions.size(), 5u);
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const auto &C = Result->Source;
+  for (auto Op : {"__atomic_load_n", "__atomic_store_n", "__atomic_fetch_add",
+                  "__atomic_exchange_n", "__atomic_compare_exchange_n"})
+    EXPECT_NE(C.find(Op), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <signal.h>
+#include <stdlib.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
+static void trapped(int sig) { (void)sig; _Exit(99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trapped);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trapped);
+#endif
+  switch (atoi(argv[1])) {
+  case 1: return subword(0x10001, 1);
+  case 2: return halfword(0x1fffe, 0);
+  case 3: return addbyte(-1, 1);
+  }
+#if defined(__linux__) || defined(_WIN32)
+  unsigned char *m = 0;
+  for (uintptr_t p = 0x10000; p < 0x1000000; p += 0x10000) {
+#ifdef _WIN32
+    m = VirtualAlloc((void *)p, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    m = mmap((void *)p, 0x10000, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+    if (m == (unsigned char *)p) break;
+    m = 0;
+  }
+  if (!m) return 1;
+  int base = (int)(uintptr_t)m;
+  memory0_pages = (base >> 16) + 1;
+  m[1]=254;
+  if (addbyte(base, 0x105)!=254 || m[1]!=3) return 2;
+  if (casbyte(base, 2, 0x1aa)!=3 || m[1]!=3) return 3;
+  if (casbyte(base, 0x103, 0x1aa)!=3 || m[1]!=170) return 4;
+  if (halfword(base, 0x1feed)!=0xfeed || m[2]!=0xed || m[3]!=0xfe) return 5;
+  if (subword(base, 1)!=0 || subword(base, -3)!=-1 || m[4]!=2) return 6;
+  if (swapword(base, -1)!=0 || swapword(base, 0x1000000a5LL)!=0xffffffffLL ||
+      m[8]!=0xa5 || m[9]!=0 || m[12]!=0) return 7;
+#endif
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run("0"), 0) << P.Error << C;
+    for (auto Arg : {"1", "2", "3"})
+      EXPECT_EQ(P.run(Arg), 99) << Arg << C;
+  }
+}
+
 TEST(WasmRecovery, MemoryGrowsWithinItsMaximum) {
   // A memory of one page, at most four; `size` and `grow` of it.
   const Bytes Types =

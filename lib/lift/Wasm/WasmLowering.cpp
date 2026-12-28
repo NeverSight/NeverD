@@ -240,9 +240,11 @@ private:
     return L.Target;
   }
 
-  void emit(NdOp Opcode, NdVar Output, std::initializer_list<NdVar> Inputs) {
+  void emit(NdOp Opcode, NdVar Output, std::initializer_list<NdVar> Inputs,
+            NdMemoryOrdering Ordering = NdMemoryOrdering::None) {
     LowOp O;
     O.Opcode = Opcode;
+    O.MemoryOrdering = Ordering;
     // Every operation lies inside its block, as a native instruction does.
     O.Addr = std::max(PC, F.Blocks[Current].StartAddr);
     O.Output = Output;
@@ -448,8 +450,84 @@ private:
   llvm::Error numeric(const Instruction &I);
   llvm::Error convert(const Instruction &I);
   llvm::Error instruction(const Instruction &I, uint32_t Index);
+  void atomicAccess(const Instruction &I);
   void prune();
 };
+
+/// A validated atomic access has exactly its natural alignment. Keep the
+/// effective address wide even for wasm32: adding the immediate cannot wrap.
+void Lowering::atomicAccess(const Instruction &I) {
+  const unsigned Depth = I.Atomic == AtomicOp::Load              ? 0
+                         : I.Atomic == AtomicOp::CompareExchange ? 2
+                                                                 : 1;
+  const uint16_t Bytes = uint16_t(1u << I.Align);
+  auto address = [&] {
+    const NdVar Wide = temp(8), Address = temp(8);
+    emit(NdOp::INT_ZEXT, Wide, {operand(Depth)});
+    emit(NdOp::INT_ADD, Address, {Wide, NdVar::scalar(I.Constant, 8)});
+    return Address;
+  };
+
+  const NdVar A = address();
+  NdVar Invalid = outsideMemory(A, Bytes);
+  if (Bytes > 1) {
+    const NdVar Low = temp(8), Misaligned = temp(1), Both = temp(1);
+    emit(NdOp::INT_AND, Low, {A, NdVar::scalar(Bytes - 1, 8)});
+    emit(NdOp::INT_NOTEQUAL, Misaligned, {Low, NdVar::scalar(0, 8)});
+    emit(NdOp::BOOL_OR, Both, {Invalid, Misaligned});
+    Invalid = Both;
+  }
+  trapIf(Invalid);
+
+  // trapIf spilled the stack. Re-read the arguments in the success block.
+  auto narrow = [&](unsigned N) {
+    const NdVar V = operand(N);
+    if (V.Size == Bytes)
+      return V;
+    const NdVar Low = temp(Bytes);
+    emit(NdOp::SUBBYTES, Low, {V, NdVar::scalar(0, 4)});
+    return Low;
+  };
+  constexpr auto Order = NdMemoryOrdering::SequentiallyConsistent;
+  const NdVar Address = address(), Old = temp(Bytes);
+  switch (I.Atomic) {
+  case AtomicOp::Load:
+    emit(NdOp::LOAD, Old, {Address}, Order);
+    break;
+  case AtomicOp::Store:
+    emit(NdOp::STORE, {}, {Address, narrow(0)}, Order);
+    pop(2);
+    return;
+  case AtomicOp::Add:
+  case AtomicOp::Sub: {
+    NdVar Delta = narrow(0);
+    if (I.Atomic == AtomicOp::Sub) {
+      // Modular subtraction is addition of the width-limited inverse.
+      const NdVar Negated = temp(Bytes);
+      emit(NdOp::INT_NEG2, Negated, {Delta});
+      Delta = Negated;
+    }
+    emit(NdOp::ATOMIC_ADD, Old, {Address, Delta}, Order);
+    break;
+  }
+  case AtomicOp::Exchange:
+    emit(NdOp::ATOMIC_XCHG, Old, {Address, narrow(0)}, Order);
+    break;
+  case AtomicOp::CompareExchange:
+    emit(NdOp::ATOMIC_CMPXCHG, Old, {Address, narrow(1), narrow(0)}, Order);
+    break;
+  case AtomicOp::None:
+    llvm_unreachable("expected an atomic memory access");
+  }
+  pop(Depth + 1);
+  if (Bytes < bytesOf(I.Operand)) {
+    const NdVar Wide = temp(bytesOf(I.Operand));
+    emit(NdOp::INT_ZEXT, Wide, {Old});
+    push(I.Operand, Wide);
+  } else {
+    push(I.Operand, Old);
+  }
+}
 
 llvm::Error Lowering::numeric(const Instruction &I) {
   const Opcode C = I.Code;
@@ -1394,7 +1472,7 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
   }
   // Loads and stores: memory 0 at address 0; the effective address is the
   // 32-bit address plus the offset, which cannot wrap.
-  if (C >= 0x28 && C <= 0x3E) {
+  if ((C >= 0x28 && C <= 0x3E) || I.Atomic != AtomicOp::None) {
     if (I.Index != 0)
       return fail("an access to memory " + llvm::Twine(I.Index) +
                   " is not lowered yet");
@@ -1402,6 +1480,10 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     // an access can overflow, and WebAssembly traps then.
     if (const Limits *Memory = M.memory(0); !Memory || Memory->Is64)
       return fail("an access to a 64-bit memory is not lowered yet");
+    if (I.Atomic != AtomicOp::None) {
+      atomicAccess(I);
+      return llvm::Error::success();
+    }
     static const uint16_t Sizes[] = {4, 8, 4, 8, 1, 1, 2, 2, 1, 1, 2, 2,
                                      4, 4, 4, 8, 4, 8, 1, 2, 1, 2, 4};
     const uint16_t Size = Sizes[C - 0x28];

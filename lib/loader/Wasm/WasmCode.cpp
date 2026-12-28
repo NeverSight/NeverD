@@ -57,6 +57,7 @@ struct Signature {
   /// A memory access's bytes.
   unsigned Bytes = 0;
   bool Load = false, Store = false;
+  AtomicOp Atomic = AtomicOp::None;
 };
 
 std::optional<Signature> signatureOf(Opcode Code) {
@@ -70,6 +71,14 @@ std::optional<Signature> signatureOf(Opcode Code) {
 #define NEVERD_WASM_LOAD(C, Name, Out, N)                                      \
   case C:                                                                      \
     return Signature{0, Out, Out, N, true, false};
+#define NEVERD_WASM_ATOMIC(C, Name, T, N, Op)                                  \
+  case C: {                                                                    \
+    constexpr auto A = AtomicOp::Op;                                           \
+    constexpr unsigned Count = A == AtomicOp::Load              ? 0            \
+                               : A == AtomicOp::CompareExchange ? 2            \
+                                                                : 1;           \
+    return Signature{Count, T, {}, N, A != AtomicOp::Store, Count != 0, A};    \
+  }
 #define NEVERD_WASM_STORE(C, Name, In, N)                                      \
   case C:                                                                      \
     return Signature{1, In, std::nullopt, N, false, true};
@@ -282,6 +291,9 @@ llvm::Error Validator::memoryAccess(const Signature &S) {
     return R.fail(std::string(opcodeName(I.Code)) + " aligns to 2^" +
                   std::to_string(I.Align) + ", more than its " +
                   std::to_string(S.Bytes) + " bytes");
+  I.Atomic = S.Atomic;
+  if (I.Atomic != AtomicOp::None && (1u << I.Align) != S.Bytes)
+    return R.fail(opcodeName(I.Code) + " requires natural alignment");
   const ValueType Address = Is64 ? I64 : I32;
   for (unsigned N = 0; N < S.Operands; ++N)
     if (auto V = pop(S.Operand); !V)
@@ -809,6 +821,9 @@ llvm::StringRef opcodeName(Opcode Code) {
   case C:                                                                      \
     return Name;
 #define NEVERD_WASM_LOAD(C, Name, Out, N)                                      \
+  case C:                                                                      \
+    return Name;
+#define NEVERD_WASM_ATOMIC(C, Name, T, N, Op)                                  \
   case C:                                                                      \
     return Name;
 #define NEVERD_WASM_STORE(C, Name, In, N)                                      \

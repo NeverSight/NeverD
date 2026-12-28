@@ -359,6 +359,22 @@ TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
   EXPECT_EQ((*Names)[1].getAsObject()->getString("name"), "a_b_func1");
   EXPECT_EQ((*Names)[1].getAsObject()->getBoolean("selected"), false);
 
+  // A narrow atomic has its own immediate and access width.
+  Module = header() + section(1, vec({{FuncType, 1, I32, 1, I32}})) +
+           section(3, vec({Bytes{0}})) + section(5, vec({{3, 1, 1}})) +
+           section(10, vec({body({}, {0x20, 0, 0xFE, 0x13, 1, 12, End})}));
+  const auto Atomic = Read();
+  const auto *AtomicFunctions = Atomic.getArray("functions");
+  ASSERT_TRUE(AtomicFunctions && AtomicFunctions->size() == 1);
+  const auto *AtomicOps =
+      AtomicFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(AtomicOps && AtomicOps->size() == 3);
+  const auto &Access = *(*AtomicOps)[1].getAsObject();
+  EXPECT_EQ(Access.getString("opcode"), "i32.atomic.load16_u");
+  EXPECT_EQ(Access.getString("argument"), "offset=12 align=2");
+  EXPECT_EQ(Access.getString("memory_order"), "seq_cst");
+  EXPECT_EQ(Access.getInteger("access_bytes"), 2);
+
   // A complete, tiny on-disk module can still exceed the unpaged listing.
   // The reader must not hand an oversized body to lowering or publish a
   // prefix of it as a successful document.
