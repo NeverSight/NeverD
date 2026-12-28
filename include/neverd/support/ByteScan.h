@@ -53,6 +53,12 @@ inline bool isNonTextUnit(uint32_t C) {
 /// bits past Count are clear.
 void byteRunMasks(const uint8_t *Data, size_t Count, bool Text, uint64_t *Nul,
                   uint64_t *Run);
+/// Marks a pair of bytes among the \p Count bytes at \p Data, bit I of word W
+/// for byte 64 W + I: each byte \p First that one follows which has \p Value
+/// under \p Mask.  Reads the byte after the last one too.  \p Found holds
+/// (Count + 63) / 64 words; the bits past Count are clear.
+void bytePairMasks(const uint8_t *Data, size_t Count, uint8_t First,
+                   uint8_t Mask, uint8_t Value, uint64_t *Found);
 /// Marks the \p Count code units of \p UnitBytes (2 or 4) at \p Data, in
 /// the byte order \p BigEndian, bit I of word W for unit 64 W + I: in
 /// \p Zero the zero units, in \p Run the units that may hold text (not
@@ -60,6 +66,13 @@ void byteRunMasks(const uint8_t *Data, size_t Count, bool Text, uint64_t *Nul,
 /// Count are clear.
 void unitRunMasks(const uint8_t *Data, size_t Count, unsigned UnitBytes,
                   bool BigEndian, uint64_t *Zero, uint64_t *Run);
+
+/// Adds a prefix of the \p Size bytes at \p Data to the two sums of an
+/// Adler-32 checksum, unreduced: each byte to \p A, and after each byte \p A
+/// to \p B.  Returns the length of the prefix, which leaves out less than a
+/// vector and may be nothing.  Size is small enough for the sums to stay
+/// within their 32 bits.
+size_t addAdlerSums(const uint8_t *Data, size_t Size, uint32_t &A, uint32_t &B);
 
 /// Length of the initial ASCII text run, reading at most Size bytes.
 inline size_t textASCIIPrefix(const uint8_t *Data, size_t Size) {

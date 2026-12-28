@@ -154,6 +154,78 @@ size_t byteRunMaskWords(const uint8_t *Data, size_t Count, bool Text,
 #endif
 }
 
+/// bytePairMasks over the whole 64-byte words of \p Count bytes: the words it
+/// marks, none where a mask holds no 64 lanes' bits.
+size_t bytePairMaskWords(const uint8_t *Data, size_t Count, uint8_t First,
+                         uint8_t Mask, uint8_t Value, uint64_t *Found) {
+#if HWY_MAX_BYTES <= 64
+  const hn::ScalableTag<uint8_t> D;
+  const size_t Width = hn::Lanes(D);
+  const auto Firsts = hn::Set(D, First);
+  const auto Masks = hn::Set(D, Mask);
+  const auto Values = hn::Set(D, Value);
+  size_t W = 0;
+  for (; Count - W * 64 >= 64; ++W) {
+    uint64_t Bits = 0;
+    for (size_t I = 0; I < 64; I += Width) {
+      const uint8_t *const At = Data + W * 64 + I;
+      const auto Next = hn::And(hn::LoadU(D, At + 1), Masks);
+      Bits |= hn::BitsFromMask(D, hn::And(hn::Eq(hn::LoadU(D, At), Firsts),
+                                          hn::Eq(Next, Values)))
+              << I;
+    }
+    Found[W] = Bits;
+  }
+  return W;
+#else
+  (void)Data;
+  (void)Count;
+  (void)First;
+  (void)Mask;
+  (void)Value;
+  (void)Found;
+  return 0;
+#endif
+}
+
+/// addAdlerSums over whole vectors.
+size_t addAdlerSumVectors(const uint8_t *Data, size_t Size, uint32_t &A,
+                          uint32_t &B) {
+#if HWY_MAX_BYTES <= 64 && HWY_TARGET != HWY_SCALAR
+  const hn::ScalableTag<uint8_t> D;
+  const hn::RebindToSigned<decltype(D)> Weights;
+  const hn::Repartition<uint64_t, decltype(D)> Sums;
+  const hn::Repartition<int32_t, decltype(D)> Products;
+  const size_t Width = hn::Lanes(D);
+  // The first byte of a vector is in every sum the vector adds to B, the last
+  // one in the last alone.
+  const auto Weight = hn::Sub(hn::Set(Weights, static_cast<int8_t>(Width)),
+                              hn::Iota(Weights, 0));
+  // Of the vectors so far: the sum of the bytes, the sum of those sums before
+  // each vector, and the bytes by their weights in their own vector.
+  auto Plain = hn::Zero(Sums), Before = hn::Zero(Sums);
+  auto Weighted = hn::Zero(Products);
+  size_t I = 0;
+  for (; Size - I >= Width; I += Width) {
+    const auto V = hn::LoadU(D, Data + I);
+    Before = hn::Add(Before, Plain);
+    Plain = hn::Add(Plain, hn::SumsOf8(V));
+    Weighted = hn::SumOfMulQuadAccumulate(Products, V, Weight, Weighted);
+  }
+  B += static_cast<uint32_t>(
+      I * A + Width * hn::ReduceSum(Sums, Before) +
+      static_cast<uint32_t>(hn::ReduceSum(Products, Weighted)));
+  A += static_cast<uint32_t>(hn::ReduceSum(Sums, Plain));
+  return I;
+#else
+  (void)Data;
+  (void)Size;
+  (void)A;
+  (void)B;
+  return 0;
+#endif
+}
+
 /// unitRunMasks over the whole 64-unit words of \p Count host-order units of
 /// \p T, byte-swapped first with \p Swap: the words it marks.
 template <typename T, bool Swap>
@@ -218,6 +290,8 @@ HWY_EXPORT(asciiPrefix);
 HWY_EXPORT(findByteSequenceLanes);
 HWY_EXPORT(findNulOrControlLanes);
 HWY_EXPORT(byteRunMaskWords);
+HWY_EXPORT(bytePairMaskWords);
+HWY_EXPORT(addAdlerSumVectors);
 HWY_EXPORT(unitRunMaskWords16);
 HWY_EXPORT(unitRunMaskWords16Swapped);
 HWY_EXPORT(unitRunMaskWords32);
@@ -292,6 +366,37 @@ void byteRunMasks(const uint8_t *Data, size_t Count, bool Text, uint64_t *Nul,
     Nul[W] = NulBits;
     Run[W] = RunBits;
   }
+}
+
+void bytePairMasks(const uint8_t *Data, size_t Count, uint8_t First,
+                   uint8_t Mask, uint8_t Value, uint64_t *Found) {
+  size_t W = 0;
+#if NEVERD_USE_HIGHWAY
+  W = HWY_DYNAMIC_DISPATCH(bytePairMaskWords)(Data, Count, First, Mask, Value,
+                                              Found);
+#endif
+  for (; W * 64 < Count; ++W) {
+    const size_t Bytes = Count - W * 64 < 64 ? Count - W * 64 : 64;
+    uint64_t Bits = 0;
+    for (size_t I = 0; I < Bytes; ++I) {
+      const uint8_t *const At = Data + W * 64 + I;
+      Bits |= uint64_t(At[0] == First && (At[1] & Mask) == Value) << I;
+    }
+    Found[W] = Bits;
+  }
+}
+
+size_t addAdlerSums(const uint8_t *Data, size_t Size, uint32_t &A,
+                    uint32_t &B) {
+#if NEVERD_USE_HIGHWAY
+  return HWY_DYNAMIC_DISPATCH(addAdlerSumVectors)(Data, Size, A, B);
+#else
+  (void)Data;
+  (void)Size;
+  (void)A;
+  (void)B;
+  return 0;
+#endif
 }
 
 void unitRunMasks(const uint8_t *Data, size_t Count, unsigned UnitBytes,

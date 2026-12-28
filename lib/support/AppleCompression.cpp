@@ -20,6 +20,8 @@
 
 #include "neverd/support/AppleCompression.h"
 
+#include "neverd/support/ByteScan.h"
+
 #include "llvm/ADT/Twine.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
@@ -708,6 +710,8 @@ uint32_t adler32(llvm::ArrayRef<uint8_t> Bytes, uint32_t Sum) {
   while (!Bytes.empty()) {
     llvm::ArrayRef<uint8_t> Now = Bytes.take_front(Unreduced);
     Bytes = Bytes.drop_front(Now.size());
+    Now = Now.drop_front(
+        strings::detail::addAdlerSums(Now.data(), Now.size(), A, B));
     for (; Now.size() >= Step; Now = Now.drop_front(Step)) {
       const uint8_t *const At = Now.data();
       uint32_t Plain = 0, Weighted = 0;

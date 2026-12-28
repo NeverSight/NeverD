@@ -15,6 +15,7 @@ add_neverd_component_library(NeverDCompression
   AppleCompression.cpp
   Inflate.cpp
   LLVM_COMPONENTS Support
+  LINK_LIBS neverd_text_acceleration
 )
 
 add_neverd_component_library(NeverDSupport
