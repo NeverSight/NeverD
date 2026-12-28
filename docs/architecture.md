@@ -24427,6 +24427,9 @@ return or rethrow can reach its pad directly. When a call in the cleanup
 itself unwinds to the start of that cleanup, a loop repeats its prefix
 and the call. Success exits the loop. This needs the actual failure edge
 back to the label just emitted and no other entry along the way.
+A bridge around a known non-returning call can return only on unwind.
+Capture the exception and transfer to its pad even when that pad is not
+adjacent. A void result alone does not imply this.
 When a selector's other path ends in a return or a resume, that path
 can end first. The selected arm then returns on success and falls
 through to its own pad only on failure. If it ends in a non-returning

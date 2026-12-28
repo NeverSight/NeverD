@@ -1072,6 +1072,39 @@ TEST(ItaniumHandlerBodies, ALastBridgeNeedsNoSecondBreakScope) {
   }
 }
 
+TEST(ItaniumHandlerBodies, OnlyAnUnwindCanReturnFromAStoppingBridge) {
+  auto Source = [](bool Stops) {
+    auto Call = callAt("act", kRisky, kCall, true);
+    Call->DoesNotReturn = Stops;
+    auto Choose = assign(7, call("choose", kDtor, {}), kEntry);
+    HighStmt Jump;
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = kLater;
+    auto Done = ret(constant(9));
+    Done.Addr = kLater;
+    auto Func = cleanupFunction(
+        cleanupSites({{kCall, kPad}}),
+        {Choose, branch(use(7), {Jump}), statement(Call, kCall), Done});
+    return body(emit(located(Func), /*Structured=*/false));
+  };
+  for (bool Stops : {false, true}) {
+    const auto C = Source(Stops);
+    // The other entry still returns 9. Returning void doesn't rule out
+    // normal completion. A known non-returning callee does.
+    const auto Invoke =
+        C.find(Stops ? "(void)neverd_eh_invoke(" : "if (neverd_eh_invoke(");
+    EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 1u) << C;
+    EXPECT_LT(C.find("goto L_401020;"), Invoke) << C;
+    EXPECT_LT(Invoke, C.find("eh_exception = ")) << C;
+    EXPECT_LT(C.find("eh_exception = "), C.find("goto L_401040;")) << C;
+    EXPECT_LT(C.find("goto L_401040;"), C.find("L_401020:")) << C;
+    EXPECT_LT(C.find("L_401020:"), C.find("return 9;")) << C;
+    EXPECT_LT(C.find("return 9;"), C.find("L_401040:")) << C;
+    EXPECT_LT(C.find("L_401040:"), C.find("_Unwind_Resume(")) << C;
+    EXPECT_NE(C.find("_Unwind_Resume("), std::string::npos) << C;
+  }
+}
+
 TEST(ItaniumHandlerBodies, ProtectedCallsCanLeaveOneCleanupScope) {
   auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
   Func.ExceptionMetadata->Itanium =

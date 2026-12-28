@@ -943,11 +943,12 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     if (NextPad && (Copies || VoidDestination || Stmt.Kind == StmtKind::Return))
       NormalArm = true;
     const bool Capture = ItaniumException || ItaniumSelector;
-    // The bridge returns zero only if the thunk returns. For a
-    // non-returning callee the next pad can run only after capture.
+    // The bridge returns zero only if its thunk returns. With a
+    // non-returning callee, reaching this point means we unwound,
+    // even when the landing pad needs an explicit transfer.
     const bool Direct =
         !Invoke.Landing ||
-        (NextPad && !NormalArm && (!Capture || isNoreturnCallExpr(Made)));
+        (!NormalArm && ((NextPad && !Capture) || isNoreturnCallExpr(Made)));
     const bool SuccessOnly = NormalArm && !Capture;
     OS << (Direct        ? "(void)"
            : SuccessOnly ? "if (!"
