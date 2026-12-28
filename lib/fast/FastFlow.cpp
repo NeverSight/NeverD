@@ -500,35 +500,10 @@ uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
   return From & ~OwnReads;
 }
 
-uint64_t FunctionFlow::keptBySome(uint32_t Block) const {
-  return Block == EntryBlock ? LeftCells
-                             : LeftCells & KeptIn[Block] & ~Rebinds[EntryBlock];
-}
-
-uint16_t FunctionFlow::passedBySome(const Statement &S) const {
-  if (!keptBySome(S.Block))
-    return 0;
-  const unsigned Integers = Registers.IntegerArguments.size();
-  const uint16_t Alone = forwarded(S);
-  const uint32_t Counted =
-      passed(S) | (Alone & 0xff) | (uint32_t(Alone >> 8) << Integers);
-  return static_cast<uint16_t>(
-      lowWords(Integers + Registers.positionalFloats()) & ~Counted);
-}
-
-uint32_t FunctionFlow::laterFromSome(const FunctionBody &Body,
-                                     const Statement &S,
-                                     unsigned Position) const {
-  const llvm::ArrayRef<Value> Operands = Body.operands(S);
-  const uint64_t Kept = keptBySome(S.Block);
-  if (Position >= Operands.size() || !(Leaves[Operands[Position]] & Kept))
-    return 0;
-  const uint64_t Cell = movedCell(Operands[Position]) & Kept;
+uint32_t FunctionFlow::argumentsMoved(Value V, uint64_t Kept) const {
   uint32_t From = 0;
-  if (Cell)
-    forEachArgument([&](uint32_t Bit, uint32_t Index) {
-      From |= static_cast<uint32_t>((Cell >> Index) & 1) << Bit;
-    });
+  for (uint64_t Cells = movedCell(V) & Kept; Cells; Cells &= Cells - 1)
+    From |= uint32_t(1) << LeftArgument[llvm::countr_zero(Cells)];
   return From;
 }
 
@@ -588,8 +563,10 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
   findOwnReads(Graph, Body);
   // What the function reads itself its callers are told in any case.
   forEachArgument([&](uint32_t Bit, uint32_t Index) {
-    if (!((OwnReads >> Bit) & 1))
+    if (!((OwnReads >> Bit) & 1)) {
       LeftCells |= uint64_t(1) << Index;
+      LeftArgument[Index] = static_cast<uint8_t>(Bit);
+    }
   });
 }
 
@@ -683,6 +660,20 @@ void FunctionFlow::findOwnReads(const FunctionGraph &Graph,
 
 uint16_t FunctionFlow::forwarded(const Statement &S) const {
   return leftAlone(S) & MayBePassed;
+}
+
+uint16_t FunctionFlow::forwardedAsShown(const Statement &S,
+                                        uint16_t Forwarded) const {
+  // Where each kind has registers of its own, what the block wrote is last.
+  if (!Forwarded || (!Registers.SharesArgumentPositions && !S.ArgumentsWritten))
+    return 0;
+  CalleeFacts Nothing;
+  Nothing.ArgumentsKnown = false;
+  const uint16_t Listed = listed(S, &Nothing);
+  const unsigned Integers = Registers.IntegerArguments.size();
+  return Forwarded &
+         static_cast<uint16_t>((Listed & lowWords(std::min(Integers, 8u))) |
+                               (uint32_t(Listed >> Integers) << 8));
 }
 
 uint16_t FunctionFlow::leftAlone(const Statement &S) const {

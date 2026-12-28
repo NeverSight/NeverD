@@ -27,6 +27,7 @@
 #include "llvm/ADT/bit.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -150,19 +151,42 @@ public:
   /// bit 16 for the address of a result.
   uint32_t laterFrom(const FunctionBody &Body, const Statement &S,
                      unsigned Position) const;
-  /// The argument positions of such a transfer that hold something not every
-  /// path to it put there, or only by chance still hold what the function
-  /// was passed: neither passed() nor forwarded() counts them, but a function
-  /// that takes one of them reads it.  Numbered as passed() numbers them, and
-  /// none where nothing the function was passed is left on any path.
-  uint16_t passedBySome(const Statement &S) const;
-  /// For such a position: the arguments, numbered as laterFrom() numbers them,
-  /// that the function does not read itself and that may still stand there,
-  /// with other values added at most.  Whichever bytes the function called
-  /// reads, it reads some of theirs.  Of one that another block moved to
-  /// another register only the text will tell.
-  uint32_t laterFromSome(const FunctionBody &Body, const Statement &S,
-                         unsigned Position) const;
+  /// Calls \p Visit with each argument position of such a transfer that
+  /// holds something not every path to it put there, or only by chance still
+  /// holds what the function was passed, and with what laterFromSome() finds
+  /// there, where that is anything: neither passed() nor forwarded(), which
+  /// is \p Forwarded, counts the position, but a function that takes it reads
+  /// it. Numbered as passed() numbers them.
+  template <typename Fn>
+  void forEachPassedBySome(const FunctionBody &Body, const Statement &S,
+                           uint16_t Forwarded, Fn Visit) const {
+    const uint64_t Kept = keptBySome(S.Block);
+    if (!Kept)
+      return;
+    const llvm::ArrayRef<Value> Operands = Body.operands(S);
+    const unsigned Integers = Registers.IntegerArguments.size();
+    const size_t Positions = std::min<size_t>(
+        Integers + Registers.positionalFloats(), Operands.size());
+    const uint32_t Counted =
+        passed(S) | (Forwarded & 0xff) | (uint32_t(Forwarded >> 8) << Integers);
+    for (auto Left = static_cast<uint16_t>(lowWords(Positions) & ~Counted);
+         Left; Left &= Left - 1) {
+      const unsigned Position = llvm::countr_zero(Left);
+      const Value V = Operands[Position];
+      if (Leaves[V] & Kept)
+        if (const uint32_t From = argumentsMoved(V, Kept))
+          Visit(Position, From);
+    }
+  }
+  /// The arguments, numbered as laterFrom() numbers them, that the function
+  /// does not read itself and that may still stand in \p V, a value \p Block
+  /// computes, with other values added at most.  Whichever bytes of it are
+  /// read, some are theirs.  Of one that another block moved to another
+  /// register only the text will tell.
+  uint32_t laterFromSome(Value V, uint32_t Block) const {
+    const uint64_t Kept = keptBySome(Block);
+    return Leaves[V] & Kept ? argumentsMoved(V, Kept) : 0;
+  }
   /// Whether laterFrom() can find anything: some argument the function
   /// does not read itself may be passed on to such a function.
   bool defersAny() const { return !Held.empty(); }
@@ -170,6 +194,10 @@ public:
   /// that hold what the function itself was passed there: integer positions
   /// from bit 0, floating ones from bit 8.
   uint16_t forwarded(const Statement &S) const;
+  /// Those of them, \p Forwarded, that a call listing what it shows lists,
+  /// as it does for a function nothing is known of or one that takes a
+  /// variable list: the ones below the last position set for the call.
+  uint16_t forwardedAsShown(const Statement &S, uint16_t Forwarded) const;
   /// Whether the transfer \p S passes on the address of a result the
   /// function itself was passed, in the register kept for it.
   bool forwardsResultAddress(const Statement &S) const;
@@ -646,7 +674,7 @@ private:
   /// reads as passed; \p First is the bit of the first one in OwnReads.
   uint8_t readsItself(const FunctionGraph &Graph,
                       llvm::ArrayRef<uint32_t> Cells, unsigned First) const;
-  /// Fills what laterFrom(), passedBySome() and the first pass's parameters()
+  /// Fills what laterFrom(), laterFromSome() and the first pass's parameters()
   /// read, where the facts of functions of the image are still to come.
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
   /// Its first part: which arguments the function reads itself, and where the
@@ -657,11 +685,18 @@ private:
   template <typename VisitT> void forEachArgument(VisitT Visit) const;
   /// The cells of the arguments the function does not read itself that can
   /// hold where \p Block starts what it was passed in them.
-  uint64_t keptBySome(uint32_t Block) const;
+  uint64_t keptBySome(uint32_t Block) const {
+    return Block == EntryBlock
+               ? LeftCells
+               : LeftCells & KeptIn[Block] & ~Rebinds[EntryBlock];
+  }
   /// The cell, as a mask of tracked ones, whose value where its block starts
   /// \p V has in its low bytes, whatever else was done with the others; none
   /// where they are anything else.
   uint64_t movedCell(Value V) const;
+  /// The arguments whose cells movedCell() finds among \p Kept, those of
+  /// some arguments the function does not read itself.
+  uint32_t argumentsMoved(Value V, uint64_t Kept) const;
 
   const RegisterModel &Registers;
   using Result = StatedFunction::Result;
@@ -720,8 +755,10 @@ private:
   std::vector<uint64_t> Held;
   std::vector<uint64_t> HeldOut;
   uint32_t OwnReads = 0;
-  /// The tracked cells of the arguments it does not read itself.
+  /// The tracked cells of the arguments it does not read itself, and by
+  /// such a cell the bit of its argument.
   uint64_t LeftCells = 0;
+  std::array<uint8_t, 64> LeftArgument;
   /// What demandedBytes() found last, kept for its room.
   struct ByteDemand {
     /// By block and tracked cell, Block * Tracked.size() + index: the bytes
