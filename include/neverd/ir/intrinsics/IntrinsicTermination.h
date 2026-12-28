@@ -31,9 +31,19 @@ inline bool isAArch64ResumableBreakCode(std::optional<uint64_t> Code) {
 /// boundary. An unmarked UDF with this immediate can still resume.
 inline constexpr uint16_t kWindowsARMFastFailCode = 0xFB;
 
+/// Whether __builtin_trap is a UDF of this code outside Windows: 0xDEFF from
+/// GCC and 0xDEFE from LLVM in Thumb state, 0xE7F000F0 and 0xE7FFDEFE in ARM
+/// state. The compiler puts nothing behind one that control could reach.
+/// Windows spells __debugbreak 0xDEFE, which resumes.
+inline bool isARMBuiltinTrapCode(uint64_t Code, bool Thumb) {
+  return Thumb ? Code == 0xFF || Code == 0xFE : Code == 0 || Code == 0xFDEE;
+}
+
 inline bool canMarkTerminalTrap(Intrinsic Id, uint64_t Code) {
   return (Id == Intrinsic::Brk && Code <= UINT16_MAX) ||
-         (Id == Intrinsic::ArmUdf && Code == kWindowsARMFastFailCode);
+         (Id == Intrinsic::ArmUdf && (Code == kWindowsARMFastFailCode ||
+                                      isARMBuiltinTrapCode(Code, true) ||
+                                      isARMBuiltinTrapCode(Code, false)));
 }
 
 /// Architectural termination, shared by LowIR and MedIR. This grants no

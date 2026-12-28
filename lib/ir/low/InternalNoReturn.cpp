@@ -317,7 +317,7 @@ bool InternalNoReturnIndex::entryFlowNeverResumes(va_t Target) const {
     }
     if (Callee != InvalidVA && callNeverReturns(Img, Callee, NoReturnTargets))
       continue;
-    if (Dec.isWindowsARMFastFail(Img, Insn))
+    if (Dec.isFatalARMTrap(Img, Insn))
       continue;
     bool Ends = false, Branches = false;
     for (const LowOp &Op : Ops) {
@@ -364,7 +364,7 @@ InternalNoReturnIndex::screenedInstructions(va_t Target) const {
             Found.push_back({Insn.Addr, Dec.directCallTarget(Insn),
                              Dec.returnsToCaller(Insn), Ends,
                              Ends && (!Dec.isResumableTrap(Insn) ||
-                                      Dec.isWindowsARMFastFail(Img, Insn)),
+                                      Dec.isFatalARMTrap(Img, Insn)),
                              Dec.isAlignmentNop(Insn)});
             return true;
           }))

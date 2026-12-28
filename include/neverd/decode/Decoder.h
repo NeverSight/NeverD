@@ -267,9 +267,9 @@ public:
   /// compiler's AArch64 debugtrap).
   bool isResumableTrap(const DecodedInsn &Insn) const;
 
-  /// Whether the image ABI makes this Thumb trap unconditionally fatal.
-  bool isWindowsARMFastFail(const BinaryImage &Img,
-                            const DecodedInsn &Insn) const;
+  /// Whether nothing follows this ARM trap: __fastfail in a Windows image,
+  /// a compiler's __builtin_trap in any other.
+  bool isFatalARMTrap(const BinaryImage &Img, const DecodedInsn &Insn) const;
 
   /// A decoded NOP or a mode-correct legacy alignment self-copy. Canonical
   /// x86 NOP identities include valid prefixes and the architectural register

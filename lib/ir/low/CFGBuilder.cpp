@@ -3113,9 +3113,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         Rec.IsOpaqueTerminator = true;
         const bool Warning = Img.X86LinuxSites &&
                              liftX86LinuxWarning(Img, Cur, Rec.Size, Rec.Ops);
-        Rec.IsResumableTerminator =
-            Warning ||
-            (Dec.isResumableTrap(DI) && !Dec.isWindowsARMFastFail(Img, DI));
+        Rec.IsResumableTerminator = Warning || (Dec.isResumableTrap(DI) &&
+                                                !Dec.isFatalARMTrap(Img, DI));
         if (Rec.IsResumableTerminator && !Replacement &&
             Img.AArch64LinuxKernel && Rec.Ops.size() == 1) {
           const LowOp &Trap = Rec.Ops.front();

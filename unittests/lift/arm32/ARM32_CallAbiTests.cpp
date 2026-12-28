@@ -597,7 +597,7 @@ BinaryImage thumbThunkImage(std::vector<uint8_t> Code, const char *Imported,
   return Img;
 }
 
-TEST(ARM32WindowsTermination, OnlyTheWindowsThumbFastFailEndsItsCaller) {
+TEST(ARM32TrapTermination, OnlyTheTrapOfTheImagesCompilerEndsItsCaller) {
   constexpr va_t Entry = 0x401010;
   struct Example {
     std::vector<uint8_t> Trap;
@@ -611,8 +611,16 @@ TEST(ARM32WindowsTermination, OnlyTheWindowsThumbFastFailEndsItsCaller) {
         Example{{0xfe, 0xde}, BinaryFormat::COFF, false},
         Example{{0xfa, 0xde}, BinaryFormat::COFF, false},
         Example{{0xf0, 0xf7, 0xfb, 0xa0}, BinaryFormat::COFF, false},
+        Example{{0xff, 0xde}, BinaryFormat::COFF, false},
+        Example{{0x08, 0xbf, 0xfb, 0xde}, BinaryFormat::COFF, false},
+        Example{{0xff, 0xde}, BinaryFormat::ELF, true},
+        Example{{0xfe, 0xde}, BinaryFormat::ELF, true},
+        Example{{0xff, 0xde}, BinaryFormat::ELF, true, true},
+        Example{{0xfe, 0xde}, BinaryFormat::MachO, true},
         Example{{0xfb, 0xde}, BinaryFormat::ELF, false},
-        Example{{0x08, 0xbf, 0xfb, 0xde}, BinaryFormat::COFF, false}}) {
+        Example{{0x00, 0xde}, BinaryFormat::ELF, false},
+        Example{{0xf0, 0xf7, 0xff, 0xa0}, BinaryFormat::ELF, false},
+        Example{{0x08, 0xbf, 0xff, 0xde}, BinaryFormat::ELF, false}}) {
     SCOPED_TRACE(testing::PrintToString(E.Trap));
     std::vector<uint8_t> Code(16);
     Code.insert(Code.end(), E.Trap.begin(), E.Trap.end());
@@ -640,7 +648,7 @@ TEST(ARM32WindowsTermination, OnlyTheWindowsThumbFastFailEndsItsCaller) {
     EXPECT_FALSE(
         llvm::toString(validateLowInstructionBoundaries(Changed)).empty());
     Changed = Low.Blocks.front();
-    Changed.Ops.back().Inputs[1] = NdVar::cst(0xfe, 2);
+    Changed.Ops.back().Inputs[1] = NdVar::cst(0xfa, 2);
     EXPECT_FALSE(
         llvm::toString(validateLowInstructionBoundaries(Changed)).empty());
   }

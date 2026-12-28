@@ -955,16 +955,22 @@ bool Decoder::isResumableTrap(const DecodedInsn &Insn) const {
   return ARM && ARMLifter::isResumableTrap(Insn.Raw);
 }
 
-bool Decoder::isWindowsARMFastFail(const BinaryImage &Img,
-                                   const DecodedInsn &Insn) const {
+bool Decoder::isFatalARMTrap(const BinaryImage &Img,
+                             const DecodedInsn &Insn) const {
+  if (!ARM || Img.Arch != Arch::ARM || !Insn.Raw || !Insn.Raw->detail ||
+      !isARMUndefinedInstruction(Insn.Id) ||
+      Insn.Size != (ThumbIT ? sizeof(uint16_t) : sizeof(uint32_t)))
+    return false;
+  const std::optional<uint64_t> Code =
+      armExceptionCode(*Insn.Raw, Insn.Raw->detail->arm);
+  if (!Code || (Img.isCOFF() ? !ThumbIT || Img.IsRelocatable ||
+                                   *Code != kWindowsARMFastFailCode
+                             : !isARMBuiltinTrapCode(*Code, ThumbIT)))
+    return false;
   // Capstone can report an unconditional sentinel for UDF even within IT.
   // Preserve the resumable edge unless both the encoding and execution
   // condition are known. Wide UDF and ordinary faults keep their SEH edges.
-  return ThumbIT && Img.Arch == Arch::ARM && Img.isCOFF() &&
-         !Img.IsRelocatable && Insn.Size == sizeof(uint16_t) && Insn.Raw &&
-         Insn.Raw->detail && isARMUndefinedInstruction(Insn.Id) &&
-         Insn.Raw->bytes[0] == kWindowsARMFastFailCode &&
-         Insn.Raw->bytes[1] == 0xDE && !ThumbState.mayBePredicated(Insn.Addr) &&
+  return !(ThumbIT && ThumbState.mayBePredicated(Insn.Addr)) &&
          isFunctionTerminator(Insn);
 }
 

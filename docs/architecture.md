@@ -16728,6 +16728,12 @@ and ARM/Thumb `bkpt`/`udf` debugger continuations. Conditional ARM paths can
 still skip a trap, and continuation peeks use a separate decoder so Thumb IT
 state remains unchanged. x86 `ud0`/`ud1` and AArch64 `udf` end ordinary decode;
 AArch64's fast word classifier agrees with the decoded-instruction path.
+An ARM `udf` ends its path where it is a compiler's `__builtin_trap`: 0xDEFF
+from GCC and 0xDEFE from LLVM in Thumb state, 0xE7F000F0 and 0xE7FFDEFE in ARM
+state. Behind it stand the function's constants or the next function, which
+the path had run on into. In a Windows image 0xDEFE is `__debugbreak` and
+resumes, and 0xDEFB, its `__fastfail`, ends the path
+(`Decoder::isFatalARMTrap`).
 Consecutive debugger breaks remain code inside an authoritative function range
 or an explicitly owned fragment. Without that ownership, a bounded look through
 trap/NOP alignment must find code before another function entry; reaching that
