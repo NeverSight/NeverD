@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.149"
+  version: "1.150"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep document jumps, search hits and chat previews in the same coordinates as the reader."
+  changelog: "Document the two standalone Harness dark backgrounds and preserve the shared palette."
 ---
 # Qt UI Design
 
@@ -185,8 +185,8 @@ from the listing. Check the empty field on first focus, then type, select
 text and return from Cancel. A keyboard ring that works on a short field
 is too bright around a full page. Keep the outline in high contrast.
 
-For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
-for the same Dark+ or Light+ paper and rails, with quieter chat controls.
+For standalone Harness, check [the two workspace backgrounds](references/neverd-desktop.md#standalone-harness-backgrounds)
+and [the conversation and composer rules](references/neverd-desktop.md#the-harness-window).
 Check the two inputs, their keyboard paths and a rendered answer, not just
 the welcome page. Never blend an icon color into the reading background.
 In forms, compare the title, field name, value and help at normal and

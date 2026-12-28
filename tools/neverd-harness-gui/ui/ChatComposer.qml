@@ -435,8 +435,8 @@ TextArea {
         if (commandMenu.local) commandMenu.dismiss()
     }
 
-    // Leave a steady mark in the padding beside an empty prompt. Once there
-    // is text, Qt positions the delegate and the desktop sets its blink rate.
+    // Only the position changes for an empty draft. Keep the same desktop
+    // blink cadence beside the placeholder and in typed text.
     cursorDelegate: Rectangle {
         id: caret
         objectName: "composerCaret"
@@ -451,7 +451,7 @@ TextArea {
         Timer {
             id: flash
             interval: Math.max(0, Qt.styleHints.cursorFlashTime / 2)
-            running: caret.visible && !caret.empty && interval > 0
+            running: caret.visible && interval > 0
             repeat: true
             onTriggered: caret.opacity = 1 - caret.opacity
             onRunningChanged: caret.opacity = 1

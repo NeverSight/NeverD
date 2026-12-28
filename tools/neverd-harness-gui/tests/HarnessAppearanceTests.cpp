@@ -9733,7 +9733,9 @@ Icon {
       QVERIFY(appearance.save(prefs).isEmpty());
       const int mode = appearance.themeMode();
       if (!appearance.light() && !appearance.highContrast()) {
-        // A readable dark page, raised rail, then the selected chat.
+        QCOMPARE(color("projectBackground"), QColor("#151616"));
+        QCOMPARE(color("conversationBackground"), QColor("#171818"));
+        // Original palette inputs still determine control and selection ink.
         const auto page = color("content");
         const auto rail = color("navigationSurface");
         QVERIFY(page.red() < appearance.chromeColor("Base", mode).red());
@@ -9747,6 +9749,8 @@ Icon {
         QCOMPARE(rail.red(), rail.blue());
       } else {
         QCOMPARE(color("content"), appearance.chromeColor("Base", mode));
+        QCOMPARE(color("projectBackground"), color("navigationSurface"));
+        QCOMPARE(color("conversationBackground"), color("content"));
         QCOMPARE(color("navigationSurface"),
                  appearance.chromeColor("Window", mode));
         QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
@@ -12309,7 +12313,38 @@ ComposerSurface {
     QTest::mouseClick(&window, Qt::LeftButton, {}, {35, 105});
     QCOMPARE(clicked.size(), 1);
     panel->forceActiveFocus();
-    QVERIFY(!input->findChild<QQuickItem *>("composerCaret")->isVisible());
+    auto *caret = input->findChild<QQuickItem *>("composerCaret");
+    QVERIFY(caret && !caret->isVisible());
+
+    auto *hints = QGuiApplication::styleHints();
+    const auto original = hints->cursorFlashTime();
+    const auto restore =
+        qScopeGuard([&] { hints->setCursorFlashTime(original); });
+    hints->setCursorFlashTime(500);
+    input->forceActiveFocus();
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    const auto capture = [&](const QString &name) {
+      if (!captures.isEmpty())
+        QVERIFY(window.grabWindow().save(captures + "/caret-" + name + ".png"));
+    };
+    QTRY_VERIFY(caret->isVisible() && caret->opacity() == 1);
+    capture("on");
+    QTRY_COMPARE(caret->opacity(), 0);
+    capture("off");
+    QTRY_COMPARE(caret->opacity(), 1);
+    QTest::keyClick(&window, Qt::Key_A);
+    QTRY_COMPARE(caret->opacity(), 0);
+    QTest::keyClick(&window, Qt::Key_Backspace);
+    QCOMPARE(input->property("text").toString(), "");
+    QTRY_COMPARE(caret->opacity(), 1);
+    QTRY_COMPARE(caret->opacity(), 0);
+    hints->setCursorFlashTime(0);
+    QTRY_COMPARE(caret->opacity(), 1);
+    QSignalSpy changes(caret, &QQuickItem::opacityChanged);
+    QVERIFY(!changes.wait(350));
+    panel->forceActiveFocus();
+    QVERIFY(!caret->isVisible());
+    capture("blurred");
   }
 
   void backupKeysBindConfirmationToPreview() {

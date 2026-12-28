@@ -61,7 +61,7 @@ Surface {
     signal settingsRequested()
     signal panelRequested(string kind)
     signal contextRequested()
-    color: Theme.content
+    color: Theme.conversationBackground
     radius: Theme.workspaceRadius
 
     // Follow sidebar order even if the projects column is folded. The

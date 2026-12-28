@@ -33,6 +33,7 @@ wanted this style unchanged, so refine within it ("Visual direction",
 Roles in `ChromeColors.def`. The high contrast themes have columns of their
 own there and outline what these two themes fill ("Lists, fields, and
 states").
+For the standalone app, also see [Standalone Harness backgrounds](#standalone-harness-backgrounds).
 
 | Role | Dark+ | Light+ | Used for |
 | --- | --- | --- | --- |
@@ -224,6 +225,29 @@ Build refinement through proportion, alignment, typography, and coherent states.
   fill for the default action or selected file. A thin, visible neutral keyboard
   focus outline is appropriate; a persistent bright blue frame is too dominant
   for these small action glyphs. Keep focus reachable and perceivable.
+
+### Standalone Harness backgrounds
+
+In `tools/neverd-harness-gui/ui/Theme.qml`, keep the project sidebar slightly
+darker than the main conversation. Apply these two opaque fills only when
+`graphite` is true (dark mode with high contrast off, including a dark
+system theme).
+
+| Surface | QML color role | Dark | Light and high contrast |
+| --- | --- | --- | --- |
+| Project sidebar in `ProjectSidebar.qml` | `Theme.projectBackground` | `#151616` | `Theme.navigationSurface` |
+| Main conversation and its header in `Conversation.qml` and `Main.qml` | `Theme.conversationBackground` | `#171818` | `Theme.content` |
+
+Keep these fills separate from the shared palette. Changing `Theme.content`,
+`Theme.navigationSurface` or `readingPalette()` also changes derived colors.
+Leave the settings and details panes, workbench and floating chat on their
+existing roles.
+
+For a background-only change, compare the same populated conversation at
+the same size and scale. Check the fills in clear areas, then compare text,
+line breaks, spacing, colored icons, selection, message bubbles and the
+composer against the original. Preserve the system caret blink in both
+empty and populated drafts.
 
 ## Workbench chrome
 
@@ -3938,15 +3962,13 @@ desktop application, in NeverD's colors. The workbench's shapes belong to a
 dense tool window; a window that holds a conversation takes these instead
 (`tools/neverd-harness-gui/ui/Theme.qml`).
 
-- Take geometry, type and spacing from the reference and every color from a
-  role of `ChromeColors.def` or `ThemeColors.def`. Codex's desktop stylesheet (version 26.928, the
-  rules for its Electron window) gave: a side list 275 wide (240 to 520), rows
+- The original Codex desktop reference (version 26.928) used a side list
+  275 wide (240 to 520), rows
   30 high with 8 of padding at the sides and corners of 10, a title strip of
   44, a reading column of 768, a composer and message bubbles with corners of
   22, dialogs 12 and menus 16, composer buttons of 28, panel padding of 20,
   text at 12, 13 and 14 pixels with a 28-pixel line on the start page, and
-  weights of 400, 500 and 600. None of its colors, glyphs, fonts or text is in
-  NeverD.
+  weights of 400, 500 and 600. Keep the existing Harness glyphs and fonts.
 - Use the actual Harness measurements in Theme.qml: a 268 px sidebar
   (232 when narrow), 30 px minimum navigation rows, a 36 px minimum title
   strip and one centered reading column up to 736 logical pixels. Align
@@ -3963,10 +3985,10 @@ dense tool window; a window that holds a conversation takes these instead
   Inset leaf highlights, not the project row. Treat a row's icon and title
   as one hit target; the chevron still folds. Scroll the last draft or
   running glyph out past Settings at 1× and 2× in software rendering.
-- Match the **classic** VS Code Dark+ and Light+ workbench, not Dark
-  Modern. Use `Base` for the reading canvas, `Window` for both rails and
-  `Text` for chrome. Read prose in `CodeDefault`. Use `ChatInput` for
-  fields. Check the actual four-theme roles in the settings sample and a
+- Follow [Standalone Harness backgrounds](#standalone-harness-backgrounds)
+  for the project rail and main conversation. Keep the workbench's
+  `Base`, `Window`, `Text`, `CodeDefault` and `ChatInput` as palette inputs.
+  Check the actual four-theme roles in the settings sample and a
   conversation with both sidebars open. A small blue admixture over every
   surface looks like a different theme. Keep the bubble, table header,
   idle fields, inline code background and current row neutral. The sheet

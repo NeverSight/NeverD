@@ -529,7 +529,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: Theme.content
+            color: Theme.conversationBackground
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
