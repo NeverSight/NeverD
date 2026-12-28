@@ -55,6 +55,11 @@ std::optional<uint64_t> unrelocatedBytes(const BinaryImage &Image,
 std::optional<uint64_t> objectNumber(const BinaryImage &Image, va_t At,
                                      unsigned Bytes);
 
+/// The address of code that a relocation puts into the slot at \p At of the
+/// object file \p Image, where the program only reads it. Nothing for a linked
+/// image.
+std::optional<va_t> objectCodePointer(const BinaryImage &Image, va_t At);
+
 /// A word that code keeps among its instructions.
 struct CodeLiteral {
   uint64_t Bits = 0;

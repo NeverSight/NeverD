@@ -402,9 +402,11 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
 std::optional<va_t> BlockEvaluator::functionHeldAt(va_t Slot) const {
   if (!FixedImage || !ImportSlots || ImportSlots->importAt(Slot))
     return std::nullopt;
-  const std::optional<uint64_t> Held =
-      settledAddress(*FixedImage, ImportSlots->RelocatedAt,
-                     ImportSlots->RelativeAt, Slot, Registers.AddressBytes);
+  std::optional<uint64_t> Held = objectCodePointer(*FixedImage, Slot);
+  if (!Held)
+    Held =
+        settledAddress(*FixedImage, ImportSlots->RelocatedAt,
+                       ImportSlots->RelativeAt, Slot, Registers.AddressBytes);
   if (!Held)
     return std::nullopt;
   const va_t Entry = *Held & ~Registers.JumpClears;

@@ -1336,6 +1336,8 @@ bool Resolver::scalesIndex(Value V, unsigned Depth) {
 }
 
 std::optional<uint64_t> Resolver::offsetEntry(va_t At, unsigned Bytes) const {
+  if (const std::optional<uint64_t> Entry = objectNumber(Image, At, Bytes))
+    return Entry;
   if (!Names.ReadsOwnTables) {
     if (const std::optional<uint64_t> Entry =
             readImmutableImageScalar(Image, At, Bytes))
@@ -1391,8 +1393,10 @@ std::optional<uint64_t> Resolver::destinationOf(const JumpTableShape &Shape,
     return *Case;
   // The loader's reader takes no ELF image: the entry is the address its
   // slot holds for good.
-  const std::optional<uint64_t> Slot = settledAddress(
-      Image, Names.RelocatedAt, Names.RelativeAt, At, Registers.AddressBytes);
+  std::optional<uint64_t> Slot = objectCodePointer(Image, At);
+  if (!Slot)
+    Slot = settledAddress(Image, Names.RelocatedAt, Names.RelativeAt, At,
+                          Registers.AddressBytes);
   Settled = Slot.has_value();
   return Slot;
 }
@@ -1400,6 +1404,8 @@ std::optional<uint64_t> Resolver::destinationOf(const JumpTableShape &Shape,
 std::optional<va_t> Resolver::functionHeldAt(va_t Slot) const {
   std::optional<uint64_t> Held = readImmutableImageCodePointer(Image, Slot);
   // The loader's reader takes no ELF image.
+  if (!Held)
+    Held = objectCodePointer(Image, Slot);
   if (!Held)
     Held = settledAddress(Image, Names.RelocatedAt, Names.RelativeAt, Slot,
                           Registers.AddressBytes);

@@ -20102,7 +20102,11 @@ bytes are the address, or starts it at an address of the image by one
 relative relocation of the whole slot, as the loader's own table of
 relocation kinds has it, which the loaded image holds. An entry the
 program can write, one a symbol's relocation names and one two relocations
-name are not known for good, and the address has to be one of code. A table
+name are not known for good, and the address has to be one of code. An object
+file has no addresses before the link, but its relocations say what an entry
+stands for: the code that a slot points to (`objectCodePointer`), or the
+distance to code that the loader's own reading of the relocation left in it
+(`objectNumber`). A table
 of labels that only a mask bounds, as an interpreter's dispatch table, runs
 on into what follows it, and ends where the image shows that. A computed call
 or jump whose destination is a constant, as after a pair of instructions that

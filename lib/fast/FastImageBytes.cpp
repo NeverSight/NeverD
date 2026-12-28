@@ -118,6 +118,17 @@ std::optional<uint64_t> neverd::fast::objectNumber(const BinaryImage &Image,
                : std::nullopt;
 }
 
+std::optional<va_t> neverd::fast::objectCodePointer(const BinaryImage &Image,
+                                                    va_t At) {
+  const unsigned Bytes = Image.getPointerSize();
+  if (!Image.IsRelocatable || !Image.CodePtrRelocSlots.count(At) ||
+      !Image.readOnlyAfterRelocations(At, Bytes))
+    return std::nullopt;
+  const uint8_t *First = Image.readVA(At, Bytes);
+  return First ? std::optional<va_t>(numberAt(Image, First, Bytes))
+               : std::nullopt;
+}
+
 std::optional<neverd::fast::CodeLiteral>
 neverd::fast::relocatedLiteral(const BinaryImage &Image, va_t At,
                                unsigned Bytes) {

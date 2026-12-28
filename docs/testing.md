@@ -18019,7 +18019,9 @@ every order and by pages.
 `FastJumpTableTests.cpp` also covers tables no guard bounds: one that ends
 where another function's starts, one whose end the image does not show, an
 entry that names the end of the function, and a jump through a table of
-functions beside tables that hold places of their own function.
+functions beside tables that hold places of their own function. Two object
+files show tables that their relocations write: one of addresses and one of
+distances into another section.
 `FastSystemInstructionTests.cpp` covers instructions that give several
 registers: a counter in two halves as one number, whole and by half, a
 third result kept apart from it, and four results by the name of each

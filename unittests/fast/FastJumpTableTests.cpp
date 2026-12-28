@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -56,8 +57,24 @@ void describe(BinaryImage &Image, va_t Begin, uint64_t Size) {
   Image.ExceptionMetadata.rebuildIndex();
 }
 
-/// What the memory of the table is once the image is loaded.
-enum class TableMemory { ReadOnly, DeclaredReadOnly, Writable };
+/// What the memory of the table is once the image is loaded. An object file
+/// is loaded by linking it, which its relocations tell how to do.
+enum class TableMemory { ReadOnly, DeclaredReadOnly, Writable, OfAnObject };
+
+/// Makes \p Image an object file whose relocations write \p Bytes bytes at
+/// \p Slots, which are in \p Known where the loader knows what they name.
+void relocate(BinaryImage &Image, llvm::ArrayRef<va_t> Slots, unsigned Bytes,
+              std::set<uint64_t> &Known) {
+  Image.IsRelocatable = true;
+  Image.LoadsAtLinkAddress = false;
+  if (!Image.ObjectRelocationWriteBytes)
+    Image.ObjectRelocationWriteBytes.emplace();
+  for (va_t Slot : Slots) {
+    Known.insert(Slot);
+    for (unsigned I = 0; I < Bytes; ++I)
+      Image.ObjectRelocationWriteBytes->insert(Slot + I);
+  }
+}
 
 /// The text of a fixed ELF image whose table holds \p Entries, with a record
 /// of where the code of `step` ends where \p Described is set.
@@ -80,7 +97,8 @@ std::string textWith(std::initializer_list<uint64_t> Entries,
     llvm::support::endian::write64le(At, Entry);
     At += sizeof(uint64_t);
   }
-  const bool Written = Memory != TableMemory::ReadOnly;
+  const bool Written = Memory == TableMemory::DeclaredReadOnly ||
+                       Memory == TableMemory::Writable;
   fasttest::mapBytes(Image, Written ? ".data.rel.ro" : ".rodata", Table,
                      Written ? SegmentFlags::Readable | SegmentFlags::Writable
                              : SegmentFlags::Readable,
@@ -91,6 +109,13 @@ std::string textWith(std::initializer_list<uint64_t> Entries,
     Declared.VirtualAddress = Table;
     Declared.MemorySize = Bytes.size();
     Image.ELFMetadata.emplace().ProgramHeaders.push_back(Declared);
+  }
+  if (Memory == TableMemory::OfAnObject) {
+    std::vector<va_t> Slots;
+    for (size_t I = 0; I < Entries.size(); ++I)
+      if (std::data(Entries)[I] >= Text)
+        Slots.push_back(Table + I * sizeof(uint64_t));
+    relocate(Image, Slots, sizeof(uint64_t), Image.CodePtrRelocSlots);
   }
   if (Described)
     describe(Image, Text, 0x1f);
@@ -128,6 +153,14 @@ TEST(FastJumpTables, ATableDeclaredReadOnlyIsReadAsSuch) {
                        "not in memory that is read-only once loaded"),
             std::string::npos)
       << Whole;
+}
+
+// The addresses in a table of an object file are those its relocations put
+// there, and it ends at a slot they write no address of code to.
+TEST(FastJumpTables, ATableOfAnObjectHoldsWhatItsRelocationsWrite) {
+  expectThreeCases(textWith({First, Second, Third}, TableMemory::OfAnObject));
+  expectThreeCases(
+      textWith({First, Second, Third, 0x1234, First}, TableMemory::OfAnObject));
 }
 
 // As many entries as the index has values: the table is whole.
@@ -315,6 +348,31 @@ TEST(FastJumpTables, ACheckOfTheLowHalfBoundsTheWholeRegister) {
   EXPECT_EQ(casesFrom(Checked, Switch), (std::vector<unsigned>{0, 1})) << Whole;
   EXPECT_EQ(Checked.find("0x17"), std::string::npos) << Whole;
   EXPECT_NE(Checked.find("return 0x16;"), std::string::npos) << Whole;
+}
+
+// So are the distances in a table of an object file, where the loader knows
+// that a relocation writes one to code.
+TEST(FastJumpTables, ATableOfDistancesInAnObjectIsReadThroughItsRelocations) {
+  const auto Decompiled = [](bool ToCode) {
+    BinaryImage Image = elfImage(CheckedCode, CheckedTable);
+    std::set<uint64_t> Other;
+    relocate(Image, {Table, Table + 4, Table + 8, Table + 12}, sizeof(int32_t),
+             ToCode ? Image.RelCodeRelocSlots : Other);
+    return fasttest::decompile(Image,
+                               {{Text, "checked"}, {Text + 0x40, "other"}});
+  };
+  const std::string Whole = Decompiled(/*ToCode=*/true);
+  const std::string Checked = functionText(Whole, "checked");
+  const size_t Switch = Checked.find("switch (");
+  ASSERT_NE(Switch, std::string::npos) << Whole;
+  EXPECT_EQ(casesFrom(Checked, Switch), (std::vector<unsigned>{0, 1})) << Whole;
+  EXPECT_NE(Checked.find("return 0x16;"), std::string::npos) << Whole;
+
+  const std::string Unknown = Decompiled(/*ToCode=*/false);
+  EXPECT_NE(Unknown.find("an entry of its jump table at 0x402000 is not in "
+                         "memory that is read-only once loaded"),
+            std::string::npos)
+      << Unknown;
 }
 
 // Functions that go by tables their code checks no index of. Each but the
