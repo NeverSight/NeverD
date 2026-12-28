@@ -2261,19 +2261,19 @@ TEST(SymMBAHigherProduct, CombinesTwoCompleteRowsBeforeCountingColumns) {
 }
 
 TEST(SymMBAHigherProduct, PreservesTheErrorWhenAnEndpointIsRefilled) {
-  constexpr unsigned W = 65;
-  SymContext C;
-  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), M = C.mkVar("m", W),
-       T = C.mkVar("t", W);
-  auto S = C.mkXor({X, Y, C.mkAnd(X, Y)});
-  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
-  auto L = C.mkAnd(C.mkOr(X, Y), M), R = C.mkAnd(C.mkOr(X, Y), C.mkNot(M));
-  auto Lost = C.mkAnd({X, C.mkNot(Y), M, T});
-  auto Z = C.mkAnd(C.mkXor(S, C.mkAnd({X, C.mkNot(Y), T})), M);
-  auto Base = C.mkMul({S, S, S, S});
-  for (unsigned Shift : {1u, 2u}) {
-    SCOPED_TRACE(Shift);
-    auto Scale = llvm::APInt::getOneBitSet(W, W - Shift);
+  auto Check = [](const llvm::APInt &Scale, bool ParityOnly) {
+    const auto W = Scale.getBitWidth();
+    SCOPED_TRACE(W);
+    SCOPED_TRACE(ParityOnly);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), M = C.mkVar("m", W),
+         T = C.mkVar("t", W);
+    auto S = C.mkXor({X, Y, C.mkAnd(X, Y)});
+    auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+    auto L = C.mkAnd(C.mkOr(X, Y), M), R = C.mkAnd(C.mkOr(X, Y), C.mkNot(M));
+    auto Lost = C.mkAnd({X, C.mkNot(Y), M, T});
+    auto Z = C.mkAnd(C.mkXor(S, C.mkAnd({X, C.mkNot(Y), T})), M);
+    auto Base = C.mkMul({S, S, S, S});
     auto K = C.mkConst(Scale);
     // Split the centre between two spellings, and split the
     // endpoint into an exact alias plus K*(Z-A)*A^3.
@@ -2283,7 +2283,7 @@ TEST(SymMBAHigherProduct, PreservesTheErrorWhenAnEndpointIsRefilled) {
          C.mkMul({L, A, B, B}), C.mkMul({C.mkConst(W, 5), A, A, B, R}),
          C.mkMul({C.mkConst(W, 4), A, B, B, B}), C.mkMul({B, B, B, B})});
     ASSERT_EQ(C.numOperands(Input), 8u);
-    auto Correction = Shift == 1 ? C.mkMul(K, Lost)
+    auto Correction = ParityOnly ? C.mkMul(K, Lost)
                                  : C.mkMul({C.mkConst(-Scale), Lost, A, A, A});
     auto Ref = C.mkAdd(Base, Correction);
     auto Out = foldPowerRow(C, Input, 1024);
@@ -2296,7 +2296,14 @@ TEST(SymMBAHigherProduct, PreservesTheErrorWhenAnEndpointIsRefilled) {
         EXPECT_EQ(C.eval(Out, V), C.eval(Input, V));
         EXPECT_EQ(C.eval(Ref, V), C.eval(Input, V));
       }
-  }
+  };
+  Check(llvm::APInt::getOneBitSet(65, 64), true);
+  Check(llvm::APInt::getOneBitSet(65, 63), false);
+  // The first and last limbs match the sign mask. The live middle
+  // limb must keep the full signed correction, even for A = 1.
+  Check(llvm::APInt::getOneBitSet(129, 128) |
+            llvm::APInt::getOneBitSet(129, 64),
+        false);
 }
 
 TEST(SymMBAHigherProduct, KeepsTheAffordablePairWhileNominatingOtherAxes) {
@@ -2348,7 +2355,7 @@ TEST(SymMBAHigherProduct, ReusesTheSourceBelowAnIndependentSelector) {
   auto R = C.mkAnd(C.mkXor(S, C.mkAnd(F, M)), C.mkNot(M));
   auto Scale = [&](int K) { return C.mkConst(llvm::APInt(W, K, true)); };
   // S^3 * (3A - 5B). The selector is a fifth input, and
-  // the sixth occurs only in the alternate spelling of A.
+  // the sixth appears only in the alternate spellings L and R.
   auto Input = C.mkAdd(
       {C.mkMul({Scale(3), A, A, A, L}), C.mkMul({Scale(4), A, A, A, B}),
        C.mkMul({Scale(-6), A, A, B, B}), C.mkMul({Scale(-12), A, B, B, B}),
