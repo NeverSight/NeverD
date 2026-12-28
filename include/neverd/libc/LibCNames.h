@@ -276,7 +276,6 @@ std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,
 /// (WindowsKernelRoutines.inc): the bytes the Win64 ABI passes for each, in
 /// order.
 struct WindowsKernelPrototype {
-  std::string_view Name;
   std::array<uint8_t, 16> ArgWidths{};
   uint8_t ArgCount = 0;
 };
@@ -290,7 +289,6 @@ const WindowsKernelPrototype *windowsKernelPrototype(std::string_view Name);
 /// (bit 0 the first), and the bytes the Win64 ABI passes for each parameter,
 /// one position each, in order.
 struct WindowsUserRoutine {
-  std::string_view Name;
   uint8_t Floating = 0;
   uint8_t Positions = 0;
   std::array<uint8_t, 24> Widths{};
