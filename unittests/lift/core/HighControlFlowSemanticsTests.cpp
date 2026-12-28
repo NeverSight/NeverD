@@ -4062,6 +4062,50 @@ size_t countOperations(HighFunc &F, NdOp Opcode) {
 }
 } // namespace
 
+TEST(HighControlFlowSemantics, ReusedAddressChoiceKeepsOneDefinition) {
+  for (bool Shared : {false, true}) {
+    auto M = blockFunction("selected_address", 1);
+    for (int I = 1; I <= 2; ++I) {
+      auto Parameter = machineValue(I, Arch::X64);
+      Parameter.Kind = MedVar::Param;
+      Parameter.RegOff = getTargetRegInfo(Arch::X64).IntParamRegs[I];
+      M.Params.push_back(Parameter);
+    }
+    const auto Address = machineValue(3, Arch::X64);
+    const auto Member = machineValue(4, Arch::X64);
+    const auto Read = machineValue(5, Arch::X64);
+    auto Test = machineValue(6, Arch::X64);
+    Test.Size = 1;
+    auto C = [](uint64_t V) { return MedVar::makeConst(V, 8); };
+    auto &Ops = M.Blocks.front().Ops;
+    Ops.push_back(
+        operation(NdOp::INT_EQUAL, 0x1000, Test, {M.Params[2], C(0)}));
+    Ops.push_back(operation(NdOp::SELECT, 0x1004, Address,
+                            {Test, M.Params[1], M.Params[0]}));
+    if (Shared) {
+      Ops.push_back(operation(NdOp::INT_ADD, 0x1008, Member, {Address, C(8)}));
+      Ops.push_back(operation(NdOp::STORE, 0x1008, {}, {Member, C(42)}));
+    }
+    Ops.push_back(operation(NdOp::LOAD, 0x100c, Read, {Address}));
+    Ops.push_back(operation(NdOp::RETURN, 0x1010, {}, {Read}));
+    const auto F = MedToHighConverter().convert(M, Arch::X64);
+    ASSERT_FALSE(F.Body.empty());
+    const auto &First = F.Body.front();
+    const bool Captured = First.Kind == StmtKind::Assign && First.Val &&
+                          First.Val->Op == NdOp::SELECT;
+    EXPECT_EQ(Captured, Shared);
+    if (Shared) {
+      ASSERT_TRUE(Captured);
+      ASSERT_EQ(F.Body.size(), 3u);
+      ASSERT_TRUE(F.Body[1].StoreAddr);
+      ASSERT_TRUE(F.Body[2].RetVal);
+      EXPECT_TRUE(
+          F.Body[1].StoreAddr->Operands.at(0)->structuralEq(*First.Dst));
+      EXPECT_TRUE(F.Body[2].RetVal->Operands.at(0)->structuralEq(*First.Dst));
+    }
+  }
+}
+
 TEST(HighControlFlowSemantics, JoinCopyReadsASharedValueThroughItsVariable) {
   // `t = x * 3; r = x ? t + 1 : t;` The join PHI takes `t` from one edge
   // and `t + 1`, which only the PHI reads, from the other.  `t` is read

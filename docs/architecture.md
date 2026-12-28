@@ -28453,6 +28453,10 @@ identities until spelling, reusing the renderer's mapping for definitions and
 references. Y function declarations resolve projected names through that
 function's source map and present the original names for subsequent edits.
 
+When a memory operand directly reads a SELECT with several consumers,
+MedToHigh keeps its SSA definition. The other use then still reads the
+same captured value. A single-use address can still inline.
+
 HighIR's `inferHighPointerTypes` owns record-pointer transport through copies,
 private frame cells and joins. Frame-address derivation is a may-fact (union
 at joins), while a stored pointer type is a must-fact (intersection). Calls
