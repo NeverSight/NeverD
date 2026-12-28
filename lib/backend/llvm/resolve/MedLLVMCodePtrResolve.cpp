@@ -31,6 +31,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
@@ -675,6 +676,24 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
         Region->second - Seg->VA <= Seg->Data.size() &&
         Region->second - Region->first <= limits::kMaxSingleGlobalEmbedLen) {
       InCodeRun = *Region;
+      LinkedDataRegion = true;
+    }
+  }
+  // The sections beside the code that hold no instructions are such an
+  // interval too, mirrored whole as a data segment with pointers is. Without
+  // a pointer in them embedExecDataRun copies them.
+  if (!InCodeRun && InCodeObjectAddr && Seg && Seg->isExecutable() &&
+      Seg->isReadable() && !Seg->isWritable() &&
+      Seg->Data.size() > limits::kMaxSingleGlobalEmbedLen) {
+    const auto [Begin, End] = dataSectionRunAt(*Img, *InCodeObjectAddr);
+    const auto Holds = [&, First = Begin,
+                        Last = End](const std::set<uint64_t> &Slots) {
+      const auto It = Slots.lower_bound(First);
+      return It != Slots.end() && *It < Last;
+    };
+    if (Begin < End && Begin >= Seg->VA && End - Seg->VA <= Seg->Data.size() &&
+        (Holds(Img->CodePtrRelocSlots) || Holds(Img->DataPtrRelocSlots))) {
+      InCodeRun = {Begin, End};
       LinkedDataRegion = true;
     }
   }

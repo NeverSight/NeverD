@@ -14566,8 +14566,10 @@ instructions (`embedExecDataRun`, `dataSectionRunAt`, by each section's
 attributes: `sectionHoldsInstructions`), not a copy of up to 4 KiB of its
 own, which a Go image's moduledata, pointing into `__gopclntab` at thousands
 of addresses, multiplied a hundredfold (the go1.26.5 darwin-arm64 probe's
-LLVM C from 119.6 MB to 22.5 MB). A run that holds a relocated pointer keeps
-the routes below.
+LLVM C from 119.6 MB to 22.5 MB). A run that holds a relocated pointer becomes
+a mirror as a whole, as a data segment with pointers does
+(`buildCodePtrSegmentGlobal`): the pointers name what the module emits, and
+every other byte stays. What follows is for a table among the instructions.
 
 A table among the code that is read as data, not elided, still mirrors. The
 whole executable segment cannot become one global past the single-global
