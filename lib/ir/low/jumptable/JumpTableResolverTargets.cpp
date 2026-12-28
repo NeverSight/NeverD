@@ -82,7 +82,7 @@ bool CFGBuilder::isValidTarget(const BinaryImage &Img, va_t Target,
     return false;
   const size_t Off = static_cast<size_t>(Target - Seg->VA);
   if (!rangeInBounds(Off, Align, Seg->Data.size()) ||
-      !Img.hasExecutableCodeOwnerRange(Target, Align))
+      !hasExecutableCodeOwnerRange(Img, Target, Align, ExecutableCodeOwners))
     return false;
 
   // A chained unwind fragment has its own runtime range start, but is still
@@ -119,6 +119,49 @@ bool CFGBuilder::isValidTarget(const BinaryImage &Img, va_t Target,
   }
 
   return true;
+}
+
+std::optional<size_t>
+CFGBuilder::targetCheckWork(const BinaryImage &Img) const {
+  const auto Fragment =
+      explicitFunctionFragmentLookupWork(Img, ExecutableCodeOwners);
+  if (!Fragment)
+    return std::nullopt;
+  const auto Search = [](size_t Count) {
+    size_t Work = 1;
+    for (size_t N = Count; N > 1; N = N / 2 + N % 2)
+      ++Work;
+    return Work;
+  };
+  // An index of this image finds an owner by search; the image itself walks
+  // the whole list, and looks up the storage of each import on its way. The
+  // bytes of an instruction wider than one are always asked of the image.
+  const bool Indexed =
+      ExecutableCodeOwners && ExecutableCodeOwners->fragmentLookupWork(Img);
+  const auto Owners = [&](size_t Count) {
+    return Indexed ? Search(Count) : Count;
+  };
+  const size_t Mappings = Img.Segments.size() + Img.Sections.size();
+  size_t Work = 16;
+  if (!detail::addLinearComparisonWork(Work, *Fragment, 3) ||
+      !detail::addLinearComparisonWork(Work, Img.Segments.size(), 19) ||
+      !detail::addLinearComparisonWork(Work, Img.Sections.size(), 12) ||
+      !detail::addLinearComparisonWork(Work, Img.ImportStubRanges.size(), 3) ||
+      !detail::addLinearComparisonWork(Work,
+                                       getInsnAlignment() == 1
+                                           ? Owners(Img.Symbols.size())
+                                           : Img.Symbols.size(),
+                                       4) ||
+      !detail::addLinearComparisonWork(Work, Owners(Img.KnownCodeRanges.size()),
+                                       2) ||
+      !detail::addLinearComparisonWork(Work, Owners(Img.Imports.size()),
+                                       Indexed ? 2 : Mappings * 4 + 2))
+    return std::nullopt;
+  for (const size_t Count :
+       {Img.RuntimeFunctionAddrs.size(), Img.VerifiedFunctionEntries.size(),
+        Img.ImportStubIndices.size(), knownFunctionEntryCount(), Insns.size()})
+    Work += Search(Count) * 2;
+  return Work;
 }
 
 //===----------------------------------------------------------------------===//
@@ -169,7 +212,8 @@ bool CFGBuilder::sanityCheckTargets(const BinaryImage &Img,
     // `ret` is 1 byte), truncating an otherwise valid table at that entry.
     size_t TOff = static_cast<size_t>(Targets[I] - TSeg->VA);
     if (!rangeInBounds(TOff, getInsnAlignment(), TSeg->Data.size()) ||
-        !Img.hasExecutableCodeOwnerRange(Targets[I], getInsnAlignment())) {
+        !hasExecutableCodeOwnerRange(Img, Targets[I], getInsnAlignment(),
+                                     ExecutableCodeOwners)) {
       TruncAt = I;
       break;
     }

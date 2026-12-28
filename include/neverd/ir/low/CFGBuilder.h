@@ -3003,6 +3003,10 @@ private:
                      bool AllowDecodedContinuation = false) const;
   bool sanityCheckTargets(const BinaryImage &Img,
                           std::vector<va_t> &Targets) const;
+  /// Work that reading one table entry and one check of its target may take:
+  /// every list of the image they ask, through the index of code owners where
+  /// it belongs to this image. No value means that the work has no bound.
+  std::optional<size_t> targetCheckWork(const BinaryImage &Img) const;
 
   /// Architecture-aware instruction alignment.  Returns the minimum
   /// alignment in bytes for the current target (e.g. 4 for AArch64).

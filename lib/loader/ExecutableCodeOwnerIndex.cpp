@@ -404,6 +404,22 @@ bool BinaryImage::hasExecutableCodeOwnerAt(
   return false;
 }
 
+bool hasExecutableCodeOwnerRange(const BinaryImage &Image, va_t Address,
+                                 uint64_t Size,
+                                 const ExecutableCodeOwnerIndex *Index) {
+  const va_t Start = normalizeCodeAddress(Address, Image.Arch, Image.Mode);
+  const Segment *Seg = Image.getSegmentFor(Start);
+  // The index merges the ranges of adjoining owners, so only one byte has the
+  // same answer there. The image answers for every byte of a code section
+  // before it reads its lists.
+  if (!Index || Index->Image != &Image || Size != 1 || !Seg ||
+      !Seg->isExecutable() || Image.isCodeRange(Start, Size) ||
+      !machODataInCodeRanges(Image.MachODataInCode, Start, Size).empty())
+    return Image.hasExecutableCodeOwnerRange(Address, Size);
+  return contains(Index->ImportRanges, Start) ||
+         contains(Index->CodeRanges, Start);
+}
+
 bool BinaryImage::hasFunctionSymbolAt(va_t Addr,
                                       const ExecutableCodeOwnerIndex *Index,
                                       bool IncludeBoundaryGuesses) const {
