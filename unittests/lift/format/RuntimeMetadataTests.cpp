@@ -11,6 +11,7 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
@@ -480,6 +481,28 @@ TEST(RuntimeMetadata, MachOTwoLevelNamespaceUsesActualHeaderFlags) {
       EXPECT_EQ(Img.DynInfo.NeededLibs,
                 (std::vector<std::string>{"display-only"}));
     }
+}
+
+TEST(RuntimeMetadata, AnImportWithoutASlotIsNotAtAddressZero) {
+  // The first function of an object file stands at address zero.
+  BinaryImage Img;
+  Img.Segments.push_back(makeSegment(0, 0x100, true));
+  Import Imp;
+  Imp.Name = "abort";
+  Img.Imports.push_back(Imp);
+  ASSERT_TRUE(Img.recordImportStub(0x40, 0));
+
+  EXPECT_EQ(Img.findImportAt(0), nullptr);
+  EXPECT_EQ(Img.findImportAt(0x40), &Img.Imports[0]);
+  const libc::NoReturnTargetIndex Index(Img);
+  for (const libc::NoReturnTargetIndex *Asked :
+       {static_cast<const libc::NoReturnTargetIndex *>(nullptr), &Index}) {
+    EXPECT_FALSE(libc::isNoReturnTarget(Img, 0, Asked));
+    EXPECT_TRUE(libc::isNoReturnTarget(Img, 0x40, Asked));
+  }
+  // There the address of an import can be one of code.
+  Img.Format = BinaryFormat::MachO;
+  EXPECT_FALSE(Img.isImportStubAt(0));
 }
 
 TEST(RuntimeMetadata, KeepsNativeIATAddressWhenRecordingStub) {

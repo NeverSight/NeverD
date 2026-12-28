@@ -2408,7 +2408,7 @@ void MedToHighConverter::resolveCalleeNames(
   // symbol, which that name skips.
   std::map<va_t, const Import *> ImportsByIAT;
   for (const Import &Imp : Image->Imports)
-    if (Targets.count(Imp.IATAddr))
+    if (Imp.IATAddr && Targets.count(Imp.IATAddr))
       ImportsByIAT.try_emplace(Imp.IATAddr, &Imp);
   std::map<va_t, std::string> ScannedNames;
   if (!ImageFunctionNames)

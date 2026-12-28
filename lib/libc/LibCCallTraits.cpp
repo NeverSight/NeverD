@@ -833,8 +833,10 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
   };
   // Preserve first-IAT precedence even when its name is empty or returning.
   // Only an address absent from the IAT map can use an exact stub spelling.
+  // An import that has no slot states zero.
   for (const Import &Imp : Img.Imports)
-    if (ImportAddresses.insert(Imp.IATAddr).second && NoReturnImport(Imp))
+    if (Imp.IATAddr && ImportAddresses.insert(Imp.IATAddr).second &&
+        NoReturnImport(Imp))
       Targets.insert(Imp.IATAddr);
   for (const auto &[Address, Index] : Img.ImportStubIndices)
     if (!ImportAddresses.count(Address) && Index < Img.Imports.size() &&

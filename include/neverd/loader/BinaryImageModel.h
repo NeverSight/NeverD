@@ -2073,10 +2073,11 @@ struct BinaryImage {
   /// veneer registered for it.  IAT identity retains precedence for existing
   /// data-slot callers; use findImportStubAt when executable identity matters.
   const Import *findImportAt(va_t Addr) const {
-    const va_t Slot = hybridImportSlot(Addr);
-    for (const auto &Imp : Imports)
-      if (Imp.IATAddr == Slot)
-        return &Imp;
+    // An import that has no slot states zero.
+    if (const va_t Slot = hybridImportSlot(Addr))
+      for (const auto &Imp : Imports)
+        if (Imp.IATAddr == Slot)
+          return &Imp;
     return findImportStubAt(Addr);
   }
 
@@ -2232,7 +2233,7 @@ struct BinaryImage {
     // Compatibility for format loaders that historically put a code stub in
     // IATAddr (Mach-O). PE/ELF loaders register callable thunks explicitly;
     // their IAT/GOT slots remain data even inside a coarse executable map.
-    if (!isMachO())
+    if (!isMachO() || !Addr)
       return false;
     for (const auto &Imp : Imports)
       if (Imp.IATAddr == Addr)

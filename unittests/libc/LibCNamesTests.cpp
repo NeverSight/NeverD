@@ -1809,8 +1809,9 @@ TEST(IsNoReturnTarget, IndexPreservesFirstNamesAndImportPrecedence) {
   SymbolAt(InvalidVA, "abort");
 
   const NoReturnTargetIndex Index(Img);
+  // Zero is what an import without a slot states, not an address of it.
   const std::pair<va_t, bool> Cases[] = {
-      {0, true},       {0x1000, false},   {0x1100, true},  {0x1200, false},
+      {0, false},      {0x1000, false},   {0x1100, true},  {0x1200, false},
       {0x1300, true},  {0x1400, false},   {0x1500, false}, {0x1600, true},
       {0x1700, true},  {0x1800, true},    {0x1900, true},  {0x2000, false},
       {0x9999, false}, {InvalidVA, false}};
