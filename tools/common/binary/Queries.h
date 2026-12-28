@@ -94,10 +94,10 @@ private:
   /// none for another representation or when it cannot be read.
   std::optional<std::string> wholeFunction(const Json &Arguments,
                                            const Json &Response);
-  /// The response that refused a name \p Arguments gives as its address, or
-  /// nothing once the address is the one the name resolves to.
+  /// Resolve a named address. Return a refusal or an already completed
+  /// indexed read; otherwise the caller issues the query at the address.
   std::optional<Json>
-  resolveAddress(const std::string &Operation, Json &Arguments,
+  prepareAddress(const std::string &Operation, Json &Arguments,
                  const std::optional<std::string> &Revision);
   /// The text inline, or a bounded snapshot link when it is too large to be.
   Json textResult(std::string Text, bool IsError, const Json &Response,

@@ -689,6 +689,37 @@ MCP_TEST(IndexedReferencesResolveOnlyTheNamedAddress) {
           "an indexed label must not request function ownership");
 }
 
+MCP_TEST(IndexedLabelsNavigateOnlyAfterCheckingTheResolvedByte) {
+  FakeBackend Session;
+  Session.Attached = true;
+  Queries Reader(Session);
+  auto Label = Session.Response;
+  Label["payload"] = {{"address", "0x401002"}};
+  auto Page = Session.Response;
+  Page["payload"] = {
+      {"items", Json::array()}, {"total", 0}, {"source", "index"}};
+  Session.Replies = {Label, Page};
+  Session.Response["payload"] = {{"address", "0x401002"}, {"bytes_read", 1}};
+  const Json Input{{"address", "loc_401002"}, {"source", "index"}};
+  Json Location;
+  const auto Result = Reader.invoke("list_xrefs", Input, &Location);
+  require(!Result.value("isError", false) && Session.Calls.size() == 3 &&
+              Session.Calls[2].Operation == "bytes" &&
+              Session.Calls[2].Payload.at("address") == "0x401002" &&
+              Session.Calls[2].Revision == "42" &&
+              Location.at("address") == "0x401002",
+          "a named page must not authorize a jump from its label alone");
+  Session.Calls.clear();
+  Label["status"] = "error";
+  Label["error"] = {{"code", "invalid_request"}, {"message", "unknown label"}};
+  Session.Replies = {Label};
+  const auto Missing = Reader.invoke("list_xrefs", Input, &Location);
+  require(Missing.at("isError") && Location.is_null() &&
+              Session.Calls.size() == 1 &&
+              Session.Calls[0].Operation == "resolve",
+          "a failed lookup must not issue an index read or a location probe");
+}
+
 MCP_TEST(RecordReadsFieldBytesAtTheLayoutRevision) {
   FakeBackend Session;
   Server Service(Session);

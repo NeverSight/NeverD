@@ -174,6 +174,22 @@ public:
                  {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
   }
 
+  Json namedIndexPage(Json &Payload,
+                      const std::optional<std::string> &Revision) override {
+    if (Private)
+      return Private->namedIndexPage(Payload, Revision);
+    auto Reply =
+        call({{"op", "xrefs"},
+              {"payload", Payload},
+              {"named", true},
+              {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
+    if (auto It = Reply.find("resolved_address"); It != Reply.end()) {
+      Payload["address"] = std::move(*It);
+      Reply.erase(It);
+    }
+    return Reply;
+  }
+
   Json sampleFunctions(const Json &Payload,
                        const std::optional<std::string> &Revision) override {
     if (Private)
@@ -265,6 +281,15 @@ class Host {
       std::optional<std::string> Revision;
       if (!Request.at("revision").is_null())
         Revision = Request.at("revision").get<std::string>();
+      if (Op == "xrefs" && Request.value("named", false)) {
+        if (member(Payload, "source") != "index")
+          throw std::runtime_error("Named reads require the reference index");
+        auto Page = Payload;
+        auto Reply = Engine->namedIndexPage(Page, Revision);
+        if (member(Reply, "status") == "ok")
+          Reply["resolved_address"] = std::move(Page.at("address"));
+        return Reply;
+      }
       if (Op == "decompile" && Request.value("text", false))
         return Engine->decompileText(Payload, Revision);
       if (Op == "functions" && Request.value("sample", false))

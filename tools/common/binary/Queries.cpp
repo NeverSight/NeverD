@@ -340,21 +340,31 @@ Json Queries::listResources() const {
   return {{"resources", std::move(Resources)}};
 }
 
+Json Backend::namedIndexPage(Json &Payload,
+                             const std::optional<std::string> &Revision) {
+  // Ownership can require recovering nearby CFGs. Read the exact address
+  // instead, with the same revision guard on both worker operations.
+  auto Resolved = query(
+      "resolve", {{"query", Payload.at("address")}, {"address_only", true}},
+      Revision);
+  if (!succeeded(Resolved))
+    return Resolved;
+  Payload["address"] = member(member(Resolved, "payload"), "address");
+  return query("xrefs", Payload, Revision);
+}
+
 std::optional<Json>
-Queries::resolveAddress(const std::string &Operation, Json &Arguments,
+Queries::prepareAddress(const std::string &Operation, Json &Arguments,
                         const std::optional<std::string> &Revision) {
   const auto It = Arguments.find("address");
   if (It == Arguments.end() || !It->is_string() ||
       hexAddress(It->get_ref<const std::string &>()))
     return std::nullopt;
+  if (Operation == "xrefs" && member(Arguments, "source") == "index")
+    return Session.namedIndexPage(Arguments, Revision);
   // A name, resolved as the workbench resolves what it shows; code views
   // take the entry of the function it lies in.
-  Json Lookup{{"query", *It}};
-  // Exact indexed reads need the label, not its owner. Ownership can
-  // require recovering several nearby CFGs before the index is even read.
-  if (Operation == "xrefs" && member(Arguments, "source") == "index")
-    Lookup["address_only"] = true;
-  auto Resolved = Session.query("resolve", Lookup, Revision);
+  auto Resolved = Session.query("resolve", {{"query", *It}}, Revision);
   if (!succeeded(Resolved))
     return Resolved;
   const auto &Found = member(Resolved, "payload");
@@ -404,10 +414,12 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
            !Arguments.contains("representation"))
     Arguments["representation"] = "c";
   try {
-    if (auto Refused = resolveAddress(Operation, Arguments, Revision))
+    auto Prepared = prepareAddress(Operation, Arguments, Revision);
+    if (Prepared && !succeeded(*Prepared) &&
+        member(*Prepared, "operation") != "xrefs")
       return textResult(
-          compactResult("resolve", Json::object(), *Refused).first, true,
-          *Refused);
+          compactResult("resolve", Json::object(), *Prepared).first, true,
+          *Prepared);
     const bool Prelude = truthy(member(Arguments, "prelude"));
     const bool Exact = truthy(member(Arguments, "exact"));
     Arguments.erase("prelude");
@@ -420,7 +432,9 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
     Arguments.erase("mnemonic");
     Arguments.erase("operand_contains");
     Json Response;
-    if (Operation == "search")
+    if (Prepared)
+      Response = std::move(*Prepared);
+    else if (Operation == "search")
       Response = search(Arguments);
     else if (Operation == "binary_overview")
       Response = overview(Arguments, Revision);
@@ -877,7 +891,7 @@ Json Queries::readResource(const Json &Given) {
     Arguments.erase(It);
   }
   // A resource is the worker's complete response.
-  auto Response = resolveAddress(Selected->Operation, Arguments, Revision);
+  auto Response = prepareAddress(Selected->Operation, Arguments, Revision);
   if (!Response)
     Response = Session.query(Selected->Operation, Arguments, Revision);
   auto Text = encode(*Response);
