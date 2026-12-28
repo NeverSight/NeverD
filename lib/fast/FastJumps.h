@@ -50,6 +50,8 @@ struct ResolvedJump {
   bool OpenTarget = false;
   /// Keep the evidence for a runtime source in the listing.
   bool Describe = false;
+  /// The cases are places in a run of code (JumpTableShape::Entry::Place).
+  bool IntoCode = false;
   /// The destination is read from a register a call was taken to leave
   /// anything in.
   bool LeftByCall = false;
@@ -72,6 +74,9 @@ struct JumpTableShape {
     UnsignedOffset,
     /// The destination itself.
     Address,
+    /// Nothing is read: the destination is the place of the entry, in a run
+    /// of code that often holds a jump for each case.
+    Place,
   } Entries = Entry::SignedOffset;
   uint64_t Base = 0;
   /// An offset counts units of two to the power Shift.

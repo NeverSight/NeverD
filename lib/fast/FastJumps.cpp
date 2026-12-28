@@ -1771,7 +1771,10 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       }
       const va_t At = Shape.Table + Entry * Shape.EntryBytes;
       std::optional<uint64_t> Target;
-      if (Shape.Entries == JumpTableShape::Entry::Address) {
+      if (Shape.Entries == JumpTableShape::Entry::Place) {
+        Target =
+            At & llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
+      } else if (Shape.Entries == JumpTableShape::Entry::Address) {
         // PE DIR64 entries may name cases inside the current function.
         // The ordinary code-pointer reader authenticates callable entries.
         size_t Work = 0;
@@ -1855,6 +1858,7 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       return true;
     }
     Jump.Index = Selector;
+    Jump.IntoCode = Shape.Entries == JumpTableShape::Entry::Place;
     if (Intervals.empty()) {
       Jump.Kind = JumpKind::Table;
     } else {
@@ -1912,6 +1916,7 @@ bool Resolver::throughTablesBefore(const Statement &S, Value Destination,
       if (Way.Targets == Last.Targets)
         continue;
       Targets.insert(Targets.end(), Way.Targets.begin(), Way.Targets.end());
+      Jump.IntoCode |= Way.IntoCode;
       Last = std::move(Way);
       if (Last.Describe)
         Ends = Last.Why;

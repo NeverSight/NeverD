@@ -28,6 +28,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LanguageEHRegistration.h"
@@ -675,6 +676,22 @@ FunctionExplorer::modeAt(const WalkTarget &Target) const {
   // The walk says what is wrong with such an address.
   llvm::consumeError(To.takeError());
   return std::nullopt;
+}
+
+va_t FunctionExplorer::passesOnTo(const WalkTarget &Target) {
+  constexpr size_t Bytes = 4;
+  const std::optional<InstructionMode> Mode = modeAt(Target);
+  const uint8_t *Code = Mode ? Image.readVA(Target.Address, Bytes) : nullptr;
+  if (!Code)
+    return Target.Address;
+  DirectBranchForms Forms;
+  Forms.Jumps = true;
+  const std::optional<DirectBranch> Jump =
+      decodeDirectBranch(Image.Arch, *Mode, Code, Bytes, Target.Address, Forms);
+  const std::optional<va_t> To = Jump ? Jump->target() : std::nullopt;
+  return To && Image.isCodeRange(*To, 1) && !startsAnotherFunction(*To)
+             ? *To
+             : Target.Address;
 }
 
 void FunctionExplorer::extend(ExploredFunction &Function,

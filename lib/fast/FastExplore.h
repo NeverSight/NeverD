@@ -698,6 +698,12 @@ public:
     EndingCalls.assign(Calls.begin(), Calls.end());
   }
 
+  /// The place in the function that the code at \p Target jumps to, where a
+  /// direct jump is all that it is: a compiler that has the machine jump into
+  /// a run of code puts one there for each case. The address of \p Target
+  /// where it is anything else.
+  va_t passesOnTo(const WalkTarget &Target);
+
   /// Continues the walk of the function last given to explore() from
   /// \p Targets, addresses inside it.
   void extend(ExploredFunction &Function, llvm::ArrayRef<WalkTarget> Targets);

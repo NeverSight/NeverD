@@ -18898,7 +18898,10 @@ diagnostics. These listings supply no new callee facts.
 and Thumb code and says which an address is in, so each path of a walk starts
 by selecting the mode. The cases of a computed jump go on in the mode that
 the jump keeps, as `tbb` and `add pc, rN` do, or that the low bit of each
-address chooses, as for `ldr pc` and `bx`.
+address chooses, as for `ldr pc` and `bx`. A jump may also go a multiple of
+its index into a run of code, `addls pc, pc, r0, lsl #2`: its cases are the
+places of that run, and one that only jumps on leads to where it jumps
+(`FunctionExplorer::passesOnTo`).
 The disassembler reads the instructions after a Thumb
 IT instruction in its light and keeps that state between calls: the walk
 decodes those instructions right after it and in order, refuses a function

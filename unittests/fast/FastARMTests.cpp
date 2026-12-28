@@ -1299,6 +1299,16 @@ TEST(FastARM, AJumpEveryThumbOperationSharesGoesByTheAddress) {
 //             table: four distances from it, each with the Thumb bit;
 //             movs r0, #12/#22/#32/#42; 9: movs r0, #2
 //   enters:   bx pc; nop; ARM code: add r0, r0, r1, lsl #2; bx lr
+//
+// and ARM code:
+//
+//   branches: cmp r0, #5; addls pc, pc, r0, lsl #2; b 9f;
+//             b 2f; b 9f; b 3f; b 9f; b 2f; b leaf;
+//             2: mov r0, #13; bx lr; 3: mov r0, #23; bx lr;
+//             9: mov r0, #3; bx lr
+//   leaf:     add r0, r0, r1; bx lr
+//   unrolled: cmp r2, #3; addls pc, pc, r2, lsl #2; b 9f;
+//             eor r0, r0, r1; add r0, r0, r1; eor r0, r0, r1; 9: bx lr
 constexpr uint8_t JumpCode[] = {
     0x03, 0x28, 0x0b, 0xd8, 0xdf, 0xe8, 0x00, 0xf0, 0x02, 0x04, 0x06, 0x08,
     0x0a, 0x20, 0x70, 0x47, 0x14, 0x20, 0x70, 0x47, 0x1e, 0x20, 0x70, 0x47,
@@ -1311,6 +1321,14 @@ constexpr uint8_t JumpCode[] = {
     0x1d, 0x00, 0x00, 0x00, 0x0c, 0x20, 0x70, 0x47, 0x16, 0x20, 0x70, 0x47,
     0x20, 0x20, 0x70, 0x47, 0x2a, 0x20, 0x70, 0x47, 0x02, 0x20, 0x70, 0x47,
     0x78, 0x47, 0x00, 0xbf, 0x01, 0x01, 0x80, 0xe0, 0x1e, 0xff, 0x2f, 0xe1,
+    0x05, 0x00, 0x50, 0xe3, 0x00, 0xf1, 0x8f, 0x90, 0x09, 0x00, 0x00, 0xea,
+    0x04, 0x00, 0x00, 0xea, 0x07, 0x00, 0x00, 0xea, 0x04, 0x00, 0x00, 0xea,
+    0x05, 0x00, 0x00, 0xea, 0x00, 0x00, 0x00, 0xea, 0x05, 0x00, 0x00, 0xea,
+    0x0d, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x17, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x03, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+    0x01, 0x00, 0x80, 0xe0, 0x1e, 0xff, 0x2f, 0xe1, 0x03, 0x00, 0x52, 0xe3,
+    0x02, 0xf1, 0x8f, 0x90, 0x02, 0x00, 0x00, 0xea, 0x01, 0x00, 0x20, 0xe0,
+    0x01, 0x00, 0x80, 0xe0, 0x01, 0x00, 0x20, 0xe0, 0x1e, 0xff, 0x2f, 0xe1,
 };
 
 std::string decompileJumps() {
@@ -1327,10 +1345,15 @@ std::string decompileJumps() {
                      std::begin(JumpCode), std::end(JumpCode));
   for (va_t Entry : {0x401000, 0x401020, 0x401044, 0x401078})
     Image.ARMCodeModeEntries[Entry] = InstructionMode::Thumb;
+  for (va_t Entry : {0x401084, 0x4010c0, 0x4010c8})
+    Image.ARMCodeModeEntries[Entry] = InstructionMode::ARM;
   return fasttest::decompile(Image, {{0x401000, "bytes"},
                                      {0x401020, "halves"},
                                      {0x401044, "words"},
-                                     {0x401078, "enters"}});
+                                     {0x401078, "enters"},
+                                     {0x401084, "branches"},
+                                     {0x4010c0, "leaf"},
+                                     {0x4010c8, "unrolled"}});
 }
 
 TEST(FastARM, ACaseIsReadInTheInstructionSetTheJumpGoesOnIn) {
@@ -1352,6 +1375,33 @@ TEST(FastARM, ACaseIsReadInTheInstructionSetTheJumpGoesOnIn) {
   EXPECT_NE(functionText(All, "enters").find("return r0 + (r1 << 2);"),
             std::string::npos)
       << All;
+}
+
+// The branches a jump goes into are the machine's way to each case and no
+// part of it: values that lead to one place are one case, and one that leaves
+// for another function does so from there.
+TEST(FastARM, AJumpIntoARunOfBranchesHasTheCasesTheyLeadTo) {
+  const std::string Function = functionText(decompileJumps(), "branches");
+  for (const char *Part :
+       {"    if (r0 <= 5) {\n        switch (r0) {\n",
+        "        case 0:\n        case 4:\n            return 0xd;\n",
+        "        case 1:\n        case 3:\n            break;\n",
+        "        case 2:\n            return 0x17;\n",
+        "        case 5:\n            return leaf(r0, r1); // jumps there\n",
+        "\n    }\n    return 3;\n"})
+    EXPECT_NE(Function.find(Part), std::string::npos) << Part << Function;
+  EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+// Code that does a part of the work at each place a jump may go into goes on
+// from one place to the next.
+TEST(FastARM, AJumpIntoUnrolledCodeRunsTheRestOfIt) {
+  const std::string Function = functionText(decompileJumps(), "unrolled");
+  EXPECT_NE(Function.find("switch (r2) {"), std::string::npos) << Function;
+  for (const char *Part : {"case 0:", "case 1:", "case 2:"})
+    EXPECT_NE(Function.find(Part), std::string::npos) << Part << Function;
+  EXPECT_EQ(Function.find("case 3:\n        r0"), std::string::npos)
+      << Function;
 }
 
 } // namespace

@@ -883,6 +883,13 @@ private:
   bool LacksWords = false;
   std::vector<JumpCases> CaseTargets, NewCases;
   std::vector<WalkTarget> NewTargets;
+  /// Takes for the cases of \p Jump, which is at \p From, the code that the
+  /// run of code it jumps into passes on to.
+  void passOn(va_t From, ResolvedJump &Jump) {
+    if (Jump.IntoCode)
+      for (JumpCase &C : Jump.Targets)
+        C.Target = Explorer.passesOnTo({From, C.Target, C.LowBit});
+  }
   /// The calls through a register of the function being read that the walk
   /// ends a path at, by the address of their instruction.
   std::vector<va_t> EndingCalls;
@@ -1505,6 +1512,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
           Function.Refusal = "it continues in a shared instruction sequence";
           break;
         }
+        passOn(S.Address, Jump);
         for (const JumpCase &C : Jump.Targets)
           NewTargets.push_back({S.Address, C.Target, C.LowBit});
         NewCases.emplace_back(S.Address, std::move(Jump.Targets));
@@ -1718,6 +1726,7 @@ bool Worker::guessCases(uint32_t Id, const CallFacts &Facts,
     for (ResolvedJump &Jump : Jumps)
       if (Body.Statements[Jump.Statement].Address == At &&
           Jump.Kind == JumpKind::Table && Jump.Index != NoValue) {
+        passOn(At, Jump);
         Cases = std::move(Jump.Targets);
         return true;
       }
