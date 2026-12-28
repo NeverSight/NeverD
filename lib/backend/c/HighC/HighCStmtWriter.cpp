@@ -3380,6 +3380,10 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       DeferredFlagsProvedOne.clear();
     };
     EmitLabel(S.Addr);
+    if (EmittedLabel && !ItaniumInvokes.empty() && CurrentFunc &&
+        &Stmts == &CurrentFunc->Body && End == Stmts.size() &&
+        tryWriteItaniumRetry(I, Indent))
+      continue;
     if (S.Kind == StmtKind::While && S.LoopHeaderAddr != S.Addr &&
         IsGotoTarget(S.LoopHeaderAddr) && !loopHeaderInBody(S))
       EmitLabel(S.LoopHeaderAddr);

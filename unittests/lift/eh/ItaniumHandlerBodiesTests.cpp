@@ -900,6 +900,178 @@ TEST(ItaniumHandlerBodies, BreakingToTheNextLoopCannotSkipItsTest) {
   EXPECT_NE(C.find("release_inside("), std::string::npos) << C;
 }
 
+TEST(ItaniumHandlerBodies, AProtectedArmCanLeaveACommonTerminalCleanup) {
+  auto Source = [&](bool Enter, bool Stop) {
+    auto Open = assign(1, callAt("open_part", kRisky, kCall), kCall);
+    auto Read = callAt("read_part", kRisky2, kOther);
+    Read->Operands.push_back(Enter ? constant(1) : use(1));
+    auto Part = assign(2, Read, kOther);
+    auto Arm = branch(equals(use(1), 7), {Part, ret(use(2))});
+    auto Final = callAt("send_part", kRelease, kLater, true);
+    Final->DoesNotReturn = Stop;
+    std::vector<HighStmt> Work;
+    if (Enter) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kOther;
+      Work = {assign(3, call("select_part", kRelease + 0x10, {}), kEntry),
+              branch(use(3), {Jump})};
+    }
+    Work.insert(Work.end(), {Open, Arm, statement(Final, kLater)});
+    if (!Stop)
+      Work.push_back(ret(constant(29)));
+    auto F = cleanupFunction(
+        cleanupSites({{kCall, kPad}, {kOther, kPad}, {kLater, kPad}}),
+        std::move(Work));
+    return body(emit(located(F), /*Structured=*/false));
+  };
+
+  for (bool Stop : {false, true}) {
+    const auto C = Source(false, Stop);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 3u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("} while (0);"), 1u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("break;"), Stop ? 2u : 3u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("(void)neverd_eh_invoke("),
+              Stop ? 1u : 0u)
+        << C;
+    EXPECT_LT(C.find("break;"), C.find("return ")) << C;
+    EXPECT_LT(C.find("return "), C.rfind("neverd_eh_invoke(")) << C;
+    EXPECT_LT(C.rfind("neverd_eh_invoke("), C.find("} while (0);")) << C;
+    EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+    EXPECT_LT(C.find("L_401040:"), C.find("held_dtor(")) << C;
+    EXPECT_NE(C.find("held_dtor("), std::string::npos) << C;
+
+    // An ordinary entry into the arm cannot acquire another break owner.
+    const auto Jumped = Source(true, Stop);
+    EXPECT_NE(Jumped.find("goto L_401010;"), std::string::npos) << Jumped;
+    EXPECT_LT(Jumped.find("goto L_401040;"), Jumped.find("L_401010:"))
+        << Jumped;
+    EXPECT_NE(Jumped.find("L_401010:"), std::string::npos) << Jumped;
+  }
+}
+
+TEST(ItaniumHandlerBodies, AnInnerLoopStillOwnsItsBreak) {
+  auto Source = [&](bool Loop) {
+    auto First = assign(1, callAt("first", kRisky, kCall), kCall);
+    auto Part = statement(callAt("part", kRisky2, kOther, true), kOther);
+    auto Other = statement(callAt("other", kRelease, kLater, true), kLater);
+    auto Arm = branch(equals(use(1), 9), {Part});
+    Arm.Kind = StmtKind::IfElse;
+    Arm.ElseBody = {Other};
+    if (Loop) {
+      HighStmt Inner, Stop;
+      Inner.Kind = StmtKind::While;
+      Stop.Kind = StmtKind::Break;
+      Inner.Body = {Other, Stop};
+      Arm.ElseBody = {Inner};
+    }
+    auto Sites = cleanupSites({{kCall, kPad}, {kOther, kPad}, {kLater, kPad}});
+    return body(emit(
+        located(cleanupFunction(std::move(Sites), {First, Arm, ret(use(1))})),
+        /*Structured=*/false));
+  };
+  const auto C = Source(false);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("break;"), 3u) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 3u) << C;
+  EXPECT_LT(C.rfind("break;"), C.find("return ")) << C;
+  EXPECT_LT(C.find("return "), C.find("} while (0);")) << C;
+  EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+
+  const auto Nested = Source(true);
+  EXPECT_LT(Nested.rfind("neverd_eh_invoke("), Nested.rfind("goto L_401040;"))
+      << Nested;
+  EXPECT_NE(Nested.rfind("goto L_401040;"), std::string::npos) << Nested;
+}
+
+TEST(ItaniumHandlerBodies, CleanupRetriesOnlyAtItsOwnEntry) {
+  constexpr va_t Again = kPad + 8;
+  constexpr va_t Outer = kPad + 0x20;
+  auto Source = [&](bool MoreEntries, bool ChangesPad) {
+    auto Start = assign(1, callAt("start_part", kRisky, kCall), kCall);
+    auto Capture = assign(2, exception(), kPad + 4);
+    auto Final = callAt("finish_part", kRisky2, Again);
+    Final->Operands.push_back(use(2));
+    auto Finish = assign(3, Final, Again);
+    std::vector<HighStmt> Body{Start, ret(use(1))};
+    if (MoreEntries) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = Again;
+      Body.insert(Body.begin(), {assign(2, call("incoming", kDtor, {}), kEntry),
+                                 branch(use(2), {Jump})});
+    }
+    auto Sites =
+        cleanupSites({{kCall, kPad}, {Again, ChangesPad ? Outer : kPad}});
+    auto F = cleanupFunction(std::move(Sites), std::move(Body),
+                             {Capture, Finish, ret(use(3))});
+    if (ChangesPad) {
+      F.Body.push_back(anchor(Outer));
+      F.Body.push_back(resume(exception()));
+    }
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  auto C = Source(false, false);
+  const auto Loop = C.find("while (1) {");
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 2u) << C;
+  EXPECT_LT(C.find("L_401040:"), Loop) << C;
+  EXPECT_LT(Loop, C.rfind("neverd_eh_invoke(")) << C;
+  EXPECT_LT(C.rfind("neverd_eh_invoke("), C.rfind("eh_exception = ")) << C;
+  EXPECT_LT(C.rfind("eh_exception = "), C.find("break;")) << C;
+  EXPECT_LT(C.find("break;"), C.rfind("return ")) << C;
+  EXPECT_NE(C.rfind("return "), std::string::npos) << C;
+  const auto Entered = Source(true, false);
+  EXPECT_NE(Entered.find("goto L_401048;"), std::string::npos) << Entered;
+  EXPECT_LT(Entered.find("L_401048:"), Entered.rfind("goto L_401040;"))
+      << Entered;
+  EXPECT_NE(Entered.rfind("goto L_401040;"), std::string::npos) << Entered;
+  EXPECT_EQ(Entered.find("while (1)"), std::string::npos) << Entered;
+
+  const auto Other = Source(false, true);
+  EXPECT_EQ(Other.find("while (1)"), std::string::npos) << Other;
+  EXPECT_LT(Other.find("L_401040:"), Other.find("L_401060:")) << Other;
+  EXPECT_LT(Other.find("L_401060:"), Other.find("_Unwind_Resume(")) << Other;
+  EXPECT_NE(Other.find("_Unwind_Resume("), std::string::npos) << Other;
+}
+
+TEST(ItaniumHandlerBodies, ALastBridgeNeedsNoSecondBreakScope) {
+  constexpr va_t Outer = kPad + 0x10;
+  for (bool Rethrow : {false, true}) {
+    auto First = statement(callAt("prepare", kRisky, kCall, true), kCall);
+    auto Last =
+        Rethrow
+            ? statement(callAt("__cxa_rethrow", kRisky2, kLater, true), kLater)
+            : ret(callAt("result", kRisky2, kLater));
+    auto Sites = cleanupSites({{kCall, kPad}, {kLater, Outer}});
+    auto Func = cleanupFunction(std::move(Sites), {First, Last});
+    Func.Body.push_back(anchor(Outer));
+    Func.Body.push_back(resume(exception()));
+    const auto C = body(emit(located(Func), /*Structured=*/false));
+    const auto Exit = C.find("} while (0);");
+    const auto Invoke = C.rfind("neverd_eh_invoke(");
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("break;"), 1u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("} while (0);"), 1u) << C;
+    EXPECT_LT(C.find("break;"), C.find("L_401040:")) << C;
+    EXPECT_LT(C.find("L_401040:"), C.find("held_dtor(")) << C;
+    EXPECT_LT(C.find("held_dtor("), C.find("_Unwind_Resume(")) << C;
+    EXPECT_LT(C.find("_Unwind_Resume("), Exit) << C;
+    EXPECT_LT(Exit, Invoke) << C;
+    EXPECT_LT(Invoke, C.find("L_401050:")) << C;
+    EXPECT_LT(C.find("L_401050:"), C.rfind("_Unwind_Resume(")) << C;
+    if (Rethrow) {
+      EXPECT_EQ(llvm::StringRef(C).count("(void)neverd_eh_invoke("), 1u) << C;
+    } else {
+      EXPECT_LT(Invoke, C.find("return neverd_eh_call.result;")) << C;
+      EXPECT_LT(C.find("return neverd_eh_call.result;"), C.find("L_401050:"))
+          << C;
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, ProtectedCallsCanLeaveOneCleanupScope) {
   auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
   Func.ExceptionMetadata->Itanium =
@@ -1114,11 +1286,23 @@ TEST(ItaniumHandlerBodies, AnInvokeFallsThroughOnlyToItsOwnNextPad) {
   EXPECT_NE(Direct.find("held_dtor("), std::string::npos) << Direct;
   EXPECT_NE(Direct.find("_Unwind_Resume"), std::string::npos) << Direct;
 
-  // A previous call can still skip the rethrow. Only its jump remains.
+  // Failure of the first call skips the rethrow. Success reaches it
+  // once, then the rethrow can return to the bridge only on failure.
   const auto Shared =
       Source({statement(callAt("risky", kRisky, kCall, true), kCall), Raise});
   EXPECT_EQ(llvm::StringRef(Shared).count("neverd_eh_invoke("), 2u) << Shared;
-  EXPECT_EQ(llvm::StringRef(Shared).count("goto L_401040;"), 1u) << Shared;
+  EXPECT_EQ(Shared.find("goto "), std::string::npos) << Shared;
+  EXPECT_EQ(llvm::StringRef(Shared).count("break;"), 1u) << Shared;
+  EXPECT_EQ(llvm::StringRef(Shared).count("eh_exception = "), 2u) << Shared;
+  const auto RaiseCall = Shared.find("(void)neverd_eh_invoke(");
+  EXPECT_LT(Shared.find("neverd_eh_invoke("), Shared.find("eh_exception = "))
+      << Shared;
+  EXPECT_LT(Shared.find("eh_exception = "), Shared.find("break;")) << Shared;
+  EXPECT_LT(Shared.find("break;"), RaiseCall) << Shared;
+  EXPECT_LT(RaiseCall, Shared.rfind("eh_exception = ")) << Shared;
+  EXPECT_LT(Shared.rfind("eh_exception = "), Shared.find("} while (0);"))
+      << Shared;
+  EXPECT_LT(Shared.find("} while (0);"), Shared.find("L_401040:")) << Shared;
   EXPECT_EQ(llvm::StringRef(Shared).count("L_401040:"), 1u) << Shared;
 
   // The normal result must not be returned on the exceptional edge.

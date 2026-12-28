@@ -24421,6 +24421,12 @@ path ends before their common cleanup. If only the first bridge has a
 separate terminal cleanup, success skips it in a preceding scope. Neither
 case puts the cleanup inside a call record. Empty pad labels can name the
 same destination, but a label inside a loop is not its condition test.
+A conditional inside the sequence can keep its arms if neither has
+another entry or an inner construct that would own the break. A final
+return or rethrow can reach its pad directly. When a call in the cleanup
+itself unwinds to the start of that cleanup, a loop repeats its prefix
+and the call. Success exits the loop. This needs the actual failure edge
+back to the label just emitted and no other entry along the way.
 When a selector's other path ends in a return or a resume, that path
 can end first. The selected arm then returns on success and falls
 through to its own pad only on failure. If it ends in a non-returning

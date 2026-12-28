@@ -746,6 +746,7 @@ public:
                   size_t End = static_cast<size_t>(-1), size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
+  bool tryWriteItaniumRetry(size_t &Index, int Indent);
   bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
                            size_t &NextGroup);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,

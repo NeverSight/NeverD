@@ -545,6 +545,51 @@ void HighCWriter::collectItaniumLoopExits(
   Visit(Visit, CurrentFunc->Body[Index].Body);
 }
 
+// These steps cannot introduce another owner of a break.
+static bool isItaniumStep(const HighStmt &T) {
+  return T.Kind == StmtKind::Assign || T.Kind == StmtKind::Store ||
+         T.Kind == StmtKind::Call || T.Kind == StmtKind::Nop ||
+         (T.Kind == StmtKind::Block && T.Body.empty());
+}
+
+// A call-site row can cover code in its own cleanup. Only an actual
+// failure edge to the label just defined retries the whole prefix.
+// Keep the label outside the loop and the success path after it.
+bool HighCWriter::tryWriteItaniumRetry(size_t &Index, int Indent) {
+  const auto &Body = CurrentFunc->Body;
+  const va_t Entry = Body[Index].Addr;
+  if (GoLowered || !LandingPadLabels.count(Entry))
+    return false;
+  for (size_t J = Index; J < Body.size(); ++J) {
+    const auto &T = Body[J];
+    if (!isItaniumStep(T) || T.AbnormalExit || T.LeavesTry ||
+        (J != Index && isLabelAddress(T.Addr)) || isNoReturnCallStmt(T))
+      return false;
+    auto I = ItaniumInvokes.find(&T);
+    if (I == ItaniumInvokes.end())
+      continue;
+    auto &Invoke = I->second;
+    if (Invoke.Landing != Entry || Invoke.NormalExit || MsvcInvokes.count(&T) ||
+        stmtHiddenFromC(T) || stmtSuppressedAsDead(T))
+      return false;
+    ItaniumExit Retry{Body, 0, 0, ItaniumExit::OnSuccess};
+    llvm::SaveAndRestore Scope(Invoke.NormalExit, &Retry);
+    emitIndent(Indent);
+    OS << "while (1) {\n";
+    // A hidden anchor has already contributed its label.
+    const bool Skip =
+        stmtSuppressedAsDead(Body[Index]) || stmtHiddenFromC(Body[Index]);
+    writeStmts(Body, Indent + 1, J + 1, Skip ? Index + 1 : Index);
+    if (!Retry.Printed)
+      refuse("the retrying cleanup did not emit its bridge");
+    emitIndent(Indent);
+    OS << "}\n";
+    Index = J;
+    return true;
+  }
+  return false;
+}
+
 // Keep the original statements: their identities own their observations,
 // variable bindings and visibility decisions. Never move a pad into a
 // call record, or step across another possible entry.
@@ -602,10 +647,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   };
   auto Straight = [&](const HighStmt &T, bool StartsPad = false) {
     return SingleEntry(T, StartsPad) &&
-           (T.Kind == StmtKind::Assign || T.Kind == StmtKind::Store ||
-            T.Kind == StmtKind::Call || T.Kind == StmtKind::Nop ||
-            T.Kind == StmtKind::Return ||
-            (T.Kind == StmtKind::Block && T.Body.empty()));
+           (isItaniumStep(T) || T.Kind == StmtKind::Return);
   };
   // A guard may return on one outcome and stop the process on the
   // other, in either order. A labelled return is another entry.
@@ -673,29 +715,42 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       return false;
   }
   size_t LastSite = Index;
+  auto IncludeSite = [&](const HighStmt &T, size_t J, bool Group) {
+    auto Site = ItaniumInvokes.find(&T);
+    if (Site == ItaniumInvokes.end())
+      return true;
+    const va_t To = Site->second.Landing;
+    if (!Group || !To || EmittedLabels.count(To) || MsvcInvokes.count(&T) ||
+        stmtHiddenFromC(T) || stmtSuppressedAsDead(T))
+      return false;
+    // On failure only retry at the last change of pad. Don't
+    // scan the same suffix starting at each protected call.
+    if (To != Calls.back()->Landing)
+      NextGroup = std::max(LastSite, Index + 1);
+    LastSite = J;
+    Calls.push_back(&Site->second);
+    return true;
+  };
   auto Terminal = [&](const auto &List, size_t From, size_t Limit,
                       bool Group = false) {
     for (size_t J = From; J < Limit; ++J) {
       const auto &T = List[J];
       if (StopCheck(T))
         continue;
-      if (!Straight(T))
-        break;
-      auto Site = ItaniumInvokes.find(&T);
-      if (Site != ItaniumInvokes.end()) {
-        const va_t To = Site->second.Landing;
-        if (!Group || !To || Ends(T) || EmittedLabels.count(To) ||
-            MsvcInvokes.count(&T) || stmtHiddenFromC(T) ||
-            stmtSuppressedAsDead(T))
-          break;
-        // On failure only retry at the last change of pad. Don't
-        // scan the same suffix starting at each protected call.
-        if (To != Calls.back()->Landing)
-          NextGroup = std::max(LastSite, Index + 1);
-        LastSite = J;
-        Calls.push_back(&Site->second);
+      // A conditional does not own a break. Preserve the original arms
+      // (and their evaluation order), but never cross another entry,
+      // nested protected scope, loop or switch.
+      if (Group && (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse) &&
+          T.Cond && SingleEntry(T) && !BitFieldStatements.count(&T)) {
+        for (const auto *Arm : {&T.Body, &T.ElseBody})
+          for (const auto &U : *Arm)
+            if (!Straight(U) || !U.CxxContinuationReturnTargets.empty() ||
+                (Ends(U) && &U != &Arm->back()) || !IncludeSite(U, J, true))
+              return size_t{0};
         continue;
       }
+      if (!Straight(T) || !IncludeSite(T, J, Group))
+        break;
       if (Ends(T)) {
         if (T.CxxContinuationReturnTargets.empty() && !stmtHiddenFromC(T))
           return J + 1;
@@ -776,11 +831,16 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     }
     ItaniumExit Leave{Body, 0, 0, ItaniumExit::OnFailure};
     ItaniumExit Success{Body, 0, 0, ItaniumExit::OnSuccess};
+    ItaniumExit Final{Body, 0, 0, ItaniumExit::Neither};
     WithExit(Leave, [&] {
       emitIndent(Indent);
       OS << "do {\n";
       if (After != Pad)
         Calls.front()->NormalExit = &Success;
+      // If the very last bridge returns the result or only unwinds,
+      // it already falls straight into the common pad.
+      if (ItaniumInvokes.count(&Body[Pad - 1]))
+        Calls.back()->NormalExit = &Final;
       writeStmt(S, Indent + 1);
       if (After != Pad) {
         if (!Success.Printed)
@@ -788,6 +848,11 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
         writeStmts(Body, Indent + 1, After, Pad);
         emitIndent(Indent);
         OS << "} while (0);\n";
+        // A lone terminal bridge needs no second break scope.
+        if (Calls.size() == 2 && Calls.back()->NormalExit == &Final) {
+          writeStmts(Body, Indent, Pad, Index + 1);
+          return;
+        }
         emitIndent(Indent);
         OS << "do {\n";
       }
