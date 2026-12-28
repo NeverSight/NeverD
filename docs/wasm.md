@@ -67,7 +67,7 @@ limits are in `neverd/pipeline/Limits.h`.
 - 64-bit memories.
 - Extended constant expressions: integer arithmetic on constants, and one
   global plus or minus a constant.
-- Tags, which the readers record.
+- Exception tags with result-free signatures, imported or defined.
 
 The readers refuse the following, with a message:
 
@@ -75,8 +75,8 @@ The readers refuse the following, with a message:
 - A table with an initializer.
 - An extended constant that multiplies a global, combines two globals or
   subtracts a global.
-- Function bodies that use SIMD, atomics, exception handling, tail calls,
-  typed function references, reference or table instructions.
+- Function bodies that use unlisted SIMD, atomic or exception instructions,
+  tail calls, typed function references, reference or table instructions.
 
 ## How the C reads
 
@@ -158,6 +158,23 @@ Tables and indirect calls:
 
 Each function's `neverd.entry` comment gives the address the carrier gave it:
 2^32 plus its first instruction's file offset shifted left by 16.
+
+## Legacy exceptions
+
+The reader validates legacy `try`, `catch`, `catch_all`, `throw`, `rethrow` and
+`delegate`. A local throw transfers scalar payloads to a known handler. A
+catch-all discards the payload. A trap never enters a catch.
+
+Protected calls use an analysis ABI. Executing their C requires a compatible
+host. After saving the ordinary result, `__nd_wasm_take_exception` consumes
+the call's exception token. Zero takes the normal edge. Otherwise
+`__nd_wasm_matches` tests tags in order and `__nd_wasm_payload_*` reads the
+matching payload. Rethrow uses the original token across nested calls.
+Delegation skips the specified handlers. The non-returning
+`__nd_wasm_resume` propagates an unmatched token out of the function.
+
+An explicit throw that escapes the function, uncertain imported tag aliases
+and a rethrow without the original token produce a refusal with a file offset.
 
 ## Functions left out
 

@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 
@@ -89,12 +90,15 @@ Names nameModule(const wasm::Module &M) {
   }
   // The C library routines the lowering calls take their own names first;
   // a function of the module that shares one steps aside.
-  for (const auto H :
-       {WasmLayout::Helper::MemoryCopy, WasmLayout::Helper::MemoryFill}) {
+  const auto Reserve = [&](WasmLayout::Helper H) {
     Used.insert(WasmLayout::helperName(H));
     N.Functions.emplace(WasmLayout::helperAddress(H),
                         WasmLayout::helperName(H));
-  }
+  };
+  Reserve(WasmLayout::Helper::MemoryCopy);
+  Reserve(WasmLayout::Helper::MemoryFill);
+  for (auto H : WasmLayout::ExceptionHelpers)
+    Reserve(H);
   for (uint32_t F = 0; F < M.functionCount(); ++F) {
     std::string Name;
     const wasm::Import *Imported = M.importedFunction(F);
@@ -424,9 +428,30 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     }
     Hints.emplace(WasmLayout::functionAddress(*M, F), std::move(*ABI));
   }
+  using Helper = WasmLayout::Helper;
+  using VT = wasm::ValueType;
+  for (auto H : WasmLayout::ExceptionHelpers) {
+    wasm::FunctionType Type;
+    if (H == Helper::TakeException)
+      Type.Results = {VT::I64};
+    else if (H == Helper::Resume)
+      Type.Params = {VT::I64};
+    else {
+      Type.Params = {VT::I64, VT::I32};
+      Type.Results = {H == Helper::PayloadF64   ? VT::F64
+                      : H == Helper::PayloadF32 ? VT::F32
+                      : H == Helper::PayloadI64 ? VT::I64
+                                                : VT::I32};
+    }
+    auto ABI = wasm::carrierSignature(Type);
+    if (!ABI)
+      return ABI.takeError();
+    Hints.emplace(WasmLayout::helperAddress(H), std::move(*ABI));
+  }
   const BinaryImage Img = imageOf(*M, File, N);
   WasmRecoveryResult Result;
   std::vector<HighFunc> Functions;
+  bool UsesExceptionCarrier = false;
   for (uint32_t F = M->ImportedFunctions; F < M->functionCount(); ++F) {
     WasmRecoveredFunction Recovered;
     Recovered.Index = F;
@@ -485,6 +510,10 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     std::map<SourceCallOccurrenceKey, SourceCallTypeHint> Sites;
     for (const LowBlock &Block : Low->Blocks)
       for (const LowOp &Op : Block.Ops) {
+        if (Op.Opcode == NdOp::CALL &&
+            Op.Inputs[0].Offset ==
+                WasmLayout::helperAddress(Helper::TakeException))
+          UsesExceptionCarrier = true;
         if (Op.Opcode != NdOp::INDIR_CALL)
           continue;
         const auto Site = sourceCallOccurrenceKey(Op, Arch::AArch64);
@@ -511,6 +540,19 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     Med.SourceTypeHint = Hints.at(Low->Entry);
     inferMedTypes(Med, Arch::AArch64);
     recoverCallAbi(Med, Arch::AArch64, N.Functions);
+    // The resume boundary has no successor. Carry that fact into the
+    // source declaration as well, so compiled C cannot fall through it.
+    for (auto &Block : Med.Blocks)
+      for (auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.DoesNotReturn && Op.NumInputs &&
+            Op.Inputs[0].isConst() &&
+            Op.Inputs[0].ConstVal ==
+                WasmLayout::helperAddress(Helper::Resume) &&
+            Op.SourceCallHint && !Op.SourceCallHint->DoesNotReturn) {
+          auto Hint = std::make_shared<SourceCallTypeHint>(*Op.SourceCallHint);
+          Hint->DoesNotReturn = true;
+          Op.SourceCallHint = std::move(Hint);
+        }
     MedToHighConverter High;
     High.setFuncNames(&N.Functions);
     if (View)
@@ -531,6 +573,12 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
   Emit.WholeProgram = true;
   Emit.PortableCarrier = true;
   llvm::raw_string_ostream OS(Result.Source);
+  if (UsesExceptionCarrier)
+    OS << "/* WASM exception analysis ABI: take_exception consumes the "
+          "preceding "
+          "call's token\n"
+          "   (0 on normal return). Traps never return. Resume propagates the "
+          "original exception. */\n";
   if (!HighCEmitter().emit(Functions, OS, Emit))
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "WebAssembly module: C emission failed");

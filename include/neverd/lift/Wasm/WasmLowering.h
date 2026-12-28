@@ -78,13 +78,49 @@ struct WasmLayout {
   /// The C library routines the lowering calls for the instructions that are
   /// theirs, at HelperBase plus 16 times their order here: memory.copy is
   /// memmove, overlapping regions included, and memory.fill memset.
-  enum class Helper : uint8_t { MemoryCopy, MemoryFill };
+  /// Exception helpers describe the two exits of a protected call on the
+  /// analysis carrier. They are not functions or imports in the module.
+  enum class Helper : uint8_t {
+    MemoryCopy,
+    MemoryFill,
+    TakeException,
+    Matches,
+    PayloadI32,
+    PayloadI64,
+    PayloadF32,
+    PayloadF64,
+    Resume
+  };
+  static constexpr Helper ExceptionHelpers[] = {
+      Helper::TakeException, Helper::Matches,    Helper::PayloadI32,
+      Helper::PayloadI64,    Helper::PayloadF32, Helper::PayloadF64,
+      Helper::Resume};
   static constexpr va_t HelperBase = (va_t(1) << 47) + (va_t(1) << 43);
   static va_t helperAddress(Helper H) {
     return HelperBase + 16 * va_t(static_cast<uint8_t>(H));
   }
   static const char *helperName(Helper H) {
-    return H == Helper::MemoryCopy ? "memmove" : "memset";
+    switch (H) {
+    case Helper::MemoryCopy:
+      return "memmove";
+    case Helper::MemoryFill:
+      return "memset";
+    case Helper::TakeException:
+      return "__nd_wasm_take_exception";
+    case Helper::Matches:
+      return "__nd_wasm_matches";
+    case Helper::PayloadI32:
+      return "__nd_wasm_payload_i32";
+    case Helper::PayloadI64:
+      return "__nd_wasm_payload_i64";
+    case Helper::PayloadF32:
+      return "__nd_wasm_payload_f32";
+    case Helper::PayloadF64:
+      return "__nd_wasm_payload_f64";
+    case Helper::Resume:
+      return "__nd_wasm_resume";
+    }
+    llvm_unreachable("unknown WASM helper");
   }
   static va_t tableAddress(uint32_t Table) {
     return TableBase + TableStride * va_t(Table);

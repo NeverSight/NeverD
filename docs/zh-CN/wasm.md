@@ -53,7 +53,7 @@ build-release/bin/neverd wasm module.wasm -o module.c
 - 垃圾回收类型。
 - 带初始化表达式的表。
 - 对全局变量做乘法、组合两个全局变量或减去全局变量的扩展常量。
-- 使用 SIMD、原子操作、异常处理、尾调用、类型化函数引用、引用指令或表指令的函数体。
+- 使用未列出的 SIMD、原子或异常处理指令，以及尾调用、类型化函数引用、引用指令或表指令的函数体。
 
 ## C 的写法
 
@@ -109,6 +109,14 @@ build-release/bin/neverd wasm module.wasm -o module.c
 ```c
 /* neverd.not-decompiled: init (function 7, code at file offset 0x1A3): WebAssembly lowering: memory.init (FC08) is not lowered yet */
 ```
+
+## 旧版异常处理
+
+读取器校验导入及定义的异常标签和旧版 try、catch、catch_all、throw、rethrow、delegate。局部显式抛出可把标量参数传给已知处理程序。捕获全部异常时丢弃参数。陷阱不会进入 catch。
+
+受保护调用使用分析用 ABI，执行生成的 C 需要兼容的宿主。保存普通返回值后，`__nd_wasm_take_exception` 取走调用的异常标识。零表示正常返回。否则 `__nd_wasm_matches` 按顺序匹配标签，`__nd_wasm_payload_*` 读取参数。重抛保留原始异常标识。委托按照深度跳过处理程序。未匹配的标识交给不返回的 `__nd_wasm_resume` 继续传播。
+
+显式抛出逃逸到函数外、导入标签可能互为别名或重抛缺少原始标识时，输出带文件偏移的拒绝原因。
 
 ## 限制
 

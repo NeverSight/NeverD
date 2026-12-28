@@ -336,6 +336,24 @@ llvm::Expected<uint32_t> typeIndex(Reader &R, const Parse &P,
   return *Index;
 }
 
+llvm::Error readTag(Reader &R, Parse &P) {
+  auto Attribute = R.byte("a tag");
+  if (!Attribute)
+    return Attribute.takeError();
+  if (*Attribute != 0)
+    return R.fail("a tag's attribute " + hex(*Attribute) +
+                  " is not an exception's");
+  auto Type = typeIndex(R, P, "a tag");
+  if (!Type)
+    return Type.takeError();
+  if (!P.M.Types[*Type].Results.empty())
+    return R.fail("an exception tag cannot have results");
+  if (P.M.TagTypes.size() >= kMaxWasmTags)
+    return R.fail("too many imported and defined exception tags");
+  P.M.TagTypes.push_back(*Type);
+  return llvm::Error::success();
+}
+
 llvm::Error importSection(Reader &R, Parse &P) {
   auto Count = R.count(kMaxWasmImports, "imports");
   if (!Count)
@@ -390,16 +408,10 @@ llvm::Error importSection(Reader &R, Parse &P) {
       break;
     }
     case uint8_t(ExternalKind::Tag): {
-      auto Attribute = R.byte("an imported tag");
-      if (!Attribute)
-        return Attribute.takeError();
-      if (*Attribute != 0)
-        return R.fail("an imported tag's attribute " + hex(*Attribute) +
-                      " is not an exception's");
-      auto Type = typeIndex(R, P, "an imported tag");
-      if (!Type)
-        return Type.takeError();
-      Imp.TypeIndex = *Type;
+      if (auto E = readTag(R, P))
+        return E;
+      ++P.M.ImportedTags;
+      Imp.TypeIndex = P.M.TagTypes.back();
       break;
     }
     default:
@@ -463,17 +475,9 @@ llvm::Error tagSection(Reader &R, Parse &P) {
   auto Count = R.count(kMaxWasmTags, "tags");
   if (!Count)
     return Count.takeError();
-  for (uint32_t I = 0; I < *Count; ++I) {
-    auto Attribute = R.byte("a tag");
-    if (!Attribute)
-      return Attribute.takeError();
-    if (*Attribute != 0)
-      return R.fail("a tag's attribute " + hex(*Attribute) +
-                    " is not an exception's");
-    auto Type = typeIndex(R, P, "a tag");
-    if (!Type)
-      return Type.takeError();
-  }
+  for (uint32_t I = 0; I < *Count; ++I)
+    if (auto E = readTag(R, P))
+      return E;
   return llvm::Error::success();
 }
 
@@ -531,7 +535,7 @@ llvm::Error exportSection(Reader &R, Parse &P) {
       Bound = P.M.globalCount();
       break;
     case ExternalKind::Tag:
-      Bound = UINT32_MAX;
+      Bound = P.M.TagTypes.size();
       break;
     }
     if (E.Index >= Bound)

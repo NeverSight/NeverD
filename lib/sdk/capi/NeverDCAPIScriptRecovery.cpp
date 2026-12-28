@@ -135,6 +135,7 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
                    {"opcode", wasm::opcodeName(I.Code)},
                    {"size", I.Size}};
   switch (I.Code) {
+  case 0x06:   // legacy try
   case 0x02:   // block
   case 0x03:   // loop
   case 0x04: { // if
@@ -164,6 +165,10 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
   case 0x22:
     Row["local"] = I.Index;
     break;
+  case 0x07: // catch tag
+  case 0x08: // throw tag
+  case 0x09: // rethrow depth
+  case 0x18: // delegate depth
   case 0x0c: // label depth, not a byte offset
   case 0x0d:
   case 0x10: // call
@@ -444,9 +449,10 @@ std::string vmDocument(llvm::StringRef Path, llvm::StringRef Format,
       llvm::SmallVector<uint32_t> Blocks{0};
       for (size_t K = 0; K < Body.size(); ++K) {
         const auto &I = Body[K];
-        if (I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04) {
+        if (I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04 ||
+            I.Code == 0x06) {
           Blocks.push_back(uint32_t(K + 1));
-        } else if (I.Code == 0x0b) {
+        } else if (I.Code == 0x0b || I.Code == 0x18) {
           Blocks.pop_back();
         } else if (I.Code == 0x0e) {
           std::string Labels;

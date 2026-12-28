@@ -9,7 +9,7 @@
 /// before it, and for each block, loop and if the instructions that end it.
 /// Validation follows the specification's algorithm, so the types of every
 /// operand are known. An instruction of a proposal this reader does not read
-/// (SIMD, threads, exceptions, tail calls, garbage collection) fails clearly.
+/// fails explicitly. The supported instruction set is in WasmOpcodes.def.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_WASM_WASMCODE_H
@@ -69,7 +69,9 @@ struct Instruction {
   uint32_t End = 0;
   BlockType Type;
   /// br_table's targets, each the index of a block, loop or if, its default
-  /// last.
+  /// last. A legacy try lists its catch markers here in matching order.
+  /// A delegate closes Block and targets one outer label. A rethrow
+  /// identifies its active catch marker here and its owning try in Block.
   std::vector<uint32_t> Targets;
   /// select's operand type, and the type a numeric, memory or constant
   /// instruction leaves (or a store takes).
