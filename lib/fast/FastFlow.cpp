@@ -1399,9 +1399,8 @@ void FunctionFlow::secondResultsRead(
       Moved = false;
       for (size_t K = Graph.Order.size(); K-- > 0;) {
         const uint32_t Id = Graph.Order[K];
-        for (unsigned Bit = 0; Bit < 64; ++Bit) {
-          if (!((Carriers >> Bit) & 1))
-            continue;
+        for (uint64_t Left = Carriers; Left; Left &= Left - 1) {
+          const unsigned Bit = llvm::countr_zero(Left);
           const size_t C = Place[Bit];
           const uint64_t Mask = uint64_t(1) << Bit;
           uint64_t Read = 0;
@@ -2617,10 +2616,12 @@ uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
   uint64_t *const Leaf = Leaves.data();
   uint64_t Loaded = 0;
   const ValueNode *const Node = Values.nodes().data();
+  const bool HasPads =
+      llvm::any_of(Graph.Blocks, [](const Block &B) { return B.LandingPad; });
   for (Value V = 1; V < Nodes; ++V) {
     const ValueNode &N = Node[V];
     if (N.Kind == ValueKind::Entry) {
-      if (!ownsAtLandingPad(Graph, N))
+      if (!HasPads || !ownsAtLandingPad(Graph, N))
         if (const unsigned Index = track(N.A); Index < 64)
           Leaf[V] = uint64_t(1) << Index;
       continue;

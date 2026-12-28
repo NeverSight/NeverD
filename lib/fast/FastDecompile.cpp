@@ -2023,16 +2023,22 @@ bool Worker::savesArguments(unsigned &Named) const {
   const bool SavesFloats =
       Registers.ListsUseFloatRegisters && Registers.positionalFloats() &&
       Flow.parameters(Graph).Floats >= Registers.positionalFloats();
-  // Most functions store no argument whole into their frame, and one that
-  // does not saves none.
-  if (!SavesFloats && llvm::none_of(Graph.Order, [&](uint32_t Id) {
-        return llvm::any_of(Body.statements(Body.Blocks[Id]),
-                            [&](const Statement &S) {
-                              return S.Kind == StatementKind::Store &&
-                                     S.Space == 0 && S.Size == Width &&
-                                     Values.isStack(S.A) && Position(S.B) >= 0;
-                            });
-      }))
+  // Every list found below but by its floating cells goes on to the last
+  // register the convention has: that one is stored whole into the frame,
+  // which few functions do.
+  const int Last = static_cast<int>(Cells.size()) - 1;
+  if (!SavesFloats &&
+      (Last < 0 ||
+       llvm::none_of(
+           Graph.Order,
+           [&](uint32_t Id) {
+             return llvm::any_of(
+                 Body.statements(Body.Blocks[Id]), [&](const Statement &S) {
+                   return S.Kind == StatementKind::Store && S.Space == 0 &&
+                          S.Size == Width && Position(S.B) == Last &&
+                          Values.isStack(S.A);
+                 });
+           })))
     return false;
   auto Use = [&](Value V) {
     if (const int P = Position(V); P >= 0)

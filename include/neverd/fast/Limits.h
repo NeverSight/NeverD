@@ -78,7 +78,7 @@ inline constexpr size_t kMaxListingReserveBytes = size_t{8} << 20;
 /// Bytes of finished function texts a whole-image reading keeps in memory;
 /// those that would pass it wait in a temporary file until all are written
 /// (FastTextStore.h).
-inline constexpr size_t kHeldTextBytes = size_t{8} << 20;
+inline constexpr size_t kHeldTextBytes = size_t{16} << 20;
 
 /// Bytes of packed walks and evaluated bodies a whole-image reading keeps from
 /// one pass to the next, which reads the functions past it again
