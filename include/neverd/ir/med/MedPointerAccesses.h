@@ -60,7 +60,9 @@ public:
 
   /// Where \p Address points: the SSA value it is a constant away from,
   /// through copies and additions or subtractions of constants, and that
-  /// constant.  None for a constant address.
+  /// constant. SELECT and ordinary PHIs are transparent only when every
+  /// input proves the same SSA base, width and offset. Otherwise the join
+  /// remains a separate base. None for a constant address.
   std::optional<std::pair<MedVar, int64_t>> baseOf(const MedVar &Address) const;
 
 private:
@@ -69,6 +71,7 @@ private:
     return {static_cast<int>(Var.Kind), Var.Id, Var.SSAVer};
   }
   std::map<Key, const MedOp *> Definitions;
+  std::map<Key, const PhiNode *> Joins;
   std::map<Key, std::vector<MedPointerAccess>> ByBase;
   std::map<Key, MedVar> Bases;
   std::vector<std::pair<MedVar, MedPointerAccess>> ByInstruction;

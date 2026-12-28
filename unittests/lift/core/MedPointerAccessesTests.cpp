@@ -115,6 +115,118 @@ TEST(MedPointerAccesses, GathersTheAccessesThroughAPointer) {
             (std::vector<MedPointerAccess>{{0x1015, 0x24A, 1, Use::Read}}));
 }
 
+TEST(MedPointerAccesses, SelectAgreesOnTheWholeAddressOrKeepsItsOwnBase) {
+  MedFunc Func;
+  auto &Ops = Func.Blocks.emplace_back().Ops;
+  const auto Choice = temp(3, 1);
+  Ops = {op(0x10, NdOp::INT_ADD, temp(1, 1), {rcx(0), constant(16, 8)}),
+         op(0x20, NdOp::INT_ADD, temp(2, 1), {constant(16, 8), rcx(0)}),
+         op(0x30, NdOp::SELECT, Choice, {r8b(0), temp(1, 1), temp(2, 1)}),
+         op(0x40, NdOp::INT_SUB, temp(4, 1), {Choice, constant(4, 8)}),
+         op(0x50, NdOp::LOAD, temp(5, 1, 4), {temp(4, 1)})};
+  auto Check = [&](bool Match) {
+    const MedPointerAccesses Uses(Func);
+    const auto At = Uses.at(0x50);
+    ASSERT_TRUE(At);
+    EXPECT_EQ(At->first, Match ? rcx(0) : Choice);
+    EXPECT_EQ(At->second,
+              (MedPointerAccess{0x50, Match ? 12 : -4, 4, Use::Read}));
+    const auto Through = Uses.through(At->first);
+    ASSERT_FALSE(Through.empty());
+    EXPECT_EQ(Through.back(), At->second);
+  };
+  Check(true);
+  Ops[1].Inputs[1] = rcx(1);
+  Check(false);
+  Ops[1].Inputs[1] = rdx(0);
+  Check(false);
+  Ops[1].Inputs[1] = rcx(0);
+  Ops[1].Inputs[0] = constant(17, 8);
+  Check(false);
+  Ops[1].Inputs[0] = constant(16, 8);
+  Ops[2].Inputs[2] = temp(2, 1, 4);
+  Check(false);
+  Ops[2].Inputs[2] = constant(0, 8);
+  Check(false);
+}
+
+TEST(MedPointerAccesses, PhiNeedsAllOrdinaryIncomingAddresses) {
+  MedFunc Func;
+  Func.Blocks.resize(3);
+  for (int I = 0; I < 2; ++I) {
+    auto &Block = Func.Blocks[I];
+    Block.Id = I;
+    Block.Succs = {2};
+    Block.Ops = {
+        op(0x100 + I, NdOp::INT_ADD, temp(I, 1), {rcx(0), constant(24, 8)})};
+  }
+  auto &Join = Func.Blocks[2];
+  Join.Id = 2;
+  Join.StartAddr = 0x200;
+  Join.Preds = {0, 1};
+  auto &Phi = Join.Phis.emplace_back();
+  Phi.Output = temp(2, 1);
+  Phi.Args = {{1, temp(1, 1)}, {0, temp(0, 1)}};
+  Join.Ops = {op(0x200, NdOp::STORE, none(), {Phi.Output, constant(42, 4)})};
+  auto Check = [&](bool Match) {
+    const MedPointerAccesses Uses(Func);
+    const auto At = Uses.at(0x200);
+    ASSERT_TRUE(At);
+    EXPECT_EQ(At->first, Match ? rcx(0) : Phi.Output);
+    EXPECT_EQ(At->second,
+              (MedPointerAccess{0x200, Match ? 24 : 0, 4, Use::Write}));
+  };
+  Check(true);
+  Phi.ExceptionalEntry = rdx(0);
+  Check(false);
+  Phi.ExceptionalEntry.reset();
+  Join.ExceptionalPreds.emplace_back();
+  Check(false);
+  Join.ExceptionalPreds.clear();
+  Func.ModuleAnalysisRoots.insert(Join.StartAddr);
+  Check(false);
+  Func.ModuleAnalysisRoots.clear();
+  Phi.Args[0].second = Phi.Output;
+  Check(false);
+  Phi.Args[0] = {0, temp(1, 1)};
+  Check(false);
+  Phi.Args.pop_back();
+  Check(false);
+}
+
+TEST(MedPointerAccesses, NarrowOrOverflowingPathsCannotProveAJoin) {
+  MedFunc Func;
+  auto &Ops = Func.Blocks.emplace_back().Ops;
+  const auto Pointer = temp(1, 1, 4);
+  const auto Inner = temp(2, 1, 4);
+  const auto Choice = temp(3, 1, 4);
+  const auto End = temp(4, 1, 4);
+  Ops = {op(0x10, NdOp::INT_ADD, Inner, {Pointer, constant(8, 4)}),
+         op(0x20, NdOp::SELECT, Choice, {r8b(0), Inner, Inner}),
+         op(0x30, NdOp::INT_ADD, End, {Choice, constant(8, 4)})};
+  auto Check = [&](MedVar Expected, int64_t Offset) {
+    const auto Base = MedPointerAccesses(Func).baseOf(Ops.back().Output);
+    ASSERT_TRUE(Base);
+    EXPECT_EQ(Base->first, Expected);
+    EXPECT_EQ(Base->second, Offset);
+  };
+  Check(Pointer, 16);
+  Ops.back().Inputs[1] = constant(INT32_MAX, 4);
+  Check(Choice, INT32_MAX);
+  Ops.back().Inputs[1] = constant(8, 4);
+  Ops.back().Output.Size = 2;
+  Check(Choice, 8);
+  Ops.back().Output = End;
+  Ops.front().Inputs[1] = constant(0xff, 1);
+  Check(Choice, 8);
+  Ops.front().Inputs[1] = constant(8, 4);
+  Ops.front().Inputs[0] = MedVar::makeUnspecified(4, Arch::X86);
+  Check(Choice, 8);
+  // A cycle through a copy cannot turn into evidence by spending more work.
+  Ops.front() = op(0x10, NdOp::COPY, Inner, {Choice});
+  Check(Choice, 8);
+}
+
 TEST(MedPointerAccesses, FindsThePointerOfAnInstruction) {
   const MedFunc Func = initializeApc();
   const MedPointerAccesses Accesses(Func);
