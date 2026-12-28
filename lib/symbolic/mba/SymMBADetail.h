@@ -552,6 +552,11 @@ bool proveArithmeticIdentity(SymContext &Ctx, SymRef Before, SymRef After,
                              size_t MaxBytes = MBAOptions{}.MaxTableBytes,
                              bool ExpandComplements = true);
 
+/// Expand pure Boolean factors in a common partition of bit assignments.
+/// Return true only on an independent, full-width polynomial identity.
+bool provePartitionIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
+                            const MBAOptions &Opts);
+
 /// Independently expand a word and its upper field into disjoint digits
 /// on both sides. Only a complete arithmetic identity replaces sampling.
 bool proveSplitProductIdentity(SymContext &Ctx, SymRef Before, SymRef After,
@@ -688,6 +693,15 @@ class BooleanColumns {
 
 public:
   bool active() const { return bool(A); }
+  /// A five- or six-input pair can leave at least four inputs
+  /// for the source alone, even without a cached dense column.
+  bool widePair() const { return !Bindings.empty(); }
+
+  /// If the selector isn't the root split, folding a factored
+  /// source on its own can avoid splitting both masked words.
+  bool preferSource(SymRef Selector, size_t FanIn) const {
+    return FanIn + 1 < Bindings.size() && Bindings.back() != Selector;
+  }
 
   /// All columns use the same free-variable order. A successful comparison
   /// covers every bit of each literal-free bitwise operand.

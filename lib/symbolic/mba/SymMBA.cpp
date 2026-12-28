@@ -2187,6 +2187,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   size_t ControlStorage = Opts.MaxTableBytes;
   SymRef Folded = Balanced;
   auto Product = ProductFold::Partial;
+  bool Power = false;
   if (Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor)
     Folded = foldConditionalControls(Ctx, E, Budget, ControlStorage);
   else if (Balanced == E &&
@@ -2195,8 +2196,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
              Ctx.isConst(Ctx.operand(E, 0))))) {
     if (Ctx.op(E) == SymOp::Add) {
       const auto First = Ctx.operand(E, 0);
-      if (Ctx.op(First) == SymOp::Mul && Ctx.numOperands(First) >= 3)
+      const auto Term = Ctx.isConst(First) && Ctx.numOperands(E) > 2
+                            ? Ctx.operand(E, 1)
+                            : First;
+      if (Ctx.op(Term) == SymOp::Mul && Ctx.numOperands(Term) >= 3)
         Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
+      Power = Folded != E;
     }
     if (Folded == E)
       Folded = foldProductSlices(Ctx, E, Opts, Budget, Product);
@@ -2245,6 +2250,8 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;
     const bool Verified = [&] {
+      if (Power && provePartitionIdentity(Ctx, E, Result.Expr, Opts))
+        return true;
       if (!CompleteProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
         return agreesWithRoot(Result.Expr);
       if (Product == ProductFold::Bands)

@@ -2378,6 +2378,336 @@ TEST(SymMBAHigherProduct, ReusesTheSourceBelowAnIndependentSelector) {
   }
 }
 
+TEST(SymMBAHigherProduct, KeepsOffsetsOutsideEvenOverlappingPowerSums) {
+  for (unsigned W : {7u, 65u, 129u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W),
+         M = C.mkVar("m", W);
+    auto S = C.mkOr(C.mkAnd(X, Y), C.mkAnd(C.mkNot(X), Z));
+    auto T = C.mkXor(Z, C.mkAnd(X, C.mkXor(Y, Z)));
+    auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+    auto L = C.mkAnd(T, M), R = C.mkAnd(T, C.mkNot(M));
+    auto Twice = expandedPower(C, A, B, powerRow(3, llvm::APInt(W, 2)));
+    auto Once = expandedPower(C, L, R, powerRow(3, llvm::APInt::getAllOnes(W)));
+    auto Sum = C.mkAdd(Twice, Once);
+    ASSERT_EQ(C.numOperands(Sum), 8u);
+    auto Offset =
+        C.mkConst(llvm::APInt::getOneBitSet(W, W - 1) | llvm::APInt(W, 3));
+    auto Input = C.mkAdd(Offset, Sum);
+    auto Expected = C.mkAdd(Offset, C.mkMul({S, S, S}));
+    auto Out = foldPowerRow(C, Input, 2048);
+    EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Expected));
+    expectBooleanColumns(C, Input, Out);
+    MBAOptions Options;
+    Options.MaxWork = 2048;
+    auto Deep = simplifyMBADeep(C, Input, Options);
+    EXPECT_LE(C.readabilityCost(Deep.Expr), C.readabilityCost(Expected));
+    EXPECT_LE(Deep.Work, Options.MaxWork);
+    std::mt19937_64 Gen(342);
+    for (unsigned I = 0; I < 16; ++I) {
+      std::array<llvm::APInt, 4> V;
+      for (auto &Arg : V)
+        Arg = llvm::APInt(W, Gen(), false, true).rotr(I);
+      auto Value = C.eval(Expected, V);
+      EXPECT_EQ(C.eval(Input, V), Value);
+      EXPECT_EQ(C.eval(Out, V), Value);
+      EXPECT_EQ(C.eval(Deep.Expr, V), Value);
+    }
+    auto Erased = C.mkAdd(
+        {Offset, C.mkMul(C.mkConst(W, 2), C.mkMul({A, A, A})),
+         C.mkMul(C.mkConst(llvm::APInt(W, -2, true)), C.mkMul({L, L, L})),
+         C.mkMul({B, B, B}),
+         C.mkMul({C.mkConst(llvm::APInt::getAllOnes(W)), R, R, R})});
+    EXPECT_EQ(foldPowerRow(C, Erased, 2048), Offset);
+    for (unsigned Limit : {1u, 8u, 48u, 128u, 512u}) {
+      auto Short = foldPowerRow(C, Input, Limit);
+      expectBooleanColumns(C, Input, Short);
+      EXPECT_LE(C.readabilityCost(Short), C.readabilityCost(Input));
+    }
+    if (W == 65) {
+      for (unsigned Bound : {72u, 73u}) {
+        SCOPED_TRACE(Bound);
+        auto Partial = foldPowerRow(C, Input, Bound);
+        EXPECT_LT(C.readabilityCost(Partial), C.readabilityCost(Input));
+        expectBooleanColumns(C, Input, Partial);
+      }
+    }
+    Options.MaxTableBytes = 0;
+    detail::WorkBudget Budget(2048);
+    auto Status = detail::ProductFold::Partial;
+    EXPECT_EQ(detail::foldPartitionPowers(C, Input, Options, Budget, Status),
+              Input);
+    EXPECT_EQ(Budget.used(), 0u);
+    EXPECT_EQ(Status, detail::ProductFold::Partial);
+  }
+}
+
+TEST(SymMBAHigherProduct, RecoversWideOppositeScalesWithOneInteriorDifference) {
+  for (unsigned W : {1025u, 65535u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W),
+         U = C.mkVar("u", W);
+    auto M = C.mkVar("m", W), T = C.mkVar("t", W);
+    // Bind both mask polarities before the source. The selector
+    // cannot be peeled off by splitting on the last input.
+    auto NM = C.mkNot(M);
+    auto S = C.mkXor({C.mkOr(C.mkAnd(X, Y), C.mkAnd(C.mkNot(X), Z)),
+                      C.mkOr({C.mkAnd(Y, Z), C.mkAnd(Y, U), C.mkAnd(Z, U)}),
+                      C.mkAnd(X, U)});
+    auto Alt = C.mkXor({Z, C.mkAnd(X, C.mkXor(Y, Z)), C.mkAnd(Y, Z),
+                        C.mkAnd(C.mkXor(Y, Z), U), C.mkAnd(X, U)});
+    auto A = C.mkAnd(S, M), B = C.mkAnd(S, NM);
+    auto L = C.mkAnd(M, C.mkXor(Alt, C.mkAnd(NM, T)));
+    auto R = C.mkAnd(NM, C.mkXor(Alt, C.mkAnd(M, C.mkNot(T))));
+    // Two equivalent expansions with one extra mixed monomial.
+    // Keeping this term requires both arms as well as the source.
+    auto Padded = powerRow(5, llvm::APInt(W, 2));
+    ++Padded[2];
+    auto Extra = C.mkAdd(
+        expandedPower(C, A, B, Padded),
+        expandedPower(C, L, R, powerRow(5, llvm::APInt::getAllOnes(W))));
+    auto Expected = C.mkAdd(C.mkMul({S, S, S, S, S}), C.mkMul({A, A, A, B, B}));
+    MBAOptions Limit;
+    Limit.MaxWork = 2048;
+    auto Folded = simplifyMBADeep(C, Extra, Limit);
+    EXPECT_LT(Folded.Work, Limit.MaxWork);
+    EXPECT_LT(C.readabilityCost(Folded.Expr), C.readabilityCost(Expected));
+    EXPECT_TRUE(detail::provePartitionIdentity(C, Extra, Folded.Expr, Limit));
+    auto One = C.mkAnd({X, Y, C.mkNot(Z), C.mkNot(U), T});
+    auto Changed = C.mkAnd(C.mkXor(S, One), M), Bit = C.mkAnd(One, M);
+    auto Sign = llvm::APInt::getSignMask(W);
+    auto Offset = C.mkConst(Sign | llvm::APInt(W, 7));
+    for (bool Full : {false, true}) {
+      SCOPED_TRACE(Full);
+      auto K = Full ? (Sign | llvm::APInt::getOneBitSet(W, 64)) : Sign;
+      auto P = powerRow(7, llvm::APInt(W, 11));
+      auto Q = powerRow(7, llvm::APInt(W, -11, true));
+      P[0] = K;
+      Q[0].clearAllBits();
+      auto Tail = C.mkMul({C.mkConst(-K), Changed, A, A, A, A, A, A});
+      auto Sum = C.mkAdd(
+          {Offset, expandedPower(C, A, B, P), expandedPower(C, L, R, Q), Tail});
+      auto Ref =
+          C.mkAdd(Offset, Full ? C.mkMul({C.mkConst(K), Bit, A, A, A, A, A, A})
+                               : C.mkMul(C.mkConst(K), Bit));
+      ASSERT_EQ(C.numOperands(Sum), 17u);
+      auto Short = foldPowerRow(C, Sum, 512);
+      EXPECT_LE(C.readabilityCost(Short), C.readabilityCost(Ref));
+      MBAOptions Opts;
+      EXPECT_TRUE(detail::provePartitionIdentity(C, Sum, Short, Opts));
+      Opts.MaxWork = 2048;
+      Opts.VerifySamples = 0;
+      auto Deep = simplifyMBADeep(C, Sum, Opts);
+      EXPECT_LT(Deep.Work, Opts.MaxWork);
+      EXPECT_LE(C.readabilityCost(Deep.Expr), C.readabilityCost(Ref));
+      for (unsigned I = 0; I < 4; ++I) {
+        std::array<llvm::APInt, 6> Args;
+        for (auto &V : Args)
+          V = llvm::APInt(W, 0);
+        Args[0] = Args[1] = Args[4] = llvm::APInt(W, 3);
+        Args[5] = llvm::APInt(W, I);
+        auto Value = C.eval(Ref, Args);
+        EXPECT_EQ(C.eval(Sum, Args), Value);
+        EXPECT_EQ(C.eval(Short, Args), Value);
+        EXPECT_EQ(C.eval(Deep.Expr, Args), Value);
+      }
+    }
+  }
+}
+TEST(SymMBAHigherProduct, RechecksTheEmittedPolynomialAtTheOriginalWidth) {
+  for (unsigned W : {65u, 129u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto U = C.mkVar("u", W), V = C.mkVar("v", W), T = C.mkVar("t", W);
+    auto L = C.mkAnd(X, Y), R = C.mkAnd(X, C.mkNot(Y));
+    auto Sign = llvm::APInt::getSignMask(W);
+    auto Middle = llvm::APInt::getOneBitSet(W, W > 65 ? 64 : 32);
+    auto K = Sign | Middle;
+    auto Diff = [&](const llvm::APInt &Scale) {
+      return C.mkAdd(C.mkMul({C.mkConst(Scale), X, X, X}),
+                     C.mkMul({C.mkConst(-Scale), R, X, X}));
+    };
+    auto In = Diff(K), Out = C.mkMul({C.mkConst(K), L, X, X});
+    auto Offset = C.mkConst(Sign | llvm::APInt(W, 9));
+    MBAOptions O;
+    auto Proves = [&](SymRef A, SymRef B) {
+      return detail::provePartitionIdentity(C, A, B, O);
+    };
+    EXPECT_TRUE(Proves(In, Out));
+    EXPECT_TRUE(Proves(C.mkAdd(In, Offset), C.mkAdd(Out, Offset)));
+    EXPECT_FALSE(Proves(In, C.mkMul(C.mkConst(K), L)));
+    EXPECT_FALSE(Proves(In, C.mkAdd(Out, C.mkConst(Sign))));
+    EXPECT_FALSE(Proves(In, C.mkAdd(Out, C.mkConst(Middle))));
+    EXPECT_TRUE(Proves(Diff(Sign), C.mkMul(C.mkConst(Sign), L)));
+    EXPECT_FALSE(Proves(Diff(Sign), C.mkZero(W)));
+    // A single Boolean assignment separates the six-input words.
+    auto One = C.mkAnd({X, Y, Z, U, V, T});
+    EXPECT_FALSE(Proves(In, C.mkAdd(Out, One)));
+    auto P = C.mkMul({C.mkConst(Sign.lshr(1)), L, R});
+    EXPECT_FALSE(Proves(In, C.mkAdd(Out, P)));
+    auto Full = expandedPower(C, L, R, powerRow(8, llvm::APInt(W, 1)));
+    auto Expected = C.mkMul({X, X, X, X, X, X, X, X});
+    EXPECT_TRUE(Proves(Full, Expected));
+    // Move a strict part of one arm to the other. The joint
+    // partition now has three nonzero regions, not two.
+    auto Shifted =
+        expandedPower(C, C.mkAnd(L, C.mkNot(Z)), C.mkOr(R, C.mkAnd(L, Z)),
+                      powerRow(8, llvm::APInt(W, 1)));
+    EXPECT_TRUE(Proves(Full, Shifted));
+    EXPECT_FALSE(Proves(Full, C.mkAdd(Shifted, One)));
+    EXPECT_FALSE(Proves(Full, C.mkMul({X, X, X, X, X, X, X, Y})));
+    // An input-dependent arithmetic mask, extra regions and inputs
+    // beyond the truth column must defer to the regular verifier.
+    auto Mask = C.mkAnd(C.mkAdd(X, Y), Z);
+    auto Outside = C.mkAdd(In, Mask);
+    EXPECT_FALSE(Proves(Outside, C.mkAdd(Out, Mask)));
+    auto More = C.mkAdd({In, Y, Z});
+    EXPECT_FALSE(Proves(More, C.mkAdd({Out, Y, Z})));
+    auto Seventh = C.mkAnd(One, C.mkVar("a", W));
+    EXPECT_FALSE(Proves(C.mkAdd(In, Seventh), C.mkAdd(Out, Seventh)));
+    O.MaxTableBytes = 0;
+    EXPECT_FALSE(Proves(In, Out));
+    O = MBAOptions{};
+    O.VerifySamples = 1;
+    EXPECT_FALSE(Proves(In, Out));
+    O = MBAOptions{};
+    O.MaxSynthesisAtoms = 1;
+    EXPECT_FALSE(Proves(In, Out));
+  }
+}
+
+TEST(SymMBAHigherProduct, PreservesTheOffsetWhenGroupingTwoPairsInOnePass) {
+  constexpr unsigned W = 8193;
+  SymContext C;
+  auto X = C.mkAnd(C.mkVar("a", W), C.mkVar("b", W));
+  auto Y = C.mkAnd(C.mkVar("c", W), C.mkVar("d", W));
+  auto Z = C.mkAnd(C.mkVar("e", W), C.mkVar("f", W));
+  llvm::SmallVector<SymRef, 14> Sum{C.mkConst(W, 5)};
+  auto Add = [&](unsigned A, unsigned B, unsigned D) {
+    llvm::SmallVector<SymRef, 7> Args(A, X);
+    Args.append(B, Y);
+    Args.append(D, Z);
+    Sum.push_back(C.mkMul(Args));
+  };
+  Add(7, 0, 0);
+  Add(6, 1, 0);
+  Add(1, 6, 0);
+  Add(0, 7, 0);
+  for (unsigned I = 1; I <= 5; ++I)
+    for (unsigned J = 1; J < 7 - I; ++J) {
+      unsigned K = 7 - I - J;
+      if (I >= 4 || J >= 4 || K >= 4)
+        Add(I, J, K);
+    }
+  auto Input = C.mkAdd(Sum);
+  ASSERT_EQ(C.numOperands(Input), 14u);
+  auto Output = foldPowerRow(C, Input, 128);
+  ASSERT_EQ(C.op(Output), SymOp::Add);
+  EXPECT_EQ(C.numOperands(Output), 12u);
+  EXPECT_EQ(C.operand(Output, 0), Sum.front());
+  expectBooleanColumns(C, Input, Output);
+}
+
+TEST(SymMBAHigherProduct, TracksAllDisjointEndsInOneBoundedScan) {
+  constexpr unsigned W = 65;
+  for (bool Reopen : {false, true}) {
+    SCOPED_TRACE(Reopen);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W),
+         U = C.mkVar("u", W);
+    std::array<SymRef, 4> Axes{C.mkAnd(X, Y), C.mkAnd(X, Z), C.mkAnd(X, U),
+                               C.mkAnd(Z, U)};
+    llvm::SmallVector<SymRef, 12> Sum, Ref;
+    for (unsigned I = 0; I < Axes.size(); ++I) {
+      auto A = Axes[I], B = Axes[(I + 1) % Axes.size()];
+      // A second pair on the first axis fits without a literal.
+      // When the offset leaves only three pairs, prefer distinct axes.
+      auto Tail = A;
+      if (Reopen && I == 1) {
+        A = Axes[0];
+        Tail = Axes[3];
+      }
+      Sum.push_back(C.mkMul({A, A, A, A, Tail}));
+      Sum.push_back(C.mkMul({A, A, A, A, B}));
+      auto Mixed = C.mkMul({A, A, A, B, B});
+      Sum.push_back(Mixed);
+      Ref.push_back(Mixed);
+      Ref.push_back(C.mkMul({A, A, A, A, C.mkAdd(Tail, B)}));
+    }
+    auto In = C.mkAdd(Sum), Expected = C.mkAdd(Ref);
+    ASSERT_EQ(C.numOperands(In), 12u);
+    auto Out = foldPowerRow(C, In, 128);
+    EXPECT_EQ(Out, Expected);
+    expectBooleanColumns(C, In, Out);
+    auto Bias = C.mkConst(W, 7);
+    auto Offset = C.mkAdd(In, Bias);
+    auto Short = foldPowerRow(C, Offset, 128);
+    EXPECT_EQ(C.numOperands(Short), 10u);
+    EXPECT_EQ(C.operand(Short, 0), Bias);
+    if (Reopen) {
+      Ref[3] = Sum[3];
+      Ref.push_back(Sum[4]);
+      Ref.push_back(Bias);
+      EXPECT_EQ(Short, C.mkAdd(Ref));
+    }
+    EXPECT_EQ(foldPowerRow(C, Offset, 129), C.mkAdd(Expected, Bias));
+    expectBooleanColumns(C, Offset, Short);
+  }
+}
+TEST(SymMBAHigherProduct, KeepsTrackedPairsWhenLaterAxesDoNotFit) {
+  constexpr unsigned W = 17;
+  SymContext C;
+  std::array<SymRef, 5> V;
+  for (unsigned I = 0; I < V.size(); ++I)
+    V[I] = C.mkVar("x" + std::to_string(I), W);
+  auto X = C.mkAnd(V[0], V[1]), Y = C.mkAnd(V[0], V[2]);
+  llvm::SmallVector<SymRef, 12> Parts{
+      C.mkMul({X, X, X, X, X}), C.mkMul({X, X, X, X, Y}),
+      C.mkMul({Y, Y, Y, Y, Y}), C.mkMul({Y, Y, Y, Y, X})};
+  // The final pure power needs a tenth axis. It remains untouched.
+  for (unsigned I = 0; I < V.size(); ++I)
+    for (unsigned J = I + 1; J < V.size(); ++J) {
+      auto T = C.mkAnd(V[I], V[J]);
+      if (T != X && T != Y)
+        Parts.push_back(C.mkMul({T, T, T, T, T}));
+    }
+  auto In = C.mkAdd(Parts);
+  ASSERT_EQ(C.numOperands(In), 12u);
+  auto Out = foldPowerRow(C, In, 128);
+  EXPECT_EQ(C.numOperands(Out), 10u);
+  expectBooleanColumns(C, In, Out);
+}
+
+TEST(SymMBAHigherProduct, ReservesTheSecondPairForAnotherAxis) {
+  for (bool Masked : {false, true}) {
+    SCOPED_TRACE(Masked);
+    SymContext C;
+    auto A = C.mkVar("a", 32), B = C.mkVar("b", 32), D = C.mkVar("d", 32),
+         E = C.mkVar("e", 32);
+    auto X = C.mkAnd(A, B), Y = C.mkAnd(B, D), Z = C.mkAnd(A, D);
+    // There is room for only two groups. A second possible pair
+    // on X must not displace Y. With literal masks the first two
+    // X tails cannot be opened at all, so skip them before pairing.
+    auto L = Masked ? C.mkAnd(D, C.mkConst(32, 1)) : C.mkAnd(E, A);
+    auto R = Masked ? C.mkAnd(E, C.mkConst(32, 2)) : C.mkAnd(E, B);
+    auto XXL = C.mkMul({X, X, L}), XXR = C.mkMul({X, X, R});
+    auto XXX = C.mkMul({X, X, X}), XXZ = C.mkMul({X, X, Z});
+    auto YYY = C.mkMul({Y, Y, Y}), YYZ = C.mkMul({Y, Y, Z});
+    auto In = C.mkAdd({XXX, XXZ, XXL, XXR, YYY, YYZ});
+    ASSERT_EQ(C.numOperands(In), 6u);
+    auto Out = foldPowerRow(C, In, 58);
+    auto GroupY = C.mkMul({Y, Y, C.mkAdd(Y, Z)});
+    auto Expected =
+        Masked ? C.mkAdd({C.mkMul({X, X, C.mkAdd(X, Z)}), XXL, XXR, GroupY})
+               : C.mkAdd({C.mkMul({X, X, C.mkAdd(L, R)}), XXX, XXZ, GroupY});
+    EXPECT_EQ(Out, Expected);
+    expectBooleanColumns(C, In, Out);
+  }
+}
+
 TEST(SymMBAHigherProduct, KeepsPendingWindowsInTheDeepWalk) {
   constexpr unsigned W = 65;
   SymContext C;

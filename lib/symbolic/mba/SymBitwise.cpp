@@ -1395,16 +1395,16 @@ bool detail::BooleanColumns::read(const SymContext &Ctx, SymRef Shared,
       return false;
     }
     Columns[I] = *Bits;
-    // Only a dense five- or six-input axis needs the larger plan.
-    // Capture the original prefix before any alternate spelling can
-    // introduce another input. The masks are direct complements.
+    // Remember a five- or six-input pair before any alternate
+    // spelling introduces extra bindings. Only dense pairs also
+    // cache columns for the larger plan. The masks are complements.
     if (I != 1 || Atoms.size() <= 4)
       continue;
     const auto Body =
         Ctx.op(Shared) == SymOp::Not ? Ctx.operand(Shared, 0) : Shared;
-    if (Ctx.numOperands(Body) <= Atoms.size())
-      continue;
     Prefix = Atoms.size();
+    if (Ctx.numOperands(Body) <= Prefix)
+      continue;
     A = Values[0];
     X = Columns[0];
     const auto First = Ctx.operand(A, 0);

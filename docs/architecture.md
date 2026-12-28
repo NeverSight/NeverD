@@ -26906,12 +26906,26 @@ from a correction never change the source's table. Every rebuilt word
 is checked independently.
 
 The pass can read two overlapping rows of degree `d` (up to `2*(d+1)`
-products). It still solves at most `d+1` exponents. When two products
-land on the same exponent, only their coefficients are added at the
-original width. A zero sum clears that exponent without discarding
-any signed correction. A later product may fill it again. If the proof
-does not fit, an endpoint scan can instead factor up to two disjoint
-pairs with `d-1` identical factors. This assumes no mask equivalence.
+products). It still solves at most `d+1` exponents. A leading constant
+is kept outside the row. Even if every product cancels, the result must
+still include that constant. A partial grouping can emit the constant
+with the untouched terms in a single sum.
+
+For a wide coefficient, a boundary search in the sorted factors can
+count two runs without visiting each copy. A third distinct factor
+requires the ordinary scan. When products land on the same exponent,
+only their coefficients are added at the original width. A zero sum
+clears that exponent without discarding any signed correction. A later
+product may fill it again. Two literal
+coefficients known to cancel can be reused by their exact node identities;
+matching only a few limbs is not enough.
+
+If the proof does not fit, a short scan can factor pairs of products
+with `d-1` identical factors. A product can have only one such run.
+The pass reserves work for one pair per eligible axis before reusing
+an axis. Each term enters at most one pair. The pass rebuilds the sum
+once, preserving unpaired products and the leading constant. This
+partial improvement does not rely on mask equivalence.
 
 An unmatched factor `Z` can take the place of `P` only with an exact
 correction. For a common multiplier `K`, the remainder is `K*(Z-P)` or,
@@ -26944,12 +26958,30 @@ serve another word in the same context, but a different mask still
 requires its own proof. Reusing a shorter source under an existing
 mask does not require the two masks to be complementary.
 
-On a proved dense row with a variable selector, the pass can compare
-the two masked columns with just the selector bit of the assignment
-index flipped. If they agree, it can reuse the shorter source and
-reattach the selector instead of synthesizing both arms again. On the
+With a variable selector the pass can compare the two masked columns
+with just the selector bit of the assignment index flipped. This also
+works for a sparse five- or six-input pair. When the selector is the
+last binding, a direct split of a masked word already has a zero half.
+Otherwise, for a source with fewer top-level operands than remaining
+inputs, the pass tries the source first. Gates spanning multiple blocks
+can benefit in either order. This does not cache a sparse column or
+skip the independence check. If the arms agree after the flip, the
+pass can reuse the shorter source and reattach the selector instead
+of synthesizing both arms again. On the
 negative arm, `~(M | ~S)` may save an inversion. The pass compares that
 alternative with `~M & S` when the larger table is affordable.
+
+For a wide result the verifier can reread both expression trees without
+using the candidate's axes, coefficients or cached columns. It enumerates
+the truth columns of pure bitwise factors over up to six variables. Their
+joint assignment patterns define up to three disjoint nonzero regions.
+Each factor is a sum of the words selecting its regions. The verifier
+expands products in this basis with small integer multiplicities, then
+compares coefficients modulo the original word width. At the sign scale
+only parity matters: mixed products of disjoint words are even, and a
+positive power has its base's parity. Constant terms must match exactly.
+Unsupported trees, insufficient verification space or work, and any
+inconclusive comparison fall back to the ordinary verification path.
 
 When an AND `T` and an XOR `P` use the same odd-sized set of literals,
 `T` implies `P`, so `P & ~T = P ^ T`. The pass checks every operand
