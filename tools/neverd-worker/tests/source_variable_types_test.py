@@ -80,9 +80,14 @@ def run(executable, compiler=None):
            "struct QA_CONTEXT { unsigned int State; unsigned int Length; unsigned int Flags; };"})
         native = {rep: source(owner, rep)["text"] for rep in ("low", "med", "llvm")}
         edits = {}
-        for representation, name in (("c", "v4_0"), ("llvmc", "call0")):
+        for representation in ("c", "llvmc"):
             before = source(owner, representation)
-            request = selected(before, name)
+            # Follow the fixture's one call, not the temporary number assigned
+            # by either C writer. The edit still needs its real variable ID.
+            results = [line.partition("=")[0].strip()
+                       for line in before["text"].splitlines() if " = sub_40008D(" in line]
+            assert len(results) == 1, before["text"]
+            request = selected(before, results[0])
             edits[representation] = request
             for text in ("uint32_t", "double", "struct MISSING_TYPE *"):
                 refused = owner.call("source_type", {**request, "type": text})
