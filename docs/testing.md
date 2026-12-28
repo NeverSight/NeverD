@@ -6072,7 +6072,14 @@ python scripts/build.py build-release --target NeverDAllocatorTests
 ctest --test-dir build-release/unittests/allocator --output-on-failure
 ```
 
-`NeverDMimallocConfigure` checks explicit opt-out and suppression for combined,
+`NeverDMimallocConfigure` checks the real standalone MCP, nested worker,
+web MCP and plugin host link lists, including reconfiguration and the worker-only
+opt-out. Each enabled executable must link the override exactly once. Inspect the
+final link in desktop builds too; an enabled cache option is not proof of linkage.
+`NeverDWorkerAllocator` checks actual SDK session allocations against the
+executable's mimalloc heap. Do not link another allocator into the shared library.
+
+The configuration test also checks explicit opt-out and suppression for combined,
 configuration-specific and LLVM sanitizer settings, plus Windows CRT/toolchain
 rejections, without fetching dependencies. It also checks that upstream THP
 defaults and explicit `MI_ALLOW_THP` selections (`OFF`, `ON`, `FULL` and

@@ -30,8 +30,8 @@ target_link_libraries(neverd-mcp PRIVATE neverd_mcp_protocol neverd_worker_engin
 if(MINGW)
   target_link_options(neverd-mcp PRIVATE -municode)
 endif()
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDWorkerAllocator.cmake")
-neverd_worker_allocator(neverd-mcp)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMimalloc.cmake")
+neverd_link_mimalloc(neverd-mcp)
 set_target_properties(neverd-mcp PROPERTIES
   INSTALL_RPATH "$ORIGIN/../lib;@loader_path/../lib")
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
