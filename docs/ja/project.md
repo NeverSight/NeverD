@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 279936ec1684e1ba8aff9219daa5a14c2742f2cdae93777f5f0bc8fbe6c4d294 -->
+<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 | **ELF**（Linux / Android） | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**（macOS / iOS） | ✓ | ✓ | ✓ | ✓ |
 
-表のすべてのセルが実装済みですが、統合の深さは異なります。詳しくは[アーキテクチャのカバレッジ表](architecture.md#support-and-test-depth)を参照してください。Mach-O i386 は、現在の macOS が過去の i386 実行ファイルをリンクできないため、thin（単一アーキテクチャ）の再配置可能オブジェクトを使います。静的ライブラリ（`.a` または `.lib`）は、`--archive-member` で選んだオブジェクトメンバーを 1 つずつ読み込みます。
+表のすべてのセルが実装済みですが、統合の深さは異なります。詳しくは[アーキテクチャのカバレッジ表](architecture.md#support-and-test-depth)を参照してください。Mach-O i386 は、現在の macOS が過去の i386 実行ファイルをリンクできないため、thin（単一アーキテクチャ）の再配置可能オブジェクトを使います。静的ライブラリ（`.a` または `.lib`）は、`--archive-member` で選んだオブジェクトメンバーを 1 つずつ読み込みます。暗号化されていない PlayStation Vita のプログラムとライブラリ（SELF または ELF）は ARM32 コードとして読み込まれ、インポートするシステム関数には公開されている名前が付きます。
 
 そのほかのターゲットには、それぞれ専用のガイドがあります。
 

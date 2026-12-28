@@ -200,6 +200,13 @@ decodeXAChannel(llvm::StringRef File, const llvm::json::Value &Member);
 llvm::Error inspectRPX(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 extractRPXSection(llvm::StringRef File, const llvm::json::Value &Member);
+/// A PlayStation Vita module: its headers, segments, imports, exports and
+/// relocations, or the headers and segments of an encrypted one; and the bytes
+/// of the segment \p Member names by its index, expanded where the file
+/// compresses them.
+llvm::Error inspectVita(llvm::StringRef File, Report &);
+llvm::Expected<std::vector<uint8_t>>
+extractVitaSegment(llvm::StringRef File, const llvm::json::Value &Member);
 /// The files of an ISO 9660 image or of an Xbox disc image's XDVDFS volume.
 llvm::Error inspectISO9660(llvm::StringRef File, Report &);
 llvm::Error inspectXboxDisc(llvm::StringRef File, Report &);

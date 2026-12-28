@@ -23,6 +23,7 @@
 #include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/RPX/RPXModule.h"
 #include "neverd/loader/Raw/RawLoader.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/object/Limits.h"
@@ -985,6 +986,16 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
       return failure("invalid_selection",
                      "Extract a module's section to inspect it on its own");
     if (auto Issue = inspectRPX(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
+  // A PlayStation Vita module is an ELF file, often inside a signed one,
+  // whose imports, exports and relocations are the console's own.
+  if (InputKind != "elf" && vita::hasVitaHeader(arrayRefFromStringRef(File))) {
+    if (Request.get("member"))
+      return failure("invalid_selection",
+                     "Extract a module's segment to inspect it on its own");
+    if (auto Issue = inspectVita(File, Out))
       return failure("malformed", toString(std::move(Issue)));
     return Out.finish();
   }

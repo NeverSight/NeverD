@@ -8,6 +8,7 @@
   "analysis.xbe-image": "experimental",
   "analysis.psx-executable": "experimental",
   "analysis.wiiu-module": "experimental",
+  "analysis.vita-module": "experimental",
   "analysis.mips-r5900": "experimental",
   "analysis.playstation-disc": "experimental",
   "analysis.pe-hybrid": "experimental",

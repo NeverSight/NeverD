@@ -14,6 +14,7 @@
 #include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/ISO/ISO9660.h"
 #include "neverd/loader/RPX/RPXModule.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/object/Limits.h"
 #include "neverd/object/PEChecksum.h"
@@ -709,6 +710,17 @@ json::Object extractNative(const std::filesystem::path &Path,
       return failure("invalid_selection",
                      "Choose a module's section by its name or its index");
     Expected<std::vector<uint8_t>> Data = extractRPXSection(Image, *Member);
+    if (!Data)
+      return failure("invalid_selection", toString(Data.takeError()));
+    return publishExtracted(toStringRef(*Data),
+                            Request.getString("output").value_or(""), Stop);
+  }
+  if (vita::hasVitaHeader(arrayRefFromStringRef(Image))) {
+    const json::Value *Member = Request.get("member");
+    if (!Member)
+      return failure("invalid_selection",
+                     "Choose a module's segment by its index");
+    Expected<std::vector<uint8_t>> Data = extractVitaSegment(Image, *Member);
     if (!Data)
       return failure("invalid_selection", toString(Data.takeError()));
     return publishExtracted(toStringRef(*Data),

@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 279936ec1684e1ba8aff9219daa5a14c2742f2cdae93777f5f0bc8fbe6c4d294 -->
+<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD es un motor de análisis y descompilación de código nativo y contratos 
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Todas las celdas están implementadas, aunque la profundidad de integración varía; consulta la [matriz de cobertura de la arquitectura](architecture.md#support-and-test-depth). Mach-O i386 usa objetos reubicables thin (de una sola arquitectura) porque el macOS actual no puede enlazar los ejecutables i386 históricos. Una biblioteca estática (`.a` o `.lib`) carga un miembro objeto cada vez, elegido con `--archive-member`.
+Todas las celdas están implementadas, aunque la profundidad de integración varía; consulta la [matriz de cobertura de la arquitectura](architecture.md#support-and-test-depth). Mach-O i386 usa objetos reubicables thin (de una sola arquitectura) porque el macOS actual no puede enlazar los ejecutables i386 históricos. Una biblioteca estática (`.a` o `.lib`) carga un miembro objeto cada vez, elegido con `--archive-member`. Los programas y bibliotecas de PlayStation Vita sin cifrar (SELF o ELF) se cargan como código ARM32, y las funciones del sistema que importan reciben sus nombres publicados.
 
 Los demás objetivos tienen cada uno su propia guía:
 

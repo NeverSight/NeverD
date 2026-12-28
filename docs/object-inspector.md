@@ -130,6 +130,19 @@ neverd objdump program.rpx --table=imports
 neverd objdump program.rpx --member=.rodata --extract -o rodata.bin
 ```
 
+A PlayStation Vita module, a signed file (SELF) or the ELF file on its own,
+gives its headers, what it is signed as and the record that describes it, its
+segments with how the file stores each, the functions and variables that it
+imports and exports by library, named where the public headers name them, and
+its relocations. Of an encrypted module only the headers and the segment
+table can be read, and a diagnostic says so. A segment extracts expanded and
+as the file has it, not relocated, by its index in the segments table:
+
+```sh
+neverd objdump eboot.bin --table=imports
+neverd objdump eboot.bin --member=0 --extract -o code.bin
+```
+
 A PARAM.SFO lists its values as the Parameters table, each key with its
 text, number or bytes. A PlayStation 3, PSP or PS Vita package
 (`\x7FPKG`) gives its header fields and its metadata packets, its content
@@ -295,6 +308,7 @@ enabled. The executable reports availability for its own build.
 | native | psx / ps-x-exe | mipsel | image | — | — | — | — | Program and zero-filled region loaded by neverd decompile |
 | native | esp / esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,esp32-h2 | xtensa,riscv32 | image | — | — | — | — | Checked segments loaded by neverd decompile |
 | native | rpx / rpx,rpl | powerpc | executable,shared | Yes | Yes | — | — | Sections as they expand, imports, exports, symbols and relocations; loaded by neverd decompile |
+| native | vita / self,elf | arm | executable,image | Yes | Yes | — | — | Module record, segments as they expand, imports, exports and relocations; loaded by neverd decompile |
 | native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | container | Yes | Yes | — | — | Files of the volume's tree; the boot file loaded by neverd decompile |
 | native | xbox-disc / xdvdfs | i386 | container | Yes | Yes | — | — | Files of the volume's tree; default.xbe loaded by neverd decompile |
 | native | img4 / img4,im4p,im4m,im4r | — | container | Yes | Yes | — | — | Payload, keybags, manifest and restore info; the payload decoded or as kept, a Mach-O one loaded |

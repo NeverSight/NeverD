@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 279936ec1684e1ba8aff9219daa5a14c2742f2cdae93777f5f0bc8fbe6c4d294 -->
+<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | **ELF**（Linux / Android） | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**（macOS / iOS） | ✓ | ✓ | ✓ | ✓ |
 
-表中每一格都已实现，只是集成深度不同；详见[架构覆盖矩阵](architecture.md#support-and-test-depth)。Mach-O i386 使用单架构（thin）的可重定位对象，因为现代 macOS 已无法链接历史遗留的 i386 可执行文件。静态库（`.a` 或 `.lib`）一次加载一个对象成员，用 `--archive-member` 选择。
+表中每一格都已实现，只是集成深度不同；详见[架构覆盖矩阵](architecture.md#support-and-test-depth)。Mach-O i386 使用单架构（thin）的可重定位对象，因为现代 macOS 已无法链接历史遗留的 i386 可执行文件。静态库（`.a` 或 `.lib`）一次加载一个对象成员，用 `--archive-member` 选择。未加密的 PlayStation Vita 程序和库（SELF 或 ELF）按 ARM32 代码加载，其导入的系统函数使用公开的名称。
 
 其他目标各有独立的指南：
 

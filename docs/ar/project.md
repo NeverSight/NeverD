@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 279936ec1684e1ba8aff9219daa5a14c2742f2cdae93777f5f0bc8fbe6c4d294 -->
+<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
 
 <div align="center" dir="rtl">
 
@@ -58,7 +58,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-كل خلية مُنفَّذة، مع اختلاف عمق التكامل؛ راجع [مصفوفة تغطية المعمارية](architecture.md#support-and-test-depth). يستخدم Mach-O i386 كائنات قابلة لإعادة التموضع أحادية المعمارية (thin) لأن إصدارات macOS الحالية لا تستطيع ربط ملفات i386 التنفيذية القديمة. تُحمَّل المكتبة الثابتة (`.a` أو `.lib`) عضوًا كائنيًا واحدًا في كل مرة، يُختار بـ `--archive-member`.
+كل خلية مُنفَّذة، مع اختلاف عمق التكامل؛ راجع [مصفوفة تغطية المعمارية](architecture.md#support-and-test-depth). يستخدم Mach-O i386 كائنات قابلة لإعادة التموضع أحادية المعمارية (thin) لأن إصدارات macOS الحالية لا تستطيع ربط ملفات i386 التنفيذية القديمة. تُحمَّل المكتبة الثابتة (`.a` أو `.lib`) عضوًا كائنيًا واحدًا في كل مرة، يُختار بـ `--archive-member`. تُحمَّل برامج PlayStation Vita ومكتباتها غير المشفَّرة (SELF أو ELF) كشيفرة ARM32، وتأخذ دوال النظام التي تستوردها أسماءها المنشورة.
 
 لكل من الأهداف الأخرى دليل خاص به:
 

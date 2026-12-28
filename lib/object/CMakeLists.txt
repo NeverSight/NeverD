@@ -12,6 +12,7 @@ add_neverd_component_library(NeverDObjectInspector
   ../loader/ISO/ISOInspector.cpp
   ../loader/MachO/MachOInspector.cpp
   ../loader/RPX/RPXInspector.cpp
+  ../loader/Vita/VitaInspector.cpp
   ../loader/XBE/XboxDiscInspector.cpp
   LINK_COMPONENTS Loader Patch
 )

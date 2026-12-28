@@ -85,6 +85,10 @@ NEVERD_OBJECT_PROFILE("native", "rpx", "rpx,rpl", "powerpc",
                       "executable,shared", true, true, false, false,
                       "Sections as they expand, imports, exports, symbols "
                       "and relocations; loaded by neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "vita", "self,elf", "arm", "executable,image",
+                      true, true, false, false,
+                      "Module record, segments as they expand, imports, "
+                      "exports and relocations; loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("native", "psx-disc", "iso9660,raw-mode1,raw-mode2",
                       "mipsel", "container", true, true, false, false,
                       "Files of the volume's tree; the boot file loaded by "

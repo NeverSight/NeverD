@@ -16307,6 +16307,365 @@
       }
     },
     {
+      "id": "analysis.vita-module",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "PlayStation Vita programs and libraries that are not encrypted, as a signed file (SELF) whose segments are plain or zlib streams or as the ELF file in it: the segments at their addresses with the module's relocations applied, where the module starts and stops, what it exports, and the functions and variables of other modules as imports of their library under the names that the public headers have",
+        "The module's 32-bit ARM and Thumb code, with its routines from the unwind index, the exports and the relocations, under AAPCS32 with floating arguments in the VFP registers",
+        "In the object inspector, the headers, the signature and the module's own record, the segments and how the file stores them, imports, exports and relocations, each segment's expanded bytes, and the headers and segments of an encrypted module"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/object-inspector.md"
+      ],
+      "limitations": [
+        "An encrypted module, code for the console's security processor, a library of stubs and a module of the first development tools do not load, and the message says why. A package (VPK or PKG) is not opened for its program.",
+        "The packed relocation formats 1 to 9 are tested only against modules that the tests encode themselves: the public tools write format 0.",
+        "A function or a variable without a published name, or with two, is called by its library and number. Imported thread-local variables are not placed, and a function that uses one is left out.",
+        "Rewriting a module is limited to byte patches of segments the file stores plain, and refuses bytes that the system writes as it loads the module."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsWhatTheModuleSays",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.KnowsAModuleByItsHeaderAlone",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsEveryVersionOfTheRecords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsWhereItUsesAnImport",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsEveryFormOfRelocations",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.StoresWhatEachKindOfRelocationAsksFor",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ARelocationItCannotApplyLeavesTheWord",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.MovesAModuleThatStatesNoAddresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsASignedFileAsWhatItHolds",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.RefusesAStreamThatIsNotTheSizeItStates",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.TakesNoMoreMemoryThanTheConsoleHas",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.SaysWhyItCannotReadOne",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.RefusesWhatDoesNotFitTogether",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsOrRefusesWhateverBytesItGets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaNames.FindsASymbolByItsLibraryAndNumber",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.NamesWhatTheModuleImportsAndExports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.PlacesTheVariablesTheModuleImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.AWordForAnImportHasItsAddress",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.APointerToAnOddByteIsNoFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.RelocationsNameTheRoutinesOfAModule",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.OneMisleadingAddressCostsNoRoutine",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.ARelocationItCannotApplyCostsOnlyItsFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.TheFastRouteNamesTheImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.TheFastRouteReadsARelocatedJumpTable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.IdentifyNamesAModuleAndALoadPicksTheLoader",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/VitaModulePipelineTests.cpp",
+          "filter": "VitaPipeline.CallsWhatTheModuleImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/VitaModulePipelineTests.cpp",
+          "filter": "VitaPipeline.DeclaresTheImportsInLLVM",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.AVitaModuleGivesItsTablesAndItsSegments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.ReportsWhateverAVitaModuleHolds",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDBytePatchTests",
+          "source": "unittests/patch/BytePatchTests.cpp",
+          "filter": "BytePatch.RefusesWhatTheSystemWritesInAVitaModule",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.mips-r5900",
       "kind": "analysis",
       "status": "experimental",

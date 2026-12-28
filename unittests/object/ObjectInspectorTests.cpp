@@ -11,6 +11,7 @@
 
 #include "../loader/Img4Fixture.h"
 #include "../loader/RPXModuleFixture.h"
+#include "../loader/VitaModuleFixture.h"
 #include "../sbf/SBFFixtureBuilder.h"
 #include "ObjectInspectorFixture.h"
 #include "gtest/gtest.h"
@@ -1613,6 +1614,163 @@ TEST_F(ObjectInspector, AWiiUModuleGivesItsTablesAndItsExpandedSections) {
                                                {"member", Member},
                                                {"output", path("none.out")}})),
         "invalid_selection");
+}
+
+TEST_F(ObjectInspector, AVitaModuleGivesItsTablesAndItsSegments) {
+  namespace vita = vita_test;
+  using Row = std::tuple<std::string, std::string, std::string>;
+  const auto Rows = [&](StringRef Name, StringRef Table,
+                        json::Object *Summary = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (Summary)
+      if (const auto *S = Report.getObject("summary"))
+        *Summary = *S;
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str(),
+                       O->getString("description").value_or("").str()});
+      }
+    return Out;
+  };
+  const vita::TestModule Module = vita::program();
+  write("module.velf", toStringRef(Module.file()));
+  write("module.self", toStringRef(Module.signedFile()));
+  write("packed.self", toStringRef(Module.signedFile(/*IsCompressed=*/true)));
+  write("locked.self", toStringRef(Module.signedFile(/*IsCompressed=*/false,
+                                                     /*IsEncrypted=*/true)));
+  // The ELF file says the same on its own and inside a signed one.
+  for (const char *Name : {"module.velf", "module.self", "packed.self"}) {
+    SCOPED_TRACE(Name);
+    json::Object Summary;
+    EXPECT_EQ(Rows(Name, "imports", &Summary),
+              (std::vector<Row>{
+                  {"sceClibPrintf", "0x81000058",
+                   "Function of SceLibKernel. Number: 0xfa26bc62"},
+                  {"SceLibKernel_0000ABBA", "0x81000068",
+                   "Function of SceLibKernel. Number: 0xabba"},
+                  {"SceKernelStackChkGuard", "",
+                   "Variable of SceLibKernel. Number: 0x4458bcf3. Relocated "
+                   "uses: 2"},
+              }));
+    EXPECT_EQ(Summary.getString("format"), "vita");
+    EXPECT_EQ(Summary.getString("profile"),
+              StringRef(Name).ends_with(".velf") ? "elf" : "self");
+    EXPECT_EQ(Summary.getString("entry_va"), "0x81000000");
+    const std::vector<Row> Exports = Rows(Name, "exports");
+    ASSERT_EQ(Exports.size(), 5u);
+    EXPECT_EQ(Exports[0],
+              Row("module_start", "0x81000000",
+                  "Function the system asks for. Number: 0x935cd196"));
+    EXPECT_EQ(Exports[3], Row("sample_000000A5", "0x81000030",
+                              "Function of sample. Number: 0xa5"));
+    const std::vector<Row> Headers = Rows(Name, "headers");
+    for (const Row &Wanted :
+         {Row("e_type", "0xfe04", "Object file type"),
+          Row("name", "sample", "Name of the module"),
+          Row("version", "1.2", "Version of the module"),
+          Row("stop", "0x81000028", "Where it stops, in Thumb code"),
+          Row("unwind_index", "0x28",
+              "Bytes of the index of how to unwind its functions")})
+      EXPECT_TRUE(is_contained(Headers, Wanted)) << std::get<0>(Wanted);
+    const std::vector<Row> Relocations = Rows(Name, "relocations");
+    ASSERT_FALSE(Relocations.empty());
+    EXPECT_EQ(Relocations.front(), Row("R_ARM_THM_MOVW_ABS_NC", "0x81000004",
+                                       "Address changed. Target: 0x81000044"));
+    std::vector<std::string> Segments;
+    for (const Row &R : Rows(Name, "segments"))
+      Segments.push_back(std::get<0>(R));
+    EXPECT_EQ(Segments,
+              (std::vector<std::string>{"PT_LOAD", "PT_LOAD",
+                                        "Zero-filled tail", "PT_SCE_RELA"}));
+    // A segment extracts as the module has it, expanded.
+    const std::string Output = path("data.out");
+    const auto Done = query(Name, json::Object{{"action", "extract"},
+                                               {"member", int64_t(1)},
+                                               {"output", Output}});
+    ASSERT_EQ(Done.getString("status"), "ok");
+    {
+      auto Written = MemoryBuffer::getFile(Output);
+      ASSERT_TRUE(Written);
+      EXPECT_EQ((*Written)->getBuffer(), toStringRef(Module.Segments[1].Data));
+    }
+    ASSERT_FALSE(sys::fs::remove(Output));
+    for (json::Value Member : {json::Value(".text"), json::Value(int64_t(3)),
+                               json::Value(int64_t(-1))})
+      EXPECT_EQ(code(query(Name, json::Object{{"action", "extract"},
+                                              {"member", Member},
+                                              {"output", path("none.out")}})),
+                "invalid_selection");
+  }
+  // The generic reader still shows the file as any other ELF file.
+  const auto Generic =
+      query("module.velf",
+            json::Object{{"table", "segments"}, {"input_kind", "elf"}});
+  EXPECT_EQ(Generic.getString("status"), "ok");
+  EXPECT_NE(Generic.getObject("summary")->getString("format"), "vita");
+
+  // An encrypted one has its headers in plain, and nothing else.
+  const auto Locked = query("locked.self", json::Object{{"table", "segments"}});
+  ASSERT_EQ(Locked.getString("status"), "ok");
+  ASSERT_FALSE(Locked.getArray("rows")->empty());
+  EXPECT_EQ(Locked.getArray("rows")->front().getAsObject()->getString("status"),
+            "encrypted");
+  ASSERT_EQ(Locked.getArray("diagnostics")->size(), 1u);
+  EXPECT_EQ(
+      Locked.getArray("diagnostics")->front().getAsObject()->getString("code"),
+      "vita.unreadable");
+  EXPECT_FALSE(Rows("locked.self", "headers").empty());
+  EXPECT_TRUE(Rows("locked.self", "imports").empty());
+  EXPECT_EQ(
+      code(query("locked.self", json::Object{{"action", "extract"},
+                                             {"member", int64_t(0)},
+                                             {"output", path("none.out")}})),
+      "invalid_selection");
+}
+
+TEST_F(ObjectInspector, ReportsWhateverAVitaModuleHolds) {
+  namespace vita = vita_test;
+  vita::TestModule M = vita::program();
+  // A name that is no text, of the module and of a library.
+  M.Name = "\xff\xfe";
+  M.Imports.front().Name = "\xfd";
+  const std::vector<vita::Bytes> Seeds = {M.file(), M.signedFile(),
+                                          M.signedFile(/*IsCompressed=*/true)};
+  // The headers that make it a module stay as they are.
+  constexpr size_t kKeptBytes = 0x14;
+  constexpr const char *Tables[] = {"headers", "segments", "imports", "exports",
+                                    "relocations"};
+  write("odd.self", toStringRef(Seeds.back()));
+  for (const char *Table : Tables)
+    EXPECT_EQ(
+        query("odd.self", json::Object{{"table", Table}}).getString("status"),
+        "ok")
+        << Table;
+  // Bytes anyone can write give a report or a reason, on every table.
+  std::mt19937 Random(20261227);
+  size_t Read = 0, Refused = 0;
+  for (unsigned Round = 0; Round < 300; ++Round) {
+    vita::Bytes Changed = Seeds[Round % Seeds.size()];
+    for (unsigned N = Random() % 6 + 1; N; --N)
+      Changed[kKeptBytes + Random() % (Changed.size() - kKeptBytes)] =
+          static_cast<uint8_t>(Random());
+    write("changed.self", toStringRef(Changed));
+    for (const char *Table : Tables) {
+      const auto Report = query("changed.self", json::Object{{"table", Table}});
+      if (Report.getString("status") == "ok") {
+        ++Read;
+        EXPECT_NE(Report.getArray("rows"), nullptr);
+      } else {
+        ++Refused;
+        EXPECT_EQ(code(Report), "malformed") << Round << ' ' << Table;
+      }
+    }
+  }
+  EXPECT_GT(Read, 0u);
+  EXPECT_GT(Refused, 0u);
 }
 
 TEST_F(ObjectInspector, ReportsWhateverAWiiUModuleHolds) {

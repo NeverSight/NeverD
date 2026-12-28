@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 279936ec1684e1ba8aff9219daa5a14c2742f2cdae93777f5f0bc8fbe6c4d294 -->
+<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD ist eine Analyse- und Dekompilierungs-Engine für nativen Code und Smart 
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Jede Zelle ist implementiert, auch wenn die Integrationstiefe variiert; siehe die [Abdeckungsmatrix der Architektur](architecture.md#support-and-test-depth). Mach-O i386 verwendet Thin-Objektdateien (eine Architektur), weil aktuelles macOS ältere i386-Programme nicht mehr linken kann. Eine statische Bibliothek (`.a` oder `.lib`) wird ein Objektmitglied nach dem anderen geladen; `--archive-member` wählt es aus.
+Jede Zelle ist implementiert, auch wenn die Integrationstiefe variiert; siehe die [Abdeckungsmatrix der Architektur](architecture.md#support-and-test-depth). Mach-O i386 verwendet Thin-Objektdateien (eine Architektur), weil aktuelles macOS ältere i386-Programme nicht mehr linken kann. Eine statische Bibliothek (`.a` oder `.lib`) wird ein Objektmitglied nach dem anderen geladen; `--archive-member` wählt es aus. Nicht verschlüsselte Programme und Bibliotheken der PlayStation Vita (SELF oder ELF) werden als ARM32-Code geladen; die importierten Systemfunktionen erhalten ihre veröffentlichten Namen.
 
 Die übrigen Ziele haben jeweils eine eigene Anleitung:
 
