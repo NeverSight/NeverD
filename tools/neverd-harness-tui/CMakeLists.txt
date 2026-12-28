@@ -38,7 +38,7 @@ qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp Term
   "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp")
-neverd_link_mimalloc(neverd-harness-tui)
+neverd_link_mimalloc(neverd-harness-tui COMPONENT NeverDDesktop)
 set_target_properties(neverd-harness-tui PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
 target_compile_features(neverd-harness-tui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../../include"

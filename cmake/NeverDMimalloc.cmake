@@ -43,18 +43,17 @@ function(neverd_link_mimalloc target)
     else()
       target_link_options(${target} PRIVATE /INCLUDE:mi_version)
     endif()
+    set(_runtime_files "$<TARGET_FILE:mimalloc>"
+      "$<TARGET_PROPERTY:mimalloc,NEVERD_REDIRECT_DLL>")
     add_custom_command(TARGET ${target} POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:mimalloc>"
-        "$<TARGET_PROPERTY:mimalloc,NEVERD_REDIRECT_DLL>"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_runtime_files}
         "$<TARGET_FILE_DIR:${target}>"
       VERBATIM)
     get_property(_installed GLOBAL PROPERTY NEVERD_MIMALLOC_RUNTIME_INSTALL)
     if(NOT _installed)
       # Register only when an owned executable uses the allocator. SDK-only
       # builds must not try to install an unbuilt, excluded mimalloc target.
-      install(FILES "$<TARGET_FILE:mimalloc>"
-        "$<TARGET_PROPERTY:mimalloc,NEVERD_REDIRECT_DLL>" DESTINATION bin)
+      install(FILES ${_runtime_files} DESTINATION bin)
       set_property(GLOBAL PROPERTY NEVERD_MIMALLOC_RUNTIME_INSTALL ON)
     endif()
   else()
@@ -63,6 +62,22 @@ function(neverd_link_mimalloc target)
     target_link_libraries(${target} PRIVATE mimalloc-obj)
   endif()
   get_property(_notices GLOBAL PROPERTY NEVERD_FORK_NOTICES_neverd_mimalloc)
+  # A component-only install skips the default install rules. Register the
+  # runtime once with the hosts, even when no GUI packaging module is loaded.
+  cmake_parse_arguments(ARG "" "COMPONENT" "" ${ARGN})
+  if(ARG_COMPONENT)
+    set(_key "NEVERD_MIMALLOC_INSTALL_${ARG_COMPONENT}")
+    get_property(_registered GLOBAL PROPERTY "${_key}")
+    if(NOT _registered)
+      install(DIRECTORY "${_notices}/" DESTINATION share/neverd/licenses/mimalloc
+        COMPONENT ${ARG_COMPONENT} EXCLUDE_FROM_ALL)
+      if(WIN32)
+        install(FILES ${_runtime_files} DESTINATION bin
+          COMPONENT ${ARG_COMPONENT} EXCLUDE_FROM_ALL)
+      endif()
+      set_property(GLOBAL PROPERTY "${_key}" ON)
+    endif()
+  endif()
   # Executables in the shared runtime directory take the notices from one
   # target: a copy after each link raced with the others' copies into the
   # same directory when they linked in parallel ("Error copying directory").

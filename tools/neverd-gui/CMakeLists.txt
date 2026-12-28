@@ -151,7 +151,7 @@ qt_add_resources(neverd_gui_app "brand_assets" PREFIX /neverd
         "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-light.svg")
 
 qt_add_executable(neverd-gui WIN32 MACOSX_BUNDLE main.cpp)
-neverd_link_mimalloc(neverd-gui)
+neverd_link_mimalloc(neverd-gui COMPONENT NeverDDesktop)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   set_target_properties(neverd-gui PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "neverd-gui"
     MACOSX_BUNDLE_GUI_IDENTIFIER "dev.neversight.neverd")

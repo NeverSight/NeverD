@@ -4,16 +4,6 @@ if(NOT NEVERD_BUNDLE_DESKTOP_RUNTIME OR (APPLE AND NOT CMAKE_SYSTEM_NAME STREQUA
   return()
 endif()
 include(GNUInstallDirs)
-if(NEVERD_MIMALLOC_ENABLED)
-  # A component-only desktop install skips the default allocator install.
-  get_property(_allocator_notices GLOBAL PROPERTY NEVERD_FORK_NOTICES_neverd_mimalloc)
-  install(DIRECTORY "${_allocator_notices}/" DESTINATION share/neverd/licenses/mimalloc
-    COMPONENT NeverDDesktop EXCLUDE_FROM_ALL)
-  if(WIN32)
-    install(FILES "$<TARGET_FILE:mimalloc>" "$<TARGET_PROPERTY:mimalloc,NEVERD_REDIRECT_DLL>"
-      DESTINATION bin COMPONENT NeverDDesktop EXCLUDE_FROM_ALL)
-  endif()
-endif()
 include("${CMAKE_CURRENT_LIST_DIR}/NeverDCommandAliases.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NeverDCliSkill.cmake")
 option(NEVERD_BUNDLE_MACOS_SIGNATURES

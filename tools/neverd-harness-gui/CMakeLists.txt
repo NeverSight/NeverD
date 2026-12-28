@@ -40,7 +40,7 @@ set(harness_client_sources
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
   main.cpp app/HarnessUpdate.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
   platform/HarnessWindowFrame.cpp ${harness_client_sources} ${harness_editor_sources})
-neverd_link_mimalloc(neverd-harness-gui)
+neverd_link_mimalloc(neverd-harness-gui COMPONENT NeverDDesktop)
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_DOCUMENT_SOURCES "${harness_document_sources}")
 target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
