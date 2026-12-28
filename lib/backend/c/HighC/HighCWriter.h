@@ -1088,7 +1088,7 @@ public:
                           NdAccessClass Class = NdAccessClass::Unknown) const;
   /// The function type of the typed member an indirect call's \p Callee
   /// loads its target from (indirectCalleeStr prints it as the member), or
-  /// null.
+  /// null, also where the call's arguments are not its parameters in turn.
   TypeRef typedSlotFunction(const HighExpr &Callee) const;
   /// Whether \p Addr is a member of a record the unit defines from the
   /// program's local types (RecordDefinitions).

@@ -6123,6 +6123,10 @@ add_neverd_unittest(NeverDHighCFrameStorageTests
   core/HighCFrameStorageTests.cpp
   core/HighCResultNamesTests.cpp
   LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDCMemberCallTests
+  core/CMemberCallTests.cpp
+  LINK_COMPONENTS BackendC
+  LINK_LIBS LLVMAsmParser)
 
 add_neverd_unittest(NeverDCOFFOrdinalImportTests
   format/COFFOrdinalImportTests.cpp

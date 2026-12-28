@@ -14,6 +14,7 @@
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
 #include "../CFloatConstant.h"
+#include "../CMemberCall.h"
 #include "../COFFSEHTransfer.h"
 #include "../OriginalImageSlotNotes.h"
 #include "../UnalignedMemory.h"
@@ -3825,14 +3826,20 @@ LLVMCWriter::typedSlotParamCount(const llvm::CallBase &Call) const {
   if (!SlotLI)
     return std::nullopt;
   const std::optional<TypedAccess> Member = typedLoadAccess(*SlotLI);
-  // A member of a variadic function type is no function type here
-  // (LocalTypesDebugContext), so its calls keep every argument.
   if (!Member || !Member->Type || Member->Type->Kind != NdTypeKind::Ptr ||
       !Member->Type->Pointee ||
       Member->Type->Pointee->Kind != NdTypeKind::Func ||
       Member->Type->Pointee->ParamTypes.empty())
     return std::nullopt;
-  return static_cast<unsigned>(Member->Type->Pointee->ParamTypes.size());
+  const NdType &Function = *Member->Type->Pointee;
+  const uint16_t RegisterBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
+  llvm::SmallVector<bool, 8> Floating;
+  for (const llvm::Use &Argument : Call.args())
+    Floating.push_back(!Argument->getType()->isIntOrPtrTy());
+  if (Function.FunctionVariadic ||
+      !passesParametersInTurn(Function, RegisterBytes, Floating))
+    return std::nullopt;
+  return static_cast<unsigned>(Function.ParamTypes.size());
 }
 
 void LLVMCWriter::markIndirectCalleeChains(llvm::Function &Fn) {

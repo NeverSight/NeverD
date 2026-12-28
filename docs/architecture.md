@@ -24606,6 +24606,16 @@ where each of them prints it, which is settled after the reads are
 (`markComposedPrints`), so the walk goes on behind every expression that may end
 that way (`mayPrintComposed`).
 
+A call through a record's member that points to a function passes as many
+arguments as the member's type has parameters: a word the caller pushed to make
+room on the stack is none. Both C views ask `passesParametersInTurn` first
+whether the type counts them. It does not where a parameter is a record, which
+travels in several registers or on the stack, or a number wider than a register,
+or where a result in memory has its address passed first. LLVM C, whose
+arguments tell a floating register from an integer one, also has it count the
+two: a register of the other kind that the caller left set may stand among the
+first arguments. The call then keeps all it passes, as a variadic one does.
+
 ## Cross-architecture translation contract
 
 `support/LLVMCodegenTargets.def` owns the LLVM backends NeverD links for

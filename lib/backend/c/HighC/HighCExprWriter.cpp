@@ -16,6 +16,7 @@
 #include "../CExceptionSupport.h"
 #include "../CFrameMemory.h"
 #include "../CLogicalCondition.h"
+#include "../CMemberCall.h"
 #include "../COFFArm64Break.h"
 #include "../COFFSEHTransfer.h"
 #include "../CRecordCall.h"
@@ -8877,7 +8878,7 @@ TypeRef HighCWriter::typedMemberType(const HighExpr &Addr, uint16_t AccessSize,
 }
 
 TypeRef HighCWriter::typedSlotFunction(const HighExpr &Callee) const {
-  const unsigned PtrSize = getTargetRegInfo(Opts.TheArch).PointerSize;
+  const uint16_t PtrSize = getTargetRegInfo(Opts.TheArch).PointerSize;
   const HighExpr *Slot = peelIntegerViewOps(&Callee);
   if (!Slot || Slot->Kind != ExprKind::Load || Slot->Operands.empty() ||
       !Slot->Operands[0])
@@ -8889,7 +8890,8 @@ TypeRef HighCWriter::typedSlotFunction(const HighExpr &Callee) const {
   if (!Member || Member->Kind != NdTypeKind::Ptr || !Member->Pointee ||
       Member->Pointee->Kind != NdTypeKind::Func)
     return nullptr;
-  return Member->Pointee;
+  return passesParametersInTurn(*Member->Pointee, PtrSize) ? Member->Pointee
+                                                           : nullptr;
 }
 
 void HighCWriter::collectEntryVectorSpills(const HighFunc &Func) {
