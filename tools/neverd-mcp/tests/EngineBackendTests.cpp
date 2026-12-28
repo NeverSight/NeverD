@@ -33,6 +33,11 @@ MCP_TEST(FileSessionDoesNotAnalyzeWhileIdle) {
   expectQuiescent(Session);
   auto Metadata = Session.query("metadata", Json::object(), std::nullopt);
   require(Metadata["status"] == "ok", Metadata.dump());
+  auto Sample = Session.sampleFunctions({{"limit", 1}}, std::nullopt);
+  require(Metadata["payload"]["function_inventory"] == "initial" &&
+              Sample["payload"]["function_inventory"] == "initial" &&
+              Sample["payload"]["total"] == 0,
+          "a sample must not run the detector: " + Sample.dump());
   expectQuiescent(Session);
 }
 
@@ -44,6 +49,10 @@ MCP_TEST(FirstFunctionPageIncludesDiscoveredEntriesWithoutAnIdleStep) {
   require(Page["status"] == "ok" && Page["payload"]["total"] == 1 &&
               Page["payload"]["items"][0]["address"] == "0x401000",
           Page.dump());
+  auto Sample = Session.sampleFunctions({{"limit", 1}}, std::nullopt);
+  require(Sample["payload"]["function_inventory"] == "discovered" &&
+              Sample["payload"]["total"] == 1,
+          Sample.dump());
   auto Source =
       Session.query("decompile", {{"address", "0x401000"}}, std::nullopt);
   require(Source["status"] == "ok", Source.dump());

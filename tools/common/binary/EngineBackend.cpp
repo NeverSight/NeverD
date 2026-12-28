@@ -34,17 +34,17 @@ bool EngineBackend::offers(const std::string &Operation) const {
 
 Json EngineBackend::query(const std::string &Operation, const Json &Payload,
                           const std::optional<std::string> &ExpectedRevision) {
-  return execute(Operation, Payload, ExpectedRevision, false);
+  return execute(Operation, Payload, ExpectedRevision, Read::Query);
 }
 
 Json EngineBackend::decompileText(const Json &Payload,
                                   const std::optional<std::string> &Revision) {
-  return execute("decompile", Payload, Revision, true);
+  return execute("decompile", Payload, Revision, Read::TextPage);
 }
 
 Json EngineBackend::execute(const std::string &Operation, const Json &Payload,
                             const std::optional<std::string> &ExpectedRevision,
-                            bool TextPage) {
+                            Read Kind) {
   // The worker's response, as its executor builds one.
   Json Response{
       {"protocol_major", 1}, {"type", "response"}, {"operation", Operation}};
@@ -70,7 +70,7 @@ Json EngineBackend::execute(const std::string &Operation, const Json &Payload,
       // entries even if the first request arrives immediately after opening.
       // Reference reads already discover in Listing. Queries about raw bytes
       // or standalone expressions have no reason to walk the binary.
-      if (OwnedEngine &&
+      if (OwnedEngine && Kind != Read::FunctionSample &&
           (Operation == "functions" || Operation == "resolve" ||
            Operation == "disasm" || Operation == "decompile" ||
            Operation == "cfg" || Operation == "call_paths" ||
@@ -81,7 +81,7 @@ Json EngineBackend::execute(const std::string &Operation, const Json &Payload,
       auto Reply = Engine->executeResponse(Operation, Payload);
       if (!Reply.encoded)
         Response["payload"] = std::move(Reply.value);
-      else if (TextPage)
+      else if (Kind == Read::TextPage)
         // The worker already serialized the named view. Don't rebuild row
         // and navigation tables just to print the page's text and header.
         Response["payload"] = transport::projectGeneratedObject(
@@ -90,6 +90,9 @@ Json EngineBackend::execute(const std::string &Operation, const Json &Payload,
       else
         Response["payload"] = transport::parseJson(Reply.encoded->text(),
                                                    worker::MaxBackendBytes);
+      if (OwnedEngine &&
+          (Operation == "metadata" || Kind == Read::FunctionSample))
+        Response["payload"]["function_inventory"] = Engine->functionInventory();
     }
     Response["status"] = "ok";
   } catch (const transport::Error &Failure) {

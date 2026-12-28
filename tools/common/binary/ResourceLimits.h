@@ -25,6 +25,10 @@ inline constexpr std::size_t kFileAnalysisCacheBytes = 64u << 20;
 /// Parsed views include the source prelude and navigation metadata. A
 /// smaller window can evict an entire batch before its second pass.
 inline constexpr std::size_t kFileNamedViewBytes = 128u << 20;
+/// Leave room for the loaded image and live work. Divide one eighth of
+/// visible cgroup headroom across three analysis caches and the view cache.
+inline constexpr std::size_t kFileCacheMemoryShare = 8;
+inline constexpr std::size_t kFileAnalysisCacheCount = 3;
 
 // Interactive analysis shares a serial worker with navigation. Restrict the
 // SDK's work budgets here; callers can lower them, never request exhaustive

@@ -43,6 +43,8 @@ inline constexpr int kMainSizeLimit = 32769;
 
 // tools/neverd-mcp/Stdio.cpp
 inline constexpr int kStdioIdleGracePeriodMilliseconds = 150;
+/// Return free pages once per quiet period, independently of engine retirement.
+inline constexpr int kStdioIdlePurgeMilliseconds = 1000;
 inline constexpr int kStdioServeMilliseconds = 10;
 
 } // namespace neverd::limits::mcp
