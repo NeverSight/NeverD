@@ -70,6 +70,15 @@ struct Fixture {
 
   ExprPtr parameter() const { return variable(0, MedVar::Param, Pointer); }
 
+  ExprPtr select(ExprPtr Left, ExprPtr Right) const {
+    auto Choice = std::make_shared<HighExpr>();
+    Choice->Kind = ExprKind::BinOp;
+    Choice->Op = NdOp::SELECT;
+    Choice->Type = Integer;
+    Choice->Operands = {variable(2, MedVar::Param), Left, Right};
+    return Choice;
+  }
+
   ExprPtr slot(unsigned Distance = 16) const {
     const auto &TRI = getTargetRegInfo(Architecture);
     const auto AddressBytes = TRI.addressRegisterBytes();
@@ -438,6 +447,88 @@ TEST(HighPointerTypeInference, JoinedReceiverFieldsKeepBothObjectIdentities) {
              " b.value != (choose ? 22 : 42)) return 1; } return 0; }\n",
       {"-Werror=int-conversion", "-Werror=incompatible-pointer-types",
        "-Werror=pointer-integer-compare"});
+}
+
+TEST(HighPointerTypeInference, SelectRequiresMatchingTypesAndDisplacements) {
+  for (Arch Architecture : PointerArchitectures) {
+    SCOPED_TRACE(getArchName(Architecture));
+    Fixture F(Architecture);
+    F.Function.Params.push_back({"arg1", F.Pointer});
+    F.Function.Params.push_back({"choose", F.Integer});
+    const auto Other = F.variable(1, MedVar::Param, F.Pointer);
+    const auto Left = HighExpr::makeBinop(NdOp::INT_ADD, F.parameter(),
+                                          HighExpr::makeConst(8, F.Bytes));
+    const auto Right = HighExpr::makeBinop(NdOp::INT_ADD, Other,
+                                           HighExpr::makeConst(8, F.Bytes));
+    const auto Choice = F.select(Left, Right);
+    F.Function.Body = {F.assign(1, Choice), F.returning(F.variable(1))};
+    const auto Key = highSourceLocalIdentity(F.variable(1)->Var);
+    HighPointerUseLocations Uses;
+    auto Check = [&](bool Match) {
+      const auto Locations =
+          inferHighPointerLocations(F.Function, Architecture, {}, {}, &Uses);
+      ASSERT_EQ(Locations.count(Key), Match);
+      ASSERT_EQ(Uses.count(Choice.get()), Match);
+      if (Match) {
+        EXPECT_EQ(Locations.at(Key).Type, F.Pointer);
+        EXPECT_EQ(Uses.at(Choice.get()).ByteOffset, 8);
+      }
+      // An interior address cannot type a local as a whole record pointer.
+      EXPECT_FALSE(F.run());
+    };
+    Check(true);
+    Choice->Operands[2] = Other;
+    Check(false);
+    Choice->Operands[2] = HighExpr::makeBitCast(Right, NdType::makeInt(2));
+    Check(false);
+    Choice->Operands[2] = Right;
+    auto Different = NdType::makePtr(NdType::makeNamedRecord("Other", 16));
+    Different->Size = F.Bytes;
+    F.Function.Params[1].Type = Different;
+    Check(false);
+    F.Function.Params[1].Type = F.Pointer;
+    Choice->Type = Different;
+    Check(false);
+  }
+}
+
+TEST(HighPointerTypeInference, SelectNeedsTheExactCallAndUnclobberedSpill) {
+  Fixture F;
+  F.Function.Params.push_back({"arg1", F.Integer});
+  F.Function.Params.push_back({"choose", F.Integer});
+  auto Call = HighExpr::makeCall("produce", 0x1000, {});
+  Call->Type = F.Integer;
+  auto Choice = F.select(Call, HighExpr::makeLoad(F.slot(), F.Integer));
+  F.Function.Body = {F.store(F.slot(), F.parameter()), F.assign(1, Choice),
+                     F.returning(F.variable(1))};
+  const HighPointerTypeOrigins Origins{{Call.get(), F.Pointer}};
+  auto Inferred = [&]() {
+    return inferHighPointerTypes(F.Function, F.Architecture, {}, Origins)
+        .count(highSourceLocalIdentity(F.variable(1)->Var));
+  };
+  EXPECT_TRUE(Inferred());
+  Choice->Operands[1] = std::make_shared<HighExpr>(*Call);
+  EXPECT_FALSE(Inferred());
+  Choice->Operands[1] = Call;
+  Call->Operands = {F.slot()};
+  EXPECT_FALSE(Inferred());
+}
+
+TEST(HighPointerTypeInference, SharedSelectIsRecheckedAfterLocalReuse) {
+  Fixture F;
+  F.Function.Params.push_back({"arg1", F.Pointer});
+  F.Function.Params.push_back({"choose", F.Integer});
+  auto Choice = F.select(F.parameter(), F.variable(1));
+  F.Function.Body = {F.assign(1, F.variable(1, MedVar::Param, F.Pointer)),
+                     F.assign(2, Choice),
+                     F.assign(1, HighExpr::makeConst(0, F.Bytes)),
+                     F.assign(3, Choice), F.returning()};
+  HighPointerUseLocations Uses;
+  const auto Locations =
+      inferHighPointerLocations(F.Function, F.Architecture, {}, {}, &Uses);
+  EXPECT_TRUE(Locations.count(highSourceLocalIdentity(F.variable(2)->Var)));
+  EXPECT_FALSE(Locations.count(highSourceLocalIdentity(F.variable(3)->Var)));
+  EXPECT_FALSE(Uses.count(Choice.get()));
 }
 
 TEST(HighPointerTypeInference, KnownNonprivateWritesKeepDisjointPrivateFacts) {

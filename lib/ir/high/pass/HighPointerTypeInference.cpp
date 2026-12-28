@@ -86,6 +86,9 @@ class PointerTypes {
   HighPointerUseLocations *Uses;
   HighPointerUseLocations UseCandidates;
   std::set<const HighExpr *> RejectedUses;
+  // A SELECT can share either arm with other choices in the same expression
+  // DAG. Its proof depends on the incoming locals and private frame cells.
+  std::map<const HighExpr *, std::optional<HighPointerLocation>> Choices;
 
   bool spend(size_t Count = 1) {
     if (Count > Budget) {
@@ -253,6 +256,22 @@ class PointerTypes {
                  ? Held
                  : std::nullopt;
     }
+    if (E.Kind == ExprKind::BinOp && E.Op == NdOp::SELECT &&
+        E.Operands.size() == 3 && E.Operands[0]) {
+      auto [It, Fresh] = Choices.try_emplace(&E);
+      if (!Fresh)
+        return It->second;
+      // As at a control-flow join, both values must carry the same record
+      // type and displacement. They need not designate the same object.
+      const auto Left = pointer(E.Operands[1], State, Depth + 1);
+      if (!Left || (E.Type->Kind == NdTypeKind::Ptr &&
+                    (Left->ByteOffset || !sameType(Left->Type, E.Type))))
+        return std::nullopt;
+      const auto Right = pointer(E.Operands[2], State, Depth + 1);
+      if (Right && sameLocation(*Left, *Right))
+        It->second = Left;
+      return It->second;
+    }
     // Retain the byte displacement independently of the source pointer type.
     // Consumers must subtract it before treating the carrier as a record base.
     if (E.Kind == ExprKind::BinOp && E.Operands.size() == 2 &&
@@ -373,6 +392,7 @@ class PointerTypes {
 
   TypeState transfer(const HighSourceFlowNode &Node, const NodeEffects &Effects,
                      TypeState State, bool Observe = false) {
+    Choices.clear();
     if (!spend(State.size() + Effects.Expressions.size() + 1))
       return {};
     if (Effects.ClobbersMemory)

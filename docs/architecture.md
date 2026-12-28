@@ -28463,6 +28463,9 @@ Wider accesses retain their original byte width even when their starting
 address can be named as a record member.
 Checked local Y assertions also seed this analysis. A non-record override
 suppresses the older inferred record type without changing the machine carrier.
+A SELECT retains the record type and displacement shared by its two arms.
+Either arm can designate a different object. The result belongs to the
+incoming state at that use, including the current private frame cells.
 
 HighC virtual-call display uses the prepared image name index for Itanium
 vtables. It checks the primary address point, readonly relocated pointer slots,
