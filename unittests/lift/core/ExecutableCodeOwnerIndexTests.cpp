@@ -4,6 +4,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -480,6 +481,53 @@ TEST(ExecutableCodeOwnerIndex,
     EXPECT_EQ(Image.mappedObjectOwnerEnd(Addr), 0x160u);
   }
   EXPECT_TRUE(Image.hasExecutableCodeOwnerAt(0x160, &Index));
+}
+
+// A linked file without mapping symbols says nowhere which bytes among its code
+// are data. Whoever loads some gets what the file holds, save what a relocation
+// may write.
+TEST(ExecutableCodeOwnerIndex, ArmLiteralsNeedNoMappingSymbols) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::ARM;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Segment Text;
+  Text.VA = 0x100;
+  Text.Size = 0x80;
+  Text.Data.resize(0x80);
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Image.Segments.push_back(Text);
+  Image.addSection(".text", Text.VA, Text.Size, Text.Flags);
+  const uint8_t Word[] = {0x78, 0x56, 0x34, 0x12};
+  std::copy(std::begin(Word), std::end(Word),
+            Image.Segments[0].Data.begin() + 0x40);
+
+  const auto Reads = [&](va_t At, uint16_t Size) {
+    indexARMRelocations(Image);
+    return Image.readImmutableARMLiteral(At, Size);
+  };
+  EXPECT_EQ(Reads(0x140, 4), 0x12345678u);
+  EXPECT_EQ(Reads(0x141, 2), 0x3456u);
+  // A relocation writes a word, or in a PE image both moves of an address.
+  for (const auto &[Format, Before] :
+       {std::pair(BinaryFormat::ELF, 4u), std::pair(BinaryFormat::COFF, 8u)}) {
+    Image.Format = Format;
+    for (va_t Field = 0x140 - Before; Field <= 0x144; ++Field) {
+      SCOPED_TRACE(Field);
+      Image.Relocations = {RelocationEntry{.Address = Field}};
+      EXPECT_EQ(Reads(0x140, 4).has_value(),
+                Field == 0x140 - Before || Field == 0x144);
+    }
+    Image.Relocations.clear();
+  }
+  Image.Format = BinaryFormat::ELF;
+  // Its relocations say of an object file what a linker has yet to do.
+  Image.IsRelocatable = true;
+  EXPECT_FALSE(Reads(0x140, 4));
+  Image.IsRelocatable = false;
+  // Nor does a word last that the program may write.
+  Image.Segments[0].Flags = Text.Flags | SegmentFlags::Writable;
+  EXPECT_FALSE(Reads(0x140, 4));
 }
 
 TEST(ExecutableCodeOwnerIndex, FunctionEndsKeepExactRawEntriesAndSmallestEnd) {

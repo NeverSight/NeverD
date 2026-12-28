@@ -15,6 +15,7 @@
 #ifndef NEVERD_LOADER_FUNCTIONDISCOVERY_H
 #define NEVERD_LOADER_FUNCTIONDISCOVERY_H
 
+#include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/LoadProgress.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -225,6 +226,7 @@ void recordRelocatedLiteralTargets(BinaryImage &Img);
 inline void runPostLoadDiscovery(BinaryImage &Img,
                                  [[maybe_unused]] llvm::StringRef DebugTag,
                                  const LoadProgress &Progress = {}) {
+  indexARMRelocations(Img);
   Progress.report("load-discovery", 0, 1, "relocated literals");
   recordRelocatedLiteralTargets(Img);
   // Format-stated entries come before every heuristic scan.

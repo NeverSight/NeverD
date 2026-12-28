@@ -61,6 +61,7 @@
 namespace neverd {
 
 class ExecutableCodeOwnerIndex;
+class RelocationProvenanceIndex;
 struct AArch64LinuxKernelMetadata;
 struct X86LinuxPatchSites;
 namespace macho_loader {
@@ -559,6 +560,10 @@ struct BinaryImage {
   std::shared_ptr<const AArch64LinuxKernelMetadata> AArch64LinuxKernel;
   /// Linked x86 Linux warning and static-branch records in address order.
   std::shared_ptr<const X86LinuxPatchSites> X86LinuxSites;
+  /// Where relocations write in a linked ARM image, once it is loaded
+  /// (indexARMRelocations): its code reads its constants out of literal pools,
+  /// and every such read asks. An image put together by hand has none.
+  std::shared_ptr<const RelocationProvenanceIndex> ARMRelocations;
   /// Present only for Solana SBF ELF inputs.  The dedicated loader owns ELF
   /// parsing; the frontend consumes this typed record and never reparses Raw.
   std::optional<sbf::Metadata> SBF;
@@ -1560,49 +1565,14 @@ struct BinaryImage {
     return Seg && Seg->isReadable() && !isCodeAddress(Addr);
   }
 
-  /// Read a fixed scalar from an immutable AArch32 literal island. With
-  /// sections, mapping symbols must prove its complete extent. A sectionless
-  /// linked ELF retains immutable executable bytes but loses those symbols;
-  /// reading those bytes does not classify them as code or as a literal pool.
+  /// Read a fixed scalar from an immutable AArch32 literal island. Where
+  /// mapping symbols describe the place, they must prove its complete extent.
+  /// A linked image that was stripped, or never had them, retains its
+  /// immutable executable bytes; reading those bytes does not classify them as
+  /// code or as a literal pool.
   /// Relocations remain memory reads because the loader can change their value.
   std::optional<uint64_t> readImmutableARMLiteral(va_t Addr,
-                                                  uint16_t Size) const {
-    if (Arch != neverd::Arch::ARM ||
-        (Size != 1 && Size != 2 && Size != 4 && Size != 8))
-      return std::nullopt;
-    const ARMCodeRegion *Region = armMappingRegionAt(Addr);
-    const Segment *Seg = getSegmentFor(Addr);
-    const bool SectionlessELF = isELF() && !IsRelocatable && Sections.empty();
-    if ((Region ? Region->Kind != ARMCodeRegionKind::Data ||
-                      Size > Region->End - Addr
-                : !SectionlessELF) ||
-        !Seg || !Seg->isReadable() || !Seg->isExecutable() || Seg->isWritable())
-      return std::nullopt;
-    const uint8_t *Bytes = readVA(Addr, Size);
-    if (!Bytes || Addr > InvalidVA - (Size - 1))
-      return std::nullopt;
-    if (isELF() && IsRelocatable && ObjectRelocationWriteBytes) {
-      // An object's certified write footprint names every byte a relocation
-      // writes, so a scalar outside it keeps its bytes even beside a fixup.
-      if (!isUnrelocatedObjectField(Addr, Size))
-        return std::nullopt;
-    } else {
-      // A fixup can begin before this access and overlap it. Conservatively
-      // exclude every possible eight-byte slot touching the scalar.
-      const va_t First = Addr >= 7 ? Addr - 7 : 0;
-      const va_t Last = Addr + Size - 1;
-      for (va_t Byte = First;; ++Byte) {
-        if (hasRelocationProvenanceAt(Byte))
-          return std::nullopt;
-        if (Byte == Last)
-          break;
-      }
-    }
-    uint64_t Value = 0;
-    for (uint16_t I = 0; I < Size; ++I)
-      Value |= static_cast<uint64_t>(Bytes[I]) << (8 * I);
-    return Value;
-  }
+                                                  uint16_t Size) const;
 
   const Section *getSectionByName(llvm::StringRef Name) const {
     for (const auto &Sec : Sections)

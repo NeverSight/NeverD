@@ -15791,9 +15791,10 @@ headers. Missing or malformed dynamic strings are diagnosed without invoking
 LLVM diagnostics that require an original section index. Relocation symbol
 snapshots retain their numeric fields with an absent name, so unavailable names
 cannot erase the symbol values needed to relocate the mapped bytes.
-This contract also works without section headers. In sectionless ARM ELF,
-immutable executable bytes can supply scalar literal reads without classifying
-unreached bytes as instructions; overlapping relocations prevent folding.
+This contract also works without section headers. In a linked ARM image that
+has none, or no mapping symbols, immutable executable bytes can supply scalar
+literal reads without classifying unreached bytes as instructions; overlapping
+relocations prevent folding.
 
 RELRO proof also requires a dynamic loader: a shared object without an independent process entry, or an executable with an interpreter. Bare static executables retain runtime loads. Incomplete final pages are excluded using `maximumELFProtectionPageSize`, the largest supported target base page, never the analysis host’s page. [glibc](https://github.com/bminor/glibc/blob/master/elf/dl-reloc.c), [Arm ABI](https://github.com/ARM-software/abi-aa/blob/main/sysvabi64/sysvabi64.rst).
 
@@ -15951,7 +15952,10 @@ diagnostic gives the missing mode, not the decode failure it causes.
 `BinaryImage::readImmutableARMLiteral` is the shared authority for folding a
 fixed-width read from a `$d` island inside executable storage. Both HighIR and
 LLVM emission require the whole read to stay in the island and reject writable
-or relocated bytes.
+or relocated bytes. A stripped image has no mapping symbols, so there any place
+that no island or code interval covers can hold a literal. An image may keep a
+relocation for every branch, and `indexARMRelocations` notes once where they
+all write, before discovery asks for the first literal.
 
 The CFG builder proves an ARM `PC + literal` sum at the exact ADD output that
 forms it (`add rD, pc, rT`, or the address of `ldr rD, [pc, rT]`), on every

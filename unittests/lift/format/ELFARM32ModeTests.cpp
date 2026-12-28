@@ -4698,6 +4698,82 @@ total:
   }
 }
 
+// A linked file without symbols says nowhere which bytes among its code are
+// data. What the code loads from there is what the file holds, as nothing
+// relocates it: a number, or the distance to a string. A number may be as
+// small as the addresses of an image linked at zero, and is none.
+TEST_F(ELFARM32ModeTest, AStrippedFileKeepsItsLiteralsAmongTheCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("literals", R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+.endm
+.macro routines state, ahead
+routine \state\()_greet
+  push {r4, lr}
+  ldr r0, 1f
+2: add r0, pc, r0
+  bl say
+  adds r0, r0, #1
+  pop {r4, pc}
+.p2align 2
+1: .word .Lgreeting-(2b+\ahead)
+routine \state\()_number
+  ldr r0, 1f
+  bx lr
+.p2align 2
+1: .word 0x12345678
+routine \state\()_field
+  ldr r2, 1f
+  ldr r0, [r0, r2]
+  bx lr
+.p2align 2
+1: .word 0x124
+.endm
+.arm
+routines arm, 8
+.thumb
+routines thumb, 4
+.section .rodata.str1.1,"aMS",%progbits,1
+.Lgreeting:
+  .asciz "hello there"
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->isPotentiallyRelocatableAddress(0x124));
+  const auto Library = tmpFile("literals.so").string();
+  struct Route {
+    std::string Name;
+    std::vector<std::string> Arguments;
+    llvm::StringRef Reads;
+  };
+  for (const Route &R :
+       std::vector<Route>{{"high.c",
+                           {"decompile", "--language=c"},
+                           "return *(int32_t *)(arg0 + 0x124);"},
+                          {"fast.txt",
+                           {"fast-decompile"},
+                           "return *(uint32_t *)(r0 + 0x124);"}}) {
+    SCOPED_TRACE(R.Name);
+    const auto Output = tmpFile(R.Name);
+    std::vector<std::string> All = R.Arguments;
+    All.insert(All.end(), {Library, "-o", Output.string()});
+    const auto Result = exec(ndBin(), All);
+    ASSERT_TRUE(Result.ok()) << Result.err;
+    std::ifstream Input(Output);
+    const std::string Written(std::istreambuf_iterator<char>(Input), {});
+    const llvm::StringRef Text = Written;
+    EXPECT_EQ(Text.count("say(\"hello there\")"), 2u) << Written;
+    EXPECT_EQ(Text.count("return 0x12345678;"), 2u) << Written;
+    EXPECT_EQ(Text.count(R.Reads), 2u) << Written;
+  }
+}
+
 TEST_F(ELFARM32ModeTest, RecoversForwardedArgumentsAcrossModeChains) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM interworking fixture requires cross-target clang";
