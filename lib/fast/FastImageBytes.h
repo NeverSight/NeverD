@@ -17,6 +17,7 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/bit.h"
 
 #include <cstdint>
@@ -46,6 +47,14 @@ std::optional<uint64_t> unrelocatedBytes(const BinaryImage &Image,
                                          va_t At, unsigned Bytes,
                                          bool AmongCode = false,
                                          bool Writable = false);
+
+/// The characters of the string at \p At of \p Image: printable ones up to a
+/// zero, at least four of them, in memory the image never changes. Of a string
+/// far longer than the text quotes, its start. Empty where no string is, and
+/// where code is, unless \p AmongCode says that data may lie there too, as the
+/// read-only data of a firmware image does.
+llvm::StringRef stringAt(const BinaryImage &Image, va_t At,
+                         bool AmongCode = false);
 
 /// The addresses of a linked ELF image, ascending, that one relocation and
 /// no other names, of the kind that starts the slot there at an address of

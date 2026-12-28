@@ -17998,6 +17998,13 @@ taken from the low lane, a function that reads MXCSR itself, a vector
 register saved for the caller left out, checks of alignment the stack at a
 function's start decides, by a call and below an error code, one of an
 operand in memory, and locked changes as wide as they are.
+`FastFixedAddressTests.cpp` covers images no loader moves: Cortex-M firmware,
+whose strings, functions and variables are named while a flag word and the
+registers of a device stay numbers; a RISC-V program at 0x10000, where a line
+number and a place inside a string are no addresses; and an x86-64 one at
+0x400000, where the address of a page is one only if memory is reached
+through it, and where every number stays one once a loader may move the
+image.
 `FastSystemInstructionTests.cpp` covers instructions that give several
 registers: a counter in two halves as one number, whole and by half, a
 third result kept apart from it, and four results by the name of each

@@ -11,6 +11,7 @@
 
 #include "FastPrint.h"
 
+#include "FastFixedAddresses.h"
 #include "FastImageBytes.h"
 
 #include "neverd/Limits.h"
@@ -515,7 +516,7 @@ bool FunctionPrinter::isCheapOperation(Value V, bool Slots) const {
 
 void FunctionPrinter::address(uint64_t Address, bool Whole) {
   // A function's address is the address C takes of it.
-  if (const std::string *Function = Names.functionAt(Address)) {
+  if (const std::string *Function = Names.pointedFunction(Image, Address)) {
     Out->push_back('&');
     Out->append(*Function);
     return;
@@ -546,29 +547,14 @@ const std::string &FunctionPrinter::quoted(uint64_t Address) {
   std::string &Text = Known->second;
   if (!New)
     return Text;
-  // Read-only data may share a segment with code, as it does where the
-  // linker keeps .rodata beside .text: its section says it holds no code.
-  const Segment *Seg = Image.getSegmentFor(Address);
-  if (!Seg || Image.isCodeAddress(Address) ||
-      Address - Seg->VA >= Seg->Data.size() ||
-      !Image.readOnlyAfterRelocations(Address, 1))
-    return Text;
-  const uint8_t *Bytes = Seg->Data.data() + (Address - Seg->VA);
-  const size_t Room = Seg->Data.size() - (Address - Seg->VA);
-  // A string: printable bytes up to a zero, at least four of them.
-  size_t Length = 0;
-  while (Length < Room && Bytes[Length] != 0) {
-    const uint8_t C = Bytes[Length];
-    if (!(C >= 0x20 && C < 0x7F) && C != '\n' && C != '\t' && C != '\r')
-      return Text;
-    if (++Length > limits::kMaxQuotedString * 4)
-      break;
-  }
-  if (Length < 4 || Length >= Room)
+  // Where the image's numbers are told to be addresses, one that names a place
+  // among code has said that no code is there.
+  const llvm::StringRef Characters =
+      stringAt(Image, Address, /*AmongCode=*/Names.Fixed != nullptr);
+  if (Characters.empty())
     return Text;
   Text.push_back('"');
-  for (size_t I = 0; I < Length && I < limits::kMaxQuotedString; ++I) {
-    const char C = static_cast<char>(Bytes[I]);
+  for (const char C : Characters.take_front(limits::kMaxQuotedString)) {
     switch (C) {
     case '\n':
       Text.append("\\n");
@@ -590,10 +576,20 @@ const std::string &FunctionPrinter::quoted(uint64_t Address) {
       break;
     }
   }
-  if (Length > limits::kMaxQuotedString)
+  if (Characters.size() > limits::kMaxQuotedString)
     Text.append("...");
   Text.push_back('"');
   return Text;
+}
+
+const std::string &FunctionPrinter::stringOf(Value V) {
+  static const std::string None;
+  const ValueNode &N = Values.node(V);
+  // Where the image's numbers are told to be addresses, one that was not has
+  // the value of a string's address by chance.
+  return Names.Fixed && N.Aux != ValueGraph::IsAddress
+             ? None
+             : quoted(Values.constantBits(V));
 }
 
 FunctionPrinter::Shown FunctionPrinter::typed(unsigned Size,
@@ -1312,6 +1308,11 @@ void FunctionPrinter::pointerValue(Value V, Pointee To) {
     // The characters of a string.
     if (To == Pointee::Byte && !isNamed(V) && !quoted(*Number).empty()) {
       Out->append(quoted(*Number));
+      return;
+    }
+    // Where a pointer points in an image that no loader moves.
+    if (Names.Fixed && !isNamed(V) && Names.Fixed->isMapped(*Number)) {
+      address(*Number, /*Whole=*/true);
       return;
     }
   }
@@ -7792,8 +7793,7 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
   // pointer to its characters.
   for (const uint32_t I : SlotStores)
     if (const Statement &S = Body->Statements[I]; !Saves[I])
-      if (const std::optional<uint64_t> Address = Values.asConstant(S.B);
-          Address && !quoted(*Address).empty())
+      if (Values.asConstant(S.B) && !stringOf(S.B).empty())
         for (Wide &W : llvm::MutableArrayRef(Candidates).drop_front(Parameters))
           if (W.Home == Values.stackOffset(S.A))
             W.Seen |= String;
@@ -7939,8 +7939,8 @@ void FunctionPrinter::findPointersToPointers(
   bool Any = ParameterReader.words(
       Candidates, Words, MayBe,
       [&](Value V) -> uint8_t {
-        if (const std::optional<uint64_t> Address = Values.asConstant(V))
-          return quoted(*Address).empty() ? 0 : ParameterFact::IsString;
+        if (Values.asConstant(V))
+          return stringOf(V).empty() ? 0 : ParameterFact::IsString;
         if (Values.isStack(V))
           return ParameterFact::IsPointer;
         return Uses(pointee(V)) | ParameterReader.givenResult(V);
@@ -8031,7 +8031,7 @@ void FunctionPrinter::findGivenPointers(
     if (const std::optional<uint64_t> Address = Values.asConstant(V)) {
       if (*Address == 0)
         return Pointee::None;
-      if (quoted(*Address).empty())
+      if (stringOf(V).empty())
         return std::nullopt;
       return Pointee::Byte;
     }

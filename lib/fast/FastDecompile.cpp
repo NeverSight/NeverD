@@ -18,6 +18,7 @@
 #include "FastBytecode.h"
 #include "FastEvaluate.h"
 #include "FastExplore.h"
+#include "FastFixedAddresses.h"
 #include "FastFlow.h"
 #include "FastGraph.h"
 #include "FastImageBytes.h"
@@ -1629,6 +1630,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
           S.B = Jump.Index;
       }
       JumpsSettled = Grows;
+      if (Names.Fixed)
+        Names.Fixed->mark(Values, Body);
       return true;
     }
     if (Round == fast::limits::kMaxJumpTableRounds) {
@@ -4600,6 +4603,9 @@ llvm::Error run(const BinaryImage &Image,
   // A jump table of addresses in an ELF image is read by what the loader
   // does to each entry.
   Names.RelativeAt = Prepared->RelativeAt;
+  std::optional<fast::FixedAddresses> Fixed;
+  if (fast::FixedAddresses::apply(Image))
+    Names.Fixed = &Fixed.emplace(Image, Names);
   // What the C library declares for the imports. A stub that is not one of
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);

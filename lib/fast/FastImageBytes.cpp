@@ -12,12 +12,14 @@
 
 #include "FastImageBytes.h"
 
+#include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
@@ -34,6 +36,30 @@ std::vector<va_t> neverd::fast::relocatedAddresses(const BinaryImage &Image) {
     At.push_back(Entry.Address);
   std::sort(At.begin(), At.end());
   return At;
+}
+
+llvm::StringRef neverd::fast::stringAt(const BinaryImage &Image, va_t At,
+                                       bool AmongCode) {
+  // Read-only data may share a segment with code, as it does where the linker
+  // keeps .rodata beside .text: its section says it holds no code.
+  const Segment *Seg = Image.getSegmentFor(At);
+  if (!Seg || (!AmongCode && Image.isCodeAddress(At)) ||
+      At - Seg->VA >= Seg->Data.size() ||
+      !Image.readOnlyAfterRelocations(At, 1))
+    return {};
+  const llvm::StringRef Bytes =
+      llvm::toStringRef(Seg->Data).drop_front(At - Seg->VA);
+  const size_t Length =
+      Bytes.take_front(limits::kMaxStringRead).find_if([](char C) {
+        return !llvm::isPrint(C) && C != '\n' && C != '\t' && C != '\r';
+      });
+  if (Length == llvm::StringRef::npos)
+    return Bytes.size() > limits::kMaxStringRead
+               ? Bytes.take_front(limits::kMaxStringRead)
+               : llvm::StringRef();
+  return Bytes[Length] == '\0' && Length >= limits::kMinQuotedString
+             ? Bytes.take_front(Length)
+             : llvm::StringRef();
 }
 
 std::optional<uint64_t>

@@ -644,6 +644,8 @@ private:
   /// The text at \p Address when read-only memory holds a printable string
   /// there, quoted and escaped; empty otherwise.
   const std::string &quoted(uint64_t Address);
+  /// The same of the constant \p V, where its value is an address.
+  const std::string &stringOf(Value V);
   /// Finds the function's stack protector: the guard value stored in a
   /// frame slot where the function starts, and the comparisons of the slot
   /// with the guard that lead to the routine reporting an overwritten

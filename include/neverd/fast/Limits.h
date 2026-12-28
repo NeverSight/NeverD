@@ -397,6 +397,32 @@ inline constexpr unsigned kMaxFunctionTable = 1u << 16;
 /// address is used; a longer one is cut there.
 inline constexpr size_t kMaxQuotedString = 48;
 
+/// Characters a string has at least: a few printable bytes before a zero may
+/// be any data.
+inline constexpr size_t kMinQuotedString = 4;
+
+/// Characters read of a string to tell that it is one.
+inline constexpr size_t kMaxStringRead = kMaxQuotedString * 4;
+
+/// Where no loader moves an image, its code holds an address as it holds any
+/// other number. The least number that is one by what the image has there: a
+/// function, a string or a variable. Sizes, counts and error codes are smaller.
+inline constexpr uint64_t kMinNamedNumber = uint64_t{1} << 16;
+
+/// The least that is one where any data of the image lies. A line number of a
+/// large source file, a date or a count may be as large as the one above.
+inline constexpr uint64_t kMinDataNumber = uint64_t{1} << 21;
+
+/// The least that is one where data may lie among the code.
+inline constexpr uint64_t kMinNumberAmongCode = uint64_t{1} << 24;
+
+/// What makes a number one that people write, and no address by itself: no more
+/// bits set than a few flags, the start or the end of a page, a round decimal
+/// number.
+inline constexpr int kMaxWrittenFlags = 3;
+inline constexpr uint64_t kWrittenPage = uint64_t{1} << 12;
+inline constexpr uint64_t kWrittenDecimal = 1000;
+
 /// Operations one printed expression nests before the rest gets a name.
 inline constexpr unsigned kMaxExpressionDepth = 6;
 

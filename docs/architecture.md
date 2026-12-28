@@ -20069,6 +20069,19 @@ an address negated. An address moved by a number is an address and two
 addresses subtract and compare to numbers; any other operation on an address
 stays an operation, because its result depends on where the image is loaded.
 
+An image that no loader moves says nothing of which numbers in its code are
+addresses: its linker dropped the relocations that did. `FixedAddresses` tells
+them apart there (`BinaryImage::numbersAreAddresses`), unless the file kept
+relocations that name them, its instructions form the addresses, or it is a
+Linux kernel. Memory a function reads or writes at a number, or at a varying
+distance from one, is the memory there. Elsewhere a number is an address by
+what the image has at it: the start of a function, the stub of an import, the
+start of a string or data the program may write, and, as few other numbers are
+so large, any data from `kMinDataNumber` on, or from `kMinNumberAmongCode` on
+where the data lies among code. A number of a pattern people write, with few
+bits set, at either end of a page or round in decimal, stays a number unless
+memory is reached through it.
+
 A choice between the low bits of a number, where its negation is negative,
 and the low bits of that negation, negated, is the remainder of the number's
 signed division by a power of two, which compilers compute so without

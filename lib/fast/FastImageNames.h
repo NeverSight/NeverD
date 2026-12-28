@@ -25,7 +25,15 @@
 #include <string>
 #include <vector>
 
+namespace neverd {
+
+struct BinaryImage;
+
+} // namespace neverd
+
 namespace neverd::fast {
+
+class FixedAddresses;
 
 /// The address index serves both the complete analysis and name lookups.
 /// Names in entry order point into a stable listing or owned spelling storage.
@@ -66,6 +74,11 @@ struct ImageNames {
       return nullptr;
     return Functions.lookup(Address);
   }
+  /// The name of the listed function that \p Pointer, as code holds one, is a
+  /// pointer to, or null. One to a function of Thumb code has its low bit set,
+  /// from which a jump through it learns the code's instruction set.
+  const std::string *pointedFunction(const BinaryImage &Image,
+                                     va_t Pointer) const;
   /// The stubs of imports, ascending: a jump to one leaves the function
   /// whether or not the stub is one of the functions written.
   std::vector<va_t> ImportStubs;
@@ -90,6 +103,9 @@ struct ImageNames {
   /// The address of its module every function starts with in the register
   /// the convention keeps for it, where the image has one such address.
   std::optional<va_t> SharedModule;
+  /// What tells the addresses among the numbers of the code, where nothing
+  /// else of the image does.
+  const FixedAddresses *Fixed = nullptr;
 };
 
 } // namespace neverd::fast

@@ -116,6 +116,14 @@ public:
     Index.clear();
     IndexEntries = false;
   }
+  /// Says of \p Numbers, constants of a function that has been read, that they
+  /// are addresses: so is then what was made with each of them.
+  void tellAddresses(llvm::ArrayRef<Value> Numbers) {
+    for (const Value V : Numbers)
+      Nodes[V].Aux = IsAddress;
+    if (!Numbers.empty())
+      forgetValueIndex();
+  }
 
   /// How a call's second integer result and its floating one are numbered,
   /// and where the numbers of an instruction's results after the first
