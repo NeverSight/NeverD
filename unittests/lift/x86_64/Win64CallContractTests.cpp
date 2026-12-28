@@ -3472,6 +3472,38 @@ TEST(Win64CallContract, OpenDeclarationsRequireIntegerUsesAtEveryCall) {
   }
 }
 
+TEST(Win64CallContract, OpenCallsUseAttributesWithoutClangIdentity) {
+  auto Image =
+      makeImage({0xc3, 0xc3}, {{Text, "caller"}, {Text + 1, "open_words"}}, {});
+  HighFunc Caller;
+  Caller.Entry = Text;
+  Caller.Name = "caller";
+  Caller.ReturnType = NdType::makeVoid();
+  for (unsigned Count : {0u, 1u, 5u}) {
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        "open_words", Text + 1,
+        std::vector<ExprPtr>(Count, HighExpr::makeConst(1, 4)));
+    Caller.Body.push_back(std::move(Call));
+  }
+
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Caller}, OS, Options));
+  ASSERT_TRUE(llvm::StringRef(Source).contains(", open_words) __asm__("))
+      << Source;
+  // A compatible front end can advertise both attributes without defining
+  // Clang's identity macro. Open integer calls must still compile as C17.
+  source_call_execution_test::checkAssembly(
+      Source, {"--target=x86_64-pc-windows-msvc", "-ffreestanding", "-std=c17",
+               "-U__clang__", "-Werror=deprecated-non-prototype"});
+}
+
 TEST(Win64CallContract, MissingInteriorStackSlotCannotDiscardLaterArguments) {
   constexpr va_t Consumer = Text + 0x80;
   for (bool Initialized : {false, true}) {

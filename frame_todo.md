@@ -1,12 +1,13 @@
 # 栈帧与调用恢复：临时交接
 
-## 当前交接：栈实参、动态边界与 x86 短调用（2026-12-27）
+## 当前交接：栈实参、动态边界与 x86 短调用（2026-12-28）
 
 分支 `codex/frame-storage-bounds`，本轮对照点 `9770243e9d`。**仅交付此分支，未合并。** 下方各阶段是历史记录，其数字与待办以当时为准。
 
 ### 现在做到了什么
 
 - [调用恢复](lib/ir/med/abi/MedABIPass.cpp) 区分调用点实际传值与声明中的固定参数。直接导入跳板的实测槽位不变成全局原型；可写函数指针的寄存器传值个数也不改变可变参数的固定前缀。
+- [Win64 外部调用声明](lib/backend/c/HighC/COFF/HighCWin64OpenCall.h) 在 C23 之前按实际属性支持选择写法。不要求 NeverC 等前端自称 Clang，不为只有名字的整数调用猜测固定参数数目。已有类型的声明不变。
 - [共享源代码栈分析](lib/ir/med/pass/MedPrologueSaves.cpp) 在实际调用 SP 处核对位置、宽度、值和同块到达的唯一写。逐一检查所有路径上的重叠访问、指针借用、保存槽及调用信息，证明只有传参用途后才抑制重复写。传参和产生实参的副作用仍在。没有依据就保留原写，不能按 `gap` 名字或 ABI 常数裁剪。物理帧不动。
 - HighC 和 LLVMC 在共享边界内各自复核实际访问。动态上界必须包含最后一次访问的**所有字节**；未证明借用范围或有回绕风险就保留上端。取中间地址不等于读取一个指针宽度，展开后的重叠访问也不能拆成不相干的对象。
 - [x86 标量输出](lib/backend/c/render/X86/X86ScalarSystem.h) 在函数体内只写一次 `__inbyte(port)` 这样的短调用，按需生成适配定义；复制回编请用完整导出单元。界面仅在来源唯一且操作和位宽匹配时追加 Intel 或 AT&T 指令注释，保留可编辑实参。汇编方言切换不改变原始 C。REP 的 C 内联汇编也接受两种方言。
@@ -20,7 +21,7 @@ python3 scripts/build.py build-release --parallel 4 --target neverd neverd-worke
   NeverDMedPrologueSavesTests NeverDWin64CallContractTests NeverDCallArgumentRecoveryTests \
   NeverDX86VirtualizationSourceTests NeverDX86PortSourceTests NeverDX86RepStateTests NeverDSessionCAPITests
 ctest --test-dir build-release -C Release --no-tests=error --output-on-failure -LE '^NeverDLiftTests$' \
-  -R 'SourceFrameBorrows\.(OnlyTheActual|AccountForEvery)|OnlyUnobservedMatchingSaves|FrameStorageDoesNotImplement|LastIndexedByte|CallArgumentRecovery\.|X86ScalarSystemSource\.|BothAssemblerDialectsAccept|ConstantWritesDoNotNeedAFrame|ScalarX86Display'
+  -R 'SourceFrameBorrows\.(OnlyTheActual|AccountForEvery)|OnlyUnobservedMatchingSaves|FrameStorageDoesNotImplement|LastIndexedByte|OpenCallsUseAttributes|CallArgumentRecovery\.|X86ScalarSystemSource\.|BothAssemblerDialectsAccept|ConstantWritesDoNotNeedAFrame|ScalarX86Display'
 ```
 
 ### 结果与下一步

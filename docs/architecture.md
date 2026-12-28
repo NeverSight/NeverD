@@ -11368,6 +11368,13 @@ of UCRT routines distinct from the SDK declarations. LLVM C checks the IAT
 address and the declared callee before treating a printed name as evidence
 of an additional data reference.
 
+When only the Win64 symbol name is known and every call uses integer or
+pointer slots, HighC can leave the argument list open. Before C23,
+`HighCWin64OpenCall.h` checks for both `overloadable` and `enable_if`
+instead of relying on compiler identity. A compatible front end can then
+retain all argument counts and the original link label without a deprecated
+non-prototype declaration. A known prototype still takes precedence.
+
 A catch funclet's own calls go through the invoke too, with the frame the
 funclet is given and a floor: the state its catch block runs in, below which
 the invoke that ran the block unwinds. That invoke asks only the try blocks
