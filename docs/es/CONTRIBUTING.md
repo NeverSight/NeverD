@@ -99,19 +99,17 @@ perfilado necesite símbolos.
 ### Asignador del proceso
 
 Linux, macOS y Windows MSVC/clang-cl activan `NEVERD_ENABLE_MIMALLOC` por defecto.
-Todas las aplicaciones de NeverD, incluidos el worker compilado por separado, los
-servidores MCP, el anfitrión de plugins y los clientes de escritorio y terminal, así
-como las pruebas creadas con la función auxiliar común de CMake, usan la rama
-predeterminada del fork de mimalloc de NeverSight, siguiendo el modelo de NeverC
-en el que el anfitrión proporciona el asignador.
+Todas las aplicaciones de NeverD, incluidos el worker compilado por separado, los servidores MCP,
+el anfitrión de plugins y los clientes de escritorio y de terminal, y las pruebas creadas con el
+auxiliar CMake común usan la rama predeterminada del fork mimalloc de NeverSight, siguiendo el
+modelo anfitrión de NeverC.
 Unix lo integra una vez por ejecutable. Windows usa una DLL mimalloc y la correspondiente
 `mimalloc-redirect*.dll` de su arquitectura para redirigir el CRT dinámico, incluidos
 libneverd y plugins nativos. Ambas se colocan junto a los ejecutables y se instalan en `bin`;
 distribuya las dos. Windows exige `/MD` o `/MDd`; con CRT estático desactive mimalloc.
-Las bibliotecas dinámicas y los plugins usan el asignador del proceso anfitrión.
-No incluya otra implementación que lo sustituya en el SDK, los plugins ni los
-archivos de bibliotecas estáticas de los componentes. Las aplicaciones que integran
-el SDK fuera de NeverD conservan su propia política de asignación. En Windows ARM64 use compilación ARM64
+Las bibliotecas dinámicas y los plugins usan el asignador del proceso anfitrión. No integre otro
+reemplazo en un archivo del SDK, de un plugin o de un componente. Una aplicación ajena a NeverD
+que integre el SDK conserva su propia política de asignador. En Windows ARM64 use compilación ARM64
 nativa: una DLL x64 no puede redirigir el CRT ARM64EC de la emulación x64. MinGW conserva
 el asignador del sistema. Consulte los [requisitos Windows originales](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).
 

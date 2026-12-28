@@ -95,16 +95,15 @@ Debug ビルドのデコードまたはリフトのスループットを報告�
 ### プロセスアロケータ
 
 Linux、macOS、Windows MSVC/clang-cl では `NEVERD_ENABLE_MIMALLOC` が既定で有効です。
-単独でビルドした worker、MCP サーバー、プラグインホスト、デスクトップおよび端末クライアントを含む
-すべての NeverD アプリケーションと、共通の CMake ヘルパーで作成するテストは、
-NeverC のホスト側アロケータ方式に従い、NeverSight 版 mimalloc の既定ブランチを使います。Unix は実行ファイルごとに一度組み込み、
+独立してビルドする worker、MCP サーバー、プラグインホスト、デスクトップおよび端末クライアントを含む
+すべての NeverD アプリケーションと、共通 CMake ヘルパーで作るテストは、NeverC のホスト方式に従い、
+NeverSight mimalloc fork の既定ブランチを使います。Unix は実行ファイルごとに一度組み込み、
 Windows は mimalloc DLL と同じアーキテクチャの `mimalloc-redirect*.dll` で動的 CRT の
 割り当て（libneverd、ネイティブプラグインを含む）をリダイレクトします。両 DLL は実行ファイル横と
 インストール先 `bin` に配置されるため、一緒に配布してください。Windows は `/MD` または `/MDd`
-が必要で、静的 CRT では無効にします。動的ライブラリとプラグインはホストプロセスの
-アロケータを使います。SDK、プラグイン、コンポーネントの静的アーカイブには、アロケータを
-置き換える実装を別途組み込まないでください。NeverD の外部で SDK を組み込むアプリケーションは、
-独自のアロケータポリシーを維持できます。
+が必要で、静的 CRT では無効にします。動的ライブラリとプラグインは
+ホストのプロセスアロケータを使います。SDK、プラグイン、コンポーネントのアーカイブに別の置き換えを
+組み込まないでください。NeverD 以外で SDK を埋め込むアプリケーションは、自身のアロケータ方針を維持します。
 Windows ARM64 はネイティブ ARM64 ビルドを使用します。x64 DLL は x64 エミュレーションの
 ARM64EC CRT をリダイレクトできません。MinGW はシステムアロケータを維持します。
 [上流の Windows 要件](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md)を参照してください。

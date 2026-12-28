@@ -133,10 +133,95 @@ def concurrent_reads(server, path):
         assert not mixed[2]["isError"] and mixed[3]["isError"]
         metadata, batches = wave([{}] * 22, "project_metadata")
         assert sum(batches) == 22 and all(not r["isError"] for r in metadata)
+        # Also verify the implicit first page independently of dispatch counts.
+        page = clients[0].request(
+            "tools/call", name="read_decompilation", arguments=dict(full, limit=1)
+        )
+        assert not page["isError"], page
+        text = page["content"][0]["text"]
+        header, body = text.split("\n", 1)
+        header = json.loads(header)
+        assert header.get("offset", 0) == header.get("prelude_lines", 0)
+        first_body = results[0]["content"][0]["text"].split("\n", 1)[1]
+        assert body == first_body.splitlines(True)[0]
+        # This trace belongs to the shared host, not a stdio frontend.
+        # Two quiet intervals with no intervening requests cause one purge.
+        time.sleep(2.25)
+        assert clients[0].call("project_metadata")["function_inventory"] == "discovered"
+        stack.close()
+        assert host.wait(timeout=10) == 0
+        trace = host.stderr.read().splitlines()
+        assert trace.count("neverd-mcp: idle purge") == 1, trace
+        assert trace[-1].startswith("neverd-mcp: requests="), trace
+
+
+def inventory(server, path):
+    # A call followed by two returns. The only direct call is at ENTRY.
+    path.write_bytes(elf(bytes.fromhex("e801000000 c3 c3")))
+    with Client(server, path) as a, Client(server, path) as b:
+        a.start()
+        b.start()
+        assert a.engine() == b.engine()
+        first = a.call("inspect_binary_overview", limit=1)
+        assert first["metadata"]["function_inventory"] == "initial", first
+        assert first["metadata"]["function_count"] == first["functions"]["total"]
+        assert b.call("project_metadata")["function_inventory"] == "initial"
+        found = b.call("list_functions", limit=1)
+        later = a.call("inspect_binary_overview", limit=1)
+        assert later["metadata"]["function_inventory"] == "discovered", later
+        assert later["metadata"]["function_count"] == found["total"]
+        for direction, address, expected in (
+            ("from", ENTRY, "0x40007e"),
+            ("to", "0x40007e", ENTRY),
+        ):
+            refs = a.call(
+                "list_xrefs", address=address, direction=direction, source="index", limit=1
+            )
+            assert refs["source"] == "index" and refs["rows"][0][0] == expected, refs
+            page = b.call(
+                "list_xrefs", address=address, direction=direction, source="index", offset=1
+            )
+            assert page["total"] == refs["total"] == 1 and page["rows"] == [], page
+        inside = a.call(
+            "list_xrefs", address="0x400079", direction="from", source="index"
+        )
+        assert not inside["rows"], inside
+        regular = a.call("list_xrefs", address=ENTRY, direction="from")
+        assert regular["rows"][0][0] == "0x40007e", regular
+
+
+def entry_references(server, directory):
+    # A fall-through at an unsized entry must not hide the following CALL.
+    path = directory / "first-instruction.elf"
+    path.write_bytes(elf(bytes.fromhex("55 e801000000 c3 c3")))
+    with Session(server, path) as c:
+        c.start()
+        first = c.call("list_xrefs", address=ENTRY, direction="from")
+        assert first["total"] == 0 and not first["rows"], first
+        second = c.call("list_xrefs", address="0x400079", direction="from")
+        assert second["rows"][0][:2] == ["0x40007f", "call"], second
+        # Decoding the body must leave the first answer unchanged.
+        assert c.call("list_xrefs", address=ENTRY, direction="from") == first
+
+    # No branch does not imply no reference. Keep RIP-relative and indirect
+    # memory operands, and retain control transfers at the entry itself.
+    for name, code, target, kind in (
+        ("load", "8b0501000000 c3 78000000", "0x40007f", "read"),
+        ("indirect", "ff1502000000 90 c3 8000400000000000", "0x400080", "read"),
+        ("jump", "eb01 90 c3", "0x40007b", "jump"),
+    ):
+        path = directory / f"{name}.elf"
+        path.write_bytes(elf(bytes.fromhex(code)))
+        with Session(server, path) as c:
+            c.start()
+            refs = c.call("list_xrefs", address=ENTRY, direction="from")
+            assert refs["rows"][0][:2] == [target, kind], refs
 
 
 def main(server):
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
+        entry_references(server, Path(temp))
+        inventory(server, Path(temp) / "inventory.elf")
         path = Path(temp) / "shared sample.elf"
         other = Path(temp) / "copy.elf"
         data = elf(bytes.fromhex("b807000000 c3"))

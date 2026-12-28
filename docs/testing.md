@@ -13131,8 +13131,12 @@ protocol, tool, result-shape, reading-view and workbench-attachment cases
 against a recording backend and a stand-in workbench socket, and
 `NeverDMCPProcess`, which launches the executable on the test's own binary with
 the real engine and skips on Windows. `NeverDMCPSharedFile` runs 22 stdio
-sessions, checks their shared file engine, idle recovery and file replacement,
-and on POSIX counts simultaneous reads. With a real engine, `NeverDMCP`
+sessions, checks their shared file engine, inventory snapshots, direct entry
+references before and after decoding, indexed references, idle recovery and
+file replacement, and on POSIX counts simultaneous
+reads. When measuring memory, sum the PSS of the engine PID and all frontends
+on Linux. `NeverDMCP` checks cgroup v2 limits on Linux and cache ceilings on
+all platforms. With a real engine, `NeverDMCP`
 also opens the `entry_notype_elf_x64` fixture to check idle quiescence,
 immediate function discovery and on-demand source and reference reads.
 `SessionCAPITest.AnalysisCacheLimitSurvivesLoadsAndIsSessionLocal` and

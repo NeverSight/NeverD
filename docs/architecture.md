@@ -7641,7 +7641,9 @@ Before loading, `neverd_session_set_analysis_cache_limit` can lower each
 retained graph, machine-body and omitted-callee body budget for one session.
 The limit survives image resets. It changes cache reuse, not function
 selection or analysis work limits. The [file MCP server](../tools/neverd-mcp/README.md#budgets-and-cancellation)
-opts in; the workbench and attached sessions keep their existing defaults.
+opts in. Its host computes the file budget once at open using visible Linux
+cgroup v2 headroom and returns unused allocator pages during idle periods.
+The workbench and attached sessions keep their existing cache defaults.
 `neverd_warm_functions_json`, which the worker calls in idle steps when
 `open` asks for `warm`, builds a page of functions' graphs and bodies into
 that cache with the entries a selected run of a symbol start uses. Warming

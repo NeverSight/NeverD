@@ -3058,6 +3058,10 @@ Listing &Engine::listing() {
 
 void Engine::discoverFunctions() { listing().discoverFunctions(); }
 
+const char *Engine::functionInventory() const {
+  return listing_ ? listing_->functionInventory() : "initial";
+}
+
 bool Engine::hasIdleWork() const {
   if ((summaryWorkPending() || prefillPending() || renderAheadPending() ||
        localTypeNamesPending_) &&

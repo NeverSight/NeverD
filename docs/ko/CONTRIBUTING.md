@@ -89,15 +89,15 @@ Release를, 심볼이 필요한 프로파일링에는 RelWithDebInfo를 사용�
 ### 프로세스 할당자
 
 Linux, macOS, Windows MSVC/clang-cl 빌드는 `NEVERD_ENABLE_MIMALLOC`를 기본 활성화합니다.
-독립적으로 빌드한 worker, MCP 서버, 플러그인 호스트, 데스크톱 및 터미널 클라이언트를 포함한
-모든 NeverD 애플리케이션과 공통 CMake 도우미로 만든 테스트는 NeverC의 호스트 할당자 방식을
-따라 NeverSight의 mimalloc 포크에서 기본 브랜치를 사용합니다. Unix는 실행 파일마다 한 번 내장합니다. Windows는
+별도로 빌드하는 worker, MCP 서버, 플러그인 호스트, 데스크톱 및 터미널 클라이언트를 포함한 모든
+NeverD 애플리케이션과 공통 CMake 도우미로 만든 테스트는 NeverC의 호스트 방식에 따라 NeverSight
+mimalloc fork의 기본 브랜치를 사용합니다. Unix는 실행 파일마다 한 번 내장합니다. Windows는
 mimalloc DLL과 같은 아키텍처의 `mimalloc-redirect*.dll`로 동적 CRT 할당(libneverd 및 네이티브
 플러그인 포함)을 전환합니다. 두 DLL 모두 실행 파일 옆과 설치 `bin`에 배치하므로 함께 배포합니다.
 Windows는 `/MD` 또는 `/MDd`가 필요하며 정적 CRT에서는 mimalloc을 끕니다. 동적 라이브러리와
-플러그인은 호스트 프로세스의 할당자를 사용합니다. SDK, 플러그인 또는 구성 요소의 정적
-라이브러리에 별도의 할당자 재정의 코드를 넣지 마세요. NeverD 외부에서 SDK를 사용하는
-애플리케이션은 자체 할당자 정책을 유지합니다. Windows ARM64는 네이티브 ARM64로 빌드합니다. x64 DLL은
+플러그인은 호스트의 프로세스 할당자를 사용합니다. SDK, 플러그인, 구성 요소 아카이브에 다른 대체
+할당자를 내장하지 마세요. NeverD 밖에서 SDK를 임베딩하는 애플리케이션은 자체 할당자 정책을
+유지합니다. Windows ARM64는 네이티브 ARM64로 빌드합니다. x64 DLL은
 x64 에뮬레이션의 ARM64EC CRT를 전환할 수 없습니다. MinGW는 시스템 할당자를 유지합니다.
 [상위 Windows 요구 사항](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md)을 참고하세요.
 

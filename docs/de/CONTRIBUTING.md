@@ -98,19 +98,17 @@ benötigt.
 ### Prozessallokator
 
 Linux, macOS und Windows mit MSVC/clang-cl aktivieren `NEVERD_ENABLE_MIMALLOC`
-standardmäßig. Alle NeverD-Anwendungen, darunter der separat gebaute Worker, die
-MCP-Server, der Plugin-Host und die Desktop- und Terminal-Clients, sowie die mit dem
-gemeinsamen CMake-Helfer erstellten Tests verwenden nach dem Host-Allokator-Modell
-von NeverC den Standardbranch des mimalloc-Forks von NeverSight.
+standardmäßig. Jede NeverD-Anwendung, auch der eigenständig gebaute Worker, die MCP-Server,
+der Plugin-Host und die Desktop- und Terminal-Clients, sowie Tests aus dem gemeinsamen
+CMake-Helfer verwenden den Standardbranch des NeverSight-mimalloc-Forks nach NeverCs Host-Modell.
 Unter Unix wird er einmal pro Programm eingebettet; Windows verwendet eine mimalloc-DLL
 und die architekturgleiche `mimalloc-redirect*.dll` für dynamische CRT-Allokationen,
 einschließlich libneverd und nativer Plugins. Beide liegen neben den Programmen und
 werden nach `bin` installiert; liefern Sie beide aus. Windows benötigt `/MD` oder
 `/MDd`; bei statischer CRT mimalloc deaktivieren. Dynamische Bibliotheken und Plugins
-nutzen den Allokator des Hostprozesses. Binden Sie in SDKs, Plugins oder
-Komponentenarchive keine weitere Implementierung ein, die den Allokator ersetzt.
-Anwendungen, die das SDK außerhalb von NeverD einbinden, behalten ihre eigene
-Allokatorrichtlinie. Windows ARM64 benötigt einen nativen ARM64-Build:
+verwenden den Prozessallokator des Hosts. Betten Sie in SDK-, Plugin- oder
+Komponentenarchive keinen weiteren Ersatz ein. Eine Anwendung außerhalb von NeverD, die das
+SDK einbettet, behält ihre eigene Allokatorwahl. Windows ARM64 benötigt einen nativen ARM64-Build:
 eine x64-DLL kann die ARM64EC-CRT der x64-Emulation nicht umleiten. MinGW behält den
 Systemallokator. Siehe [Windows-Anforderungen des Forks](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).
 

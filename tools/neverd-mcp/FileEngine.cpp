@@ -12,6 +12,7 @@
 
 #include "FileEndpoint.h"
 #include "ResourceLimits.h"
+#include "common/IdleMemory.h"
 #include "common/binary/ARMModes.h"
 #include "common/binary/Tools.h"
 #include "neverd-worker/ResourceLimits.h"
@@ -173,6 +174,16 @@ public:
                  {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
   }
 
+  Json sampleFunctions(const Json &Payload,
+                       const std::optional<std::string> &Revision) override {
+    if (Private)
+      return Private->sampleFunctions(Payload, Revision);
+    return call({{"op", "functions"},
+                 {"payload", Payload},
+                 {"sample", true},
+                 {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
+  }
+
   Json decompileText(const Json &Payload,
                      const std::optional<std::string> &Revision) override {
     if (Private)
@@ -204,11 +215,13 @@ class Host {
   std::vector<std::string> Offered;
   std::vector<Socket> Clients;
   Clock::time_point Deadline, Maintenance;
+  Clock::time_point Purge = Clock::time_point::max();
 
   void used() {
     const auto Now = Clock::now();
     Deadline = Now + Target.Idle;
     Maintenance = Now + milliseconds(kStdioIdleGracePeriodMilliseconds);
+    Purge = Now + milliseconds(kStdioIdlePurgeMilliseconds);
   }
 
   void join() {
@@ -254,6 +267,8 @@ class Host {
         Revision = Request.at("revision").get<std::string>();
       if (Op == "decompile" && Request.value("text", false))
         return Engine->decompileText(Payload, Revision);
+      if (Op == "functions" && Request.value("sample", false))
+        return Engine->sampleFunctions(Payload, Revision);
       return Engine->query(Op, Payload, Revision);
     } catch (const std::exception &Error) {
       return {{"failure", Error.what()}};
@@ -368,13 +383,24 @@ public:
         auto Wake = Deadline;
         if (Engine && Engine->hasIdleWork())
           Wake = std::min(Wake, Maintenance);
+        else
+          Wake = std::min(Wake, Purge);
         const auto Delay = std::max(
             0LL,
             static_cast<long long>(ceil<milliseconds>(Wake - Now).count()));
         if (!local::wait(Events, static_cast<int>(Delay))) {
-          if (Engine && Engine->hasIdleWork() && Clock::now() >= Maintenance) {
+          const auto AfterWait = Clock::now();
+          if (AfterWait >= Deadline)
+            continue;
+          if (Engine && Engine->hasIdleWork() && AfterWait >= Maintenance) {
             Engine->idleStep();
             Maintenance = Clock::now() + milliseconds(kStdioServeMilliseconds);
+          } else if (AfterWait >= Purge) {
+            // The engine, not the stdio client, owns the analysis heap.
+            neverd::tools::releaseUnusedMemory();
+            Purge = Clock::time_point::max();
+            if (Trace)
+              std::cerr << "neverd-mcp: idle purge\n";
           }
           continue;
         }

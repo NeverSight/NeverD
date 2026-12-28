@@ -14,6 +14,7 @@
 #include "ResourceLimits.h"
 #include "Server.h"
 #include "StdioTransport.h"
+#include "common/IdleMemory.h"
 #include "common/binary/Backend.h"
 
 #include <charconv>
@@ -59,7 +60,8 @@ constexpr const char *Usage =
     "stdio).\n"
     "  --file INPUT        read-only, share analysis for the same input\n"
     "  --no-share          use a private in-process file engine\n"
-    "  --engine-idle-seconds N   retire an idle shared file engine after N seconds\n"
+    "  --engine-idle-seconds N   retire an idle shared file engine after N "
+    "seconds\n"
     "  --trace-engine      report the shared engine PID on stderr\n"
     "  --attach FILE       query the workbench session shared through FILE\n"
     "  --setup CLIENT      add this server, run as given, to CLIENT's MCP\n"
@@ -326,9 +328,10 @@ int run(const std::vector<std::string> &Arguments) {
     else
       Session = std::make_unique<AttachBackend>(pathOf(*Attach));
     Server Service(*Session);
-    return serve(Service, *Session, readInput, [Output](std::string_view Line) {
-      return writeOutput(Output, Line);
-    });
+    return serve(
+        Service, *Session, readInput,
+        [Output](std::string_view Line) { return writeOutput(Output, Line); },
+        neverd::tools::releaseUnusedMemory);
   } catch (const std::exception &Failure) {
     std::cerr << "neverd-mcp: " << Failure.what() << "\n";
     return 1;

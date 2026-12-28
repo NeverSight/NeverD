@@ -25,6 +25,9 @@ function(neverd_link_mimalloc target)
   if(NOT _type STREQUAL "EXECUTABLE")
     message(FATAL_ERROR "mimalloc must only be linked into NeverD executables")
   endif()
+  # Let a host collect its own unused pages only when it actually owns the
+  # override. The worker's legacy opt-out is independent of other hosts.
+  target_compile_definitions(${target} PRIVATE NEVERD_HAS_MIMALLOC=1)
   if(WIN32)
     get_target_property(_runtime ${target} MSVC_RUNTIME_LIBRARY)
     if(_runtime)

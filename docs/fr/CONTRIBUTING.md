@@ -98,18 +98,17 @@ le profilage nécessite des symboles.
 ### Allocateur du processus
 
 Les builds Linux, macOS et Windows MSVC/clang-cl activent `NEVERD_ENABLE_MIMALLOC`
-par défaut. Toutes les applications NeverD, dont le worker compilé séparément, les
-serveurs MCP, l’hôte des plugins et les clients de bureau et de terminal, ainsi que
-les tests créés avec la fonction CMake commune, utilisent la branche par défaut du
-fork de mimalloc de NeverSight. Comme dans NeverC, l’hôte fournit l’allocateur. Unix l’intègre une fois par exécutable. Windows utilise une DLL mimalloc et
+par défaut. Toutes les applications NeverD, y compris le worker compilé séparément, les
+serveurs MCP, l’hôte de plugins et les clients de bureau et de terminal, ainsi que les tests
+créés par l’utilitaire CMake commun utilisent la branche par défaut du fork mimalloc de
+NeverSight, suivant le modèle hôte de NeverC. Unix l’intègre une fois par exécutable. Windows utilise une DLL mimalloc et
 `mimalloc-redirect*.dll` de même architecture pour les allocations du CRT dynamique,
 y compris libneverd et les plugins natifs. Les deux DLL sont placées près des exécutables
 et installées dans `bin` : distribuez-les ensemble. Windows exige `/MD` ou `/MDd` ;
-désactivez mimalloc pour un CRT statique. Les bibliothèques dynamiques et les
-plugins utilisent l’allocateur du processus hôte. N’intégrez pas d’autre mécanisme
-de remplacement de l’allocateur dans le SDK, les plugins ou les archives statiques
-des composants. Les applications qui intègrent le SDK en dehors de NeverD conservent
-leur propre politique d’allocation.
+désactivez mimalloc pour un CRT statique. Les bibliothèques dynamiques et les plugins
+utilisent l’allocateur du processus hôte. N’intégrez pas d’autre remplacement dans une
+archive du SDK, d’un plugin ou d’un composant. Une application extérieure à NeverD qui
+intègre le SDK garde sa propre politique d’allocation.
 Sur Windows ARM64, utilisez un build ARM64 natif : une DLL x64 ne peut pas rediriger le
 CRT ARM64EC de l’émulation x64. MinGW conserve l’allocateur système. Voir les
 [exigences Windows en amont](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).

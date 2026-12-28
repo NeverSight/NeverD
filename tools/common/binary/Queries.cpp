@@ -579,9 +579,15 @@ Json Queries::overview(const Json &Arguments,
   }
   Json Sections = Session.query(
       "binary_layout", {{"view", "sections"}, {"limit", Limit}}, Revision);
-  Json Functions = Session.query(
-      "functions", {{"sort", "size"}, {"descending", true}, {"limit", Limit}},
-      Revision);
+  Json Functions = Session.sampleFunctions(
+      {{"sort", "size"}, {"descending", true}, {"limit", Limit}}, Revision);
+  // A peer can discover functions or the shared host can retire between
+  // reads without editing the project revision. Use one inventory snapshot.
+  const auto &Sample = member(Functions, "payload");
+  if (succeeded(Functions) && Sample.contains("function_inventory")) {
+    Metadata["function_inventory"] = Sample.at("function_inventory");
+    Metadata["function_count"] = Sample.at("total");
+  }
   Json Imports = Session.query("imports", {{"limit", Limit}}, Revision);
   Response["payload"] = {
       {"metadata",
