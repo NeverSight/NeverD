@@ -565,6 +565,15 @@ bool passAlike(const TypeRef &A, const TypeRef &B) {
   return A && B && A->Kind == B->Kind && A->Size == B->Size;
 }
 
+/// Whether a type record names a class, a union or an enumeration, by which
+/// other types come back to it.
+bool isNamedRecord(llvm::codeview::TypeLeafKind Kind) {
+  using LK = llvm::codeview::TypeLeafKind;
+  return Kind == LK::LF_CLASS || Kind == LK::LF_STRUCTURE ||
+         Kind == LK::LF_INTERFACE || Kind == LK::LF_UNION ||
+         Kind == LK::LF_ENUM;
+}
+
 bool isStackPointerRegister(llvm::codeview::RegisterId Reg) {
   using llvm::codeview::RegisterId;
   return Reg == RegisterId::RSP || Reg == RegisterId::ESP ||
@@ -800,6 +809,10 @@ struct PDBDebugContext::Impl {
   mutable std::mutex LocalMutex;
   mutable std::mutex PublicMutex;
   mutable std::mutex TypeMutex;
+  /// Held while a type is made or a record's members are read, which take
+  /// TypeMutex for each step: another thread waits for the whole type instead
+  /// of taking one that has no pointee or no members yet.
+  mutable std::recursive_mutex TypeBuildMutex;
   /// First `getPDBTpiStream` on a large companion is tens of milliseconds.
   /// Run it after publics so `--func` CFG / Med / High overlap the open.
   mutable std::mutex TypePrefetchMutex;
@@ -853,16 +866,21 @@ struct PDBDebugContext::Impl {
   };
   mutable TypeGraph Tpi;
   mutable TypeGraph Ipi;
+  enum class RecordMembers { Unread, Reading, Read };
   /// Named TPI records remember their field list so pointer pointees can
   /// stay name-only until \ref completeType / a Fields walk.
   struct RecordMeta {
     llvm::codeview::TypeIndex FieldList;
     bool UseIpi = false;
-    bool Attached = false;
+    RecordMembers Members = RecordMembers::Unread;
   };
   mutable std::map<const NdType *, RecordMeta> RecordFields;
+  /// How many records' members are being read, one inside the other.  Guarded
+  /// by TypeBuildMutex.
+  mutable unsigned RecordsBeingRead = 0;
   uint16_t PtrSize = 8;
 
+  /// Whether the records a value of the type holds have their members.
   enum class TpiWalk { Named, Fields };
 
   bool ImageIdentityAuthenticated = false;
@@ -1126,6 +1144,9 @@ struct PDBDebugContext::Impl {
   void noteRecordFields(const TypeRef &Named,
                         llvm::codeview::TypeIndex FieldList, bool UseIpi) const;
   void ensureRecordFields(const TypeRef &Ty) const;
+  /// ensureRecordFields() of each record a value of the type \p Ty holds.  What
+  /// it points to is read when it is asked for.
+  void ensureValueFields(const TypeRef &Ty) const;
   void materializeVariableType(VariableSym &VS) const;
   /// The variable of the function at \p FuncAddr that \p Variables holds at
   /// \p Offset, with its type.
@@ -1136,7 +1157,7 @@ struct PDBDebugContext::Impl {
                        bool UseIpi, int Depth,
                        TpiWalk Walk = TpiWalk::Fields) const;
   TypeRef resolveRecord(llvm::codeview::CVType CV, bool UseIpi, int Depth,
-                        llvm::codeview::TypeIndex Self, TpiWalk Walk) const;
+                        llvm::codeview::TypeIndex Self) const;
   TypeRef resolveTpi(llvm::codeview::TypeIndex TI, int Depth = 0,
                      TpiWalk Walk = TpiWalk::Fields) const;
   TypeRef resolveIpi(llvm::codeview::TypeIndex TI, int Depth = 0,
@@ -1180,7 +1201,7 @@ void PDBDebugContext::Impl::noteRecordFields(
   if (!Named || FieldList.isNoneType() || FieldList.isSimple())
     return;
   std::lock_guard<std::mutex> Guard(TypeMutex);
-  RecordFields.emplace(Named.get(), RecordMeta{FieldList, UseIpi, false});
+  RecordFields.insert_or_assign(Named.get(), RecordMeta{FieldList, UseIpi});
 }
 
 void PDBDebugContext::Impl::ensureRecordFields(const TypeRef &Ty) const {
@@ -1189,20 +1210,48 @@ void PDBDebugContext::Impl::ensureRecordFields(const TypeRef &Ty) const {
     Cur = Cur->Pointee;
   if (!Cur || Cur->Kind != NdTypeKind::Struct)
     return;
+  const auto MembersAre = [&](RecordMembers State) {
+    std::lock_guard<std::mutex> Guard(TypeMutex);
+    const auto It = RecordFields.find(Cur.get());
+    return It == RecordFields.end() || It->second.Members == State;
+  };
+  if (MembersAre(RecordMembers::Read))
+    return;
+  // Another thread that reads them has the lock until they are all there.
+  std::lock_guard<std::recursive_mutex> Building(TypeBuildMutex);
+  // A record this deep in others is read when it is asked for itself.
+  if (!MembersAre(RecordMembers::Unread) ||
+      RecordsBeingRead >= limits::debug::kPDBNestedRecordLimit)
+    return;
   RecordMeta Meta;
   {
     std::lock_guard<std::mutex> Guard(TypeMutex);
-    const auto It = RecordFields.find(Cur.get());
-    if (It == RecordFields.end() || It->second.Attached)
-      return;
-    if (!Cur->FieldDisplayNames.empty()) {
-      It->second.Attached = true;
-      return;
-    }
-    It->second.Attached = true;
-    Meta = It->second;
+    RecordMeta &Known = RecordFields.at(Cur.get());
+    Known.Members = Cur->FieldDisplayNames.empty() ? RecordMembers::Reading
+                                                   : RecordMembers::Read;
+    Meta = Known;
   }
+  if (Meta.Members == RecordMembers::Read)
+    return;
+  ++RecordsBeingRead;
   attachDisplayFields(Cur, Meta.FieldList, Meta.UseIpi, 0);
+  --RecordsBeingRead;
+  std::lock_guard<std::mutex> Guard(TypeMutex);
+  RecordFields.at(Cur.get()).Members = RecordMembers::Read;
+}
+
+void PDBDebugContext::Impl::ensureValueFields(const TypeRef &Ty) const {
+  if (!Ty)
+    return;
+  if (Ty->Kind == NdTypeKind::Struct) {
+    ensureRecordFields(Ty);
+  } else if (Ty->Kind == NdTypeKind::Array) {
+    ensureValueFields(Ty->ElemType);
+  } else if (Ty->Kind == NdTypeKind::Func) {
+    ensureValueFields(Ty->RetType);
+    for (const TypeRef &Param : Ty->ParamTypes)
+      ensureValueFields(Param);
+  }
 }
 
 TypeRef PDBDebugContext::Impl::returnedAs(const TypeRef &Record,
@@ -1244,49 +1293,54 @@ TypeRef PDBDebugContext::Impl::resolveIndex(TypeGraph &Graph,
   if (TI.isSimple())
     return pdb_loader_detail::primitiveType(TI, PtrSize);
 
-  llvm::codeview::CVType CV;
-  TypeRef Cached;
-  bool HaveCached = false;
-  {
+  const uint32_t Index = TI.getIndex();
+  const auto Made = [&]() -> TypeRef {
     std::lock_guard<std::mutex> Guard(TypeMutex);
-    ensureGraph(Graph, UseIpi);
-    if (!Graph.Valid || !Graph.Stream)
-      return {};
-    const uint32_t Index = TI.getIndex();
-    if (const auto It = Graph.Cache.find(Index); It != Graph.Cache.end()) {
-      Cached = It->second;
-      HaveCached = true;
-    } else {
-      auto TypeOr = Graph.Stream->tryGetType(TI);
-      if (!TypeOr)
+    const auto It = Graph.Cache.find(Index);
+    return It == Graph.Cache.end() ? TypeRef() : It->second;
+  };
+  TypeRef Result = Made();
+  if (!Result) {
+    std::lock_guard<std::recursive_mutex> Building(TypeBuildMutex);
+    llvm::codeview::CVType CV;
+    {
+      std::lock_guard<std::mutex> Guard(TypeMutex);
+      ensureGraph(Graph, UseIpi);
+      if (!Graph.Valid || !Graph.Stream)
         return {};
-      Graph.Cache.emplace(Index, TypeRef{});
-      CV = *TypeOr;
+      if (const auto It = Graph.Cache.find(Index); It != Graph.Cache.end()) {
+        // One that cannot be read, or that holds itself without a record
+        // between, as no compiler writes it.
+        if (!It->second)
+          return {};
+        Result = It->second;
+      } else {
+        auto TypeOr = Graph.Stream->tryGetType(TI);
+        if (!TypeOr)
+          return {};
+        CV = *TypeOr;
+        if (!isNamedRecord(CV.kind()))
+          Graph.Cache.emplace(Index, TypeRef{});
+      }
+    }
+    if (!Result) {
+      // A record is here before its members are read, which may point to it.
+      Result = resolveRecord(CV, UseIpi, Depth, TI);
+      std::lock_guard<std::mutex> Guard(TypeMutex);
+      Graph.Cache[Index] = Result;
     }
   }
-  if (HaveCached) {
-    if (Walk == TpiWalk::Fields && Cached)
-      ensureRecordFields(Cached);
-    return Cached;
-  }
-
-  TypeRef Result = resolveRecord(CV, UseIpi, Depth, TI, Walk);
-  {
-    std::lock_guard<std::mutex> Guard(TypeMutex);
-    Graph.Cache[TI.getIndex()] = Result;
-  }
+  if (Walk == TpiWalk::Fields)
+    ensureValueFields(Result);
   return Result;
 }
 
-TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
-                                             bool UseIpi, int Depth,
-                                             llvm::codeview::TypeIndex Self,
-                                             TpiWalk Walk) const {
+TypeRef
+PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV, bool UseIpi,
+                                     int Depth,
+                                     llvm::codeview::TypeIndex Self) const {
   using LK = llvm::codeview::TypeLeafKind;
   auto Recurse = [&](llvm::codeview::TypeIndex Next) -> TypeRef {
-    return resolveTpi(Next, Depth + 1, Walk);
-  };
-  auto RecurseNamed = [&](llvm::codeview::TypeIndex Next) -> TypeRef {
     return resolveTpi(Next, Depth + 1, TpiWalk::Named);
   };
   // Procedure and member-function records share the same fixed parameters
@@ -1351,7 +1405,7 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
       llvm::consumeError(std::move(Err));
       return {};
     }
-    TypeRef Pointee = RecurseNamed(Rec.ReferentType);
+    TypeRef Pointee = Recurse(Rec.ReferentType);
     if (!Pointee)
       Pointee = NdType::makeVoid();
     auto Ptr = NdType::makePtr(Pointee);
@@ -1413,10 +1467,6 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
           NdType::makeNamedRecord(Name, boundedTypeSize(Union.getSize()));
       Named->Passing = NdRecordPassing::Microsoft;
       noteRecordFields(Named, Union.getFieldList(), UseIpi);
-      if (!Union.isForwardRef() && Walk == TpiWalk::Fields) {
-        attachDisplayFields(Named, Union.getFieldList(), UseIpi, Depth);
-        ensureRecordFields(Named);
-      }
       return Named;
     }
     if (auto Err = llvm::codeview::TypeDeserializer::deserializeAs(CV, Rec)) {
@@ -1449,10 +1499,6 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
         NdType::makeNamedRecord(Name, boundedTypeSize(Rec.getSize()));
     Named->Passing = NdRecordPassing::Microsoft;
     noteRecordFields(Named, Rec.getFieldList(), UseIpi);
-    if (!Rec.isForwardRef() && Walk == TpiWalk::Fields) {
-      attachDisplayFields(Named, Rec.getFieldList(), UseIpi, Depth);
-      ensureRecordFields(Named);
-    }
     return Named;
   }
   case LK::LF_ENUM: {
@@ -1492,10 +1538,6 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
     if (Underlying && Underlying->Kind == NdTypeKind::Int)
       Named->IsSigned = Underlying->IsSigned;
     noteRecordFields(Named, Rec.getFieldList(), UseIpi);
-    if (!Rec.isForwardRef() && Walk == TpiWalk::Fields) {
-      attachDisplayFields(Named, Rec.getFieldList(), UseIpi, Depth);
-      ensureRecordFields(Named);
-    }
     return Named;
   }
   case LK::LF_PROCEDURE: {
@@ -1528,7 +1570,7 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
       llvm::consumeError(std::move(Err));
       return {};
     }
-    return resolveTpi(Rec.FunctionType, Depth + 1);
+    return Recurse(Rec.FunctionType);
   }
   case LK::LF_MFUNC_ID: {
     llvm::codeview::MemberFuncIdRecord Rec;
@@ -1536,7 +1578,7 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
       llvm::consumeError(std::move(Err));
       return {};
     }
-    return resolveTpi(Rec.FunctionType, Depth + 1);
+    return Recurse(Rec.FunctionType);
   }
   default:
     return {};

@@ -80,6 +80,9 @@ inline constexpr int kPDB20LoaderResolveDepthLimit = 32;
 inline constexpr int kPDBLoaderPDBDebugContextImplResolveIndexDepthLimit = 32;
 inline constexpr int
     kPDBLoaderPDBDebugContextImplAttachDisplayFieldsDepthLimit = 32;
+/// How many records, each a member or a base of the one before, are read from
+/// a program database at one time.  No compiler nests them this deep.
+inline constexpr unsigned kPDBNestedRecordLimit = 256;
 inline constexpr int kPDBLoaderPDBDebugContextImplVisitProcedureTypeDepthLimit =
     8;
 inline constexpr int

@@ -63,6 +63,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1250,6 +1251,157 @@ TEST(PDBFunctionType, RecordsTellWhichParametersTheCodeHas) {
       EXPECT_EQ(Function->PlatformConvention ? spelled(*Function)
                                              : "its own way",
                 C.Expected);
+    }
+  });
+}
+
+/// What \p Type is, with the members of its record and of what it points to
+/// as a reader sees them that asks for them.
+std::string shape(const PDBDebugContext &Context, const TypeRef &Type,
+                  unsigned Depth = 0) {
+  if (!Type)
+    return "nothing";
+  switch (Type->Kind) {
+  case NdTypeKind::Void:
+    return "void";
+  case NdTypeKind::Int:
+    return "int" + std::to_string(Type->Size);
+  case NdTypeKind::Ptr:
+    return shape(Context, Type->Pointee, Depth + 1) + "*";
+  case NdTypeKind::Array:
+    return shape(Context, Type->ElemType, Depth) + "[" +
+           std::to_string(Type->ArrayCount) + "]";
+  case NdTypeKind::Func: {
+    std::string Text = shape(Context, Type->RetType, Depth) + "(";
+    for (const TypeRef &Param : Type->ParamTypes)
+      Text += shape(Context, Param, Depth) + ";";
+    return Text + ")";
+  }
+  case NdTypeKind::Struct: {
+    std::string Text = Type->SourceName + std::to_string(Type->Size);
+    if (Depth > 1)
+      return Text;
+    if (Depth)
+      Context.completeType(Type);
+    Text += "{";
+    for (size_t I = 0; I < Type->FieldDisplayNames.size(); ++I)
+      Text += Type->FieldDisplayNames[I] + ":" +
+              shape(Context, Type->FieldDisplayTypes[I], Depth + 1) + ";";
+    return Text + "}";
+  }
+  default:
+    return "?";
+  }
+}
+
+std::string shape(const PDBDebugContext &Context, TypeIndex Type) {
+  const auto Found = Context.resolveType(Type.getIndex());
+  return Found ? shape(Context, Found->Type) : "nothing";
+}
+
+TEST(PDBTypes, WhatOneIsDoesNotDependOnWhatWasReadBefore) {
+  Program P;
+  // One that points to itself, as another type names it before its members
+  // are known, and every way a type leads to it.
+  const TypeIndex Later = P.forward("Node");
+  const TypeIndex Next = P.pointer(Later);
+  const TypeIndex Node =
+      P.record("Node", 8, ClassOptions::None, P.members({{}, {Next}, {}}));
+  const TypeIndex Row = P.array(Node, 32);
+  const std::vector<std::pair<const char *, TypeIndex>> Types = {
+      {"its name", Later},
+      {"a pointer to its name", Next},
+      {"itself", Node},
+      {"a pointer to it", P.pointer(Node)},
+      {"a constant one", P.constant(Later)},
+      {"several", Row},
+      {"a pointer to several", P.pointer(Row)},
+      {"one that holds it",
+       P.record("Holder", 8, ClassOptions::None, P.members({{}, {Later}, {}}))},
+      {"one that is it", P.record("Derived", 8, ClassOptions::None,
+                                  P.members({{Later}, {}, {}}))},
+      {"what takes it", P.function(Later, {Node, Next, Int32})},
+      {"a pointer to what takes it", P.pointer(P.function(Void, {Node}))},
+  };
+  std::vector<std::string> Alone;
+  for (const auto &[What, Type] : Types)
+    P.read([&](const PDBDebugContext &Context) {
+      Alone.push_back(shape(Context, Type));
+    });
+  ASSERT_EQ(Alone.size(), Types.size());
+  const std::string Whole = "Node8{held:Node8*;}";
+  EXPECT_EQ(Alone[0], Whole);
+  EXPECT_EQ(Alone[1], Whole + "*");
+  EXPECT_EQ(Alone[2], Whole);
+  EXPECT_EQ(Alone[3], Whole + "*");
+  EXPECT_EQ(Alone[4], Whole);
+  EXPECT_EQ(Alone[5], Whole + "[4]");
+  EXPECT_EQ(Alone[6], Whole + "[4]*");
+  EXPECT_EQ(Alone[7], "Holder8{held:" + Whole + ";}");
+  EXPECT_EQ(Alone[8], "Derived8{held:Node8*;}");
+  EXPECT_EQ(Alone[9], Whole + "(" + Whole + ";" + Whole + "*;int4;)");
+  EXPECT_EQ(Alone[10], "void(" + Whole + ";)*");
+  for (const auto &[Before, First] : Types)
+    P.read([&](const PDBDebugContext &Context) {
+      shape(Context, First);
+      for (size_t I = 0; I < Types.size(); ++I)
+        EXPECT_EQ(shape(Context, Types[I].second), Alone[I])
+            << Types[I].first << " after " << Before;
+    });
+}
+
+TEST(PDBTypes, EveryThreadGetsWholeTypes) {
+  Program P;
+  // A ring in which each points to the next, which one thread reads while
+  // another asks for the same types from another place on.
+  constexpr size_t Count = 64, Threads = 8;
+  const auto Name = [](size_t I) { return "Link" + std::to_string(I); };
+  std::vector<TypeIndex> Next, Types;
+  for (size_t I = 0; I < Count; ++I)
+    Next.push_back(P.pointer(P.forward(Name((I + 1) % Count))));
+  for (size_t I = 0; I < Count; ++I)
+    Types.push_back(P.record(Name(I), 8, ClassOptions::None,
+                             P.members({{}, {Next[I]}, {}})));
+  llvm::append_range(Types, Next);
+  P.read([&](const PDBDebugContext &Context) {
+    std::vector<std::vector<std::string>> Seen(Threads);
+    std::vector<std::thread> Readers;
+    for (size_t T = 0; T < Threads; ++T)
+      Readers.emplace_back([&, T] {
+        for (size_t I = 0; I < Types.size(); ++I)
+          Seen[T].push_back(shape(
+              Context, Types[(I + T * Types.size() / Threads) % Types.size()]));
+      });
+    for (std::thread &Reader : Readers)
+      Reader.join();
+    for (size_t T = 0; T < Threads; ++T)
+      for (size_t I = 0; I < Types.size(); ++I) {
+        const size_t Which = (I + T * Types.size() / Threads) % Types.size();
+        const size_t At = Which < Count ? Which : (Which + 1) % Count;
+        EXPECT_EQ(Seen[T][I], Name(At) + "8{held:" + Name((At + 1) % Count) +
+                                  "8*;}" + (Which < Count ? "" : "*"))
+            << "thread " << T;
+      }
+  });
+}
+
+TEST(PDBTypes, RecordsNestedWithoutEndAreReadStepByStep) {
+  Program P;
+  TypeIndex Inner = P.record("Core", 8);
+  for (size_t I = 0; I < 50000; ++I)
+    Inner =
+        P.record("Shell", 8, ClassOptions::None, P.members({{}, {Inner}, {}}));
+  P.read([&](const PDBDebugContext &Context) {
+    const auto Found = Context.resolveType(Inner.getIndex());
+    ASSERT_TRUE(Found);
+    // As deep as anyone asks, each has its member.
+    TypeRef Type = Found->Type;
+    for (size_t I = 0; I < 1000; ++I) {
+      Context.completeType(Type);
+      ASSERT_EQ(Type->FieldDisplayTypes.size(), 1u) << I;
+      Type = Type->FieldDisplayTypes.front();
+      ASSERT_TRUE(Type) << I;
+      EXPECT_EQ(Type->SourceName, "Shell") << I;
     }
   });
 }
