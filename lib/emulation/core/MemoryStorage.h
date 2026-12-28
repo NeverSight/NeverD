@@ -47,11 +47,21 @@ struct PhysicalMemory::Impl {
   std::vector<std::weak_ptr<RAMInitializationWatch>> InitializationWatches;
   // Positive initialization is distinct from conservative invalidation.
   // Called after committed bytes, never for opaque or pre-write observations.
-  void recordInitialization(uint64_t Physical, uint64_t Size);
+  void recordInitialization(uint64_t Physical, uint64_t Size) {
+    if (Size && !InitializationWatches.empty())
+      notifyInitializationWatches(Physical, Size);
+  }
   // Called only for committed guest writes, including identical-value stores.
   // Neither invalidation operation allocates or invokes observers.
-  void invalidateReservations(uint64_t Physical, uint64_t Size);
+  void invalidateReservations(uint64_t Physical, uint64_t Size) {
+    if (Size && !Reservations.empty())
+      invalidateOverlappingReservations(Physical, Size);
+  }
   void invalidateReservations();
+
+private:
+  void invalidateOverlappingReservations(uint64_t Physical, uint64_t Size);
+  void notifyInitializationWatches(uint64_t Physical, uint64_t Size);
 };
 struct MemoryAccessFailure {
   BackendFaultKind Kind;
