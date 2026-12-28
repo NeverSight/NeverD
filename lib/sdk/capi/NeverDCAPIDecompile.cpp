@@ -1269,6 +1269,9 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   Opts.UserNameReads = &S->UserReads;
   std::optional<const DataAccessWidths *> AccessWidths;
   Opts.ReadAccessWidths = deferredAccessWidths(*S, AccessWidths);
+  Opts.ReadLinkedObjects = [S]() -> decltype(auto) {
+    return S->linkedObjects();
+  };
   if (SourceMap) {
     SourceMap->Recognitions = &S->PipeResult.LibraryRecognitions;
     SourceMap->HighSources = Sources;
@@ -1482,6 +1485,9 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
   Opts.UserNameReads = &S->UserReads;
   std::optional<const DataAccessWidths *> AccessWidths;
   Opts.ReadAccessWidths = deferredAccessWidths(*S, AccessWidths);
+  Opts.ReadLinkedObjects = [S]() -> decltype(auto) {
+    return S->linkedObjects();
+  };
   Opts.LLVMSources = Native->Sources.get();
   if (SourceMap) {
     SourceMap->Recognitions = &S->PipeResult.LibraryRecognitions;

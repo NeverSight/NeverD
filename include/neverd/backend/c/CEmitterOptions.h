@@ -70,6 +70,7 @@ private:
 
 struct BinaryImage;
 struct HighFunc;
+struct LinkedDataObject;
 struct Win64ArgumentTransfer;
 struct CSourceMap;
 struct CSourceName;
@@ -240,6 +241,10 @@ struct CEmitterOptions {
            : ReadAccessWidths ? ReadAccessWidths()
                               : nullptr;
   }
+  /// The image's linked data objects (collectLinkedDataObjects), where the
+  /// caller keeps them from one function's view to the next: collecting them
+  /// reads every symbol of the image.  A unit collects its own without it.
+  std::function<const std::map<va_t, LinkedDataObject> &()> ReadLinkedObjects;
   /// Optional source-map sink. Recording never changes the emitted C text.
   CSourceMap *SourceMap = nullptr;
   /// LLVM source observations, independent of the optional output map. They

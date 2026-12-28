@@ -12,7 +12,8 @@ class Module;
 
 namespace neverd {
 struct BinaryImage;
-}
+struct CEmitterOptions;
+} // namespace neverd
 
 namespace neverd::llvmc {
 
@@ -22,7 +23,9 @@ namespace neverd::llvmc {
 /// by its symbol (collectLinkedDataObjects) becomes that offset into a
 /// declaration of the symbol, marked a data symbol, which LLVM C declares by
 /// the symbol. An address that leaves such an object keeps the storage.
-void nameLinkedImageObjects(llvm::Module &Module, const BinaryImage &Image);
+/// \p Opts says where the image's objects are kept (ReadLinkedObjects).
+void nameLinkedImageObjects(llvm::Module &Module, const BinaryImage &Image,
+                            const CEmitterOptions &Opts);
 
 } // namespace neverd::llvmc
 
