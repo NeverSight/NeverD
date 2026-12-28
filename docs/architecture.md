@@ -11065,6 +11065,14 @@ never returns, or of the exception values, which no call returns
 reaches, so a call that can unwind to one goes on as a branch does: by a goto
 unless its normal destination prints next, with the copies of each edge it
 passes, a destination that only jumps included.
+
+In HighIR, an ordinary edge can skip over a landing pad that does nothing
+but save the same exception object or selector into the same local as
+the edge itself. With a complete Itanium call-site table and one
+unambiguous join immediately after that copy, the edge can fall through
+the copy instead. The runtime still enters at the original label. A
+different value or any extra work keeps the jump.
+
 The C views enter the landing pads of `__gxx_personality_v0` as the C++
 runtime enters them. Each call that may unwind into one calls through
 `neverd_eh_invoke`, of the C support library in `resources/c-support`
@@ -18380,7 +18388,9 @@ The dry print walk identifies internal labels. Where ordinary direct
 branches still need them, `FastPrintRegions` can ask the shared
 [source region planner](../include/neverd/ir/SourceRegions.h) for a layout.
 Fast still emits the register assignments, tests, return values and instruction
-anchors. A literal on a return edge can replace a register view only if it
+anchors. Some temporaries are declared in the block that computes them.
+Fast uses `LocalScope::Block` so a layout cannot move their uses into a
+sibling scope. A literal on a return edge can replace a register view only if it
 survives every mask, extension and low-byte selection unchanged. A pure
 decision tree over one unwritten argument can use the same interval proof
 as native C, including a select on the comparison from the actual preceding
@@ -24265,10 +24275,28 @@ Both native C routes can structure residual branches with the
 [source region planner](../include/neverd/ir/SourceRegions.h).
 HighIR supplies the final statement graph before source-flow predicate
 refinement. The LLVM image writer supplies blocks and edge-specific PHI
-transfers when the scalar writer cannot handle the function. The planner
-contracts single-entry regions without copying effects: retry transfers
-stay on their backedges, cases sharing a destination share its transfers,
-and crossing choices can save their decision before a common continuation.
+transfers when the scalar writer cannot handle the function. It also tries
+a plan for a shared return PHI even if the initial scan predicts no label.
+
+HighIR counts maximal straight-line runs, not individual assignments,
+toward the planner's block limit. Joins and branch tests keep their entry
+points. A proven non-returning call cannot fall through to a shared join.
+Falling off the function, on the other hand, is not a return instruction:
+that path must reach the end of the outermost sequence. A detached final
+return stays there. Inside a closed choice, an addressless copy of a pure
+return can be left out only when the complete statement graph gives it
+no incoming edge. A jump-free body keeps its existing shape unless
+the plan makes it shallower and needs at most one saved decision per
+level removed. An `else if` chain counts as one level.
+
+The planner contracts single-entry regions without copying effects. Retry
+transfers stay on their backedges. Cases sharing a destination share its
+transfers. When either arm can exit early, prefer the shallower exit to
+wrapping a loop or another test inside the guard. Crossing choices can
+save the decision before a common continuation. After layout, a literal
+on a bypass can initialize a newly declared decision instead of requiring
+a separate arm. Keep the arm if removing it would nest an `else if`.
+
 A second loop entrance can skip a prefix on the first iteration when all
 remaining internal edges form an acyclic body. One flag distinguishes the
 two starts, after the incoming copies; all retries use the normal start.
@@ -24279,14 +24307,49 @@ A long guard chain can use early exits from one block. A nested switch
 still owns its own breaks. When cases retry the switch or share a private
 latch that returns to the switch, a retry can continue the enclosing loop
 without running the latch. Each case first publishes its own transfers.
+Prefer a shared latch after the cases that feed it, with the common exit
+after the loop, to a guarded update before the first test.
+
+A guard cannot skip work after an inner choice. For a large, deeply
+nested arm, the planner can instead save the truth of the test where
+it originally ran and put the selected work and its suffix in separate
+sections. It gives extra weight to statements buried beyond the first
+deep level, without rereading the operands. Skipping a post-tested loop
+also skips its latch test. A large case can follow the switch; a saved
+choice is needed only if another case could reach that code. Introducing
+a new scope must not capture a break or continue to an outer loop.
+
+A direct observation of a missing machine value can stop execution before
+an assignment. The LLVM image writer marks the reader, not an unused
+seed, omitted conversion or PHI that only carries the value. The planner
+keeps dependent work under that guard rather than moving it to a sibling
+that appears to read an unset value. The original diagnostic stays in
+place. In HighC, hiding a branch that supplies only a known frame address
+must not hide the alias from a later load or store.
+
 A chain ending at a plain HighIR return can instead return the current value
-at the first failed check. A short return can go on its incoming branches.
+at the first failed check. If that arm sets the result with a PHI copy,
+the copy stays on that path. A short return can go on its incoming branches.
 This includes an inlined integer conversion or sum passed from a loop exit
 to a return PHI. If splitting obscures a shared join, the planner tries the
 unsplit return within the same work budget. A partial plan,
 ambiguous entry, unsupported exception scope or exhausted budget retains the
 original control flow, including necessary labels. An indirect transfer with
 no proven target remains a failure site.
+
+Both C writers can print a single nested test as `else if`. When that
+test is the true arm, invert the outer condition and exchange the arms.
+A preceding statement, edge copy or entry label keeps the braces. The
+inner condition still runs only on its original path; its source anchor
+belongs to its own `if`.
+
+An optional operation and its bypass can each end in the same bit test.
+The LLVM image writer can use a single test after the operation if both
+are private comparisons of the same masked argument, have the same
+successors and need no edge copies. The shared test block must be empty
+apart from the test and have no PHIs. A load cannot stand in for the
+argument: the operation may have changed memory. Both instruction
+sequences still lead to that condition in the source map.
 
 A frame description need not imply a handler. HighIR retains a complete
 DWARF or compact-unwind record classified by
@@ -24295,9 +24358,11 @@ structure its ordinary branches. A language table, unresolved frame or
 exception scope still prevents this last layout pass.
 
 In LLVM C, both region planners ask the PHI writer which transfers
-need assignments. After coalescing, the live transfers on a direct or
-split scalar edge can all be identities. Check the coalescer's groups,
-not printed names. When only one arm has work, use a single guard and
+need assignments. A PHI used only by a suppressed frame store does not
+need an edge copy. A PHI recovered as an argument at a join can still
+need one even without SSA users. After coalescing, the live transfers on
+a direct or split scalar edge can all be identities. Check the coalescer's
+groups, not printed names. When only one arm has work, use a single guard and
 the normal condition inverter. When a post-tested loop exits to its own
 return, publish the edge's copies before leaving the loop and print the
 return once.
