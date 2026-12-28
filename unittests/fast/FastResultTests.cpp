@@ -609,3 +609,163 @@ TEST(FastResult, EveryReturnGivesTheTypeOfTheHeading) {
             "    return rsi + 1;\n"
             "}\n");
 }
+
+namespace {
+
+constexpr va_t OneCellBase = 0x401000;
+
+// System V functions, each on a boundary of 16 bytes:
+//
+//   scaled:  ucomisd %xmm1, %xmm0; jbe 1f; addsd %xmm0, %xmm0; ret; 1: pushq
+//            %rbx; movq %rsi, %rbx; call scale; ucomisd %xmm0, %xmm0; jnp 2f;
+//            movq (%rbx), %rax; movl $34, (%rax); 2: popq %rbx; ret
+//   checked: ucomisd %xmm1, %xmm0; ja 1f; movl (%rdi), %eax; addl $1, %eax;
+//            movl %eax, (%rdi); ret; 1: mulsd %xmm0, %xmm0; ret
+//   both:    ucomisd %xmm1, %xmm0; jbe 1f; addsd %xmm0, %xmm0; ret; 1: jne 2f;
+//            movl $1, %eax; ret; 2: movl (%rdi), %eax; testl %eax, %eax; jne
+//            3f; movsd %xmm0, 8(%rdi); 3: ret
+//   looks_up: movq %xmm0, %rax; shrq $32, %rax; andl $0x7fffffff, %eax; cmpl
+//            $0x3e400000, %eax; jb 1f; shrl $20, %eax; shll $4, %eax; leaq
+//            16(%rdi, %rax), %rax; mulsd -8(%rax), %xmm0; addsd 8(%rax),
+//            %xmm0; ret; 1: ret
+//   picks:   ucomisd %xmm1, %xmm0; ja 1f; movq %xmm1, %rax; testq %rsi, %rsi;
+//            cmoveq %rdi, %rax; movq %rax, %xmm0; ret; 1: ret
+//   follows: movq %xmm1, %rax; movq %rax, %rcx; shrq $63, %rcx; ucomisd
+//            %xmm0, %xmm0; jp 1f; testl %ecx, %ecx; je 1f; addsd %xmm0,
+//            %xmm0; ret; 1: ret
+//   scale:   cvtsi2sd %edi, %xmm1; mulsd %xmm1, %xmm0; ret
+constexpr uint8_t OneCellCode[] = {
+    0x66, 0x0f, 0x2e, 0xc1, 0x76, 0x05, 0xf2, 0x0f, 0x58, 0xc0, 0xc3, 0x53,
+    0x48, 0x89, 0xf3, 0xe8, 0xcc, 0x00, 0x00, 0x00, 0x66, 0x0f, 0x2e, 0xc0,
+    0x7b, 0x09, 0x48, 0x8b, 0x03, 0xc7, 0x00, 0x22, 0x00, 0x00, 0x00, 0x5b,
+    0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0x66, 0x0f, 0x2e, 0xc1, 0x77, 0x08, 0x8b, 0x07, 0x83, 0xc0, 0x01, 0x89,
+    0x07, 0xc3, 0xf2, 0x0f, 0x59, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x66, 0x0f, 0x2e, 0xc1,
+    0x76, 0x05, 0xf2, 0x0f, 0x58, 0xc0, 0xc3, 0x75, 0x06, 0xb8, 0x01, 0x00,
+    0x00, 0x00, 0xc3, 0x8b, 0x07, 0x85, 0xc0, 0x75, 0x05, 0xf2, 0x0f, 0x11,
+    0x47, 0x08, 0xc3, 0xcc, 0x66, 0x48, 0x0f, 0x7e, 0xc0, 0x48, 0xc1, 0xe8,
+    0x20, 0x25, 0xff, 0xff, 0xff, 0x7f, 0x3d, 0x00, 0x00, 0x40, 0x3e, 0x72,
+    0x16, 0xc1, 0xe8, 0x14, 0xc1, 0xe0, 0x04, 0x48, 0x8d, 0x44, 0x07, 0x10,
+    0xf2, 0x0f, 0x59, 0x40, 0xf8, 0xf2, 0x0f, 0x58, 0x40, 0x08, 0xc3, 0xc3,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x66, 0x0f, 0x2e, 0xc1, 0x77, 0x12, 0x66, 0x48,
+    0x0f, 0x7e, 0xc8, 0x48, 0x85, 0xf6, 0x48, 0x0f, 0x44, 0xc7, 0x66, 0x48,
+    0x0f, 0x6e, 0xc0, 0xc3, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0x66, 0x48, 0x0f, 0x7e, 0xc8, 0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe9, 0x3f,
+    0x66, 0x0f, 0x2e, 0xc0, 0x7a, 0x09, 0x85, 0xc9, 0x74, 0x05, 0xf2, 0x0f,
+    0x58, 0xc0, 0xc3, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xf2, 0x0f, 0x2a, 0xcf,
+    0xf2, 0x0f, 0x59, 0xc1, 0xc3,
+};
+
+std::string oneCellText() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = OneCellBase - 0x1000;
+  Image.Entry = 0;
+  fasttest::mapBytes(Image, ".text", OneCellBase,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(OneCellCode), std::end(OneCellCode));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  return fasttest::decompile(Image, {{OneCellBase + 0x0, "scaled"},
+                                     {OneCellBase + 0x30, "checked"},
+                                     {OneCellBase + 0x50, "both"},
+                                     {OneCellBase + 0x70, "looks_up"},
+                                     {OneCellBase + 0xa0, "picks"},
+                                     {OneCellBase + 0xc0, "follows"},
+                                     {OneCellBase + 0xe0, "scale"}});
+}
+
+// picks on AArch64: fcmp d0, d1; b.gt 1f; fmov x8, d1; cmp x1, #0; csel x0,
+// x0, x8, eq; fmov d0, x0; ret; 1: ret
+constexpr uint8_t PicksOnAArch64[] = {
+    0x00, 0x20, 0x61, 0x1e, 0xcc, 0x00, 0x00, 0x54, 0x28, 0x00, 0x66,
+    0x9e, 0x3f, 0x00, 0x00, 0xf1, 0x00, 0x00, 0x88, 0x9a, 0x00, 0x00,
+    0x67, 0x9e, 0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6,
+};
+
+} // namespace
+
+// A function returns in one register. Where one return is left with a number
+// in the floating register and nothing in the integer one, what a call or an
+// address left in the integer register is no result at the others, and the
+// argument an exit leaves alone is. A return with a result in the integer
+// register says that both may hold one.
+TEST(FastResult, EveryReturnGivesBackTheSameRegister) {
+  const std::string Text = oneCellText();
+  const std::string Scaled = functionText(Text, "scaled");
+  EXPECT_EQ(Scaled.find("double scaled("), 0u) << Scaled;
+  EXPECT_EQ(Scaled.find("rax"), std::string::npos) << Scaled;
+  const std::string Checked = functionText(Text, "checked");
+  EXPECT_EQ(Checked.find("double checked("), 0u) << Checked;
+  EXPECT_NE(Checked.find("return xmm0_0;"), std::string::npos) << Checked;
+  EXPECT_NE(Checked.find("return xmm0_0 * xmm0_0;"), std::string::npos)
+      << Checked;
+  const std::string Both = functionText(Text, "both");
+  EXPECT_EQ(Both.find("uint64_t both("), 0u) << Both;
+  EXPECT_NE(Both.find("return 1;"), std::string::npos) << Both;
+}
+
+// Nor does the function before it have a say: the stores of its own that
+// nothing reads, as the pushes that only make room, stand where others do in
+// the next one, whose number is stored from a copy.
+TEST(FastResult, AFunctionReturnsTheSameBehindAnother) {
+  // aligns: pushq %rsi; pushq %rdx; pushq %rcx; movl (%rdi), %eax; addq $24,
+  //         %rsp; ret
+  // notes:  ucomisd %xmm1, %xmm0; ja 1f; movl 4(%rsi), %eax; movl %eax, %ecx;
+  //         movl %ecx, (%rdi); ret; 1: mulsd %xmm0, %xmm0; ret
+  constexpr uint8_t Bytes[] = {
+      0x56, 0x52, 0x51, 0x8b, 0x07, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x66, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0x66, 0x0f, 0x2e, 0xc1, 0x77, 0x08, 0x8b, 0x46,
+      0x04, 0x89, 0xc1, 0x89, 0x0f, 0xc3, 0xf2, 0x0f, 0x59, 0xc0, 0xc3,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = OneCellBase - 0x1000;
+  Image.Entry = 0;
+  fasttest::mapBytes(Image, ".text", OneCellBase,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Behind =
+      functionText(fasttest::decompile(Image, {{OneCellBase, "aligns"},
+                                               {OneCellBase + 0x10, "notes"}}),
+                   "notes");
+  EXPECT_EQ(Behind.find("double notes("), 0u) << Behind;
+  EXPECT_EQ(Behind, functionText(fasttest::decompile(
+                                     Image, {{OneCellBase + 0x10, "notes"}}),
+                                 "notes"));
+}
+
+// What code takes from the integer register is no result: a number's high word
+// it only tests or finds a row of a table with, the bits of one it puts into
+// the floating register, and those the next block reads from a copy.
+TEST(FastResult, ANumberTakenThroughTheIntegerRegisterIsNoResult) {
+  const std::string Text = oneCellText();
+  const std::pair<std::string, const char *> Functions[] = {
+      {"looks_up", "return __builtin_bit_cast(double, xmm0_0);"},
+      {"picks", "return xmm0_0;"},
+      {"follows", "return xmm0_0;"},
+  };
+  for (const auto &[Name, Unchanged] : Functions) {
+    const std::string Body = functionText(Text, Name);
+    EXPECT_EQ(Body.find("double " + Name + "("), 0u) << Body;
+    EXPECT_NE(Body.find(Unchanged), std::string::npos) << Body;
+    EXPECT_EQ(Body.find("return rax"), std::string::npos) << Body;
+  }
+
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = OneCellBase - 0x1000;
+  Image.Entry = 0;
+  fasttest::mapBytes(Image, ".text", OneCellBase,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PicksOnAArch64), std::end(PicksOnAArch64));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Picks = functionText(
+      fasttest::decompile(Image, {{OneCellBase, "picks"}}), "picks");
+  EXPECT_EQ(Picks.find("double picks("), 0u) << Picks;
+  EXPECT_NE(Picks.find("return q0_0;"), std::string::npos) << Picks;
+}

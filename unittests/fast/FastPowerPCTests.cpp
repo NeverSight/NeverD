@@ -299,14 +299,15 @@ TEST(FastPowerPC, CallsAFunctionByItsSecondWayIn) {
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
-// A return under a condition is a return under a test.
+// A return under a condition is a return under a test, and gives back what
+// the register it leaves alone still holds.
 TEST(FastPowerPC, ReadsAReturnUnderACondition) {
   const std::string Function = functionText(decompile64(), "returns_early");
   EXPECT_NE(Function.find("returns_early(uint64_t r3)"), std::string::npos)
       << Function;
   const size_t Test = Function.find("if (r3 != 0) {");
   const size_t Later = Function.find("return r3 + 5;");
-  const size_t Early = Function.find("return;");
+  const size_t Early = Function.find("return r3;");
   ASSERT_NE(Test, std::string::npos) << Function;
   ASSERT_NE(Later, std::string::npos) << Function;
   ASSERT_NE(Early, std::string::npos) << Function;

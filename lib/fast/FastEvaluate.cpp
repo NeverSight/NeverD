@@ -412,6 +412,20 @@ uint8_t BlockEvaluator::resultBytesRead(unsigned Bytes) const {
   return static_cast<uint8_t>(std::min(Bytes, 8u));
 }
 
+bool BlockEvaluator::onlyCopies() const {
+  return llvm::all_of(CurrentOps, [&](const WalkOp &Op) {
+    if ((Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT &&
+         Op.Opcode != NdOp::INT_SEXT && Op.Opcode != NdOp::SUBBYTES) ||
+        Op.Elements != 0)
+      return false;
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    return !Op.Output.isReg() ||
+           (Registers.locate(Op.Output.Offset, Cell, Within) &&
+            Registers.isGeneral(Cell));
+  });
+}
+
 void BlockEvaluator::noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes) {
   uint8_t &Use = ResultUses[K];
   if (K != 1) {
@@ -425,8 +439,12 @@ void BlockEvaluator::noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes) {
   if (!(Use & (ResultWritten | ResultLeftByCall))) {
     Use |= ResultReadFirst;
   } else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction) {
-    if (K == 0 && !(Use & ResultReadSince))
-      ResultReader = Instruction;
+    if (K == 0) {
+      if (!(Use & ResultReadSince))
+        ResultReader = Instruction;
+      if (!(Use & ResultTakenSince) && !onlyCopies())
+        Use |= ResultTakenSince;
+    }
     Use |= ResultReadSince;
   }
   if (Use & ResultPastCall)

@@ -19375,7 +19375,19 @@ reaching that exit. In a fully tracked leaf, another exit can establish
 that an unwritten first argument is already the result. That needs an
 actual read of the incoming argument, a fresh result of the same kind
 on some path and no competing result writes. A store alone is not evidence
-of a return. A predicated return is not an independent exit for this rule.
+of a return. A return under a condition of its own, as PowerPC's `beqlr` or
+ARM's `bxeq lr`, is an exit as any other.
+
+A function returns in one register, so the exits are also read together
+(`FunctionFlow::findResultCell`). Where one of them is left with a number in
+the floating register that nothing read since and with nothing of the kind in
+the integer one, and none has an unread value in the integer one, the floating
+register is the result at every exit. What a call left in the integer register,
+or an address written there for a store, is then no result, and a floating
+argument an exit leaves alone is. An exit with a result in the integer register
+keeps the decision of each exit its own: both registers may hold a part. A
+number the function made there and only copied to other registers is such a
+result as well, though the copy read it, unless the code takes the copy.
 
 The dedicated integer result register might hold only a copy of the
 incoming floating bits, or a constant compared against them at entry.

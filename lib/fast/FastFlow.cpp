@@ -15,6 +15,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -812,6 +813,116 @@ bool convertedOperand(const ValueGraph &Values, Value Result,
 }
 } // namespace
 
+void FunctionFlow::findResultCell(const FunctionGraph &Graph,
+                                  const FunctionBody &Body) {
+  ReturnsFloatCell = TakesFloatCell = false;
+  const uint32_t Float = Registers.FloatResult;
+  if (ReturnsNothing || StackResult >= 0 || StatedResult != Result::Unknown ||
+      Registers.IntegerResult == UINT32_MAX || Float == UINT32_MAX)
+    return;
+  const bool IsArgument = !Registers.FloatArguments.empty() &&
+                          Registers.FloatArguments.front() == Float;
+  bool FloatAlone = false;
+  // The returns whose integer cell holds what the ways to them left there.
+  llvm::SmallVector<uint32_t, 16> Handing;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    TakesFloatCell |= IsArgument && (B.ResultUses[1] & ResultReadFirst) &&
+                      !writtenOnEntry(Id, Float);
+    const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+    if (Statements.empty() || Statements.back().Kind != StatementKind::Return)
+      continue;
+    const uint8_t Cleared = clearedResults(Id);
+    // A value written for the return is one nothing read since.
+    if (!(Cleared & (IntegerResultCleared | IntegerResultLeftOver))) {
+      if (IntegerUnread[Id] & SomePath)
+        return;
+      Handing.push_back(Id);
+    }
+    FloatAlone |=
+        (FloatUnread[Id] & AllPaths) && !(Cleared & FloatResultCleared);
+  }
+  if (!FloatAlone)
+    return;
+  // One the function made and only copied is a result as well.
+  llvm::SmallDenseSet<uint32_t, 32> Asked(Handing.begin(), Handing.end());
+  while (!Handing.empty()) {
+    const uint32_t Id = Handing.pop_back_val();
+    const uint8_t Uses = Body.Blocks[Id].ResultUses[0];
+    if (Uses & (ResultWritten | ResultLeftByCall)) {
+      if (leavesUntakenInteger(Body, Id))
+        return;
+    } else if (!(Uses & ResultReadFirst)) {
+      for (const uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+        if (Asked.insert(Pred).second)
+          Handing.push_back(Pred);
+    }
+  }
+  ReturnsFloatCell = true;
+}
+
+bool FunctionFlow::leavesUntakenInteger(const FunctionBody &Body,
+                                        uint32_t Id) const {
+  const BlockBody &B = Body.Blocks[Id];
+  if (!(B.ResultUses[0] & ResultWritten) ||
+      (B.ResultUses[0] & ResultTakenSince))
+    return false;
+  Value Left = NoValue;
+  for (const CellValue &Out : Body.outs(B))
+    if (Out.Cell == Registers.IntegerResult)
+      Left = Out.V;
+  // Equal constants are one value, wherever each came from.
+  if (Left == NoValue || Values.isConstant(Left))
+    return false;
+  // At most copied: the copy may be taken before it is widened.
+  const auto Unwidened = [&](Value V) {
+    while (Values.isOperation(V, NdOp::INT_ZEXT) ||
+           Values.isOperation(V, NdOp::INT_SEXT))
+      V = Values.node(V).A;
+    return V;
+  };
+  const Value Made = Unwidened(Left);
+  llvm::SmallVector<Value, 32> Work;
+  llvm::SmallDenseSet<Value, 32> Seen;
+  const auto Take = [&](Value V) {
+    if (V != NoValue && Seen.insert(V).second)
+      Work.push_back(V);
+  };
+  // Flags say how it was made, and a floating register may be where it is from.
+  for (const CellValue &Out : Body.outs(B)) {
+    if (Out.Cell == Registers.IntegerResult || !Registers.isGeneral(Out.Cell))
+      continue;
+    Value Held = Unwidened(Out.V);
+    while (Values.isOperation(Held, NdOp::SUBBYTES))
+      Held = Unwidened(Values.node(Held).A);
+    if (Held != Made)
+      Take(Held);
+  }
+  for (const Statement &S : Body.statements(B))
+    if (S.Kind != StatementKind::Return)
+      forEachUse(Body, S, Take);
+  while (!Work.empty()) {
+    const Value V = Work.pop_back_val();
+    if (V == Left || V == Made)
+      return false;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Operation:
+      Take(N.C);
+      [[fallthrough]];
+    case ValueKind::Piece:
+      Take(N.B);
+      [[fallthrough]];
+    case ValueKind::Load:
+      Take(N.A);
+      break;
+    default:
+      break;
+    }
+  }
+  return true;
+}
+
 void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
                                         const FunctionBody &Body) {
   ForwardInteger = ForwardFloat = false;
@@ -830,7 +941,6 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   bool IntegerExit = false, FloatExit = false;
   bool IntegerInput = false;
   bool IntegerWritten = false, FloatWritten = false;
-  bool GuardedExit = false;
   const bool Dedicated = Registers.DedicatedIntegerResult;
   bool CopiedInput = false, BoundInput = false, OtherInteger = false;
   bool TestedInput = false, ScratchOnly = true;
@@ -971,7 +1081,6 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
     FloatExit |= (FloatUnread[Id] & SomePath) != 0;
     IntegerWritten |= writtenBefore(Id, Integer);
     FloatWritten |= writtenBefore(Id, Float);
-    GuardedExit |= Graph.Blocks[Id].GuardedReturn;
   }
   FloatInput &= !Registers.FloatArguments.empty() &&
                 Registers.FloatArguments.front() == Float;
@@ -979,10 +1088,10 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
                   Registers.IntegerArguments.front() == Integer;
 
   // Keep the original argument on a separate, unwritten return only
-  // with evidence of the same result channel on another path. A
-  // predicated return is not an independent exit instruction.
-  ForwardInteger = !GuardedExit && IntegerInput && IntegerExit && !FloatWritten;
-  ForwardFloat = !GuardedExit && FloatInput && FloatExit && !IntegerWritten;
+  // with evidence of the same result channel on another path. A return
+  // under a condition of its own is one too.
+  ForwardInteger = IntegerInput && IntegerExit && !FloatWritten;
+  ForwardFloat = FloatInput && FloatExit && !IntegerWritten;
 
   // A test of the input's bits can leave its old integer copy or a
   // comparison limit alongside a new floating value. Don't discard a
@@ -993,12 +1102,11 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   // temporary used to form the floating result. Account for every
   // other integer write before reconsidering a shared return.
   PreferFloat |= Dedicated && FloatInput && FloatExit && TestedInput &&
-                 !GuardedExit && OtherInteger && ScratchOnly &&
-                 (ClearFloat && TestedInteger && (AllFloat || !(IntegerExit)));
+                 OtherInteger && ScratchOnly && ClearFloat && TestedInteger &&
+                 (AllFloat || !IntegerExit);
   // Both tests must lead directly to the same mixed return.
   // Every other return already has a fresh scalar on all paths.
-  if (MaskedInput && FloatInput && !GuardedExit && ScratchOnly &&
-      Shared != NoBlock) {
+  if (MaskedInput && FloatInput && ScratchOnly && Shared != NoBlock) {
     const auto Preds = Graph.preds(Graph.Blocks[Shared]);
     PreferFloat |= Preds.size() == 2 &&
                    (llvm::is_contained(Preds, RangeTest) &&
@@ -1031,6 +1139,10 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
     return false;
   if (ForwardFloat || PreferFloat)
     return true;
+  // A function returns in one cell: a call's leavings, or what was written
+  // for a use of its own, are no result where another return shows the cell.
+  if (ReturnsFloatCell)
+    return TakesFloatCell || writtenBefore(S.Block, Registers.FloatResult);
   if (!writtenBefore(S.Block, Registers.FloatResult))
     return false;
   // Of two cells a call may have left its result in, neither says more: that
@@ -3024,6 +3136,10 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     return Changed;
   });
 
+  // What the function before this one had in its place is none of its own.
+  UnreadStore.clear();
+  Revised = false;
+  findResultCell(Graph, Body);
   analyzeResultSources(Graph, Body);
   if (StatedResult == Result::Integer)
     ResultBytes = StatedBytes;
@@ -3032,8 +3148,6 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   else
     ResultBytes =
         BytesFound ? BytesFound : lowResult(Graph, Body, /*AnyResult=*/false);
-  UnreadStore.clear();
-  Revised = false;
   // What is read, with every store taken to read what it stores; and once
   // more where that shows a store of an argument as the function was
   // passed it to be one nothing reads.

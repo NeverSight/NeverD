@@ -306,6 +306,9 @@ enum ResultUse : uint8_t {
   ResultPastCall = 32,
   /// An instruction read it since that call.
   ResultReadPastCall = 64,
+  /// Of the integer cell: one that read it since (ResultReadSince) did more
+  /// than copy it to another general register.
+  ResultTakenSince = 128,
 };
 
 struct BlockBody {
@@ -1006,6 +1009,9 @@ private:
   void noteRead(uint32_t Cell, unsigned Bytes);
   /// The part of it of a result cell, at \p K of ResultUses.
   void noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes);
+  /// Whether the instruction only copies what it reads, whole or in part, to
+  /// general registers.
+  bool onlyCopies() const;
   /// How many bytes a result has as the current instruction reads \p Bytes
   /// of its register, from the lowest on: zero where that says nothing.
   uint8_t resultBytesRead(unsigned Bytes) const;

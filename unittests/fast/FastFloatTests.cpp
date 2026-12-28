@@ -888,7 +888,8 @@ TEST(FastFloat, FollowsTheScalarAcrossRangeAndSignTests) {
   // EAX holds the magnitude, then either the biased range or the
   // original bits for a sign test. The bare return joins an unchanged
   // input with its square. Both arms also copy EAX to ESI, so a read
-  // since the last write alone cannot justify ignoring that write.
+  // since the last write alone cannot justify ignoring that write: only
+  // a comparison of what it wrote can, whatever the mask.
   auto Text = [](uint8_t Range, uint8_t Sign, uint8_t Mask,
                  SegmentFlags Flags) {
     const uint8_t Bytes[] = {
@@ -937,9 +938,9 @@ TEST(FastFloat, FollowsTheScalarAcrossRangeAndSignTests) {
   EXPECT_EQ(Scalar.find("return rax;"), std::string::npos) << Scalar;
   expectHas(Text(0xff, 0xc0, 0x7f, Read), {"return rax;"});
   expectHas(Text(0xf8, 0xff, 0x7f, Read), {"return rax;"});
-  expectHas(Text(0xf8, 0xc0, 0x3f, Read), {"return rax;"});
+  expectHas(Text(0xf8, 0xc0, 0x3f, Read), {"return xmm0_0;"});
   expectHas(Text(0xf8, 0xc0, 0x7f, Read | SegmentFlags::Writable),
-            {"return rax;"});
+            {"return xmm0_0;"});
 }
 
 // An SSE instruction that leaves MXCSR alone is C's operation: the minimum

@@ -526,12 +526,12 @@ TEST(FastARM, ReadsThumbInstructionsUnderOneCondition) {
 // condition fails.
 TEST(FastARM, ReadsAReturnUnderACondition) {
   const std::string Function = functionText(decompile(), "last");
-  // The store and the return are under the test; where it fails the
-  // function goes on to return 9.
+  // The store and the return, of what the function was passed, are under
+  // the test; where it fails the function goes on to return 9.
   EXPECT_NE(Function.find("if (r0 != 0) {\n        return 9;"),
             std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("*(uint32_t *)r2 = r1;\n    return;"),
+  EXPECT_NE(Function.find("*(uint32_t *)r2 = r1;\n    return r0;"),
             std::string::npos)
       << Function;
   EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;

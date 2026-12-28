@@ -306,6 +306,8 @@ public:
   /// instruction wrote and nothing read since, and no path left the like
   /// in the integer one: a register written to be read again was a place
   /// to work in.
+  /// Where the history of the cells on the ways to one return says neither,
+  /// the other returns of the function do (findResultCell()).
   /// A leaf can also return its first argument unchanged on a separate
   /// exit, or inspect the floating argument through an integer copy.
   /// Where a register stack carries the floating result, its reading says
@@ -572,6 +574,14 @@ private:
   /// Reads, LiveIn and LiveOut, from what the statements read: what a store
   /// UnreadStore names stores is read by nothing.
   void computeLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Finds whether the function's returns, taken together, show that it hands
+  /// back the floating cell (ReturnsFloatCell).
+  void findResultCell(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Whether an instruction of the block \p Id left a number in the integer
+  /// result cell that nothing the block does takes: it was at most copied to
+  /// other registers, and what took a copy neither shows in a statement nor
+  /// in another register the block leaves.
+  bool leavesUntakenInteger(const FunctionBody &Body, uint32_t Id) const;
   /// Compare results across a leaf's exits once the forward facts agree.
   void analyzeResultSources(const FunctionGraph &Graph,
                             const FunctionBody &Body);
@@ -716,6 +726,11 @@ private:
   /// The argument positions, as forwarded() numbers them, the function may
   /// have been passed something at.
   uint16_t MayBePassed = ~uint16_t(0);
+  /// A return is left with a result in the floating cell alone, and none with
+  /// one in the integer cell. And whether the function takes a floating
+  /// argument in the cell, which a return can hand back as it came.
+  bool ReturnsFloatCell = false;
+  bool TakesFloatCell = false;
   bool ForwardInteger = false;
   bool ForwardFloat = false;
   bool PreferFloat = false;

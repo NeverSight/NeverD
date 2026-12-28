@@ -64,9 +64,6 @@ struct Block {
   /// As a landing pad of a table of call sites
   /// (ExploredFunction::LandingRanges).
   bool LandingPad = false;
-  /// The return is part of a predicated instruction, either split from
-  /// its own guard or joined to the preceding instruction's condition.
-  bool GuardedReturn = false;
   /// Paths a graph of only the way to one block leaves out lead here
   /// (FunctionGraph::wayTo()): it has no predecessors, as what they bring is
   /// not known, and the block before it on the way is its dominator.

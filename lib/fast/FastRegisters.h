@@ -781,6 +781,14 @@ struct RegisterModel {
                Vectors.Count * (Vectors.Stride / VectorFile::PartBytes) &&
            CellWidths[Cell] > VectorFile::PartBytes;
   }
+  /// Whether \p Cell is of the register file that has the integer result, the
+  /// general registers'. Flags and floating and vector registers are of others.
+  bool isGeneral(uint32_t Cell) const {
+    for (const CellRange &Range : Ranges)
+      if ((Range.FirstCell <= Cell) != (Range.FirstCell <= IntegerResult))
+        return false;
+    return true;
+  }
 
   /// Whether \p V reads the guard the image's functions keep in their
   /// frames, as the fields above say where it is kept. \p ImportAt gives
