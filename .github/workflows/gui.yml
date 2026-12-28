@@ -611,7 +611,8 @@ jobs:
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF -DBUILD_TESTING=ON \
             -DNEVERD_BUILD_GUI=ON -DNEVERD_BUILD_HARNESS=ON -DNEVERD_WORKER_REAL_ENGINE_TESTS=ON
           python scripts/build.py build-handoff --parallel 4 --target \
-            NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui
+            NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui \
+            neverd-gui-native-ui-tests neverd-mcp-tests neverd-mcp-process-tests
       - name: Verify real handoff, review history and gateway isolation (no skips)
         run: |
           set -eo pipefail
@@ -619,16 +620,27 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
           export NEVERD_HARNESS_ND_WORKER="$GITHUB_WORKSPACE/build-handoff/bin/neverd-worker$suffix"
           export NEVERD_HARNESS_FIXTURE="$GITHUB_WORKSPACE/codec.dll"
+          # The process harness uses posix_spawn. AnalysisQueries checks the
+          # no-image solver through both providers on every platform.
+          desktop=(NeverDGuiNativeUi NeverDMCP NeverDMCPSharedFile NeverDMCPAnalysisQueries)
+          if [ "$RUNNER_OS" != Windows ]; then desktop+=(NeverDMCPProcess); fi
+          selection=$(IFS='|'; echo "${desktop[*]}")
           # On Windows CTest can report success without forwarding QtTest
-          # output. Read the two logs from those same invocations, not a retry.
+          # output. Read the logs from those same invocations, not a retry.
           status=0
           ctest --test-dir build-handoff -C Release --no-tests=error --output-on-failure \
-            -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$' | tee handoff.log || status=$?
-          cat build-handoff/{Handoff,ChangeReview}-qtest.txt | tee -a handoff.log
+            -R "^(NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)|$selection)$" | tee handoff.log || status=$?
+          cat build-handoff/{Handoff,ChangeReview,NativeUi}-qtest.txt | tee -a handoff.log
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           # Check the named tests, not CTest's version-dependent summary.
           for suite in Handoff HandoffStudy ChangeReview gateway_protocol; do
             grep -E "Test +#[0-9]+: NeverDHarness[.]$suite +[. ]*Passed" handoff.log
+          done
+          for suite in "${desktop[@]}"; do
+            grep -E "Test +#[0-9]+: $suite +[. ]*Passed" handoff.log
+          done
+          for route in attached-worker external-mcp; do
+            grep -E "PASS +: NativeUiTests::harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding\($route\)" handoff.log
           done
           grep -E 'PASS +: HandoffTests::evidenceRouting\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::roundTrip\(\)' handoff.log

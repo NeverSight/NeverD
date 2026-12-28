@@ -467,8 +467,14 @@ instructions or automatically fed to a model.
 
 ## Verification
 
+For standalone builds, set `NEVERD_ENGINE_LIBRARY` to the matching shared SDK
+and keep `NEVERD_WORKER_REAL_ENGINE_TESTS=ON`. If `solve_constraints` is
+missing, check the library the process actually loads, not just the headers.
+The v1 export alone cannot serve the v2 model and budget options. Reconfigure
+the build with the correct library and relink the MCP and worker targets.
+
 ```sh
-cmake --build build --target neverd-mcp-tests neverd-mcp-process-tests
+python3 scripts/build.py build --target neverd-mcp-tests neverd-mcp-process-tests neverd-worker
 ctest --test-dir build -L '^mcp$' --output-on-failure
 cmake -S tools/neverd-gui/mcp/tests -B build-mcp-tests -DCMAKE_PREFIX_PATH=/path/to/Qt
 cmake --build build-mcp-tests
@@ -478,12 +484,14 @@ ctest --test-dir build-mcp-tests --output-on-failure
 `NeverDMCP` checks the protocol, tools and result shapes against a recording
 backend, the reading view, and attachment to a stand-in workbench (credential
 privacy, handshake, idle events, load progress, fatal messages and timeouts).
-`NeverDMCPProcess` launches the executable on the test's own binary with the
+`NeverDMCPProcess` (POSIX) launches the executable on the test's own binary with the
 real engine and reads it as a client does. `NeverDMCPSharedFile` checks
 22 independent streams, identical concurrent reads, file replacement,
-idle retirement and reconnection. In a full build,
+idle retirement and reconnection. With Python and a real engine,
 `NeverDMCPAnalysisQueries` runs the same queries through MCP and the Harness
-worker, including the edited LLVM round trip. With driver emulation, Unicorn
+worker, including a v2 solver request without a loadable image and the
+edited LLVM round trip. Only in-tree builds infer guest support from CMake.
+With driver emulation, Unicorn
 and the fixture toolchain, `NeverDMCPDriverInit` also checks the WDM guest
 on both providers. The Qt tests exercise version
 negotiation, initialization ordering, exact addresses,

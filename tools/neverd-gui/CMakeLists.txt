@@ -650,7 +650,8 @@ if(BUILD_TESTING)
       endif()
     endif()
     set_target_properties(neverd-gui-native-ui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
-    add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests)
+    add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests
+      -o "${CMAKE_BINARY_DIR}/NativeUi-qtest.txt,txt" -o "-,txt")
     set_tests_properties(NeverDGuiNativeUi PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     if(WIN32 AND TARGET neverd-harness-ui)

@@ -792,6 +792,19 @@ find() { return 0; }
             self.assertIn(check, verify)
         self.assertNotIn("continue-on-error:", handoff)
 
+    def test_linked_desktop_checks_mcp_and_both_chat_routes(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        handoff = gui.split("\n  handoff:\n", 1)[1]
+        build = self.workflow_step_containing(handoff, "python scripts/build.py build-handoff")
+        for target in ("neverd-mcp-tests", "neverd-mcp-process-tests", "neverd-gui-native-ui-tests"):
+            self.assertIn(target, build)
+        verify = self.workflow_step_containing(handoff, "ctest --test-dir build-handoff")
+        for suite in ("NeverDMCP", "NeverDMCPAnalysisQueries", "NeverDMCPSharedFile", "NeverDGuiNativeUi"):
+            self.assertIn(suite, verify)
+        self.assertIn("NeverDMCPProcess", verify)
+        for route in ("attached-worker", "external-mcp"):
+            self.assertIn(route, verify)
+
     def test_harness_desktop_jobs_check_out_the_pinned_terminal_library(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
         for job, source in (("desktop", "tools/neverd-gui"), ("terminal", "tools/neverd-harness-tui"),
