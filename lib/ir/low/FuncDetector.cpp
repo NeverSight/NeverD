@@ -229,6 +229,37 @@ bool hasBoundedSemanticTerminator(
   return Found;
 }
 
+/// Whether the x86 instruction that starts \p Code can be a direct jump taken
+/// on every path: its first byte past the prefixes is the opcode of `jmp rel`,
+/// of the far `jmp ptr16:32`, or the prefix `jmpabs` has.
+bool mayJumpDirectly(llvm::ArrayRef<uint8_t> Code, bool Is64Bit) {
+  for (const uint8_t Byte : Code.take_front(x86::kMaxInstructionLen))
+    switch (Byte) {
+    case 0x26:
+    case 0x2e:
+    case 0x36:
+    case 0x3e:
+    case 0x64:
+    case 0x65:
+    case 0x66:
+    case 0x67:
+    case 0xf0:
+    case 0xf2:
+    case 0xf3:
+      continue;
+    case 0xd5:
+    case 0xe9:
+    case 0xea:
+    case 0xeb:
+      return true;
+    default:
+      if (Is64Bit && (Byte & 0xf0) == 0x40)
+        continue;
+      return false;
+    }
+  return false;
+}
+
 /// The target of the direct unconditional jump that is the whole body of the
 /// x86 function at \p Entry, after an optional indirect-branch-tracking
 /// marker, or InvalidVA when its first transfer is anything else.
@@ -242,6 +273,8 @@ va_t forwardingJumpTarget(const BinaryImage &Img, Decoder &Dec, va_t Entry) {
   const uint8_t *Bytes = Seg->Data.data() + Off;
   const size_t Size = Seg->Data.size() - Off;
   const size_t Marker = x86BranchTargetMarkerLength(Bytes, Size);
+  if (!mayJumpDirectly({Bytes + Marker, Size - Marker}, Img.is64Bit()))
+    return InvalidVA;
   const va_t Jump = Entry + static_cast<va_t>(Marker);
   if (!Img.hasExecutableCodeOwnerAt(Jump) ||
       !Dec.selectMode(Img, Jump, Img.instructionModeAt(Jump)))
