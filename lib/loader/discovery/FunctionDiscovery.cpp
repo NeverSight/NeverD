@@ -11,6 +11,8 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/CodePointerSources.h"
+#include "neverd/loader/DWARF/ItaniumEH.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/PointerRelocation.h"
@@ -419,11 +421,15 @@ static bool hasDisjointOwners(const BinaryImage &Img) {
   return areDisjoint(Sections);
 }
 
+/// The ranges in which no scan looks for a function: the code of those the
+/// image names, and the unwinder's tables where they are loaded with code.
 static std::vector<std::pair<va_t, va_t>>
-collectClaimedCodeRanges(const BinaryImage &Img) {
+collectClaimedRanges(const BinaryImage &Img) {
   std::vector<std::pair<va_t, va_t>> Known = Img.KnownCodeRanges, Sized;
   Known.insert(Known.end(), Img.ImportStubRanges.begin(),
                Img.ImportStubRanges.end());
+  const auto Tables = dwarf_eh::frameTablesAmongCode(Img);
+  Known.insert(Known.end(), Tables.begin(), Tables.end());
   for (const Symbol &Sym : Img.Symbols) {
     if (!Sym.IsFunc || Sym.Size == 0 || Sym.Size > InvalidVA - Sym.Addr)
       continue;
@@ -563,7 +569,7 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
       Img.MachOHasFunctionStarts)
     return;
 
-  const auto Known = collectClaimedCodeRanges(Img);
+  const auto Known = collectClaimedRanges(Img);
   DiscoverySymbols Symbols(Img);
 
   const uint8_t PadByte = codePaddingByte(Img.Arch);
@@ -667,7 +673,7 @@ void scanX86HotpatchEntries(BinaryImage &Img, const LoadProgress &Progress) {
   if (Img.Arch != Arch::X86 || Img.Format != BinaryFormat::COFF ||
       Img.IsRelocatable)
     return;
-  const auto Known = collectClaimedCodeRanges(Img);
+  const auto Known = collectClaimedRanges(Img);
   DiscoverySymbols Symbols(Img);
 
   [[maybe_unused]] size_t Added = 0;
@@ -724,7 +730,7 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
   // metadata; without folding those extents into Known, an absolute jump table
   // makes every case label look like a new function when its bytes happen to
   // resemble a prologue.
-  const auto Known = collectClaimedCodeRanges(Img);
+  const auto Known = collectClaimedRanges(Img);
   DiscoverySymbols Symbols(Img);
 
   // This scan only appends zero-sized symbols at already-owned addresses
@@ -776,6 +782,12 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
   // An untyped integer or string can coincide with a prologue-looking address
   // inside another instruction. Keep that candidate as a boundary guess so
   // the same decoded ownership proof used for padding can disprove it.
+  // An ELF file that may be loaded anywhere has a relocation for each pointer:
+  // one of its other words is a small number, as the addresses from zero are.
+  // A file without any may have them in a form this loader does not read.
+  const bool OnlyRelocated =
+      Img.isELF() && relocatesItsAddresses(Img) &&
+      !(Img.Relocations.empty() && Img.BaseRelocations.empty());
   // Indices: the scan below appends symbols.
   std::map<va_t, size_t> Guesses;
   if (!Img.CodePtrRelocSlots.empty())
@@ -839,6 +851,15 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     std::optional<va_t> OwnerEnd;
     Progress.check();
     for (; Cur <= End && End - Cur >= PtrSize; Cur += PtrSize) {
+      if (OnlyRelocated) {
+        while (NextReloc != Img.CodePtrRelocSlots.end() &&
+               (*NextReloc < Cur || *NextReloc % PtrSize != 0))
+          ++NextReloc;
+        if (NextReloc == Img.CodePtrRelocSlots.end() ||
+            *NextReloc > End - PtrSize)
+          break;
+        Cur = *NextReloc;
+      }
       // Pointer scans can visit millions of slots. Poll by covered bytes,
       // preserving every semantic visit without calling the host per pointer.
       if (Cur % limits::support::kLoadByteCheckpointBytes == 0)

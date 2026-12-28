@@ -1921,6 +1921,11 @@ unresolved transfers, possible tails and call-return boundaries remain
 conservative. Discovery and signature references share the address-encoding
 classifier.
 
+An ELF file without section headers can have the unwinder's tables in the
+segment of its code; no scan looks for a function in them
+(`dwarf_eh::frameTablesAmongCode`). In the data of one that may be loaded
+anywhere, only a word the file relocates is taken for a pointer.
+
 COFF conditional rel32 references additionally require explicit source function symbols and zero-addend relocations. Offline `--single-reference-context` audits each complete single-site clause against every overlapping raw source claim, retaining all alternatives at that site.
 
 PE GuardCFFunctionTable parsing belongs to the COFF loader. Its complete,

@@ -21,6 +21,9 @@
 
 #include "neverd/loader/BinaryImage.h"
 
+#include <utility>
+#include <vector>
+
 namespace neverd::dwarf_eh {
 
 /// Record the code extent of every frame in the call frame section, before
@@ -32,6 +35,13 @@ namespace neverd::dwarf_eh {
 /// later, by parseItaniumExceptions.  A no-op for a relocatable object, whose
 /// frames name their functions through relocations.
 void recordFrameExtents(BinaryImage &Img);
+
+/// The half-open address ranges of the unwinder's two tables, `.eh_frame_hdr`
+/// and `.eh_frame`, where nothing but the program header of an ELF image tells
+/// them from the code they are loaded with: the file has no section headers,
+/// and its linker gave them no segment of their own.  No function begins in
+/// one.
+std::vector<std::pair<va_t, va_t>> frameTablesAmongCode(const BinaryImage &Img);
 
 /// Decode `.eh_frame` / `__eh_frame` and every LSDA it names into
 /// `Img.ExceptionMetadata`.  A no-op for an image without a frame section.
