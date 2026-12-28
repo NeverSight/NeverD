@@ -131,6 +131,13 @@ function(neverd_link_static_entry target out)
     return()
   endif()
 
+  # Many archives hold copies of the C++ runtime's inline functions, and the
+  # linker takes the first it meets with all that its object file needs: for a
+  # string's destructor that was the whole C backend. The runtime comes first.
+  if("stdc++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+    set_property(TARGET ${target} PROPERTY LINK_LIBRARIES stdc++ ${_libraries})
+  endif()
+
   get_filename_component(_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
   set(_start "${_root}/tools/neverd/entry/StaticEntry.cpp")
   target_sources(${target} PRIVATE "${_start}")
