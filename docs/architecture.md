@@ -24283,19 +24283,30 @@ toward the planner's block limit. Joins and branch tests keep their entry
 points. A proven non-returning call cannot fall through to a shared join.
 Falling off the function, on the other hand, is not a return instruction:
 that path must reach the end of the outermost sequence. A detached final
-return stays there. Inside a closed choice, an addressless copy of a pure
-return can be left out only when the complete statement graph gives it
+return stays there with its empty source anchors. No edge can enter in
+the middle of that suffix. Inside a closed choice, an addressless copy of
+a pure return can be left out only when the complete statement graph gives it
 no incoming edge. A jump-free body keeps its existing shape unless
 the plan makes it shallower and needs at most one saved decision per
 level removed. An `else if` chain counts as one level.
 
 The planner contracts single-entry regions without copying effects. Retry
-transfers stay on their backedges. Cases sharing a destination share its
-transfers. When either arm can exit early, prefer the shallower exit to
-wrapping a loop or another test inside the guard. Crossing choices can
-save the decision before a common continuation. After layout, a literal
-on a bypass can initialize a newly declared decision instead of requiring
-a separate arm. Keep the arm if removing it would nest an `else if`.
+transfers stay on their backedges. A leading exit without transfers
+can test the loop itself: the first entry and every retry still evaluate
+the condition. A computation before the test stays inside the loop.
+A trailing branch can become the latch only if no continue bypasses it.
+A copy on the retry edge or a saved condition local to the body keeps
+the test inside the braces.
+Cases sharing a destination share its transfers. When either arm can
+exit early, prefer the shallower exit to wrapping a loop or another
+test inside the guard. Crossing choices can save the decision before
+a common continuation. A bypass can supply a default for a fresh
+decision, or for one overwritten before its next use on the other arm.
+A nested bypass need not repeat the default. Don't assume it survives a
+join or retry, or introduce an initializer that nests an `else if`.
+When that default excludes a final transfer on the bypass, the next test
+of the same saved decision can own the transfer instead. Keep it nested
+for block-local values or inputs that can stop before the transfer.
 
 A second loop entrance can skip a prefix on the first iteration when all
 remaining internal edges form an acyclic body. One flag distinguishes the
@@ -24329,9 +24340,19 @@ must not hide the alias from a later load or store.
 
 A chain ending at a plain HighIR return can instead return the current value
 at the first failed check. If that arm sets the result with a PHI copy,
-the copy stays on that path. A short return can go on its incoming branches.
+the copy stays on that path. Once there are no other entries, a final
+sequence of PHI copies can instead return the selected literal or local
+directly. Preserve its integer view, the local identity after coalescing
+and the source address. Keep separate statements for distinct addresses
+or a required name.
+
+A short return can go on its incoming branches.
 This includes an inlined integer conversion or sum passed from a loop exit
-to a return PHI. If splitting obscures a shared join, the planner tries the
+to a return PHI. When the only transfer is an integer PHI immediately
+returned at its sole use, the LLVM writer can return a literal or named
+input directly. Keep both instruction anchors. Other work at the join
+or a deferred availability check keeps the transfer separate.
+If splitting obscures a shared join, the planner tries the
 unsplit return within the same work budget. A partial plan,
 ambiguous entry, unsupported exception scope or exhausted budget retains the
 original control flow, including necessary labels. An indirect transfer with
@@ -24341,7 +24362,10 @@ Both C writers can print a single nested test as `else if`. When that
 test is the true arm, invert the outer condition and exchange the arms.
 A preceding statement, edge copy or entry label keeps the braces. The
 inner condition still runs only on its original path; its source anchor
-belongs to its own `if`.
+belongs to its own `if`. Two small, one-armed tests with a common bypass
+can use one short-circuit `&&` header. The right operand still runs only
+on the left operand's true path. Each test keeps its own address; an
+entry, operation or transfer between them keeps separate statements.
 
 An optional operation and its bypass can each end in the same bit test.
 The LLVM image writer can use a single test after the operation if both
@@ -24356,6 +24380,23 @@ DWARF or compact-unwind record classified by
 [isPlainSourceUnwind](../include/neverd/loader/SourceUnwind.h) and can
 structure its ordinary branches. A language table, unresolved frame or
 exception scope still prevents this last layout pass.
+
+In plain C a bridged Itanium call uses the scope of its argument record.
+Only the normal edge can read the result or return it. Only the failing
+edge captures the exception object and selector. If a non-returning
+callee unwinds to the very next pad, the bridge can return only after
+setting them. A void result alone gives no such guarantee. The pad stays
+outside the scope, even if that edge can fall through to it. A normal path
+ending in a return or a non-returning call immediately before the pad can
+use the other arm. It can include a check whose failure stops execution
+without calling another bridge. If several protected calls share one pad,
+the existing try block can be a single-pass scope with early breaks.
+When a selector's other path ends in a return or a resume, that path
+can end first. The selected arm then returns on success and falls
+through to its own pad only on failure. If it ends in a non-returning
+call there is no success arm. A loop can use a break instead
+if the pad immediately follows it. An intervening entry, a different pad
+or an inner loop or switch that would own the break keeps the jump.
 
 In LLVM C, both region planners ask the PHI writer which transfers
 need assignments. A PHI used only by a suppressed frame store does not
