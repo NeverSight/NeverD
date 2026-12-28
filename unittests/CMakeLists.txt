@@ -342,6 +342,7 @@ add_neverd_unittest(NeverDSessionLLVMTests
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/AnalystStackObjects.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/LocalTypesDebugContext.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/NeverDCAPILocalTypes.cpp"
+  "${CMAKE_SOURCE_DIR}/lib/sdk/capi/NeverDCAPISigs.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/ProgramMain.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/SessionMsvcSource.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/SessionSidecar.cpp"
