@@ -6792,6 +6792,11 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
              ::neverd::limits::worker::kListingMaxReferencePage));
   Json items = Json::array();
   std::size_t total = 0;
+  // A printable-prefix alias enables reverse lookup by the text address;
+  // it is not another outgoing relocation. Filter it before pagination.
+  const auto embeddedAlias = [](std::uint64_t target, const Json &detail) {
+    return target != jsonAddress(detail.at("to"));
+  };
   const auto row = [&](std::uint64_t from, std::uint64_t to, RefKind kind) {
     const auto location = direction == "to" ? from : to;
     if (kind == RefKind::EmbeddedOffset) {
@@ -6843,6 +6848,9 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
       items.push_back(row(it->from, it->to, it->kind));
   } else if (direction == "from" && indexed) {
     d.referenceIndex.forSource(address, [&](const Reference &ref) {
+      if (ref.kind == RefKind::EmbeddedOffset &&
+          embeddedAlias(ref.to, d.embeddedDetails.at({ref.from, ref.to})))
+        return;
       if (total++ >= offset && items.size() < limit)
         items.push_back(row(ref.from, ref.to, ref.kind));
     });
@@ -6888,8 +6896,7 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
     }
     for (auto it = d.embeddedDetails.lower_bound({address, 0});
          it != d.embeddedDetails.end() && it->first.first == address; ++it) {
-      // A printable-prefix alias is another lookup for the same record.
-      if (it->first.second != jsonAddress(it->second.at("to")))
+      if (embeddedAlias(it->first.second, it->second))
         continue;
       if (total >= offset && items.size() < limit)
         items.push_back(
