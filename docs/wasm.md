@@ -185,9 +185,10 @@ reason:
   `memory.init` and `data.drop`,
   accesses to a memory other than memory 0 or to a 64-bit memory, and v128
   or reference values in locals, globals and block types.
-- The C reads and writes linear memory, `memmove` and `memset` included,
-  without WebAssembly's bounds check. An access that would trap in the
-  module is undefined in the C.
+- For `memory.copy` and `memory.fill` on wasm32 memory 0, the C checks the
+  full ranges before writing. Zero length still checks each endpoint but
+  skips the C library call. Ordinary scalar loads and stores still omit
+  WebAssembly's bounds check. An access that would trap is undefined in C.
 - Linear memory is at address 0, so the C's pointers are the module's 32-bit
   addresses. The C is meant to be read; it can run only where those
   addresses are mapped. Functions that do not touch memory compile and run

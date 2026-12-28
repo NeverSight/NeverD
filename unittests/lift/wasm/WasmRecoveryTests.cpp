@@ -650,7 +650,7 @@ TEST(WasmRecovery, BulkMemoryIsTheCLibrarysMoveAndSet) {
       section(1, vec({Bytes{FuncType} + vec({{I32}, {I32}, {I32}}) + vec({})}));
   const Bytes Module =
       header() + Types + section(3, vec({{0x00}, {0x00}})) +
-      section(5, vec({{0x00, 0x01}})) +
+      section(5, vec({{0x00, 0x02}})) +
       section(7, vec({name("copy") + Bytes{0x00, 0x00},
                       name("fill") + Bytes{0x00, 0x01}})) +
       section(
@@ -668,9 +668,35 @@ TEST(WasmRecovery, BulkMemoryIsTheCLibrarysMoveAndSet) {
   const std::string Compiler = clang();
   if (Compiler.empty())
     GTEST_SKIP() << "clang is required";
-  Program P(Compiler);
+  const std::string Checks = R"(
+#include <signal.h>
+#include <stdlib.h>
+static void trap(int sig) { (void)sig; _Exit(99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trap);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trap);
+#endif
+  switch (atoi(argv[1])) {
+  case 1: fill(-1, 1, 2); break;
+  case 2: copy(0, 0x1ffff, 2); break;
+  case 3: copy(0x20001, 0, 0); break;
+  case 4: copy(0, 0x20001, 0); break;
+  case 5: fill(1, 1, -1); break;
+  default: fill(0x20000, 0, 0); copy(0, 0x20000, 0); break;
+  }
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Checks, Level)) << P.Error << C;
+    EXPECT_EQ(P.run("0"), 0) << C;
+    for (auto Bad : {"1", "2", "3", "4", "5"})
+      EXPECT_EQ(P.run(Bad), 99) << Bad << C;
+  }
 #ifdef __linux__
-  // Linear memory where the C reads it: a page at 0x10000.
+  // Linear memory where the C reads it: the second page at 0x10000.
   const std::string Driver = R"(
 #include <sys/mman.h>
 int main(void) {
@@ -693,11 +719,13 @@ int main(void) {
 }
 )";
   for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
     SCOPED_TRACE(Level.str());
     ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
     EXPECT_EQ(P.run(""), 0) << P.Error << C;
   }
 #else
+  Program P(Compiler);
   EXPECT_TRUE(P.build(C, "-O0", /*Link=*/false)) << P.Error << C;
 #endif
 }
