@@ -1,6 +1,6 @@
 **Языки**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # Участие в разработке NeverD
 
@@ -96,13 +96,16 @@ RelWithDebInfo.
 ### Аллокатор процесса
 
 Linux, macOS и Windows MSVC/clang-cl по умолчанию включают `NEVERD_ENABLE_MIMALLOC`.
-Инструменты, рабочий процесс анализа и тесты, созданные общим помощником CMake, используют
+Все приложения NeverD, включая отдельно собираемый рабочий процесс, серверы MCP, хост плагинов,
+настольные и терминальные клиенты, а также тесты, созданные общим помощником CMake, используют
 ветку по умолчанию форка mimalloc NeverSight, следуя модели хоста NeverC. Unix встраивает
 аллокатор один раз в каждый исполняемый файл. Windows использует DLL mimalloc и
 `mimalloc-redirect*.dll` той же архитектуры для перенаправления динамического CRT, включая
 libneverd и нативные плагины. Обе DLL размещаются рядом с программами и устанавливаются
 в `bin`; распространяйте их вместе. Windows требует `/MD` или `/MDd`; со статическим CRT
-отключайте mimalloc. Сам SDK не навязывает аллокатор встраивающему приложению. На Windows
+отключайте mimalloc. Динамические библиотеки и плагины используют аллокатор процесса хоста.
+Не встраивайте другую замену в архив SDK, плагина или компонента. Приложение вне NeverD,
+встраивающее SDK, сохраняет собственную политику выделения памяти. На Windows
 ARM64 нужна нативная ARM64-сборка: DLL x64 не перенаправляет CRT ARM64EC эмуляции x64.
 MinGW сохраняет системный аллокатор. См. [требования Windows в исходном проекте](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).
 
