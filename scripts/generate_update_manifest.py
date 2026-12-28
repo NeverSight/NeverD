@@ -98,7 +98,9 @@ def parse_asset(value: str, base_url: str) -> dict:
         # Older Windows clients cannot swap a versioned wrapper directory.
         try:
             with zipfile.ZipFile(path) as archive:
-                archive.getinfo("bin/neverd.exe")
+                executable = archive.getinfo("bin/neverd.exe")
+                if not executable.file_size:
+                    raise ValueError(f"{path.name}: bin/neverd.exe is empty")
         except zipfile.BadZipFile as error:
             raise ValueError(f"{path.name}: invalid Windows update ZIP: {error}") from error
         except KeyError as error:

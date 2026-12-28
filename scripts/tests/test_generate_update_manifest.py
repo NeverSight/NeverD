@@ -76,6 +76,22 @@ class GenerateUpdateManifestTests(unittest.TestCase):
                     self.assertIn("bin/neverd.exe", errors.getvalue())
                     self.assertFalse(output.exists())
 
+    def test_manifest_rejects_empty_windows_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "update-manifest.json"
+            for name in ("neverd-1.2.3-cli-windows-arm64.zip", "neverd-1.2.3-windows-x64.zip"):
+                with self.subTest(name=name):
+                    path = root / name
+                    with zipfile.ZipFile(path, "w") as archive:
+                        archive.writestr("bin/neverd.exe", b"")
+                    with redirect_stderr(io.StringIO()) as errors:
+                        status = gen.main(["--channel", "stable", "--tag", "v1.2.3",
+                                           "--asset", str(path), "--output", str(output)])
+                    self.assertEqual(status, 1)
+                    self.assertIn("bin/neverd.exe", errors.getvalue())
+                    self.assertFalse(output.exists())
+
     def test_explicit_windows_mode_requires_a_zip(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "update.zip"
