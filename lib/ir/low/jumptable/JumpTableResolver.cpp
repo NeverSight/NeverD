@@ -114,7 +114,7 @@ bool jumpTableTargetLoadUsesDefaultAddressSpace(llvm::ArrayRef<LowOp> Ops,
 }
 
 //===----------------------------------------------------------------------===//
-// ARM-family target detectors (tryARMTableBranch, tryAArch64CompactTable) live
+// ARM-family target detectors (tryARMTableBranch, tryCompactTable) live
 // in JumpTableResolverARM.cpp.  They are the only architecture-gated table
 // recognizers; every other strategy -- the guard/bounds analysis in
 // JumpTableResolverGuards.cpp, source/stack/shape detectors in their dedicated
@@ -2015,16 +2015,16 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   if (Recovered && !HasOccurrenceMetadata(Info))
     Recovered = RejectIncompleteCandidate();
 
-  // Strategy 1b: AArch64 compact byte/halfword table (separate entry base and
-  // code anchor, scaled entries) — must precede the generic relative resolver,
-  // which would otherwise latch onto the entry base as the (wrong) target base.
-  bool RecoveredAArch64Compact = false;
+  // Strategy 1b: compact byte/halfword table of AArch64 and ARM code (separate
+  // entry base and code anchor, scaled entries) — must precede the generic
+  // relative resolver, which would otherwise latch onto the entry base as the
+  // (wrong) target base.
+  bool RecoveredCompact = false;
   bool CompactOwnerCapacity = false;
   uint32_t CompactRecordSlots = 0;
   if (!Recovered) {
-    Recovered =
-        tryAArch64CompactTable(Img, Rec, Info, &CandidateEvidenceBudget);
-    RecoveredAArch64Compact = Recovered;
+    Recovered = tryCompactTable(Img, Rec, Info, &CandidateEvidenceBudget);
+    RecoveredCompact = Recovered;
   }
   // Compact byte/halfword tables have no per-entry relocations, so the generic
   // relocation-run inventory below cannot establish their readable storage
@@ -2033,7 +2033,7 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   // mask, or modulo fixed point.  This lets a loop-carried compact selector
   // decode already-authorized targets and monotonically discover the rest
   // without treating adjacent data as a feasible runtime coordinate.
-  if (RecoveredAArch64Compact && Info.HasBaseAddr && Info.EntrySize != 0 &&
+  if (RecoveredCompact && Info.HasBaseAddr && Info.EntrySize != 0 &&
       Info.PhysicalCapacity == 0) {
     if (!consumeCandidateProducts(
             {{Img.Segments.size(), 8}, {Img.Sections.size(), 16}, {1, 20}}))
@@ -2259,7 +2259,8 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     for (const auto &[Reg, Bytes] : Candidates) {
       symbolic::SymContext SymCtx;
       std::optional<symbolic::DispatchShape> Candidate =
-          symbolic::analyzeDispatch(SymCtx, Rec.Ops, Reg, Bytes);
+          symbolic::analyzeDispatch(SymCtx, Rec.Ops, Reg, Bytes,
+                                    Img.getPointerSize());
       if (!Candidate || Candidate->EntryStride == 0 ||
           Candidate->EntryScale > std::numeric_limits<uint32_t>::max())
         continue;
@@ -2298,10 +2299,15 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
           continue;
         const NdVar &LoadAddress = Load.Inputs[Load.NumInputs >= 2 ? 1 : 0];
         int AddIdx = reachingDefIdx(Rec.Ops, I - 1, LoadAddress);
-        for (int Guard = 0;
-             AddIdx >= 0 && Rec.Ops[AddIdx].Opcode == NdOp::COPY &&
-             Rec.Ops[AddIdx].NumInputs >= 1 &&
-             Guard < limits::kMaxQuasiCopyDepth;
+        // The address itself, or one of a 32-bit machine widened for the load.
+        const auto HandsAddressOn = [&](const LowOp &Op) {
+          return Op.NumInputs >= 1 &&
+                 (Op.Opcode == NdOp::COPY ||
+                  (Op.Opcode == NdOp::INT_ZEXT &&
+                   Op.Inputs[0].Size == Img.getPointerSize()));
+        };
+        for (int Guard = 0; AddIdx >= 0 && HandsAddressOn(Rec.Ops[AddIdx]) &&
+                            Guard < limits::kMaxQuasiCopyDepth;
              ++Guard)
           AddIdx =
               reachingDefIdx(Rec.Ops, AddIdx - 1, Rec.Ops[AddIdx].Inputs[0]);
@@ -2420,12 +2426,21 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   }
   CandidateEvidenceShapeClaimed = true;
 
-  if (Img.Arch == Arch::ARM &&
-      (Rec.Mode == InstructionMode::Thumb ||
-       Rec.Mode == InstructionMode::ARM) &&
-      Rec.TargetMode == LowInstructionTargetMode::FromTargetBit0 &&
-      Info.IsRelative && Info.EntrySize == sizeof(uint32_t))
-    Info.RelativeExchangeMode = Rec.Mode;
+  // An entry that is an address, and a sum that BX or A32 ALUWritePC takes,
+  // selects the state in bit 0.  A Thumb `mov pc, rN` ignores that bit.
+  if (Img.Arch == Arch::ARM && (Rec.Mode == InstructionMode::Thumb ||
+                                Rec.Mode == InstructionMode::ARM)) {
+    const bool Absolute = !Info.IsRelative && !Info.HasTargetBase;
+    if (Rec.TargetMode == LowInstructionTargetMode::FromTargetBit0) {
+      if (Absolute || Rec.Mode == InstructionMode::ARM ||
+          Info.EntrySize == sizeof(uint32_t))
+        Info.ExchangeMode = Rec.Mode;
+    } else if (Absolute && Rec.Mode == InstructionMode::Thumb &&
+               Rec.TargetMode == LowInstructionTargetMode::Preserve) {
+      Info.ExchangeMode = Rec.Mode;
+      Info.KeepsState = true;
+    }
+  }
 
   const size_t AnchorOccurrences =
       RelocatedInstructionAddressOccurrences.size();

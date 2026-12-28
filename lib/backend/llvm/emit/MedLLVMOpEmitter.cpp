@@ -1373,9 +1373,12 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       return StoredAddressRelation ? traceValueVA(Op.Inputs[1])
                                    : traceSSAConst(Op.Inputs[1]);
     };
+    // A number a relocated image stores is none of its objects' addresses
+    // (constantNamesNoImageObject), whatever lies at that place.
     if (Img && !usesOriginalImageStorage() && StoresInput && Val &&
         Val->getType()->isIntegerTy() &&
-        (!StoredOccurrence.hasExplicitProvenance() || StoredAddressRelation)) {
+        (!StoredOccurrence.hasExplicitProvenance() || StoredAddressRelation) &&
+        !constantNamesNoImageObject(Op.Inputs[1])) {
       const bool HasMatchingSlotReload =
           frameSlotHasMatchingKeyLoad(Op.Inputs[0]);
       bool FrameReSymbolized =

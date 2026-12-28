@@ -14508,6 +14508,33 @@ same shared preservation table and retained frame-pointer ranges. Run the
 complete jump-table and FP/calling-convention suites, then affected pipeline,
 registration, source-frame and symbolic-call consumers for this shared rule.
 
+`JumpTableFixedAddress.*` in `NeverDJumpTableTests` runs one nine-way switch per
+machine, with the code compilers write for it, in an image at its link address.
+Each row must publish its nine targets, and none where a loader moves the image.
+A slot that names no code and a table of both ARM states read by `bx` leave the
+jump unresolved. `SymDispatch.AnAddressIsAsWideAsTheMachineComputesOne` checks
+the shape alone, without an image.
+`ABoundOfAnEarlierBlockHoldsOnEveryWay` sets the bound in front of a branch and
+changes, moves or replaces it on one way. A check of a byte in front of a wider
+index, and an index scaled on one way only, leave the jump unresolved.
+`EveryWayIntoTheJumpChecksTheIndex` copies the check onto each way;
+one way that does not check, checks another register or allows more refuses the
+table. `ALargeFunctionKeepsTheTableAddressInARegister` puts hundreds of blocks,
+long straight code and a frame between the base and the load.
+`ResolverValueSources.*` checks the source of a register for each block of small
+graphs with branches, loops and several roots, and
+`ResolverValueQueryCache.BlocksThatLeaveTheRegisterAloneCostNoDepth` that only
+queries with a work account skip blocks.
+
+`IndirectJumpScope.*` builds routines with one unresolved jump for i386, ARM,
+RISC-V, MIPS and PowerPC: a frame that stands, one given back in time or in the
+delay slot, tables and addresses of own code, tables of functions, the stubs of
+a linkage table, an import's stub behind `bx pc`, and a callee address in the
+wrong register. Each jump must stay a branch or become `INDIR_CALL + RETURN`.
+
+`HighCPointerAddresses.GroupSwitchCasesSharesTheCopiesOfADispatch` gives many
+cases the same long body and one a different statement.
+
 `ResolverGraphCache.*` in `NeverDJumpTableTests` compares hot and cold answers
 and remaining budgets at every small-fixture budget boundary. Equal-size
 instruction, edge, root and ownership changes must replace the graph; rolled
@@ -27068,6 +27095,15 @@ backends are skips. `*LinuxNetwork*` checks x64/AArch64 shared descriptors,
 failed-admission atomicity, full byte streams and strict JSON. Tests never use
 host networking. Run the complete affected owners before review.
 
+`LinuxNetwork.ShortSendChecksOnlyTheAdmittedWindow` distinguishes an
+unmapped byte inside the `max_send` window from one just beyond it. A failed
+send must leave the stream intact; a successful retry advances both aliases
+by exactly the accepted count.
+`LinuxPoll.QuietDurationStartsAtConnectAndIsSharedByAliases` splits six
+seconds of silence into 2999 and 3001 ms, then waits the full 6000 ms on a
+recycled FD. It checks both parts of the millisecond conversion and a
+deadline beyond the range of 32-bit nanoseconds.
+
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,
 including an unmatched suffix beyond the current transfer window and retry
@@ -28187,10 +28223,14 @@ must stay pending with bytes supplied only to the other socket, then return
 the byte count once the selected stream has its own input.
 
 The short-send case follows `sendto` or `syscall` into `write` on a duplicate
-and `poll` on the original FD. It checks the exact accepted byte count and
-mismatch offset. A wrong byte or a quiet interval one nanosecond short must
-leave both call lists unchanged. At the deadline, silence yields a timeout
-while an arrival yields readable data that the duplicate can still receive.
+and `poll` on the original FD. The return-point check follows the initial
+connect before the `errno` seed, both two-byte transfers, the timeout or
+readiness result and any reconnect. It matches each return to its call in
+order on the main thread and checks `errno` even when the same `syscall`
+thunk serves both send and connect. Pending calls must have no return
+record. A wrong byte or a quiet interval one nanosecond short must leave
+both call lists unchanged. At the deadline, silence yields a
+timeout while an arrival yields readable data the duplicate can still receive.
 Both outcomes must advance the monotonic clock by exactly one millisecond,
 including when the wait crosses a second boundary.
 
@@ -28199,7 +28239,7 @@ peer on the recycled FD. An explicit failure must replace the caller's
 `errno`; success must preserve it. A zero-timeout `poll` on the new socket
 still needs its own readiness observation, even at the old quiet deadline.
 Select `--backend hvf` on Apple Silicon to repeat the check with the signed
-native probe.
+CLI.
 
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,

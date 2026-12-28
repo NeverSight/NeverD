@@ -1763,7 +1763,9 @@ add_neverd_unittest(NeverDJumpTableTests
   core/ResolverPendingWalksTests.cpp
   core/ResolverLaneViewTests.cpp
   core/ResolverPointLookupTests.cpp
+  core/ResolverValueSourcesTests.cpp
   core/JumpTableCountLaneTests.cpp
+  core/IndirectJumpScopeTests.cpp
   core/IndirectTailFrameTests.cpp
   core/JumpTableEnhancedTests.cpp
   core/JumpTableFiniteSelectorTests.cpp

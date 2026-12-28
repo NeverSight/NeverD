@@ -684,6 +684,19 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
     for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries)
       ReachableInsns.insert(Boundary.Address);
 
+  // The unit an operation at this address belongs to.  A branch and the
+  // instruction in its delay slot are one unit, recorded at the branch.
+  auto unitAt = [&](va_t Addr) -> const InsnRecord * {
+    const auto Next = Insns.upper_bound(Addr);
+    if (Next == Insns.begin())
+      return nullptr;
+    const auto &[Start, Unit] = *std::prev(Next);
+    const bool Holds =
+        Start == Addr ||
+        (Unit.DelaySlot && Start + Unit.DelaySlot->Offset == Addr);
+    return Holds && ReachableInsns.count(Start) ? &Unit : nullptr;
+  };
+
   auto selectorUseRef = [&](const JumpTableValueOccurrence &Occurrence)
       -> std::optional<JumpTableSelectorUseRef> {
     // A constant has no SSA lifetime to bind. The shared dispatch owner uses
@@ -691,15 +704,15 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
     if (Occurrence.Value.isConst())
       return std::nullopt;
     if (Occurrence.Addr == InvalidVA || Occurrence.Seq < 0 ||
-        Occurrence.Value.Size == 0 || !ReachableInsns.count(Occurrence.Addr))
+        Occurrence.Value.Size == 0)
       return std::nullopt;
-    auto InsnIt = Insns.find(Occurrence.Addr);
-    if (InsnIt == Insns.end())
+    const InsnRecord *Unit = unitAt(Occurrence.Addr);
+    if (!Unit)
       return std::nullopt;
 
     const LowOp *UseOp = nullptr;
     std::optional<uint8_t> MatchedInputNo;
-    for (const LowOp &Op : InsnIt->second.Ops) {
+    for (const LowOp &Op : Unit->Ops) {
       if (Op.Addr != Occurrence.Addr || Op.Seq != Occurrence.Seq)
         continue;
 

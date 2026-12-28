@@ -43,9 +43,20 @@ class RichCompIdTests(unittest.TestCase):
         text = render(products, builds, "0" * 64)
         self.assertEqual(text, render(*records(SAMPLE), "0" * 64))
         self.assertLess(text.index("{0x0083, RichTool::C"), text.index("{0x0102, RichTool::Linker"))
-        self.assertIn('{0x0102, 36257, RichTool::Linker, 2026, false, "VS2026 v18.10.0 build 36257"},',
-                      text)
+        # The records name their description by its place in one sorted list.
+        listed = text[text.index("RichDescriptions[] = {"):text.index("RichProducts[]")]
+        self.assertEqual(listed.splitlines()[1:-2],
+                         ['    "VS2008 (9.0)",', '    "VS2008 SP1 build 30729",',
+                          '    "VS2015+ (14.0+)",', '    "VS2026 v18.10.0 build 36257",',
+                          '    "VS2026 v18.10.2 build 36260",'])
+        self.assertIn("{0x0102, 36257, RichTool::Linker, 2026, false, 3},", text)
         self.assertIn("LICENSES/richprint.txt", text)
+
+    def test_records_share_a_description(self):
+        shared = SAMPLE + "01038da1 [CIL] VS2026 v18.10.0 build 36257\n"
+        text = render(*records(shared), "0" * 64)
+        self.assertEqual(text.count('"VS2026 v18.10.0 build 36257"'), 1)
+        self.assertIn("{0x0103, 36257, RichTool::CvtcilC, 2026, false, 3},", text)
 
 
 if __name__ == "__main__":

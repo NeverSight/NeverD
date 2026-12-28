@@ -1,4 +1,5 @@
 add_neverd_unittest(NeverDLibCTests
+  ConstantNamesTests.cpp
   LibCNamesTests.cpp
   LibCUnwindTests.cpp
 

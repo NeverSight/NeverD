@@ -15571,10 +15571,22 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.VMDocumentWasmUsesModuleIndicesAndDefinitions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
+          "neverd_vm_document_json_v1",
           "neverd_wasm_recover_json_v1"
         ],
         "python": [],
@@ -15586,6 +15598,7 @@
           "neverd wasm --o"
         ],
         "json": [
+          "neverd_vm_document_json_v1",
           "neverd_wasm_recover_json_v1"
         ]
       }
@@ -17453,11 +17466,23 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.VMDocumentCILUsesTokensAndNeverLoadsNeighbors",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
-          "neverd_cil_recover_json_v1"
+          "neverd_cil_recover_json_v1",
+          "neverd_vm_document_json_v1"
         ],
         "python": [],
         "cli": [
@@ -17467,7 +17492,8 @@
           "neverd cil --reference"
         ],
         "json": [
-          "neverd_cil_recover_json_v1"
+          "neverd_cil_recover_json_v1",
+          "neverd_vm_document_json_v1"
         ]
       }
     },

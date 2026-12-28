@@ -1099,6 +1099,62 @@ TEST(MedLLVMDirectData, AWalkFromANumberIsNoWalkOverTheHeaders) {
     }
 }
 
+TEST(MedLLVMDirectData, AStoredNumberAmongRelocatedPointersStaysANumber) {
+  // `take(a, 2, 3, 4, 5, 6, 0x3fff)` pushes its last argument, and a small
+  // library's relocated pointers lie around 0x3fff. No relocation moves the
+  // number with the image. Where the image runs at its link address, the word
+  // may be the address of what lies there.
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (bool Fixed : {false, true}) {
+        SCOPED_TRACE(static_cast<int>(A));
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(Fixed ? "runs where linked" : "relocated");
+        BinaryImage Image = image(A, Format);
+        Image.LoadsAtLinkAddress = Fixed;
+        MedFunc F = function(Image);
+        F.CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                                  : CallingConv::SysV_AMD64;
+        MedVar Out;
+        Out.Kind = MedVar::Param;
+        Out.TheArch = A;
+        Out.Size = 8;
+        Out.RegOff = getTargetRegInfo(A).integerParamRegs(Format)[0];
+        F.Params.push_back(Out);
+        MedOp Store;
+        Store.Opcode = NdOp::STORE;
+        Store.Addr = CodeVA;
+        Store.addInput(Out);
+        Store.addInput(
+            MedVar::makeConst(FlagVA, 8, ConstantAddressProvenance::Unknown));
+        F.Blocks.front().Ops.push_back(Store);
+        MedOp Return;
+        Return.Opcode = NdOp::RETURN;
+        Return.Addr = CodeVA + 4;
+        F.Blocks.front().Ops.push_back(Return);
+
+        llvm::LLVMContext Context;
+        // The code the image's relocated pointers name.
+        const MedFunc Target = function(Image, 0x1888);
+        auto Module = emit(Image, {F, Target}, Context);
+        ASSERT_NE(Module, nullptr);
+        const llvm::StoreInst *Written = nullptr;
+        for (const auto &BB : *Module->getFunction("probe"))
+          for (const auto &I : BB)
+            if (const auto *Found = llvm::dyn_cast<llvm::StoreInst>(&I);
+                Found && !llvm::isa<llvm::AllocaInst>(llvm::getUnderlyingObject(
+                             Found->getPointerOperand())))
+              Written = Found;
+        ASSERT_NE(Written, nullptr);
+        const auto *Number =
+            llvm::dyn_cast<llvm::ConstantInt>(Written->getValueOperand());
+        EXPECT_EQ(Number != nullptr, !Fixed);
+        if (Number)
+          EXPECT_EQ(Number->getZExtValue(), FlagVA);
+      }
+}
+
 TEST(MedLLVMDirectData, ARuntimeOffsetMovesWithinTheObjectAnAddressNames) {
   // bash's zreadc reads `lbuf[lind]`: a PC-relative form gives the buffer's
   // address and a variable the program writes gives the index. Where only

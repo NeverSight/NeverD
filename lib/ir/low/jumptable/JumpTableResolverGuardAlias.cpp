@@ -27,6 +27,7 @@
 #include "neverd/solver/BitVectorSolver.h"
 #include "neverd/symbolic/SymExpr.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -85,6 +86,27 @@ uint64_t signExtendTo64(uint64_t Value, uint16_t Bytes) {
   if ((Value & (uint64_t(1) << (Bits - 1))) != 0)
     Value |= ~Mask;
   return Value;
+}
+
+// The number Ops[At] leaves in a register, where the instruction does nothing
+// else: a copy of it, or its sum with zero (RISC-V's `li`).
+std::optional<uint64_t> numberSetInRegister(const std::vector<LowOp> &Ops,
+                                            int At) {
+  const LowOp &Set = Ops[At];
+  if (Set.Opcode != NdOp::COPY || Set.NumInputs != 1 || !Set.Output.isReg())
+    return std::nullopt;
+  if (Set.Inputs[0].isConst())
+    return scalarConstantBits(Set.Inputs[0]);
+  if (!Set.Inputs[0].isTemp())
+    return std::nullopt;
+  const int Def = reachingDefIdx(Ops, At - 1, Set.Inputs[0]);
+  if (Def < 0 || Ops[Def].Opcode != NdOp::INT_ADD || Ops[Def].NumInputs != 2)
+    return std::nullopt;
+  const auto Left = scalarConstantBits(Ops[Def].Inputs[0]);
+  const auto Right = scalarConstantBits(Ops[Def].Inputs[1]);
+  if (!Left || !Right)
+    return std::nullopt;
+  return truncateToWidth(*Left + *Right, Ops[Def].Output.Size);
 }
 
 } // namespace
@@ -504,6 +526,9 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
     va_t UseAddr = InvalidVA;
     int UseSeq = -1;
     bool IsConstant = false;
+    /// No operation of the compare's block writes this register before it is
+    /// read, so the collector could not look behind it.
+    bool EntersBlock = false;
     LowOp Def = {};
     bool HasDef = false;
     bool InputsComplete = true;
@@ -552,6 +577,12 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
     JumpTableValueQuery Def;
   };
   std::vector<LaneSourceFallback> LaneSourceQueries;
+  // A compare of a register its block does not write with something else.
+  struct RegisterCompare {
+    GuardSyntaxPtr Register;
+    GuardSyntaxPtr Other;
+  };
+  std::vector<RegisterCompare> RegisterCompares;
   std::vector<std::pair<GuardSyntaxPtr, bool>> GuardRoots;
 
   // GuardExpr constants are numeric values after relinking. An address with
@@ -596,6 +627,24 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
     case NdOp::BOOL_OR:
     case NdOp::BOOL_XOR:
     case NdOp::BOOL_NOT:
+      return true;
+    default:
+      return false;
+    }
+  };
+  // A compare, or one of the operations a machine makes its flags with.
+  auto comparesOperands = [](NdOp Opcode) {
+    switch (Opcode) {
+    case NdOp::INT_SUB:
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
+    case NdOp::INT_LESS:
+    case NdOp::INT_SLESS:
+    case NdOp::INT_LESSEQUAL:
+    case NdOp::INT_SLESSEQUAL:
+    case NdOp::INT_CARRY:
+    case NdOp::INT_SOVF:
+    case NdOp::INT_SBOR:
       return true;
     default:
       return false;
@@ -3747,8 +3796,10 @@ alias_done:
           break;
         }
       }
-      if (DefIndex < 0)
+      if (DefIndex < 0) {
+        Node->EntersBlock = V.isReg();
         return Finish(Node);
+      }
       const LowOp &Def = Ops[DefIndex];
       auto Source = Insns.find(Def.Addr);
       if (Source != Insns.end() && Source->second.IsInstructionGuard) {
@@ -3910,6 +3961,12 @@ alias_done:
           Node->ContainsStructuralIndex = true;
         Node->Inputs.push_back(std::move(Input));
       }
+      if (Node->Inputs.size() == 2 && comparesOperands(Def.Opcode))
+        for (size_t Side = 0; Side < 2; ++Side)
+          if (Node->Inputs[Side]->EntersBlock &&
+              !Node->Inputs[1 - Side]->IsConstant)
+            RegisterCompares.push_back(
+                {Node->Inputs[Side], Node->Inputs[1 - Side]});
       return Finish(Node);
     };
 
@@ -3942,14 +3999,16 @@ alias_done:
   // selector domain.
   auto ResolveGuardQueries =
       [&](const std::vector<JumpTableValueQuery> &Queries,
-          std::vector<bool> &QueryComplete, bool &Complete, size_t *Budget) {
+          std::vector<bool> &QueryComplete, bool &Complete, size_t *Budget,
+          std::vector<std::optional<uint64_t>> *Constants = nullptr) {
         return tableValuesMatchAtUses(
             Queries, &Complete, &QueryComplete, InvalidVA, nullptr, Budget,
             /*LocalMatchEvidenceLimit=*/
             GuardQueryMatchEvidenceBudgetForTesting.value_or(0),
             /*CandidateBranchesSharingTargets=*/nullptr,
             /*QueryUnsignedFeasibleMasks=*/nullptr, GuardValueDepth,
-            CertifiedEdgeOverrides, /*UseGroupContext=*/true, &QueryScope);
+            CertifiedEdgeOverrides, /*UseGroupContext=*/true, &QueryScope,
+            Constants);
       };
   // The compare that names the index lane is a structural leaf. Other
   // controlling conditions still need value queries. One session over every
@@ -4122,6 +4181,30 @@ alias_done:
                         std::make_move_iterator(FallbackQueries.begin()),
                         std::make_move_iterator(FallbackQueries.end()));
   }
+  auto answered = [&](size_t Query) {
+    return Query < ProofResults.size() && Query < ProofQueryComplete.size() &&
+           ProofQueryComplete[Query];
+  };
+  auto holds = [&](size_t Query) {
+    return answered(Query) && ProofResults[Query];
+  };
+  // The query that names this leaf as the table's index. Two queries through
+  // one definition name it only together.
+  auto indexIdentity =
+      [&](const GuardSyntaxNode &Node) -> std::optional<size_t> {
+    if (holds(Node.IndexQuery) &&
+        (!Node.IndexQueryUsesDefinition || holds(Node.DefQuery)))
+      return Node.IndexQuery;
+    if (holds(Node.ExtendedLaneQuery))
+      return Node.ExtendedLaneQuery;
+    if (holds(Node.LaneSourceIndexQuery) && holds(Node.LaneSourceDefQuery))
+      return Node.LaneSourceIndexQuery;
+    return std::nullopt;
+  };
+  auto isTableIndex = [&](const GuardSyntaxNode &Node) {
+    return Node.StructuralIndex || indexIdentity(Node).has_value();
+  };
+
   // Lane-source identities only add evidence: they run for lanes no query
   // above bound, and a pair that fails or cannot complete leaves its guard
   // unbound and the proof's completeness as it was without them.  Only
@@ -4132,13 +4215,7 @@ alias_done:
     GuardSyntaxNode &Node = *Fallback.Node;
     if (!consumeGuardBuildWork(2))
       return failIncomplete();
-    const bool Bound =
-        (ProofQueryComplete[Node.IndexQuery] && ProofResults[Node.IndexQuery] &&
-         ProofQueryComplete[Node.DefQuery] && ProofResults[Node.DefQuery]) ||
-        (Node.ExtendedLaneQuery < ProofResults.size() &&
-         ProofQueryComplete[Node.ExtendedLaneQuery] &&
-         ProofResults[Node.ExtendedLaneQuery]);
-    if (Bound)
+    if (isTableIndex(Node))
       continue;
     LaneNodes.push_back(&Node);
     LaneQueries.push_back(std::move(Fallback.Index));
@@ -4164,6 +4241,62 @@ alias_done:
     ProofQueries.insert(ProofQueries.end(),
                         std::make_move_iterator(LaneQueries.begin()),
                         std::make_move_iterator(LaneQueries.end()));
+  }
+  // A loop puts the number it compares its index with into a register once,
+  // before the first turn. The compare's block does not write the register,
+  // so it is a leaf nothing names yet. Ask which number every way into the
+  // compare brings, for registers compared with the index only: other guards
+  // have no use for it. The answer only adds a bound to a compare that has
+  // none, so it may spend no more than the side session above, and an account
+  // it cannot pay leaves the guard as it is.
+  std::map<const GuardSyntaxNode *, bool> ReadsIndex;
+  std::function<bool(const GuardSyntaxNode &)> readsIndex =
+      [&](const GuardSyntaxNode &Node) {
+        if (!tryCandidateEvidence(2))
+          return false;
+        if (isTableIndex(Node))
+          return true;
+        const auto [Known, New] = ReadsIndex.try_emplace(&Node, false);
+        if (New)
+          Known->second =
+              llvm::any_of(Node.Inputs, [&](const GuardSyntaxPtr &Input) {
+                return readsIndex(*Input);
+              });
+        return Known->second;
+      };
+  std::vector<GuardSyntaxNode *> ComparedWithIndex;
+  for (const RegisterCompare &Compare : RegisterCompares)
+    if (!isTableIndex(*Compare.Register) && readsIndex(*Compare.Other) &&
+        !llvm::is_contained(ComparedWithIndex, Compare.Register.get()))
+      ComparedWithIndex.push_back(Compare.Register.get());
+  if (!ComparedWithIndex.empty()) {
+    std::vector<JumpTableValueQuery> NumberQueries;
+    for (const GuardSyntaxNode *Node : ComparedWithIndex) {
+      JumpTableValueQuery Query;
+      Query.Candidate = Node->Value;
+      Query.UseAddr = Node->UseAddr;
+      Query.UseSeq = Node->UseSeq;
+      Query.Relation = JumpTableValueRelation::ConstantNumber;
+      NumberQueries.push_back(std::move(Query));
+    }
+    const size_t Allowance = *CandidateEvidenceBudget /
+                             limits::kJumpTableGuardSideSessionAccountDivisor;
+    size_t Budget = Allowance;
+    bool AllComplete = false;
+    std::vector<bool> Complete;
+    std::vector<std::optional<uint64_t>> Numbers;
+    const std::vector<bool> Found = ResolveGuardQueries(
+        NumberQueries, Complete, AllComplete, &Budget, &Numbers);
+    *CandidateEvidenceBudget -= Allowance - Budget;
+    if (Found.size() == NumberQueries.size() &&
+        Complete.size() == NumberQueries.size() &&
+        Numbers.size() == NumberQueries.size())
+      for (size_t I = 0; I < Found.size(); ++I)
+        if (Complete[I] && Found[I] && Numbers[I]) {
+          GuardSyntaxNode &Node = *ComparedWithIndex[I];
+          Node.Value = NdVar::scalar(*Numbers[I], Node.Value.Size);
+          Node.IsConstant = true;
+        }
   }
   std::map<const GuardSyntaxNode *, GuardExprPtr> ExprMemo;
   // The syntax leaf behind each materialized index leaf, for the narrow-lane
@@ -4207,47 +4340,14 @@ alias_done:
       Expr->Constant = Node->Value.Offset;
       return Finish(Expr);
     }
-    const bool IndexQueryPresent = Node->IndexQuery < ProofResults.size() &&
-                                   Node->IndexQuery < ProofQueryComplete.size();
-    const bool IndexQueryComplete =
-        IndexQueryPresent && ProofQueryComplete[Node->IndexQuery];
-    const bool DefQueryPresent = Node->DefQuery < ProofResults.size() &&
-                                 Node->DefQuery < ProofQueryComplete.size();
-    const bool DefQueryComplete =
-        DefQueryPresent && ProofQueryComplete[Node->DefQuery];
-    const bool ExtendedLanePresent =
-        Node->ExtendedLaneQuery < ProofResults.size();
-    const bool ExtendedLaneComplete =
-        ExtendedLanePresent && ProofQueryComplete[Node->ExtendedLaneQuery];
-    // Both lane-source identities must hold, exactly like IndexQuery with
-    // its DefQuery.
-    const bool LaneSourceMatches =
-        Node->LaneSourceIndexQuery < ProofResults.size() &&
-        Node->LaneSourceDefQuery < ProofResults.size() &&
-        ProofQueryComplete[Node->LaneSourceIndexQuery] &&
-        ProofResults[Node->LaneSourceIndexQuery] &&
-        ProofQueryComplete[Node->LaneSourceDefQuery] &&
-        ProofResults[Node->LaneSourceDefQuery];
-    const bool IndexMatches =
-        Node->StructuralIndex ||
-        (IndexQueryComplete && ProofResults[Node->IndexQuery] &&
-         (!Node->IndexQueryUsesDefinition ||
-          (DefQueryComplete && ProofResults[Node->DefQuery]))) ||
-        (ExtendedLaneComplete && ProofResults[Node->ExtendedLaneQuery]) ||
-        LaneSourceMatches;
-    if (IndexMatches) {
+    if (isTableIndex(*Node)) {
       Expr->K = GuardExpr::Kind::Index;
       Expr->ContainsIndex = true;
       // A discarded leaf's address can be reused; the live one wins.
       IndexLeafSources.insert_or_assign(Expr.get(), Node.get());
       return Finish(Expr);
     }
-    const bool LiteralQueryPresent =
-        Node->LiteralQuery < ProofResults.size() &&
-        Node->LiteralQuery < ProofQueryComplete.size();
-    const bool LiteralQueryComplete =
-        LiteralQueryPresent && ProofQueryComplete[Node->LiteralQuery];
-    if (LiteralQueryComplete && ProofResults[Node->LiteralQuery]) {
+    if (holds(Node->LiteralQuery)) {
       Expr->K = GuardExpr::Kind::Constant;
       Expr->Constant = Node->Literal.Offset;
       return Finish(Expr);
@@ -4259,18 +4359,20 @@ alias_done:
     // complete def query still permits exact expansion into its children.  No
     // incomplete result is reinterpreted as false or as an index identity.
     if (!Node->HasDef || !Node->InputsComplete) {
-      if (!IndexQueryComplete ||
-          (Node->IndexQueryUsesDefinition && !DefQueryComplete) ||
-          (ExtendedLanePresent && !ExtendedLaneComplete) ||
-          (LiteralQueryPresent && !LiteralQueryComplete))
+      auto leftOpen = [&](size_t Query) {
+        return Query < ProofResults.size() && !answered(Query);
+      };
+      if (!answered(Node->IndexQuery) ||
+          (Node->IndexQueryUsesDefinition && !answered(Node->DefQuery)) ||
+          leftOpen(Node->ExtendedLaneQuery) || leftOpen(Node->LiteralQuery))
         SawIncompleteProofQuery = true;
       return Finish({});
     }
-    if (!DefQueryPresent || !DefQueryComplete) {
+    if (!answered(Node->DefQuery)) {
       SawIncompleteProofQuery = true;
       return Finish({});
     }
-    if (!ProofResults[Node->DefQuery])
+    if (!holds(Node->DefQuery))
       return Finish({});
     Expr->K = GuardExpr::Kind::Operation;
     Expr->Size = Node->Def.Output.Size;
@@ -4296,19 +4398,12 @@ alias_done:
                               size_t Inputs) {
     return Node && Node->HasDef && Node->InputsComplete &&
            Node->Def.Opcode == Opcode && Node->Inputs.size() == Inputs &&
-           Node->DefQuery < ProofResults.size() &&
-           Node->DefQuery < ProofQueryComplete.size() &&
-           ProofQueryComplete[Node->DefQuery] && ProofResults[Node->DefQuery];
+           holds(Node->DefQuery);
   };
   // Two uses of one value: the same proven definition of the same variable.
   auto sameProvenValue = [&](const GuardSyntaxPtr &A, const GuardSyntaxPtr &B) {
-    const auto Proven = [&](const GuardSyntaxPtr &Node) {
-      return Node->DefQuery < ProofResults.size() &&
-             Node->DefQuery < ProofQueryComplete.size() &&
-             ProofQueryComplete[Node->DefQuery] && ProofResults[Node->DefQuery];
-    };
     return A && B && A->HasDef && B->HasDef && A->Value == B->Value &&
-           A->Def == B->Def && Proven(A) && Proven(B);
+           A->Def == B->Def && holds(A->DefQuery) && holds(B->DefQuery);
   };
   // The borrow out of `z - a - b` for z zero, as an SBB of a register that
   // holds zero computes it after a compare left the bit b, is
@@ -4563,12 +4658,24 @@ alias_done:
   auto tryJoinedPredecessorDomain = [&]() -> JoinedPrefix {
     if (GuardedGroupProofContext || Info.IndexValueDefinedAtUse)
       return JoinedPrefix::Skipped;
+    // A machine that compares registers only (RISC-V) sets the number of a
+    // check in an instruction of its own.
+    std::map<uint64_t, uint64_t> NumbersSet;
+    std::set<uint64_t> ComparedRegisters;
     for (const auto &[Addr, Insn] : Insns) {
       if (!consumeCandidateEvidence())
         return JoinedPrefix::BudgetExhausted;
-      for (const LowOp &Op : Insn.Ops) {
+      for (int At = 0; At < static_cast<int>(Insn.Ops.size()); ++At) {
+        const LowOp &Op = Insn.Ops[At];
         if (!consumeCandidateEvidence())
           return JoinedPrefix::BudgetExhausted;
+        if (const auto Number = numberSetInRegister(Insn.Ops, At);
+            Number && *Number < limits::kMaxJumpTableJoinedDomainValues) {
+          if (!consumeCandidateEvidence())
+            return JoinedPrefix::BudgetExhausted;
+          uint64_t &Largest = NumbersSet[Op.Output.Offset];
+          Largest = std::max(Largest, *Number);
+        }
         if (Op.Opcode != NdOp::INT_SUB && Op.Opcode != NdOp::INT_EQUAL &&
             Op.Opcode != NdOp::INT_NOTEQUAL && Op.Opcode != NdOp::INT_LESS &&
             Op.Opcode != NdOp::INT_LESSEQUAL && Op.Opcode != NdOp::INT_SLESS &&
@@ -4587,8 +4694,16 @@ alias_done:
               Value.Offset < limits::kMaxJumpTableJoinedDomainValues)
             ProposedJoinedBound =
                 std::max(ProposedJoinedBound, Value.Offset + 1);
+          else if (Value.isReg())
+            ComparedRegisters.insert(Value.Offset);
         }
       }
+    }
+    for (const uint64_t Register : ComparedRegisters) {
+      if (!consumeCandidateEvidence())
+        return JoinedPrefix::BudgetExhausted;
+      if (const auto Set = NumbersSet.find(Register); Set != NumbersSet.end())
+        ProposedJoinedBound = std::max(ProposedJoinedBound, Set->second + 1);
     }
     // Provisional group graphs keep their separate universal guard proof;
     // their hypothesized edges cannot seed an existential finite domain.
@@ -5287,23 +5402,10 @@ alias_done:
       const GuardSyntaxNode &Leaf = *Source->second;
       if (Leaf.StructuralIndex)
         continue;
-      auto holds = [&](size_t Query) {
-        return Query < ProofQueries.size() && Query < ProofResults.size() &&
-               Query < ProofQueryComplete.size() && ProofQueryComplete[Query] &&
-               ProofResults[Query];
-      };
-      size_t Identity;
-      if (holds(Leaf.IndexQuery) &&
-          (!Leaf.IndexQueryUsesDefinition || holds(Leaf.DefQuery)))
-        Identity = Leaf.IndexQuery;
-      else if (holds(Leaf.ExtendedLaneQuery))
-        Identity = Leaf.ExtendedLaneQuery;
-      else if (holds(Leaf.LaneSourceIndexQuery) &&
-               holds(Leaf.LaneSourceDefQuery))
-        Identity = Leaf.LaneSourceIndexQuery;
-      else
+      const std::optional<size_t> Identity = indexIdentity(Leaf);
+      if (!Identity || *Identity >= ProofQueries.size())
         return false;
-      JumpTableValueQuery Query = ProofQueries[Identity];
+      JumpTableValueQuery Query = ProofQueries[*Identity];
       Query.AllowSignExtension = false;
       ZeroQueries.push_back(std::move(Query));
     }

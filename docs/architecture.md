@@ -3792,6 +3792,17 @@ only one that takes the address of another part of the function, as a `return`
 from a `__try` does for the unwinder, so what it names is decoded and the jumps
 are read again.
 
+A table has an entry for every value up to its bound, and the unused ones hold
+the address the range check leaves for. `lowerSwitchFromJumpTable` gives those
+values no case: they belong to `default`. The check may branch there itself, or
+skip to the dispatch over a branch that does, as an ARM branch under a condition
+lifts.
+
+`groupSwitchCases` prints cases with equal bodies once, with all their labels.
+It compares bodies of up to `kHighCFSimplifyMaxSharedCaseStmts` statements, from
+their last statement backwards, because a compiler that copies a dispatch gives
+hundreds of cases the same long body.
+
 A direct branch, or the end of a block, can reach an address where the image
 maps no code: data, bytes the file does not hold, the end of a section.
 `CFGBuilder` records the address in `LowFunc::TruncatedPathAddresses` and
@@ -14073,7 +14084,59 @@ tracks the reaching write through that clear to the original table load.
 An intervening write to the selected bytes breaks this proof. A distinct
 zero extension still conflicts with a signed interpretation.
 
-The AArch64 compact table (`tryAArch64CompactTable`) traces the shifted entry
+The symbolic dispatch (`analyzeDispatch`) computes an address as wide as the
+machine does. On i386 the sum of a memory operand has 32 bits and wraps there,
+and the lifter extends it only for the load, so the shape of a table at a fixed
+address is the same as with 64-bit addresses.
+
+An image that runs at its link address holds its addresses as plain numbers
+(`BinaryImage::numbersAreAddresses`: `LoadsAtLinkAddress`, and no relocatable
+object). A table's base is then a number in an instruction, the two halves most
+RISC machines build an address of, or a word that ARM code keeps beside itself.
+The resolver folds the halves and reads the word where they are used. Two
+constants are the same value there when their bits agree, unless one of them
+comes from a scalar model. No provenance is needed: the switch replaces the
+jump, and only the targets are published, each of which must be code of the
+function. An entry narrower than a pointer is an address only where the code
+extends it to a whole one or loads it as one (`entryUse`), and only bits that
+the machine ignores at a jump are masked (`Entry & AddressMask`).
+
+An ARM table states the instruction set of each case in bit zero, as `bx` and
+`ldr pc` read it. `JumpTableInfo::ExchangeMode` holds the state all entries
+agree on, and `KeepsState` says that the jump cannot change it (`add pc` and
+`mov pc`, and `ldr pc` before ARMv5T). A table whose entries name both states
+is refused. `tryCompactTable` reads ARM's tables of bytes and halfwords with
+AArch64's rules. A table that only trial runs of the emulator find must be one
+the code reads: every run has to load its entry from it (`readsEntry`).
+
+Compilers move the parts of a dispatch apart. A bound may stand in a register
+that is set before a loop and compared in it. The guard proof then asks which
+one number the register holds on every path
+(`JumpTableValueRelation::ConstantNumber`) and reads the comparison as one with
+that number. GCC extends and scales a 32-bit index with one pair of 64-bit
+shifts, `(x << 32) >> (32 - k)`: `raisedHalfScale` gives the scale, and the
+index is the low half of `x`. MIPS code scales in the delay slot of the branch
+that checks the index; the slot runs on both ways, so its operations belong to
+the check (`unitAt`).
+
+A walk that looks for the origin of a value ends at a depth limit. In a large
+function a table's address can sit in a register through hundreds of blocks
+that never write it, and those blocks are no steps of a computation.
+`resolverValueSources` finds for every block the end of the last block that may
+write the register, or the start of the block where different values meet, and
+the walk continues there at once. Only queries that pay for their work from an
+account do so. The others end by their depth alone, and each block costs them a
+step. The base of a table may also sit in the register the platform uses as
+frame pointer; where every path gives it one address, it is that constant, and
+the frame's evidence is not consulted.
+
+A compiler may copy the range check onto every way into the dispatch. Each copy
+then compares with its own number, or with a register that holds it. The largest
+number found proposes the bound, and the joined domain of all the ways proves it.
+A bound that reaches the comparison through several joins counts as a number
+only when each path brings the same one (`constantOnEveryPath`).
+
+The compact table (`tryCompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,
 or its zero or sign extension, as GCC's `add xd, xa, wo, sxtb #2` makes it. A
@@ -14332,7 +14395,7 @@ Other table bases and target anchors use a constant-address query on that same
 graph. The reconstructed value proposes one pointer-width address, and the
 ordinary all-path matcher authenticates it against every reaching arm. Scalar
 collisions and address fragments cannot propose addresses. Ordinary relative,
-absolute, selected and two-level tables, AArch64 compact tables and Thumb
+absolute, selected and two-level tables, compact tables and Thumb
 register-based TBB/TBH share this query, independently of format or lexical
 distance. A completed refusal can retain legacy candidate folding; incomplete
 work cannot. Address results participate in the value cache's output identity,
@@ -15192,6 +15255,24 @@ longer becomes a call of its case labels. Writable memory is no such table,
 nor is a slot the loader fills, such as a Control Flow Guard dispatch slot: a
 GOT slot names its PLT stub until the dynamic linker binds it, and the stub's
 jump through it stays a tail call.
+
+For i386, ARM, RISC-V, MIPS and PowerPC, `indirectJumpsWithin`
+(`IndirectJumpScope`) decides with one forward pass over the registers which
+unresolved jumps stay in their function. A jump is no tail call when its target
+may be the function's own code, when the stack pointer is still below its value
+at the entry, or when the platform passes a callee its own address in a register
+(`$25` in position-independent MIPS code, r12 under the second PowerPC64 ELF
+ABI) and that register holds another value. A target may be own code when it
+comes from a table whose first entries name such code, as addresses or as
+distances from the table or the global offset table, or when it is an address
+between the function's blocks. The entry of a function and the stub of an import
+are callees wherever they stand. A jump that names a single address shows where
+it goes, so it stays only where that address is known to be the function's: a
+veneer that switches to ARM state (`bx pc`) leaves. A jump that stays keeps its
+indirect branch, and both C routes print a trap with its address where they
+printed a call through a pointer before. Where the pass cannot follow a value,
+the jump remains a tail call. A function whose pass runs out of
+`kMaxIndirectTailFrameWork` keeps all its indirect branches.
 
 The CLI parses commands once in `tools/neverd`. Session-based commands
 create a `neverd_session_t` and call the public API in

@@ -1875,6 +1875,10 @@ private:
     /// predicates. This grants neither a finite mask nor predecessor-join
     /// ownership. The caller separately authenticates memory and addresses.
     GuardedUnsignedLessThan,
+    /// Discover one plain number of any width at the exact use, then prove it
+    /// against every feasible reaching value. An address or a part of one is
+    /// no number: its bits change when the program is linked again.
+    ConstantNumber,
   };
 
   struct JumpTableValueQuery {
@@ -2071,14 +2075,18 @@ private:
   };
 
   struct JumpTableInfo {
-    /// A bounded table can pass a single exchange mode to recursive
-    /// descent only when every computed pointer agrees with that mode.
-    InstructionMode RelativeExchangeMode = InstructionMode::Default;
+    /// The state an ARM jump through the table runs in.  A bounded table can
+    /// pass it to recursive descent only when every computed pointer selects
+    /// that state.
+    InstructionMode ExchangeMode = InstructionMode::Default;
+    /// The jump keeps its state whatever bit 0 of the address says, as
+    /// `mov pc, rN` does in Thumb code.
+    bool KeepsState = false;
     std::optional<InstructionMode> boundedExchangeMode() const {
-      if (RelativeExchangeMode == InstructionMode::Default ||
+      if (ExchangeMode == InstructionMode::Default ||
           (!MaxEntries && RuntimeSlotIndices.empty()))
         return std::nullopt;
-      return RelativeExchangeMode;
+      return ExchangeMode;
     }
     va_t BaseAddr = 0;
     bool HasBaseAddr = false;
@@ -2555,14 +2563,14 @@ private:
       std::vector<JumpTableFrameInitializerChunk> *InitializersOut = nullptr,
       std::vector<JumpTableValueOccurrence> *StorageConsumersOut =
           nullptr) const;
-  bool tryAArch64CompactTable(const BinaryImage &Img, const InsnRecord &Rec,
-                              JumpTableInfo &Info,
-                              size_t *CandidateEvidenceBudget) const;
+  bool tryCompactTable(const BinaryImage &Img, const InsnRecord &Rec,
+                       JumpTableInfo &Info,
+                       size_t *CandidateEvidenceBudget) const;
   bool analyzeTableLoadAddr(
       const std::vector<LowOp> &Ops, int FromIdx, const NdVar &AddrV,
       uint64_t &BaseReg, uint64_t &IndexReg, bool &HasScaledIndex,
-      uint64_t &Disp, va_t *AddrAddVA = nullptr, NdVar *IndexValue = nullptr,
-      va_t *IndexUseAddr = nullptr, int *IndexUseSeq = nullptr,
+      uint64_t &Disp, NdVar *IndexValue = nullptr, va_t *IndexUseAddr = nullptr,
+      int *IndexUseSeq = nullptr,
       JumpTableValueOccurrence *AddressOccurrence = nullptr,
       JumpTableFrameAddressUse *FrameRuntimeBase = nullptr) const;
   /// Bind one i386 ELF GOTOFF constant input to its unique decoded operand,
@@ -2922,7 +2930,7 @@ private:
       uint32_t ResolverDepthLimit = 0,
       const std::map<va_t, std::vector<va_t>> *CertifiedEdgeOverrides = nullptr,
       bool UseGroupContext = true, ResolverQueryScope *ReadOnlyScope = nullptr,
-      std::vector<std::optional<va_t>> *QueryConstantAddresses = nullptr) const;
+      std::vector<std::optional<uint64_t>> *QueryConstants = nullptr) const;
   /// Prove that the actual INDIR_BR input is derived from the strategy's exact
   /// TargetLoad occurrence on every feasible path.  Mere address co-occurrence
   /// in static scans or emulation is not sufficient.

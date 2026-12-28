@@ -1,0 +1,83 @@
+//===- LibCHeaders.def - Headers whose routines are listed ------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// NEVERD_LIBC_HEADER(NAME) for each header that has a list of its routines,
+// k<NAME>Functions, and its own name, k<NAME>Header. A routine two headers
+// list belongs to the first of them.
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIBC_HEADER
+#error "define NEVERD_LIBC_HEADER(NAME) first"
+#endif
+
+NEVERD_LIBC_HEADER(Assert)
+NEVERD_LIBC_HEADER(Complex)
+NEVERD_LIBC_HEADER(Ctype)
+NEVERD_LIBC_HEADER(Fenv)
+NEVERD_LIBC_HEADER(Inttypes)
+NEVERD_LIBC_HEADER(Locale)
+NEVERD_LIBC_HEADER(Math)
+NEVERD_LIBC_HEADER(Setjmp)
+NEVERD_LIBC_HEADER(Signal)
+NEVERD_LIBC_HEADER(Stdbit)
+NEVERD_LIBC_HEADER(Stdfix)
+NEVERD_LIBC_HEADER(Stdio)
+NEVERD_LIBC_HEADER(Stdlib)
+NEVERD_LIBC_HEADER(String)
+NEVERD_LIBC_HEADER(Threads)
+NEVERD_LIBC_HEADER(Time)
+NEVERD_LIBC_HEADER(Wchar)
+NEVERD_LIBC_HEADER(Wctype)
+NEVERD_LIBC_HEADER(Dirent)
+NEVERD_LIBC_HEADER(Dlfcn)
+NEVERD_LIBC_HEADER(Fcntl)
+NEVERD_LIBC_HEADER(Libintl)
+NEVERD_LIBC_HEADER(Fnmatch)
+NEVERD_LIBC_HEADER(Getopt)
+NEVERD_LIBC_HEADER(Langinfo)
+NEVERD_LIBC_HEADER(StdioExt)
+NEVERD_LIBC_HEADER(Uchar)
+NEVERD_LIBC_HEADER(Link)
+NEVERD_LIBC_HEADER(NlTypes)
+NEVERD_LIBC_HEADER(ObjC)
+NEVERD_LIBC_HEADER(Poll)
+NEVERD_LIBC_HEADER(Pthread)
+NEVERD_LIBC_HEADER(Pwd)
+NEVERD_LIBC_HEADER(Grp)
+NEVERD_LIBC_HEADER(Shadow)
+NEVERD_LIBC_HEADER(Regex)
+NEVERD_LIBC_HEADER(Sched)
+NEVERD_LIBC_HEADER(Search)
+NEVERD_LIBC_HEADER(Semaphore)
+NEVERD_LIBC_HEADER(Spawn)
+NEVERD_LIBC_HEADER(Strings)
+NEVERD_LIBC_HEADER(Termios)
+NEVERD_LIBC_HEADER(Ucontext)
+NEVERD_LIBC_HEADER(Unistd)
+NEVERD_LIBC_HEADER(Utime)
+NEVERD_LIBC_HEADER(ArpaInet)
+NEVERD_LIBC_HEADER(SysAuxv)
+NEVERD_LIBC_HEADER(SysEpoll)
+NEVERD_LIBC_HEADER(SysIoctl)
+NEVERD_LIBC_HEADER(SysIpc)
+NEVERD_LIBC_HEADER(SysMman)
+NEVERD_LIBC_HEADER(SysPrctl)
+NEVERD_LIBC_HEADER(SysPtrace)
+NEVERD_LIBC_HEADER(SysRandom)
+NEVERD_LIBC_HEADER(SysResource)
+NEVERD_LIBC_HEADER(SysSelect)
+NEVERD_LIBC_HEADER(SysSem)
+NEVERD_LIBC_HEADER(SysSendfile)
+NEVERD_LIBC_HEADER(SysSocket)
+NEVERD_LIBC_HEADER(SysStat)
+NEVERD_LIBC_HEADER(SysStatvfs)
+NEVERD_LIBC_HEADER(SysTime)
+NEVERD_LIBC_HEADER(SysUio)
+NEVERD_LIBC_HEADER(SysUtsname)
+NEVERD_LIBC_HEADER(SysWait)
+
+#undef NEVERD_LIBC_HEADER

@@ -247,6 +247,28 @@ TEST_P(LinuxNetwork, SocketTransferBufferExtentAndDescriptorErrorOrder) {
   llvm::cantFail(cpu().read(Base + 128, Received));
   EXPECT_EQ(Received, Stream.Receive);
 }
+TEST_P(LinuxNetwork, ShortSendChecksOnlyTheAdmittedWindow) {
+  const auto FD = open();
+  ASSERT_EQ(call(ServiceKind::Connect, FD, Base, 16), 0u);
+  const auto Alias = call(ServiceKind::Dup, FD).value();
+  constexpr uint64_t End = Base + 8192;
+  // MaxSend admits two bytes. One mapped byte cannot satisfy that window
+  // and must not be consumed, even though it matches the stream.
+  const uint8_t First[] = {1};
+  llvm::cantFail(cpu().write(End - 1, First));
+  EXPECT_FALSE(call(ServiceKind::SendTo, Alias, End - 1, 3));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_EQ(Report.Diagnostic,
+            "TCP transfer requires a completely accessible buffer");
+
+  // The third requested byte is still unmapped, but outside the window.
+  const uint8_t Pair[] = {1, 2};
+  llvm::cantFail(cpu().write(End - 2, Pair));
+  ASSERT_EQ(call(ServiceKind::SendTo, FD, End - 2, 3), 2u);
+  const uint8_t Last[] = {3};
+  llvm::cantFail(cpu().write(End - 1, Last));
+  EXPECT_EQ(call(ServiceKind::Write, Alias, End - 1, 1), 1u);
+}
 TEST_P(LinuxNetwork, MismatchOffsetsUseSharedCursorWithoutConsumingPrefix) {
   for (uint64_t Prefix : {1u, 2u}) {
     const auto FD = open();

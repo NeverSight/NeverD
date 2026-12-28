@@ -3391,7 +3391,10 @@ class RepositoryCapabilityTests(unittest.TestCase):
         expected_surfaces = {
             **dict.fromkeys(expected_mips, no_surfaces),
             "analysis.cil-source-recovery": {
-                "c": ["neverd_cil_recover_json_v1"],
+                "c": [
+                    "neverd_cil_recover_json_v1",
+                    "neverd_vm_document_json_v1",
+                ],
                 "python": [],
                 "cli": [
                     "neverd cil",
@@ -3399,10 +3402,16 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd cil --o",
                     "neverd cil --reference",
                 ],
-                "json": ["neverd_cil_recover_json_v1"],
+                "json": [
+                    "neverd_cil_recover_json_v1",
+                    "neverd_vm_document_json_v1",
+                ],
             },
             "analysis.wasm-source-recovery": {
-                "c": ["neverd_wasm_recover_json_v1"],
+                "c": [
+                    "neverd_vm_document_json_v1",
+                    "neverd_wasm_recover_json_v1",
+                ],
                 "python": [],
                 "cli": [
                     "neverd wasm",
@@ -3411,7 +3420,10 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd wasm --json",
                     "neverd wasm --o",
                 ],
-                "json": ["neverd_wasm_recover_json_v1"],
+                "json": [
+                    "neverd_vm_document_json_v1",
+                    "neverd_wasm_recover_json_v1",
+                ],
             },
             "analysis.ne-module-structure": {
                 "c": [],

@@ -100,6 +100,11 @@ inline constexpr bool kSortedSearchUseDirectMembership = true;
 // Narrow x86 targets lose to scalar binary search on medium/ordered inputs.
 inline constexpr size_t kSortedSearchMinimumX86SIMDLanes = 4;
 
+// include/neverd/support/ConstantNames.h
+// Hash slots for each name of a constant table: half of them stay free, so a
+// name is found, or found missing, within a slot or two of its own.
+inline constexpr size_t kConstantNameSlotsPerRow = 2;
+
 // lib/support/TextEncoding.cpp
 inline constexpr int kTextEncodingEscapeInvalidUTF8TextSizeLimit = 64;
 

@@ -431,12 +431,13 @@ std::optional<bool> CFGBuilder::compareJumpTableInfo(const JumpTableInfo &Left,
   auto SameJumpTableInfoNoShortCircuit =
       [&](const JumpTableInfo &Left,
           const JumpTableInfo &Right) -> std::optional<bool> {
-    // Forty-one direct scalar fields plus optional-storage presence.  Each
+    // Forty-two direct scalar fields plus optional-storage presence.  Each
     // dynamic container pays its size and maximum element traversal below.
-    if (!ConsumeProposalStageEvidence(42))
+    if (!ConsumeProposalStageEvidence(43))
       return std::nullopt;
     bool Same = true;
-    Same &= Left.RelativeExchangeMode == Right.RelativeExchangeMode;
+    Same &= Left.ExchangeMode == Right.ExchangeMode;
+    Same &= Left.KeepsState == Right.KeepsState;
     Same &= Left.BaseAddr == Right.BaseAddr;
     Same &= Left.HasBaseAddr == Right.HasBaseAddr;
     Same &= Left.EntrySize == Right.EntrySize;

@@ -1636,6 +1636,13 @@ struct BinaryImage {
     return Ranges;
   }
 
+  /// Whether a number the code computes is the address it stands for, because
+  /// no loader moves the image. Where a load reads is then what its base comes
+  /// to, whatever instructions made that number.
+  bool numbersAreAddresses() const {
+    return LoadsAtLinkAddress && !IsRelocatable;
+  }
+
   // --- Format queries ---
 
   bool isELF() const { return Format == BinaryFormat::ELF; }

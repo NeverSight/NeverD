@@ -1089,8 +1089,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       JmpCompleteAddress = {};
       JmpRuntimeBase = {};
       if (analyzeTableLoadAddr(Ops, I - 1, AddrV, JmpBaseReg, EntryIdxReg,
-                               Scaled, Disp, /*AddrAddVA=*/nullptr,
-                               /*IndexValue=*/nullptr,
+                               Scaled, Disp, /*IndexValue=*/nullptr,
                                /*IndexUseAddr=*/nullptr,
                                /*IndexUseSeq=*/nullptr, &JmpCompleteAddress,
                                &JmpRuntimeBase) &&

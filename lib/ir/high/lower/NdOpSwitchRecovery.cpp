@@ -443,19 +443,36 @@ bool MedToHighConverter::lowerSwitchFromJumpTable(HighFunc &Func,
   if (!CaseBits)
     return false;
 
+  // Where the range check sends a value no entry is for.  Its branch goes
+  // there, or skips to the dispatch over a branch that does, as an ARM branch
+  // under a condition lifts.
+  auto leavesDispatchFor = [&](const MedBlock &Check) -> va_t {
+    const MedOp &Last = Check.Ops.back();
+    if (Last.Opcode != NdOp::COND_BR || Last.NumInputs < 1 ||
+        !Last.Inputs[0].isConst())
+      return 0;
+    if (Last.Inputs[0].ConstVal != CurBlock.StartAddr)
+      return Last.Inputs[0].ConstVal;
+    for (int Id : Check.Succs) {
+      if (Id == CurBlock.Id || Id < 0 ||
+          Id >= static_cast<int>(Med.Blocks.size()))
+        continue;
+      const MedBlock &Out = Med.Blocks[Id];
+      if (Out.Ops.size() == 1 && Out.Ops[0].Opcode == NdOp::BRANCH &&
+          Out.Ops[0].NumInputs >= 1 && Out.Ops[0].Inputs[0].isConst())
+        return Out.Ops[0].Inputs[0].ConstVal;
+      return Out.StartAddr;
+    }
+    return 0;
+  };
   va_t BoundsCheckTarget = 0;
   for (auto PredId : CurBlock.Preds) {
-    if (PredId < 0 || PredId >= static_cast<int>(Med.Blocks.size()))
+    if (PredId < 0 || PredId >= static_cast<int>(Med.Blocks.size()) ||
+        Med.Blocks[PredId].Ops.empty())
       continue;
-    auto &PredBlk = Med.Blocks[PredId];
-    if (PredBlk.Ops.empty())
-      continue;
-    auto &LastOp = PredBlk.Ops.back();
-    if (LastOp.Opcode == NdOp::COND_BR && LastOp.NumInputs >= 1 &&
-        LastOp.Inputs[0].isConst()) {
-      BoundsCheckTarget = LastOp.Inputs[0].ConstVal;
+    BoundsCheckTarget = leavesDispatchFor(Med.Blocks[PredId]);
+    if (BoundsCheckTarget != 0)
       break;
-    }
   }
 
   int DefaultCaseIdx = -1;

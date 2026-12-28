@@ -94,10 +94,19 @@ SymRef stripExtension(const SymContext &Ctx, SymRef E, bool &Signed) {
 
 /// Fill in the table half of the shape from the address an entry was read at.
 bool describeTable(const SymContext &Ctx, const SymState &State, SymRef Entry,
-                   SymRef Index, uint16_t EntrySize, DispatchShape &Shape) {
+                   SymRef Index, uint16_t EntrySize, uint16_t AddressBytes,
+                   DispatchShape &Shape) {
   std::optional<Linear> Address;
-  if (const SymState::LoadOrigin *From = State.loadOrigin(Entry))
-    Address = matchLinear(Ctx, From->Address);
+  if (const SymState::LoadOrigin *From = State.loadOrigin(Entry)) {
+    // A machine with narrow addresses computes one at their width, and its
+    // lifted code widens it for the load: `jmp *table(,%eax,4)` in 32-bit
+    // code.  A sum of any other width may wrap where the address does not.
+    SymRef At = From->Address;
+    if (Ctx.op(At) == SymOp::ZExt &&
+        Ctx.width(Ctx.operand(At, 0)) == uint32_t(AddressBytes) * 8)
+      At = Ctx.operand(At, 0);
+    Address = matchLinear(Ctx, At);
+  }
   if (!Address || Address->Scale == 0)
     return false;
 
@@ -181,11 +190,10 @@ bool dispatchVariesWithIndex(SymContext &Ctx, llvm::ArrayRef<LowOp> Ops,
   return false;
 }
 
-std::optional<DispatchShape> analyzeDispatch(SymContext &Ctx,
-                                             llvm::ArrayRef<LowOp> Ops,
-                                             uint64_t IndexRegOffset,
-                                             uint16_t IndexRegSize,
-                                             llvm::endianness ByteOrder) {
+std::optional<DispatchShape>
+analyzeDispatch(SymContext &Ctx, llvm::ArrayRef<LowOp> Ops,
+                uint64_t IndexRegOffset, uint16_t IndexRegSize,
+                uint16_t AddressBytes, llvm::endianness ByteOrder) {
   SymState State(Ctx, ByteOrder);
   SymRef Target;
   if (!runToBranch(Ctx, State, Ops, IndexRegOffset, IndexRegSize, Target) ||
@@ -198,7 +206,8 @@ std::optional<DispatchShape> analyzeDispatch(SymContext &Ctx,
   // The target is the entry itself: `load(base + stride * index)`.
   if (const SymState::LoadOrigin *From = State.loadOrigin(Target)) {
     Shape.Kind = DispatchKind::Absolute;
-    return describeTable(Ctx, State, Target, Index, From->Bytes, Shape)
+    return describeTable(Ctx, State, Target, Index, From->Bytes, AddressBytes,
+                         Shape)
                ? std::optional<DispatchShape>(Shape)
                : std::nullopt;
   }
@@ -219,7 +228,8 @@ std::optional<DispatchShape> analyzeDispatch(SymContext &Ctx,
   Shape.RelativeBase = Outer->Offset;
   Shape.EntryScale = Outer->Scale;
   Shape.EntryIsSigned = Signed;
-  return describeTable(Ctx, State, Entry, Index, From->Bytes, Shape)
+  return describeTable(Ctx, State, Entry, Index, From->Bytes, AddressBytes,
+                       Shape)
              ? std::optional<DispatchShape>(Shape)
              : std::nullopt;
 }
