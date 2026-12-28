@@ -2433,6 +2433,68 @@ the draft and leaves running requests in their original conversations. A rotatin
 ring indicates an analysis in progress. A clock indicates a pending approval.
 To branch with the current history, use [Side chat](#side-conversations).
 
+### Chat coordination
+
+Two main conversations can divide work without exchanging their histories.
+In the standalone desktop app, open **Chat coordination** in the title bar
+of each idle chat in the same project. Choose **Collaborate** in one and
+**Verify existing work** in the other, optionally enter a short shared label
+such as `Windows packaging`, then **Save**. The label is visible to other
+participants and their models. Don't put private details in it. Verification
+asks the model to check results rather than repeat the job; it grants no
+authority. For a blind review leave **Independent · no sharing** selected
+(the default). This doesn't disable ordinary project files or project memory.
+
+A dot on the button marks related activity or a signal for your run. Open
+the panel to see who's running, which result is ready and who signalled you.
+**View evidence** opens an offered reference in the usual evidence reader.
+**View report** verifies and previews the shared file. **Open chat**
+switches your selection, without copying the chat into the
+other model's context. Sharing is local to this open project. Leaving,
+archiving or deleting a conversation, changing tool access or closing the
+project removes its participation. Changing mode or label starts a fresh
+card. Finish active work and clear queued inputs before changing sharing.
+New chats and forks start independent. Side chats, delegated workers,
+goals, restricted access and the workbench plugin do not join.
+
+On a normal tool-enabled turn, the model sees the number of other shared
+jobs and up to three related cards before its own task. Matches use an
+explicit nonempty label, the same selected object and version, a direct
+signal or the same latest successful project text read (path **and** bytes).
+The last match exposes only a flag. A card can include a temporary peer and
+run ID, mode, label, phase, activity category, object ID and digest, and
+result references. It does not forward titles, prompts, drafts, command
+arguments or other chats' transcripts. The projection is live request
+data, not a saved message, instruction, approval or memory. The usual
+request audit applies, and a model can quote what it sees in its reply.
+
+* `list_peer_work` requests a page on the next model step. Use the returned
+  `next` peer as `after` to continue. The saved tool result is just a refresh
+  receipt.
+* `signal_peer` addresses an exact peer and run. It replaces the sender's
+  last signal with `request_update`, `verifying`, `reuse` or `offer_evidence`.
+  The last option requires a complete successful read from the sender's
+  current task on the same object version. Check the actual evidence with
+  `read_evidence`. Posting is not acknowledgement, delegation or completion;
+  it never wakes another model or starts a new turn.
+
+Similar work is a hint, not an exclusive lock. Reads stay parallel. If
+related work changed while the model was deciding to run a command, write a
+report, propose a change or import an object, Harness returns
+`peer_work_changed` with `executed: false` for a fresh decision. It does not
+replay the call. Identical Markdown can reuse a peer's latest report only
+when labels and object versions match and the file still verifies against
+its receipt. There must be a shared label or a selected object: two empty
+scopes do not match. A changed or missing report is not reused.
+
+For a new approved batch, the first participant to claim the exact reviewed
+revision, toolchain, ordered inputs, model and execution settings runs it.
+An overlapping duplicate stops before the first converter and reports
+`shared_batch` with the existing peer and job ID. Check that job in the
+panel; a blocked duplicate is not a successful result. After settlement
+you can request a new run. There is no global command, Git, CI or
+cross-machine lock.
+
 ### Independent chat forks
 
 Open a successful assistant message's menu and choose **Fork into a new
@@ -5632,6 +5694,17 @@ engine and unlocked-keyring rows in the model binary are outside this
 standalone job. This is a focused native and loopback check, not a live
 provider run or a replacement for the full local regression inventory.
 Never add provider keys to CI.
+
+The panel lane includes the two-chat coordination replay in
+`NeverDHarness.ChatLifecycle`. Run it alone against a standalone build with:
+
+```sh
+python3 -IB tools/neverd-harness/tests/PeerWork.py build/bin/neverd-harness --self-test
+```
+
+It holds one local reply while another chat works, checks the actual
+provider messages, verifies report files and counts converter launches.
+No live model or credentials are needed.
 
 ### Reproducible chat comparisons
 

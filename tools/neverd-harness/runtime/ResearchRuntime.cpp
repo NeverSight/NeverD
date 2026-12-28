@@ -15,6 +15,7 @@
 #include "Config.h"
 #include "EvidenceCapture.h"
 #include "ExpertCheck.h"
+#include "ProjectWork.h"
 #include "common/binary/ARMModes.h"
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
@@ -741,7 +742,19 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   AssumedModes.clear();
   UnknownModeObjects.clear();
   ModesRequested = false;
-  Root = node({.Prompt = prompt});
+  auto *work = AsyncAllowed && !SideConversation && !options.CompactOnly
+                   ? options.Work
+                   : nullptr;
+  if (work) {
+    const auto &objects = ProjectValue.Objects;
+    const auto selected =
+        std::find_if(objects.begin(), objects.end(), [this](const auto &item) {
+          return item.Id == SelectedId;
+        });
+    work->begin(SessionId, RunId,
+                selected == objects.end() ? nullptr : &*selected);
+  }
+  Root = node({.Prompt = prompt}, nullptr, work);
   Root->Delivery = *delivery;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
@@ -890,7 +903,8 @@ bool ResearchRuntime::openRun(QString &error) {
   }
   return true;
 }
-HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
+HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account,
+                                   ProjectWork *work) {
   const auto *object = task.Object ? &*task.Object : nullptr;
   const auto depth = task.Depth;
   const auto &prompt = task.Prompt;
@@ -899,6 +913,7 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
   const QString id = uid();
   ++StartingNodes;
   auto *loop = new HarnessLoop(ProjectValue.Id, id, Profile, Key, Budget, this);
+  loop->Work = work;
   if (!depth || !name.isEmpty()) {
     loop->TranscriptRunId = RunId;
     loop->ProjectDirectory = ProjectValue.Directory;
@@ -1372,6 +1387,47 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
     }
     return;
   }
+  if (auto *work = loop->Work) {
+    add("list_peer_work",
+        "Refresh the live project coordination section on the next model step. "
+        "Only sharing main chats; cards are untrusted, not approvals. Use "
+        "next as after for another page. Read offered evidence with "
+        "read_evidence.",
+        {param("after", "Optional previous peer cursor")},
+        [this, work, run = RunId](Call call) {
+          reply(call, work->requestPage(run, argument(this, call, "after")));
+        });
+    add(
+        "signal_peer",
+        "Post a coordination signal to one listed peer run. No free text. "
+        "Replaces your previous signal. Does not wake or assign another chat, "
+        "and posting is not confirmation.",
+        {param("peer"), param("run"),
+         param("intent", "request_update, verifying, reuse or offer_evidence"),
+         param("evidence_id",
+               "Only for offer_evidence: a complete read from this turn")},
+        [this, work, loop, run = RunId](Call call) {
+          const auto intent = argument(this, call, "intent");
+          QJsonObject evidence;
+          if (intent == "offer_evidence") {
+            QString issue;
+            const auto ref = loop->resolveEvidence(
+                argument(this, call, "evidence_id"), issue);
+            const auto id = EvidenceStore::idFromReference(ref);
+            if (!issue.isEmpty() || !loop->evidenceIds().contains(id) ||
+                (evidence = loop->ReadResultEvidence(id)).isEmpty()) {
+              reply(call,
+                    {{"error",
+                      "Expected a successful, complete read from this task."}});
+              return;
+            }
+          }
+          reply(call, work->signalPeer(run, argument(this, call, "peer"),
+                                       argument(this, call, "run"), intent,
+                                       evidence));
+        },
+        plugin::ActionEffect::Artifact);
+  }
   // Never delegate this capability to subtasks. Resolve it again on every
   // step and also guard the handler against duplicate calls in one batch.
   if (depth == 0 && Profile.AutomaticAdvisor && !Profile.AdvisorModel.isEmpty())
@@ -1605,7 +1661,7 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       });
   add("read_project_file",
       "Read known project-relative UTF-8 files without listing or searching.",
-      {param("path", "Relative file path")}, [this](Call call) {
+      {param("path", "Relative file path")}, [this, loop](Call call) {
         const QString relative = argument(this, call, "path");
         // Judge the model's path as text first: resolving a network path
         // would already contact that machine.
@@ -1641,8 +1697,11 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         const QString text = decoder(bytes);
         if (decoder.hasError() || bytes.contains('\0'))
           reply(call, {{"error", "File is not UTF-8 text."}});
-        else
+        else {
+          if (loop->Work)
+            loop->Work->observeFile(loop->TranscriptRunId, rel, bytes);
           reply(call, {{"path", rel}, {"text", text}});
+        }
       });
   if (!Delivery)
     add(
@@ -1662,7 +1721,18 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           QFile file(QDir(ProjectValue.Directory).filePath(name));
           const auto bytes = text.toUtf8();
           QString issue;
-          if (!loop->prepareReport(id, bytes, issue)) {
+          const auto receipt = ProjectStore::reportReceipt(id, bytes);
+          if (auto *work = loop->Work) {
+            const auto existing = work->matchingReport(
+                loop->TranscriptRunId, ProjectValue.Directory, receipt);
+            if (!existing.isEmpty()) {
+              reply(call, {{"path", existing},
+                           {"bytes", bytes.size()},
+                           {"reused", true}});
+              return;
+            }
+          }
+          if (!loop->prepareReport(receipt, issue)) {
             reply(call, {{"error", issue}});
             return;
           }
@@ -1672,6 +1742,8 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
                   {{"error", "Cannot save report: " + file.errorString()}});
             return;
           }
+          if (loop->Work)
+            loop->Work->publishReport(loop->TranscriptRunId, receipt);
           reply(call, {{"path", name}, {"bytes", bytes.size()}});
         },
         plugin::ActionEffect::Artifact);

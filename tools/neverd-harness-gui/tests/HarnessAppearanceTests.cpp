@@ -2388,6 +2388,9 @@ ChatComposer {
   void editPromptsWithoutSwitchingChats() {
     checkMainWindow(WindowCheck::PromptTargets);
   }
+  void coordinationStaysWithTheParticipatingMainChats() {
+    checkMainWindow(WindowCheck::Coordination);
+  }
   void switchChatsAcrossProjects() {
     checkMainWindow(WindowCheck::SwitchChats);
   }
@@ -3844,6 +3847,7 @@ private:
     CycleChats,
     SwitchChats,
     PromptTargets,
+    Coordination,
     Names,
     AdvisorAndRewind,
     Commands,
@@ -8159,6 +8163,83 @@ private:
       QTRY_COMPARE(main->property("text").toString(), "Keep this draft");
       QCOMPARE(mainSends.count(), 0);
       QCOMPARE(sideSends.count(), 0);
+      return;
+    }
+    if (check == WindowCheck::Coordination) {
+      // Capturing each theme can outlast the independent memory idle timer.
+      QVERIFY(workspace.updateMemorySettings(true, false));
+      test::ModelServer model;
+      QVERIFY(model.Tcp.listen(QHostAddress::LocalHost));
+      auto config = workspace.modelSettings();
+      config["model"] = "local";
+      config["protocol"] = "responses";
+      config["url"] =
+          QString("http://127.0.0.1:%1/responses").arg(model.Tcp.serverPort());
+      QVERIFY(workspace.updateModelSettings(config, {}, false, {}));
+      const auto project = workspace.activeId();
+      const auto find = [&](const QString &name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      const auto work = [&] {
+        return workspace.activeProject()["coordination"].toMap();
+      };
+      const auto press = [&](const QString &name) {
+        QTRY_VERIFY2(find(name), qPrintable(name));
+        QVERIFY(waitForFrame(*window));
+        auto *item = find(name);
+        QVERIFY(item && item->isEnabled());
+        item->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(item->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Space);
+      };
+      const auto join = [&](int mode) {
+        press("coordinationButton");
+        QTRY_VERIFY(find("coordinationMode"));
+        QCOMPARE(find("coordinationMode")->property("currentIndex").toInt(), 0);
+        QVERIFY(find("coordinationMode")->setProperty("currentIndex", mode));
+        QTRY_VERIFY(find("coordinationTopic"));
+        find("coordinationTopic")->setProperty("text", "CSV check");
+        press("saveCoordination");
+        QTRY_VERIFY(!find("coordinationMode"));
+      };
+      join(1);
+      QTRY_COMPARE(work()["mode"].toString(), "collaborate");
+      const auto peer = work()["peer"].toString();
+      workspace.setDraft("Do not share this question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(model.Requests.size(), 1);
+      QVERIFY(workspace.createSession(project));
+      QCOMPARE(work()["mode"].toString(), "off");
+      QVERIFY(work()["peers"].toList().isEmpty());
+      // Wait for the new chat to take focus before sending the next key.
+      QTRY_VERIFY(find("coordinationButton") &&
+                  !find("coordinationButton")->property("checked").toBool());
+      join(2);
+      QTRY_COMPARE(work()["mode"].toString(), "verify");
+      QTRY_VERIFY(find("coordinationButton") &&
+                  find("coordinationButton")->property("hasUpdate").toBool());
+      press("coordinationButton");
+      const auto row = "workCard:" + peer;
+      QTRY_VERIFY(find(row));
+      QVERIFY(find(row)->property("text").toString().contains("CSV check"));
+      QVERIFY(!find(row)->property("text").toString().contains("question"));
+      model.respond(0, test::answer("Done"));
+      QTRY_VERIFY(find(row) &&
+                  find(row)->property("text").toString().contains("Completed"));
+      auto preferences = appearance.preferences();
+      preferences["language"] = "zh-CN";
+      QCOMPARE(appearance.save(preferences), QString{});
+      engine.retranslate();
+      QTRY_VERIFY(find("coordinationMode"));
+      QCOMPARE(find("coordinationMode")->property("currentIndex").toInt(), 2);
+      QCOMPARE(find("coordinationTopic")->property("text").toString(),
+               "CSV check");
+      captureSheet(*window, engine, appearance, "coordination");
+      press("openPeer:" + peer);
+      QTRY_COMPARE(work()["peer"].toString(), peer);
+      QTRY_VERIFY(!find("coordinationMode"));
+      QVERIFY(workspace.activeProject()["sessionId"].toString().isEmpty());
+      QCOMPARE(model.Requests.size(), 1);
       return;
     }
     if (check == WindowCheck::PromptTargets) {

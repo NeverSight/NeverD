@@ -1778,6 +1778,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>%1 で同じバッチが実行中です。チャット間の連携を確認してください。</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>バッチ · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>チャット間の連携</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>あなたの結果を検証中</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>共同作業</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>共有を変更するには、進行中の作業を終え、メッセージのキューを空にしてください。</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>個別に作業 · 共有しない</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>ほかに共有された作業はありません。別のメインチャットで連携を有効にすると、ここに表示されます。</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>チャットを開く</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>部分的な結果</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>あなたの結果を再利用する予定</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>進捗の更新をリクエスト</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>同じファイルバージョン</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>根拠を共有済み</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>共有ラベル（任意）· 関連する作業には同じラベルを使用</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>共有作業 · あなたは %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>このチャット</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>レポートが変更されたか、共有が終了しました。</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Harness を閉じるまで、このプロジェクトで連携中のメインチャットはラベル、状態、解析対象、結果への参照を各モデルと共有します。会話の本文や下書きは共有されず、ツールの権限も変わりません。</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>既存の結果を検証</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>レポートを表示</translation>
+    </message>
+</context>
+<context>
     <name>ExecutionView</name>
     <message>
         <source>Queued: %1</source>

@@ -33,6 +33,7 @@
 #include <vector>
 
 namespace neverd::harness {
+class ProjectWork;
 struct WorkbenchConversation;
 class ModelMetadataLookup;
 class GatewayProbe;
@@ -114,6 +115,10 @@ public:
   bool lightTheme() const { return LightTheme; }
   QString toolAccess() const;
   bool updateToolAccess(const QString &mode);
+  bool previewPeerReport(const QString &projectId, const QString &sessionId,
+                         const QString &peer, const QString &report);
+  bool updateCoordination(const QString &projectId, const QString &sessionId,
+                          const QString &mode, const QString &topic);
   bool updateAdditionalInstructions(const QString &text);
   bool autoAddAnalysisObjects() const { return AutoAddAnalysisObjects; }
   QVariantList analysisObjectApprovals() const;
@@ -568,6 +573,8 @@ private:
   QDeadlineTimer StartupContextExpiry;
   int StartupContextTokens = 0;
   QJsonObject StartupCapabilities;
+  QHash<QString, ProjectWork *> WorkBoards;
+  ProjectWork *sharedWork(const SessionKey &session) const;
   QHash<SessionKey, ResearchRuntime *> Runtimes;
   std::shared_ptr<const AnswerSchema> HeadlessOutputSchema;
   bool UseAnalysisRole = true;

@@ -30,6 +30,7 @@
 
 namespace neverd::harness {
 class AnswerSchema;
+class ProjectWork;
 /// Single-use, in-memory result of compacting a specific saved chat.
 struct PreparedChat {
   QJsonObject Source;
@@ -105,8 +106,8 @@ public:
   void refreshEditedUsage(const QJsonObject &saved);
   // The project root is supplied by the runtime, never by saved history.
   QString ProjectDirectory;
-  bool prepareReport(const QString &reportId, const QByteArray &bytes,
-                     QString &error);
+  ProjectWork *Work = nullptr;
+  bool prepareReport(const QJsonObject &receipt, QString &error);
   // The workspace owns approval decisions. Session files contain only a
   // reference, never an authorization to execute a saved tool call.
   using SaveImport = std::function<bool(const QString &digest, QString &error)>;
@@ -262,7 +263,8 @@ private:
                 const QJsonArray &input, const QJsonArray &tools,
                 const QJsonObject &estimate);
   QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
-                     const QJsonArray &current) const;
+                     const QJsonArray &current,
+                     const QJsonObject &work = {}) const;
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
   void settleRequest(const ModelTurn &turn);
   void scheduleRetry(const ModelTurn &turn);
@@ -309,7 +311,9 @@ private:
   void finishModelFailure(const QString &text, const QString &error,
                           bool outputLimited = false);
   void deliverSubmission();
-  QJsonArray withInvestigation(QJsonArray history) const;
+  QJsonArray investigationHistory(const QString &checkpoint,
+                                  const QJsonArray &groups,
+                                  const QJsonArray &current) const;
   QString requestInstructions() const;
   bool preferDirectFileReply() const;
   bool applySteering();
@@ -421,6 +425,7 @@ private:
   bool WaitingImport = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
+  QJsonObject WorkContext;
   QList<ModelToolCall> Calls;
   // One shared fork point per uninterrupted group of sibling delegations.
   QJsonObject DelegationSeed;

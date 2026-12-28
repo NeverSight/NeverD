@@ -1778,6 +1778,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>%1에서 이 일괄 작업을 이미 실행 중입니다. 채팅 협업을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>일괄 작업 · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>채팅 협업</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>내 결과를 검증하는 중</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>함께 작업</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>공유 설정을 변경하려면 진행 중인 작업을 마치고 메시지 대기열을 비우세요.</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>독립 작업 · 공유 안 함</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>아직 공유된 다른 작업이 없습니다. 다른 기본 채팅에서 협업을 켜면 여기에 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>채팅 열기</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>부분 결과</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>내 결과를 재사용할 예정</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>진행 상황 업데이트 요청</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>같은 파일 버전</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>공유된 근거</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>공유 레이블(선택 사항) · 관련 작업에 같은 레이블 사용</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>공유 작업 · 내 ID: %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>현재 채팅</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>보고서가 변경되었거나 더 이상 공유되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Harness를 닫을 때까지 이 프로젝트에서 협업에 참여한 기본 채팅은 레이블, 상태, 분석 대상과 결과 참조를 각 모델에 공유합니다. 채팅 본문이나 초안은 공유하지 않으며 도구 권한도 변경하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>기존 결과 검증</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>보고서 보기</translation>
+    </message>
+</context>
+<context>
     <name>ExecutionView</name>
     <message>
         <source>Queued: %1</source>

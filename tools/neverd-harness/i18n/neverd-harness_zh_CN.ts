@@ -1778,6 +1778,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>%1 已在运行这个批次。请查看会话协作。</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>批次 · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>会话协作</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>正在核验你的结果</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>参与协作</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>更改共享设置前，请先结束正在进行的工作并清空消息队列。</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>独立处理 · 不共享</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>暂无其他共享任务。在同一项目的另一个主会话中开启协作，即可在此查看进度。</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>打开会话</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>部分完成</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>计划复用你的结果</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>请求更新进度</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>同一文件版本</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>已共享证据</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>共享标签（可选）· 相关任务使用相同标签</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>共享任务 · 你是 %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>当前会话</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>此报告已更改或不再共享。</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>关闭 Harness 前，本项目中参与协作的主会话会向各自的模型共享标签、状态、分析对象和结果引用。不会共享聊天正文或草稿，也不会更改工具权限。</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>核验已有结果</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>查看报告</translation>
+    </message>
+</context>
+<context>
     <name>ExecutionView</name>
     <message>
         <source>Queued: %1</source>

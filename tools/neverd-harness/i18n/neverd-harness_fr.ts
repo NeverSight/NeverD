@@ -1778,6 +1778,93 @@ Révision de l’analyse %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>Le lot est déjà en cours dans %1. Consultez la coordination des discussions.</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>Lot · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>Coordination des discussions</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>Vérifie votre résultat</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>Collaborer</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>Terminez les tâches actives et videz la file de messages avant de modifier le partage.</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>Travail indépendant · aucun partage</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>Aucun autre travail partagé. Activez la coordination dans une autre discussion principale pour le voir ici.</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>Ouvrir la discussion</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>Résultat partiel</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>Prévoit de réutiliser votre résultat</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>Demande un point d’avancement</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>Même version du fichier</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>Éléments de preuve partagés</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>Libellé partagé (facultatif) · identique pour les tâches liées</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>Travail partagé · vous êtes %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>Cette discussion</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>Ce rapport a changé ou n’est plus partagé.</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Jusqu’à la fermeture de Harness, les discussions principales participantes de ce projet partagent avec leurs modèles le libellé, l’état, l’objet et les références aux résultats. Ni conversations ni brouillons ne sont partagés. L’accès aux outils reste inchangé.</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>Vérifier le travail existant</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>Voir le rapport</translation>
+    </message>
+</context>
+<context>
     <name>ExecutionView</name>
     <message>
         <source>Queued: %1</source>

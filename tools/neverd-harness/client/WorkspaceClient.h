@@ -233,6 +233,14 @@ public:
                                   const QString &guiPath);
   Q_INVOKABLE QVariantMap manageTools(const QStringList &args);
   Q_INVOKABLE bool updateToolAccess(const QString &mode);
+  Q_INVOKABLE bool previewPeerReport(const QString &projectId,
+                                     const QString &sessionId,
+                                     const QString &peer,
+                                     const QString &report);
+  Q_INVOKABLE bool updateCoordination(const QString &projectId,
+                                      const QString &sessionId,
+                                      const QString &mode,
+                                      const QString &topic);
   Q_INVOKABLE bool updateAdditionalInstructions(const QString &text);
   Q_INVOKABLE bool updateSessionModel(const QVariantMap &changes);
   Q_INVOKABLE QVariantMap promptSettings();

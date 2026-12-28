@@ -18,6 +18,7 @@
 #include "project/MemoryStore.h"
 #include "runtime/Advisor.h"
 #include "runtime/BatchPlan.h"
+#include "runtime/ProjectWork.h"
 
 #include "neverd/plugin/Config.h"
 
@@ -188,7 +189,8 @@ bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
         return true;
     } else if (profile.validate(error) && readModelKey(key, error)) {
       if (mode == Assignment::Batch) {
-        if (runtime->startBatch(*project, profile, key, spec, error, channel))
+        if (runtime->startBatch(*project, profile, key, spec, error, channel,
+                                side ? nullptr : sharedWork(activeSession())))
           return true;
       } else if (runtime->startExpert(*project, profile, key, resolveMcp(),
                                       resolveWorker(), spec,
@@ -1062,6 +1064,12 @@ bool HarnessController::beginRequest(const SessionKey &session,
               interruption = storageError;
               emit operationError(storageError);
             }
+            if (auto *work = sharedWork(session)) {
+              const auto phase = storageError.isEmpty()
+                                     ? runtime->resultStatus()
+                                     : QStringLiteral("save_pending");
+              work->finish(runtime->runId(), phase);
+            }
             DirtyRuns.remove(session);
             if (session == activeSession()) {
               emit conversationChanged();
@@ -1104,6 +1112,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.WorkerPath = resolveWorker();
   options.ImportObject = objectImportFor(session);
   options.ForkThread = threadForkFor(session);
+  options.Work = sharedWork(session);
   if (goalRound) {
     const auto &goal = Goals[session];
     options.Budget = GoalBudgets.value(session);
