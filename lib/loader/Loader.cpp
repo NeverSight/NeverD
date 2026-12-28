@@ -131,12 +131,13 @@ void Loader::copyImageBytes(llvm::ArrayRef<uint8_t> Bytes,
 
 void Loader::initializeImage(llvm::MemoryBufferRef Buffer, BinaryImage &Img,
                              BinaryFormat Fmt, bool CopyRaw,
-                             const LoadProgress &Control) {
+                             const LoadProgress &Control) const {
   Img.Format = Fmt;
   const llvm::ArrayRef<uint8_t> Bytes(
       reinterpret_cast<const uint8_t *>(Buffer.getBufferStart()),
       Buffer.getBufferSize());
-  Img.InputFileSHA256 = sha256(Bytes, Control);
+  if (DigestsInput)
+    Img.InputFileSHA256 = sha256(Bytes, Control);
   if (CopyRaw)
     copyImageBytes(Bytes, Img.Raw, Control);
 }
@@ -144,7 +145,7 @@ void Loader::initializeImage(llvm::MemoryBufferRef Buffer, BinaryImage &Img,
 llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>>
 Loader::readFileInto(const std::filesystem::path &Path, BinaryImage &Img,
                      BinaryFormat Fmt, bool CopyRaw,
-                     const LoadProgress &Control) {
+                     const LoadProgress &Control) const {
   auto Buffer = readFileBuffer(Path, Fmt, Control);
   if (!Buffer)
     return Buffer.takeError();

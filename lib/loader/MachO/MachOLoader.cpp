@@ -252,7 +252,7 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
     Img.MachOSharedCacheFileSHA256 =
         Img.MachOSharedCache->fileDigests(Progress);
     Img.InputFileSHA256 = Img.MachOSharedCacheFileSHA256.front();
-  } else if (!Progress.Stop &&
+  } else if (DigestsInput && !Progress.Stop &&
              OriginalBytes.size() > limits::support::kLoadByteCheckpointBytes &&
              workerThreadCount() > 1) {
     Img.Format = BinaryFormat::MachO;

@@ -525,7 +525,12 @@ private:
   static constexpr uint8_t StoreUnread = 1;
   static constexpr uint8_t StoreSave = 2;
 
-  unsigned track(uint32_t Cell);
+  /// The place of \p Cell in the masks, which it gets where it has none.
+  unsigned track(uint32_t Cell) {
+    const uint8_t Index = CellIndex[Cell];
+    return Index == Unread ? trackNew(Cell) : Index;
+  }
+  unsigned trackNew(uint32_t Cell);
   /// Takes back every place track() gave.
   void forgetCells();
   /// Whether the convention passes an argument, a result or a result's
@@ -613,6 +618,11 @@ private:
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// What is known of the function \p S calls or leaves for, or null.
+  const CalleeFacts *calleeOf(const Statement &S) const;
+  /// arguments() and listed() of a transfer to what \p Callee describes.
+  ArgumentShape arguments(const Statement &S, const CalleeFacts *Callee) const;
+  uint16_t listed(const Statement &S, const CalleeFacts *Callee) const;
   /// The argument cells \p S finds as the function was passed them or as
   /// its caller happened to leave them, numbered as forwarded() does.
   uint16_t leftAlone(const Statement &S) const;

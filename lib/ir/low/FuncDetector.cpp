@@ -160,6 +160,7 @@ bool hasBoundedSemanticTerminator(
   const Segment *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
+  const auto Ownership = func_detect_detail::codeIntervalAround(Img, Addr);
   const bool FixedAArch64Mode = Img.Arch == Arch::AArch64;
   if (FixedAArch64Mode && !Dec.selectMode(Img, Addr))
     return false;
@@ -187,7 +188,8 @@ bool hasBoundedSemanticTerminator(
       const DecodedInsn &DI = Unit.Head;
       if (Sz <= 0 || !DI.Raw)
         return false;
-      if (!Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
+      if (!Ownership.contains(Cur, Sz) &&
+          !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
         return false;
       if (!mips::codeModeRangeMatches(Img, Cur, Sz, Dec.currentMode()) ||
           (Img.Arch == Arch::ARM &&
@@ -227,6 +229,37 @@ bool hasBoundedSemanticTerminator(
   return Found;
 }
 
+/// Whether the x86 instruction that starts \p Code can be a direct jump taken
+/// on every path: its first byte past the prefixes is the opcode of `jmp rel`,
+/// of the far `jmp ptr16:32`, or the prefix `jmpabs` has.
+bool mayJumpDirectly(llvm::ArrayRef<uint8_t> Code, bool Is64Bit) {
+  for (const uint8_t Byte : Code.take_front(x86::kMaxInstructionLen))
+    switch (Byte) {
+    case 0x26:
+    case 0x2e:
+    case 0x36:
+    case 0x3e:
+    case 0x64:
+    case 0x65:
+    case 0x66:
+    case 0x67:
+    case 0xf0:
+    case 0xf2:
+    case 0xf3:
+      continue;
+    case 0xd5:
+    case 0xe9:
+    case 0xea:
+    case 0xeb:
+      return true;
+    default:
+      if (Is64Bit && (Byte & 0xf0) == 0x40)
+        continue;
+      return false;
+    }
+  return false;
+}
+
 /// The target of the direct unconditional jump that is the whole body of the
 /// x86 function at \p Entry, after an optional indirect-branch-tracking
 /// marker, or InvalidVA when its first transfer is anything else.
@@ -240,6 +273,8 @@ va_t forwardingJumpTarget(const BinaryImage &Img, Decoder &Dec, va_t Entry) {
   const uint8_t *Bytes = Seg->Data.data() + Off;
   const size_t Size = Seg->Data.size() - Off;
   const size_t Marker = x86BranchTargetMarkerLength(Bytes, Size);
+  if (!mayJumpDirectly({Bytes + Marker, Size - Marker}, Img.is64Bit()))
+    return InvalidVA;
   const va_t Jump = Entry + static_cast<va_t>(Marker);
   if (!Img.hasExecutableCodeOwnerAt(Jump) ||
       !Dec.selectMode(Img, Jump, Img.instructionModeAt(Jump)))
@@ -1479,9 +1514,7 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
   const auto *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
-  const auto Ownership = FixedAArch64Mode
-                             ? func_detect_detail::codeIntervalAround(Img, Addr)
-                             : func_detect_detail::CodeInterval{};
+  const auto Ownership = func_detect_detail::codeIntervalAround(Img, Addr);
   // No AArch64 function begins with UDF: a word that reads as one is a zero
   // or small constant, or padding.
   if (FixedAArch64Mode) {

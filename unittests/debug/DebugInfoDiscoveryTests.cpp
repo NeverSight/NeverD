@@ -4949,6 +4949,13 @@ TEST(DebugInfoDiscovery, FindsTheCompanionADebugDirectoryKeepsByBuildID) {
   EXPECT_EQ(Read.Kind, DebugInfoKind::DWARF);
   EXPECT_EQ(Read.Path, Kept);
   EXPECT_FALSE(Read.Context->hasAuthenticatedObjectExtents());
+
+  // The bytes the image was read from say which companion is its own, whatever
+  // has become of the file since.
+  ASSERT_TRUE(std::filesystem::remove(Image));
+  const DebugInfoResult Later = loadDebugInfo(Image, *Img);
+  ASSERT_TRUE(static_cast<bool>(Later)) << Later.Error;
+  EXPECT_EQ(Later.Path, Kept);
 }
 
 TEST(DebugInfoDiscovery, FindsTheCompanionTheDebugLinkNamesByItsCRC) {
