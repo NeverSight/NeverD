@@ -150,6 +150,15 @@ QtObject {
         }
         return Seti.languages["." + (language || "")] || Seti.fallback
     }
+    // A managed image and a native DLL share a suffix. Prefer the known
+    // reader for an analysis object; ordinary project files still use names.
+    function objectGlyph(path, reader) {
+        switch (reader) {
+        case "lua": case "python": case "java": case "wasm": return codeGlyph(reader)
+        case "cil": return codeGlyph("asm")
+        default: return fileGlyph(path)
+        }
+    }
     // Fence labels can be language IDs or short extensions, not filenames.
     function codeGlyph(language) {
         const key = "." + (language || "").toLowerCase()

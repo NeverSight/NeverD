@@ -4,14 +4,17 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../loader/WasmModuleWriter.h"
 #include "gtest/gtest.h"
 
+#include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPI.h"
 #include "neverd/support/FilePath.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -174,6 +177,286 @@ TEST(NeverDSemanticCAPI, ConstraintResultsKeepWidthsAndIncompleteness) {
     EXPECT_TRUE(Invalid.getInteger("offset"));
     EXPECT_EQ(Invalid.get("status"), nullptr);
   }
+}
+
+llvm::json::Object vmDocument(const std::string &Path, const char *Format,
+                              neverd_cancel_probe_fn Stop = nullptr,
+                              void *Context = nullptr) {
+  const char *JSON =
+      neverd_vm_document_json_v1(Path.c_str(), Format, Stop, Context);
+  auto Report = parseObject(JSON);
+  neverd_free_string(JSON);
+  return Report;
+}
+
+// The carrier initializes the frame at the same address as the first
+// instruction. It cannot prove a line for that row. An actual surviving
+// computation or return can identify its own line, local to this definition.
+void checkVMArithmeticLines(llvm::StringRef Source,
+                            const llvm::json::Array &Code, char Operator) {
+  EXPECT_FALSE(Code.front().getAsObject()->get("source_line"));
+  EXPECT_FALSE(Code.front().getAsObject()->get("source_spans"));
+  bool Found = false;
+  for (size_t I : {2u, 3u}) {
+    const auto &Row = *Code[I].getAsObject();
+    const auto Line = Row.getInteger("source_line");
+    if (!Line)
+      continue;
+    ASSERT_GT(*Line, 0);
+    auto Tail = Source;
+    for (int64_t L = 1; L < *Line; ++L)
+      Tail = Tail.split('\n').second;
+    const auto Text = Tail.split('\n').first;
+    EXPECT_TRUE(I == 2 ? Text.contains(Operator) : Text.contains("return"))
+        << Text.str();
+    Found = true;
+  }
+  EXPECT_TRUE(Found) << Source.str();
+}
+
+TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
+  // Import env.f as function 0. Only add and sub have bodies in this file.
+  using namespace wasm_test;
+  auto Module =
+      header() + section(1, vec({Bytes{FuncType, 2, I32, I32, 1, I32}})) +
+      section(2, vec({name("env") + name("f") + Bytes{0, 0}})) +
+      section(3, vec({Bytes{0}, Bytes{0}})) +
+      section(7, vec({name("add") + Bytes{0, 1}, name("sub") + Bytes{0, 2}})) +
+      section(10, vec({body({}, {0x20, 0, 0x20, 1, 0x6a, End}),
+                       body({}, {0x20, 0, 0x20, 1, 0x6b, End})}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("module", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  const std::string Input(Path);
+  const auto Read = [&] {
+    std::error_code Error;
+    llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+    EXPECT_FALSE(Error) << Error.message();
+    Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+    Out.close();
+    return vmDocument(Input, "wasm");
+  };
+  const auto Report = Read();
+  EXPECT_EQ(Report.getString("schema"), "language-recovery-v1");
+  EXPECT_EQ(Report.getString("language"), "WebAssembly");
+  EXPECT_EQ(Report.getString("status"), "reconstructed_source");
+  EXPECT_EQ(Report.getString("input_sha256"),
+            "7da76f5c74102167b5c95ce1d95033d74c33de1b33a14c8c114b9da80b62af0a");
+  EXPECT_EQ(Report.getInteger("root"), 1);
+  const auto *Functions = Report.getArray("functions");
+  ASSERT_TRUE(Functions && Functions->size() == 2);
+  for (unsigned K = 0; K < 2; ++K) {
+    const auto *F = (*Functions)[K].getAsObject();
+    ASSERT_NE(F, nullptr);
+    EXPECT_EQ(F->getInteger("id"), K + 1);
+    EXPECT_EQ(F->getString("name"), K ? "sub" : "add");
+    EXPECT_FALSE(F->get("component"));
+    EXPECT_FALSE(F->get("entry"));
+    const auto Source = F->getString("source").value_or("");
+    EXPECT_TRUE(Source.contains(K ? "int32_t sub(" : "int32_t add("))
+        << Source.str();
+    EXPECT_FALSE(Source.contains(K ? "int32_t add(" : "int32_t sub("));
+    EXPECT_FALSE(Source.contains("#include"));
+    EXPECT_FALSE(Source.contains("neverd.entry:"));
+    const auto *Code = F->getArray("instructions");
+    ASSERT_TRUE(Code && Code->size() == 4);
+    // No implicit outer block. PCs are relative to the first instruction.
+    const auto &First = *Code->front().getAsObject();
+    EXPECT_EQ(First.getString("opcode"), "local.get");
+    EXPECT_EQ(First.getInteger("local"), 0);
+    EXPECT_EQ(First.getInteger("offset"), 53 + K * 8);
+    EXPECT_EQ(First.getInteger("pc"), 0);
+    const auto &Op = *(*Code)[2].getAsObject();
+    EXPECT_EQ(Op.getString("opcode"), K ? "i32.sub" : "i32.add");
+    EXPECT_EQ(Op.getInteger("pc"), 4);
+    EXPECT_EQ(Op.getInteger("offset"), 57 + K * 8);
+    checkVMArithmeticLines(Source, *Code, K ? '-' : '+');
+  }
+
+  // The first definition now contains an unread opcode. The second retains
+  // its identity, its own source and the initial selection.
+  Module[57] = 0xff;
+  const auto Partial = Read();
+  EXPECT_EQ(Partial.getString("status"), "partial_reconstruction");
+  EXPECT_EQ(Partial.getInteger("root"), 2);
+  Functions = Partial.getArray("functions");
+  ASSERT_TRUE(Functions && Functions->size() == 2);
+  const auto &Refused = *Functions->front().getAsObject();
+  EXPECT_FALSE(Refused.get("source"));
+  EXPECT_EQ(Refused.getBoolean("decode_complete"), false);
+  EXPECT_FALSE(Refused.getArray("diagnostics")->empty());
+  EXPECT_EQ(Functions->back().getAsObject()->getString("name"), "sub");
+  const auto Malformed = vmDocument(Input, "cil");
+  EXPECT_EQ(Malformed.getString("status"), "malformed");
+  EXPECT_TRUE(Malformed.getArray("functions")->empty());
+  EXPECT_FALSE(Malformed.getArray("diagnostics")->empty());
+  const auto Invalid = vmDocument(Input, nullptr);
+  EXPECT_EQ(Invalid.getString("status"), "invalid_request");
+  EXPECT_FALSE(Invalid.get("language"));
+  EXPECT_FALSE(Invalid.get("profile"));
+  EXPECT_FALSE(Invalid.get("evidence"));
+
+  // A table contains label depths, not byte offsets or block indices.
+  Module =
+      header() + section(1, vec({Bytes{FuncType, 1, I32, 1, I32}})) +
+      section(3, vec({Bytes{0}})) +
+      section(10,
+              vec({body({}, {0x02, 0x40, 0x02, 0x40, 0x20, 0x00, 0x0e, 0x02,
+                             0x00, 0x01, 0x01, End, End, 0x41, 0x00, End})}));
+  const auto Branches = Read();
+  const auto *Defs = Branches.getArray("functions");
+  ASSERT_TRUE(Defs && Defs->size() == 1);
+  const auto *Ops = Defs->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(Ops && Ops->size() == 8);
+  EXPECT_EQ((*Ops)[3].getAsObject()->getString("argument"), "0 1 1");
+
+  // These two exports would have the same C identifier. Only the document
+  // carries their original names; the third, unnamed function keeps its label.
+  const auto Zero = body({}, {0x41, 0, End});
+  Module =
+      header() + section(1, vec({Bytes{FuncType, 0, 1, I32}})) +
+      section(3, vec({Bytes{0}, Bytes{0}, Bytes{0}})) +
+      section(7, vec({name("a-b") + Bytes{0, 0}, name("a_b") + Bytes{0, 1}})) +
+      section(10, vec({Zero, Zero, Zero}));
+  const auto Named = Read();
+  const auto *Labels = Named.getArray("functions");
+  ASSERT_TRUE(Labels && Labels->size() == 3);
+  const auto &First = *Labels->front().getAsObject();
+  const auto &Second = *(*Labels)[1].getAsObject();
+  EXPECT_EQ(First.getInteger("id"), 0);
+  EXPECT_EQ(First.getString("name"), "a-b");
+  EXPECT_TRUE(First.getString("source").value_or("").contains("int32_t a_b("));
+  EXPECT_EQ(Second.getInteger("id"), 1);
+  EXPECT_EQ(Second.getString("name"), "a_b");
+  EXPECT_TRUE(
+      Second.getString("source").value_or("").contains("int32_t a_b_func1("));
+  EXPECT_EQ(Labels->back().getAsObject()->getString("name"), "func2");
+  const char *JSON = neverd_wasm_recover_json_v1(
+      Input.c_str(), R"({"functions":["a_b"]})", nullptr, nullptr);
+  const auto Legacy = parseObject(JSON);
+  neverd_free_string(JSON);
+  ASSERT_EQ(Legacy.getBoolean("ok"), true);
+  const auto *Names = Legacy.getArray("functions");
+  ASSERT_TRUE(Names && Names->size() == 3);
+  EXPECT_EQ(Names->front().getAsObject()->getString("name"), "a_b");
+  EXPECT_EQ((*Names)[1].getAsObject()->getString("name"), "a_b_func1");
+  EXPECT_EQ((*Names)[1].getAsObject()->getBoolean("selected"), false);
+
+  // A complete, tiny on-disk module can still exceed the unpaged listing.
+  // The reader must not hand an oversized body to lowering or publish a
+  // prefix of it as a successful document.
+  Bytes Code(neverd::sdk::kMaxVMDocumentInstructions, 0x01); // nop
+  Code.push_back(End);
+  Module = header() + section(1, vec({Bytes{FuncType, 0, 0}})) +
+           section(3, vec({Bytes{0}})) + section(10, vec({body({}, Code)}));
+  const auto Large = Read();
+  EXPECT_EQ(Large.getString("status"), "budget_exceeded");
+  EXPECT_TRUE(Large.getString("input_sha256"));
+  ASSERT_NE(Large.getArray("functions"), nullptr);
+  EXPECT_TRUE(Large.getArray("functions")->empty());
+  EXPECT_FALSE(Large.getInteger("root"));
+}
+
+TEST(NeverDSemanticCAPI, VMDocumentCILUsesTokensAndNeverLoadsNeighbors) {
+  const auto Directory =
+      neverd::pathFromUTF8(__FILE__).parent_path() / "../../Inputs/cil";
+  const auto Input = neverd::pathToUTF8(Directory / "Methods.dll");
+  const auto Report = vmDocument(Input, "cil");
+  EXPECT_EQ(Report.getString("language"), "CIL");
+  const auto *Functions = Report.getArray("functions");
+  ASSERT_NE(Functions, nullptr);
+  bool FoundAdd = false, FoundDeclaration = false;
+  uint32_t Token = 0x06000000;
+  for (const auto &Value : *Functions) {
+    const auto &F = *Value.getAsObject();
+    EXPECT_EQ(F.getInteger("id"), ++Token);
+    if (F.getBoolean("has_body") == false) {
+      FoundDeclaration = true;
+      EXPECT_EQ(F.getString("status"), "metadata_only");
+      EXPECT_FALSE(F.get("source"));
+      EXPECT_TRUE(F.getArray("instructions")->empty());
+    }
+    if (F.getString("name") != "L::Add")
+      continue;
+    FoundAdd = true;
+    const auto Source = F.getString("source").value_or("");
+    EXPECT_TRUE(Source.contains("int32_t L__Add("));
+    EXPECT_FALSE(Source.contains("L__AddChecked"));
+    EXPECT_FALSE(Source.contains("neverd.entry:"));
+    const auto *Code = F.getArray("instructions");
+    ASSERT_TRUE(Code && Code->size() == 4);
+    const auto &Op = *(*Code)[2].getAsObject();
+    EXPECT_EQ(Op.getString("opcode"), "add");
+    EXPECT_EQ(Op.getInteger("pc"), 2);
+    EXPECT_EQ(Op.getInteger("offset"), 682);
+    checkVMArithmeticLines(Source, *Code, '+');
+  }
+  EXPECT_TRUE(FoundAdd && FoundDeclaration);
+
+  // A prefix and its operand belong to the next instruction. The PC and
+  // file offset still identify the prefix, not the following opcode byte.
+  const auto CheckPrefix = [&](llvm::StringRef Name, int64_t PC, int64_t Offset,
+                               llvm::StringRef Opcode,
+                               llvm::StringRef Argument) {
+    SCOPED_TRACE(Name.str());
+    for (const auto &Value : *Functions) {
+      const auto &F = *Value.getAsObject();
+      if (F.getString("name") != Name)
+        continue;
+      const auto *Code = F.getArray("instructions");
+      ASSERT_TRUE(Code && Code->size() >= 2);
+      const auto &Row = *(*Code)[Code->size() - 2].getAsObject();
+      EXPECT_EQ(Row.getInteger("pc"), PC);
+      EXPECT_EQ(Row.getInteger("offset"), Offset);
+      EXPECT_EQ(Row.getString("opcode"), Opcode);
+      EXPECT_EQ(Row.getString("argument"), Argument);
+      return;
+    }
+    FAIL() << "missing method";
+  };
+  CheckPrefix("L::Ready", 0, 1286, "volatile. ldsfld", "0x0400000e");
+  CheckPrefix("L::SetReady", 1, 1296, "volatile. stsfld", "0x0400000e");
+  CheckPrefix("L::ModeHash", 5, 2177, "constrained. 0x02000002 callvirt",
+              "0x0a00000a");
+
+  // Facade.dll and Core.dll exist beside Uses.dll but no directories were
+  // supplied. An unresolved signature does not erase its decoded body.
+  const auto Uses =
+      vmDocument(neverd::pathToUTF8(Directory / "references/Uses.dll"), "cil");
+  Functions = Uses.getArray("functions");
+  ASSERT_NE(Functions, nullptr);
+  bool FoundUp = false;
+  for (const auto &Value : *Functions) {
+    const auto &F = *Value.getAsObject();
+    if (F.getString("name") != "U::Up")
+      continue;
+    FoundUp = true;
+    EXPECT_FALSE(F.get("source"));
+    EXPECT_EQ(F.getBoolean("decode_complete"), true);
+    EXPECT_FALSE(F.getArray("instructions")->empty());
+    for (const auto &I : *F.getArray("instructions"))
+      EXPECT_FALSE(I.getAsObject()->get("source_line"));
+    EXPECT_TRUE(F.getArray("diagnostics")
+                    ->front()
+                    .getAsObject()
+                    ->getString("message")
+                    .value_or("")
+                    .contains("another assembly's value type"));
+  }
+  EXPECT_TRUE(FoundUp);
+
+  int Probes = 0;
+  const auto Stopped = vmDocument(
+      Input, "cil",
+      [](void *Data) -> int { return ++*static_cast<int *>(Data) == 6; },
+      &Probes);
+  EXPECT_EQ(Stopped.getString("status"), "cancelled");
+  EXPECT_TRUE(Stopped.getArray("functions")->empty());
+  EXPECT_EQ(Stopped.getString("input_sha256"),
+            Report.getString("input_sha256"));
+  EXPECT_EQ(
+      vmDocument(neverd::pathToUTF8(Directory), "cil").getString("status"),
+      "io_error");
 }
 
 TEST(NeverDSemanticCAPI, CILRecoveryReportsMissingAndResolvedReferences) {

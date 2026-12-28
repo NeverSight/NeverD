@@ -93,6 +93,22 @@ std::vector<uint8_t> patched(std::vector<uint8_t> Bytes, uint32_t Row,
 
 } // namespace
 
+TEST(CILCode, DocumentBudgetStopsBeforeReadingAnotherBody) {
+  const auto Bytes = fixture();
+  auto M = readMetadata(Bytes);
+  ASSERT_TRUE(bool(M)) << llvm::toString(M.takeError());
+  neverd::VMInstructionBudget Budget{4};
+  auto Exact = readMethodCode(*M, Add, &Budget);
+  ASSERT_TRUE(bool(Exact)) << llvm::toString(Exact.takeError());
+  EXPECT_EQ(Budget.Remaining, 0u);
+  EXPECT_FALSE(Budget.Exceeded);
+  auto Extra = readMethodCode(*M, Pick, &Budget);
+  ASSERT_FALSE(bool(Extra));
+  EXPECT_TRUE(Budget.Exceeded);
+  EXPECT_NE(llvm::toString(Extra.takeError()).find("instruction budget"),
+            std::string::npos);
+}
+
 TEST(CILCode, ReadsInstructionsHeightsAndBranchTargets) {
   const std::vector<uint8_t> Bytes = fixture();
   ASSERT_FALSE(Bytes.empty());

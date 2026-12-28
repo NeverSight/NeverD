@@ -91,6 +91,11 @@ struct CodeTextTestAccess {
   }
   /// The pixels the view has asked its viewport to paint, all told.
   static quint64 pixelsAsked(const CodeText &view) { return view.pixelsAsked_; }
+  /// The rendered gutter number, not an offset into the current excerpt.
+  static int gutterNumber(CodeText &view, int row) {
+    view.showChanges();
+    return view.knownRows_.value(row).number;
+  }
   /// The lines as the view shows them: what its rows paint.
   static QStringList shownLines(const CodeText &view) {
     QStringList lines;

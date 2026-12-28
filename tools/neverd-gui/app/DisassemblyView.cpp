@@ -333,6 +333,10 @@ void DisassemblyView::updateStatus() {
       return;
     }
     const auto &instruction = line->row;
+    if (!instruction.contains("pc")) {
+      status_->setText(tr("Line %1").arg(instruction["original_line"].toInt()));
+      return;
+    }
     QString text =
         leftToRight(QStringLiteral("PC %1").arg(instruction["pc"].toInteger()));
     if (instruction["offset"].isDouble())

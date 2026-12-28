@@ -621,6 +621,7 @@ private:
   /// page, and the encodings searched by default join the list.
   void migrateStringOptions(const QJsonArray &encodings);
   void resetState();
+  void forgetNativeProject();
   void setError(const QString &text, const QString &display = {});
   void reportPdb(const QJsonObject &result);
   /// Say which MAP files \p debug, an open's or load's debug_info, read.

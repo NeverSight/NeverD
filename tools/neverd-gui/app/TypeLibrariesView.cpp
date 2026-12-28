@@ -6,11 +6,14 @@
 
 #include "TypeLibrariesView.h"
 
+#include "ChooserView.h"
 #include "DiagnosticText.h"
 #include "EmptyState.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
 #include "KeepTranslated.h"
 #include "ModelessDialog.h"
+#include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "ShortcutHint.h"
 #include "ShrinkableRow.h"
@@ -22,6 +25,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QShortcut>
@@ -31,6 +35,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <optional>
 
 namespace neverd::gui {
 namespace {
@@ -334,11 +339,9 @@ void TypeLibrariesView::addLibrary() {
   const auto revision = session_.revision();
   auto *dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("addTypeLibraryDialog"));
-  dialog->setWindowTitle(tr("Add a Type Library"));
   dialog->setWindowIcon(icon(QStringLiteral("type_libraries")));
   auto *layout = new QVBoxLayout(dialog);
-  auto *description = new QLabel(
-      tr("Libraries whose records lay out as the program's:"), dialog);
+  auto *description = new QLabel(dialog);
   description->setProperty("statusLine", true);
   description->setWordWrap(true);
   layout->addWidget(description);
@@ -348,7 +351,7 @@ void TypeLibrariesView::addLibrary() {
       QAbstractScrollArea::AdjustToContentsOnFirstShow);
   choices->setObjectName(QStringLiteral("typeLibraryChoices"));
   choices->setColumnCount(3);
-  choices->setHeaderLabels({tr("Library"), tr("Data model"), tr("Record ABI")});
+  choices->setTextElideMode(Qt::ElideMiddle);
   choices->setRootIsDecorated(false);
   choices->setAllColumnsShowFocus(true);
   for (const QJsonValue &value : libraries_) {
@@ -359,11 +362,20 @@ void TypeLibrariesView::addLibrary() {
     auto *item = new QTreeWidgetItem(choices);
     item->setIcon(0, rowIcon(QStringLiteral("type_libraries")));
     item->setText(0, row.value(QStringLiteral("name")).toString());
+    item->setToolTip(0, item->text(0));
     item->setText(1, row.value(QStringLiteral("dataModel")).toString());
     item->setText(2, row.value(QStringLiteral("recordABI")).toString());
   }
-  if (choices->topLevelItemCount())
-    choices->setCurrentItem(choices->topLevelItem(0));
+  choices->setCurrentItem(choices->topLevelItem(0));
+  activateOnReturn(*choices);
+  keepTranslated(*dialog, [dialog, description, choices] {
+    dialog->setWindowTitle(tr("Add a Type Library"));
+    description->setText(
+        tr("Libraries whose records lay out as the program's:"));
+    choices->setAccessibleName(description->text());
+    choices->setHeaderLabels(
+        {tr("Library"), tr("Data model"), tr("Record ABI")});
+  });
   // Measure all three columns with the style's padding before giving any
   // spare width to the name. The model and ABI stay next to each other.
   choices->ensurePolished();
@@ -375,13 +387,77 @@ void TypeLibrariesView::addLibrary() {
                            choices->style()->pixelMetric(
                                QStyle::PM_ScrollBarExtent, nullptr, choices));
   choices->header()->setSectionResizeMode(LibraryColumn, QHeaderView::Stretch);
-  layout->addWidget(choices, 1);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
-  buttons->button(QDialogButtonBox::Ok)->setText(tr("Add"));
+  auto *add = buttons->button(QDialogButtonBox::Ok);
+  keepTranslated(*add, [add] { add->setText(tr("Add")); });
+
+  const int total = choices->topLevelItemCount();
+  if (total > 1) {
+    auto *filter = makeFilterEdit(dialog);
+    filter->setObjectName(QStringLiteral("typeLibraryFilter"));
+    auto *count = new QLabel(dialog);
+    count->setObjectName(QStringLiteral("typeLibraryCount"));
+    count->setProperty("statusLine", true);
+    count->setLayoutDirection(Qt::LeftToRight);
+    auto *row = new QHBoxLayout;
+    row->addWidget(filter, 1);
+    row->addWidget(count);
+    layout->addLayout(row);
+    auto *empty =
+        emptyStateLabel(*choices, {}, icon(QStringLiteral("search_text")));
+    keepTranslated(*filter, [filter, empty] {
+      filter->setPlaceholderText(ChooserView::tr("Quick filter"));
+      filter->setAccessibleName(filter->placeholderText());
+      empty->setText(ChooserView::tr("No results"));
+    });
+
+    // The data model and ABI are common to all compatible libraries.
+    auto *names = new SecondaryTextDelegate(std::nullopt, choices);
+    choices->setItemDelegateForColumn(LibraryColumn, names);
+    auto applyFilter = [=, previous = choices->currentItem()]() mutable {
+      const auto words = filter->text().simplified().split(QLatin1Char(' '),
+                                                           Qt::SkipEmptyParts);
+      names->setSearchWords(words);
+      choices->viewport()->update();
+      // These rows live for the whole dialog. Remember the last visible
+      // choice through a miss, but never leave a hidden row current.
+      if (choices->currentItem())
+        previous = choices->currentItem();
+      QTreeWidgetItem *current = nullptr;
+      int visible = 0;
+      for (int i = 0; i < total; ++i) {
+        auto *item = choices->topLevelItem(i);
+        const QString name = item->text(LibraryColumn);
+        const bool match =
+            std::all_of(words.begin(), words.end(), [&](const QString &word) {
+              return name.contains(word, Qt::CaseInsensitive);
+            });
+        item->setHidden(!match);
+        if (match) {
+          ++visible;
+          if (!current || item == previous)
+            current = item;
+        }
+      }
+      choices->setCurrentItem(current);
+      if (current)
+        choices->scrollToItem(current);
+      empty->setVisible(!current);
+      add->setEnabled(current != nullptr);
+      count->setText(QStringLiteral("%1 / %2").arg(visible).arg(total));
+    };
+    applyFilter();
+    count->setMinimumWidth(count->sizeHint().width());
+    connect(filter, &QLineEdit::textChanged, dialog, applyFilter);
+    navigateFromFilter(*filter, *choices);
+    QWidget::setTabOrder(filter, choices);
+    filter->setFocus();
+  }
+  layout->addWidget(choices, 1);
   connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  connect(choices, &QTreeWidget::itemActivated, dialog, &QDialog::accept);
+  connect(choices, &QTreeWidget::itemActivated, add, &QPushButton::click);
   layout->addWidget(buttons);
   connect(&session_, &Session::revisionChanged, dialog, &QDialog::reject);
   connect(dialog, &QDialog::accepted, this, [this, choices, epoch, revision] {

@@ -41,6 +41,22 @@ std::string failure(const Bytes &Module) {
   return Code ? std::string() : llvm::toString(Code.takeError());
 }
 
+TEST(WasmCode, DocumentBudgetDoesNotCountTheImplicitOuterBlock) {
+  const auto File = withCode({0x20, 0, End});
+  auto M = parseModule(File);
+  ASSERT_TRUE(bool(M)) << llvm::toString(M.takeError());
+  neverd::VMInstructionBudget Budget{3};
+  auto First = readFunctionCode(*M, File, 0, &Budget);
+  ASSERT_TRUE(bool(First)) << llvm::toString(First.takeError());
+  EXPECT_EQ(Budget.Remaining, 1u);
+  EXPECT_FALSE(Budget.Exceeded);
+  auto Extra = readFunctionCode(*M, File, 0, &Budget);
+  ASSERT_FALSE(bool(Extra));
+  EXPECT_TRUE(Budget.Exceeded);
+  EXPECT_NE(llvm::toString(Extra.takeError()).find("instruction budget"),
+            std::string::npos);
+}
+
 TEST(WasmCode, ReadsHeightsBlocksAndBranchTargets) {
   // block (result i32)        ;; 1
   //   local.get 0             ;; 2

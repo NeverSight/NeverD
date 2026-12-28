@@ -1192,12 +1192,31 @@ std::string Session::sourceNodes(std::string_view ExpectedRevision,
   llvm::json::Array Items;
   for (auto I = Offset; I < End; ++I) {
     const auto &Node = Source.Nodes[I];
-    Items.emplace_back(
-        llvm::json::Object{{"node_id", Node.ID},
+    llvm::json::Object Row{{"node_id", Node.ID},
                            {"parent_id", Node.ParentID},
                            {"kind", Node.Kind},
                            {"start_byte", std::to_string(Node.Start)},
-                           {"end_byte", std::to_string(Node.End)}});
+                           {"end_byte", std::to_string(Node.End)}};
+    // Keep names private. Ranges let a reader with the original source
+    // label a declaration without guessing which identifier is its name.
+    if (Node.Kind == "FunctionDeclaration" ||
+        Node.Kind == "VariableDeclarator") {
+      const SyntaxNode *Name = nullptr;
+      bool Function = Node.Kind == "FunctionDeclaration";
+      for (const auto &Child : Node.Children) {
+        const auto &Part = Source.Nodes[Child.Index];
+        if (Child.Field == "id" && Part.Kind == "Identifier")
+          Name = &Part;
+        if (Child.Field == "init" && (Part.Kind == "FunctionExpression" ||
+                                      Part.Kind == "ArrowFunctionExpression"))
+          Function = true;
+      }
+      if (Function && Name)
+        Row["callable_identifier"] =
+            llvm::json::Object{{"start_byte", std::to_string(Name->Start)},
+                               {"end_byte", std::to_string(Name->End)}};
+    }
+    Items.emplace_back(std::move(Row));
   }
   return json(llvm::json::Object{
       {"schema_version", 1},

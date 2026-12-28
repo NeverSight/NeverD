@@ -338,6 +338,10 @@
         <translation>Arrastre para mover · Haga doble clic para devolverla a su sitio</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>Pregunte sobre este código…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>Pregunte sobre esta función…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>%1 sigue abriendo la conversación. Para volver a mostrar el botón, elija Plugins → NeverD Harness → Mostrar el botón «Preguntar al agente».</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>Abra un binario para preguntar sobre su análisis.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>Abra un archivo para preguntar sobre su análisis.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness lee este análisis a través del entorno de trabajo y responde con evidencia que puede abrir. Propone cambios, pero nunca los aplica por su cuenta.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>Explicar este código en su contexto</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>¿Qué entradas y salidas se pueden verificar?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>Mostrar las líneas pertinentes y explicar el flujo de control</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

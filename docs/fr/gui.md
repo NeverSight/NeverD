@@ -45,6 +45,12 @@ Ouvrez un binaire ou un projet avec **Fichier → Ouvrir**, ou déposez un fichi
 
 Déposez un fichier [Lua](lua-recovery.md), [Java](jvm-recovery.md) ou [Python](python-recovery.md) sur le démarrage rapide ou dans l’atelier. Pour une archive JAR ou un paquet Python, choisissez le membre au-dessus du désassemblage. Sélectionnez une fonction à gauche : **Bytecode** affiche les instructions d’origine de la machine virtuelle et **Pseudo-code** le code source reconstruit. Si les lignes sont associées, la sélection se répercute dans l’autre vue. Les fichiers source s’affichent tels quels, sans générer de bytecode. Fermer le document rétablit la disposition précédente.
 
+Déposez aussi un module WebAssembly ou un assemblage .NET CLI dans la fenêtre principale. Sélectionnez la fonction ou la méthode à gauche : les instructions originales occupent le centre et le C récupéré (pas du C#) la droite. En cas de refus, le diagnostic reste visible. Les DLL natives restent des images natives.
+
+Pour un fichier Web UTF-8 local (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx`, `.tsx`), le texte original reste au centre et l’extrait sélectionné à droite. Le lecteur hors ligne peut isoler les fonctions JavaScript de premier niveau et les scripts intégrés au HTML. En l’absence de résultat fiable, le texte entier reste accessible. Il n’exécute rien et ne télécharge aucun script. Dans le chat, retirez la pastille pour omettre la sélection. Cliquez sur un numéro pour prévisualiser la preuve, puis ouvrez-la dans l’atelier pour atteindre la ligne sans perdre le brouillon.
+
+Si la syntaxe d’un fichier `.js` est rejetée en mode script classique, le lecteur essaie celle des modules ES. Le volet droit affiche la première section disponible avec la numérotation d’origine. Sélectionnez le nom du fichier pour le lire en entier.
+
 Dans le **Démarrage rapide**, l’icône indique le format du fichier. Sauf pour les projets, le format est déduit de l’en-tête. Si celui-ci n’est pas reconnu, l’icône affiche `BIN`. Dans le menu **Fichier** et la boîte de sélection de fichiers, les icônes se fondent uniquement sur l’extension.
 
 Faites un clic droit sur un fichier récent et choisissez **Effacer l’historique**. Après confirmation, seuls les chemins et les dates d’ouverture sont effacés, pas les fichiers.

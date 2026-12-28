@@ -1498,8 +1498,8 @@
         <translation>Su próximo proyecto de investigación empieza aquí</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>Añada al proyecto programas, bibliotecas o controladores relacionados.</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>Arrastra aquí archivos binarios, scripts o bytecode para añadirlos a este proyecto.</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1655,12 +1655,40 @@
         <translation>Mostrar datos sin procesar</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>Sin resultados.</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>No se encontraron referencias.</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>Página anterior</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Componentes</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Funciones</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Código fuente</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>Instrucciones</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>ID de componente</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>ID de función</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1707,6 +1735,10 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Open in the NeverD workbench</source>
         <translation>Abrir en NeverD</translation>
+    </message>
+    <message>
+        <source>Read next page</source>
+        <translation>Leer la página siguiente</translation>
     </message>
     <message>
         <source>Partially saved</source>
@@ -2221,6 +2253,14 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Open side chat</source>
         <translation>Abrir chat lateral</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>Primero, abra o cree un proyecto.</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>Suelte los archivos para añadirlos como objetos de análisis</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -3480,6 +3520,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Read a function to open its code.</source>
+        <translation>Lee una función para abrir su código.</translation>
+    </message>
+    <message>
         <source>Invalid model settings for this chat.</source>
         <translation>Los ajustes del modelo para este chat no son válidos.</translation>
     </message>
@@ -3720,6 +3764,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Memory exported.</source>
         <translation>Memoria exportada.</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>Los parámetros de análisis del script no son válidos.</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>

@@ -2287,6 +2287,8 @@ El análisis del tipo de retorno sigue las copias de las direcciones de importac
 <!-- i18n-section: desktop-gui-workflow -->
 ## Pruebas de escritorio en Windows, Linux y macOS
 
+`NeverDGuiBytecode` comprueba el arrastre y las posiciones; `NeverDWorkerScriptSession` y `NeverDWorkerWebDocument`, la lectura. En `NeverDGuiNativeUi`, `documentChatPreviewsAndRevealsTheSelectedLine` simula el modelo en local y pulsa las referencias y el botón de apertura para los seis formatos. `NeverDHarness.Handoff` comprueba el rechazo tras sustituir el archivo.
+
 Ejecute `gh workflow run gui.yml --ref BRANCH` con la rama que va a revisar. Deje ambas
 opciones desactivadas para ejecutar todas las pruebas de escritorio con el SDK de prueba. Los
 gestos nativos se comprueban antes de ejecutar CTest sin pantalla, porque un diálogo del

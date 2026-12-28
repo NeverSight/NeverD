@@ -99,6 +99,28 @@ body in **Pseudocode**. Where the reader supplies a line mapping, selecting a
 line in either pane follows it in the other. Source files open as written,
 without invented bytecode. Closing the document restores the native layout.
 
+Open a [WebAssembly](wasm.md) binary module, a [.NET CLI](cil.md) assembly
+or a local Web source file the same way. There is no separate viewer.
+Choose a Wasm function or managed method to compare its original instructions
+with recovered **C**, not reconstructed C#. A method the engine could not
+recover keeps its diagnostic rather than borrowing another method's code.
+A native DLL still opens as a native image.
+
+For Web files the middle pane shows the original UTF-8 text, not invented
+instructions. The right pane shows the selected section. The offline Web
+reader can identify top-level JavaScript functions and inline HTML scripts.
+For `.js`, it tries the ES module grammar if the classic script parse rejects
+the syntax. Both panes keep the original line numbers. The right starts on
+the first section; select the filename to see the whole file. Without a
+usable parse the full file stays readable. Supported suffixes:
+`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx` and `.tsx`. The
+reader does not fetch scripts, open URLs or run the page.
+
+With the workbench chat plugin enabled, review the current member, function
+and line in the input chip. Remove the chip to omit that selection. Select a
+citation to preview it without leaving chat, then **Open in workbench** to
+reveal the cited line. Reopening chat restores the draft.
+
 **File → New instance** starts another workbench, a process of its own with its
 own worker from the same path, as IDA's command does. It starts as a start
 without a file does, with Quick Start unless **Display at startup** is off, and

@@ -756,7 +756,8 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
         name == "solve_constraints" || name == "emulate_process" ||
         name == binary_tools::arm_modes::AssumeOperation ||
         name == "read_wasm_source" || name == "list_wasm_module" ||
-        name == "read_python_code" || name == "list_python_code";
+        name == "read_python_code" || name == "list_python_code" ||
+        binary_tools::isDocumentOperation(definition.Operation);
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
@@ -1247,12 +1248,22 @@ bool ResearchRuntime::analysisToolsAvailable(const QString &bound,
       continue;
     // Discovery shares the normal object connection. An unopened object can
     // still advertise these tools once its analysis connection is established,
-    // but not the readers of a WebAssembly module or Python bytecode: only
-    // its open session says whether the object is one.
+    // but only a verified session knows which document readers it offers.
     if (!engine || !engine->ready()) {
+      // A display hint may hide irrelevant native actions on the first
+      // turn. Only the provider's verified catalog can enable a reader.
+      if (!object.ScriptLanguage.isEmpty() && McpPath.isEmpty()) {
+        if (std::all_of(tools.cbegin(), tools.cend(), [this](const auto &tool) {
+              return tool == "inspect_binary_overview" ||
+                     tool == "project_metadata" ||
+                     (tool == "read_file_bytes" && GuiAttachment.isEmpty());
+            }))
+          return true;
+        continue;
+      }
       static const QStringList fileReaders{
           "read_wasm_source", "list_wasm_module", "read_python_code",
-          "list_python_code"};
+          "list_python_code", "list_script_code", "read_script_code"};
       if (std::any_of(tools.cbegin(), tools.cend(), [](const auto &tool) {
             return fileReaders.contains(tool);
           }))

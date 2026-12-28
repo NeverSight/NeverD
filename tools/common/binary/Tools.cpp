@@ -107,8 +107,9 @@ std::vector<Tool> catalog() {
       tool("project_metadata", "metadata",
            "Read metadata for the explicitly opened NeverD input."),
       tool("inspect_binary_overview", "binary_overview",
-           "Read one revision's binary identity, entry points, section "
-           "sample, function count and top function/import rows.",
+           "Identify an object and discover its document readers. A native "
+           "image also has entry points, a section sample, function count "
+           "and top function/import rows.",
            {{"limit", integer(1, DefaultOverviewRows)}}),
       tool("inspect_binary", "binary_layout",
            "Read the engine's headers, sections, segments, exports or "
@@ -158,6 +159,25 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
+      tool("list_script_code", ScriptListOperation,
+           "List functions in a source or bytecode document (default), or "
+           "its archive members (part components). Pass a numeric component "
+           "id for that member's functions; omit it for the default member. "
+           "IDs are local to this object, not addresses. Page at next_offset.",
+           page({{"part",
+                  {{"type", "string"}, {"enum", {"components", "functions"}}}},
+                 {"component", integer(0, std::numeric_limits<int>::max())}})),
+      tool("read_script_code", ScriptCodeOperation,
+           "Read one function from list_script_code by numeric component "
+           "and function id. Defaults to the document root. Request source "
+           "or original VM instructions explicitly with view. If omitted, "
+           "read source when available, otherwise instructions. Offset counts "
+           "lines or instruction rows, not addresses. Continue at next_offset.",
+           page({{"component", integer(0, std::numeric_limits<int>::max())},
+                 {"function", integer(0, std::numeric_limits<int>::max())},
+                 {"view",
+                  {{"type", "string"}, {"enum", {"source", "instructions"}}}},
+                 {"format", CodeFormat}})),
       tool("list_python_code", PythonListOperation,
            "List this Python bytecode input's code objects (the module, "
            "each function, class body and comprehension) by name and id, "
@@ -1194,6 +1214,22 @@ compactResult(const std::string &Operation, const Json &Arguments,
                           truthy(member(Arguments, "exact")),
                           member(Arguments, "format") == "json", Numbers),
             false};
+  if (isDocumentOperation(Operation)) {
+    copy(Payload, Out,
+         {"language", "dialect", "component", "component_name", "offset",
+          "next_offset", "complete"});
+    if (Operation == ScriptListOperation) {
+      copy(Payload, Out, {"part", "total", "columns", "rows"});
+      return {encode(Out), false};
+    }
+    copy(Payload, Out,
+         {"function", "name", "view", "status", "total_lines", "original_line",
+          "diagnostics"});
+    return {code(std::move(Out),
+                 Payload.at("text").get_ref<const std::string &>(),
+                 member(Arguments, "format") == "json"),
+            false};
+  }
   if (Operation == PythonListOperation) {
     copy(Payload, Out, {"status"});
     return {encode(table(Payload, std::move(Out),

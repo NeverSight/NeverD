@@ -7760,6 +7760,15 @@ and reopens a native file. No sample is executed. Set
 `NEVERD_APPEARANCE_CAPTURES` to an empty directory to inspect the paired
 views in all five themes.
 
+The same group drops local Web source, WebAssembly and .NET CIL inputs
+and checks source ranges, instruction positions and refusal of mismatched
+locations. Run `NeverDWorkerScriptSession` and `NeverDWorkerWebDocument`
+for the object-bound tools. In `NeverDGuiNativeUi`,
+`documentChatPreviewsAndRevealsTheSelectedLine` uses a loopback model
+double to click a citation and its reveal button for all six readers.
+`NeverDHarness.Handoff` tests the standalone return path, including
+refusal when the input has been replaced.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.

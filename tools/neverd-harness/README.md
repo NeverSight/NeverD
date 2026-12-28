@@ -189,7 +189,24 @@ still runs inside Monty.
 ### Tool discovery
 
 Project and object conversations start with common analysis and delivery tools.
-The native worker makes `inspect_binary_overview`, `search`,
+Drop local files into an open Harness project, or open one in the workbench
+and ask the Agent there. For a Lua, Java, Python, Web, Wasm or .NET document
+the worker advertises `list_script_code` and `read_script_code` when the
+corresponding reader is present. This includes managed DLLs that would
+otherwise expose only their native startup stub. The overview names the
+readers; it does not imply the document has native addresses.
+
+List archive members first (`part: "components"`), then functions for one
+`component`. Read a `function` by its returned ID, not by its row number.
+Use `view: "instructions"` for the original VM instructions or
+`view: "source"` for source text or the recovered body. Both use line
+offsets, starting at zero. No model-supplied paths or URLs are accepted.
+The workbench chat starts with the current member, function and row unless
+you remove that selection. Preview a citation before opening it. A verified
+code excerpt can select the same location in the workbench; an inventory,
+an empty page or a changed file cannot.
+
+For native images the worker makes `inspect_binary_overview`, `search`,
 `read_disassembly`, `read_bytes` and `solve_constraints` available from the
 first request, and `assume_arm_modes` once NeverD named a function of a
 32-bit ARM object it could not decode for want of a mode. Once an object's

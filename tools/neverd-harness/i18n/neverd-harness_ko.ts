@@ -1498,8 +1498,8 @@
         <translation>다음 연구 프로젝트가 여기에서 시작됩니다</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>관련 프로그램, 라이브러리 또는 드라이버를 이 프로젝트에 추가하세요.</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>바이너리, 스크립트 또는 바이트코드를 여기로 끌어 이 프로젝트에 추가하세요.</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1655,12 +1655,40 @@
         <translation>원본 데이터 표시</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>결과가 없습니다.</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>참조를 찾을 수 없습니다.</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>이전 페이지</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>구성 요소</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>함수</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>소스</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>명령어</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>구성 요소 ID</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>함수 ID</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1707,6 +1735,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open in the NeverD workbench</source>
         <translation>NeverD 워크벤치에서 열기</translation>
+    </message>
+    <message>
+        <source>Read next page</source>
+        <translation>다음 페이지 불러오기</translation>
     </message>
     <message>
         <source>Partially saved</source>
@@ -2221,6 +2253,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open side chat</source>
         <translation>사이드 채팅 열기</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>먼저 프로젝트를 열거나 만드세요.</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>파일을 놓으면 분석 대상으로 추가됩니다</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -3480,6 +3520,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Read a function to open its code.</source>
+        <translation>함수를 읽으면 해당 코드를 열 수 있습니다.</translation>
+    </message>
+    <message>
         <source>Invalid model settings for this chat.</source>
         <translation>이 채팅의 모델 설정이 잘못되었습니다.</translation>
     </message>
@@ -3720,6 +3764,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory exported.</source>
         <translation>메모리를 내보냈습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>스크립트 분석 매개변수가 잘못되었습니다.</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>

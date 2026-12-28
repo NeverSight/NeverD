@@ -12,9 +12,13 @@ ActionButton {
     property bool selected: checked
     property bool stacked: false
     readonly property int split: text.lastIndexOf("/")
+    readonly property bool fitsInline: !folder.visible
+        || names.width >= leaf.implicitWidth + names.columnSpacing + folder.implicitWidth
+    readonly property bool pathClipped: leaf.truncated || folder.truncated
+    readonly property string actionHint: (entry.available ? qsTranslate("GitPanel", "View diff")
+        : qsTranslate("GitPanel", "Protected or unsupported file")) + " · " + text
     text: entry.path || ""
-    hint: (entry.available ? qsTranslate("GitPanel", "View diff")
-                           : qsTranslate("GitPanel", "Protected or unsupported file")) + " · " + text
+    hint: actionHint
     glyph: Theme.fileGlyph(text)
     glyphColor: Theme.highContrast && selected ? Theme.rowSelectedText : Theme.fileInk(glyph)
     contentItem: RowLayout {
@@ -25,12 +29,14 @@ ActionButton {
             layer.enabled: file.clipGlyph && GraphicsInfo.api === GraphicsInfo.Software
         }
         GridLayout {
+            id: names
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             columns: file.stacked ? 1 : 2
             columnSpacing: Theme.spaceSmall
             rowSpacing: 0
             Text {
+                id: leaf
                 text: file.text.slice(file.split + 1)
                 textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignLeft
@@ -52,7 +58,7 @@ ActionButton {
                 horizontalAlignment: Text.AlignLeft
                 font.pointSize: Theme.smallPointSize
                 color: file.selected && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
-                elide: Text.ElideLeft
+                elide: file.stacked ? Text.ElideMiddle : Text.ElideLeft
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 Layout.minimumWidth: 0

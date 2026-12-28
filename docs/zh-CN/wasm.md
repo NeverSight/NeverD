@@ -6,6 +6,8 @@
 
 `neverd wasm` 把 WebAssembly 二进制模块中的函数反编译为 C。它们走与原生代码相同的流水线：先读取并校验，降级为 LowIR，再经过 MedIR、HighIR 和 HighC。
 
+[工作台](gui.md)和 Harness 可对照原始指令与恢复出的 C。文档接口 `neverd_vm_document_json_v1` 使用 `"wasm"` 格式，以模块内的实际函数索引而非列表行号标识函数。指令 PC 是函数体内的偏移。用 `neverd_free_string` 释放报告。
+
 ```sh
 python3 scripts/build.py build-release --target neverd
 build-release/bin/neverd wasm module.wasm --inventory

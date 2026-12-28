@@ -20,6 +20,8 @@
 
 #include "neverd/pipeline/CILRecovery.h"
 
+#include "VMDocumentSources.h"
+
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -34,6 +36,7 @@
 #include "neverd/loader/CIL/CILReferences.h"
 #include "neverd/loader/CIL/CILSignature.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/pipeline/VMDocument.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -677,11 +680,15 @@ BinaryImage imageOf(const Metadata &M, const Names &N,
   return Img;
 }
 
-} // namespace
-
-llvm::Expected<CILRecoveryResult> recoverCILSource(
-    llvm::ArrayRef<uint8_t> File,
-    const std::vector<std::filesystem::path> &ReferenceDirectories) {
+llvm::Expected<CILRecoveryResult>
+recover(llvm::ArrayRef<uint8_t> File,
+        const std::vector<std::filesystem::path> &ReferenceDirectories,
+        const VMDocumentView<cil::MethodCode> *View) {
+  const auto Cancelled = [&] { return View && View->Cancelled(); };
+  const auto CancelledError = [] {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "CLI assembly: recovery cancelled");
+  };
   auto M = cil::readMetadata(File);
   if (!M)
     return M.takeError();
@@ -693,85 +700,97 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
   }
   // Each method's code, read once: the strings it loads go in the image,
   // and the types it tests take stand-ins.
-  std::vector<std::optional<llvm::Expected<cil::MethodCode>>> Codes;
+  CILRecoveryResult Result;
+  std::vector<std::optional<cil::MethodCode>> Codes;
   std::vector<uint32_t> Strings;
   std::set<uint32_t> TypeTests, NewArrays, Boxes;
   std::vector<ConstrainedStandIn> Constrained;
-  const cil::ObjectLayouts Layouts(*M);
   const uint32_t Methods = M->rows(Table::MethodDef);
-  Codes.reserve(Methods);
+  if (View)
+    if (auto E = View->Begin(Methods))
+      return std::move(E);
+  const cil::ObjectLayouts Layouts(*M);
+  Result.Methods.resize(Methods);
+  Codes.resize(Methods);
   for (uint32_t R = 1; R <= Methods; ++R) {
+    if (Cancelled())
+      return CancelledError();
+    auto &Recovered = Result.Methods[R - 1];
     if (!M->cell(Table::MethodDef, R, 0)) {
-      Codes.emplace_back(std::nullopt);
+      Recovered.HasBody = false;
       continue;
     }
-    Codes.emplace_back(cil::readMethodCode(*M, R));
-    if (auto &Code = *Codes.back())
-      for (const cil::Instruction &I : Code->Instructions) {
-        if (I.Code == 0x72)
-          Strings.push_back(I.Token & 0xFFFFFF);
-        const uint32_t Of = I.Token >> 24;
-        if ((I.Code == 0x74 || I.Code == 0x75) &&
-            (Of == uint32_t(Table::TypeDef) || Of == uint32_t(Table::TypeRef) ||
-             Of == uint32_t(Table::TypeSpec)))
-          TypeTests.insert(I.Token);
-        if (I.Code == 0x8D)
-          NewArrays.insert(I.Token);
-        if ((I.Code == 0x8C || I.Code == 0x79 || I.Code == 0xA5) &&
-            (Of == uint32_t(Table::TypeDef) || Of == uint32_t(Table::TypeRef) ||
-             Of == uint32_t(Table::TypeSpec)))
-          Boxes.insert(I.Token);
-        // A constrained call boxes a value type that does not implement
-        // the method, and calls another assembly's that does through its
-        // stand-in.
-        if (I.Code == 0x6F && I.Constrained) {
-          using Kind = cil::ObjectLayouts::ConstrainedCall::Kind;
-          const auto &Plan = Layouts.constrainedCall(I.Constrained, I.Token);
-          if (Plan.How == Kind::Boxed)
-            Boxes.insert(I.Constrained);
-          if (Plan.How == Kind::Implemented &&
-              llvm::none_of(Constrained, [&](const ConstrainedStandIn &C) {
-                return C.Address == Plan.Address;
-              }))
-            Constrained.push_back({I.Constrained, I.Token, Plan.Address});
-        }
+    auto Code = cil::readMethodCode(*M, R, View ? &View->Budget : nullptr);
+    if (!Code) {
+      if (View && View->Budget.Exceeded)
+        return Code.takeError();
+      // Consume the error now: a later cancellation can end either pass.
+      Recovered.Refusal = llvm::toString(Code.takeError());
+      continue;
+    }
+    if (View)
+      View->Decoded(*Code);
+    for (const cil::Instruction &I : Code->Instructions) {
+      if (I.Code == 0x72)
+        Strings.push_back(I.Token & 0xFFFFFF);
+      const uint32_t Of = I.Token >> 24;
+      if ((I.Code == 0x74 || I.Code == 0x75) &&
+          (Of == uint32_t(Table::TypeDef) || Of == uint32_t(Table::TypeRef) ||
+           Of == uint32_t(Table::TypeSpec)))
+        TypeTests.insert(I.Token);
+      if (I.Code == 0x8D)
+        NewArrays.insert(I.Token);
+      if ((I.Code == 0x8C || I.Code == 0x79 || I.Code == 0xA5) &&
+          (Of == uint32_t(Table::TypeDef) || Of == uint32_t(Table::TypeRef) ||
+           Of == uint32_t(Table::TypeSpec)))
+        Boxes.insert(I.Token);
+      // A constrained call boxes a value type that does not implement
+      // the method, and calls another assembly's that does through its
+      // stand-in.
+      if (I.Code == 0x6F && I.Constrained) {
+        using Kind = cil::ObjectLayouts::ConstrainedCall::Kind;
+        const auto &Plan = Layouts.constrainedCall(I.Constrained, I.Token);
+        if (Plan.How == Kind::Boxed)
+          Boxes.insert(I.Constrained);
+        if (Plan.How == Kind::Implemented &&
+            llvm::none_of(Constrained, [&](const ConstrainedStandIn &C) {
+              return C.Address == Plan.Address;
+            }))
+          Constrained.push_back({I.Constrained, I.Token, Plan.Address});
       }
+    }
+    Codes[R - 1] = std::move(*Code);
   }
+  if (Cancelled())
+    return CancelledError();
   const Names N = nameAssembly(*M, TypeTests, NewArrays, Boxes, Constrained);
   const auto Hints = signatures(*M, TypeTests, NewArrays, Boxes, Constrained);
   llvm::sort(Strings);
   Strings.erase(std::unique(Strings.begin(), Strings.end()), Strings.end());
   const BinaryImage Img = imageOf(*M, N, Strings);
-  CILRecoveryResult Result;
   std::vector<MedFunc> Meds;
   for (uint32_t R = 1; R <= Methods; ++R) {
-    CILRecoveredMethod Recovered;
+    if (Cancelled())
+      return CancelledError();
+    auto &Recovered = Result.Methods[R - 1];
     Recovered.Row = R;
     Recovered.Entry = CILLayout::methodAddress(R);
     Recovered.Name = N.Functions.at(Recovered.Entry);
     Recovered.FullName = cil::tokenName(*M, 0x06000000 | R);
-    auto &Code = Codes[R - 1];
-    if (!Code) {
-      Recovered.HasBody = false;
-      Result.Methods.push_back(std::move(Recovered));
+    const auto &Code = Codes[R - 1];
+    if (!Code)
       continue;
-    }
     const auto Refuse = [&](llvm::Error E) {
       Recovered.Refusal = llvm::toString(std::move(E));
-      Result.Methods.push_back(Recovered);
     };
-    if (!*Code) {
-      Refuse((*Code).takeError());
-      continue;
-    }
     if (!Hints.count(Recovered.Entry)) {
-      auto ABI = cil::carrierSignature(*M, (**Code).Signature);
+      auto ABI = cil::carrierSignature(*M, Code->Signature);
       Refuse(ABI ? llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "its signature has no carrier")
                  : ABI.takeError());
       continue;
     }
-    auto Low = cil::lowerMethod(*M, **Code, &Layouts);
+    auto Low = cil::lowerMethod(*M, *Code, &Layouts);
     if (!Low) {
       Refuse(Low.takeError());
       continue;
@@ -791,7 +810,6 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
       continue;
     }
     Meds.push_back(std::move(Med));
-    Result.Methods.push_back(Recovered);
   }
   // Which methods never return, over the whole assembly as over a native
   // program: one whose every path throws ends its callers' paths too.
@@ -809,11 +827,19 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
         }
   std::vector<HighFunc> Functions;
   for (const MedFunc &Med : Meds) {
+    if (Cancelled())
+      return CancelledError();
     MedToHighConverter High;
     High.setFuncNames(&N.Functions);
+    if (View)
+      observeVMFunction(High, Med.Entry, View->Observations);
     Functions.push_back(High.convert(Med, Arch::AArch64));
   }
+  if (Cancelled())
+    return CancelledError();
   CEmitterOptions Options;
+  if (View)
+    Options.SourceMap = &View->Sources;
   Options.TheArch = Arch::AArch64;
   Options.Format = BinaryFormat::ELF;
   Options.Image = &Img;
@@ -826,6 +852,20 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
                                    "CLI assembly: C emission failed");
   OS.flush();
   return std::move(Result);
+}
+
+} // namespace
+
+llvm::Expected<CILRecoveryResult> recoverCILSource(
+    llvm::ArrayRef<uint8_t> File,
+    const std::vector<std::filesystem::path> &ReferenceDirectories) {
+  return recover(File, ReferenceDirectories, nullptr);
+}
+
+llvm::Expected<CILRecoveryResult>
+recoverCILDocument(llvm::ArrayRef<uint8_t> File,
+                   const VMDocumentView<cil::MethodCode> &View) {
+  return recover(File, {}, &View);
 }
 
 } // namespace neverd

@@ -128,6 +128,10 @@ inline constexpr std::size_t kToolsWasmLeftOutMaxItems = 32;
 /// a row shows itself.
 inline constexpr int kToolsCatalogListWasmModuleLimitDefault = 100;
 inline constexpr std::size_t kToolsWasmInlineDataBytes = 64;
+/// A short document index or a screenful of source. As for the other
+/// listing tools the caller may request up to the shared page limit.
+inline constexpr int kDocumentRows = 100;
+inline constexpr int kDocumentLines = 200;
 /// Lines of a Python input's code one read_python_code page shows, and rows
 /// of one list_python_code page.
 inline constexpr int kToolsCatalogReadPythonCodeLimitDefault = 400;

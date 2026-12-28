@@ -338,6 +338,10 @@
         <translation>ドラッグで移動 · ダブルクリックで元の位置に戻す</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>このコードについて質問…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>この関数について質問…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>%1 で引き続き会話を開けます。ボタンを再表示するには、「プラグイン → NeverD Harness → 『エージェントに質問』ボタンを表示」を選択してください。</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>バイナリを開くと、その解析について質問できます。</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>ファイルを開くと、その解析について質問できます。</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness はワークベンチを通じてこの解析を読み取り、開いて確認できる証拠を添えて回答します。変更は提案するだけで、自ら変更することはありません。</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>前後の文脈を踏まえてこのコードを説明してください</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>どの入力と出力を確認できますか？</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>該当する行を示し、制御フローを説明してください</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

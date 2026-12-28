@@ -8,7 +8,9 @@
 //===----------------------------------------------------------------------===//
 
 #include "BytecodeView.h"
+#include "CodeTextTestAccess.h"
 #include "CodeView.h"
+#include "DocumentFixtures.h"
 #include "Docking.h"
 #include "InputFormat.h"
 #include "Language.h"
@@ -33,11 +35,13 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocalSocket>
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
@@ -55,27 +59,14 @@
 #include <QTreeView>
 #include <QUrl>
 #include <cmath>
+#include <cstddef>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
+#include <string_view>
 
 using namespace neverd::gui;
 
 namespace {
-QByteArray fixture(const QString &manifest, const QString &key) {
-  QFile file(QStringLiteral(TEST_MANIFESTS "/") + manifest + ".json");
-  if (!file.open(QIODevice::ReadOnly))
-    return {};
-  const auto entries =
-      QJsonDocument::fromJson(file.readAll()).object()["fixtures"].toArray();
-  for (const auto &entry : entries) {
-    const auto item = entry.toObject();
-    if (item["id"] == key || item["name"] == key)
-      return QByteArray::fromBase64(
-          item[item.contains("bytes") ? "bytes" : "data"]
-              .toString()
-              .toLatin1());
-  }
-  return {};
-}
+using neverd::gui::test::fixture;
 
 QuickStartDialog *visibleQuickStart() {
   for (auto *window : QApplication::topLevelWidgets())
@@ -116,6 +107,27 @@ struct Workbench {
       return;
     QTest::qWait(120);
     QVERIFY(window.grab().save(QDir(folder).filePath(name + ".png")));
+  }
+
+  void checkLocalizedDocument(const QString &name) {
+    auto *view = window.findChild<BytecodeView *>();
+    auto *middle = dock("disassembly-a");
+    auto *copy = window.findChild<QToolButton *>("bytecodeCopyListing");
+    QVERIFY(view && middle && copy && source() && listing());
+    const auto version = source()->documentVersion();
+    const auto row = listing()->bytecodeRow();
+    const auto title = middle->title();
+    const auto tooltip = copy->toolTip();
+    const auto previous = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(previous); });
+    applyLanguage(QStringLiteral("zh-CN"));
+    QTRY_VERIFY(middle->title() != title);
+    QCOMPARE(middle->title(), view->listingTitle());
+    QVERIFY(copy->toolTip() != tooltip);
+    QCOMPARE(copy->accessibleName(), copy->toolTip());
+    QCOMPARE(source()->documentVersion(), version);
+    QCOMPARE(listing()->bytecodeRow(), row);
+    capture(name + "-zh");
   }
 
   QAction *action(ActionId id) { return window.actions().action(id); }
@@ -284,6 +296,151 @@ private slots:
     QVERIFY(!bench.listing()->displaysBytecode());
     QVERIFY(!bench.action(ActionId::FileClose)->isEnabled());
   }
+  void dropWebSourceInPlace() {
+    Workbench bench;
+    const auto body =
+        QStringLiteral("function increment(n) {\r\n  return n + 1;\r\n}");
+    const auto input = QStringLiteral("// 中文\r\n") + body +
+                       QStringLiteral("\r\nfunction zero() { return 0; }\r\n");
+    const auto path = bench.write("demo.js", input.toUtf8());
+    QSignalSpy errors(&bench.session, &Session::openFailed);
+    QVERIFY(dropFile(&bench.window, path));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source() || !errors.empty(), 10000);
+    QVERIFY(bench.source() && !QApplication::activeModalWidget());
+    auto *listing = bench.listing();
+    auto *method = bench.window.findChild<QComboBox *>("bytecodeMethod");
+    QVERIFY(listing && method);
+    QVERIFY(listing->searchText().contains("return n + 1;"));
+    QVERIFY(!listing->currentAddress());
+    // With parser ranges, the first pane keeps the full file while the
+    // other starts on the first section, not a duplicate of the entire file.
+    if (method->count() > 1) {
+      QCOMPARE(method->currentIndex(), 1);
+      QCOMPARE(method->currentText(), QString("increment · L2"));
+      QCOMPARE(CodeTextTestAccess::gutterNumber(*bench.source(), 0), 2);
+      QCOMPARE(CodeTextTestAccess::gutterNumber(*bench.source(), 2), 4);
+      QCOMPARE(listing->bytecodeRow(), 1);
+      QVERIFY(!bench.source()->allText().contains("function zero("));
+      method->setCurrentIndex(0);
+    }
+    QCOMPARE(CodeTextTestAccess::gutterNumber(*bench.source(), 0), 1);
+    const auto *comment = listing->cursorLine();
+    QVERIFY(comment && comment->styled.spanAt(0));
+    QVERIFY(!comment->styled.spanAt(0)->address);
+    QVERIFY(bench.source()->allText().contains("function zero("));
+    QCOMPARE(bench.source()->language(), QString("javascript"));
+    auto *copy = bench.window.findChild<QToolButton *>("bytecodeCopyListing");
+    QVERIFY(copy && copy->isEnabled());
+    // A source-only SDK does not offer syntax ranges.
+    if (method->count() > 1) {
+      QCOMPARE(method->count(), 3);
+      QVERIFY(method->itemText(1) != method->itemText(0));
+      QVERIFY(!method->itemText(2).contains("return"));
+      method->setCurrentIndex(1);
+      QCOMPARE(bench.source()->allText(), QString(body).replace("\r\n", "\n"));
+      QCOMPARE(listing->bytecodeRow(), 1);
+      listing->selectBytecodeRow(2);
+      QCOMPARE(bench.source()->cursorLine(), 1);
+      bench.source()->setCursorLine(2);
+      QCOMPARE(listing->bytecodeRow(), 3);
+      method->setCurrentIndex(2);
+      QCOMPARE(listing->bytecodeRow(), 4);
+      QCOMPARE(CodeTextTestAccess::gutterNumber(*bench.source(), 0), 5);
+      QVERIFY(!bench.source()->allText().contains("increment"));
+      QVERIFY(listing->searchText().contains("increment"));
+    }
+    copy->click();
+    QCOMPARE(QApplication::clipboard()->text(), input);
+    auto *view = bench.window.findChild<BytecodeView *>();
+    QVERIFY(view);
+    QJsonObject location{{"document", "web"},
+                         {"view", "source"},
+                         {"function", 0},
+                         {"offset", 1}};
+    const auto before = method->currentIndex();
+    for (const auto &change : QList<QJsonObject>{{{"document", "cil"}},
+                                                 {{"view", "instructions"}},
+                                                 {{"function", 17}},
+                                                 {{"component", 2}},
+                                                 {{"address", "0x1"}},
+                                                 {{"offset", 5}},
+                                                 {{"offset", -1}}}) {
+      auto bad = location;
+      bad.insert(change.begin().key(), change.begin().value());
+      QVERIFY(!view->locate(bad).result());
+      QCOMPARE(method->currentIndex(), before);
+    }
+    QVERIFY(view->locate(location).result());
+    QCOMPARE(method->currentIndex(), 0);
+    QCOMPARE(bench.source()->cursorLine(), 1);
+    QCOMPARE(listing->bytecodeRow(), 1);
+    if (method->count() > 1)
+      method->setCurrentIndex(1);
+    bench.capture("web-document");
+    bench.checkLocalizedDocument("web-document");
+  }
+
+  void dropManagedAndWasmInPlace() {
+    Workbench bench;
+    const auto wasm =
+        bench.write("calculator.bin", neverd::gui::test::calculatorWasm());
+    QSignalSpy errors(&bench.session, &Session::openFailed);
+    QVERIFY(dropFile(&bench.window, wasm));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source() || !errors.empty(), 10000);
+    QVERIFY(bench.source() && !QApplication::activeModalWidget());
+    auto *listing = bench.listing();
+    auto *method = bench.window.findChild<QComboBox *>("bytecodeMethod");
+    QVERIFY(listing && method);
+    QCOMPARE(method->count(), 2);
+    QVERIFY(listing->searchText().contains("i32.add"));
+    QVERIFY(bench.source()->allText().contains("int32_t add("));
+    QVERIFY(!listing->currentAddress());
+    method->setCurrentIndex(1);
+    QVERIFY(listing->searchText().contains("i32.sub"));
+    QVERIFY(bench.source()->allText().contains("int32_t sub("));
+    auto *view = bench.window.findChild<BytecodeView *>();
+    QVERIFY(view);
+    const QJsonObject location{{"document", "wasm"},
+                               {"view", "instructions"},
+                               {"function", 1},
+                               {"offset", 2}};
+    QVERIFY(view->locate(location).result());
+    QCOMPARE(method->currentIndex(), 0);
+    QCOMPARE(listing->bytecodeRow(), 2);
+    const auto cursor = view->context()["document_selection"].toObject();
+    QCOMPARE(cursor["view"].toString(), QString("instructions"));
+    QCOMPARE(cursor["function"].toInt(), 1);
+    QCOMPARE(cursor["offset"].toInt(), 2);
+    bench.capture("wasm-document");
+    bench.checkLocalizedDocument("wasm-document");
+
+    const auto dll = QStringLiteral(TEST_MANIFESTS "/Inputs/cil/Methods.dll");
+    QVERIFY(dropFile(bench.source()->viewport(), dll));
+    QTRY_VERIFY_WITH_TIMEOUT(method->count() > 2 || !errors.empty(), 10000);
+    QVERIFY(errors.empty() && !QApplication::activeModalWidget());
+    const int index = method->findText("L::Add", Qt::MatchStartsWith);
+    QVERIFY(index >= 0);
+    method->setCurrentIndex(index);
+    QVERIFY(listing->searchText().contains("ldarg.0"));
+    QVERIFY(!listing->currentAddress());
+    QVERIFY(bench.source() &&
+            bench.source()->allText().contains("int32_t L__Add("));
+    QVERIFY(!view->locate(location).result());
+    auto add = view->context()["document_selection"].toObject();
+    add.insert("document", "cil");
+    add.insert("view", "instructions");
+    add.insert("offset", 2);
+    QVERIFY(view->locate(add).result());
+    QCOMPARE(listing->bytecodeRow(), 2);
+    bench.capture("cil-document");
+    bench.checkLocalizedDocument("cil-document");
+    const int guarded = method->findText("L::Guarded", Qt::MatchStartsWith);
+    QVERIFY(guarded >= 0);
+    method->setCurrentIndex(guarded);
+    QVERIFY(!listing->searchText().isEmpty());
+    QVERIFY(!bench.source());
+  }
+
   void pythonSignatures() {
     using namespace neverd::python;
     for (const auto &release : Releases) {
@@ -300,10 +457,18 @@ private slots:
 
   void signaturesDoNotClaimNativeOrUnrelatedInputs() {
     Workbench bench;
-    const auto check = [&](const QString &name, const QByteArray &data) {
+    const auto check = [&](const QString &name, const QByteArray &data,
+                           BytecodeKind expected = BytecodeKind::None,
+                           const QString &label = {}) {
       const auto path = bench.write(name, data);
       QVERIFY(!path.isEmpty());
-      QCOMPARE(inputFormat(path).Bytecode, BytecodeKind::None);
+      const auto format = inputFormat(path);
+      QCOMPARE(format.Bytecode, expected);
+      if (!label.isEmpty())
+        QCOMPARE(format.Label, label);
+      const auto suffix = QFileInfo(name).suffix().toLower().toStdString();
+      QCOMPARE(neverd::script::identifyFile(data.toStdString(), suffix),
+               expected);
     };
     check("universal.bin", QByteArray::fromHex("cafebabe0000000201000007"));
     check("data.zip", QByteArray::fromHex("504b0304"));
@@ -312,6 +477,97 @@ private slots:
     check("native.lua", QByteArray::fromHex("4d5a9000"));
     check("data.bin", QByteArray::fromHex("ffff0d0a12345678"));
     check("regular.bin", QByteArray("return 1"));
+    const auto wasm = QByteArray::fromHex("0061736d01000000");
+    check("renamed.py", wasm, BytecodeKind::Wasm, "WASM");
+    check("bad.js", QByteArray::fromHex("0061736d02000000"), BytecodeKind::None,
+          "WASM");
+    check("stub.wasm", wasm.left(4));
+    check("plain.wasm", "not a module");
+    check("saved.nddb", wasm, BytecodeKind::None, "NDDB");
+    QByteArray project(72, '\0');
+    project.replace(0, 15, "SQLite format 3");
+    project.replace(68, 4, "NDDB");
+    check("saved.js", project, BytecodeKind::None, "NDDB");
+    check("native.jar", QByteArray::fromHex("6465780a30333500"));
+    check("universal.class", QByteArray::fromHex("cafebabe00000002"));
+    check("renamed.lua", QByteArray::fromHex("cafebabe0000002d"),
+          BytecodeKind::Java);
+    check("mixed.JAR", QByteArray::fromHex("504b0304"), BytecodeKind::Java);
+    check("source.LUA", "return 1", BytecodeKind::Lua);
+    check("source.PY", "pass", BytecodeKind::Python);
+    check("source.java", "class A {}", BytecodeKind::Java);
+    for (auto suffix : {"js", "MJS", "cjs", "jsx", "tsx", "html", "htm", "css"})
+      check(QStringLiteral("text.") + suffix, "// café\n", BytecodeKind::Web,
+            "WEB");
+    check("data.json", "{}");
+    check("video.ts", "const i = 0");
+    check("native.css", QByteArray::fromHex("7f454c4602010100"),
+          BytecodeKind::None, "ELF");
+    check("native.html", "MZtext", BytecodeKind::None, "PE");
+    check("archive.js", QByteArray::fromHex("504b0304"));
+    check("binary.cjs", QByteArray("const n=0;\0more", 15));
+    check("binary.jsx", QByteArray::fromHex("fffe4100"));
+    const auto cookie = QByteArray::fromHex("4d45490c0b0a0b0e");
+    for (int size : {24, 88}) {
+      const auto trailer = cookie + QByteArray(size - cookie.size(), '\0');
+      check("archive.pkg", "payload" + trailer, BytecodeKind::Python);
+      check("native.pkg", "MZ" + trailer);
+      check("unrelated.pkg", trailer + "x");
+    }
+
+    QFile assembly(QStringLiteral(TEST_MANIFESTS "/Inputs/cil/Methods.dll"));
+    QVERIFY(assembly.open(QIODevice::ReadOnly));
+    const auto cli = assembly.readAll();
+    // This PE32 fixture has its CLR directory at 0x168 and the .text
+    // section maps RVA 0x2008 to the CLI header at file offset 0x208.
+    QVERIFY(cli.size() >= 0x250);
+    check("renamed.bin", cli, BytecodeKind::Cil, "CIL");
+    check("renamed.js", cli, BytecodeKind::Cil, "CIL");
+    // Shift its directory and section tables to the PE32+ offsets, within
+    // the existing header padding, without moving the section data.
+    auto plus = cli;
+    plus.replace(0x108, 0xf8, cli.mid(0xf8, 0xf8));
+    plus.replace(0x84, 2, QByteArray::fromHex("6486"));
+    plus[0x94] = char(0xf0);
+    plus[0x99] = 2;
+    plus[0x104] = 16;
+    check("renamed.exe", plus, BytecodeKind::Cil, "CIL");
+    for (auto offset : {0x3c, 0x80, 0x94, 0x98, 0xf4, 0x168, 0x16c, 0x208}) {
+      auto damaged = cli;
+      damaged.replace(offset, 4, QByteArray(4, '\0'));
+      check("native.dll", damaged, BytecodeKind::None, "PE");
+    }
+    check("short.exe", cli.left(0x210), BytecodeKind::None, "PE");
+    // Quick Start should not walk sections or load the whole image merely
+    // to draw the badge of an ordinary PE. Count reads beyond the signature.
+    const auto bounded = [](const QByteArray &image, BytecodeKind expected,
+                            int maxReads, std::size_t maxBytes) {
+      const std::string_view bytes(image.constData(), image.size());
+      int reads = 0;
+      std::size_t requested = 0;
+      bool outside = false;
+      const auto input = neverd::script::probe(
+          bytes.substr(0, 8), "dll", bytes.size(),
+          [&](auto offset, char *out, std::size_t count) {
+            ++reads;
+            requested += count;
+            if (offset > bytes.size() || count > bytes.size() - offset) {
+              outside = true;
+              return false;
+            }
+            return bytes.copy(out, count, offset) == count;
+          });
+      QCOMPARE(input.Reader, expected);
+      QVERIFY(!outside);
+      QVERIFY(reads <= maxReads);
+      QVERIFY(requested <= maxBytes);
+    };
+    bounded(cli, BytecodeKind::Cil, 4, 452);
+    auto native = cli;
+    native.replace(0x168, 8, QByteArray(8, '\0'));
+    bounded(native, BytecodeKind::None, 2, 260);
+    native.replace(0x3c, 4, QByteArray(4, char(0xff)));
+    bounded(native, BytecodeKind::None, 1, 4);
   }
 
   void quickStartAndLineNavigation() {
@@ -403,6 +659,10 @@ private slots:
     QVERIFY(box && box->isVisible());
     QCOMPARE(box->currentText(), QString("entry"));
     const QString first = bench.source()->allText();
+    auto *view = bench.window.findChild<BytecodeView *>();
+    QVERIFY(view);
+    auto entry = view->context()["document_selection"].toObject();
+    entry.insert("document", "python");
     const int child = box->findText("owned.child");
     QVERIFY(child >= 0);
     box->setCurrentIndex(child);
@@ -410,9 +670,51 @@ private slots:
         bench.source() && bench.source()->allText().contains("conditional"),
         10000);
     QVERIFY(bench.listing()->searchText().contains("LOAD_CONST"));
-    box->setCurrentIndex(box->findText("entry"));
+    auto other = view->context()["document_selection"].toObject();
+    other.insert("document", "python");
+    QVERIFY(entry["component"] != other["component"]);
+    auto *filter = bench.window.findChild<QLineEdit *>("bytecodeFilter");
+    QVERIFY(filter);
+    filter->setText("mismatch");
+    QVERIFY(view->locate(entry).result());
+    QVERIFY(filter->text().isEmpty());
+    QCOMPARE(box->currentText(), QString("entry"));
     QVERIFY(bench.source());
     QCOMPARE(bench.source()->allText(), first);
+    // A non-initial member is re-read. Its existence isn't proof that a
+    // requested row exists. Wait for verification before acknowledging it.
+    QLocalSocket peer;
+    peer.connectToServer(bench.window.instanceServer().serverName());
+    QTRY_COMPARE(peer.state(), QLocalSocket::ConnectedState);
+    peer.write("{\"cmd\":\"get_info\"}\n");
+    QTRY_VERIFY(peer.canReadLine());
+    auto request =
+        QJsonDocument::fromJson(peer.readLine()).object()["reader"].toObject();
+    QVERIFY(!request.isEmpty());
+    request["cmd"] = "handoff";
+    request["kind"] = "document";
+    auto outside = other;
+    outside["offset"] = 99999;
+    request["position"] = outside;
+    peer.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+    QTRY_VERIFY_WITH_TIMEOUT(peer.canReadLine(), 10000);
+    QCOMPARE(
+        QJsonDocument::fromJson(peer.readLine()).object()["status"].toString(),
+        QString("rejected"));
+    QCOMPARE(box->currentText(), QString("entry"));
+    QCOMPARE(bench.source()->allText(), first);
+
+    request["position"] = other;
+    peer.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+    QTRY_VERIFY_WITH_TIMEOUT(peer.canReadLine(), 10000);
+    QCOMPARE(
+        QJsonDocument::fromJson(peer.readLine()).object()["status"].toString(),
+        QString("revealed"));
+    QCOMPARE(box->currentIndex(), child);
+    QVERIFY(bench.source()->allText().contains("conditional"));
+    other["component"] = 123456;
+    QVERIFY(!view->locate(other).result());
+    QCOMPARE(box->currentIndex(), child);
   }
 
   void nativeAndScriptAreIndependent() {
@@ -437,6 +739,73 @@ private slots:
     QVERIFY(!bench.source());
     QVERIFY(bench.window.findChild<QTreeView *>("functionsList")->isVisible());
     QVERIFY(!bench.window.findChild<QTreeView *>("bytecodeList")->isVisible());
+  }
+
+  void restartKeepsDocument_data() {
+    QTest::addColumn<bool>("nativeFirst");
+    QTest::newRow("after a native project") << true;
+    QTest::newRow("document only") << false;
+  }
+
+  void restartKeepsDocument() {
+    QFETCH(bool, nativeFirst);
+    Workbench bench;
+    if (nativeFirst) {
+      const auto native = bench.write(
+          "owned.so", fixture("python/fixtures/artifacts", "owned.so"));
+      bench.window.openFile(native);
+      QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), 15000);
+    }
+    const auto path =
+        bench.write("Sample.class", fixture("jvm/fixtures/classes", "java-17"));
+    bench.window.openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source() && bench.session.connected() &&
+                                 bench.source()->language() == "java",
+                             15000);
+    auto *listing = bench.listing();
+    QVERIFY(listing && listing->displaysBytecode());
+    listing->selectBytecodeRow(1);
+    const auto text = bench.source()->allText();
+    const auto recent = QSettings().value(settings::RecentFiles);
+    const auto title = bench.window.windowTitle();
+    QVERIFY(title.contains(path));
+    QSignalSpy opened(&bench.session, &Session::opened);
+    auto *restart = bench.action(ActionId::OptionsRestartWorker);
+    QVERIFY(restart->isEnabled());
+    restart->trigger();
+    QVERIFY(!bench.session.connected());
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.connected() && !bench.session.opening(), 15000);
+    QCOMPARE(opened.size(), 0);
+    QVERIFY(!bench.session.loaded());
+    QVERIFY(bench.source());
+    QCOMPARE(bench.source()->allText(), text);
+    QVERIFY(listing->displaysBytecode());
+    QCOMPARE(listing->bytecodeRow(), 1);
+    QCOMPARE(bench.window.windowTitle(), title);
+    QCOMPARE(QSettings().value(settings::RecentFiles), recent);
+    QVERIFY(bench.action(ActionId::FileClose)->isEnabled());
+  }
+
+  void restartReopensOnlyAnActiveNativeProject() {
+    Workbench bench;
+    const auto native = bench.write(
+        "owned.so", fixture("python/fixtures/artifacts", "owned.so"));
+    bench.window.openFile(native);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), 15000);
+    QSignalSpy opened(&bench.session, &Session::opened);
+    auto *restart = bench.action(ActionId::OptionsRestartWorker);
+    restart->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, 15000);
+    QCOMPARE(bench.session.projectPath(), native);
+    bench.action(ActionId::FileClose)->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !bench.session.loaded() && bench.session.connected(), 15000);
+    restart->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.connected() && !bench.session.opening(), 15000);
+    QCOMPARE(opened.size(), 1);
+    QVERIFY(!bench.session.loaded());
   }
 
   void immediateMemberChangeAfterNativeFile() {
@@ -786,6 +1155,60 @@ private slots:
     QCOMPARE(method->count(), 8);
   }
 
+  void copyFeedbackBelongsToTheCurrentPaneAndBody() {
+    Workbench bench;
+    const auto file =
+        bench.write("Sample.class", fixture("jvm/fixtures/classes", "java-17"));
+    bench.window.openFile(file);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    auto *listing =
+        bench.window.findChild<QToolButton *>("bytecodeCopyListing");
+    auto *source = bench.window.findChild<QToolButton *>("bytecodeCopySource");
+    auto *save = bench.window.findChild<QToolButton *>("bytecodeSaveSource");
+    auto *method = bench.window.findChild<QComboBox *>("bytecodeMethod");
+    QVERIFY(listing && source && save && method);
+    for (auto *tool : {listing, source, save}) {
+      QVERIFY(tool->isVisible() && tool->isEnabled());
+      QVERIFY(tool->focusPolicy() & Qt::TabFocus);
+      QVERIFY(tool->width() >= 28 && tool->height() >= 28);
+      QCOMPARE(tool->size(), listing->size());
+      QCOMPARE(tool->toolTip(), tool->accessibleName());
+    }
+    const auto glyph = [](QToolButton *tool) {
+      return tool->icon().pixmap(QSize(16, 16), 1.0).toImage();
+    };
+    const auto idle = glyph(listing);
+    QCOMPARE(glyph(source), idle);
+    QVERIFY(idle != glyph(save));
+    const auto position = method->geometry();
+    QTest::mouseMove(listing, listing->rect().center());
+    bench.capture("copy-hover");
+    QTest::mouseClick(listing, Qt::LeftButton);
+    QCOMPARE(QApplication::clipboard()->text(), bench.listing()->searchText());
+    const auto done = glyph(listing);
+    QVERIFY(idle != done);
+    QCOMPARE(glyph(source), idle);
+    QVERIFY(!listing->accessibleDescription().isEmpty());
+    QTest::mouseMove(bench.source()->viewport(), QPoint(12, 12));
+    bench.capture("copy-listing");
+    source->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(source, Qt::Key_Space);
+    QCOMPARE(QApplication::clipboard()->text().trimmed(),
+             bench.source()->allText().trimmed());
+    QCOMPARE(glyph(source), done);
+    QCOMPARE(glyph(listing), idle);
+    QVERIFY(listing->accessibleDescription().isEmpty());
+    bench.capture("copy-source");
+    QCOMPARE(method->geometry(), position);
+    QTRY_COMPARE_WITH_TIMEOUT(glyph(source), idle, 3000);
+    QCOMPARE(source->toolTip(), source->accessibleName());
+    source->click();
+    QCOMPARE(glyph(source), done);
+    method->setCurrentIndex((method->currentIndex() + 1) % method->count());
+    QCOMPARE(glyph(source), idle);
+    QVERIFY(source->accessibleDescription().isEmpty());
+  }
+
   void changedPackageDoesNotMixComponents() {
     Workbench bench;
     const auto path = bench.write(
@@ -893,6 +1316,65 @@ private slots:
         bench.source() && bench.source()->status().contains("Java 21"), 10000);
   }
 
+  void startupDocumentSupersedesPendingPrompt_data() {
+    QTest::addColumn<bool>("askLoader");
+    QTest::newRow("native debug information") << false;
+    QTest::newRow("ask loader") << true;
+  }
+
+  void startupDocumentSupersedesPendingPrompt() {
+    QFETCH(bool, askLoader);
+    Workbench bench(false);
+    const auto first =
+        askLoader ? bench.write("first.lua", "return 1\n")
+                  : bench.write("owned.so", fixture("python/fixtures/artifacts",
+                                                    "owned.so"));
+    const auto last = bench.write("last.py", "print(42)\n");
+    QVERIFY(!first.isEmpty() && !last.isEmpty());
+    // Neither deferred startup prompt should overwrite the user's newer open
+    // when the first worker handshake arrives.
+    QVERIFY(bench.session.starting());
+    if (askLoader)
+      bench.window.askHowToLoad(first);
+    else
+      bench.window.openFile(first);
+    bench.window.openFile(last);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded() || bench.source(), 15000);
+    QVERIFY(!bench.session.loaded());
+    QVERIFY(bench.source());
+    QCOMPARE(bench.source()->language(), QStringLiteral("python"));
+    QVERIFY(bench.window.windowTitle().contains(last));
+    const auto recent = QSettings().value(settings::RecentFiles).toStringList();
+    QCOMPARE(recent.first(), last);
+    QVERIFY(!recent.contains(first));
+  }
+
+  void recentDocumentReplacedByDirectory() {
+    Workbench bench;
+    const auto path = bench.write("page.js", "const value = 1;\n");
+    bench.window.openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.source(), 10000);
+    bench.action(ActionId::FileClose)->trigger();
+    QVERIFY(QFile::remove(path));
+    QVERIFY(QDir().mkdir(path));
+    int requests = 0;
+    QuickStartDialog start([&](QWidget *) {
+      ++requests;
+      return QString();
+    });
+    start.show();
+    auto *list = start.findChild<QListWidget *>("quickStartRecent");
+    auto *choose = start.findChild<QToolButton *>("quickStartChooseFile");
+    QVERIFY(list && choose && list->currentItem());
+    QCOMPARE(list->currentItem()->text(), QStringLiteral("page.js"));
+    QVERIFY(choose->isVisible());
+    QTest::keyClick(list, Qt::Key_Return);
+    QCOMPARE(requests, 1);
+    QVERIFY(start.isVisible());
+    QCOMPARE(start.start(), QuickStartDialog::Start::None);
+    QCOMPARE(list->currentRow(), 0);
+  }
+
   void newestOpenWins() {
     Workbench bench;
     QString first = bench.write("one.py", "print('not this')\n");
@@ -997,6 +1479,20 @@ private slots:
     QVERIFY(bench.source()->viewport()->width() > 100);
     QVERIFY(bench.listing()->viewport()->width() > 100);
     QCOMPARE(box->count(), 14);
+    for (const auto *key :
+         {"bytecodeCopyListing", "bytecodeCopySource", "bytecodeSaveSource"}) {
+      auto *button = bench.window.findChild<QToolButton *>(key);
+      QVERIFY(button && button->isVisible());
+      const auto glyph = button->icon().pixmap(QSize(16, 16), 1.0).toImage();
+      const auto ink = style.chrome("IconInline");
+      QVERIFY(ink.isValid());
+      int pixels = 0;
+      for (int y = 0; y < glyph.height(); ++y)
+        for (int x = 0; x < glyph.width(); ++x)
+          if (glyph.pixelColor(x, y) == ink)
+            ++pixels;
+      QVERIFY(pixels >= 8);
+    }
     const auto top = [&](QWidget *view) {
       return view->mapTo(&bench.window, QPoint()).y();
     };

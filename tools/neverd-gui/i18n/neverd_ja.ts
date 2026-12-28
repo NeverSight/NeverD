@@ -95,8 +95,8 @@
         <translation>開く(&amp;O)...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>解析するバイナリを開きます</translation>
+        <source>Open a file for analysis</source>
+        <translation>解析するファイルを開きます</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>閉じる(&amp;C)</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>現在のバイナリを閉じます</translation>
+        <source>Close the current file</source>
+        <translation>現在のファイルを閉じます</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -5781,6 +5781,10 @@ Double-click to go to the declaration.</source>
         <translation> · オフセット %1</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>%1 行目</translation>
+    </message>
+    <message>
         <source> · Original line %1</source>
         <translation> · 元の行番号 %1</translation>
     </message>
@@ -6327,8 +6331,8 @@ Signed: %4</source>
         <translation>保存されたデスクトップがありません</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>バイナリまたはデータベースを開く</translation>
+        <source>Open file or database</source>
+        <translation>ファイルまたはデータベースを開く</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7736,8 +7740,8 @@ Target %1</source>
         <translation>新規(&amp;N)</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>新しいファイルを逆アセンブルします</translation>
+        <source>Analyze a new file</source>
+        <translation>新しいファイルを解析します</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -16545,6 +16549,10 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
 <context>
     <name>neverd::gui::BytecodeView</name>
     <message>
+        <source>Copied</source>
+        <translation>コピーしました</translation>
+    </message>
+    <message>
         <source>Component</source>
         <translation>コンポーネント</translation>
     </message>
@@ -16623,6 +16631,10 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
     <message>
         <source>Choose a different file to keep the input unchanged.</source>
         <translation>入力ファイルを上書きしないよう、別のファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Copy original source</source>
+        <translation>元のソースをコピー</translation>
     </message>
     <message>
         <source>Copy disassembly</source>

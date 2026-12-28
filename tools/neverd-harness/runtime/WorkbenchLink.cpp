@@ -31,7 +31,9 @@ using gui::InstanceServer;
 namespace {
 std::optional<gui::LinkView> verifiedView(const QJsonObject &record,
                                           const QJsonObject &location) {
-  if (!record["complete"].toBool() || !record["successful"].toBool() ||
+  if (record["tool"] == "read_script_code" ||
+      record["tool"] == "list_script_code" || location.contains("document") ||
+      !record["complete"].toBool() || !record["successful"].toBool() ||
       record["revision"].toString().isEmpty() ||
       record["revision"] != location["revision"])
     return std::nullopt;
@@ -42,7 +44,7 @@ std::optional<gui::LinkView> verifiedView(const QJsonObject &record,
   return std::nullopt;
 }
 
-QJsonArray peers(const QString &hash, qint64 launched) {
+QJsonArray peers(const QString &hash, qint64 launched, bool document) {
   QStringList endpoints;
   for (const auto &instance : InstanceServer::discover())
     if (!launched || instance.pid == launched)
@@ -54,8 +56,17 @@ QJsonArray peers(const QString &hash, qint64 launched) {
     if (!replies[i])
       continue;
     auto info = *replies[i];
-    if (info["loaded"].toBool() && info["sha256"] == hash &&
-        !info["generation"].toString().isEmpty() &&
+    if (document) {
+      auto reader = info["reader"].toObject();
+      if (reader["document"].toString().isEmpty())
+        continue;
+      reader["pid"] = info["pid"];
+      reader["handoff"] = info["handoff"];
+      info = reader;
+    } else if (!info["loaded"].toBool()) {
+      continue;
+    }
+    if (info["sha256"] == hash && !info["generation"].toString().isEmpty() &&
         !info["revision"].toString().isEmpty()) {
       info["server"] = endpoints[i];
       result.append(info);
@@ -103,6 +114,60 @@ bool verifiedLocation(const QJsonObject &record, QString *uri) {
   return true;
 }
 
+namespace {
+QJsonObject verifiedDocument(const QJsonObject &record, const QJsonObject &page,
+                             const QJsonObject &location) {
+  // The original request, resolved row and saved reader page must agree.
+  // Do not infer targets from source text, user-supplied names or a URI.
+  const auto request = record["arguments"].toObject();
+  if (record["tool"] != "read_script_code" || record.contains("location") ||
+      !record["issue"].toString().isEmpty() ||
+      !ProjectStore::validHash(record["sha256"]) ||
+      !record["complete"].toBool() || !record["successful"].toBool() ||
+      !record["address"].toString().isEmpty() || location.contains("address") ||
+      record["revision"].toString().isEmpty() ||
+      page["revision"] != record["revision"] ||
+      location["revision"] != record["revision"] ||
+      page["language"].toString().isEmpty() ||
+      location["document"] != page["language"] ||
+      (page["view"] != "source" && page["view"] != "instructions") ||
+      page["offset"].toInt(-1) < 0 || page["function"].toInt(-1) < 0 ||
+      page["offset"].toInt() >= page["total_lines"].toInt(-1) ||
+      page["offset"].toInt() != request["offset"].toInt(0) ||
+      (page.contains("component") && page["component"].toInt(-1) < 0))
+    return {};
+  QJsonObject target{{"document", page["language"]}};
+  for (const auto *field : {"component", "function", "view", "offset"}) {
+    if (location[field] != page[field] ||
+        (request.contains(field) && request[field] != page[field]))
+      return {};
+    if (page.contains(field))
+      target.insert(field, page[field]);
+  }
+  return target;
+}
+
+} // namespace
+
+QJsonObject attachedDocument(const QJsonObject &record,
+                             const QJsonObject &page) {
+  if (!record["attachedSession"].toBool())
+    return {};
+  return verifiedDocument(record, page, record["attachedLocation"].toObject());
+}
+
+QJsonObject desktopDocument(const QJsonObject &record) {
+  if (record["attachedSession"].toBool() ||
+      !record.contains("documentLocation") ||
+      record["offset"].toInteger(-1) != 0)
+    return {};
+  const auto text = record["text"].toString();
+  const auto header =
+      QJsonDocument::fromJson(text.section('\n', 0, 0).toUtf8()).object();
+  return verifiedDocument(record, header,
+                          record["documentLocation"].toObject());
+}
+
 QJsonObject attachedLocation(const QJsonObject &record) {
   const auto location = record["attachedLocation"].toObject();
   if (!verifiedView(record, location) ||
@@ -129,7 +194,8 @@ void find(QObject *owner, const AnalysisObject &object,
     if (present &&
         ProjectStore::fingerprint(object.Path).Sha256 != object.Sha256)
       return {{}, "mismatch"};
-    const auto matches = peers(object.Sha256, 0);
+    const bool document = operation == "document";
+    const auto matches = peers(object.Sha256, 0, document);
     if (!matches.isEmpty() || launcher.isEmpty() || !present)
       return {capable(matches, operation), {}};
     // Never dispatch an unqualified link on startup. Bind to the exact
@@ -141,7 +207,7 @@ void find(QObject *owner, const AnalysisObject &object,
       return {};
     QDeadlineTimer deadline(timeoutSeconds * 1000);
     do {
-      const auto opened = peers(object.Sha256, pid);
+      const auto opened = peers(object.Sha256, pid, document);
       if (!opened.isEmpty())
         return {capable(opened, operation), {}};
       QThread::msleep(kClientStatusPollMs);

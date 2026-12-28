@@ -27,6 +27,9 @@ public:
   Q_INVOKABLE bool start();
   Q_INVOKABLE void stop();
   void setSelection(const QJsonObject &selection);
+  /// Private workbench document binding, before start(). Its only query is
+  /// identity. Source and instructions come from the verified local reader.
+  void setDocument(const QJsonObject &context);
   void setWorkerCapabilities(const QSet<QString> &capabilities) {
     workerCapabilities_ = capabilities;
   }
@@ -59,7 +62,7 @@ private:
   QLocalServer server_;
   QHash<QLocalSocket *, Client> clients_;
   QHash<QString, Route> routes_;
-  QJsonObject selection_;
+  QJsonObject selection_, documentMetadata_;
   QSet<QString> workerCapabilities_;
   std::unique_ptr<QTemporaryDir> directory_;
   QString credentialFile_;

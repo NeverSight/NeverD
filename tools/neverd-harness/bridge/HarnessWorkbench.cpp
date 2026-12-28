@@ -10,6 +10,7 @@
 
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <algorithm>
 #include <initializer_list>
 #include <utility>
@@ -788,7 +789,37 @@ bool HarnessWorkbench::submit(const QString &text, const QJsonObject &context,
   const auto function = context.value("function_address").toString();
   const auto address = context.value("address").toString();
   const auto selection = context.value("selection_text").toString();
-  if (!function.isEmpty() || !address.isEmpty() || !selection.isEmpty()) {
+  if (Binding.contains("document")) {
+    if (context.value("document") != Binding.value("document") ||
+        context.value("sha256") != Binding.value("sha256")) {
+      fail(Text::tr(
+          "The question or its captured analysis context is unavailable."));
+      return false;
+    }
+    // Position and selection are optional. Never send the workbench path,
+    // the attachment credential or a native address for a VM program.
+    const auto selected = context.value("document_selection").toObject();
+    if (!selected.isEmpty()) {
+      QJsonObject position;
+      for (const auto *field :
+           {"component", "function", "offset", "pc", "original_line"})
+        if (selected[field].toInteger(-1) >= 0)
+          position.insert(field, selected[field]);
+      for (const auto *field : {"component_name", "name"})
+        if (selected[field].isString())
+          position.insert(field, selected[field]);
+      const auto view = selected["view"];
+      if (view == "source" || view == "instructions")
+        position.insert("view", view);
+      QJsonObject excerpt{{"document", Binding.value("document")},
+                          {"position", position}};
+      if (!selection.isEmpty())
+        excerpt.insert("selection", selection);
+      captured = QString::fromUtf8(
+          QJsonDocument(excerpt).toJson(QJsonDocument::Compact));
+    }
+  } else if (!function.isEmpty() || !address.isEmpty() ||
+             !selection.isEmpty()) {
     captured = QStringLiteral("Function: %1\nAddress: %2\nRevision: %3\n%4")
                    .arg(function, address, context.value("revision").toString(),
                         selection);

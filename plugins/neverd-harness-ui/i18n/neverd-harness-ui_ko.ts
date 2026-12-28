@@ -338,6 +338,10 @@
         <translation>끌어서 이동 · 두 번 클릭하여 원래 위치로 되돌리기</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>이 코드에 대해 질문…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>이 함수에 대해 질문…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>%1 키를 눌러도 대화를 열 수 있습니다. 버튼을 다시 표시하려면 플러그인 → NeverD Harness → '에이전트에게 질문' 버튼 표시를 선택하세요.</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>분석에 대해 질문하려면 바이너리를 여세요.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>분석에 대해 질문하려면 파일을 여세요.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness는 워크벤치를 통해 이 분석을 읽고, 열어 볼 수 있는 증거와 함께 답합니다. 변경 사항은 제안만 하며 직접 적용하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>앞뒤 맥락을 고려해 이 코드를 설명해 주세요</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>어떤 입력과 출력을 확인할 수 있나요?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>관련 코드 줄을 보여 주고 제어 흐름을 설명해 주세요</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

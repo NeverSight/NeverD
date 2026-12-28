@@ -202,9 +202,19 @@ def python(executable, root, clients):
     names = {entry["name"] for entry in listed["tools"]}
     assert {"read_python_code", "list_python_code"} <= names, listed
     assert not {"read_wasm_source", "list_wasm_module"} & names, listed
-    assert listed["readers"] == ["list_python_code", "read_python_code"], listed
+    assert listed["document"] == "python" and "load_error" not in listed, listed
+    assert listed["readers"] == ["list_python_code", "read_python_code",
+                                 "list_script_code", "read_script_code"], listed
+    assert set(listed["readers"]) <= names
     metadata = json.loads(tool(client, "project_metadata"))
     assert metadata["format"] == "Python bytecode", metadata
+    assert metadata["readers"] == listed["readers"]
+    assert metadata["document"] == "python" and "load_error" not in metadata
+    # This older mock recovery report lacks input_sha256. Keep its legacy
+    # reader usable, but never turn an unverified report into a citation.
+    unchecked = ok(client, "analysis_tool_call",
+                   {"name": "read_script_code", "arguments": {"function": 0}})
+    assert unchecked.get("isError") and "unavailable" in unchecked["content"][0]["text"], unchecked
     listing = json.loads(tool(client, "list_python_code"))
     assert listing["columns"] == ["id", "name", "first_line", "status", "instructions"], listing
     assert listing["rows"] == [["0", "<module>", 1, "reconstructed_source", 0],

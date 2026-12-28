@@ -10,6 +10,7 @@
 
 #include "BytecodeView.h"
 
+#include "../ResourceLimits.h"
 #include "BidiText.h"
 #include "BytecodeReader.h"
 #include "ChooserView.h"
@@ -24,6 +25,7 @@
 #include "Session.h"
 #include "ShrinkableRow.h"
 #include "SingleLineText.h"
+#include "WorkbenchStyle.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -34,6 +36,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPromise>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
@@ -43,14 +46,15 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <memory>
 
 namespace neverd::gui {
 namespace {
 QToolButton *command(QWidget *parent, const QString &name) {
-  auto *button = new QToolButton(parent);
-  button->setAutoRaise(true);
+  auto *button = makeRowTool(parent, icon(name));
   button->setIconSize(QSize(16, 16));
-  button->setIcon(icon(name));
+  // Leave the caret in the document on a mouse click.
+  button->setFocusPolicy(Qt::TabFocus);
   button->setCursor(Qt::PointingHandCursor);
   return button;
 }
@@ -154,7 +158,7 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
   instructionCount_->setProperty("statusLine", true);
   instructionCount_->setMinimumWidth(0);
   instructions->addWidget(instructionCount_);
-  copyListing_ = command(listingBar_, QStringLiteral("copy"));
+  copyListing_ = command(listingBar_, QStringLiteral("copy_text"));
   copyListing_->setObjectName(QStringLiteral("bytecodeCopyListing"));
   instructions->addWidget(copyListing_);
   assembly.addDocumentBar(listingBar_);
@@ -165,15 +169,19 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
   prepareSelector(method_, QStringLiteral("bytecodeMethod"));
   method_->setModel(model_);
   bar->addWidget(method_, 1);
-  copy_ = command(bar_, QStringLiteral("copy"));
-  save_ = command(bar_, QStringLiteral("save"));
+  copy_ = command(bar_, QStringLiteral("copy_text"));
+  copy_->setObjectName(QStringLiteral("bytecodeCopySource"));
+  save_ = command(bar_, QStringLiteral("save_text"));
+  save_->setObjectName(QStringLiteral("bytecodeSaveSource"));
   bar->addWidget(copy_);
   bar->addWidget(save_);
   noSource_ = emptyStateLabel(*code.text(), {}, icon("pseudocode"));
   noInstructions_ = emptyStateLabel(listing_, {}, icon("bytes"));
   retranslate();
+  copyFeedback_.setSingleShot(true);
+  connect(&copyFeedback_, &QTimer::timeout, this, &BytecodeView::resetCopy);
   connect(copyListing_, &QToolButton::clicked, this, [this] {
-    QApplication::clipboard()->setText(listing_.searchText());
+    copyText(copyListing_, webDocument() ? original_ : listing_.searchText());
   });
   connect(&session_, &Session::stateChanged, this,
           &BytecodeView::readMemberWhenReady);
@@ -183,7 +191,7 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
   });
 
   connect(copy_, &QToolButton::clicked, this,
-          [this] { QApplication::clipboard()->setText(source_); });
+          [this] { copyText(copy_, source_); });
   connect(save_, &QToolButton::clicked, this, &BytecodeView::saveSource);
   connect(component_, &QComboBox::currentIndexChanged, this,
           &BytecodeView::selectComponent);
@@ -205,10 +213,44 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
       tree_->setFocus();
     }
   });
+  connect(qApp, &QApplication::focusChanged, this,
+          [this](QWidget *, QWidget *current) {
+            if (!active() || !current)
+              return;
+            const bool left =
+                current == &listing_ || listing_.isAncestorOf(current);
+            if (!left && current != code_.text() &&
+                !code_.isAncestorOf(current) && !isAncestorOf(current))
+              return; // A chat or menu took focus. Keep the last pane.
+            if (listingActive_ != left) {
+              listingActive_ = left;
+              emit positionChanged();
+            }
+          });
   connect(&listing_, &ListingView::cursorChanged, this,
           &BytecodeView::followInstruction);
   connect(code.text(), &CodeText::cursorChanged, this,
           &BytecodeView::followSource);
+}
+
+void BytecodeView::copyText(QToolButton *button, const QString &text) {
+  resetCopy();
+  QApplication::clipboard()->setText(text);
+  copied_ = button;
+  copied_->setIcon(icon(QStringLiteral("copied")));
+  copied_->setToolTip(tr("Copied"));
+  copied_->setAccessibleDescription(copied_->toolTip());
+  copyFeedback_.start(1500);
+}
+
+void BytecodeView::resetCopy() {
+  if (!copied_)
+    return;
+  copyFeedback_.stop();
+  copied_->setIcon(icon(QStringLiteral("copy_text")));
+  copied_->setToolTip(copied_->accessibleName());
+  copied_->setAccessibleDescription({});
+  copied_ = nullptr;
 }
 
 QString BytecodeView::anonymousName(int id) const {
@@ -216,13 +258,15 @@ QString BytecodeView::anonymousName(int id) const {
 }
 
 void BytecodeView::retranslate() {
+  resetCopy();
   filter_->setPlaceholderText(tr("Filter functions"));
   empty_->setText(tr("No matching functions"));
   component_->setAccessibleName(tr("Component"));
   method_->setAccessibleName(tr("Function"));
   memberName_->setAlignment(Qt::AlignVCenter | Qt::AlignAbsolute |
                             (isRightToLeft() ? Qt::AlignRight : Qt::AlignLeft));
-  describe(copyListing_, tr("Copy disassembly"));
+  describe(copyListing_,
+           webDocument() ? tr("Copy original source") : tr("Copy disassembly"));
   describe(copy_, tr("Copy source"));
   describe(save_, tr("Save source as…"));
   if (!active())
@@ -247,6 +291,7 @@ void BytecodeView::retranslate() {
 void BytecodeView::closeDocument() {
   if (!active())
     return;
+  resetCopy();
   path_.clear();
   memberRead_ = MemberRead::Idle;
   listingBar_->hide();
@@ -262,19 +307,30 @@ void BytecodeView::closeDocument() {
   methods_ = {};
   firstInstruction_.clear();
   source_.clear();
+  original_.clear();
+  language_.clear();
   const QSignalBlocker block(method_);
   model_->clear();
 }
 
 void BytecodeView::showDocument(const QString &path,
                                 const QJsonObject &report) {
+  // Selection signals while rebuilding the docks must not expose the new
+  // document under the previous plugin owner's identity.
+  const QScopedValueRollback opening(opening_, true);
   closeDocument();
   path_ = path;
   language_ = report["language"].toString();
+  document_ = report["document"].toString();
+  listingActive_ = false;
   digest_ = report["input_sha256"].toString();
   dialect_ = report["evidence"].toObject()["dialect"].toString(language_);
   const auto rows = report["functions"].toArray();
   initialRoot_ = report["root"].toInt(-1);
+  if (webDocument())
+    original_ = rows.first().toObject()["source"].toString();
+  describe(copyListing_,
+           webDocument() ? tr("Copy original source") : tr("Copy disassembly"));
   int initial = rows.first().toObject()["component"].toInt(-1);
   for (const auto &row : rows) {
     const auto function = row.toObject();
@@ -311,10 +367,157 @@ void BytecodeView::showDocument(const QString &path,
   functions_.setDocumentList(this);
   code_.setDocumentBar(bar_);
   selectComponent();
+  // The root initializes the original listing. Keep that pane intact and
+  // start the source pane on the first parser-proven section, if any.
+  if (webDocument() && method_->count() > 1)
+    method_->setCurrentIndex(1);
 }
 
 QString BytecodeView::selectedFunction() const {
   return tree_->currentIndex().data().toString();
+}
+
+QJsonObject BytecodeView::identity() const {
+  if (opening_ || !active() || digest_.isEmpty() || document_.isEmpty())
+    return {};
+  return {{"document", document_}, {"sha256", digest_}};
+}
+
+QJsonObject BytecodeView::context() const {
+  auto result = identity();
+  if (result.isEmpty())
+    return {};
+  result["input_path"] = path_;
+  const int i = method_->currentIndex();
+  if (i < 0)
+    return result;
+  const bool wholeFile = listingActive_ && webDocument();
+  const auto body = methods_.at(wholeFile ? 0 : i).toObject();
+  const bool instructions = listingActive_ && !webDocument();
+  QJsonObject position{{"function", body["id"]},
+                       {"name", wholeFile ? QFileInfo(path_).fileName()
+                                          : method_->currentText()}};
+  if (body["component"].isDouble()) {
+    position["component"] = body["component"];
+    position["component_name"] = component_->currentText();
+  }
+  if (instructions) {
+    if (const auto *line = listing_.cursorLine()) {
+      position["view"] = "instructions";
+      position["offset"] = listing_.bytecodeRow();
+      position["pc"] = line->row.value("pc");
+    }
+  } else if (body["source"].isString()) {
+    position["view"] = "source";
+    const auto offset =
+        wholeFile ? listing_.bytecodeRow() : code_.text()->cursorLine();
+    position["offset"] = offset;
+    if (webDocument()) {
+      if (body["id"].toInt() != currentRoot_)
+        position["name"] = body["name"];
+      position["original_line"] = body["original_line"].toInt() + offset;
+    }
+  }
+  result["document_selection"] = position;
+  const auto selection =
+      listingActive_ ? listing_.selectedText() : code_.text()->selectedText();
+  if (!selection.isEmpty())
+    result["selection_text"] =
+        selection.left(::neverd::limits::gui::plugin::kMaxSelectionCharacters);
+  return result;
+}
+
+QFuture<bool> BytecodeView::locate(const QJsonObject &position) {
+  if (identity().isEmpty() || memberRead_ != MemberRead::Idle ||
+      position["document"] != document_ || position.contains("address") ||
+      (position["view"] != "source" && position["view"] != "instructions") ||
+      position["function"].toInt(-1) < 0 || position["offset"].toInt(-1) < 0 ||
+      (position.contains("component") && position["component"].toInt(-1) < 0))
+    return QtFuture::makeReadyValueFuture(false);
+  const int id = position["component"].toInt(-1);
+  const int member = component_->findData(id);
+  if (member < 0)
+    return QtFuture::makeReadyValueFuture(false);
+  // A new, even immediately resolvable, destination supersedes a pending one.
+  session_.queries().unsubscribeOwner(this);
+  if (member == component_->currentIndex())
+    return QtFuture::makeReadyValueFuture(
+        reveal(position, member, methods_, currentRoot_));
+  if (initialMembers_.contains(id))
+    return QtFuture::makeReadyValueFuture(
+        reveal(position, member, initialMembers_.value(id), initialRoot_));
+
+  // Don't change the visible member until its digest and the requested row
+  // have been verified. A later member choice or close cancels this read.
+  const auto kind =
+      language_ == "Java" ? BytecodeKind::Java : BytecodeKind::Python;
+  const auto version = code_.text()->documentVersion();
+  auto pending = std::make_shared<QPromise<bool>>();
+  pending->start();
+  // An unsubscribed query drops its callback, canceling the promise.
+  auto outcome = pending->future().onCanceled([] { return false; });
+  BytecodeReader{path_, kind, id, digest_}.read(
+      session_.queries(), this,
+      [this, pending, version, position, member](const QJsonObject &report,
+                                                 const QString &error) {
+        if (!active() || code_.text()->documentVersion() != version ||
+            session_.opening())
+          return;
+        const bool shown =
+            error.isEmpty() &&
+            reveal(position, member, report["functions"].toArray(),
+                   report["root"].toInt(-1));
+        if (!shown)
+          emit notice(
+              error.isEmpty() ? tr("No readable code was found.") : error, 1);
+        pending->addResult(shown);
+        pending->finish();
+      });
+  return outcome;
+}
+
+bool BytecodeView::reveal(const QJsonObject &position, int member,
+                          const QJsonArray &rows, int root) {
+  const int offset = position["offset"].toInt();
+  const bool source = position["view"] == "source";
+  int index = 0;
+  for (; index < rows.size(); ++index)
+    if (rows.at(index).toObject()["id"] == position["function"])
+      break;
+  if (index == rows.size())
+    return false;
+  const auto function = rows.at(index).toObject();
+  if (source) {
+    const auto text = function["source"].toString();
+    if (text.isEmpty())
+      return false;
+    auto lines = text;
+    lines.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    lines.replace(u'\r', u'\n');
+    if (webDocument())
+      lines.replace(QChar::LineSeparator, u'\n')
+          .replace(QChar::ParagraphSeparator, u'\n');
+    if (offset >= lines.count(u'\n') + int(!lines.endsWith(u'\n')))
+      return false;
+  } else if (offset >= function["instructions"].toArray().size()) {
+    return false;
+  }
+  if (member != component_->currentIndex()) {
+    const QSignalBlocker guard(component_);
+    component_->setCurrentIndex(member);
+    component_->setToolTip(Qt::convertFromPlainText(component_->currentText()));
+    showFunctions(rows, root);
+  }
+  filter_->clear();
+  method_->setCurrentIndex(index);
+  if (source) {
+    code_.text()->setFocus();
+    code_.text()->setCursorLine(offset);
+  } else {
+    listing_.setFocus();
+    listing_.selectBytecodeRow(offset);
+  }
+  return true;
 }
 
 void BytecodeView::focusFilter() {
@@ -328,6 +531,14 @@ void BytecodeView::stepFunction(bool forward) {
       forward ? row + 1 : (row < 0 ? proxy_->rowCount() : row) - 1;
   if (const auto index = proxy_->index(next, 0); index.isValid())
     tree_->setCurrentIndex(index);
+}
+
+QString BytecodeView::listingTitle() const {
+  const auto title =
+      webDocument()
+          ? tr("Original source")
+          : QCoreApplication::translate("neverd::gui::MainWindow", "Bytecode");
+  return title + QStringLiteral(" · ") + dialect();
 }
 
 QString BytecodeView::dialect() const {
@@ -400,8 +611,10 @@ void BytecodeView::showFunctions(const QJsonArray &rows, int rootId) {
     if (root)
       current = model_->rowCount();
     auto title = function["name"].toString();
-    if (function["status"] == "extracted_source")
+    if (function["status"] == "extracted_source" && (!webDocument() || root))
       title = component_->currentText();
+    else if (webDocument())
+      title += QStringLiteral(" · L%1").arg(function["original_line"].toInt());
     else if (title.isEmpty())
       title = anonymousName(itemId);
     else
@@ -431,6 +644,7 @@ void BytecodeView::selectRow() {
 void BytecodeView::showFunction(int index) {
   if (!active())
     return;
+  resetCopy();
   const QScopedValueRollback guard(following_, true);
   selectRow();
   const auto function =
@@ -453,8 +667,25 @@ void BytecodeView::showFunction(int index) {
     }
   }
 
-  code_.text()->showRecovered(language_, source_);
-  listing_.showBytecode(instructions);
+  if (webDocument()) {
+    // The parser returns exact, non-overlapping ranges of the original.
+    // Only these ranges may synchronize the two independent selections.
+    sectionStart_ = function["original_line"].toInt(1) - 1;
+    auto display = source_;
+    display.replace(QChar::LineSeparator, u'\n')
+        .replace(QChar::ParagraphSeparator, u'\n');
+    const bool inlineScript = dialect_ == "HTML" && index > 0;
+    code_.text()->showRecovered(inlineScript ? QStringLiteral("JavaScript")
+                                             : dialect_,
+                                display, sectionStart_ + 1);
+    sectionLines_ = code_.text()->lineCount();
+    if (opening_ && index == 0)
+      listing_.showOriginal(*code_.text());
+    listing_.selectBytecodeRow(sectionStart_);
+  } else {
+    code_.text()->showRecovered(language_, source_);
+    listing_.showBytecode(instructions);
+  }
   updateFunctionLabels();
   emit functionChanged();
 }
@@ -503,16 +734,26 @@ void BytecodeView::updateFunctionLabels() {
   instructionCount_->setText(
       instructions.isEmpty() ? QString()
                              : tr("Instructions: %1").arg(instructions.size()));
-  copyListing_->setEnabled(!instructions.isEmpty());
+  copyListing_->setEnabled(webDocument() || !instructions.isEmpty());
   noInstructions_->setText(loading    ? status
                            : original ? tr("Source file · no bytecode")
                                       : tr("This function has no bytecode."));
-  noInstructions_->setVisible(instructions.isEmpty());
+  noInstructions_->setVisible(!webDocument() && instructions.isEmpty());
 }
 
 void BytecodeView::followInstruction() {
+  if (active() && !following_ && listingActive_)
+    emit positionChanged();
   if (!active() || !synchronized_ || following_ || source_.isNull())
     return;
+  if (webDocument()) {
+    const int local = listing_.bytecodeRow() - sectionStart_;
+    if (local >= 0 && local < sectionLines_) {
+      const QScopedValueRollback guard(following_, true);
+      code_.text()->setCursorLine(local);
+    }
+    return;
+  }
   const auto *line = listing_.cursorLine();
   const int target = line ? line->row["source_line"].toInt() : 0;
   if (target > 0 && !mapsTo(line->row, code_.text()->cursorLine() + 1)) {
@@ -522,9 +763,16 @@ void BytecodeView::followInstruction() {
 }
 
 void BytecodeView::followSource() {
+  if (active() && !following_ && !listingActive_)
+    emit positionChanged();
   if (!active() || !synchronized_ || following_)
     return;
   const int line = code_.text()->cursorLine();
+  if (webDocument()) {
+    const QScopedValueRollback guard(following_, true);
+    listing_.selectBytecodeRow(sectionStart_ + line);
+    return;
+  }
   const auto *current = listing_.cursorLine();
   if (current && mapsTo(current->row, line + 1))
     return;
@@ -537,7 +785,12 @@ void BytecodeView::followSource() {
 
 void BytecodeView::saveSource() {
   const auto suffix =
-      language_ == "Python" ? QStringLiteral("py") : language_.toLower();
+      webDocument() ? (dialect_ == "HTML" && method_->currentIndex() > 0
+                           ? QStringLiteral("js")
+                           : QFileInfo(path_).suffix())
+      : language_ == "Python"                            ? QStringLiteral("py")
+      : language_ == "CIL" || language_ == "WebAssembly" ? QStringLiteral("c")
+                                                         : language_.toLower();
   const auto input = path_;
   const auto version = code_.text()->documentVersion();
   const auto file = QFileDialog::getSaveFileName(

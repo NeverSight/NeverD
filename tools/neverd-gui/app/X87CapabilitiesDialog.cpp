@@ -11,6 +11,7 @@
 
 #include "X87CapabilitiesDialog.h"
 
+#include "../Config.h"
 #include "BidiText.h"
 #include "ChooserView.h"
 #include "DiagnosticText.h"
@@ -39,6 +40,7 @@
 #include <QSortFilterProxyModel>
 #include <QSplitter>
 #include <QStringList>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 namespace neverd::gui {
@@ -48,14 +50,15 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
       Filter(new QSortFilterProxyModel(this)) {
   setObjectName("x87Capabilities");
   setWindowIcon(icon("help"));
-  // Initial geometry is a presentation hint, in font-relative units.
-  resize(fontMetrics().averageCharWidth() * 130, fontMetrics().height() * 40);
   auto *Layout = new QVBoxLayout(this);
-  auto *Intro = new QLabel(this);
+  Profiles = new QWidget(this);
+  auto *ProfileLayout = new QVBoxLayout(Profiles);
+  ProfileLayout->setContentsMargins(0, 0, 0, 0);
+  auto *Intro = new QLabel(Profiles);
   Intro->setTextFormat(Qt::PlainText);
   Intro->setWordWrap(true);
   Intro->setProperty("statusLine", true);
-  Layout->addWidget(Intro);
+  ProfileLayout->addWidget(Intro);
   auto *Dimensions = new QGridLayout;
   const struct {
     const char *Key;
@@ -68,13 +71,13 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
                 {"destination", QT_TR_NOOP("&Destination:")}};
   int Position = 0;
   for (const auto &Field : Fields) {
-    auto *Selector = new QComboBox(this);
+    auto *Selector = new QComboBox(Profiles);
     Selector->setObjectName(QString::fromLatin1(Field.Key));
     Selector->setSizeAdjustPolicy(
         QComboBox::AdjustToMinimumContentsLengthWithIcon);
     Selector->setMinimumContentsLength(14);
     Selector->setEnabled(false);
-    auto *Label = new QLabel(this);
+    auto *Label = new QLabel(Profiles);
     keepTranslated(
         *Label, [Label, Source = Field.Label] { Label->setText(tr(Source)); });
     Label->setBuddy(Selector);
@@ -85,7 +88,8 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
             &X87CapabilitiesDialog::selectDimensions);
     ++Position;
   }
-  Layout->addLayout(Dimensions);
+  ProfileLayout->addLayout(Dimensions);
+  Layout->addWidget(Profiles);
   Search = makeFilterEdit(this);
   Search->installEventFilter(this);
   Search->setFocus();
@@ -97,7 +101,7 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
   Status->setTextFormat(Qt::PlainText);
   Status->setTextInteractionFlags(Qt::TextSelectableByMouse);
   Layout->addWidget(Status);
-  auto *Split = new QSplitter(Qt::Vertical, this);
+  Split = new QSplitter(Qt::Vertical, this);
   Split->setChildrenCollapsible(false);
   Layout->addWidget(Split, 1);
   Filter->setSourceModel(Model);
@@ -105,9 +109,12 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
   Filter->setFilterRole(Qt::UserRole);
   Filter->setFilterCaseSensitivity(Qt::CaseInsensitive);
   Table = new ReportTable(Split, Filter, "x87Forms", {5});
+  Table->setTabKeyNavigation(false);
   Empty = emptyStateLabel(*Table, {}, rowIcon("search_text"));
   Details = new RecordDetails(Split);
   Details->setObjectName("x87Details");
+  Details->setProperty("readPanel", true);
+  Details->document()->setDocumentMargin(0);
   Details->setTabChangesFocus(true);
   Split->setStretchFactor(0, 3);
   Split->setStretchFactor(1, 2);
@@ -154,6 +161,12 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
 
 X87CapabilitiesDialog::~X87CapabilitiesDialog() {
   Queries.unsubscribeOwner(this);
+}
+
+QSize X87CapabilitiesDialog::sizeHint() const {
+  // Keep the filter legible when only a worker status and the actions remain.
+  return QDialog::sizeHint().expandedTo(
+      QSize(::neverd::limits::gui_config::kMainWindowInputDialogWidth, 0));
 }
 
 void X87CapabilitiesDialog::setProviderAvailable(bool IsConnected,
@@ -258,6 +271,16 @@ void X87CapabilitiesDialog::updateResults(bool DimensionsChanged) {
   // The filter remains editable while the worker is unavailable. Only a
   // loaded inventory can have no matches; keep connection errors intact.
   const int Total = Model->rowCount();
+  // Reserve the inventory during a reload. An unavailable provider, unlike
+  // a filter miss, has no profile or table to inspect.
+  const bool Inventory =
+      Connected && Supported && !InvalidReport && Failure.isNull();
+  if (Inventory && !testAttribute(Qt::WA_Resized))
+    resize(fontMetrics().averageCharWidth() * 130, fontMetrics().height() * 40);
+  Profiles->setVisible(Inventory);
+  Split->setVisible(Inventory);
+  Status->setAlignment(Inventory ? Qt::AlignLeading | Qt::AlignVCenter
+                                 : Qt::AlignCenter);
   if (!Total) {
     if (!ProviderKnown)
       Status->setText(tr("Waiting for the analysis worker."));

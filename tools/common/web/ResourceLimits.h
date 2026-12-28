@@ -18,6 +18,13 @@
 
 namespace neverd::limits::web_tool {
 
+/// Prefix checked for binary data before routing a loose Web source file.
+inline constexpr std::size_t kWebInputProbeBytes = 512;
+/// The desktop keeps a selectable row for each line in both source panes.
+inline constexpr std::size_t kWebDocumentLines = 65536;
+/// Longer JavaScript identifiers keep a line label; don't split a UTF-8 token.
+inline constexpr std::size_t kWebLabelBytes = 160;
+
 // tools/common/web/Backend.cpp
 inline constexpr int kBackendResultCodeErrorCodeStringFieldMax = 128;
 inline constexpr int kDefaultSessionPageRows = 128;

@@ -4,6 +4,8 @@
 
 `neverd cil` 把 CLI 程序集（ECMA-335，即 .NET 的 DLL 或 EXE）中的方法反编译为 C。它们走与原生代码相同的流水线：读取元数据和 CIL，降级为 LowIR，再经过 MedIR、HighIR 和 HighC。
 
+把托管 DLL 或 EXE 拖进[工作台](gui.md)，就能在主窗口并排查看方法列表、CIL 指令和恢复出的 C。文档接口 `neverd_vm_document_json_v1` 使用 `"cil"` 格式，以 MethodDef 令牌标识方法。PC 是方法体内的偏移，不是映像地址。读取时不执行代码，也不查找相邻程序集。用 `neverd_free_string` 释放报告。
+
 ```sh
 python3 scripts/build.py build-release --target neverd
 build-release/bin/neverd cil Library.dll --json

@@ -338,6 +338,10 @@
         <translation>Zum Verschieben ziehen · Zum Zurücksetzen doppelklicken</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>Frage zu diesem Code…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>Frage zu dieser Funktion…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>%1 öffnet die Unterhaltung weiterhin. Um die Schaltfläche wieder anzuzeigen, wählen Sie Plugins → NeverD Harness → Schaltfläche „Agenten fragen“ anzeigen.</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>Öffnen Sie eine Binärdatei, um Fragen zu ihrer Analyse zu stellen.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>Öffnen Sie eine Datei, um Fragen zu ihrer Analyse zu stellen.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness liest diese Analyse über die Arbeitsumgebung und antwortet mit Belegen, die Sie öffnen können. Er schlägt Änderungen vor, nimmt sie aber nie selbst vor.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>Diesen Code im Kontext erklären</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>Welche Ein- und Ausgaben lassen sich bestätigen?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>Relevante Zeilen zeigen und den Kontrollfluss erklären</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

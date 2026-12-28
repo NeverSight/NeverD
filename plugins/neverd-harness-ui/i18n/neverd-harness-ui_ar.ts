@@ -338,6 +338,10 @@
         <translation>اسحب للنقل · انقر نقرًا مزدوجًا لإعادتها إلى مكانها</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>اسأل عن هذه الشيفرة…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>اسأل عن هذه الدالة…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>لا يزال %1 يفتح المحادثة. لإظهار الزر مرة أخرى، اختر الإضافات ← NeverD Harness ← إظهار زر «اسأل الوكيل».</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>افتح ملفًا ثنائيًا لتسأل عن تحليله.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>افتح ملفًا لتسأل عن تحليله.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>يقرأ NeverD Harness هذا التحليل عبر مساحة العمل ويجيب بأدلة يمكنك فتحها. يقترح التغييرات ولا يُجريها من تلقاء نفسه أبدًا.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>اشرح هذه الشيفرة في سياقها</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>ما المدخلات والمخرجات التي يمكنك التحقق منها؟</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>اعرض الأسطر ذات الصلة واشرح تدفق التحكم</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

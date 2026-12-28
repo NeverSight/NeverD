@@ -76,6 +76,7 @@ QRect adjacentSpace(QRect area, const QRect &anchor, Qt::Edge edge, int gap) {
 class GuiPluginUiHost::Binding final : public QObject,
                                        public pluginui::Context,
                                        public pluginui::MenuContext,
+                                       public pluginui::DocumentContext,
                                        public pluginui::InvestigationContext,
                                        public pluginui::AppearanceContext {
   Q_DECLARE_TR_FUNCTIONS(neverd::gui::GuiPluginUiHost::Binding)
@@ -90,7 +91,8 @@ public:
 
   Binding(GuiPluginUiHost &host, plugin::Owner scope, QString pluginId)
       : QObject(&host), Host(host), Scope(scope), PluginId(std::move(pluginId)),
-        Epoch(host.Jobs.context().value("epoch")) {
+        Epoch(host.Jobs.context().value("epoch")),
+        ProjectId(host.Jobs.context().value("project_id")) {
     Host.Bindings.append(this);
   }
 
@@ -246,12 +248,32 @@ public:
   }
 
   QJsonObject captureContext() const override {
-    const auto context = Host.Project.pluginServices().currentContext();
-    return !Retiring && context.value("epoch") == Epoch ? context
-                                                        : QJsonObject{};
+    if (Retiring)
+      return {};
+    const auto context = Host.Project.pluginServices().currentContext(PluginId);
+    return context.value("epoch") == Epoch &&
+                   context.value("project_id") == ProjectId
+               ? context
+               : QJsonObject{};
   }
 
   void watchContext(QObject *receiver, Observer observer) override {
+    if (captureContext().contains("document")) {
+      // Position changes are private to this view. Publishing them through
+      // PluginJobs would hand the selection to every running plugin.
+      const auto connection = connect(&Host.Project.pluginServices(),
+                                      &PluginServices::contextChanged, this,
+                                      [this, observer = std::move(observer)] {
+                                        if (Active && !Retiring) {
+                                          const auto context = captureContext();
+                                          if (context.contains("document"))
+                                            observer(context);
+                                        }
+                                      });
+      connect(receiver, &QObject::destroyed, this,
+              [connection] { QObject::disconnect(connection); });
+      return;
+    }
     const auto connection =
         connect(&Host.Jobs, &PluginJobs::contextChanged, this,
                 [this, observer = std::move(observer)](const auto &context) {
@@ -264,21 +286,30 @@ public:
 
   QString attachSession(const QJsonObject &binding, QString &error) override {
     const auto current = captureContext();
-    if (!Active || !sameProject(current, binding)) {
+    const bool document = current.contains("document");
+    if (!Active || !sameProject(current, binding) ||
+        (document && (binding["document"] != current["document"] ||
+                      binding["sha256"] != current["sha256"]))) {
       error = tr("The analysis session has changed.");
       return {};
     }
     if (!Broker) {
       Broker = new GuiSessionBroker(this);
-      connect(Broker, &GuiSessionBroker::queryRequested, &Host.Project,
-              &Session::externalQuery);
-      connect(&Host.Project, &Session::externalResponse, Broker,
-              &GuiSessionBroker::reply);
-      connect(&Host.Jobs, &PluginJobs::contextChanged, Broker,
-              &GuiSessionBroker::setSelection);
+      if (document) {
+        Broker->setDocument(current);
+      } else {
+        connect(Broker, &GuiSessionBroker::queryRequested, &Host.Project,
+                &Session::externalQuery);
+        connect(&Host.Project, &Session::externalResponse, Broker,
+                &GuiSessionBroker::reply);
+        connect(&Host.Jobs, &PluginJobs::contextChanged, Broker,
+                &GuiSessionBroker::setSelection);
+      }
     }
-    Broker->setWorkerCapabilities(Host.Project.workerCapabilities());
-    Broker->setSelection(current);
+    if (!document) {
+      Broker->setWorkerCapabilities(Host.Project.workerCapabilities());
+      Broker->setSelection(current);
+    }
     if (!Broker->start()) {
       error = Broker->status();
       return {};
@@ -302,11 +333,24 @@ public:
   QString language() const override { return currentLanguage(); }
   QFont codeFont() const override { return Theme::instance().codeFont(); }
 
+  QFuture<bool> navigateDocument(const QJsonObject &position,
+                                 const QJsonObject &binding) override {
+    const auto current = captureContext();
+    if (!Active || !Host.locateDocument || !current.contains("document") ||
+        !sameProject(current, binding) ||
+        binding["revision"] != current["revision"] ||
+        binding["sha256"] != current["sha256"] ||
+        binding["document"] != current["document"] ||
+        position["document"] != current["document"])
+      return QtFuture::makeReadyValueFuture(false);
+    return Host.locateDocument(position);
+  }
+
   bool navigate(const QString &address, const QJsonObject &binding) override {
     if (!Active)
       return false;
     const auto current = captureContext();
-    if (!sameProject(current, binding) ||
+    if (current.contains("document") || !sameProject(current, binding) ||
         (binding.contains("revision") &&
          binding["revision"] != current["revision"]) ||
         !parseAddress(address))
@@ -318,7 +362,7 @@ public:
   GuiPluginUiHost &Host;
   plugin::Owner Scope;
   QString PluginId;
-  QJsonValue Epoch;
+  QJsonValue Epoch, ProjectId;
   QList<View> Views;
   QMap<QString, QAction *> MenuActions;
   GuiSessionBroker *Broker = nullptr;

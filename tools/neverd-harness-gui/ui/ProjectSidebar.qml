@@ -277,7 +277,7 @@ Surface {
                                 objectName: "object:" + modelData.id
                                 viewport: tree.contentItem
                                 indent: 28
-                                glyph: Theme.fileGlyph(modelData.name)
+                                glyph: Theme.objectGlyph(modelData.name, modelData.scriptLanguage)
                                 glyphColor: Theme.fileInk(glyph)
                                 text: modelData.name
                                 elideMode: Text.ElideMiddle

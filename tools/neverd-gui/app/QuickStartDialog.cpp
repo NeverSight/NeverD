@@ -676,7 +676,7 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
                 previousKey = accessKey(previousTitle, u'P');
   auto *newButton =
       new StartButton(QStringLiteral("start_new"), "IconEdit", newTitle,
-                      tr("Disassemble a new file"), newKey, side);
+                      tr("Analyze a new file"), newKey, side);
   auto *goButton =
       new StartButton(QStringLiteral("start_go"), "IconNavigation", goTitle,
                       tr("Work on your own"), goKey, side);
@@ -903,7 +903,7 @@ void QuickStartDialog::loadSelected() {
     return;
   // A removable volume can appear or disappear while Quick start is open.
   const QString path = item->data(PathRole).toString();
-  if (!QFileInfo::exists(path)) {
+  if (!QFileInfo(path).isFile()) {
     chooseNew();
     return;
   }
@@ -995,8 +995,9 @@ void QuickStartDialog::fillRecent() {
   for (const QString &path :
        store.value(settings::RecentFiles).toStringList()) {
     const InputFormat format = inputFormat(path);
-    const bool missing = !QFileInfo::exists(path);
-    auto *item = new QListWidgetItem(QFileInfo(path).fileName(), recent_);
+    const QFileInfo file(path);
+    const bool missing = !file.isFile();
+    auto *item = new QListWidgetItem(file.fileName(), recent_);
     item->setData(PathRole, path);
     item->setData(LabelRole, format.Label);
     item->setData(BadgeRole, format.Badge);

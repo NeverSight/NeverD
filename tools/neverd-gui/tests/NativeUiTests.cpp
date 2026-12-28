@@ -6,8 +6,12 @@
 
 #include "ActionRegistry.h"
 #include "AnalysisPlugins.h"
+#include "BytecodeView.h"
 #include "CodeView.h"
 #include "DisassemblyView.h"
+#ifdef TEST_DOCUMENT_WORKER
+#include "DocumentFixtures.h"
+#endif
 #include "Docking.h"
 #include "GuiPluginUiHost.h"
 #include "ListingView.h"
@@ -32,6 +36,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QDir>
@@ -63,6 +68,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTimer>
@@ -311,6 +317,11 @@ void pullChatIntoWindow(QWidget &panel) {
 
 using neverd::harness::test::answer;
 using neverd::harness::test::ModelServer;
+
+void prepareWorkbench() {
+  static const bool docking = (configureDocking(), true);
+  Q_UNUSED(docking);
+}
 
 QJsonObject call(const QString &name, const QString &id,
                  const QJsonObject &arguments = {}) {
@@ -1325,8 +1336,7 @@ private slots:
     const auto home = useHarnessHome(settings.filePath("."));
     Theme::instance().apply();
     QSettings().setValue(settings::OpenInNewInstance, false);
-    static const bool docking = (configureDocking(), true);
-    Q_UNUSED(docking);
+    prepareWorkbench();
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const auto binary = directory.filePath("focus.bin");
@@ -2679,6 +2689,196 @@ private slots:
       QCOMPARE(model.Requests.size(), 7);
     }
   }
+
+#ifdef TEST_DOCUMENT_WORKER
+  void documentChatPreviewsAndRevealsTheSelectedLine_data() {
+    using namespace neverd::gui::test;
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QByteArray>("input");
+    QTest::addColumn<QJsonObject>("target");
+    QTest::addColumn<QString>("line");
+    QTest::newRow("web") << QString("tiles.js")
+                         << QByteArray(
+                                "function tiles(n) {\n  return n * 5;\n}\n")
+                         << QJsonObject{{"function", 0}}
+                         << QString("return n * 5;");
+    QTest::newRow("web-module")
+        << QString("pricing.js")
+        << QByteArray(
+               "// Price\nexport function total(n) {\n  return n * 2;\n}\n")
+        << QJsonObject{{"function", 1}} << QString("return n * 2;");
+    QTest::newRow("lua") << QString("closures.luac")
+                         << fixture("lua/fixtures/dumps", "5.4.8/capture/debug")
+                         << QJsonObject{{"function", 0}}
+                         << QString("r0_0 = function(");
+    QTest::newRow("java") << QString("gallery.jar")
+                          << fixture("jvm/fixtures/jars", "multi")
+                          << QJsonObject{{"component", 3}, {"function", 0}}
+                          << QString("super();");
+    QTest::newRow("python")
+        << QString("example.pyz")
+        << fixture("python/fixtures/artifacts", "members.pyz")
+        << QJsonObject{{"component", 1}, {"function", 0}}
+        << QString("return ((first)");
+    QTest::newRow("wasm") << QString("calculator.wasm") << calculatorWasm()
+                          << QJsonObject{{"function", 1}} << QString("return");
+    QFile dll(QStringLiteral(TEST_MANIFESTS "/Inputs/cil/Methods.dll"));
+    QVERIFY(dll.open(QIODevice::ReadOnly));
+    QTest::newRow("cil") << QString("Methods.dll") << dll.readAll()
+                         << QJsonObject{{"function", 0x0600000F}}
+                         << QString("return");
+  }
+
+  void documentChatPreviewsAndRevealsTheSelectedLine() {
+    QFETCH(QString, name);
+    QFETCH(QByteArray, input);
+    QFETCH(QJsonObject, target);
+    QFETCH(QString, line);
+    QVERIFY(!input.isEmpty());
+    ScopedTestSettings settings("HarnessDocument");
+    QVERIFY(settings.isValid());
+    const auto home = useHarnessHome(settings.filePath("."));
+    QSettings().setValue(settings::OpenInNewInstance, false);
+    Theme::instance().apply();
+    prepareWorkbench();
+    ModelServer model;
+    QVERIFY(model.Tcp.listen(QHostAddress::LocalHost));
+    const QJsonObject profile{
+        {"protocol", "responses"},
+        {"model", "mock"},
+        {"url",
+         QString("http://127.0.0.1:%1/responses").arg(model.Tcp.serverPort())},
+        {"timeoutSeconds", 8}};
+    const QJsonObject config{{"version", 1},
+                             {"projects", QJsonArray {}},
+                             {"sharing", false},
+                             {"generateMemory", false},
+                             { "model",
+                               profile }};
+    QVERIFY(write(settings.filePath("config.json"), config));
+    const auto path = settings.filePath(name);
+    QVERIFY(write(path, input));
+    Session session(QStringLiteral(TEST_DOCUMENT_WORKER));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    MainWindow window(session, mcp, broker, QStringLiteral(TEST_HARNESS_UI));
+    window.setLayoutPath(settings.filePath("layout.json"));
+    window.resize(1420, 960);
+    window.initializeLayout();
+    window.show();
+    window.openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<BytecodeView *>(), 10000);
+    auto *source = window.findChild<BytecodeView *>()->code()->text();
+    const bool module = name == "pricing.js";
+    if (module) {
+      auto *sections = window.findChild<QComboBox *>("bytecodeMethod");
+      QVERIFY(sections);
+      if (sections->count() == 1)
+        QSKIP("Optional Web parser is not available");
+      QCOMPARE(sections->currentIndex(), 1);
+    }
+    // Opening a multi-stage reader may retire the initial plugin binding.
+    // Do not hold a hidden launcher across deferred widget destruction.
+    const auto launcher = [&] {
+      return window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    };
+    QTRY_VERIFY(launcher() && launcher()->isVisible());
+    launcher()->click();
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
+    QVERIFY(panel);
+    QTRY_VERIFY(panel->isVisible());
+    auto *prompt = panel->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+    auto *send = panel->findChild<QPushButton *>("NeverDHarnessSend");
+    QVERIFY(prompt && send);
+    if (module) {
+      auto *chip =
+          panel->findChild<QAbstractButton *>("NeverDHarnessIncludeContext");
+      QVERIFY(chip);
+      QTRY_VERIFY(chip->text().contains("total · L2"));
+      QCOMPARE(chip->text().count(" · L"), 1);
+    }
+    prompt->setPlainText("Show the second line of this function.");
+    QTRY_VERIFY(send->isEnabled());
+    send->click();
+    QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 1, 10000);
+    model.respond(0, call("inspect_binary_overview", "info"));
+    QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 2, 10000);
+    target["view"] = "source";
+    target["offset"] = 1;
+    target["limit"] = 1;
+    model.respond(1, call("read_script_code", "body", target));
+    QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 3, 10000);
+    const auto page = outputFor(model.Requests.last(), "body");
+    const auto id = page.value("evidence_id").toString();
+    QVERIFY2(!id.isEmpty(), QJsonDocument(page).toJson().constData());
+    const auto link = QStringLiteral("nd-evidence://") + id;
+    const QJsonObject finding{{"claim", "Read the second line"},
+                              { "evidence_ids",
+                                QJsonArray {
+                                  id
+                                } }};
+    const QJsonObject result{
+        {"answer", "See the second line. [1](" + link + ")"},
+        {"findings",
+         QJsonArray {
+           finding
+         }},
+        { "unresolved",
+          QJsonArray {} }};
+    model.respond(2, call("submit_result", "done", {{ "result", result }}));
+    const auto replyText = [&]() -> QTextBrowser * {
+      auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
+      return reply
+                 ? reply->findChild<QTextBrowser *>("NeverDHarnessMessageText")
+                 : nullptr;
+    };
+    QTRY_VERIFY(replyText() &&
+                replyText()->toPlainText().contains("second line"));
+    auto *reply = replyText();
+    prompt->setPlainText("Keep this draft");
+    const auto citation = reply->document()->find("1");
+    QVERIFY(citation.hasSelection());
+    auto left = citation;
+    left.setPosition(citation.selectionStart());
+    const auto point = (reply->cursorRect(left).center() +
+                        reply->cursorRect(citation).center()) /
+                       2;
+    QTRY_COMPARE(reply->anchorAt(point), link);
+    QTest::mouseClick(reply->viewport(), Qt::LeftButton, {}, point);
+    auto *preview =
+        panel->findChild<QPlainTextEdit *>("NeverDHarnessEvidenceText");
+    QVERIFY(preview);
+    QTRY_VERIFY(preview->isVisible());
+    QVERIFY2(preview->toPlainText().contains(line),
+             qPrintable(preview->toPlainText()));
+    const auto excerpt = preview->document()->find(line);
+    QVERIFY(!excerpt.isNull());
+    // The citation is plain selectable text with the same syntax as its
+    // source pane, not a Markdown code fence or a gray metadata dump.
+    QTRY_VERIFY(!excerpt.block().layout()->formats().empty());
+    QCOMPARE(source->cursorLine(), 0);
+    auto *open = panel->findChild<QToolButton *>("NeverDHarnessOpenEvidence");
+    QVERIFY(open && open->isVisible() && open->isEnabled());
+    if (module) {
+      auto *title = panel->findChild<QLabel *>("NeverDHarnessEvidenceTitle");
+      QVERIFY(title);
+      QVERIFY2(title->accessibleName().contains("total · L3"),
+               qPrintable(title->accessibleName()));
+    }
+    captureChat(panel, QString("document-") + QTest::currentDataTag());
+    QTest::mouseClick(open, Qt::LeftButton);
+    QTRY_COMPARE(source->cursorLine(), 1);
+    QVERIFY(source->allText().section(u'\n', 1, 1).contains(line));
+    QVERIFY(!window.disassembly()->listing()->currentAddress());
+    QTRY_VERIFY(!panel->isVisible());
+    QVERIFY(!QApplication::activeModalWidget() && !broker.enabled());
+    QTRY_VERIFY(launcher() && launcher()->isVisible());
+    launcher()->click();
+    QTRY_VERIFY(panel->isVisible());
+    QCOMPARE(prompt->toPlainText(), "Keep this draft");
+    QVERIFY(!preview->isVisible());
+  }
+#endif
 
   void harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding_data() {
     QTest::addColumn<bool>("native");

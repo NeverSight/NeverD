@@ -2301,6 +2301,8 @@ L’analyse du type de retour suit les copies des adresses d’importation et de
 <!-- i18n-section: desktop-gui-workflow -->
 ## Vérification du bureau sous Windows, Linux et macOS
 
+`NeverDGuiBytecode` vérifie le dépôt et les positions. `NeverDWorkerScriptSession` et `NeverDWorkerWebDocument` testent la lecture. Dans `NeverDGuiNativeUi`, `documentChatPreviewsAndRevealsTheSelectedLine` simule le modèle localement et clique sur la référence puis le bouton d’ouverture pour les six formats. `NeverDHarness.Handoff` vérifie le refus après remplacement du fichier.
+
 Lancez `gh workflow run gui.yml --ref BRANCH` en indiquant la branche à vérifier. Laissez les
 deux options désactivées pour exécuter toute la suite avec le SDK de test. Les gestes natifs
 sont vérifiés avant CTest hors écran : une boîte de dialogue système ouverte par un test en

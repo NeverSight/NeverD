@@ -9,14 +9,48 @@
 #include "runtime/WorkbenchLink.h"
 
 #include <QHash>
+#include <QJsonDocument>
 #include <QUuid>
 
 namespace neverd::harness {
 namespace {
-const QHash<QString, QString> kInspectionTools{{"c", "read_decompilation"},
-                                               {"disasm", "read_disassembly"},
-                                               {"xrefs", "list_xrefs"},
-                                               {"cfg", "read_cfg"}};
+const QHash<QString, QString> kInspectionTools{
+    {"c", "read_decompilation"},
+    {"disasm", "read_disassembly"},
+    {"xrefs", "list_xrefs"},
+    {"cfg", "read_cfg"},
+    {"script-list", "list_script_code"},
+    {"script-read", "read_script_code"}};
+
+bool scriptInspection(const QString &representation) {
+  return representation == "script-list" || representation == "script-read";
+}
+
+// The object is always the one registered in the project. A script query
+// names only a logical member, function and page, never a file or an RVA.
+bool scriptArguments(const QString &query, bool list, QJsonObject &arguments) {
+  const auto document = QJsonDocument::fromJson(query.toUtf8());
+  if (!document.isObject())
+    return false;
+  arguments = document.object();
+  for (auto it = arguments.constBegin(); it != arguments.constEnd(); ++it) {
+    const auto key = it.key();
+    const auto value = it.value();
+    if (key == "component" || key == "offset" || (!list && key == "function")) {
+      if (value.toInt(-1) < 0)
+        return false;
+    } else if (list && key == "part") {
+      if (value != "components" && value != "functions")
+        return false;
+    } else if (!list && key == "view") {
+      if (value != "source" && value != "instructions")
+        return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
 } // namespace
 
 bool HarnessController::openEvidence(const QString &id, qint64 offset) {
@@ -33,10 +67,21 @@ bool HarnessController::openEvidence(const QString &id, qint64 offset) {
   // These are presentation hints only. Each action re-reads the saved
   // record and verifies it again against the selected destination.
   value.remove("workbenches");
-  value["representation"] = kInspectionTools.key(value["tool"].toString());
-  const bool verified = workbench::verifiedLocation(value);
+  const auto representation = kInspectionTools.key(value["tool"].toString());
+  value["representation"] = representation;
+  const bool script = scriptInspection(representation);
+  value["hasDocumentLocation"] =
+      script && !workbench::desktopDocument(value).isEmpty();
+  value.remove("documentLocation");
+  if (script) {
+    value["address"] = "";
+    value.remove("location");
+    value.remove("attachedLocation");
+  }
+  const bool verified = !script && workbench::verifiedLocation(value);
   value["hasWorkbenchLocation"] = verified;
-  value["workbenchHint"] = verified ? QString{} : historicalEvidence();
+  value["workbenchHint"] =
+      verified || script ? QString{} : historicalEvidence();
   Evidence = value;
   emit evidenceChanged();
   emit evidenceOpened(id, value["objectName"].toString() + " · " +
@@ -51,10 +96,23 @@ void HarnessController::inspectObject(const QString &objectId,
   if (!object || WritingProjects.contains(ActiveId) ||
       InspectionJobs.contains(ActiveId))
     return;
-  if (!kInspectionTools.contains(representation) || query.trimmed().isEmpty()) {
+  QJsonObject arguments;
+  if (scriptInspection(representation)) {
+    if (!scriptArguments(query, representation == "script-list", arguments)) {
+      emit operationError(tr("Invalid script inspection parameters."));
+      return;
+    }
+  } else if (!kInspectionTools.contains(representation) ||
+             query.trimmed().isEmpty()) {
     emit operationError(
         tr("Choose an analysis object and enter a function name or address."));
     return;
+  } else {
+    arguments["address"] = query.trimmed();
+    if (representation == "c") {
+      arguments["representation"] = "c";
+      arguments["exact"] = true;
+    }
   }
   const auto mcp = resolveMcp();
   const auto executable = mcp.isEmpty() ? resolveWorker() : mcp;
@@ -87,18 +145,14 @@ void HarnessController::inspectObject(const QString &objectId,
     else if (result["evidence_id"].isString())
       openEvidence(result["evidence_id"].toString());
   };
-  const auto run = [owner, target, engine, query, representation,
+  const auto run = [owner, target, engine, arguments,
                     tool = kInspectionTools[representation],
                     finish](const QJsonObject &ready) {
     if (ready.contains("error")) {
       finish(ready);
       return;
     }
-    QJsonObject arguments{{"address", query.trimmed()}};
-    if (representation == "c") {
-      arguments["representation"] = "c";
-      arguments["exact"] = true;
-    }
+    // AnalysisSession::call checks the live provider's read-only catalog.
     engine->call(
         tool, arguments,
         [owner, target, engine, tool, arguments, finish](QJsonObject result) {

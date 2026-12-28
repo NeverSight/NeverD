@@ -94,7 +94,7 @@ NEVERD_ACTION(FileNewInstance, QT_TRANSLATE_NOOP("Actions", "&New instance"),
               "", "new_instance",
               QT_TRANSLATE_NOOP("Actions", "Open a new instance of NeverD"))
 NEVERD_ACTION(FileOpen, QT_TRANSLATE_NOOP("Actions", "&Open..."), "", "open",
-              QT_TRANSLATE_NOOP("Actions", "Open a binary for analysis"))
+              QT_TRANSLATE_NOOP("Actions", "Open a file for analysis"))
 NEVERD_ACTION(FileObjectInspector,
               QT_TRANSLATE_NOOP("Actions", "Inspect object file…"), "",
               "view_details",
@@ -198,7 +198,7 @@ NEVERD_ACTION(FilePackDatabase,
               QT_TRANSLATE_NOOP("Actions", "Write the project and its binary "
                                            "into one NeverD database file"))
 NEVERD_ACTION(FileClose, QT_TRANSLATE_NOOP("Actions", "&Close"), "", "close",
-              QT_TRANSLATE_NOOP("Actions", "Close the current binary"))
+              QT_TRANSLATE_NOOP("Actions", "Close the current file"))
 NEVERD_ACTION(FileQuickStart, QT_TRANSLATE_NOOP("Actions", "&Quick start"), "",
               "jump_entry",
               QT_TRANSLATE_NOOP("Actions", "Show the quick start window"))

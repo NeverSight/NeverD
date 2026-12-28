@@ -28,6 +28,8 @@ struct AnalysisObject {
   QString Name;
   QString Path;
   QString Sha256;
+  // Unpersisted routing hint. Never grants access to a file or a reader.
+  QString ScriptLanguage = {};
 };
 
 struct Project {
@@ -57,6 +59,7 @@ struct FingerprintResult {
   QString Path;
   QString Sha256;
   QString Error;
+  QString ScriptLanguage = {};
 };
 
 class ProjectStore {
@@ -80,7 +83,10 @@ public:
   static std::optional<Project> open(const QString &directory, QString &error);
   static bool save(const Project &project, QString &error);
   static bool validHash(const QJsonValue &value);
-  static FingerprintResult fingerprint(const QString &path);
+  static FingerprintResult fingerprint(const QString &path,
+                                       bool withDisplayHint = false);
+  /// Read only the short probe when reopening registered objects.
+  static QString scriptLanguageHint(const QString &path);
   static bool
   addObject(Project &project, const FingerprintResult &input, QString &error,
             const std::function<bool(const AnalysisObject &, QString &)>

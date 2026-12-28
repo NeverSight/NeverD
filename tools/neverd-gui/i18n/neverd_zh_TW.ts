@@ -95,8 +95,8 @@
         <translation>開啟(&amp;O)...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>開啟二進位檔案以進行分析</translation>
+        <source>Open a file for analysis</source>
+        <translation>開啟檔案以進行分析</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>關閉(&amp;C)</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>關閉目前的二進位檔案</translation>
+        <source>Close the current file</source>
+        <translation>關閉目前的檔案</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -5781,6 +5781,10 @@ Double-click to go to the declaration.</source>
         <translation> · 位移 %1</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>第 %1 行</translation>
+    </message>
+    <message>
         <source> · Original line %1</source>
         <translation> · 原始行號 %1</translation>
     </message>
@@ -6327,8 +6331,8 @@ Signed: %4</source>
         <translation>沒有已儲存的桌面配置</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>開啟二進位檔或資料庫</translation>
+        <source>Open file or database</source>
+        <translation>開啟檔案或資料庫</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7736,8 +7740,8 @@ Target %1</source>
         <translation>新增(&amp;N)</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>反組譯新的檔案</translation>
+        <source>Analyze a new file</source>
+        <translation>分析新檔案</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -16545,6 +16549,10 @@ Install with: %2</source><translation>已下載的軟體包：%1
 <context>
     <name>neverd::gui::BytecodeView</name>
     <message>
+        <source>Copied</source>
+        <translation>已複製</translation>
+    </message>
+    <message>
         <source>Component</source>
         <translation>元件</translation>
     </message>
@@ -16623,6 +16631,10 @@ Install with: %2</source><translation>已下載的軟體包：%1
     <message>
         <source>Choose a different file to keep the input unchanged.</source>
         <translation>請選擇其他檔案，以免覆寫輸入檔案。</translation>
+    </message>
+    <message>
+        <source>Copy original source</source>
+        <translation>複製檔案原始碼</translation>
     </message>
     <message>
         <source>Copy disassembly</source>

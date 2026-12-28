@@ -62,6 +62,7 @@ public:
   void setCancellationProbe(std::function<bool()> Probe) {
     cancelled_ = std::move(Probe);
   }
+  const std::function<bool()> &cancellationProbe() const { return cancelled_; }
   static bool comparesBinaries();
   /// Process-local revision counters cannot identify a saved project in
   /// another worker. Only requested for explicit desktop handoffs.

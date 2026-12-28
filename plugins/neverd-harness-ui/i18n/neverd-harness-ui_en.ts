@@ -338,6 +338,10 @@
         <translation>Drag to move · Double-click to put it back</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>Ask about this code…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>Ask about this function…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Agent button.</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>Open a binary to ask about its analysis.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>Open a file to ask about its analysis.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>Explain this code in context</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>What inputs and outputs can you verify?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>Show the relevant lines and explain the control flow</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

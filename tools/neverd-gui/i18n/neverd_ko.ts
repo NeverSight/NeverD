@@ -95,8 +95,8 @@
         <translation>열기(&amp;O)...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>분석할 바이너리를 엽니다</translation>
+        <source>Open a file for analysis</source>
+        <translation>분석할 파일을 엽니다</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>닫기(&amp;C)</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>현재 바이너리를 닫습니다</translation>
+        <source>Close the current file</source>
+        <translation>현재 파일을 닫습니다</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -5781,6 +5781,10 @@ Double-click to go to the declaration.</source>
         <translation> · 오프셋 %1</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>%1행</translation>
+    </message>
+    <message>
         <source> · Original line %1</source>
         <translation> · 원본 줄 번호 %1</translation>
     </message>
@@ -6327,8 +6331,8 @@ Signed: %4</source>
         <translation>저장된 데스크톱이 없습니다</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>바이너리 또는 데이터베이스 열기</translation>
+        <source>Open file or database</source>
+        <translation>파일 또는 데이터베이스 열기</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7736,8 +7740,8 @@ Target %1</source>
         <translation>새 파일(&amp;N)</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>새 파일을 디스어셈블합니다</translation>
+        <source>Analyze a new file</source>
+        <translation>새 파일을 분석합니다</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -16545,6 +16549,10 @@ Install with: %2</source><translation>다운로드한 패키지: %1
 <context>
     <name>neverd::gui::BytecodeView</name>
     <message>
+        <source>Copied</source>
+        <translation>복사됨</translation>
+    </message>
+    <message>
         <source>Component</source>
         <translation>구성 요소</translation>
     </message>
@@ -16623,6 +16631,10 @@ Install with: %2</source><translation>다운로드한 패키지: %1
     <message>
         <source>Choose a different file to keep the input unchanged.</source>
         <translation>입력 파일을 덮어쓰지 않도록 다른 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Copy original source</source>
+        <translation>원본 소스 복사</translation>
     </message>
     <message>
         <source>Copy disassembly</source>

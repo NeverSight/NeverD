@@ -1498,8 +1498,8 @@
         <translation>開始新的研究專案</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>將相關的程式、函式庫或驅動程式加入此專案。</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>將二進位檔、指令碼或位元組碼拖到這裡，即可加入目前的專案。</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1655,12 +1655,40 @@
         <translation>顯示原始資料</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>查無結果。</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>找不到交叉參照。</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>上一頁</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>元件</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>函式</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>原始碼</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>指令</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>元件 ID</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>函式 ID</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1707,6 +1735,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open in the NeverD workbench</source>
         <translation>在 NeverD 工作台中開啟</translation>
+    </message>
+    <message>
+        <source>Read next page</source>
+        <translation>讀取下一頁</translation>
     </message>
     <message>
         <source>Partially saved</source>
@@ -2221,6 +2253,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open side chat</source>
         <translation>開啟側邊聊天</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>請先開啟或建立專案。</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>放開即可將檔案新增為分析物件</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -3480,6 +3520,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Read a function to open its code.</source>
+        <translation>讀取函式後即可開啟對應程式碼。</translation>
+    </message>
+    <message>
         <source>Invalid model settings for this chat.</source>
         <translation>此對話的模型設定無效。</translation>
     </message>
@@ -3720,6 +3764,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory exported.</source>
         <translation>已匯出記憶。</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>指令碼分析參數無效。</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>

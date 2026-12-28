@@ -33,6 +33,7 @@ class QLabel;
 namespace neverd::gui {
 
 class AddressSpace;
+class CodeText;
 class Session;
 
 /// The disassembly listing: an address-ordered text view of the whole image
@@ -113,6 +114,8 @@ public:
   void clear();
   /// Read-only method-local PCs. They are not project addresses.
   void showBytecode(const QJsonArray &instructions);
+  /// The left pane of a Web document is the original, never synthetic opcodes.
+  void showOriginal(const CodeText &source);
   bool displaysBytecode() const { return bytecodeColumns_ >= 0; }
   int bytecodeRow() const { return cursorLine_; }
   void selectBytecodeRow(int row);

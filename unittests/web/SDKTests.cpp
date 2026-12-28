@@ -25,6 +25,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 namespace fs = std::filesystem;
@@ -2067,6 +2068,34 @@ TEST_F(WebSDK, CliSourceViewsUseOnlyCppAndPublishOnlyTheStructuralPolicy) {
   EXPECT_TRUE(SawPreview && SawRanges && SawText);
 }
 #endif
+
+TEST_F(WebSDK, FunctionLabelsAreRangesAndNotSourceText) {
+  const std::string Source =
+      "export function PRIVATE_A(arg) { return arg; }\n"
+      "const PRIVATE_B = value => value, PRIVATE_C = function hidden() {};\n"
+      "const plain = PRIVATE_B, {key} = {}; export default function(anon) {}";
+  write(Source);
+  commit(preview());
+  const auto Summary = analyze("1", rootID("1"), "module");
+  ASSERT_EQ(field(Summary, "parse_status"), "parsed");
+  const auto Page = nodes("1", field(Summary, "source_id"), 0, 512);
+  std::string Serialized;
+  llvm::raw_string_ostream(Serialized) << Page;
+  EXPECT_EQ(Serialized.find("PRIVATE_"), std::string::npos);
+  std::vector<std::string> Names;
+  for (const auto &Row : *Page.getAsObject()->getArray("items")) {
+    const auto *Range = Row.getAsObject()->getObject("callable_identifier");
+    if (!Range)
+      continue;
+    const auto Start = std::stoul(Range->getString("start_byte")->str());
+    const auto End = std::stoul(Range->getString("end_byte")->str());
+    ASSERT_LT(Start, End);
+    ASSERT_LE(End, Source.size());
+    Names.push_back(Source.substr(Start, End - Start));
+  }
+  EXPECT_EQ(Names,
+            (std::vector<std::string>{"PRIVATE_A", "PRIVATE_B", "PRIVATE_C"}));
+}
 
 TEST_F(WebSDK, SourceQueriesUsePinnedBytesAndDoNotExposeNamesOrText) {
   const std::string Canary = "SECRET_SOURCE_CANARY_ab1";

@@ -112,8 +112,12 @@ public:
   QJsonObject defaultSourceOptions() const;
   void clear();
   /// Replace the document without a native function, edit metadata or
-  /// addresses.
-  void showRecovered(const QString &language, const QString &source);
+  /// addresses. A source excerpt keeps the original gutter numbers; its
+  /// cursor and evidence offsets remain local and zero-based.
+  void showRecovered(const QString &language, const QString &source,
+                     int firstLine = 1);
+  /// Give the original-source listing the same tokens, not navigation targets.
+  StyledLine sourceListingLine(int row) const;
   /// A language change must not discard the current cursor or scroll position.
   void setRecoveryStatus(const QString &status);
   /// Stop obsolete requests/pages, including an in-flight analysis process
@@ -639,6 +643,7 @@ private:
   /// The language the first page names, and how many declarations it shows
   /// as C because that language could not spell them.
   QString pageLanguage_;
+  int firstDisplayedLine_ = 1;
   int unread_ = 0;
   /// The source names of every page by their spelling, and those spellings
   /// by their first character, longest first.

@@ -5,6 +5,7 @@
 #include "LoadProgress.h"
 #include "Protocol.h"
 #include "ResourceLimits.h"
+#include "ScriptRecovery.h"
 #include "ToolQueries.h"
 #include "UnwindQuery.h"
 #include "WebEngine.h"
@@ -210,96 +211,6 @@ Engine::Reply scanModel(bool Rebuild, const Json &Input,
     return {std::move(Payload), {}};
   }
   return {parseJson(Report.get()), {}};
-}
-auto jvmRecovery() {
-  static auto Recover = engineSymbol<decltype(&neverd_jvm_recover_json_v1)>(
-      "neverd_jvm_recover_json_v1");
-  return Recover;
-}
-auto luaRecovery() {
-  static auto Recover = engineSymbol<decltype(&neverd_lua_recover_json_v1)>(
-      "neverd_lua_recover_json_v1");
-  return Recover;
-}
-auto pythonRecovery() {
-  static auto Recover = engineSymbol<decltype(&neverd_python_recover_json_v1)>(
-      "neverd_python_recover_json_v1");
-  return Recover;
-}
-auto pythonNativeExport() {
-  static auto Export =
-      engineSymbol<decltype(&neverd_python_export_native_json_v1)>(
-          "neverd_python_export_native_json_v1");
-  return Export;
-}
-bool scriptOperation(const std::string &Op) {
-  return Op == "jvm_recover" || Op == "lua_recover" || Op == "python_recover" ||
-         Op == "python_export_native";
-}
-Engine::Reply recoverScript(const std::string &Op, const Json &input,
-                            std::atomic<bool> &cancelled) {
-  const auto path = stringField(input, "path");
-  const auto profile = stringField(input, "profile", "auto");
-  if (path.empty() || path.find(char(0)) != std::string::npos ||
-      profile.find(char(0)) != std::string::npos)
-    throw Error("invalid_request",
-                "A valid artifact path and profile are required");
-  auto stop = [](void *ctx) -> int {
-    return static_cast<std::atomic<bool> *>(ctx)->load();
-  };
-  const char *raw = nullptr;
-  if (Op == "jvm_recover") {
-    auto Recover = jvmRecovery();
-    if (!Recover)
-      throw Error("unsupported", "This engine does not provide JVM recovery");
-    auto Options = input.value("options", Json::object());
-    if (!Options.is_object())
-      throw Error("invalid_request", "JVM options must be an object");
-    raw = Recover(path.c_str(), Options.dump().c_str(), stop, &cancelled);
-  } else if (Op == "lua_recover") {
-    auto recover = luaRecovery();
-    if (!recover)
-      throw Error("unsupported", "This engine does not provide Lua recovery");
-    raw = recover(path.c_str(), profile.c_str(), stop, &cancelled);
-  } else {
-    int component = -1;
-    if (auto id = input.find("component"); id != input.end()) {
-      if (!id->is_number_integer() || *id < -1 ||
-          *id > std::numeric_limits<int>::max())
-        throw Error("invalid_request", "Invalid Python component ID");
-      component = id->get<int>();
-    }
-    if (Op == "python_export_native") {
-      auto exportNative = pythonNativeExport();
-      if (!exportNative)
-        throw Error("unsupported", "Native component export is unavailable");
-      const auto sha = stringField(input, "sha256"),
-                 dest = stringField(input, "destination");
-      if (component < 0 || sha.size() != 64 || dest.empty() ||
-          dest.find(char(0)) != std::string::npos)
-        throw Error(
-            "invalid_request",
-            "Native export requires a component, hash and new file path");
-      raw = exportNative(path.c_str(), profile.c_str(), component, sha.c_str(),
-                         dest.c_str(), stop, &cancelled);
-    } else {
-      auto recover = pythonRecovery();
-      if (!recover)
-        throw Error("unsupported",
-                    "This engine does not provide Python recovery");
-      raw = recover(path.c_str(), profile.c_str(), component, stop, &cancelled);
-    }
-  }
-  std::unique_ptr<const char, decltype(&neverd_free_string)> result(
-      raw, neverd_free_string);
-  if (!result)
-    throw Error("engine_error", "Script recovery returned no report");
-  if (Op == "jvm_recover") {
-    if (auto Report = tryEncodeScriptReport(result.get()))
-      return {Json{{"status", std::move(Report->Status)}},
-              std::make_shared<EncodedJson>(std::move(Report->Payload))};
-  }
-  return {parseJson(result.get()), {}};
 }
 bool isWeb(const Json &request) {
   if (!request.is_object())
@@ -546,14 +457,7 @@ Json hello() {
       result["capabilities"].push_back(operation);
   if (Engine::keepsOperandFormats())
     result["capabilities"].push_back("operand_format");
-  if (jvmRecovery())
-    result["capabilities"].push_back("jvm_recover");
-  if (pythonRecovery())
-    result["capabilities"].push_back("python_recover");
-  if (pythonNativeExport())
-    result["capabilities"].push_back("python_export_native");
-  if (luaRecovery())
-    result["capabilities"].push_back("lua_recover");
+  advertiseScriptOperations(result["capabilities"]);
   if (Engine::identifiesFiles())
     result["capabilities"].push_back("identify");
   if (Engine::loadsPdbFiles()) {
@@ -809,16 +713,19 @@ void executeLoop(State &state, Transport &transport) {
         if (scriptOperation(op))
           transport.send(response(value, revision(), project(), "progress",
                                   {{"phase", "reading"}}));
-        auto reply =
-            op == "object_inspect" ? inspectObject(input, request->cancelled)
-            : (op == "model_scan" || op == "model_rebuild_gguf")
-                ? scanModel(op == "model_rebuild_gguf", input,
-                            request->cancelled)
-            : scriptOperation(op) ? recoverScript(op, input, request->cancelled)
-            : webRequest          ? Engine::Reply{web.execute(op, input), {}}
-            : ToolQueries::handles(op)
-                ? Engine::Reply{tools.execute(engine, op, input), {}}
-                : engine.executeResponse(op, input);
+        auto reply = op == "object_inspect"
+                         ? inspectObject(input, request->cancelled)
+                     : (op == "model_scan" || op == "model_rebuild_gguf")
+                         ? scanModel(op == "model_rebuild_gguf", input,
+                                     request->cancelled)
+                     : scriptOperation(op)
+                         ? recoverScript(
+                               op, input,
+                               [&] { return request->cancelled.load(); }, true)
+                     : webRequest ? Engine::Reply{web.execute(op, input), {}}
+                     : ToolQueries::handles(op)
+                         ? Engine::Reply{tools.execute(engine, op, input), {}}
+                         : engine.executeResponse(op, input);
         encodedPayload = std::move(reply.encoded);
         result = response(value, revision(), project(), "ok",
                           std::move(reply.value));

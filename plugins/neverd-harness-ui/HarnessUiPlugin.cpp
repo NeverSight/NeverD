@@ -938,6 +938,12 @@ public:
     setAttribute(Qt::WA_Hover);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   }
+  void setDocument(bool enabled) {
+    if (Document != enabled) {
+      Document = enabled;
+      updateIcon();
+    }
+  }
   QSize sizeHint() const override {
     return {fontMetrics().horizontalAdvance(text()) + Lead + Trail,
             fontMetrics().height() + 18};
@@ -1019,7 +1025,10 @@ private:
         "pseudocode", "source_control_flow", "rename"};
     static constexpr const char *Roles[SuggestionCount] = {
         "RowIconNavigation", "RowIconSearch", "RowIconEdit"};
-    setIcon(chatIcon(Names[Index], Color(Roles[Index])));
+    static constexpr const char *DocumentNames[SuggestionCount] = {
+        "pseudocode", "string_references", "source_control_flow"};
+    setIcon(chatIcon(Document ? DocumentNames[Index] : Names[Index],
+                     Color(Roles[Index])));
   }
 
   static constexpr int Padding = 12;
@@ -1027,6 +1036,7 @@ private:
   static constexpr int Lead = Padding + IconSize + 9;
   static constexpr int Trail = 2 * Padding;
   Colors Color;
+  bool Document = false;
   int Index;
   QVariantAnimation Fade;
 };
@@ -2354,8 +2364,9 @@ private:
         EditingQueue
             ? QCoreApplication::translate("InputQueue", "Edit queued message")
             : editing);
-    Prompt->setHint(EditingKey.isEmpty() ? tr("Ask about this function…")
-                                         : tr("Edit message"));
+    Prompt->setHint(!EditingKey.isEmpty() ? tr("Edit message")
+                    : Document            ? tr("Ask about this code…")
+                                          : tr("Ask about this function…"));
     Prompt->setToolTip(
         !EditingKey.isEmpty() ? tr("Enter to save · Esc to cancel")
         : canFollowUp() ? tr("%1 to queue · Shift+Enter for a new line")
@@ -2493,7 +2504,7 @@ private:
     Panel->findChild<QWidget *>("NeverDHarnessTitleBar")
         ->setToolTip(tr("Drag to move · Double-click to put it back"));
     updatePromptHint();
-    NoBinary->setText(tr("Open a binary to ask about its analysis."));
+    NoBinary->setText(tr("Open a file to ask about its analysis."));
     IncludeContext->setToolTip(tr("Attach current selection"));
     IncludeContext->setAccessibleName(IncludeContext->toolTip());
     WelcomeTitle->setText(tr("Ask about the code you are reading"));
@@ -2501,14 +2512,7 @@ private:
         "NeverD Harness reads this analysis through the workbench and answers "
         "with evidence you can open. It proposes changes; it never makes "
         "them on its own."));
-    const QString suggestions[SuggestionCount] = {
-        tr("Explain what this function does"),
-        tr("Who calls this function, and with what arguments?"),
-        tr("Suggest names and types for its variables")};
-    for (int index = 0; index < SuggestionCount; ++index) {
-      Suggestions[index]->setText(suggestions[index]);
-      Suggestions[index]->setToolTip(suggestions[index]);
-    }
+    updateSuggestions();
     TeachingTitle->setText(Launcher::askLabel());
     TeachingText->setText(
         tr("Press %1 to ask about this function. Drag the button or title bar "
@@ -4032,6 +4036,21 @@ private:
       showChats(items, pinned);
   }
 
+  void updateSuggestions() {
+    const QString suggestions[SuggestionCount] = {
+        Document ? tr("Explain this code in context")
+                 : tr("Explain what this function does"),
+        Document ? tr("What inputs and outputs can you verify?")
+                 : tr("Who calls this function, and with what arguments?"),
+        Document ? tr("Show the relevant lines and explain the control flow")
+                 : tr("Suggest names and types for its variables")};
+    for (int index = 0; index < SuggestionCount; ++index) {
+      Suggestions[index]->setDocument(Document);
+      Suggestions[index]->setText(suggestions[index]);
+      Suggestions[index]->setToolTip(suggestions[index]);
+    }
+  }
+
   void updateContext(const QJsonObject &context) {
     const bool wasLoaded = HasProject;
     HasProject = context.value("loaded").toBool();
@@ -4039,15 +4058,36 @@ private:
       staleEvidence();
     const auto function = context.value("function_address").toString();
     const auto address = context.value("address").toString();
-    // The composer's chip names what a question takes along; without a
-    // binary, a line in its place says to open one.
-    IncludeContext->setText(
-        !function.isEmpty()  ? tr("Current function · %1").arg(function)
-        : !address.isEmpty() ? tr("Current address · %1").arg(address)
-                             : tr("Current workbench project"));
-    IncludeContext->setAccessibleDescription(IncludeContext->text());
-    Ball->setSubject(HasProject ? (!function.isEmpty() ? function : address)
-                                : QString());
+    const bool document = HasProject && context.contains("document");
+    if (document != Document) {
+      Document = document;
+      updatePromptHint();
+      updateSuggestions();
+    }
+    QString caption, subject;
+    if (Document) {
+      const auto position = context["document_selection"].toObject();
+      subject = QFileInfo(context["input_path"].toString()).fileName();
+      const auto member = position["component_name"].toString();
+      caption = member.isEmpty() ? subject : member;
+      const auto name = position["name"].toString();
+      if (!name.isEmpty() && name != caption)
+        caption += QStringLiteral(" · ") + name;
+      if (position.contains("pc"))
+        caption += QStringLiteral(" · PC %1").arg(position["pc"].toInteger());
+      else if (position.contains("offset"))
+        caption +=
+            QStringLiteral(" · L%1").arg(position["original_line"].toInteger(
+                position["offset"].toInteger() + 1));
+    } else {
+      subject = !function.isEmpty() ? function : address;
+      caption = !function.isEmpty()  ? tr("Current function · %1").arg(function)
+                : !address.isEmpty() ? tr("Current address · %1").arg(address)
+                                     : tr("Current workbench project");
+    }
+    IncludeContext->setText(caption);
+    IncludeContext->setAccessibleDescription(caption);
+    Ball->setSubject(HasProject ? subject : QString());
     updateControls();
     if (wasLoaded != HasProject)
       fitWelcome();
@@ -4356,7 +4396,7 @@ private:
     }
     RestoreDraft->setVisible(saved || local);
     if (Transfer)
-      Transfer->setVisible(!editing && HasProject);
+      Transfer->setVisible(!editing && HasProject && !Document);
     SettingsButton->setEnabled(idle);
     Effort->setEnabled(idle);
     if (!idle && EffortMenu->isVisible())
@@ -4408,6 +4448,7 @@ private:
     if (!IncludeContext->isChecked()) {
       context.remove("address");
       context.remove("function_address");
+      context.remove("document_selection");
       context.remove("selection_text");
     }
     return context;
@@ -4564,8 +4605,8 @@ private:
     if (Ready || Process.active() || !context.value("loaded").toBool())
       return;
     Binding = {};
-    for (const auto *field :
-         {"loaded", "epoch", "project_id", "input_path", "project_path"})
+    for (const auto *field : {"loaded", "epoch", "project_id", "input_path",
+                              "project_path", "document", "sha256"})
       Binding.insert(field, context.value(field));
     QString error;
     if (!Process.start({}, LoadedLanguage, error)) {
@@ -4784,6 +4825,7 @@ private:
     EvidenceId.clear();
     EvidenceRevision.clear();
     EvidenceAddress.clear();
+    EvidenceDocument = {};
     const bool focused = Evidence->isAncestorOf(QApplication::focusWidget());
     History->clearCitation();
     Evidence->hide();
@@ -4836,25 +4878,50 @@ private:
       return;
     }
     if (open) {
-      if (result["address"] != EvidenceAddress ||
+      if (result["address"].toString() != EvidenceAddress ||
+          result["documentLocation"].toObject() != EvidenceDocument ||
           result["revision"] != EvidenceRevision)
         return staleEvidence();
       return openEvidence(result);
     }
     EvidenceRevision = result["revision"].toString();
     EvidenceAddress = result["address"].toString();
+    EvidenceDocument = result["documentLocation"].toObject();
     Evidence->present(result, History->citationNumber());
     Body->layout()->activate();
     History->revealCitation();
-    if (!EvidenceAddress.isEmpty() && !currentEvidence(Host.captureContext()))
+    if ((!EvidenceAddress.isEmpty() || !EvidenceDocument.isEmpty()) &&
+        !currentEvidence(Host.captureContext()))
       staleEvidence();
   }
 
   void openEvidence(const QJsonObject &target) {
     auto binding = Binding;
     binding["revision"] = target["revision"].toString();
-    if (binding["revision"].toString().isEmpty() ||
-        !Host.navigate(target["address"].toString(), binding)) {
+    const auto position = target["documentLocation"].toObject();
+    if (!position.isEmpty()) {
+      auto *documents = dynamic_cast<DocumentContext *>(&Host);
+      if (!documents || binding["revision"].toString().isEmpty())
+        return staleEvidence();
+      // Keep the preview and draft visible while another member is loaded.
+      // A late reply must not hide a different citation or conversation.
+      documents->navigateDocument(position, binding)
+          .then(this, [this, id = EvidenceId, chat = ActiveChat,
+                       position](bool shown) {
+            if (!Body->isVisible() || id != EvidenceId || chat != ActiveChat ||
+                position != EvidenceDocument)
+              return;
+            finishEvidenceNavigation(shown);
+          });
+      return;
+    }
+    finishEvidenceNavigation(
+        !binding["revision"].toString().isEmpty() &&
+        Host.navigate(target["address"].toString(), binding));
+  }
+
+  void finishEvidenceNavigation(bool shown) {
+    if (!shown) {
       if (EvidencePreview)
         return staleEvidence();
       return setStatus(
@@ -4985,6 +5052,7 @@ private:
   bool EvidencePreview = false;
   qint64 PreviewRequest = 0, LocateRequest = 0;
   QString EvidenceId, EvidenceRevision, EvidenceAddress;
+  QJsonObject EvidenceDocument;
   QWidget *Body = nullptr;
   ChatPrompts *Preferences = nullptr;
   ChatQueue *Queue = nullptr;
@@ -5037,6 +5105,7 @@ private:
   std::optional<QPointF> ChatPlace;
   QPoint LauncherOrigin;
   bool HasProject = false;
+  bool Document = false;
   bool Ready = false;
   bool AnalysisReady = false;
   bool Running = false;

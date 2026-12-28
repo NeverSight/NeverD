@@ -338,6 +338,10 @@
         <translation>Faites glisser pour la déplacer · Double-cliquez pour la remettre en place</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>Posez une question sur ce code…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>Posez une question sur cette fonction…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>%1 ouvre toujours la conversation. Pour afficher à nouveau le bouton, choisissez Plugins → NeverD Harness → Afficher le bouton « Demander à l’agent ».</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>Ouvrez un binaire pour poser des questions sur son analyse.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>Ouvrez un fichier pour poser des questions sur son analyse.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness lit cette analyse via l’espace de travail et répond avec des preuves que vous pouvez ouvrir. Il propose des modifications ; il ne les applique jamais de lui-même.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>Explique ce code dans son contexte</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>Quelles entrées et sorties peux-tu vérifier ?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>Montre les lignes pertinentes et explique le flot de contrôle</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

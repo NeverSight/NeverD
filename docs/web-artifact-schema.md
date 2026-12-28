@@ -100,6 +100,12 @@ and can be parsed by its derived artifact ID. A source reference without
 Derived map sources are enumerated through `source_map_sources`, separately
 from the original imported artifact inventory.
 
+A `web_source_nodes` row for a JavaScript function declaration or a
+variable bound directly to a function or arrow may include
+`callable_identifier`. Its decimal-string `start_byte` and `end_byte`
+are a half-open range in the original parser input, not identifier text.
+Anonymous declarations and destructuring do not acquire invented names.
+
 ## Response rules
 
 Every response has `schema_version: 1` and `status: "ok" | "error"`.

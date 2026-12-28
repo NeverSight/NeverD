@@ -2254,6 +2254,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: desktop-gui-workflow -->
 ## Проверка интерфейса в Windows, Linux и macOS
 
+`NeverDGuiBytecode` проверяет перетаскивание и позиции, `NeverDWorkerScriptSession` и `NeverDWorkerWebDocument` — чтение. В `NeverDGuiNativeUi` тест `documentChatPreviewsAndRevealsTheSelectedLine` с локальной имитацией модели нажимает на ссылку и кнопку перехода для шести форматов. `NeverDHarness.Handoff` проверяет отказ после замены файла.
+
 Выполните `gh workflow run gui.yml --ref BRANCH`, указав проверяемую ветку. Если обе опции
 выключены, выполняется полный набор тестов интерфейса с тестовым SDK. Действия мыши в оконной
 системе проверяются до запуска CTest без вывода на экран: системный диалог, открытый фоновым

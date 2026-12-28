@@ -7,6 +7,13 @@ DLL or EXE) to C. They go through the same pipeline as native code: their
 metadata and CIL are read, lowered to LowIR, then go through MedIR, HighIR
 and HighC.
 
+Dropping a managed DLL or EXE into the [workbench](gui.md) opens the
+method list, CIL instructions and recovered C side by side. The document
+reader `neverd_vm_document_json_v1` with format `"cil"` uses MethodDef
+tokens as function IDs. PCs are relative to the method body, not image
+addresses. It neither runs code nor searches for other assemblies. Release
+the report with `neverd_free_string`.
+
 ```sh
 python3 scripts/build.py build-release --target neverd
 build-release/bin/neverd cil Library.dll --json

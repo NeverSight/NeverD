@@ -33,6 +33,41 @@ metadata's `readers`, the tools that read such a file instead, which the
 decline names.
 Normal worker framing, request IDs and cancellation apply.
 
+### Read-only document sessions
+
+For an identified local document with an available reader, `analysis_tools_open`
+and `project_metadata` include `document` (`lua`, `java`, `python`, `wasm`, `cil`
+or `web`) and `readers`, not a native `load_error`. A recognized managed PE
+uses the method reader rather than the native CLR startup stub. A standalone
+file can also retain its Python and Wasm readers. An attached native image
+does not grant document or local-file access.
+
+- `list_script_code` lists `part: "functions"` by default. For archives,
+  `part: "components"` lists members. Pass a numeric `component` from that
+  listing to choose one for subsequent queries. Pages contain `columns`,
+  `rows` and `total` (default 100 rows).
+- `read_script_code` selects a numeric `function` from the listing, defaulting
+  to the document root. For Web source, `original_line` identifies the
+  first returned row in the original file (one-based); `offset` still
+  addresses a zero-based row of the selected section.
+  `view` is `source` or `instructions`; omitting it
+  prefers source when present. A requested view that does not exist fails.
+  The first line is a JSON header with the resolved IDs, view, paging and
+  `total_lines`; text follows on the remaining lines. Use `format: "json"`
+  for a single object with `text` (default 200 lines).
+- `offset` counts rows from zero, not bytes or addresses. Follow `next_offset`
+  until `complete`. IDs need not be consecutive. Pages are local to one
+  input digest and revision. Neither operation accepts a path. A nonempty
+  verified code page can locate its first row; listings cannot.
+
+The workbench uses the worker's direct `lua_recover`, `jvm_recover`,
+`python_recover`, `document_wasm`, `document_cil` and `document_web` operations
+with a local `path`. Check the advertised operations first. The two VM
+documents use `neverd_vm_document_json_v1`. Web documents use a local UTF-8
+source (at most 1 MiB and 65,536 lines); without optional parser ranges the
+whole file remains available. Opening a document does not execute it, load
+linked assets or mutate a native project.
+
 The optional bounded analysis tools in the session catalog follow the
 serving engine, not the client. The worker checks the linked entry points
 and, for guest tools, the compiled emulation features. A shared workbench

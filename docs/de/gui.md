@@ -45,6 +45,12 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 Ziehen Sie eine Datei für [Lua](lua-recovery.md), [Java](jvm-recovery.md) oder [Python](python-recovery.md) in den Schnellstart oder die Arbeitsumgebung. Bei JAR- und Python-Paketen wählen Sie den Eintrag über dem Listing. Wählen Sie links eine Funktion. **Bytecode** zeigt die ursprünglichen VM-Befehle, **Pseudocode** den rekonstruierten Quelltext. Liegt eine Zeilenzuordnung vor, folgt die jeweils andere Ansicht der Auswahl. Quelldateien werden unverändert angezeigt, ohne Bytecode zu erzeugen. Beim Schließen des Dokuments wird die bisherige Anordnung wiederhergestellt.
 
+WebAssembly-Module und .NET-CLI-Assemblys lassen sich direkt ins Hauptfenster ziehen. Wählen Sie links die Funktion oder Methode aus. Die Mitte zeigt die ursprünglichen Anweisungen, rechts steht rekonstruiertes C (kein C#) oder die Diagnose. Native DLLs werden weiterhin als native Abbilder geöffnet.
+
+Bei lokalen UTF-8-Webdateien (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx`, `.tsx`) steht das Original in der Mitte und der gewählte Abschnitt rechts. Der Offline-Leser kann JavaScript-Funktionen der obersten Ebene und eingebettete HTML-Skripte abgrenzen. Ohne verlässliches Ergebnis bleibt der ganze Text lesbar. Es werden weder Seiten ausgeführt noch Skripte abgerufen. Entfernen Sie im Chat die Markierung, um die Auswahl wegzulassen. Ein Klick auf die Belegnummer zeigt die Vorschau. Erst das Öffnen in der Werkbank springt zur Zeile. Der Entwurf bleibt erhalten.
+
+Bei einem Syntaxfehler in einem klassischen `.js`-Skript versucht der Leser die ES-Modulsyntax. Rechts erscheint zuerst der erste verfügbare Abschnitt mit den ursprünglichen Zeilennummern. Ein Klick auf den Dateinamen zeigt die ganze Datei.
+
 Im **Schnellstart** steht das Format im Dateisymbol. Außer bei Projekten erkennt NeverD das Format am Dateikopf. Ist es unbekannt, erscheint `BIN`. Im Menü **Datei** und im Dateiauswahldialog richtet sich das Symbol nur nach der Dateiendung.
 
 Klicken Sie mit der rechten Maustaste auf einen der zuletzt geöffneten Einträge und wählen Sie **Verlauf leeren**. Nach der Bestätigung werden nur die Pfade und die Zeitpunkte des letzten Öffnens aus der Liste entfernt, nicht die Dateien selbst.
