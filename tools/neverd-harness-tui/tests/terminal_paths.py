@@ -55,7 +55,8 @@ def exercise(tui, cli, root, server):
         view.expect("Analysis object path", "F3 Browse")
         # Cancelling a request also restores the cursor, even if a listing
         # arrives after the dialog has closed.
-        view.write(b"book/abc" + b"\x1b[D" + F3 + ESC)
+        view.write(b"book/abc" + b"\x1b[D" + F3)
+        view.write(ESC)  # A separate key lets ConPTY encode the Escape press and release.
         view.expect("book/abc", "F3 Browse")
         view.write(b"X")
         view.expect("book/abXc")
