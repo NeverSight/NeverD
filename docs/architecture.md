@@ -5845,6 +5845,11 @@ It matches names as an editor's quick open does, a record's typedefs and
 `Type.member` paths included.  The evidence comes from MedIR
 (`MedPointerAccesses`): every load and store whose address is an SSA value
 plus a constant, through copies, and every such address the code passes on.
+A SELECT or ordinary PHI can carry an access back to an earlier base
+when all incoming values have the same SSA base, width and displacement.
+The arms share a single traversal budget. An incomplete proof, a missing
+predecessor, or an exceptional or independent entry leaves the access
+relative to the join.
 
 A function's type, as IDA's Y sets it, is the user's C declaration of it,
 kept by its address among the function's attributes ("type",
