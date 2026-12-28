@@ -170,10 +170,57 @@ def inventory(server, path):
         later = a.call("inspect_binary_overview", limit=1)
         assert later["metadata"]["function_inventory"] == "discovered", later
         assert later["metadata"]["function_count"] == found["total"]
+        for direction, address, expected in (
+            ("from", ENTRY, "0x40007e"),
+            ("to", "0x40007e", ENTRY),
+        ):
+            refs = a.call(
+                "list_xrefs", address=address, direction=direction, source="index", limit=1
+            )
+            assert refs["source"] == "index" and refs["rows"][0][0] == expected, refs
+            page = b.call(
+                "list_xrefs", address=address, direction=direction, source="index", offset=1
+            )
+            assert page["total"] == refs["total"] == 1 and page["rows"] == [], page
+        inside = a.call(
+            "list_xrefs", address="0x400079", direction="from", source="index"
+        )
+        assert not inside["rows"], inside
+        regular = a.call("list_xrefs", address=ENTRY, direction="from")
+        assert regular["rows"][0][0] == "0x40007e", regular
+
+
+def entry_references(server, directory):
+    # A fall-through at an unsized entry must not hide the following CALL.
+    path = directory / "first-instruction.elf"
+    path.write_bytes(elf(bytes.fromhex("55 e801000000 c3 c3")))
+    with Session(server, path) as c:
+        c.start()
+        first = c.call("list_xrefs", address=ENTRY, direction="from")
+        assert first["total"] == 0 and not first["rows"], first
+        second = c.call("list_xrefs", address="0x400079", direction="from")
+        assert second["rows"][0][:2] == ["0x40007f", "call"], second
+        # Decoding the body must leave the first answer unchanged.
+        assert c.call("list_xrefs", address=ENTRY, direction="from") == first
+
+    # No branch does not imply no reference. Keep RIP-relative and indirect
+    # memory operands, and retain control transfers at the entry itself.
+    for name, code, target, kind in (
+        ("load", "8b0501000000 c3 78000000", "0x40007f", "read"),
+        ("indirect", "ff1502000000 90 c3 8000400000000000", "0x400080", "read"),
+        ("jump", "eb01 90 c3", "0x40007b", "jump"),
+    ):
+        path = directory / f"{name}.elf"
+        path.write_bytes(elf(bytes.fromhex(code)))
+        with Session(server, path) as c:
+            c.start()
+            refs = c.call("list_xrefs", address=ENTRY, direction="from")
+            assert refs["rows"][0][:2] == [target, kind], refs
 
 
 def main(server):
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
+        entry_references(server, Path(temp))
         inventory(server, Path(temp) / "inventory.elf")
         path = Path(temp) / "shared sample.elf"
         other = Path(temp) / "copy.elf"

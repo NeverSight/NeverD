@@ -356,6 +356,17 @@ public:
   }
   std::size_t size() const { return rows_; }
 
+  /// Sources are grouped by page, not sorted within it. Match the exact
+  /// instruction or data address without decoding a containing function.
+  template <typename Each>
+  void forSource(std::uint64_t address, Each each) const {
+    const auto block = sources_.find(blockOf(address));
+    if (block != sources_.end())
+      for (const auto &row : block->second)
+        if (row.from == address)
+          each(row);
+  }
+
   /// The rows that refer to \p address.
   std::pair<Rows::const_iterator, Rows::const_iterator>
   to(std::uint64_t address) const {
@@ -2605,6 +2616,47 @@ struct Listing::Impl {
                            NEVERD_DISASM_OPERANDS)
             : neverd_disasm_json(session, address, static_cast<int>(count));
     return instructionRows(takeJson(raw));
+  }
+
+  /// A declared entry is already an instruction boundary. For an ordinary
+  /// fall-through, check both sources of the SDK's recovered disassembly:
+  /// the instruction's own lift and the entry's reference scan. If either
+  /// has evidence, keep the normal owner/CFG path to resolve it.
+  bool entryWithoutInstructionRefs(std::uint64_t address) {
+    if (!native || !disasmEx || !codeRefs || !functionDisasm ||
+        discoveryFailed || decoded.contains(address))
+      return false;
+    const auto *function = functionAtEntry(address);
+    // A discovered entry can have no recorded body size. Only consume
+    // the first complete instruction, bounded by the next entry or region.
+    if (!function || function->thunk)
+      return false;
+    const int r = regionIndex(address);
+    if (r < 0 || !regions[r].exec || address >= regions[r].initializedEnd)
+      return false;
+    const auto rows =
+        takeJson(disasmEx(session, address, 1, NEVERD_DISASM_FLOW));
+    if (!rows.is_array() || rows.size() != 1)
+      return false;
+    const auto &first = rows.front();
+    // "unlifted" is also a flow. Never infer an empty answer from a
+    // missing decode, an unsupported instruction or a partial boundary.
+    if (first.contains("flow") || first.contains("target") ||
+        first.contains("refs") || jsonAddress(first.at("addr")) != address)
+      return false;
+    const auto size = jsonCount(first.at("size"));
+    if (!size || size > function->end - address ||
+        size > regions[r].initializedEnd - address ||
+        userItemOverlapping(address, size))
+      return false;
+    const auto page = takeJson(codeRefs(session, address, 1));
+    if (!page.is_object() || !page.contains("refs") ||
+        !page.at("refs").is_array())
+      return false;
+    for (const auto &ref : page.at("refs"))
+      if (jsonAddress(ref.at(0)) == address)
+        return false;
+    return true;
   }
 
   static bool validDisasmPage(const Json &value) {
@@ -6721,7 +6773,11 @@ Json Listing::uncachedOverview(const Json &payload) {
 
 Json Listing::references(std::uint64_t address, const Json &payload) {
   auto &d = *impl_;
-  d.discover();
+  const bool indexed = payload.value("source", "") == "index";
+  if (indexed)
+    discoverFunctions();
+  else
+    d.discover();
   d.build();
   d.buildEmbeddedReferences();
   const auto direction = stringField(
@@ -6763,11 +6819,11 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
     }
     return item;
   };
-  if (direction == "to") {
+  if (direction == "to" || indexed) {
     // A computed target can be queried before its function was ever displayed.
     // Decode that owner first, so its recovered references supersede the raw
     // background scan regardless of navigation order.
-    if (d.functionDisasm && d.native)
+    if (!indexed && d.functionDisasm && d.native)
       (void)d.functionIndex(address);
     // An explicit request finishes the background index now; it is a
     // parallel decode of every function and completes quickly.
@@ -6778,11 +6834,18 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
       throw Error("unsupported", d.indexError.empty()
                                      ? "References are unavailable"
                                      : d.indexError);
+  }
+  if (direction == "to") {
     auto [begin, end] = d.referencesTo(address);
     total = static_cast<std::size_t>(end - begin);
     for (auto it = begin + std::min(offset, total);
          it != end && items.size() < limit; ++it)
       items.push_back(row(it->from, it->to, it->kind));
+  } else if (direction == "from" && indexed) {
+    d.referenceIndex.forSource(address, [&](const Reference &ref) {
+      if (total++ >= offset && items.size() < limit)
+        items.push_back(row(ref.from, ref.to, ref.kind));
+    });
   } else if (direction == "from") {
     if (const auto *record = d.metadataAt(address)) {
       total = record->fields.size();
@@ -6792,7 +6855,7 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
         items.push_back(
             row(record->address + field.offset, field.target, RefKind::Offset));
       }
-    } else {
+    } else if (!d.entryWithoutInstructionRefs(address)) {
       std::vector<std::pair<std::uint64_t, RefKind>> refs;
       if (auto item = d.itemAt(address);
           item && item->kind == ItemKind::Instruction) {
@@ -6858,7 +6921,7 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
           {"offset", offset},
           {"next_offset", complete ? Json(nullptr) : Json(offset + limit)},
           {"complete", complete},
-          {"source", "direct_references"},
+          {"source", indexed ? "index" : "direct_references"},
           {"virtual_reference_coverage", "rendered_functions"}};
 }
 

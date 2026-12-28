@@ -270,8 +270,11 @@ std::vector<Tool> catalog() {
            {"address"}),
       tool(
           "list_xrefs", "xrefs",
-          "Read references associated with a virtual address.",
+          "Read references at a virtual address. source=index uses the "
+          "reference index at that exact address without preparing a new CFG. "
+          "It can miss targets requiring further recovery.",
           page({{"address", address()},
+                {"source", {{"type", "string"}, {"enum", {"direct", "index"}}}},
                 {"direction", {{"type", "string"}, {"enum", {"to", "from"}}}}}),
           {"address"}),
       tool("list_strings", "strings",
@@ -730,6 +733,8 @@ Ordered strings(const Json &Payload, Ordered Out) {
 }
 
 Ordered xrefs(const Json &Payload, Ordered Out, const std::string &Direction) {
+  if (member(Payload, "source") == "index")
+    copy(Payload, Out, {"source", "virtual_reference_coverage"});
   const char *Other = Direction == "from" ? "to" : "from";
   return table(Payload, std::move(Out), {Other, "kind", "location"},
                [&](const Json &Item) {
@@ -1201,6 +1206,9 @@ compactResult(const std::string &Operation, const Json &Arguments,
   if (Operation == "classes")
     return {encode(classes(Payload, std::move(Out))), false};
   if (Operation == "xrefs") {
+    if (member(Arguments, "source") == "index" &&
+        member(Payload, "source") != "index")
+      return {"This backend did not return indexed references", true};
     const auto &Direction = member(Arguments, "direction");
     return {encode(xrefs(Payload, std::move(Out),
                          Direction.is_string() ? Direction.get<std::string>()
