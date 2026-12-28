@@ -399,8 +399,19 @@ subscriptions and legacy HTTP+SSE transports are not implemented.
 File engines ask the SDK to retain at most 64 MiB per analysis cache
 (callee bodies, machine bodies and call graph). Rendered documents and
 encoded pages share 128 MiB without an edit archive for evicted views.
-These reuse budgets do not limit the analysis of a requested function or
-cap total process memory. They do not apply to workbench attachments.
+At file open, Linux cgroup v2 can reduce those ceilings. The tightest visible
+remaining allowance under `memory.max` or `memory.high` across the group
+and its parents is shared with other processes. One eighth of that allowance
+is divided into five parts, one for each analysis cache and two for views.
+The minimum per part is the SDK minimum of 1 MiB. Missing or unlimited
+counters leave the ordinary ceilings in place. These retention budgets do
+not cap live analysis allocations, total RSS or workbench attachments.
+The engine library must provide `neverd_session_set_analysis_cache_limit`.
+
+Analysis workers can retain their own allocator pages. To reduce the working
+set on a many-core machine, set `NEVERD_THREADS` before starting a file host.
+The first client starts the shared host. Use `--no-share` for a private host
+with an independent choice. MCP inherits the SDK's default parallelism.
 
 - MCP input: 1 MiB per newline-delimited message; workbench frames: 8 MiB.
 - Server queue: 16 messages, answered in order by one executor; GUI client: 32

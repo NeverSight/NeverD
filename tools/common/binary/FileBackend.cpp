@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Backend.h"
+#include "FileCache.h"
 #include "Tools.h"
 #include "neverd-worker/Engine.h"
 #include "neverd-worker/EngineSymbols.h"
@@ -566,10 +567,11 @@ std::unique_ptr<Backend> openInput(const fs::path &Input) {
   auto Path = fs::canonical(Input, Error);
   if (Error)
     Path = fs::absolute(Input);
-  auto Owned = std::make_unique<worker::Engine>(worker::Engine::CacheLimits{
-      .analysisBytes = limits::binary_tools::kFileAnalysisCacheBytes,
-      .namedViewBytes = limits::binary_tools::kFileNamedViewBytes,
-      .archiveEvictedViews = false});
+  const auto Budget = fileCache();
+  auto Owned = std::make_unique<worker::Engine>(
+      worker::Engine::CacheLimits{.analysisBytes = Budget.AnalysisBytes,
+                                  .namedViewBytes = Budget.ViewBytes,
+                                  .archiveEvictedViews = false});
   try {
     // File clients can finish after listing tools. Discover and prepare
     // functions on the first read that needs them, not across the image.

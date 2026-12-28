@@ -13,9 +13,12 @@
 #include "Server.h"
 #include "StdioTransport.h"
 #include "Testing.h"
+#include "common/binary/FileCache.h"
+#include "common/binary/ResourceLimits.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -24,6 +27,13 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#ifdef __linux__
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
+#endif
 
 using namespace neverd::binmcp;
 using namespace neverd::binary_tools;
@@ -512,6 +522,65 @@ MCP_TEST(AnAgentAssumesARMModesForItsOwnSession) {
           "a bare address is no function to assume a mode for: " +
               Error.dump());
 }
+
+MCP_TEST(FileCacheCapsOnlyTightenAndNeverSelectTheUnlimitedSentinel) {
+  using namespace neverd::binary_tools::detail;
+  constexpr std::size_t MiB = 1u << 20;
+  for (const auto Available :
+       {std::optional<std::uint64_t>{},
+        std::optional<std::uint64_t>{std::uint64_t{8} << 30}}) {
+    auto Full = fileCacheFor(Available);
+    require(Full.AnalysisBytes == 64 * MiB && Full.ViewBytes == 128 * MiB,
+            "preserve the upstream per-cache ceilings");
+  }
+  auto Tight = fileCacheFor(400 * MiB);
+  require(Tight.AnalysisBytes == 10 * MiB && Tight.ViewBytes == 20 * MiB,
+          "share limited headroom across the retained caches");
+  require(fileCacheFor(0).AnalysisBytes == neverd::sdk::kMinAnalysisCacheLimit,
+          "zero must not reset the SDK to its larger default");
+}
+
+#ifdef __linux__
+MCP_TEST(CgroupHeadroomIncludesMountRootAndParentPressure) {
+  namespace fs = std::filesystem;
+  const auto Root = fs::temp_directory_path() /
+                    ("neverd-mcp-cgroup-" + std::to_string(getpid()));
+  require(fs::create_directory(Root), "unique test cgroup root");
+  struct Cleanup {
+    fs::path Dir;
+    ~Cleanup() {
+      std::error_code Ignored;
+      fs::remove_all(Dir, Ignored);
+    }
+  } Guard{Root};
+  fs::create_directories(Root / "job/leaf");
+  auto Read = [&](std::string Group, std::string Base) {
+    std::istringstream Groups("3:cpu:/unused\n0::" + Group + "\n");
+    std::istringstream Mounts("1 2 0:1 / /dev rw - tmpfs tmpfs rw\n"
+                              "3 4 0:2 " +
+                              Base + " " + Root.string() +
+                              " ro,nosuid shared:9 - cgroup2 cgroup rw\n");
+    return neverd::binary_tools::detail::cgroupHeadroom(Groups, Mounts);
+  };
+  std::ofstream(Root / "memory.max") << "max\n";
+  std::ofstream(Root / "job/memory.max") << "8192\n";
+  std::ofstream(Root / "job/memory.high") << "7168\n";
+  std::ofstream(Root / "job/memory.current") << "7000\n";
+  std::ofstream(Root / "job/leaf/memory.max") << "4096\n";
+  std::ofstream(Root / "job/leaf/memory.current") << "1024\n";
+  require(Read("/slice/job/leaf", "/slice") == 168, "tightest ancestor");
+  std::ofstream(Root / "job/memory.current") << "8193\n";
+  require(Read("/slice/job/leaf", "/slice") == 0, "headroom saturates");
+  std::ofstream(Root / "memory.max") << "8589934592\n";
+  require(Read("/", "/") == (std::uint64_t{8} << 30), "container root");
+  require(!Read("/slice/../job", "/slice") && !Read("/other", "/slice"),
+          "outside of visible mount");
+  for (const auto *Bad : {"max", "", "-1", "48bytes", "18446744073709551616"}) {
+    std::ofstream(Root / "memory.max") << Bad << '\n';
+    require(!Read("/", "/"), "invalid or unlimited counter");
+  }
+}
+#endif
 
 MCP_TEST(AnOverviewOfAFileWithoutAnImageIsItsMetadata) {
   FakeBackend Session;
