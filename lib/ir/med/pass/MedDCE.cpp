@@ -11,6 +11,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/ir/med/MedDCE.h"
+
 #include "../X86/I386RegisterSetup.h"
 #include "../abi/MedABIPassDetail.h"
 
@@ -1072,14 +1074,11 @@ namespace {
 using ValueId = std::pair<int, int>;
 ValueId idOf(const MedVar &V) { return {V.Id, V.SSAVer}; }
 
-/// Byte ranges [first, second).
-using ByteRanges = std::vector<std::pair<int64_t, int64_t>>;
-
 /// The bytes the filter or termination handler \p Callback reads of its
 /// parent's frame, from the frame address it is given in its second argument.
 /// There is no answer where it passes the address on or indexes the frame.
-std::optional<ByteRanges> parentFrameReads(MedFunc &Callback, Arch TheArch,
-                                           BinaryFormat Format) {
+std::optional<FrameByteRuns> parentFrameReads(MedFunc &Callback, Arch TheArch,
+                                              BinaryFormat Format) {
   const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
   const llvm::ArrayRef<uint64_t> Arguments =
       TRI.integerArgumentLayout(Format).Registers;
@@ -1130,7 +1129,7 @@ std::optional<ByteRanges> parentFrameReads(MedFunc &Callback, Arch TheArch,
       }
     }
   }
-  ByteRanges Reads;
+  FrameByteRuns Reads;
   std::set<const MedOp *> Kept;
   for (const MedBlock &Block : Callback.Blocks)
     for (const MedOp &Op : Block.Ops)
@@ -1161,13 +1160,28 @@ std::optional<ByteRanges> parentFrameReads(MedFunc &Callback, Arch TheArch,
     return std::nullopt;
   return Reads;
 }
+} // namespace
 
-/// The bytes of \p Func's frame its filters and handlers read, from the stack
-/// pointer at its entry, or no answer.
-std::optional<ByteRanges>
-callbackFrameReads(const MedFunc &Func,
-                   const std::map<va_t, ByteRanges> &CallbackReads) {
-  ByteRanges Reads;
+std::map<va_t, FrameByteRuns> callbackFrameReads(std::vector<MedFunc> &Funcs,
+                                                 const BinaryImage &Image) {
+  std::set<va_t> Callbacks;
+  for (const MedFunc &Func : Funcs)
+    if (Func.ExceptionMetadata && Func.ExceptionMetadata->SEH)
+      for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes)
+        if (Scope.Kind != SEHScopeKind::CatchAll)
+          Callbacks.insert(Scope.FilterOrFinallyVA);
+  std::map<va_t, FrameByteRuns> Reads;
+  for (MedFunc &Func : Funcs)
+    if (Callbacks.count(Func.Entry))
+      if (auto Read = parentFrameReads(Func, Image.Arch, Image.abiFormat()))
+        Reads.emplace(Func.Entry, std::move(*Read));
+  return Reads;
+}
+
+std::optional<FrameByteRuns>
+frameReadsByCallbacks(const MedFunc &Func,
+                      const std::map<va_t, FrameByteRuns> &CallbackReads) {
+  FrameByteRuns Reads;
   const auto &EH = Func.ExceptionMetadata;
   if (!EH)
     return Reads;
@@ -1192,9 +1206,101 @@ callbackFrameReads(const MedFunc &Func,
   return Reads;
 }
 
+bool readsInputsForEffect(const MedFunc &Func, const TargetRegInfo &TRI,
+                          const MedOp &Op) {
+  return isEssential(Op) &&
+         (Op.Opcode != NdOp::RETURN ||
+          (TRI.ReturnOperandIsValue && !Func.ReturnsNoValue));
+}
+
+namespace {
+/// Whether \p V stands in a register the function returns a floating or a
+/// divided result in.
+bool leavesInRegister(const MedFunc &Func, const TargetRegInfo &TRI,
+                      const MedVar &V) {
+  if (V.Kind != MedVar::Reg)
+    return false;
+  // A result of an integer type stands in no floating-point register.
+  const bool ReturnsInteger =
+      Func.ReturnType && (Func.ReturnType->Kind == NdTypeKind::Void ||
+                          Func.ReturnType->Kind == NdTypeKind::Int ||
+                          Func.ReturnType->Kind == NdTypeKind::Ptr);
+  return (!ReturnsInteger &&
+          (TRI.isX87ReturnReg(V.RegOff) ||
+           (TRI.hasFPReturnReg() && V.RegOff == TRI.FPReturnReg))) ||
+         llvm::any_of(Func.MultiReturn, [&](const MedReturnReg &Field) {
+           return Field.RegOff == V.RegOff;
+         });
+}
+
+/// Calls \p Visit with each write of \p Register that may still stand in it
+/// where \p Func returns.
+void visitLastWrites(const MedFunc &Func, const TargetRegInfo &TRI,
+                     uint64_t Register,
+                     llvm::function_ref<void(const MedVar &)> Visit) {
+  // Visits the writes that may still stand behind the first End operations of
+  // a block; returns whether one replaces all of the register.
+  const auto VisitNewest = [&](const MedBlock &Block, size_t End) {
+    const auto Writes = [&](const MedVar &V) {
+      if (V.Kind != MedVar::Reg || !V.Size || V.RegOff != Register)
+        return false;
+      Visit(V);
+      return V.Size >= TRI.PointerSize;
+    };
+    while (End-- > 0)
+      if (Writes(Block.Ops[End].Output))
+        return true;
+    bool Replaced = false;
+    for (const PhiNode &Phi : Block.Phis)
+      Replaced |= Writes(Phi.Output);
+    return Replaced;
+  };
+  llvm::DenseMap<int64_t, const MedBlock *> BlockById;
+  for (const MedBlock &Block : Func.Blocks)
+    BlockById.try_emplace(Block.Id, &Block);
+  llvm::SmallVector<const MedBlock *> Worklist;
+  llvm::DenseSet<const MedBlock *> Passed;
+  const auto GoBack = [&](const MedBlock &Block) {
+    for (const int Id : Block.Preds)
+      if (const MedBlock *Pred = BlockById.lookup(Id);
+          Pred && Passed.insert(Pred).second)
+        Worklist.push_back(Pred);
+  };
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I)
+      if (Block.Ops[I].Opcode == NdOp::RETURN && !VisitNewest(Block, I))
+        GoBack(Block);
+  while (!Worklist.empty())
+    if (const MedBlock *Block = Worklist.pop_back_val();
+        !VisitNewest(*Block, Block->Ops.size()))
+      GoBack(*Block);
+}
+} // namespace
+
+void visitReturnedRegisters(const MedFunc &Func, const TargetRegInfo &TRI,
+                            llvm::function_ref<void(const MedVar &)> Visit) {
+  if (Func.ReturnsNoValue)
+    return;
+  for (const MedBlock &Block : Func.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      if (leavesInRegister(Func, TRI, Phi.Output))
+        Visit(Phi.Output);
+    for (const MedOp &Op : Block.Ops)
+      if (leavesInRegister(Func, TRI, Op.Output))
+        Visit(Op.Output);
+  }
+  if (!TRI.ReturnOperandIsValue)
+    visitLastWrites(Func, TRI, TRI.IntReturnReg, Visit);
+  if (TRI.IntReturnReg2 &&
+      (!Func.ReturnType ||
+       Func.ReturnType->Size > TRI.integerReturnWordBytes()))
+    visitLastWrites(Func, TRI, TRI.IntReturnReg2, Visit);
+}
+
+namespace {
 /// markProbingLoads for one settled function.
 void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
-                     const std::map<va_t, ByteRanges> &CallbackReads,
+                     const std::map<va_t, FrameByteRuns> &CallbackReads,
                      const DispatcherArguments *Called) {
   const Arch TheArch = Image.Arch;
   const BinaryFormat Format = Image.abiFormat();
@@ -1242,7 +1348,7 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
             Load && Probes.isTouch(Block, I, *Load))
           Op.SourceObserved = true;
   std::set<const MedOp *> Unread;
-  if (const auto Reads = callbackFrameReads(Func, CallbackReads))
+  if (const auto Reads = frameReadsByCallbacks(Func, CallbackReads))
     Unread =
         unreadFrameStores(Func, TheArch, Format, *Reads, [&](const MedOp &Op) {
           return LoadOf(Op.Inputs[1]) != nullptr;
@@ -1257,83 +1363,13 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
     for (uint8_t I = 0; I < Op.NumInputs; ++I)
       MarkRead(Op.Inputs[I]);
   };
-  // The emitters find these results by their register, not by an operand. A
-  // result of an integer type stands in no floating-point one.
-  const bool ReturnsInteger =
-      Func.ReturnType && (Func.ReturnType->Kind == NdTypeKind::Void ||
-                          Func.ReturnType->Kind == NdTypeKind::Int ||
-                          Func.ReturnType->Kind == NdTypeKind::Ptr);
-  const auto LeavesInRegister = [&](const MedVar &V) {
-    return !Func.ReturnsNoValue && V.Kind == MedVar::Reg &&
-           ((!ReturnsInteger &&
-             (TRI.isX87ReturnReg(V.RegOff) ||
-              (TRI.hasFPReturnReg() && V.RegOff == TRI.FPReturnReg))) ||
-            llvm::any_of(Func.MultiReturn, [&](const MedReturnReg &Field) {
-              return Field.RegOff == V.RegOff;
-            }));
-  };
-  for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      if (LeavesInRegister(Phi.Output))
-        MarkRead(Phi.Output);
-    for (const MedOp &Op : Block.Ops) {
-      if (LeavesInRegister(Op.Output))
-        MarkRead(Op.Output);
+  visitReturnedRegisters(Func, TRI, MarkRead);
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
       if (Unread.count(&Op))
         MarkRead(Op.Inputs[0]);
-      else if (isEssential(Op) &&
-               !(Op.Opcode == NdOp::RETURN && Func.ReturnsNoValue))
+      else if (readsInputsForEffect(Func, TRI, Op))
         MarkInputs(Op);
-    }
-  }
-  // A return's operand does not name the integer result on every
-  // architecture, and never the second word of a pair.
-  llvm::DenseMap<int64_t, const MedBlock *> BlockById;
-  for (const MedBlock &Block : Func.Blocks)
-    BlockById.try_emplace(Block.Id, &Block);
-  const auto MarkWhatReturnsLeaveIn = [&](uint64_t Register) {
-    // Marks the writes of the register that may still stand in it behind the
-    // first End operations of a block; whether one replaces all of it.
-    const auto MarkNewest = [&](const MedBlock &Block, size_t End) {
-      const auto MarkWrite = [&](const MedVar &V) {
-        if (V.Kind != MedVar::Reg || !V.Size || V.RegOff != Register)
-          return false;
-        MarkRead(V);
-        return V.Size >= TRI.PointerSize;
-      };
-      while (End-- > 0)
-        if (MarkWrite(Block.Ops[End].Output))
-          return true;
-      bool Replaced = false;
-      for (const PhiNode &Phi : Block.Phis)
-        Replaced |= MarkWrite(Phi.Output);
-      return Replaced;
-    };
-    llvm::SmallVector<const MedBlock *> Worklist;
-    llvm::DenseSet<const MedBlock *> Passed;
-    const auto GoBack = [&](const MedBlock &Block) {
-      for (const int Id : Block.Preds)
-        if (const MedBlock *Pred = BlockById.lookup(Id);
-            Pred && Passed.insert(Pred).second)
-          Worklist.push_back(Pred);
-    };
-    for (const MedBlock &Block : Func.Blocks)
-      for (size_t I = 0; I < Block.Ops.size(); ++I)
-        if (Block.Ops[I].Opcode == NdOp::RETURN && !MarkNewest(Block, I))
-          GoBack(Block);
-    while (!Worklist.empty())
-      if (const MedBlock *Block = Worklist.pop_back_val();
-          !MarkNewest(*Block, Block->Ops.size()))
-        GoBack(*Block);
-  };
-  if (!Func.ReturnsNoValue) {
-    if (!TRI.ReturnOperandIsValue)
-      MarkWhatReturnsLeaveIn(TRI.IntReturnReg);
-    if (TRI.IntReturnReg2 &&
-        (!Func.ReturnType ||
-         Func.ReturnType->Size > TRI.integerReturnWordBytes()))
-      MarkWhatReturnsLeaveIn(TRI.IntReturnReg2);
-  }
   for (const MedCallInfo &Call : Func.CallInfos)
     for (const MedVar &Argument : Call.Args)
       MarkRead(Argument);
@@ -1373,12 +1409,6 @@ void markProbingLoads(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
   if (Image.abiFormat() != BinaryFormat::COFF ||
       Image.ExceptionMetadata.GoModule)
     return;
-  std::set<va_t> Callbacks;
-  for (const MedFunc &Func : Funcs)
-    if (Func.ExceptionMetadata && Func.ExceptionMetadata->SEH)
-      for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes)
-        if (Scope.Kind != SEHScopeKind::CatchAll)
-          Callbacks.insert(Scope.FilterOrFinallyVA);
   // The tables name a callback whose parent is not among the functions too.
   std::map<va_t, DispatcherArguments> Called;
   if (const llvm::ArrayRef<uint64_t> Arguments =
@@ -1414,16 +1444,14 @@ void markProbingLoads(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
       for (const auto &[Register, Value] : Registers)
         if (Value.ValueKind == SEHFuncletRegisterValue::Kind::EntryStackOffset)
           Called[Callback].Frame.insert(Register);
-  std::map<va_t, ByteRanges> CallbackReads;
+  const std::map<va_t, FrameByteRuns> CallbackReads =
+      callbackFrameReads(Funcs, Image);
   std::vector<uint64_t> Weights;
   for (MedFunc &Func : Funcs) {
     uint64_t Weight = 1;
     for (const MedBlock &Block : Func.Blocks)
       Weight += Block.Ops.size();
     Weights.push_back(Weight);
-    if (Callbacks.count(Func.Entry))
-      if (auto Reads = parentFrameReads(Func, Image.Arch, Image.abiFormat()))
-        CallbackReads.emplace(Func.Entry, std::move(*Reads));
   }
   const auto CalledWith =
       [&](const MedFunc &Func) -> const DispatcherArguments * {
