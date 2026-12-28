@@ -1523,10 +1523,12 @@ TEST(OwnInteriorCall, IndirectTailMustRestoreTheParentsStack) {
   for (const auto &P : {Win64, SysV64, Darwin64, I386})
     for (uint8_t Restore : {0, 32, 40}) {
       const bool Restored = Restore == 32;
-      // x86-64 makes the jump a tail call only once its frame is gone
-      // (restoredX64IndirectTailFrames); otherwise it stays a branch with no
-      // proved target, and the source traps where it runs.
-      const bool Branch = !Restored && P.TheArch == Arch::X64;
+      // The jump is a tail call only once its frame is gone. With a frame it
+      // stays a branch with no proved target, and the source traps where it
+      // runs (restoredX64IndirectTailFrames, indirectJumpsWithin). x86-64
+      // does the same where too much is popped. On i386 such a jump leaves
+      // the function without its return address, which refuses the function.
+      const bool Branch = !Restored && (P.TheArch == Arch::X64 || !Restore);
       SCOPED_TRACE(::testing::Message()
                    << int(P.TheArch) << '/' << int(P.Format) << '/'
                    << int(Restore));
