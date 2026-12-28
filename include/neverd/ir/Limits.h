@@ -104,6 +104,17 @@ inline constexpr int64_t kMaxIncomingStackOffset = 0x400;
 /// value with more is placed by its size alone or not at all.
 inline constexpr unsigned kSourceParameterPlacementMaxScalarLeaves = 64;
 
+// lib/ir/SourceRegions.cpp
+/// Count edge-split PHI blocks as well as actual decisions. A large series
+/// of retries can occupy twice as many blocks before jump threading.
+/// Bound contraction work separately; incomplete plans keep the original CFG.
+inline constexpr size_t kSourceRegionBlocks = 2048;
+inline constexpr size_t kSourceRegionWork = 1 << 17;
+/// Prefer one scope with early exits to a deeply indented guard ladder.
+/// Decline a plan still too deep to display or visit as a statement tree.
+inline constexpr unsigned kSourceRegionGuardDepth = 4;
+inline constexpr unsigned kSourceRegionNesting = 24;
+
 // lib/ir/SourceStackFrame.cpp
 inline constexpr int64_t kSourceStackFrameMaxFrame = 1 << 20;
 

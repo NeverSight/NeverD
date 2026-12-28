@@ -648,6 +648,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_32/HighX86CallSetupTests.cpp
   core/HalfFMAHostTests.cpp
   core/HighControlFlowSemanticsTests.cpp
+  core/SourceRegionsTests.cpp
   core/LowZeroIdiomTests.cpp
   ../backend/HighSwiftEmitterTests.cpp
   ../loader/SwiftMetadataTests.cpp
@@ -2045,6 +2046,7 @@ add_neverd_unittest(NeverDHighExprUseCountsTests
 add_neverd_unittest(NeverDHighControlFlowTests
   core/CProjectionIdentifierTests.cpp
   core/HighControlFlowSemanticsTests.cpp
+  core/SourceRegionsTests.cpp
   core/HighFrameStoreForwardingTests.cpp
   core/HighSwitchFollowTests.cpp
   core/HighIntegerSignednessTests.cpp
