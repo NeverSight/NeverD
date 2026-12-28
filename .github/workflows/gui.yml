@@ -654,6 +654,7 @@ jobs:
           for route in attached-worker external-mcp; do
             grep -E "PASS +: NativeUiTests::harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding\($route\)" handoff.log
           done
+          grep -E 'PASS +: NativeUiTests::cleanupTestCase\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::evidenceRouting\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::roundTrip\(\)' handoff.log
           grep -E 'PASS +: ChangeReviewTests::unavailableWriterNeverReceivesTheRequest\(\)' handoff.log

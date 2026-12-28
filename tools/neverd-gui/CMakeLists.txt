@@ -652,8 +652,15 @@ if(BUILD_TESTING)
     set_target_properties(neverd-gui-native-ui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
     add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests
       -o "${CMAKE_BINARY_DIR}/NativeUi-qtest.txt,txt" -o "-,txt")
+    # The linked suite also opens real documents and exercises both chat
+    # routes. Share Handoff's suite budget, not the fixture-only watchdog.
+    if(TEST NeverDHarness.Handoff)
+      get_property(_native_ui_timeout TEST NeverDHarness.Handoff PROPERTY TIMEOUT)
+    else()
+      set(_native_ui_timeout 60)
+    endif()
     set_tests_properties(NeverDGuiNativeUi PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT "${_native_ui_timeout}")
     if(WIN32 AND TARGET neverd-harness-ui)
       set_tests_properties(NeverDGuiNativeUi PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:neverd_shared>")

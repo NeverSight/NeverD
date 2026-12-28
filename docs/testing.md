@@ -7802,7 +7802,10 @@ Run CTest with
 Use a disposable home and the local fixtures. The native UI test includes
 the attached-worker row when `NEVERD_HARNESS_ND_WORKER` and
 `NEVERD_HARNESS_FIXTURE` name the built worker and the compiled message
-codec fixture. Set `NEVERD_HARNESS_UI_CAPTURES` to an empty directory to
+codec fixture. With the real worker and Harness handoff enabled, the full
+NativeUi suite shares Handoff's CTest time budget for document and chat
+round trips. The fixture SDK retains its 60-second limit. Individual QtTest
+waits are unchanged. Set `NEVERD_HARNESS_UI_CAPTURES` to an empty directory to
 inspect the panel and menus, including the separate window. Repeat with
 `QT_SCALE_FACTOR=2` in a different directory. Exercise the ⋯ menu from
 both window modes. Check the initial 560 × 640 size, host clamping,

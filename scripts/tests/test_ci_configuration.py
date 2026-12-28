@@ -804,6 +804,7 @@ find() { return 0; }
         self.assertIn("NeverDMCPProcess", verify)
         for route in ("attached-worker", "external-mcp"):
             self.assertIn(route, verify)
+        self.assertIn(r"PASS +: NativeUiTests::cleanupTestCase\(\)", verify)
 
     def test_linked_desktop_requires_terminal_evidence(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
