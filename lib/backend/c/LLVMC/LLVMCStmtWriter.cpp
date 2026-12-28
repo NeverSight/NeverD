@@ -11158,7 +11158,8 @@ void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
     OS << "goto " << blockLabel(Dest) << "; /* __finally */\n";
 }
 
-void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
+void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent,
+                              std::string EdgeResult) {
   if (!WrappedFinallyNormalExit.empty()) {
     emitIndent(Indent);
     OS << WrappedFinallyNormalExit << " = 1;\n";
@@ -11185,7 +11186,10 @@ void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
       OS << "return " << integerPointerOperandStr(Collapsed) << ";\n";
     } else {
       auto *FnRetTy = Ret.getFunction()->getReturnType();
-      std::string RetExpr = integerPointerOperandStr(RV);
+      // A final PHI can return its selected operand directly. It belongs
+      // only to this edge, never to the expression cache for the join.
+      std::string RetExpr = EdgeResult.empty() ? integerPointerOperandStr(RV)
+                                               : std::move(EdgeResult);
       if (RV->getType() != FnRetTy && FnRetTy->isIntegerTy() &&
           RV->getType()->isIntegerTy() &&
           FnRetTy->getIntegerBitWidth() < RV->getType()->getIntegerBitWidth())

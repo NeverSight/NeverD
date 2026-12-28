@@ -914,7 +914,8 @@ public:
   bool callDoesNotReturn(const llvm::CallBase &Call) const;
   void writeGEP(llvm::GetElementPtrInst &GEP, const std::string &Name,
                 int Indent);
-  void writeReturn(llvm::ReturnInst &Ret, int Indent);
+  void writeReturn(llvm::ReturnInst &Ret, int Indent,
+                   std::string EdgeResult = {});
   void writeInvoke(llvm::InvokeInst &Invoke, const std::string &Name,
                    int Indent);
   void writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent);
