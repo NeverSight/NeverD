@@ -15356,15 +15356,18 @@ TEST(LLVMDataPointerInvariantBoundary,
 // A serial unit's retry leaves out the bodies it refused. The program then
 // only declares such a function, so a label inside it that its table names
 // is the function's address plus the offset, and the mirror holding the
-// table, which a body beside it needs, emits. A body another module writes
-// still needs its own labels.
+// table, which a body beside it needs, emits. So it is where its symbol does
+// not say how far the function goes. A body another module writes still needs
+// its own labels.
 TEST(LLVMDataPointerInvariantBoundary, ALeftOutBodysTableNeedsNoLabels) {
   AuthenticatedTargetLoadFixture Fixture;
   // No load of the table is certified as the dispatch's own, so a module
   // that wrote the body would keep the slots for it.
   Fixture.Func.JumpTables.front().AuthenticatedTableLoads.clear();
-  Fixture.Image.addSymbol(Fixture.Func.Name, Fixture.Func.Entry,
-                          0x320 - Fixture.Func.Entry, /*IsFunc=*/true);
+  const uint64_t FunctionBytes = 0x320 - Fixture.Func.Entry;
+  Fixture.Image.addSymbol(Fixture.Func.Name, Fixture.Func.Entry, FunctionBytes,
+                          /*IsFunc=*/true);
+  Symbol &Named = Fixture.Image.Symbols.back();
   constexpr va_t BesideVA = 0x2010;
   constexpr va_t ReaderVA = 0x340;
   const uint64_t Stored = Fixture.Func.Entry;
@@ -15398,8 +15401,11 @@ TEST(LLVMDataPointerInvariantBoundary, ALeftOutBodysTableNeedsNoLabels) {
 
   const std::vector<MedFunc> Unit = {Fixture.Func, Reader};
   const std::vector<char> Mask = {0, 1};
-  for (bool LeftOut : {false, true}) {
-    SCOPED_TRACE(LeftOut);
+  for (const auto &[LeftOut, StatedBytes] :
+       {std::pair{false, FunctionBytes}, std::pair{true, FunctionBytes},
+        std::pair{false, uint64_t{0}}, std::pair{true, uint64_t{0}}}) {
+    SCOPED_TRACE(testing::Message() << LeftOut << " " << StatedBytes);
+    Named.Size = StatedBytes;
     MedLLVMEmitter Emitter;
     Emitter.setMaskedBodiesOwnedElsewhere(true);
     Emitter.setMaskedBodiesLeftOut(LeftOut);

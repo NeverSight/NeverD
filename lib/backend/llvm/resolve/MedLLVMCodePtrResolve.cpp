@@ -433,6 +433,28 @@ va_t imageFunctionEntryContaining(const BinaryImage &Img, va_t Address) {
   return Best;
 }
 
+/// The entry nearest before \p Address, where nothing says how far that
+/// function goes, or InvalidVA.
+va_t openFunctionEntryBefore(const BinaryImage &Img, va_t Address) {
+  const Symbol *Nearest = nullptr;
+  va_t Best = InvalidVA;
+  for (const Symbol &Sym : Img.Symbols) {
+    if (!Sym.IsFunc || !Img.isFunctionEntryCandidateAt(Sym.Addr))
+      continue;
+    const va_t Entry = normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode);
+    if (Entry >= Address || (Nearest && Entry < Best))
+      continue;
+    // Of two names for an entry, one that states a size decides.
+    if (!Nearest || Entry > Best || Sym.Size > Nearest->Size)
+      Nearest = &Sym;
+    Best = Entry;
+  }
+  return Nearest && Nearest->Size == 0 &&
+                 Img.getSegmentFor(Best) == Img.getSegmentFor(Address)
+             ? Best
+             : InvalidVA;
+}
+
 /// Whether \p Address ends the code of its image's text section: it lies in
 /// the padding past the section's last function, no more than
 /// kMaxCodeEndPaddingBytes past where that function ends -- by a sized
@@ -612,7 +634,12 @@ llvm::Constant *MedLLVMEmitter::resolveDeclaredFunctionInterior(va_t Address) {
   // offset: only the function jumps there, and lifted, it gives its blocks
   // their own identities.  A function lifted here whose block did not
   // resolve stays unresolved; one the unit leaves out is only declared.
-  const va_t Owner = imageFunctionEntryContaining(*Img, Address);
+  va_t Owner = imageFunctionEntryContaining(*Img, Address);
+  // A stripped image may state no extents.  A function that is only declared
+  // stays where it is, so the label is as far behind it as in the image, even
+  // if the code there belongs to another one.
+  if (Owner == InvalidVA)
+    Owner = openFunctionEntryBefore(*Img, Address);
   if (Owner == InvalidVA ||
       (resolveLiftedFunctionEntry(Owner) && !LeftOutEntries.count(Owner)))
     return nullptr;
