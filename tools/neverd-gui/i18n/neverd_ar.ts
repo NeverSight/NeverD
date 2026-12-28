@@ -5559,6 +5559,14 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>تخطيط المكدس</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>إظهار مساحة التخزين والحشو في المكدس. يحتفظ النسخ والتصدير بالشيفرة الكاملة.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>طيّ شيفرة المكتبة</translation>
     </message>

@@ -5534,6 +5534,14 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>堆疊配置</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>顯示堆疊儲存區和填補空間。複製與匯出時保留完整程式碼。</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>摺疊程式庫程式碼</translation>
     </message>

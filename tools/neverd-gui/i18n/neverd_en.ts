@@ -5539,6 +5539,14 @@ Double-click to go to the declaration.</translation>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>Stack layout</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Show stack storage and padding. Copy and export keep the full code.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>Fold library code</translation>
     </message>

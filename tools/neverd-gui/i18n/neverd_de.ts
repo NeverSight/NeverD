@@ -5539,6 +5539,14 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>Stacklayout</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Stackspeicher und Füllbytes anzeigen. Beim Kopieren und Exportieren bleibt der vollständige Code erhalten.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>Bibliothekscode einklappen</translation>
     </message>

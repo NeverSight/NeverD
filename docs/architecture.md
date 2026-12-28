@@ -16335,6 +16335,48 @@ object, so a member and the bytes around it always alias. The record's tag is
 namespace of record tags, and the Go and Rust views print the record's type
 where the frame is declared.
 
+The [workbench's stack layout switch](gui.md#views) is downstream of both
+C writers. It does not rediscover object regions or decide which machine
+bytes are live. In particular the arrays that `CFrameRecordMembers` names
+for reachable bytes are real members, not padding. `LibraryCodeView` projects
+a complete function for reading; the worker's original text and offsets
+remain authoritative for navigation, edits, full copy and export. A member
+displayed as a local is not proof of independent storage. Neither an omitted
+prefix nor hidden padding justifies splitting a frame, deleting a store or
+changing an access width.
+
+A fixed-width load or store may use a member-relative byte offset when
+the emitted declaration proves the complete interval. Count only explicit
+padding and fixed-width integers at offsets divisible by their byte width.
+Stop at any unknown extent. Do not infer an offset from a member name.
+One unresolved use of the base keeps the whole record, including padding
+and qualifications on earlier statements. An implicit alignment gap is
+not an explicit declaration: stop the offset proof rather than guess it.
+
+Where unused padding before an integer ends at exactly the next boundary
+of the object's explicit alignment, the view can move that alignment to
+the member. For example, placing `_Alignas(16)` on the second member after
+a `uint16_t` keeps it at byte 16 without a 14-byte array. This preserves
+the object's alignment and all member offsets but can round up the local
+record type's size. Do not make this change if the code observes the
+record itself (including `sizeof`), the gap or the type. Never substitute
+alignment for bytes the writer has marked as reachable.
+
+Taking a member's address or letting an array decay can also expose other
+bytes. Keep such members together. When a generated fixed-width integer is
+only passed by an explicitly erased address, it and a following unused
+`gap` can be shown as one byte buffer of their combined size. This describes
+the backing storage, not the extent of a recovered source object. Preserve
+the object's alignment or, inside a record, the original member type's
+alignment. The declaration, not the size of a transfer, proves this span.
+When a transfer or a value use rules that out, keep the original fields.
+
+Machine recompilation goes through `Pipeline::runPatchLiftMode` and
+`Codegen::compile` on the LLVM module. The separate source replacement
+editor starts from the C API's source context. Neither consumes the Qt
+presentation. Check the projected text itself for legal compiler syntax;
+compiling only an export cannot exercise a view-only change.
+
 The HighIR `HighSourceFlow` analysis owns emitted statement edges, local identities,
 and definite assignment. Both source validation and dead PHI copy elimination
 use this graph. Bounded partitions track repeated equality tests between scalar

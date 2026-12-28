@@ -387,6 +387,8 @@ if(BUILD_TESTING)
 
   qt_add_executable(neverd-gui-library-view-tests tests/LibraryCodeViewTests.cpp)
   target_link_libraries(neverd-gui-library-view-tests PRIVATE neverd_gui_core Qt6::Test)
+  target_compile_definitions(neverd-gui-library-view-tests PRIVATE
+    TEST_C_COMPILER="${CMAKE_C_COMPILER}" TEST_CXX_COMPILER="${CMAKE_CXX_COMPILER}")
   add_test(NAME NeverDGuiLibraryView COMMAND neverd-gui-library-view-tests)
   set_tests_properties(NeverDGuiLibraryView PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)

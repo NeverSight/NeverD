@@ -5539,6 +5539,14 @@ Double-cliquez pour aller à la déclaration.</translation>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>Agencement de la pile</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Afficher le stockage et le remplissage de la pile. La copie et l’exportation conservent le code complet.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>Replier le code de bibliothèque</translation>
     </message>

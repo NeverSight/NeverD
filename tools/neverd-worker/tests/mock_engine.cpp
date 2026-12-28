@@ -3270,27 +3270,27 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
              "  return v0;\n"
              "}\n";
     }
-    // The function's stack as HighC declares it, a record named after the
-    // function, whose members three statements read and write.
+    // HighC names the record after the function. LLVM C leaves it anonymous.
     const bool frame = session(s)->path.ends_with("code-frame.bin");
     if (frame) {
       char record[32];
       std::snprintf(record, sizeof record, "frame_%llX",
                     static_cast<unsigned long long>(address));
-      full = std::string("#include <stdint.h>\n"
-                         "int32_t function_20(int32_t v0) {\n"
-                         "  _Alignas(16) struct ") +
-             record +
-             " {\n"
-             "    uint8_t gap0[54];\n"
-             "    uint16_t var_m32;\n"
-             "    uint64_t var_m30;\n"
-             "    uint8_t gap40[88];\n"
-             "  } stack_storage;\n"
-             "  stack_storage.var_m32 = (uint16_t)v0;\n"
-             "  stack_storage.var_m30 = 2;\n"
-             "  return stack_storage.var_m32;\n"
-             "}\n";
+      const bool llvm = std::string_view(representation) == "llvmc";
+      const std::string storage = llvm ? "frame0" : "stack_storage";
+      full = "#include <stdint.h>\n"
+             "int32_t function_20(int32_t v0) {\n"
+             "  _Alignas(16) struct ";
+      if (!llvm)
+        full += std::string(record) + " ";
+      full += "{\n"
+              "    uint8_t gap0[54];\n"
+              "    uint16_t var_m32;\n"
+              "    uint64_t var_m30;\n"
+              "    uint8_t gap40[88];\n"
+              "  } " +
+              storage + ";\n  " + storage + ".var_m32 = (uint16_t)v0;\n  " +
+              storage + ".var_m30 = 2;\n  return " + storage + ".var_m32;\n}\n";
     }
     if (codeFolding)
       full = "#include <stdint.h>\n"

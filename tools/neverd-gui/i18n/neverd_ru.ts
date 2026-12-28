@@ -5544,6 +5544,14 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>Разметка стека</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Показать хранилище стека и заполнители. При копировании и экспорте сохраняется полный код.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>Сворачивать библиотечный код</translation>
     </message>

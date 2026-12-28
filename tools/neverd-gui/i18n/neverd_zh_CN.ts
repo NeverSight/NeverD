@@ -5534,6 +5534,14 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>栈布局</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>显示栈存储和填充区。复制和导出时保留完整代码。</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>折叠库代码</translation>
     </message>

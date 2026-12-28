@@ -36,6 +36,7 @@ symbols with `rg -n`, then read the surrounding section.
 | Add or fix an IR-reference entry (a LowIR or MedIR operation), example, translation or language; add an opcode to `NdOps.h`; change `neverd ir`, the IR-help API, the Explain-operation action or the IR reference window | [IR reference skill](.agents/skills/neverd-ir-reference/SKILL.md) |
 | Change CLI behavior or usage | [CLI usage](README.md#cli) |
 | Change the Qt workbench | Match the surrounding view's theme and action names. See the [workbench layout](docs/gui.md#layout) and [keyboard shortcuts](docs/gui.md#keyboard). |
+| Change stack locals, padding or F5 pseudocode in HighC or LLVMC | [Stack layout rule](.agents/skills/neverd-x64-c-quality/SKILL.md#stack-layout): simplify the view, never shorten the storage behind an escaped address. Compile the displayed C itself, not just the export. |
 | Change Harness, its workbench plugin, or ToolHub/MCP integration | [Harness and Workbench architecture](docs/harness-architecture.md) and [required three-platform handoff](tools/neverd-harness/README.md#qualifying-the-desktop-handoff). Keep the current default entry point pending comparative user trials. |
 | Change SDK/plugins or another subsystem | The matching guide in the [documentation index](docs/README.md) |
 | Prepare a PR, reuse external code, or update documentation | [Contributing](CONTRIBUTING.md) and [attribution](ATTRIBUTION.md) |

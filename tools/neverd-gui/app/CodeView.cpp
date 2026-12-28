@@ -578,6 +578,13 @@ void SourceDefaults::setFast(bool enabled) {
   emit fastChanged();
 }
 
+void SourceDefaults::setStackLayout(bool visible) {
+  // A search may have revealed a layout in just one pane. An explicit
+  // click sets them all, even when it restores the current preference.
+  stackLayout_ = visible;
+  emit stackLayoutChanged(visible);
+}
+
 QString SourceDefaults::assemblySyntax() {
   const auto syntax =
       QSettings().value(settings::InlineAssemblySyntax).toString();
@@ -697,6 +704,13 @@ CodeText::CodeText(Session &session, QWidget *parent)
   // refuses the name.
   connect(&session_, &Session::renaming, this, &CodeText::readAheadOf);
   connect(&session_, &Session::renameRefused, this, &CodeText::takeBack);
+  connect(&SourceDefaults::instance(), &SourceDefaults::stackLayoutChanged,
+          this, [this](bool visible) {
+            if (offersStackLayout() && (complete() || refreshPages_) &&
+                library_.hasStackLayout() && stackLayoutVisible() != visible)
+              changeProjection(
+                  [&] { library_.setStackLayoutVisible(visible); });
+          });
   connect(
       &SourceDefaults::instance(), &SourceDefaults::assemblyChanged, this,
       [this] {
@@ -1370,19 +1384,13 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
     }
     // Take the latest place, including scrolling or a selection made
     // while the replacement was loading. No partial page is painted.
-    const auto original = [this](int line, int column) {
-      const int at = displayPosition(line, column);
-      return library_.hasProjection() ? library_.originalPosition(at) : at;
-    };
-    refreshPlace = RefreshPlace{
-        original(cursorLine_, cursorColumn_),
-        lines_[std::clamp(verticalScrollBar()->value(), 0,
-                          int(lines_.size()) - 1)]
-            .sourceLine,
-        horizontalScrollBar()->value(),
-        anchor_ ? std::optional<int>(original(anchor_->first, anchor_->second))
-                : std::nullopt,
-        editNames_};
+    const auto [cursor, anchor] = sourcePoints();
+    refreshPlace =
+        RefreshPlace{cursor,
+                     lines_[std::clamp(verticalScrollBar()->value(), 0,
+                                       int(lines_.size()) - 1)]
+                         .sourceLine,
+                     horizontalScrollBar()->value(), anchor, editNames_};
     foldAfterLoad_ = library_.libraryFolded();
     foldPreludeAfterLoad_ = library_.isFolded(PreludeRegion);
     foldEpilogueAfterLoad_ = library_.isFolded(EpilogueRegion);
@@ -1418,6 +1426,8 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
     // function and what of it is folded are projected once.
     const LibraryCodeView::Hold projection(library_);
     library_.setAssemblyATT(SourceDefaults::assemblyATT(session_.format()));
+    library_.setStackLayoutVisible(!offersStackLayout() ||
+                                   SourceDefaults::instance().stackLayout());
     library_.reset(source_, sourceRows_,
                    regionsValid_ ? foldRegions() : QJsonArray(), byteOffset_,
                    false, CodeView::isSource(representation_));
@@ -1435,7 +1445,8 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
   }
   // Unfolded pages are already colored and mapped. Only a changed
   // projection requires rebuilding earlier lines.
-  rebuildLines(!library_.anyFolded() && !library_.hasAssembly());
+  rebuildLines(!library_.anyFolded() && !library_.hasAssembly() &&
+               !library_.compactStack());
   emit foldingChanged();
   if (refreshPlace && !lines_.isEmpty()) {
     // Local-name metadata tracks each occurrence across changes in
@@ -1504,8 +1515,9 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
   } else if (const auto place = std::exchange(placeAfterLoad_, {});
              place && !lines_.isEmpty()) {
     cursorLine_ = shownLine(place->cursorLine);
-    cursorColumn_ = std::clamp(place->cursorColumn, 0,
-                               int(lines_[cursorLine_].styled.text.size()));
+    cursorColumn_ = std::clamp(
+        library_.projectedColumn(place->cursorLine, place->cursorColumn), 0,
+        int(lines_[cursorLine_].styled.text.size()));
     verticalScrollBar()->setValue(shownLine(place->topLine));
   }
   const auto mapping = payload.value("mapping_status").toString();
@@ -2010,18 +2022,48 @@ bool CodeText::viewportEvent(QEvent *event) {
   return QAbstractScrollArea::viewportEvent(event);
 }
 
+bool CodeText::offersStackLayout() const {
+  const auto dialect = dialectOf(representation_, pageLanguage_);
+  return function_ && CodeView::isSource(representation_) &&
+         (dialect == Dialect::C || dialect == Dialect::Cpp);
+}
+
+bool CodeText::stackLayoutVisible() const {
+  return library_.hasStackLayout() ? !library_.compactStack()
+                                   : SourceDefaults::instance().stackLayout();
+}
+
+bool CodeText::revealStackRange(int begin, int end) {
+  if (!library_.hidesStackRange(begin, end))
+    return false;
+  library_.setStackLayoutVisible(true);
+  return true;
+}
+
 void CodeText::setRegionFolded(const QString &id, bool folded) {
   if (!library_.hasRegion(id) || library_.isFolded(id) == folded)
     return;
-  const int cursor =
-      library_.originalPosition(displayPosition(cursorLine_, cursorColumn_));
+  changeProjection([&] { library_.setRegionFolded(id, folded); });
+}
+
+std::pair<int, std::optional<int>> CodeText::sourcePoints() const {
+  const int cursor = displayPosition(cursorLine_, cursorColumn_);
   const auto anchor =
-      anchor_ ? std::optional<int>(library_.originalPosition(
-                    displayPosition(anchor_->first, anchor_->second)))
+      anchor_ ? std::optional(displayPosition(anchor_->first, anchor_->second))
               : std::nullopt;
+  if (!library_.hasProjection())
+    return {cursor, anchor};
+  if (!anchor)
+    return {library_.originalPosition(cursor), std::nullopt};
+  return {library_.originalPosition(cursor, cursor > *anchor),
+          library_.originalPosition(*anchor, *anchor > cursor)};
+}
+
+void CodeText::changeProjection(const std::function<void()> &change) {
+  const auto [cursor, anchor] = sourcePoints();
   const int top = library_.originalPosition(
       displayPosition(verticalScrollBar()->value(), 0));
-  library_.setRegionFolded(id, folded);
+  change();
   rebuildLines();
   auto projected = [this](int original) {
     const int position = library_.projectedPosition(original);
@@ -2038,8 +2080,15 @@ void CodeText::setRegionFolded(const QString &id, bool folded) {
     anchor_ = anchor ? std::optional(projected(*anchor)) : std::nullopt;
     verticalScrollBar()->setValue(projected(top).first);
   }
-  selectedAddress_.reset();
   marked_.clear();
+  if (selectedAddress_ && !lines_.isEmpty() &&
+      lines_[cursorLine_].addresses.contains(*selectedAddress_)) {
+    for (int row = 0; row < lines_.size(); ++row)
+      if (lines_[row].addresses.contains(*selectedAddress_))
+        marked_.append(row);
+  } else {
+    selectedAddress_.reset();
+  }
   updateView();
   emit foldingChanged();
 }
@@ -2887,7 +2936,8 @@ void CodeText::revealAddress(Address address) {
 }
 
 CodeText::SourcePlace CodeText::currentPlace() const {
-  return {lines_[cursorLine_].sourceLine, cursorColumn_,
+  const int line = lines_[cursorLine_].sourceLine;
+  return {line, library_.originalColumn(line, cursorColumn_),
           lines_[std::clamp(verticalScrollBar()->value(), 0,
                             int(lines_.size()) - 1)]
               .sourceLine};
@@ -2946,7 +2996,9 @@ bool CodeText::returnToPlace(Address address) {
   const auto place = kept->place;
   {
     const QScopedValueRollback<bool> following(following_, true);
-    moveCursor(shownLine(place.cursorLine), place.cursorColumn, false);
+    moveCursor(shownLine(place.cursorLine),
+               library_.projectedColumn(place.cursorLine, place.cursorColumn),
+               false);
   }
   verticalScrollBar()->setValue(shownLine(place.topLine));
   if (lines_[cursorLine_].addresses.contains(address))
@@ -3064,18 +3116,18 @@ bool CodeText::selectLocalReference(const QJsonObject &target,
                        : reference.line;
   if (line < 0 || line >= lines_.size())
     return false;
-  const int endColumn = reference.column + reference.end - reference.begin;
+  const int column = library_.projectedColumn(reference.line, reference.column);
+  const int endColumn = column + reference.end - reference.begin;
   marked_.clear();
   highlight_ = source_.mid(reference.begin, reference.end - reference.begin);
   // Leave the cursor inside the name so X/N can act on it again. The anchor
   // at its end still selects exactly the referenced identifier for copying.
   moveCursor(line, endColumn, false);
-  moveCursor(line, reference.column, true);
+  moveCursor(line, column, true);
   auto &layout = lines_[line].styled.layout(Theme::instance().codeFont(),
                                             styleStamp_, codeColor);
   if (layout.lineCount()) {
-    const qreal left =
-        textLeft() + layout.lineAt(0).cursorToX(reference.column);
+    const qreal left = textLeft() + layout.lineAt(0).cursorToX(column);
     const qreal right = textLeft() + layout.lineAt(0).cursorToX(endColumn);
     const qreal margin = textLeft() + horizontalScrollBar()->value();
     auto *across = horizontalScrollBar();
@@ -3208,8 +3260,8 @@ QString CodeText::selectedText() const {
       selected
           ? std::max(*anchor_, cursor)
           : std::pair{cursorLine_, int(lines_[cursorLine_].styled.text.size())};
-  // Folded summaries copy as the code they stand for.
-  if (library_.anyFolded()) {
+  // A reading projection copies as the code it stands for.
+  if (library_.anyFolded() || library_.compactStack()) {
     const int begin = displayPosition(first.first, first.second);
     const int end = displayPosition(last.first, last.second);
     return library_.originalSelection(begin, end);
@@ -3318,7 +3370,10 @@ bool CodeText::findText(const QString &text, bool forward) {
     const int column = int(source_.mid(starts[index], end - starts[index])
                                .indexOf(text, 0, Qt::CaseInsensitive));
     if (column >= 0) {
-      if (folding && library_.unfoldSourceLine(index)) {
+      const int begin = starts[index] + column;
+      const bool revealed =
+          folding && revealStackRange(begin, begin + int(text.size()));
+      if (folding && (library_.unfoldSourceLine(index) || revealed)) {
         rebuildLines();
         emit foldingChanged();
       }
@@ -3341,13 +3396,8 @@ bool CodeText::findText(const QString &text, bool forward) {
 std::pair<int, int> CodeText::searchSelection() const {
   if (lines_.isEmpty())
     return {0, 0};
-  const auto original = [this](int line, int column) {
-    const int at = displayPosition(line, column);
-    return library_.hasProjection() ? library_.originalPosition(at) : at;
-  };
-  const int cursor = original(cursorLine_, cursorColumn_);
-  const int anchor =
-      anchor_ ? original(anchor_->first, anchor_->second) : cursor;
+  const auto [cursor, selected] = sourcePoints();
+  const int anchor = selected.value_or(cursor);
   return {std::min(cursor, anchor), std::max(cursor, anchor)};
 }
 
@@ -3370,7 +3420,7 @@ bool CodeText::selectSearchRange(int begin, int length) {
   const int line = QStringView(source_).left(begin).count(u'\n');
   const int lastLine =
       line + QStringView(source_).mid(begin, length).count(u'\n');
-  bool unfolded = false;
+  bool unfolded = revealStackRange(begin, begin + length);
   for (int row = line; row <= lastLine; ++row)
     unfolded |= library_.unfoldSourceLine(row);
   if (unfolded) {
@@ -3900,14 +3950,36 @@ CodeText::addressLabel(const QString &name) const {
 }
 
 std::optional<Address> CodeText::frameAddress(const QString &name) const {
+  if (labelsNameAddresses()) {
+    if (const auto record = frameRecordAddress(name))
+      return record;
+    if (name == QLatin1String("stack_storage") ||
+        name == QLatin1String("frame_base"))
+      return function_;
+  }
+  // A projected member still names the same use in the original function.
+  // The LLVM C record has no tag to look up and numbers its instance.
+  if (offersStackLayout() && library_.hasStackLayout()) {
+    if (library_.isStackStorage(name))
+      return function_;
+    const auto uses = library_.stackUses(name);
+    if (!uses)
+      return std::nullopt;
+    if (cursorLine_ >= 0 && cursorLine_ < lines_.size()) {
+      const auto &line = lines_[cursorLine_];
+      if (!line.label && !line.addresses.isEmpty() &&
+          uses->contains(line.sourceLine))
+        return line.addresses.front();
+    }
+    for (const auto &row : rowLines_)
+      if (!row.addresses.isEmpty() &&
+          std::binary_search(uses->cbegin(), uses->cend(), row.projectedLine))
+        return row.addresses.front();
+    return function_;
+  }
+  // Keep navigation in non-projected HighC records (including Fast).
   if (!labelsNameAddresses())
     return std::nullopt;
-  // The record of the function's stack, and the storage of it.
-  if (const auto record = frameRecordAddress(name))
-    return record;
-  if (name == QLatin1String("stack_storage") ||
-      name == QLatin1String("frame_base"))
-    return function_;
   // A member, which the lines from the record's to its closing brace name.
   const QStringView source(source_);
   int line = 0;
@@ -4094,9 +4166,10 @@ QString CodeView::chosenLanguage() const {
 CodeView::CodeView(Session &session, const QString &representation,
                    QWidget *parent)
     : QWidget(parent), session_(session), selector_(new QComboBox(this)),
-      fast_(new QToolButton(this)), fold_(new QToolButton(this)),
-      lock_(new QToolButton(this)), optimize_(new QToolButton(this)),
-      status_(new QLabel(this)), text_(new CodeText(session, this)) {
+      fast_(new QToolButton(this)), stackLayout_(new QToolButton(this)),
+      fold_(new QToolButton(this)), lock_(new QToolButton(this)),
+      optimize_(new QToolButton(this)), status_(new QLabel(this)),
+      text_(new CodeText(session, this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
@@ -4121,6 +4194,15 @@ CodeView::CodeView(Session &session, const QString &representation,
   fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fast_->setText(tr("Fast"));
   bar->addWidget(fast_);
+  stackLayout_->setObjectName(QStringLiteral("codeStackLayout"));
+  stackLayout_->setCheckable(true);
+  stackLayout_->setAutoRaise(true);
+  stackLayout_->setIcon(icon(QStringLiteral("type_struct")));
+  stackLayout_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  stackLayout_->setText(tr("Stack layout"));
+  stackLayout_->setToolTip(tr("Show stack storage and padding. Copy and export "
+                              "keep the full code."));
+  bar->addWidget(stackLayout_);
   fold_->setCheckable(true);
   fold_->setAutoRaise(true);
   fold_->setIcon(icon(QStringLiteral("function_library")));
@@ -4177,6 +4259,10 @@ CodeView::CodeView(Session &session, const QString &representation,
   // each window shows its function again as the mode now has it.
   connect(fast_, &QToolButton::toggled, this,
           [](bool on) { SourceDefaults::instance().setFast(on); });
+  connect(stackLayout_, &QToolButton::clicked, &SourceDefaults::instance(),
+          &SourceDefaults::setStackLayout);
+  connect(&SourceDefaults::instance(), &SourceDefaults::stackLayoutChanged,
+          this, &CodeView::updateStatus);
   connect(&SourceDefaults::instance(), &SourceDefaults::fastChanged, this,
           [this] {
             fastLeftOut_.reset();
@@ -4216,6 +4302,7 @@ CodeView::CodeView(Session &session, const QString &representation,
   connect(text_, &CodeText::languageChanged, this, &CodeView::languageChanged);
   connect(fold_, &QToolButton::toggled, text_, &CodeText::setFolded);
   connect(text_, &CodeText::foldingChanged, this, [this] {
+    stackLayout_->setChecked(text_->stackLayoutVisible());
     fold_->setVisible(text_->foldableCount() > 0);
     const QSignalBlocker blocker(fold_);
     fold_->setChecked(text_->libraryFolded());
@@ -4476,6 +4563,8 @@ void CodeView::updateStatus() {
     return;
   }
   fast_->setVisible(offersFast(representation()));
+  stackLayout_->setVisible(text_->offersStackLayout());
+  stackLayout_->setChecked(text_->stackLayoutVisible());
   fast_->setEnabled(fastReads_);
   {
     const QSignalBlocker blocker(fast_);

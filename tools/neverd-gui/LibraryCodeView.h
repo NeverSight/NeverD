@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QObject>
 #include <QSet>
 #include <QVariantList>
 #include <QVector>
+#include <optional>
 #include <utility>
 
 // A reversible projection of one loaded source page. UTF-8 byte offsets are
@@ -63,7 +65,17 @@ public:
   /// The underlying emitter fragment under a substituted instruction.
   QStringView assemblySource(int position) const;
   bool hasAssembly() const { return !assembly_.isEmpty(); }
-  bool hasProjection() const { return hasAssembly() || canFold(); }
+  /// Hide only the emitted frame scaffolding, not the member declarations.
+  void setStackLayoutVisible(bool visible);
+  bool hasStackLayout() const { return !frame_.edits.isEmpty(); }
+  bool compactStack() const { return !stackLayoutVisible_ && hasStackLayout(); }
+  bool hidesStackRange(int begin, int end) const;
+  bool isStackStorage(QStringView name) const;
+  /// Original rows on which a frame member is used, not merely mentioned.
+  std::optional<QVector<int>> stackUses(const QString &member) const;
+  bool hasProjection() const {
+    return compactStack() || hasAssembly() || canFold();
+  }
   bool isFolded(const QString &id) const { return folded_.contains(id); }
   /// A region \p id can fold.
   bool hasRegion(const QString &id) const;
@@ -87,7 +99,7 @@ public:
   /// The innermost visible or enclosing brace block at a display position.
   QString blockAt(int position) const;
   QSet<QString> foldedBlocks() const;
-  /// Generated layout and complete exception details, expanded on demand.
+  /// Complete exception details, expanded on demand.
   QSet<QString> defaultDetailBlocks() const;
   void setFoldedBlocks(const QSet<QString> &ids);
   /// Brace topology, unaffected by renamed identifiers or added comments.
@@ -95,11 +107,14 @@ public:
   int projectedPosition(int originalPosition) const {
     return displayPosition(originalPosition);
   }
+  /// A place kept across a layout change uses an original row and column.
+  int originalColumn(int sourceLine, int shownColumn) const;
+  int projectedColumn(int sourceLine, int originalColumn) const;
   Q_INVOKABLE QString regionAt(int position) const;
   Q_INVOKABLE int sourceLineAt(int position) const;
-  int originalPosition(int position) const {
-    return sourcePosition(position, false);
-  }
+  /// At an elided prefix the end of a selection precedes the prefix,
+  /// whereas the beginning of the next token follows it.
+  int originalPosition(int position, bool end = false) const;
   Q_INVOKABLE QString originalSelection(int begin, int end) const;
   /// Display ranges [begin, end) of folded summaries.
   QVector<QPair<int, int>> foldedRanges() const;
@@ -122,15 +137,33 @@ private:
   struct Segment {
     int begin, end, sourceBegin, sourceEnd;
     QString region;
-    bool block, replacement;
+    bool block, replacement, assembly;
   };
+  struct StackEdit {
+    Span span;
+    QString text;
+    bool row = false;
+  };
+  struct Frame {
+    QString id, storage;
+    bool keepStorage = false;
+    QHash<QString, QVector<int>> uses;
+    QVector<StackEdit> edits;
+  };
+  Frame frame_;
+  bool stackLayoutVisible_ = false;
+  bool hiddenFrameBlock(const QString &id) const {
+    return compactStack() && !frame_.keepStorage && id == frame_.id;
+  }
+  void readStackLayout(const Region &record, Span scope,
+                       const QVector<Span> &names);
+  void readStackArray(const QVector<Span> &names);
   struct Assembly {
     Span span;
     QString intel, att;
   };
   QVector<Assembly> assembly_;
   bool assemblyATT_ = false;
-  int sourcePosition(int position, bool end) const;
   int displayPosition(int position) const;
   void rebuild();
   void addSourceBlocks();

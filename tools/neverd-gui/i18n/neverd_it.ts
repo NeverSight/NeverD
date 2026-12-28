@@ -5539,6 +5539,14 @@ Fai doppio clic per andare alla dichiarazione.</translation>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>Layout dello stack</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Mostra la memoria e il riempimento dello stack. La copia e l’esportazione conservano il codice completo.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>Comprimi codice di libreria</translation>
     </message>

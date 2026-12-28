@@ -266,12 +266,12 @@ returns to the goto. Pseudocode and C name a label after its block's address,
 so the label's row maps to that block: clicking it, or Tab, goes there too.
 Cross references to a goto label use that same block address, from either
 the goto or its definition, without looking up the label as an image symbol.
-LLVM C numbers its labels, which name no address. The record pseudocode
-declares for a function's stack is named after the function
-(`struct frame_140003FE0 { ... } stack_storage;`): double-clicking it,
-`stack_storage` or `frame_base` takes the disassembly to where the function
-begins, and double-clicking a member (`var_m32`) to the instruction of the
-first statement that reads or writes it, while the code stays.
+LLVM C numbers its labels, which name no address. In both HighC and LLVM C,
+double-click a stack member such as `var_m32` to go to the instruction using
+it, or its first mapped use from the declaration. The code stays in place.
+With **Stack layout** on, double-click the HighC record (`frame_140003FE0`),
+`stack_storage`, `frame_base` or the LLVM C storage name (`frame0`) to go to
+the function entry.
 
 The worker can also be built without Qt, either with `NEVERD_BUILD_WORKER=ON` in
 the root build or by configuring `tools/neverd-worker` standalone. The shipped
@@ -1066,12 +1066,24 @@ and text search expand every fold hiding the target. Refreshing the same functio
 preserves block folds while its brace structure is unchanged. Braces in comments
 and quoted strings do not define folding ranges; incomplete source stays expanded.
 
-New source windows also collapse the generated `frame_*` layout and complete
-exception metadata with no fallback regions. Their headers remain visible;
-the same arrows, keyboard controls, search and navigation reveal every hidden
-line. Exception warnings and fallback details stay expanded. Refresh preserves
-the user's expanded or collapsed choice. These folds only change presentation:
-copying and exporting still include the exact layout and exception records.
+Normal F5 in HighC and LLVM C hides unnecessary record wrappers and padding.
+For example, `stack_storage.var_m30 = 2;` reads as `var_m30 = 2;`. A read
+or write inside a known member can use its address plus a byte offset.
+When a pointer can expose adjacent bytes, the view shows a buffer of the
+full size or keeps the fields together in a C `struct` with `frame.member`
+accesses. Necessary padding can share the preceding field's line. Ambiguous
+layouts stay intact.
+
+Turn on **Stack layout** beside the selector to inspect the original storage,
+padding and qualified accesses. The choice applies to all full C pseudocode
+windows until the workbench closes. A search for a hidden name reveals it
+in just that pane. Neither action reruns analysis. Full-text copy and export
+include the original layout either way. Fast pseudocode and IR are unchanged.
+
+New source windows also collapse complete exception metadata with no fallback
+regions. The header stays visible; the same arrows, keyboard controls, search
+and navigation reveal the hidden lines. Exception warnings and fallback
+details stay expanded. Refresh preserves the user's block folds.
 
 In an arm64 Linux Image, the EFI stub can place read-only data inside
 executable `.text`. **Strings** (Shift+F12) includes that data when the

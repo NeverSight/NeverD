@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -16,6 +17,14 @@ QString summaryText(QString text) {
     if (!c.isPrint())
       c = QChar(' ');
   return text.simplified().replace("*/", "* /").left(512);
+}
+
+// Include parameters on earlier lines when checking the name of a new
+// local, but not members of unrelated records in the prelude.
+int declarationStart(QStringView source, int brace) {
+  while (brace > 0 && source[brace - 1] != ';' && source[brace - 1] != '}')
+    --brace;
+  return brace;
 }
 } // namespace
 
@@ -27,6 +36,7 @@ void LibraryCodeView::reset(const QString &original,
     folded_.clear();
   original_ = original;
   originalMappings_ = mappings;
+  frame_ = {};
   regions_.clear();
   blockStructure_.clear();
   sourceLines_ = {0};
@@ -156,6 +166,8 @@ void LibraryCodeView::reset(const QString &original,
     if (region.available)
       valid.insert(region.id);
   folded_.intersect(valid);
+  if (hiddenFrameBlock(frame_.id))
+    folded_.remove(frame_.id);
   rebuild();
 }
 
@@ -169,6 +181,16 @@ void LibraryCodeView::addSourceBlocks() {
   int ordinal = 0;
   int metadataOrdinal = 0;
   const int size = int(original_.size());
+  // Only an emitted frame can introduce these qualifications. Reuse the
+  // brace scanner's treatment of strings and comments for its identifiers.
+  const bool mayHaveArray = original_.contains(u") uint8_t stack_storage[") ||
+                            original_.contains(u") uint8_t frame");
+  const bool mayHaveFrame = mayHaveArray ||
+                            original_.contains(u"} stack_storage;") ||
+                            original_.contains(u"} frame");
+  QVector<Span> names;
+  int record = -1;
+  Span scope;
   for (int i = 0; i < size;) {
     const QChar c = original_[i];
     if (QStringView(original_).mid(i, 2) == QLatin1String("//")) {
@@ -272,6 +294,15 @@ void LibraryCodeView::addSourceBlocks() {
       if (c != '\'')
         return;
     }
+    if (mayHaveFrame && (c == '_' || c.isLetter()) &&
+        (i == 0 ||
+         (original_[i - 1] != '_' && !original_[i - 1].isLetterOrNumber()))) {
+      int end = i + 1;
+      while (end < size &&
+             (original_[end] == '_' || original_[end].isLetterOrNumber()))
+        ++end;
+      names.append({i, end});
+    }
     if (c == '{') {
       if (++ordinal + metadataOrdinal >
           ::neverd::limits::gui::kMaxLibraryViewOrdinal)
@@ -282,6 +313,8 @@ void LibraryCodeView::addSourceBlocks() {
       if (stack.isEmpty())
         return;
       const auto open = stack.takeLast();
+      if (open.position == scope.begin)
+        scope.end = i;
       structure += '}';
       const int firstNewline = int(original_.indexOf('\n', open.position));
       const auto closingLine =
@@ -297,20 +330,12 @@ void LibraryCodeView::addSourceBlocks() {
         block.library = false;
         block.available = true;
         block.details = {{"id", block.id}, {"kind", "source-block"}};
-        const auto headerLine =
-            std::upper_bound(sourceLines_.cbegin(), sourceLines_.cend(),
-                             open.position) -
-            1;
-        const QString header =
-            original_.mid(*headerLine, open.position - *headerLine + 1);
-        const int end = int(original_.indexOf('\n', i));
-        const QString closing =
-            original_.mid(i, end < 0 ? size - i : end - i).trimmed();
-        static const QRegularExpression frameHeader(QStringLiteral(
-            R"(^\s*(?:_Alignas|alignas)\([0-9]+\) struct frame_[0-9A-Fa-f]+ \{$)"));
-        block.details["default_detail"] =
-            !stack.isEmpty() && frameHeader.match(header).hasMatch() &&
-            closing == QLatin1String("} stack_storage;");
+        if (mayHaveFrame && !stack.isEmpty() &&
+            (QStringView(original_).mid(i).startsWith(u"} stack_storage;") ||
+             QStringView(original_).mid(i).startsWith(u"} frame"))) {
+          record = open.position;
+          scope = {stack.back().position, 0};
+        }
         blocks.append(std::move(block));
       }
     }
@@ -336,14 +361,416 @@ void LibraryCodeView::addSourceBlocks() {
             block.available = false;
         }
     }
+    if (record >= 0 && block.header == record && block.available &&
+        scope.end > block.spans.front().end)
+      readStackLayout(block, scope, names);
     regions_.append(std::move(block));
   }
+  if (mayHaveArray && frame_.edits.isEmpty())
+    readStackArray(names);
+}
+
+void LibraryCodeView::readStackArray(const QVector<Span> &names) {
+  // If no typed slot could be recovered, the byte array itself is live.
+  // Keep its extent and every index. Shorten only its generated name.
+  static const QRegularExpression array(
+      QStringLiteral(
+          R"(^[ \t]+(?:_Alignas|alignas)\([0-9]+\) uint8_t (stack_storage|frame[0-9]+)\[[0-9]+\];$)"),
+      QRegularExpression::MultilineOption);
+  const auto match = array.match(original_);
+  if (!match.hasMatch())
+    return;
+  const int at = int(match.capturedStart(1));
+  const auto owner = std::find_if(
+      regions_.cbegin(), regions_.cend(), [at](const Region &block) {
+        return block.header >= 0 && block.header < at &&
+               block.spans.front().end > at;
+      });
+  if (owner == regions_.cend())
+    return;
+  Frame frame;
+  frame.storage = match.captured(1);
+  frame.keepStorage = true;
+  const int signature = declarationStart(original_, owner->header);
+  for (const auto &name : names) {
+    if (name.begin < signature)
+      continue;
+    if (name.begin >= owner->spans.front().end)
+      break;
+    const auto word =
+        QStringView(original_).mid(name.begin, name.end - name.begin);
+    if (word == u"frame")
+      return;
+    if (word == frame.storage) {
+      if ((frame.edits.isEmpty() && name.begin != at) ||
+          original_[name.begin - 1] == '.' || original_[name.end] == '.' ||
+          QStringView(original_).mid(name.begin - 2, 2) == u"->")
+        return;
+      frame.edits.push_back({name, QStringLiteral("frame")});
+    }
+  }
+  if (!frame.edits.isEmpty())
+    frame_ = std::move(frame);
+}
+
+namespace {
+struct StackScalar {
+  quint64 begin, size;
+  QString name;
+};
+
+struct MemberAccess {
+  QString member, text;
+  int end;
+};
+
+// Only a complete fixed-width load or store gives the size of the byte
+// access. A pointer argument, for example, does not. Never choose a member
+// by proximity or by interpreting its generated name as an offset.
+std::optional<MemberAccess>
+containedAccess(QStringView line, int root,
+                const QVector<StackScalar> &fields) {
+  static const QRegularExpression access(QStringLiteral(
+      R"(^[ \t]*([a-zA-Z_]\w* = |return )?\*\(u?int(8|16|32|64)_t \*\)\(\((?:char|u?int8_t) ?\*\)&(\w+) \+ (0|[1-9][0-9]*)\)(;| = .+;)$)"));
+  const auto match = access.matchView(line);
+  if (!match.hasMatch() || match.capturedStart(3) != root ||
+      match.hasCaptured(1) != (match.capturedView(5) == u";"))
+    return std::nullopt;
+  bool ok;
+  const quint64 offset = match.capturedView(4).toUInt(&ok);
+  const quint64 width = match.capturedView(2).toUInt() / 8;
+  if (!ok || offset % width)
+    return std::nullopt;
+  const auto next = std::upper_bound(
+      fields.cbegin(), fields.cend(), offset,
+      [](quint64 at, const StackScalar &field) { return at < field.begin; });
+  if (next == fields.cbegin())
+    return std::nullopt;
+  const auto &field = *(next - 1);
+  const auto delta = offset - field.begin;
+  if (delta + width > field.size)
+    return std::nullopt;
+  QString text = field.name;
+  if (delta)
+    text += QStringLiteral(" + ") + QString::number(delta);
+  return MemberAccess{field.name, text, int(match.capturedEnd(4))};
+}
+} // namespace
+
+void LibraryCodeView::readStackLayout(const Region &record, Span scope,
+                                      const QVector<Span> &names) {
+  // HighC names the record after the function, LLVM C names its instance.
+  // Require the whole local declaration, not just a spelling such as "gap0".
+  const QStringView source(original_);
+  const auto lineOf = [&](int at) {
+    return int(std::upper_bound(sourceLines_.cbegin(), sourceLines_.cend(),
+                                at) -
+               sourceLines_.cbegin()) -
+           1;
+  };
+  const auto line = [&](int row) {
+    return source.mid(sourceLines_[row],
+                      sourceLines_[row + 1] - sourceLines_[row] - 1);
+  };
+  const int first = lineOf(record.header);
+  const int last = lineOf(record.spans.front().end);
+  if (last + 1 >= sourceLines_.size())
+    return;
+  static const QRegularExpression header(QStringLiteral(
+      R"(^([ \t]+)((?:_Alignas|alignas)\(([1-9][0-9]*)\) )?struct (?:frame_([0-9A-Fa-f]+) )?\{$)"));
+  static const QRegularExpression closing(
+      QStringLiteral(R"(^[ \t]+\} (stack_storage|frame[0-9]+);$)"));
+  const auto open = header.matchView(line(first));
+  const auto close = closing.matchView(line(last));
+  if (!open.hasMatch() || !close.hasMatch() ||
+      open.hasCaptured(4) != (close.capturedView(1) == u"stack_storage"))
+    return;
+
+  Frame frame;
+  frame.id = record.id;
+  frame.storage = close.captured(1);
+  const auto tag = open.hasCaptured(4)
+                       ? QStringLiteral("frame_") + open.captured(4)
+                       : QString{};
+  const int indent = int(open.capturedLength(1));
+  const auto alignment = open.capturedView(3).toUInt();
+  static const QRegularExpression field(QStringLiteral(
+      R"(^([ \t]+)[A-Za-z_][\w *]*[ *]([A-Za-z_]\w*)(?:\[[0-9]+\])*;$)"));
+  static const QRegularExpression slot(
+      QStringLiteral(R"(^var_m?[0-9A-Fa-f]+_*$)"));
+  static const QRegularExpression padding(
+      QStringLiteral(R"(^uint8_t gap[0-9A-Fa-f]+_*\[([1-9][0-9]*)\];$)"));
+  static const QRegularExpression scalar(
+      QStringLiteral(R"(^u?int(8|16|32|64)_t [A-Za-z_]\w*;$)"));
+  // LLVM C omits _Alignas at natural alignment. Look for a generated
+  // slot or padding in an anonymous record, not just a name like frame0.
+  bool generated = open.hasCaptured(4);
+  bool memberAddress = false;
+  QVector<QString> members;
+  QSet<QString> arrays;
+  QSet<int> alignmentGaps;
+  QHash<QString, quint64> buffers;
+  QVector<StackScalar> scalars;
+  std::optional<quint64> offset = 0;
+  for (int row = first + 1; row < last; ++row) {
+    const auto declaration = field.matchView(line(row));
+    if (!declaration.hasMatch() || declaration.capturedLength(1) <= indent)
+      return;
+    const QString member = declaration.captured(2);
+    const auto text = line(row).trimmed();
+    const auto gap = padding.matchView(text);
+    if (!generated)
+      generated = slot.match(member).hasMatch() || gap.hasMatch();
+    if (frame.uses.contains(member))
+      return;
+    // An integer followed immediately by a byte gap may represent the
+    // beginning of a larger address-only buffer. The two declarations
+    // have no implicit padding between them, even after an opaque type.
+    if (gap.hasMatch() && !members.isEmpty() && open.hasCaptured(2)) {
+      const auto previous = scalar.matchView(line(row - 1).trimmed());
+      const auto bytes = gap.capturedView(1).toUInt();
+      if (previous.hasMatch() && bytes &&
+          slot.match(members.back()).hasMatch()) {
+        const quint64 width = previous.capturedView(1).toUInt() / 8;
+        if (bytes % width == 0)
+          buffers.insert(members.back(), width + bytes);
+      }
+    }
+    frame.uses.insert(member, {});
+    members.append(member);
+    if (text.contains('['))
+      arrays.insert(member);
+    // One subscript on a multidimensional field can still yield an array.
+    memberAddress |= text.contains(u"][");
+    // Only count an exact prefix with no possible implicit alignment
+    // bytes. A pointer, aggregate or unknown declaration ends that proof.
+    if (!offset)
+      continue;
+    if (gap.hasMatch()) {
+      const auto bytes = gap.capturedView(1).toUInt();
+      if (bytes)
+        *offset += bytes;
+      else
+        offset.reset();
+      continue;
+    }
+    const auto integer = scalar.matchView(text);
+    const auto bytes =
+        integer.hasMatch() ? integer.capturedView(1).toUInt() / 8 : 0;
+    if (!bytes || *offset % bytes) {
+      offset.reset();
+      continue;
+    }
+    // The object's own alignment can produce exactly this member offset
+    // when the entire preceding gap is shorter than one alignment unit.
+    // Never infer a boundary from a name, or cross an unknown type.
+    if (std::has_single_bit(alignment) && alignment >= bytes &&
+        *offset % alignment == 0 && row > first + 1) {
+      const auto previous = padding.matchView(line(row - 1).trimmed());
+      if (previous.hasMatch() && previous.capturedView(1).toUInt() < alignment)
+        alignmentGaps.insert(row - 1);
+    }
+    scalars.push_back({*offset, bytes, member});
+    *offset += bytes;
+  }
+  if (!generated || members.isEmpty())
+    return;
+
+  // A later use of the base can require every earlier use to stay
+  // qualified. Collect the names first and decide for the whole record.
+  bool frameTaken = false;
+  bool unboundedBase = false;
+  const int signature = declarationStart(source, scope.begin);
+  for (int i = 0; i < names.size() && names[i].begin < scope.end; ++i) {
+    const auto [begin, end] = names[i];
+    if (begin < signature ||
+        (begin >= sourceLines_[first] && begin < sourceLines_[last + 1]))
+      continue;
+    const auto name = source.mid(begin, end - begin);
+    if (name != frame.storage) {
+      frameTaken |= name == u"frame";
+      // Do not conflate a member with a local, or remove a live type tag.
+      if (frame.uses.contains(name) || name == tag)
+        return;
+      continue;
+    }
+    if (begin < sourceLines_[first] || source[begin - 1] == '.' ||
+        source.mid(begin - 2, 2) == u"->")
+      return;
+    const int row = lineOf(begin);
+    if (source[end] != '.') {
+      const int start = sourceLines_[row];
+      if (const auto use = containedAccess(line(row), begin - start, scalars)) {
+        buffers.remove(use->member);
+        frame.edits.push_back({{begin, start + use->end}, use->text});
+        frame.uses[use->member].append(row);
+      } else {
+        unboundedBase = true;
+        frame.edits.push_back({{begin, end}, {}});
+      }
+      continue;
+    }
+    const auto before = source.mid(names[i - 1].end, begin - names[i - 1].end);
+    if (++i >= names.size() || names[i].begin != end + 1)
+      return;
+    const auto member = source.mid(end + 1, names[i].end - end - 1);
+    auto uses = frame.uses.find(member);
+    if (uses == frame.uses.end())
+      return;
+    // The address of a member can expose its neighbours just as surely
+    // as &frame. A caller copying 32 bytes from an 8-byte first member
+    // needs the following 24 bytes too. An array can decay without '&'.
+    memberAddress |= before.contains('&') || (arrays.contains(uses.key()) &&
+                                              source[names[i].end] != '[');
+    if (buffers.contains(uses.key())) {
+      const auto prefix = source.left(begin);
+      const bool erased =
+          (prefix.endsWith(u"(uintptr_t)(&") ||
+           prefix.endsWith(u"(uintptr_t)&") || prefix.endsWith(u"(void *)&") ||
+           prefix.endsWith(u"(const void *)&")) &&
+          QStringView(u",);").contains(source[names[i].end]);
+      if (!erased)
+        buffers.remove(uses.key());
+    }
+    uses->append(row);
+    frame.edits.push_back({{begin, end + 1}, {}});
+  }
+  // Keep an unaccounted base use byte-for-byte. Otherwise a member used
+  // solely as a byte address can include its following, unnamed bytes.
+  // Do not use a call's length or a slot's name to invent an extent.
+  if (unboundedBase)
+    buffers.clear();
+  for (int n = 1; n < members.size() && !buffers.isEmpty(); ++n)
+    if (frame.uses.value(members[n - 1]).isEmpty() ||
+        !frame.uses.value(members[n]).isEmpty())
+      buffers.remove(members[n - 1]);
+  const bool singleBuffer =
+      members.size() == 2 && buffers.contains(members.front());
+  frame.keepStorage =
+      unboundedBase || (memberAddress && members.size() > 1 && !singleBuffer);
+  if (frame.keepStorage) {
+    // The whole record is needed. Keep the qualifications and preserve
+    // the offsets even of accesses before the first escaping address.
+    if (frameTaken || frame.uses.contains(QStringLiteral("frame")))
+      return;
+    const int at = sourceLines_[last] + int(close.capturedStart(1));
+    frame.edits.push_back({{at, at + int(frame.storage.size())}, {}});
+    for (auto &edit : frame.edits) {
+      if (!unboundedBase && !edit.text.isEmpty()) {
+        edit.text.prepend(QStringLiteral("frame."));
+        continue;
+      }
+      edit.span.end = edit.span.begin + int(frame.storage.size());
+      edit.text = QStringLiteral("frame");
+    }
+  }
+  bool hasMember = frame.keepStorage;
+  bool movedAlignment = false;
+  for (int row = first + 1; row < last; ++row) {
+    const int start = sourceLines_[row];
+    const auto declaration = line(row).trimmed();
+    const auto &member = members[row - first - 1];
+    const int semicolon = sourceLines_[row + 1] - 2;
+    const int typeStart = semicolon + 1 - int(declaration.size());
+    const bool gap = padding.matchView(declaration).hasMatch() &&
+                     frame.uses.value(member).isEmpty();
+    if (const auto extent = buffers.value(member)) {
+      // Preserve the scalar's natural alignment inside a shared record,
+      // or the original object's explicit alignment for a lone buffer.
+      const int at = semicolon - int(member.size());
+      const auto type = declaration.left(declaration.indexOf(' '));
+      const int from = frame.keepStorage ? typeStart : start + indent;
+      const QString prefix =
+          frame.keepStorage ? QStringLiteral("%1(%2) ").arg(
+                                  open.captured(2).section('(', 0, 0), type)
+                            : open.captured(2);
+      frame.edits.push_back({{from, at}, prefix + QStringLiteral("uint8_t ")});
+      frame.edits.push_back(
+          {{semicolon, semicolon + 1}, QStringLiteral("[%1];").arg(extent)});
+      ++row;
+      frame.edits.push_back(
+          {{sourceLines_[row], sourceLines_[row + 1]}, {}, true});
+    } else if (frame.keepStorage) {
+      // CFrameRecordMembers gives reachable bytes their own name. Move
+      // the explicit alignment onto the next integer only for an unused
+      // gap. This preserves every member offset and object alignment but
+      // can round up sizeof, so an observable record precludes the move.
+      if (gap && !unboundedBase && alignmentGaps.contains(row) &&
+          !buffers.contains(members[row - first])) {
+        movedAlignment = true;
+        frame.edits.push_back({{start, sourceLines_[row + 1]}, {}, true});
+        const auto next = line(++row);
+        const auto spaces = next.left(next.size() - next.trimmed().size());
+        const int at = sourceLines_[row];
+        frame.edits.push_back({{at, at + int(spaces.size())},
+                               spaces.toString() + open.captured(2)});
+        continue;
+      }
+      // These bytes are observable. Keep their real C declaration next
+      // to the preceding member rather than taking a row of their own.
+      if (gap && row > first + 1)
+        frame.edits.push_back(
+            {{start - 1, typeStart}, QStringLiteral("  "), true});
+      continue;
+    } else if (gap) {
+      frame.edits.push_back({{start, sourceLines_[row + 1]}, {}, true});
+      continue;
+    } else {
+      frame.edits.push_back({{start + indent, typeStart},
+                             memberAddress ? open.captured(2) : QString{}});
+    }
+    hasMember = true;
+  }
+  if (!hasMember)
+    return;
+  if (movedAlignment) {
+    const int at = sourceLines_[first] + indent;
+    frame.edits.push_back({{at, at + int(open.capturedLength(2))}, {}});
+  } else if (!frame.keepStorage) {
+    frame.edits.push_back(
+        {{sourceLines_[first], sourceLines_[first + 1]}, {}, true});
+    frame.edits.push_back(
+        {{sourceLines_[last], sourceLines_[last + 1]}, {}, true});
+  }
+  frame_ = std::move(frame);
+}
+
+void LibraryCodeView::setStackLayoutVisible(bool visible) {
+  if (stackLayoutVisible_ == visible)
+    return;
+  stackLayoutVisible_ = visible;
+  if (hasStackLayout()) {
+    folded_.remove(frame_.id);
+    rebuild();
+  }
+}
+
+bool LibraryCodeView::isStackStorage(QStringView name) const {
+  return hasStackLayout() &&
+         (name == frame_.storage ||
+          (compactStack() && frame_.keepStorage && name == u"frame"));
+}
+
+std::optional<QVector<int>>
+LibraryCodeView::stackUses(const QString &member) const {
+  const auto it = frame_.uses.constFind(member);
+  if (it == frame_.uses.cend())
+    return std::nullopt;
+  return *it;
+}
+
+bool LibraryCodeView::hidesStackRange(int begin, int end) const {
+  return compactStack() &&
+         std::any_of(frame_.edits.cbegin(), frame_.edits.cend(),
+                     [&](const auto &edit) {
+                       return begin < edit.span.end && edit.span.begin < end;
+                     });
 }
 
 QVector<LibraryCodeView::Block> LibraryCodeView::blocks() const {
   QVector<Block> result;
   for (const auto &region : regions_) {
-    if (!region.available || region.header < 0)
+    if (!region.available || region.header < 0 || hiddenFrameBlock(region.id))
       continue;
     const int position = displayPosition(region.header);
     // A parent fold may hide this header. Do not put the child's arrow on
@@ -380,7 +807,7 @@ QString LibraryCodeView::blockAt(int position) const {
   const Region *best = nullptr;
   for (const auto &region : regions_)
     if (region.available && region.header >= 0 && source >= region.header &&
-        source < region.spans.front().end &&
+        !hiddenFrameBlock(region.id) && source < region.spans.front().end &&
         (!best || region.header > best->header))
       best = &region;
   return best ? best->id : QString();
@@ -389,7 +816,7 @@ QString LibraryCodeView::blockAt(int position) const {
 void LibraryCodeView::setFoldedBlocks(const QSet<QString> &ids) {
   for (const auto &region : regions_)
     if (region.header >= 0 && region.available) {
-      if (ids.contains(region.id))
+      if (ids.contains(region.id) && !hiddenFrameBlock(region.id))
         folded_.insert(region.id);
       else
         folded_.remove(region.id);
@@ -441,6 +868,20 @@ int LibraryCodeView::displayLine(int sourceLine) const {
          1;
 }
 
+int LibraryCodeView::originalColumn(int sourceLine, int shownColumn) const {
+  if (!compactStack())
+    return shownColumn;
+  const int start = sourceLines_.at(sourceLine);
+  return originalPosition(displayPosition(start) + shownColumn) - start;
+}
+
+int LibraryCodeView::projectedColumn(int sourceLine, int originalColumn) const {
+  if (!compactStack() || sourceLine < 0 || sourceLine >= sourceLines_.size())
+    return originalColumn;
+  const int start = sourceLines_[sourceLine];
+  return displayPosition(start + originalColumn) - displayPosition(start);
+}
+
 void LibraryCodeView::toggleRegion(const QString &id) {
   setRegionFolded(id, !folded_.contains(id));
 }
@@ -455,6 +896,15 @@ bool LibraryCodeView::unfoldSourceLine(int sourceLine) {
                       ? std::max(begin + 1, sourceLines_[sourceLine + 1] - 1)
                       : int(original_.size());
   bool changed = false;
+  if (compactStack() && mappedLine(sourceLine) < 0 &&
+      std::any_of(frame_.edits.cbegin(), frame_.edits.cend(),
+                  [begin](const auto &edit) {
+                    return edit.row && edit.span.begin <= begin &&
+                           begin < edit.span.end;
+                  })) {
+    stackLayoutVisible_ = true;
+    changed = true;
+  }
   for (const auto &region : regions_)
     if (folded_.contains(region.id))
       for (const auto &span : region.spans)
@@ -469,6 +919,8 @@ bool LibraryCodeView::unfoldSourceLine(int sourceLine) {
 }
 
 void LibraryCodeView::setRegionFolded(const QString &id, bool folded) {
+  if (hiddenFrameBlock(id))
+    return;
   for (const auto &region : regions_)
     if (region.id == id && region.available) {
       if (folded)
@@ -502,8 +954,8 @@ void LibraryCodeView::setAssemblyATT(bool att) {
 QStringView LibraryCodeView::assemblySource(int position) const {
   if (hasAssembly())
     for (const auto &segment : segments_)
-      if (segment.replacement && segment.region.isEmpty() &&
-          position >= segment.begin && position < segment.end)
+      if (segment.assembly && position >= segment.begin &&
+          position < segment.end)
         return QStringView(original_).mid(
             segment.sourceBegin, segment.sourceEnd - segment.sourceBegin);
   return {};
@@ -518,6 +970,7 @@ void LibraryCodeView::rebuild() {
     Span span;
     QString id, summary;
     bool block;
+    bool assembly = false;
   };
   QVector<Fold> folds;
   for (const auto &region : regions_)
@@ -531,8 +984,11 @@ void LibraryCodeView::rebuild() {
     if (QStringView(original_).mid(assembly.span.begin,
                                    assembly.span.end - assembly.span.begin) !=
         text)
-      folds.push_back({assembly.span, {}, text, false});
+      folds.push_back({assembly.span, {}, text, false, true});
   }
+  if (compactStack())
+    for (const auto &edit : std::as_const(frame_.edits))
+      folds.push_back({edit.span, {}, edit.text, edit.row});
   std::sort(folds.begin(), folds.end(), [](const auto &a, const auto &b) {
     if (a.span.begin != b.span.begin)
       return a.span.begin < b.span.begin;
@@ -544,13 +1000,15 @@ void LibraryCodeView::rebuild() {
   segments_.clear();
   int cursor = 0;
   auto append = [&](int begin, int end, const QString &text, const QString &id,
-                    bool block = false, bool replacement = false) {
-    if (text.isEmpty())
+                    bool block = false, bool replacement = false,
+                    bool assembly = false) {
+    // An erased prefix or row still occupies a source range.
+    if (begin == end)
       return;
     const int start = text_.size();
     text_ += text;
     segments_.push_back({start, static_cast<int>(text_.size()), begin, end, id,
-                         block, replacement});
+                         block, replacement, assembly});
   };
   for (const auto &fold : folds) {
     // Keep a hidden child's folded state, but project only the outermost
@@ -562,7 +1020,7 @@ void LibraryCodeView::rebuild() {
     append(fold.span.begin, fold.span.end,
            fold.block || fold.id.isEmpty() ? fold.summary
                                            : "/* " + fold.summary + " … */",
-           fold.id, fold.block, true);
+           fold.id, fold.block, true, fold.assembly);
     cursor = fold.span.end;
   }
   append(cursor, original_.size(), original_.mid(cursor), {});
@@ -620,8 +1078,17 @@ int LibraryCodeView::displayPosition(int position) const {
                               : segment.begin;
 }
 
-int LibraryCodeView::sourcePosition(int position, bool end) const {
+int LibraryCodeView::originalPosition(int position, bool end) const {
   position = std::clamp(position, 0, static_cast<int>(text_.size()));
+  // At a zero-width omission a selection ending here stops before it,
+  // while a token starting here belongs to the following visible text.
+  if (end && compactStack() && position > 0) {
+    const auto next = std::lower_bound(
+        segments_.cbegin(), segments_.cend(), position,
+        [](const Segment &segment, int at) { return segment.end < at; });
+    if (next != segments_.cend() && next->end == position)
+      return next->sourceEnd;
+  }
   const auto next = std::upper_bound(
       segments_.cbegin(), segments_.cend(), position,
       [](int at, const Segment &segment) { return at < segment.begin; });
@@ -652,7 +1119,7 @@ QString LibraryCodeView::regionAt(int position) const {
 }
 
 int LibraryCodeView::sourceLineAt(int position) const {
-  const int at = sourcePosition(position, false);
+  const int at = originalPosition(position);
   return int(std::upper_bound(sourceLines_.cbegin(), sourceLines_.cend(), at) -
              sourceLines_.cbegin()) -
          1;
@@ -661,8 +1128,8 @@ int LibraryCodeView::sourceLineAt(int position) const {
 QString LibraryCodeView::originalSelection(int begin, int end) const {
   if (begin >= end)
     return {};
-  const int start = sourcePosition(begin, false);
-  return original_.mid(start, sourcePosition(end, true) - start);
+  const int start = originalPosition(begin);
+  return original_.mid(start, originalPosition(end, true) - start);
 }
 
 void LibraryCodeView::copySelection(int begin, int end) const {
