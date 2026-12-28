@@ -138,9 +138,13 @@ void RegisterModel::bindConvention() {
         CellWidths[Cell] = Range.CellBytes;
         CellOffsets[Cell] = Offset;
       }
-      for (uint32_t Within = 0; Within < Bytes && Offset + Within < TableBytes;
-           ++Within)
-        ByteCells[Offset + Within] = Cell << 8 | Within;
+      if (Offset >= TableBytes)
+        continue;
+      uint32_t *const To = &ByteCells[Offset];
+      const auto Found =
+          static_cast<uint32_t>(std::min(Bytes, TableBytes - Offset));
+      for (uint32_t Within = 0; Within < Found; ++Within)
+        To[Within] = Cell << 8 | Within;
     }
   }
 

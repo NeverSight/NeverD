@@ -738,6 +738,9 @@ private:
   }
   /// The walk readRounds() starts from in place of one of its own.
   const KeptWalk *Walked = nullptr;
+  /// Whether Function holds that walk, which walkOnly() has just made of a
+  /// function that only jumps on.
+  bool JustWalked = false;
   KeptRoom Room;
   /// Whether the cases a walk was given did not come out of the values.
   bool GuessFailed = false;
@@ -1272,7 +1275,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     Explorer.resume(Function, Walk->Ends);
     FollowedEnds = Walk->FollowedEnds;
     CaseTargets = Walk->Cases;
-  } else {
+  } else if (!(Guess && std::exchange(JustWalked, false))) {
     Explorer.explore(Entry, Function);
     // As the walk that is not kept did.
     if (Guess && !onlyJumpsOn())
@@ -1787,7 +1790,9 @@ bool Worker::walkOnly(va_t Entry, const CallFacts &Facts, Summary &Out,
   Explorer.setEndingCalls({});
   Explorer.explore(Entry, Function);
   if (onlyJumpsOn()) {
+    JustWalked = true;
     readSummary(Entry, Facts, Out, High, nullptr, &Kept, I);
+    assert(!JustWalked && "its first reading starts from the walk");
     return true;
   }
   const auto [Closed, Followed, Resumes] = walkOn(Entry, Facts);
