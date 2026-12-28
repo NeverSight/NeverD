@@ -17071,6 +17071,14 @@ These tests establish cooperative CPU sharing, not parallel SMP or complete OS
 process compatibility. Changes here also require the Windows driver suites,
 whose MMIO, backing access, alias and context contracts use the same RAM.
 
+`MemoryLifecycle.RAMTransfersRequireEveryVirtualPageInOrder` checks a missing
+page before another valid mapping, noncontiguous physical aliases and a denied
+write on the second page. Reads and writes must not expose a prefix on failure.
+`RAMEffects` checks the first fault's address and length, mixed RAM and MMIO,
+and a range that ends at the highest guest byte. `ParallelMemory` checks that
+private transport copies follow the same page order and reject holes before
+copying a prefix.
+
 `KernelPhysicalMemoryTests.cpp` also checks pins surviving canonical address reuse
 and source-space destruction, different processes using the same VA, shared-region
 PFN/cache identity, alias-aware release protection, partial address replacement,

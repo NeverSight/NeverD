@@ -26434,7 +26434,13 @@ not keep obsolete virtual mappings alive or undo later memory writes.
 
 The address-space authority identifies the first failed page and its exact
 in-page extent. Checked CPU faults consume that result without inventing another
-permission model. x64 RAM operands can cross allocation and alias boundaries;
+permission model. RAM transfers, pins and private transport reads reuse the
+first page iterator only within the same physical-memory lease. The preflight
+checks each virtual page key and its permissions before any copy. A mapped
+device is not a hole, but it excludes the whole range from RAM access. Each
+page supplies its own physical backing even when the virtual range is contiguous.
+
+x64 RAM operands can cross allocation and alias boundaries;
 the architecture validates the whole operand and observes it before native
 effects. String stores commit by complete restartable elements, including when
 one element crosses physical owners. Mixed device/RAM transactions cannot be
