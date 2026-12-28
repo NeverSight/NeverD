@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>أُرسل للتلخيص: %1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>الصور · نحو %1 رمز</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1580,6 +1584,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>اضغط Enter للإرسال · Shift+Enter لسطر جديد</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>اختر نموذجًا يدعم الصور أو أزلها.</translation>
     </message>
 </context>
 <context>
@@ -2139,6 +2147,10 @@ Analysis revision %3 · %4</source>
         <source>Pause queue</source>
         <translation>إيقاف قائمة الانتظار مؤقتًا</translation>
     </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>الصور (%1)</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2509,6 +2521,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Edit system prompt…</source>
         <translation>تحرير تعليمات النظام…</translation>
+    </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>أفلت الصور في المحادثة</translation>
     </message>
 </context>
 <context>
@@ -2904,6 +2920,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>إيقاف</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>تلقائي (حسب قدرات النموذج)</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>معطّل</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>مفعّل</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>إدخال الصور</translation>
     </message>
 </context>
 <context>
@@ -3302,6 +3334,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>اطرح سؤالك هنا باستخدام السياق الموروث.</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>اختر نموذجًا يدعم الصور أو أزلها.</translation>
     </message>
 </context>
 <context>
@@ -4097,6 +4133,18 @@ Notes, scripts and reports appear here.</source>
         <source>Use at most %1 characters for this search.</source>
         <translation>استخدم %1 حرفًا على الأكثر في هذا البحث.</translation>
     </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>يمكن إرفاق %1 صور كحد أقصى في كل رسالة.</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>أضف الصور إلى قائمة الانتظار للدور التالي.</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>تغيّرت المحادثة. أرفق الصورة من جديد.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4805,6 +4853,10 @@ Notes, scripts and reports appear here.</source>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>يجب أن تكون الأعداد والحدود في تكوين النموذج أعدادًا صحيحة صالحة.</translation>
     </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>إعداد إدخال الصور غير صالح.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectDocument</name>
@@ -5131,6 +5183,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>دردشة جديدة</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>أضف الصور إلى قائمة الانتظار للدور التالي.</translation>
     </message>
 </context>
 <context>
@@ -6546,6 +6602,10 @@ Notes, scripts and reports appear here.</source>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>يشير مرجع سياق ملتقط إلى كائن تحليل تغيّر أو أُزيل.</translation>
     </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>صورة مرفقة غير صالحة.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::GoalState</name>
@@ -7628,6 +7688,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>أنت تستخدم أحدث إصدار.</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>إضافة سياق…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>إضافة صور</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>إضافة صور أو سياق</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>إضافة صور…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>الصور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>صورة مرفقة مفقودة أو تغيّرت. أزلها ثم أرفقها من جديد.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>يمكن إرفاق %1 صور كحد أقصى في كل رسالة.</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>تعذّر حفظ الصورة في المشروع.</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>صورة PNG غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>أبعاد الصورة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>مراجع الصور المحفوظة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>الصورة كبيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>هذا النموذج لا يدعم الصور. غيّر النموذج أو أزل الصور.</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>الصور كثيرة جدًا. اضغط السياق أو ابدأ محادثة جديدة.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>إرفاق مجددًا</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>ملاءمة</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>إزالة الصورة</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>غير متاح</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>عرض الصورة</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>اختر صور PNG أو JPEG أو WebP أو GIF أو BMP محلية.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>لقطة شاشة</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>تعذّرت قراءة الصورة أو أنها كبيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>تعذّر ترميز الصورة.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>صورة غير مدعومة أو متحركة أو كبيرة جدًا: %1</translation>
     </message>
 </context>
 </TS>

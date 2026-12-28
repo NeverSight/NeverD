@@ -41,6 +41,8 @@
 #include <QDialog>
 #include <QDir>
 #include <QDirListing>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFile>
@@ -56,6 +58,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -3267,6 +3270,34 @@ private slots:
 
     auto *prompt = panel->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
     QVERIFY(prompt);
+    // Drop and discard a screenshot without sending any question, even
+    // when the selection chip is active. No local upload should be needed.
+    auto *addImages = panel->findChild<QToolButton *>("NeverDHarnessAddImages");
+    auto *images = panel->findChild<QWidget *>("NeverDHarnessImages");
+    QVERIFY(addImages && images);
+    QTRY_VERIFY(addImages->isVisible() && addImages->isEnabled());
+    QImage screenshot(80, 40, QImage::Format_RGB32);
+    screenshot.fill(Qt::darkCyan);
+    QMimeData mime;
+    mime.setImageData(screenshot);
+    const QPointF dropPoint = prompt->viewport()->rect().center();
+    QDragEnterEvent enter(dropPoint, Qt::CopyAction, &mime, Qt::LeftButton,
+                          Qt::NoModifier);
+    QDropEvent drop(dropPoint, Qt::CopyAction, &mime, Qt::LeftButton,
+                    Qt::NoModifier);
+    QApplication::sendEvent(prompt->viewport(), &enter);
+    QApplication::sendEvent(prompt->viewport(), &drop);
+    QVERIFY(drop.isAccepted());
+    QTRY_VERIFY(images->isVisible() && send->isEnabled());
+    QVERIFY(prompt->toPlainText().isEmpty());
+    auto *tile = images->findChild<QToolButton *>("NeverDHarnessImage");
+    auto *remove = images->findChild<QToolButton *>("NeverDHarnessRemoveImage");
+    QVERIFY(tile && remove);
+    QTRY_VERIFY(!tile->icon().isNull());
+    remove->click();
+    QTRY_VERIFY(!images->isVisible() && !send->isEnabled());
+    QVERIFY(!QFileInfo::exists(dir.filePath("workbench")));
+    QCOMPARE(model.Requests.size(), 0);
     // With a binary, the composer names what a question takes along.
     auto *chip =
         panel->findChild<QAbstractButton *>("NeverDHarnessIncludeContext");

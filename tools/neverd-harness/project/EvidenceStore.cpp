@@ -6,6 +6,7 @@
 #include "EvidenceStore.h"
 
 #include "Config.h"
+#include "ImageStore.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -221,6 +222,12 @@ QJsonObject EvidenceStore::reference(const QJsonObject &evidence) {
 bool EvidenceStore::validateReference(const QJsonObject &value,
                                       QString &error) {
   const auto kind = value["kind"].toString();
+  if (kind == "image") {
+    if (images::valid(value))
+      return true;
+    error = Text::tr("Invalid attached image.");
+    return false;
+  }
   if (!QStringList{"object", "address", "selection", "file", "evidence"}
            .contains(kind) ||
       !value["title"].isString() || !value["text"].isString()) {

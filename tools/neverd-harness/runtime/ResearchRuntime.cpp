@@ -742,6 +742,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   UnknownModeObjects.clear();
   ModesRequested = false;
   Root = node({.Prompt = prompt});
+  Root->InputImages = std::move(options.Images);
   Root->Delivery = *delivery;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;

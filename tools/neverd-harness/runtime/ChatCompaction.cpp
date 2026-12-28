@@ -612,9 +612,8 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   CompactOffset = CompactEnd = 0;
   RetainedGroups = {};
   RetainedExchangeStarts.clear();
-  RetainedCurrent = CompactOnly
-                        ? QJsonArray{}
-                        : QJsonArray{ProviderCodec::message("user", Prompt)};
+  RetainedCurrent =
+      CompactOnly ? QJsonArray{} : QJsonArray{currentUserMessage()};
   // A manual request or provider rejection may arrive long before our
   // estimated threshold. Aim to halve this history, not the entire window.
   const bool shrink = CompactOnly || RecoveringOverflow;
@@ -660,7 +659,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   // No compaction runs between tool calls, including delegated subtasks.
   qsizetype currentFrom = Current.size(), groupsFrom = PastGroups.size();
   for (auto it = ExchangeStarts.crbegin(); it != ExchangeStarts.crend(); ++it) {
-    QJsonArray recent{ProviderCodec::message("user", Prompt)};
+    QJsonArray recent{currentUserMessage()};
     for (const auto &item : range(Current, *it, Current.size()))
       recent.append(item);
     if (retainedCost({}, recent) >

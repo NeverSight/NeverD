@@ -80,7 +80,8 @@ public:
   bool reloadWorkbenchModel(QString &error);
   bool setWorkbenchEffort(const QString &level, QString &error);
   bool submitWorkbenchInput(const QString &text, const QString &selection,
-                            const QString &title, const QString &mode);
+                            const QString &title, const QString &mode,
+                            const QJsonArray &uploads = {});
   bool flush(QString &error);
   ShutdownStatus prepareShutdown();
   bool prepareClose();
@@ -279,6 +280,8 @@ public:
                      const QString &messageId, int start);
   void attachEvidence(const QString &id, bool side = false);
   void attachPreview(bool side = false);
+  bool attachImage(const QString &projectId, const QString &sessionId,
+                   bool side, const QString &title, const QString &png);
   void removeContext(int index, bool side = false);
   void createSideChatFromSelection(const QString &text);
   void cancelRun();

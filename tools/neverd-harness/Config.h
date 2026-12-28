@@ -38,6 +38,13 @@ inline constexpr int kClientStatusPollMs = 250;
 // Presentation only. Silence is not a timeout or a reason to retry.
 inline constexpr int kQuietRunMs = 15000;
 inline constexpr int kStorageVersion = 1;
+// Normalize screenshots in the GUI before they cross the CLI frame boundary.
+inline constexpr int kImagesPerInput = 8;
+inline constexpr int kImageMaxSide = 4096;
+inline constexpr qint64 kImageInputPixels = 40'000'000;
+inline constexpr qint64 kImageSourceBytes = 32 * 1024 * 1024;
+inline constexpr qint64 kImageStoredBytes = 4 * 1024 * 1024;
+inline constexpr qint64 kImagesPerRequestBytes = 32 * 1024 * 1024;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 // Base64 client file plus restore metadata, optionally sealed and Base64
 // encoded once more for the text-only private storage boundary.

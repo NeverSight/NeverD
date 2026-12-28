@@ -16,6 +16,22 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
+Both graphical clients share a Qt image decoder. The standalone composer
+uploads normalized PNGs to its workspace draft. The workbench keeps local
+drafts in memory and checks the CLI's `imageInputs` capability. On send it
+stages one PNG per frame and commits the ordered batch with the question,
+session and selection. The CLI rejects stale, interrupted or incomplete
+batches. It accepts uploads only for a new turn or a queued follow-up.
+The GUI session binding never carries image bytes.
+
+The runtime stores each PNG by content hash under the owning project.
+Durable queues, messages and native history hold references. The workbench
+receives temporary handles to the displayed images and fetches one PNG at a
+time for thumbnails or preview. The HTTP boundary verifies saved bytes before
+encoding Responses, Messages or Chat Completions image blocks.
+Read [image input and retention](../tools/neverd-harness/README.md)
+for limits and model settings.
+
 In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-access) is the default. The model can fetch URLs and run commands as your OS account without per-call confirmation, including outside the project. Output can reach the model provider. The workbench chat, subtasks and MCP gateway do not inherit these tools.
 
 Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.

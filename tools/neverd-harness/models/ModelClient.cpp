@@ -8,6 +8,8 @@
 //===----------------------------------------------------------------------===//
 #include "ModelClient.h"
 
+#include "project/ImageStore.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDeadlineTimer>
@@ -249,9 +251,19 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   LastProgressAtMs = 0;
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
+  auto wire = body;
+  QString imageError;
+  if (!images::materialize(ImageDirectory, profile, wire, imageError)) {
+    QTimer::singleShot(0, this, [this, imageError] {
+      ModelTurn turn;
+      turn.Error = imageError;
+      emit finished(turn);
+    });
+    return;
+  }
   RequestClock.start();
   Reply = Network->post(*request,
-                        QJsonDocument(body).toJson(QJsonDocument::Compact));
+                        QJsonDocument(wire).toJson(QJsonDocument::Compact));
   const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);

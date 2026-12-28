@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>Отправлено для обобщения: %1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>Изображения · Около %1 токенов</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1580,6 +1584,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>Enter — отправка · Shift+Enter — новая строка</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>Выберите модель с поддержкой изображений или удалите их.</translation>
     </message>
 </context>
 <context>
@@ -2139,6 +2147,10 @@ Analysis revision %3 · %4</source>
         <source>Pause queue</source>
         <translation>Приостановить очередь</translation>
     </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>Изображения (%1)</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2509,6 +2521,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Edit system prompt…</source>
         <translation>Изменить системный промпт…</translation>
+    </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>Перетащите изображения в этот чат</translation>
     </message>
 </context>
 <context>
@@ -2904,6 +2920,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>Выкл.</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>Авто (по возможностям модели)</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>Отключено</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Включено</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>Ввод изображений</translation>
     </message>
 </context>
 <context>
@@ -3302,6 +3334,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>Задайте вопрос с учётом унаследованного контекста.</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>Выберите модель с поддержкой изображений или удалите их.</translation>
     </message>
 </context>
 <context>
@@ -4097,6 +4133,18 @@ Notes, scripts and reports appear here.</source>
         <source>Use at most %1 characters for this search.</source>
         <translation>Введите не более %1 символов для этого поиска.</translation>
     </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Можно прикрепить до %1 изображений к сообщению.</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>Добавьте изображения в очередь на следующий ход.</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>Чат изменился. Прикрепите изображение снова.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4805,6 +4853,10 @@ Notes, scripts and reports appear here.</source>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>Количества и лимиты в конфигурации модели должны быть корректными целыми числами.</translation>
     </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>Неверная настройка ввода изображений.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectDocument</name>
@@ -5131,6 +5183,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>Новый чат</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>Добавьте изображения в очередь на следующий ход.</translation>
     </message>
 </context>
 <context>
@@ -6546,6 +6602,10 @@ Notes, scripts and reports appear here.</source>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>Сохранённая ссылка на контекст относится к изменённому или удалённому объекту анализа.</translation>
     </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>Недопустимое вложение.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::GoalState</name>
@@ -7628,6 +7688,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>Установлена последняя версия.</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>Добавить контекст…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>Добавить изображения</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>Добавить изображения или контекст</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>Добавить изображения…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Изображения (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>Изображение отсутствует или изменено. Удалите его и прикрепите снова.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Можно прикрепить до %1 изображений к сообщению.</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>Не удалось сохранить изображение в проекте.</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>Некорректный файл PNG.</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>Неверные размеры изображения.</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>Недействительные ссылки на изображения.</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>Слишком большое изображение.</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>Модель не поддерживает изображения. Смените модель или удалите их.</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>Слишком много изображений. Сожмите контекст или начните новый чат.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Прикрепить снова</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Вписать</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Удалить изображение</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Недоступно</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Открыть изображение</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Выберите локальные файлы PNG, JPEG, WebP, GIF или BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Снимок экрана</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Не удалось прочитать изображение или оно слишком большое.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>Не удалось закодировать изображение.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Изображение не поддерживается, анимировано или слишком велико: %1</translation>
     </message>
 </context>
 </TS>

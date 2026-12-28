@@ -10,6 +10,7 @@
 #include "ContextUsage.h"
 
 #include "models/ProviderCodec.h"
+#include "project/ImageStore.h"
 
 #include <QJsonDocument>
 #include <algorithm>
@@ -102,12 +103,14 @@ QJsonObject ChatPhases::toJson() const {
 }
 
 qint64 ContextUsage::estimate(const QJsonObject &request) {
-  return QJsonDocument(request).toJson(QJsonDocument::Compact).size() /
+  return images::estimate(request) +
+         QJsonDocument(request).toJson(QJsonDocument::Compact).size() /
              model_limits::kEstimatedBytesPerToken +
          model_limits::kContextEnvelopeTokens;
 }
 qint64 ContextUsage::prepare(const QJsonObject &request,
                              bool respectLocalEstimate) {
+  ImageEstimate = images::estimate(request);
   const auto local = estimate(request);
   Tokens = local;
   if (PrefixInput && local < Baseline)
@@ -252,6 +255,8 @@ QJsonObject ContextUsage::toJson(const ModelProfile &profile) const {
       {"trigger", profile.compactionThreshold()},
       {"remainingToCompaction",
        std::max<qint64>(0, profile.compactionThreshold() - Tokens)}};
+  if (ImageEstimate)
+    result["imageTokenEstimate"] = ImageEstimate;
   if (Measured && OmittedReasoning)
     result["omittedReasoning"] = OmittedReasoning;
   if (PrefixInput)
@@ -280,6 +285,7 @@ bool ContextUsage::restore(const QJsonObject &value) {
   ContextUsage candidate;
   qint64 compactions = 0;
   if (!count(value, "tokens", candidate.Tokens) ||
+      !count(value, "imageTokenEstimate", candidate.ImageEstimate, false) ||
       !count(value, "input", candidate.Input) ||
       !count(value, "output", candidate.Output) ||
       !count(value, "cached", candidate.Cached) ||

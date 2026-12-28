@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>已发给摘要模型：%1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>图片约占 %1 个词元</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1580,6 +1584,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>回车发送 · Shift+回车换行</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>请选择支持图片的模型，或移除图片。</translation>
     </message>
 </context>
 <context>
@@ -2139,6 +2147,10 @@ Analysis revision %3 · %4</source>
         <source>Pause queue</source>
         <translation>暂停队列</translation>
     </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>图片（%1）</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2509,6 +2521,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Edit system prompt…</source>
         <translation>编辑系统提示词…</translation>
+    </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>松开以将图片添加到当前会话</translation>
     </message>
 </context>
 <context>
@@ -2904,6 +2920,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>自动（根据模型能力）</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>禁用</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>启用</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>图片输入</translation>
     </message>
 </context>
 <context>
@@ -3302,6 +3334,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>在这里结合继承的上下文提问。</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>请选择支持图片的模型，或移除图片。</translation>
     </message>
 </context>
 <context>
@@ -4097,6 +4133,18 @@ Notes, scripts and reports appear here.</source>
         <source>Use at most %1 characters for this search.</source>
         <translation>搜索内容不能超过 %1 个字符。</translation>
     </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>每条消息最多可添加 %1 张图片。</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>请将图片加入下一轮消息队列。</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>目标会话已切换，请重新添加图片。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4805,6 +4853,10 @@ Notes, scripts and reports appear here.</source>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>模型配置中的数量和上限必须是有效整数。</translation>
     </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>图片输入设置无效。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectDocument</name>
@@ -5131,6 +5183,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>新聊天</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>请将图片加入下一轮消息队列。</translation>
     </message>
 </context>
 <context>
@@ -6546,6 +6602,10 @@ Notes, scripts and reports appear here.</source>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>已采集的上下文引用指向已更改或移除的分析对象。</translation>
     </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>附加的图片无效。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::GoalState</name>
@@ -7628,6 +7688,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>已是最新版本。</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>添加上下文…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>添加图片</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>添加图片或上下文</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>添加图片…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>图片 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>附加的图片丢失或已被修改，请移除后重新添加。</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>每条消息最多可添加 %1 张图片。</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>无法将图片保存到此项目。</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>PNG 图片无效。</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>图片尺寸无效。</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>已保存的图片引用无效。</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>图片过大。</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>当前模型不支持图片输入，请切换到支持图片的模型或移除图片。</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>当前上下文中的图片过多，请压缩上下文或新建会话。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>再次添加</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>适应窗口</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>移除图片</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>不可用</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>查看图片</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>请选择本地 PNG、JPEG、WebP、GIF 或 BMP 图片。</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>截图</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>无法读取图片或图片过大。</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>无法编码图片。</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>不支持此格式、动图或超大图片：%1</translation>
     </message>
 </context>
 </TS>

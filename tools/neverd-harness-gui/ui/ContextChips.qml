@@ -9,6 +9,8 @@ import NeverD.Harness
 Flickable {
     id: chips
     property var references: []
+    readonly property var chipsOnly: references.map((ref, i) => ({ref, i}))
+        .filter(item => item.ref.kind !== "image")
     property var transcript: null
     property bool removable: true
     function referenceInk(glyph) {
@@ -22,7 +24,7 @@ Flickable {
     }
     signal removeRequested(int index)
     readonly property int rowHeight: Theme.navigationHeight
-    visible: references.length > 0
+    visible: chipsOnly.length > 0
     implicitHeight: Math.min(contentHeight, 2 * rowHeight + strip.spacing)
     contentWidth: width
     contentHeight: strip.implicitHeight
@@ -54,7 +56,7 @@ Flickable {
         }
         Repeater {
             id: entries
-            model: chips.references
+            model: chips.chipsOnly.map(item => item.ref)
             delegate: Rectangle {
                 id: referenceRow
                 required property var modelData
@@ -118,7 +120,7 @@ Flickable {
                     hint: qsTr("Remove reference")
                     Accessible.description: referenceRow.caption
                     onActiveFocusChanged: if (activeFocus) chips.reveal(referenceRow)
-                    onClicked: chips.removeRequested(referenceRow.index)
+                    onClicked: chips.removeRequested(chips.chipsOnly[referenceRow.index].i)
                 }
             }
         }

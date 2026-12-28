@@ -15,6 +15,7 @@
 #include "models/ModelDefaults.h"
 #include "models/ModelMetadataLookup.h"
 #include "platform/AppPaths.h"
+#include "project/ImageStore.h"
 #include "project/MemoryStore.h"
 #include "runtime/Advisor.h"
 #include "runtime/BatchPlan.h"
@@ -764,22 +765,22 @@ void HarnessController::testConnection(const QVariantMap &settings,
     TestClient->start(candidate, secret, "Reply briefly.",
                       {ProviderCodec::message("user", "Reply with OK.")}, {});
   };
-  connect(
-      TestClient, &ModelClient::finished, this,
-      [this, candidate = *profile, probe](const ModelTurn &turn) mutable {
-        if (!turn.AlternateChatField.isEmpty() &&
-            candidate.ChatTokenTrial.isEmpty()) {
-          candidate.ChatTokenTrial = turn.AlternateChatField;
-          probe(candidate);
-          return;
-        }
-        ConnectionStatus = turn.Error.isEmpty()
-                               ? tr("Connected · %1").arg(turn.Text.left(120))
-                               : turn.Error;
-        TestClient->deleteLater();
-        TestClient.clear();
-        emit connectionChanged();
-      });
+  connect(TestClient, &ModelClient::finished, this,
+          [this, candidate = *profile, probe](const ModelTurn &turn) mutable {
+            if (!turn.AlternateChatField.isEmpty() &&
+                candidate.ChatTokenTrial.isEmpty()) {
+              candidate.ChatTokenTrial = turn.AlternateChatField;
+              probe(candidate);
+              return;
+            }
+            ConnectionStatus =
+                turn.Error.isEmpty()
+                    ? tr("Connected · %1").arg(turn.Text.left(120))
+                    : turn.Error;
+            TestClient->deleteLater();
+            TestClient.clear();
+            emit connectionChanged();
+          });
   ConnectionStatus = tr("Contacting the model.");
   emit connectionChanged();
   probe(*profile);
@@ -956,7 +957,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
     return false;
   }
   const auto profile = effectiveModel(session);
-  if (!profile.validate(error) || !readModelKey(key, error)) {
+  if (!profile.validate(error) ||
+      !images::ready(*project, profile, input["context"].toArray(), error) ||
+      !readModelKey(key, error)) {
     emit operationError(error);
     return false;
   }
@@ -1100,6 +1103,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   const auto shared = sharedMemoryFor(*project);
   ResearchRunOptions options;
   options.SessionId = session.Id;
+  options.Images = images::references(input["context"].toArray());
   options.OutputSchema = HeadlessOutputSchema;
   options.UseAnalysisRole = UseAnalysisRole;
   options.Instructions = resolvedPrompt(*project, session.Id);
@@ -1210,8 +1214,12 @@ void HarnessController::updateAnswer(const SessionKey &session,
     break;
   }
   conversation["messages"] = messages;
+  const bool recoveredImages =
+      status == "failed" && images::restoreFailedInput(conversation, messageId);
   Conversations[session] = conversation;
   if (session == activeSession()) {
+    if (recoveredImages)
+      emit conversationChanged();
     if (firstChunk)
       emit messagesChanged();
     else if (!StreamTimer.isActive())
