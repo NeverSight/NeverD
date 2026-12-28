@@ -24443,6 +24443,10 @@ share a pad. Its arms may include a guarded step, but not another break
 owner, a second entry or a deeper tree of tests. A single bridge in an
 arm uses that arm's braces for its argument record. Empty anchors need no
 scope; other statements keep the record in its own block.
+The same rule applies inside a recovered Itanium try. A guarded call
+can leave an existing group for that try's pad. The group does not
+cross a different pad, another entry, an unrelated conditional or a
+loop or switch that would take ownership of the break.
 When a selector's other path ends in a return or a resume, that path
 can end first. The selected arm then returns on success and falls
 through to its own pad only on failure. If it ends in a non-returning

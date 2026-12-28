@@ -598,9 +598,14 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   const auto &Body = CurrentFunc->Body;
   const auto &S = Body[Index];
   llvm::SmallVector<ItaniumInvoke *, 2> Calls;
+  llvm::SmallVector<ItaniumInvoke *, 2> InOwnArm;
   auto WithExit = [&](ItaniumExit &Exit, auto Write) {
     for (auto *I : Calls)
       I->NormalExit = &Exit;
+    ItaniumExit Arm = Exit;
+    Arm.InOwnArm = true;
+    for (auto *I : InOwnArm)
+      I->NormalExit = &Arm;
     llvm::scope_exit Clear([&] {
       for (auto *I : Calls)
         I->NormalExit = nullptr;
@@ -689,7 +694,6 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       !Try && !GoLowered && End == Body.size() && Index >= NextGroup;
   // An if does not own a break. Neither a loop, switch nor a second
   // entry can sit between the call and the cleanup it leaves for.
-  llvm::SmallVector<ItaniumInvoke *, 2> InOwnArm;
   auto EachArm = [&](const HighStmt &T, auto Visit) {
     if ((T.Kind != StmtKind::If && T.Kind != StmtKind::IfElse) || !T.Cond ||
         !SingleEntry(T) || BitFieldStatements.count(&T))
@@ -775,13 +779,17 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   if (Try && S.Body.size() > 1) {
     // Reuse the existing try scope for several exits to the same pad.
     for (const auto &T : llvm::drop_begin(S.Body)) {
-      if (!Straight(T) || Ends(T))
-        return false;
-      if (auto I = ItaniumInvokes.find(&T); I != ItaniumInvokes.end()) {
-        if (I->second.Landing != Landing || MsvcInvokes.count(&T))
+      if (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse) {
+        // A protected arm can break out of the try just like a call
+        // in the sequence. Do not extend the scope over unrelated
+        // control flow. Passing Index requires the same pad throughout.
+        const size_t Before = Calls.size();
+        if (!IncludeArms(T, Index) || Calls.size() == Before)
           return false;
-        Calls.push_back(&I->second);
+        continue;
       }
+      if (!Straight(T) || Ends(T) || !IncludeSite(T, Index, true))
+        return false;
     }
     if (Calls.size() == 1)
       return false;
@@ -898,11 +906,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     ItaniumExit Leave{Body, 0, 0, ItaniumExit::OnFailure};
     ItaniumExit Success{Body, 0, 0, ItaniumExit::OnSuccess};
     ItaniumExit Final{Body, 0, 0, ItaniumExit::Neither};
-    ItaniumExit Arm = Leave;
-    Arm.InOwnArm = true;
     WithExit(Leave, [&] {
-      for (auto *I : InOwnArm)
-        I->NormalExit = &Arm;
       emitIndent(Indent);
       OS << "do {\n";
       if (After != Pad)

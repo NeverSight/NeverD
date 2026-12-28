@@ -1180,6 +1180,51 @@ TEST(ItaniumHandlerBodies, OnlyAnUnwindCanReturnFromAStoppingBridge) {
   }
 }
 
+TEST(ItaniumHandlerBodies, ConditionalBridgesInsideATryLeaveForTheSamePad) {
+  for (bool Different : {false, true}) {
+    SCOPED_TRACE(Different);
+    auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
+    Func.ExceptionMetadata->Itanium =
+        cleanupSites({{kCall, kPad},
+                      {kOther, Different ? kPad + 16 : kPad},
+                      {kLater, kPad}});
+    auto &Try = Func.Body.front();
+    Try.EHRange.End = kLater + 5;
+    Try.Body.front().Val = callAt("risky", kRisky, kCall);
+    Try.Body.push_back(branch(
+        use(1), {statement(callAt("probe", kDtor, kOther, true), kOther)}));
+    Try.Body.push_back(assign(2, callAt("second", kRisky2, kLater), kLater));
+    Func.Body[1] = ret(use(2));
+    if (Different) {
+      Func.Body.push_back(anchor(kPad + 16));
+      Func.Body.push_back(ret(constant(7)));
+    }
+    const auto C = body(emit(located(Func), /*Structured=*/false));
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 3u) << C;
+    EXPECT_EQ(Text.count("eh_exception = "), 3u) << C;
+    if (Different) {
+      EXPECT_EQ(Text.count("goto L_401040;"), 2u) << C;
+      EXPECT_EQ(Text.count("goto L_401050;"), 1u) << C;
+      EXPECT_EQ(Text.count("break;"), 0u) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("goto "), 0u) << C;
+    EXPECT_EQ(Text.count("break;"), 3u) << C;
+    EXPECT_EQ(Text.count("do {"), 1u) << C;
+    const auto Guard = C.find("if (", C.find("break;"));
+    const auto Middle = C.find("neverd_eh_invoke(", Guard);
+    const auto Leave = C.find("break;", Middle);
+    EXPECT_LT(Guard, Middle) << C;
+    EXPECT_LT(Middle, Leave) << C;
+    EXPECT_LT(Leave, C.find("neverd_eh_invoke(", Leave)) << C;
+    EXPECT_LT(C.rfind("break;"), C.find("return ")) << C;
+    EXPECT_LT(C.find("return "), C.find("} while (0);")) << C;
+    EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+    EXPECT_NE(C.find("L_401040:"), std::string::npos) << C;
+  }
+}
+
 TEST(ItaniumHandlerBodies, ProtectedCallsCanLeaveOneCleanupScope) {
   auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
   Func.ExceptionMetadata->Itanium =
