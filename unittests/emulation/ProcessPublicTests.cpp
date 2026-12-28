@@ -336,14 +336,25 @@ TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
   llvm::raw_string_ostream Stream(Options);
   Stream << Request;
   ASSERT_GT(Options.size(), 32767u);
-  auto Expected = run(Options);
+  auto Text = takeString(neverd_emulate_process_json(
+      Session, Path.c_str(), LinuxELF64, Options.c_str()));
+  ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
+  auto Expected = llvm::cantFail(llvm::json::parse(Text));
   ASSERT_EQ(Expected.getAsObject()->getString(field::Stop), "exited");
   ASSERT_EQ(Expected.getAsObject()->getInteger(field::ExitStatus), ExitStatus);
   ASSERT_EQ(Expected.getAsObject()->getString(field::Stdout),
             llvm::toHex(Payload, true));
+  // Streaming to stdout or a file must preserve the entire SDK document,
+  // including key order, followed by one newline.
+  Text += '\n';
+  auto CheckBytes = [&] {
+    auto Buffer = llvm::MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(bool(Buffer)) << Buffer.getError().message();
+    EXPECT_EQ((*Buffer)->getBuffer(), Text);
+  };
   EXPECT_EQ(runCLIRequest(Path, LinuxELF64, Options, Output),
             process_cli::GuestFailure);
-  ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Expected));
+  ASSERT_NO_FATAL_FAILURE(CheckBytes());
 
   // File transport must preserve the same large request, guest status and
   // report as the inline form, without relying on response-file quoting.
@@ -369,7 +380,18 @@ TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
   EXPECT_EQ(
       llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {}, 30),
       process_cli::GuestFailure);
-  ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Expected));
+  ASSERT_NO_FATAL_FAILURE(CheckBytes());
+
+  // Reject a malformed request without publishing over the last report.
+  {
+    llvm::raw_fd_ostream Invalid(Input, EC);
+    ASSERT_FALSE(EC) << EC.message();
+    Invalid << '{';
+  }
+  EXPECT_EQ(
+      llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {}, 30),
+      process_cli::Error);
+  ASSERT_NO_FATAL_FAILURE(CheckBytes());
 }
 
 TEST_F(ProcessPublic, WindowsPE64RunsThroughSDKAndCLIWithoutAnalysisState) {

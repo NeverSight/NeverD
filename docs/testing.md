@@ -6612,6 +6612,12 @@ Unlike the probe, `emulate` distinguishes guest failures and incomplete stops
 from a successful return. Keep the JSON report for exits 2 and 3; see
 [process exit codes](process-emulation.md). No separate probe is required.
 
+`ProcessPublic.CLIResponsePreservesLargeJSONAndQuotedEnvironment` checks
+that `emulate` streams exactly the SDK's report and a single newline to
+stdout and to `-o`. It also checks that a rejected request leaves a previous
+report intact. The CLI selects its exit code from the typed process result,
+without building a second JSON tree to read the stop reason.
+
 With a Release test build, exercise the real executable without any sibling
 language, signature, benchmark or probe drivers:
 
