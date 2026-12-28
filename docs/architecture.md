@@ -4994,16 +4994,24 @@ alone, whose files tell a function of the register ABI from an assembly
 routine; any other is read when a line is asked for. So `.debug_line` and
 `.debug_aranges` only get their places in the copy: `ExpandedObject::expandLines`
 expands them for the first Go unit, source line or whole-unit type import.
+`.debug_loclists` and `.debug_loc` wait the same way for `expandLocations`: a
+location written as an expression needs neither, and the first Go unit or entry
+that names a list reads them.
 
 An LLVM `DWARFContext` keeps the DIEs and the abbreviations of every unit it has
 parsed, several times the bytes they come from, and loading copies what it needs
-of a unit. It therefore goes on with a fresh context, in the memory the last one
-gave back, after `kDWARFLoadBatchBytes` of `.debug_info`, or after a
-`kDWARFLoadBatches`-th of a large file's. A relocatable object, whose
-relocations each context reads, and a file that stays compressed, which each
-expands, keep the one. The walk over a unit leaves out what declares neither
-functions nor objects: the members of arrays, enumerations and function types,
-and those of C's records.
+of a unit. So `parseUnitsApart` reads the units through one small context after
+another, each over the next `kDWARFLoadWindowBytes` of `.debug_info` alone
+(`openDWARFUnits`), in the memory the last one gave back. Such a context finds
+no entry of a unit outside its window. Units whose abbreviations have a form
+that can name one, `DW_FORM_ref_addr`, `DW_FORM_ref_sig8` or
+`DW_FORM_indirect`, are therefore read with all others in reach, from the first
+of them on: there loading goes on with a fresh context after
+`kDWARFLoadBatchBytes`, or after a `kDWARFLoadBatches`-th of a large file. A
+relocatable object, whose relocations each context reads, and a file that stays
+compressed, which each expands, keep the one. The walk over a unit leaves out
+what declares neither functions nor objects: the members of arrays,
+enumerations and function types, and those of C's records.
 
 A DWARF subprogram in parts, as GCC's hot/cold partitioning emits one, lists
 them in `DW_AT_ranges` with the part it is entered at first and states its

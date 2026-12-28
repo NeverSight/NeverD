@@ -84,6 +84,11 @@ bool isLineSection(llvm::StringRef Name) {
   return Name == ".debug_line" || Name == ".debug_aranges";
 }
 
+/// Whether only ExpandedObject::expandLocations() expands the section \p Name.
+bool isLocationSection(llvm::StringRef Name) {
+  return Name == ".debug_loclists" || Name == ".debug_loc";
+}
+
 template <typename ELFT>
 std::unique_ptr<ExpandedObject> expand(llvm::StringRef Bytes) {
   using Elf_Shdr = typename ELFT::Shdr;
@@ -101,7 +106,7 @@ std::unique_ptr<ExpandedObject> expand(llvm::StringRef Bytes) {
   }
   // Where each section goes, before the first is expanded: the copy is made
   // once, as large as it gets.
-  std::vector<CompressedSection> Compressed, Lines;
+  std::vector<CompressedSection> Compressed, Lines, Locations;
   std::vector<std::pair<uint64_t, Elf_Shdr>> Headers;
   // The rest of what the file's headers name, which the copy holds in place.
   std::vector<llvm::StringRef> Plain;
@@ -137,7 +142,9 @@ std::unique_ptr<ExpandedObject> expand(llvm::StringRef Bytes) {
       llvm::consumeError(Name.takeError());
       return nullptr;
     }
-    (isLineSection(*Name) ? Lines : Compressed)
+    (isLineSection(*Name)       ? Lines
+     : isLocationSection(*Name) ? Locations
+                                : Compressed)
         .push_back(
             {Header.ch_type, Contents->drop_front(sizeof(Header)), At, Size});
     Elf_Shdr Patched = Section;
@@ -170,15 +177,17 @@ std::unique_ptr<ExpandedObject> expand(llvm::StringRef Bytes) {
     std::memcpy(Copy + At, &Header, sizeof(Header));
   if (!expandAll(Compressed, Copy))
     return nullptr;
-  return std::make_unique<ExpandedObject>(std::move(Out), std::move(Lines));
+  return std::make_unique<ExpandedObject>(std::move(Out), std::move(Lines),
+                                          std::move(Locations));
 }
 
 } // namespace
 
-void ExpandedObject::expandLines() const {
-  std::call_once(LinesExpanded, [&] {
+void ExpandedObject::expand(const Sections &Held,
+                            std::once_flag &Expanded) const {
+  std::call_once(Expanded, [&] {
     auto *Bytes = reinterpret_cast<uint8_t *>(Copy->getBufferStart());
-    for (const CompressedSection &Section : Lines)
+    for (const CompressedSection &Section : Held)
       if (!expandPayload(Section, Bytes + Section.At))
         std::memset(Bytes + Section.At, 0, static_cast<size_t>(Section.Size));
   });

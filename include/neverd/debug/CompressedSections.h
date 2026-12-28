@@ -37,28 +37,37 @@ struct CompressedSection {
 
 /// An ELF file whose compressed sections are expanded: the copy ends with
 /// their bytes and their headers point at them, uncompressed, so a reader
-/// finds the file otherwise as it was.
+/// finds the file otherwise as it was.  What only some readers want is
+/// expanded when the first of them says that it reads it: until then its
+/// bytes mean nothing.  The file expanded must still be there then.  A section
+/// whose stream is broken reads as zeros, which describe nothing.
 class ExpandedObject {
 public:
+  /// The sections one kind of reader alone wants.
+  using Sections = std::vector<CompressedSection>;
+
   ExpandedObject(std::unique_ptr<llvm::WritableMemoryBuffer> Copy,
-                 std::vector<CompressedSection> Lines)
-      : Copy(std::move(Copy)), Lines(std::move(Lines)) {}
+                 Sections Lines, Sections Locations)
+      : Copy(std::move(Copy)), Lines(std::move(Lines)),
+        Locations(std::move(Locations)) {}
 
   llvm::StringRef bytes() const {
     return {Copy->getBufferStart(), Copy->getBufferSize()};
   }
 
-  /// Expands .debug_line and .debug_aranges, which hold no meaningful bytes
-  /// before: only a lookup of source lines and the declaring files of Go read
-  /// them, and each does this first.  The file expanded must still be there.
-  /// A section whose stream is broken reads as zeros, which describe nothing.
-  /// Any thread may call it, at any time.
-  void expandLines() const;
+  /// Expands .debug_line and .debug_aranges, which a lookup of source lines
+  /// and the declaring files of Go read.  Any thread may call it, at any time.
+  void expandLines() const { expand(Lines, LinesExpanded); }
+  /// Expands .debug_loclists and .debug_loc, which an attribute that refers to
+  /// a list of locations reads.  Any thread may call it, at any time.
+  void expandLocations() const { expand(Locations, LocationsExpanded); }
 
 private:
+  void expand(const Sections &Held, std::once_flag &Expanded) const;
+
   std::unique_ptr<llvm::WritableMemoryBuffer> Copy;
-  std::vector<CompressedSection> Lines;
-  mutable std::once_flag LinesExpanded;
+  Sections Lines, Locations;
+  mutable std::once_flag LinesExpanded, LocationsExpanded;
 };
 
 /// The ELF file \p Bytes with every compressed section expanded.  Nothing

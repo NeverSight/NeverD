@@ -8846,9 +8846,14 @@ fixtures `unittests/debug/fixtures/Makefile` rebuilds;
 and `CompressedDWARFSectionsReadExpanded` reads zlib-compressed sections.
 `CompressedLineTablesAreExpandedWhenALineIsRead` compresses only a line table:
 the lines are those of the plain file, and a broken stream costs the lines
-alone. `DWARFParallelLoad.ReadersInTurnReadEveryUnitOnce` loads a file large
+alone. `CompressedLocationListsAreExpandedWhenOneIsRead` does the same for the
+location lists of DWARF 4 and 5.
+`DWARFParallelLoad.ReadersInTurnReadEveryUnitOnce` loads a file large
 enough for several readers in turn, on one and on four threads, with and without
-DWARF 5 type units among its compile units.
+DWARF 5 type units among its compile units, and with one or several units to a
+reader. `AUnitFindsTheEntriesOfOthersThatItNames` has units name the types and
+the abstract functions of others by offset, which a reader of a few units alone
+cannot follow.
 `DWARFChangedCopies.AnUnknownLanguageHasNoKnownConvention` gives a unit a
 language code LLVM does not know.
 `SessionCAPITest.DebugFilesLoadedAfterTheImage*` is the workbench flow: the

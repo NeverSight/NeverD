@@ -44,6 +44,7 @@
 #include "llvm/DebugInfo/DWARF/DWARFCompileUnit.h"
 #include "llvm/DebugInfo/DWARF/DWARFContext.h"
 #include "llvm/DebugInfo/DWARF/DWARFDataExtractor.h"
+#include "llvm/DebugInfo/DWARF/DWARFDebugAbbrev.h"
 #include "llvm/DebugInfo/DWARF/DWARFDebugArangeSet.h"
 #include "llvm/DebugInfo/DWARF/DWARFDie.h"
 #include "llvm/DebugInfo/DWARF/DWARFFormValue.h"
@@ -351,20 +352,35 @@ struct DWARFDebugContext::Impl {
     if (Expanded)
       Expanded->expandLines();
   }
+  /// The locations \p Attr of \p Die gives.  Every read of a list of them
+  /// comes here or calls needLocations() first: Expanded holds those back too.
+  llvm::Expected<llvm::DWARFLocationExpressionsVector>
+  locationsOf(llvm::DWARFDie Die, llvm::dwarf::Attribute Attr) const {
+    if (const auto Value = Die.find(Attr); Value && Value->getAsSectionOffset())
+      needLocations();
+    return Die.getLocations(Attr);
+  }
+  void needLocations() const {
+    if (Expanded)
+      Expanded->expandLocations();
+  }
   /// The object DwarfCtx reads, which it resolves a relocatable object's
   /// relocations through whenever it reads a value: it outlives DwarfCtx.
   std::unique_ptr<llvm::object::ObjectFile> Object;
   std::unique_ptr<llvm::DWARFContext> DwarfCtx;
+  /// Where in .debug_info the offsets of the entries being read count from.
+  uint64_t InfoBase = 0;
 
   /// The functions in address order; of several at one address the one read
   /// last is what functionAt() gives.
   std::vector<FunctionSym> FuncList;
+  /// The functions as the units list them, until all units are read.
+  std::deque<FunctionSym> Unordered;
   const FunctionSym *functionAt(va_t Entry) const;
   std::map<va_t, AuthenticatedReturnValueState> ReturnValueStates;
   /// Entries queried after loading, guarded by ContextMutex.
   mutable std::map<va_t, std::optional<GoMixedResultLayout>> GoMixedResults;
   mutable std::map<va_t, std::optional<GoRegisterResults>> GoRegisterResultsAt;
-  std::map<va_t, std::vector<AuthenticatedRecordParameter>> RecordParameters;
   llvm::Triple::ArchType MachineArch = llvm::Triple::UnknownArch;
   /// Where the object's symbols say GCC put a copy of a function with
   /// parameters of its own (namesChangedCopy): the section of a relocatable
@@ -451,6 +467,10 @@ struct DWARFDebugContext::Impl {
                         RecordSignatureTypes &Records) const;
   std::optional<AuthenticatedRecordParameter>
   recordParameter(llvm::DWARFDie Die, va_t Entry) const;
+  /// recordParameter() of each parameter of the function \p Die that it is
+  /// for, read when a query asks: only a location list says where one enters.
+  std::vector<AuthenticatedRecordParameter> recordParameters(llvm::DWARFDie Die,
+                                                             va_t Entry) const;
   /// Where each formal parameter of the i386 function \p Die enters it at
   /// \p Entry, where one enters in a register: GCC passes a local function's
   /// first three there (regparm) and clang its first two (fastcc), where
@@ -498,9 +518,19 @@ struct DWARFDebugContext::Impl {
   /// The locals of the subprogram \p Function, entered at \p Entry.
   FunctionLocals localsFor(va_t Entry, const FunctionInfo &Function) const;
   void parseCompileUnits(const llvm::object::ObjectFile &Object);
-  /// Reads the units of .debug_info from the \p Begin-th on, up to the
-  /// \p End-th or until they take \p Bytes, and returns the first it leaves.
-  size_t parseUnits(size_t Begin, size_t End, uint64_t Bytes);
+  /// Reads the units of .debug_info that \p Reader has from the \p Begin-th
+  /// on, up to the \p End-th or until they take \p Bytes, and returns the
+  /// first it leaves; \p Apart, that may also be one whose entries can name
+  /// another unit's.
+  size_t parseUnits(llvm::DWARFContext &Reader, size_t Begin, size_t End,
+                    uint64_t Bytes, bool Apart = false);
+  /// Reads the units [\p Begin, \p End) of \p Whole a few at a time, each
+  /// through a reader that has only those, and returns the first it leaves:
+  /// \p End, or one whose entries can name another unit's.  \p Offsets holds
+  /// where every unit starts, and where the last one ends.
+  size_t parseUnitsApart(const llvm::DWARFObject &Whole,
+                         llvm::ArrayRef<uint64_t> Offsets, size_t Begin,
+                         size_t End);
   /// Reads the units [\p Begin, \p End) of \p Object, which DwarfCtx reads,
   /// and goes on with a fresh reader every so often.
   void parseUnitsInBatches(const llvm::object::ObjectFile &Object, size_t Begin,
@@ -928,7 +958,7 @@ DWARFDebugContext::Impl::parameterEntryLocations(llvm::DWARFDie Die,
 SourceABIValueLocation
 DWARFDebugContext::Impl::parameterEntryLocation(llvm::DWARFDie Param,
                                                 va_t Entry) const {
-  auto Locations = Param.getLocations(llvm::dwarf::DW_AT_location);
+  auto Locations = locationsOf(Param, llvm::dwarf::DW_AT_location);
   if (!Locations) {
     llvm::consumeError(Locations.takeError());
     return {};
@@ -1048,7 +1078,7 @@ DWARFDebugContext::Impl::recordParameter(llvm::DWARFDie Die, va_t Entry) const {
               kDWARFLoaderDWARFDebugContextImplRecordParameterQualifiedSizeLimit)
     return std::nullopt;
 
-  auto Locations = Die.getLocations(llvm::dwarf::DW_AT_location);
+  auto Locations = locationsOf(Die, llvm::dwarf::DW_AT_location);
   if (!Locations) {
     llvm::consumeError(Locations.takeError());
     return std::nullopt;
@@ -1564,6 +1594,20 @@ bool labelsTellInstructionSet(llvm::Triple::ArchType Machine) {
 bool recordsDeclare(llvm::DWARFDie Root) {
   const auto Language = knownLanguage(Root);
   return !Language || !llvm::dwarf::isC(*Language);
+}
+
+/// Whether an entry of \p Unit can name one of another unit: by its offset in
+/// .debug_info, or by the signature of a type unit.
+bool mayNameOtherUnits(const llvm::DWARFUnit &Unit) {
+  const llvm::DWARFAbbreviationDeclarationSet *Declarations =
+      Unit.getAbbreviations();
+  return Declarations && llvm::any_of(*Declarations, [](const auto &Entry) {
+           return llvm::any_of(Entry.attributes(), [](const auto &Attribute) {
+             return Attribute.Form == llvm::dwarf::DW_FORM_ref_addr ||
+                    Attribute.Form == llvm::dwarf::DW_FORM_ref_sig8 ||
+                    Attribute.Form == llvm::dwarf::DW_FORM_indirect;
+           });
+         });
 }
 
 bool ofGoUnit(llvm::DWARFDie Die) {
@@ -2909,7 +2953,7 @@ DWARFDebugContext::Impl::decodeLocations(llvm::DWARFDie Die,
                                          bool IsFrameBase) const {
   std::vector<Location> Result;
   llvm::Expected<llvm::DWARFLocationExpressionsVector> Locations =
-      Die.getLocations(Attr);
+      locationsOf(Die, Attr);
   if (!Locations) {
     llvm::consumeError(Locations.takeError());
     Result.push_back(Location{std::nullopt, StackCoordinate::Malformed, 0});
@@ -3042,7 +3086,7 @@ void DWARFDebugContext::Impl::parseGlobalVariable(llvm::DWARFDie Die,
     return;
 
   llvm::Expected<llvm::DWARFLocationExpressionsVector> Locations =
-      Die.getLocations(llvm::dwarf::DW_AT_location);
+      locationsOf(Die, llvm::dwarf::DW_AT_location);
   if (!Locations) {
     llvm::consumeError(Locations.takeError());
     return;
@@ -3236,7 +3280,6 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
     // A present but malformed reference is not evidence of void.
     Sym.ReturnType = std::make_shared<NdType>();
   }
-  std::vector<AuthenticatedRecordParameter> EntryRecords;
   const bool Go = ofGoUnit(Die);
   for (const llvm::DWARFDie Child : listedParameters(Die)) {
     if (Child.getTag() == llvm::dwarf::DW_TAG_unspecified_parameters) {
@@ -3245,8 +3288,6 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
     }
     if (Go && goResult(Child))
       continue;
-    if (auto Record = recordParameter(Child, Addr))
-      EntryRecords.push_back(std::move(*Record));
     // A pack's parameters have its name (namePackParameters).
     std::string Name;
     if (const char *RawName = Child.getName(llvm::DINameKind::ShortName))
@@ -3274,23 +3315,23 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
     Sym.CallConv = DebugCallConv::GoRegisterABI;
   Sym.ParamEntryLocations = parameterEntryLocations(Die, Addr);
 
-  RecordParameters[Addr] = std::move(EntryRecords);
   FunctionInfo &Info = Functions[Addr];
   Info = FunctionInfo{};
   Info.Ranges = Ranges;
   Info.FrameBases =
       decodeLocations(Die, llvm::dwarf::DW_AT_frame_base, Unit, true);
-  Info.LocalDieOffset = Die.getOffset();
+  Info.LocalDieOffset = InfoBase + Die.getOffset();
   Info.HasLocalDie = true;
 
   SubprogramExtents.insert(Addr, Ranges);
   ReturnValueStates[Addr] = ReturnState;
-  FuncList.push_back(std::move(Sym));
+  Unordered.push_back(std::move(Sym));
 }
 
-size_t DWARFDebugContext::Impl::parseUnits(size_t Begin, size_t End,
-                                           uint64_t Bytes) {
-  const auto Units = DwarfCtx->info_section_units();
+size_t DWARFDebugContext::Impl::parseUnits(llvm::DWARFContext &Reader,
+                                           size_t Begin, size_t End,
+                                           uint64_t Bytes, bool Apart) {
+  const auto Units = Reader.info_section_units();
   for (uint64_t Read = 0; Begin < End && Read < Bytes; ++Begin) {
     const auto &CU = Units.begin()[Begin];
     Read += CU->getLength();
@@ -3300,9 +3341,14 @@ size_t DWARFDebugContext::Impl::parseUnits(size_t Begin, size_t End,
     auto Root = CU->getUnitDIE(false);
     if (!Root.isValid())
       continue;
-    // Go tells its functions apart by the file that declares them.
-    if (ofGoUnit(Root))
+    if (Apart && mayNameOtherUnits(*CU))
+      break;
+    // Go tells its functions apart by the file that declares them and by where
+    // their parameters enter.
+    if (ofGoUnit(Root)) {
       needLines();
+      needLocations();
+    }
     RecordSignatureTypes Records;
     const bool UnitDescribesSignatures = unitDescribesSignatures(Root);
     const bool RecordsDeclare = recordsDeclare(Root);
@@ -3339,15 +3385,39 @@ size_t DWARFDebugContext::Impl::parseUnits(size_t Begin, size_t End,
   return Begin;
 }
 
-void DWARFDebugContext::Impl::parseUnitsInBatches(
-    const llvm::object::ObjectFile &Object, size_t Begin, size_t End) {
+size_t
+DWARFDebugContext::Impl::parseUnitsApart(const llvm::DWARFObject &Whole,
+                                         llvm::ArrayRef<uint64_t> Offsets,
+                                         size_t Begin, size_t End) {
   // LLVM's reader keeps the DIEs and the abbreviations of every unit it has
   // read, some eight times the bytes they come from, and nothing refers to
-  // them once a unit is parsed.  A fresh reader takes that memory over while
-  // it is still mapped and in the cache.  It reads every unit's header again,
-  // so a large file gets a few readers rather than one for each so many bytes,
-  // and a relocatable object, whose relocations it would read again as well,
-  // only the one.
+  // them once a unit is parsed.  What one makes of a few units stays in the
+  // cache, where the next one takes its room over.
+  while (Begin < End && !Offsets.empty()) {
+    size_t Next = Begin + 1;
+    while (Next < End && Offsets[Next + 1] - Offsets[Begin] <=
+                             ::neverd::limits::debug::kDWARFLoadWindowBytes)
+      ++Next;
+    const auto Reader = openDWARFUnits(Whole, Offsets[Begin], Offsets[Next]);
+    if (!Reader || Reader->getNumCompileUnits() != Next - Begin)
+      break;
+    InfoBase = Offsets[Begin];
+    Begin += parseUnits(*Reader, 0, Next - Begin,
+                        std::numeric_limits<uint64_t>::max(), /*Apart=*/true);
+    InfoBase = 0;
+    if (Begin != Next)
+      break;
+  }
+  return Begin;
+}
+
+void DWARFDebugContext::Impl::parseUnitsInBatches(
+    const llvm::object::ObjectFile &Object, size_t Begin, size_t End) {
+  // One reader for units that name entries of each other.  What it keeps of
+  // those it has read a fresh one takes over.  That reads every unit's header
+  // again, so a large file gets a few readers rather than one for each so many
+  // bytes, and a relocatable object, whose relocations it would read again as
+  // well, only the one.
   const size_t Units = DwarfCtx->getNumCompileUnits();
   uint64_t Batch = std::numeric_limits<uint64_t>::max();
   if (Units && !Object.isRelocatableObject())
@@ -3355,7 +3425,7 @@ void DWARFDebugContext::Impl::parseUnitsInBatches(
         ::neverd::limits::debug::kDWARFLoadBatchBytes,
         DwarfCtx->info_section_units().begin()[Units - 1]->getNextUnitOffset() /
             ::neverd::limits::debug::kDWARFLoadBatches);
-  while ((Begin = parseUnits(Begin, End, Batch)) < End) {
+  while ((Begin = parseUnits(*DwarfCtx, Begin, End, Batch)) < End) {
     auto Fresh = openDWARF(Object);
     if (Fresh && Fresh->getNumCompileUnits() == Units)
       DwarfCtx = std::move(Fresh);
@@ -3393,6 +3463,17 @@ void DWARFDebugContext::Impl::parseCompileUnits(
           ? static_cast<unsigned>(
                 std::min<size_t>(workerThreadCount(), Units / 4))
           : 1;
+  // Where the units start and the last one ends, but of a relocatable object,
+  // which may have several sections of them.
+  std::vector<uint64_t> Offsets;
+  if (Units && !InputObject.isRelocatableObject()) {
+    Offsets.reserve(Units + 1);
+    for (const auto &Unit : DwarfCtx->info_section_units()) {
+      Offsets.push_back(Unit->getOffset());
+      if (Offsets.size() == Units)
+        Offsets.push_back(Unit->getNextUnitOffset());
+    }
+  }
   bool Parsed = false;
   if (Workers > 1) {
     std::vector<std::unique_ptr<Impl>> Parts(Workers);
@@ -3405,17 +3486,21 @@ void DWARFDebugContext::Impl::parseCompileUnits(
         return;
       }
       auto Part = std::make_unique<Impl>();
-      Part->DwarfCtx = openDWARF(**Object);
-      if (!Part->DwarfCtx || Part->DwarfCtx->getNumCompileUnits() != Units)
-        return;
       Part->MachineArch = MachineArch;
       Part->ChangedCopies = ChangedCopies;
       Part->Expanded = Expanded;
       Part->DwarfStackPointerReg = DwarfStackPointerReg;
       Part->DwarfFramePointerReg = DwarfFramePointerReg;
       Part->AuthenticatedObjectExtents = AuthenticatedObjectExtents;
-      Part->parseUnitsInBatches(**Object, Units * I / Workers,
-                                Units * (I + 1) / Workers);
+      const size_t End = Units * (I + 1) / Workers;
+      if (const size_t Left = Part->parseUnitsApart(
+              DwarfCtx->getDWARFObj(), Offsets, Units * I / Workers, End);
+          Left < End) {
+        Part->DwarfCtx = openDWARF(**Object);
+        if (!Part->DwarfCtx || Part->DwarfCtx->getNumCompileUnits() != Units)
+          return;
+        Part->parseUnitsInBatches(**Object, Left, End);
+      }
       // No lazy LLVM reader escapes the worker. Published facts own their
       // names, types and locations; the main context remains the query reader.
       Part->DwarfCtx.reset();
@@ -3434,11 +3519,9 @@ void DWARFDebugContext::Impl::parseCompileUnits(
       // whether any object's bounds or return type can be trusted.
       for (auto &Part : Parts) {
         Merge(ReturnValueStates, Part->ReturnValueStates);
-        Merge(RecordParameters, Part->RecordParameters);
         Merge(Functions, Part->Functions);
-        FuncList.insert(FuncList.end(),
-                        std::make_move_iterator(Part->FuncList.begin()),
-                        std::make_move_iterator(Part->FuncList.end()));
+        std::move(Part->Unordered.begin(), Part->Unordered.end(),
+                  std::back_inserter(Unordered));
         DataObjects.insert(DataObjects.end(),
                            std::make_move_iterator(Part->DataObjects.begin()),
                            std::make_move_iterator(Part->DataObjects.end()));
@@ -3446,24 +3529,36 @@ void DWARFDebugContext::Impl::parseCompileUnits(
       }
     }
   }
+  // What the main context keeps of the units read through it.
+  bool KeepsUnits = false;
   if (!Parsed) {
+    const size_t Left =
+        parseUnitsApart(DwarfCtx->getDWARFObj(), Offsets, 0, Units);
+    KeepsUnits = Left < Units;
     if (Compressed)
-      parseUnits(0, Units, std::numeric_limits<uint64_t>::max());
+      parseUnits(*DwarfCtx, Left, Units, std::numeric_limits<uint64_t>::max());
     else
-      parseUnitsInBatches(InputObject, 0, Units);
+      parseUnitsInBatches(InputObject, Left, Units);
   }
 
   SubprogramExtents.finalize();
-  std::stable_sort(FuncList.begin(), FuncList.end(),
-                   [](const FunctionSym &A, const FunctionSym &B) {
-                     return A.Addr < B.Addr;
-                   });
+  // Functions at one address keep the order the units list them in.
+  std::vector<std::pair<va_t, size_t>> Order;
+  Order.reserve(Unordered.size());
+  for (const FunctionSym &Function : Unordered)
+    Order.emplace_back(Function.Addr, Order.size());
+  llvm::sort(Order);
+  FuncList.reserve(Unordered.size());
+  for (const auto &[Addr, Listed] : Order)
+    FuncList.push_back(std::move(Unordered[Listed]));
+  Unordered.clear();
   indexFunctionRanges();
   indexDataObjects();
   // The units parsed above keep every DIE. Signatures and frame bases no
   // longer reference them, so the next query starts from the mapped file.
-  if (auto Fresh = openDWARF(InputObject))
-    DwarfCtx = std::move(Fresh);
+  if (KeepsUnits)
+    if (auto Fresh = openDWARF(InputObject))
+      DwarfCtx = std::move(Fresh);
 }
 
 DWARFDebugContext::Impl::FunctionLocals
@@ -3868,6 +3963,7 @@ llvm::Error DWARFDebugContext::withDWARFContext(
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "no DWARF was read");
   PImpl->needLines();
+  PImpl->needLocations();
   std::lock_guard<std::mutex> Guard(PImpl->ContextMutex);
   // A whole-unit walk populates every lazy DIE cache. Its consumer keeps
   // owned facts, so release that reader when the walk ends rather than
@@ -3949,18 +4045,37 @@ bool DWARFDebugContext::hasAuthenticatedObjectExtents() const {
 }
 
 std::vector<AuthenticatedRecordParameter>
+DWARFDebugContext::Impl::recordParameters(llvm::DWARFDie Die,
+                                          va_t Entry) const {
+  std::vector<AuthenticatedRecordParameter> Records;
+  const bool Go = ofGoUnit(Die);
+  for (const llvm::DWARFDie Child : listedParameters(Die))
+    if (Child.getTag() == llvm::dwarf::DW_TAG_formal_parameter &&
+        !(Go && goResult(Child)))
+      if (auto Record = recordParameter(Child, Entry))
+        Records.push_back(std::move(*Record));
+  return Records;
+}
+
+std::vector<AuthenticatedRecordParameter>
 DWARFDebugContext::resolveAuthenticatedRecordParameters(va_t Entry) const {
   if (!PImpl || !PImpl->Loaded || !PImpl->AuthenticatedObjectExtents ||
       PImpl->SubprogramExtents.isAmbiguous(Entry))
     return {};
-  auto It = PImpl->RecordParameters.find(Entry);
-  if (It == PImpl->RecordParameters.end())
+  const auto Function = PImpl->Functions.find(Entry);
+  if (Function == PImpl->Functions.end() || !Function->second.HasLocalDie)
     return {};
+  std::vector<AuthenticatedRecordParameter> Records;
+  PImpl->Readers->withDIE(Function->second.LocalDieOffset,
+                          [&](llvm::DWARFDie Die) {
+                            if (Die.isValid())
+                              Records = PImpl->recordParameters(Die, Entry);
+                          });
   std::set<uint64_t> Registers;
-  for (const auto &Parameter : It->second)
+  for (const auto &Parameter : Records)
     if (!Registers.insert(Parameter.Register).second)
       return {};
-  return It->second;
+  return Records;
 }
 
 std::optional<GoMixedResultLayout>
