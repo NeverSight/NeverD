@@ -51,10 +51,11 @@ enum class Producer {
   // mov eax, dword ptr [rax]; test edx, edx; je next | movsxd rcx, eax: the
   // guard's block extends a register that a predecessor block wrote.
   SignExtendedIncomingRegister,
-  SignExtendedWordLoad, // movsx rcx, word ptr [rax]
-  SignExtendedByteLoad, // movsx rcx, byte ptr [rax]
-  ZeroExtendedLoad,     // mov ecx, dword ptr [rax]
-  WideLoad,             // mov rcx, qword ptr [rax]
+  SignExtendedWordLoad,     // movsx rcx, word ptr [rax]
+  SignExtendedByteLoad,     // movsx rcx, byte ptr [rax]
+  SignExtendedWordRegister, // mov eax, dword ptr [rax]; movsx rcx, ax
+  ZeroExtendedLoad,         // mov ecx, dword ptr [rax]
+  WideLoad,                 // mov rcx, qword ptr [rax]
 };
 
 /// The width of the range check: cmp cl/cx/ecx/rcx, 5.
@@ -69,8 +70,8 @@ struct Shape {
 
   std::string name() const {
     static const char *const Producers[] = {
-        "movsxd-load", "movsxd-reg", "movsxd-incoming-reg", "movsx16-load",
-        "movsx8-load", "mov32-load", "mov64-load"};
+        "movsxd-load", "movsxd-reg",  "movsxd-incoming-reg", "movsx16-load",
+        "movsx8-load", "movsx16-reg", "mov32-load",          "mov64-load"};
     static const char *const Guards[] = {"cl", "cx", "ecx", "rcx"};
     return std::string(Producers[static_cast<int>(Index)]) + " cmp " +
            Guards[static_cast<int>(Check)] + (Signed ? " jg" : " ja") +
@@ -123,6 +124,9 @@ Fixture makeFixture(const Shape &S) {
     break;
   case Producer::SignExtendedByteLoad:
     W.put({0x48, 0x0f, 0xbe, 0x08});
+    break;
+  case Producer::SignExtendedWordRegister:
+    W.put({0x8b, 0x00, 0x48, 0x0f, 0xbf, 0xc8});
     break;
   case Producer::ZeroExtendedLoad:
     W.put({0x8b, 0x08});
@@ -273,6 +277,22 @@ TEST(COFFNarrowGuard, ExtendedSelectorsTheCheckCovers) {
   }
 }
 
+// `movsx rcx, ax` makes ECX the same extension of AX as RCX: a check of ECX
+// bounds the index although AX, the value both extend, is narrower.
+TEST(COFFNarrowGuard, ACheckWiderThanTheSelectorBoundsItsExtension) {
+  for (const Producer Index :
+       {Producer::SignExtendedWordLoad, Producer::SignExtendedByteLoad,
+        Producer::SignExtendedWordRegister}) {
+    Shape S{Index, Guard::Dword};
+    SCOPED_TRACE(S.name());
+    const auto F = makeFixture(S);
+    expectExact(F, recover(F));
+    // A signed check lets every negative selector through.
+    S.Signed = true;
+    expectUnresolved(recover(makeFixture(S)));
+  }
+}
+
 TEST(COFFNarrowGuard, ChecksThatLeaveTheIndexUnboundedStayUnresolved) {
   Shape Signed;
   Signed.Signed = true;
@@ -286,6 +306,7 @@ TEST(COFFNarrowGuard, ChecksThatLeaveTheIndexUnboundedStayUnresolved) {
        {Shape{Producer::SignExtendedLoad, Guard::Word},
         Shape{Producer::SignExtendedIncomingRegister, Guard::Word},
         Shape{Producer::SignExtendedWordLoad, Guard::Byte},
+        Shape{Producer::SignExtendedWordRegister, Guard::Byte},
         Shape{Producer::ZeroExtendedLoad, Guard::Word},
         Shape{Producer::WideLoad, Guard::Dword}, Signed, SignedZeroExtended,
         SignedIncoming, Redefined}) {

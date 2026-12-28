@@ -3618,9 +3618,15 @@ alias_done:
     // copy or a zero/sign extension in this block.  Returns that value's
     // producer in the block, or else the value the extension reads.  This is
     // only a proposal: the lane's identity queries must still prove it.
+    //
+    // `movsx rax, dx` extends a value narrower than the lane: EAX is that
+    // value extended the same way, as RAX is.  Extension names that way.
+    struct LaneSource {
+      JumpTableValueOccurrence Value;
+      std::optional<NdOp> Extension;
+    };
     auto extendedLaneSource =
-        [&](int WriterIndex,
-            const NdVar &Lane) -> std::optional<JumpTableValueOccurrence> {
+        [&](int WriterIndex, const NdVar &Lane) -> std::optional<LaneSource> {
       if (!Lane.isReg() || WriterIndex < 0 ||
           Ops[WriterIndex].Output.Offset != Lane.Offset)
         return std::nullopt;
@@ -3633,7 +3639,7 @@ alias_done:
         if (Op.NumInputs != 1)
           return std::nullopt;
         const NdVar &Input = Op.Inputs[0];
-        if ((!Input.isReg() && !Input.isTemp()) || Input.Size < Lane.Size)
+        if ((!Input.isReg() && !Input.isTemp()) || Input.Size == 0)
           return std::nullopt;
         const bool Copy =
             Op.Opcode == NdOp::COPY && Input.Size == Op.Output.Size;
@@ -3668,13 +3674,16 @@ alias_done:
             break;
         }
         // Sizes shrink only through extensions, so this value is extended.
-        if (Input.Size == Lane.Size) {
+        if (Input.Size <= Lane.Size) {
+          LaneSource Source;
           if (Producer < 0)
-            return JumpTableValueOccurrence{Input, Op.Addr, Op.Seq,
-                                            /*DefinedAtPoint=*/false};
-          return JumpTableValueOccurrence{Input, Ops[Producer].Addr,
-                                          Ops[Producer].Seq,
-                                          /*DefinedAtPoint=*/true};
+            Source.Value = {Input, Op.Addr, Op.Seq, /*DefinedAtPoint=*/false};
+          else
+            Source.Value = {Input, Ops[Producer].Addr, Ops[Producer].Seq,
+                            /*DefinedAtPoint=*/true};
+          if (Input.Size < Lane.Size)
+            Source.Extension = Op.Opcode;
+          return Source;
         }
         if (Producer < 0)
           return std::nullopt;
@@ -3930,9 +3939,18 @@ alias_done:
           if (!consumeGuardBuildWork(/*two queries + alternatives=*/4))
             return Finish({});
           JumpTableValueQuery IndexFallback = ProofQueries[Node->IndexQuery];
-          IndexFallback.Alternatives.front() = *Source;
+          IndexFallback.Alternatives.front() = Source->Value;
           JumpTableValueQuery DefFallback = ProofQueries[Node->DefQuery];
-          DefFallback.Alternatives.front() = *Source;
+          DefFallback.Alternatives.front() = Source->Value;
+          // The lane and the index have to extend it the same way, or the
+          // index would be no extension of the lane.
+          if (Source->Extension) {
+            const bool Signed = *Source->Extension == NdOp::INT_SEXT;
+            for (JumpTableValueQuery *Query : {&IndexFallback, &DefFallback}) {
+              Query->AllowZeroExtension = !Signed;
+              Query->AllowSignExtension = Signed;
+            }
+          }
           LaneSourceQueries.push_back(
               {Node, std::move(IndexFallback), std::move(DefFallback)});
         }
