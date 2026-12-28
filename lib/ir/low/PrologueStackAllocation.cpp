@@ -11,6 +11,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -62,8 +63,9 @@ bool prologueRunsOn(const LowInstructionBoundary &Boundary) {
 
 } // namespace
 
-std::vector<LowOp> canonicalizePrologueStackAllocation(const BinaryImage &Image,
-                                                       LowFunc &Function) {
+std::vector<LowOp>
+canonicalizePrologueStackAllocation(const BinaryImage &Image, LowFunc &Function,
+                                    const libc::StackProbeIndex *StackProbes) {
   if (Image.Arch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
       !Function.ExceptionMetadata || Function.Blocks.empty() ||
       Function.Blocks.front().StartAddr != Function.Entry)
@@ -139,10 +141,10 @@ std::vector<LowOp> canonicalizePrologueStackAllocation(const BinaryImage &Image,
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         // This authority also owns stack-probe handling in ABI recovery and
         // LowToMed. A guessed helper name and an ordinary call prove nothing.
-        const bool Probe = Op.Opcode == NdOp::CALL && Op.NumInputs &&
-                           Op.Inputs[0].isConst() &&
-                           libc::stackProbeEffect(Image, Op.Inputs[0].Offset) ==
-                               libc::StackProbeEffect::Probe;
+        const bool Probe =
+            Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
+            libc::stackProbeEffect(Image, Op.Inputs[0].Offset, StackProbes) ==
+                libc::StackProbeEffect::Probe;
         if (!Probe)
           Registers.clear();
         else

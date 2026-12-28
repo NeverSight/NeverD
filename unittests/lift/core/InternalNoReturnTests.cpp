@@ -187,6 +187,15 @@ TEST(InternalNoReturn, RegisterPreservationReusesOnlyImageNames) {
     EXPECT_TRUE(Plain.isImageOnly());
     EXPECT_FALSE(Resolved.isImageOnly());
     EXPECT_FALSE(Declared.isImageOnly());
+    // An index with callbacks lends one without them, made once.
+    EXPECT_EQ(&Plain.imageOnly(), &Plain);
+    for (const auto *Index : {&Resolved, &Declared}) {
+      const libc::NoReturnTargetIndex &Lent = Index->imageOnly();
+      EXPECT_TRUE(Lent.isImageOnly());
+      EXPECT_EQ(&Index->imageOnly(), &Lent);
+      for (const auto &Symbol : Image.Symbols)
+        EXPECT_FALSE(libc::isNoReturnTarget(Image, Symbol.Addr, &Lent));
+    }
     const auto Prove = [&](const libc::NoReturnTargetIndex *Names) {
       CFGBuilder Builder;
       Builder.setKnownFuncEntries(&Entries);

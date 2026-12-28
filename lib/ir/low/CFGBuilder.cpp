@@ -1505,7 +1505,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // A frame a page probe allocates has a constant size, too.  The records take
   // it as well: the proofs below read them, and each later graph is made of
   // them.
-  for (const LowOp &Allocation : canonicalizePrologueStackAllocation(Img, Func))
+  for (const LowOp &Allocation :
+       canonicalizePrologueStackAllocation(Img, Func, StackProbes))
     if (const auto It = Insns.find(Allocation.Addr); It != Insns.end())
       for (LowOp &Op : It->second.Ops)
         if (Op.Seq == Allocation.Seq && Op.Opcode == Allocation.Opcode &&
@@ -2409,7 +2410,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
       Table.SuppressibleRelocationSlots.clear();
       Table.AuthenticatedTableLoads.clear();
     }
-  canonicalizePrologueStackAllocation(Img, Func);
+  canonicalizePrologueStackAllocation(Img, Func, StackProbes);
   canonicalizeStackClashProbeLoops(Img, Func);
   liftDarwinThreadLocalCalls(Img, Func);
   return Func;

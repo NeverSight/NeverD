@@ -1401,6 +1401,7 @@ class X87CallEffectIndex {
     Builder.setRegistrationCalleeIndex(RegistrationCallees);
     Builder.setKnownFuncEntries(Settings.KnownFuncEntries);
     Builder.setNoReturnTargetIndex(Settings.NoReturnTargets);
+    Builder.setStackProbeIndex(Settings.StackProbes);
     Builder.setNoReturnCalleeProver(Settings.NoReturnCallees, Depth);
     Builder.setAbsoluteRelocationRootIndex(Settings.AbsoluteRelocationRoots);
     Builder.setExecutableCodeOwnerIndex(Settings.ExecutableCodeOwners);

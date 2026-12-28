@@ -45,7 +45,8 @@ class RegistrationCallCalleeIndex;
 
 namespace libc {
 class NoReturnTargetIndex;
-}
+class StackProbeIndex;
+} // namespace libc
 
 /// Decides whether an internal function never returns, for a direct call the
 /// name list does not settle (InternalNoReturn.h implements the proof).
@@ -883,6 +884,10 @@ public:
   /// image. The index must outlive all builds; null retains the live lookup.
   void setNoReturnTargetIndex(const libc::NoReturnTargetIndex *Index) {
     NoReturnTargets = Index;
+  }
+  /// Share the image's stack-probe helpers in the same way.
+  void setStackProbeIndex(const libc::StackProbeIndex *Index) {
+    StackProbes = Index;
   }
   /// Share bounded registration callee proofs during nested CFG construction
   /// for one unchanged image. In-progress callees provide no stack fact. The
@@ -3531,6 +3536,7 @@ private:
   /// landing pads, as disjoint [Begin, End) pairs sorted by Begin.
   std::vector<std::pair<va_t, va_t>> CurrentLandingPadRanges;
   const libc::NoReturnTargetIndex *NoReturnTargets = nullptr;
+  const libc::StackProbeIndex *StackProbes = nullptr;
   const NoReturnCalleeProver *NoReturnCallees = nullptr;
   unsigned NoReturnCalleeDepth = 0;
   const detail::AbsoluteRelocationRootIndex *AbsoluteRelocationRoots = nullptr;

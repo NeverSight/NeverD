@@ -888,8 +888,21 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
 }
 
 void NoReturnTargetIndex::clearMemoizedNames() {
-  std::lock_guard<std::mutex> Lock(LazyMutex);
-  LazyAnswers.clear();
+  {
+    std::lock_guard<std::mutex> Lock(LazyMutex);
+    LazyAnswers.clear();
+  }
+  if (ImageOnly)
+    ImageOnly->clearMemoizedNames();
+}
+
+const NoReturnTargetIndex &NoReturnTargetIndex::imageOnly() const {
+  if (isImageOnly())
+    return *this;
+  std::call_once(ImageOnlyOnce, [&] {
+    ImageOnly = std::make_unique<NoReturnTargetIndex>(*Image);
+  });
+  return *ImageOnly;
 }
 
 bool NoReturnTargetIndex::contains(const BinaryImage &Img, va_t Target) const {

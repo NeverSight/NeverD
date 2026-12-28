@@ -15,11 +15,15 @@
 
 namespace neverd {
 struct BinaryImage;
+namespace libc {
+class StackProbeIndex;
+}
 /// Give an allocation in the prologue whose size the code before it states,
 /// as `mov eax, SIZE; call __chkstk; sub rsp, rax` does, that size as its
 /// operand.  Returns the operations changed.
-std::vector<LowOp> canonicalizePrologueStackAllocation(const BinaryImage &,
-                                                       LowFunc &);
+std::vector<LowOp> canonicalizePrologueStackAllocation(
+    const BinaryImage &, LowFunc &,
+    const libc::StackProbeIndex *StackProbes = nullptr);
 /// After an x86 stack clash probe loop, read the stack pointer as the
 /// register its exit condition proves equal to it (X86/StackClashProbeLoopX86).
 void canonicalizeStackClashProbeLoops(const BinaryImage &, LowFunc &);
