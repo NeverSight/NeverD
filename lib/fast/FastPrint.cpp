@@ -6048,6 +6048,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
   // The block, and then each block that alone follows it on the same
   // level, without nesting calls for a long chain.
   while (true) {
+    const Block &G = Graph->Blocks[X];
     const Statement *End = endOf(X);
     const llvm::ArrayRef<Statement> Statements =
         Body->statements(Body->Blocks[X]);
