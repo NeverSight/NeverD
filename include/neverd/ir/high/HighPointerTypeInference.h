@@ -35,6 +35,8 @@ using HighPointerUseLocations = std::map<const HighExpr *, HighPointerLocation>;
 
 /// The same all-definition/all-use proof as inferHighPointerTypes, retaining
 /// constant byte arithmetic through copies, joins and private frame cells.
+/// A conditional choice preserves a location only when both values agree
+/// on type and displacement. This never implies object identity.
 /// Uses optionally receives facts at exact expression occurrences, including
 /// pointer-valued record members. A shared expression must agree at every use;
 /// these facts alone do not justify changing a local's declaration.
