@@ -89,7 +89,9 @@ def validate_entries(path, entries, locale, errors, *, english_plurals=True):
                 errors.append(f"{path.name}: empty translation {key[:2]!r}")
             if value == source:
                 continue
-            if sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source)):
+            # Every Qt placeholder starts with %, including localized forms.
+            if (("%" in value or "%" in source) and
+                    sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source))):
                 errors.append(f"{path.name}: placeholder mismatch {key[:2]!r}")
             if value.count("\n") != source.count("\n"):
                 errors.append(f"{path.name}: multiline layout mismatch {key[:2]!r}")
