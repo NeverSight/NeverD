@@ -24312,6 +24312,9 @@ a common continuation. If that continuation has only one incoming
 edge, its predecessor needs no guard, even if many paths reach the
 predecessor. Keep the transfers before the continuation. In particular,
 a non-returning call on the only path to the end must not look optional.
+A redirected edge can run backwards in the original postorder without
+being a retry. Keep the function's fallthrough outside the loop, even
+when another edge enters partway through the body.
 A bypass can supply a default for a fresh
 decision, or for one overwritten before its next use on the other arm.
 A nested bypass need not repeat the default. Don't assume it survives a

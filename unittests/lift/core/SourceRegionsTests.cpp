@@ -898,6 +898,26 @@ TEST(SourceRegions, OnlyEntranceToTheFunctionEndNeedsNoGuard) {
   }
 }
 
+TEST(SourceRegions, ALoopWithCrossingRetriesStillFallsThroughAtTheEnd) {
+  std::vector<Block> G(7);
+  G[0].Edges = {{2, false}};
+  G[1].Edges = {{2, false}, {5, false}};
+  G[2].Edges = {{1, false}, {3, false}};
+  G[3].Edges = {{4, false}, {0, false}};
+  G[4].Edges = {{1, false}, {5, false}};
+  G[5].Edges = {{3, false}, {6, false}};
+  G[6].MustBeLast = true;
+  for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+    SCOPED_TRACE(static_cast<int>(Scope));
+    auto P = build(G, 0, Scope);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    ASSERT_FALSE(P->Code.empty());
+    EXPECT_EQ(P->Code.back().K, Region::Body);
+    EXPECT_EQ(P->Code.back().Index, 6u);
+  }
+}
+
 TEST(SourceRegions, OneFunctionEndStaysOutsideTheReturningArm) {
   std::vector<Block> G(4);
   G[0].Edges = {{1, true}, {2, true}};

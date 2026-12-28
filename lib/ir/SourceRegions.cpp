@@ -1325,7 +1325,10 @@ class Planner {
     }
     std::vector<unsigned> Member(Nodes.size(), End);
     for (unsigned Head : Order) {
-      if (!Nodes[Head].Live)
+      // A redirected edge can run backwards in the original postorder
+      // without being a retry. In particular, a second entrance must
+      // never turn the function end into one arm of a loop header.
+      if (Head == Last || !Nodes[Head].Live)
         continue;
       llvm::SmallVector<unsigned, 16> Body;
       Member[Head] = Head;
