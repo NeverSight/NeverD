@@ -17,6 +17,7 @@
 #include "PDBProcedureFrame.h"
 #include "PDBProcedureSignatures.h"
 #include "PDBSectionIdentity.h"
+#include "TypeSize.h"
 
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
@@ -521,12 +522,6 @@ std::string udtSpelling(llvm::StringRef Name, llvm::StringRef UniqueName) {
   if (const std::string FromName = msvcUdtDisplayName(Name); !FromName.empty())
     return FromName;
   return msvcUdtDisplayName(UniqueName);
-}
-
-uint16_t boundedTypeSize(uint64_t Size) {
-  return Size > 0 && Size <= std::numeric_limits<uint16_t>::max()
-             ? static_cast<uint16_t>(Size)
-             : 0;
 }
 
 llvm::codeview::CPUType cpuTypeFromMachine(llvm::pdb::PDB_Machine Machine) {

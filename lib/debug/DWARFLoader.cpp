@@ -15,6 +15,7 @@
 #include "DWARFFrames.h"
 #include "DWARFReaderPool.h"
 #include "FrameVariables.h"
+#include "TypeSize.h"
 
 #include "neverd/debug/CompressedSections.h"
 #include "neverd/debug/Limits.h"
@@ -60,6 +61,7 @@
 #include "llvm/Object/MachO.h"
 #include "llvm/Object/MachOUniversal.h"
 #include "llvm/Object/ObjectFile.h"
+#include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/LEB128.h"
 #include "llvm/Support/MathExtras.h"
@@ -1226,41 +1228,54 @@ std::optional<int64_t> boundValue(const llvm::DWARFFormValue &Value) {
   return static_cast<int64_t>(*Unsigned);
 }
 
-/// The elements of \p Array through all its dimensions; none when a bound is
-/// not a constant or the elements are not contiguous.  A dimension without
-/// bounds, a flexible array member, has none.
+/// Whether the elements of \p Array, an array type or one of its dimensions,
+/// lie apart from each other.
+bool hasStride(llvm::DWARFDie Array) {
+  return Array.find(llvm::dwarf::DW_AT_byte_stride) ||
+         Array.find(llvm::dwarf::DW_AT_bit_stride);
+}
+
+/// The elements of one dimension of an array; none when a bound is not a
+/// constant or the elements are not contiguous.  A dimension without bounds,
+/// a flexible array member, has none.
+std::optional<uint64_t> dimensionElements(llvm::DWARFDie Dimension) {
+  if (Dimension.getTag() != llvm::dwarf::DW_TAG_subrange_type ||
+      hasStride(Dimension))
+    return std::nullopt;
+  if (auto Value = Dimension.find(llvm::dwarf::DW_AT_count)) {
+    const std::optional<int64_t> Elements = boundValue(*Value);
+    if (!Elements || *Elements < 0)
+      return std::nullopt;
+    return static_cast<uint64_t>(*Elements);
+  }
+  auto Upper = Dimension.find(llvm::dwarf::DW_AT_upper_bound);
+  if (!Upper)
+    return 0;
+  const std::optional<int64_t> Last = boundValue(*Upper);
+  std::optional<int64_t> First = 0;
+  if (auto Lower = Dimension.find(llvm::dwarf::DW_AT_lower_bound))
+    First = boundValue(*Lower);
+  int64_t Span = 0;
+  if (!Last || !First || llvm::SubOverflow(*Last, *First, Span) || Span < -1 ||
+      Span == INT64_MAX)
+    return std::nullopt;
+  return static_cast<uint64_t>(Span + 1);
+}
+
+/// The elements of \p Array through all its dimensions; none when
+/// dimensionElements knows none of one, or the elements are not contiguous.
 std::optional<uint64_t> arrayElements(llvm::DWARFDie Array) {
-  if (Array.find(llvm::dwarf::DW_AT_byte_stride) ||
-      Array.find(llvm::dwarf::DW_AT_bit_stride))
+  if (hasStride(Array))
     return std::nullopt;
   uint64_t Count = 1;
   for (llvm::DWARFDie Child : Array.children()) {
-    if (Child.getTag() != llvm::dwarf::DW_TAG_subrange_type)
+    const std::optional<uint64_t> Extent = dimensionElements(Child);
+    const std::optional<uint64_t> Elements =
+        Extent ? llvm::checkedMulUnsigned(Count, *Extent) : std::nullopt;
+    if (!Elements ||
+        *Elements > ::neverd::limits::debug::kDWARFLoaderMaxLayoutElements)
       return std::nullopt;
-    if (Child.find(llvm::dwarf::DW_AT_byte_stride) ||
-        Child.find(llvm::dwarf::DW_AT_bit_stride))
-      return std::nullopt;
-    int64_t Extent = 0;
-    if (auto Value = Child.find(llvm::dwarf::DW_AT_count)) {
-      const std::optional<int64_t> Elements = boundValue(*Value);
-      if (!Elements || *Elements < 0)
-        return std::nullopt;
-      Extent = *Elements;
-    } else if (auto Upper = Child.find(llvm::dwarf::DW_AT_upper_bound)) {
-      const std::optional<int64_t> Last = boundValue(*Upper);
-      std::optional<int64_t> First = 0;
-      if (auto Lower = Child.find(llvm::dwarf::DW_AT_lower_bound))
-        First = boundValue(*Lower);
-      if (!Last || !First || *Last < *First - 1)
-        return std::nullopt;
-      Extent = *Last - *First + 1;
-    }
-    if (static_cast<uint64_t>(Extent) >
-        ::neverd::limits::debug::kDWARFLoaderMaxLayoutElements)
-      return std::nullopt;
-    Count *= static_cast<uint64_t>(Extent);
-    if (Count > ::neverd::limits::debug::kDWARFLoaderMaxLayoutElements)
-      return std::nullopt;
+    Count = *Elements;
   }
   return Count;
 }
@@ -1487,6 +1502,33 @@ llvm::DWARFDie unqualifiedType(llvm::DWARFDie Type) {
     }
   }
   return {};
+}
+
+/// The bytes of a record of type \p Type, or of an array of them, that is
+/// larger than NdType counts; none where an array states no extent.
+std::optional<uint64_t> largeObjectBytes(llvm::DWARFDie Type) {
+  uint64_t Count = 1;
+  for (int Depth = 0;
+       Depth <= ::neverd::limits::debug::kDWARFLoaderMaxLayoutDepth; ++Depth) {
+    Type = unqualifiedType(Type);
+    if (!Type.isValid())
+      return std::nullopt;
+    if (Type.getTag() != llvm::dwarf::DW_TAG_array_type) {
+      const std::optional<uint64_t> Bytes =
+          constantAttribute(Type, llvm::dwarf::DW_AT_byte_size);
+      return Bytes && *Bytes > UINT16_MAX
+                 ? llvm::checkedMulUnsigned(Count, *Bytes)
+                 : std::nullopt;
+    }
+    const std::optional<uint64_t> Elements = arrayElements(Type);
+    const std::optional<uint64_t> Product =
+        Elements ? llvm::checkedMulUnsigned(Count, *Elements) : std::nullopt;
+    if (!Product || !*Product)
+      return std::nullopt;
+    Count = *Product;
+    Type = Type.getAttributeValueAsReferencedDie(llvm::dwarf::DW_AT_type);
+  }
+  return std::nullopt;
 }
 
 /// The language of \p Die's unit where LLVM knows it, whose tests of one take
@@ -1897,20 +1939,6 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
         return nullptr;
       return NdType::makeArray(Elem, static_cast<uint32_t>(*Count), Bytes);
     }
-    uint32_t Count = 0;
-    for (auto Child : Die.children()) {
-      if (Child.getTag() == llvm::dwarf::DW_TAG_subrange_type) {
-        auto UB = Child.find(llvm::dwarf::DW_AT_upper_bound);
-        auto Cnt = Child.find(llvm::dwarf::DW_AT_count);
-        if (Cnt)
-          Count =
-              static_cast<uint32_t>(Cnt->getAsUnsignedConstant().value_or(0));
-        else if (UB)
-          Count =
-              static_cast<uint32_t>(UB->getAsUnsignedConstant().value_or(0)) +
-              1;
-      }
-    }
     if (Vector) {
       const auto Lane = unqualifiedType(ElemDie);
       if (!Lane.isValid())
@@ -1931,14 +1959,31 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
           !llvm::isPowerOf2_64(*Elements) || !Elem->Size ||
           *Elements > UINT16_MAX / Elem->Size)
         return nullptr;
-      Count = static_cast<uint32_t>(*Elements);
-      if (auto Bytes = constantAttribute(Die, llvm::dwarf::DW_AT_byte_size);
-          Bytes && *Bytes != uint64_t(Count) * Elem->Size)
+      const auto Bytes = static_cast<uint16_t>(*Elements * Elem->Size);
+      if (auto Stated = constantAttribute(Die, llvm::dwarf::DW_AT_byte_size);
+          Stated && *Stated != Bytes)
         return nullptr;
+      return NdType::makeVector(Elem, static_cast<uint32_t>(*Elements), Bytes);
     }
-    const auto Bytes = static_cast<uint16_t>(Count * Elem->Size);
-    return Vector ? NdType::makeVector(Elem, Count, Bytes)
-                  : NdType::makeArray(Elem, Count, Bytes);
+    // The first child is the outermost dimension.  An array holds no known
+    // number of elements where one of them does not state its own, or where
+    // more lies between two elements.
+    llvm::SmallVector<uint32_t, 2> Dimensions;
+    for (const auto Child : Die.children()) {
+      const uint64_t Count = dimensionElements(Child).value_or(0);
+      Dimensions.push_back(Count <= UINT32_MAX ? static_cast<uint32_t>(Count)
+                                               : 0);
+    }
+    if (Dimensions.empty() || hasStride(Die) ||
+        Depth + Dimensions.size() >
+            ::neverd::limits::debug::
+                kDWARFLoaderDWARFDebugContextImplConvertDwarfTypeDepthLimit)
+      return NdType::makeArray(Elem, 0, 0);
+    for (const uint32_t Count : llvm::reverse(Dimensions)) {
+      const uint16_t Bytes = boundedTypeSize(uint64_t(Count) * Elem->Size);
+      Elem = NdType::makeArray(Elem, Count, Bytes);
+    }
+    return Elem;
   }
   case llvm::dwarf::DW_TAG_structure_type:
   case llvm::dwarf::DW_TAG_class_type:
@@ -1950,8 +1995,7 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
       llvm::dumpTypeQualifiedName(Die, Name);
     }
     auto Sz = Die.find(llvm::dwarf::DW_AT_byte_size);
-    T->Size =
-        Sz ? static_cast<uint16_t>(Sz->getAsUnsignedConstant().value_or(0)) : 0;
+    T->Size = boundedTypeSize(Sz ? Sz->getAsUnsignedConstant().value_or(0) : 0);
     T->IsUnion = Tag == llvm::dwarf::DW_TAG_union_type;
     // Go passes a record as its scalars or its bytes whatever its members
     // (abi-internal.md), so its layout is complete as C's is; how a call
@@ -3095,7 +3139,9 @@ void DWARFDebugContext::Impl::parseGlobalVariable(llvm::DWARFDie Die,
   auto TypeDie = declaredTypeDie(Die);
   TypeRef Type =
       TypeDie.isValid() ? convertDwarfType(TypeDie) : NdType::makeInt(4);
-  const std::optional<uint64_t> Size = declaredTypeSize(Type);
+  std::optional<uint64_t> Size = declaredTypeSize(Type);
+  if (!Size && TypeDie.isValid())
+    Size = largeObjectBytes(TypeDie);
   if (!Size)
     return;
 
