@@ -6136,19 +6136,21 @@ kernel settings or mix instrumented and uninstrumented timings. Setting
 reduce memory and allocation stalls, but can also slow hot decompilation, and
 it acts on the whole process and the processes it starts. Qualify both cold
 and warm workloads before selecting it; NeverD retains the upstream default
-and preserves explicit choices. NeverD does build mimalloc to commit arena
-memory on demand on Linux (`MI_DEFAULT_ARENA_EAGER_COMMIT=0`). With the
-kernel's THP and defrag both at `madvise`, upstream's eager commit cost
-threaded fast-route reads of whole images and whole-image default-route
-decompiles several times the system CPU, up to twice the peak RSS and a
-quarter to a half more wall time, and gave back no user CPU; committing on
-demand removes what turning THP off removes, without the process flag. A
-sandbox that hides `/sys` from mimalloc uses no THP whatever the build
-says; compare allocator settings outside it, with each setting named on
-both sides. The first arena reserves 256 MiB instead of 1 GiB there
-(`MI_DEFAULT_ARENA_RESERVE`), because every run writes the bookkeeping of the
-whole arena. Such a difference shows only in runs of a few milliseconds; time
-those by turns, hundreds of times, on one core, and count minor faults.
+and preserves explicit choices. NeverD does build mimalloc to commit whole
+arenas in small pages on Linux (`MI_DEFAULT_ARENA_EAGER_COMMIT=3`, a setting
+of NeverD's fork). With the kernel's THP and defrag both at `madvise`,
+upstream's eager commit, which asks for huge pages, cost threaded fast-route
+reads of whole images and whole-image default-route decompiles several times
+the system CPU, up to twice the peak RSS and a quarter to a half more wall
+time, and gave back no user CPU. Asking for none removes what turning THP off
+removes, without the process flag; committing on demand (`0`) does so too, but
+calls the kernel again for every 64 KiB. A sandbox that hides `/sys` from
+mimalloc uses no THP whatever the build says; compare allocator settings
+outside it, with each setting named on both sides. The first arena reserves
+256 MiB instead of 1 GiB there (`MI_DEFAULT_ARENA_RESERVE`), because every run
+writes the bookkeeping of the whole arena. Such a difference shows only in
+runs of a few milliseconds; time those by turns, hundreds of times, on one
+core, and count minor faults.
 
 How the page cache holds a program's file decides what its start costs. A file
 just linked or copied lies there in small pieces, one read through in larger
