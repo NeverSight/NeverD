@@ -76,6 +76,13 @@ private:
   QHash<QByteArray, QByteArray> routes_;
 };
 
+void SoftwareUpdateTests::initTestCase() {
+  // Register the bundled fonts before measuring any dialog, as the workbench
+  // does. Otherwise the copy icon's first paint can change the font resolved
+  // for Sans Serif after the button has cached its size hint on Linux.
+  neverd::gui::Theme::instance();
+}
+
 void SoftwareUpdateTests::init() {
   QSettings settings;
   settings.remove(QLatin1String(neverd::gui::settings::AutoCheckUpdates));

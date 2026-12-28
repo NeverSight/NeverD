@@ -5,6 +5,7 @@
 class SoftwareUpdateTests : public QObject {
   Q_OBJECT
 private slots:
+  void initTestCase();
   void init();
   void developmentBuildsDoNotAutoCheckByDefault();
   void channelDefaultsToNightlyOnDevelopmentBuilds();
