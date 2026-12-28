@@ -9,8 +9,12 @@
 
 #include "Testing.h"
 #include "common/binary/Backend.h"
+#include "neverd-worker/Listing.h"
+
+#include "neverd/sdk/NeverDCAPISession.h"
 
 #include <filesystem>
+#include <memory>
 
 namespace neverd::binmcp::test {
 namespace {
@@ -65,6 +69,38 @@ MCP_TEST(FirstFunctionPageIncludesDiscoveredEntriesWithoutAnIdleStep) {
   require(References["status"] == "ok" && References["payload"]["complete"],
           References.dump());
   expectQuiescent(Session);
+}
+
+MCP_TEST(EntryProofDoesNotFreezeVirtualReferencesOrSurviveReindex) {
+  std::unique_ptr<void, decltype(&neverd_session_destroy)> Session(
+      neverd_session_create(), neverd_session_destroy);
+  require(Session && neverd_session_load(Session.get(), Input.string().c_str()),
+          "load the entry fixture");
+  worker::Listing View(Session.get());
+  const Json Request{{"direction", "from"}};
+  const auto Read = [&] { return View.references(0x401000, Request, true); };
+  const auto First = Read();
+  require(First.at("total") == 0 && Read() == First &&
+              View.cacheStats().at("entry_reference_scans") == 1,
+          "a repeated fall-through entry should need just one SDK scan");
+  // Only the instruction evidence is empty. A later rendering publishes
+  // references to both a declared method and its table slot.
+  const Json Call{{"from", "0x401000"},        {"to", "0x401006"},
+                  {"table", "0x402000"},       {"slot", "0x402010"},
+                  {"slot_offset", "0x10"},     {"symbol", "method"},
+                  {"receiver_type", "Device"}, {"resolution", "static_type"}};
+  View.setVirtualCalls(0x401000, Json::array({Call}));
+  const auto Page = View.references(
+      0x401000, {{"direction", "from"}, {"offset", 1}, {"limit", 1}}, true);
+  require(Page.at("total") == 2 && Page.at("items").size() == 1 &&
+              Page.at("items")[0].at("kind") == "vslot" &&
+              View.cacheStats().at("entry_reference_scans") == 1,
+          Page.dump());
+  View.reindex();
+  require(Read() == First && View.cacheStats().at("entry_reference_scans") == 2,
+          "a new inventory needs fresh evidence");
+  require(View.references(0x401000, Request) == First,
+          "the ordinary worker must agree without reusing the proof");
 }
 
 MCP_TEST(ToolPageDoesNotStripTheCachedResource) {

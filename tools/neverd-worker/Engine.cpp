@@ -9339,7 +9339,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (stringField(p, "source", "direct",
                     ::neverd::limits::worker::
                         kEngineExecuteImplXrefsSourceStringFieldMax) != "ir")
-      return listing().references(address, p);
+      return listing().references(address, p, cacheLimits_.reuseEntryScans);
     analyze();
     const auto arch = folded(ownedString(neverd_session_arch_name(session_)));
     if (arch == "evm" || arch == "sbf")

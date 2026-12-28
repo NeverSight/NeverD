@@ -243,6 +243,9 @@ struct Function {
   bool library = false, exported = false;
   /// An executable veneer forwarding to an import (ELF PLT entry, stub).
   bool thunk = false;
+  /// Only the entry instruction, not its embedded or virtual references.
+  /// Rebuilding the function inventory discards the proof with its entry.
+  bool entryWithoutRefs = false;
   /// For a part of a function's code apart from its body, a chunk, the
   /// entry of the function it belongs to.  A chunk has no name of its own.
   std::optional<std::uint64_t> chunkOf;
@@ -811,6 +814,7 @@ struct Listing::Impl {
   Listing::KeptFacts keptFacts;
   Listing::KeepFact keepFact;
   std::uint64_t functionNameGenerations = 0, nameBuilds = 0;
+  std::uint64_t entryReferenceScans = 0;
   /// What the last full build read that names and the user's items do not
   /// change: the string scan, and the import, import slot and export rows.
   std::vector<StringItem> scannedStrings;
@@ -2622,15 +2626,17 @@ struct Listing::Impl {
   /// fall-through, check both sources of the SDK's recovered disassembly:
   /// the instruction's own lift and the entry's reference scan. If either
   /// has evidence, keep the normal owner/CFG path to resolve it.
-  bool entryWithoutInstructionRefs(std::uint64_t address) {
+  bool entryWithoutInstructionRefs(std::uint64_t address, bool reuse) {
     if (!native || !disasmEx || !codeRefs || !functionDisasm ||
         discoveryFailed || decoded.contains(address))
       return false;
-    const auto *function = functionAtEntry(address);
+    auto *function = functionAtEntry(address);
     // A discovered entry can have no recorded body size. Only consume
     // the first complete instruction, bounded by the next entry or region.
     if (!function || function->thunk)
       return false;
+    if (reuse && function->entryWithoutRefs)
+      return true;
     const int r = regionIndex(address);
     if (r < 0 || !regions[r].exec || address >= regions[r].initializedEnd)
       return false;
@@ -2649,6 +2655,10 @@ struct Listing::Impl {
         size > regions[r].initializedEnd - address ||
         userItemOverlapping(address, size))
       return false;
+    // The SDK limit counts functions, not instructions. Avoid repeating
+    // this entire scan, but never memoize ambiguous or positive evidence.
+    if (reuse)
+      ++entryReferenceScans;
     const auto page = takeJson(codeRefs(session, address, 1));
     if (!page.is_object() || !page.contains("refs") ||
         !page.at("refs").is_array())
@@ -2656,6 +2666,7 @@ struct Listing::Impl {
     for (const auto &ref : page.at("refs"))
       if (jsonAddress(ref.at(0)) == address)
         return false;
+    function->entryWithoutRefs = reuse;
     return true;
   }
 
@@ -3002,6 +3013,8 @@ struct Listing::Impl {
     auto &function = functions[index];
     if (auto it = decoded.find(function.entry); it != decoded.end())
       return it->second;
+    // The recovered body can change boundaries and outlive decode eviction.
+    function.entryWithoutRefs = false;
     readPresentation(function);
     DecodedFunction body;
     body.entry = function.entry;
@@ -5898,7 +5911,12 @@ void Listing::configureCache(std::filesystem::path folder,
 bool Listing::cachePending() const { return impl_->cache.pending(); }
 void Listing::flushCacheOne() { impl_->cache.flushOne(); }
 void Listing::flushCache() { impl_->cache.flush(); }
-Json Listing::cacheStats() const { return impl_->cache.stats(); }
+Json Listing::cacheStats() const {
+  auto stats = impl_->cache.stats();
+  if (impl_->entryReferenceScans)
+    stats["entry_reference_scans"] = impl_->entryReferenceScans;
+  return stats;
+}
 
 std::uint64_t Listing::nameBuilds() const { return impl_->nameBuilds; }
 
@@ -6771,7 +6789,8 @@ Json Listing::uncachedOverview(const Json &payload) {
           {"generation", std::to_string(d.generation)}};
 }
 
-Json Listing::references(std::uint64_t address, const Json &payload) {
+Json Listing::references(std::uint64_t address, const Json &payload,
+                         bool reuseEntryScans) {
   auto &d = *impl_;
   const bool indexed = payload.value("source", "") == "index";
   if (indexed)
@@ -6863,7 +6882,7 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
         items.push_back(
             row(record->address + field.offset, field.target, RefKind::Offset));
       }
-    } else if (!d.entryWithoutInstructionRefs(address)) {
+    } else if (!d.entryWithoutInstructionRefs(address, reuseEntryScans)) {
       std::vector<std::pair<std::uint64_t, RefKind>> refs;
       if (auto item = d.itemAt(address);
           item && item->kind == ItemKind::Instruction) {

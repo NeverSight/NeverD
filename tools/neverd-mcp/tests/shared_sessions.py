@@ -198,6 +198,11 @@ def entry_references(server, directory):
         c.start()
         first = c.call("list_xrefs", address=ENTRY, direction="from")
         assert first["total"] == 0 and not first["rows"], first
+        assert c.call("list_xrefs", address=ENTRY, direction="from") == first
+        metadata = c.request("resources/read", uri="neverd://project/metadata")
+        raw = json.loads(metadata["contents"][0]["text"])
+        scans = raw["payload"]["browse_cache"].get("entry_reference_scans")
+        assert scans == 1, f"two entry reads must share one SDK scan: {scans}"
         second = c.call("list_xrefs", address="0x400079", direction="from")
         assert second["rows"][0][:2] == ["0x40007f", "call"], second
         # Decoding the body must leave the first answer unchanged.

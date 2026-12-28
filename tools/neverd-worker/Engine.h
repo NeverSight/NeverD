@@ -45,6 +45,8 @@ public:
     std::size_t namedViewBytes =
         ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes;
     bool archiveEvictedViews = true;
+    /// Immutable file sessions may retain negative instruction evidence.
+    bool reuseEntryScans = false;
   };
   Engine();
   explicit Engine(CacheLimits limits);
