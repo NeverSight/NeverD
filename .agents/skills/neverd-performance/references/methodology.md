@@ -605,6 +605,11 @@ time, and what removed it:
 - **Write to memory when comparing compute.** A tool that syncs its output
   waits 4 ms for the disk; that is its user's time and not its work. Report
   both.
+- **Link both states at several displacements before believing 0.2%.** The
+  interval of repeated runs does not cover where the linker put things. The
+  same two states of the source read +0.20% [+0.06, +0.39] as two programs
+  each, 32 bytes apart, and +0.12% [-0.06, +0.28] as five each, 1 to 20 KB
+  apart. An object of padding before all others makes the displacement.
 
 **What a start pays for.**
 
@@ -631,6 +636,18 @@ time, and what removed it:
   the allocator did not take those pages. Committing the allocator's arenas
   whole, in small pages, took 45 `mprotect` calls off a run of 2 ms; huge
   pages cost more to clear than they saved.
+- **A first run waits for every large page it touches.** Where the program is
+  not in memory and its file is mapped by pages of 2 MB, each one that holds
+  something the command runs is read whole, one after another. fc-cat needed
+  23 of them, 49 MB, and that run took 26 ms where a later one takes 4. The
+  linker places archives in the order they are named: naming the components
+  in the order of their use (`LINK_COMPONENTS` of `neverd`) left 19 and took
+  4 ms off, and later runs take as long as before. Reading ahead from threads
+  started in `main` and reading one large page at a time (`MADV_RANDOM`)
+  gained nothing that repeats. To count them, drop the file with
+  `posix_fadvise`, run once and ask `mincore`. Compare files written at the
+  same moment: here the other tool's first run took 10 ms just after its
+  program was written and 18 two days later.
 - **CPUID is no register read.** A leaf costs 0.1 to 1.3 µs. Ask once.
 - **An optional library that is not there costs a search.** oneTBB looked
   for a resource manager in every directory of the loader's path, 30 system
@@ -685,12 +702,17 @@ tool second, on an i9-13900H shared with other work:
 | libcrypto | 283 / 492 | | |
 | ntoskrnl | 856 / 1739 | | |
 
-On the smallest of these the other tool still needs 0.1 to 0.6 ms less when
-neither waits for a disk. System time is level there; the rest is user time
-for as many instructions over more code. 40 of the functions of fc-cat are
-stubs of imports, two instructions each, and each runs through every stage:
-two fifths of the run's misses for code and a sixth of its instructions. No
-single step of theirs stands out.
+All of these are of programs already in memory. Where neither tool waits for a
+disk the other one is still ahead on the smallest inputs: on one core on eight
+of the fourteen measured, by 0.1 to 0.6 ms, and at default threads on four, by
+0.2 to 0.9 ms. System time is level there; the rest is user time for as many
+instructions over more code. 40 of the functions of fc-cat are stubs of
+imports, two instructions each, and each runs through every stage: two fifths
+of the run's misses for code and a sixth of its instructions. No single step
+of theirs stands out. The first run after the program has left memory is
+slower than the other tool's on such inputs by 5 to 10 ms, for a program of
+82 MB against one of 6: functions placed by use one by one may close that, for
+a list of some 900 names to keep current.
 
 ## 6. Prove the fast path exact
 
