@@ -4457,6 +4457,45 @@ thumb_stub:
       << Image->LoadDiagnostics.front().Message;
 }
 
+TEST_F(ELFARM32ModeTest, AnUnwindIndexNamesTheFunctionsOfAFileWithoutSections) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM unwind fixture requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+  // Nothing calls the second function or holds its address, and the words
+  // behind it are none.
+  auto Image = loadStrippedLinkedAssembly("indexed", R"(
+.syntax unified
+.text
+.arm
+.globl _start
+.type _start,%function
+_start:
+  .fnstart
+  mov r0, #1
+  bx lr
+  .cantunwind
+  .fnend
+.size _start, .-_start
+.type alone,%function
+alone:
+  .fnstart
+  .save {r4, lr}
+  push {r4, lr}
+  mov r4, r0
+  pop {r4, pc}
+  .fnend
+.size alone, .-alone
+.word 0xffffffff
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_TRUE(Image->Sections.empty());
+  const auto Functions = Image->getFunctionSymbols();
+  ASSERT_EQ(Functions.size(), 2u);
+  EXPECT_EQ(Functions[0]->Addr, Image->Entry);
+  EXPECT_EQ(Functions[1]->Addr, Image->Entry + 8);
+}
+
 TEST_F(ELFARM32ModeTest, DecompilesCallsAcrossARMAndThumbRegions) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM interworking fixture requires cross-target clang";

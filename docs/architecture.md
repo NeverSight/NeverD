@@ -15445,9 +15445,14 @@ entry of a jump table. These starts are followed with the other inferred
 ones, and a conflict withdraws them all. Function discovery still verifies
 each before listing it.
 
-An `.ARM.exidx` record describes an unwind range. Adjacent callbacks may
-share it. A final `CANTUNWIND` at the exclusive end of a covered section
-can close the range without introducing a function in alignment padding.
+An `.ARM.exidx` record describes an unwind range. The index is the section
+of that type. In a file without section headers it is the table that the
+`PT_ARM_EXIDX` program header names, which the unwinder goes by, unless the
+loader knows another place for it. Adjacent callbacks may share a record. A
+final `CANTUNWIND` at the exclusive end of a covered section can close the
+range without introducing a function in alignment padding. A segment without
+sections does not show where its code ends, so there the last record of the
+index is no function if it is a `CANTUNWIND`.
 An indexed start paired with a fixed PC-relative address, a relocated
 virtual function pair backed by class RTTI, or a GOT word passed as
 `main` to a known startup routine can supply local mode evidence.

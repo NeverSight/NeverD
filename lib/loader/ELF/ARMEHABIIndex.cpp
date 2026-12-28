@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Locates the `.ARM.exidx` index sections of an image, reads the bytes each
-/// one is backed by, and answers the addressing questions the index itself
+/// Locates the `.ARM.exidx` index of an image, reads the bytes each table of
+/// it is backed by, and answers the addressing questions the index itself
 /// leaves open: how a `prel31` field resolves, and where the code covered by
 /// the last entry stops.
 ///
@@ -28,6 +28,20 @@ namespace neverd::arm_ehabi {
 namespace detail {
 namespace {
 
+/// The \p Size bytes at \p VA, as the image maps them.
+bool readMapped(const BinaryImage &Img, va_t VA, uint64_t Size,
+                TableSection &Out) {
+  if (VA == 0 || Size > std::numeric_limits<size_t>::max())
+    return false;
+  const uint8_t *Bytes = Img.readVA(VA, static_cast<size_t>(Size));
+  if (!Bytes)
+    return false;
+  Out.Data = Bytes;
+  Out.Size = static_cast<size_t>(Size);
+  Out.VA = VA;
+  return Out.Size >= kIndexEntrySize;
+}
+
 /// Bytes of \p Sec, preferring the section's own copy and falling back to the
 /// segment it was mapped into.  A section that survives only as a mapping
 /// still has to be readable: an image loaded from memory has no section bytes
@@ -42,15 +56,19 @@ bool readSection(const BinaryImage &Img, const Section &Sec,
     Out.VA = Sec.VA;
     return Out.Size >= kIndexEntrySize;
   }
-  if (Sec.VA == 0 || Sec.Size > std::numeric_limits<size_t>::max())
-    return false;
-  const uint8_t *Bytes = Img.readVA(Sec.VA, static_cast<size_t>(Sec.Size));
-  if (!Bytes)
-    return false;
-  Out.Data = Bytes;
-  Out.Size = static_cast<size_t>(Sec.Size);
-  Out.VA = Sec.VA;
-  return Out.Size >= kIndexEntrySize;
+  return readMapped(Img, Sec.VA, Sec.Size, Out);
+}
+
+/// Where the program headers of a linked image have its index, which is what
+/// the unwinder goes by. A file that lost its section headers still has them.
+ExceptionAddressRange indexInProgramHeaders(const BinaryImage &Img) {
+  if (Img.ELFMetadata)
+    for (const ELFProgramHeader &Header : Img.ELFMetadata->ProgramHeaders)
+      if (Header.Type == llvm::ELF::PT_ARM_EXIDX)
+        return ExceptionAddressRange::fromStartAndSize(Header.VirtualAddress,
+                                                       Header.MemorySize)
+            .value_or(ExceptionAddressRange());
+  return {};
 }
 
 /// A linker may finish the index with CANTUNWIND at the exclusive
@@ -81,7 +99,8 @@ va_t resolvePrel31(uint32_t Word, va_t FieldVA) {
       0xFFFFFFFFull);
 }
 
-std::vector<TableSection> findIndexSections(const BinaryImage &Img) {
+std::vector<TableSection> findIndexSections(const BinaryImage &Img,
+                                            ExceptionAddressRange Stated) {
   std::vector<TableSection> Result;
   for (const Section &Sec : Img.Sections) {
     llvm::StringRef Name(Sec.Name);
@@ -90,7 +109,15 @@ std::vector<TableSection> findIndexSections(const BinaryImage &Img) {
         !Name.starts_with(section_names::elf::ArmExIdxPrefix))
       continue;
     TableSection Table;
+    Table.HasSection = true;
     if (readSection(Img, Sec, Table))
+      Result.push_back(Table);
+  }
+  if (Result.empty()) {
+    if (!Stated.isValid())
+      Stated = indexInProgramHeaders(Img);
+    TableSection Table;
+    if (Stated.isValid() && readMapped(Img, Stated.Begin, Stated.size(), Table))
       Result.push_back(Table);
   }
   std::sort(
@@ -100,9 +127,10 @@ std::vector<TableSection> findIndexSections(const BinaryImage &Img) {
 }
 
 std::vector<IndexEntry> readIndexEntries(const BinaryImage &Img,
+                                         ExceptionAddressRange Stated,
                                          size_t &Unreadable) {
   std::vector<IndexEntry> Entries;
-  const auto Tables = findIndexSections(Img);
+  const auto Tables = findIndexSections(Img, Stated);
   for (const TableSection &Index : Tables) {
     const size_t Count = std::min<size_t>(Index.Size / kIndexEntrySize,
                                           kMaxIndexEntries - Entries.size());
@@ -129,13 +157,19 @@ std::vector<IndexEntry> readIndexEntries(const BinaryImage &Img,
       if (Entry.Word == kCantUnwind && !Entry.OddStart && I != 0 &&
           &Index == &Tables.back() && (I + 1) * kIndexEntrySize == Index.Size &&
           Unreadable == 0 && !Entries.empty() &&
-          endsCoveredSection(Img, Entries.back().FunctionVA,
-                             Entry.FunctionVA) &&
           std::is_sorted(Entries.begin(), Entries.end(),
                          [](const IndexEntry &A, const IndexEntry &B) {
                            return A.FunctionVA < B.FunctionVA;
-                         }))
-        break;
+                         })) {
+        if (endsCoveredSection(Img, Entries.back().FunctionVA,
+                               Entry.FunctionVA))
+          break;
+        const Segment *Code = Img.getSegmentFor(Entries.back().FunctionVA);
+        Entry.EndsIndex = Code &&
+                          (!Index.HasSection ||
+                           !Img.segmentHasReadableSectionMetadata(*Code)) &&
+                          Entries.back().FunctionVA < Entry.FunctionVA;
+      }
       Entries.push_back(Entry);
     }
     if (Entries.size() >= kMaxIndexEntries)
@@ -157,22 +191,28 @@ va_t executableEndFor(const BinaryImage &Img, va_t Address) {
   }
   if (End != 0)
     return End;
-  if (const Segment *Seg = Img.getSegmentFor(Address);
-      Seg && Seg->isExecutable())
-    return static_cast<va_t>(Seg->VA + Seg->Size);
-  return 0;
+  const Segment *Seg = Img.getSegmentFor(Address);
+  if (!Seg || !Seg->isExecutable())
+    return 0;
+  End = static_cast<va_t>(Seg->VA + Seg->Size);
+  if (!Img.segmentHasReadableSectionMetadata(*Seg))
+    for (const ARMCodeRegion &Region : Img.ARMCodeRegions)
+      if (Region.Kind == ARMCodeRegionKind::Data && Region.Start > Address)
+        return std::min(End, Region.Start);
+  return End;
 }
 
 } // namespace detail
 
-std::set<va_t> indexedFunctionStarts(const BinaryImage &Img) {
+std::set<va_t> indexedFunctionStarts(const BinaryImage &Img,
+                                     ExceptionAddressRange Index) {
   std::set<va_t> Starts;
   if (Img.Arch != Arch::ARM || Img.IsRelocatable)
     return Starts;
   size_t Unreadable = 0;
   for (const detail::IndexEntry &Entry :
-       detail::readIndexEntries(Img, Unreadable))
-    if (!Entry.OddStart)
+       detail::readIndexEntries(Img, Index, Unreadable))
+    if (!Entry.OddStart && !Entry.EndsIndex)
       Starts.insert(Entry.FunctionVA);
   return Starts;
 }

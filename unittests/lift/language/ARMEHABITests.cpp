@@ -142,6 +142,60 @@ TEST(ARMEHABI, ARealDescriptorAtTheTextBoundaryIsNotASentinel) {
             ExceptionEncoding::ARMEHABIInline);
 }
 
+/// \p Img without a section, its tables where the segments have them, and
+/// where the index is.
+ExceptionAddressRange withoutSections(BinaryImage &Img) {
+  const std::vector<uint8_t> Index = Img.Sections.back().Data;
+  Img.Sections.clear();
+  write(Img, kExIdxVA, Index);
+  return {kExIdxVA, kExIdxVA + Index.size()};
+}
+
+TEST(ARMEHABI, TheProgramHeadersStateTheIndexOfAFileWithoutSections) {
+  BinaryImage Img = makeARMImage();
+  IndexBuilder Index;
+  Index.cantUnwind(kTextVA);
+  Index.inlineCompact(kTextVA + 0x40, 0x80B0B0B0u);
+  Index.cantUnwind(kTextVA + 0x80);
+  Index.install(Img);
+  const ExceptionAddressRange At = withoutSections(Img);
+  // Nothing says where the index is.
+  Img.ELFMetadata.emplace();
+  EXPECT_TRUE(indexedFunctionStarts(Img).empty());
+  Img.ELFMetadata->ProgramHeaders.push_back({llvm::ELF::PT_ARM_EXIDX,
+                                             llvm::ELF::PF_R, 0, At.Begin,
+                                             At.size(), At.size(), 4});
+  // The entry that closes it is where the code before it ends, and says of
+  // no function that it starts there.
+  EXPECT_EQ(indexedFunctionStarts(Img),
+            (std::set<va_t>{kTextVA, kTextVA + 0x40}));
+  parseARMEHABIExceptions(Img);
+  EXPECT_EQ(Img.ExceptionMetadata.Functions.size(), 2u);
+  const ExceptionFunction *Last = frameAt(Img, kTextVA + 0x40);
+  ASSERT_NE(Last, nullptr);
+  EXPECT_EQ(Last->CodeRange.End, kTextVA + 0x80);
+}
+
+TEST(ARMEHABI, ARecordOfTheModulesOwnStatesTheIndex) {
+  BinaryImage Img = makeARMImage();
+  IndexBuilder Index;
+  Index.cantUnwind(kTextVA);
+  Index.inlineCompact(kTextVA + 0x40, 0x80B0B0B0u);
+  Index.install(Img);
+  const ExceptionAddressRange At = withoutSections(Img);
+  EXPECT_TRUE(indexedFunctionStarts(Img).empty());
+  EXPECT_EQ(indexedFunctionStarts(Img, At),
+            (std::set<va_t>{kTextVA, kTextVA + 0x40}));
+  // The last function ends where the image knows of data behind it, at the
+  // latest.
+  Img.ARMCodeRegions = {
+      {kTextVA + 0x60, kTextVA + 0x70, ARMCodeRegionKind::Data}};
+  parseARMEHABIExceptions(Img, At);
+  const ExceptionFunction *Last = frameAt(Img, kTextVA + 0x40);
+  ASSERT_NE(Last, nullptr);
+  EXPECT_EQ(Last->CodeRange.End, kTextVA + 0x60);
+}
+
 TEST(ARMEHABI, SeedsFunctionDiscoveryFromTheIndex) {
   BinaryImage Img = makeARMImage();
   IndexBuilder Index;

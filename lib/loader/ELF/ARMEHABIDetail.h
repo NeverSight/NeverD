@@ -73,6 +73,8 @@ struct TableSection {
   const uint8_t *Data = nullptr;
   size_t Size = 0;
   va_t VA = 0;
+  /// A section of the file has it, and not only what is mapped.
+  bool HasSection = false;
 };
 
 /// What an `.ARM.extab` entry declared, before its language data is read.
@@ -102,14 +104,19 @@ va_t resolvePrel31(uint32_t Word, va_t FieldVA);
 /// The section type is checked alongside the name because ARM gave the index a
 /// type of its own.  A name is a convention and an index under an unexpected
 /// one is still an index; the type is what the ABI reserved.
-std::vector<TableSection> findIndexSections(const BinaryImage &Img);
+///
+/// Without such a section the index is the table at \p Stated, or the one the
+/// program headers state.
+std::vector<TableSection> findIndexSections(const BinaryImage &Img,
+                                            ExceptionAddressRange Stated);
 
 /// Where the code an index covers stops.
 ///
 /// An index entry states only where its function begins; the next entry's
 /// function is where it ends.  The last entry has no next, so its extent is
 /// bounded by the executable section it starts in -- which is what the
-/// unwinder does too, having nothing else to go on.
+/// unwinder does too, having nothing else to go on.  Without sections that is
+/// the segment, up to the first bytes in it that the image knows as data.
 va_t executableEndFor(const BinaryImage &Img, va_t Address);
 
 /// Decode the EHABI unwind opcode stream in \p Bytes.
@@ -190,12 +197,19 @@ struct IndexEntry {
   /// The first word named an odd byte: a hand-written or rewritten index
   /// that kept the Thumb bit the linker clears.
   bool OddStart = false;
+  /// FunctionVA is where the function before it ends, and may be no function:
+  /// a linker closes the index with an entry for what lies behind the code it
+  /// covers.  Only the last entry says this, and only for a segment without
+  /// sections; a section shows whether there is code.
+  bool EndsIndex = false;
 };
 
 /// Every entry of the image's exception index sections, in section order, up
-/// to kMaxIndexEntries.  An entry whose first word sets the prel31 top bit is
-/// not an index entry; Unreadable counts them.
+/// to kMaxIndexEntries, or of the index at \p Stated without such a section.
+/// An entry whose first word sets the prel31 top bit is not an index entry;
+/// Unreadable counts them.
 std::vector<IndexEntry> readIndexEntries(const BinaryImage &Img,
+                                         ExceptionAddressRange Stated,
                                          size_t &Unreadable);
 } // namespace LLVM_LIBRARY_VISIBILITY_NAMESPACE detail
 } // namespace neverd::arm_ehabi
