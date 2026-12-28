@@ -702,7 +702,9 @@ public:
   struct ItaniumExit {
     const std::vector<HighStmt> &Statements;
     size_t Begin, End;
-    bool UseBreak;
+    // A successful call can skip a terminal cleanup. An unsuccessful
+    // call can leave a whole group of calls for their common cleanup.
+    enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
     bool Printed = false;
   };
   struct ItaniumInvoke {
@@ -744,7 +746,8 @@ public:
                   size_t End = static_cast<size_t>(-1), size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
-  bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent);
+  bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
+                           size_t &NextGroup);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
   /// \p FreshEntry starts from no proved flag. A handler did not run the

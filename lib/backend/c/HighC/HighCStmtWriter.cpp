@@ -2927,6 +2927,16 @@ bool HighCWriter::tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts,
   return true;
 }
 
+// A loop's header can name a label in the body. A jump there skips
+// at least the first condition test, unlike falling through to the loop.
+static bool loopHeaderInBody(const HighStmt &Loop) {
+  bool Found = false;
+  walkStmts(Loop.Body, [&](const HighStmt &Inner) {
+    Found |= Inner.Addr == Loop.LoopHeaderAddr;
+  });
+  return Found;
+}
+
 void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                              size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
@@ -2935,6 +2945,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
   const HighStmt *CheckedStore = nullptr;
   std::string CheckedFlag;
   va_t LastLabel = InvalidVA;
+  size_t NextItaniumGroup = 0;
   bool AfterNoReturn = false;
   auto SoleLiveGoto = [&](const std::vector<HighStmt> &Body) -> va_t {
     va_t Target = 0;
@@ -3369,18 +3380,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       DeferredFlagsProvedOne.clear();
     };
     EmitLabel(S.Addr);
-    // A loop's head no statement of its body begins at, as a landing pad the
-    // loop begins with, takes its label before the loop: a jump to it enters
-    // the loop there.
     if (S.Kind == StmtKind::While && S.LoopHeaderAddr != S.Addr &&
-        IsGotoTarget(S.LoopHeaderAddr)) {
-      bool Labelled = false;
-      walkStmts(S.Body, [&](const HighStmt &Inner) {
-        Labelled |= Inner.Addr == S.LoopHeaderAddr;
-      });
-      if (!Labelled)
-        EmitLabel(S.LoopHeaderAddr);
-    }
+        IsGotoTarget(S.LoopHeaderAddr) && !loopHeaderInBody(S))
+      EmitLabel(S.LoopHeaderAddr);
     if (SEHLandings.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);
     if (EmittedLabel && (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))) {
@@ -3538,7 +3540,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         !IsGotoTarget(Stmts[I + 1].Addr);
     const auto Before = Observe ? OS.tell() : 0;
     if (ItaniumInvokes.empty() || !CurrentFunc ||
-        &Stmts != &CurrentFunc->Body || !tryWriteItaniumExit(I, End, Indent))
+        &Stmts != &CurrentFunc->Body ||
+        !tryWriteItaniumExit(I, End, Indent, NextItaniumGroup))
       writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);
@@ -3698,7 +3701,9 @@ HighCWriter::fallthroughAddresses(const std::vector<HighStmt> &Stmts,
     const HighStmt &Next = Stmts[J];
     if (Next.Addr != 0 && Next.Addr != InvalidVA)
       Addresses.push_back(Next.Addr);
-    if (Next.Kind == StmtKind::While && Next.LoopHeaderAddr != 0)
+    if (Next.Kind == StmtKind::While && Next.LoopHeaderAddr &&
+        Next.LoopHeaderAddr != InvalidVA && Next.LoopHeaderAddr != Next.Addr &&
+        !loopHeaderInBody(Next))
       Addresses.push_back(Next.LoopHeaderAddr);
     if (stmtHiddenFromC(Next))
       continue;

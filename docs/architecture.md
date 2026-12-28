@@ -24416,6 +24416,11 @@ ending in a return or a non-returning call immediately before the pad can
 use the other arm. It can include a check whose failure stops execution
 without calling another bridge. If several protected calls share one pad,
 the existing try block can be a single-pass scope with early breaks.
+Consecutive bridges can also share a single-pass scope when the normal
+path ends before their common cleanup. If only the first bridge has a
+separate terminal cleanup, success skips it in a preceding scope. Neither
+case puts the cleanup inside a call record. Empty pad labels can name the
+same destination, but a label inside a loop is not its condition test.
 When a selector's other path ends in a return or a resume, that path
 can end first. The selected arm then returns on success and falls
 through to its own pad only on failure. If it ends in a non-returning
