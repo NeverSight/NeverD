@@ -5853,7 +5853,10 @@ with ordinary, Android-packed and RELR relocations on available CPU backends.
 It checks full object bytes, reserved padding, errno, overflow, aliasing,
 read-only tails, dynamic provider lifetimes, multiple consumers, token
 competition after wake, deadlock and failed resumption. Timed waits remain an
-explicit unsupported boundary.
+explicit unsupported boundary. CTest allows 390 seconds for the wake batch
+(three instruction quanta by four modes) and 150 seconds for the four pending
+wait outcomes. Both include 30 seconds for host setup and teardown; each guest
+keeps its own 30-second deadline and instruction limit.
 
 `AndroidRandom.*` compares 64-value sequences with answers produced by a
 separate Android 9 BSD implementation, including zero/high-bit seeds, aliases,
