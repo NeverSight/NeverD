@@ -1,5 +1,6 @@
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/low/CFGBuilder.h"
@@ -200,6 +201,32 @@ TEST(InternalNoReturn, RegisterPreservationReusesOnlyImageNames) {
     EXPECT_EQ(Prove(&Declared), Live);
     EXPECT_EQ(Callbacks, 0u);
   }
+}
+
+// Windows gives a leaf function no unwind record, so nothing states its end.
+// The start of the next function bounds the proof as well.  Without one, or
+// with one farther off than the proof may read, the callee stays unknown.
+TEST(InternalNoReturn, ALeafWithoutAStatedEndKeepsItsRegisters) {
+  constexpr va_t Leaf = Base + 0x10;
+  std::vector<uint8_t> Code(0x800, 0xcc);
+  Code[0] = 0xc3;
+  const uint8_t Body[] = {0xb8, 1, 0, 0, 0, 0xc3}; // mov eax, 1; ret
+  std::copy(std::begin(Body), std::end(Body), Code.begin() + (Leaf - Base));
+  auto Image = imageWith(Code, {{Base, "root"}, {Leaf, "leaf"}});
+  Image.Format = BinaryFormat::COFF;
+  const auto Kept = [&](std::set<va_t> Entries) {
+    CFGBuilder Builder;
+    Builder.setKnownFuncEntries(&Entries);
+    return detail::NoReturnProofTestAccess::preserved(Builder, Image, Base,
+                                                      Leaf);
+  };
+  const auto Near = Kept({Base, Leaf, Leaf + 0x10});
+  ASSERT_TRUE(Near);
+  EXPECT_FALSE(*Near & (1u << (x86reg::RAX / 8)));
+  EXPECT_TRUE(*Near & (1u << (x86reg::R8 / 8)));
+  EXPECT_FALSE(Kept({Base, Leaf}));
+  EXPECT_FALSE(
+      Kept({Base, Leaf, Leaf + limits::kMaxCFGCallRegisterProofBytes + 1}));
 }
 
 TEST(InternalNoReturn, TerminationDoesNotDemandUnusedFloatingReturns) {
