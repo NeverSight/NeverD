@@ -75,10 +75,31 @@ The readers refuse the following, with a message:
 - A table with an initializer.
 - An extended constant that multiplies a global, combines two globals or
   subtracts a global.
-- Function bodies that use SIMD, atomics, exception handling, tail calls,
-  typed function references, reference or table instructions.
+- Function bodies that use unlisted SIMD, atomic or exception instructions,
+  tail calls, typed function references, reference or table instructions.
 
 ## How the C reads
+
+### SIMD subset
+
+Vector parameters, locals and block values use four i32 words in low-to-high
+order. Both direct and indirect calls pass those words in order. Indirect
+calls still check the original WebAssembly type. Vector results and globals
+are unsupported.
+
+The reader and lowering handle v128 constants, loads, stores, load32_zero,
+load64_zero, load32_lane, store32_lane, store64_lane, bitwise AND, OR, XOR,
+bitselect and i8x16.shuffle. Both i32x4 and f32x4 support splat, extract and
+replace lane, addition, subtraction and multiplication. Integer lanes also
+support equality and shifts. Floating lanes also support division, absolute
+value and signed and unsigned conversion from i32x4.
+
+Vector memory operations require unshared wasm32 memory 0. A bounds check
+covers the full access before writing. Zero-extending loads check only the
+four or eight bytes read. Alignment is a hint. Other SIMD instructions
+produce a diagnostic.
+
+### Function names
 
 Functions take the names the module gives them, in this order:
 
@@ -175,7 +196,7 @@ reason:
 - These are not lowered yet: functions with more than one result,
   `memory.init` and `data.drop`,
   accesses to a memory other than memory 0 or to a 64-bit memory, and v128
-  or reference values in locals, globals and block types.
+  results or globals, and reference values in locals, globals and block types.
 - The C reads and writes linear memory, `memmove` and `memset` included,
   without WebAssembly's bounds check. An access that would trap in the
   module is undefined in the C.

@@ -88,6 +88,116 @@ TEST(WasmCode, ReadsHeightsBlocksAndBranchTargets) {
   EXPECT_EQ(I[6].Constant, 7u);
 }
 
+TEST(WasmCode, ShuffleLanesAndShiftTypes) {
+  const Bytes V = Bytes{0x20, 0, 0xFD, 0x11};
+  const Bytes Mask{0xFD, 0x0D, 31, 1,  2,  3,  4,  5,  6,
+                   7,    8,    9,  10, 11, 12, 13, 14, 15};
+  const Bytes Extract{0xFD, 0x1B, 3, End};
+  auto Code =
+      read(withCode(V + V + Mask + Bytes{0x41, 32, 0xFD, 0xAB, 1} + Extract));
+  ASSERT_TRUE(bool(Code));
+  EXPECT_EQ(Code->Instructions[5].vectorWord(0), 0x0302011Fu);
+  EXPECT_EQ(Code->Instructions[5].vectorWord(3), 0x0F0E0D0Cu);
+  EXPECT_EQ(Code->Instructions[7].Code, 0xFDABu);
+  EXPECT_EQ(Code->Instructions[8].Operand, ValueType::I32);
+  Bytes Invalid = Mask;
+  Invalid.back() = 32;
+  EXPECT_FALSE(failure(withCode(V + V + Invalid + Extract)).empty());
+  EXPECT_FALSE(failure(withCode(V + Mask + Extract)).empty());
+  EXPECT_FALSE(
+      failure(withCode(V + V + Bytes{0xFD, 0xAB, 1} + Extract)).empty());
+  EXPECT_FALSE(failure(withCode(V + Bytes{0xFD, 0x1F, 1, End})).empty());
+  EXPECT_FALSE(failure(withCode(V + Bytes{0xFD, 0x1B, 4, End})).empty());
+  EXPECT_FALSE(failure(withCode(V + V + Bytes{0xFD, 0x52} + Extract)).empty());
+}
+
+TEST(WasmCode, VectorStoreLaneChecksRangeAndAddress) {
+  const Bytes V{0x20, 0, 0xFD, 0x11};
+  const Bytes A{0x20, 1}, Tail{0x20, 0, End};
+  auto Code = read(withCode(A + V + Bytes{0xFD, 0x5B, 3, 17, 1} + Tail));
+  ASSERT_TRUE(bool(Code));
+  EXPECT_EQ(Code->Instructions[4].Lane, 1);
+  EXPECT_EQ(Code->Instructions[4].Constant, 17u);
+  EXPECT_EQ(Code->Instructions[5].Height, 0u);
+  for (Bytes Bad : {Bytes{0xFD, 0x5B, 4, 0, 0}, Bytes{0xFD, 0x5B, 3, 0, 2},
+                    Bytes{0xFD, 0x5A, 3, 0, 0}, Bytes{0xFD, 0x5A, 2, 0, 4}})
+    EXPECT_FALSE(failure(withCode(A + V + Bad + Tail)).empty());
+  EXPECT_FALSE(
+      failure(withCode(V + A + Bytes{0xFD, 0x5B, 3, 0, 0} + Tail)).empty());
+}
+
+TEST(WasmCode, VectorLaneTypesAndWidth) {
+  const Bytes Get{0x20, 0};
+  const Bytes Splat = Get + Bytes{0xFD, 0x11};
+  const Bytes Replace = Get + Bytes{0xFD, 0x1C, 1};
+  const Bytes Load{0xFD, 0x56, 2, 16, 3};
+  const Bytes Tail{0x1A, 0x20, 1, End};
+  auto Code = read(withCode(Get + Splat + Replace + Load + Tail));
+  ASSERT_TRUE(bool(Code)) << llvm::toString(Code.takeError());
+  const auto &I = Code->Instructions;
+  ASSERT_EQ(I.size(), 10u);
+  EXPECT_EQ(I[3].Operand, ValueType::V128);
+  EXPECT_EQ(I[5].Lane, 1u);
+  EXPECT_EQ(I[6].Height, 2u);
+  EXPECT_EQ(I[6].Lane, 3u);
+  EXPECT_EQ(I[6].Align, 2u);
+  EXPECT_EQ(I[6].Constant, 16u);
+  EXPECT_EQ(I[7].Height, 1u);
+  EXPECT_FALSE(failure(withCode(Splat + Load + Tail)).empty());
+  EXPECT_FALSE(failure(withCode(Get + Get + Load + Tail)).empty());
+  EXPECT_FALSE(failure(withCode(Splat + Splat + Replace + Tail)).empty());
+  for (Bytes Bad : {Bytes{0xFD, 0x56, 3, 0, 1}, Bytes{0xFD, 0x56, 0, 0, 4},
+                    Bytes{0xFD, 0x56, 0, 0}})
+    EXPECT_FALSE(failure(withCode(Get + Splat + Bad + Tail)).empty());
+}
+
+TEST(WasmCode, VectorZeroLoadsUseOnlyTheSourceWidth) {
+  const Bytes Get{0x20, 0}, Extract{0xFD, 0x1B, 3, End};
+  for (uint8_t Op : {0x5C, 0x5D}) {
+    const uint8_t Align = Op == 0x5C ? 2 : 3;
+    auto Code = read(withCode(Get + Bytes{0xFD, Op, Align, 0x83, 1} + Extract));
+    ASSERT_TRUE(bool(Code)) << llvm::toString(Code.takeError());
+    const auto &I = Code->Instructions;
+    ASSERT_EQ(I.size(), 5u);
+    EXPECT_EQ(I[2].Operand, ValueType::V128);
+    EXPECT_EQ(I[2].Height, 1u);
+    EXPECT_EQ(I[2].Constant, 131u);
+    EXPECT_EQ(I[2].AccessBytes, 1u << Align);
+    EXPECT_EQ(I[2].Size, 5u);
+    EXPECT_EQ(I[3].Height, 1u);
+    EXPECT_EQ(I[3].Lane, 3u);
+    EXPECT_FALSE(failure(withCode(Get + Bytes{0xFD, Op, uint8_t(Align + 1), 0} +
+                                  Extract))
+                     .empty());
+    EXPECT_FALSE(failure(withCode({0x20, 0, 0xFD, Op, 0, 0x80})).empty());
+    EXPECT_FALSE(
+        failure(withCode(Bytes{0x42, 0, 0xFD, Op, 0, 0} + Extract)).empty());
+    EXPECT_FALSE(failure(withCode(Bytes{0xFD, Op, 0, 0} + Extract)).empty());
+  }
+}
+
+TEST(WasmCode, VectorConstantsAndMemoryTransport) {
+  const Bytes V{0xFD, 0x0C, 0, 1,  2,  3,  4,  5,  6,
+                7,    8,    9, 10, 11, 12, 13, 14, 15};
+  const Bytes Store{0xFD, 0x0B, 4, 23};
+  const Bytes Get{0x20, 0};
+  auto Code = read(withCode(Get + V + Store + Get + Get + Bytes{0xFD, 0, 0, 1} +
+                            Store + Get + Bytes{End}));
+  ASSERT_TRUE(bool(Code)) << llvm::toString(Code.takeError());
+  const auto &I = Code->Instructions;
+  ASSERT_EQ(I.size(), 10u);
+  EXPECT_EQ(I[2].Constant, 0x0706050403020100ULL);
+  EXPECT_EQ(I[2].ConstantHigh, 0x0F0E0D0C0B0A0908ULL);
+  EXPECT_EQ(I[2].Size, 18u);
+  EXPECT_EQ(I[3].Height, 2u);
+  EXPECT_EQ(I[3].Align, 4u);
+  EXPECT_EQ(I[6].Operand, ValueType::V128);
+  EXPECT_EQ(I[6].Constant, 1u);
+  EXPECT_EQ(I[7].Height, 2u);
+  EXPECT_FALSE(failure(withCode(Get + Get + Store + Get + Bytes{End})).empty());
+  EXPECT_FALSE(failure(withCode({0xFD, 0x0C, End})).empty());
+}
+
 TEST(WasmCode, ATypeIndexBlockTakesAndLeavesItsValues) {
   // block (type 1: i32 -> i32 i32) takes local 0 and leaves it and local 1,
   // which i32.add sums: the index starts at the block type's first byte.
@@ -147,8 +257,8 @@ TEST(WasmCode, IllTypedAndUnreadCodeFailClearly) {
   // A branch to a label that is not open.
   EXPECT_NE(failure(withCode({0x0C, 0x05, End})).find("label 5"),
             std::string::npos);
-  // SIMD, an atomic and a tail call are of proposals the reader does not read.
-  EXPECT_NE(failure(withCode({0xFD, 0x0C, End})).find("SIMD"),
+  // i8x16.add, atomic.notify and tail calls remain unsupported.
+  EXPECT_NE(failure(withCode({0xFD, 0x6E, End})).find("SIMD"),
             std::string::npos);
   EXPECT_NE(failure(withCode({0xFE, 0x00, End})).find("threads"),
             std::string::npos);
