@@ -5609,10 +5609,15 @@ private:
         QVERIFY(!find("queuedInputs"));
         send("只保留三条。", Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(find("steerQueuedInput-0"));
+        // ListView can create the first delegate while the queue is still
+        // 0 x 0. Track the rendered button across the subsequent draft edit,
+        // not a provisional delegate from before the first layout.
+        QVERIFY(waitForFrame(*window));
+        const auto *queue = find("queuedInputs");
+        QVERIFY(queue && !queue->boundingRect().isEmpty());
         QPointer<QQuickItem> button = find("steerQueuedInput-0");
+        QVERIFY(button && !button->boundingRect().isEmpty());
         editor->setProperty("text", "用简短的句子。");
-        // A delegate exists before the new row is laid out. Click the
-        // rendered position both when the queue appears and when it folds.
         QVERIFY(waitForFrame(*window));
         QVERIFY(button && button == find("steerQueuedInput-0"));
         QTest::mouseClick(
