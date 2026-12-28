@@ -105,6 +105,8 @@ public:
   void refreshEditedUsage(const QJsonObject &saved);
   // The project root is supplied by the runtime, never by saved history.
   QString ProjectDirectory;
+  QJsonArray InputImages;
+  QJsonObject currentUserMessage() const;
   bool prepareReport(const QString &reportId, const QByteArray &bytes,
                      QString &error);
   // The workspace owns approval decisions. Session files contain only a

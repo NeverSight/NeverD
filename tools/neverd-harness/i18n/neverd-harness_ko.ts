@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>요약 모델에 전송됨: %1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>이미지 약 %1 토큰</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1580,6 +1584,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>Enter 키로 보내기 · Shift+Enter 키로 줄 바꿈</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>이미지를 지원하는 모델을 선택하거나 이미지를 제거하세요.</translation>
     </message>
 </context>
 <context>
@@ -2139,6 +2147,10 @@ Analysis revision %3 · %4</source>
         <source>Pause queue</source>
         <translation>대기열 일시 중지</translation>
     </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>이미지 (%1)</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2509,6 +2521,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Edit system prompt…</source>
         <translation>시스템 프롬프트 편집…</translation>
+    </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>여기에 이미지를 놓아 대화에 추가</translation>
     </message>
 </context>
 <context>
@@ -2904,6 +2920,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>끄기</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>자동 (모델 기능에 따라)</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>비활성화</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>활성화</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>이미지 입력</translation>
     </message>
 </context>
 <context>
@@ -3302,6 +3334,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>이어받은 문맥을 바탕으로 질문하세요.</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>이미지를 지원하는 모델을 선택하거나 이미지를 제거하세요.</translation>
     </message>
 </context>
 <context>
@@ -4097,6 +4133,18 @@ Notes, scripts and reports appear here.</source>
         <source>Use at most %1 characters for this search.</source>
         <translation>검색어를 %1자 이내로 입력하세요.</translation>
     </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>메시지당 이미지를 최대 %1개까지 첨부할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>다음 턴의 대기열에 이미지를 추가하세요.</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>대화가 변경되었습니다. 이미지를 다시 첨부하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4805,6 +4853,10 @@ Notes, scripts and reports appear here.</source>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>모델 구성의 개수와 한도는 유효한 정수여야 합니다.</translation>
     </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>잘못된 이미지 입력 설정입니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectDocument</name>
@@ -5131,6 +5183,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>새 채팅</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>다음 턴의 대기열에 이미지를 추가하세요.</translation>
     </message>
 </context>
 <context>
@@ -6546,6 +6602,10 @@ Notes, scripts and reports appear here.</source>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>수집한 컨텍스트 참조가 변경되거나 삭제된 분석 객체를 가리킵니다.</translation>
     </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>유효하지 않은 첨부 이미지입니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::GoalState</name>
@@ -7628,6 +7688,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>최신 상태입니다.</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>컨텍스트 추가…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>이미지 추가</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>이미지 또는 컨텍스트 추가</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>이미지 추가…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>이미지 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>첨부 이미지가 없거나 변경되었습니다. 제거하고 다시 첨부하세요.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>메시지당 이미지를 최대 %1개까지 첨부할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>프로젝트에 이미지를 저장하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>유효하지 않은 PNG 이미지입니다.</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>이미지 크기가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>저장된 이미지 참조가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>이미지가 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>이 모델은 이미지 입력을 지원하지 않습니다. 모델을 변경하거나 이미지를 제거하세요.</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>이미지가 너무 많습니다. 컨텍스트를 압축하거나 새 대화를 시작하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>다시 첨부</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>맞춤</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>이미지 제거</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>사용 불가</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>이미지 보기</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>로컬 PNG, JPEG, WebP, GIF 또는 BMP 이미지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>스크린샷</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>이미지를 읽을 수 없거나 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>이미지를 인코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>지원되지 않거나 움직이거나 너무 큰 이미지: %1</translation>
     </message>
 </context>
 </TS>

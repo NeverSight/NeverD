@@ -190,6 +190,7 @@ ModelProfile HarnessController::chatModel(bool side) const {
 QVariantMap HarnessController::sessionModelView(const SessionKey &session,
                                                 bool side) const {
   auto state = view(Profile, SessionModels.value(session));
+  state["supportsImages"] = effectiveModel(session).allowsImages();
   state["projectId"] = session.ProjectId;
   state["sessionId"] = session.Id;
   state["side"] = side;

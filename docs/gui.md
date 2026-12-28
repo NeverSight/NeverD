@@ -1334,6 +1334,8 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 With the optional [Harness plugin](../tools/neverd-harness/README.md#chat-in-neverd-gui),
 click **Ask Agent** at the bottom right to open NeverD Harness.
 **Ctrl+Alt+I** (**⌘⌥I** on macOS) opens the chat or returns focus to it.
+Paste a screenshot into the prompt, drop image files on the composer or use
+**Add images…**. Select a thumbnail to preview it before sending.
 While chat has focus,
 **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists shortcuts,
 **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft

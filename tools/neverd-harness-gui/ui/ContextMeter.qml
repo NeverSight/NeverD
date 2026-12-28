@@ -187,6 +187,10 @@ ToolButton {
                         color: Theme.quiet; font.pointSize: Theme.smallPointSize
                     }
                     Detail {
+                        visible: !!meter.usage.imageTokenEstimate
+                        text: qsTr("Images · About %1 tokens").arg(meter.number(meter.usage.imageTokenEstimate || 0))
+                    }
+                    Detail {
                         objectName: "sessionTotals"
                         readonly property var totals: meter.usage.sessionTotals
                         visible: !!totals

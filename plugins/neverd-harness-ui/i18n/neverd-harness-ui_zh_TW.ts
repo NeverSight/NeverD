@@ -1239,4 +1239,68 @@
         <translation>在預覽中尋找</translation>
     </message>
 </context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>加入圖片…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>圖片 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>每則訊息最多可加入 %1 張圖片。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>再次加入</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>符合視窗</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>移除圖片</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>無法使用</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>檢視圖片</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>請選擇本機的 PNG、JPEG、WebP、GIF 或 BMP 圖片。</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>螢幕截圖</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>無法讀取圖片或圖片過大。</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>無法編碼圖片。</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>不支援此格式、動圖或過大圖片：%1</translation>
+    </message>
+</context>
 </TS>

@@ -11,6 +11,7 @@
 #include "Config.h"
 #include "ConversationTitle.h"
 #include "project/EvidenceStore.h"
+#include "project/ImageStore.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -272,7 +273,15 @@ bool SideChat::compact(const ModelProfile &profile, const QString &key,
 bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
                     QJsonArray sharedMemory, QString &error,
                     const QString &mode) {
-  if (draft().trimmed().isEmpty() || (mode != "queue" && mode != "steer") ||
+  const auto context = Conversation["context"].toArray();
+  const bool hasImages = !images::references(context).isEmpty();
+  if (hasImages && mode == "steer" && running()) {
+    error = tr("Queue images for the next turn.");
+    return false;
+  }
+  if (!images::ready(ProjectValue, profile, context, error) ||
+      (draft().trimmed().isEmpty() && !hasImages) ||
+      (mode != "queue" && mode != "steer") ||
       (mode == "steer" && running() && !Runtime.canSteer()))
     return false;
   auto input = ConversationInput::capture(draft(), {},
@@ -325,7 +334,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     return false;
   const auto input =
       ConversationInput::fromJson(pending.first().toObject(), error);
-  if (!input ||
+  if (!input || !images::ready(ProjectValue, profile, input->Context, error) ||
       !EvidenceStore::validateBindings(ProjectValue, input->Context, error))
     return false;
   const auto prompt = input->prompt();
@@ -359,6 +368,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   ResearchRunOptions options;
   options.Access = input->TextRecovery ? ToolAccess::ChatOnly : Access;
   options.UserPrompt = input->Text;
+  options.Images = images::references(input->Context);
   options.Instructions = Instructions;
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
@@ -438,12 +448,14 @@ void SideChat::discardQueuedInput(const QString &id) {
   auto pending = Conversation["pendingInputs"].toArray();
   for (qsizetype i = 0; i < pending.size(); ++i)
     if (pending[i].toObject()["id"] == id) {
-      pending.removeAt(i);
+      const auto removed = pending.takeAt(i).toObject();
       Conversation["pendingInputs"] = pending;
       Dirty = true;
       QString error;
       if (!flush(error))
         emit operationError(error);
+      else if (!images::references(removed["context"].toArray()).isEmpty())
+        images::collectUnused(ProjectValue);
       emit draftChanged();
       return;
     }
@@ -467,6 +479,8 @@ void SideChat::updateAnswer(const QString &text, const QString &status,
   }
   Conversation["messages"] = messages;
   Dirty = true;
+  if (status == "failed" && images::restoreFailedInput(Conversation, MessageId))
+    emit draftChanged();
   if (firstChunk)
     emit messagesChanged();
   else if (!StreamTimer.isActive())

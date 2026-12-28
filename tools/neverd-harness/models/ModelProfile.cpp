@@ -145,6 +145,15 @@ QUrl ModelProfile::modelsEndpoint() const {
 
 QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   QJsonObject result;
+  if (entry["supports_images"].isBool())
+    result["supports_images"] = entry["supports_images"];
+  else {
+    auto inputs = entry["input_modalities"].toArray();
+    if (inputs.isEmpty())
+      inputs = entry["architecture"].toObject()["input_modalities"].toArray();
+    if (!inputs.isEmpty())
+      result["supports_images"] = inputs.contains("image");
+  }
   // A gateway may publish a private alias for a DeepSeek model. Use the
   // declared owner for queue recognition only, not for wire defaults.
   if (entry["owned_by"].toString().compare("deepseek", Qt::CaseInsensitive) ==
@@ -482,6 +491,13 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
   return true;
 }
 
+bool ModelProfile::allowsImages() const {
+  if (ImageInput != "auto")
+    return ImageInput == "enabled";
+  // A private gateway can provide vision under an arbitrary model alias.
+  return Capabilities["supports_images"].toBool(!officialDeepSeek());
+}
+
 QJsonObject ModelProfile::toJson() const {
   QJsonObject result{{"protocol", protocolName()},
                      {"url", BaseUrl},
@@ -505,6 +521,8 @@ QJsonObject ModelProfile::toJson() const {
   }
   if (!Capabilities.isEmpty())
     result["capabilities"] = Capabilities;
+  if (ImageInput != "auto")
+    result["imageInput"] = ImageInput;
   return result;
 }
 
@@ -537,6 +555,14 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
                   .arg(QLatin1String(key));
       return std::nullopt;
     }
+  if (value.contains("imageInput")) {
+    result.ImageInput = value["imageInput"].toString();
+    if (result.ImageInput != "auto" && result.ImageInput != "enabled" &&
+        result.ImageInput != "disabled") {
+      error = Text::tr("Invalid image input setting.");
+      return std::nullopt;
+    }
+  }
   result.FollowModelContext = value["followModelContext"].toBool();
   result.AdvisorModel = value.value("advisorModel").toString().trimmed();
   result.AutomaticAdvisor = !result.AdvisorModel.isEmpty() &&

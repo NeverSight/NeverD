@@ -8,6 +8,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Config.h"
+#include "app/ComposerImages.h"
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
 #include "app/ProjectGit.h"
@@ -3799,6 +3800,11 @@ ChatComposer {
   void reviewUnsavedFiles() { checkMainWindow(WindowCheck::UnsavedFiles); }
   void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
   void dropAnalysisObjects() { checkMainWindow(WindowCheck::ObjectDrop); }
+  void pasteAndDropImages() {
+    if (QGuiApplication::platformName() != "offscreen")
+      QSKIP("Do not replace the desktop clipboard");
+    checkMainWindow(WindowCheck::Images);
+  }
   void archivedChatConfirmationStaysAboveSettings() {
     checkMainWindow(WindowCheck::ArchivedChat);
   }
@@ -3857,6 +3863,7 @@ private:
     Files,
     Paths,
     ObjectDrop,
+    Images,
     ArchivedChat,
     RemoveLocation,
     Editor,
@@ -5476,6 +5483,8 @@ private:
     auto *context = engine.rootContext();
     context->setContextProperty("appearance", &appearance);
     context->setContextProperty("controller", &workspace);
+    neverd::harness::ComposerImages images(workspace);
+    context->setContextProperty("imageInput", &images);
     context->setContextProperty(
         "windowFrame", QVariantMap{{"shadowMargin", 0}, {"maximized", false}});
     context->setContextProperty("startupError", QString{});
@@ -7152,6 +7161,67 @@ private:
       checkHeading("list_remove", "IconList");
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!visibleItem(rootItem, "removeLocation"));
+      return;
+    }
+    if (check == WindowCheck::Images) {
+      auto *main = visibleItem(window->contentItem(), "requestComposer");
+      auto *side = visibleItem(window->contentItem(), "sideChatComposer");
+      QVERIFY(main && side);
+      QImage image(64, 32, QImage::Format_ARGB32);
+      image.fill(Qt::red);
+      QGuiApplication::clipboard()->setImage(image);
+      const auto paste = [&](QQuickItem *editor) {
+        editor->forceActiveFocus();
+        QTest::keySequence(window, QKeySequence::Paste);
+      };
+      paste(main);
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      QVERIFY(workspace.draft().isEmpty());
+      QTRY_VERIFY(main->property("canSubmit").toBool());
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      const auto clickImageControl = [&](const char *name) {
+        QTRY_VERIFY(find(name) && find(name)->isEnabled());
+        auto *control = find(name);
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            control->mapToScene(control->boundingRect().center()).toPoint());
+      };
+      clickImageControl("imagePreview:0");
+      QTRY_VERIFY(find("imageViewer"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("imageViewer"));
+      clickImageControl("removeImage:0");
+      QTRY_VERIFY(workspace.draftContext().isEmpty());
+      paste(main);
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      paste(side);
+      QTRY_COMPARE(workspace.sideChat()->draftContext().size(), 1);
+      QVERIFY(side->property("canSubmit").toBool());
+      QCOMPARE(workspace.draftContext().size(), 1);
+      workspace.removeContext(0);
+      QTRY_VERIFY(!main->property("canSubmit").toBool());
+      const auto file = directory.filePath("second.png");
+      image.fill(Qt::blue);
+      QVERIFY(image.save(file));
+      const auto at = main->mapToScene(main->boundingRect().center()).toPoint();
+      QMimeData mime;
+      mime.setUrls({QUrl::fromLocalFile(file)});
+      QDragEnterEvent enter(QPointF(at), Qt::CopyAction, &mime, Qt::LeftButton,
+                            {});
+      QCoreApplication::sendEvent(window, &enter);
+      QVERIFY(enter.isAccepted());
+      QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, {});
+      QCoreApplication::sendEvent(window, &drop);
+      QVERIFY(drop.isAccepted());
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      QVERIFY(workspace.activeProject()["objects"].toList().isEmpty());
+      QVERIFY(workspace.draftContext().first() !=
+              workspace.sideChat()->draftContext().first());
+      QGuiApplication::clipboard()->setText("plain");
+      paste(main);
+      QTRY_COMPARE(workspace.draft(), QString("plain"));
       return;
     }
     if (check == WindowCheck::ObjectDrop)

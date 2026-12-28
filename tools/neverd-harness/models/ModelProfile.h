@@ -38,6 +38,8 @@ struct ModelProfile {
   // Model-scoped, advisory values. The user's output allowance is preserved
   // even when a provider advertises a smaller per-response ceiling.
   QJsonObject Capabilities;
+  QString ImageInput = "auto";
+  bool allowsImages() const;
   static QJsonObject capabilities(const QJsonObject &entry);
   // Local history and queue policies include gateway aliases. Only
   // deepSeekChat() selects DeepSeek-specific Chat request fields.

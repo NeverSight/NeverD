@@ -495,9 +495,10 @@ The desktop and CLI share the catalogs in `i18n/`. From the repository root,
 run `python3 scripts/check_harness_i18n.py --check-sources` with Qt's
 `lupdate` on PATH to compare all locales with the source strings.
 
-The Harness keeps the workbench's colors and fonts, window frame and
-window controls. It uses the same canvas as the editor, the same background
-on both sidebars, and a neutral field for typing. The active field gets
+Harness keeps the workbench's fonts, window frame and window controls.
+In dark mode the project sidebar is slightly darker than the conversation.
+The input uses a neutral fill and the caret blinks at the system rate even
+when the prompt is empty. The active field gets
 a lighter fill, not a stripe or a bright outline. Both high contrast
 themes keep a full focus outline. Links, file icons and status marks
 carry the accents.
@@ -525,6 +526,32 @@ For a question, this also reveals its actions. The input grows from two
 lines to eight and groups the current scope and model beside the send button.
 In either input, drag to select part of the draft and press **Ctrl+C**
 (**⌘C** on macOS) to copy just that text.
+
+**Images in a conversation.** In the standalone desktop app, paste a
+screenshot with **Ctrl+V** (**⌘V** on macOS), drop local images on the main
+or side composer, or use **+ → Add images**. A file drop outside the
+composer keeps the existing analysis-object import behavior. Review the
+thumbnails before sending. Select a thumbnail to zoom and pan, use **×**
+to remove it, or choose **Attach again** from an earlier message. You can
+send images alone. During an active run they queue for the next turn.
+
+The desktop reader accepts static PNG, JPEG, WebP, GIF and BMP images with
+the corresponding Qt image plugins. Each input file may be up to 32 MiB
+and 40 million pixels. The app applies orientation and makes a PNG copy
+without the source path or camera metadata, resizing as needed to at most
+4096 pixels on either axis and 4 MiB per image. Each message accepts up
+to eight distinct images. Keep the original if you need its exact bytes.
+
+Under model settings, **Image input** can follow the model's advertised
+capabilities, be enabled for a custom endpoint or be disabled. Auto allows
+an unknown endpoint to try the request. A rejection keeps the images in
+the project, and a failed turn restores the draft if no new input replaced
+it. Only send screenshots you intend the selected model provider to see.
+The provider receives image blocks with the text. Recent complete turns
+share a replay allowance of eight images with the latest input taking
+priority. Older turns keep a text reference when their image bytes are
+omitted. The context meter's image count is an estimate in tokens.
+
 The copy button above a code block copies only that block. The message's
 copy button preserves the original Markdown. Inline code and recognized code
 fences use the current theme's code colors. Headings sit closer to the text
@@ -1250,6 +1277,19 @@ or press **Ctrl+Alt+I** (**⌘⌥I** on macOS) to open the conversation; the
 shortcut also brings the keyboard back to an open conversation. The
 conversation stays open until closed with its × button, **Esc**, the button or
 the shortcut, and closing returns the keyboard to the view that had it.
+
+To send a screenshot, paste it in the prompt with **Ctrl+V** (**⌘V** on
+macOS), drop local image files on the composer or click **Add images…** by
+the selection chip. Send up to eight images with or without text. Remove a
+thumbnail with **×**. The selection chip controls the captured analysis
+selection separately. During a response, queue pictures for the next turn
+with **Ctrl+Shift+Enter**. A matching Harness CLI and a vision model are
+required. A CLI without image support leaves the image button hidden.
+
+Unsent pictures stay in memory per chat. Saving a local text draft excludes
+them. Sent pictures stay with the workbench conversation. Select a thumbnail
+in a previous question to open it or **Attach again**. The standalone app
+and workbench share image format and size limits.
 
 The conversation first opens at 560 × 640 logical pixels, smaller if the
 available workspace requires it. Drag it by its title and resize it from
@@ -2875,6 +2915,7 @@ sharing: anything already written in a message stays in the export.
 
 <project>/.nd-harness/           # project-local authoritative state
   project.json                # project ID, objects, file references, hashes
+  attachments/images/<sha256>.png # deduplicated desktop image attachments
   sessions.json               # conversation IDs, pins, archives and active selection
   router/conversation.json    # first conversation, status and draft
   router/conversation-<sha256>.json  # optional sealed transcript segments

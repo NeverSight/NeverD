@@ -60,6 +60,7 @@ set(NEVERD_HARNESS_SOURCES
   gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp gateway/BackupCipher.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
+  project/ImageStore.cpp
   runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp runtime/CountCertificate.cpp
   runtime/ReadCheck.cpp runtime/ReadRelations.cpp runtime/ReadConclusion.cpp
   runtime/HostTools.cpp runtime/ExpertTeam.cpp runtime/ExpertCheck.cpp
@@ -158,6 +159,9 @@ if(BUILD_TESTING)
   # The normal test uses a process-local double (temporary DPAPI files on
   # Windows). Neither build exposes a credential override to the CLI.
   option(NEVERD_HARNESS_NATIVE_BACKUP_TESTS "Exercise native backup credentials on hosted runners" OFF)
+  add_test(NAME NeverDHarness.ImageInput COMMAND "${Python3_EXECUTABLE}" -IB
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/ImageInput.py" "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ImageInput PROPERTIES TIMEOUT 90 LABELS "NeverDHarness")
   qt_add_executable(NeverDHarnessBackupTests tests/BackupTests.cpp
     gateway/ClientRegistration.cpp gateway/BackupCipher.cpp
     ../neverd-mcp/ClientSetup.cpp platform/AppPaths.cpp)

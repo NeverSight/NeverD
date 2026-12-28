@@ -53,8 +53,14 @@ QString conversationTitle(const QJsonObject &conversation) {
     return prefix(saved, kChatTitleCharacters);
   for (const auto &value : conversation["messages"].toArray()) {
     const auto entry = value.toObject();
-    if (entry["role"] == "user" && !entry["inherited"].toBool())
-      return questionExcerpt(entry["text"].toString().simplified());
+    if (entry["role"] == "user" && !entry["inherited"].toBool()) {
+      const auto text = entry["text"].toString().simplified();
+      if (text.isEmpty())
+        for (const auto &ref : entry["context"].toArray())
+          if (ref.toObject()["kind"] == "image")
+            return questionExcerpt(ref.toObject()["title"].toString());
+      return questionExcerpt(text);
+    }
   }
   return {};
 }

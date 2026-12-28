@@ -11,6 +11,7 @@
 #include "HarnessController.h"
 #include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
+#include "project/ImageStore.h"
 #include "runtime/ExecutionTrace.h"
 #include "runtime/SessionUsage.h"
 #include "runtime/WorkbenchLink.h"
@@ -324,10 +325,11 @@ bool HarnessController::reloadWorkbenchModel(QString &error) {
 bool HarnessController::submitWorkbenchInput(const QString &text,
                                              const QString &selection,
                                              const QString &title,
-                                             const QString &mode) {
+                                             const QString &mode,
+                                             const QJsonArray &uploads) {
   const auto *project = findProject(ActiveId);
   if (!WorkbenchClient || !project || project->Objects.isEmpty() ||
-      text.trimmed().isEmpty())
+      (text.trimmed().isEmpty() && uploads.isEmpty()))
     return false;
   // Workbench drafts live in the editor. Capture this selection with this
   // turn, not via a second autosave that could leak it into a later draft.
@@ -342,9 +344,24 @@ bool HarnessController::submitWorkbenchInput(const QString &text,
     }
     context.append(item);
   }
-  return submitCapturedInput(
+  for (const auto &value : uploads) {
+    const auto upload = value.toObject();
+    QString error;
+    auto ref = images::store(*project, upload["png"].toString(),
+                             upload["title"].toString(), error);
+    if (ref.isEmpty()) {
+      emit operationError(error);
+      images::collectUnused(*project);
+      return false;
+    }
+    context.append(ref);
+  }
+  const bool accepted = submitCapturedInput(
       ConversationInput::capture(text, project->Objects.front().Id, context),
       mode);
+  if (!accepted && !uploads.isEmpty())
+    images::collectUnused(*project);
+  return accepted;
 }
 
 bool HarnessController::initializeWorkbench(

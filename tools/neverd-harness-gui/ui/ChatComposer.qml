@@ -110,6 +110,17 @@ TextArea {
     property string conversationKey: ""
     readonly property bool stashed: transcript?.owner?.stashedCursor >= 0
     readonly property bool occupied: length > 0 || !!transcript?.owner?.draftContext?.length
+    readonly property bool hasImages: !!transcript?.owner?.draftContext?.some(ref => ref.kind === "image")
+    readonly property bool imageBlocked: hasImages && (transcript?.sideContext
+        ? transcript.backend?.sideSessionModel : transcript?.backend?.sessionModel)?.supportsImages === false
+    Component.onCompleted: {
+        if (typeof imageInput !== "undefined" && transcript)
+            imageInput.watch(commandAnchor, transcript.sideContext)
+    }
+    function pasteImage() {
+        return !readOnly && !!transcript && typeof imageInput !== "undefined"
+               && imageInput.paste(transcript.sideContext)
+    }
     readonly property string draftAction: !stashed ? qsTr("Stash draft")
                                           : occupied ? qsTr("Swap drafts") : qsTr("Restore draft")
     readonly property string draftHint: draftAction + (Qt.platform.os === "osx" ? " · ⌘S" : " · Ctrl+S")
@@ -145,7 +156,7 @@ TextArea {
         if (!ticket) return
         posting = {ticket, text, cursor: cursorPosition,
                    anchor: cursorPosition === selectionStart ? selectionEnd : selectionStart}
-        transcript.stage(ticket, posting.text.trim(), run)
+        transcript.stage(ticket, posting.text.trim(), run, transcript.owner?.draftContext || [])
         text = ""
     }
     function finishPosting(accepted = true) {
@@ -169,9 +180,9 @@ TextArea {
         }
     }
     readonly property bool canSubmit: enabled && !sending && !inputMethodComposing && !history.visible && !replyPicker.visible
-                                      && !localCommand && text.trim().length > 0
+                                      && !localCommand && !imageBlocked && (text.trim().length > 0 || hasImages)
     property string targetObjectId: ""
-    readonly property bool canSteer: chatRunning && !!contextUsage.run?.canSteer
+    readonly property bool canSteer: !hasImages && chatRunning && !!contextUsage.run?.canSteer
                                      && contextUsage.run.objectId === targetObjectId
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
@@ -465,6 +476,10 @@ TextArea {
     }
 
     Keys.onPressed: event => {
+        if (event.matches(StandardKey.Paste) && pasteImage()) {
+            event.accepted = true
+            return
+        }
         if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
         if (inputMethodComposing) return
         if (chatRunning && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)

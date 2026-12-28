@@ -52,6 +52,9 @@ public:
              const QJsonArray &tools);
   void startRequest(const ModelProfile &profile, const QString &key,
                     const QJsonObject &body);
+  void setImageDirectory(const QString &directory) {
+    ImageDirectory = directory;
+  }
   /// End the wait, preserving a rejection already received in HTTP headers.
   void timeout();
   void cancel();
@@ -82,6 +85,7 @@ private:
   // Replaced, not cleared, when a server closes the connection of a stream
   // this client ended: see the reply's finished handler.
   QNetworkAccessManager *Network;
+  QString ImageDirectory;
   QPointer<QNetworkReply> Reply;
   QTimer Timer, QueueDeadline;
   QTimer IdleNotice;

@@ -41,6 +41,7 @@ def plugin_sources():
     return [*(str(path) for path in sorted(PLUGIN.glob("*.cpp"))),
             str(HARNESS_GUI / "app" / "MarkdownDocument.cpp"),
             str(AGENT / "client" / "HarnessProcess.cpp"),
+            str(AGENT / "client" / "ImageInput.cpp"),
             str(AGENT / "platform" / "AppPaths.cpp")]
 
 

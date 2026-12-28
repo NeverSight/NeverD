@@ -52,6 +52,7 @@ SheetDialog {
     }
     function values() {
         return {protocol: selectedProtocol, url: endpoint.text.trim(), model: modelName.text.trim(),
+            imageInput: ["auto", "enabled", "disabled"][imageMode.currentIndex] || "auto",
             contextTokens: Number(contextSize.text), followModelContext: followLimit.checked,
             outputTokens: Number(outputSize.text), useModelDefaults: usingDefaults,
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
@@ -154,6 +155,7 @@ SheetDialog {
         agents.text = text(baseline.maxAgents); depth.text = text(baseline.maxDepth)
         version.text = text(baseline.anthropicVersion)
         tokenField.currentIndex = Math.max(0, tokenFields.indexOf(baseline.completionTokenField))
+        imageMode.currentIndex = Math.max(0, ["auto", "enabled", "disabled"].indexOf(baseline.imageInput))
         capabilities = baseline.capabilities || {}
         usingDefaults = !!baseline.useModelDefaults && defaults.known
         serverWindow = usingDefaults ? baseline.contextTokens : 0
@@ -383,6 +385,18 @@ SheetDialog {
                 color: Theme.error
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceMedium
+                FormLabel { id: imageModeLabel; text: qsTr("Image input") }
+                ChoiceField {
+                    id: imageMode
+                    objectName: "imageInputMode"
+                    Accessible.name: imageModeLabel.text
+                    Layout.fillWidth: true
+                    model: [qsTr("Auto (model capabilities)"), qsTr("Enabled"), qsTr("Disabled")]
+                }
             }
             RowLayout {
                 Layout.fillWidth: true

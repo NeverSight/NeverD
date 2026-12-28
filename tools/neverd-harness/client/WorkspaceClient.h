@@ -316,6 +316,9 @@ public:
                                  int start);
   Q_INVOKABLE void attachEvidence(const QString &id, bool side = false);
   Q_INVOKABLE void attachPreview(bool side = false);
+  Q_INVOKABLE bool attachImage(const QString &projectId,
+                               const QString &sessionId, bool side,
+                               const QString &title, const QString &png);
   Q_INVOKABLE void removeContext(int index, bool side = false);
   Q_INVOKABLE void createSideChatFromSelection(const QString &text);
   Q_INVOKABLE void cancelRun();

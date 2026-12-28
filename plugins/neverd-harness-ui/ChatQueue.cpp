@@ -114,11 +114,13 @@ void ChatQueue::setTurn(const QString &run, bool legacy) {
   Legacy = legacy;
 }
 
-void ChatQueue::display(bool running, bool canCompose, bool enabled) {
+void ChatQueue::display(bool running, bool canCompose, bool enabled,
+                        bool canSteer) {
   Summary->setVisible(!empty());
   Pause->setVisible(!empty());
   Pause->setEnabled(Paused || running);
-  Steer->setVisible(running && canCompose && (Legacy || !Run.isEmpty()));
+  Steer->setVisible(canSteer && running && canCompose &&
+                    (Legacy || !Run.isEmpty()));
   Enqueue->setVisible(canCompose && (running || Paused));
   setEnabled(enabled);
   setVisible(!empty() || !Enqueue->isHidden());
@@ -155,6 +157,12 @@ void ChatQueue::fit() {
   }
 }
 
+bool ChatQueue::contains(const QString &key) const {
+  return std::any_of(Entries.cbegin(), Entries.cend(), [&](const auto &row) {
+    return row.toObject()["key"] == key;
+  });
+}
+
 QString ChatQueue::message(const QString &key) const {
   for (const auto &row : Entries)
     if (row.toObject()["key"] == key)
@@ -172,8 +180,11 @@ void ChatQueue::openMenu() {
   for (qsizetype i = 0; i < Entries.size(); ++i) {
     const auto row = Entries.at(i).toObject();
     const auto key = row["key"].toString();
+    const auto count = row["imageCount"].toInt();
+    const auto prefix =
+        count ? QStringLiteral("▧ ×%1  ").arg(count) : QString{};
     auto title = Menu->fontMetrics().elidedText(
-        row["text"].toString().simplified(), Qt::ElideRight, measure);
+        prefix + row["text"].toString().simplified(), Qt::ElideRight, measure);
     auto *commands = Menu->addMenu(QString::number(i + 1) + "   " +
                                    title.replace("&", "&&"));
     const auto option = [&](const char *icon, const QString &title,
@@ -185,7 +196,7 @@ void ChatQueue::openMenu() {
       item->setObjectName("NeverDHarnessQueue:" + action);
       item->setEnabled(enabled);
     };
-    if (!Run.isEmpty()) {
+    if (!count && !Run.isEmpty()) {
       auto *promoteItem = commands->addAction(
           chatIcon("comment", Color("IconNavigation")),
           QCoreApplication::translate("Conversation",
@@ -198,7 +209,7 @@ void ChatQueue::openMenu() {
         Paused
             ? QCoreApplication::translate("InputQueue", "Edit queued message")
             : QCoreApplication::translate("InputQueue", "Pause queue and edit"),
-        "edit");
+        "edit", !row["text"].toString().isEmpty());
     if (Entries.size() > 1) {
       option("up", QCoreApplication::translate("InputQueue", "Move up"), "up",
              i > 0);

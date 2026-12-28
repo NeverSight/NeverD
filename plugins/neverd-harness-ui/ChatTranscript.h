@@ -7,6 +7,8 @@
 #ifndef NEVERD_PLUGINS_HARNESS_UI_CHATTRANSCRIPT_H
 #define NEVERD_PLUGINS_HARNESS_UI_CHATTRANSCRIPT_H
 
+#include "ChatImages.h"
+
 #include <QCoreApplication>
 #include <QJsonObject>
 #include <QList>
@@ -80,7 +82,10 @@ public:
   void zoom(int delta);
   // The pending row is visual only. Wire offsets and history operations
   // always refer to confirmed messages.
-  void stageInput(const QString &text, bool steering);
+  ReadImage ReadPicture;
+  std::function<void(const ChatImage &)> AttachPicture;
+  void stageInput(const QString &text, bool steering,
+                  const ChatPictures &pictures);
   bool retractInput();
   void replaceTail(qsizetype first, const QJsonArray &entries, bool posted);
   void updateExecution(const QString &runId, qsizetype first,

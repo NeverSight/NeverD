@@ -6,7 +6,9 @@
 
 #include "HarnessWorkbench.h"
 
+#include "Config.h"
 #include "client/HarnessProtocol.h"
+#include "project/ImageStore.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -150,6 +152,7 @@ void HarnessWorkbench::announceReady() {
       {"modelControls", true},
       {"chatModelList", true},
       {"chatControls", true},
+      {"imageInputs", true},
       {"historyControls", true},
       {"chatRowControls", true},
       {"archiveControls", true},
@@ -230,6 +233,8 @@ void HarnessWorkbench::publishMessages() {
   };
   while (first > 0 && (isUpdate(messages, first) || isUpdate(Published, first)))
     --first;
+  ImageKeys.removeIf(
+      [first](const auto &entry) { return entry.value().first >= first; });
   QJsonArray changes;
   QJsonObject answer;
   for (auto i = first; i < messages.size(); ++i) {
@@ -239,6 +244,18 @@ void HarnessWorkbench::publishMessages() {
                     {"status", message.value("status")},
                     {"runId", message.value("runId")},
                     {"edited", message.value("edited")}};
+    if (message["role"] == "user") {
+      QJsonArray pictures;
+      for (const auto &value :
+           images::references(message["context"].toArray())) {
+        const auto key = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto ref = value.toObject();
+        ImageKeys.insert(key, {i, ref});
+        pictures.append(QJsonObject{{"key", key}, {"title", ref["title"]}});
+      }
+      if (!pictures.isEmpty())
+        row["images"] = pictures;
+    }
     if (message["role"] == "assistant") {
       if (message["status"] == "running" && message["createdAt"].isString())
         row["createdAt"] = message["createdAt"];
@@ -324,8 +341,13 @@ void HarnessWorkbench::publishQueue() {
   QJsonArray entries;
   for (const auto &value : Controller.pendingInputs()) {
     const auto input = value.toMap();
-    entries.append(QJsonObject{{"id", input["id"].toString()},
-                               {"text", input["text"].toString()}});
+    QJsonObject row{{"id", input["id"].toString()},
+                    {"text", input["text"].toString()}};
+    const auto count =
+        images::references(input["context"].toJsonArray()).size();
+    if (count)
+      row["imageCount"] = count;
+    entries.append(row);
   }
   const bool paused = !entries.isEmpty() && Controller.queuePaused();
   if (PublishedQueue == entries && QueuePaused == paused)
@@ -339,8 +361,10 @@ void HarnessWorkbench::publishQueue() {
   }
   QueuePaused = paused;
   for (qsizetype i = 0; i < entries.size(); ++i)
-    entries[i] = QJsonObject{{"key", QueueKeys.at(i)},
-                             {"text", entries.at(i).toObject()["text"]}};
+    entries[i] = QJsonObject{
+        {"key", QueueKeys.at(i)},
+        {"text", entries.at(i).toObject()["text"]},
+        {"imageCount", entries.at(i).toObject().value("imageCount")}};
   Publish({{"type", "queue"}, {"paused", paused}, {"entries", entries}});
 }
 
@@ -407,6 +431,7 @@ void HarnessWorkbench::bind(const QJsonObject &context) {
     fail(error, true);
     return;
   }
+  ImageDirectory = Preview->Directory;
   announceReady();
 }
 
@@ -594,6 +619,58 @@ void HarnessWorkbench::publishPrompts(const QString &method,
 
 std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
                                                      const QJsonArray &args) {
+  // Batch parts and the final submit must be consecutive, in order, and
+  // belong to the active chat. Any other request abandons the batch.
+  auto batch = std::exchange(Batch, {});
+  if (method == "readImage" && args.size() == 1 && args.first().isString()) {
+    const auto key = ImageKeys.constFind(args.first().toString());
+    if (key == ImageKeys.cend())
+      return QJsonObject{};
+    QString error;
+    const auto data = images::read(ImageDirectory, key->second, error);
+    if (data.isEmpty())
+      return QJsonObject{{"error", error}};
+    return QJsonObject{{"png", QString::fromLatin1(data.toBase64())}};
+  }
+  if (method == "stageImage" || method == "sendImages") {
+    const auto session = args.at(0).toString();
+    const auto id = args.at(1).toString();
+    const auto index = args.at(2).toInt(-1);
+    const bool current =
+        AnalysisReady && args.at(0).isString() &&
+        session == Controller.activeProject()["sessionId"].toString() &&
+        !QUuid(id).isNull();
+    const bool matches = current && batch.Id == id &&
+                         batch.Session == session &&
+                         index == batch.Uploads.size();
+    if (method == "stageImage") {
+      if (args.size() != 5 || !current || index < 0 ||
+          index >= kImagesPerInput || (index && !matches) ||
+          !args.at(3).isString() || args.at(3).toString().size() > 255 ||
+          !args.at(4).isString() ||
+          args.at(4).toString().size() > ((kImageStoredBytes + 2) / 3) * 4)
+        return false;
+      if (!index)
+        batch = {id, session, {}};
+      batch.Uploads.append(
+          QJsonObject{{"title", args.at(3)}, {"png", args.at(4)}});
+      Batch = std::move(batch);
+      return true;
+    }
+    const auto mode = args.at(3).toString();
+    if (!matches || !index || args.size() != 7 || !args.at(4).isString() ||
+        !args.at(5).isObject() ||
+        !(mode == "send" ? !Controller.running() && !QueuePaused &&
+                               (args.at(6).isNull() || args.at(6).isString())
+                         : mode == "queue" && args.at(6).isNull() &&
+                               (Controller.running() || QueuePaused))) {
+      fail(Text::tr(
+          "The question or its captured analysis context is unavailable."));
+      return false;
+    }
+    return submit(args.at(4).toString().trimmed(), args.at(5).toObject(), mode,
+                  args.at(6), batch.Uploads);
+  }
   if (method == "stop" && args.isEmpty()) {
     Controller.cancelRun();
     return QJsonValue{};
@@ -772,8 +849,10 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
 }
 
 bool HarnessWorkbench::submit(const QString &text, const QJsonObject &context,
-                              const QString &mode, const QJsonValue &effort) {
-  if (text.isEmpty() || context.value("epoch") != Binding.value("epoch") ||
+                              const QString &mode, const QJsonValue &effort,
+                              const QJsonArray &uploads) {
+  if ((text.isEmpty() && uploads.isEmpty()) ||
+      context.value("epoch") != Binding.value("epoch") ||
       context.value("project_id") != Binding.value("project_id")) {
     fail(Text::tr(
         "The question or its captured analysis context is unavailable."));
@@ -827,11 +906,11 @@ bool HarnessWorkbench::submit(const QString &text, const QJsonObject &context,
   const bool initial = mode == "send";
   const bool accepted = Controller.submitWorkbenchInput(
       text, captured, Text::tr("Captured workbench context"),
-      initial ? QStringLiteral("queue") : mode);
+      initial ? QStringLiteral("queue") : mode, uploads);
   // Only a validated send can need the legacy idle notification. A
   // preflight error already ended the turn; a second terminal state would
   // clear its explanation and look like the end of the next request.
-  if (initial && !accepted)
+  if (initial && !accepted && uploads.isEmpty())
     Publish({{"type", "state"}, {"running", false}});
   return accepted;
 }
