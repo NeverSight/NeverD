@@ -117,7 +117,8 @@ jobs:
           # Use the fork's build-tree package instead of a runner's system LLVM.
           cmake -S third_party/llvm-project/llvm -B build-gui-llvm -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=Native -DLLVM_ENABLE_RTTI=ON \
-            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_TOOLS=OFF \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_TOOLS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
             -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF
           cmake --build build-gui-llvm --parallel 3 --target LLVMSupport LLVMTargetParser
       - name: Build workbench with fixture SDK

@@ -811,6 +811,7 @@ find() { return 0; }
         checkout = self.workflow_step_containing(desktop, "git submodule update --init")
         self.assertIn("third_party/llvm-project", checkout)
         llvm = self.workflow_step_containing(desktop, "cmake -S third_party/llvm-project/llvm")
+        self.assertIn("-DLLVM_INCLUDE_EXAMPLES=OFF", llvm)
         self.assertIn("--target LLVMSupport LLVMTargetParser", llvm)
         workbench = self.workflow_step_containing(desktop, "cmake -S tools/neverd-gui -B build-gui")
         self.assertIn('-DLLVM_DIR="$GITHUB_WORKSPACE/build-gui-llvm/lib/cmake/llvm"', workbench)
