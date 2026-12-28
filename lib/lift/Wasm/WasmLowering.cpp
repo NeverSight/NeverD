@@ -307,15 +307,19 @@ private:
   }
   /// Leave the current block for \p Taken when \p Condition holds, else for
   /// a new block that becomes current.
-  void branchIf(NdVar Condition, int Taken) {
+  /// With no existing target, place it after the fall-through block.
+  int branchIf(NdVar Condition, int Taken = -1) {
+    const int Next = syntheticBlock();
+    if (Taken < 0)
+      Taken = syntheticBlock();
     spill();
     emit(NdOp::COND_BR, {},
          {NdVar::cst(F.Blocks[Taken].StartAddr, 8), Condition});
     const int From = Current;
-    const int Next = syntheticBlock();
     edge(From, Taken);
     edge(From, Next);
     enter(Next);
+    return Taken;
   }
   /// The carrier's trap, after which nothing in the block runs.
   void trap() {
@@ -962,6 +966,32 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     if (I.Index != 0 || I.Table != 0 || !Memory || Memory->Is64)
       return fail(opcodeName(C) + " of memory " + llvm::Twine(I.Index) +
                   " is not lowered yet");
+    // Extend before adding so a wrapping i32 range cannot pass. Even
+    // zero-length operations must validate both endpoints. Avoid passing
+    // a null pointer to a C library function for an empty range.
+    const auto Wide = [&](unsigned Depth) {
+      const NdVar V = temp(8);
+      emit(NdOp::INT_ZEXT, V, {operand(Depth)});
+      return V;
+    };
+    const auto checkRange = [&](NdVar Address, NdVar Bytes) {
+      const NdVar Pages = temp(4), WidePages = temp(8);
+      const NdVar Limit = temp(8), End = temp(8), Outside = temp(1);
+      emit(NdOp::LOAD, Pages,
+           {NdVar::address(WasmLayout::memoryPagesAddress(0), 8)});
+      emit(NdOp::INT_ZEXT, WidePages, {Pages});
+      // A WebAssembly page contains 64 KiB, including at the 4 GiB limit.
+      emit(NdOp::INT_MULT, Limit, {WidePages, NdVar::scalar(65536, 8)});
+      emit(NdOp::INT_ADD, End, {Address, Bytes});
+      emit(NdOp::INT_LESS, Outside, {Limit, End});
+      trapIf(Outside);
+    };
+    checkRange(Wide(2), Wide(0));
+    if (C == 0xFC0A)
+      checkRange(Wide(1), Wide(0));
+    const NdVar Empty = temp(1);
+    emit(NdOp::INT_EQUAL, Empty, {operand(0), NdVar::scalar(0, 4)});
+    const int Done = branchIf(Empty);
     // The C library routine's arguments: the destination's and the source's
     // addresses (memory 0 at address 0), or the byte, and the size.
     const NdVar Destination = operand(2), Middle = operand(1),
@@ -969,14 +999,16 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     pop(3);
     const NdVar Arguments[] = {Destination, Middle, Size};
     for (unsigned K = 0; K < 3; ++K) {
-      const NdVar Wide = NdVar::reg(a64reg::X0 + 8 * K, 8);
-      emit(NdOp::INT_ZEXT, Wide, {Arguments[K]});
+      const NdVar Arg = NdVar::reg(a64reg::X0 + 8 * K, 8);
+      emit(NdOp::INT_ZEXT, Arg, {Arguments[K]});
     }
     emit(NdOp::CALL, {},
          {NdVar::cst(WasmLayout::helperAddress(
                          C == 0xFC0A ? WasmLayout::Helper::MemoryCopy
                                      : WasmLayout::Helper::MemoryFill),
                      8)});
+    branchTo(Done);
+    enter(Done);
     return llvm::Error::success();
   }
   if (C == 0x3F || C == 0x40) { // memory.size, memory.grow
