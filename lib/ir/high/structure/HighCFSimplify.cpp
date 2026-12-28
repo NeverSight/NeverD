@@ -2698,8 +2698,8 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
 // At the end of structuring a jump over the next iteration may already
 // have become a break. This no longer needs a post-loop goto. A continue
 // would skip that test in a while, but reach it in a do-while.
-bool recoverHighLoopLatches(HighFunc &Function,
-                            const MovingBranchObserver &BeforeMove) {
+bool recoverHighLoopTests(HighFunc &Function,
+                          const MovingBranchObserver &BeforeMove) {
   bool Changed = false;
   walkStmts(Function.Body, [&](HighStmt &Loop) {
     if (Loop.Kind != StmtKind::While ||
@@ -2712,19 +2712,27 @@ bool recoverHighLoopLatches(HighFunc &Function,
       --End;
     if (End < 2)
       return;
-    const auto &Test = Body[End - 1];
-    if (Test.Kind != StmtKind::If || !Test.Cond || !Test.ElseBody.empty() ||
-        Test.Body.size() != 1 || Test.Body.front().Kind != StmtKind::Break ||
-        hasLooseContinue(Body))
+    auto BreakTest = [](const HighStmt &S) {
+      return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
+             S.Body.size() == 1 && S.Body.front().Kind == StmtKind::Break;
+    };
+    // A continue reaches the first statement but skips the last.
+    const bool Header = BreakTest(Body.front());
+    const auto &Test = Header ? Body.front() : Body[End - 1];
+    if (!Header && (!BreakTest(Test) || hasLooseContinue(Body)))
       return;
-    Loop.Kind = StmtKind::DoWhile;
+    if (!Header)
+      Loop.Kind = StmtKind::DoWhile;
     Loop.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Test.Cond);
     if (Test.sourceAddress() && Test.sourceAddress() != InvalidVA) {
       Loop.NonEntryInstruction = Test.sourceAddress();
       if (BeforeMove)
         BeforeMove(Test, Loop);
     }
-    Body.erase(Body.begin() + End - 1, Body.end());
+    if (Header)
+      Body.erase(Body.begin());
+    else
+      Body.erase(Body.begin() + End - 1, Body.end());
     Changed = true;
   });
   return Changed;

@@ -239,34 +239,91 @@ void guardExit(List &Code, List::iterator At, Region::Kind Exit) {
   }
 }
 
-// A bypass that only sets a fresh decision to a literal can initialize
-// it instead. Wait until the final layout: a longer short-circuit chain
-// may have moved the declaration or turned the other arm into an else if.
-void initializeDecision(List &Code, List::iterator It) {
-  if (It->K != Region::If || It == Code.begin())
-    return;
-  const auto &Decl = *std::prev(It);
-  if (Decl.K != Region::Declare)
-    return;
+// A body or a copy cannot read a decision made by this planner.
+// Stop at the first nested choice: only a straight-line overwrite
+// can prove the old value unnecessary on the entire arm.
+bool replacesDecision(const List &Arm, unsigned Flag) {
+  for (const auto &R : Arm) {
+    if ((!linearStep(R) && R.K != Region::Declare) ||
+        (R.Condition.K == Test::Flag && R.Condition.Index == Flag))
+      return false;
+    if (R.K == Region::Set && R.Index == Flag)
+      return true;
+  }
+  return false;
+}
+
+// Turn a literal bypass into a default before the choice. A nested
+// bypass often wants the very same default; in that case just drop
+// the redundant assignment. Keep a flat else-if chain flat.
+const Region *initializeDecision(List &Code, List::iterator It,
+                                 const Region *Known) {
   for (unsigned Side : {0u, 1u}) {
     auto &Bypass = It->Arms[Side];
     const auto &Other = It->Arms[!Side];
     if (Bypass.size() != 1 || Bypass.front().K != Region::Set ||
-        Bypass.front().Index != Decl.Index ||
         Bypass.front().Condition.K != Test::Constant || Other.empty() ||
         (Other.size() == 1 && Other.front().K == Region::If))
       continue;
-    Code.splice(It, Bypass);
+    const auto &Value = Bypass.front();
+    const unsigned Flag = Value.Index;
+    if (Known && Known->Index == Flag &&
+        Known->Condition.Invert == Value.Condition.Invert) {
+      Bypass.clear();
+    } else {
+      if ((It->Condition.K == Test::Flag && It->Condition.Index == Flag) ||
+          (It == Code.begin() && Code.size() == 1))
+        continue;
+      const bool Fresh = It != Code.begin() &&
+                         std::prev(It)->K == Region::Declare &&
+                         std::prev(It)->Index == Flag;
+      if (!Fresh && !replacesDecision(Other, Flag))
+        continue;
+      Known = &Value;
+      Code.splice(It, Bypass);
+    }
     if (Side == 0) {
       It->Condition = It->Condition.inverted();
       It->Arms[0].swap(It->Arms[1]);
     }
-    return;
+    break;
   }
+  return Known;
 }
 
-bool readable(List &Code, unsigned &Flags, unsigned Depth = 0,
-              std::optional<Region::Kind> AtEnd = {}) {
+// If g starts false, the only path to X is also the path to Y:
+//
+//   if (p) { prefix; g = q; if (g) X; } if (g) Y; else Z;
+//
+// Place X before Y. Neither an incoming copy nor a block can change
+// our saved decision. In particular we never test q on the bypass.
+void joinTransfers(List &Code, List::iterator At, const Region &Known) {
+  auto &Arm = At->Arms.front();
+  if (!At->Arms.back().empty() || Arm.size() < 2)
+    return;
+  auto &Tail = Arm.back();
+  if (Tail.K != Region::If || !Tail.Arms.back().empty() ||
+      Tail.Condition.K != Test::Flag || Tail.Condition.Index != Known.Index ||
+      Tail.Condition.Invert == Known.Condition.Invert)
+    return;
+  auto Next = std::next(At);
+  if (Next == Code.end() || Next->K != Region::If ||
+      Next->Condition.K != Test::Flag || Next->Condition.Index != Known.Index)
+    return;
+  auto &Before = Tail.Arms.front();
+  auto &After = Next->Arms[Tail.Condition.Invert != Next->Condition.Invert];
+  if ((After.size() == 1 && After.front().K == Region::If) ||
+      !llvm::all_of(Before, [](const Region &R) {
+        return R.K == Region::Body || R.K == Region::Copies;
+      }))
+    return;
+  After.splice(After.begin(), Before);
+  Arm.pop_back();
+}
+
+bool readable(List &Code, unsigned &Flags, bool ShareTransfers,
+              unsigned Depth = 0, std::optional<Region::Kind> AtEnd = {},
+              const Region *Known = nullptr) {
   if (Depth > limits::ir::kSourceRegionNesting)
     return false;
   for (auto It = Code.begin(); It != Code.end(); ++It) {
@@ -278,6 +335,16 @@ bool readable(List &Code, unsigned &Flags, unsigned Depth = 0,
                (Next->K == Region::Break || Next->K == Region::Continue))
         guardExit(Code, It, Next->K);
       flattenLadder(Code, It, Flags, Depth);
+      if (It->K == Region::If)
+        Known = initializeDecision(Code, It, Known);
+    }
+    // Remember only the latest literal through straight-line prefixes
+    // and into the arms of a choice. No fact crosses a join or a retry.
+    if (It->K == Region::Set) {
+      if (It->Condition.K == Test::Constant)
+        Known = &*It;
+      else if (Known && Known->Index == It->Index)
+        Known = nullptr;
     }
     // A real trailing condition is not an implicit exit. In particular
     // a renderer may test it inside the loop's closing brace.
@@ -288,9 +355,13 @@ bool readable(List &Code, unsigned &Flags, unsigned Depth = 0,
              It->Condition.Invert)
       Exit = Region::Break;
     for (auto &Arm : It->Arms)
-      if (!readable(Arm, Flags, Depth + 1, Exit))
+      if (!readable(Arm, Flags, ShareTransfers, Depth + 1, Exit,
+                    It->K == Region::If ? Known : nullptr))
         return false;
-    initializeDecision(Code, It);
+    if (ShareTransfers && Known && It->K == Region::If)
+      joinTransfers(Code, It, *Known);
+    if (!It->Arms.empty())
+      Known = nullptr;
   }
   return true;
 }
@@ -397,6 +468,43 @@ class GuardedSections {
       }
     }
     return Best;
+  }
+
+  // A retry through a post-test would evaluate the latch on the
+  // wrong edge. A leading test, in contrast, is reached by every retry.
+  void recoverLoopTest(Region &Loop, unsigned Depth) {
+    auto &Body = Loop.Arms.front();
+    if (Body.size() < 2)
+      return;
+    auto Transfers = [](const Region &R, Region::Kind K) {
+      return R.K == Region::If && R.Arms[1].empty() && R.Arms[0].size() == 1 &&
+             R.Arms[0].front().K == K;
+    };
+    // if (again) continue; break; and if (!again) break; have the
+    // same fallthrough. A copy on either edge prevents this spelling.
+    if (Body.back().K == Region::Break &&
+        Transfers(*std::prev(Body.end(), 2), Region::Continue)) {
+      Body.pop_back();
+      auto &Tail = Body.back();
+      Tail.Condition = Tail.Condition.inverted();
+      Tail.Arms[0].front().K = Region::Break;
+    }
+    if (Body.size() < 2 || Loop.Condition.K != Test::Constant)
+      return;
+    if (Transfers(Body.front(), Region::Break)) {
+      Loop.Condition = Body.front().Condition.inverted();
+      Body.pop_front();
+    } else if (Transfers(Body.back(), Region::Break) &&
+               Body.back().Condition.K == Test::Branch &&
+               !contains(Loop, Depth, [](const Region &R) {
+                 return R.K == Region::Continue;
+               })) {
+      // Only an original branch: a planner flag may be declared
+      // inside the body and unavailable beyond its closing brace.
+      Loop.K = Region::DoWhile;
+      Loop.Condition = Body.back().Condition.inverted();
+      Body.pop_back();
+    }
   }
 
   unsigned remember(List &Code, List::iterator At, Test Value) {
@@ -568,6 +676,8 @@ public:
       }
       for (auto &Arm : I->Arms)
         run(Arm, Guarded, Depth + 1);
+      if (I->K == Region::Loop)
+        recoverLoopTest(*I, Depth);
       ++I;
     }
   }
@@ -1469,7 +1579,10 @@ class Planner {
     append(Result.Code, Nodes[Entry].Code);
     if (Scope == LocalScope::Function)
       Sections.run(Result.Code, Guarded);
-    return readable(Result.Code, Result.Flags);
+    // A sibling arm cannot see block-local values. Keep transfers
+    // behind their original guards when any input can fail early.
+    return readable(Result.Code, Result.Flags,
+                    Scope == LocalScope::Function && Guarded.empty());
   }
 
 public:

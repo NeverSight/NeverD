@@ -179,7 +179,8 @@ class HighRegions {
     if (From && BeforeMove &&
         (S.Kind == StmtKind::Assign ||
          (From->Kind == StmtKind::If &&
-          (S.Kind == StmtKind::IfElse || S.Kind == StmtKind::DoWhile))))
+          (S.Kind == StmtKind::IfElse || S.Kind == StmtKind::While ||
+           S.Kind == StmtKind::DoWhile))))
       BeforeMove(*From, S);
   }
 
@@ -233,7 +234,7 @@ class HighRegions {
       case Region::Loop:
       case Region::DoWhile:
         S.Kind = R.K == Region::Loop ? StmtKind::While : StmtKind::DoWhile;
-        if (R.K == Region::DoWhile || R.Condition.K == Test::Flag)
+        if (R.K == Region::DoWhile || R.Condition.K != Test::Constant)
           setCondition(R.Condition, S, S.Cond);
         S.Body = materialize(R.Arms.front());
         break;
@@ -253,13 +254,6 @@ class HighRegions {
       case Region::Declare:
       case Region::Copies:
         llvm_unreachable("not a HighIR region operation");
-      }
-    }
-    if (Out.size() >= 2) {
-      auto &Copy = Out[Out.size() - 2];
-      if (foldHighBooleanExit(Copy, Out.back())) {
-        Copy = std::move(Out.back());
-        Out.pop_back();
       }
     }
     return Out;
@@ -289,7 +283,7 @@ public:
     // A final return can survive even after every arm has grown its
     // own exit. Keep that detached suffix after the complete plan, with
     // no invented edge into it. This is never valid for a fallthrough.
-    const HighStmt *TrailingReturn = nullptr;
+    llvm::SmallVector<const HighStmt *, 3> TrailingReturn;
     size_t Covered = 0;
     std::vector<unsigned> Start(Graph.Nodes.size());
     for (size_t I = 1; I < Graph.Nodes.size(); ++I) {
@@ -306,19 +300,26 @@ public:
           ++Covered;
           continue;
         }
-        size_t At = I;
-        if (N.Statement && N.Statement->Kind == StmtKind::Block &&
-            N.Statement->Body.empty() && N.Successors.size() == 1 &&
-            Incoming[N.Successors.front()] == 1) {
-          At = N.Successors.front();
-          ++Covered;
-        }
-        const auto *S = Graph.Nodes[At].Statement;
-        if (Incoming[0] || !S || S != &Function.Body.back() ||
-            S->Kind != StmtKind::Return)
+        if (Incoming[0])
           return false;
-        TrailingReturn = S;
-        ++Covered;
+        // Keep the whole detached suffix, including its source anchors.
+        // No path may enter halfway through it or miss a real operation.
+        size_t At = I;
+        for (;;) {
+          const auto &Tail = Graph.Nodes[At];
+          const auto *S = Tail.Statement;
+          if (!S)
+            return false;
+          TrailingReturn.push_back(S);
+          ++Covered;
+          if (S == &Function.Body.back() && S->Kind == StmtKind::Return)
+            break;
+          if ((S->Kind != StmtKind::Nop && S->Kind != StmtKind::Block) ||
+              !S->Body.empty() || Tail.Successors.size() != 1 ||
+              Incoming[Tail.Successors.front()] != 1)
+            return false;
+          At = Tail.Successors.front();
+        }
         continue;
       }
       if (Runs.size() == limits::ir::kSourceRegionBlocks)
@@ -407,8 +408,8 @@ public:
     if (!allocateFlags(Function, Plan->Flags))
       return false;
     auto Body = materialize(Plan->Code);
-    if (TrailingReturn)
-      Body.push_back(*TrailingReturn);
+    for (const auto *S : TrailingReturn)
+      Body.push_back(*S);
     Function.Body = std::move(Body);
     return true;
   }
@@ -427,9 +428,11 @@ bool recoverHighSourceRegions(HighFunc &Function,
       !Function.ConversionFailure.empty())
     return false;
   size_t Count = 0;
+  bool HasCopies = false;
   bool HasJump = false, HasSwitch = false, HasLoop = false, Supported = true;
   walkStmts(Function.Body, [&](const HighStmt &S) {
     ++Count;
+    HasCopies |= S.IsPhiCopy;
     HasJump |= S.Kind == StmtKind::Goto && S.GotoTarget != InvalidVA;
     HasSwitch |= S.Kind == StmtKind::Switch;
     HasLoop |= S.Kind == StmtKind::While;
@@ -439,10 +442,16 @@ bool recoverHighSourceRegions(HighFunc &Function,
   });
   if (!Supported)
     return false;
-  if (!HasJump) {
-    // Local latch recovery needs no control graph, even for long runs
+  auto Layout = [&] {
+    if (HasJump) {
+      if (Count >= limits::ir::kHighSourceFlowMaxNodes)
+        return false;
+      const auto Graph = buildHighRegionGraph(Function);
+      return HighRegions(Graph, BeforeMove).rewrite(Function);
+    }
+    // Local loop tests need no control graph, even for long runs
     // of independent retries.
-    bool Changed = HasLoop && recoverHighLoopLatches(Function, BeforeMove);
+    bool Changed = HasLoop && recoverHighLoopTests(Function, BeforeMove);
     if (Count > limits::ir::kSourceRegionBlocks)
       return Changed;
     if (!HasLoop && HasSwitch && recoverHighReturnSwitch(Function))
@@ -461,11 +470,13 @@ bool recoverHighSourceRegions(HighFunc &Function,
       return Changed;
     const auto Graph = buildHighRegionGraph(Function);
     return HighRegions(Graph, BeforeMove).rewrite(Function, Depth) || Changed;
-  }
-  if (Count >= limits::ir::kHighSourceFlowMaxNodes)
-    return false;
-  const auto Graph = buildHighRegionGraph(Function);
-  return HighRegions(Graph, BeforeMove).rewrite(Function);
+  };
+  bool Changed = Layout();
+  // No branch can enter between the transfer and the return. In an
+  // unfinished plan even the last statement can still be a target.
+  if (HasCopies && (!HasJump || Changed) && !Function.ReturnsNoValue)
+    Changed |= foldHighExitCopies(Function);
+  return Changed;
 }
 
 } // namespace neverd

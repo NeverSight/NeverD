@@ -30,10 +30,10 @@ HighSourceFlowGraph buildHighRegionGraph(const HighFunc &Function);
 /// guard chain. No other entry may target the nested arms.
 bool flattenHighReturnGuards(HighFunc &Function, bool Deep);
 
-/// Place trailing break tests at their latch once no other edge can
-/// enter the test or its child.
-bool recoverHighLoopLatches(HighFunc &Function,
-                            const MovingBranchObserver &BeforeMove);
+/// Place leading or trailing break tests at the loop boundary once
+/// no other edge can enter the test or its child.
+bool recoverHighLoopTests(HighFunc &Function,
+                          const MovingBranchObserver &BeforeMove);
 
 /// An addressless return without a call or memory read. The caller must
 /// still prove that neither fallthrough nor another edge reaches it.
@@ -43,9 +43,9 @@ bool isUnanchoredValueReturn(const HighStmt &S);
 /// moving the landing pad or the common cleanup.
 bool shareLandingPadCopies(HighFunc &Function);
 
-/// A final PHI transfer of a Boolean literal, followed immediately by an
-/// identity read of the same local at the edge's return.
-bool foldHighBooleanExit(const HighStmt &Copy, HighStmt &Return);
+/// After all internal jumps are gone, return the selected value of a
+/// final PHI transfer when the read observes exactly the bits written.
+bool foldHighExitCopies(HighFunc &Function);
 
 /// Coalesce pure nested decisions with a switch on the same integer input.
 bool recoverHighReturnSwitch(HighFunc &Function);

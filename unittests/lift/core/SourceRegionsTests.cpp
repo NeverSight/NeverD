@@ -162,6 +162,96 @@ void compare(const std::vector<Block> &Graph, const Plan &P) {
   }
 }
 
+TEST(SourceRegions, ALeadingExitTestsEveryEntryAndRetry) {
+  // Block 3 is shared with the bypass. Only a trip around 1/2 may
+  // perform the backedge copies, even on the first failed header test.
+  for (bool Flip : {false, true}) {
+    for (bool Prefix : {false, true}) {
+      std::vector<Block> G(4);
+      G[0].Edges = {{1, true}, {3, true}};
+      G[1].Empty = !Prefix;
+      G[1].Edges = {{2, true}, {3, true}};
+      if (Flip)
+        std::swap(G[1].Edges[0], G[1].Edges[1]);
+      G[2].Edges = {{1, true}};
+      for (auto Scope : {LocalScope::Block, LocalScope::Function}) {
+        auto P = build(G, 0, Scope);
+        ASSERT_TRUE(P);
+        compare(G, *P);
+        const Region *Loop = nullptr;
+        auto Find = [&](auto &&Self, const Region::List &Code) -> void {
+          for (const auto &R : Code) {
+            if (R.K == Region::Loop) {
+              EXPECT_FALSE(Loop);
+              Loop = &R;
+            }
+            for (const auto &Arm : R.Arms)
+              Self(Self, Arm);
+          }
+        };
+        Find(Find, P->Code);
+        ASSERT_TRUE(Loop);
+        // A real header effect must still run before each test. Fast's
+        // block-local expressions keep the explicit guard inside the loop.
+        const auto &Tested = Loop->Condition;
+        if (!Prefix && Scope == LocalScope::Function) {
+          EXPECT_EQ(Tested.K, neverd::source_regions::Test::Branch);
+          EXPECT_EQ(Tested.Index, 1u);
+          EXPECT_EQ(Tested.Invert, Flip);
+        } else {
+          EXPECT_EQ(Tested.K, neverd::source_regions::Test::Constant);
+        }
+      }
+    }
+  }
+}
+
+TEST(SourceRegions, OnlyTheLastTestCanCloseARetry) {
+  // The header has an effect and can stop immediately. The second
+  // condition alone can be the trailing test, in either polarity.
+  for (bool Flip : {false, true}) {
+    for (bool Copies : {false, true}) {
+      std::vector<Block> G(3);
+      G[0].Edges = {{1, false}, {2, false}};
+      G[1].Edges = {{0, Copies}, {2, false}};
+      if (Flip) {
+        std::swap(G[0].Edges[0], G[0].Edges[1]);
+        std::swap(G[1].Edges[0], G[1].Edges[1]);
+      }
+      for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+        auto P = build(G, 0, Scope);
+        ASSERT_TRUE(P);
+        compare(G, *P);
+        ASSERT_FALSE(P->Code.empty());
+        const auto &Loop = P->Code.front();
+        if (Copies || Scope == LocalScope::Block) {
+          EXPECT_EQ(Loop.K, Region::Loop);
+          continue;
+        }
+        ASSERT_EQ(Loop.K, Region::DoWhile);
+        EXPECT_EQ(Loop.Condition.K, neverd::source_regions::Test::Branch);
+        EXPECT_EQ(Loop.Condition.Index, 1u);
+        EXPECT_EQ(Loop.Condition.Invert, Flip);
+        ASSERT_FALSE(Loop.Arms.front().empty());
+        EXPECT_EQ(Loop.Arms.front().back().K, Region::Body);
+      }
+    }
+  }
+
+  // Block 2 can jump straight to 0. A do-while continue would
+  // incorrectly test block 3 even though its body did not run.
+  std::vector<Block> G(5);
+  G[0].Edges = {{1, false}, {2, false}};
+  G[1].Edges = {{3, false}, {4, false}};
+  G[2].Edges = {{0, false}, {3, false}};
+  G[3].Edges = {{0, false}, {4, false}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+  ASSERT_FALSE(P->Code.empty());
+  EXPECT_EQ(P->Code.front().K, Region::Loop);
+}
+
 TEST(SourceRegions, InternalExitsContinueOrPublishTheirOwnCopies) {
   // The head chooses one of two latches. Each has both a continue edge
   // and a distinct exit; the latter lead to different observable blocks.
@@ -288,6 +378,49 @@ TEST(SourceRegions, ABypassLiteralInitializesTheShortCircuitDecision) {
   }
 }
 
+TEST(SourceRegions, ABypassNeedsOnlyOneDefaultPerIteration) {
+  // Both 1 and 2 can bypass the decision in 5. A retry must start
+  // with a fresh default, not a copy of the previous iteration's test.
+  for (bool Copy : {false, true}) {
+    for (unsigned Order = 0; Order < 8; ++Order) {
+      SCOPED_TRACE(Copy);
+      SCOPED_TRACE(Order);
+      std::vector<Block> G(7);
+      G[0].Edges = {{1, true}, {6, true}};
+      G[1].Edges = {{2}, {3}};
+      G[2].Edges = {{5}, {3, Copy}};
+      G[3].Edges = {{4, true}};
+      G[4].Edges = {{1, true}, {6, true}};
+      G[5].Edges = {{4, true}, {3}};
+      G[6].ReturnOnly = true;
+      for (unsigned I : {1u, 2u, 5u})
+        if (Order & (I == 5 ? 4 : I))
+          std::swap(G[I].Edges[0], G[I].Edges[1]);
+
+      for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+        auto P = build(G, 0, Scope);
+        ASSERT_TRUE(P);
+        compare(G, *P);
+        // An actual transfer on the short edge is not just a default.
+        if (Copy)
+          continue;
+        unsigned Defaults = 0;
+        auto Count = [&](auto &&Self, const Region::List &Code) -> void {
+          for (const auto &R : Code) {
+            if (R.K == Region::Set &&
+                R.Condition.K == neverd::source_regions::Test::Constant)
+              ++Defaults;
+            for (const auto &Arm : R.Arms)
+              Self(Self, Arm);
+          }
+        };
+        Count(Count, P->Code);
+        EXPECT_LE(Defaults, 1u);
+      }
+    }
+  }
+}
+
 TEST(SourceRegions, AnInitializerDoesNotBreakAnElseIfChain) {
   // Test 1 is the only work on the other path. Keep it at the level
   // of test 0, whether or not it sends a copy directly to 4.
@@ -382,6 +515,37 @@ unsigned depth(const Region::List &Code) {
     for (const auto &Arm : Op.Arms)
       Result = std::max(Result, 1 + depth(Arm));
   return Result;
+}
+
+TEST(SourceRegions, TheSavedDecisionChoosesBothIncomingCopies) {
+  // 0 can bypass 1. Only 1 can select 2, and 2 and 3 have distinct
+  // copies into 4. Use both arms of the same top-level test of the flag.
+  for (bool Empty : {false, true}) {
+    for (unsigned Order = 0; Order < 4; ++Order) {
+      std::vector<Block> G(5);
+      G[0].Edges = {{3}, {1}};
+      G[1].Edges = {{2}, {3}};
+      G[2].Empty = Empty;
+      G[2].Edges = {{4, true}};
+      G[3].Edges = {{4, true}};
+      if (Order & 1)
+        std::swap(G[0].Edges[0], G[0].Edges[1]);
+      if (Order & 2)
+        std::swap(G[1].Edges[0], G[1].Edges[1]);
+      for (bool Keep : {false, true}) {
+        G[1].KeepGuard = Keep;
+        for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+          auto P = build(G, 0, Scope);
+          ASSERT_TRUE(P);
+          compare(G, *P);
+          // A failure before the edge or a block-local value keeps the
+          // original transfer in the arm that establishes its inputs.
+          if (!Keep && Scope == LocalScope::Function)
+            EXPECT_LE(depth(P->Code), 1u);
+        }
+      }
+    }
+  }
 }
 
 // Each outer choice owns a different suffix. Returning early, testing a

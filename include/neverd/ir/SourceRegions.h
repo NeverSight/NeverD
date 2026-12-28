@@ -75,8 +75,8 @@ struct Region {
   /// Body or switch block, edge source, or flag being declared/written.
   unsigned Index = 0;
   unsigned Target = 0; // Copies only.
-  /// A loop starts unconditional. A pretest may instead read a saved
-  /// guard; a post-test can evaluate the original branch.
+  /// A loop starts unconditional. A pretest may read a saved guard
+  /// or evaluate the first branch. A post-test evaluates the latch.
   Test Condition{Test::Constant};
   /// Then/else, switch arms in edge order, or the sole loop body.
   std::vector<List> Arms;

@@ -591,6 +591,45 @@ TEST(HighControlFlowSemantics, EarlyErrorCopyCanCloseAReturnGuard) {
   }
 }
 
+TEST(HighControlFlowSemantics, LeadingExitStillTestsZeroTripsAndContinues) {
+  auto Increment = assign(0x24, 1, 0);
+  Increment.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  HighStmt Stop;
+  Stop.Kind = StmtKind::If;
+  Stop.Addr = 0x20;
+  Stop.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, local(1), local(0));
+  Stop.Body.emplace_back().Kind = StmtKind::Break;
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Body = {Stop, Increment};
+  Loop.Body.emplace_back().Kind = StmtKind::Continue;
+  HighFunc F;
+  F.Body = {assign(0x10, 1, 0), Loop, result(0x30, local(1))};
+  const auto Before = F;
+  unsigned Observed = 0;
+  ASSERT_TRUE(
+      recoverHighSourceRegions(F, [&](const HighStmt &A, const HighStmt &B) {
+        EXPECT_EQ(A.sourceAddress(), Stop.Addr);
+        EXPECT_EQ(B.sourceAddress(), Stop.Addr);
+        ++Observed;
+      }));
+  EXPECT_EQ(Observed, 1u);
+  ASSERT_EQ(F.Body[1].Kind, StmtKind::While);
+  EXPECT_TRUE(F.Body[1].Cond);
+  EXPECT_EQ(F.Body[1].Body.size(), 2u);
+  for (unsigned I = 0; I != 32; ++I)
+    EXPECT_EQ(execute(F, I), execute(Before, I)) << I;
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  // A computation before the exit test still runs on the last trip.
+  Loop.Body = {Increment, Stop};
+  Loop.Body.emplace_back().Kind = StmtKind::Continue;
+  F.Body[1] = Loop;
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  EXPECT_FALSE(F.Body[1].Cond);
+}
+
 TEST(HighControlFlowSemantics, RetryTestsAtTheLatchUnlessContinueBypassesIt) {
   auto Increment = assign(0x20, 1, 0);
   Increment.Val =
@@ -736,6 +775,36 @@ TEST(HighControlFlowSemantics, DeepLoopGuardsDoNotNeedResidualJumps) {
   EXPECT_LE(Depth(Depth, F.Body), 5u);
   for (unsigned Bits = 0; Bits < 512; ++Bits)
     EXPECT_EQ(execute(F, Bits, true), execute(Original, Bits, true));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+}
+
+TEST(HighControlFlowSemantics, DetachedReturnKeepsItsEmptyEntryMarkers) {
+  auto F = nestedLoopGuards(true);
+  auto &Note = F.Body.emplace_back();
+  Note.Kind = StmtKind::Nop;
+  Note.Addr = 0x2400;
+  auto &Block = F.Body.emplace_back();
+  Block.Kind = StmtKind::Block;
+  Block.Addr = 0x2404;
+  F.Body.push_back(result(0x2408, HighExpr::makeConst(77, 8)));
+  const auto Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  ASSERT_GE(F.Body.size(), 3u);
+  for (unsigned I = 1; I <= 3; ++I) {
+    const auto &Old = Before.Body[Before.Body.size() - I];
+    const auto &New = F.Body[F.Body.size() - I];
+    EXPECT_EQ(New.Kind, Old.Kind);
+    EXPECT_EQ(New.Addr, Old.Addr);
+  }
+  EXPECT_EQ(F.Body.back().RetVal, Before.Body.back().RetVal);
+  for (unsigned Bits = 0; Bits < 512; ++Bits)
+    EXPECT_EQ(execute(F, Bits, true), execute(Before, Bits, true));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  // No statement that changes a value is a detached marker.
+  F = Before;
+  F.Body[F.Body.size() - 2] = assign(0x2404, 1, 77);
   EXPECT_FALSE(recoverHighSourceRegions(F));
 }
 
@@ -2054,6 +2123,81 @@ ExprPtr byteSlice(ExprPtr Base, unsigned Offset, unsigned Size) {
                                    HighExpr::makeConst(Offset, 4));
   Slice->Type = NdType::makeInt(Size, false);
   return Slice;
+}
+
+TEST(HighControlFlowSemantics, TerminalPhiCopiesKeepTheResultViewAndSource) {
+  auto Make = [](bool Slice) {
+    auto Copy = assign(0x108, 1, 0);
+    Copy.IsPhiCopy = true;
+    Copy.Val = local(0);
+    auto Read = local(1);
+    if (Slice) {
+      Copy.Dst->Type = NdType::makeInt(4, false);
+      Copy.Dst->Var.Size = 4;
+      Copy.Val = byteSlice(Copy.Val, 0, 4);
+      Read = byteSlice(Read, 0, 4);
+    }
+    HighFunc F;
+    F.ReturnType = Read->Type;
+    F.Body = {std::move(Copy), result(0, Read)};
+    return F;
+  };
+  for (bool Slice : {false, true}) {
+    auto F = Make(Slice);
+    const auto Before = F;
+    ASSERT_TRUE(recoverHighSourceRegions(F));
+    ASSERT_EQ(F.Body.size(), 1u);
+    EXPECT_EQ(F.Body.back().Kind, StmtKind::Return);
+    EXPECT_EQ(F.Body.back().sourceAddress(), 0x108u);
+    for (uint64_t V : {0ULL, 1ULL, 0x200000001ULL, 0xffffffffffffffffULL})
+      EXPECT_EQ(execute(F, V, true), execute(Before, V, true));
+    EXPECT_FALSE(recoverHighSourceRegions(F));
+  }
+
+  // The same SSA number does not guarantee the same printed value.
+  auto Check = [&](auto Change) {
+    auto F = Make(true);
+    Change(F.Body[0], F.Body[1]);
+    EXPECT_FALSE(recoverHighSourceRegions(F));
+    EXPECT_EQ(F.Body.size(), 2u);
+  };
+  Check([](auto &C, auto &) { C.Dst->Var.RenameTag = 7; });
+  Check([](auto &, auto &R) { R.RetVal = byteSlice(local(1), 4, 4); });
+  Check([](auto &, auto &R) { R.Addr = 0x10c; });
+  Check([](auto &C, auto &) { C.KeepsName = true; });
+  Check([](auto &C, auto &) { C.Val = local(0); });
+  Check([](auto &C, auto &) { C.IsPhiCopy = false; });
+  Check([](auto &C, auto &) { C.Dst->Var.Size = 2; });
+  Check([](auto &, auto &R) { R.RetVal->Operands[0]->Var.Size = 2; });
+}
+
+TEST(HighControlFlowSemantics, FinalCopyChainNeedsOnlyOnePass) {
+  HighFunc F;
+  auto A = assign(0x100, 1, 0);
+  A.Val = local(0);
+  A.IsPhiCopy = true;
+  auto B = assign(0, 2, 0);
+  B.Val = local(1);
+  B.IsPhiCopy = true;
+  F.ReturnType = A.Dst->Type;
+  F.Body = {A, B, result(0, local(2))};
+  const auto Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  ASSERT_EQ(F.Body.size(), 1u);
+  EXPECT_EQ(F.Body.back().sourceAddress(), 0x100u);
+  EXPECT_EQ(execute(F, 0x100000001ULL, true),
+            execute(Before, 0x100000001ULL, true));
+
+  // An independent entry address is not a second spelling of the return.
+  B.NonEntryInstruction = 0x104;
+  F.Body = {A, B, result(0, local(2))};
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  ASSERT_EQ(F.Body.size(), 2u);
+  EXPECT_EQ(F.Body[0].sourceAddress(), 0x100u);
+  EXPECT_EQ(F.Body[1].sourceAddress(), 0x104u);
+  EXPECT_EQ(F.Body[1].Addr, 0u);
 }
 
 ExprPtr concatenate(ExprPtr High, ExprPtr Low) {

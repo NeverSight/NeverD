@@ -126,12 +126,36 @@ struct ReturnTree {
     return std::nullopt;
   }
 };
-} // namespace
 
-bool foldHighBooleanExit(const HighStmt &Copy, HighStmt &Return) {
+// A literal or local, optionally read through a low-word view. Keep
+// the conversion itself, never a second evaluation of a load or call.
+bool localResult(const ExprPtr &E) {
+  if (!integer(E))
+    return false;
+  auto Simple = [](const ExprPtr &V) {
+    return literal(V) ||
+           (integer(V) && V->Kind == ExprKind::Var && V->Operands.empty() &&
+            (V->Var.Kind == MedVar::Temp || V->Var.Kind == MedVar::Reg ||
+             V->Var.Kind == MedVar::Param));
+  };
+  if (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::INT_ZEXT &&
+      E->Operands.size() == 1)
+    return Simple(E->Operands[0]) &&
+           E->Operands[0]->Type->Size <= E->Type->Size;
+  if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SUBBYTES &&
+      E->Operands.size() == 2 && literal(E->Operands[1]) &&
+      !E->Operands[1]->ConstVal)
+    return Simple(E->Operands[0]) &&
+           E->Operands[0]->Type->Size >= E->Type->Size;
+  return Simple(E);
+}
+
+bool foldExit(const HighStmt &Copy, HighStmt &Return, const TypeRef &Result) {
   if (Return.Kind != StmtKind::Return || Copy.Kind != StmtKind::Assign ||
-      !Copy.IsPhiCopy || Copy.KeepsName || !literal(Copy.Val) ||
-      Copy.Val->ConstVal > 1 || !integer(Copy.Dst) ||
+      !Copy.IsPhiCopy || Copy.KeepsName || !integer(Copy.Dst) ||
+      !integer(Return.RetVal) || !localResult(Copy.Val) ||
+      (Copy.sourceAddress() && Return.sourceAddress() &&
+       Copy.sourceAddress() != Return.sourceAddress()) ||
       Copy.Dst->Kind != ExprKind::Var ||
       Copy.MemoryOrdering != NdMemoryOrdering::None ||
       Copy.MemoryAddressSpace != NdMemoryAddressSpace::Default)
@@ -145,22 +169,68 @@ bool foldHighBooleanExit(const HighStmt &Copy, HighStmt &Return) {
   // forward by SSA number after coalescing: different values can share the
   // same printed local, and a copy can still read a different one.
   auto Read = Return.RetVal;
-  if (integer(Read) && Read->Kind == ExprKind::UnaryOp &&
+  const bool Boolean = literal(Copy.Val) && Copy.Val->ConstVal <= 1;
+  if (Boolean && Read->Kind == ExprKind::UnaryOp &&
       Read->Op == NdOp::INT_ZEXT && Read->Operands.size() == 1)
     Read = Read->Operands[0];
-  if (integer(Read) && Read->Kind == ExprKind::BinOp &&
+  if (Boolean && integer(Read) && Read->Kind == ExprKind::BinOp &&
       Read->Op == NdOp::INT_AND && Read->Operands.size() == 2 &&
       literal(Read->Operands[1]) && Read->Operands[1]->ConstVal == 1)
+    Read = Read->Operands[0];
+  if (integer(Read) && Read->Kind == ExprKind::BinOp &&
+      Read->Op == NdOp::SUBBYTES && Read->Operands.size() == 2 &&
+      literal(Read->Operands[1]) && !Read->Operands[1]->ConstVal)
     Read = Read->Operands[0];
   if (!integer(Read) || Read->Kind != ExprKind::Var ||
       !Read->Operands.empty() ||
       highSourceLocalIdentity(Read->Var) != highSourceLocalIdentity(Dst))
     return false;
   const auto Type = Return.RetVal->Type;
-  Return.RetVal = HighExpr::makeConst(Copy.Val->ConstVal, Type->Size,
-                                      ConstantAddressProvenance::Scalar);
-  Return.RetVal->Type = Type;
+  if (Boolean) {
+    Return.RetVal = HighExpr::makeConst(Copy.Val->ConstVal, Type->Size,
+                                        ConstantAddressProvenance::Scalar);
+    Return.RetVal->Type = Type;
+  } else {
+    // Replacing a narrow store by its original wide operand, or
+    // substituting a different view of the same register, loses bits.
+    if (!Result || Result->Kind != NdTypeKind::Int ||
+        Result->Size != Type->Size || Copy.Dst->Type->Size != Type->Size ||
+        Dst.Size != Type->Size || Read->Type->Size < Type->Size ||
+        Read->Var.Size < Type->Size || Copy.Val->Type->Size != Type->Size)
+      return false;
+    Return.RetVal = Copy.Val;
+  }
+  if (!Return.sourceAddress()) {
+    Return.Addr = Copy.Addr;
+    Return.NonEntryInstruction = Copy.NonEntryInstruction;
+  }
   return true;
+}
+} // namespace
+
+bool foldHighExitCopies(HighFunc &Function) {
+  bool Changed = false;
+  auto Tail = [&](std::vector<HighStmt> &Body) {
+    // A coalesced edge can end in several consecutive transfers.
+    // Consume the suffix once, stopping at the first distinct anchor.
+    while (Body.size() >= 2) {
+      auto &Copy = Body[Body.size() - 2];
+      if (!foldExit(Copy, Body.back(), Function.ReturnType))
+        break;
+      Copy = std::move(Body.back());
+      Body.pop_back();
+      Changed = true;
+    }
+  };
+  Tail(Function.Body);
+  walkStmts(Function.Body, [&](HighStmt &S) {
+    Tail(S.Body);
+    Tail(S.ElseBody);
+    for (auto &C : S.Cases)
+      Tail(C.Body);
+    Tail(S.DefaultBody);
+  });
+  return Changed;
 }
 
 bool recoverHighReturnSwitch(HighFunc &Function) {
