@@ -13,6 +13,7 @@
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/AArch64AddressMemory.h"
@@ -529,6 +530,146 @@ TEST(HighPointerTypeInference, SharedSelectIsRecheckedAfterLocalReuse) {
   EXPECT_TRUE(Locations.count(highSourceLocalIdentity(F.variable(2)->Var)));
   EXPECT_FALSE(Locations.count(highSourceLocalIdentity(F.variable(3)->Var)));
   EXPECT_FALSE(Uses.count(Choice.get()));
+}
+
+TEST(HighPointerTypeInference, SelectKeepsBothObjectsAndEvaluatesTheTestOnce) {
+  Fixture F;
+  F.Function.Params.push_back({"arg1", F.Pointer});
+  F.Function.Params.push_back({"choose", F.Integer});
+  auto Choice =
+      F.select(F.parameter(), F.variable(1, MedVar::Param, F.Pointer));
+  auto Test = HighExpr::makeCall("decide", 0x1000, {Choice->Operands[0]});
+  Test->Type = NdType::makeInt(4);
+  Choice->Operands[0] = Test;
+  auto Field = HighExpr::makeBinop(NdOp::INT_ADD, F.variable(1),
+                                   HighExpr::makeConst(8, F.Bytes));
+  F.Function.Body = {F.assign(1, Choice),
+                     F.store(Field, HighExpr::makeConst(42, 8)),
+                     F.returning(HighExpr::makeLoad(Field, F.Integer))};
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  CEmitterOptions Options;
+  Options.TheArch = F.Architecture;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Device { uint64_t flags, value; };\n";
+    Definitions.Records["Device"] = false;
+    return Definitions;
+  };
+  ASSERT_TRUE(HighCEmitter().emit({F.Function}, OS, Options));
+  EXPECT_NE(Text.find("->value ="), std::string::npos) << Text;
+  source_call_execution_test::compileAndRun(
+      Text + "\nstatic int tests;\n"
+             "int decide(uint64_t c) { ++tests; return (int)c; }\n"
+             "int main(void) { for (int c = 0; c < 2; ++c) {"
+             " struct Device a = {11,12}, b = {21,22}; tests = 0;"
+             " if (transport(&a,&b,c) != 42 || tests != 1 ||"
+             " a.flags != 11 || b.flags != 21 ||"
+             " a.value != (c ? 42 : 12) || b.value != (c ? 22 : 42))"
+             " return 1; } return 0; }\n",
+      {"-Werror=int-conversion", "-Werror=incompatible-pointer-types"});
+}
+
+TEST(HighPointerTypeInference, InlineSelectUsesTheSelectedAddressExactlyOnce) {
+  Fixture F;
+  F.Function.Params.push_back({"arg1", F.Pointer});
+  F.Function.Params.push_back({"choose", F.Integer});
+  auto Member = [&](ExprPtr Object) {
+    return HighExpr::makeBinop(NdOp::INT_ADD, Object,
+                               HighExpr::makeConst(8, F.Bytes));
+  };
+  auto Other = F.variable(1, MedVar::Param, F.Pointer);
+  auto Field = F.select(Member(F.parameter()), Member(Other));
+  auto Test = HighExpr::makeCall("decide", 0x1000, {Field->Operands[0]});
+  Test->Type = NdType::makeInt(4);
+  Field->Operands[0] = Test;
+  auto Base = F.select(F.parameter(), Other);
+  F.Function.Body = {F.store(Field, HighExpr::makeConst(42, 8)),
+                     F.returning(HighExpr::makeLoad(Base, F.Integer))};
+  CEmitterOptions Options;
+  Options.TheArch = F.Architecture;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Device { uint64_t flags, value; };\n";
+    Definitions.Records["Device"] = false;
+    return Definitions;
+  };
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(HighCEmitter().emit({F.Function}, OS, Options));
+  EXPECT_NE(Text.find("->value ="), std::string::npos) << Text;
+  EXPECT_NE(Text.find(" ? arg0 : arg1)->flags"), std::string::npos) << Text;
+  source_call_execution_test::compileAndRun(
+      Text + "\nstatic int tests;\n"
+             "int decide(uint64_t c) { ++tests; return (int)c; }\n"
+             "int main(void) { for (int c = 0; c < 2; ++c) {"
+             " struct Device a = {11,12}, b = {21,22}; tests = 0;"
+             " if (transport(&a,&b,c) != (c ? 11 : 21) || tests != 1 ||"
+             " a.flags != 11 || b.flags != 21 ||"
+             " a.value != (c ? 42 : 12) || b.value != (c ? 22 : 42))"
+             " return 1; } return 0; }\n",
+      {"-Werror=int-conversion", "-Werror=incompatible-pointer-types"});
+}
+
+TEST(HighPointerTypeInference, SharedChoiceInitializesOneNamedRecordPointer) {
+  for (const bool Collision : {false, true}) {
+    Fixture F(Collision ? Arch::AArch64 : Arch::X64);
+    const auto Kind = Collision ? MedVar::Reg : MedVar::Temp;
+    F.Function.Entry = 0x1000;
+    F.Function.Params = {{"a", F.Pointer},
+                         {"b", F.Pointer},
+                         {Collision ? "device" : "c", F.Integer}};
+    auto Choice =
+        F.select(F.variable(1, MedVar::Param, F.Pointer), F.parameter());
+    Choice->Operands[0] =
+        HighExpr::makeBinop(NdOp::INT_EQUAL, F.variable(2, MedVar::Param),
+                            HighExpr::makeConst(0, F.Bytes));
+    auto Field = HighExpr::makeBinop(NdOp::INT_ADD, F.variable(1, Kind),
+                                     HighExpr::makeConst(8, F.Bytes));
+    F.Function.Body = {
+        F.assign(1, Choice), F.store(Field, HighExpr::makeConst(42, 8)),
+        F.returning(HighExpr::makeLoad(F.variable(1, Kind), F.Integer))};
+    F.Function.Body.front().Dst = F.variable(1, Kind);
+    CSourceMap Map;
+    CEmitterOptions Options;
+    Options.SourceMap = &Map;
+    Options.TheArch = F.Architecture;
+    Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      CRecordDefinitions D;
+      D.Text = "struct Device { uint64_t flags, value; };\n";
+      D.Records["Device"] = false;
+      return D;
+    };
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(HighCEmitter().emit({F.Function}, OS, Options));
+    const auto It = Map.Variables.find(
+        {F.Function.Entry, highSourceVariableId(F.variable(1, Kind)->Var)});
+    ASSERT_NE(It, Map.Variables.end());
+    const std::string Local = It->second.Name;
+    ASSERT_TRUE(It->second.Type);
+    EXPECT_EQ(It->second.Type->Kind, NdTypeKind::Ptr);
+    EXPECT_FALSE(It->second.Ambiguous);
+    if (Collision)
+      EXPECT_TRUE(Local.starts_with("device_")) << Local;
+    else
+      EXPECT_EQ(Local, "device");
+    const std::string Test = Collision ? "device" : "c";
+    EXPECT_NE(Text.find("Device* " + Local + " = " + Test + " ? a : b;"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find(Local + "->value = 42;"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("return " + Local + "->flags;"), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find('?'), Text.rfind('?')) << Text;
+    source_call_execution_test::compileAndRun(
+        Text + "\nint main(void) { for (int c = -1; c <= 1; ++c) {"
+               " struct Device a = {11,12}, b = {21,22};"
+               " if (transport(&a,&b,c) != (c ? 11 : 21) ||"
+               " a.value != (c ? 42 : 12) || b.value != (c ? 22 : 42))"
+               " return 1; } return 0; }\n",
+        {"-Werror=int-conversion", "-Werror=incompatible-pointer-types"});
+  }
 }
 
 TEST(HighPointerTypeInference, KnownNonprivateWritesKeepDisjointPrivateFacts) {

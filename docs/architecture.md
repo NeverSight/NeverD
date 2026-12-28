@@ -28470,6 +28470,12 @@ suppresses the older inferred record type without changing the machine carrier.
 A SELECT retains the record type and displacement shared by its two arms.
 Either arm can designate a different object. The result belongs to the
 incoming state at that use, including the current private frame cells.
+HighC can declare a selected record pointer at its entry assignment with
+a collision-free name derived from the record. Its source identity stays
+the same. Inline member accesses preserve the chosen address and evaluate
+the condition once per access. Small literal assignments to plain 32-bit
+or 64-bit integer members prefer decimal. Narrow fields, contiguous bit
+masks and named enumerators retain their spelling.
 
 HighC virtual-call display uses the prepared image name index for Itanium
 vtables. It checks the primary address point, readonly relocated pointer slots,

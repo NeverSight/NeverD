@@ -136,7 +136,7 @@ HighCWriter::overwrittenInUse(const HighFunc &Func,
 }
 
 void HighCWriter::collectCallResultNames(const HighFunc &Func) {
-  CallResultNames.clear();
+  ProjectedResultNames.clear();
   CallResultTypes.clear();
   // What the function calls its objects, and what the writer may.
   std::set<std::string> Taken = {"this", "result", "item", "StackCookie",
@@ -203,7 +203,7 @@ void HighCWriter::collectCallResultNames(const HighFunc &Func) {
           }))
         continue;
       Held.push_back(Local);
-      CallResultNames[R.Local] = Stem;
+      ProjectedResultNames[R.Local] = Stem;
       if (const auto Type = CallResultTypes.find(R.Local);
           Type != CallResultTypes.end())
         CallResultTypes[Stem] = Type->second;

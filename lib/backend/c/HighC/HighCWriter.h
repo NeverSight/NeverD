@@ -1061,13 +1061,22 @@ public:
   /// width is there.
   std::optional<std::string> floatAlternative(const HighExpr &Addr,
                                               const NdType &Float) const;
+  std::optional<std::string> recordChoiceText(const HighExpr &Choice,
+                                              const TypeRef &Pointer);
+  std::optional<std::string> renderMemberAccess(const HighExpr &Addr,
+                                                uint16_t AccessSize,
+                                                NdAccessClass Class);
   /// The member at \p Addr an access of \p AccessSize bytes reads or
   /// writes; of a union's alternatives of that width, the one its \p Class
-  /// holds (NdType::scalarOfClassAt).
+  /// holds (NdType::scalarOfClassAt). Only a real read or write supplies
+  /// RenderChoice. Type queries must not render an inline condition.
   std::optional<std::string>
   typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize = 0,
                     bool EnterNestedAtZero = true,
-                    NdAccessClass Class = NdAccessClass::Unknown) const;
+                    NdAccessClass Class = NdAccessClass::Unknown,
+                    llvm::function_ref<std::string(const HighExpr &,
+                                                   const HighPointerLocation &)>
+                        RenderChoice = nullptr) const;
   std::optional<std::string> recordMemberAccess(const HighExpr &Base,
                                                 llvm::StringRef Path) const;
   /// An ordinary read/modify/write which sets or clears one whole bitfield.
@@ -2501,8 +2510,10 @@ public:
   mutable std::optional<
       std::unordered_map<va_t, llvm::SmallVector<CallIdentifierAnswer, 1>>>
       CallIdentifiers;
-  /// Assigned call results that stay as temps take a Get* stem (`FontColor`).
-  std::map<std::string, std::string> CallResultNames;
+  /// Printed aliases for captured call results and selected record pointers.
+  std::map<std::string, std::string> ProjectedResultNames;
+  /// The declaration stays at its original assignment and source location.
+  const HighStmt *PointerInitializer = nullptr;
   std::map<std::string, TypeRef> CallResultTypes;
   struct CxxThrowPrint {
     std::string Type;

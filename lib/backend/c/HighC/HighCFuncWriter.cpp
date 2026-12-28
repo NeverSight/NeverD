@@ -1006,7 +1006,8 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         FieldForward.count(Name) || ValueForward.count(Name) ||
         CatchAliasTemps.count(Name) || UnknownOnlyNames.count(Name))
       return std::string();
-    if (auto It = CallResultNames.find(Name); It != CallResultNames.end())
+    if (auto It = ProjectedResultNames.find(Name);
+        It != ProjectedResultNames.end())
       return It->second;
     return Name;
   };
@@ -1017,6 +1018,27 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     ParameterTypes.push_back(emittedParamType(Func, I));
   const auto PointerFacts = pointerTypeFacts(
       Func, ParameterTypes, &RecordPointerLocations, &RecordPointerUses);
+  // The first statement dominates its ordinary readers. Keep the initializer
+  // at that statement so its test runs exactly once, after any entry setup.
+  std::string InitialPointer;
+  if (!PointerFacts.empty() && !Func.Body.empty() && GotoTargets.empty() &&
+      !Func.ExceptionMetadata && !GoLowered) {
+    const auto &First = Func.Body.front();
+    if (First.Kind == StmtKind::Assign && !First.IsPhiCopy && First.Dst &&
+        First.Dst->Kind == ExprKind::Var && First.Val &&
+        First.Val->Kind == ExprKind::BinOp && First.Val->Op == NdOp::SELECT &&
+        (First.Dst->Var.Kind == MedVar::Temp ||
+         First.Dst->Var.Kind == MedVar::Reg || First.Dst->Var.RenameTag >= 0) &&
+        PointerFacts.count(highSourceLocalIdentity(First.Dst->Var)) &&
+        !stmtSuppressedAsDead(First) && !stmtHiddenFromC(First) &&
+        !isHiddenCopyForwardAssign(First)) {
+      const auto Name = varName(First.Dst->Var);
+      if (PrintedVarFn(First.Dst->Var) == Name &&
+          !statedVariableTypeNamed(Name) && !AddressTakenNames.count(Name) &&
+          !JoinPhiNames.count(Name))
+        InitialPointer = Name;
+    }
+  }
   // Scalar bit carriers used as floats can be declared as floats. All
   // integer reads still go through reinterpretedBits, including mixed uses.
   // A coalesced name of differing widths must retain its machine carrier.
@@ -1402,9 +1424,26 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     if (!VisibleAssigned.count(Name) && !isEmittedParamName(Name) &&
         !JoinPhiNames.count(Name))
       continue;
+    auto ExplicitTy = ExplicitDeclarations.find(Name);
+    if (Name == InitialPointer && TransportedPointers.count(Name) &&
+        Ty == TransportedPointers.at(Name) &&
+        !Ty->Pointee->SourceName.empty() &&
+        ExplicitTy == ExplicitDeclarations.end() &&
+        !Analysis.DeadVars.count(Name)) {
+      std::string Stem = Ty->Pointee->SourceName;
+      Stem.front() = llvm::toLower(Stem.front());
+      const auto Local = MemoryIdentifiers.allocate(Stem);
+      if (!namesFileScope(Local) && !UsedVars.count(Local) &&
+          !DeclaredNames.count(Local) && !DeferredDecls.count(Local)) {
+        ProjectedResultNames[Name] = Local;
+        DeclaredCTypes[Local] = Ty;
+        DeclaredCNames.insert(Local);
+        PointerInitializer = &Func.Body.front();
+        continue;
+      }
+    }
     DeclaredNames.insert(Name);
     emitIndent(1);
-    auto ExplicitTy = ExplicitDeclarations.find(Name);
     EmitDeclaration(Name, Ty, ExplicitTy);
     const HighExpr *Inferred = nullptr;
     if (Printf != PrintfLoads.end() && Ty == Printf->second.View)
@@ -7233,7 +7272,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   ValueForward.clear();
   AssignedValuesByName.clear();
   AssignedValuesIndexed = false;
-  CallResultNames.clear();
+  ProjectedResultNames.clear();
+  PointerInitializer = nullptr;
   CallResultTypes.clear();
   UnknownOnlyNames.clear();
   CapturedEntryRegisters.clear();
@@ -8736,6 +8776,18 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     SourceRecorder->appendPositionBuffer(FirstBodyAnchor, Body.size(),
                                          OS.tell());
   OS << Body;
+  // Keep the original source identity for navigation and type edits. Publish
+  // its visible spelling after recording the underlying machine uses.
+  if (Opts.SourceMap && PointerInitializer) {
+    const auto &Var = PointerInitializer->Dst->Var;
+    auto &Variables = Opts.SourceMap->Variables;
+    const auto It = Variables.find({Func.Entry, highSourceVariableId(Var)});
+    if (It != Variables.end()) {
+      const auto &Name = ProjectedResultNames.at(rawVarName(Var));
+      It->second.Name = Name;
+      It->second.Type = DeclaredCTypes.at(Name);
+    }
+  }
   if (EmitFunctionWrapper && !IndirectReturnName.empty() &&
       !PrintedIndirectReturn) {
     emitIndent(1);

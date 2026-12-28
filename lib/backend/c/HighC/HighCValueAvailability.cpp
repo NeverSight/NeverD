@@ -389,7 +389,7 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
     }
     if (Addressed.contains(Name) || copyForwardName(Name) != Name ||
         FieldForward.count(Name) || ValueForward.count(Name) ||
-        CallResultNames.count(Name) || FrameAliases.count(Name) ||
+        ProjectedResultNames.count(Name) || FrameAliases.count(Name) ||
         frameStorageSlotNamed(Name) || CatchAliasTemps.count(Name) ||
         UnknownOnlyNames.count(Name))
       return std::nullopt;
