@@ -20,6 +20,7 @@
 #include "FastExplore.h"
 #include "FastFixedAddresses.h"
 #include "FastFlow.h"
+#include "FastGivenArguments.h"
 #include "FastGraph.h"
 #include "FastImageBytes.h"
 #include "FastJumps.h"
@@ -274,6 +275,9 @@ struct Summary {
   ParameterFacts Parameters{};
   uint8_t OnlyPassed = 0;
   llvm::SmallVector<ParameterPass, 0> Passes;
+  /// What it gives functions of the image, as far as that can say something
+  /// of their parameters (Worker::givenArguments).
+  llvm::SmallVector<fast::GivenArgument, 0> Given;
   bool Read = false;
   /// It was not read because its walk failed. The walk of a function runs
   /// on past a call that is not yet known never to return, into whatever
@@ -639,6 +643,11 @@ public:
   /// the facts say what each destination does with what it is passed.
   void readParameters(ParameterFacts &Own, uint8_t *OnlyPassed = nullptr,
                       llvm::SmallVectorImpl<ParameterPass> *Passes = nullptr);
+  /// Lists what the calls and jumps to functions of the image give them in
+  /// integer argument registers: their strings and other constants but zero,
+  /// and where the convention has a caller widen a narrower argument to the
+  /// register, everything else. After readParameters().
+  void givenArguments(llvm::SmallVectorImpl<fast::GivenArgument> &Given) const;
   /// The low bytes the body last analyzed reads of each integer argument
   /// register, by position, with what the facts say each destination
   /// reads of one passed on: 1, 2 or 4, or zero for the whole register.
@@ -742,6 +751,12 @@ public:
     return Body.UnverifiedReturn || Body.ConditionalStack ||
            !Function.Gaps.empty() || !Function.FloatingFailure.empty() ||
            !Body.Unknowns.empty() || !Function.MissingStackInputs.empty();
+  }
+  /// Whether \p S leaves the function for another.
+  static bool leavesFor(const Statement &S) {
+    return S.Kind == StatementKind::TailCall ||
+           S.Kind == StatementKind::RunsInto ||
+           (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail);
   }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
   bool leavesOutChecks() const { return Body.LeavesOutChecks; }
@@ -2460,10 +2475,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
         Only = &S;
       }
       const bool Direct = S.A == NoValue && !S.ThroughSlot;
-      const bool Leaves =
-          S.Kind == StatementKind::TailCall ||
-          S.Kind == StatementKind::RunsInto ||
-          (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail);
+      const bool Leaves = leavesFor(S);
       switch (S.Kind) {
       case StatementKind::Return:
         Out.MayReturn = true;
@@ -2548,6 +2560,8 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
       Out.ThunkSlot = Bound->IATAddr;
   Out.ReturnsOnlyThroughItself = Out.MayReturn && returnsOnlyThroughItself();
   readParameters(Out.Parameters, &Out.OnlyPassed, &Out.Passes);
+  if (fast::readsCallers(Image))
+    givenArguments(Out.Given);
   llvm::sort(Out.Callees);
   Out.Callees.erase(std::unique(Out.Callees.begin(), Out.Callees.end()),
                     Out.Callees.end());
@@ -2613,6 +2627,57 @@ Worker::bytesRead(bool Printed, std::array<uint8_t, kParameterFacts> &Bytes,
   for (unsigned P = 0; P < Integers; ++P)
     Bytes[P] = ParameterBytes[Registers.IntegerArguments[P]];
   return Live;
+}
+
+void Worker::givenArguments(
+    llvm::SmallVectorImpl<fast::GivenArgument> &Given) const {
+  using Origin = fast::GivenArgument::Origin;
+  const size_t Integers = std::min(size_t(Registers.IntegerArguments.size()),
+                                   size_t(kParameterFacts));
+  // Whether the function gives a register another value anywhere, by cell.
+  llvm::SmallDenseMap<uint32_t, bool, 8> Assigned;
+  for (uint32_t I : NamedTransfers) {
+    const Statement &S = Body.Statements[I];
+    if (S.ThroughSlot)
+      continue;
+    const llvm::ArrayRef<Value> Operands = Body.operands(S);
+    const uint16_t Passed = Flow.passed(S), HandedOn = Flow.forwarded(S);
+    for (unsigned P = 0; P < Integers; ++P) {
+      // How wide a value is says something of the argument only where the
+      // convention has the caller widen a narrower one to the register.
+      const uint32_t Cell = Registers.IntegerArguments[P];
+      const bool Widens =
+          Registers.ExtendedArgumentBytes >= Registers.cellBytes(Cell);
+      fast::GivenArgument G{S.Target, static_cast<uint8_t>(P)};
+      if (P < Operands.size() && Operands[P] != NoValue &&
+          ((Passed >> P) & 1)) {
+        const Value V = Operands[P];
+        fast::describeGiven(Values, V, G);
+        unsigned Own = 0;
+        if (const std::optional<uint64_t> Bits = Values.asConstant(V)) {
+          // Zero may be a null pointer, and is a number of any width.
+          if (*Bits == 0)
+            continue;
+          G.By = Values.node(V).Aux == ValueGraph::IsAddress &&
+                         !stringAt(Image, *Bits,
+                                   /*AmongCode=*/Names.Fixed != nullptr)
+                              .empty()
+                     ? Origin::String
+                     : Origin::Constant;
+        } else if (Widens && ParameterReader.isPassedOn(V, Own, Assigned) &&
+                   Own < kParameterFacts) {
+          G.By = Origin::Parameter;
+          G.Own = static_cast<uint8_t>(Own);
+        }
+      } else if (Widens && ((HandedOn >> P) & 1)) {
+        G.By = Origin::Parameter;
+        G.Own = G.Position;
+      }
+      if (Widens || G.By == Origin::String || G.By == Origin::Constant)
+        Given.push_back(G);
+    }
+  }
+  fast::sortGiven(Given);
 }
 
 void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
@@ -2691,13 +2756,7 @@ void Worker::incomingWords(uint32_t &Read, uint32_t &PassedOn,
   const auto EndsLeaving = [&](uint32_t Id) {
     const llvm::ArrayRef<Statement> Statements =
         Body.statements(Body.Blocks[Id]);
-    if (Statements.empty())
-      return false;
-    const Statement &Last = Statements.back();
-    return Last.Kind == StatementKind::TailCall ||
-           Last.Kind == StatementKind::RunsInto ||
-           (Last.Kind == StatementKind::ComputedJump &&
-            Last.Jump == JumpKind::Tail);
+    return !Statements.empty() && leavesFor(Statements.back());
   };
   uint32_t AnyStored = 0;
   for (uint32_t Id : Graph.Order) {
@@ -4284,6 +4343,13 @@ namespace {
 
 enum class ExactView { None, Independent, Callees };
 
+/// What a page of one function of \p Image is read with: the functions it
+/// calls, or nothing, and then one that calls another has no page.
+ExactView exactViewOf(const BinaryImage &Image) {
+  return fast::readsCallers(Image) ? ExactView::Independent
+                                   : ExactView::Callees;
+}
+
 /// Reads the functions and writes the text of each to \p OS, or with
 /// \p Walk set its walk; or, where \p Apart is given, gives each text apart
 /// in it and writes nothing.
@@ -4410,10 +4476,7 @@ FastViewPages::read(const BinaryImage &Image,
 
 llvm::Expected<std::optional<FastFunctionText>>
 FastViewReader::read(va_t Entry) const {
-  return exactFunction(Image, {}, Entry,
-                       Image.Arch == Arch::AArch64 ? ExactView::Callees
-                                                   : ExactView::Independent,
-                       Index.get());
+  return exactFunction(Image, {}, Entry, exactViewOf(Image), Index.get());
 }
 
 llvm::Error
@@ -6621,6 +6684,10 @@ llvm::Error run(const BinaryImage &Image,
     // for the may-read flag in both default arguments below.
     constexpr uint8_t SeenRead = 2;
     std::vector<uint8_t> Called(Count), ReadBy(Count), Held(Count);
+    // Those also called with what no call of the image shows: the image's
+    // entry, and what a table or a slot names. They return nothing more to
+    // such a caller, but may be given anything.
+    std::vector<uint8_t> Entered(Count);
     const auto Keep = [&](size_t I, uint8_t How = 1) {
       if (I != NoFunction)
         ReadBy[I] |= How;
@@ -6666,8 +6733,12 @@ llvm::Error run(const BinaryImage &Image,
       for (va_t Address : S.Callees) {
         if (auto It = IndexOf.find(Address); It != IndexOf.end())
           Called[It->second] = 1;
-        if (!S.Read)
-          Keep(Defined(Address));
+        if (S.Read)
+          continue;
+        if (const size_t To = Defined(Address); To != NoFunction) {
+          Keep(To);
+          Entered[To] = 1;
+        }
       }
       for (va_t Address : S.Addresses)
         KeepEntry(Address);
@@ -6701,7 +6772,7 @@ llvm::Error run(const BinaryImage &Image,
                 wordAt(Seg->Data.data() + (At - Seg->VA), Word, Little) &
                 ~Registers.JumpClears);
             It != IndexOf.end())
-          Called[It->second] = 1;
+          Called[It->second] = Entered[It->second] = 1;
     };
     for (const Summary &S : Summaries)
       for (const Summary::FunctionTable &T : S.Tables)
@@ -6722,7 +6793,7 @@ llvm::Error run(const BinaryImage &Image,
         for (const va_t Address : *List)
           if (const auto It = IndexOf.find(Address & ~Registers.JumpClears);
               It != IndexOf.end())
-            Called[It->second] = 1;
+            Called[It->second] = Entered[It->second] = 1;
     }
     // In order, and with no table inside another.
     llvm::sort(Walked);
@@ -6823,6 +6894,25 @@ llvm::Error run(const BinaryImage &Image,
         Keep(Found->second);
     // Whether every caller is one of the image's own direct calls.
     const auto Closed = [&](size_t I) { return Called[I] && !Held[I]; };
+    // What the callers show of a function's parameters. One that calls
+    // nothing is told by its own code: a page of it is written without its
+    // callers (ExactView::Independent).
+    if (fast::readsCallers(Image)) {
+      if (const auto It = IndexOf.find(Image.Entry); It != IndexOf.end())
+        Entered[It->second] = 1;
+      for (const size_t Own : llvm::make_second_range(SlotOwns))
+        Entered[Own] = 1;
+      const std::vector<GivenFacts> Given = fast::settleGiven(
+          Count,
+          [&](size_t I) -> llvm::ArrayRef<fast::GivenArgument> {
+            return Summaries[I].Given;
+          },
+          Defined, [&](size_t I) { return Closed(I) && !Entered[I]; });
+      for (size_t I = 0; I < Count; ++I)
+        if (const Summary &S = Summaries[I];
+            Given[I] && (S.CallsUnknown || !S.Callees.empty()))
+          Facts.Given.try_emplace(Entries[I], Given[I]);
+    }
     // One stated to return nothing does, unless an instruction of a caller
     // reads what it leaves.
     const auto StatedNothing = [&](size_t I) {

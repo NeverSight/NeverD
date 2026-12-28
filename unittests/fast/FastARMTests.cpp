@@ -147,6 +147,123 @@ BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words,
   return Image;
 }
 
+// AAPCS has the caller widen an argument narrower than a register, so a
+// function that keeps one or passes it on reads the register whole. All its
+// callers together say how wide the argument is: where each gives it a number
+// of a byte, and one cuts a value to that or two read one, it is a byte.
+TEST(FastARM, AParameterIsAsWideAsEveryCallerMakesIt) {
+  BinaryImage Image = armWordsImage({
+      0xe2800001, // 0x401000 tick: add r0, r0, #1
+      0xe12fff1e, //   bx lr
+      0xe92d4010, // 0x401008 send: push {r4, lr}
+      0xe5820000, //   str r0, [r2]
+      0xe5821004, //   str r1, [r2, #0x4]
+      0xe3a00005, //   mov r0, #5
+      0xebfffff8, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x401020 reads_one: push {r4, lr}
+      0xe6ff1071, //   uxth r1, r1
+      0xe5d00000, //   ldrb r0, [r0]
+      0xebfffff5, //   bl send
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x401034 cuts_one: push {r4, lr}
+      0xe20100ff, //   and r0, r1, #255
+      0xe3a01c03, //   mov r1, #768
+      0xebfffff0, //   bl send
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x401048 relay: push {r4, lr}
+      0xe3a01005, //   mov r1, #5
+      0xebffffec, //   bl send
+      0xe2800001, //   add r0, r0, #1
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40105c calls_relay: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffff7, //   bl relay
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40106c mixes: push {r4, lr}
+      0xe5810000, //   str r0, [r1]
+      0xebffffe1, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40107c mixes_byte: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffff8, //   bl mixes
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40108c mixes_word: push {r4, lr}
+      0xe5900000, //   ldr r0, [r0]
+      0xebfffff4, //   bl mixes
+      0xe8bd8010, //   pop {r4, pc}
+      0xe5810000, // 0x40109c keeps: str r0, [r1]
+      0xe12fff1e, //   bx lr
+      0xe92d4010, // 0x4010a4 keeps_byte: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffffa, //   bl keeps
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010b4 reads_byte: push {r4, lr}
+      0xe5d00000, //   ldrb r0, [r0]
+      0xeb000000, //   bl counts
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010c4 counts: push {r4, lr}
+      0xe5810000, //   str r0, [r1]
+      0xe3a00000, //   mov r0, #0
+      0xebffffca, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010d8 entry: push {r4, lr}
+      0xe5810000, //   str r0, [r1]
+      0xe3a00000, //   mov r0, #0
+      0xebffffc5, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010ec calls_entry: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffff7, //   bl entry
+      0xe8bd8010, //   pop {r4, pc}
+  });
+  Image.Entry = 0x4010d8;
+  const std::vector<std::pair<va_t, std::string>> Functions = {
+      {0x401000, "tick"},        {0x401008, "send"},
+      {0x401020, "reads_one"},   {0x401034, "cuts_one"},
+      {0x401048, "relay"},       {0x40105c, "calls_relay"},
+      {0x40106c, "mixes"},       {0x40107c, "mixes_byte"},
+      {0x40108c, "mixes_word"},  {0x40109c, "keeps"},
+      {0x4010a4, "keeps_byte"},  {0x4010b4, "reads_byte"},
+      {0x4010c4, "counts"},      {0x4010d8, "entry"},
+      {0x4010ec, "calls_entry"},
+  };
+  const std::string Text = fasttest::decompile(Image, Functions);
+  for (const char *Heading : {
+           // One caller cuts the first argument to a byte, others read one
+           // or were given one; the second fits in two bytes in every call.
+           "send(uint8_t r0, uint16_t r1, uint32_t r2)",
+           // Its caller cuts what it gives.
+           "relay(uint8_t r0, ",
+           // One caller gives it a whole word.
+           "mixes(uint32_t r0, uint32_t r1)",
+           // One that calls nothing is told by its own code.
+           "keeps(uint32_t r0, uint32_t r1)",
+           // A byte a single caller reads may become any number.
+           "counts(uint32_t r0, uint32_t r1)",
+           // What callers the image does not show give is not known.
+           "entry(uint32_t r0, uint32_t r1)",
+       })
+    EXPECT_NE(Text.find(std::string(" ") + Heading), std::string::npos)
+        << Heading << '\n'
+        << Text;
+  // The text reads the narrower parameter as the whole number.
+  EXPECT_NE(functionText(Text, "send").find("*(uint32_t *)r2 = r0;"),
+            std::string::npos)
+      << Text;
+  // One whose address is held somewhere may be called from there with
+  // anything.
+  static constexpr uint8_t Table[] = {0x08, 0x10, 0x40, 0x00};
+  fasttest::mapBytes(Image, ".data", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Table), std::end(Table));
+  const std::string Held = fasttest::decompile(Image, Functions);
+  EXPECT_NE(Held.find(" send(uint32_t r0, uint32_t r1, uint32_t r2)"),
+            std::string::npos)
+      << Held;
+  EXPECT_NE(Held.find(" relay(uint8_t r0, "), std::string::npos) << Held;
+}
+
 // Both ways an ARM function sets up r11 leave it at the word right below
 // the stack pointer the function starts with, whether or not that word is
 // the link register's, and its operands count from there.

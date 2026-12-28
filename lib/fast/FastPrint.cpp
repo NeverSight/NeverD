@@ -7483,6 +7483,33 @@ void FunctionPrinter::stateParameters(const ArgumentShape &Told) {
   }
 }
 
+GivenFacts FunctionPrinter::givenFacts() const {
+  return Flow->facts() ? Flow->facts()->Given.lookup(Function->Entry)
+                       : GivenFacts();
+}
+
+void FunctionPrinter::narrowGivenParameters(uint32_t Listed) {
+  const GivenFacts Given = givenFacts();
+  for (unsigned P = 0;
+       P < Registers.IntegerArguments.size() && P < kParameterFacts; ++P) {
+    const uint32_t Cell = Registers.IntegerArguments[P];
+    const unsigned Bytes = (Given.Bytes >> P) & 1    ? 1
+                           : (Given.Halves >> P) & 1 ? 2
+                                                     : 0;
+    const unsigned Read =
+        ParameterBytes[Cell] ? ParameterBytes[Cell] : Registers.cellBytes(Cell);
+    // The register is one variable with every other value the text gives it,
+    // and so is the slot the function keeps it in, which it reads whole.
+    if (Bytes == 0 || Bytes >= Read || !((Listed >> P) & 1) ||
+        (Cell < CellFloat.size() && CellFloat[Cell]) ||
+        registerPointee(Cell) != Pointee::None ||
+        llvm::is_contained(llvm::make_first_range(Homes), Cell) ||
+        ParameterReader.assigns(Cell))
+      continue;
+    ParameterBytes[Cell] = static_cast<uint8_t>(Bytes);
+  }
+}
+
 void FunctionPrinter::findParameterHomes(uint32_t Listed) {
   const uint32_t Entry = Graph->Entry;
   if (Entry == NoBlock || Graph->Blocks[Entry].PredCount != 0 ||
@@ -7818,6 +7845,17 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
   ParameterReader.pointers(
       llvm::MutableArrayRef(Candidates).take_front(Parameters), Dereferences,
       Reads, ReadsMemory, Saves, Records);
+  // Of one the function shows nothing of, its callers may.
+  const uint8_t Given = givenFacts().Strings;
+  for (Wide &W : llvm::MutableArrayRef(Candidates).take_front(Parameters)) {
+    const unsigned P = llvm::find(Registers.IntegerArguments, W.Cell) -
+                       Registers.IntegerArguments.begin();
+    if ((W.Seen & (Byte | Other | String | Indexed | Anything)) ||
+        P >= kParameterFacts)
+      continue;
+    if ((Given >> P) & 1)
+      W.Seen |= String;
+  }
   // A constant is one value with every other use of its number, and none is
   // floating by itself.
   for (const ParameterReads::Element &Each : ParameterReader.elements())
@@ -8354,6 +8392,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   findParameterHomes(Listed);
   findPointers(Listed);
+  if (!Stated)
+    narrowGivenParameters(Listed);
   // The blocks that write nothing and go on to one block: no statement of
   // theirs is written, no register they change is read later, and one way
   // leads on.

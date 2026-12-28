@@ -20451,6 +20451,20 @@ first pass, which finds these facts, does not follow floating values. In a
 function that computes with such, it tells of numbers four or eight bytes
 wide only where a floating operation reads or makes one of them.
 
+What a function does not show of a parameter, its callers may
+(`settleGiven`). A parameter whose pointee nothing in the function tells
+points to characters where a call gives it a string of the image and no call
+gives it another number but zero. Where the convention has the caller widen
+an argument to the whole register (`RegisterModel::ExtendedArgumentBytes`)
+and only direct calls of the image reach the function, a parameter is one
+byte wide, or two, if no call gives it more and the calls say why: one cuts
+a wider value to as many bytes, or two read as many from memory. What a
+caller passes on of its own parameters counts as what it was given itself.
+The register may hold nothing else in the text, where the two would be one
+variable. A function that calls nothing is told by its own code alone, as a
+page of it is written without its callers. On AArch64 every function is: a
+page of one is written from it and the functions it calls (`readsCallers`).
+
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes

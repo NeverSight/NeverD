@@ -104,7 +104,7 @@ public:
   /// Whether the text assigns \p Cell: a block leaves in it, for a later
   /// one to read, something other than what the block was entered with
   /// there.
-  bool assigns(uint32_t Cell) const;
+  bool assigns(uint32_t Cell) const { return assignedBeside(Cell, NoBlock); }
   /// Whether the text assigns \p Cell anything but what it holds, moved:
   /// a block leaves in it, for a later one to read, a call's result or
   /// another value than the register itself with other values added to it
@@ -125,6 +125,11 @@ public:
   /// function keeps an integer argument register in (findCopies), and then
   /// the position of that argument.
   bool isCopy(Value V, unsigned &Position) const;
+  /// Whether \p V is an integer argument just as the function was passed it,
+  /// in its register or in one it is kept in, and then its position: nothing
+  /// else is ever there. \p Assigned remembers the registers looked at.
+  bool isPassedOn(Value V, unsigned &Position,
+                  llvm::SmallDenseMap<uint32_t, bool, 8> &Assigned) const;
   /// Whether \p V is a read of a slot of the frame that can hold there an
   /// integer argument as wide as an address, as the function was passed it or
   /// moved in that slot (findHomes), and then the position of that argument.
@@ -288,6 +293,9 @@ public:
   }
 
 private:
+  /// Whether a block other than \p Block leaves in \p Cell, for a later one
+  /// to read, something else than what it was entered with there.
+  bool assignedBeside(uint32_t Cell, uint32_t Block) const;
   /// Adds to what the function itself does with \p W what the destinations
   /// it is passed on to do with it, \p Told. What the function does itself, and
   /// a routine that takes a string, outrank what else a destination does: an

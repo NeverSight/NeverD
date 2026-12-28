@@ -222,6 +222,18 @@ struct ParameterPass {
 /// a value that is no pointer.
 enum class DeclaredResult : uint8_t { Unknown, Number, String, Pointer };
 
+/// What the callers of a function show together of what it takes in the integer
+/// argument registers (settleGiven): a bit for each position.
+struct GivenFacts {
+  /// They give it strings of the image, and none another number but zero.
+  uint8_t Strings = 0;
+  /// It is a number of one byte, or of two, widened with zeros.
+  uint8_t Bytes = 0;
+  uint8_t Halves = 0;
+
+  explicit operator bool() const { return Strings | Bytes | Halves; }
+};
+
 struct CalleeFacts {
   /// The arguments it takes, when ArgumentsKnown: a stub of an import
   /// nothing is known of has facts without them.
@@ -337,6 +349,9 @@ struct CallFacts {
   /// integer result cell, for the functions that return there only
   /// constants and what such functions return.
   llvm::DenseMap<va_t, uint64_t> ResultBounds;
+  /// By function entry: what the function's callers show of its parameters
+  /// where its own code does not.
+  llvm::DenseMap<va_t, GivenFacts> Given;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.

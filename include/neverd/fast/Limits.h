@@ -319,6 +319,9 @@ inline constexpr unsigned kMaxCallTestNodes = 16;
 /// Terms of the sum an address is that are looked at for the parameter it
 /// is counted from. An address of more says nothing of any.
 inline constexpr unsigned kMaxAddressTerms = 8;
+/// Operations nested in a value a call gives that are looked at for how many
+/// bytes it takes.
+inline constexpr unsigned kMaxGivenValueDepth = 6;
 /// How many operations deep the distance between the records of an array is
 /// looked for in how the code counts to one: `((x << 3) - x) << 3` are 56
 /// bytes for each x.

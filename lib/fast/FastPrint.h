@@ -435,6 +435,11 @@ private:
   void stateParameters(const ArgumentShape &Told);
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
+  /// What the callers of the function printed show of its parameters.
+  GivenFacts givenFacts() const;
+  /// Narrows ParameterBytes of the parameters \p Listed has a bit for to
+  /// what every caller of the function gives, where the text can say so.
+  void narrowGivenParameters(uint32_t Listed);
   /// The loops of the function printed whose last test could open them,
   /// from setLoopTests().
   llvm::ArrayRef<LoopTest> LoopTests;

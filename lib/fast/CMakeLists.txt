@@ -9,6 +9,7 @@ add_neverd_component_library(NeverDFast
   FastExplore.cpp
   FastFixedAddresses.cpp
   FastFlow.cpp
+  FastGivenArguments.cpp
   FastGraph.cpp
   FastImageBytes.cpp
   FastImageNames.cpp

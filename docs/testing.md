@@ -17812,8 +17812,8 @@ opposite conditions and under one condition as one test, a return under a
 condition, a constant and a jump table kept among the code, the padding
 before a named argument of two registers, a shift count that may reach the
 width, a register pushed only for the room, the cases of a table read in the
-instruction set the jump goes on in, and a jump into a run of branches and one
-into unrolled code.
+instruction set the jump goes on in, a jump into a run of branches and one
+into unrolled code, and a parameter as wide as every caller makes it.
 `FastMIPSTests.cpp` covers
 an image of 32-bit MIPS code, little-endian and the same code big-endian:
 the instruction after a transfer,

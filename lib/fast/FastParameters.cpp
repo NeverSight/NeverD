@@ -338,12 +338,27 @@ bool ParameterReads::addsHeld(Value Address) const {
   return false;
 }
 
-bool ParameterReads::assigns(uint32_t Cell) const {
+bool ParameterReads::isPassedOn(
+    Value V, unsigned &Position,
+    llvm::SmallDenseMap<uint32_t, bool, 8> &Assigned) const {
+  const bool Copied = isCopy(V, Position);
+  if (!Copied && !isArgument(V, Position))
+    return false;
+  const uint32_t Cell = Values.node(V).A;
+  const auto [Known, New] = Assigned.try_emplace(Cell);
+  // The block the function starts with gives the one it is kept in the
+  // argument.
+  if (New)
+    Known->second = assignedBeside(Cell, Copied ? Graph->Entry : NoBlock);
+  return !Known->second;
+}
+
+bool ParameterReads::assignedBeside(uint32_t Cell, uint32_t Block) const {
   const uint32_t Results[3] = {Registers.IntegerResult,
                                Registers.IntegerResultHigh,
                                Registers.FloatResult};
   for (uint32_t Id : Graph->Order) {
-    if (!Flow->liveOut(Id, Cell))
+    if (Id == Block || !Flow->liveOut(Id, Cell))
       continue;
     const BlockBody &B = Body->Blocks[Id];
     for (unsigned K = 0; K < 3; ++K)
