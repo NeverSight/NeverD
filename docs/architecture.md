@@ -15356,6 +15356,12 @@ printed a call through a pointer before. Where the pass cannot follow a value,
 the jump remains a tail call. A function whose pass runs out of
 `kMaxIndirectTailFrameWork` keeps all its indirect branches.
 
+An interpreter goes from each case to the next through a table of labels, and
+only the code before the first case puts the table's address in a register. No
+branch leads to such a label, so the pass takes what every jump without known
+destinations leaves in the registers to each label whose address the image's
+data holds (`addressTakenLabels`).
+
 The CLI parses commands once in `tools/neverd`. Session-based commands
 create a `neverd_session_t` and call the public API in
 `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in `lib/sdk/SessionImpl.h`;

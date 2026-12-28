@@ -99,7 +99,8 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
   auto StaysWithin = [&](va_t Addr) {
     if (!JumpsWithin)
       JumpsWithin =
-          indirectJumpsWithin(Func, *CurrentImg, OwnedCode, KnownFuncEntries);
+          indirectJumpsWithin(Func, *CurrentImg, OwnedCode, KnownFuncEntries,
+                              addressTakenLabels(*CurrentImg));
     return JumpsWithin->count(Addr) != 0;
   };
   bool Changed = false;

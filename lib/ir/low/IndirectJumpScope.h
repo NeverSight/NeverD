@@ -49,10 +49,14 @@ struct LowFunc;
 ///
 /// \p Owned is what the image states for the function's code, not a guess
 /// from the next entry.  \p Entries are the known functions of the image: an
-/// address one of them starts at is a call target.
+/// address one of them starts at is a call target.  \p Labels are the places
+/// of the function whose addresses the image's data holds.  No branch leads to
+/// them: an interpreter goes from each of its cases to the next through a table
+/// of them, whose address only the code before the first keeps in a register.
 std::set<va_t>
 indirectJumpsWithin(const LowFunc &Function, const BinaryImage &Image,
                     ExceptionAddressRange Owned, const std::set<va_t> *Entries,
+                    const std::set<va_t> &Labels = {},
                     size_t MaxWork = limits::kMaxIndirectTailFrameWork);
 
 } // namespace neverd

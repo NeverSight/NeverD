@@ -127,6 +127,7 @@ class JumpScope {
   /// What a call keeps, in the order of the offsets.
   std::vector<TargetRegisterRange> Preserved;
   const std::set<va_t> *const Entries;
+  const std::set<va_t> &Labels;
   /// The function's own code: what the image states, the blocks found so far,
   /// and the bytes up to the next known function.
   const ExceptionAddressRange Owned;
@@ -393,6 +394,12 @@ class JumpScope {
     return {};
   }
 
+  /// Temporaries live for one instruction.
+  static void withoutTemporaries(State &S) {
+    S.erase(S.lower_bound({VnodeSpace::TEMP, 0, 0}),
+            S.upper_bound({VnodeSpace::TEMP, UINT64_MAX, UINT16_MAX}));
+  }
+
   void forgetCalled(State &S) const {
     std::erase_if(S, [&](const auto &Item) {
       const Place &At = Item.first;
@@ -442,16 +449,30 @@ class JumpScope {
     return Passed != Taken && (Passed.first || Taken.first);
   }
 
+  /// What \p Jump goes to.  A constant operand is the slot the target is read
+  /// from.
+  Value targetOf(const State &S, const LowOp &Jump) const {
+    if (Jump.NumInputs != 1)
+      return {};
+    const Value Operand = valueOf(S, Jump.Inputs[0]);
+    return Jump.Inputs[0].isConst() ? loaded(Operand, TRI.PointerSize)
+                                    : Operand;
+  }
+
+  /// Whether \p Jump may go to a label.  One that names the address it goes to
+  /// goes nowhere else.
+  bool mayEnterLabel(const State &S, const LowOp &Jump) const {
+    const Value Target = targetOf(S, Jump);
+    return Target.K != Value::Number || !Target.Address || Target.OwnCode ||
+           Labels.count(codeAt(Target.Constant));
+  }
+
   bool staysInside(const State &S, const LowBlock &Block,
                    const LowInstructionBoundary &Boundary,
                    const LowOp &Jump) const {
     if (Jump.NumInputs != 1)
       return false;
-    // A constant operand is the slot the target is read from.
-    const Value Target =
-        Jump.Inputs[0].isConst()
-            ? loaded(valueOf(S, Jump.Inputs[0]), TRI.PointerSize)
-            : valueOf(S, Jump.Inputs[0]);
+    const Value Target = targetOf(S, Jump);
     if (leadsInside(Target))
       return true;
     // The first entry of a linkage table pushes a word for the resolver.
@@ -464,8 +485,10 @@ class JumpScope {
            passesOtherAddress(Block, Jump);
   }
 
-  /// Run \p Block from \p S, and collect its jumps that stay inside.
-  bool run(const LowBlock &Block, State &S, std::set<va_t> *Inside) {
+  /// Run \p Block from \p S.  Collect its jumps that stay in \p Inside, and in
+  /// \p AtLabels what the labels find that its jump may go to.
+  bool run(const LowBlock &Block, State &S, std::set<va_t> *Inside,
+           std::optional<State> *AtLabels = nullptr) {
     for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries) {
       if (!charge(1 + Boundary.OpCount))
         return false;
@@ -482,6 +505,14 @@ class JumpScope {
         if (Op.Opcode == NdOp::INDIR_BR) {
           if (Inside && staysInside(S, Block, Boundary, Op))
             Inside->insert(Boundary.Address);
+          // One whose table is known goes where its edges lead.
+          if (AtLabels && (Guarded || Block.Succs.empty()) &&
+              mayEnterLabel(S, Op)) {
+            if (!charge(S.size()))
+              return false;
+            *AtLabels = S;
+            withoutTemporaries(**AtLabels);
+          }
           continue;
         }
         const bool Calls =
@@ -493,9 +524,7 @@ class JumpScope {
           forgetCalled(S);
         write(S, Op.Output, Result);
       }
-      // Temporaries live for one instruction.
-      S.erase(S.lower_bound({VnodeSpace::TEMP, 0, 0}),
-              S.upper_bound({VnodeSpace::TEMP, UINT64_MAX, UINT16_MAX}));
+      withoutTemporaries(S);
       // An instruction whose condition fails has no effect, and one that
       // returns has none on what follows it.
       if (Skipped) {
@@ -511,13 +540,14 @@ class JumpScope {
 public:
   JumpScope(const LowFunc &Function, const BinaryImage &Image,
             ExceptionAddressRange Owned, const std::set<va_t> *Entries,
-            size_t MaxWork)
+            const std::set<va_t> &Labels, size_t MaxWork)
       : Function(Function), Image(Image), TRI(getTargetRegInfo(Image.Arch)),
         StackPointer{VnodeSpace::REG, TRI.StackPointer,
                      TRI.addressRegisterBytes()},
         AddressMask(llvm::maskTrailingOnes<uint64_t>(TRI.PointerSize * 8u)),
         Preserved(TRI.callPreservedRanges(Image.abiFormat())), Entries(Entries),
-        Owned(Owned), GlobalOffsetTable(Image.linkedI386GlobalOffsetTable()),
+        Labels(Labels), Owned(Owned),
+        GlobalOffsetTable(Image.linkedI386GlobalOffsetTable()),
         CalleeAddress(calleeAddressRegister(Image, Function.Entry)),
         Remaining(MaxWork) {
     std::sort(Preserved.begin(), Preserved.end(),
@@ -552,6 +582,7 @@ private:
     }
     const size_t Count = Function.Blocks.size();
     std::vector<std::optional<State>> In(Count);
+    std::vector<int> LabelBlocks;
     // Blocks stand in the order of their addresses, which leaves few of them
     // to run again.
     std::set<int> Work;
@@ -566,11 +597,17 @@ private:
           return Jumps();
       Found.push_back(Block.StartAddr);
       FoundEnd = std::max(FoundEnd, Block.EndAddr);
+      const bool IsLabel = Labels.count(Block.StartAddr) != 0;
+      if (IsLabel)
+        LabelBlocks.push_back(Block.Id);
       if (Block.StartAddr == Function.Entry) {
         In[I].emplace();
         In[I]->insert({StackPointer, Value{Value::Frame}});
       } else if (!Block.ExceptionalPreds.empty() ||
-                 Function.ModuleAnalysisRoots.count(Block.StartAddr)) {
+                 (!IsLabel &&
+                  Function.ModuleAnalysisRoots.count(Block.StartAddr))) {
+        // Nothing is known where code enters from outside.  A label is a root
+        // as well, but only the jumps of this function come to it.
         In[I].emplace();
       } else {
         continue;
@@ -578,24 +615,42 @@ private:
       Work.insert(Block.Id);
     }
     std::sort(Found.begin(), Found.end());
+    // Add \p From to what \p To holds, and tell whether that changed it.
+    const auto Add = [&](const State &From, std::optional<State> &To) {
+      if (!To) {
+        To = From;
+        return true;
+      }
+      State Joined = join(*To, From);
+      if (Joined == *To)
+        return false;
+      To = std::move(Joined);
+      return true;
+    };
+    // What the labels find, whichever jump came to them.  Until one is known
+    // to, a label says nothing: its code is no entry of the function.
+    std::optional<State> AtLabels;
     while (!Work.empty()) {
       const int Id = *Work.begin();
       Work.erase(Work.begin());
       State Out = *In[Id];
-      if (!run(Function.Blocks[Id], Out, nullptr))
+      std::optional<State> ToLabels;
+      if (!run(Function.Blocks[Id], Out, nullptr,
+               LabelBlocks.empty() ? nullptr : &ToLabels))
         return std::nullopt;
       for (const int Succ : Function.Blocks[Id].Succs) {
         if (!charge(1 + Out.size()))
           return std::nullopt;
-        if (!In[Succ]) {
-          In[Succ] = Out;
-        } else {
-          State Joined = join(*In[Succ], Out);
-          if (Joined == *In[Succ])
-            continue;
-          In[Succ] = std::move(Joined);
-        }
-        Work.insert(Succ);
+        if (Add(Out, In[Succ]))
+          Work.insert(Succ);
+      }
+      if (!ToLabels || !Add(*ToLabels, AtLabels))
+        continue;
+      for (const int Label : LabelBlocks) {
+        if (!charge(1 + AtLabels->size()))
+          return std::nullopt;
+        if (Add(*AtLabels, In[Label]))
+          Work.insert(Label);
       }
     }
     // What a block nothing leads to does itself still counts.
@@ -611,14 +666,13 @@ private:
 
 } // namespace
 
-std::set<va_t> indirectJumpsWithin(const LowFunc &Function,
-                                   const BinaryImage &Image,
-                                   ExceptionAddressRange Owned,
-                                   const std::set<va_t> *Entries,
-                                   size_t MaxWork) {
+std::set<va_t>
+indirectJumpsWithin(const LowFunc &Function, const BinaryImage &Image,
+                    ExceptionAddressRange Owned, const std::set<va_t> *Entries,
+                    const std::set<va_t> &Labels, size_t MaxWork) {
   if (!followsJumpsOf(Image.Arch))
     return {};
-  return JumpScope(Function, Image, Owned, Entries, MaxWork).run();
+  return JumpScope(Function, Image, Owned, Entries, Labels, MaxWork).run();
 }
 
 } // namespace neverd

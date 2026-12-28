@@ -99,25 +99,48 @@ BinaryImage image(const Routine &R, const std::vector<uint64_t> &Words = {}) {
   return Image;
 }
 
-/// Whether the jump stays a branch. Otherwise it became a call and a return.
-bool staysInside(const BinaryImage &Image) {
+/// Where the routine still jumps through a register, and where it calls
+/// through one: a jump that is taken for a tail call becomes a call.
+struct IndirectTransfers {
+  std::set<va_t> Jumps, Calls;
+};
+
+IndirectTransfers transfersOf(const BinaryImage &Image) {
+  IndirectTransfers Found;
   Decoder Dec;
   if (!Dec.init(Image)) {
     ADD_FAILURE() << "no decoder";
-    return false;
+    return Found;
   }
   const std::set<va_t> Entries = {Entry, Other};
   CFGBuilder Builder;
   Builder.setKnownFuncEntries(&Entries);
   const LowFunc Low = Builder.build(Image, Dec, Entry);
-  unsigned Jumps = 0, Calls = 0;
   for (const LowBlock &Block : Low.Blocks)
     for (const LowOp &Op : Block.Ops) {
-      Jumps += Op.Opcode == NdOp::INDIR_BR;
-      Calls += Op.Opcode == NdOp::INDIR_CALL;
+      if (Op.Opcode == NdOp::INDIR_BR)
+        Found.Jumps.insert(Op.Addr);
+      else if (Op.Opcode == NdOp::INDIR_CALL)
+        Found.Calls.insert(Op.Addr);
     }
-  EXPECT_EQ(Jumps + Calls, 1U);
-  return Jumps == 1;
+  return Found;
+}
+
+/// Whether the only jump stays a branch.
+bool staysInside(const BinaryImage &Image) {
+  const IndirectTransfers Found = transfersOf(Image);
+  EXPECT_EQ(Found.Jumps.size() + Found.Calls.size(), 1U);
+  return Found.Jumps.size() == 1;
+}
+
+/// An image of \p R whose table holds relocated pointers to \p Labels, which
+/// are all that names those places.
+BinaryImage interpreter(const Routine &R, const std::vector<uint64_t> &Labels) {
+  BinaryImage Image = image(R, Labels);
+  Image.LoadsAtLinkAddress = false;
+  for (size_t Index = 0; Index != Labels.size(); ++Index)
+    Image.CodePtrRelocSlots.insert(Table + Index * Image.getPointerSize());
+  return Image;
 }
 
 void expect(bool Stays, std::initializer_list<Routine> Routines,
@@ -401,6 +424,85 @@ TEST(IndirectJumpScope, AVeneerToARMCodeLeaves) {
   EXPECT_FALSE(Leaves(R.Code.size(), /*ImportStub=*/false));
 }
 
+// An interpreter goes from each case to the next through its table of labels.
+// No branch leads to a case, and only the code before the first jump puts the
+// address of the table into a register.
+TEST(IndirectJumpScope, ACaseOfAnInterpreterFindsTheTableInItsRegister) {
+  // auipc a5,1; addi a5,a5,16; lbu a4,0(a0); slli a4,a4,3; add a4,a4,a5;
+  // ld a4,0(a4); jr a4; one: addi a1,a1,1; addi a0,a0,1; lbu a4,0(a0);
+  // slli a4,a4,3; add a4,a4,a5; ld a4,0(a4); jr a4; two: mv a0,a1; ret
+  const Routine RISCV = {
+      "RISC-V", Arch::RISCV64, {0x97, 0x17, 0x00, 0x00, 0xc1, 0x07, 0x03, 0x47,
+                                0x05, 0x00, 0x0e, 0x07, 0x3e, 0x97, 0x18, 0x63,
+                                0x02, 0x87, 0x85, 0x05, 0x05, 0x05, 0x03, 0x47,
+                                0x05, 0x00, 0x0e, 0x07, 0x3e, 0x97, 0x18, 0x63,
+                                0x02, 0x87, 0x2e, 0x85, 0x82, 0x80}};
+  // add r3,pc,#0x1000; add r3,r3,#8; ldrb r2,[r0]; ldr r2,[r3,r2,lsl #2];
+  // bx r2; one: add r1,r1,#1; add r0,r0,#1; ldrb r2,[r0];
+  // ldr r2,[r3,r2,lsl #2]; bx r2; two: mov r0,r1; bx lr
+  const Routine ARM = {
+      "ARM",
+      Arch::ARM,
+      {0x01, 0x3a, 0x8f, 0xe2, 0x08, 0x30, 0x83, 0xe2, 0x00, 0x20, 0xd0, 0xe5,
+       0x02, 0x21, 0x93, 0xe7, 0x12, 0xff, 0x2f, 0xe1, 0x01, 0x10, 0x81, 0xe2,
+       0x01, 0x00, 0x80, 0xe2, 0x00, 0x20, 0xd0, 0xe5, 0x02, 0x21, 0x93, 0xe7,
+       0x12, 0xff, 0x2f, 0xe1, 0x01, 0x00, 0xa0, 0xe1, 0x1e, 0xff, 0x2f, 0xe1}};
+  // mov $0x401005,%ebx; add $0x1ffb,%ebx; mov 4(%esp),%edx;
+  // movzbl (%edx),%eax; jmp *-0xff0(%ebx,%eax,4); one: inc %ecx; inc %edx;
+  // movzbl (%edx),%eax; jmp *-0xff0(%ebx,%eax,4); two: mov %ecx,%eax; ret
+  const Routine X86 = {
+      "i386", Arch::X86, {0xbb, 0x05, 0x10, 0x40, 0x00, 0x81, 0xc3, 0xfb,
+                          0x1f, 0x00, 0x00, 0x8b, 0x54, 0x24, 0x04, 0x0f,
+                          0xb6, 0x02, 0xff, 0xa4, 0x83, 0x10, 0xf0, 0xff,
+                          0xff, 0x41, 0x42, 0x0f, 0xb6, 0x02, 0xff, 0xa4,
+                          0x83, 0x10, 0xf0, 0xff, 0xff, 0x89, 0xc8, 0xc3}};
+  struct Case {
+    Routine R;
+    va_t First, One, Second, Two;
+  };
+  for (const Case &C : {Case{RISCV, 16, 18, 32, 34}, Case{ARM, 16, 20, 36, 40},
+                        Case{X86, 18, 25, 30, 37}}) {
+    SCOPED_TRACE(C.R.Name);
+    const IndirectTransfers Found =
+        transfersOf(interpreter(C.R, {Entry + C.One, Entry + C.Two}));
+    EXPECT_EQ(Found.Jumps, (std::set<va_t>{Entry + C.First, Entry + C.Second}));
+    EXPECT_EQ(Found.Calls, std::set<va_t>());
+  }
+}
+
+TEST(IndirectJumpScope, ALabelFindsWhatEveryJumpToItLeft) {
+  // auipc a5,1; addi a5,a5,16; bnez a2,1f; auipc a6,0; addi a6,a6,248;
+  // li a5,0; jr a6; 1: lbu a4,0(a0); slli a4,a4,3; add a4,a4,a5; ld a4,0(a4);
+  // jr a4; one: addi a1,a1,1; addi a0,a0,1; lbu a4,0(a0); slli a4,a4,3;
+  // add a4,a4,a5; ld a4,0(a4); jr a4; two: mv a0,a1; ret
+  const Routine TailCall = {
+      "a call of another function",
+      Arch::RISCV64,
+      {0x97, 0x17, 0x00, 0x00, 0xc1, 0x07, 0x19, 0xe6, 0x17, 0x08, 0x00,
+       0x00, 0x13, 0x08, 0x88, 0x0f, 0x81, 0x47, 0x02, 0x88, 0x03, 0x47,
+       0x05, 0x00, 0x0e, 0x07, 0x3e, 0x97, 0x18, 0x63, 0x02, 0x87, 0x85,
+       0x05, 0x05, 0x05, 0x03, 0x47, 0x05, 0x00, 0x0e, 0x07, 0x3e, 0x97,
+       0x18, 0x63, 0x02, 0x87, 0x2e, 0x85, 0x82, 0x80}};
+  // A jump that names another function leads to no label, whatever it leaves
+  // in the register.
+  EXPECT_TRUE(transfersOf(interpreter(TailCall, {Entry + 32, Entry + 48}))
+                  .Jumps.count(Entry + 46));
+  // auipc a5,1; addi a5,a5,16; bnez a2,1f; mv a5,a3; ld a4,0(a5); jr a4;
+  // 1: as above
+  const Routine OtherTable = {
+      "a jump through a table of unknown origin",
+      Arch::RISCV64,
+      {0x97, 0x17, 0x00, 0x00, 0xc1, 0x07, 0x01, 0xe6, 0xb6, 0x87, 0x98, 0x63,
+       0x02, 0x87, 0x03, 0x47, 0x05, 0x00, 0x0e, 0x07, 0x3e, 0x97, 0x18, 0x63,
+       0x02, 0x87, 0x85, 0x05, 0x05, 0x05, 0x03, 0x47, 0x05, 0x00, 0x0e, 0x07,
+       0x3e, 0x97, 0x18, 0x63, 0x02, 0x87, 0x2e, 0x85, 0x82, 0x80}};
+  const IndirectTransfers Found =
+      transfersOf(interpreter(OtherTable, {Entry + 26, Entry + 42}));
+  // That one may come to a label too, and then the register holds its table.
+  EXPECT_TRUE(Found.Jumps.count(Entry + 24));
+  EXPECT_FALSE(Found.Jumps.count(Entry + 40));
+}
+
 // A tail call that is taken for a branch is refused, and the other way round
 // nothing shows the mistake.
 TEST(IndirectJumpScope, AFunctionTooLargeToFollowKeepsItsJumps) {
@@ -424,6 +526,7 @@ TEST(IndirectJumpScope, AFunctionTooLargeToFollowKeepsItsJumps) {
   Function.Blocks = {Block};
   EXPECT_EQ(indirectJumpsWithin(Function, Image, {}, nullptr),
             std::set<va_t>());
-  EXPECT_EQ(indirectJumpsWithin(Function, Image, {}, nullptr, /*MaxWork=*/1),
-            std::set<va_t>{Entry});
+  EXPECT_EQ(
+      indirectJumpsWithin(Function, Image, {}, nullptr, {}, /*MaxWork=*/1),
+      std::set<va_t>{Entry});
 }

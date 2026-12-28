@@ -1371,7 +1371,7 @@ TEST_F(JTE_X86_32, AdjacentGOTOFFTablesRejectIndependentSecondRunRoot) {
   EXPECT_EQ(countI386AdjacentTwoTableIndirectBranches(Low), 4u);
 }
 
-TEST_F(JTE_X86_32, AdjacentGOTOFFTablesDoNotClaimUnrelatedTailJump) {
+TEST_F(JTE_X86_32, AdjacentGOTOFFTablesDoNotClaimAnUnrelatedJump) {
   auto ImageOrErr = neverd::loadBinary(i386AdjacentTwoTableObj());
   ASSERT_TRUE(static_cast<bool>(ImageOrErr))
       << llvm::toString(ImageOrErr.takeError());
@@ -1408,8 +1408,10 @@ TEST_F(JTE_X86_32, AdjacentGOTOFFTablesDoNotClaimUnrelatedTailJump) {
         SawIndirectCall |= Op.Opcode == neverd::NdOp::INDIR_CALL;
         SawIndirectBranch |= Op.Opcode == neverd::NdOp::INDIR_BR;
       }
-  EXPECT_TRUE(SawIndirectCall);
-  EXPECT_FALSE(SawIndirectBranch);
+  // Nor is it a tail call: the register the function pushed is still on the
+  // stack, where a callee would look for its return address.
+  EXPECT_FALSE(SawIndirectCall);
+  EXPECT_TRUE(SawIndirectBranch);
 }
 
 TEST_F(JTE_X86_32, AdjacentGOTOFFFunctionPointerRunsRemainTailCalls) {

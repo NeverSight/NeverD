@@ -1698,6 +1698,10 @@ private:
   /// Decode relocation-proven and same-function-discovered address-taken
   /// blocks as disconnected CFG roots, without splitting decoded instructions.
   void exploreAddressTakenRoots(const BinaryImage &Img, Decoder &Dec);
+  /// The labels of this function whose addresses relocation-proven pointers
+  /// outside the code hold: what an indirect jump of it can name.  They are
+  /// roots of the function already, entered with its frame.
+  std::set<va_t> addressTakenLabels(const BinaryImage &Img) const;
   const detail::AbsoluteRelocationRootIndex &
   absoluteRelocationRootIndex(const BinaryImage &Img);
   bool isOwnedInteriorTarget(const BinaryImage &Img, va_t Target) const;

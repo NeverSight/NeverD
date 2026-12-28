@@ -1352,6 +1352,15 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   return Recovered;
 }
 
+std::set<va_t> CFGBuilder::addressTakenLabels(const BinaryImage &Img) const {
+  std::set<va_t> Labels;
+  for (const auto &[Target, Sources] : RelocationCFGRootSources)
+    if (!Sources.empty() && OrdinaryCFGRoots.count(Target) &&
+        Insns.count(Target) && isOwnedInteriorTarget(Img, Target))
+      Labels.insert(Target);
+  return Labels;
+}
+
 void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
                                                  LowFunc &Func) {
   if (!CurrentFuncRange)
@@ -1374,14 +1383,8 @@ void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
     if (!TableJumps.empty())
       rebuildBlocks(Func);
   };
-  // The labels a jump of this function can name: the blocks whose addresses
-  // relocation-proven pointers outside the code hold.  They are roots of this
-  // function already, entered with its frame.
-  std::vector<va_t> Labels;
-  for (const auto &[Target, Sources] : RelocationCFGRootSources)
-    if (!Sources.empty() && OrdinaryCFGRoots.count(Target) &&
-        Insns.count(Target) && isOwnedInteriorTarget(Img, Target))
-      Labels.push_back(Target);
+  const std::set<va_t> Named = addressTakenLabels(Img);
+  std::vector<va_t> Labels(Named.begin(), Named.end());
   if (Labels.size() > static_cast<size_t>(limits::kMaxJumpTableEntries))
     Labels.clear();
   std::vector<va_t> Jumps;

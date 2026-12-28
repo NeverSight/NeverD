@@ -14638,6 +14638,8 @@ RISC-V, MIPS and PowerPC: a frame that stands, one given back in time or in the
 delay slot, tables and addresses of own code, tables of functions, the stubs of
 a linkage table, an import's stub behind `bx pc`, and a callee address in the
 wrong register. Each jump must stay a branch or become `INDIR_CALL + RETURN`.
+The labels of an interpreter, which only its table names, take the table's
+address from every jump that may come to them.
 
 `HighCPointerAddresses.GroupSwitchCasesSharesTheCopiesOfADispatch` gives many
 cases the same long body and one a different statement.
