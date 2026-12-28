@@ -121,6 +121,7 @@ add_neverd_component_library(NeverDTypes
   LuaTypeRender.cpp
   MicrosoftDecoration.cpp
   PDBTypeImport.cpp
+  PDBTypeRecords.cpp
   PythonTypeRender.cpp
   RustTypeParser.cpp
   RustTypeRender.cpp
