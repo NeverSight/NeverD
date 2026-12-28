@@ -259,6 +259,24 @@ find() { return 0; }
         }
         self._check_process_scheduling(execution, "NeverDAndroidNativeTests", cases, 30)
 
+    def test_android_jni_batches_budget_each_call_form(self):
+        execution = ROOT / "unittests" / "emulation" / "AndroidTestExecution.cmake"
+        prefix = "Backends/AndroidJNI."
+        modes = {
+            "BinderObjectsRetainProxyIdentityAndDriverOwnership": 6,
+            "JavaBinderDispatchUsesPoolAndIncomingNativeContinuations": 7,
+            "ParcelBorrowedRepliesGrowWithSharedBinderOwnership": 18,
+            "EventLogOverloadsAndTruncationShareOneWriteTranscript": 4,
+        }
+        cases = {prefix + "VMThreadAttachmentAndVersions/1": (30, False)}
+        for method, count in modes.items():
+            budget = count * 3 * 30 + 30
+            cases[prefix + method + "/1"] = (budget, False)
+            cases[prefix + method + "/17  # GetParam() = 17"] = (budget, False)
+            cases[prefix + method + "Extra/1"] = (30, False)
+            cases["Compiled/AndroidJNI." + method + "/1"] = (30, False)
+        self._check_process_scheduling(execution, "NeverDAndroidNativeTests", cases, 30)
+
     def test_linux_sustained_gpu_isolates_only_whp_x64(self):
         execution = ROOT / "unittests" / "emulation" / "LinuxProcessTestExecution.cmake"
         prefix = "Backends/LinuxProcess.SustainedGPUCommandsPreserveTimeAndContextOwnership/"

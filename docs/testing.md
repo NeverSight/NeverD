@@ -22412,6 +22412,14 @@ The native `binder_object_transaction` control checks that target lookup precede
 an unreadable object table, then checks BR_FAILED_REPLY for an invalid object
 after a live manager is registered. All relocation/backend variants and
 `AndroidBinderProtocolMatchesSDKAndCLI` share this literal driver-response oracle.
+
+For the Android JNI batches covering Binder proxy identity, Java Binder
+dispatch, borrowed reply growth and EventLog overloads, one CTest case runs
+all three call forms for each mode. `AndroidTestExecution.def` budgets 18,
+21, 54 and 12 guests respectively, plus 30 seconds for setup and teardown.
+Each guest keeps its own 30-second deadline and instruction and event limits.
+The cases can still run in parallel.
+
 `AndroidJNI.BinderObjectsRetainProxyIdentityAndDriverOwnership` executes an original
 guest service through ordinary/V/A JNI at O0/O2 and all relocation/backend variants.
 It checks proxy reuse after recycle, forwarding a borrowed object table, null Binder
