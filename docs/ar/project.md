@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 48aba4ec84ff5704614054ffc897543481e5f50c81cfd8d4c0f2e68d2bd111cc -->
+<!-- i18n-source: 279936ec1684e1ba8aff9219daa5a14c2742f2cdae93777f5f0bc8fbe6c4d294 -->
 
 <div align="center" dir="rtl">
 
@@ -66,7 +66,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 |-------|--------|--------|
 | **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. تُفكَّك ملفات R5900 الخاصة بـ PlayStation 2 (EABI وn32 وo32) مع نواتها الصحيحة وعمليات الضرب في Emotion Engine وعمليات التحميل والتخزين بعرض 128 بت. | [MIPS](mips.md) |
 | **RISC-V** ELF، UEFI PE، صورة تطبيق ESP | تجريبي. يدعم ELF كلاً من RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) بترتيب بايتات صغير النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. تستخدم صور EFI المرتبطة لنمطي RV32 وRV64 واجهة ABI للأعداد الصحيحة مع امتدادات M وA وC وZicsr. تُحمَّل صور تطبيقات ESP32-C2 وESP32-C3 وESP32-C6 وESP32-H2 بوصفها RV32IMC أو RV32IMAC وفق واجهة ABI للأعداد الصحيحة. | [RISC-V وPowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF، ووحدة Wii U | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. تُحمَّل برامج Wii U ومكتباتها (RPX وRPL) بوصفها PPC32. | [RISC-V وPowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF، ووحدة Wii U | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والفاصلة العائمة العددية على PPC32، والتعليمات ذات البادئة في POWER10، وجزء من VMX. تُحمَّل برامج Wii U ومكتباتها (RPX وRPL) بوصفها PPC32. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | تجريبي. SPARC32 (V8 وV8+) وSPARC64 (V9) بالترتيب كبير النهاية: مجموعة جزئية من التعليمات الصحيحة مع فتحات التأخير ونوافذ السجلات والاستيراد عبر PLT والشيفرة المستقلة عن الموضع من GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF، صورة تطبيق ESP | تجريبي. شيفرة ESP32 وESP8266 بالترتيب صغير النهاية وفق واجهتي ABI ذات النوافذ وCALL0، وصور تطبيقات ESP32 وESP32-S2 وESP32-S3: نوافذ السجلات ومجمّعات الثوابت والحلقات العتادية بلا كلفة إضافية والفاصلة العائمة أحادية الدقة والعمليات الذرية وسجلات المعالج الخاصة. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | تجريبي. الملفات التنفيذية لمتحكمات AVR الدقيقة ذات 8 بتات لأنوية avr2 حتى avr6، كما يربطها avr-gcc وClang: عمليات 16 بت على أزواج المسجلات، وإطار المكدس، والأعلام، وتعليمات التخطي، وذاكرة البرنامج. | [AVR](../avr.md) |

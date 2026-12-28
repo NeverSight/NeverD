@@ -374,11 +374,9 @@ TEST(PowerPCFloating, ScalarArithmeticReadsTheEncodedFPRs) {
       std::vector<LowOp> Ops;
       ASSERT_NO_THROW(D.liftToLow(I, Ops));
       ASSERT_EQ(Ops.size(), 1u);
-      ASSERT_EQ(Ops[0].Opcode, NdOp::INTRINSIC);
-      EXPECT_EQ(Ops[0].Inputs[0].Offset,
-                unsigned(Multiply ? Intrinsic::PPCFMul : Intrinsic::PPCFAdd));
-      EXPECT_EQ(Ops[0].Inputs[1], NdVar::reg(ppc::fpr(7), 8));
-      EXPECT_EQ(Ops[0].Inputs[2], NdVar::reg(ppc::fpr(9), 8));
+      EXPECT_EQ(Ops[0].Opcode, Multiply ? NdOp::FLOAT_MULT : NdOp::FLOAT_ADD);
+      EXPECT_EQ(Ops[0].Inputs[0], NdVar::reg(ppc::fpr(7), 8));
+      EXPECT_EQ(Ops[0].Inputs[1], NdVar::reg(ppc::fpr(9), 8));
       EXPECT_EQ(Ops[0].Output, NdVar::reg(ppc::fpr(1), 8));
     }
   }

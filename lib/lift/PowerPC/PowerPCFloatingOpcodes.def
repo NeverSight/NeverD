@@ -1,0 +1,51 @@
+//===- PowerPCFloatingOpcodes.def - Scalar floating opcode fields --------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// NEVERD_PPC_OPCODE(Name, Value) names a primary or extended opcode field
+/// of the scalar floating-point instructions.
+///
+//===----------------------------------------------------------------------===//
+
+// Primary opcodes. The low bit of a load's or store's asks for an update.
+NEVERD_PPC_OPCODE(LFS, 48)
+NEVERD_PPC_OPCODE(LFD, 50)
+NEVERD_PPC_OPCODE(STFS, 52)
+NEVERD_PPC_OPCODE(STFD, 54)
+NEVERD_PPC_OPCODE(FloatSingle, 59)
+NEVERD_PPC_OPCODE(FloatDouble, 63)
+
+// Extended opcodes of the indexed loads and stores, under primary opcode 31.
+NEVERD_PPC_OPCODE(LFSX, 535)
+NEVERD_PPC_OPCODE(LFDX, 599)
+NEVERD_PPC_OPCODE(STFSX, 663)
+NEVERD_PPC_OPCODE(STFDX, 727)
+NEVERD_PPC_OPCODE(STFIWX, 983)
+
+// The A forms' five bits, the same under both floating primary opcodes.
+NEVERD_PPC_OPCODE(FDIV, 18)
+NEVERD_PPC_OPCODE(FSUB, 20)
+NEVERD_PPC_OPCODE(FADD, 21)
+NEVERD_PPC_OPCODE(FSQRT, 22)
+NEVERD_PPC_OPCODE(FSEL, 23)
+NEVERD_PPC_OPCODE(FMUL, 25)
+NEVERD_PPC_OPCODE(FMSUB, 28)
+NEVERD_PPC_OPCODE(FMADD, 29)
+NEVERD_PPC_OPCODE(FNMSUB, 30)
+NEVERD_PPC_OPCODE(FNMADD, 31)
+
+// The X forms' ten bits, under primary opcode 63.
+NEVERD_PPC_OPCODE(FCMPU, 0)
+NEVERD_PPC_OPCODE(FRSP, 12)
+NEVERD_PPC_OPCODE(FCTIW, 14)
+NEVERD_PPC_OPCODE(FCTIWZ, 15)
+NEVERD_PPC_OPCODE(FCMPO, 32)
+NEVERD_PPC_OPCODE(FNEG, 40)
+NEVERD_PPC_OPCODE(FMR, 72)
+NEVERD_PPC_OPCODE(FNABS, 136)
+NEVERD_PPC_OPCODE(FABS, 264)
+
+#undef NEVERD_PPC_OPCODE

@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 48aba4ec84ff5704614054ffc897543481e5f50c81cfd8d4c0f2e68d2bd111cc -->
+<!-- i18n-source: 279936ec1684e1ba8aff9219daa5a14c2742f2cdae93777f5f0bc8fbe6c4d294 -->
 
 <div align="center">
 
@@ -66,7 +66,7 @@ Les autres cibles ont chacune leur propre guide :
 |-------|-----------|-------|
 | **MIPS** ELF | Désassemblage, reconstruction du CFG, sortie C et LLVM. Les fonctions admises se recompilent en ELF relogeable, et `neverd patch --relink` reconstruit des exécutables à adresse fixe, des PIE et des bibliothèques partagées. Les fichiers R5900 de la PlayStation 2 (EABI, n32 et o32) se décompilent avec leur cœur entier, les multiplications de l’Emotion Engine et ses chargements et rangements de 128 bits. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, image d’application ESP | Expérimental. ELF prend en charge RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) little-endian avec les extensions M, A, C et certaines fonctions Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm et Zicsr. Les images EFI liées pour RV32 et RV64 utilisent l’ABI pour les entiers avec M, A, C et Zicsr. Les images d’application ESP32-C2, ESP32-C3, ESP32-C6 et ESP32-H2 se chargent en RV32IMC ou RV32IMAC sous l’ABI pour les entiers. | [RISC-V et PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF, module Wii U | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, les instructions préfixées POWER10 et une partie de VMX. Les programmes et bibliothèques Wii U (RPX, RPL) se chargent en PPC32. | [RISC-V et PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF, module Wii U | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, la virgule flottante scalaire sur PPC32, les instructions préfixées POWER10 et une partie de VMX. Les programmes et bibliothèques Wii U (RPX, RPL) se chargent en PPC32. | [RISC-V et PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Expérimental. SPARC32 (V8, V8+) et SPARC64 (V9), big-endian : un sous-ensemble d’instructions entières avec créneaux de délai, fenêtres de registres, imports PLT et code indépendant de la position de GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, image d’application ESP | Expérimental. Code little-endian ESP32 et ESP8266 sous les ABI fenêtrée et CALL0, et images d’application ESP32, ESP32-S2 et ESP32-S3 : fenêtres de registres, réserves de littéraux, boucles sans surcoût, virgule flottante simple précision, opérations atomiques et registres propres au processeur. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Expérimental. Exécutables pour microcontrôleurs AVR 8 bits des cœurs avr2 à avr6, tels que avr-gcc et Clang les lient : opérations 16 bits sur les paires de registres, cadre de pile, drapeaux, instructions de saut conditionnel et mémoire programme. | [AVR](../avr.md) |

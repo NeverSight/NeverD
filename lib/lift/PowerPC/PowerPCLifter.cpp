@@ -6,117 +6,34 @@
 ///
 /// \file
 /// Lift scalar operations directly from the original target-endian word,
-/// including integer status, control transfers and the classic floating bank.
+/// including integer status, traps and control transfers.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "neverd/lift/PowerPC/PowerPCLifter.h"
 
-#include "../IntegerLiftState.h"
+#include "PowerPCLiftState.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/IntegerMemory.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCDivision.h"
-#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/bit.h"
-#include "llvm/Support/MathExtras.h"
 
 #include <array>
 #include <optional>
 
 namespace neverd::ppc {
 namespace {
-using namespace integerreg::ppc;
-
-namespace opcode {
-enum : unsigned {
-#define NEVERD_PPC_OPCODE(Name, Value) Name = Value,
-#include "PowerPCIntegerOpcodes.def"
-};
-} // namespace opcode
 
 namespace branch_option {
 #include "PowerPCBranchOptions.inc"
 } // namespace branch_option
-
-struct State : IntegerLiftState {
-  using IntegerLiftState::IntegerLiftState;
-  /// The draft of the instruction's undefined-output record, when one is
-  /// asked for, and whether the form lifted names all its undefined bits.
-  LowInstructionUndefinedEffects *UndefinedEffects = nullptr;
-  bool UndefinedAudited = false;
-  /// Bits \p BitOffset to \p BitOffset + \p BitCount of \p Output, as the
-  /// operations emitted so far leave it, are the ISA's to choose.
-  void recordUndefinedBits(NdVar Output, uint16_t BitOffset,
-                           uint16_t BitCount) {
-    if (UndefinedEffects && BitCount)
-      UndefinedEffects->Effects.push_back(
-          {Ops.size() - OpsStart, Output, BitOffset, BitCount, std::nullopt});
-  }
-  NdVar special(uint64_t Offset) { return NdVar::reg(Offset, Width); }
-  NdVar cr(unsigned Bit) { return NdVar::reg(crBit(Bit), 1); }
-  NdVar bit(NdVar X, unsigned N) {
-    return resize(op(NdOp::INT_AND,
-                     op(NdOp::INT_RIGHT, X, NdVar::scalar(N, X.Size)),
-                     NdVar::scalar(1, X.Size)),
-                  1);
-  }
-  void compare(unsigned Field, NdVar A, NdVar B, bool Signed) {
-    NdOp Less = Signed ? NdOp::INT_SLESS : NdOp::INT_LESS;
-    emit(Less, cr(Field * 4 + CRLT), {A, B});
-    emit(Less, cr(Field * 4 + CRGT), {B, A});
-    emit(NdOp::INT_EQUAL, cr(Field * 4 + CREQ), {A, B});
-    emit(NdOp::COPY, cr(Field * 4 + CRSO), {bit(special(XER), XERSO)});
-  }
-  void result(unsigned D, NdVar V, bool Record) {
-    emit(NdOp::COPY, reg(D), {V});
-    if (Record)
-      compare(0, reg(D), imm(0), true);
-  }
-  void transfer(unsigned T, NdVar EA, unsigned Bytes, bool Store, bool Signed,
-                bool Reversed = false) {
-    NdVar V = Store ? resize(reg(T), Bytes) : load(EA, Bytes);
-    if (Reversed)
-      V = byteSwap(V);
-    if (Store)
-      emit(NdOp::STORE, {}, {EA, V});
-    else
-      result(T, resize(V, Width, Signed), false);
-  }
-  NdVar inverse(NdVar V) {
-    return op(
-        NdOp::INT_XOR, V,
-        NdVar::scalar(llvm::maskTrailingOnes<uint64_t>(V.Size * 8), V.Size));
-  }
-  void xerBit(unsigned N, NdVar V) {
-    NdVar Old = op(NdOp::INT_AND, special(XER), imm(~(uint64_t(1) << N)));
-    NdVar New = op(NdOp::INT_LEFT, resize(V, Width), imm(N));
-    emit(NdOp::INT_OR, special(XER), {Old, New});
-  }
-  void overflow(NdVar V) {
-    xerBit(XEROV, V);
-    xerBit(XERSO, op(NdOp::BOOL_OR, bit(special(XER), XERSO), V, 1));
-  }
-  void fixedPointResult(unsigned T, Intrinsic Id, NdVar X, NdVar Y,
-                        bool Record) {
-    emitIntrinsic(Id, reg(T), {X, Y});
-    if (!Record)
-      return;
-    // The recorded comparison belongs to this execution. Its three bits and
-    // the upper GPR word may all be unspecified in 64-bit mode.
-    const NdVar CR = makeTemp(Width);
-    emit(NdOp::COPY, CR, {makeTemp(Width)});
-    for (unsigned I = 0; I != CRSO; ++I)
-      emit(NdOp::COPY, cr(I), {bit(CR, crShift(I))});
-    emit(NdOp::COPY, cr(CRSO), {bit(special(XER), XERSO)});
-  }
-};
 
 bool testsCondition(unsigned BO) {
   using namespace branch_option;
@@ -188,8 +105,11 @@ NdVar condition(State &S, unsigned BO, unsigned BI) {
   }
   if (!(BO & IgnoreCR)) {
     NdVar Flag = S.cr(BI);
-    if (!(BO & BranchIfCRSet))
-      Flag = S.op(NdOp::BOOL_XOR, Flag, NdVar::scalar(1, 1), 1);
+    if (!(BO & BranchIfCRSet)) {
+      const NdVar Clear = S.makeTemp(1);
+      S.emit(NdOp::BOOL_NOT, Clear, {Flag});
+      Flag = Clear;
+    }
     Cond = (BO & IgnoreCTR) ? Flag : S.op(NdOp::BOOL_AND, Cond, Flag, 1);
   }
   return Cond;
@@ -365,6 +285,43 @@ uint64_t mask(unsigned Begin, unsigned End, unsigned Bits) {
          llvm::maskTrailingOnes<uint64_t>(Bits);
 }
 
+/// The bits of \p Mask of \p V rotated left by \p Shift. A mask that takes
+/// only bits the rotation moves one way makes it a shift, as the extended
+/// mnemonics that shift, extract and clear say.
+NdVar rotatedBits(State &S, NdVar V, NdVar Shift, uint64_t Mask) {
+  const unsigned Bits = V.Size * kBitsPerByte;
+  const uint64_t All = llvm::maskTrailingOnes<uint64_t>(Bits);
+  const auto Take = [&](NdVar From, uint64_t Wanted) {
+    if (Wanted == All)
+      return From;
+    for (const uint16_t Bytes : {1, 2, 4})
+      if (Bytes < V.Size &&
+          Wanted == llvm::maskTrailingOnes<uint64_t>(Bytes * kBitsPerByte))
+        return S.resize(S.resize(From, Bytes), V.Size);
+    return S.op(NdOp::INT_AND, From, NdVar::scalar(Wanted, V.Size));
+  };
+  if (Shift.isConst()) {
+    const unsigned Amount = Shift.Offset & (Bits - 1);
+    if (!Amount)
+      return Take(V, Mask);
+    const uint64_t Below = llvm::maskTrailingOnes<uint64_t>(Amount);
+    if (!(Mask & ~Below)) {
+      V = S.op(NdOp::INT_RIGHT, V, NdVar::scalar(Bits - Amount, V.Size));
+      return Mask == Below ? V : Take(V, Mask);
+    }
+    if (!(Mask & Below)) {
+      const NdVar By = NdVar::scalar(Amount, V.Size);
+      if (Mask == (All & ~Below))
+        return S.op(NdOp::INT_LEFT, V, By);
+      // An index cleared above and scaled: a check reads what is scaled.
+      if (llvm::isMask_64(Mask >> Amount))
+        return S.op(NdOp::INT_LEFT, Take(V, Mask >> Amount), By);
+      return Take(S.op(NdOp::INT_LEFT, V, By), Mask);
+    }
+  }
+  return Take(S.rotate(V, Shift), Mask);
+}
+
 // Count bits independently in each byte, word or doubleword of the GPR.
 // CONCAT takes its high half first in either instruction byte order.
 NdVar populationCount(State &S, NdVar V, unsigned LaneBytes) {
@@ -379,6 +336,23 @@ NdVar populationCount(State &S, NdVar V, unsigned LaneBytes) {
   const NdVar High = populationCount(S, Upper, LaneBytes);
   const NdVar Low = populationCount(S, S.resize(V, Half), LaneBytes);
   return S.op(NdOp::CONCAT, High, Low, V.Size);
+}
+
+/// Move the registers from \p First to the last from or to one word after
+/// another.
+bool multiple(State &S, Arch A, bool Store, unsigned First, unsigned RA,
+              uint64_t Displacement) {
+  // A load's base is none of the registers it writes, and a processor that
+  // runs little-endian takes neither form.
+  if (archLittleEndian(A) || (!Store && RA >= First))
+    return false;
+  const NdVar Base = RA ? S.reg(RA) : S.imm(0);
+  for (unsigned Index = First; Index < 32; ++Index) {
+    const uint64_t At = Displacement + (Index - First) * 4;
+    const NdVar EA = At ? S.op(NdOp::INT_ADD, Base, S.imm(At)) : Base;
+    S.transfer(Index, EA, 4, Store, /*Signed=*/false);
+  }
+  return true;
 }
 
 bool scalar(State &S, Arch A, uint32_t W) {
@@ -410,32 +384,8 @@ bool scalar(State &S, Arch A, uint32_t W) {
   const uint64_t SI = llvm::SignExtend64<16>(W & 0xffff);
   NdVar X = S.reg(RA), Y = S.reg(RB), Src = S.reg(T);
   NdVar Base = RA ? X : S.imm(0);
-  if (!Wide && Op == opcode::FloatDouble && !Rc) {
-    const NdVar Dest = NdVar::reg(fpr(T), 8);
-    const NdVar Left = NdVar::reg(fpr(RA), 8);
-    const NdVar Right = NdVar::reg(fpr(RB), 8);
-    const unsigned FRC = (W >> 6) & 31;
-    if (XO == opcode::FADD) // fadd uses FRB and reserves FRC.
-      S.emitIntrinsic(Intrinsic::PPCFAdd, Dest, {Left, Right});
-    else if ((XO & 31) == opcode::FMUL &&
-             !RB) // fmul uses FRC and reserves FRB.
-      S.emitIntrinsic(Intrinsic::PPCFMul, Dest,
-                      {Left, NdVar::reg(fpr(FRC), 8)});
-    else if (XO == opcode::FMR && !RA)
-      S.emit(NdOp::COPY, Dest, {Right});
-    else
-      return false;
+  if (liftFloating(S, W))
     return true;
-  }
-  if (!Wide && (Op == opcode::LFD || Op == opcode::STFD)) {
-    const auto EA = SI ? S.op(NdOp::INT_ADD, Base, S.imm(SI)) : Base;
-    const NdVar FPR = NdVar::reg(fpr(T), 8);
-    if (Op == opcode::LFD)
-      S.emit(NdOp::LOAD, FPR, {EA});
-    else
-      S.emit(NdOp::STORE, {}, {EA, FPR});
-    return true;
-  }
   if (auto Flow = branch(A, W, S.Addr); Flow.Opcode != NdOp::NOP) {
     if (Flow.Opcode == NdOp::COPY) {
       if (Op == opcode::BC && !(T & branch_option::IgnoreCTR))
@@ -492,6 +442,17 @@ bool scalar(State &S, Arch A, uint32_t W) {
     }
     return true;
   }
+  if (Op == opcode::X && XO == opcode::TW && !Rc) {
+    // A trap whatever the registers hold: one of the five comparisons holds.
+    // The traps that ask, and the Linux kernel's `twi 31,0,0`, which a
+    // warning comes back from, are not modelled.
+    if (T != 31)
+      return false;
+    S.emitVoidIntrinsic(Intrinsic::PPCTrap);
+    return true;
+  }
+  if (Op == opcode::LMW || Op == opcode::STMW)
+    return multiple(S, A, Op == opcode::STMW, T, RA, SI);
   if (auto M = memoryTransfer(Op, XO, W & 3)) {
     if ((!Wide && M->Requires64) ||
         (M->Update && (!RA || (!M->Store && RA == T))) ||
@@ -542,6 +503,7 @@ bool scalar(State &S, Arch A, uint32_t W) {
       (Wide && Op == opcode::RotateDouble)) {
     unsigned MB = W >> 6 & 31, ME = W >> 1 & 31;
     NdVar V;
+    uint64_t Mask = 0;
     bool Insert = Op == opcode::RLWIMI;
     if (Op == opcode::RotateDouble) {
       const unsigned MD = W >> 2 & 7, SH = RB | (W & 2) << 4;
@@ -565,23 +527,25 @@ bool scalar(State &S, Arch A, uint32_t W) {
         Shift = Y;
       } else
         return false;
-      V = S.rotate(Src, Shift);
+      Mask = mask(MB, ME, 64);
+      V = rotatedBits(S, Src, Shift, Mask);
     } else {
-      V = S.rotate(S.resize(Src, 4),
-                   Op == opcode::RLWNM ? S.resize(Y, 4) : NdVar::scalar(RB, 4));
-      if (Wide) {
-        if (MB > ME) {
-          NdVar Repeated = S.makeTemp(8);
-          S.emit(NdOp::CONCAT, Repeated, {V, V});
-          V = Repeated;
-        } else
-          V = S.resize(V, 8);
-        MB += 32;
-        ME += 32;
+      const NdVar Word = S.resize(Src, 4);
+      const NdVar Shift =
+          Op == opcode::RLWNM ? S.resize(Y, 4) : NdVar::scalar(RB, 4);
+      Mask = mask(MB, ME, 32);
+      if (Wide && MB > ME) {
+        // The word is rotated twice over, and a mask that wraps around takes
+        // all of its upper copy.
+        const NdVar Rotated = S.rotate(Word, Shift);
+        const NdVar Repeated = S.makeTemp(8);
+        S.emit(NdOp::CONCAT, Repeated, {Rotated, Rotated});
+        Mask = mask(MB + 32, ME + 32, 64);
+        V = S.op(NdOp::INT_AND, Repeated, S.imm(Mask));
+      } else {
+        V = S.resize(rotatedBits(S, Word, Shift, Mask), S.Width);
       }
     }
-    uint64_t Mask = mask(MB, ME, S.Width * 8);
-    V = S.op(NdOp::INT_AND, V, S.imm(Mask));
     if (Insert)
       V = S.op(NdOp::INT_OR, V, S.op(NdOp::INT_AND, X, S.imm(~Mask)));
     S.result(RA, V, Rc);
@@ -593,7 +557,11 @@ bool scalar(State &S, Arch A, uint32_t W) {
     if (CR && Rc)
       return false;
     const auto Invert = [&](NdVar V) {
-      return CR ? S.op(NdOp::BOOL_XOR, V, NdVar::scalar(1, 1)) : S.inverse(V);
+      if (!CR)
+        return S.inverse(V);
+      const NdVar Clear = S.makeTemp(1);
+      S.emit(NdOp::BOOL_NOT, Clear, {V});
+      return Clear;
     };
     NdVar Left = CR ? S.cr(RA) : Src, Right = CR ? S.cr(RB) : Y;
     // mr rA,rS is or rA,rS,rS. Keep the register copy visible when it

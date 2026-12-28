@@ -1416,6 +1416,8 @@ bool NdOpEmulator::stepWithState(
   case NdOp::FLOAT_NEG:
   case NdOp::FLOAT_ABS:
   case NdOp::FLOAT_SQRT:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
   case NdOp::FLOAT_LESS:
   case NdOp::FLOAT_LESSEQUAL:
   case NdOp::FLOAT_ISNAN:
@@ -1425,6 +1427,8 @@ bool NdOpEmulator::stepWithState(
   case NdOp::FLOAT_UINT2FLOAT:
   case NdOp::FLOAT_FLOAT2INT:
   case NdOp::FLOAT_FLOAT2UINT:
+  case NdOp::FLOAT_FLOAT2FLOAT:
+  case NdOp::FLOAT_ROUNDEVEN:
     return executeFloatConvert(Op);
 
   case NdOp::INT_EQUAL:

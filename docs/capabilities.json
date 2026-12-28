@@ -16053,7 +16053,7 @@
       "owner": "loader",
       "targets": [
         "Wii U programs and libraries (RPX, RPL): each section expanded at its address with the module's relocations applied, the entry, the symbols and the exports, and the functions and variables of other modules as imports of the library their section names, also through the linker's stubs and the jumps the console writes for branches out of reach",
-        "The module's big-endian 32-bit PowerPC code under the System V conventions",
+        "The module's big-endian 32-bit PowerPC code under the System V conventions, with its scalar floating point",
         "In the object inspector, the header and file information, the sections and whether their bytes have the checksums the file states, imports, exports, symbols and relocations, and each section's expanded bytes"
       ],
       "docs": [
@@ -16062,7 +16062,7 @@
         "docs/object-inspector.md"
       ],
       "limitations": [
-        "Floating-point and paired-single instructions, system calls and moves to and from the special registers of the system are refused by name; the function that holds one is left out.",
+        "Paired-single instructions, system calls and moves to and from the special registers of the system are refused by name; the function that holds one is left out.",
         "Thread-local variables are not named, nor addresses that code forms from the small-data registers r13 and r2. A relocation only the system can apply leaves its word, and the function that holds it is left out.",
         "A module whose records do not fit the file, that takes more than 1 GiB, whose sections overlap or whose program's entry is no code does not load and says why; a section whose bytes differ from the file's checksum loads with a diagnostic."
       ],

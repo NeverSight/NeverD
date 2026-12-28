@@ -647,6 +647,9 @@ enum class Intrinsic : uint16_t {
   // i386 getuser.S: one EAX pointer; EAX status, EDX low, ECX high.
   X86LinuxGetUser64 = 18155,
 
+  // PowerPC's unconditional trap, `tw 31,rA,rB`. Control does not come back.
+  PPCTrap = 18156,
+
   _Count = 21000
 };
 

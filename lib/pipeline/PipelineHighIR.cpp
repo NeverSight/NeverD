@@ -862,9 +862,11 @@ bool bindHandedBackFloatResults(MedFunc &MF, const TargetRegInfo &TRI,
 void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
                           const DebugContext *Dbg) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  // VMX returns vectors in v2. A scalar float uses the separate FPR bank.
-  if (isPowerPC(Img.Arch) || TRI.FPReturnReg == 0 || TRI.ReturnsFPInX87 ||
-      !TRI.isVectorReg(TRI.fpReturnModelReg()))
+  // PowerPC returns a float in f1 of its floating bank and a vector in v2:
+  // only the 32-bit lift reads and writes the floating bank.
+  const bool FloatingBank = isPowerPC(Img.Arch) && !isPowerPC64(Img.Arch);
+  if (isPowerPC64(Img.Arch) || TRI.FPReturnReg == 0 || TRI.ReturnsFPInX87 ||
+      (!FloatingBank && !TRI.isVectorReg(TRI.fpReturnModelReg())))
     return;
   settleFloatReturnsByDeclarations(Img, Result, TRI, Dbg);
   settleFloatReturnsByCallers(Img, Result, TRI);

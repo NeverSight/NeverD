@@ -104,8 +104,8 @@ bool refusalFailsRun(const PipelineOptions &Options) {
 
 // Recover the observed call operands of a closed scalar arithmetic leaf.
 // The complete block must write its ABI result, return through the incoming
-// link, and have no other register, memory or control effects. The arithmetic
-// itself keeps its architectural FP status effects.
+// link, and have no other register, memory or control effects. MIPS keeps the
+// status effects of the arithmetic itself.
 std::optional<FloatingCallArguments> scalarFloatingLeaf(const LowFunc &F,
                                                         Arch A) {
   if (F.Blocks.size() != 1 || !F.hasCompleteLiftCoverage() ||
@@ -140,15 +140,23 @@ std::optional<FloatingCallArguments> scalarFloatingLeaf(const LowFunc &F,
       Result = ResultReg;
       continue;
     }
-    if (Result || Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 3 ||
-        !Op.Inputs[0].isConst() || Op.Output.Size != 8 || Op.Output == Target ||
+    if (Result || Op.Output.Size != 8 || Op.Output == Target ||
         (!Op.Output.isTemp() && Op.Output != ResultReg))
       return std::nullopt;
-    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-    if (MIPS ? Id != Intrinsic::MIPSFPADD_D && Id != Intrinsic::MIPSFPMUL_D
-             : Id != Intrinsic::PPCFAdd && Id != Intrinsic::PPCFMul)
+    // The two operands: of an intrinsic, those behind its number.
+    unsigned First = 0;
+    if (MIPS) {
+      if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 3 ||
+          !Op.Inputs[0].isConst())
+        return std::nullopt;
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      if (Id != Intrinsic::MIPSFPADD_D && Id != Intrinsic::MIPSFPMUL_D)
+        return std::nullopt;
+      First = 1;
+    } else if (Op.NumInputs != 2 ||
+               (Op.Opcode != NdOp::FLOAT_ADD && Op.Opcode != NdOp::FLOAT_MULT))
       return std::nullopt;
-    for (unsigned I = 1; I <= 2; ++I) {
+    for (unsigned I = First; I < First + 2; ++I) {
       if (Op.Inputs[I] == NdVar::reg(TRI.FPParamRegs[0], 8))
         Arguments |= 1;
       else if (Op.Inputs[I] == NdVar::reg(TRI.FPParamRegs[1], 8))

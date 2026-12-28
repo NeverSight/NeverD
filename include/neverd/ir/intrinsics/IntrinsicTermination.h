@@ -55,6 +55,7 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
     return !isAArch64ResumableBreakCode(Operand);
   case Intrinsic::Hlt_A64:
   case Intrinsic::Udf_A64:
+  case Intrinsic::PPCTrap:
   case Intrinsic::Ud0:
   case Intrinsic::X86Skinit:
   case Intrinsic::X86Sysenter:

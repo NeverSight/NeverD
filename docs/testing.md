@@ -17867,7 +17867,11 @@ returns although what follows it is no instruction, beside the same function
 left out where the call comes back, a floating argument of 32-bit code
 read from its floating register, and a save of the condition register left
 out beside one kept where the slot's address is returned, and one of a
-single field of it, which 64-bit code stores as a word. `FastSPARCTests.cpp`
+single field of it, which 64-bit code stores as a word. `PowerPCClassicTests.cpp`, in
+`NeverDELFIntegerSemanticTests`, runs the scalar floating-point instructions
+of 32-bit code, its transfers of several registers and its rotations in the
+emulator and as lifted, in both byte orders, and checks that what needs the
+floating status word is refused. `FastSPARCTests.cpp`
 covers an image of SPARC64 code: the delay slot of a return, an annulled
 branch whose slot runs only where it is taken, an argument a call's delay
 slot sets, V9's RETURN running its slot in the caller's window, a call of

@@ -799,6 +799,10 @@ bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
                Builder);
       return true;
     }
+  if (IC == Intrinsic::PPCTrap) {
+    Builder.CreateIntrinsic(Builder.getVoidTy(), llvm::Intrinsic::trap, {});
+    return true;
+  }
   bool Matched = false;
   switch (TargetArch) {
   case Arch::X86:

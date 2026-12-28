@@ -342,8 +342,10 @@ bool NdOpEmulator::executeWideArith(const LowOp &Op) {
 }
 
 bool NdOpEmulator::executeFloatArith(const LowOp &Op) {
-  if (Op.Opcode == NdOp::FLOAT_LESS || Op.Opcode == NdOp::FLOAT_LESSEQUAL ||
-      Op.Opcode == NdOp::FLOAT_ISNAN) {
+  const bool Equality =
+      Op.Opcode == NdOp::FLOAT_EQUAL || Op.Opcode == NdOp::FLOAT_NOTEQUAL;
+  if (Equality || Op.Opcode == NdOp::FLOAT_LESS ||
+      Op.Opcode == NdOp::FLOAT_LESSEQUAL || Op.Opcode == NdOp::FLOAT_ISNAN) {
     const bool Unary = Op.Opcode == NdOp::FLOAT_ISNAN;
     if (Op.NumInputs != (Unary ? 1 : 2) || Op.Output.Size != 1 ||
         (!Op.Output.isReg() && !Op.Output.isTemp()))
@@ -368,9 +370,10 @@ bool NdOpEmulator::executeFloatArith(const LowOp &Op) {
     bool Result = Left.isNaN();
     if (!Unary) {
       const auto Relation = Left.compare(Read(1));
-      Result = Relation == llvm::APFloat::cmpLessThan ||
-               (Op.Opcode == NdOp::FLOAT_LESSEQUAL &&
-                Relation == llvm::APFloat::cmpEqual);
+      const bool Equal = Relation == llvm::APFloat::cmpEqual;
+      Result = Equality ? Equal == (Op.Opcode == NdOp::FLOAT_EQUAL)
+                        : Relation == llvm::APFloat::cmpLessThan ||
+                              (Op.Opcode == NdOp::FLOAT_LESSEQUAL && Equal);
     }
     writeOutput(Op.Output, Result ? 1 : 0);
     return true;
