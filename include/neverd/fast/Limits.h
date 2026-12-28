@@ -139,7 +139,7 @@ inline constexpr size_t kRetainedValueNodes = 4096;
 
 /// Bytes of a register file found by table: the cell of each byte below
 /// this is looked up directly, and a byte above it among the cells' ranges.
-inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
+inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 12;
 
 /// The vector registers of a machine that a function may have in one cell
 /// each, and the bytes of the widest of them.

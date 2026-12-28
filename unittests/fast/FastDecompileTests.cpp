@@ -28,6 +28,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/WorkerThreadCount.h"
@@ -4458,6 +4459,26 @@ TEST(FastDecompile, CountsOnlySurvivingWritesAfterACall) {
   EXPECT_NE(Block.Lost & (uint64_t(1) << Result), 0u);
   EXPECT_EQ(Block.ResultOf[0], Block.LastCall);
   EXPECT_EQ(Block.ArgumentsSet & 1u, 1u);
+}
+
+// An operation names the tiles it works on in what it says of itself, so no
+// operand reads or writes one. The registers before and past them are found.
+TEST(FastDecompile, GivesX86TilesNoCells) {
+  const auto Image = win64Caller({0xc3}, 1, "unused.dll", "unused");
+  const auto Registers = fast::registerModel(Image);
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  EXPECT_FALSE(Registers.locate(x86reg::TileBase, Cell, Within));
+  EXPECT_FALSE(Registers.locate(x86reg::X87ContextHandle - 1, Cell, Within));
+  ASSERT_TRUE(Registers.locate(x86reg::TileBase - 1, Cell, Within));
+  EXPECT_EQ(Within, 7u);
+  const uint32_t Before = Cell;
+  ASSERT_TRUE(Registers.locate(x86reg::X87ContextHandle + 7, Cell, Within));
+  EXPECT_EQ(Within, 7u);
+  EXPECT_EQ(Cell, Before + 1);
+  EXPECT_EQ(Cell + 1, Registers.CellCount);
+  EXPECT_EQ(Registers.cellBytes(Cell), 8u);
+  EXPECT_EQ(Registers.cellOffset(Cell), x86reg::X87ContextHandle);
 }
 
 // The same worker continues after refusing a block. Writes in every word

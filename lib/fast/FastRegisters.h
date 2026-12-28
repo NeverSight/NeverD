@@ -806,7 +806,7 @@ private:
   static constexpr uint32_t NoByteCell = UINT32_MAX;
   std::vector<uint32_t> ByteCells;
   std::vector<uint8_t> CellWidths;
-  std::vector<uint64_t> CellOffsets;
+  std::vector<uint32_t> CellOffsets;
   VectorView Held = 0;
 };
 
