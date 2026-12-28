@@ -11805,6 +11805,29 @@ TEST_F(SessionCAPITest, CachedAnalysisFailuresRetainTheirDiagnostic) {
   EXPECT_TRUE(takeString(neverd_last_error(Session)).empty());
 }
 
+TEST_F(SessionCAPITest, ASettingThatStaysKeepsTheAnalysis) {
+  const std::string Path = write("store.evm", "6001600055");
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "london"), 1);
+  neverd_evm_set_strict(Session, 1);
+  ASSERT_EQ(neverd_session_analyze(Session), 1)
+      << takeString(neverd_last_error(Session));
+  const auto &State = *neverd::sdk::toSession(Session);
+  ASSERT_TRUE(State.PipeRan);
+
+  // As the command line does, which states every setting.
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "london"), 1);
+  neverd_evm_set_strict(Session, 1);
+  EXPECT_TRUE(State.PipeRan);
+
+  neverd_evm_set_strict(Session, 0);
+  EXPECT_FALSE(State.PipeRan);
+  ASSERT_EQ(neverd_session_analyze(Session), 1)
+      << takeString(neverd_last_error(Session));
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "shanghai"), 1);
+  EXPECT_FALSE(State.PipeRan);
+}
+
 TEST_F(SessionCAPITest, FailedFirstLoadLeavesSessionUnloadedAndRetryable) {
   const std::string Path = write("input.evm", "6001600055");
   const std::string Missing = (Directory / "absent.map").string();
