@@ -5,14 +5,16 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Reading PlayStation Vita modules the tests lay out: what a module says in
-/// each version of its records, each form its relocations are stored in, and
-/// modules that are signed, compressed, encrypted or damaged.
+/// each version of its records, each form its relocations are stored in,
+/// modules that are signed, compressed, encrypted or damaged, and the names of
+/// the system's libraries.
 //===----------------------------------------------------------------------===//
 
 #include "VitaModuleFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/loader/Vita/VitaModule.h"
+#include "neverd/loader/Vita/VitaNames.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -585,6 +587,41 @@ TEST(VitaModule, RefusesWhatDoesNotFitTogether) {
               M.Imports[0].Variables[0].Uses[0].Address = 0x1000;
             }).find("which the module does not have"),
             std::string::npos);
+}
+
+TEST(VitaNames, FindsASymbolByItsLibraryAndNumber) {
+  const auto Name = [](llvm::StringRef Library, std::optional<uint32_t> NID,
+                       uint32_t Symbol,
+                       vita::SymbolKind Kind = vita::SymbolKind::Function) {
+    vita::Library Of;
+    Of.Name = Library.str();
+    Of.NID = NID;
+    return vita::publishedName(Of, {Symbol, Kind, 0, {}});
+  };
+  constexpr auto Variable = vita::SymbolKind::Variable;
+  EXPECT_EQ(Name("SceLibKernel", 0xCAE9ACE6, 0xFA26BC62), "sceClibPrintf");
+  EXPECT_EQ(Name("SceLibKernel", 0xCAE9ACE6, 0x4458BCF3, Variable),
+            "SceKernelStackChkGuard");
+  // A function and a variable are different, and so are two libraries.
+  EXPECT_EQ(Name("SceLibKernel", 0xCAE9ACE6, 0x4458BCF3), "");
+  EXPECT_EQ(Name("SceLibc", 0xBE43BB07, 0xFA26BC62), "");
+  EXPECT_EQ(Name("SceLibc", 0xBE43BB07, 0x7205BFDB), "memcpy");
+  // Without a number, or with one of another version of the system, the
+  // library's name tells which it is.
+  EXPECT_EQ(Name("SceLibKernel", std::nullopt, 0xFA26BC62), "sceClibPrintf");
+  EXPECT_EQ(Name("SceLibKernel", 0x00000001, 0xFA26BC62), "sceClibPrintf");
+  EXPECT_EQ(Name("SceOther", 0x00000001, 0xFA26BC62), "");
+  // The numbers of the system's own exports have names of their own.
+  EXPECT_EQ(Name("", std::nullopt, kModuleStart), "module_start");
+  EXPECT_EQ(Name("", std::nullopt, kModuleInformation, Variable),
+            "module_info");
+  EXPECT_EQ(Name("", std::nullopt, kModuleInformation), "");
+  // Two published names of one number are none.
+  EXPECT_EQ(Name("SceLsdb", 0x6BC25E17, 0x1F569CFC), "");
+  vita::Library Of;
+  Of.Name = "SceLibKernel";
+  EXPECT_EQ(vita::symbolName(Of, {0xABBA, vita::SymbolKind::Function, 0, {}}),
+            "SceLibKernel_0000ABBA");
 }
 
 } // namespace

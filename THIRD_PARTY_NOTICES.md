@@ -527,6 +527,16 @@ only what NeverD reads from the headers and renders again: data structure
 layouts, the values of enumerations and function declarations. Generated
 on 2026-10-17.
 
+## PlayStation Vita library names
+
+`lib/loader/Vita/VitaNames.inc` holds the names that the NID database of
+vita-headers (https://github.com/vitasdk/vita-headers) gives the libraries,
+functions and variables of the PlayStation Vita's system by their numbers, as
+`scripts/generate_vita_names.py` reads them at commit
+9bd9a56e151a12ed6b4040590317e351e7d1fcf9. vita-headers is Copyright 2017
+vitasdk, under the MIT license, which is preserved in
+[LICENSES/vita-headers.txt](LICENSES/vita-headers.txt).
+
 ## Android type libraries
 
 `lib/types/headers/AndroidX64.h`, `AndroidX86.h`, `AndroidARM64.h` and
