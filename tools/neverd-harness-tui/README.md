@@ -456,6 +456,12 @@ clipboard output in a private PTY and missing sources. The Linux package
 check cancels a slow request, retries against a loopback manifest and stops
 before downloading an update.
 
+The session, inspection, mouse, history and evidence-page tests need a worker
+that fingerprints and disassembles the sample ELF. The desktop fixture SDK
+supplies synthetic identities and listings, so the real-engine handoff job
+requires all five results by name on each platform. Standalone builds using
+an installed CLI run these tests with its matching worker.
+
 The mouse test uses terminal cell positions to navigate a saved conversation,
 open citations in left-to-right and right-to-left text, attach evidence,
 switch between wide and narrow layouts and choose a language. The workspace

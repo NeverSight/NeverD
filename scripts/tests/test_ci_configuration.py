@@ -805,6 +805,16 @@ find() { return 0; }
         for route in ("attached-worker", "external-mcp"):
             self.assertIn(route, verify)
 
+    def test_linked_desktop_requires_terminal_evidence(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        handoff = gui.split("\n  handoff:\n", 1)[1]
+        verify = self.workflow_step_containing(handoff, "Verify Harness terminal workspace")
+        self.assertIn("set -eo pipefail", verify)
+        self.assertIn("-R '^NeverDHarness[.]Terminal'", verify)
+        for suite in ("Session", "Inspection", "Mouse", "History", "EvidencePages"):
+            self.assertIn(suite, verify)
+        self.assertIn("NeverDHarness[.]Terminal$suite +[. ]*Passed", verify)
+
     def test_fixture_desktop_uses_the_pinned_llvm_for_checksums(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
         desktop = gui.split("\n  desktop:\n", 1)[1].split("\n  terminal:\n", 1)[0]
