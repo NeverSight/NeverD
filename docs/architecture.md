@@ -26898,23 +26898,50 @@ whole inputs. The gates act independently at each bit, so agreement on
 every assignment proves equality at full width even when the inputs
 are related.
 
-A single unmatched factor at a pure endpoint need not defeat the row.
-Replacing `K*P^(d-1)*Z` by `K*P^d` leaves `K*P^(d-1)*(Z-P)`. If the set bits of one column are
-a subset of the other's, the difference is their XOR with the
-appropriate sign. Otherwise the subtraction stays explicit. A residual
-product can expose one further complete row, not a chain of remainders.
-When a scale would turn a logical right shift into a full-width mask,
-the pass can multiply by the common factors before applying the scale.
+Repeated factors nominate two axes, but the truth columns decide which
+ones match. A dense axis or its shared source can reuse a column only
+for that exact input node and binding order. The pass snapshots the
+original axes before reading any alternate spelling, so extra inputs
+from a correction never change the source's table. Every rebuilt word
+is checked independently.
 
-For four to six inputs the pass can also shorten a surviving word or
-an XOR with multiple AND terms. It splits the truth table down to
-three-input recipes, then reads the rebuilt expression with a fresh
-cache and the same input bindings. Both width and truth column must
-match. With less work to spare on a surviving selector, a local rule
-uses the fact that the AND of an odd number of literals implies their
-XOR. It checks the operands and signs before combining gated parities.
-Both searches respect the work and table limits and keep a rewrite
-only if its reading score improves.
+If two products land on the same exponent, the pass adds
+their coefficients at the original width. It never overwrites a term.
+If the column proof does not fit, the pass can still factor a repeated
+operand out of two products without assuming anything about their masks.
+
+An unmatched factor `Z` can take the place of `P` only with an exact
+correction. For a common multiplier `K`, the remainder is `K*(Z-P)` or,
+for two copies, `K*(Z-P)*(Z+P)`. If one truth column is a subset of the
+other, the difference is their XOR with the appropriate sign. A single
+differing assignment can be written as an AND of signed inputs. Otherwise
+the pass can retain an explicit subtraction. A shared correction keeps
+both multipliers, including their signs. The pass can also open one
+independent power row inside a residual product, not a chain of them.
+
+For four to six inputs the pass can shorten a surviving word by splitting
+its truth table down to three-input recipes. It skips unused branches,
+prices the gates at the actual word width and checks the rebuilt word
+with fresh truth columns and the original input bindings. Both width
+and column must match. On a smaller budget, it can group literal products
+using `P ^ (P & q) = P & ~q`, check the changed group, and copy the
+remaining terms unchanged.
+
+When both the shared source and its selector are large, the pass can
+shorten them separately instead of solving both masked products and
+the source from scratch. A short budget reserves work for the sibling
+and the parent operations. An already checked shift or extension can
+serve another word in the same context, but a different mask still
+requires its own proof. Reusing a shorter source under an existing
+mask does not require the two masks to be complementary.
+
+When an AND `T` and an XOR `P` use the same odd-sized set of literals,
+`T` implies `P`, so `P & ~T = P ^ T`. The pass checks every operand
+and its polarity before combining gated parities. If only one arm fits,
+it reserves the work to rebuild its parents and leaves unopened siblings
+intact. A partial rewrite does not certify the remaining expression.
+The searches respect the work and table limits and keep a result only
+if its reading score improves.
 
 The CLI's `--symbolic-simplify` and the workbench's **Optimization →
 Symbolic simplification** enable this shared pass in HighC and LLVM-to-C.
