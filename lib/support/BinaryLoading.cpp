@@ -175,6 +175,7 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
     TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
+  TheLoader->setDigestsInput(Opts.DigestInput);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
   TheLoader->setHybridView(Opts.Choice.HybridView);
   if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))
@@ -254,6 +255,7 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
+  TheLoader->setDigestsInput(Opts.DigestInput);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
   TheLoader->setHybridView(Opts.Choice.HybridView);
   if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))

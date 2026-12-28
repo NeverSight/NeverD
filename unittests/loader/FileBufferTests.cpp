@@ -16,6 +16,7 @@
 #include "neverd/loader/Loader.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/support/BinaryLoading.h"
+#include "neverd/support/Limits.h"
 #include "neverd/support/LoadProgress.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -67,6 +68,45 @@ TEST(NativeFileBuffer, PageBoundariesPreserveTheEntireInput) {
       for (size_t I = 0; I < Loaded->Segments.size(); ++I) {
         EXPECT_EQ(Loaded->Segments[I].VA, Captured->Segments[I].VA);
         EXPECT_EQ(Loaded->Segments[I].Data, Captured->Segments[I].Data);
+      }
+    }
+  }
+}
+
+TEST(NativeFileBuffer, AnImageReadWithoutItsDigestIsOtherwiseTheSame) {
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("native-file", "bin", Path));
+  llvm::FileRemover Remove(Path);
+  BinaryLoadOptions Undigested;
+  Undigested.DigestInput = false;
+  for (const auto &Original :
+       {web::test::nativeELF(), web::test::nativeELF(true),
+        web::test::nativePE(), web::test::nativeMachO()}) {
+    // The digest of the longer one is computed beside the load.
+    for (const auto Size :
+         {Original.size(), limits::support::kLoadByteCheckpointBytes + 1}) {
+      SCOPED_TRACE(Size);
+      auto Bytes = Original;
+      Bytes.resize(Size, '\x5a');
+      std::ofstream File(Path.str().str(), std::ios::binary);
+      File.write(Bytes.data(), Bytes.size());
+      File.close();
+      ASSERT_TRUE(File);
+      auto Whole = loadBinary(Path.str().str());
+      ASSERT_TRUE(bool(Whole)) << llvm::toString(Whole.takeError());
+      SCOPED_TRACE(static_cast<unsigned>(Whole->Format));
+      EXPECT_TRUE(Whole->InputFileSHA256);
+      auto Loaded = loadBinary(Path.str().str(), Undigested);
+      ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+      auto Captured = loadBinaryBuffer(
+          llvm::MemoryBufferRef(Bytes, "captured-native-input"), Undigested);
+      ASSERT_TRUE(bool(Captured)) << llvm::toString(Captured.takeError());
+      for (const BinaryImage *Image : {&*Loaded, &*Captured}) {
+        EXPECT_FALSE(Image->InputFileSHA256);
+        EXPECT_EQ(Image->Raw, Whole->Raw);
+        EXPECT_EQ(Image->Entry, Whole->Entry);
+        EXPECT_EQ(Image->Symbols.size(), Whole->Symbols.size());
+        EXPECT_EQ(Image->Segments.size(), Whole->Segments.size());
       }
     }
   }

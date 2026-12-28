@@ -169,6 +169,8 @@ int runPlain(const PlainArguments &Plain) {
   Progress.report("image", 0, 1, "reading binary");
   BinaryLoadOptions Options;
   Options.Progress = Progress;
+  // Nothing below asks which file the image was read from.
+  Options.DigestInput = false;
   Expected<BinaryImage> Image = loadBinary(Input, Options);
   if (!Image)
     return failedToLoad(errorText(Image.takeError()));
