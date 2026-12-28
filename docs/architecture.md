@@ -5096,6 +5096,15 @@ itself or allocates while it runs. Where variables of several scopes share a
 place, the answer has a name only if they have one, and a type only if they
 agree and no larger variable may begin there.
 
+An object goes by the name the debug information gives it, spelled as C
+(`cVariableName`), whether it prints as a member of the storage or as a local. A
+name that already stands for something else in the function takes a `_`
+(`nameApartFrom`): the place of another object (`var_m18`), a parameter, or a
+routine or object at file scope that the function's code uses, which C would
+hide behind the local. A second object of one name, from another scope, goes by
+its place, as does one without a name. No name is refused, and the order in
+which the writer meets the objects decides none of them.
+
 HighC names a local after the call that sets it: what `Period_GetID()` returns
 is `ID` (`HighCResultNames.cpp`). Results of several such calls share the name,
 as a programmer reuses a variable, where they have one type and none is set
@@ -16213,10 +16222,25 @@ both can lay their storage out by them (`MedFunc::ObjectRegions`):
   whose Microsoft C++ handlers run in it, and an analysis that runs past its
   budget (`kFrameRegionWork`).
 
-When HighC must keep a frame whole, it declares the frame bytes as
-`stack_storage`, one record laid out exactly like those bytes, as the LLVM C
-route prints `frame0`. Every frame access and address the writer can certify
-names a member of it:
+`layOutFrameStorage` puts the regions behind each other. Each keeps the distance
+the original had from a multiple of its alignment, which is no more than an
+object of its size can need. An access of sixteen bytes needs that alignment
+only at an address that has it. Where an index, a mask or a number the function
+computes can lead to an aligned address, the regions keep the stack's own, and a
+mask that reads an address's low bits finds the bits the original's had. In a
+function that returns again, as after `setjmp`, no object of the storage becomes
+a local.
+
+HighC prints the objects of a region that no address leaves as separate locals,
+without the region's idle bytes, and the other regions as one record,
+`stack_storage`. An array or a record of the debug information prints under its
+name in either. A function that still names its frame by the original's layout
+keeps the record laid out exactly like the frame's bytes: one whose filter gets
+`frame_base - N`, a Microsoft C++ establisher frame, a Go activation with
+defers, and one with a rounded frame address.
+
+Every frame access and address the writer can certify names a member of the
+record:
 
 - A scalar member holds the widest accesses at a displacement when they cover
   every access overlapping them, at an offset aligned to their width. It has
@@ -16271,11 +16295,19 @@ no member may hold at its alignment is one copy of its bytes:
 `__builtin_memset(&stack_storage.var_m50, 0, 16)`, or a `__builtin_memcpy` from
 a fresh carrier of its exact width. A member keeps the slot's name from before
 the storage replaced it, else `var_mXX` (`var_XX` above the entry stack
-pointer). Gaps are named `gapXX` by offset. A debug object of another type (a
+pointer). The bytes between members print as arrays (`CFrameRecordMembers`,
+which both views share): under the name of their place where the program may use
+them, because an address the function hands on leads to its object's end, and as
+`gapXX`, by offset, where nothing does. An address that is only for what a call
+fills or copies by a constant count leads no farther than that. Neither stands
+for the padding C makes by itself: `CFrameRecordLayout` places members as the
+target's C compiler does, by the alignment it gives each type. The record asks
+for an alignment only where its members do not bring it. A debug object of
+another type (a
 record, an array, a pointer or an enumeration) keeps its bytes raw, and a debug
 integer must have the access width. `frame_base`, the entry stack pointer's
 address in the storage, is declared only when the body reads it: for such raw
-bytes and for displacements outside the storage. The storage is aligned to
+bytes and for displacements outside the storage. A whole frame is aligned to
 sixteen bytes, and the entry stack pointer sits in it at the phase the target's
 callers keep (`syntheticEntryStackResidue`): 8 mod 16 on x86-64, and 12 mod 16
 on i386 under the System V psABI and on Darwin. A slot in which the code keeps

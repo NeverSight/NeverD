@@ -14,11 +14,13 @@
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
 #include "../CExceptionSupport.h"
+#include "../CFrameMemory.h"
 #include "../CLogicalCondition.h"
 #include "../COFFArm64Break.h"
 #include "../COFFSEHTransfer.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
+#include "../CVariableName.h"
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
@@ -221,65 +223,46 @@ std::string frameStorageAddress(int64_t Displacement) {
 }
 
 std::string HighCWriter::debugVariableCName(llvm::StringRef Name) {
-  const bool Spelled = !Name.empty() && !llvm::isDigit(Name.front()) &&
-                       llvm::all_of(Name.bytes(), [](unsigned char Ch) {
-                         return isCProjectionIdentifierByte(Ch);
-                       });
-  std::string CName =
-      Spelled ? Name.str() : canonicalizeCProjectionIdentifier(Name, "var");
-  if (isWriterVariableName(CName))
-    CName += '_';
-  return CName;
+  return cVariableName(Name);
+}
+
+std::optional<VariableSym> HighCWriter::debugLocalAt(const HighFunc &Function,
+                                                     int64_t Disp) const {
+  auto *Debug = functionDebugContext(Function);
+  if (!Debug)
+    return std::nullopt;
+  auto Var = Debug->resolveFrameVariable(Function.Entry, Disp);
+  if (!Var || Var->IsParam)
+    return std::nullopt;
+  return Var;
 }
 
 std::string HighCWriter::debugNameForDisplacement(const HighFunc &Function,
                                                   int64_t Disp) const {
-  auto *Debug = functionDebugContext(Function);
-  if (!Debug)
+  const auto Var = debugLocalAt(Function, Disp);
+  if (!Var || Var->Name.empty())
     return {};
-  auto Accept = [](const std::optional<VariableSym> &Var) -> std::string {
-    if (!Var || Var->Name.empty() || Var->IsParam)
-      return {};
-    return debugVariableCName(Var->Name);
-  };
-  if (CurrentFunc && CurrentFunc->FrameSize > 0) {
-    if (const std::string Name = Accept(Debug->resolveStackPointerVariable(
-            Function.Entry,
-            Disp + static_cast<int64_t>(CurrentFunc->FrameSize)));
-        !Name.empty())
-      return Name;
-  }
-  if (const std::string Name =
-          Accept(Debug->resolveVariable(Function.Entry, Disp));
-      !Name.empty())
-    return Name;
-  return {};
+  const std::string Called = debugVariableCName(Var->Name);
+  // The home of a hidden parameter is no object beside it.
+  if (incomingHomeParamName(Disp) == Called)
+    return {};
+  return nameApartFrom(Called, [&](llvm::StringRef Name) {
+    return (isWriterVariableName(Name) && Name != frameSlotName(Disp)) ||
+           isReservedParamDisplayName(Name) ||
+           fileScopeNames(Function).contains(Name);
+  });
 }
 
 TypeRef HighCWriter::debugTypeForDisplacement(const HighFunc &Function,
                                               int64_t Disp) const {
-  auto *Debug = functionDebugContext(Function);
-  if (!Debug)
+  const auto Var = debugLocalAt(Function, Disp);
+  if (!Var || !Var->Type)
     return {};
-  auto Accept = [](const std::optional<VariableSym> &Var) -> TypeRef {
-    if (!Var || !Var->Type || Var->IsParam)
-      return {};
-    return Var->Type;
-  };
-  TypeRef Ty;
-  if (CurrentFunc && CurrentFunc->FrameSize > 0)
-    Ty = Accept(Debug->resolveStackPointerVariable(
-        Function.Entry, Disp + static_cast<int64_t>(CurrentFunc->FrameSize)));
-  if (!Ty)
-    Ty = Accept(Debug->resolveVariable(Function.Entry, Disp));
-  if (Ty)
-    Debug->completeType(Ty);
+  TypeRef Type = Var->Type;
+  functionDebugContext(Function)->completeType(Type);
   // A local whose type C cannot spell keeps the type its accesses give it,
   // as a parameter keeps its machine type.
-  TypeRef Display = Ty;
-  if (Display && !hasCValueLayout(Display))
-    return {};
-  return Display;
+  return hasCValueLayout(Type) ? Type : TypeRef();
 }
 
 TypeRef HighCWriter::statedVariableType(const MedVar &V) const {
@@ -391,21 +374,13 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
   switch (V.Kind) {
   case MedVar::Stack:
     // After frame-slot collection, use the displacement's resolved name.
-    // PDB frame-relative and stack-pointer-relative records can describe the
-    // same local at different offsets when the prologue saved registers.
     if (auto It = FrameSlots.find(V.StackOff); It != FrameSlots.end())
       return It->second.Name;
-    if (Dbg && CurrentFunc) {
-      const int64_t Candidates[] = {V.StackOff, V.StackOff + 4, V.StackOff - 4};
-      for (int64_t Off : Candidates) {
-        if (const std::string Name =
-                debugNameForDisplacement(*CurrentFunc, Off);
-            !Name.empty() && !isReservedParamDisplayName(Name))
-          return Name;
-      }
-    }
-    return "var_" + llvm::utohexstr(static_cast<uint64_t>(
-                        V.StackOff < 0 ? -V.StackOff : V.StackOff));
+    if (Dbg && CurrentFunc)
+      if (std::string Name = debugNameForDisplacement(*CurrentFunc, V.StackOff);
+          !Name.empty())
+        return Name;
+    return frameSlotName(V.StackOff);
   case MedVar::Param:
     // The debug signature names the parameter by where it arrives.
     if (Dbg && CurrentFunc && V.Id >= 0 && !CurrentFunc->SourceTypeHint)
@@ -685,7 +660,8 @@ std::string bareFrameRead(std::string Text, int ParentPrec) {
 
 void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
                                             int64_t FrameBaseOffset,
-                                            uint64_t StorageSize) {
+                                            uint64_t StorageSize,
+                                            const FrameRegions &Regions) {
   FrameRecordMembers.clear();
   auto ProjectedSlotRead =
       [&](const HighExpr &E) -> std::optional<std::pair<int64_t, TypeRef>> {
@@ -732,6 +708,14 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   // for another parameter.
   std::map<int64_t, unsigned> AddressUses;
   std::map<int64_t, std::vector<TypeRef>> OutPointers;
+  // Each address the function only reads as a number, each it only keeps the
+  // lowest bits of, and each whose alignment an access that needs it was
+  // proved to have.
+  std::vector<int64_t> Numbers, LowBits, AlignedAddresses;
+  // The bytes a call fills or copies by a count it is passed as a constant.
+  std::vector<std::pair<int64_t, int64_t>> Transfers;
+  // Whether a run-time value moves an address.
+  bool Indexed = false;
   // A va_start forwarder's va_list, register save area and overflow homes
   // are C's va_start's: recognizeVaStartForwarder proved nothing else uses
   // them, and no member holds them.
@@ -777,14 +761,31 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       Value(*E.Operands[1]);
       return;
     }
-    if (E.Kind == ExprKind::Call)
+    // A check the frame's layout answers prints nothing.
+    if (E.Kind == ExprKind::Call && frameStorageAlignmentHolds(E)) {
+      AlignedAddresses.push_back(
+          *certifiedFrameStorageDisplacement(*E.Operands[0]));
+      return;
+    }
+    if (E.Kind == ExprKind::Call) {
+      const ExprPtr Count = E.Operands.empty() ? nullptr : E.Operands.back();
+      const unsigned Counted =
+          Count && Count->Kind == ExprKind::Const &&
+                  Count->ConstVal <= StorageSize
+              ? byteCountedPointers(E.CallTarget, E.Operands.size())
+              : 0;
       for (size_t I = 0; I < E.Operands.size(); ++I)
         if (const HighExpr *Operand = E.Operands[I].get()) {
           const HighExpr *Inner = unwrapIntegerView(Operand);
-          if (const auto Disp =
-                  certifiedFrameStorageDisplacement(Inner ? *Inner : *Operand))
+          if (const auto Disp = certifiedFrameStorageDisplacement(
+                  Inner ? *Inner : *Operand)) {
             OutPointers[*Disp].push_back(outParameterRecordPointer(E, I));
+            if (I < Counted)
+              Transfers.push_back(
+                  {*Disp, *Disp + static_cast<int64_t>(Count->ConstVal)});
+          }
         }
+    }
     if (const auto Read = ProjectedSlotRead(E)) {
       NoteAccess(Read->first, Read->second, true, /*Read=*/true);
       return;
@@ -809,6 +810,49 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
         }
         return;
       }
+    // A locked update is an access of the bytes its address names.
+    if (E.Kind == ExprKind::BinOp && !E.Operands.empty() && E.Operands[0] &&
+        (E.Op == NdOp::ATOMIC_ADD || E.Op == NdOp::ATOMIC_XCHG ||
+         E.Op == NdOp::ATOMIC_CMPXCHG)) {
+      if (!E.SourceReturnSlotOffset)
+        Address(*E.Operands[0], E.Type, E.MemoryOrdering, E.MemoryAddressSpace,
+                /*Read=*/true);
+      for (const ExprPtr &Operand : llvm::drop_begin(E.Operands))
+        if (Operand)
+          Value(*Operand);
+      return;
+    }
+    const auto FrameOperand = [&](size_t I) {
+      return I < E.Operands.size() && E.Operands[I]
+                 ? certifiedFrameStorageDisplacement(*E.Operands[I])
+                 : std::nullopt;
+    };
+    if (E.Kind == ExprKind::BinOp) {
+      // The bits a mask without the highest keeps of an address are a number.
+      const auto KeepsLowBits = [&] {
+        for (const ExprPtr &Operand : E.Operands)
+          if (const HighExpr *Mask =
+                  Operand ? unwrapIntegerView(Operand.get()) : nullptr;
+              Mask && Mask->Kind == ExprKind::Const && E.Type && E.Type->Size &&
+              E.Type->Size <= sizeof(uint64_t))
+            return !(Mask->ConstVal >> (8 * E.Type->Size - 1) & 1);
+        return false;
+      };
+      const bool Masks = E.Op == NdOp::INT_AND && KeepsLowBits();
+      if (readsFrameNumber(E.Op) || Masks) {
+        for (size_t I = 0; I < E.Operands.size(); ++I)
+          if (const auto Disp = FrameOperand(I))
+            (Masks ? LowBits : Numbers).push_back(*Disp);
+          else if (E.Operands[I])
+            Value(*E.Operands[I]);
+        return;
+      }
+      // The distance of two addresses is a number as well, of both.
+      Indexed |= ((E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_AND ||
+                   E.Op == NdOp::INT_OR) &&
+                  (FrameOperand(0) || FrameOperand(1))) ||
+                 (E.Op == NdOp::INT_SUB && FrameOperand(0) && !FrameOperand(1));
+    }
     E.forEachChildExpr([&](const ExprPtr &Child) {
       if (Child)
         Value(*Child);
@@ -847,8 +891,52 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       if (Clause.FilterValue)
         Value(*Clause.FilterValue);
   });
-  // A debug object of another type keeps its bytes raw, as in LLVM C: its
-  // layout comes from the reader's headers, not from one integer member.
+  // The storage may leave out what lies between the regions where nothing
+  // here reaches past one. A run-time index may start outside its object.
+  std::vector<FrameRegion> Runs =
+      Regions ? Regions->Regions : std::vector<FrameRegion>{};
+  if (Indexed && Runs.size() > 1 && !Regions->Indexed)
+    Runs = {{Runs.front().Begin, Runs.back().End}};
+  const auto RunHolding = [&](int64_t Begin, int64_t End) {
+    return llvm::find_if(Runs, [&](const FrameRegion &Run) {
+      return Run.Begin <= Begin && End <= Run.End;
+    });
+  };
+  // The first address past a run belongs to it where none begins there.
+  const auto RunOfAddress = [&](int64_t Disp) {
+    const auto Run = RunHolding(Disp, Disp + 1);
+    return Run != Runs.end() ? Run
+                             : llvm::find_if(Runs, [&](const FrameRegion &Run) {
+                                 return Run.End == Disp;
+                               });
+  };
+  const bool Splits =
+      Regions &&
+      llvm::all_of(Accesses,
+                   [&](const auto &Entry) {
+                     return llvm::all_of(Entry.second, [&](const Access &A) {
+                       return RunHolding(Entry.first,
+                                         Entry.first +
+                                             static_cast<int64_t>(A.Size)) !=
+                              Runs.end();
+                     });
+                   }) &&
+      llvm::all_of(
+          Addresses,
+          [&](int64_t Disp) { return RunOfAddress(Disp) != Runs.end(); }) &&
+      llvm::all_of(Transfers, [&](const auto &Bytes) {
+        return RunHolding(Bytes.first, Bytes.second) != Runs.end();
+      });
+  if (!Splits)
+    for (const std::vector<int64_t> *Kept :
+         {&Numbers, &LowBits, &AlignedAddresses})
+      for (const int64_t Disp : *Kept)
+        if (!VaStartArea(Disp)) {
+          Addresses.insert(Disp);
+          ++AddressUses[Disp];
+        }
+  // An array or a record of the debug information is no integer member: its
+  // accesses are views of its bytes, under its name.
   std::set<int64_t> Starts;
   for (const auto &Entry : Accesses)
     Starts.insert(Entry.first);
@@ -858,7 +946,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   std::vector<std::pair<int64_t, int64_t>> RawObjects;
   for (int64_t Start : Starts)
     if (TypeRef DebugTy = debugTypeForDisplacement(Func, Start)) {
-      if (!isPlainInteger(DebugTy))
+      if (DebugTy->accessClass() == NdAccessClass::Unknown)
         RawObjects.push_back(
             {Start, Start + std::max<int64_t>(DebugTy->Size, 1)});
       DebugTypes[Start] = std::move(DebugTy);
@@ -877,18 +965,33 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     if (const auto Slot = FrameSlotNamesBeforeStorage.find(Disp);
         Slot != FrameSlotNamesBeforeStorage.end())
       Name = Slot->second;
-    // `gapXX` names the record's gaps.
-    if (Name.empty() || Names.count(Name) ||
-        llvm::StringRef(Name).starts_with("gap")) {
-      const uint64_t Magnitude = Disp < 0
-                                     ? uint64_t{0} - static_cast<uint64_t>(Disp)
-                                     : static_cast<uint64_t>(Disp);
-      Name = (Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Magnitude);
-    }
+    else if (DebugTypes.count(Disp))
+      Name = debugNameForDisplacement(Func, Disp);
+    if (Name.empty() || Names.count(Name))
+      Name = frameSlotName(Disp);
     if (!Names.insert(Name).second)
       return;
     FrameRecordMembers[Disp] = {Name, std::move(Type), Size};
   };
+  // Whether a member of \p Record's own type can stand at \p Disp.
+  const auto HoldsRecord = [&](int64_t Disp, const TypeRef &Record,
+                               int64_t End) {
+    return isCDisplayFrameRecord(Record) &&
+           Record->Size <= static_cast<uint64_t>(End - Disp) &&
+           definesRecord(Record) &&
+           (FrameBaseOffset + Disp) % cDisplayFrameRecordAlignment(Record) == 0;
+  };
+  for (const auto &[Begin, End] : RawObjects) {
+    const TypeRef &Type = DebugTypes[Begin];
+    if (Begin < Low || End > High || !Type->Size ||
+        (Splits && RunHolding(Begin, End) == Runs.end()) ||
+        (!FrameRecordMembers.empty() &&
+         Begin < FrameRecordMembers.rbegin()->first +
+                     static_cast<int64_t>(
+                         FrameRecordMembers.rbegin()->second.Size)))
+      continue;
+    Claim(Begin, HoldsRecord(Begin, Type, End) ? Type : nullptr, Type->Size);
+  }
   // Members from the accesses, in address order. A scalar member holds the
   // widest accesses where they start and cover the others, which view its
   // bytes; accesses that straddle each other share one byte array.
@@ -942,9 +1045,21 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
                                      return T->IsSigned;
                                    }));
     }
+    // The rest of a scalar the function reads a part of is its own.
     if (const auto Debug = DebugTypes.find(Disp);
-        Debug != DebugTypes.end() && (!Type || Debug->second->Size != Size))
-      continue;
+        Debug != DebugTypes.end() && Debug->second->Size != Size) {
+      const uint64_t Whole = Debug->second->Size;
+      const int64_t Past = Disp + static_cast<int64_t>(Whole);
+      Type = nullptr;
+      if (Whole > Size && ScalarWidth(Whole) && Past <= High &&
+          (Next == Accesses.end() || Next->first >= Past) && !Raw(Disp, Past) &&
+          (!Splits || RunHolding(Disp, Past) != Runs.end()) &&
+          (FrameBaseOffset + Disp) % static_cast<int64_t>(Whole) == 0) {
+        Claim(Disp, NdType::makeInt(static_cast<uint16_t>(Whole), /*S=*/false),
+              Whole);
+        continue;
+      }
+    }
     // A slot whose address goes only to calls that store a record's pointer
     // there, as getaddrinfo's `struct addrinfo **res` does, and which the
     // function itself only reads whole, holds that pointer: `addrinfo *`.
@@ -978,23 +1093,35 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   for (const auto &Entry : FrameRecordMembers)
     Bounds.insert(Entry.first);
   for (int64_t Disp : Addresses) {
-    if (Disp == 0 || Disp < Low || Disp >= High ||
-        frameRecordMemberHolding(Disp, 1) || Raw(Disp, Disp + 1) ||
-        DebugTypes.count(Disp))
+    const auto Run = RunHolding(Disp, Disp + 1);
+    if (Splits ? Run == Runs.end() : (Disp == 0 || Disp < Low || Disp >= High))
+      continue;
+    if (frameRecordMemberHolding(Disp, 1) || Raw(Disp, Disp + 1))
       continue;
     const auto Following = Bounds.upper_bound(Disp);
-    const int64_t End = Following == Bounds.end() ? High : *Following;
+    const int64_t Limit = Splits ? Run->End : High;
+    const int64_t End =
+        Following == Bounds.end() ? Limit : std::min(Limit, *Following);
     if (End <= Disp || Raw(Disp, End))
       continue;
+    if (const auto Debug = DebugTypes.find(Disp); Debug != DebugTypes.end()) {
+      const uint64_t Whole = Debug->second->Size;
+      if (Whole && Whole <= static_cast<uint64_t>(End - Disp))
+        Claim(Disp,
+              ScalarWidth(Whole) &&
+                      (FrameBaseOffset + Disp) % static_cast<int64_t>(Whole) ==
+                          0
+                  ? NdType::makeInt(static_cast<uint16_t>(Whole), /*S=*/false)
+                  : nullptr,
+              Whole);
+      continue;
+    }
     TypeRef Record;
     if (const auto Slot = FrameStorageSlots.find(Disp);
         Slot != FrameStorageSlots.end()) {
       Record =
           (Slot->second.CallType ? Slot->second.CallType : Slot->second.Type);
-      if (!isCDisplayFrameRecord(Record) ||
-          Record->Size > static_cast<uint64_t>(End - Disp) ||
-          !definesRecord(Record) ||
-          (FrameBaseOffset + Disp) % cDisplayFrameRecordAlignment(Record))
+      if (!HoldsRecord(Disp, Record, End))
         Record.reset();
     }
     // This changes only the declaration of the exact same bytes. A call's
@@ -1002,6 +1129,91 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     const uint64_t Bytes = Record ? Record->Size : End - Disp;
     Claim(Disp, std::move(Record), Bytes);
   }
+  // The rest of what a call fills or copies belongs to an object as well.
+  for (const auto &[Begin, End] : Transfers)
+    for (int64_t Disp = std::max(Begin, Low), Last = std::min(End, High);
+         Disp < Last;) {
+      if (const auto *Held = frameRecordMemberHolding(Disp, 1)) {
+        Disp = Held->first + static_cast<int64_t>(Held->second.Size);
+        continue;
+      }
+      const auto Following = FrameRecordMembers.upper_bound(Disp);
+      const int64_t Rest = Following == FrameRecordMembers.end()
+                               ? Last
+                               : std::min(Last, Following->first);
+      if (Splits && RunHolding(Disp, Rest) == Runs.end())
+        break;
+      Claim(Disp, nullptr, static_cast<uint64_t>(Rest - Disp));
+      Disp = Rest;
+    }
+  if (!Splits)
+    return;
+  // An address leads to its object's end, unless all it is for is what a call
+  // fills or copies.
+  for (const int64_t Disp : Addresses) {
+    const auto Counted = llvm::count_if(
+        Transfers, [&](const auto &Bytes) { return Bytes.first == Disp; });
+    if (AddressUses[Disp] != static_cast<unsigned>(Counted))
+      FrameReachedBytes.add(Disp, RunOfAddress(Disp)->End);
+  }
+  // A mask or an index can lead to an address as aligned as the stack from
+  // one that is not.
+  std::vector<bool> Handed(Runs.size(), Regions->ReturnsAgain),
+      FullyAligned(Runs.size(),
+                   Indexed || Regions->Indexed || Regions->ByNumber);
+  const auto IsFullyAligned = [&](int64_t Disp) {
+    return (FrameBaseOffset + Disp) %
+               static_cast<int64_t>(kSyntheticStackAlignment) ==
+           0;
+  };
+  for (const int64_t Disp : Addresses) {
+    const size_t Run = RunOfAddress(Disp) - Runs.begin();
+    Handed[Run] = true;
+    if (IsFullyAligned(Disp))
+      FullyAligned[Run] = true;
+  }
+  // A number that leads to memory is the address its byte has here.
+  if (Regions->ByNumber)
+    for (const int64_t Disp : Numbers)
+      if (const auto Run = RunOfAddress(Disp); Run != Runs.end()) {
+        Handed[Run - Runs.begin()] = true;
+        FrameReachedBytes.add(Disp, Run->End);
+      }
+  for (const int64_t Disp : AlignedAddresses)
+    if (const auto Run = RunOfAddress(Disp); Run != Runs.end())
+      FullyAligned[Run - Runs.begin()] = true;
+  for (const auto &[Disp, List] : Accesses)
+    for (const Access &A : List) {
+      const size_t Run =
+          RunHolding(Disp, Disp + static_cast<int64_t>(A.Size)) - Runs.begin();
+      // Bytes no member holds are read by their place in the storage.
+      if (!frameRecordMemberHolding(Disp, A.Size)) {
+        Handed[Run] = true;
+        FrameReadBytes.add(Disp, Disp + static_cast<int64_t>(A.Size));
+      }
+      if (A.Size >= kSyntheticStackAlignment && IsFullyAligned(Disp))
+        FullyAligned[Run] = true;
+    }
+  // The type of a member can ask for as much, whichever of its bytes the
+  // accesses take: an x87 number is read by its ten bytes.
+  for (const auto &[Disp, Member] : FrameRecordMembers)
+    if (Member.Type && Member.Size >= kSyntheticStackAlignment &&
+        IsFullyAligned(Disp))
+      if (const auto Run = RunHolding(Disp, Disp + 1); Run != Runs.end())
+        FullyAligned[Run - Runs.begin()] = true;
+  std::vector<uint64_t> Alignments;
+  for (size_t Run = 0; Run < Runs.size(); ++Run)
+    Alignments.push_back(Handed[Run]
+                             ? frameRegionAlignment(Runs[Run], FrameBaseOffset,
+                                                    FullyAligned[Run])
+                             : 0);
+  // The stack's alignment tells the lowest bits of an address, whatever the
+  // size of its object.
+  for (const int64_t Disp : LowBits)
+    if (const auto Run = RunOfAddress(Disp); Run != Runs.end())
+      Alignments[Run - Runs.begin()] = kSyntheticStackAlignment;
+  splitFrameStorage(Runs, Alignments, FrameBaseOffset,
+                    !Numbers.empty() || !LowBits.empty());
 }
 
 const std::pair<const int64_t, HighCWriter::FrameRecordMember> *
@@ -1042,7 +1254,7 @@ HighCWriter::frameRecordLvalue(int64_t Disp, const TypeRef &Ty) const {
   if (Held->first == Disp && Member.Type && Member.Size == Ty->Size &&
       ((frameRecordInteger(Member.Type) && frameRecordInteger(Ty)) ||
        (isPlainFloat(Member.Type) && isPlainFloat(Ty))))
-    return frameMemberName(Member.Name);
+    return frameMemberName(Member);
   // Otherwise a view of its bytes, spelled as every other scalar access is:
   // the same bytes at the same address on either byte order.
   if (!UnalignedTypesWritten)
@@ -1096,23 +1308,30 @@ TypeRef HighCWriter::outParameterRecordPointer(const HighExpr &Call,
 
 std::string HighCWriter::frameRecordPointer(int64_t Disp) const {
   const auto *Held = frameRecordMemberHolding(Disp, 1);
+  const auto Offset =
+      IndirectFrameRecord ? std::nullopt : frameStorageOffset(Disp);
+  const auto InStorage = [&] {
+    return "((uint8_t *)&" + kFrameStorageName.str() + " + " +
+           std::to_string(*Offset) + ")";
+  };
   if (!Held)
-    return frameStorageAddress(Disp);
+    // A storage that leaves bytes out keeps no distance from the entry stack
+    // pointer: a byte of it has its place there.
+    return CompactStorage && Offset ? InStorage() : frameStorageAddress(Disp);
   // The transfer belongs to the enclosing record, not its first scalar.
   // Taking the address of that subobject would advertise a short buffer.
-  if (!IndirectFrameRecord && Disp >= FrameRecordStart)
+  if (Offset)
     if (const auto It = FrameStorageSlots.find(Disp);
         It != FrameStorageSlots.end() &&
         It->second.BorrowedBytes > Held->second.Size)
-      return "((uint8_t *)&" + kFrameStorageName.str() + " + " +
-             std::to_string(Disp - FrameRecordStart) + ")";
-  const std::string Name = frameMemberName(Held->second.Name);
-  const int64_t Offset = Disp - Held->first;
-  if (!Offset)
+      return InStorage();
+  const std::string Name = frameMemberName(Held->second);
+  const int64_t Within = Disp - Held->first;
+  if (!Within)
     return "&" + Name;
   if (!Held->second.Type)
-    return "&" + Name + "[" + std::to_string(Offset) + "]";
-  return "((uint8_t *)&" + Name + " + " + std::to_string(Offset) + ")";
+    return "&" + Name + "[" + std::to_string(Within) + "]";
+  return "((uint8_t *)&" + Name + " + " + std::to_string(Within) + ")";
 }
 
 std::string HighCWriter::frameRecordAddress(int64_t Disp) const {
@@ -1130,10 +1349,17 @@ std::string HighCWriter::frameStorageView(int64_t Disp, const TypeRef &Ty,
     if (const auto Member = FrameRecordMembers.find(Disp);
         Member != FrameRecordMembers.end() && !Member->second.Type &&
         Member->second.Size == static_cast<uint64_t>(RegionBytes))
-      return frameMemberName(Member->second.Name);
+      return frameMemberName(Member->second);
     return "(*(uint8_t (*)[" + std::to_string(RegionBytes) + "])" +
            frameRecordPointer(Disp) + ")";
   }
+  // The record the member is.
+  if (Ty && Ty->Kind == NdTypeKind::Struct && !Ty->SourceName.empty())
+    if (const auto Member = FrameRecordMembers.find(Disp);
+        Member != FrameRecordMembers.end() && Member->second.Type &&
+        Member->second.Type->Kind == NdTypeKind::Struct &&
+        Member->second.Type->SourceName == Ty->SourceName)
+      return frameMemberName(Member->second);
   // A scalar the member holds with its own type, or a view of the bytes of
   // that type. A member of the other signedness is no lvalue of this one.
   if (auto Text = frameRecordLvalue(Disp, Ty)) {
@@ -8232,7 +8458,7 @@ HighCWriter::typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
   // A frame member holding a record's pointer reads as itself, the pointer.
   if (const FrameRecordMember *Member =
           statedFrameRecordMember(Addr, AccessSize))
-    return frameMemberName(Member->Name);
+    return frameMemberName(*Member);
   if (const auto Disp = frameDisplacement(Addr))
     if (auto FrameMember = frameTypedMemberAccess(*Disp, AccessSize))
       return FrameMember;
@@ -11463,7 +11689,7 @@ std::optional<std::string> HighCWriter::placeVarText(const HighExpr &E,
     return std::nullopt;
   if (CurrentFunc &&
       isSyntheticEntryStackPointer(E.Var, *CurrentFunc, Opts.TheArch))
-    return "frame_base";
+    return CompactStorage ? frameRecordAddress(0) : "frame_base";
   // A frame pointer may be assigned only on a normal try path. Project its
   // certified displacement at each use so the exceptional edge also
   // addresses the single byte backing store, rather than reading that
@@ -12431,6 +12657,36 @@ bool HighCWriter::namesFileScope(llvm::StringRef Name) const {
   return GlobalIdentifierAllocator.holds(Name) || UnitCallTargets.count(Key) ||
          ExternFuncs.count(Key) || DefinedFuncs.count(Key) ||
          RecordTypedefs.count(Key);
+}
+
+const llvm::StringSet<> &
+HighCWriter::fileScopeNames(const HighFunc &Function) const {
+  if (FileScopeNamesOf == &Function && FileScopeNamesEntry == Function.Entry)
+    return FileScopeNames;
+  FileScopeNamesOf = &Function;
+  FileScopeNamesEntry = Function.Entry;
+  FileScopeNames.clear();
+  llvm::SmallPtrSet<const HighExpr *, 32> Seen;
+  const auto Visit = [&](auto &Self, const ExprPtr &E) -> void {
+    if (!E || !Seen.insert(E.get()).second)
+      return;
+    if (E->Kind == ExprKind::Call) {
+      FileScopeNames.insert(callIdentifier(*E));
+    } else if (E->Kind == ExprKind::Const) {
+      if (const auto Routine = FunctionAddressNames.find(E->ConstVal);
+          Routine != FunctionAddressNames.end())
+        FileScopeNames.insert(functionAddressIdentifier(Routine->second));
+      // An address inside an object prints as a distance from it.
+      if (const auto After = ImageObjects.upper_bound(E->ConstVal);
+          After != ImageObjects.begin())
+        FileScopeNames.insert(std::prev(After)->second.Name);
+    }
+    E->forEachChildExpr([&](const ExprPtr &Child) { Self(Self, Child); });
+  };
+  walkStmts(Function.Body, [&](const HighStmt &Stmt) {
+    forEachExprAndFilter(Stmt, [&](const ExprPtr &E) { Visit(Visit, E); });
+  });
+  return FileScopeNames;
 }
 
 const std::optional<FunctionSym> &

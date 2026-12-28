@@ -15,6 +15,7 @@
 #define NEVERD_LIB_BACKEND_C_HIGHC_HIGHCWRITER_H
 
 #include "../../AArch64OriginalMemory.h"
+#include "../CFrameRecord.h"
 #include "../CIdentifier.h"
 #include "../COFFSEHTransfer.h"
 #include "../CSourceRecorder.h"
@@ -35,6 +36,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/GoRuntimeEntries.h"
 #include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -50,6 +52,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -966,6 +969,13 @@ public:
   /// closure captures by reference (`&x`) and an unnamed result (`~r0`), its
   /// canonical C spelling.
   static std::string debugVariableCName(llvm::StringRef Name);
+  /// The local the debug information of \p Function puts at \p Disp, counted
+  /// from the stack pointer at its entry.
+  std::optional<VariableSym> debugLocalAt(const HighFunc &Function,
+                                          int64_t Disp) const;
+  /// What C calls that local in \p Function: its own name, followed by `_`
+  /// where the function gives that to something else. Empty where there is
+  /// none.
   std::string debugNameForDisplacement(const HighFunc &Function,
                                        int64_t Disp) const;
   TypeRef debugTypeForDisplacement(const HighFunc &Function,
@@ -1719,6 +1729,13 @@ public:
   /// it declares or calls, or to a type it declares a typedef of: a local of
   /// the name would hide it from the function's code.
   bool namesFileScope(llvm::StringRef Name) const;
+  /// The names the code of \p Function has at file scope: those of the
+  /// routines it calls and of the image's objects it refers to.
+  const llvm::StringSet<> &fileScopeNames(const HighFunc &Function) const;
+  /// The function of the last answer.
+  mutable const HighFunc *FileScopeNamesOf = nullptr;
+  mutable va_t FileScopeNamesEntry = 0;
+  mutable llvm::StringSet<> FileScopeNames;
   bool isAddressTakenSlot(llvm::StringRef Name) const;
   bool hidesAddressTakenParamHome(llvm::StringRef Slot,
                                   const HighExpr &Val) const;
@@ -2320,10 +2337,38 @@ public:
     /// The scalar type, or null for a byte array.
     TypeRef Type;
     uint64_t Size = 0;
+    /// A local of its own rather than a member: the function hands on no
+    /// address of the frame region it lies in (splitFrameStorage).
+    bool Alone = false;
   };
   std::map<int64_t, FrameRecordMember> FrameRecordMembers;
-  /// Entry displacement of the first byte of the emitted record.
+  /// The bytes of the frame's objects that no member holds and something uses
+  /// all the same, by entry displacement: those an access of the function
+  /// covers, and those an address it hands on leads to.
+  FrameByteSet FrameReadBytes, FrameReachedBytes;
+  /// Entry displacement of the first byte of the emitted record, where the
+  /// record holds the whole frame.
   int64_t FrameRecordStart = 0;
+  /// The storage where it leaves out the bytes that hold no object. Without a
+  /// value it holds the whole frame as the original laid it out.
+  std::optional<FrameStorage> CompactStorage;
+  /// The place of the byte at \p Disp in the storage, or of the first past a
+  /// run that ends there. Storage that leaves bytes out may hold neither.
+  std::optional<uint64_t> frameStorageOffset(int64_t Disp) const;
+  /// Keep in the storage only the runs of \p Regions the function hands on an
+  /// address of, those with one of the \p Alignments the storage keeps their
+  /// place against, and make the members of the others locals of their own.
+  void splitFrameStorage(llvm::ArrayRef<FrameRegion> Regions,
+                         llvm::ArrayRef<uint64_t> Alignments,
+                         uint64_t FrameBaseOffset, bool NamesBase);
+  /// Writes the record of the storage's members in \p Pieces, \p Size bytes.
+  /// Up to the closing brace, and aligned to \p Alignment bytes.
+  void writeFrameRecord(llvm::StringRef Tag, llvm::ArrayRef<FramePiece> Pieces,
+                        uint64_t Size, uint64_t Alignment);
+  /// Declares the storage that leaves bytes out, and returns the declaration
+  /// of its base for a body that names it.
+  std::string writeSplitFrameStorage(const HighFunc &Func,
+                                     const std::string &FrameBaseInit);
   /// The member at \p Addr that holds a record's pointer an out-parameter
   /// stores (collectFrameRecordMembers), read whole or at its address.
   const FrameRecordMember *statedFrameRecordMember(const HighExpr &Addr,
@@ -2333,8 +2378,11 @@ public:
   TypeRef outParameterRecordPointer(const HighExpr &Call, size_t Index) const;
   /// What each slot was named before frame storage replaced it.
   std::map<int64_t, std::string> FrameSlotNamesBeforeStorage;
+  /// The members of the storage, which leaves out every byte outside
+  /// \p Regions where each access and address the function forms lies in one.
   void collectFrameRecordMembers(const HighFunc &Func, int64_t FrameBaseOffset,
-                                 uint64_t StorageSize);
+                                 uint64_t StorageSize,
+                                 const FrameRegions &Regions);
   /// A type a member holds or a view reads: a float, a double, or an integer
   /// of a C scalar's width.
   bool frameRecordScalar(const TypeRef &T) const;
@@ -2556,9 +2604,11 @@ public:
   bool InEHClauseBody = false;
   bool InSEHFinally = false;
   bool IndirectFrameRecord = false;
-  std::string frameMemberName(const std::string &Member) const {
+  std::string frameMemberName(const FrameRecordMember &Member) const {
+    if (Member.Alone)
+      return Member.Name;
     return kFrameStorageName.str() + (IndirectFrameRecord ? "->" : ".") +
-           Member;
+           Member.Name;
   }
   bool FrameStorageActive = false;
   /// C++ destructor unwind funclets `ret` to the personality, not the parent.

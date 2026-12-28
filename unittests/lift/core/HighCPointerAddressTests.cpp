@@ -616,6 +616,8 @@ std::vector<FrameRecordMemberInfo> frameRecordMembers(std::string_view Source) {
     Info.Array = Member[3].matched;
     Info.Size =
         Info.Array ? std::stoll(Member[4].str()) * Size->second : Size->second;
+    // C pads up to the member's alignment, and no member says so.
+    At = (At + Size->second - 1) / Size->second * Size->second;
     // Here `Disp` is the offset in the record until the base is known.
     Info.Disp = At;
     std::smatch Named;
@@ -25326,12 +25328,14 @@ TEST(HighCPointerAddresses, CleanupFuncletFrameSlotLoadForwardsIntoDtor) {
   Options.Format = BinaryFormat::COFF;
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
   OS.flush();
-  // Byte storage holds the object; the funclet reads its field from there.
-  EXPECT_NE(Source.find("CStringT_dtor((CStringT*)(uintptr_t)(*(CStringT *)"
-                        "(frame_base - 24)).m_pszData)"),
+  // The storage holds the object; the funclet reads its field from there.
+  EXPECT_NE(Source.find("\n        CStringT badgeRecordName;\n"),
             std::string::npos)
       << Source;
-  EXPECT_EQ(Source.find("badgeRecordName"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("CStringT_dtor((CStringT*)(uintptr_t)"
+                        "stack_storage.badgeRecordName.m_pszData)"),
+            std::string::npos)
+      << Source;
   EXPECT_EQ(Source.find("t2 ="), std::string::npos) << Source;
   EXPECT_EQ(Source.find("t2;"), std::string::npos) << Source;
 }
@@ -25560,9 +25564,10 @@ TEST(HighCPointerAddresses, IncomingHomeReuseKeepsFrameAddress) {
       Var.StackOffset = Disp;
       return Var;
     }
+    // The local that takes the home once the parameter is read.
     std::optional<VariableSym>
-    resolveStackPointerVariable(va_t FuncAddr, int64_t Off) const override {
-      if (FuncAddr != 0x140001000 || Off != 0x1D0)
+    resolveFrameVariable(va_t FuncAddr, int64_t Off) const override {
+      if (FuncAddr != 0x140001000 || Off != 8)
         return std::nullopt;
       VariableSym Var;
       Var.Name = "name";
@@ -33266,7 +33271,7 @@ public:
   std::optional<VariableSym> resolveVariable(va_t FuncAddr,
                                              int64_t Disp) const override {
     // The PDB frame allocation omits saved registers. Its direct frame
-    // offset therefore names a different HighIR slot than the SP coordinate.
+    // offset is therefore not the place of the slot.
     if (FuncAddr != 0x140001000 || Disp != -112)
       return std::nullopt;
     VariableSym Var;
@@ -33275,9 +33280,9 @@ public:
     Var.StackOffset = Disp;
     return Var;
   }
-  std::optional<VariableSym>
-  resolveStackPointerVariable(va_t FuncAddr, int64_t Disp) const override {
-    if (FuncAddr != 0x140001000 || Disp != 128)
+  std::optional<VariableSym> resolveFrameVariable(va_t FuncAddr,
+                                                  int64_t Disp) const override {
+    if (FuncAddr != 0x140001000 || Disp != -128)
       return std::nullopt;
     VariableSym Var;
     Var.Name = "Box";
@@ -46574,14 +46579,20 @@ TEST(HighCPointerAddresses, RsdsPdbNamesFrameSlotsOnSafetyFixture) {
   ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COpts, DbgOr->get()));
   OS.flush();
   EXPECT_NE(Source.find("tainted_stack_overflow"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("stack_storage["), std::string::npos) << Source;
+  EXPECT_TRUE(declaresFrameStorage(Source)) << Source;
   EXPECT_NE(Source.find("strcpy("), std::string::npos) << Source;
   const std::string Environment =
       assignedNameBefore(Source, "= getenv(\"PAYLOAD\");");
   ASSERT_FALSE(Environment.empty()) << Source;
-  // The PDB's typed slots keep their bytes; the frame pointer that reached
-  // them is no variable.
-  expectPortableStore(Source, "int64_t", "frame_base - 32", Environment);
+  // The PDB's pointer and buffer keep their names and their bytes; the frame
+  // pointer that reached them is no variable.
+  EXPECT_NE(Source.find("int64_t s;\n        uint8_t buf[16];\n"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("stack_storage.s = " + Environment + ";"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("&stack_storage.buf, "), std::string::npos) << Source;
   EXPECT_EQ(Source.find("v0"), std::string::npos) << Source;
   const auto CaptureAt = Source.find("= getenv(\"PAYLOAD\");");
   const auto StoreAt = Source.find("= " + Environment + ";", CaptureAt);
@@ -50317,7 +50328,7 @@ TEST(HighCPointerAddresses, GuardCheckCallsLeaveTheTargetToTheCall) {
   EXPECT_EQ(HighC32.find("__builtin_trap"), std::string::npos) << HighC32;
   // The pushed member is an argument of the call through the target.
   EXPECT_TRUE(std::regex_search(
-      HighC32, std::regex(R"(\(\*\(void \*\*\)\(arg0\)\)\)\([^;]*\b(\w+)\);)")))
+      HighC32, std::regex(R"(\(\*\(void \*\*\)\(arg0\)\)\)\([^;]* \+ 4\)\);)")))
       << HighC32;
   EXPECT_NE(HighC32.find(" + 4)"), std::string::npos) << HighC32;
 
@@ -51213,10 +51224,9 @@ TEST(HighCPointerAddresses, AHomeSlotSaveReadForAnythingElseStays) {
        0xc3});
   const std::string HighC =
       highcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
-  const auto Member = frameRecordMemberAt(HighC, "frame_base + 8", "");
-  EXPECT_NE(HighC.find(Member ? *Member + " =" : "(frame_base + 8) ="),
-            std::string::npos)
-      << HighC;
+  // The callee gets the address of another object: the slot is a local.
+  EXPECT_NE(HighC.find("\n    var_8 = ("), std::string::npos) << HighC;
+  EXPECT_NE(HighC.find("return var_8;"), std::string::npos) << HighC;
 }
 
 TEST(LLVMCPointerAddresses, AFrameRecordPassedToACallStaysOneObject) {

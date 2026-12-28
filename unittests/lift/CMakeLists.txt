@@ -6102,6 +6102,8 @@ add_neverd_unittest(NeverDDebugCallReceiverTests
 add_neverd_unittest(NeverDCDisplayFrameRecordTests
   core/CDisplayFrameRecordTests.cpp LINK_COMPONENTS BackendC)
 add_neverd_unittest(NeverDHighCFrameStorageTests
+  core/CFrameRecordTests.cpp
+  core/HighCFrameStorageTests.cpp
   core/HighCResultNamesTests.cpp
   LINK_COMPONENTS BackendC)
 

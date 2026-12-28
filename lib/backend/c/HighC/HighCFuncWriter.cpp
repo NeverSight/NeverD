@@ -22,6 +22,7 @@
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
 #include "../COFFWin32StackReport.h"
+#include "../CVariableName.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
 #include "../X86/Win32Onexit.h"
@@ -1308,14 +1309,10 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     DeclaredNames.insert(Name);
     emitIndent(1);
     TypeRef Ty = Local.Type;
-    if (auto *Debug =
-            CurrentFunc ? functionDebugContext(*CurrentFunc) : nullptr) {
-      // A debug type C cannot spell leaves the local its recovered type, as
-      // debugTypeForDisplacement does.
-      if (auto Var = Debug->resolveVariable(CurrentFunc->Entry, Local.StackOff);
-          Var && Var->Type && hasCValueLayout(Var->Type))
-        Ty = Var->Type;
-    }
+    if (CurrentFunc)
+      if (TypeRef DebugTy =
+              debugTypeForDisplacement(*CurrentFunc, Local.StackOff))
+        Ty = std::move(DebugTy);
     auto ExplicitTy = ExplicitDeclarations.find(Name);
     if (ExplicitTy == ExplicitDeclarations.end())
       ExplicitTy = ExplicitDeclarations.find(Local.Name);
@@ -2079,11 +2076,9 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     } else {
       Slot.UsedAsMemory = true;
     }
-    const uint64_t Mag = static_cast<uint64_t>(*Disp < 0 ? -*Disp : *Disp);
-    const std::string Synthetic =
-        (*Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
+    const std::string Synthetic = frameSlotName(*Disp);
     const std::string DebugName = debugNameForDisplacement(Func, *Disp);
-    if (!DebugName.empty() && !isReservedParamDisplayName(DebugName))
+    if (!DebugName.empty())
       Slot.Name = DebugName;
     else if (Slot.Name.empty() || isReservedParamDisplayName(Slot.Name))
       Slot.Name = Synthetic;
@@ -2141,7 +2136,8 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
       return;
     }
     if (!AsAddress && frameDisplacement(E)) {
-      Note(&E, Bytes ? nullptr : E.Type, /*AddressTaken=*/true,
+      // The slot an indexed access starts at is not as wide as its address.
+      Note(&E, Bytes || AccessBytes ? nullptr : E.Type, /*AddressTaken=*/true,
            /*IsStore=*/false, Bytes);
       return;
     }
@@ -2172,6 +2168,10 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     // still need storage and initializers when split into bytes or rebuilt
     // by arithmetic, even though the complete address names no fixed slot.
     const bool ChildIsAddress = AsAddress && frameDisplacement(E);
+    // What a call inside such an address gets is a value of its own.
+    const uint16_t Saved = AccessBytes;
+    if (E.Kind == ExprKind::Call)
+      AccessBytes = 0;
     for (const ExprPtr &Op : E.Operands)
       if (Op)
         Walk(*Op, ChildIsAddress);
@@ -2179,6 +2179,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     // kept in a frame slot is that slot.
     if (E.IndirectTarget)
       Walk(*E.IndirectTarget, false);
+    AccessBytes = Saved;
   };
   // A used return can expose the destination's address. Pass a count
   // only to an immediate argument, never into the expression computing it.
@@ -2265,43 +2266,12 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   };
   WalkNotes(Func.Body, false);
   InEHClauseBody = SavedHandler;
-  // CodeView's frame-relative local offsets subtract S_FRAMEPROC's stack
-  // allocation, while HighIR's displacement also includes saved registers.
-  // The same PDB local can therefore resolve both at its real SP-relative
-  // slot and at a different frame-relative slot. Only the unique SP match
-  // may keep the debug name; the other memory object needs its own identity.
-  std::map<std::string, std::vector<int64_t>> NameDisplacements;
-  for (const auto &[Disp, Slot] : FrameSlots)
-    NameDisplacements[Slot.Name].push_back(Disp);
-  for (const auto &[Name, Disps] : NameDisplacements) {
-    if (Disps.size() < 2)
-      continue;
-    std::optional<int64_t> SPMatch;
-    bool AmbiguousSPMatch = false;
-    if (auto *Debug = functionDebugContext(Func); Debug && Func.FrameSize > 0)
-      for (int64_t Disp : Disps) {
-        const auto Var = Debug->resolveStackPointerVariable(
-            Func.Entry, Disp + static_cast<int64_t>(Func.FrameSize));
-        if (!Var || Var->IsParam || debugVariableCName(Var->Name) != Name)
-          continue;
-        if (SPMatch)
-          AmbiguousSPMatch = true;
-        SPMatch = Disp;
-      }
-    if (AmbiguousSPMatch)
-      SPMatch.reset();
-    for (int64_t Disp : Disps) {
-      if (SPMatch && Disp == *SPMatch)
-        continue;
-      NamedFrameSlot &Slot = FrameSlots[Disp];
-      const uint64_t Mag = static_cast<uint64_t>(Disp < 0 ? -Disp : Disp);
-      Slot.Name = (Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
-      if (auto It = InferredSlotTypes.find(Disp); It != InferredSlotTypes.end())
-        Slot.Type = It->second;
-      else
-        Slot.Type = NdType::makeInt(4);
-    }
-  }
+  // Variables of several scopes can have one name, which one object keeps.
+  // The others go by their places.
+  std::set<std::string> SlotNames;
+  for (auto &[Disp, Slot] : FrameSlots)
+    if (!SlotNames.insert(Slot.Name).second)
+      Slot.Name = frameSlotName(Disp);
   CollectAliases();
   for (auto &[Disp, Slot] : FrameSlots)
     if (!Slot.Type)
@@ -4960,15 +4930,11 @@ void HighCWriter::collectValueForward(
       const int64_t Off = Stmt->Dst->Var.StackOff;
       // A named source local is part of the useful C projection. Keep its
       // assignment and declaration instead of folding it into the return.
-      if (const auto *Debug = functionDebugContext(Func)) {
-        if (auto Var = Debug->resolveVariable(Func.Entry, Off);
+      if (const auto *Debug = functionDebugContext(Func))
+        if (auto Var = Debug->resolveFrameVariable(Func.Entry, Off);
             Var && !Var->Name.empty())
           continue;
-      }
-      const uint64_t Mag =
-          Off < 0 ? uint64_t{0} - uint64_t(Off) : uint64_t(Off);
-      const std::string Generated =
-          (Off < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
+      const std::string Generated = frameSlotName(Off);
       bool SourceNamed = false;
       for (const HighLocal &Local : Func.Locals)
         if (Local.StackOff == Off && !Local.Name.empty() &&
@@ -6195,12 +6161,10 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     // name C cannot spell otherwise, or one of its keywords, is no name.
     std::string Name =
         llvm::StringRef(DebugFn->Params[B.Index].first).ltrim("~.").str();
-    // GNU C also defines `unix` and `linux` as macros, which would replace
-    // the name.
     if (Name.empty() || llvm::isDigit(Name.front()) ||
         !llvm::all_of(Name,
                       [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
-        isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
+        isCProjectionKeyword(Name) || isPredefinedCMacro(Name))
       Name.clear();
     else if (isWriterVariableName(Name))
       Name += '_';
@@ -7239,13 +7203,18 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   if (lowersGoExceptions(Func))
     GoLowered = planGoLowering(Func);
   FrameSlotOffsetsByName.reset();
+  // The unit's declarations may have settled names since the last answer.
+  FileScopeNamesOf = nullptr;
   StatedLocalTypes.clear();
   SourceLocalClasses.clear();
   FrameStorageActive = false;
   ProjectFrameAliasesIntoStorage = false;
   setFrameStorageSlots({});
   FrameRecordMembers.clear();
+  FrameReadBytes.clear();
+  FrameReachedBytes.clear();
   FrameRecordStart = 0;
+  CompactStorage.reset();
   IndirectFrameRecord = false;
   FrameSlotNamesBeforeStorage.clear();
   CopyForward.clear();
@@ -7463,6 +7432,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
 
   // Escaping frame addresses may designate a multi-field object (for example
   // a stack Block). Separate C locals do not preserve offsets or adjacency.
+  // An access through an aligned copy of the stack pointer keeps the whole
+  // frame, whose layout the copy was computed for.
+  bool AlignedFrame = false;
   bool NeedsFrameStorage = llvm::any_of(FrameSlots, [&](const auto &Entry) {
     const auto &[Offset, Slot] = Entry;
     if (!Slot.AddressTaken)
@@ -7561,6 +7533,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // slot would otherwise stop the ordinary frame-use walk early.
     auto NoteAlignedFrame = [&](const ExprPtr &Expr) {
       if (Expr && ContainsAlignedFrame(ContainsAlignedFrame, *Expr, 0)) {
+        AlignedFrame = true;
         NeedsFrameStorage = true;
         ProjectFrameAliasesIntoStorage = true;
       }
@@ -8206,8 +8179,19 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     uint64_t FrameBaseOffset = checkedStackAdd(LowerSize, EntryResidue);
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     GoFrameBase = FrameBaseOffset;
+    // What reads the frame by the original's layout keeps every byte of it: a
+    // funclet or filter handed the frame, a recovery, a borrowed or realigned
+    // record and text settled before the storage was chosen.
+    const bool ReadByLayout =
+        CompactRecord || Bias || Win32WaitFrame || AlignedFrame ||
+        !MsvcInvokes.empty() || MsvcCatchFunclet || currentVaStart() ||
+        (GoLowered && Func.GoSource->Defers) || sehFilterReadsFrame(Func) ||
+        llvm::any_of(Analysis.StoreFwdDeps, [](const auto &Entry) {
+          return Entry.second.count("frame_base") != 0;
+        });
     collectFrameRecordMembers(
-        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize);
+        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize,
+        ReadByLayout ? std::nullopt : Func.ObjectRegions);
     // Rebase only the exact scalar layout the borrow proof saw. A debug
     // overlay, raw byte view or any other kind of access keeps the full
     // backing and its original entry residue.
@@ -8239,8 +8223,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
             ? "const int64_t frame_base = (int64_t)(intptr_t)"
             : "const uintptr_t frame_base = (uintptr_t)";
-    emitIndent(1);
-    if (FrameRecordMembers.empty()) {
+    if (CompactStorage) {
+      FrameBaseDeclaration = writeSplitFrameStorage(Func, FrameBaseInit);
+    } else if (FrameRecordMembers.empty()) {
+      emitIndent(1);
       OS << "_Alignas(" << kSyntheticStackAlignment << ") uint8_t "
          << kFrameStorageName << "[" << StorageSize << "];\n";
       FrameBaseDeclaration = FrameBaseInit + "(" + kFrameStorageName.str() +
@@ -8250,34 +8236,15 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       // names a structure's gaps. The tag is the function's own: the C++,
       // Go and Rust views read every record into one namespace.
       const std::string Tag = "struct frame_" + llvm::utohexstr(Func.Entry);
-      if (!IndirectFrameRecord)
-        OS << "_Alignas(" << kSyntheticStackAlignment << ") ";
-      OS << Tag << " {\n";
-      uint64_t At = 0;
-      auto Gap = [&](uint64_t End) {
-        if (End <= At)
-          return;
-        emitIndent(2);
-        OS << "uint8_t gap" << llvm::utohexstr(At) << "[" << End - At << "];\n";
-        At = End;
-      };
-      for (const auto &[Disp, Member] : FrameRecordMembers) {
-        const uint64_t Offset = static_cast<uint64_t>(Disp - FrameRecordStart);
-        Gap(Offset);
-        emitIndent(2);
-        if (Member.Type)
-          OS << declarationToC(Member.Type, Member.Name) << ";\n";
-        else
-          OS << "uint8_t " << Member.Name << "[" << Member.Size << "];\n";
-        At = Offset + Member.Size;
-      }
-      Gap(StorageSize);
-      emitIndent(1);
-      if (IndirectFrameRecord) {
-        OS << "};\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
-      } else {
-        OS << "} " << kFrameStorageName << ";\n";
-      }
+      const FrameRegion Whole{FrameRecordStart,
+                              FrameRecordStart +
+                                  static_cast<int64_t>(StorageSize)};
+      writeFrameRecord(Tag, FramePiece{Whole}, StorageSize,
+                       IndirectFrameRecord ? 1 : kSyntheticStackAlignment);
+      if (IndirectFrameRecord)
+        OS << ";\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
+      else
+        OS << " " << kFrameStorageName << ";\n";
       FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
                              " + " + std::to_string(FrameBaseOffset) + ")";
     }
@@ -8739,10 +8706,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       Pos = End;
     }
   }
-  if (!FrameBaseDeclaration.empty() && BodyIdents.count("frame_base")) {
-    emitIndent(1);
-    OS << FrameBaseDeclaration << ";\n";
-  }
+  if (!FrameBaseDeclaration.empty() && BodyIdents.count("frame_base"))
+    emitRenderedStatement(1, FrameBaseDeclaration + ";");
   for (const auto &[Name, Decl] : DeferredDecls) {
     if (ParamNames.count(Name) || !BodyIdents.count(Name))
       continue;
