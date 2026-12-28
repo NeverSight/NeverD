@@ -208,8 +208,10 @@ int runPlain(const PlainArguments &Plain) {
   // Everything is written, so the process ends without freeing the image and
   // what the route read of it. A failed write is left to the stream's own
   // end, which reports it.
+#ifndef NEVERD_RECORDS_PROFILE
   if (!outs().has_error())
     std::_Exit(Status);
+#endif
   return Status;
 }
 
