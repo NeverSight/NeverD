@@ -281,6 +281,90 @@ private slots:
     QCOMPARE(view.mappedLine(5), 5);
   }
 
+  void longLocalListsFoldToTheFirstDeclarationOnly() {
+    for (const bool frame : {false, true}) {
+      QString source = "/* status: visible */\nuint64_t f(void) {\n";
+      if (frame)
+        source += "    _Alignas(16) struct frame_F00 {\n"
+                  "        uint8_t gap0[8];\n"
+                  "        uint64_t var_m8;\n"
+                  "    } stack_storage;\n";
+      const int header = source.count('\n');
+      source += "    void* v1;\n";
+      for (int i = 0; i < 19; ++i)
+        source += QStringLiteral("    uint64_t v%1;\n").arg(i + 2);
+      source += "    struct neverd_aggregate_ab12 pair;\n"
+                "\n    uint8_t v2_known = 0;\n"
+                "    uint8_t v3_known_bytes = 0;\n";
+      const int work = source.count('\n');
+      source += "    uint64_t saved = read();\n"
+                "    if (saved) {\n        update();\n    }\n"
+                "    return saved;\n}\n";
+      const QVariantList rows{
+          QVariantMap{{"line", header + 1},
+                      {"addresses", QVariantList{"0x10"}}},
+          QVariantMap{{"line", work}, {"addresses", QVariantList{"0x20"}}}};
+      LibraryCodeView view;
+      view.reset(source, rows, {}, 0, false, true);
+      const auto details = view.defaultDetailBlocks();
+      QCOMPARE(details.size(), frame ? 2 : 1);
+      view.setFoldedBlocks(details);
+      QVERIFY(view.text().contains("void* v1;"));
+      QVERIFY(!view.text().contains("v20;"));
+      QVERIFY(!view.text().contains("v2_known"));
+      QVERIFY(!view.text().contains("v3_known_bytes"));
+      QVERIFY(view.text().contains("uint64_t saved = read();"));
+      QVERIFY(view.text().contains("update();"));
+      QVERIFY(view.text().contains("/* status: visible */"));
+      QCOMPARE(view.originalSelection(0, view.text().size()), source);
+      QCOMPARE(view.mappedLine(header + 1), -1);
+      QCOMPARE(view.mappedLine(work), view.mappedLine(header) + 1);
+      QCOMPARE(view.mappings().size(), 1);
+      const auto id = view.blockAt(view.text().indexOf("v1;"));
+      QVERIFY(view.isFolded(id));
+      QVERIFY(view.unfoldSourceLine(header + 1));
+      QVERIFY(!view.isFolded(id));
+      QVERIFY(view.text().contains("v20;"));
+      QVERIFY(view.text().contains("v2_known"));
+      QVERIFY(view.text().contains("v3_known_bytes"));
+      QCOMPARE(view.mappings().size(), 2);
+      if (frame)
+        QVERIFY(!view.text().contains("gap0"));
+      view.toggleRegion(id);
+      QVERIFY(view.isFolded(id));
+      const auto folded = view.foldedBlocks();
+      view.reset(source, rows, {}, 0, false, true);
+      view.setFoldedBlocks(folded);
+      QVERIFY(!view.text().contains("v20;"));
+      view.setFoldedBlocks({});
+      QCOMPARE(view.text(), source);
+    }
+  }
+
+  void onlyPlainLeadingDeclarationsCanCollapse() {
+    const QString locals = QStringLiteral("    uint32_t x;\n").repeated(32);
+    const QString start = "void f() {\n";
+    const QString end = "    return;\n}\n";
+    for (const auto &source : {
+             start + "    int32_t x;\n" + end,
+             start + "    call();\n" + locals + end,
+             start + "    uint64_t x = read();\n" + locals + end,
+             start + "    /* diagnostic */\n" + locals + end,
+             start + "    goto L;\n" + locals + "L:\n" + end,
+             start + "    uint8_t x_known = check();\n" + locals + end,
+             start + locals + "    call();\n",
+             QString("struct item {\n") + locals + "};\n",
+             QString("/*\n") + start + locals + end + "*/\n",
+         }) {
+      LibraryCodeView view;
+      view.reset(source, {}, {}, 0, false, true);
+      QVERIFY2(view.defaultDetailBlocks().isEmpty(), qPrintable(source));
+    }
+    LibraryCodeView view;
+    view.reset(start + locals + end, {}, {}, 0, false, false);
+    QVERIFY(view.defaultDetailBlocks().isEmpty());
+  }
+
   void warningsAndOrdinaryRecordsDoNotCollapseByDefault() {
     for (const QString &status : {QString("complete"), QString("malformed")}) {
       const QString source =

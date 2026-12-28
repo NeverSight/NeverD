@@ -159,15 +159,55 @@ void LibraryCodeView::reset(const QString &original,
   rebuild();
 }
 
+// A C projection can declare hundreds of locals before its first operation.
+// Accept only a leading run of the emitter's plain declarators, including
+// zeroed availability bits. Never fold a call, arbitrary initializer, label,
+// diagnostic, or anything following such a line into this summary.
+std::optional<LibraryCodeView::Region>
+LibraryCodeView::localDeclarations(int begin, int end, int owner) const {
+  static const QRegularExpression declaration(QStringLiteral(
+      R"(^    (?:(?:u?int(?:8|16|32|64|128|ptr)_t|bool|float|double|)"
+      R"(void\*|struct neverd_aggregate_[0-9a-fA-F]+)\** [a-zA-Z_]\w*|)"
+      R"(uint8_t [a-zA-Z_]\w*_known(?:_bytes)?[0-9]* = 0);$)"));
+  int count = 0, firstEnd = 0, lastEnd = 0;
+  for (int at = begin; at < end;) {
+    const int newline = int(original_.indexOf('\n', at));
+    if (newline == at && count) {
+      ++at;
+      continue;
+    }
+    if (!declaration.matchView(QStringView(original_).mid(at, newline - at))
+             .hasMatch())
+      break;
+    if (++count == 1)
+      firstEnd = newline;
+    at = lastEnd = newline + 1;
+  }
+  if (count < ::neverd::limits::gui::kMinFoldedLocalDeclarations)
+    return std::nullopt;
+
+  Region block;
+  block.id = QStringLiteral("source-locals:%1").arg(owner);
+  block.header = begin;
+  block.summary = QStringLiteral(" /* … +%1 */\n").arg(count - 1);
+  block.spans = {{firstEnd, lastEnd}};
+  block.library = false;
+  block.available = true;
+  block.details = {
+      {"id", block.id}, {"kind", "source-block"}, {"default_detail", true}};
+  return block;
+}
+
 void LibraryCodeView::addSourceBlocks() {
   struct Open {
-    int position, ordinal;
+    int position, ordinal, locals;
   };
   QVector<Open> stack;
   QVector<Region> blocks;
   QString structure;
   int ordinal = 0;
   int metadataOrdinal = 0;
+  int remaining = ::neverd::limits::gui::kMaxLibraryViewOrdinal;
   const int size = int(original_.size());
   for (int i = 0; i < size;) {
     const QChar c = original_[i];
@@ -196,9 +236,9 @@ void LibraryCodeView::addSourceBlocks() {
         return;
       if (QStringView(original_).mid(begin).startsWith(
               QLatin1String("/* neverd.exception:"))) {
-        if (++metadataOrdinal + ordinal >
-            ::neverd::limits::gui::kMaxLibraryViewOrdinal)
+        if (--remaining < 0)
           return;
+        ++metadataOrdinal;
         const int newline = int(original_.indexOf('\n', begin));
         const auto closingLine = std::upper_bound(sourceLines_.cbegin(),
                                                   sourceLines_.cend(), i - 1) -
@@ -273,10 +313,9 @@ void LibraryCodeView::addSourceBlocks() {
         return;
     }
     if (c == '{') {
-      if (++ordinal + metadataOrdinal >
-          ::neverd::limits::gui::kMaxLibraryViewOrdinal)
+      if (--remaining < 0)
         return;
-      stack.append({i, ordinal});
+      stack.append({i, ++ordinal, i + 2});
       structure += '{';
     } else if (c == '}') {
       if (stack.isEmpty())
@@ -308,10 +347,24 @@ void LibraryCodeView::addSourceBlocks() {
             original_.mid(i, end < 0 ? size - i : end - i).trimmed();
         static const QRegularExpression frameHeader(QStringLiteral(
             R"(^\s*(?:_Alignas|alignas)\([0-9]+\) struct frame_[0-9A-Fa-f]+ \{$)"));
-        block.details["default_detail"] =
-            !stack.isEmpty() && frameHeader.match(header).hasMatch() &&
-            closing == QLatin1String("} stack_storage;");
+        const bool frame = !stack.isEmpty() &&
+                           frameHeader.match(header).hasMatch() &&
+                           closing == QLatin1String("} stack_storage;");
+        block.details["default_detail"] = frame;
         blocks.append(std::move(block));
+        // A leading frame is independently expandable. Its members are
+        // not locals and must not move onto the locals' visible header.
+        if (frame && *headerLine == stack.back().locals)
+          stack.back().locals = end + 1;
+        if (stack.isEmpty() && firstNewline == open.position + 1 &&
+            header.endsWith(QLatin1String(") {"))) {
+          if (auto locals =
+                  localDeclarations(open.locals, *closingLine, open.ordinal)) {
+            if (--remaining < 0)
+              return;
+            blocks.append(std::move(*locals));
+          }
+        }
       }
     }
     ++i;

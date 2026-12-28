@@ -5,6 +5,7 @@
 #include <QSet>
 #include <QVariantList>
 #include <QVector>
+#include <optional>
 #include <utility>
 
 // A reversible projection of one loaded source page. UTF-8 byte offsets are
@@ -87,7 +88,7 @@ public:
   /// The innermost visible or enclosing brace block at a display position.
   QString blockAt(int position) const;
   QSet<QString> foldedBlocks() const;
-  /// Generated layout and complete exception details, expanded on demand.
+  /// Generated layout, long local lists and complete exception details.
   QSet<QString> defaultDetailBlocks() const;
   void setFoldedBlocks(const QSet<QString> &ids);
   /// Brace topology, unaffected by renamed identifiers or added comments.
@@ -133,6 +134,7 @@ private:
   int sourcePosition(int position, bool end) const;
   int displayPosition(int position) const;
   void rebuild();
+  std::optional<Region> localDeclarations(int begin, int end, int owner) const;
   void addSourceBlocks();
   QString original_, text_;
   QString blockStructure_;

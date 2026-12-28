@@ -1043,8 +1043,12 @@ and text search expand every fold hiding the target. Refreshing the same functio
 preserves block folds while its brace structure is unchanged. Braces in comments
 and quoted strings do not define folding ranges; incomplete source stays expanded.
 
-New source windows also collapse the generated `frame_*` layout and complete
-exception metadata with no fallback regions. Their headers remain visible;
+New source windows also collapse the generated `frame_*` layout, complete
+exception metadata with no fallback regions and long lists of local declarations
+at the start of a function. For 12 or more plain C locals, the first declaration
+and a count of the others stay visible. The list can include zero-initialized
+availability flags, but stops before calls, other initializers, labels and
+diagnostics. The stack layout expands separately. All headers remain visible;
 the same arrows, keyboard controls, search and navigation reveal every hidden
 line. Exception warnings and fallback details stay expanded. Refresh preserves
 the user's expanded or collapsed choice. These folds only change presentation:

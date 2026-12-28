@@ -422,6 +422,9 @@ inline constexpr int kGuiRouteTimeoutMilliseconds = 120000;
 
 // tools/neverd-gui/LibraryCodeView.cpp
 inline constexpr int kMaxLibraryViewOrdinal = 8192;
+/// A short local list is useful in place. A longer one can fill most of
+/// the visible code pane before the first statement.
+inline constexpr int kMinFoldedLocalDeclarations = 12;
 
 // tools/neverd-gui/app/PathfinderView.cpp
 inline constexpr int kDefaultPathfinderDepth =
