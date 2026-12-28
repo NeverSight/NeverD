@@ -77,7 +77,15 @@ TEST(LinkerThunk, ARMLongBranchesNameTheirTargetStateAndSize) {
        // eight bytes past the add at 0x1208.
        {{0xE30FCEF0, 0xE34FCFFF, 0xE08CC00F, 0xE12FFF1C}, 0x1100, false, 16},
        // ldr pc, [pc, #-4]; .word 0x1101
-       {{0xE51FF004, 0x1101}, 0x1100, true, 8}});
+       {{0xE51FF004, 0x1101}, 0x1100, true, 8},
+       // ldr ip, [pc]; bx ip; .word 0x1101
+       {{0xE59FC000, 0xE12FFF1C, 0x1101}, 0x1100, true, 12},
+       // ldr ip, [pc]; add pc, pc, ip, or add pc, ip, pc; .word 0x1100 less
+       // the 0x120c that pc reads
+       {{0xE59FC000, 0xE08FF00C, 0xFFFFFEF4}, 0x1100, false, 12},
+       {{0xE59FC000, 0xE08CF00F, 0xFFFFFEF4}, 0x1100, false, 12},
+       // ldr ip, [pc, #4]; add ip, pc, ip; bx ip; .word 0x1101 - 0x120c
+       {{0xE59FC004, 0xE08FC00C, 0xE12FFF1C, 0xFFFFFEF5}, 0x1100, true, 16}});
 }
 
 // lld's T32 long branches.  The words hold the halfwords little end first.
@@ -88,6 +96,64 @@ TEST(LinkerThunk, ThumbLongBranchesNameTheirTargetStateAndSize) {
                       {{0x6CF4F64F, 0x7CFFF6CF, 0x476044FC}, 0x1100, false, 12},
                       // movw ip, #0x1101; movt ip, #0; bx ip
                       {{0x1C01F241, 0x0C00F2C0, 0x4760}, 0x1100, true, 10}});
+}
+
+// What GNU ld and lld write where Thumb code has no wide branch: a load of the
+// word behind the instructions, which on some cores saves the register it
+// loads into.
+TEST(LinkerThunk, ThumbThunksThatLoadTheirTargetNameIt) {
+  expectLongBranches(
+      Arch::ARM, InstructionMode::Thumb,
+      {// ldr.w pc, [pc]; .word 0x1101
+       {{0xF000F85F, 0x1101}, 0x1100, true, 8},
+       // push {r0, r1}; ldr r0, [pc, #4]; str r0, [sp, #4]; pop {r0, pc}
+       {{0x4801B403, 0xBD019001, 0x1101}, 0x1100, true, 12},
+       // push {r0}; ldr r0, [pc, #8]; mov ip, r0; pop {r0}; bx ip; nop
+       {{0x4802B401, 0xBC014684, 0xBF004760, 0x1101}, 0x1100, true, 16},
+       // push {r0}; ldr r0, [pc, #8]; mov ip, r0; pop {r0}; add pc, ip; nop:
+       // pc reads four bytes past the add at 0x1208.
+       {{0x4802B401, 0xBC014684, 0x46C044E7, 0xFFFFFEF5}, 0x1100, true, 16},
+       // push {r0}; ldr r0, [pc, #8]; mov ip, pc; add ip, r0; pop {r0};
+       // bx ip: pc reads four bytes past the move at 0x1204.
+       {{0x4802B401, 0x448446FC, 0x4760BC01, 0xFFFFFEF9}, 0x1100, true, 16}});
+}
+
+// `bx pc` enters ARM state at the next word: the thunk goes where the code
+// there does.
+TEST(LinkerThunk, AThumbThunkGoesWhereItsARMCodeDoes) {
+  expectLongBranches(
+      Arch::ARM, InstructionMode::Thumb,
+      {// bx pc; nop; b 0x1100
+       {{0x46C04778, 0xEAFFFFBD}, 0x1100, false, 8},
+       // bx pc; b .-2; ldr pc, [pc, #-4]; .word 0x1100
+       {{0xE7FD4778, 0xE51FF004, 0x1100}, 0x1100, false, 12},
+       // bx pc; b .-2; ldr ip, [pc]; bx ip; .word 0x1101
+       {{0xE7FD4778, 0xE59FC000, 0xE12FFF1C, 0x1101}, 0x1100, true, 16},
+       // bx pc; b .-2; ldr ip, [pc]; add pc, ip, pc; .word 0x1100 - 0x1210
+       {{0xE7FD4778, 0xE59FC000, 0xE08CF00F, 0xFFFFFEF0}, 0x1100, false, 16},
+       // bx pc; b .-2; ldr ip, [pc, #4]; add ip, pc, ip; bx ip;
+       // .word 0x1101 - 0x1210
+       {{0xE7FD4778, 0xE59FC004, 0xE08FC00C, 0xE12FFF1C, 0xFFFFFEF1},
+        0x1100,
+        true,
+        20}});
+
+  // ARM code of its own behind the exchange is a routine, a conditional jump
+  // does not always leave, and an exchange in the second half of a word has no
+  // defined target.
+  for (const uint32_t Behind : {0xE1A00000u, 0x0AFFFFBDu}) {
+    std::vector<uint8_t> Data(0x300, 0);
+    putWord(Data, 0x200, 0x46C04778);
+    putWord(Data, 0x204, Behind);
+    EXPECT_FALSE(linkerLongBranchThunkAt(codeImage(Arch::ARM, std::move(Data)),
+                                         0x1200, InstructionMode::Thumb))
+        << std::hex << Behind;
+  }
+  std::vector<uint8_t> Data(0x300, 0);
+  putWord(Data, 0x200, 0x47780000);
+  putWord(Data, 0x204, 0xEAFFFFBD);
+  EXPECT_FALSE(linkerLongBranchThunkAt(codeImage(Arch::ARM, std::move(Data)),
+                                       0x1202, InstructionMode::Thumb));
 }
 
 // lld's A64 range thunks, `adrp x16; add x16, x16, #lo12; br x16` and

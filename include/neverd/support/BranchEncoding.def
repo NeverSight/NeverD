@@ -17,6 +17,11 @@
 ///                                          are Match
 ///   NEVERD_BRANCH_FIELD(Name, Low, Width)  a field of such a word or halfword
 ///   NEVERD_BRANCH_VALUE(Name, Value)       another constant of an encoding
+///   NEVERD_BRANCH_ARM_LITERAL_THUNK(Counter, Word...)
+///   NEVERD_BRANCH_THUMB_LITERAL_THUNK(Counter, Halfword...)
+///                                          the instructions of a thunk that
+///                                          reads where it goes from the word
+///                                          behind them
 ///
 //===----------------------------------------------------------------------===//
 
@@ -28,6 +33,12 @@
 #endif
 #ifndef NEVERD_BRANCH_VALUE
 #define NEVERD_BRANCH_VALUE(Name, Value)
+#endif
+#ifndef NEVERD_BRANCH_ARM_LITERAL_THUNK
+#define NEVERD_BRANCH_ARM_LITERAL_THUNK(Counter, ...)
+#endif
+#ifndef NEVERD_BRANCH_THUMB_LITERAL_THUNK
+#define NEVERD_BRANCH_THUMB_LITERAL_THUNK(Counter, ...)
 #endif
 
 // An x86 instruction may start at any byte.
@@ -102,6 +113,38 @@ NEVERD_BRANCH_FIELD(ThumbMoveImm8, 0, 8)
 NEVERD_BRANCH_FORM(ThumbAddIPPC, 0xFFFF, 0x44FC)
 NEVERD_BRANCH_FORM(ThumbBranchExchangeIP, 0xFFFF, 0x4760)
 
+// `bx pc` at a word goes on in ARM state at the next one.  The halfword
+// between the two never runs.
+NEVERD_BRANCH_FORM(ThumbBranchExchangePC, 0xFFFF, 0x4778)
+
+// The thunks GNU ld and lld write for cores without `blx`, MOVW or a wide T32
+// branch, and for code that may move.  Their instructions never vary; the word
+// behind them is the target, with its state in the low bit, or, where Counter
+// is not zero, how far the target is from what an instruction of the thunk
+// reads as the program counter: Counter bytes past the thunk's start.  A
+// thunk starts at a word, as its literal does.
+//   ldr ip, [pc]; bx ip
+//   ldr ip, [pc]; add pc, pc, ip
+//   ldr ip, [pc]; add pc, ip, pc
+//   ldr ip, [pc, #4]; add ip, pc, ip; bx ip
+NEVERD_BRANCH_ARM_LITERAL_THUNK(0, 0xE59FC000, 0xE12FFF1C)
+NEVERD_BRANCH_ARM_LITERAL_THUNK(12, 0xE59FC000, 0xE08FF00C)
+NEVERD_BRANCH_ARM_LITERAL_THUNK(12, 0xE59FC000, 0xE08CF00F)
+NEVERD_BRANCH_ARM_LITERAL_THUNK(12, 0xE59FC004, 0xE08FC00C, 0xE12FFF1C)
+//   ldr.w pc, [pc]
+//   push {r0, r1}; ldr r0, [pc, #4]; str r0, [sp, #4]; pop {r0, pc}
+//   push {r0}; ldr r0, [pc, #8]; mov ip, r0; pop {r0}; bx ip; nop
+//   push {r0}; ldr r0, [pc, #8]; mov ip, r0; pop {r0}; add pc, ip; nop
+//   push {r0}; ldr r0, [pc, #8]; mov ip, pc; add ip, r0; pop {r0}; bx ip
+NEVERD_BRANCH_THUMB_LITERAL_THUNK(0, 0xF85F, 0xF000)
+NEVERD_BRANCH_THUMB_LITERAL_THUNK(0, 0xB403, 0x4801, 0x9001, 0xBD01)
+NEVERD_BRANCH_THUMB_LITERAL_THUNK(0, 0xB401, 0x4802, 0x4684, 0xBC01, 0x4760,
+                                  0xBF00)
+NEVERD_BRANCH_THUMB_LITERAL_THUNK(12, 0xB401, 0x4802, 0x4684, 0xBC01, 0x44E7,
+                                  0x46C0)
+NEVERD_BRANCH_THUMB_LITERAL_THUNK(8, 0xB401, 0x4802, 0x46FC, 0x4484, 0xBC01,
+                                  0x4760)
+
 // A64 B and BL, and B or BL alone: the offset is in instructions.
 NEVERD_BRANCH_VALUE(A64InstructionBytes, 4)
 NEVERD_BRANCH_FORM(A64BranchOrLink, 0x7C000000, 0x14000000)
@@ -135,3 +178,5 @@ NEVERD_BRANCH_FORM(A64BranchRegisterX16, 0xFFFFFFFF, 0xD61F0200)
 #undef NEVERD_BRANCH_FORM
 #undef NEVERD_BRANCH_FIELD
 #undef NEVERD_BRANCH_VALUE
+#undef NEVERD_BRANCH_ARM_LITERAL_THUNK
+#undef NEVERD_BRANCH_THUMB_LITERAL_THUNK

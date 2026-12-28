@@ -15879,7 +15879,9 @@ through lld's `__ThumbV7PILongThunk_*`, a distant A64 call through
 through the same decoder. Function discovery pairs a thunk with an import
 only when its exact target is a paired stub and only for the
 multi-instruction forms a linker alone writes (`linkerLongBranchThunkAt`); a
-direct jump to a stub ends many a routine. A function that is one direct
+direct jump to a stub ends many a routine. Those for cores without `blx` or a
+wide Thumb branch load the word behind their instructions, or leave Thumb
+state with `bx pc` for ARM code that goes there. A function that is one direct
 jump, after an `endbr` or `bti c` marker, to the stub of an import its C
 library declares variadic (`libc::declaresVariadic`) is that import's stub
 (`pairVariadicImportJumps`): Go's darwin libc trampolines
