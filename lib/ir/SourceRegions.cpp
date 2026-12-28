@@ -1217,12 +1217,18 @@ class Planner {
     // An ordinary prefix already contributes one edge into the join.
     // A terminal contributes none: all of its incoming edges are new.
     const unsigned Next = F.Paths.empty() ? Finish : F.Paths.front().To;
+    auto &Join = Nodes[Next];
+    const unsigned Bypasses = Join.Incoming - F.Paths.size();
+    // A shared prefix may be the sole entrance to the function end.
+    // Keep it unconditional: a guard here suggests a missing return
+    // after a non-returning call. Incoming copies still run first.
+    if (!Bypasses)
+      Join.Code.splice(Join.Code.begin(), F.Code);
     const bool Guard = !F.Code.empty();
     const unsigned Flag = Result.Flags;
     // A large switch can otherwise assign every tail's flag in every
     // case. Mark only the rarer route when initializing and consuming
     // the mark costs fewer writes than repeating the common value.
-    const unsigned Bypasses = Nodes[Next].Incoming - F.Paths.size();
     const bool Sparse = Guard && std::max(F.Incoming, Bypasses) > 2;
     const bool MarkBypass = Sparse && F.Incoming > Bypasses;
     if (Guard) {
@@ -1245,7 +1251,6 @@ class Planner {
         P.To = Next;
       }
     }
-    auto &Join = Nodes[Next];
     Join.Incoming = Bypasses + F.Incoming;
     if (Guard) {
       List Prefix, Bypass;

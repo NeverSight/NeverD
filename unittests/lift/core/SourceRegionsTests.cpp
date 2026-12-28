@@ -860,6 +860,44 @@ TEST(SourceRegions, ADirectEdgeSkipsTheEarlierOfTwoSharedTests) {
   compare(G, *P);
 }
 
+TEST(SourceRegions, OnlyEntranceToTheFunctionEndNeedsNoGuard) {
+  // There are several paths to 5, but none can reach 6 without 5.
+  // A conditional around 5 would introduce apparent fallthrough if
+  // its last action were a non-returning call.
+  std::vector<Block> G(7);
+  G[0].Edges = {{3, true}, {1, true}};
+  G[1].Edges = {{4, true}, {2, true}};
+  G[2].Edges = {{5, true}, {3, true}};
+  G[3].Edges = {{5, true}, {4, true}};
+  G[4].Edges = {{5, true}};
+  G[5].Edges = {{6, true}};
+  G[6].MustBeLast = true;
+  for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+    SCOPED_TRACE(static_cast<int>(Scope));
+    auto P = build(G, 0, Scope);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    ASSERT_GE(P->Code.size(), 3u);
+    auto I = P->Code.rbegin();
+    EXPECT_EQ(I->K, Region::Body);
+    EXPECT_EQ(I->Index, 6u);
+    ++I;
+    EXPECT_EQ(I->K, Region::Copies);
+    EXPECT_EQ(I->Index, 5u);
+    EXPECT_EQ(I->Target, 6u);
+    ++I;
+    EXPECT_EQ(I->K, Region::Body);
+    EXPECT_EQ(I->Index, 5u);
+
+    // A genuine bypass must still skip the body and its transfer.
+    auto Bypass = G;
+    Bypass[2].Edges[0].Target = 6;
+    P = build(Bypass, 0, Scope);
+    ASSERT_TRUE(P);
+    compare(Bypass, *P);
+  }
+}
+
 TEST(SourceRegions, OneFunctionEndStaysOutsideTheReturningArm) {
   std::vector<Block> G(4);
   G[0].Edges = {{1, true}, {2, true}};

@@ -24308,7 +24308,11 @@ redirect a break owned by a switch or a different loop.
 Cases sharing a destination share its transfers. When either arm can
 exit early, prefer the shallower exit to wrapping a loop or another
 test inside the guard. Crossing choices can save the decision before
-a common continuation. A bypass can supply a default for a fresh
+a common continuation. If that continuation has only one incoming
+edge, its predecessor needs no guard, even if many paths reach the
+predecessor. Keep the transfers before the continuation. In particular,
+a non-returning call on the only path to the end must not look optional.
+A bypass can supply a default for a fresh
 decision, or for one overwritten before its next use on the other arm.
 A nested bypass need not repeat the default. Don't assume it survives a
 join or retry, or introduce an initializer that nests an `else if`.
