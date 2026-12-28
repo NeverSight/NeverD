@@ -139,6 +139,26 @@ class TranslationCatalogTests(unittest.TestCase):
             self.assertEqual(stderr.getvalue().splitlines(), errors)
 
 
+    def test_placeholder_on_either_side_requires_matching_token(self):
+        path = Path("catalog.ts")
+        cases = (
+            ("%1", "Text", True),
+            ("Text", "%1", True),
+            ("Plain source", "Plain translation", False),
+            ("100%", "Percent", False),
+            ("Percent", "100%", False),
+        )
+        for source, value, mismatch in cases:
+            with self.subTest(source=source, value=value):
+                errors = []
+                gui.validate_entries(
+                    path, {("Context", source, "", "no"):
+                           ET.fromstring(f"<translation>{value}</translation>")},
+                    "de", errors)
+                self.assertEqual(errors, [
+                    f"catalog.ts: placeholder mismatch {('Context', source)!r}"
+                ] if mismatch else [])
+
     def test_shared_checks_keep_extra_keys_and_english_plural_policy(self):
         path = Path("catalog.ts")
         plural = ("Context", "%n item", "", "yes")
