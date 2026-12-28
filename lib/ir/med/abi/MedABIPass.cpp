@@ -3053,6 +3053,7 @@ void recoverCallAbi(
               CI.ArgReadBytes.push_back(P.Bytes);
           if (Hint.CallKind == SourceCallTypeHint::Kind::Analyst)
             CI.VarArgFixedCount = Hint.AnalystFixedCount;
+          CI.StackArgumentsCounted = true;
           CI.TargetAddr = Hint.TargetAddress;
           noteRead(CI.TargetAddr);
           auto Name = FuncNames.find(CI.TargetAddr);
@@ -3229,6 +3230,7 @@ void recoverCallAbi(
         // at every other call to the same entry.
         CI.VarArgFixedCount = Op.CalleeVariadicRegisterFrom;
         CI.ArgumentsFromPrototype = true;
+        CI.StackArgumentsCounted = true;
         // The verified seventh-argument error callback takes a message,
         // not a signed integer that happens to hold a kernel address.
         if (CI.IsIndirect && TheArch == Arch::X64 && Img &&
@@ -3302,6 +3304,7 @@ void recoverCallAbi(
       // them again from local setup would lose untouched forwarding inputs.
       if (Op.ScalarCallSignature &&
           Op.NumInputs == Op.ScalarCallSignature->Scalars.size() + 1) {
+        CI.StackArgumentsCounted = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         for (const auto &Parameter : Op.ScalarCallSignature->Scalars)
           CI.ArgReadBytes.push_back(Parameter.Bytes);
@@ -3325,6 +3328,7 @@ void recoverCallAbi(
         // spills or promote live integer registers to the caller's parameters.
         for (unsigned K = 0; K < Op.X87ImportArguments; ++K)
           CI.Args.push_back(Op.Inputs[Op.X87ArgumentInput + K]);
+        CI.StackArgumentsCounted = true;
         Func.CallInfos.push_back(std::move(CI));
         continue;
       }
@@ -3409,6 +3413,7 @@ void recoverCallAbi(
       // would promote unused RCX/R8/R9 into the caller's parameter list.
       // Replacing only the call arguments afterwards cannot undo that.
       if (Logger && TheArch == Arch::X64 && Op.ExactArguments) {
+        CI.StackArgumentsCounted = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.VarArgFixedCount = Logger->FixedCount;
         CI.SourceCalleeType =
@@ -7342,6 +7347,16 @@ void recoverCallAbi(
             CI.StackArgumentOffsets.clear();
         }
       }
+      // A count that leaves some of the words out, as that of the parameters
+      // in front of `...`, or is only the least the call passes, tells none of
+      // them from a local of the caller's.
+      CI.StackArgumentsCounted =
+          CompleteLogger ||
+          (!OpenVariadicArity && !(UseVariableArity && MayCallAnother) &&
+           llvm::all_of(StackPartOffsets, [&](int64_t Offset) {
+             return StackArgBase + Offset / IntegerLayout.SlotBytes <
+                    CalleeArgs;
+           }));
       if (IntegerFill && *IntegerFill < IntPart.size())
         CI.ZeroFilledIntegerArg =
             static_cast<int>(CI.Args.size() + *IntegerFill);
@@ -7545,6 +7560,7 @@ void recoverCallAbi(
       const bool ExactFormat =
           IsDirectImport || IsIndirectImport || IsRelocExtern;
       if (Op.ExactArguments && ExactFormat) {
+        CI.StackArgumentsCounted = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.ArgReadBytes.clear();
         CI.IntegerRegisterArgCount = -1;

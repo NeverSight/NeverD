@@ -253,6 +253,55 @@ TEST(CallArgumentRecovery, VariadicPointersDoNotTurnAnOpenArityIntoInputs) {
       }
 }
 
+TEST(CallArgumentRecovery, OnlyWhatTheCalleeTakesCountsAsItsStackArguments) {
+  // The words a caller stores above its stack pointer are arguments of a
+  // routine that is known to take as many. Another one, or a variadic one,
+  // may leave a word of them that is a local of the caller's.
+  enum Knows { Nothing, Both, One, More, Open, Pointee, OneOfSome };
+  for (const Arch A : Architectures)
+    for (const Knows What :
+         {Nothing, Both, One, More, Open, Pointee, OneOfSome}) {
+      SCOPED_TRACE(static_cast<unsigned>(A));
+      SCOPED_TRACE(static_cast<unsigned>(What));
+      const bool Indirect = What >= Pointee;
+      auto Image = image(A);
+      auto Function = callWithSetup(A, 2, Indirect, false);
+      const int Named = static_cast<int>(registerCount(A));
+      std::map<va_t, int> Registers, Total;
+      std::map<va_t, bool> Variadic;
+      if (What != Nothing) {
+        Registers[Callee] = Named;
+        Total[Callee] = What == Open   ? limits::kMaxCallArgs
+                        : What == One  ? Named + 1
+                        : What == More ? Named + 3
+                                       : Named + 2;
+        Variadic[Callee] = What == Open;
+      }
+      std::map<va_t, PointerVariableCallee> Pointers;
+      if (Indirect) {
+        Pointers[Slot] = {"", Callee};
+        Segment Holds;
+        Holds.VA = Slot;
+        Holds.Size = 0x1000;
+        Holds.Flags = SegmentFlags::Readable;
+        // A variable the program can write may hold another routine.
+        if (What == OneOfSome)
+          Holds.Flags = Holds.Flags | SegmentFlags::Writable;
+        Image.Segments.push_back(Holds);
+      }
+      recoverCallAbi(Function, A, {}, &Image, &Registers, &Total, nullptr,
+                     nullptr, nullptr, nullptr, &Variadic, nullptr, nullptr,
+                     nullptr, nullptr, &Pointers);
+      ASSERT_EQ(Function.CallInfos.size(), 1u);
+      const auto &Call = Function.CallInfos.front();
+      // Of a routine that takes one the call may leave the second word out.
+      const bool LeavesOut = What == One && Call.Args.size() == Named + 1u;
+      EXPECT_GE(Call.Args.size(), Named + (LeavesOut ? 1u : 2u));
+      EXPECT_EQ(Call.StackArgumentsCounted,
+                LeavesOut || What == Both || What == More || What == Pointee);
+    }
+}
+
 TEST(CallArgumentRecovery, WideIndirectStackValuesSkipOnlyTheirCoveredSlots) {
   for (const Arch A : Architectures) {
     SCOPED_TRACE(static_cast<unsigned>(A));

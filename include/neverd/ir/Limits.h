@@ -118,6 +118,9 @@ inline constexpr size_t kSourceEntrySpillWork = 262144;
 // undefined scratch store before anything reads it
 // (markUndefinedScratchStores).
 inline constexpr size_t kUndefinedScratchEscapeWork = 262144;
+// The uses and operations the regions of one function's frame are found from
+// (settleFrameRegions).
+inline constexpr size_t kFrameRegionWork = 262144;
 // Bounded scalar/CPUID leaf summaries and total source expansion per function.
 inline constexpr size_t kSourceRegisterLeafOps = 256;
 inline constexpr size_t kSourceRegisterCallOps = 4096;

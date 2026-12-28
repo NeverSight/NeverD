@@ -3146,6 +3146,10 @@ add_neverd_unittest(NeverDMedProbingLoadsTests
   core/MedProbingLoadsTests.cpp
   LINK_COMPONENTS IRMed
 )
+add_neverd_unittest(NeverDMedFrameRegionsTests
+  core/MedFrameRegionsTests.cpp
+  LINK_COMPONENTS IRMed
+)
 add_neverd_unittest(NeverDAArch64ReturnProtectionTests
   aarch64/AArch64ReturnProtectionTests.cpp
   LINK_COMPONENTS BackendC BackendLLVM CodeGen IRHigh IRMed IRLow Decode Lift Loader

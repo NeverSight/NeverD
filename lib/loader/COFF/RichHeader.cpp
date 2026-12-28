@@ -56,6 +56,8 @@ constexpr uint32_t RichMarker = 0x68636952; // "Rich"
 constexpr uint32_t DanSMarker = 0x536E6144; // "DanS"
 constexpr uint32_t DosHeaderSize = 0x40;
 constexpr uint32_t PEOffsetField = 0x3C;
+/// The product the linker counts an object under that names no tool.
+constexpr uint16_t UnnamedTool = 0;
 
 uint32_t readLE32(llvm::ArrayRef<uint8_t> File, size_t Off) {
   return llvm::support::endian::read32le(File.data() + Off);
@@ -205,4 +207,14 @@ std::vector<unsigned> neverd::richToolsetYears(const RichHeader &Header) {
   }
   const std::set<unsigned> &Years = Linkers.empty() ? Code : Linkers;
   return std::vector<unsigned>(Years.begin(), Years.end());
+}
+
+bool neverd::madeByMicrosoftTools(const RichHeader &Header) {
+  bool Code = false;
+  for (const RichEntry &E : Header.Entries) {
+    if (E.ProdId == UnnamedTool)
+      return false;
+    Code |= isCodeTool(describeRichEntry(E.ProdId, E.Build).Tool);
+  }
+  return Code && Header.ChecksumMatches;
 }

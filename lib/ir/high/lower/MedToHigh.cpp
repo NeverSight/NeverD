@@ -2215,6 +2215,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.ImageBytes = Med.ImageBytes;
   Func.FrameSize = Med.FrameSize;
   Func.FrameHeadroom = Med.FrameHeadroom;
+  Func.ObjectRegions = Med.ObjectRegions;
   Func.PrivateFrameBias = privateFrameBias(
       Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   // The incoming stack argument homes seeded below, written in place or read

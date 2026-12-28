@@ -16114,6 +16114,77 @@ reload still observes the spill. An arbitrary pointer loaded from memory
 does not have this property. This premise does not prove destruction of
 a physical register input.
 
+A machine frame holds more than the function's objects: the arguments its calls
+pass on the stack with the home slots their callees get, the registers it saves,
+and the return address. The compiler of the printed C allocates its own of each,
+so storage that spans the original's doubles them, and a rebuilt function takes
+more stack than the original. `settleFrameRegions` (`MedFrameRegions.h`) finds
+the runs of frame bytes that hold objects, once both views' MedIR is final, and
+both can lay their storage out by them (`MedFunc::ObjectRegions`):
+
+- The area each call passes its arguments in, the saved registers and the return
+  address are reserved: no object crosses them. Nor does what the views do not
+  print count, which is a load nothing reads and the store of an argument that
+  its call passes by value, where nothing else reads the word. A handler or
+  filter that reads its parent's frame is such a reader (`callbackFrameReads`).
+  Only a register the convention has a function put back is saved. A store of
+  another one, or a `push rax` that takes one word of stack as LLVM does, leaves
+  a word that is any object's. A call bounds only the objects alive at it: one
+  that begins below the area where that call passed its arguments was allocated
+  later and may reach over it. Where a call leaves its return address in a
+  register, the word that saves it is reserved too, unless something takes the
+  frame record it lies in, as an unwinder does.
+- The words a call passes are its callee's as far as the callee is known to take
+  them (`MedCallInfo::StackArgumentsCounted`): by its own body, a declaration or
+  a format. Behind that, and for a pointer that may lead anywhere, they are the
+  words the caller stored where a callee would look, and one may be a local's.
+  It stays an object where an address the function hands on leads to it with no
+  reserved byte between, or an index may pick it.
+- What counts is what something reads: a call, the caller, or an operation with
+  an effect. A computation that ends nowhere hands no address on, whatever it is
+  made of. ARM's predicated epilogues leave such computations: `cmp; addeq sp;
+  popeq` selects a stack pointer that only the branch the condition already took
+  reads. `readDecidedStackPointers` lets those reads name the arm, so that the
+  frame keeps its places.
+- The bytes between two reserved runs are one region if the function touches any
+  of them. Its idle bytes belong to it: a callee that gets the address of one
+  byte may go to the bytes around it, and an object may begin with a field only
+  callees touch. The stack guard's word, a word only a fence locks, and on Win64
+  each home slot are regions of their own. The guard's word is Microsoft's
+  cookie, or on other systems the word a function compares before it branches to
+  `__stack_chk_fail` or a routine like it; where the function never returns, the
+  word it stores the thread's guard in (`stackGuardWords`).
+- Microsoft's compiler rounds the area it passes arguments in up to the stack's
+  alignment and puts its locals behind that; LLVM does not. The word that
+  rounding adds holds no object where the code is known to be Microsoft's: by
+  the image's Rich header (`madeByMicrosoftTools`), a register saved in the
+  caller's home area, or a frame pointer set below the stack pointer before the
+  prologue takes the room (`pointsFrameBelowStack`).
+- An address that the function only mixes into a number, such as the stack
+  cookie, keeps no bytes, and one it compares keeps its place. Where such a
+  number goes to memory, to a callee, to the caller or into an indirect call,
+  code elsewhere may make the address of it again, as a hash table's or a
+  pointer tagged in its high bits: it is computed from the object's own place
+  then (`FrameObjects::ByNumber`). `RequireAligned` checks that the stack's
+  alignment answers are dropped with the bytes they name.
+- The address of the byte past an object has no place but behind the object. Two
+  regions that meet are one where the function hands their border on, or
+  compares it with an address a callee may have made, and hands on one of the
+  first region's as well: `end == buf + sizeof buf` names the stack guard's
+  word.
+- Where no return address lies between the caller's part of the frame and the
+  function's, the entry stack pointer separates the two, unless the ABI passes
+  one argument partly in registers and gives those no words of their own (ARM32,
+  RISC-V, MIPS n64): the callee stores that part right below the rest.
+- A run-time index can reach every object, so an indexed frame keeps one region
+  for all but the stack guard's and a fence's word. The whole frame stays where
+  its layout is not fixed or something else describes it: a stack pointer that
+  moves by an unknown amount, an address outside the frame, from which a
+  compiler's index leads back to some object in it, the register save area of a
+  System V or Darwin variadic function, an interrupt or trap entry, a function
+  whose Microsoft C++ handlers run in it, and an analysis that runs past its
+  budget (`kFrameRegionWork`).
+
 When HighC must keep a frame whole, it declares the frame bytes as
 `stack_storage`, one record laid out exactly like those bytes, as the LLVM C
 route prints `frame0`. Every frame access and address the writer can certify
