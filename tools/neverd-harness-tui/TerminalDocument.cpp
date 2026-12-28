@@ -8,12 +8,14 @@
 
 #include "TerminalDocument.h"
 
+#include "../common/binary/ResourceLimits.h"
 #include "TerminalScreen.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
+#include <utility>
 
 namespace neverd::harness::terminal {
 bool DocumentTarget::members() const {
@@ -40,6 +42,22 @@ QString labelFor(const QString &view) {
 
 QString componentLabel() { return guiText("EvidenceView", "Component ID"); }
 QString functionLabel() { return guiText("EvidenceView", "Function ID"); }
+QString findLabel() { return guiText("CodeEditor", "Find"); }
+
+QString rowLabel(const QString &view, int offset) {
+  const auto label = view == "instructions"
+                         ? guiText("EvidenceView", "VM row %1")
+                         : guiText("EvidenceView", "L%1");
+  return label.arg(qint64(offset) + 1);
+}
+
+bool singleLine(const QString &text) {
+  return !text.contains('\n') && !text.contains('\r') &&
+         !text.contains(QChar::LineSeparator) &&
+         !text.contains(QChar::ParagraphSeparator);
+}
+
+constexpr int kFilterLimit = limits::binary_tools::kToolsFilterMaxLength;
 
 bool listing(DocumentPage &page, const QJsonObject &result, int offset) {
   const auto columns = result["columns"].toArray();
@@ -50,6 +68,9 @@ bool listing(DocumentPage &page, const QJsonObject &result, int offset) {
       columns.at(0) != "id" || columns.at(1) != "name" || end > total ||
       (end == total) != (page.Next < 0) || (end < total && page.Next != end))
     return false;
+  if (page.Matches ? columns != QJsonArray{"id", "name", "offset", "text"}
+                   : columns.at(2) == "offset")
+    return false;
   int sources = -1, instructions = -1;
   for (int i = 2; i < columns.size(); ++i) {
     if (columns[i] == "source_lines")
@@ -58,14 +79,26 @@ bool listing(DocumentPage &page, const QJsonObject &result, int offset) {
       instructions = i;
   }
   const bool members = page.View == "components";
-  QSet<int> ids;
+  // One function may supply many hits. A result identifies a particular
+  // line within it, independently of the cursor through the hit list.
+  QSet<std::pair<int, int>> seen;
   for (const auto &entry : rows) {
     const auto cells = entry.toArray();
     const int id = cells.at(0).toInt(-1);
-    if (cells.size() != columns.size() || id < 0 || ids.contains(id) ||
-        !cells[1].isString())
+    const int line = page.Matches ? cells.at(2).toInt(-1) : -1;
+    if (cells.size() != columns.size() || id < 0 || !cells[1].isString() ||
+        seen.contains({id, line}))
       return false;
-    ids.insert(id);
+    seen.insert({id, line});
+    const auto name = plain(cells[1].toString());
+    if (page.Matches) {
+      if (line < 0 || !cells[3].isString() ||
+          (page.Target.Language == "web" && id != 0))
+        return false;
+      page.Rows.append(DocumentRow{
+          id, name, page.View, {}, line, plain(cells[3].toString())});
+      continue;
+    }
     QString view;
     if (members)
       view = "functions";
@@ -85,12 +118,27 @@ bool listing(DocumentPage &page, const QJsonObject &result, int offset) {
       else
         fields << value;
     }
-    page.Rows.append(DocumentRow{id, plain(cells[1].toString()), view, fields});
+    page.Rows.append(DocumentRow{id, name, view, fields});
   }
   page.Title += " · " + QString::number(end) + " / " + QString::number(total);
   return true;
 }
 } // namespace
+
+QString DocumentRow::location() const { return rowLabel(View, Offset); }
+
+QString documentFilterError(const QString &filter) {
+  if (filter.isEmpty() || !singleLine(filter))
+    return guiText("neverd::harness::ProjectGit",
+                   "Enter a single line of text.");
+  // The worker counts Unicode scalar values. A supplementary character
+  // occupies two UTF-16 code units in a QString.
+  if (filter.size() > 2 * kFilterLimit || filter.toUcs4().size() > kFilterLimit)
+    return guiText("neverd::harness::HarnessController",
+                   "Use at most %1 characters for this search.")
+        .arg(kFilterLimit);
+  return {};
+}
 
 std::optional<DocumentPage> documentPage(const QVariantMap &record,
                                          const QVariantList &objects,
@@ -106,7 +154,7 @@ std::optional<DocumentPage> documentPage(const QVariantMap &record,
   DocumentPage page;
   auto &target = page.Target;
   target.Object = field(record, "objectId");
-  target.Parent = field(record, "id");
+  target.Parent.Id = field(record, "id");
   for (const auto &item : objects) {
     const auto row = item.toMap();
     if (field(row, "id") == target.Object) {
@@ -142,15 +190,39 @@ std::optional<DocumentPage> documentPage(const QVariantMap &record,
     if (page.Next <= offset)
       return {};
   }
-  page.View = list ? request["part"].toString() : result["view"].toString();
-  if (list && !request.contains("part"))
-    page.View = "functions";
-  if (list ? !page.list() || (page.View == "components" && !target.members()) ||
-                 (result.contains("part") && result["part"] != page.View)
-           : (page.View != "source" &&
-              !(target.instructions() && page.View == "instructions")))
+  page.Matches = list && request["part"] == "matches";
+  if (list) {
+    page.Filter = request["filter"].toString();
+    if ((request.contains("filter") && !request["filter"].isString()) ||
+        (!page.Filter.isEmpty() &&
+         !documentFilterError(page.Filter).isEmpty()) ||
+        request.contains("function"))
+      return {};
+  }
+  if (list && !page.Matches) {
+    page.View =
+        request.contains("part") ? request["part"].toString() : "functions";
+    if (!page.list() || (page.View == "components" && !target.members()) ||
+        (result.contains("part") && result["part"] != page.View) ||
+        request.contains("view"))
+      return {};
+  } else {
+    page.View = result["view"].toString();
+    if ((page.View != "source" &&
+         !(target.instructions() && page.View == "instructions")) ||
+        (request.contains("view") && request["view"] != page.View) ||
+        (page.Matches &&
+         (page.Filter.isEmpty() || result["part"] != "matches" ||
+          !request.contains("view"))))
+      return {};
+  }
+  if (!list && (request.contains("part") || request.contains("filter")))
     return {};
   page.Title = labelFor(page.View);
+  if (!page.Filter.isEmpty()) {
+    page.Title = findLabel() + " · " + page.Title;
+    page.Locations << plain(page.Filter);
+  }
   if (page.View != "components" && target.members()) {
     target.Component = result["component"].toInt(-1);
     if (target.Component < 0)
@@ -169,10 +241,8 @@ std::optional<DocumentPage> documentPage(const QVariantMap &record,
       return {};
   } else {
     target.Function = result["function"].toInt(-1);
-    if (target.Function < 0 ||
-        (request.contains("function") &&
-         request["function"] != target.Function) ||
-        (request.contains("view") && request["view"] != page.View))
+    if (target.Function < 0 || (request.contains("function") &&
+                                request["function"] != target.Function))
       return {};
     if (!continued && split < 0 && !result["text"].isString())
       return {};
@@ -186,8 +256,11 @@ std::optional<DocumentPage> documentPage(const QVariantMap &record,
     const auto name = plain(result["name"].toString());
     if (!name.isEmpty())
       location += "  " + name;
-    if (target.Language == "web" && result["original_line"].toInt() > 0)
-      location += "  ·  L" + QString::number(result["original_line"].toInt());
+    const int original = result["original_line"].toInt();
+    location +=
+        "  ·  " + rowLabel(page.View, target.Language == "web" && original > 0
+                                          ? original - 1
+                                          : offset);
     page.Locations << location;
     if (moreBytes)
       page.Next = -1;
@@ -196,9 +269,16 @@ std::optional<DocumentPage> documentPage(const QVariantMap &record,
 }
 
 void WorkspaceScreen::requestDocument(const DocumentTarget &target,
-                                      const QString &view, int offset) {
-  const bool list = view == "components" || view == "functions";
-  QJsonObject args{{list ? "part" : "view", view}};
+                                      const QString &view, int offset,
+                                      const QString &filter) {
+  const bool names = view == "components" || view == "functions";
+  const bool list = names || !filter.isEmpty();
+  QJsonObject args{{names ? "part" : "view", view}};
+  if (!filter.isEmpty()) {
+    if (!names)
+      args["part"] = "matches";
+    args["filter"] = filter;
+  }
   if (view != "components" && target.Component >= 0)
     args["component"] = target.Component;
   if (!list && target.Function >= 0)
@@ -224,6 +304,10 @@ void WorkspaceScreen::documentMenu(DocumentTarget target) {
   add("source");
   if (target.instructions())
     add("instructions");
+  choose(findLabel(), [this, target] {
+    documentSearch(target, "source", {},
+                   [this, target] { documentMenu(target); });
+  });
   const auto idField = [this, target](bool member) {
     const auto title = member ? componentLabel() : functionLabel();
     const int id = member ? target.Component : target.Function;
@@ -255,34 +339,78 @@ void WorkspaceScreen::documentMenu(DocumentTarget target) {
   idField(false);
 }
 
-void WorkspaceScreen::documentActions(const DocumentPage &page) {
+void WorkspaceScreen::documentSearch(DocumentTarget target, QString scope,
+                                     QString filter, Action back) {
+  picker(findLabel() + "  ·  " + target.Language);
+  Back = back;
+  const auto add = [this, target, scope, filter, back](const QString &view) {
+    if (view == scope)
+      Selected = static_cast<int>(Choices.size());
+    const auto title = labelFor(view);
+    choose(title, [this, target, view, title, filter, back] {
+      ask(findLabel() + "  ·  " + title, filter,
+          [this, target, view](const QString &value) {
+            Feedback = documentFilterError(value);
+            if (!Feedback.isEmpty())
+              return false;
+            requestDocument(target, view, 0, value);
+            return false;
+          });
+      FilterPaste.emplace();
+      Back = [this, target, view, back] {
+        documentSearch(target, view, QString::fromStdString(FieldValue), back);
+      };
+    });
+  };
+  if (target.members())
+    add("components");
+  add("functions");
+  add("source");
+  if (target.instructions())
+    add("instructions");
+}
+
+void WorkspaceScreen::documentActions(const DocumentPage &page, int choice) {
   const auto &target = page.Target;
+  if (choice >= 0 && choice < page.Rows.size())
+    Selected = choice;
   for (const auto &row : page.Rows) {
     auto next = target;
+    next.Parent.Choice = static_cast<int>(Choices.size());
     if (page.View == "components")
       next.Component = row.Id;
     else
       next.Function = row.Id;
-    const auto label = row.View.isEmpty() ? guiText("Main", "Function evidence")
-                                          : labelFor(row.View);
-    choose(QString::number(row.Id) + "  " + row.Name + "  ·  " + label,
-           [this, next, view = row.View] {
-             if (view.isEmpty())
-               documentMenu(next);
-             else
-               requestDocument(next, view);
-           });
+    auto caption = QString::number(row.Id) + "  " + row.Name;
+    if (page.Matches) {
+      caption = row.location() + "  " + row.Excerpt + "  ·  " + caption;
+    } else {
+      caption +=
+          "  ·  " + (row.View.isEmpty() ? guiText("Main", "Function evidence")
+                                        : labelFor(row.View));
+    }
+    choose(caption, [this, next, view = row.View, offset = row.Offset] {
+      if (view.isEmpty())
+        documentMenu(next);
+      else
+        requestDocument(next, view, offset);
+    });
   }
   if (page.Next >= 0)
     choose(guiText("EvidenceView", "Read next page"),
-           [this, target, view = page.View, offset = page.Next] {
-             requestDocument(target, view, offset);
+           [this, target, view = page.View, offset = page.Next,
+            filter = page.Filter] {
+             requestDocument(target, view, offset, filter);
            });
   if (!page.list() && target.instructions()) {
     const QString other = page.View == "source" ? "instructions" : "source";
     choose(labelFor(other),
            [this, target, other] { requestDocument(target, other); });
   }
+  choose(findLabel(),
+         [this, target, scope = page.View, filter = page.Filter, back = Back] {
+           documentSearch(target, scope, filter, back);
+         });
   choose(guiText("Main", "Function evidence") + "  ·  " + target.Language,
          [this, target] { documentMenu(target); });
 }

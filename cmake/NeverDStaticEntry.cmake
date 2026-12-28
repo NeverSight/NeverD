@@ -1,7 +1,7 @@
 # Links the light entry of the command line (tools/neverd/entry) with the C
 # library inside it, where the system has that as an archive. No dynamic
 # linker runs then: the program relocates itself, and entry/StaticEntry.cpp
-# has the pages for that made at once.
+# has the pages for that made at once and its file mapped by large pages.
 include_guard(GLOBAL)
 
 option(NEVERD_STATIC_ENTRY
@@ -131,14 +131,23 @@ function(neverd_link_static_entry target out)
     return()
   endif()
 
+  # Many archives hold copies of the C++ runtime's inline functions, and the
+  # linker takes the first it meets with all that its object file needs: for a
+  # string's destructor that was the whole C backend. The runtime comes first.
+  if("stdc++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+    set_property(TARGET ${target} PROPERTY LINK_LIBRARIES stdc++ ${_libraries})
+  endif()
+
   get_filename_component(_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
   set(_start "${_root}/tools/neverd/entry/StaticEntry.cpp")
   target_sources(${target} PRIVATE "${_start}")
   # It runs before the C library has made what a stack guard is read from.
   set_source_files_properties("${_start}" PROPERTIES
     COMPILE_OPTIONS "-fno-stack-protector")
+  # Code and constant data begin at the boundaries of x86-64's large pages, so
+  # that these can map them. The first code asks for that.
   target_link_options(${target} PRIVATE -static-pie
-    "LINKER:-e,neverdPopulateStart")
+    "LINKER:-e,neverdStart" "LINKER:-z,max-page-size=2097152")
 
   set(_glibc_version "${NEVERD_STATIC_GLIBC_VERSION}")
   set(_notices "${CMAKE_BINARY_DIR}/notices/glibc")

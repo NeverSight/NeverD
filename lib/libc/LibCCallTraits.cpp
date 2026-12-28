@@ -304,9 +304,9 @@ constexpr auto kBareName = [](const auto &Row) {
 template <typename Mask, const auto &Rows, typename NamesT>
 constexpr auto parameterMasks(NamesT Names) {
   std::array<Mask, std::size(Rows)> Masks{};
-  // MSVC cannot bind a range-for to this array reference template argument.
+  // MSVC binds the range-for temporary to a pointer to the template array.
   for (size_t I = 0; I < std::size(Rows); ++I) {
-    const RoutineParameter &Row = Rows[I];
+    const auto &Row = Rows[I];
     Masks[Names.find(kBareName(Row))] |= Mask(1) << Row.Index;
   }
   return Masks;

@@ -332,7 +332,7 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
     };
   };
   details(title, preview, guiText("Main", "Project files"),
-          [this, path, title, relative, location, back, mode, detected,
+          [this, path, title, relative, location, back, mode, detected, preview,
            changeMode, attach, edit, go] {
             const auto top = ReaderTop;
             const auto here = previewLocation();
@@ -353,6 +353,11 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
                    [this, here, reopen, mode] {
                      copyText(here, [reopen, mode] { reopen(mode); });
                    });
+            if (!preview.isEmpty())
+              choose(guiText("MarkdownView", "Copy original text"),
+                     [this, preview, reopen, mode] {
+                       copyText(preview, [reopen, mode] { reopen(mode); });
+                     });
             choose("Alt-Z  " + guiText("SourceBar", "Word wrap") +
                        (WrapPreview ? "  [✓]" : "  [ ]"),
                    [this, reopen, mode] {

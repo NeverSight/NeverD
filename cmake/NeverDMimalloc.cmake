@@ -216,9 +216,12 @@ function(neverd_fetch_mimalloc)
   # RSS of a threaded run (docs/testing.md). Committing on demand takes none
   # of that and leaves the THP policy, which acts on the whole process and
   # the processes it starts, as it is; MIMALLOC_ARENA_EAGER_COMMIT still
-  # overrides it.
+  # overrides it. The first arena is 256 MiB (in KiB below) rather than 1 GiB:
+  # making it writes to bookkeeping in proportion to its size, which the
+  # smallest runs notice, and later arenas grow by themselves.
   if(CMAKE_SYSTEM_NAME MATCHES "Linux")
-    list(APPEND MI_EXTRA_CPPDEFS "MI_DEFAULT_ARENA_EAGER_COMMIT=0")
+    list(APPEND MI_EXTRA_CPPDEFS "MI_DEFAULT_ARENA_EAGER_COMMIT=0"
+      "MI_DEFAULT_ARENA_RESERVE=262144")
   endif()
   # EXCLUDE_FROM_ALL also excludes upstream install rules, without replacing
   # CMake's install() command or breaking the parent installation.

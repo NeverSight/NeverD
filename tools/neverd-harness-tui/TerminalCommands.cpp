@@ -121,7 +121,7 @@ void WorkspaceScreen::resetActions() {
   if (!PendingInspection.isEmpty())
     Client.dismissPendingViews();
   PendingInspection.clear();
-  PendingParent.clear();
+  PendingParent = {};
   EvidenceId.clear();
   PendingReview = false;
   if (ToolRequest && GatewayTest && Client.connected())
@@ -163,6 +163,7 @@ void WorkspaceScreen::resetActions() {
   MoreLabel.clear();
   Slash = false;
   AcceptField = {};
+  FilterPaste.reset();
   FieldPath = PathKind::None;
   FieldBase.clear();
   Browsing = false;
@@ -440,6 +441,9 @@ void WorkspaceScreen::help() {
                   TerminalText::tr("N Next"), TerminalText::tr("P Previous"),
                   TerminalText::tr("R First"),
                   "R   " + guiText("EvidenceView", "Show raw data"),
+                  "Ctrl-Y   " + guiText("ChatTranscript", "Copy"),
+                  "F   " + guiText("ChatFindBar", "Find in file") + " · " +
+                      guiText("EvidenceView", "Source"),
                   TerminalText::tr("Esc Chat")});
   guide.Groups.emplace_back(
       guiText("EditorWorkspace", "Code editor"),

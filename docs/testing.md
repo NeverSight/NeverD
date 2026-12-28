@@ -6145,7 +6145,16 @@ quarter to a half more wall time, and gave back no user CPU; committing on
 demand removes what turning THP off removes, without the process flag. A
 sandbox that hides `/sys` from mimalloc uses no THP whatever the build
 says; compare allocator settings outside it, with each setting named on
-both sides.
+both sides. The first arena reserves 256 MiB instead of 1 GiB there
+(`MI_DEFAULT_ARENA_RESERVE`), because every run writes the bookkeeping of the
+whole arena. Such a difference shows only in runs of a few milliseconds; time
+those by turns, hundreds of times, on one core, and count minor faults.
+
+How the page cache holds a program's file decides what its start costs. A file
+just linked or copied lies there in small pieces, one read through in larger
+ones, and the light entry's in 2 MiB pages where its own first run read it.
+Bring all compared programs into the same state first: drop their clean pages
+(`posix_fadvise` with `POSIX_FADV_DONTNEED`), then run each once.
 
 The mimalloc worker collects free pages after a request-free interval matching
 its configured purge delay. Check full source output after idle collection,
