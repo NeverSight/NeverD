@@ -665,6 +665,30 @@ MCP_TEST(AddressAndRevisionRemainStrings) {
           "the worker gets the address and revision as given");
 }
 
+MCP_TEST(IndexedReferencesResolveOnlyTheNamedAddress) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  auto Resolved = Session.Response;
+  Resolved["payload"] = {{"address", "0x401002"}};
+  Session.Response["payload"]["source"] = "index";
+  Session.Replies.push_back(Resolved);
+  auto Result = call(Service, "list_xrefs",
+                     {{"address", "loc_401002"},
+                      {"source", "index"},
+                      {"direction", "from"},
+                      {"expected_revision", "42"}});
+  require(!Result.at("isError").get<bool>() && Session.Calls.size() == 2 &&
+              Session.Calls[0].Operation == "resolve" &&
+              Session.Calls[0].Payload ==
+                  Json{{"query", "loc_401002"}, {"address_only", true}} &&
+              Session.Calls[0].Revision == "42" &&
+              Session.Calls[1].Operation == "xrefs" &&
+              Session.Calls[1].Payload.at("address") == "0x401002" &&
+              Session.Calls[1].Revision == "42",
+          "an indexed label must not request function ownership");
+}
+
 MCP_TEST(RecordReadsFieldBytesAtTheLayoutRevision) {
   FakeBackend Session;
   Server Service(Session);

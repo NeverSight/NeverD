@@ -132,15 +132,20 @@ before filtering or sorting by address, name, size or category.
 `list_xrefs` defaults to `source="direct"` and can prepare the owner's CFG.
 For outgoing references at an exact native function entry, a complete
 fall-through instruction with no references can be answered without that
-preparation when the SDK's function reference scan agrees. Embedded data and
-rendered virtual references are still included. An undecoded instruction,
+preparation when the SDK's function reference scan agrees. Read-only file
+engines remember only that negative instruction evidence for the entry in
+the current inventory. Each request still reads embedded data and current
+virtual references and applies its own pagination. An undecoded instruction,
 an interior address or positive instruction evidence follows the usual path.
 For an exact instruction or data address, `source="index"` reads the current
-reference index in either direction without preparing a new CFG. The first
-read may build the index for the image. Results include references already
-recovered by earlier views. An empty indexed page does not rule out computed
-targets or references that require further analysis. Indexed replies identify
-their source and the scope of virtual references.
+reference index in either direction without preparing a new CFG. A label
+resolves to the exact address without first recovering its owner. The first
+read may build the index for the image. A string's printable start can find
+an incoming embedded relocation but does not add a second outgoing edge.
+Results include references already recovered by earlier views. An empty
+indexed page does not rule out computed targets or references that require
+further analysis. Indexed replies identify their source and the scope of
+virtual references.
 
 `read_disassembly` can filter its instruction window by mnemonic and operand
 text, keeping the window's continuation address.

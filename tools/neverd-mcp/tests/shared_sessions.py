@@ -186,6 +186,15 @@ def inventory(server, path):
             "list_xrefs", address="0x400079", direction="from", source="index"
         )
         assert not inside["rows"], inside
+        label = b.call(
+            "list_xrefs", address="loc_400079", direction="from", source="index"
+        )
+        assert label == inside, (label, inside)
+        missing = a.request(
+            "tools/call", name="list_xrefs",
+            arguments={"address": "no_such_label", "source": "index"},
+        )
+        assert missing["isError"], missing
         regular = a.call("list_xrefs", address=ENTRY, direction="from")
         assert regular["rows"][0][0] == "0x40007e", regular
 

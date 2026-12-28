@@ -103,6 +103,24 @@ MCP_TEST(EntryProofDoesNotFreezeVirtualReferencesOrSurviveReindex) {
           "the ordinary worker must agree without reusing the proof");
 }
 
+MCP_TEST(AddressOnlyResolveDoesNotRecoverTheEnclosingBody) {
+  auto File = openInput(Input);
+  const Json Query{{"query", "loc_401002"}, {"address_only", true}};
+  auto Label = File->query("resolve", Query, std::nullopt);
+  require(Label.at("status") == "ok" &&
+              Label.at("payload") == Json{{"address", "0x401002"}},
+          Label.dump());
+  // A prepared body bypasses the entry scan. Finding the label must not
+  // have decoded that body as a side effect.
+  File->query("xrefs", {{"address", "0x401000"}, {"direction", "from"}},
+              std::nullopt);
+  auto Meta = File->query("metadata", Json::object(), std::nullopt);
+  require(Meta["payload"]["browse_cache"]["entry_reference_scans"] == 1,
+          "resolving an indexed label decoded its owner");
+  auto Full = File->query("resolve", {{"query", "loc_401002"}}, std::nullopt);
+  require(Full["payload"]["function_address"] == "0x401000", Full.dump());
+}
+
 MCP_TEST(ToolPageDoesNotStripTheCachedResource) {
   auto File = openInput(Input);
   auto &Session = *File;

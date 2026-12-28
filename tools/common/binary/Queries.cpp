@@ -349,7 +349,12 @@ Queries::resolveAddress(const std::string &Operation, Json &Arguments,
     return std::nullopt;
   // A name, resolved as the workbench resolves what it shows; code views
   // take the entry of the function it lies in.
-  auto Resolved = Session.query("resolve", {{"query", *It}}, Revision);
+  Json Lookup{{"query", *It}};
+  // Exact indexed reads need the label, not its owner. Ownership can
+  // require recovering several nearby CFGs before the index is even read.
+  if (Operation == "xrefs" && member(Arguments, "source") == "index")
+    Lookup["address_only"] = true;
+  auto Resolved = Session.query("resolve", Lookup, Revision);
   if (!succeeded(Resolved))
     return Resolved;
   const auto &Found = member(Resolved, "payload");
