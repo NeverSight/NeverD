@@ -216,6 +216,122 @@ int main(void) {
   }
 }
 
+TEST(WasmRecovery, LocalThrowsRequireAnUnambiguousHandler) {
+  auto Recover = [&](Bytes Code) {
+    const auto Module =
+        header() +
+        section(1, vec({{FuncType, 0, 1, I32}, {FuncType, 1, I32, 0}})) +
+        section(2, vec({name("env") + name("a") + Bytes{4, 0, 1},
+                        name("env") + name("b") + Bytes{4, 0, 1}})) +
+        section(3, vec({{0}})) + section(13, vec({{0, 1}})) +
+        section(10, vec({body({}, Code + Bytes{End})}));
+    return neverd::recoverWasmSource(Module);
+  };
+  auto Matched =
+      Recover({0x06, I32, Const32, 5, 0x08, 2, 0x07, 2, Const32, 2, 0x6a, End});
+  ASSERT_TRUE(bool(Matched)) << llvm::toString(Matched.takeError());
+  ASSERT_EQ(Matched->Functions.size(), 1u);
+  EXPECT_TRUE(Matched->Functions.front().Refusal.empty());
+  EXPECT_NE(Matched->Source.find("return 7;"), std::string::npos)
+      << Matched->Source;
+  auto Check = [&](Bytes Code, llvm::StringRef Reason) {
+    auto R = Recover(Code);
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    ASSERT_EQ(R->Functions.size(), 1u);
+    const auto &Why = R->Functions.front().Refusal;
+    EXPECT_NE(Why.find("offset 0x"), std::string::npos) << Why;
+    EXPECT_NE(Why.find(Reason.str()), std::string::npos) << Why;
+  };
+  Check({0x06, I32, Const32, 5, 0x08, 1, 0x07, 0, 0x19, Const32, 1, End},
+        "may alias");
+  Check({Const32, 5, 0x08, 2}, "escapes");
+  Check({0x06, I32, Const32, 5, 0x08, 2, 0x19, 0x09, 0, End},
+        "original exception");
+}
+
+TEST(WasmRecovery, ProtectedCallsKeepResultsCleanupAndOriginalException) {
+  // A live stack value below a typed try, a delegated call skipping an
+  // intervening handler, and a nested cleanup that catches another exception
+  // before rethrowing the first. The shim simulates only the carrier ABI.
+  const Bytes File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32}, {FuncType, 1, I32, 0}})) +
+      section(2, vec({name("env") + name("invoke_test") + Bytes{0, 0}})) +
+      section(3, vec({{0}, {0}, {0}, {0}})) + section(13, vec({{0, 1}})) +
+      section(7,
+              vec({name("typed") + Bytes{0, 1}, name("delegated") + Bytes{0, 2},
+                   name("cleanup") + Bytes{0, 3},
+                   name("forwarded") + Bytes{0, 4}})) +
+      section(10, vec({body({}, {Const32, 3, 0x06, I32, Get, 0, 0x10, 0, 0x07,
+                                 0, Const32, 2, 0x6A, 0x19, Const32, 6, End,
+                                 0x6A, End}),
+                       body({}, {0x06, I32,  0x06, I32,     0x06, I32,  Get,
+                                 0,    0x10, 0,    0x18,    1,    0x19, Const32,
+                                 8,    End,  0x19, Const32, 9,    End,  End}),
+                       body({}, {0x06, I32,     Get,     0,    0x10, 0,    0x19,
+                                 0x06, 0x40,    Const32, 2,    0x10, 0,    0x1A,
+                                 0x19, Const32, 0,       0x10, 0,    0x1A, End,
+                                 0x09, 0,       End,     End}),
+                       body({}, {0x06, I32, 0x06, I32, Get, 0, 0x10, 0, 0x19,
+                                 0x09, 0, End, 0x07, 0, End, End})}));
+  auto Result = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const std::string &C = Result->Source;
+  ASSERT_NE(C.find("__attribute__((noreturn)) void __nd_wasm_resume("),
+            std::string::npos)
+      << C;
+  ASSERT_EQ(C.find("__builtin_trap("), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <setjmp.h>
+static jmp_buf target;
+static int64_t pending, escaped;
+static int calls;
+int32_t invoke_test(int32_t a) {
+  calls = calls * 10 + a;
+  pending = a ? 0x100000000LL + a : 0;
+  return 17;
+}
+int64_t __nd_wasm_take_exception(void) {
+  int64_t e = pending;
+  pending = 0;
+  return e;
+}
+int32_t __nd_wasm_matches(int64_t e, int32_t tag) {
+  return e == 0x100000001LL && tag == 0;
+}
+int32_t __nd_wasm_payload_i32(int64_t e, int32_t index) {
+  return e == 0x100000001LL && !index ? 37 : -100;
+}
+_Noreturn void __nd_wasm_resume(int64_t e) {
+  escaped = e;
+  longjmp(target, 1);
+}
+int main(void) {
+  if (typed(0) != 20 || typed(1) != 42 || typed(2) != 9) return 1;
+  if (delegated(0) != 17 || delegated(1) != 9) return 2;
+  if (forwarded(0) != 17 || forwarded(1) != 37) return 3;
+  if (cleanup(0) != 17) return 4;
+  calls = 0;
+  if (!setjmp(target)) { cleanup(1); return 5; }
+  if (escaped != 0x100000001LL || calls != 120) return 6;
+  if (!setjmp(target)) { forwarded(2); return 7; }
+  if (escaped != 0x100000002LL) return 8;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << P.Error << C;
+  }
+}
+
 TEST(WasmRecovery, MinAndMaxPropagateNaNsAndOrderBothZeros) {
   const std::string Compiler = clang();
   if (Compiler.empty())
@@ -628,7 +744,7 @@ int main(int argc, char **argv) {
 /// A module whose `dispatch(i, x)` calls slot i of its table with x: slots
 /// 1 and 2 hold `inc` and `dbl` of the call's type, slot 3 `pair` of
 /// another, slots 0 and 4 nothing.
-Bytes indirect() {
+Bytes indirect(bool Protected = false) {
   const Bytes Types =
       section(1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
                       Bytes{FuncType} + vec({{I32}, {I32}}) + vec({{I32}})}));
@@ -641,10 +757,14 @@ Bytes indirect() {
                          name("pair") + Bytes{0x00, 0x02},
                          name("dispatch") + Bytes{0x00, 0x03}})) +
          Elements +
-         section(10, vec({body({}, {Get, 0, Const32, 1, 0x6A, End}),
-                          body({}, {Get, 0, Const32, 2, 0x6C, End}),
-                          body({}, {Get, 0, Get, 1, 0x6A, End}),
-                          body({}, {Get, 1, Get, 0, 0x11, 0x00, 0x00, End})}));
+         section(10,
+                 vec({body({}, {Get, 0, Const32, 1, 0x6A, End}),
+                      body({}, {Get, 0, Const32, 2, 0x6C, End}),
+                      body({}, {Get, 0, Get, 1, 0x6A, End}),
+                      body({}, Protected
+                                   ? Bytes{0x06, I32, Get, 1, Get, 0, 0x11, 0,
+                                           0, 0x19, Const32, 42, End, End}
+                                   : Bytes{Get, 1, Get, 0, 0x11, 0, 0, End})}));
 }
 
 TEST(WasmRecovery, AnIndirectCallChecksItsSlotAndCallsWithItsType) {
@@ -692,6 +812,44 @@ int main(int argc, char **argv) {
       SCOPED_TRACE(Trap.str());
       EXPECT_EQ(P.run(Trap), 99) << P.Error;
     }
+  }
+}
+
+TEST(WasmRecovery, ProtectedIndirectCallChecksBeforeExceptionDispatch) {
+  auto Result = neverd::recoverWasmSource(indirect(true));
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const auto &C = Result->Source;
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const auto Call = C.find("(int32_t (*)(int32_t))");
+  EXPECT_NE(Call, std::string::npos) << C;
+  EXPECT_NE(C.find("__nd_wasm_take_exception()", Call), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <signal.h>
+#include <stdlib.h>
+static int raised, checks;
+int64_t __nd_wasm_take_exception(void) { ++checks; return raised; }
+static void trapped(int sig) { (void)sig; _Exit(checks ? 98 : 99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trapped);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trapped);
+#endif
+  if (argc > 1 && *argv[1]) return dispatch(atoi(argv[1]), 5);
+  if (dispatch(1, 5) != 6) return 1;
+  raised = 1;
+  return dispatch(2, 5) != 42 || checks != 2;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << C;
+    for (auto Index : {"0", "3", "5"})
+      EXPECT_EQ(P.run(Index), 99) << C;
   }
 }
 

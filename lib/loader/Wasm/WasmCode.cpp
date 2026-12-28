@@ -30,7 +30,8 @@ using namespace detail;
 using namespace limits::loader;
 
 constexpr Opcode kBlock = 0x02, kLoop = 0x03, kIf = 0x04, kElse = 0x05,
-                 kEnd = 0x0B;
+                 kTry = 0x06, kCatch = 0x07, kThrow = 0x08, kRethrow = 0x09,
+                 kEnd = 0x0B, kDelegate = 0x18, kCatchAll = 0x19;
 
 constexpr ValueType I32 = ValueType::I32, I64 = ValueType::I64,
                     F32 = ValueType::F32, F64 = ValueType::F64,
@@ -102,13 +103,7 @@ std::string unreadOpcode(Opcode Code) {
     return Byte >= 0x0C && Byte <= 0x11 ? "a table instruction"
                                         : "an unknown 0xFC instruction";
   switch (Byte) {
-  case 0x06:
-  case 0x07:
-  case 0x08:
-  case 0x09:
   case 0x0A:
-  case 0x18:
-  case 0x19:
   case 0x1F:
     return "an exception-handling instruction";
   case 0x12:
@@ -346,6 +341,7 @@ llvm::Error Validator::instruction(Opcode C) {
     return llvm::Error::success();
   case kBlock:
   case kLoop:
+  case kTry:
   case kIf: {
     auto T = blockType();
     if (!T)
@@ -376,8 +372,70 @@ llvm::Error Validator::instruction(Opcode C) {
     pushAll(F.Type.Params);
     return llvm::Error::success();
   }
+  case kThrow:
+  case kCatch:
+  case kCatchAll: {
+    llvm::ArrayRef<ValueType> Payload;
+    if (C != kCatchAll) {
+      auto Tag = R.index("an exception tag");
+      if (!Tag)
+        return Tag.takeError();
+      if (*Tag >= M.TagTypes.size())
+        return R.fail("unknown exception tag " + llvm::Twine(*Tag));
+      I.Index = *Tag;
+      Payload = M.Types[M.TagTypes[*Tag]].Params;
+    }
+    if (C == kThrow) {
+      if (auto E = popAll(Payload))
+        return E;
+      unreachable();
+      return llvm::Error::success();
+    }
+    Frame &F = Frames.back();
+    if (F.Code != kTry && F.Code != kCatch)
+      return R.fail("catch requires an open try before catch_all");
+    if (auto E = popAll(F.Type.Results))
+      return E;
+    if (Values.size() != F.Height)
+      return R.fail("a try arm leaves values it does not declare");
+    I.Block = F.Opened;
+    Code.Instructions[F.Opened].Targets.push_back(
+        uint32_t(Code.Instructions.size() - 1));
+    F.Code = C;
+    F.Unreachable = false;
+    pushAll(Payload);
+    return llvm::Error::success();
+  }
+  case kRethrow: {
+    auto Depth = R.index("a rethrow depth");
+    if (!Depth)
+      return Depth.takeError();
+    auto Target = label(*Depth);
+    if (!Target)
+      return Target.takeError();
+    if ((*Target)->Code != kCatch && (*Target)->Code != kCatchAll)
+      return R.fail("rethrow does not name an active catch");
+    I.Index = *Depth;
+    I.Block = (*Target)->Opened;
+    I.Targets.push_back(Code.Instructions[I.Block].Targets.back());
+    unreachable();
+    return llvm::Error::success();
+  }
+  case kDelegate:
   case kEnd: {
     Frame F = Frames.back();
+    if (C == kDelegate) {
+      if (F.Code != kTry)
+        return R.fail("delegate requires a try without handlers");
+      auto Depth = R.index("a delegate depth");
+      if (!Depth)
+        return Depth.takeError();
+      // Count from outside the closing try, including the function.
+      if (*Depth >= Frames.size() - 1)
+        return R.fail("delegate depth exceeds the outer labels");
+      I.Index = *Depth;
+      I.Targets.push_back(Frames[Frames.size() - 2 - *Depth].Opened);
+    }
     if (auto E = popAll(F.Type.Results))
       return E;
     if (Values.size() != F.Height)

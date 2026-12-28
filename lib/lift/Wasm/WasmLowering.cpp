@@ -146,6 +146,8 @@ struct Label {
   std::vector<ValueType> Results;
   /// An if's arm for false, until its else or end places it.
   int ElseArm = -1;
+  /// Shared by the protected region's exceptional predecessors.
+  int Dispatch = -1;
   Opcode Code = 0;
   /// The instruction that opened it (0 for the function's own block).
   uint32_t Opened = 0;
@@ -171,6 +173,13 @@ private:
   uint64_t Frame = 0;
   std::vector<ValueType> Stack;
   std::vector<Label> Labels;
+  std::map<uint32_t, int> Handlers;
+  // Pending is consumed on entry to a handler. A rethrow names the
+  // particular catch, even if an intervening call raised another token.
+  std::optional<NdVar> Pending;
+  std::map<uint32_t, std::optional<NdVar>> Caught;
+  int Resume = -1;
+  unsigned Protected = 0;
   va_t PC = 0;
   /// The next temporary: past the locals' and the stack slots' ranges,
   /// which run() sets.
@@ -449,6 +458,12 @@ private:
   llvm::Error vectorOp(const Instruction &I);
   llvm::Error numeric(const Instruction &I);
   llvm::Error convert(const Instruction &I);
+  NdVar exceptionSlot();
+  int handlerBlock(uint32_t Index);
+  int exceptionDestination();
+  NdVar exceptionValue(WasmLayout::Helper H, uint32_t Index, ValueType T);
+  llvm::Error dispatchException(const Label &L);
+  llvm::Error localThrow(const Instruction &I);
   llvm::Error instruction(const Instruction &I, uint32_t Index);
   void atomicAccess(const Instruction &I);
   void prune();
@@ -673,6 +688,159 @@ llvm::Error Lowering::numeric(const Instruction &I) {
   }
   push(T, R);
   return llvm::Error::success();
+}
+
+llvm::Error exceptionFailure(const Instruction &I, llvm::StringRef Why) {
+  return fail("exception handling (" + opcodeName(I.Code) +
+              ") at file offset 0x" + llvm::utohexstr(I.Offset, true) + ": " +
+              Why);
+}
+
+// All exceptional exits of the same protected region share a dispatcher.
+// A trap never sets a token. For a catchable exception the host supplies a
+// nonzero opaque identity, distinct from the tag and from its payload.
+using Helper = WasmLayout::Helper;
+
+NdVar Lowering::exceptionSlot() {
+  const NdVar Slot = temp(8);
+  F.FunctionTemporaries.push_back({Slot.Offset, 8});
+  return Slot;
+}
+
+int Lowering::handlerBlock(uint32_t Index) {
+  auto [It, New] = Handlers.try_emplace(Index, -1);
+  if (New)
+    It->second = blockAt(at(Code.Instructions[Index].Offset));
+  return It->second;
+}
+
+// A delegate counts all outer labels, even ordinary blocks and handlers.
+// A catch itself can throw only into a still enclosing protected region.
+int Lowering::exceptionDestination() {
+  if (!Pending)
+    Pending = exceptionSlot();
+  for (size_t K = Labels.size(); K;) {
+    Label &L = Labels[--K];
+    if (L.Code != 0x06)
+      continue;
+    const auto &Try = Code.Instructions[L.Opened];
+    const auto &End = Code.Instructions[Try.End];
+    if (End.Code == 0x18) {
+      K -= End.Index;
+      continue;
+    }
+    if (Try.Targets.empty())
+      continue;
+    if (L.Dispatch < 0)
+      L.Dispatch = blockAt(at(Code.Instructions[Try.Targets.front()].Offset));
+    return L.Dispatch;
+  }
+  if (Resume < 0) {
+    const int Saved = Current;
+    Current = Resume = sideBlock();
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+    const va_t Target = WasmLayout::helperAddress(Helper::Resume);
+    emit(NdOp::CALL, {}, {NdVar::cst(Target, 8)});
+    auto &B = F.Blocks[Current];
+    LowInstructionBoundary Boundary;
+    Boundary.Address = B.Ops.back().Addr;
+    Boundary.Size = 1;
+    Boundary.FirstOp = B.Ops.size() - 1;
+    Boundary.OpCount = 1;
+    Boundary.Control = LowInstructionControl::Call;
+    Boundary.ControlFlags =
+        LowInstructionControlFlag::Call | LowInstructionControlFlag::NoReturn;
+    Boundary.Immediate = Target;
+    B.InstructionBoundaries.push_back(std::move(Boundary));
+    Current = Saved;
+  }
+  return Resume;
+}
+
+// Read an attribute of the caught exception. The second argument is the
+// module-local tag index for an identity test or the payload ordinal.
+NdVar Lowering::exceptionValue(Helper H, uint32_t Index, ValueType T) {
+  emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+  emit(NdOp::COPY, NdVar::reg(a64reg::X0 + 8, 4), {NdVar::scalar(Index, 4)});
+  emit(NdOp::CALL, {}, {NdVar::cst(WasmLayout::helperAddress(H), 8)});
+  const NdVar V = temp(bytesOf(T));
+  emit(NdOp::COPY, V,
+       {NdVar::reg(isFloat(T) ? a64reg::V(0) : a64reg::X0, bytesOf(T))});
+  return V;
+}
+
+llvm::Error Lowering::dispatchException(const Label &L) {
+  // At the first catch all throwing sites are known and the incoming
+  // stack prefix is in its slots. Test tags in source order: imported
+  // names can identify the same tag. Extract values only on a match.
+  enter(L.Dispatch);
+  for (uint32_t H : Code.Instructions[L.Opened].Targets) {
+    const auto &Catch = Code.Instructions[H];
+    if (Catch.Code == 0x19) {
+      branchTo(handlerBlock(H));
+      return llvm::Error::success();
+    }
+    const auto &Args = M.Types[M.TagTypes[Catch.Index]].Params;
+    if (auto E = numbers(Args, "exception payload"))
+      return E;
+    const NdVar Matched = exceptionValue(Helper::Matches, Catch.Index, I32);
+    const NdVar Miss = temp(1);
+    emit(NdOp::INT_EQUAL, Miss, {Matched, NdVar::scalar(0, 4)});
+    const int Next = branchIf(Miss);
+    for (uint32_t K = 0; K < Args.size(); ++K) {
+      const ValueType T = Args[K];
+      const Helper Read = T == I32   ? Helper::PayloadI32
+                          : T == I64 ? Helper::PayloadI64
+                          : T == F32 ? Helper::PayloadF32
+                                     : Helper::PayloadF64;
+      const NdVar Value = exceptionValue(Read, K, T);
+      emit(NdOp::COPY, stackVar(L.Height + K, T), {Value});
+    }
+    branchTo(handlerBlock(H));
+    enter(Next);
+  }
+  branchTo(exceptionDestination());
+  return llvm::Error::success();
+}
+
+llvm::Error Lowering::localThrow(const Instruction &I) {
+  const auto &Args = M.Types[M.TagTypes[I.Index]].Params;
+  if (auto E = numbers(Args, "exception payload"))
+    return E;
+  for (size_t K = Labels.size(); K;) {
+    const Label &L = Labels[--K];
+    if (L.Code != 0x06)
+      continue;
+    const auto &Try = Code.Instructions[L.Opened];
+    const auto &End = Code.Instructions[Try.End];
+    if (End.Code == 0x18) {
+      K -= End.Index; // The closing try has already been skipped.
+      continue;
+    }
+    for (uint32_t H : Try.Targets) {
+      const auto &Catch = Code.Instructions[H];
+      if (Catch.Code == 0x07 && Catch.Index != I.Index) {
+        if (Catch.Index < M.ImportedTags && I.Index < M.ImportedTags &&
+            M.TypeIdentities[M.TagTypes[Catch.Index]] ==
+                M.TypeIdentities[M.TagTypes[I.Index]])
+          return exceptionFailure(I, "distinct imported tags may alias");
+        continue;
+      }
+      // A direct local throw transferred only the values, not an opaque
+      // identity. Never reuse a token from another predecessor on rethrow.
+      Caught.emplace(H, std::nullopt);
+      const auto Kept = Stack;
+      if (Catch.Code == 0x07)
+        moveCarried(Args, L.Height);
+      else
+        pop(unsigned(Stack.size() - L.Height));
+      branchTo(handlerBlock(H));
+      Stack = Kept;
+      Values.assign(Stack.size(), std::nullopt);
+      return llvm::Error::success();
+    }
+  }
+  return exceptionFailure(I, "exception escapes this function");
 }
 
 llvm::Error Lowering::convert(const Instruction &I) {
@@ -1150,6 +1318,9 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     return llvm::Error::success();
   case 0x01: // nop
     return llvm::Error::success();
+  case 0x06: // try
+    ++Protected;
+    [[fallthrough]];
   case 0x02:   // block
   case 0x03:   // loop
   case 0x04: { // if
@@ -1199,8 +1370,51 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     L.ElseArm = -1;
     return llvm::Error::success();
   }
+  case 0x08: // throw
+    return localThrow(I);
+  case 0x09: { // rethrow
+    const auto It = Caught.find(I.Targets.front());
+    if (It == Caught.end() || !It->second)
+      return exceptionFailure(I, "requires the original exception");
+    emit(NdOp::COPY, *Pending, {*It->second});
+    branchTo(exceptionDestination());
+    return llvm::Error::success();
+  }
+  case 0x07:   // catch
+  case 0x19: { // catch_all
+    Label &L = Labels.back();
+    const bool First = L.Code == 0x06;
+    if (First)
+      --Protected;
+    L.Code = C; // A handler is not protected by its own try.
+    if (Reachable) {
+      endOf(L);
+      moveCarried(L.Results, L.Height);
+      branchTo(L.Target);
+    }
+    if (First && L.Dispatch >= 0)
+      if (auto E = dispatchException(L))
+        return E;
+    if (auto H = Handlers.find(Index); H != Handlers.end()) {
+      Stack.resize(L.Height);
+      if (C == 0x07) {
+        const auto &Args = M.Types[M.TagTypes[I.Index]].Params;
+        Stack.insert(Stack.end(), Args.begin(), Args.end());
+      }
+      enter(H->second);
+      if (L.Dispatch >= 0 && !Caught.count(Index)) {
+        const NdVar Token = exceptionSlot();
+        emit(NdOp::COPY, Token, {*Pending});
+        Caught.emplace(Index, Token);
+      }
+    }
+    return llvm::Error::success();
+  }
+  case 0x18:   // delegate closes its try on the normal path
   case 0x0B: { // end
     Label L = std::move(Labels.back());
+    if (L.Code == 0x06)
+      --Protected;
     Labels.pop_back();
     if (Labels.empty()) {
       // The function's own block: return what it leaves.
@@ -1329,6 +1543,18 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
       const NdVar R = temp(Carried->Result->ValueBytes);
       emit(NdOp::COPY, R, {location(*Carried->Result)});
       push(Callee->Results.front(), R);
+    }
+    if (Protected) {
+      // Preserve the ordinary result before the carrier reads the other
+      // exit. The handler sees only the prefix below try and its payload.
+      spill();
+      const int Unwind = exceptionDestination();
+      emit(NdOp::CALL, {},
+           {NdVar::cst(WasmLayout::helperAddress(Helper::TakeException), 8)});
+      emit(NdOp::COPY, *Pending, {NdVar::reg(a64reg::X0, 8)});
+      const NdVar Raised = temp(1);
+      emit(NdOp::INT_NOTEQUAL, Raised, {*Pending, NdVar::scalar(0, 8)});
+      branchIf(Raised, Unwind);
     }
     return llvm::Error::success();
   }
@@ -1673,12 +1899,15 @@ llvm::Expected<LowFunc> Lowering::run() {
   Labels.push_back(Body);
   for (uint32_t Index = 1; Index < Code.Instructions.size(); ++Index) {
     const Instruction &I = Code.Instructions[Index];
-    const bool Structure = I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04 ||
-                           I.Code == 0x05 || I.Code == 0x0B;
+    const bool Opens =
+        I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04 || I.Code == 0x06;
+    const bool Arm = I.Code == 0x05 || I.Code == 0x07 || I.Code == 0x19;
+    const bool Closes = I.Code == 0x0B || I.Code == 0x18;
+    const bool Structure = Opens || Arm || Closes;
     // Unreachable code lowers to nothing but the frames it opens and closes.
     if (!Reachable && !Structure)
       continue;
-    if (!Reachable && (I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04)) {
+    if (!Reachable && Opens) {
       Label L;
       L.Code = I.Code;
       L.Opened = Index;
@@ -1689,9 +1918,9 @@ llvm::Expected<LowFunc> Lowering::run() {
       Labels.push_back(std::move(L));
       continue;
     }
-    if (!Reachable && I.Code == 0x05 && Labels.back().Dead)
+    if (!Reachable && Arm && Labels.back().Dead)
       continue;
-    if (!Reachable && I.Code == 0x0B && Labels.back().Dead) {
+    if (!Reachable && Closes && Labels.back().Dead) {
       Label L = std::move(Labels.back());
       Labels.pop_back();
       Stack.resize(std::min<size_t>(Stack.size(), L.Height));

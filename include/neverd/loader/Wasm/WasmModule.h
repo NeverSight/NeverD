@@ -106,7 +106,7 @@ struct Import {
   std::string Module;
   std::string Name;
   ExternalKind Kind = ExternalKind::Function;
-  /// A function's type.
+  /// A function's or exception tag's type.
   uint32_t TypeIndex = 0;
   TableType Table;
   Limits Memory;
@@ -179,6 +179,8 @@ struct Module {
   std::vector<Function> Functions;
   std::vector<TableType> Tables;
   std::vector<Limits> Memories;
+  /// Signature indices in tag index order, including imports first.
+  std::vector<uint32_t> TagTypes;
   std::vector<Global> Globals;
   std::vector<Export> Exports;
   std::optional<uint32_t> Start;
@@ -196,6 +198,7 @@ struct Module {
   uint32_t ImportedTables = 0;
   uint32_t ImportedMemories = 0;
   uint32_t ImportedGlobals = 0;
+  uint32_t ImportedTags = 0;
 
   uint32_t functionCount() const {
     return ImportedFunctions + uint32_t(Functions.size());

@@ -224,6 +224,74 @@ TEST(WasmCode, ATypeIndexBlockTakesAndLeavesItsValues) {
   EXPECT_EQ(I[5].Height, 2u);
 }
 
+TEST(WasmCode, LegacyExceptionBlocksAndActiveHandlers) {
+  // try (result i32); try (result i32); i32.const 5; throw 0; delegate 0
+  // catch 0; catch_all; block; rethrow 1; end; unreachable; end; end
+  const Bytes Module =
+      header() +
+      section(1, vec({{FuncType, 0, 1, I32}, {FuncType, 1, I32, 0}})) +
+      section(3, vec({{0}})) + section(13, vec({{0, 1}})) +
+      section(10, vec({body({}, {0x06, I32,  0x06, I32, 0x41, 5,    8,
+                                 0,    0x18, 0,    7,   0,    0x19, 2,
+                                 0x40, 9,    1,    End, 0,    End,  End})}));
+  auto Code = read(Module);
+  ASSERT_TRUE(bool(Code)) << llvm::toString(Code.takeError());
+  const auto &I = Code->Instructions;
+  ASSERT_EQ(I.size(), 14u);
+  EXPECT_EQ(I[1].Targets, (std::vector<uint32_t>{6, 7}));
+  EXPECT_EQ(I[1].End, 12u);
+  EXPECT_EQ(I[2].End, 5u);
+  EXPECT_EQ(I[5].Targets, std::vector<uint32_t>{1});
+  EXPECT_EQ(I[5].Block, 2u);
+  EXPECT_EQ(I[7].Height, 1u);
+  EXPECT_EQ(I[8].Height, 0u);
+  EXPECT_EQ(I[9].Block, 1u);
+  EXPECT_EQ(I[9].Targets, std::vector<uint32_t>{7});
+  EXPECT_TRUE(I[10].Dead);
+  EXPECT_EQ(I[13].Height, 1u);
+}
+
+TEST(WasmCode, RejectsInvalidLegacyExceptionOperandsAndArms) {
+  const auto Tagged = [](Bytes Code) {
+    return header() +
+           section(1, vec({{FuncType, 0, 1, I32}, {FuncType, 1, I32, 0}})) +
+           section(3, vec({{0}})) + section(13, vec({{0, 1}})) +
+           section(10, vec({body({}, Code + Bytes{End})}));
+  };
+  for (const auto &Code : std::vector<Bytes>{
+           {0x08, 0},
+           {0x41, 1, 0x08, 1},
+           {0x07, 0},
+           {0x19},
+           {0x09, 0},
+           {0x06, I32, 0x41, 1, 0x07, 1, End},
+           {0x06, I32, 0x41, 1, 0x18, 1},
+           {0x06, I32, 0x41, 1, 0x19, 0x09, 1, End},
+           {0x06, I32, 0x41, 1, 0x19, 0x41, 1, 0x19, 0x41, 1, End},
+           {0x06, I32, 0x41, 1, 0x19, 0x41, 1, 0x18, 0},
+           {0x06, I32, 0x42, 1, 0x19, 0x41, 1, End},
+           {0, 0x06, 0x40, 0x09, 0, End},
+           {0x0a},
+           {0x1f, 0x40, 0, End}})
+    EXPECT_FALSE(failure(Tagged(Code)).empty());
+  const Bytes Types =
+      header() +
+      section(1, vec({{FuncType, 0, 1, I32}, {FuncType, 1, I32, 0}}));
+  const Bytes Body =
+      section(3, vec({{0}})) + section(10, vec({body({}, {0x41, 1, End})}));
+  EXPECT_NE(
+      failure(Types +
+              section(2, vec({name("env") + name("tag") + Bytes{4, 0, 0}})) +
+              Body)
+          .find("tag"),
+      std::string::npos);
+  EXPECT_NE(failure(Types + section(3, vec({{0}})) +
+                    section(13, vec({{0, 0}})) +
+                    section(10, vec({body({}, {0x41, 1, End})})))
+                .find("tag"),
+            std::string::npos);
+}
+
 TEST(WasmCode, CodeAfterABranchIsDeadAndAnyType) {
   // return, then an i64 add of nothing: unreachable code needs no operands.
   auto Code = read(withCode({0x20, 0x00, 0x0F, 0x7C, 0x1A, 0x41, 0x00, End}));
