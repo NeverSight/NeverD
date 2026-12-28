@@ -914,10 +914,14 @@ void MedToHighConverter::eliminateDeadStmts(
         HasAlternateEntry = true;
         Entries.insert(sehResumeEntry(Target));
       }
+    bool SharedEntryMissing = false;
     std::optional<std::unordered_set<va_t>> AnchoredEntries;
     for (size_t B = 1; B < CurMed->Blocks.size(); ++B) {
       const MedBlock &Block = CurMed->Blocks[B];
-      if (CurMed->hasOwnPredecessor(Block) || Block.StartAddr == 0 ||
+      // The dispatcher can also enter a block that ordinary code
+      // reaches. Keep the incoming values on each of those edges.
+      const bool Shared = CurMed->hasOwnPredecessor(Block);
+      if ((Shared && Block.ExceptionalPreds.empty()) || Block.StartAddr == 0 ||
           Block.StartAddr == InvalidVA || Block.EndAddr <= Block.StartAddr)
         continue;
       HasAlternateEntry = true;
@@ -934,6 +938,12 @@ void MedToHighConverter::eliminateDeadStmts(
       }
       if (AnchoredEntries->count(Block.StartAddr))
         continue;
+      // A shared pad can be nested in its ordinary predecessor's arm.
+      // Use the same boundary check as for the final printed entry.
+      if (Shared) {
+        SharedEntryMissing = true;
+        continue;
+      }
       auto First = std::find_if(
           Func.Body.begin(), Func.Body.end(), [&](const HighStmt &S) {
             return S.Addr >= Block.StartAddr && S.Addr < Block.EndAddr;
@@ -946,6 +956,8 @@ void MedToHighConverter::eliminateDeadStmts(
       Func.Body.insert(First, std::move(Anchor));
       AnchoredEntries->insert(Block.StartAddr);
     }
+    if (SharedEntryMissing)
+      anchorDispatcherEntries(Func);
   }
 
   LLVM_DEBUG(llvm::dbgs() << "    dce phase 0: unreachable (" << Func.Name

@@ -2699,7 +2699,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // the tail prints short; earlier, such a jump may still become a break.
   const auto Dispatchers = dispatcherEntries();
   duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, Dispatchers);
-  foldTempsInReturnTails(Func.Body);
+  foldTempsInReturnTails(Func.Body, Dispatchers);
   foldDuplicateTerminalContinuations(Func, CurMed);
   mergeJumpsIntoNextIfArms(Func);
   // Names merge last: every earlier pass may still move statements as if

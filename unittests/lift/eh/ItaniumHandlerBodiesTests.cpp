@@ -600,6 +600,81 @@ HighFunc cleanupFunction(ItaniumEHInfo LSDA, std::vector<HighStmt> Body,
   return Func;
 }
 
+TEST(ItaniumHandlerBodies, OnlyTheNormalEntryCopiesItsValueIntoASharedPad) {
+  for (bool Entered : {false, true}) {
+    SCOPED_TRACE(Entered);
+    std::vector<HighStmt> Body{assign(7, call("seed", kDtor, {}), kEntry)};
+    if (Entered) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kAfter;
+      Body.push_back(branch(use(7), {Jump}));
+    }
+    Body.push_back(statement(callAt("act", kRisky, kCall, true), kCall));
+    auto Save = assign(7, constant(9), kAfter);
+    Save.IsPhiCopy = true;
+    Body.push_back(Save);
+    auto F = cleanupFunction(cleanupSites({{kCall, kPad}}), std::move(Body),
+                             {ret(use(7))});
+    const std::string C = body(emit(located(F), false));
+    if (Entered) {
+      EXPECT_NE(C.find("goto L_401009;"), std::string::npos) << C;
+      EXPECT_NE(C.find("goto L_401040;"), std::string::npos) << C;
+    } else {
+      const auto Success = C.find("if (!neverd_eh_invoke(");
+      ASSERT_NE(Success, std::string::npos) << C;
+      const auto Copy = C.find(" = 9;", Success);
+      EXPECT_LT(Copy, C.find("}", Success)) << C;
+      EXPECT_LT(Copy, C.find("L_401040:")) << C;
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    }
+  }
+}
+
+TEST(ItaniumHandlerBodies, GuardedArmsShareTheExitNotTheirArgumentRecords) {
+  // The inner arm has only one record to scope. Folded instructions
+  // before and after it have no scope of their own.
+  for (bool Entered : {false, true}) {
+    SCOPED_TRACE(Entered);
+    auto First = statement(callAt("act", kRisky, kCall, true), kCall);
+    auto Second = statement(callAt("next", kRisky2, kOther, true), kOther);
+    HighStmt Removed;
+    Removed.Kind = StmtKind::Nop;
+    auto Last = statement(callAt("done", kRelease, kLater, true), kLater);
+    auto Inner = branch(use(8), {anchor(kOther - 1), Second, Removed});
+    Inner.Kind = StmtKind::IfElse;
+    Inner.ElseBody = {Last};
+    auto Choose = branch(use(7), {First});
+    Choose.Kind = StmtKind::IfElse;
+    Choose.ElseBody = {Inner};
+    std::vector<HighStmt> Body{assign(7, call("first", kDtor, {}), kEntry),
+                               assign(8, call("second", kDtor + 8, {}))};
+    if (Entered) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kOther;
+      Body.push_back(branch(use(7), {Jump}));
+    }
+    Body.push_back(Choose);
+    Body.push_back(ret(constant(5)));
+    auto F = cleanupFunction(
+        cleanupSites({{kCall, kPad}, {kOther, kPad}, {kLater, kPad}}),
+        std::move(Body), {ret(constant(7))});
+    const std::string C = body(emit(located(F), false));
+    EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 3u) << C;
+    if (Entered) {
+      EXPECT_NE(C.find("goto L_401010;"), std::string::npos) << C;
+      EXPECT_EQ(C.find("while (0);"), std::string::npos) << C;
+    } else {
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("break;"), 3u) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("while (0);"), 1u) << C;
+      EXPECT_EQ(C.find("{\n            {\n"), std::string::npos) << C;
+      EXPECT_LT(C.find("while (0);"), C.find("L_401040:")) << C;
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, OneBridgedCallNeedsOnlyItsRecordScope) {
   auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
   Func.Body.front().Body.front().Val = callAt("risky", kRisky, kCall);

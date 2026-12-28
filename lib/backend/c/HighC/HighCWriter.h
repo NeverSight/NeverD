@@ -706,6 +706,7 @@ public:
     // call can leave a whole group of calls for their common cleanup.
     enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
     bool Printed = false;
+    bool InOwnArm = false;
   };
   struct ItaniumInvoke {
     std::string Thunk;

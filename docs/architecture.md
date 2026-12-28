@@ -11073,6 +11073,13 @@ unambiguous join immediately after that copy, the edge can fall through
 the copy instead. The runtime still enters at the original label. A
 different value or any extra work keeps the jump.
 
+A landing pad can have an ordinary predecessor as well as an exceptional
+one. Dead-code removal keeps the values arriving on both edges. If the
+first instruction folded away, the same boundary check that protects the
+final label also places it before tail reduction. A short tail cannot
+copy through this entry, nor can a return take its value from an
+assignment that the dispatcher bypasses.
+
 The C views enter the landing pads of `__gxx_personality_v0` as the C++
 runtime enters them. Each call that may unwind into one calls through
 `neverd_eh_invoke`, of the C support library in `resources/c-support`
@@ -24430,6 +24437,12 @@ back to the label just emitted and no other entry along the way.
 A bridge around a known non-returning call can return only on unwind.
 Capture the exception and transfer to its pad even when that pad is not
 adjacent. A void result alone does not imply this.
+When ordinary execution also runs on to the pad, only success makes the
+ordinary edge's copies. A group can start with a conditional whose calls
+share a pad. Its arms may include a guarded step, but not another break
+owner, a second entry or a deeper tree of tests. A single bridge in an
+arm uses that arm's braces for its argument record. Empty anchors need no
+scope; other statements keep the record in its own block.
 When a selector's other path ends in a return or a resume, that path
 can end first. The selected arm then returns on success and falls
 through to its own pad only on failure. If it ends in a non-returning

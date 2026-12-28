@@ -910,7 +910,7 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
     auto It = Uses.find(A);
     return It == Uses.end() ? 0 : It->second;
   };
-  std::set<va_t> Targets;
+  std::set<va_t> Targets = Pinned;
   for (const auto &[Addr, Count] : Uses)
     Targets.insert(Addr);
   auto Addressed = [](va_t A) { return A != 0 && A != InvalidVA; };
@@ -932,7 +932,7 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
             continue;
           size_t Before = I;
           while (Before > 0 && isEmptyAnchor(L[Before - 1]) &&
-                 !UsesOf(L[Before - 1].Addr))
+                 !Targets.count(L[Before - 1].Addr))
             --Before;
           if (Before == 0 || !endsItsBlock(L[Before - 1]))
             continue;
@@ -941,7 +941,7 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
           bool Pure = true;
           for (; J < L.size(); ++J) {
             if (J > I && Addressed(L[J].Addr) && L[J].Addr != L[J - 1].Addr &&
-                UsesOf(L[J].Addr))
+                Targets.count(L[J].Addr))
               break;
             if (L[J].Kind == StmtKind::Goto)
               break;
@@ -1188,7 +1188,7 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
                                const std::set<va_t> &DispatcherEntries) {
   constexpr size_t kMaxTailAssigns = limits::kMaxReturnTailStatements;
   constexpr size_t kMaxComposedTail = 2 * kMaxTailAssigns + 1;
-  std::set<va_t> Targets;
+  std::set<va_t> Targets = DispatcherEntries;
   walkStmts(Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Goto)
       Targets.insert(S.GotoTarget);
@@ -1207,13 +1207,19 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
       [&](const std::vector<HighStmt> &Stmts, size_t I,
           const std::vector<HighStmt> *Cont,
           const TryContext &Ctx) -> std::optional<std::vector<HighStmt>> {
+    // A tail may start before a pad. Copying across it would replace
+    // the pad's address with the ordinary jump's address, even when
+    // only an empty anchor still carries the dispatcher's entry.
     // An empty block can anchor the label ahead of the tail.
     // Removed statements (Nop) print nothing and are skipped.
     size_t First = I;
     while (First < Stmts.size() && ((Stmts[First].Kind == StmtKind::Block &&
                                      Stmts[First].Body.empty()) ||
-                                    Stmts[First].Kind == StmtKind::Nop))
+                                    Stmts[First].Kind == StmtKind::Nop)) {
+      if (DispatcherEntries.count(Stmts[First].Addr))
+        return std::nullopt;
       ++First;
+    }
     // A temporary read once later in the tail prints inside that read, and
     // foldTempsInReturnTails folds it in each copy, so by printed size it
     // does not count toward the limit; the tail still holds at most
@@ -1230,6 +1236,8 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
     size_t J = First;
     size_t Assigns = 0, Statements = 0;
     while (J < Stmts.size()) {
+      if (DispatcherEntries.count(Stmts[J].Addr))
+        return std::nullopt;
       std::optional<size_t> Count = pureAssignCount(Stmts[J], Targets);
       if (!Count)
         break;
@@ -1851,8 +1859,10 @@ bool loopJumpsAsBreakAndContinue(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool foldTempsInReturnTails(std::vector<HighStmt> &Body) {
+bool foldTempsInReturnTails(std::vector<HighStmt> &Body,
+                            const std::set<va_t> &DispatcherEntries) {
   std::set<va_t> Entered = gotoTargets(Body);
+  Entered.insert(DispatcherEntries.begin(), DispatcherEntries.end());
   walkStmts(Body, [&](const HighStmt &S) {
     for (const HighEHClause &Clause : S.EHClauses)
       Entered.insert(Clause.HandlerVA);

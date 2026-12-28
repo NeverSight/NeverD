@@ -14680,6 +14680,101 @@ TEST(HighControlFlowSemantics, FlattenKeepsDispatcherBeforeGroupedEffects) {
   EXPECT_EQ(execute(F, 0), std::optional<uint64_t>(1));
 }
 
+TEST(HighControlFlowSemantics, AShortTailDoesNotCopyThroughAHandler) {
+  for (bool Jump : {false, true})
+    for (bool Grouped : {false, true}) {
+      SCOPED_TRACE(Jump);
+      SCOPED_TRACE(Grouped);
+      HighFunc F;
+      F.Body = {conditional(0x1000, 0x1020), conditional(0x1004, 0x1020),
+                result(0x1008, HighExpr::makeConst(5, 8))};
+      HighStmt Group;
+      Group.Kind = StmtKind::Block;
+      Group.Addr = 0x1020;
+      Group.Body = {assign(0x1020, 1, 8), assign(0x1024, 1, 9)};
+      if (Grouped)
+        F.Body.push_back(Group);
+      else
+        F.Body.insert(F.Body.end(), Group.Body.begin(), Group.Body.end());
+      if (Jump)
+        F.Body.push_back(jump(0x1028, 0x1040));
+      F.Body.push_back(result(0x1040, local(1)));
+      if (Jump)
+        duplicateSmallJumpTails(F.Body, {0x1024});
+      else
+        duplicateSmallReturnTails(F.Body, false, {0x1024});
+      EXPECT_EQ(execute(F, 0, true), 5u);
+      EXPECT_EQ(execute(F, 1, true), 9u);
+      unsigned Copies = 0;
+      walkStmts(F.Body, [&](const HighStmt &S) {
+        if (S.Kind == StmtKind::Assign && S.Val->Kind == ExprKind::Const &&
+            S.Val->ConstVal == 9)
+          ++Copies;
+      });
+      EXPECT_EQ(Copies, 1u);
+      if (!Grouped) {
+        F.Body.insert(F.Body.begin(), jump(0, 0x1024));
+        EXPECT_EQ(execute(F, 0, true), 9u);
+      }
+    }
+}
+
+TEST(HighControlFlowSemantics, AFoldedPadHasAnOrdinaryAndARuntimeEntry) {
+  MedFunc M = blockFunction("shared_landing", 4);
+  auto C = [](uint64_t V) { return MedVar::makeConst(V, 8); };
+  auto IsZero = machineValue(1, Arch::X64);
+  IsZero.Size = 1;
+  M.Blocks[0].Succs = {2, 1};
+  M.Blocks[0].Ops = {
+      operation(NdOp::INT_EQUAL, 0x1000, IsZero, {M.Params.front(), C(0)}),
+      operation(NdOp::COND_BR, 0x1004, {}, {C(0x1200), IsZero})};
+  M.Blocks[1].Preds = {0};
+  M.Blocks[1].Ops = {operation(NdOp::CALL, 0x1100, {}, {C(0x2000)}),
+                     operation(NdOp::RETURN, 0x1104, {}, {C(5)})};
+  M.Blocks[2].Preds = {0};
+  M.Blocks[2].Succs = {3};
+  M.Blocks[2].Ops = {operation(NdOp::CALL, 0x1200, {}, {C(0x3000)})};
+  M.Blocks[3].Preds = {2};
+  M.ExceptionMetadata.emplace();
+  M.ExceptionMetadata->Itanium.emplace();
+  ItaniumCallSite Site;
+  Site.GuardedRange = {0x1100, 0x1300};
+  Site.LandingPadVA = 0x1300;
+  M.ExceptionMetadata->Itanium->CallSites = {Site};
+  auto Saved = machineValue(3, Arch::X64);
+  M.Blocks[3].Phis = {{Saved, {{1, C(7)}, {2, C(9)}}}};
+  M.Blocks[3].Ops = {operation(NdOp::COPY, 0x1300, resultValue(1), {Saved}),
+                     operation(NdOp::RETURN, 0x1304, {}, {resultValue(1)})};
+  for (int B : {1, 2}) {
+    ExceptionalEdge E;
+    E.Kind = ExceptionalEdgeKind::ItaniumCatchPad;
+    E.TargetVA = 0x1300;
+    E.BlockId = 3;
+    M.Blocks[B].ExceptionalSuccs = {E};
+    E.BlockId = B;
+    M.Blocks[3].ExceptionalPreds.push_back(E);
+  }
+  auto F = MedToHighConverter().convert(M, Arch::X64);
+  // Choose the outcome of each call independently of the branch
+  // deciding which one to run. A fault skips its ordinary successor.
+  for (bool Fault : {false, true}) {
+    auto Run = F;
+    unsigned Calls = 0;
+    walkStmts(Run.Body, [&](HighStmt &S) {
+      if (S.Kind != StmtKind::Call)
+        return;
+      ++Calls;
+      if (Fault)
+        S = jump(S.Addr, 0x1300);
+      else
+        S.Kind = StmtKind::Nop;
+    });
+    EXPECT_EQ(Calls, 2u);
+    EXPECT_EQ(execute(Run, 0, true), 9u);
+    EXPECT_EQ(execute(Run, 1, true), Fault ? 7u : 5u);
+  }
+}
+
 TEST(HighControlFlowSemantics, MachineCallReceiptsKeepOneSharedTailOccurrence) {
   // Source evidence authenticates one native occurrence. Mutually exclusive
   // source copies still need a new proof; a tail pass cannot clone a receipt.

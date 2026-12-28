@@ -665,9 +665,78 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     return T.Kind == StmtKind::Return || isNoReturnCallStmt(T);
   };
   const bool Try = S.Kind == StmtKind::ItaniumTry && !S.Body.empty();
-  const bool Guard = S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
-                     !S.AbnormalExit && !S.LeavesTry && !GoLowered &&
-                     !BitFieldStatements.count(&S);
+  size_t LastSite = Index;
+  auto IncludeSite = [&](const HighStmt &T, size_t J, bool Group) {
+    auto Site = ItaniumInvokes.find(&T);
+    if (Site == ItaniumInvokes.end())
+      return true;
+    const va_t To = Site->second.Landing;
+    if (!Group || !To || Site->second.NormalExit || EmittedLabels.count(To) ||
+        MsvcInvokes.count(&T) || stmtHiddenFromC(T) || stmtSuppressedAsDead(T))
+      return false;
+    // On failure only retry at the last change of pad. Don't
+    // scan the same suffix starting at each protected call.
+    if (!Calls.empty() && To != Calls.back()->Landing) {
+      if (J == Index)
+        return false;
+      NextGroup = std::max(LastSite, Index + 1);
+    }
+    LastSite = J;
+    Calls.push_back(&Site->second);
+    return true;
+  };
+  const bool CanGroup =
+      !Try && !GoLowered && End == Body.size() && Index >= NextGroup;
+  // An if does not own a break. Neither a loop, switch nor a second
+  // entry can sit between the call and the cleanup it leaves for.
+  llvm::SmallVector<ItaniumInvoke *, 2> InOwnArm;
+  auto EachArm = [&](const HighStmt &T, auto Visit) {
+    if ((T.Kind != StmtKind::If && T.Kind != StmtKind::IfElse) || !T.Cond ||
+        !SingleEntry(T) || BitFieldStatements.count(&T))
+      return false;
+    for (const auto *Arm : {&T.Body, &T.ElseBody}) {
+      const HighStmt *First = nullptr;
+      bool More = false;
+      for (const auto &U : *Arm) {
+        if (!U.CxxContinuationReturnTargets.empty() ||
+            (Ends(U) && &U != &Arm->back()) || !Visit(U))
+          return false;
+        if (U.Kind == StmtKind::Nop ||
+            (U.Kind == StmtKind::Block && U.Body.empty()))
+          continue;
+        if (First)
+          More = true;
+        else
+          First = &U;
+      }
+      if (First && !More)
+        if (auto I = ItaniumInvokes.find(First); I != ItaniumInvokes.end())
+          InOwnArm.push_back(&I->second);
+    }
+    return true;
+  };
+  auto IncludeArms = [&](const HighStmt &T, size_t J) {
+    auto Step = [&](const HighStmt &U) {
+      return Straight(U) && IncludeSite(U, J, true);
+    };
+    // Accept an arm that includes a guarded step. Do not wrap an
+    // arbitrarily deep tree of tests in another level of control.
+    return EachArm(T, [&](const HighStmt &U) {
+      if (U.Kind == StmtKind::If || U.Kind == StmtKind::IfElse)
+        return EachArm(U, Step);
+      return Step(U);
+    });
+  };
+  // A conditional may itself start the group. A lone bridge still
+  // uses the plain guard below, without an extra break scope.
+  const bool Leading = CanGroup && IncludeArms(S, Index) && Calls.size() > 1;
+  if (!Leading) {
+    Calls.clear();
+    InOwnArm.clear();
+  }
+  const bool Guard = !Leading && S.Kind == StmtKind::If && S.Cond &&
+                     S.ElseBody.empty() && !S.AbnormalExit && !S.LeavesTry &&
+                     !GoLowered && !BitFieldStatements.count(&S);
   size_t First = 0;
   if (Guard) {
     // The selected arm must have a single entry and a single bridge.
@@ -687,19 +756,22 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       return false;
   }
   const auto *Call = Guard ? &S.Body[First] : Try ? &S.Body.front() : &S;
-  const auto It = ItaniumInvokes.find(Call);
-  if (It == ItaniumInvokes.end() || MsvcInvokes.count(Call) ||
-      It->second.NormalExit)
-    return false;
-  const bool OnlyUnwind = Guard && First + 1 == S.Body.size() &&
-                          Call->Kind != StmtKind::Return &&
-                          isNoreturnCallExpr(*itaniumStatementCall(*Call));
-  if (!OnlyUnwind && Ends(*Call))
-    return false;
-  const va_t Landing = It->second.Landing;
+  bool OnlyUnwind = false;
+  if (!Leading) {
+    const auto It = ItaniumInvokes.find(Call);
+    if (It == ItaniumInvokes.end() || MsvcInvokes.count(Call) ||
+        It->second.NormalExit)
+      return false;
+    OnlyUnwind = Guard && First + 1 == S.Body.size() &&
+                 Call->Kind != StmtKind::Return &&
+                 isNoreturnCallExpr(*itaniumStatementCall(*Call));
+    if (!OnlyUnwind && Ends(*Call))
+      return false;
+    Calls.push_back(&It->second);
+  }
+  const va_t Landing = Calls.front()->Landing;
   if (!Landing || EmittedLabels.count(Landing))
     return false;
-  Calls.push_back(&It->second);
   if (Try && S.Body.size() > 1) {
     // Reuse the existing try scope for several exits to the same pad.
     for (const auto &T : llvm::drop_begin(S.Body)) {
@@ -714,39 +786,32 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     if (Calls.size() == 1)
       return false;
   }
-  size_t LastSite = Index;
-  auto IncludeSite = [&](const HighStmt &T, size_t J, bool Group) {
-    auto Site = ItaniumInvokes.find(&T);
-    if (Site == ItaniumInvokes.end())
-      return true;
-    const va_t To = Site->second.Landing;
-    if (!Group || !To || EmittedLabels.count(To) || MsvcInvokes.count(&T) ||
-        stmtHiddenFromC(T) || stmtSuppressedAsDead(T))
-      return false;
-    // On failure only retry at the last change of pad. Don't
-    // scan the same suffix starting at each protected call.
-    if (To != Calls.back()->Landing)
-      NextGroup = std::max(LastSite, Index + 1);
-    LastSite = J;
-    Calls.push_back(&Site->second);
-    return true;
-  };
   auto Terminal = [&](const auto &List, size_t From, size_t Limit,
                       bool Group = false) {
     for (size_t J = From; J < Limit; ++J) {
       const auto &T = List[J];
+      // If ordinary flow goes on to the same pad, it needs no
+      // terminal statement. Success alone runs the edge copies.
+      if (Group && T.Addr == Landing) {
+        if (Calls.size() > 1)
+          return llvm::all_of(Calls,
+                              [&](const ItaniumInvoke *I) {
+                                return I->Landing == Landing;
+                              })
+                     ? J
+                     : size_t{0};
+        if (J > From && std::all_of(List.begin() + From, List.begin() + J,
+                                    [](const HighStmt &U) {
+                                      return U.Kind == StmtKind::Assign &&
+                                             U.IsPhiCopy;
+                                    }))
+          return J;
+      }
       if (StopCheck(T))
         continue;
-      // A conditional does not own a break. Preserve the original arms
-      // (and their evaluation order), but never cross another entry,
-      // nested protected scope, loop or switch.
-      if (Group && (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse) &&
-          T.Cond && SingleEntry(T) && !BitFieldStatements.count(&T)) {
-        for (const auto *Arm : {&T.Body, &T.ElseBody})
-          for (const auto &U : *Arm)
-            if (!Straight(U) || !U.CxxContinuationReturnTargets.empty() ||
-                (Ends(U) && &U != &Arm->back()) || !IncludeSite(U, J, true))
-              return size_t{0};
+      if (Group && (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse)) {
+        if (!IncludeArms(T, J))
+          return size_t{0};
         continue;
       }
       if (!Straight(T) || !IncludeSite(T, J, Group))
@@ -759,8 +824,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     }
     return size_t{0};
   };
-  const bool Group =
-      !Try && !Guard && !GoLowered && End == Body.size() && Index >= NextGroup;
+  const bool Group = CanGroup && !Guard;
   const size_t Pad = Terminal(Body, Index + 1, End, Group);
   const bool Several = Group && Calls.size() > 1;
   if (Several && NextGroup <= Index)
@@ -815,6 +879,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     // safe only if the pad cannot fall through into the next one.
     size_t After = Pad;
     if (!Rest(Targets)) {
+      if (Leading)
+        return false;
       bool Stops = false;
       for (; After < End; ++After) {
         const auto &T = Body[After];
@@ -832,7 +898,11 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     ItaniumExit Leave{Body, 0, 0, ItaniumExit::OnFailure};
     ItaniumExit Success{Body, 0, 0, ItaniumExit::OnSuccess};
     ItaniumExit Final{Body, 0, 0, ItaniumExit::Neither};
+    ItaniumExit Arm = Leave;
+    Arm.InOwnArm = true;
     WithExit(Leave, [&] {
+      for (auto *I : InOwnArm)
+        I->NormalExit = &Arm;
       emitIndent(Indent);
       OS << "do {\n";
       if (After != Pad)
@@ -863,6 +933,16 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     Index = After - 1;
     return true;
   }
+  // If the copies print nothing, the pad already prints next.
+  if (Group && std::all_of(Body.begin() + Index + 1, Body.begin() + Pad,
+                           [&](const HighStmt &U) {
+                             return U.Kind == StmtKind::Assign && U.IsPhiCopy &&
+                                    (stmtHiddenFromC(U) ||
+                                     stmtSuppressedAsDead(U));
+                           })) {
+    writeStmt(S, Indent, Landing);
+    return true;
+  }
   ItaniumExit Exit{Body, Index + 1, Pad,
                    Calls.size() > 1 ? ItaniumExit::OnFailure
                                     : ItaniumExit::Neither};
@@ -882,8 +962,15 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   if (!ItaniumInvokesPrinted.insert(&Stmt).second)
     refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
            " prints twice");
-  emitIndent(Indent);
-  OS << "{\n";
+  // A conditional arm holding only this bridge already gives the
+  // argument record and exception pair exactly their own scope.
+  const bool Braced = Invoke.NormalExit && Invoke.NormalExit->InOwnArm;
+  if (Braced)
+    --Indent;
+  else {
+    emitIndent(Indent);
+    OS << "{\n";
+  }
   emitIndent(Indent + 1);
   OS << "struct " << Invoke.Thunk << " neverd_eh_call = {";
   // Each operand converts to its field as an argument converts to its
@@ -1033,8 +1120,10 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     emitIndent(Indent + 1);
     OS << "}\n";
   }
-  emitIndent(Indent);
-  OS << "}\n";
+  if (!Braced) {
+    emitIndent(Indent);
+    OS << "}\n";
+  }
   return true;
 }
 
