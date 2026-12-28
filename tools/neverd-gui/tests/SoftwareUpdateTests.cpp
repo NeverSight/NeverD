@@ -311,6 +311,8 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   QVERIFY(!notes->geometry().intersects(status->geometry()));
   const QRect before = copy->geometry();
   const QRect adjacent = later->geometry();
+  const auto minimum = copy->minimumSize();
+  const auto maximum = copy->maximumSize();
   copy->click();
   QCoreApplication::processEvents();
   QCOMPARE(copy->text(), dialog.tr("Copied"));
@@ -321,6 +323,20 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   QVERIFY(dialog.findChild<QLabel *>("updateStatus")
               ->text()
               .contains(QStringLiteral("neverd.deb")));
+
+  // Exercise a taller size hint during feedback even on platforms where
+  // both captions happen to have the same font metrics.
+  copy->click();
+  const auto iconSize = copy->iconSize();
+  copy->setIconSize(QSize(iconSize.width(), before.height() + 1));
+  QCoreApplication::processEvents();
+  QCOMPARE(copy->geometry(), before);
+  QCOMPARE(later->geometry(), adjacent);
+  copy->setIconSize(iconSize);
+  QTRY_COMPARE(copy->text(), dialog.tr("Copy Install Command"));
+  QCOMPARE(copy->minimumSize(), minimum);
+  QCOMPARE(copy->maximumSize(), maximum);
+  QTRY_COMPARE(copy->geometry(), before);
 
   // Styles can give the primary and ordinary buttons opposite height parity.
   const int even = (qMax(primary->height(), later->height()) + 1) & ~1;
