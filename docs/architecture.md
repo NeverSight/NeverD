@@ -26905,10 +26905,13 @@ original axes before reading any alternate spelling, so extra inputs
 from a correction never change the source's table. Every rebuilt word
 is checked independently.
 
-If two products land on the same exponent, the pass adds
-their coefficients at the original width. It never overwrites a term.
-If the column proof does not fit, the pass can still factor a repeated
-operand out of two products without assuming anything about their masks.
+The pass can read two overlapping rows of degree `d` (up to `2*(d+1)`
+products). It still solves at most `d+1` exponents. When two products
+land on the same exponent, only their coefficients are added at the
+original width. A zero sum clears that exponent without discarding
+any signed correction. A later product may fill it again. If the proof
+does not fit, an endpoint scan can instead factor up to two disjoint
+pairs with `d-1` identical factors. This assumes no mask equivalence.
 
 An unmatched factor `Z` can take the place of `P` only with an exact
 correction. For a common multiplier `K`, the remainder is `K*(Z-P)` or,
@@ -26918,6 +26921,12 @@ differing assignment can be written as an AND of signed inputs. Otherwise
 the pass can retain an explicit subtraction. A shared correction keeps
 both multipliers, including their signs. The pass can also open one
 independent power row inside a residual product, not a chain of them.
+
+A coefficient equal to just the highest bit observes only parity.
+At that scale even a squared discrepancy contributes `Z XOR P` at bit
+zero. The remaining factors still gate the discrepancy: both disjoint
+axes together make it vanish, and a single surviving axis can leave
+a live correction. No other coefficient gets this shortcut.
 
 For four to six inputs the pass can shorten a surviving word by splitting
 its truth table down to three-input recipes. It skips unused branches,

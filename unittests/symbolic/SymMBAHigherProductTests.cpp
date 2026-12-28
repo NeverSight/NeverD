@@ -2203,6 +2203,138 @@ TEST(SymMBAHigherProduct, LeavesRoomForTheFirstPair) {
   expectBooleanColumns(C, E, Out);
 }
 
+TEST(SymMBAHigherProduct, CombinesTwoCompleteRowsBeforeCountingColumns) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W),
+       U = C.mkVar("u", W);
+  auto M = C.mkVar("m", W), T = C.mkVar("t", W);
+  auto S = C.mkXor({X, Y, Z, U, C.mkAnd(X, Y), C.mkAnd(Z, U)});
+  auto E = C.mkXor(C.mkOr(X, Y), C.mkOr(Z, U));
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  // Two different words agree with S only under their own masks.
+  auto L = C.mkAnd(C.mkXor(E, C.mkAnd(T, C.mkNot(M))), M);
+  auto R = C.mkAnd(C.mkXor(E, C.mkAnd(C.mkNot(T), M)), C.mkNot(M));
+  ASSERT_NE(A, L);
+  ASSERT_NE(B, R);
+  auto Product = [&](int Weight, SymRef P, SymRef Q, unsigned I) {
+    llvm::SmallVector<SymRef, 9> Parts{C.mkConst(llvm::APInt(W, Weight, true))};
+    Parts.append(8 - I, P);
+    Parts.append(I, Q);
+    return C.mkMul(Parts);
+  };
+  // Test a complete row, no remaining columns, and a single
+  // interior column with an implicit unit. All have 18 products.
+  for (unsigned Case : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Case);
+    llvm::SmallVector<SymRef, 18> Terms;
+    for (int I = 0, K = 1; I <= 8; ++I) {
+      Terms.push_back(
+          Product(Case == 0 ? 2 * K : K + (Case == 2 && I == 4), A, B, I));
+      Terms.push_back(Product(-K, L, R, I));
+      K = K * (8 - I) / (I + 1);
+    }
+    auto Input = C.mkAdd(Terms);
+    ASSERT_EQ(C.numOperands(Input), 18u);
+    auto Ref = Case == 0   ? Product(1, S, S, 0)
+               : Case == 1 ? C.mkZero(W)
+                           : Product(1, A, B, 4);
+    EXPECT_EQ(foldPowerRow(C, Input, 1), Input);
+    auto Short = foldPowerRow(C, Input, 128);
+    // The endpoint scan can group two disjoint pairs without
+    // assuming that the two spellings agree.
+    EXPECT_LE(C.numOperands(Short), 16u);
+    EXPECT_LT(C.readabilityCost(Short), C.readabilityCost(Input));
+    auto Out = foldPowerRow(C, Input, 512);
+    EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Ref));
+    expectBooleanColumns(C, Input, Out);
+    std::mt19937_64 Gen(3301);
+    for (unsigned I = 0; I < 16; ++I) {
+      std::array<llvm::APInt, 6> V;
+      for (auto &Word : V)
+        Word = llvm::APInt(W, Gen()).rotl(I);
+      EXPECT_EQ(C.eval(Input, V), C.eval(Ref, V));
+      EXPECT_EQ(C.eval(Out, V), C.eval(Ref, V));
+      EXPECT_EQ(C.eval(Short, V), C.eval(Ref, V));
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, PreservesTheErrorWhenAnEndpointIsRefilled) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), M = C.mkVar("m", W),
+       T = C.mkVar("t", W);
+  auto S = C.mkXor({X, Y, C.mkAnd(X, Y)});
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  auto L = C.mkAnd(C.mkOr(X, Y), M), R = C.mkAnd(C.mkOr(X, Y), C.mkNot(M));
+  auto Lost = C.mkAnd({X, C.mkNot(Y), M, T});
+  auto Z = C.mkAnd(C.mkXor(S, C.mkAnd({X, C.mkNot(Y), T})), M);
+  auto Base = C.mkMul({S, S, S, S});
+  for (unsigned Shift : {1u, 2u}) {
+    SCOPED_TRACE(Shift);
+    auto Scale = llvm::APInt::getOneBitSet(W, W - Shift);
+    auto K = C.mkConst(Scale);
+    // Split the centre between two spellings, and split the
+    // endpoint into an exact alias plus K*(Z-A)*A^3.
+    auto Input = C.mkAdd(
+        {C.mkMul({K, Z, A, A, A}), C.mkMul({C.mkConst(-Scale), A, A, A, A}),
+         C.mkMul({L, A, A, A}), C.mkMul({C.mkConst(W, 4), A, A, A, B}),
+         C.mkMul({L, A, B, B}), C.mkMul({C.mkConst(W, 5), A, A, B, R}),
+         C.mkMul({C.mkConst(W, 4), A, B, B, B}), C.mkMul({B, B, B, B})});
+    ASSERT_EQ(C.numOperands(Input), 8u);
+    auto Correction = Shift == 1 ? C.mkMul(K, Lost)
+                                 : C.mkMul({C.mkConst(-Scale), Lost, A, A, A});
+    auto Ref = C.mkAdd(Base, Correction);
+    auto Out = foldPowerRow(C, Input, 1024);
+    EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Ref));
+    expectBooleanColumns(C, Input, Out);
+    for (unsigned I = 0; I < 16; ++I)
+      for (unsigned Mask : {0u, 1u, 3u, 7u}) {
+        std::array<llvm::APInt, 4> V{llvm::APInt(W, I), llvm::APInt(W, 0),
+                                     llvm::APInt(W, Mask), llvm::APInt(W, 1)};
+        EXPECT_EQ(C.eval(Out, V), C.eval(Input, V));
+        EXPECT_EQ(C.eval(Ref, V), C.eval(Input, V));
+      }
+  }
+}
+
+TEST(SymMBAHigherProduct, KeepsTheAffordablePairWhileNominatingOtherAxes) {
+  SymContext C;
+  auto X = C.mkVar("x", 32), Y = C.mkVar("y", 32), M = C.mkVar("m", 32);
+  auto S = C.mkXor({X, Y, C.mkAnd(X, Y)}), T = C.mkOr(X, Y);
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  auto L = C.mkAnd(T, M), R = C.mkAnd(T, C.mkNot(M));
+  // The first two pure powers need not nominate complementary halves.
+  auto Input = C.mkAdd({C.mkMul({A, A, A, A}), C.mkMul({L, L, L, L}),
+                        C.mkMul({B, B, B, B}), C.mkMul({R, R, R, R}),
+                        C.mkMul({A, A, A, B}), C.mkMul({L, L, L, R}),
+                        C.mkMul({A, A, B, B}), C.mkMul({L, L, R, R}),
+                        C.mkMul({A, B, B, B}), C.mkMul({L, R, R, R})});
+  ASSERT_EQ(C.numOperands(Input), 10u);
+  // Fifty reads for a full scan plus twenty-five to factor a pair.
+  for (unsigned Limit : {74u, 75u, 76u}) {
+    SCOPED_TRACE(Limit);
+    auto Out = foldPowerRow(C, Input, Limit);
+    EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Input));
+    std::array<llvm::APInt, 3> Args{llvm::APInt(32, 7), llvm::APInt(32, 11),
+                                    llvm::APInt(32, 5)};
+    EXPECT_EQ(C.eval(Out, Args), C.eval(Input, Args));
+  }
+  // Even a miss has to pay for examining the ends of the runs.
+  llvm::SmallVector<SymRef, 6> Separate;
+  for (unsigned I = 0; I < 6; ++I) {
+    auto F = C.mkAnd(C.mkVar("v" + std::to_string(I), 32), M);
+    Separate.push_back(C.mkMul({F, F, F, F}));
+  }
+  auto Miss = C.mkAdd(Separate);
+  auto Status = detail::ProductFold::Partial;
+  detail::WorkBudget Work(45);
+  EXPECT_EQ(detail::foldPartitionPowers(C, Miss, {}, Work, Status), Miss);
+  EXPECT_GE(Work.used(), 24u);
+  EXPECT_LE(Work.used(), 45u);
+}
+
 TEST(SymMBAHigherProduct, KeepsPendingWindowsInTheDeepWalk) {
   constexpr unsigned W = 65;
   SymContext C;
