@@ -22,6 +22,16 @@
 /// domain is bounded by its last reaching value.  A path that leaves the byte
 /// unbounded, or a single-level table over the same domain, stays unresolved.
 ///
+/// The joined value may also be checked twice, first for a case far above, as
+/// where a loop puts a character together:
+///
+///   movzx eax, byte ptr [rcx]; test dl, dl; je checks
+///   loop: shl eax, 6; add eax, dword ptr [rcx]; dec dl; jne loop
+///   checks: cmp eax, 2028h; ja default; je special; cmp eax, 20h; ja default
+///
+/// The value below the second check then comes over the two sides of the first,
+/// which are the loop's value under two constraints.
+///
 //===----------------------------------------------------------------------===//
 
 #include "gtest/gtest.h"
@@ -48,6 +58,7 @@ constexpr unsigned IndexEntries = 33;
 enum class Shape {
   JoinedTwoLevel,    // both paths bound the byte
   ProbedFrame,       // past a page probe; the default jumps on
+  CheckedTwice,      // two checks after a loop
   UnboundedPath,     // path B jumps to the dispatch with any byte
   JoinedSingleLevel, // the same domain indexes the address table directly
 };
@@ -120,22 +131,39 @@ Fixture makeFixture(Shape S) {
   W.put({0x84, 0xd2, 0x74, 0x00}); // test dl, dl; je path B
   const size_t ToPathB = W.Code.size() - 1;
   std::vector<size_t> ToDefault;
-  // Path A: a value in 1..15.
-  W.put({0x24, 0x0f, 0x84, 0xc0}); // and al, 0Fh; test al, al
-  W.put({0x0f, 0x84});             // je default
-  ToDefault.push_back(W.u32(0));
-  W.put({0x3c, 0x20, 0x0f, 0x87}); // cmp al, 20h; ja default
-  ToDefault.push_back(W.u32(0));
-  W.put({0xeb, 0x00}); // jmp dispatch
-  const size_t AToDispatch = W.Code.size() - 1;
-  // Path B: exactly 20h, or any byte.
-  W.rel8(ToPathB, W.Code.size());
-  if (S != Shape::UnboundedPath) {
-    W.put({0x24, 0x3f, 0x3c, 0x20, 0x0f, 0x85}); // and al, 3Fh; cmp al, 20h
-    ToDefault.push_back(W.u32(0));               // jne default
+  if (S == Shape::CheckedTwice) {
+    const size_t Loop = W.Code.size();
+    W.put({0xc1, 0xe0, 0x06});       // shl eax, 6
+    W.put({0x03, 0x01});             // add eax, dword ptr [rcx]
+    W.put({0xfe, 0xca, 0x75, 0x00}); // dec dl; jne loop
+    W.rel8(W.Code.size() - 1, Loop);
+    W.rel8(ToPathB, W.Code.size());
+    W.put({0x3d}); // cmp eax, 2028h; ja default; je special
+    W.u32(0x2028);
+    W.put({0x0f, 0x87});
+    ToDefault.push_back(W.u32(0));
+    W.put({0x0f, 0x84});
+    ToDefault.push_back(W.u32(0));
+    W.put({0x83, 0xf8, 0x20, 0x0f, 0x87}); // cmp eax, 20h; ja default
+    ToDefault.push_back(W.u32(0));
+  } else {
+    // Path A: a value in 1..15.
+    W.put({0x24, 0x0f, 0x84, 0xc0}); // and al, 0Fh; test al, al
+    W.put({0x0f, 0x84});             // je default
+    ToDefault.push_back(W.u32(0));
+    W.put({0x3c, 0x20, 0x0f, 0x87}); // cmp al, 20h; ja default
+    ToDefault.push_back(W.u32(0));
+    W.put({0xeb, 0x00}); // jmp dispatch
+    const size_t AToDispatch = W.Code.size() - 1;
+    // Path B: exactly 20h, or any byte.
+    W.rel8(ToPathB, W.Code.size());
+    if (S != Shape::UnboundedPath) {
+      W.put({0x24, 0x3f, 0x3c, 0x20, 0x0f, 0x85}); // and al, 3Fh; cmp al, 20h
+      ToDefault.push_back(W.u32(0));               // jne default
+    }
+    W.rel8(AToDispatch, W.Code.size());
+    W.put({0x0f, 0xb6, 0xc0}); // movzx eax, al
   }
-  W.rel8(AToDispatch, W.Code.size());
-  W.put({0x0f, 0xb6, 0xc0}); // movzx eax, al
   size_t IndexRVA = 0;
   if (S != Shape::JoinedSingleLevel) {
     W.put({0x41, 0x0f, 0xb6, 0x84, 0x02}); // movzx eax, [r10+rax+index]
@@ -233,7 +261,8 @@ LowFunc recover(const Fixture &F) {
 }
 
 TEST(COFFJoinedTwoLevel, SeparatelyGuardedIndexBoundsByItsLastValue) {
-  for (const Shape S : {Shape::JoinedTwoLevel, Shape::ProbedFrame}) {
+  for (const Shape S :
+       {Shape::JoinedTwoLevel, Shape::ProbedFrame, Shape::CheckedTwice}) {
     SCOPED_TRACE(static_cast<int>(S));
     const Fixture F = makeFixture(S);
     const LowFunc Low = recover(F);

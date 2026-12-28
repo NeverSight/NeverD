@@ -1512,11 +1512,11 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
       ResolverValue Extended = Self(Self, Node->Input, Depth + 1);
       if (!Extended)
         return {};
-      // Equality and inequality survive either injective extension. Unsigned
-      // ordering only survives zero extension; sign extension can reorder the
-      // high half.
-      if (Signed && Node->ConstraintKind != ResolverConstraintKind::Equal &&
-          Node->ConstraintKind != ResolverConstraintKind::NotEqual)
+      // Every comparison survives either extension of both its sides. A sign
+      // extension maps the low half of the range to itself and the high half
+      // to the top of the wider one, so it keeps the unsigned order as well.
+      // A value past 64 bits has no constraint of its own.
+      if (Size > sizeof(uint64_t))
         return remember(Node, std::move(Extended));
       uint64_t ExtendedConstant =
           Node->Constant & resolverWidthMask(Node->Size);
@@ -6578,11 +6578,16 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       return sameResolverValueForEdge(A, B->Input, Depth + 1);
     // Predicate reconstruction omits earlier edge filters, so it can fold
     // a join to a live-in while the use retains differently constrained
-    // arms. Match only if every arm still carries that exact live-in. Keep
-    // the original merge (and all its path constraints) for the proof.
-    if (A && B && A->K == ResolverValueExpr::Kind::Root &&
-        A->Root.starts_with("L:") && B->K == ResolverValueExpr::Kind::Merge &&
-        A->Size == B->Size && !B->Inputs.empty())
+    // arms. An unnamed merge is the union of what the two sides of one check
+    // leave of the checked value, whatever that value is. Match only if every
+    // arm still carries the exact value. Keep the original merge (and all its
+    // path constraints) for the proof.
+    if (A && B && B->K == ResolverValueExpr::Kind::Merge &&
+        A->Size == B->Size && !B->Inputs.empty() &&
+        (B->Root.empty()
+             ? A->K != ResolverValueExpr::Kind::Merge || !A->Root.empty()
+             : A->K == ResolverValueExpr::Kind::Root &&
+                   A->Root.starts_with("L:")))
       return std::all_of(B->Inputs.begin(), B->Inputs.end(),
                          [&](const ResolverValue &Arm) {
                            return sameResolverValueForEdge(A, Arm, Depth + 1);
