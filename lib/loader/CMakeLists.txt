@@ -71,6 +71,7 @@ add_neverd_component_library(NeverDLoader
   PSX/PSXLoader.cpp
   RPX/RPXLoader.cpp
   RPX/RPXModule.cpp
+  Vita/VitaModule.cpp
   Archive/StaticLibrary.cpp
   Archive/StaticLibraryLoader.cpp
   ESP/ESPAppImage.cpp

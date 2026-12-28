@@ -81,6 +81,7 @@ add_neverd_unittest(NeverDXBEModuleTests
   PSXDiscTests.cpp
   PSXExecutableTests.cpp
   RPXModuleTests.cpp
+  VitaModuleTests.cpp
   ELFSectionTableTests.cpp
   ESPAppImageTests.cpp
   StaticLibraryTests.cpp

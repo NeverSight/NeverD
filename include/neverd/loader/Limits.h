@@ -343,6 +343,13 @@ inline constexpr uint64_t kMaxRPXModuleBytes = uint64_t(1) << 30;
 /// past it is a lie, whatever the stream holds.
 inline constexpr uint64_t kMaxDeflateExpansion = 1032;
 
+// lib/loader/Vita/VitaModule.cpp
+/// What reading a PlayStation Vita module may take: its segments as they
+/// expand, with the records and names read from them; and what its segments
+/// may take in memory together. The console has 512 MiB beside those of its
+/// graphics.
+inline constexpr uint64_t kMaxVitaModuleBytes = uint64_t(512) << 20;
+
 // lib/loader/XBE/XboxDisc.cpp
 /// The largest default.xbe read from an Xbox disc: the console has 64 MiB
 /// of RAM.
