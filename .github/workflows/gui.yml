@@ -387,6 +387,7 @@ jobs:
           limit = 4 * 1024 * 1024
           files = {
               "units.txt": "ci-diagnostics/units.txt",
+              "update.txt": "ci-diagnostics/update.txt",
               "controller.txt": "ci-diagnostics/controller.txt",
               "controller.xml": "ci-diagnostics/controller.xml",
               "harness-appearance.txt": "HarnessAppearance-qtest.txt",

@@ -627,6 +627,13 @@ find() { return 0; }
         self.assertIn("-s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py", gui)
         self.assertNotIn("test_startup_bench", WORKFLOW.read_text(encoding="utf-8"))
 
+    def test_desktop_retains_update_dialog_failures_without_console_output(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        cmake = (ROOT / "tools/neverd-gui/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn('"${_neverd_gui_ci_log_dir}/update.txt,txt"', cmake)
+        self.assertIn('neverd-gui-update-tests ${_neverd_update_test_log_args}', cmake)
+        self.assertIn('"update.txt": "ci-diagnostics/update.txt"', gui)
+
     def test_native_desktop_input_precedes_offscreen_contracts(self):
         # A macOS permission sheet from a Python test can intercept real
         # pointer events even when the next process owns the active window.

@@ -273,9 +273,10 @@ if(BUILD_TESTING)
       ENVIRONMENT "NEVERD_TEST_GUI_WORKBENCH=$<TARGET_FILE:neverd-gui>;NEVERD_TEST_GUI_HARNESS=$<TARGET_FILE:neverd-harness-gui>;NEVERD_TEST_HARNESS_CLI=$<TARGET_FILE:neverd-harness>")
   endif()
   option(NEVERD_GUI_CI_DIAGNOSTICS
-    "Write file diagnostics for GitHub Actions GUI unit and controller test runners" OFF)
+    "Write file diagnostics for GitHub Actions GUI test runners" OFF)
   set(_neverd_controller_test_log_args)
   set(_neverd_units_test_log_args)
+  set(_neverd_update_test_log_args)
   if(NEVERD_GUI_CI_DIAGNOSTICS)
     if(NOT "$ENV{CI}" STREQUAL "true" OR
        NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
@@ -290,6 +291,10 @@ if(BUILD_TESTING)
     # A crash loses what a pipe buffered; the file keeps each line.
     set(_neverd_units_test_log_args
       -o "${_neverd_gui_ci_log_dir}/units.txt,txt"
+      -o "-,txt")
+    # A Windows QtTest failure can reach CTest with an empty console log.
+    set(_neverd_update_test_log_args
+      -o "${_neverd_gui_ci_log_dir}/update.txt,txt"
       -o "-,txt")
   endif()
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
@@ -395,7 +400,8 @@ if(BUILD_TESTING)
     tests/SoftwareUpdateTests.h)
   target_link_libraries(neverd-gui-update-tests PRIVATE neverd_gui_app Qt6::Test Qt6::Network)
   set_target_properties(neverd-gui-update-tests PROPERTIES WIN32_EXECUTABLE FALSE)
-  add_test(NAME NeverDGuiUpdate COMMAND neverd-gui-update-tests)
+  add_test(NAME NeverDGuiUpdate
+    COMMAND neverd-gui-update-tests ${_neverd_update_test_log_args})
   set_tests_properties(NeverDGuiUpdate PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
