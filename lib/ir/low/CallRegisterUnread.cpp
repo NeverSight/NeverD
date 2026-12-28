@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Bounded input-observation proofs independent of inferred source arguments.
+/// Bounded input-observation proofs independent of inferred source arguments:
+/// of the registers a function is entered with, and of its stack arguments.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -19,24 +20,69 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
 namespace neverd {
 namespace {
 
+/// Every bit of CallRegisterSummaries::Unread, which this proof follows: each
+/// general register, and of each vector register the first two four-byte
+/// lanes, whose second ones have the bits after all families'.
+constexpr GPRFamilyMask AllInputs = ~GPRFamilyMask{0};
 constexpr GPRFamilyMask AllGPRs =
     (GPRFamilyMask{1} << kX64VectorFamilyBase) - 1;
+constexpr GPRFamilyMask AllVectors = AllInputs & ~AllGPRs;
+static_assert(kX64VectorFamilyBase + 2 * kX64VectorArgumentFamilies == 32);
 
-GPRFamilyMask readFamilies(const GPRReadWidths &Widths) {
+/// The input bits of the registers whose first bytes \p Widths counts: those
+/// with any such byte, or, with \p Whole, those it has all bytes of.
+GPRFamilyMask inputsOf(const GPRReadWidths &Widths, bool Whole = false) {
   GPRFamilyMask Result = 0;
   for (unsigned I = 0; I < kX64VectorFamilyBase; ++I)
-    if (Widths[I])
+    if (Widths[I] >= (Whole ? sizeof(uint64_t) : 1))
       Result |= GPRFamilyMask{1} << I;
+  for (unsigned K = 0; K < kX64VectorArgumentFamilies; ++K) {
+    const uint8_t Bytes = Widths[kX64VectorFamilyBase + K];
+    const GPRFamilyMask Lane = GPRFamilyMask{1} << (kX64VectorFamilyBase + K);
+    if (Bytes >= (Whole ? sizeof(float) : 1))
+      Result |= Lane;
+    if (Bytes >= (Whole ? sizeof(double) : sizeof(float) + 1))
+      Result |= Lane << kX64VectorArgumentFamilies;
+  }
   return Result;
+}
+
+/// The input bits of the families in \p Families.
+constexpr GPRFamilyMask inputsOf(GPRFamilyMask Families) {
+  return Families |
+         (Families >> kX64VectorFamilyBase << (kX64VectorFamilyBase +
+                                               kX64VectorArgumentFamilies));
+}
+
+/// The inputs \p Step reads.  How wide a vector register's copy or bitwise
+/// result is used does not matter here.
+GPRFamilyMask readInputs(const RegisterStep &Step) {
+  GPRFamilyMask Families = 0;
+  if (Step.VectorCopy)
+    Families |= GPRFamilyMask{1} << Step.VectorCopy->second;
+  if (Step.Bitwise)
+    Families |= GPRFamilyMask{1} << Step.Bitwise->Left |
+                GPRFamilyMask{1} << Step.Bitwise->Right;
+  return inputsOf(Step.Reads) | inputsOf(Families);
+}
+
+/// The inputs \p Step overwrites whole.
+GPRFamilyMask writtenInputs(const RegisterStep &Step) {
+  return inputsOf(Step.Kills) | inputsOf(Step.LowWrites, /*Whole=*/true);
 }
 
 struct CallerInputs {
@@ -77,9 +123,9 @@ GPRFamilyMask entryKills(const LocalRegisterEffect &Effect, size_t &Budget) {
         Step.FixedArguments || Step.FixedTailCall || Step.TailCallee ||
         Step.Exits)
       break;
-    Result |= Step.Kills;
+    Result |= writtenInputs(Step);
   }
-  return Result & AllGPRs;
+  return Result;
 }
 
 // Track the original entry bits that can still reach each observation.
@@ -91,9 +137,12 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
                          std::vector<Observation> &Nodes, size_t &Budget) {
   auto &Local = Nodes[Caller];
   if (opaqueEntry(Effect)) {
-    Local.Reads = AllGPRs;
+    Local.Reads = AllInputs;
     return true;
   }
+  // The spills of a variadic prologue are no reads of its steps.
+  if (Effect.SavesVectorArguments)
+    Local.Reads = AllVectors;
   if (!charge(Budget, Effect.Blocks.size()))
     return false;
   for (const auto &Block : Effect.Blocks) {
@@ -101,7 +150,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
       return false;
     for (size_t S : Block.Succs)
       if (S >= Effect.Blocks.size()) {
-        Local.Reads = AllGPRs;
+        Local.Reads = AllInputs;
         return true;
       }
   }
@@ -110,7 +159,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
     GPRFamilyMask Reached = 0, Pending = 0;
   };
   std::vector<BlockInputs> Inputs(Effect.Blocks.size());
-  Inputs.front() = {AllGPRs, AllGPRs};
+  Inputs.front() = {AllInputs, AllInputs};
   std::deque<size_t> Work{0};
   llvm::SmallDenseMap<size_t, GPRFamilyMask, 8> Calls;
   while (!Work.empty()) {
@@ -125,7 +174,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
         break;
       if (!charge(Budget))
         return false;
-      Local.Reads |= readFamilies(Step.Reads) & Live;
+      Local.Reads |= readInputs(Step) & Live;
       // An argument register in a frame slot some other routine may read
       // (RegisterStep::SlotRead) is read for this proof.
       if (Step.SlotRead >= 0)
@@ -146,7 +195,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
           Live &= ~Nodes[Target->second].EntryKills;
         }
       } else {
-        Live &= ~Step.Kills;
+        Live &= ~writtenInputs(Step);
       }
       if (Step.Exits || Step.TailCallee)
         Live = 0;
@@ -172,10 +221,11 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
   return true;
 }
 
-std::map<va_t, GPRFamilyMask>
-proveUnreadInputs(const LocalRegisterEffectRefs &Funcs,
-                  GPRFamilyMask Candidates, GPRFamilyMask ReturnRegisters,
-                  size_t Budget) {
+/// \p ReturnRegisters gives the inputs whose registers' values at the return
+/// of the function at an entry its callers may observe.
+std::map<va_t, GPRFamilyMask> proveUnreadInputs(
+    const LocalRegisterEffectRefs &Funcs, GPRFamilyMask Candidates,
+    llvm::function_ref<GPRFamilyMask(va_t)> ReturnRegisters, size_t Budget) {
   if (!charge(Budget, Funcs.size()))
     return {};
   llvm::DenseMap<va_t, size_t> Indices;
@@ -226,8 +276,9 @@ proveUnreadInputs(const LocalRegisterEffectRefs &Funcs,
     const auto &Proof = Nodes[I++];
     // Return transport is not represented as an observation. Admit those
     // families only when the complete entry prefix destroys their entry bits.
-    if (const auto Mask =
-            Candidates & ~(ReturnRegisters & ~Proof.EntryKills) & ~Proof.Reads)
+    if (const auto Mask = Candidates &
+                          ~(ReturnRegisters(Entry) & ~Proof.EntryKills) &
+                          ~Proof.Reads)
       Unread.emplace_hint(Unread.end(), Entry, Mask);
   }
   return Unread;
@@ -535,18 +586,23 @@ GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
   Effect.Unknown = false;
   // The caller has established there is no implicit result. All calls
   // outside this body conservatively observe every surviving argument.
-  const auto Proof = proveUnreadInputs({{Body.Entry, &Effect}}, 0xff, 0,
-                                       limits::ir::kCallRegisterUnreadWork);
+  const auto Proof = proveUnreadInputs(
+      {{Body.Entry, &Effect}}, 0xff, [](va_t) { return GPRFamilyMask{0}; },
+      limits::ir::kCallRegisterUnreadWork);
   return Proof.empty() ? 0 : Proof.begin()->second;
 }
 
 std::map<va_t, GPRFamilyMask>
-proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
+proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs,
+                         const std::map<va_t, StatedCallRegisters> &Stated) {
   // The register-flow body deliberately omits implicit return transport and
   // ordinary SP accesses. Never publish their absence as an observation proof.
   const auto &TRI = getTargetRegInfo(Arch::X64);
-  GPRFamilyMask Candidates = AllGPRs;
-  GPRFamilyMask ReturnRegisters = 0;
+  GPRFamilyMask Candidates = AllInputs;
+  // A result of vectors takes up to four registers (`__vectorcall`).
+  constexpr unsigned VectorResults = 4;
+  GPRFamilyMask ReturnRegisters =
+      inputsOf(vectorArgumentFamilies(VectorResults));
   for (unsigned Family = 0; Family < kX64VectorFamilyBase; ++Family) {
     const uint64_t Register = Family * sizeof(uint64_t);
     if (TRI.isStackPointer(Register) || TRI.isReturnControlReg(Register))
@@ -555,8 +611,14 @@ proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
              llvm::is_contained(TRI.IntReturnRegs, Register))
       ReturnRegisters |= GPRFamilyMask{1} << Family;
   }
-  return proveUnreadInputs(Funcs, Candidates, ReturnRegisters,
-                           limits::ir::kCallRegisterUnreadWork);
+  return proveUnreadInputs(
+      Funcs, Candidates,
+      [&](va_t Entry) {
+        const auto Known = Stated.find(Entry);
+        return Known == Stated.end() ? ReturnRegisters
+                                     : inputsOf(Known->second.Results);
+      },
+      limits::ir::kCallRegisterUnreadWork);
 }
 
 std::map<va_t, GPRFamilyMask>
@@ -620,7 +682,42 @@ armUnreadTailArguments(llvm::ArrayRef<LowFunc> Functions,
     if (TRI.isReturnReg(Reg))
       Returns |= GPRFamilyMask{1} << K;
   }
-  return proveUnreadInputs(Refs, Candidates, Returns, Budget);
+  return proveUnreadInputs(
+      Refs, Candidates, [&](va_t) { return Returns; }, Budget);
+}
+
+StackWordMask stackArgumentWords(const IntegerArgumentLayout &Layout,
+                                 int64_t First, int64_t Last) {
+  if (Last < Layout.EntryStackBase || Last < First || !Layout.SlotBytes)
+    return 0;
+  constexpr int64_t LastBit = std::numeric_limits<StackWordMask>::digits - 1;
+  const auto BitOf = [&](int64_t Offset) {
+    return static_cast<unsigned>(
+        std::min((Offset - Layout.EntryStackBase) / Layout.SlotBytes, LastBit));
+  };
+  return llvm::maskTrailingOnes<StackWordMask>(BitOf(Last) + 1) &
+         llvm::maskTrailingZeros<StackWordMask>(
+             BitOf(std::max(First, Layout.EntryStackBase)));
+}
+
+StackWordMask
+unreadStackWords(const LocalRegisterEffectRefs &Funcs, va_t Entry,
+                 llvm::function_ref<StackWordMask(va_t)> HandlerReads) {
+  StackWordMask Read = 0;
+  std::set<va_t> Seen{Entry};
+  llvm::SmallVector<va_t, 4> Work{Entry};
+  while (!Work.empty()) {
+    const va_t Function = Work.pop_back_val();
+    const auto Found = Funcs.find(Function);
+    if (Found == Funcs.end() || Found->second->UnknownStackReads)
+      return 0;
+    Read |= Found->second->StackWordsRead | HandlerReads(Function);
+    // A tail call at the entry stack pointer hands its target these words.
+    for (va_t Callee : Found->second->StackTailCallees)
+      if (Seen.insert(Callee).second)
+        Work.push_back(Callee);
+  }
+  return ~Read;
 }
 
 } // namespace neverd

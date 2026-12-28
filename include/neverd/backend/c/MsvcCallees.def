@@ -24,6 +24,9 @@
 //   CtorDrop drop trailing unknown-only operands; keep at least MAX_ARGS
 //   Keep     print every recovered operand (`Format` / `Concatenate`)
 //
+// A constructor and an assignment return the object they are called on,
+// though C++ declares the constructor without a result.
+//
 // RETURN_KIND / CLASS_STEM drive the synthetic prototype when TPI has no
 // usable FunctionSym. CLASS_STEM FromMatch peels "_" MATCH; CStringT is
 // the default ATL/MFC string class for exact method names.
@@ -37,8 +40,9 @@
 
 MSVC_CALLEE(Dtor, "dtor", MsvcDestructorDecoration, SuffixOrDtorAlias, Fixed, 1,
             Void, FromMatch, 1)
-MSVC_CALLEE(Ctor, "ctor", '0', Suffix, CtorDrop, 1, Void, FromMatch, 1)
-MSVC_CALLEE(Assign, "assign", '4', Suffix, Fixed, 2, Void, FromMatch, 1)
+MSVC_CALLEE(Ctor, "ctor", MsvcConstructorDecoration, Suffix, CtorDrop, 1,
+            VoidPtr, FromMatch, 1)
+MSVC_CALLEE(Assign, "assign", '4', Suffix, Fixed, 2, VoidPtr, FromMatch, 1)
 
 #define MSVC_ATL_CALLEE MSVC_CALLEE
 #include "neverd/backend/c/MsvcAtlCallees.def"

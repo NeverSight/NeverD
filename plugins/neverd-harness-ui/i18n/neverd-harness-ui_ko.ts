@@ -1239,4 +1239,68 @@
         <translation>미리 보기에서 찾기</translation>
     </message>
 </context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>이미지 추가…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>이미지 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>메시지당 이미지를 최대 %1개까지 첨부할 수 있습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>다시 첨부</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>맞춤</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>이미지 제거</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>사용 불가</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>이미지 보기</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>로컬 PNG, JPEG, WebP, GIF 또는 BMP 이미지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>스크린샷</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>이미지를 읽을 수 없거나 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>이미지를 인코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>지원되지 않거나 움직이거나 너무 큰 이미지: %1</translation>
+    </message>
+</context>
 </TS>

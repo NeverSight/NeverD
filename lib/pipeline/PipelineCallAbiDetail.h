@@ -479,11 +479,14 @@ void refineSourcePointerParameters(const BinaryImage &Image,
 /// width, its hidden indirect-result pointer, and whether it is variadic or
 /// consumes a va_list.  A forwarder's signature grows from its callee's to a
 /// fixed point first, so the order of the functions does not matter.  Reads
-/// the types the functions have already been given (inferMedTypes).
+/// the types the functions have already been given (inferMedTypes).  Where
+/// \p SourceParameterReads holds, a callee known to return one of its
+/// arguments, as \p Dbg may state, gives its callers that argument's value.
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations = false,
-                          bool SourceParameterReads = false);
+                          bool SourceParameterReads = false,
+                          const DebugContext *Dbg = nullptr);
 
 /// The bodies of the callees a run of some functions leaves out, read for
 /// their signatures as recoverModuleCallAbi reads them

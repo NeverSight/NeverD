@@ -37,6 +37,9 @@ struct ModelTurn {
   bool TimedOutBeforeHeaders = false;
   bool OutputLimited = false;
   bool ContextExceeded = false;
+  // A Chat endpoint explicitly rejected the output limit *name* before
+  // generation. This is not a transient error or a request to raise the cap.
+  QString AlternateChatField;
   bool Rejected = false;
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.

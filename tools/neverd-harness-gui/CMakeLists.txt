@@ -33,12 +33,13 @@ set(harness_editor_sources "${harness_dir}/client/ProjectText.cpp"
   app/PathDirectory.cpp app/ProjectDocument.cpp app/ProjectGit.cpp)
 set(harness_desktop_fonts "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app/DesktopFonts.cpp")
 set(harness_client_sources
+  "${harness_dir}/client/ImageInput.cpp"
   "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
-  main.cpp app/HarnessUpdate.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
+  main.cpp app/HarnessUpdate.cpp app/ComposerImages.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
   platform/HarnessWindowFrame.cpp ${harness_client_sources} ${harness_editor_sources})
 neverd_link_mimalloc(neverd-harness-gui COMPONENT NeverDDesktop)
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
@@ -92,7 +93,8 @@ qt_add_qml_module(neverd-harness-gui
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
     ui/CodeEditor.qml ui/ProjectTree.qml ui/PaneGrip.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/GitDiffNavigator.qml ui/GitPathButton.qml ui/GitSetup.qml ui/GitHistoryDialog.qml ui/GitRemoteDialog.qml ui/GitSplitView.qml ui/GitHunkPreview.qml ui/EditorWorkspace.qml
     ui/PathDialog.qml ui/FolderTrail.qml ui/SheetDialog.qml ui/SheetHeading.qml ui/SheetBar.qml ui/FormLabel.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
-    ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
+    ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml
+    ui/ImageStrip.qml ui/AttachmentButton.qml)
 
 # Keep attribution alongside the path data, including standalone packages.
 set(_harness_icon_notices
@@ -177,7 +179,7 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.BackupGui PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   endif()
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
-    platform/HarnessAppearance.cpp ${harness_desktop_fonts} ${harness_document_sources} ${harness_contrast}
+    app/ComposerImages.cpp platform/HarnessAppearance.cpp ${harness_desktop_fonts} ${harness_document_sources} ${harness_contrast}
     ${harness_client_sources} ${harness_editor_sources})
   add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)

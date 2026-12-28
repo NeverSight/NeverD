@@ -76,14 +76,25 @@ protected:
   /// The text of \p Function alone, which the compiler accepts.  Kept as
   /// `Function.c`.
   std::string view(const std::string &Function, const std::string &Route = "") {
-    const fs::path C = tmpFile(Function + ".c");
-    std::vector<std::string> Arguments = {"decompile", "--func", Function, "-o",
-                                          C.string()};
+    return decompiled({"--func", Function}, Function, Route);
+  }
+
+  /// The text of the whole library, which the compiler accepts.
+  std::string image(const std::string &Route = "") {
+    return decompiled({}, "image", Route);
+  }
+
+  /// What the options \p Selected decompile, kept as `Name.c`.
+  std::string decompiled(std::initializer_list<std::string> Selected,
+                         const std::string &Name, const std::string &Route) {
+    const fs::path C = tmpFile(Name + ".c");
+    std::vector<std::string> Arguments = {"decompile", "-o", C.string()};
+    Arguments.insert(Arguments.end(), Selected);
     if (!Route.empty())
       Arguments.push_back(Route);
     Arguments.push_back(tmpFile("types.dll").string());
     const auto Decompiled = exec(ndBin(), Arguments);
-    EXPECT_TRUE(Decompiled.ok()) << Function << Route << Decompiled.err;
+    EXPECT_TRUE(Decompiled.ok()) << Name << Route << Decompiled.err;
     std::ifstream Input(C);
     std::string Text((std::istreambuf_iterator<char>(Input)), {});
     // The compiler's own header of vector types asks a C library for memory
@@ -92,7 +103,7 @@ protected:
         exec(NEVERD_TEST_CLANG,
              {"--target=" + Triple, "-w", "-fsyntax-only", "-D__MM_MALLOC_H",
               "-idirafter", tmpFile("headers").string(), C.string()});
-    EXPECT_TRUE(Checked.ok()) << Function << Route << Checked.err << Text;
+    EXPECT_TRUE(Checked.ok()) << Name << Route << Checked.err << Text;
     return Text;
   }
 

@@ -25988,7 +25988,8 @@ TEST(HighCPointerAddresses, CtorSyntheticPrototypeAllowsExtraArgs) {
                                        HighExpr::makeConst(0x140005000, 8)});
   Func.Body = {DefaultCtor, StringCtor};
   const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("extern __fastcall void CStringT_ctor(CStringT* this, "
+  // A constructor returns the object it was given.
+  EXPECT_NE(Source.find("extern __fastcall void* CStringT_ctor(CStringT* this, "
                         "...);"),
             std::string::npos)
       << Source;
@@ -26145,7 +26146,7 @@ TEST(HighCPointerAddresses, AtlUnaryThisPrototypesAreTyped) {
             std::string::npos)
       << Source;
   EXPECT_NE(
-      Source.find("extern __fastcall void CStringT_assign(CStringT* this, "
+      Source.find("extern __fastcall void* CStringT_assign(CStringT* this, "
                   "CStringT* src);"),
       std::string::npos)
       << Source;
@@ -36241,9 +36242,10 @@ int32_t GetLength(CStringT *value) {
     trace = trace * 10 + 1;
     return value->length;
 }
-void CStringT_assign(CStringT *target, CStringT *source) {
+void *CStringT_assign(CStringT *target, CStringT *source) {
     if (source != target || target->length <= 0 || calls != 1) bad = 1;
     trace = trace * 10 + 2;
+    return target;
 }
 int GetData(CStringT *value) {
     if (calls != 1) bad = 1;

@@ -245,10 +245,12 @@ public:
   std::optional<AuthenticatedRecordParameter>
   resolveAuthenticatedRecordReturn(va_t Addr) const override;
 
-  /// The signatures the PDB states of its procedures, all read at once and
-  /// not kept: empty for one that is no evidence for analysis, and for a PDB
+  /// The signatures the PDB states of its procedures, all read when first
+  /// asked for: empty for one that is no evidence for analysis, and for a PDB
   /// 2.00 file, whose functions resolveFunction() describes whole.
-  ProcedureSignatures procedureSignatures() const;
+  const ProcedureSignatures &procedureSignatures() const;
+  /// Of those, what the ones at \p Entry say of a call, on x64.
+  std::optional<FunctionSym> resolveCallSignature(va_t Entry) const override;
 
   /// Runs \p Use on the open PDB with its type streams to itself, for a
   /// reader that walks them whole, such as the local type import.  An error
@@ -275,6 +277,10 @@ private:
                         std::map<va_t, std::map<int64_t, VariableSym>> Locals,
                         bool Authenticated, bool Signatures, bool Extents);
   void ensureLocalsForAddress(va_t Addr) const;
+  /// Leaves \p Function, code that several functions share under the name and
+  /// type of one of them, the parameters all of them take: the code reads no
+  /// other, and a call passes what the function it was written for takes.
+  void keepSharedParameters(FunctionSym &Function) const;
   friend llvm::Expected<std::unique_ptr<PDBDebugContext>>
   loadPdb20DebugContext(const std::filesystem::path &PdbPath,
                         const BinaryImage &Image);

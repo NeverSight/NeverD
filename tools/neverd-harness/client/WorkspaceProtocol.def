@@ -283,6 +283,10 @@ HARNESS_ACTION(void, attachPassage,
                (text, title, side, messageId, start))
 HARNESS_ACTION(void, attachEvidence, (const QString &id, bool side), (id, side))
 HARNESS_ACTION(void, attachPreview, (bool side), (side))
+HARNESS_ACTION(bool, attachImage,
+               (const QString &projectId, const QString &sessionId, bool side,
+                const QString &title, const QString &png),
+               (projectId, sessionId, side, title, png))
 HARNESS_ACTION(void, removeContext, (int index, bool side), (index, side))
 HARNESS_ACTION(void, createSideChatFromSelection, (const QString &text), (text))
 HARNESS_ACTION(void, cancelRun, (), ())

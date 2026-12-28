@@ -351,9 +351,9 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
 std::optional<std::string>
 stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
                 bool AllowEmpty, const RelocationProvenanceIndex *Relocations) {
-  if (auto Literal =
-          imageStringLiteral(Img, Addr, AllowEmpty, false, Relocations))
-    return Literal;
+  auto Text = imageStringLiteral(Img, Addr, AllowEmpty, false, Relocations);
+  if (Text && Text->front() == '"')
+    return Text;
   if (!Img || Addr == 0 || Addr == InvalidVA)
     return std::nullopt;
   if (const Segment *Seg = Img->getSegmentFor(Addr); !Seg || !Seg->isReadable())
@@ -368,9 +368,16 @@ stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
   } else {
     Name = stringLiteralSymbolAt(*Img, Addr).str();
   }
-  const auto Literal = Name.empty()
-                           ? paddedWideLiteralAt(*Img, Addr, Relocations)
-                           : symbolStringLiteralAt(*Img, Addr, Name);
+  std::optional<SymbolStringLiteral> Literal;
+  if (!Name.empty())
+    Literal = symbolStringLiteralAt(*Img, Addr, Name);
+  else if (!Text)
+    Literal = paddedWideLiteralAt(*Img, Addr, Relocations);
+  // One narrow character, its terminator and the padding after them are the
+  // bytes of one wide character too: only the name tells which they are.
+  if (Text && !(Literal && Literal->UnitBytes == 1 &&
+                Literal->Size == Literal->Bytes + 1))
+    return Text;
   if (!Literal)
     return std::nullopt;
   const uint8_t *Bytes =
@@ -384,7 +391,7 @@ stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
       Ch |= static_cast<uint32_t>(Bytes[At + Byte]) << (8 * Byte);
     return Ch;
   };
-  std::string Text;
+  std::string Spelled;
   for (uint64_t At = 0; At < Literal->Bytes; At += Unit) {
     uint32_t Ch = CodeAt(At);
     // A UTF-16 pair writes one character.
@@ -396,15 +403,15 @@ stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
              (Low - LowSurrogateFirst);
         At += Unit;
       }
-    if (!appendStatedLiteralCharacter(Ch, Text))
+    if (!appendStatedLiteralCharacter(Ch, Spelled))
       return std::nullopt;
   }
   // The zeros past the terminator C adds: the literal is as large as the
   // program's (`L"%04d\0"`).
   for (uint64_t At = Literal->Bytes + Unit; At < Literal->Size; At += Unit)
-    Text += "\\0";
+    Spelled += "\\0";
   const llvm::StringRef Prefix = Unit == 2 ? "L" : Unit == 4 ? "U" : "";
-  return (Prefix + "\"" + Text + "\"").str();
+  return (Prefix + "\"" + Spelled + "\"").str();
 }
 
 bool isCodeSectionData(const BinaryImage *Img, va_t Addr) {

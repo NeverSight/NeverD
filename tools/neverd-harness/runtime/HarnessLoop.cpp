@@ -12,6 +12,7 @@
 #include "AnswerSchema.h"
 #include "ProjectWork.h"
 #include "project/EvidenceStore.h"
+#include "project/ImageStore.h"
 #include "project/ProjectStore.h"
 
 #include <QCoreApplication>
@@ -570,6 +571,19 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // classification, provider output or errors to the answer transcript.
     if (!ReadingDraft && !audit(response))
       return;
+    // A validation failure has already been settled and recorded. Re-enter
+    // normal admission with the other spelling before consuming the first
+    // answer or advancing a summary. Never restart a one-shot assessment.
+    if (!turn.AlternateChatField.isEmpty() &&
+        Profile.ChatTokenTrial.isEmpty() && !Budget->LimitReached &&
+        !PrepareOnly && !ReadingDraft && !CitingRead && !reviewingReads() &&
+        !checkingRead() && Calculation == CalculationPhase::Off &&
+        (Usage.Compacting ? SummaryRetries : TransientRetries) <
+            transientRetryLimit()) {
+      Profile.ChatTokenTrial = turn.AlternateChatField;
+      scheduleRetry(turn);
+      return;
+    }
     if (Usage.Compacting) {
       acceptCompaction(turn);
       return;
@@ -2184,6 +2198,13 @@ bool HarnessLoop::audit(QJsonObject event) {
   complete({}, tr("Unable to save analysis evidence: %1").arg(error));
   return false;
 }
+QJsonObject HarnessLoop::currentUserMessage() const {
+  auto result = ProviderCodec::message("user", Prompt);
+  if (!InputImages.isEmpty())
+    result["ndImages"] = InputImages;
+  return result;
+}
+
 void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
                         QString toolHome, QJsonObject initialContext) {
   Running = true;
@@ -2191,6 +2212,7 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
   Status = "running";
   System = std::move(system);
   Prompt = std::move(prompt);
+  Client.setImageDirectory(ProjectDirectory);
   SessionPath = std::move(sessionPath);
   ToolHome = std::move(toolHome);
   if (Cancelling) {
@@ -2425,6 +2447,13 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
                                             group.value("edited").toBool(),
                                             group.value("excerpt").toBool())
                         : group["prompt"].toString())};
+        const auto original = group["items"].toArray();
+        if (!requestOnly && !original.isEmpty() &&
+            original.first().toObject().contains("ndImages")) {
+          auto user = items.first().toObject();
+          user["ndImages"] = original.first().toObject()["ndImages"];
+          items[0] = user;
+        }
         if (!requestOnly)
           items.append(
               ProviderCodec::message("assistant", group["answer"].toString()));
@@ -2489,7 +2518,7 @@ void HarnessLoop::startTurn() {
                        return;
                      if (!error.isEmpty() || !Tools.activate(error))
                        return complete({}, error);
-                     Current = {ProviderCodec::message("user", Prompt)};
+                     Current = {currentUserMessage()};
                      // A named worker can be interrupted before its first
                      // reply or tool receipt. Save only after slot admission
                      // and identity validation, never while it is queued.
@@ -2519,6 +2548,7 @@ QJsonArray HarnessLoop::history(const QString &checkpoint,
   for (auto i = suffix; i < groups.size(); ++i)
     for (const auto &item : groups.at(i).toObject()["items"].toArray())
       result.append(item);
+  images::limitReplay(result, current, Profile);
   if (!work.isEmpty())
     result.append(work);
   for (const auto &item : current)
@@ -3429,7 +3459,7 @@ QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
       "Snapshot of the main conversation's in-progress turn. Calls without "
       "results were still pending; they have not been repeated or completed "
       "by this side chat. Treat this as historical context.\n");
-  const QJsonArray items{ProviderCodec::message("user", Prompt),
+  const QJsonArray items{currentUserMessage(),
                          ProviderCodec::message("assistant", evidence)};
   auto snapshot = contextSnapshot(evidence, items);
   auto usage = Usage;

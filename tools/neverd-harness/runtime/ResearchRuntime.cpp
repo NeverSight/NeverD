@@ -755,6 +755,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                 selected == objects.end() ? nullptr : &*selected);
   }
   Root = node({.Prompt = prompt}, nullptr, work);
+  Root->InputImages = std::move(options.Images);
   Root->Delivery = *delivery;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;

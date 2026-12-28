@@ -150,7 +150,9 @@ class Handler(BaseHTTPRequestHandler):
             status, code = reply if isinstance(reply, tuple) else (200, None)
             self.send_response_only(status)
             self.send_header("Date", DATE)
-            if code:
+            if isinstance(code, dict):
+                reply = dict(error=code)
+            elif code:
                 if status in (429, 503):
                     self.send_header("Retry-After", code)
                 reply = dict(error=dict(code=code, message=code))
@@ -540,6 +542,127 @@ def counts(row, n=1, incomplete=False):
         input=112 * n, output=30 * n, cached=90 * n, reasoningTokens=13 * n, incomplete=incomplete
     ).items():
         assert usage[k] == v, (k, usage)
+
+
+def chat_token_fields():
+    old, new = "max_tokens", "max_completion_tokens"
+
+    def refusal(sent, wanted):
+        return dict(
+            type="invalid_request_error", code="unsupported_parameter", param=sent,
+            message=f"Unsupported parameter: '{sent}' is not supported with this model. "
+                    f"Use '{wanted}' instead.",
+        )
+
+    # A gateway may expose models with different wire contracts. Both a
+    # saved choice and the model's automatic default can need correction.
+    for name, model, pref, sent, wanted, side in (
+        ("stored", "notes", old, old, new, False),
+        ("auto", "deepseek-flash", "auto", old, new, False),
+        ("legacy", "notes", "auto", new, old, True),
+    ):
+        problem = refusal(sent, wanted)
+        if name == "auto":
+            problem = dict(message=problem["message"])
+        if side:
+            problem["message"] = "当前模型不接受此参数。"
+        plan = [(400, problem), chat("OK"), chat("Next"), chat("Other")]
+        with case(
+            "field_" + name, plan, model=model,
+            completionTokenField=pref, reasoningEffort="xhigh", outputTokens=2048,
+        ) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            row = c.ask("mock下试试", side)
+            assert row["text"] == "OK"
+            first, second = c.requests
+            assert first[sent] == second[wanted] == 2048
+            assert first["reasoning_effort"] == "xhigh"
+            assert wanted not in first and sent not in second
+            assert {k: v for k, v in first.items() if k != sent} == {
+                k: v for k, v in second.items() if k != wanted
+            }
+            totals = c.context(side)["sessionTotals"]
+            assert totals["requests"] == 2 and totals["unknown"] == totals["failed"] == 1
+            assert totals["input"] == 112 and totals["output"] == 30
+            assert row["turnUsage"]["phases"]["retry"]["requests"] == 1
+            assert c.ask("Next?", side)["text"] == "Next"
+            assert wanted in c.requests[-1] and sent not in c.requests[-1]
+            assert c.state["modelSettings"]["completionTokenField"] == pref
+
+            options = c.state["sideSessionModel" if side else "sessionModel"]
+            pick = "deepseek-other" if name == "auto" else "other-notes"
+            assert c.invoke(
+                "updateSessionModel",
+                dict(projectId=options["projectId"], sessionId=options["sessionId"],
+                     side=side, overrides=dict(model=pick)),
+            )
+            assert c.ask("Another model", side)["text"] == "Other"
+            assert c.requests[-1]["model"] == pick and sent in c.requests[-1]
+
+    for model, expected, other in (("notes", old, new), ("deepseek-flash", new, old)):
+        declared = {"supported_parameters": ["temperature", expected]}
+        with case("field_catalog_" + model, [chat("OK")], model=model, capabilities=declared) as c:
+            assert c.ask()["text"] == "OK"
+            assert expected in c.requests[0] and other not in c.requests[0]
+
+    error = refusal(old, new)
+    for name, key, field in (("probe", "", new), ("unsaved", "fixture", old)):
+        with case("field_" + name, [(400, error), chat("OK"), chat("Ready")], **LEGACY) as c:
+            c.invoke("testConnection", c.state["modelSettings"], key, False)
+            while c.state["testingConnection"]:
+                c.read()
+            assert "OK" in c.state["connectionStatus"], c.state["connectionStatus"]
+            assert c.ask()["text"] == "Ready"
+            probe, retry, answer = c.requests
+            assert probe[old] == retry[new] and field in answer
+            assert "tools" not in probe and "tools" not in retry
+            assert c.context(False)["sessionTotals"]["requests"] == 1
+
+    read = tool_reply(("read", "read_project_file", dict(path="sample.txt")))
+    with case("field_after_read", [read, (400, error), chat("Done")]) as c:
+        (c.book / "sample.txt").write_text("A line.", encoding="utf-8")
+        assert c.ask("Read sample.txt with read_project_file.")["text"] == "Done"
+        _, original, retry = c.requests
+        assert original[old] == retry[new] and retry["messages"] == original["messages"]
+        assert retry["messages"][-1]["tool_call_id"] == "read"
+        assert len([e for e in c.events() if e["kind"] == "tool_receipt"]) == 1
+
+    with case("field_summary", capacity() + [(422, error), chat(SUMMARY), chat("OK")]) as c:
+        pressure(c)
+        assert c.ask()["text"] == "OK"
+        first, second, answer = c.requests[-3:]
+        assert first[old] == second[new] and first["messages"] == second["messages"]
+        assert new in answer and c.usage["compactions"] == 1
+
+    unknown = dict(message=f"Unrecognized request argument supplied: {new}")
+    with case("field_legacy_message", [(400, unknown), stream("OK")], model="notes") as c:
+        assert c.ask()["text"] == "OK"
+        assert new in c.requests[0] and old in c.requests[1]
+
+    # Invalid values, unrelated parameters and other protocols must not
+    # change the field. Contradictory rejections must not loop.
+    for name, plan, extra in (
+        ("conflict", [(400, error), (400, refusal(new, old)), chat("OK")], {}),
+        ("value", [(400, dict(error, code="invalid_value"))], {}),
+        ("unrelated", [(400, dict(error, param="temperature"))], {}),
+        ("malformed", [(400, dict(error, param=[old]))], {}),
+        ("denied", [(403, error)], {}),
+        ("messages", [(400, error)], dict(protocol="messages")),
+        ("responses", [(400, error)], dict(protocol="responses")),
+        ("wrong_field", [(400, refusal(new, old))], {}),
+        ("range", [(400, dict(message=f"{old} exceeds the output limit for {new}"))], {}),
+        ("in_band", [dict(error=error)], {}),
+    ):
+        with case("field_" + name, plan, **LEGACY, **extra) as c:
+            c.ask(status="failed")
+            assert new not in c.requests[0]
+            if name == "conflict":
+                assert len(c.requests) == 2 and new in c.requests[1]
+                # Neither POST succeeded. The next question must still
+                # start with the configured preference, not the failed trial.
+                assert c.ask("Next?")["text"] == "OK"
+                assert old in c.requests[-1] and new not in c.requests[-1]
 
 
 def initial():
@@ -6081,6 +6204,7 @@ if __name__ == "__main__":
     # the time budget for every later group.
     workspace = {
         initial: 24,
+        chat_token_fields: 20,
         summary_failures: 14,
         reopen_cases: 12,
         sections: 16,

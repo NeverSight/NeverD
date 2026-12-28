@@ -1249,8 +1249,10 @@ bool isArgListRecord(const TypeRef &Ty) {
                                           hasDisplayField(Ty, 8, "values_")));
 }
 
-TypeRef debugCallArgPointer(const FunctionSym &FS, unsigned Index,
-                            const CEmitterOptions &Opts) {
+/// The type debug information states for argument \p Index of a call to
+/// \p FS, whose hidden result address has a place of its own; null for none.
+TypeRef debugCallArgType(const FunctionSym &FS, unsigned Index,
+                         const CEmitterOptions &Opts) {
   if (!FS.takesParamsInOrder())
     return {};
   const bool Indirect =
@@ -1278,6 +1280,12 @@ TypeRef debugCallArgPointer(const FunctionSym &FS, unsigned Index,
   } else if (Index < FS.Params.size()) {
     Arg = FS.Params[Index].second;
   }
+  return Arg;
+}
+
+TypeRef debugCallArgPointer(const FunctionSym &FS, unsigned Index,
+                            const CEmitterOptions &Opts) {
+  const TypeRef Arg = debugCallArgType(FS, Index, Opts);
   return isNamedPointerDisplay(Arg) ? Arg : TypeRef{};
 }
 
@@ -4791,8 +4799,10 @@ TypeRef LLVMCWriter::expectedCallArgType(const llvm::CallBase &Call,
         return {};
       Index = *Scalar;
     }
-    if (TypeRef Ty = (debugCallArgPointer(*FS, Index, Opts)))
-      return Ty;
+    // A special member's own rule below only guesses what this states: a
+    // constructor's second argument may be an integer.
+    if (const TypeRef Stated = debugCallArgType(*FS, Index, Opts))
+      return isNamedPointerDisplay(Stated) ? Stated : TypeRef{};
   }
   std::string Name;
   if (const auto *Callee = Call.getCalledFunction()) {

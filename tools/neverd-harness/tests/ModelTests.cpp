@@ -617,14 +617,16 @@ private slots:
     server.respond(
         0,
         {{"data",
-          QJsonArray{QJsonObject{{"id", "family/model"},
-                                 {"context_length", 1000000},
-                                 {"top_provider",
-                                  QJsonObject{{"context_length", 128000}}}},
-                     QJsonObject{{"id", "family/model"}},
-                     QJsonObject{{"id", " "}}, QJsonObject{{"id", "bad\nid"}},
-                     QJsonObject{{"id", "second"}, {"max_tokens", 1024}},
-                     QJsonObject{{"id", "morph-dsv41flash-1214"}}}}});
+          QJsonArray{
+              QJsonObject{
+                  {"id", "family/model"},
+                  {"context_length", 1000000},
+                  {"supported_parameters", QJsonArray{"tools", "max_tokens"}},
+                  {"top_provider", QJsonObject{{"context_length", 128000}}}},
+              QJsonObject{{"id", "family/model"}}, QJsonObject{{"id", " "}},
+              QJsonObject{{"id", "bad\nid"}},
+              QJsonObject{{"id", "second"}, {"max_tokens", 1024}},
+              QJsonObject{{"id", "morph-dsv41flash-1214"}}}}});
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done[0][0].toInt(), 1);
     QVERIFY(done[0][2].toString().isEmpty());
@@ -632,8 +634,14 @@ private slots:
     QCOMPARE(models.size(), 3);
     QCOMPARE(models[0].toObject()["id"].toString(), "family/model");
     QCOMPARE(models[0].toObject()["contextTokens"].toInt(), 128000);
+    QCOMPARE(models[0]
+                 .toObject()["capabilities"]
+                 .toObject()["supported_parameters"]
+                 .toArray(),
+             QJsonArray{"max_tokens"});
     QCOMPARE(models[1].toObject()["id"].toString(), "second");
     QCOMPARE(models[1].toObject()["contextTokens"].toInt(), 0);
+    QVERIFY(!models[1].toObject().contains("capabilities"));
     // A local label is not an advertised limit or a replacement route.
     const auto morph = models[2].toObject();
     QCOMPARE(morph["id"].toString(), "morph-dsv41flash-1214");
@@ -11490,6 +11498,50 @@ private slots:
                   {});
     QVERIFY(!usage.toJson(p).contains("afterCache"));
   }
+  void chatOutputFieldSelection() {
+    ModelProfile profile;
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.Model = "catalog-alias";
+    for (const auto *url :
+         {"https://api.together.xyz/v1", "https://api.together.ai:443",
+          "https://integrate.api.nvidia.com", "https://llm.chutes.ai/v1",
+          "https://api.z.ai/api/paas/v4/chat/completions",
+          "https://open.bigmodel.cn/api/paas/v4/chat/completions"}) {
+      profile.BaseUrl = url;
+      QCOMPARE(profile.chatTokenField(), "max_tokens");
+    }
+    for (const auto *url :
+         {"https://api.z.ai.example.org", "https://api.together.ai:8443/v1",
+          "https://gateway.example.org/api.z.ai/v1"}) {
+      profile.BaseUrl = url;
+      QCOMPARE(profile.chatTokenField(), "max_completion_tokens");
+    }
+    const auto declare = [&](const QJsonArray &fields) {
+      profile.Capabilities = ModelProfile::capabilities(
+          {{"supported_parameters", fields}, {"max_completion_tokens", 4096}});
+    };
+    declare({"temperature", "max_tokens"});
+    QCOMPARE(profile.chatTokenField(), "max_tokens");
+    QString error;
+    auto saved = ModelProfile::fromJson(profile.toJson(), error);
+    QVERIFY2(saved, qPrintable(error));
+    QCOMPARE(saved->Capabilities, profile.Capabilities);
+    QCOMPARE(saved->chatTokenField(), "max_tokens");
+    saved->CompletionTokenField = "max_completion_tokens";
+    QCOMPARE(saved->chatTokenField(), "max_completion_tokens");
+    declare({"max_tokens", "max_completion_tokens"});
+    QCOMPARE(profile.chatTokenField(), "max_completion_tokens");
+    profile.BaseUrl = "https://api.together.xyz/v1";
+    declare({});
+    QCOMPARE(profile.chatTokenField(), "max_tokens");
+    declare({"max_completion_tokens"});
+    QCOMPARE(profile.chatTokenField(), "max_completion_tokens");
+    profile.ChatTokenTrial = "max_tokens";
+    QCOMPARE(profile.chatTokenField(), "max_tokens");
+    const auto clean = ModelProfile::fromJson(profile.toJson(), error);
+    QVERIFY2(clean, qPrintable(error));
+    QCOMPARE(clean->chatTokenField(), "max_completion_tokens");
+  }
   void deepSeekChatFields() {
     ModelProfile profile;
     profile.Protocol = ModelProtocol::ChatCompletions;
@@ -11522,6 +11574,32 @@ private slots:
     const auto wire = ProviderCodec::request(profile, "system", {}, {});
     QVERIFY(wire.contains("max_output_tokens"));
     QVERIFY(!wire.contains("max_tokens"));
+  }
+  void confirmedChatFieldStaysOnItsRoute() {
+    ModelProfile model;
+    model.Protocol = ModelProtocol::ChatCompletions;
+    model.BaseUrl = "https://chat.example.org/first/v1";
+    model.CredentialId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    model.Model = "catalog-name";
+    auto run = model;
+    run.ChatTokenTrial = "max_tokens";
+    QCOMPARE(model.chatTokenField(), "max_completion_tokens");
+    run.confirmChatTokenField();
+    QCOMPARE(model.chatTokenField(), "max_tokens");
+    QCOMPARE(run.toJson(), model.toJson());
+    auto other = model;
+    other.BaseUrl += "/chat/completions";
+    QCOMPARE(other.chatTokenField(), "max_tokens");
+    other.BaseUrl = "https://chat.example.org/second/v1";
+    QCOMPARE(other.chatTokenField(), "max_completion_tokens");
+    other = model;
+    other.CredentialId.clear();
+    QCOMPARE(other.chatTokenField(), "max_completion_tokens");
+    other = model;
+    other.CompletionTokenField = "max_completion_tokens";
+    QCOMPARE(other.chatTokenField(), "max_completion_tokens");
+    run.useAdvisorModel("another-id");
+    QCOMPARE(run.chatTokenField(), "max_completion_tokens");
   }
   void profilesAndCredentialValidation() {
     ModelProfile profile;

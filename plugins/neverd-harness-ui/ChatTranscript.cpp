@@ -131,11 +131,32 @@ public:
   }
   const QString &key() const { return EditKey; }
 
+  void setPictures(ChatPictures pictures) {
+    if (!Images && pictures.isEmpty())
+      return;
+    if (!Images) {
+      Images = new ChatImages(this);
+      Images->Read = Owner.ReadPicture;
+      Images->Attach = Owner.AttachPicture;
+      static_cast<QVBoxLayout *>(layout())->insertWidget(1, Images);
+    }
+    Images->setPictures(std::move(pictures));
+  }
+
   void setMessage(const QJsonObject &entry, const OpenLink &openLink,
                   const RequestExecution &request) {
     Running = entry.value("status") == "running";
     Source = entry.value("text").toString();
     Sending = entry.value("status") == "sending";
+    if (User && !Sending) {
+      ChatPictures pictures;
+      for (const auto &item : entry["images"].toArray()) {
+        const auto image = item.toObject();
+        pictures.append(
+            {image["title"].toString(), {}, image["key"].toString()});
+      }
+      setPictures(std::move(pictures));
+    }
     Applied = entry.value("status") == "saved";
     Update = entry.value("inputKind") == "steer";
     // Older transcripts may carry a separate model's reply. Keep that
@@ -161,7 +182,7 @@ public:
                  entry.value("status") == (User ? "saved" : "succeeded");
     Edited = entry.value("edited").toBool();
     Copy->setEnabled(!Source.isEmpty());
-    Edit->setVisible(!EditKey.isEmpty());
+    Edit->setVisible(!EditKey.isEmpty() && (!User || !Source.isEmpty()));
     const auto id = entry.value("runId").toString();
     const auto usage = entry.value("turnUsage").toObject();
     if (RunId != id || Usage != usage) {
@@ -332,8 +353,9 @@ public:
       probe.setDefaultFont(Body->document()->defaultFont());
       probe.setPlainText(Body->toPlainText() +
                          (hasBrief() ? "\n" + Brief->text() : QString{}));
-      const int natural =
-          std::max(Header->sizeHint().width(), qCeil(probe.idealWidth()) + 1);
+      const int natural = std::max(
+          {Header->sizeHint().width(), qCeil(probe.idealWidth()) + 1,
+           Images && Images->widget() ? Images->widget()->width() : 0});
       bubbleWidth = std::min(natural + 2 * (BubblePadding + BubbleBorderWidth),
                              width * UserWidthPercent / 100);
     }
@@ -358,6 +380,7 @@ private:
   QString EditKey;
   bool Edited = false;
   bool Branchable = false;
+  ChatImages *Images = nullptr;
   MessageText *Body = nullptr;
   ChatExecution *Log = nullptr;
   ChatTranscript &Owner;
@@ -582,7 +605,8 @@ bool ChatTranscript::viewportEvent(QEvent *event) {
   return handled;
 }
 
-void ChatTranscript::stageInput(const QString &text, bool steering) {
+void ChatTranscript::stageInput(const QString &text, bool steering,
+                                const ChatPictures &pictures) {
   Q_ASSERT(!Outgoing);
   Outgoing = new Bubble(true, *this);
   const bool beforeReply =
@@ -593,6 +617,7 @@ void ChatTranscript::stageInput(const QString &text, bool steering) {
                         {"text", text},
                         {"inputKind", steering ? "steer" : ""}},
                        Navigate, RequestLog);
+  Outgoing->setPictures(pictures);
   Outgoing->setCommandsEnabled(false);
   Outgoing->fitWidth(messageWidth());
   Outgoing->show();

@@ -505,7 +505,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         // from another store or reinterpret an interior byte as a new slot.
         if (*Offset == Slot && Op.Inputs[1].Size <= Word &&
             (Op.Inputs[1].Size & (Op.Inputs[1].Size - 1)) == 0 &&
-            !isIncomingRegisterSave(C.TRI, Op.Inputs[1], &C.Func))
+            !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func))
           Local.emplace(Slot, Op.Inputs[1]);
         // A partial scalar write cannot prove an entire required carrier.
         // Keep concrete evidence for complete aligned lanes. A slot number
@@ -513,7 +513,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         const bool WholeWideStore =
             *Offset % Word == 0 && Op.Inputs[1].Size > Word &&
             Op.Inputs[1].Size % Word == 0 &&
-            !isIncomingRegisterSave(C.TRI, Op.Inputs[1], &C.Func);
+            !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func);
         if (WholeWideStore && Depth == 0 && WideSlots)
           WideSlots->emplace(
               Slot, CallSetupStackLane{Op.Inputs[1],

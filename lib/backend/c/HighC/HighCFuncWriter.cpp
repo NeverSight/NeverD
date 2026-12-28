@@ -1003,8 +1003,7 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         return std::string();
     if (FrameAliases.count(Name) || IsStorageSlotName(Name) ||
         FieldForward.count(Name) || ValueForward.count(Name) ||
-        CtorThisForward.count(Name) || CatchAliasTemps.count(Name) ||
-        UnknownOnlyNames.count(Name))
+        CatchAliasTemps.count(Name) || UnknownOnlyNames.count(Name))
       return std::string();
     if (auto It = CallResultNames.find(Name); It != CallResultNames.end())
       return It->second;
@@ -5831,47 +5830,6 @@ void HighCWriter::collectValueForward(
   }
 }
 
-void HighCWriter::aliasCtorReturnThis(const HighFunc &Func) {
-  CtorThisForward.clear();
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (Analysis.DeadStmts.count(&S) || stmtHiddenFromC(S))
-      return;
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      return;
-    if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
-      return;
-    if (S.Val->Kind != ExprKind::Call || S.Val->IntrinsicId != Intrinsic::None)
-      return;
-    const std::string Callee = callIdentifier(*S.Val);
-    const MsvcCallee *Msvc =
-        msvcCallee(Callee, Opts.Format, Opts.ItaniumCxxABI);
-    if (!Msvc || Msvc->Kind != MsvcCalleeKind::Ctor)
-      return;
-    if (S.Val->Operands.empty() || !S.Val->Operands[0])
-      return;
-    const HighExpr *This = S.Val->Operands[0].get();
-    if (isUnknownCallOperand(This))
-      return;
-    const std::string Dest = varName(S.Dst->Var);
-    if (Dest.empty() || ValueForward.count(Dest) || FieldForward.count(Dest) ||
-        CtorThisForward.count(Dest))
-      return;
-    std::function<bool(const HighExpr &)> Mentions = [&](const HighExpr &E) {
-      if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-          varName(E.Var) == Dest)
-        return true;
-      for (const ExprPtr &Op : E.Operands)
-        if (Op && Mentions(*Op))
-          return true;
-      return false;
-    };
-    if (Mentions(*This))
-      return;
-    CtorThisForward[Dest] = This;
-    Analysis.OmittedCallResults.insert(&S);
-  });
-}
-
 void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
   std::set<std::string> Assigned;
   walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -6425,9 +6383,17 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
   // Windows variadic prefixes use their own ABI admission. Other platforms
   // retain the positional scalar signature below, including libSystem's
   // named pointer parameters before an Apple ARM64 stack-passed tail.
-  if (FS.IsVariadic && Opts.Format == BinaryFormat::COFF)
-    return libc::variadicCallArguments(FS, Opts.TheArch, Opts.Format)
+  if (FS.IsVariadic && Opts.Format == BinaryFormat::COFF) {
+    // Debug information states the calls of a function of the image itself,
+    // unless one passes more than the declaration lists: room for its result.
+    const std::optional<FunctionSym> Stated =
+        Dbg && FS.Addr ? Dbg->resolveCallSignature(FS.Addr) : std::nullopt;
+    return libc::variadicCallArguments(
+               Stated && Stated->Params.size() == FS.Params.size() ? *Stated
+                                                                   : FS,
+               Opts.TheArch, Opts.Format)
         .has_value();
+  }
   // A call's arguments come in the order of the registers they travel in,
   // which a function the debug information says enters with them in
   // registers need not follow.
@@ -6446,18 +6412,25 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
       !FS.ReturnType->IsEnum && FS.ReturnType->Size > 2 * Word)
     return false;
   // i386 passes a double in two stack slots, which a call lists apart.
+  // Windows x64 gives every parameter a place of its own, whichever register
+  // file its type selects there, so both kinds may meet.
   bool Integers = true, Floats = Opts.TheArch != Arch::X86;
+  bool Scalars = Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   for (const auto &[Name, Type] : FS.Params) {
     (void)Name;
     if (!Type)
       return false;
-    Integers &=
+    const bool Integer =
         Type->Size <= Word &&
         (Type->Kind == NdTypeKind::Int || Type->Kind == NdTypeKind::Ptr ||
          (Type->Kind == NdTypeKind::Struct && Type->IsEnum));
-    Floats &= Type->Kind == NdTypeKind::Float && Type->Size <= sizeof(double);
+    const bool Float =
+        Type->Kind == NdTypeKind::Float && Type->Size <= sizeof(double);
+    Integers &= Integer;
+    Floats &= Float;
+    Scalars &= Integer || Float;
   }
-  if (Integers || Floats)
+  if (Integers || Floats || Scalars)
     return true;
   if (const auto Layout = c_library::standaloneIntegerRecord(FS, Opts)) {
     if (!Call)
@@ -6488,6 +6461,30 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
                                      : 0;
                         });
   return false;
+}
+
+std::optional<FloatingCallTypes>
+HighCWriter::boundCallTypes(const HighExpr &Call) const {
+  const FloatingCallArguments *Signature = Call.FloatingCallSignature.get();
+  // A record's calls name its fields apart, and a variadic call its own
+  // arguments: neither lists its callee's parameters.
+  if (Call.Kind != ExprKind::Call || Call.IsIndirectCall || !Signature ||
+      Signature->FixedCount || Signature->ReturnElements ||
+      !Signature->ParameterElements.empty())
+    return std::nullopt;
+  auto Types = floatingCallTypes(Opts.TheArch, Opts.Format, *Signature);
+  if (!Types || Types->Parameters.size() != Call.Operands.size())
+    return std::nullopt;
+  return Types;
+}
+
+bool HighCWriter::boundCallDeclares(
+    llvm::StringRef Identifier,
+    const std::optional<FloatingCallTypes> &Bound) const {
+  return Bound && (!msvcMember(Identifier) ||
+                   llvm::any_of(Bound->Parameters, [](const TypeRef &Type) {
+                     return Type->Kind == NdTypeKind::Float;
+                   }));
 }
 
 TypeRef HighCWriter::emittedParamType(const HighFunc &Func,
@@ -6531,12 +6528,17 @@ HighCWriter::unreadDeclaredParams(const HighFunc &Func) const {
             (Type->Kind == NdTypeKind::Float &&
              (Type->Size == sizeof(float) || Type->Size == sizeof(double))));
   };
+  // Win64 passes any argument in one position, a record as its bytes or as
+  // the address of a copy.
+  const bool OnePosition =
+      Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   int Last = -1;
   for (const size_t PI : emittedParamIndices(Func)) {
     const DebugParamBinding &B = ParamBindings[PI];
     if (B.Result)
       continue;
-    if (B.Index < 0 || !B.Whole || !Scalar(Func.Params[PI].Type))
+    if (B.Index < 0 ||
+        (!OnePosition && (!B.Whole || !Scalar(Func.Params[PI].Type))))
       return {};
     Last = std::max(Last, B.Index);
   }
@@ -6545,7 +6547,9 @@ HighCWriter::unreadDeclaredParams(const HighFunc &Func) const {
        Index < DebugFn->Params.size(); ++Index) {
     // Placement already accounts for independent integer and FP banks. An
     // unread floating suffix is still part of the declared interface.
-    if (!Scalar(DebugFn->Params[Index].second))
+    const TypeRef &Declared = DebugFn->Params[Index].second;
+    if (!Scalar(Declared) && !(OnePosition && Declared && Declared->Size &&
+                               Declared->Kind == NdTypeKind::Struct))
       return {};
     Unread.push_back(Index);
   }
@@ -6558,6 +6562,15 @@ TypeRef HighCWriter::unreadDeclaredParamType(const HighFunc &Func,
   if (!DebugFn || Index >= DebugFn->Params.size())
     return nullptr;
   const TypeRef &Declared = DebugFn->Params[Index].second;
+  // A record's position holds its bytes, or the address of its copy.
+  if (Declared && Declared->Kind == NdTypeKind::Struct && !Declared->IsEnum) {
+    const uint16_t Word = pointerBytes(Opts.TheArch);
+    return NdType::makeInt(Declared->Size < Word &&
+                                   llvm::isPowerOf2_32(Declared->Size)
+                               ? Declared->Size
+                               : Word,
+                           false);
+  }
   if (Declared)
     Dbg->completeType(Declared);
   if (TypeRef Display = Declared; Display && hasCValueLayout(Display))
@@ -7425,6 +7438,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   PrintedIntegerTypes.clear();
   UnsignedCarrierTexts.clear();
   WiderMemberTexts.clear();
+  DeclaredResultTexts.clear();
   for (const auto &Param : Func.Params)
     MemoryIdentifiers.allocate(Param.Name);
   for (const auto &Local : Func.Locals)
@@ -7555,7 +7569,6 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   std::vector<ExprPtr> CaptureConversions;
   collectValueForward(Func, CaptureConversions);
   hideCleanupSlotCopyIntoCall(Func);
-  aliasCtorReturnThis(Func);
   collectFieldLoadForward(Func);
   collectTypedPointerArgDests(Func);
   foldCxxThrowConstructors(Func);

@@ -270,24 +270,6 @@ pairLinkerThunksWithImports(BinaryImage &Img, std::set<va_t> &Existing,
   return Added;
 }
 
-/// The bytes of the marker an indirect branch may land on that begins the
-/// function at \p Entry: x86's endbr, A64's `bti c` or `bti jc`.
-static size_t branchTargetMarkerBytes(const BinaryImage &Img, va_t Entry) {
-  if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
-    const uint8_t *Bytes = Img.readVA(Entry, x86::kEndbrLen);
-    return Bytes ? x86BranchTargetMarkerLength(Bytes, x86::kEndbrLen) : 0;
-  }
-  if (Img.Arch != Arch::AArch64)
-    return 0;
-  const uint8_t *Bytes = Img.readVA(Entry, aarch64::kInsnSize);
-  if (!Bytes)
-    return 0;
-  const uint32_t Word = readLE<uint32_t>(Bytes);
-  return Word == aarch64::kBTI_C || Word == aarch64::kBTI_JC
-             ? aarch64::kInsnSize
-             : 0;
-}
-
 size_t pairVariadicImportJumps(BinaryImage &Img) {
   if (Img.ImportStubIndices.empty())
     return 0;

@@ -793,6 +793,10 @@ struct MedFunc {
   /// (bindFloatCallResults): the function returns none either, whatever
   /// another of its returns holds.
   bool ReturnHoldsNoFloat = false;
+  /// The width of the scalar float the function's declaration gives as its
+  /// result (settleFloatReturnsByDeclarations), or 0: the floating-point
+  /// return register holds the result, whatever the integer one does.
+  uint16_t DeclaredFloatReturnBytes = 0;
 
   std::vector<MedTypedParam> TypedParams;
   /// The width (4 or 8 bytes) of the scalar each floating-point argument

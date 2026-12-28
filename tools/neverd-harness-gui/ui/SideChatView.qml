@@ -182,9 +182,27 @@ ColumnLayout {
         Layout.preferredHeight: composer.heightForLines(approval.visible ? 1 : Math.min(4, Math.max(2, composer.lineCount)))
                                 + composerColumn.spacing + 2 * composerColumn.anchors.margins
                                 + composerActions.implicitHeight
+                                + (draftImages.visible ? draftImages.implicitHeight + composerColumn.spacing : 0)
+                                + (imageWarning.visible ? imageWarning.implicitHeight + composerColumn.spacing : 0)
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
+            ImageStrip {
+                id: draftImages
+                Layout.fillWidth: true
+                removable: true
+                rootPath: view.backend?.activeProject?.imageRoot || ""
+                references: view.chat ? view.chat.draftContext : []
+                onRemoveRequested: index => view.backend.removeContext(index, true)
+            }
+            Label {
+                id: imageWarning
+                visible: composer.imageBlocked
+                Layout.fillWidth: true
+                color: Theme.attention
+                wrapMode: Text.Wrap
+                text: qsTr("Choose a model with image input or remove the images.")
+            }
             ScrollPane {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 ChatComposer {
@@ -243,7 +261,7 @@ ColumnLayout {
                     spacing: composerActions.columnSpacing
                     RowLayout {
                         spacing: 0
-                        ActionButton { groupedTool: true; glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+                        AttachmentButton { side: true; onContextRequested: view.contextRequested() }
                         ActionButton {
                             visible: messageList.count > 2
                             objectName: "browseQuestions"
@@ -355,7 +373,8 @@ ColumnLayout {
         }
         ComposerFocusArea {
             editor: composer
-            height: composerColumn.y + composerActions.y
+            y: draftImages.visible ? composerColumn.y + draftImages.y + draftImages.height : 0
+            height: composerColumn.y + composerActions.y - y
         }
     }
     DraftButton {

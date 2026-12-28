@@ -65,6 +65,7 @@ struct ResearchRunOptions {
   QString WorkerPath;
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
+  QJsonArray Images;
   PromptInstructions Instructions;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;

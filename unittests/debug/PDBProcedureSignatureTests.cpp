@@ -23,11 +23,13 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/DebugInfo/CodeView/AppendingTypeTableBuilder.h"
 #include "llvm/DebugInfo/CodeView/CVRecord.h"
 #include "llvm/DebugInfo/CodeView/CodeView.h"
+#include "llvm/DebugInfo/CodeView/ContinuationRecordBuilder.h"
 #include "llvm/DebugInfo/CodeView/GUID.h"
 #include "llvm/DebugInfo/CodeView/SymbolRecord.h"
 #include "llvm/DebugInfo/CodeView/SymbolSerializer.h"
@@ -55,11 +57,13 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -122,17 +126,60 @@ public:
         MemberPointerInfo(To, PointerToMemberRepresentation::Unknown));
     return Types.writeLeafType(Pointer);
   }
+  TypeIndex reference(TypeIndex To, PointerMode Mode) {
+    PointerRecord Reference(To, PointerKind::Near64, Mode, PointerOptions::None,
+                            8);
+    return Types.writeLeafType(Reference);
+  }
+  TypeIndex array(TypeIndex Of, uint64_t Bytes) {
+    ArrayRecord Array(Of, TypeIndex(SimpleTypeKind::UInt64Quad), Bytes, "");
+    return Types.writeLeafType(Array);
+  }
   TypeIndex constant(TypeIndex Of) {
     ModifierRecord Modifier(Of, ModifierOptions::Const);
     return Types.writeLeafType(Modifier);
   }
   TypeIndex record(llvm::StringRef Name, uint64_t Bytes,
-                   ClassOptions Options = ClassOptions::None) {
+                   ClassOptions Options = ClassOptions::None,
+                   TypeIndex Members = TypeIndex()) {
     const std::string Unique = (".?AU" + Name + "@@").str();
     ClassRecord Record(TypeRecordKind::Struct, 0,
-                       Options | ClassOptions::HasUniqueName, TypeIndex(),
+                       Options | ClassOptions::HasUniqueName, Members,
                        TypeIndex(), TypeIndex(), Bytes, Name, Unique);
     return Types.writeLeafType(Record);
+  }
+  /// What a class lists of itself.
+  struct Members {
+    std::vector<TypeIndex> Bases, Data;
+    /// Each name with the types of its overloads.
+    std::vector<std::pair<std::string, std::vector<TypeIndex>>> Methods;
+  };
+  TypeIndex members(const Members &Listed) {
+    ContinuationRecordBuilder List;
+    List.begin(ContinuationRecordKind::FieldList);
+    for (const TypeIndex Type : Listed.Bases) {
+      BaseClassRecord Base(MemberAccess::Public, Type, 0);
+      List.writeMemberType(Base);
+    }
+    for (const TypeIndex Type : Listed.Data) {
+      DataMemberRecord Data(MemberAccess::Private, Type, 0, "held");
+      List.writeMemberType(Data);
+    }
+    for (const auto &[Name, Overloads] : Listed.Methods) {
+      std::vector<OneMethodRecord> Each;
+      for (const TypeIndex Type : Overloads)
+        Each.emplace_back(Type, MemberAccess::Public, MethodKind::Vanilla,
+                          MethodOptions::None, -1, Name);
+      if (Each.size() == 1) {
+        List.writeMemberType(Each.front());
+        continue;
+      }
+      MethodOverloadListRecord All(Each);
+      OverloadedMethodRecord Method(static_cast<uint16_t>(Each.size()),
+                                    Types.writeLeafType(All), Name);
+      List.writeMemberType(Method);
+    }
+    return Types.insertRecord(List);
   }
   TypeIndex forward(llvm::StringRef Name,
                     ClassOptions Options = ClassOptions::None) {
@@ -153,11 +200,32 @@ public:
     return Types.writeLeafType(Record);
   }
 
+  /// A parameter's records inside its procedure.
+  struct Parameter {
+    enum class Place {
+      Entry,   ///< In the register from the entry on.
+      Later,   ///< In it from some later instruction on.
+      Split,   ///< Its second half in it later, its first half in another.
+      Memory,  ///< On the stack throughout.
+      Address, ///< The register points to it at the entry.
+      None,
+    };
+    std::string Name;
+    TypeIndex Type;
+    RegisterId Register = RegisterId::NONE;
+    Place Where = Place::Entry;
+  };
   struct Module {
     SourceLanguage Language = SourceLanguage::Cpp;
     std::string Compiler = "Microsoft (R) Optimizing Compiler";
     /// The offset in the section and the type of each procedure.
     std::vector<std::pair<uint32_t, TypeIndex>> Procedures;
+    /// Only the module itself calls them.
+    bool Local = false;
+    /// The parameters recorded inside each procedure.
+    std::vector<Parameter> Parameters;
+    /// What its procedures are called.
+    std::string Name = "procedure";
   };
   /// Adds a module that the Microsoft C++ compiler wrote.
   void add(std::initializer_list<std::pair<uint32_t, TypeIndex>> Procedures) {
@@ -179,6 +247,72 @@ private:
   llvm::BumpPtrAllocator Storage;
   AppendingTypeTableBuilder Types;
 };
+
+/// The records of \p Parameters inside the procedure at \p Entry.
+std::vector<CVSymbol>
+parameterRecords(llvm::ArrayRef<Program::Parameter> Parameters, uint32_t Entry,
+                 llvm::BumpPtrAllocator &Allocator) {
+  using Place = Program::Parameter::Place;
+  std::vector<CVSymbol> Records;
+  const auto Add = [&](auto Symbol) {
+    Records.push_back(SymbolSerializer::writeOneSymbol(Symbol, Allocator,
+                                                       CodeViewContainer::Pdb));
+  };
+  for (const Program::Parameter &P : Parameters) {
+    LocalSym Local(SymbolRecordKind::LocalSym);
+    Local.Type = P.Type;
+    Local.Flags = LocalSymFlags::IsParameter;
+    Local.Name = P.Name;
+    Add(Local);
+    LocalVariableAddrRange Range;
+    Range.ISectStart = 1;
+    Range.OffsetStart = Entry + (P.Where == Place::Later ? 4 : 0);
+    Range.Range = 8;
+    switch (P.Where) {
+    case Place::Entry:
+    case Place::Later: {
+      DefRangeRegisterSym In(SymbolRecordKind::DefRangeRegisterSym);
+      In.Hdr.Register = static_cast<uint16_t>(P.Register);
+      In.Hdr.MayHaveNoName = 0;
+      In.Range = Range;
+      Add(In);
+      break;
+    }
+    case Place::Split:
+      for (const uint32_t Offset : {4, 0}) {
+        DefRangeSubfieldRegisterSym In(
+            SymbolRecordKind::DefRangeSubfieldRegisterSym);
+        In.Hdr.Register =
+            static_cast<uint16_t>(Offset ? P.Register : RegisterId::EAX);
+        In.Hdr.MayHaveNoName = 0;
+        In.Hdr.OffsetInParent = Offset;
+        In.Range = Range;
+        In.Range.OffsetStart += 4;
+        Add(In);
+      }
+      break;
+    case Place::Memory: {
+      DefRangeFramePointerRelFullScopeSym At(
+          SymbolRecordKind::DefRangeFramePointerRelFullScopeSym);
+      At.Offset = 0x20;
+      Add(At);
+      break;
+    }
+    case Place::Address: {
+      DefRangeRegisterRelSym At(SymbolRecordKind::DefRangeRegisterRelSym);
+      At.Hdr.Register = static_cast<uint16_t>(P.Register);
+      At.Hdr.Flags = 0;
+      At.Hdr.BasePointerOffset = 0;
+      At.Range = Range;
+      Add(At);
+      break;
+    }
+    case Place::None:
+      break;
+    }
+  }
+  return Records;
+}
 
 llvm::Error Program::write(const std::filesystem::path &Path,
                            const GUID &Guid) {
@@ -228,17 +362,24 @@ llvm::Error Program::write(const std::filesystem::path &Path,
       Add(Compile);
     }
     for (const auto &[Offset, Type] : M.Procedures) {
-      ProcSym Procedure(SymbolRecordKind::ProcSym);
+      const std::vector<CVSymbol> Inside =
+          parameterRecords(M.Parameters, Offset, Allocator);
+      ProcSym Procedure(M.Local ? SymbolRecordKind::ProcSym
+                                : SymbolRecordKind::GlobalProcSym);
       Procedure.Segment = 1;
       Procedure.CodeOffset = Offset;
       Procedure.CodeSize = 0x10;
       Procedure.FunctionType = Type;
-      Procedure.Name = "procedure";
+      Procedure.Name = M.Name;
       Procedure.End = Added->getNextSymbolOffset() +
                       SymbolSerializer::writeOneSymbol(Procedure, Allocator,
                                                        CodeViewContainer::Pdb)
                           .length();
+      for (const CVSymbol &Record : Inside)
+        Procedure.End += Record.length();
       Add(Procedure);
+      for (const CVSymbol &Record : Inside)
+        Added->addSymbol(Record);
       Add(ScopeEndSym(SymbolRecordKind::ScopeEndSym));
       // The linker kept the first module's copy of what several share.
       if (!Kept.insert(Offset).second)
@@ -382,16 +523,26 @@ std::string spelled(const ProcedureSignature &Signature) {
   std::string Text = spelled(Signature.Result);
   if (Signature.ResultByAddress)
     Text += " into room";
-  if (Signature.Constructor)
-    Text += " constructs";
+  if (Signature.ReturnsObject)
+    Text += " returning it";
   Text += Signature.InstanceMethod ? " object(" : " (";
-  for (size_t I = 0; I < Signature.Parameters.size(); ++I)
-    Text += (I ? ", " : "") + spelled(Signature.Parameters[I]);
+  std::vector<std::string> Taken;
+  for (const TypeRef &Type : Signature.Parameters)
+    Taken.push_back(spelled(Type));
   if (Signature.Variadic)
-    Text += Signature.Parameters.empty() ? "..." : ", ...";
-  if (Signature.ConstructsVirtualBases)
-    Text += " with bases";
-  return Text + ")";
+    Taken.push_back("...");
+  if (Signature.TakesFlag)
+    Taken.push_back("flag");
+  Text += llvm::join(Taken, ", ");
+  return Text + (Signature.MayLackParameters ? ") at most" : ")");
+}
+
+/// The parameters of \p Function with their names.
+std::string spelled(const FunctionSym &Function) {
+  std::vector<std::string> Taken;
+  for (const auto &[Name, Type] : Function.Params)
+    Taken.push_back(spelled(Type) + (Name.empty() ? "" : " " + Name));
+  return llvm::join(Taken, ", ");
 }
 
 /// What is stated at \p Offset of the section, each signature once.
@@ -434,11 +585,148 @@ TEST(PDBProcedureSignatures, MethodsTakeTheirObject) {
          {0x030, P.method(Void, This, {Int64},
                           FunctionOptions::Constructor |
                               FunctionOptions::ConstructorWithVirtualBases)}});
-  const auto Read = P.signatures();
-  EXPECT_EQ(at(Read, 0x000), Stated{"i32 object(i32)"});
-  EXPECT_EQ(at(Read, 0x010), Stated{"i32 (i32)"});
-  EXPECT_EQ(at(Read, 0x020), Stated{"void constructs object()"});
-  EXPECT_EQ(at(Read, 0x030), Stated{"void constructs object(i64 with bases)"});
+  P.read([&](const PDBDebugContext &Context) {
+    const ProcedureSignatures &Read = Context.procedureSignatures();
+    EXPECT_EQ(at(Read, 0x000), Stated{"i32 object(i32)"});
+    EXPECT_EQ(at(Read, 0x010), Stated{"i32 (i32)"});
+    EXPECT_EQ(at(Read, 0x020), Stated{"void returning it object()"});
+    EXPECT_EQ(at(Read, 0x030), Stated{"void returning it object(i64, flag)"});
+    const auto Constructor =
+        Context.resolveFunction(ImageBase + TextRVA + 0x030);
+    ASSERT_TRUE(Constructor);
+    EXPECT_EQ(spelled(*Constructor), "p64 this, i64, i32");
+  });
+}
+
+TEST(PDBProcedureSignatures, RecordsNameAFlagNoTypeLists) {
+  // Clang names the int that tells a constructor to construct the virtual
+  // bases too, and a destructor to free its object, among the records of the
+  // procedure alone.
+  using Place = Program::Parameter::Place;
+  Program P;
+  const TypeIndex None;
+  const TypeIndex This = P.pointer(P.forward("Widget"));
+  const Program::Parameter Object = {"this", This, RegisterId::RCX};
+  const Program::Parameter Kept = {"this", This, RegisterId::NONE,
+                                   Place::Memory};
+  const auto Flag = [](const char *Name, RegisterId Register) {
+    return Program::Parameter{Name, Int32, Register,
+                              Register == RegisterId::NONE ? Place::Memory
+                                                           : Place::Entry};
+  };
+  const TypeIndex Destroys = P.method(Void, This, {});
+  const TypeIndex Takes = P.method(Void, This, {Int32});
+  const TypeIndex TakesTwo = P.method(Void, This, {Int32, Int64});
+  struct Case {
+    const char *What;
+    TypeIndex Type;
+    bool Local;
+    std::vector<Program::Parameter> Parameters;
+    const char *Expected;
+    const char *Named;
+  };
+  const Case Cases[] = {
+      {"a destructor's",
+       Destroys,
+       false,
+       {Object, Flag("should_call_delete", RegisterId::EDX)},
+       "void returning it object(flag)",
+       "p64 this, i32 should_call_delete"},
+      {"a constructor's",
+       Takes,
+       false,
+       {Object,
+        {"A", Int32, RegisterId::EDX},
+        Flag("is_most_derived", RegisterId::R8D)},
+       "void returning it object(i32, flag)",
+       "p64 this, i32 A, i32 is_most_derived"},
+      {"behind one nothing reads",
+       TakesTwo,
+       false,
+       {Object,
+        {"B", Int64, RegisterId::R8},
+        Flag("is_most_derived", RegisterId::R9D)},
+       "void returning it object(i32, i64, flag)",
+       "p64 this, i32, i64 B, i32 is_most_derived"},
+      {"before the arguments of any number",
+       P.method(Void, This, {Int32, None}),
+       false,
+       {Object,
+        Flag("is_most_derived", RegisterId::EDX),
+        {"Count", Int32, RegisterId::R8D}},
+       "void returning it object(i32, ..., flag)",
+       "p64 this, i32 is_most_derived, i32 Count"},
+      {"in memory",
+       Takes,
+       false,
+       {Kept,
+        {"A", Int32, RegisterId::NONE, Place::Memory},
+        Flag("is_most_derived", RegisterId::NONE)},
+       "void returning it object(i32, flag)",
+       "p64 this, i32 A, i32 is_most_derived"},
+      {"of a module's own constructor",
+       Takes,
+       true,
+       {Object,
+        {"A", Int32, RegisterId::EDX},
+        Flag("is_most_derived", RegisterId::R8D)},
+       "void returning it object(i32, flag)",
+       "p64 this, i32 A, i32 is_most_derived"},
+      {"behind one that is dropped",
+       TakesTwo,
+       true,
+       {Object,
+        {"B", Int64, RegisterId::RDX},
+        Flag("is_most_derived", RegisterId::R8D)},
+       "void object(i32, i64) at most",
+       "p64 this, i64 B, i32 is_most_derived"},
+      // The source may use the name too.
+      {"a declared parameter",
+       Takes,
+       false,
+       {Object, Flag("should_call_delete", RegisterId::EDX)},
+       "void object(i32)",
+       "p64 this, i32 should_call_delete"},
+      {"a declared parameter before another",
+       TakesTwo,
+       false,
+       {Object,
+        Flag("is_most_derived", RegisterId::EDX),
+        {"B", Int64, RegisterId::R8}},
+       "void object(i32, i64)",
+       "p64 this, i32 is_most_derived, i64 B"},
+      {"a function's parameter",
+       P.function(Void, {Int32}),
+       false,
+       {Flag("is_most_derived", RegisterId::ECX)},
+       "void (i32)",
+       "i32 is_most_derived"},
+  };
+  uint32_t Offset = 0;
+  for (const Case &C : Cases) {
+    Program::Module &M = P.Modules.emplace_back();
+    M.Compiler = "clang version 23.1.2";
+    M.Local = C.Local;
+    M.Parameters = C.Parameters;
+    M.Procedures = {{Offset, C.Type}};
+    Offset += 0x20;
+  }
+  P.read([&](const PDBDebugContext &Context) {
+    const ProcedureSignatures &Read = Context.procedureSignatures();
+    for (size_t I = 0; I < std::size(Cases); ++I) {
+      SCOPED_TRACE(Cases[I].What);
+      const uint32_t At = static_cast<uint32_t>(I * 0x20);
+      EXPECT_EQ(at(Read, At), Stated{Cases[I].Expected});
+      const auto Function = Context.resolveFunction(ImageBase + TextRVA + At);
+      ASSERT_TRUE(Function);
+      EXPECT_EQ(spelled(*Function), Cases[I].Named);
+      const auto Call = Context.resolveCallSignature(ImageBase + TextRVA + At);
+      EXPECT_EQ(Call.has_value(),
+                !llvm::StringRef(Cases[I].Expected).ends_with(" at most"));
+      if (Call)
+        EXPECT_EQ(Call->Params.size(), Function->Params.size());
+    }
+  });
 }
 
 // A class with a constructor may have a copy constructor, and then a call
@@ -467,6 +755,130 @@ TEST(PDBProcedureSignatures, RecordsPassByWhatTheirTypesSay) {
   EXPECT_EQ(at(Read, 0x020), Stated{"void (24, p32, 8 perhaps by address)"});
   EXPECT_EQ(at(Read, 0x030), Stated{});
   EXPECT_EQ(Read.Undescribed, 1u);
+}
+
+// What copies or moves a small class, or a class it holds, may do more than
+// copy its bytes, and then a call passes the address of a copy.
+TEST(PDBProcedureSignatures, SmallClassesPassAsTheirMembersLetThem) {
+  Program P;
+  std::vector<std::pair<std::string, std::string>> Expected;
+  std::vector<std::pair<uint32_t, TypeIndex>> Procedures;
+  using Add = std::function<void(Program::Members &, llvm::StringRef, TypeIndex,
+                                 TypeIndex)>;
+  const auto Built = ClassOptions::HasConstructorOrDestructor;
+  // A class with a constructor that takes a number and what Fill adds.
+  const auto Class = [&](llvm::StringRef Name, llvm::StringRef Own,
+                         uint64_t Bytes, const Add &Fill) {
+    const TypeIndex Self = P.forward(Name), This = P.pointer(Self);
+    Program::Members Members;
+    Members.Methods.push_back(
+        {Own.str(),
+         {P.method(Void, This, {Int32}, FunctionOptions::Constructor)}});
+    if (Fill)
+      Fill(Members, Own, Self, This);
+    P.record(Name, Bytes, Built, P.members(Members));
+    return Self;
+  };
+  const auto Expect = [&](llvm::StringRef Name, TypeIndex Type,
+                          llvm::StringRef Passes) {
+    Expected.emplace_back(Name.str(), ("void (" + Passes + ")").str());
+    Procedures.emplace_back(0x10 * static_cast<uint32_t>(Procedures.size()),
+                            P.function(Void, {Type}));
+  };
+  const auto Takes = [&](PointerMode Mode, bool Constant, TypeIndex Self,
+                         TypeIndex This, FunctionOptions Options) {
+    return P.method(Void, This,
+                    {P.reference(Constant ? P.constant(Self) : Self, Mode)},
+                    Options);
+  };
+  constexpr auto Constructor = FunctionOptions::Constructor;
+  constexpr auto LValue = PointerMode::LValueReference;
+  constexpr auto RValue = PointerMode::RValueReference;
+  const Add Copied = [&](Program::Members &M, llvm::StringRef Own,
+                         TypeIndex Self, TypeIndex This) {
+    M.Methods[0] = {
+        Own.str(),
+        {M.Methods[0].second[0], Takes(LValue, true, Self, This, Constructor)}};
+  };
+  const Add Moved = [&](Program::Members &M, llvm::StringRef Own,
+                        TypeIndex Self, TypeIndex This) {
+    M.Methods.push_back(
+        {Own.str(), {Takes(RValue, false, Self, This, Constructor)}});
+  };
+  const auto Assigned = [&](PointerMode Mode) -> Add {
+    return [&, Mode](Program::Members &M, llvm::StringRef, TypeIndex Self,
+                     TypeIndex This) {
+      M.Methods.push_back(
+          {"operator=",
+           {Takes(Mode, Mode == LValue, Self, This, FunctionOptions::None)}});
+    };
+  };
+  const auto Holding = [&](std::vector<TypeIndex> Bases,
+                           std::vector<TypeIndex> Data) -> Add {
+    return [=](Program::Members &M, llvm::StringRef, TypeIndex, TypeIndex) {
+      M.Bases = Bases;
+      M.Data = Data;
+    };
+  };
+  const llvm::StringRef Unclear = " perhaps by address";
+  const auto Four = [&](llvm::StringRef Name, const Add &Fill, bool Clear) {
+    const TypeIndex Self = Class(Name, Name, 4, Fill);
+    Expect(Name, Self, ("4" + (Clear ? "" : Unclear)).str());
+    return Self;
+  };
+
+  const TypeIndex Plain = Four("Plain", nullptr, true);
+  const TypeIndex Copies = Four("Copies", Copied, false);
+  Four("Moves", Moved, false);
+  Four("Assigns", Assigned(LValue), true);
+  Four("MoveAssigns", Assigned(RValue), false);
+  // From another class it is no copy.
+  Four(
+      "Converts",
+      [&](Program::Members &M, llvm::StringRef Own, TypeIndex, TypeIndex This) {
+        M.Methods.push_back(
+            {Own.str(), {Takes(LValue, true, Plain, This, Constructor)}});
+      },
+      true);
+  // Compilers name a template's constructors with its arguments or without.
+  Expect("scope::Box<scope::Plain>",
+         Class("scope::Box<scope::Plain>", "Box", 2, Copied),
+         "2 perhaps by address");
+  Expect("scope::Bin<scope::Plain>",
+         Class("scope::Bin<scope::Plain>", "Bin<scope::Plain>", 2, Copied),
+         "2 perhaps by address");
+  // Every lambda expression's class lists the constructor that moves it.
+  Expect("scope::<lambda_1>",
+         Class("scope::<lambda_1>", "<lambda_1>", 1, Moved), "1");
+
+  // The copies of what it holds are part of its own.
+  Four("HoldsPlain", Holding({}, {P.constant(Plain), Int32}), true);
+  Four("HoldsCopies", Holding({}, {Int32, Copies}), false);
+  Four("HoldsArray", Holding({}, {P.array(P.constant(Copies), 4)}), false);
+  const TypeIndex Based = Four("BasedOnPlain", Holding({Plain}, {}), true);
+  const TypeIndex Apart = Four("BasedOnCopies", Holding({Copies}, {}), false);
+  Four("HoldsBased", Holding({}, {Based}), true);
+  Four("HoldsApart", Holding({}, {Apart}), false);
+  Four("HoldsNoDefinition", Holding({}, {P.forward("Nowhere")}), false);
+
+  // One module had a use for the copy constructor its compiler made.
+  const TypeIndex Twice = Four("Twice", nullptr, false);
+  (void)Twice;
+  Class("Twice", "Twice", 4, Copied);
+
+  // A register holds either whole, and a class that lists nothing of itself
+  // does not tell.
+  Expect("Wide", Class("Wide", "Wide", 8, nullptr), "8 perhaps by address");
+  P.record("Bare", 4, Built);
+  Expect("Bare", P.forward("Bare"), "4 perhaps by address");
+
+  P.Modules.push_back({});
+  P.Modules.back().Procedures = Procedures;
+  const auto Read = P.signatures();
+  for (size_t I = 0; I < Expected.size(); ++I)
+    EXPECT_EQ(at(Read, Procedures[I].first), Stated{Expected[I].second})
+        << Expected[I].first;
+  EXPECT_EQ(Read.Undescribed, 0u);
 }
 
 // Whether a small record comes back in a register is not in its type but in
@@ -612,6 +1024,388 @@ TEST(PDBFunctionType, OptionsTellHowASmallRecordComesBack) {
   });
 }
 
+TEST(PDBProcedureSignatures, ALocalProcedureMayLackParameters) {
+  // The type of a procedure only its module calls lists every parameter,
+  // also ones its compiler dropped.  Microsoft's drops none; for another's,
+  // the records inside the procedure tell where each parameter is.
+  using Place = Program::Parameter::Place;
+  const TypeIndex Three[] = {Int32, Float64, Int64};
+  const Stated All = {"i32 (i32, f64, i64)"};
+  const Stated Fewer = {"i32 (i32, f64, i64) at most"};
+  const std::vector<Program::Parameter> Whole = {
+      {"A", Int32, RegisterId::ECX},
+      {"B", Float64, RegisterId::XMM1},
+      {"C", Int64, RegisterId::R8}};
+  const std::vector<Program::Parameter> Dropped = {
+      {"A", Int32, RegisterId::ECX}, {"C", Int64, RegisterId::RDX}};
+  const std::vector<Program::Parameter> Unread = {{"A", Int32, RegisterId::ECX},
+                                                  {"C", Int64, RegisterId::R8}};
+  const std::vector<Program::Parameter> Reused = {
+      {"A", Int32, RegisterId::ECX, Place::Later},
+      {"B", Float64, RegisterId::XMM0},
+      {"C", Int64, RegisterId::RDX}};
+  const std::vector<Program::Parameter> Unoptimized = {
+      {"A", Int32, RegisterId::NONE, Place::Memory},
+      {"B", Float64, RegisterId::NONE, Place::Memory},
+      {"C", Int64, RegisterId::NONE, Place::Memory}};
+  struct Case {
+    const char *Compiler;
+    bool Local;
+    std::vector<Program::Parameter> Parameters;
+    const Stated &Expected;
+  };
+  const Case Cases[] = {{"clang version 23.1.2", true, Whole, All},
+                        {"clang version 23.1.2", true, Unoptimized, All},
+                        {"clang version 23.1.2", true, {}, Fewer},
+                        {"clang version 23.1.2", true, Dropped, Fewer},
+                        {"clang version 23.1.2", true, Unread, Fewer},
+                        {"clang version 23.1.2", true, Reused, Fewer},
+                        {"clang version 23.1.2", false, Dropped, All},
+                        {"Microsoft (R) Optimizing Compiler", true, {}, All}};
+  Program P;
+  const TypeIndex Type = P.function(Int32, Three);
+  uint32_t Offset = 0;
+  for (const Case &C : Cases) {
+    Program::Module &M = P.Modules.emplace_back();
+    M.Compiler = C.Compiler;
+    M.Local = C.Local;
+    M.Parameters = C.Parameters;
+    M.Procedures = {{Offset, Type}};
+    Offset += 0x20;
+  }
+  // Another function of the same code may be sure of its own.
+  const uint32_t Shared = Offset;
+  P.Modules.push_back(P.Modules[2]);
+  P.Modules.back().Procedures = {{Shared, Type}};
+  P.add({{Shared, P.function(Int32, {Int32, Float64})}});
+  P.read([&](const PDBDebugContext &Context) {
+    const ProcedureSignatures &Read = Context.procedureSignatures();
+    for (size_t I = 0; I < std::size(Cases); ++I) {
+      SCOPED_TRACE(I);
+      const uint32_t At = static_cast<uint32_t>(I * 0x20);
+      EXPECT_EQ(at(Read, At), Cases[I].Expected);
+      // A call is told only what is certain.
+      EXPECT_EQ(
+          Context.resolveCallSignature(ImageBase + TextRVA + At).has_value(),
+          &Cases[I].Expected == &All);
+    }
+    const auto Call =
+        Context.resolveCallSignature(ImageBase + TextRVA + Shared);
+    ASSERT_TRUE(Call);
+    EXPECT_EQ(Call->Params.size(), 2u);
+  });
+}
+
+TEST(PDBFunctionType, RecordsTellWhichParametersTheCodeHas) {
+  using Place = Program::Parameter::Place;
+  Program P;
+  const TypeIndex Address = P.pointer(Void);
+  const TypeIndex Two = P.record("Two", 8), Big = P.record("Big", 32);
+  const TypeIndex Own = P.pointer(P.record("Own", 4));
+  struct Case {
+    const char *What;
+    TypeIndex Type;
+    bool Local;
+    std::vector<Program::Parameter> Parameters;
+    const char *Expected;
+  };
+  const TypeIndex Three = P.function(Int32, {Int32, Float64, Int64});
+  const TypeIndex Called = P.function(Int32, {Address, Int32, Int64});
+  const TypeIndex Method = P.method(Int32, Own, {Int32, Int64});
+  const TypeIndex Makes = P.function(Big, {Int32, Int64});
+  const Case Cases[] = {
+      {"all of them",
+       Three,
+       true,
+       {{"A", Int32, RegisterId::ECX},
+        {"B", Float64, RegisterId::XMM1},
+        {"C", Int64, RegisterId::R8}},
+       "i32 A, f64 B, i64 C"},
+      {"the first dropped",
+       Three,
+       true,
+       {{"B", Float64, RegisterId::XMM0}, {"C", Int64, RegisterId::RDX}},
+       "f64 B, i64 C"},
+      {"the middle dropped",
+       Three,
+       true,
+       {{"A", Int32, RegisterId::ECX}, {"C", Int64, RegisterId::RDX}},
+       "i32 A, i64 C"},
+      {"the last dropped",
+       Three,
+       true,
+       {{"A", Int32, RegisterId::ECX}, {"B", Float64, RegisterId::XMM1}},
+       "i32 A, f64 B"},
+      {"the first one's variable used again",
+       Three,
+       true,
+       {{"A", Int32, RegisterId::EBX, Place::Later},
+        {"B", Float64, RegisterId::XMM0},
+        {"C", Int64, RegisterId::RDX}},
+       "f64 B, i64 C"},
+      {"a record in memory",
+       Three,
+       true,
+       {{"B", Float64, RegisterId::NONE, Place::Memory},
+        {"C", Int64, RegisterId::RDX}},
+       "f64 B, i64 C"},
+      {"none left", Three, true, {}, ""},
+      {"one of a record's members first",
+       P.function(Int32, {Int32, Two, Int64}),
+       true,
+       {{"T", Two, RegisterId::ECX, Place::Split},
+        {"C", Int64, RegisterId::RDX}},
+       "8 perhaps by address T, i64 C"},
+      {"a record by address",
+       P.function(Int32, {Int32, Big, Int64}),
+       true,
+       {{"T", Big, RegisterId::RCX, Place::Address},
+        {"C", Int64, RegisterId::RDX}},
+       "32 perhaps by address T, i64 C"},
+      {"the object dropped",
+       Method,
+       true,
+       {{"B", Int64, RegisterId::RCX}},
+       "i64 B"},
+      {"a method's parameter dropped",
+       Method,
+       true,
+       {{"this", Own, RegisterId::RCX}, {"B", Int64, RegisterId::RDX}},
+       "p64 this, i64 B"},
+      {"behind the result's address",
+       Makes,
+       true,
+       {{"B", Int64, RegisterId::RDX}},
+       "i64 B"},
+      {"past the registers",
+       P.function(Int32, {Int32, Int32, Int32, Int32, Int32, Int32}),
+       true,
+       {{"B", Int32, RegisterId::ECX},
+        {"C", Int32, RegisterId::EDX},
+        {"D", Int32, RegisterId::R8D},
+        {"E", Int32, RegisterId::R9D},
+        {"F", Int32, RegisterId::NONE, Place::Memory}},
+       "i32 B, i32 C, i32 D, i32 E, i32 F"},
+      // One that is called through a pointer keeps those nothing reads.
+      {"the first unread",
+       Called,
+       true,
+       {{"B", Int32, RegisterId::EDX}, {"C", Int64, RegisterId::R8}},
+       "p64, i32 B, i64 C"},
+      {"the middle unread",
+       Called,
+       true,
+       {{"A", Address, RegisterId::RCX}, {"C", Int64, RegisterId::R8}},
+       "p64 A, i64, i64 C"},
+      // What a pointer addressed passes instead, and the others moved.
+      {"a place of another type",
+       P.function(Int32, {Int32, Address, Int64}),
+       true,
+       {{"C", Int64, RegisterId::RDX}},
+       "its own way"},
+      // Every other unit's callers pass them all.
+      {"the first unread by all",
+       Three,
+       false,
+       {{"B", Float64, RegisterId::XMM1}, {"C", Int64, RegisterId::R8}},
+       "i32, f64 B, i64 C"},
+      {"the middle unread by all",
+       Called,
+       false,
+       {{"A", Address, RegisterId::RCX}, {"C", Int64, RegisterId::R8}},
+       "p64 A, i32, i64 C"},
+      {"unread behind the object",
+       Method,
+       false,
+       {{"this", Own, RegisterId::RCX}, {"B", Int64, RegisterId::R8}},
+       "p64 this, i32, i64 B"},
+      {"unread behind the result's address",
+       Makes,
+       false,
+       {{"B", Int64, RegisterId::R8}},
+       "i32, i64 B"},
+      {"no place told",
+       Three,
+       false,
+       {{"A", Int32, RegisterId::NONE, Place::None},
+        {"B", Float64, RegisterId::NONE, Place::None}},
+       "i32 A, f64 B, i64"},
+  };
+  uint32_t Offset = 0;
+  for (const Case &C : Cases) {
+    Program::Module &M = P.Modules.emplace_back();
+    M.Compiler = "clang version 23.1.2";
+    M.Local = C.Local;
+    M.Parameters = C.Parameters;
+    M.Procedures = {{Offset, C.Type}};
+    Offset += 0x20;
+  }
+  P.read([&](const PDBDebugContext &Context) {
+    Offset = 0;
+    for (const Case &C : Cases) {
+      SCOPED_TRACE(C.What);
+      const auto Function =
+          Context.resolveFunction(ImageBase + TextRVA + Offset);
+      Offset += 0x20;
+      ASSERT_TRUE(Function);
+      EXPECT_EQ(Function->PlatformConvention ? spelled(*Function)
+                                             : "its own way",
+                C.Expected);
+    }
+  });
+}
+
+/// What \p Type is, with the members of its record and of what it points to
+/// as a reader sees them that asks for them.
+std::string shape(const PDBDebugContext &Context, const TypeRef &Type,
+                  unsigned Depth = 0) {
+  if (!Type)
+    return "nothing";
+  switch (Type->Kind) {
+  case NdTypeKind::Void:
+    return "void";
+  case NdTypeKind::Int:
+    return "int" + std::to_string(Type->Size);
+  case NdTypeKind::Ptr:
+    return shape(Context, Type->Pointee, Depth + 1) + "*";
+  case NdTypeKind::Array:
+    return shape(Context, Type->ElemType, Depth) + "[" +
+           std::to_string(Type->ArrayCount) + "]";
+  case NdTypeKind::Func: {
+    std::string Text = shape(Context, Type->RetType, Depth) + "(";
+    for (const TypeRef &Param : Type->ParamTypes)
+      Text += shape(Context, Param, Depth) + ";";
+    return Text + ")";
+  }
+  case NdTypeKind::Struct: {
+    std::string Text = Type->SourceName + std::to_string(Type->Size);
+    if (Depth > 1)
+      return Text;
+    if (Depth)
+      Context.completeType(Type);
+    Text += "{";
+    for (size_t I = 0; I < Type->FieldDisplayNames.size(); ++I)
+      Text += Type->FieldDisplayNames[I] + ":" +
+              shape(Context, Type->FieldDisplayTypes[I], Depth + 1) + ";";
+    return Text + "}";
+  }
+  default:
+    return "?";
+  }
+}
+
+std::string shape(const PDBDebugContext &Context, TypeIndex Type) {
+  const auto Found = Context.resolveType(Type.getIndex());
+  return Found ? shape(Context, Found->Type) : "nothing";
+}
+
+TEST(PDBTypes, WhatOneIsDoesNotDependOnWhatWasReadBefore) {
+  Program P;
+  // One that points to itself, as another type names it before its members
+  // are known, and every way a type leads to it.
+  const TypeIndex Later = P.forward("Node");
+  const TypeIndex Next = P.pointer(Later);
+  const TypeIndex Node =
+      P.record("Node", 8, ClassOptions::None, P.members({{}, {Next}, {}}));
+  const TypeIndex Row = P.array(Node, 32);
+  const std::vector<std::pair<const char *, TypeIndex>> Types = {
+      {"its name", Later},
+      {"a pointer to its name", Next},
+      {"itself", Node},
+      {"a pointer to it", P.pointer(Node)},
+      {"a constant one", P.constant(Later)},
+      {"several", Row},
+      {"a pointer to several", P.pointer(Row)},
+      {"one that holds it",
+       P.record("Holder", 8, ClassOptions::None, P.members({{}, {Later}, {}}))},
+      {"one that is it", P.record("Derived", 8, ClassOptions::None,
+                                  P.members({{Later}, {}, {}}))},
+      {"what takes it", P.function(Later, {Node, Next, Int32})},
+      {"a pointer to what takes it", P.pointer(P.function(Void, {Node}))},
+  };
+  std::vector<std::string> Alone;
+  for (const auto &[What, Type] : Types)
+    P.read([&](const PDBDebugContext &Context) {
+      Alone.push_back(shape(Context, Type));
+    });
+  ASSERT_EQ(Alone.size(), Types.size());
+  const std::string Whole = "Node8{held:Node8*;}";
+  EXPECT_EQ(Alone[0], Whole);
+  EXPECT_EQ(Alone[1], Whole + "*");
+  EXPECT_EQ(Alone[2], Whole);
+  EXPECT_EQ(Alone[3], Whole + "*");
+  EXPECT_EQ(Alone[4], Whole);
+  EXPECT_EQ(Alone[5], Whole + "[4]");
+  EXPECT_EQ(Alone[6], Whole + "[4]*");
+  EXPECT_EQ(Alone[7], "Holder8{held:" + Whole + ";}");
+  EXPECT_EQ(Alone[8], "Derived8{held:Node8*;}");
+  EXPECT_EQ(Alone[9], Whole + "(" + Whole + ";" + Whole + "*;int4;)");
+  EXPECT_EQ(Alone[10], "void(" + Whole + ";)*");
+  for (const auto &[Before, First] : Types)
+    P.read([&](const PDBDebugContext &Context) {
+      shape(Context, First);
+      for (size_t I = 0; I < Types.size(); ++I)
+        EXPECT_EQ(shape(Context, Types[I].second), Alone[I])
+            << Types[I].first << " after " << Before;
+    });
+}
+
+TEST(PDBTypes, EveryThreadGetsWholeTypes) {
+  Program P;
+  // A ring in which each points to the next, which one thread reads while
+  // another asks for the same types from another place on.
+  constexpr size_t Count = 64, Threads = 8;
+  const auto Name = [](size_t I) { return "Link" + std::to_string(I); };
+  std::vector<TypeIndex> Next, Types;
+  for (size_t I = 0; I < Count; ++I)
+    Next.push_back(P.pointer(P.forward(Name((I + 1) % Count))));
+  for (size_t I = 0; I < Count; ++I)
+    Types.push_back(P.record(Name(I), 8, ClassOptions::None,
+                             P.members({{}, {Next[I]}, {}})));
+  llvm::append_range(Types, Next);
+  P.read([&](const PDBDebugContext &Context) {
+    std::vector<std::vector<std::string>> Seen(Threads);
+    std::vector<std::thread> Readers;
+    for (size_t T = 0; T < Threads; ++T)
+      Readers.emplace_back([&, T] {
+        for (size_t I = 0; I < Types.size(); ++I)
+          Seen[T].push_back(shape(
+              Context, Types[(I + T * Types.size() / Threads) % Types.size()]));
+      });
+    for (std::thread &Reader : Readers)
+      Reader.join();
+    for (size_t T = 0; T < Threads; ++T)
+      for (size_t I = 0; I < Types.size(); ++I) {
+        const size_t Which = (I + T * Types.size() / Threads) % Types.size();
+        const size_t At = Which < Count ? Which : (Which + 1) % Count;
+        EXPECT_EQ(Seen[T][I], Name(At) + "8{held:" + Name((At + 1) % Count) +
+                                  "8*;}" + (Which < Count ? "" : "*"))
+            << "thread " << T;
+      }
+  });
+}
+
+TEST(PDBTypes, RecordsNestedWithoutEndAreReadStepByStep) {
+  Program P;
+  TypeIndex Inner = P.record("Core", 8);
+  for (size_t I = 0; I < 50000; ++I)
+    Inner =
+        P.record("Shell", 8, ClassOptions::None, P.members({{}, {Inner}, {}}));
+  P.read([&](const PDBDebugContext &Context) {
+    const auto Found = Context.resolveType(Inner.getIndex());
+    ASSERT_TRUE(Found);
+    // As deep as anyone asks, each has its member.
+    TypeRef Type = Found->Type;
+    for (size_t I = 0; I < 1000; ++I) {
+      Context.completeType(Type);
+      ASSERT_EQ(Type->FieldDisplayTypes.size(), 1u) << I;
+      Type = Type->FieldDisplayTypes.front();
+      ASSERT_TRUE(Type) << I;
+      EXPECT_EQ(Type->SourceName, "Shell") << I;
+    }
+  });
+}
+
 TEST(PDBProcedureSignatures, ForwardNamesFindTheirDefinitions) {
   Program P;
   const TypeIndex Later = P.forward("Later");
@@ -727,6 +1521,134 @@ TEST(PDBProcedureSignatures, ManyTypesReadAlikeWithoutTheirIndex) {
   }
 }
 
+/// What a call passes and what comes back, with the argument that is.
+std::string spelled(const std::optional<FunctionSym> &Call) {
+  if (!Call)
+    return "nothing";
+  std::string Text = spelled(Call->ReturnType);
+  if (Call->ReturnedParameter)
+    Text += " = " + std::to_string(*Call->ReturnedParameter);
+  Text += " (";
+  for (size_t I = 0; I < Call->Params.size(); ++I)
+    Text += (I ? ", " : "") + spelled(Call->Params[I].second);
+  if (Call->IsVariadic)
+    Text += Call->Params.empty() ? "..." : ", ...";
+  return Text + ")";
+}
+
+// A call passes one scalar in each place: beside the declared arguments the
+// object of a method and the address of room for a result, and for a record
+// its bytes or the address of its caller's copy.
+TEST(PDBCallSignature, EachPlaceHoldsOneScalar) {
+  Program P;
+  constexpr auto InMemory = FunctionOptions::CxxReturnUdt;
+  constexpr auto Constructor = FunctionOptions::Constructor;
+  const TypeIndex This = P.pointer(P.forward("Widget"));
+  const TypeIndex Small = P.record("Small", 8);
+  const TypeIndex Narrow = P.record("Narrow", 2);
+  const TypeIndex Odd = P.record("Odd", 12);
+  const TypeIndex Built =
+      P.record("Built", 4, ClassOptions::HasConstructorOrDestructor);
+  const TypeIndex Lanes = P.record("Lanes", 16, ClassOptions::Intrinsic);
+  const std::vector<std::pair<TypeIndex, std::string>> Expected = {
+      {P.function(Int32, {Int64, Float32, Bool8, Float64, Float32}),
+       "i32 (i64, f32, u8, f64, f32)"},
+      {P.function(Void, {}), "void ()"},
+      {P.method(Float32, This, {Float32}), "f32 (p64, f32)"},
+      // The object stands for a constructor's result, and its address for
+      // that of a function given room for one.
+      {P.method(Void, This, {Int32}, Constructor), "p64 = 0 (p64, i32)"},
+      {P.method(Void, This, {Int64},
+                Constructor | FunctionOptions::ConstructorWithVirtualBases),
+       "p64 = 0 (p64, i64, i32)"},
+      {P.function(Odd, {Int32}), "p64 = 0 (p64, i32)"},
+      {P.function(Small, {Int32}, InMemory), "p64 = 0 (p64, i32)"},
+      {P.method(Small, This, {Int32}, InMemory), "p64 = 1 (p64, p64, i32)"},
+      // What may be the address of a copy fills its register.
+      {P.function(Small, {Small, Narrow, Odd, Built}),
+       "u64 (u64, u16, p64, u64)"},
+      {P.function(Int32, {Lanes}), "i32 (p64)"},
+      {P.function(Int32, {P.pointer(Int32), TypeIndex()}), "i32 (p64, ...)"},
+      // Neither has places this can say.
+      {P.function(Lanes, {Int32}), "nothing"},
+      {P.function(Int32, {Int32}, FunctionOptions::None,
+                  CallingConvention::NearVector),
+       "nothing"}};
+  P.add({});
+  for (uint32_t I = 0; I < Expected.size(); ++I)
+    P.Modules.back().Procedures.emplace_back(I * 0x10, Expected[I].first);
+  P.Modules.push_back({SourceLanguage::Masm,
+                       "Microsoft (R) Macro Assembler",
+                       {{0x800, P.function(Void, {})}}});
+  P.read([&](const PDBDebugContext &Context) {
+    for (uint32_t I = 0; I < Expected.size(); ++I) {
+      const va_t Entry = ImageBase + TextRVA + I * 0x10;
+      const auto Call = Context.resolveCallSignature(Entry);
+      EXPECT_EQ(spelled(Call), Expected[I].second);
+      if (Call) {
+        EXPECT_EQ(Call->Addr, Entry);
+        EXPECT_TRUE(Call->StatesCall);
+      }
+    }
+    for (const uint32_t Offset : {0x800, 0x004, 0x900})
+      EXPECT_EQ(
+          spelled(Context.resolveCallSignature(ImageBase + TextRVA + Offset)),
+          "nothing")
+          << Offset;
+  });
+}
+
+// Code that is right for each of several functions reads no argument one of
+// them is not given, and no more of an argument than each is.
+TEST(PDBCallSignature, SharedCodeTakesWhatEachOfItsFunctionsIsGiven) {
+  Program P;
+  const TypeIndex Pointer = P.pointer(Void);
+  const TypeIndex This = P.pointer(P.forward("Widget"));
+  struct Shared {
+    std::vector<TypeIndex> Types;
+    std::string Call;
+    size_t Declared;
+  };
+  const std::vector<Shared> Entries = {
+      {{P.function(Void, {Int64, Int32}), P.function(Int32, {Int32})},
+       "i32 (i32)",
+       1},
+      {{P.function(Int32, {Int32}), P.function(Void, {Int64, Int32, Int32}),
+        P.function(Int64, {Int64, Int64})},
+       "i64 (i32)",
+       1},
+      {{P.function(Void, {Int32}), P.function(Void, {Int32, Float32})},
+       "void (i32)",
+       1},
+      // The same place is a general register for one and a vector's for the
+      // other: neither is read, which the types do not say.
+      {{P.function(Void, {Int32}), P.function(Void, {Float32})}, "nothing", 1},
+      {{P.function(Int32, {}), P.function(Float32, {})}, "nothing", 0},
+      {{P.function(Int32, {Pointer, TypeIndex()}),
+        P.function(Int32, {Pointer})},
+       "nothing",
+       1},
+      {{P.function(Pointer, {Pointer, Int32}),
+        P.method(Void, This, {Int32}, FunctionOptions::Constructor)},
+       "p64 = 0 (p64, i32)",
+       2}};
+  for (uint32_t I = 0; I < Entries.size(); ++I)
+    for (const TypeIndex Type : Entries[I].Types) {
+      P.add({{I * 0x10, Type}});
+      P.Modules.back().Name = "procedure" + std::to_string(P.Modules.size());
+    }
+  P.read([&](const PDBDebugContext &Context) {
+    for (uint32_t I = 0; I < Entries.size(); ++I) {
+      SCOPED_TRACE(I);
+      const va_t Entry = ImageBase + TextRVA + I * 0x10;
+      EXPECT_EQ(spelled(Context.resolveCallSignature(Entry)), Entries[I].Call);
+      const auto Function = Context.resolveFunction(Entry);
+      ASSERT_TRUE(Function.has_value());
+      EXPECT_EQ(Function->Params.size(), Entries[I].Declared);
+    }
+  });
+}
+
 TEST(MicrosoftCallSignature, AddsWhatTheCompilerPasses) {
   const auto Spelled = [](const CallSignature &Call) {
     std::string Text = spelled(Call.Result) + " (";
@@ -741,10 +1663,12 @@ TEST(MicrosoftCallSignature, AddsWhatTheCompilerPasses) {
 
   Signature.InstanceMethod = true;
   EXPECT_EQ(Spelled(microsoftCallSignature(Signature)), "void (p64, f32)");
-  Signature.Constructor = true;
+  Signature.ReturnsObject = true;
   EXPECT_EQ(Spelled(microsoftCallSignature(Signature)), "p64 (p64, f32)");
-  Signature.ConstructsVirtualBases = true;
+  Signature.TakesFlag = true;
   EXPECT_EQ(Spelled(microsoftCallSignature(Signature)), "p64 (p64, f32, i32)");
+  Signature.Variadic = true;
+  EXPECT_EQ(Spelled(microsoftCallSignature(Signature)), "p64 (p64, i32, f32)");
 
   ProcedureSignature Method;
   Method.Result = NdType::makeNamedRecord({}, 8);

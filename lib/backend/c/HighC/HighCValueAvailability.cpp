@@ -389,9 +389,9 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
     }
     if (Addressed.contains(Name) || copyForwardName(Name) != Name ||
         FieldForward.count(Name) || ValueForward.count(Name) ||
-        CtorThisForward.count(Name) || CallResultNames.count(Name) ||
-        FrameAliases.count(Name) || frameStorageSlotNamed(Name) ||
-        CatchAliasTemps.count(Name) || UnknownOnlyNames.count(Name))
+        CallResultNames.count(Name) || FrameAliases.count(Name) ||
+        frameStorageSlotNamed(Name) || CatchAliasTemps.count(Name) ||
+        UnknownOnlyNames.count(Name))
       return std::nullopt;
     const auto LocalType = DeclaredCTypes.find(Name);
     const auto ParameterType = ParameterTypes.find(Name);

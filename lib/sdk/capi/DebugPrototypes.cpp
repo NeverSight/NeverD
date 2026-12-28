@@ -23,7 +23,7 @@ neverd::sdk::debugInfoPrototypes(const BinaryImage &Img, DebugInfoKind Kind,
   if (Kind != DebugInfoKind::PDB || !Debug || Img.Arch != Arch::X64 ||
       Img.abiFormat() != BinaryFormat::COFF)
     return Table;
-  const ProcedureSignatures Signatures =
+  const ProcedureSignatures &Signatures =
       static_cast<const PDBDebugContext &>(*Debug).procedureSignatures();
   std::vector<std::optional<fast::StatedFunction>> Placed(
       Signatures.Distinct.size());
@@ -31,7 +31,8 @@ neverd::sdk::debugInfoPrototypes(const BinaryImage &Img, DebugInfoKind Kind,
     const ProcedureSignature &Signature = Signatures.Distinct[I];
     // Of the conventions a source can name, only a vector one places
     // arguments otherwise here, and that has no name in the context.
-    if (Signature.Convention == DebugCallConv::Unknown)
+    if (Signature.Convention == DebugCallConv::Unknown ||
+        Signature.MayLackParameters)
       continue;
     const CallSignature Call = microsoftCallSignature(Signature);
     Placed[I] = fast::statedFunction(Img.Arch, Img.abiFormat(), Call.Result,

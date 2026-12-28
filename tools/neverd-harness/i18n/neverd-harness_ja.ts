@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>要約モデルに送信：%1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>画像は約 %1 トークン</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1580,6 +1584,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>Enter で送信 · Shift+Enter で改行</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>画像対応モデルを選ぶか、画像を削除してください。</translation>
     </message>
 </context>
 <context>
@@ -2226,6 +2234,10 @@ Analysis revision %3 · %4</source>
         <source>Pause queue</source>
         <translation>キューを一時停止</translation>
     </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>画像（%1）</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2596,6 +2608,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Edit system prompt…</source>
         <translation>システムプロンプトを編集…</translation>
+    </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>ドロップして会話に画像を添付</translation>
     </message>
 </context>
 <context>
@@ -2991,6 +3007,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>オフ</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>自動（モデルの機能）</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>無効</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>有効</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>画像入力</translation>
     </message>
 </context>
 <context>
@@ -3389,6 +3421,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>引き継いだコンテキストを使ってここで質問できます。</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>画像対応モデルを選ぶか、画像を削除してください。</translation>
     </message>
 </context>
 <context>
@@ -4184,6 +4220,18 @@ Notes, scripts and reports appear here.</source>
         <source>Use at most %1 characters for this search.</source>
         <translation>検索語は %1 文字以内で入力してください。</translation>
     </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>メッセージごとに最大 %1 枚の画像を添付できます。</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>画像は次のターンのキューに追加してください。</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>会話が切り替わりました。画像を再度添付してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4892,6 +4940,10 @@ Notes, scripts and reports appear here.</source>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>モデル設定の数と上限は有効な整数である必要があります。</translation>
     </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>画像入力設定が無効です。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectDocument</name>
@@ -5218,6 +5270,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>新しいチャット</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>画像は次のターンのキューに追加してください。</translation>
     </message>
 </context>
 <context>
@@ -6633,6 +6689,10 @@ Notes, scripts and reports appear here.</source>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>取得済みのコンテキスト参照が変更または削除された解析対象を指しています。</translation>
     </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>無効な添付画像です。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::GoalState</name>
@@ -7715,6 +7775,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>最新の状態です。</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>コンテキストを追加…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>画像を追加</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>画像またはコンテキストを追加</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>画像を追加…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>画像 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>添付画像が見つからないか変更されました。削除して再度添付してください。</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>メッセージごとに最大 %1 枚の画像を添付できます。</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>このプロジェクトに画像を保存できませんでした。</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>無効な PNG 画像です。</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>画像サイズが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>保存した画像の参照が無効です。</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>画像が大きすぎます。</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>このモデルは画像入力に対応していません。モデルを切り替えるか画像を削除してください。</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>画像が多すぎます。コンテキストを圧縮するか、新しい会話を開始してください。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>再添付</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>全体表示</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>画像を削除</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>利用不可</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>画像を表示</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>ローカルの PNG、JPEG、WebP、GIF、BMP 画像を選んでください。</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>スクリーンショット</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>画像を読み取れないか、大きすぎます。</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>画像をエンコードできません。</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>未対応の形式、アニメーション、または画像サイズ超過：%1</translation>
     </message>
 </context>
 </TS>

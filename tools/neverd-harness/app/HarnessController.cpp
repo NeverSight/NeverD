@@ -15,6 +15,7 @@
 #include "ToolCommands.h"
 #include "gateway/GatewayProbe.h"
 #include "platform/AppPaths.h"
+#include "project/ImageStore.h"
 #include "project/MemoryStore.h"
 #include "runtime/ProjectWork.h"
 
@@ -560,6 +561,7 @@ QVariantMap HarnessController::activeProject() const {
   auto view = projectView(*project);
   const auto index = SessionIndexes.value(project->Id);
   view["sessionId"] = index.Active;
+  view["imageRoot"] = ProjectStore::stateDirectory(*project);
   view["sessionPinned"] = index.Pinned.contains(index.Active);
   if (const auto *board = WorkBoards.value(project->Id);
       board && Access == ToolAccess::Full)
@@ -1172,6 +1174,8 @@ bool HarnessController::commitSessionIndex(const Project &project,
     for (const auto &id : std::as_const(index.Archived))
       board->leave(id);
   SessionIndexes[project.Id] = std::move(index);
+  if (!targets.isEmpty())
+    images::collectUnused(project);
   for (const auto &target : targets)
     forgetSessionModel(project, target);
   for (const auto &id : removed) {
@@ -1918,19 +1922,26 @@ void HarnessController::setDraft(const QString &text) {
 
 bool HarnessController::saveRequest(const QString &objectId) {
   const auto *project = findProject(ActiveId);
-  if (!project || draft().trimmed().isEmpty() ||
+  const auto context = activeConversation()["context"].toArray();
+  const bool withImages = !images::references(context).isEmpty();
+  if (!project || (draft().trimmed().isEmpty() && !withImages) ||
       (!objectId.isEmpty() && !findObject(*project, objectId)))
     return false;
   auto next = activeConversation();
   auto messages = next.value("messages").toArray();
-  messages.append(
-      QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                  {"role", "user"},
-                  {"text", draft().trimmed()},
-                  {"objectId", objectId},
-                  {"createdAt",
-                   QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-                  {"status", "saved"}});
+  if (withImages) {
+    messages.append(
+        ConversationInput::capture(draft(), objectId, context).message());
+    next["context"] = QJsonArray{};
+  } else
+    messages.append(QJsonObject{
+        {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"role", "user"},
+        {"text", draft().trimmed()},
+        {"objectId", objectId},
+        {"createdAt",
+         QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+        {"status", "saved"}});
   next["messages"] = messages;
   next["draft"] = "";
   next.remove("recoveryDraft");

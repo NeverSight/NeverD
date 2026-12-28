@@ -8,6 +8,8 @@
 //===----------------------------------------------------------------------===//
 #include "ModelClient.h"
 
+#include "project/ImageStore.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDeadlineTimer>
@@ -49,6 +51,35 @@ thread_local QHash<CooldownKey, QDeadlineTimer> ChatCooldowns;
 CooldownKey cooldownKey(const ModelProfile &profile) {
   return {{profile.CredentialId, profile.Model},
           profile.officialDeepSeek() ? QUrl{} : profile.endpoint()};
+}
+
+QString alternateChatField(const QString &sent, const QJsonObject &response) {
+  if (sent.isEmpty() || response.contains("usage") ||
+      response.contains("choices") || response.contains("output"))
+    return {};
+  const auto error = response["error"].toObject();
+  const auto param = error["param"];
+  const auto code = error["code"];
+  const bool unsupported =
+      code == "unsupported_parameter" || code == "unknown_parameter";
+  if ((!param.isUndefined() && !param.isNull() && param != sent) ||
+      (!code.isUndefined() && !code.isNull() && !unsupported))
+    return {};
+  const auto other = sent == "max_tokens"
+                         ? QStringLiteral("max_completion_tokens")
+                         : QStringLiteral("max_tokens");
+  if (unsupported && param == sent)
+    return other;
+  // Some compatible gateways forward only the diagnostic. Don't infer
+  // a field rejection from a mention in a range or context limit error.
+  const auto message = error["message"].toString().simplified();
+  if (message == QStringLiteral("Unsupported parameter: '%1' is not supported "
+                                "with this model. Use '%2' instead.")
+                     .arg(sent, other) ||
+      message == QStringLiteral("Unrecognized request argument supplied: %1")
+                     .arg(sent))
+    return other;
+  return {};
 }
 
 // Retry-After is a lower bound. Ignore malformed advice, but do not
@@ -220,13 +251,31 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   LastProgressAtMs = 0;
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
+  auto wire = body;
+  QString imageError;
+  if (!images::materialize(ImageDirectory, profile, wire, imageError)) {
+    QTimer::singleShot(0, this, [this, imageError] {
+      ModelTurn turn;
+      turn.Error = imageError;
+      emit finished(turn);
+    });
+    return;
+  }
   RequestClock.start();
   Reply = Network->post(*request,
-                        QJsonDocument(body).toJson(QJsonDocument::Compact));
+                        QJsonDocument(wire).toJson(QJsonDocument::Compact));
   const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
-  connect(Reply, &QNetworkReply::finished, this, [this, profile, id] {
+  // Inspect the actual POST, not a preference another chat may have
+  // resolved while this one was in flight. Don't retain the request body.
+  QString field;
+  if (profile.Protocol == ModelProtocol::ChatCompletions &&
+      body.contains("max_tokens") != body.contains("max_completion_tokens"))
+    field = body.contains("max_tokens")
+                ? QStringLiteral("max_tokens")
+                : QStringLiteral("max_completion_tokens");
+  connect(Reply, &QNetworkReply::finished, this, [this, profile, id, field] {
     Timer.stop();
     QueueDeadline.stop();
     IdleNotice.stop();
@@ -275,14 +324,18 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
         Network = new QNetworkAccessManager(this);
       }
     } else if (status < 200 || status >= 300) {
-      const auto error =
-          QJsonDocument::fromJson(Body).object()["error"].toObject();
+      const auto response = QJsonDocument::fromJson(Body).object();
+      const auto error = response["error"].toObject();
       turn.Rejected =
           status == 401 || status == 402 || status == 403 || status == 407;
       turn.RateLimited = status == 429;
       turn.ContextExceeded =
           (status == 400 || status == 413 || status == 422) &&
           ProviderCodec::contextExceeded(error);
+      if ((status == 400 || status == 422) && !turn.ContextExceeded &&
+          Reply->error() != QNetworkReply::OperationCanceledError &&
+          !Reply->hasRawHeader("Retry-After"))
+        turn.AlternateChatField = alternateChatField(field, response);
       turn.Error = QString("HTTP %1: %2")
                        .arg(status)
                        .arg(error["message"].toString(Reply->errorString()));
@@ -339,6 +392,9 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     turn.QueueMs = FirstProgressMs < 0 ? elapsed : FirstProgressMs;
     if (FirstTextMs >= 0)
       turn.BodyMs = elapsed - FirstTextMs;
+    if (!field.isEmpty() && field == profile.ChatTokenTrial &&
+        turn.Error.isEmpty())
+      profile.confirmChatTokenField();
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
     Key.clear();

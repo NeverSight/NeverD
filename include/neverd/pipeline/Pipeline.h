@@ -432,6 +432,9 @@ struct PipelineResult {
   SharedValue<std::map<va_t, GPRReadWidths>> CallEntryReadGPRs;
   /// Incoming GPR values proved unobserved independently of argument inference.
   SharedValue<std::map<va_t, GPRFamilyMask>> CallUnreadGPRs;
+  /// The stack arguments a declaration gives a callee that no code reads
+  /// (unreadStackWords), keyed by callee entry; no row where there is none.
+  SharedValue<std::map<va_t, StackWordMask>> CallUnreadStackWords;
   /// The instructions that store an argument register to its home slot where
   /// nothing reads it there (LocalRegisterEffect::UnreadHomeSpills).
   SharedValue<std::set<va_t>> UnreadHomeSpills;

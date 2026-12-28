@@ -3757,11 +3757,16 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
           !EmittedGlobalNames.count(Record) &&
           SyntheticRecords.insert(Record).second)
         OS << "typedef struct " << Record << " " << Record << ";\n";
-      OS << msvcSyntheticPrototype(Name, *Msvc,
-                                   Opts.TheArch == Arch::X64 && Msvc->FastCall);
-      const auto [Label, Comment] = LinkLabel(Fn, Name);
-      OS << Label << ";" << Comment << "\n";
-      continue;
+      // C passes no float where a prototype says `...`, but a double.
+      if (llvm::none_of(Fn.getFunctionType()->params(), [](llvm::Type *Type) {
+            return Type->isFloatingPointTy() || Type->isVectorTy();
+          })) {
+        OS << msvcSyntheticPrototype(
+            Name, *Msvc, Opts.TheArch == Arch::X64 && Msvc->FastCall);
+        const auto [Label, Comment] = LinkLabel(Fn, Name);
+        OS << Label << ";" << Comment << "\n";
+        continue;
+      }
     }
 
     // Calls the callee's prototype decides pass as many arguments as it

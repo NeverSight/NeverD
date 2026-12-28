@@ -29,21 +29,24 @@ void detectFPParams(
     MedFunc &Func, const MedBlock &Entry, const TargetRegInfo &TRI,
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat,
-    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact);
+    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact,
+    llvm::function_ref<std::optional<uint8_t>(uint64_t)> ListedBytes);
 
 void detectFPParams(
     MedFunc &Func, const MedBlock &Entry, const TargetRegInfo &TRI,
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat) {
   detectFPParams(Func, Entry, TRI, RegVarMap, TargetArch, TargetFormat, {},
-                 /*Exact=*/false);
+                 /*Exact=*/false,
+                 /*ListedBytes=*/[](uint64_t) { return std::nullopt; });
 }
 
 void detectFPParams(
     MedFunc &Func, const MedBlock &Entry, const TargetRegInfo &TRI,
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat,
-    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact) {
+    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact,
+    llvm::function_ref<std::optional<uint8_t>(uint64_t)> ListedBytes) {
   // FP/vector arguments arrive in a dedicated vector register class under
   // clang's -O2 conventions: x86-64 XMM0-7, AArch64 V0-7, ARM VFP D0-7 — all
   // observed as live-in self-copies.  A function that takes its arguments in
@@ -272,7 +275,7 @@ void detectFPParams(
   // that register may also be read by CALL before ABI recovery adds operands.
   // Keep explicit body consumers in Uses, and retain conservative demand if
   // this query cannot establish the reaching definitions within its budget.
-  llvm::DenseSet<ValueKey> PossibleFPReads;
+  llvm::DenseSet<ValueKey> ReturnReads, CallReads;
   bool UnknownFPReads = false;
   size_t ReadWork = ::neverd::limits::ir::kMedCallingConvFPReadWork;
   llvm::SmallVector<uint64_t, 4> ReturnRegs;
@@ -314,7 +317,7 @@ void detectFPParams(
             const MedOp &Op = Predecessor.Ops[J - 1];
             if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
                 Op.Output.RegOff == RegOff) {
-              PossibleFPReads.insert(valueKey(Op.Output));
+              (Call ? CallReads : ReturnReads).insert(valueKey(Op.Output));
               Defined = true;
               break;
             }
@@ -331,7 +334,7 @@ void detectFPParams(
           for (const PhiNode &Phi : Predecessor.Phis)
             if (Phi.Output.Kind == MedVar::Reg && Phi.Output.Size &&
                 Phi.Output.RegOff == RegOff) {
-              PossibleFPReads.insert(valueKey(Phi.Output));
+              (Call ? CallReads : ReturnReads).insert(valueKey(Phi.Output));
               Defined = true;
               break;
             }
@@ -357,8 +360,9 @@ void detectFPParams(
     return Size >= MaskBytes ? ~uint64_t{0} : (uint64_t{1} << Size) - 1;
   };
   // Whether a genuine consumer reads one of the incoming bytes \p Initial
-  // selects of \p LiveIn.
-  auto liveInBytesUsed = [&](const MedVar &LiveIn, uint64_t Initial) {
+  // selects of \p LiveIn; a call is one where \p CalleesRead.
+  auto liveInBytesUsed = [&](const MedVar &LiveIn, uint64_t Initial,
+                             bool CalleesRead = true) {
     llvm::DenseMap<ValueKey, uint64_t> Carried;
     llvm::SmallVector<ValueKey, 16> Work;
     // The values that hold the incoming bytes they carry in place: the
@@ -394,7 +398,8 @@ void detectFPParams(
         return true;
       if (Output.Kind == MedVar::Reg &&
           (!TRI.isVectorReg(Output.RegOff) ||
-           PossibleFPReads.contains(valueKey(Output)) ||
+           ReturnReads.contains(valueKey(Output)) ||
+           (CalleesRead && CallReads.contains(valueKey(Output))) ||
            (UnknownFPReads && isFPReturnReg(Output.RegOff))))
         return false;
       record(Output, Mask);
@@ -573,6 +578,8 @@ void detectFPParams(
       }
       case NdOp::CALL:
       case NdOp::INDIR_CALL:
+        if (!CalleesRead)
+          return false;
         // A floating argument passes only the bytes the callee reads.
         for (uint8_t I = 0; I < Op.NumInputs; ++I) {
           if (!In[I])
@@ -668,8 +675,8 @@ void detectFPParams(
     }
     return false;
   };
-  auto liveInValueUsed = [&](const MedVar &LiveIn) {
-    return liveInBytesUsed(LiveIn, byteMask(LiveIn.Size));
+  auto liveInValueUsed = [&](const MedVar &LiveIn, bool CalleesRead) {
+    return liveInBytesUsed(LiveIn, byteMask(LiveIn.Size), CalleesRead);
   };
   auto isSelfCopyOf = [](const MedOp &Op) {
     return Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
@@ -750,6 +757,18 @@ void detectFPParams(
     return Width;
   };
 
+  // What the function's callers take it to read of the register \p Op names
+  // decides where the body alone cannot: `return x` hands back all of XMM0,
+  // of which a float is the first four bytes.
+  auto ScalarBytes = [&](const MedOp &Op) -> uint16_t {
+    if (const uint16_t Read = scalarLaneBytes(Op.Output))
+      return Read;
+    const std::optional<uint8_t> Listed = ListedBytes(Op.Output.RegOff);
+    return Listed && (*Listed == sizeof(float) || *Listed == sizeof(double))
+               ? *Listed
+               : 0;
+  };
+
   std::set<uint64_t> AlreadyParam;
   for (const auto &P : Func.Params)
     AlreadyParam.insert(P.RegOff);
@@ -786,7 +805,7 @@ void detectFPParams(
       Param.TheArch = TargetArch;
       FPParams.push_back(Param);
       AlreadyParam.insert(ROff);
-      if (const uint16_t Scalar = scalarLaneBytes(Op.Output))
+      if (const uint16_t Scalar = ScalarBytes(Op))
         Func.FPParamScalarBytes[ROff] = Scalar;
     }
   };
@@ -805,12 +824,15 @@ void detectFPParams(
     // the argument slots; each still carries a scalar or a vector.
     if (AlreadyParam.count(ROff)) {
       if (!Func.FPParamScalarBytes.count(ROff))
-        if (const uint16_t Scalar = scalarLaneBytes(Op.Output))
+        if (const uint16_t Scalar = ScalarBytes(Op))
           Func.FPParamScalarBytes[ROff] = Scalar;
       continue;
     }
-    // Skip a scratch vector register whose incoming value is never read.
-    if (!liveInValueUsed(Op.Output)) {
+    // Skip a scratch vector register whose incoming value is never read.  A
+    // call that passes on one the function is listed to read nothing of
+    // reads nothing of it either.
+    if (!liveInValueUsed(Op.Output,
+                         /*CalleesRead=*/ListedBytes(ROff).value_or(1) != 0)) {
       if (Exact)
         Unused.push_back(&Op);
       continue;

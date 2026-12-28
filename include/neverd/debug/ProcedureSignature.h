@@ -44,12 +44,18 @@ struct ProcedureSignature {
   /// Its caller passes the address of room for the result, though the
   /// record would fit a register.
   bool ResultByAddress = false;
-  /// It constructs its object and, though declared to return nothing,
-  /// returns the object's address.
-  bool Constructor = false;
-  /// A constructor of a class with virtual bases, which takes a last int
-  /// that says whether it constructs those too.
-  bool ConstructsVirtualBases = false;
+  /// It returns its object's address, though declared to return nothing: it
+  /// is a constructor, or a destructor that may free the object.
+  bool ReturnsObject = false;
+  /// It takes an int its declaration does not list, the last argument, or the
+  /// first after the object where more may follow the declared ones: whether
+  /// a constructor constructs its class's virtual bases too, or whether a
+  /// destructor frees the object.
+  bool TakesFlag = false;
+  /// Its compiler may have dropped parameters the code never reads, and does
+  /// not say where each of these is. The others then pass where a shorter list
+  /// puts them.
+  bool MayLackParameters = false;
 };
 
 /// What a procedure takes and returns in all, its declaration's parameters
@@ -65,9 +71,24 @@ struct CallSignature {
 
 /// \p Signature as the Microsoft C++ compilers for x64 compile it: the
 /// object, the address of room for the result, the declared parameters, then
-/// whether the virtual bases are to be constructed. A constructor and a
-/// procedure given room for its result return that address.
+/// the flag that is not declared. A constructor and a procedure given room for
+/// its result return that address.
 CallSignature microsoftCallSignature(const ProcedureSignature &Signature);
+
+/// \p Signature as DebugContext::resolveCallSignature gives it, for x64: a
+/// record a register holds is the integer its bytes are, any other the
+/// address of its caller's copy.  None for a procedure of another convention
+/// and for a result in a vector register that is no float.
+std::optional<FunctionSym>
+microsoftCallScalars(const ProcedureSignature &Signature);
+
+/// What a call of code shared by a function called as \p A and one called as
+/// \p B passes, both of microsoftCallScalars.  Code that is the same for both
+/// reads no argument only one of them is given, no more of another than either
+/// gives, and returns all that either takes.  None where an argument both take
+/// or their results are of different classes, or one alone is variadic.
+std::optional<FunctionSym> callScalarsOfBoth(FunctionSym A,
+                                             const FunctionSym &B);
 
 /// The signatures of a program's procedures.
 struct ProcedureSignatures {

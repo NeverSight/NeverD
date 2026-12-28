@@ -10,6 +10,7 @@ add_neverd_component_library(NeverDDebugInfo
   ParameterPacks.cpp
   PDBFunctionNameHint.cpp
   PDBLoader.cpp
+  PDBParameterRecords.cpp
   PDBProcedureSignatures.cpp
   PDB20Loader.cpp
   ProcedureSignature.cpp

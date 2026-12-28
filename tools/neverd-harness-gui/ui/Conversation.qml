@@ -61,7 +61,7 @@ Surface {
     signal settingsRequested()
     signal panelRequested(string kind)
     signal contextRequested()
-    color: Theme.content
+    color: Theme.conversationBackground
     radius: Theme.workspaceRadius
 
     // Follow sidebar order even if the projects column is folded. The
@@ -480,6 +480,22 @@ Surface {
                 anchors.fill: parent
                 anchors.margins: Theme.spaceMedium - Theme.spaceTiny
                 spacing: Theme.spaceSmall
+                ImageStrip {
+                    id: draftImages
+                    Layout.fillWidth: true
+                    removable: true
+                    rootPath: conversation.backend?.activeProject?.imageRoot || ""
+                    references: conversation.backend.draftContext
+                    onRemoveRequested: index => conversation.backend.removeContext(index)
+                }
+                Label {
+                    id: imageWarning
+                    visible: composer.imageBlocked
+                    Layout.fillWidth: true
+                    color: Theme.attention
+                    wrapMode: Text.Wrap
+                    text: qsTr("Choose a model with image input or remove the images.")
+                }
                 ScrollPane {
                     Layout.fillWidth: true
                     // Two lines to begin with, eight before it scrolls, by
@@ -583,7 +599,7 @@ Surface {
                         spacing: composerActions.columnSpacing
                         RowLayout {
                             spacing: 0
-                            ActionButton { groupedTool: true; glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
+                            AttachmentButton { onContextRequested: conversation.contextRequested() }
                             ActionButton {
                                 visible: messageList.count > 2
                                 objectName: "browseQuestions"
@@ -732,7 +748,8 @@ Surface {
             }
             ComposerFocusArea {
                 editor: composer
-                height: composerColumn.y + composerActions.y
+                y: draftImages.visible ? composerColumn.y + draftImages.y + draftImages.height : 0
+                height: composerColumn.y + composerActions.y - y
             }
         }
         // Never let a long hint widen the composer. Allocate from the

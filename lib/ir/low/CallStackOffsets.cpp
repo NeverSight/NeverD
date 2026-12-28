@@ -22,7 +22,8 @@
 
 namespace neverd {
 
-CallStackOffsets finiteCallStackOffsets(CallRegisterBodyView Function) {
+CallStackOffsets finiteCallStackOffsets(CallRegisterBodyView Function,
+                                        const std::set<va_t> &StackProbes) {
   size_t Remaining = limits::kMaxIncomingStackScalarWork;
   LowScalarOperandQueries Queries;
   for (const auto &Block : Function.Blocks) {
@@ -38,7 +39,12 @@ CallStackOffsets finiteCallStackOffsets(CallRegisterBodyView Function) {
           Queries[&Op].push_back(I);
     }
   }
-  const auto Values = finiteScalarOperandValues(Function, Queries, Remaining);
+  std::map<va_t, uint32_t> BodyMayWrite;
+  for (const va_t Probe : StackProbes)
+    BodyMayWrite.emplace(Probe, 0);
+  const LowScalarCallEffects Calls{Arch::X64, BodyMayWrite};
+  const auto Values =
+      finiteScalarOperandValues(Function, Queries, Remaining, &Calls);
   if (!Values)
     return {};
   CallStackOffsets Result;

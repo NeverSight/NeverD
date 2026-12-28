@@ -19,6 +19,7 @@ namespace neverd::harness {
 struct ModelTurn;
 struct ContextUsage {
   qint64 Input = 0, Output = 0, Cached = 0, Tokens = 0, Baseline = 0;
+  qint64 ImageEstimate = 0;
   // Billed completion tokens omitted from a tool-free DeepSeek Chat replay.
   qint64 OmittedReasoning = 0;
   qint64 Before = 0, After = 0;

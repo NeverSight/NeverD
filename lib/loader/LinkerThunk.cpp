@@ -8,9 +8,12 @@
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 #include "neverd/support/InstructionFields.h"
+#include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/Support/MathExtras.h"
 
@@ -61,6 +64,23 @@ std::optional<LinkerThunk> directJump(const BinaryImage &Img, uint64_t Address,
   Thunk.Size = static_cast<uint8_t>(Length);
   Thunk.DirectJump = true;
   return Thunk;
+}
+
+/// The `jmp rel8` at \p Address of an x86 image. A linker writes none, but an
+/// assembler does for a function that jumps on to one near by.
+std::optional<LinkerThunk> shortJump(const BinaryImage &Img, uint64_t Address) {
+  if (Img.Arch != Arch::X86 && Img.Arch != Arch::X64)
+    return std::nullopt;
+  const uint8_t *Insn = Img.readVA(Address, x86::kJccShortLen);
+  if (!Insn || Insn[0] != x86::kJmpRel8)
+    return std::nullopt;
+  LinkerThunk Jump;
+  Jump.Target = wrapToImage(Img, Address + x86::kJccShortLen +
+                                     static_cast<int64_t>(static_cast<int8_t>(
+                                         Insn[x86::kJccShortDispOffset])));
+  Jump.Size = static_cast<uint8_t>(x86::kJccShortLen);
+  Jump.DirectJump = true;
+  return Jump;
 }
 
 /// A thunk of \p Size bytes that enters the 32-bit ARM code address
@@ -237,6 +257,41 @@ linkerThunkAt(const BinaryImage &Img, uint64_t Address, InstructionMode Mode) {
   if (std::optional<LinkerThunk> Jump = directJump(Img, Address, Mode))
     return Jump;
   return linkerLongBranchThunkAt(Img, Address, Mode);
+}
+
+size_t branchTargetMarkerBytes(const BinaryImage &Img, uint64_t Entry) {
+  if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
+    const uint8_t *Bytes = Img.readVA(Entry, x86::kEndbrLen);
+    return Bytes ? x86BranchTargetMarkerLength(Bytes, x86::kEndbrLen) : 0;
+  }
+  if (Img.Arch != Arch::AArch64)
+    return 0;
+  const uint8_t *Bytes = Img.readVA(Entry, aarch64::kInsnSize);
+  if (!Bytes)
+    return 0;
+  const uint32_t Word = readLE<uint32_t>(Bytes);
+  return Word == aarch64::kBTI_C || Word == aarch64::kBTI_JC
+             ? aarch64::kInsnSize
+             : 0;
+}
+
+uint64_t forwardedEntry(const BinaryImage &Img, uint64_t Entry) {
+  for (unsigned Hop = 0; Hop < limits::loader::kLinkerThunkMaxHops; ++Hop) {
+    const uint64_t Jump = Entry + branchTargetMarkerBytes(Img, Entry);
+    std::optional<LinkerThunk> Thunk = linkerThunkAt(
+        Img, Jump,
+        Img.instructionModeAt(Entry).value_or(InstructionMode::Default));
+    if (!Thunk)
+      Thunk = shortJump(Img, Jump);
+    if (!Thunk || !Img.isCodeRange(Entry, Jump - Entry + Thunk->Size))
+      break;
+    const uint64_t Target =
+        normalizeCodeAddress(Thunk->Target, Img.Arch, Img.Mode);
+    if (!Img.isCodeAddress(Target))
+      break;
+    Entry = Target;
+  }
+  return Entry;
 }
 
 } // namespace neverd

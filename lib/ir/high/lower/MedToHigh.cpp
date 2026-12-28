@@ -46,6 +46,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
@@ -470,7 +471,7 @@ TypeRef MedToHighConverter::sourceCallResultType(const MedOp &Op) const {
 ExprPtr MedToHighConverter::medvarToExpr(const MedVar &V) {
   if (V.Kind == MedVar::Unspecified) {
     auto E = HighExpr::makeUndef(V.Size);
-    if (Win64CallStackInput::from(V))
+    if (Win64CallStackInput::from(V) || ReadUnknownArgument::is(V))
       E->Var = V;
     return E;
   }
