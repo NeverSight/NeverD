@@ -877,6 +877,53 @@ TEST(WasmRecovery, AnImportedTableIsAnotherModulesStorage) {
   EXPECT_NE(C.find("__asm__(\"t\")"), std::string::npos) << C;
 }
 
+TEST(WasmRecovery, ASelectedCallerUsesTheModulesOwnLibraryNames) {
+  const Bytes Input =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 0}, {FuncType, 0, 1, I32}})) +
+      section(3, vec({{0}, {1}, {0}, {1}})) +
+      section(7, vec({name("free") + Bytes{0, 0},
+                      name("pthread_self") + Bytes{0, 1},
+                      name("wasm_free") + Bytes{0, 2},
+                      name("caller") + Bytes{0, 3}})) +
+      section(10, vec({body({}, {End}), body({}, {Const32, 4, End}),
+                       body({}, {End}),
+                       body({}, {Const32, 7, 0x10, 0, 0x10, 1, End})}));
+  neverd::WasmRecoveryOptions Options;
+  Options.Named = {"caller"};
+  auto R = neverd::recoverWasmSource(Input, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  ASSERT_EQ(R->Functions.size(), 4u);
+  EXPECT_FALSE(R->Functions[0].Selected);
+  EXPECT_EQ(R->Functions[0].Name, "free");
+  EXPECT_EQ(R->Functions[2].Name, "wasm_free");
+  EXPECT_TRUE(R->Functions[3].Refusal.empty());
+  const auto &C = R->Source;
+  EXPECT_EQ(C.find("<stdlib.h>"), std::string::npos) << C;
+  EXPECT_EQ(C.find("<pthread.h>"), std::string::npos) << C;
+  EXPECT_NE(C.find("wasm_free_2("), std::string::npos) << C;
+  EXPECT_NE(C.find("wasm_pthread_self("), std::string::npos) << C;
+  Options.Named = {"free"};
+  auto Named = neverd::recoverWasmSource(Input, Options);
+  ASSERT_TRUE(bool(Named)) << llvm::toString(Named.takeError());
+  EXPECT_TRUE(Named->Functions[0].Selected);
+  EXPECT_FALSE(Named->Functions[2].Selected);
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+static int seen;
+void wasm_free_2(int32_t x) { seen=x; }
+int32_t wasm_pthread_self(void) { return 4; }
+int main(void) { return caller()!=4 || seen!=7; }
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << P.Error << C;
+  }
+}
+
 TEST(WasmRecovery, AnImportIsTheHostsFunctionOfItsType) {
   // `env.puts` of type (i32) -> i32, which `hello` calls with an address.
   const Bytes Types =

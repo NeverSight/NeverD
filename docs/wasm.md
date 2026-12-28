@@ -126,6 +126,10 @@ defined function or global whose name is a C keyword, or that a C library
 header declares, steps aside in the same way as a native image's name. A
 `main` whose signature C rejects becomes `main_<address>`.
 
+Calls to a module definition named like a C library routine use a distinct
+C identifier even when only the caller is selected. The inventory and
+`--function` keep the module's original selection name.
+
 Types and values:
 
 - `i32`, `i64`, `f32` and `f64` are `int32_t`, `int64_t`, `float` and
