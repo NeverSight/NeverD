@@ -111,7 +111,7 @@ endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
   bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp platform/SeriesSupervisor.cpp
   gateway/Gateway.cpp)
-neverd_link_mimalloc(neverd-harness)
+neverd_link_mimalloc(neverd-harness COMPONENT NeverDDesktop)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
 qt_add_resources(neverd-harness harness_client_probes
   PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs

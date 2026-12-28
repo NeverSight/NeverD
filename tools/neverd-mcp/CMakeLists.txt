@@ -31,7 +31,7 @@ if(MINGW)
   target_link_options(neverd-mcp PRIVATE -municode)
 endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMimalloc.cmake")
-neverd_link_mimalloc(neverd-mcp)
+neverd_link_mimalloc(neverd-mcp COMPONENT NeverDDesktop)
 set_target_properties(neverd-mcp PROPERTIES
   INSTALL_RPATH "$ORIGIN/../lib;@loader_path/../lib")
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
