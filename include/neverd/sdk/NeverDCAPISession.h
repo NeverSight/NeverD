@@ -57,6 +57,12 @@ neverd_model_rebuild_gguf_json_v1(const char *Input, const char *Output,
 
 NEVERD_API neverd_session_t neverd_session_create(void);
 NEVERD_API void neverd_session_destroy(neverd_session_t Sess);
+/// Before loading, lower the session's reuse budget for each callee-body,
+/// call-graph and call-body cache. Bytes is at least 1 MiB, or zero for the
+/// usual host defaults. This is not a process memory limit: the active
+/// analysis may need more. Returns 1 on success, 0 on error.
+NEVERD_API int neverd_session_set_analysis_cache_limit(neverd_session_t Sess,
+                                                       size_t Bytes);
 /// Returns 1 on success, replacing the image, analysis, and per-image edits.
 /// Returns 0 when preparation fails; a previously loaded session remains
 /// usable with its existing image, analysis, and edits. See

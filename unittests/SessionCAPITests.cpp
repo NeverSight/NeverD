@@ -92,6 +92,9 @@ public:
   calleeSignatures(const PipelineAnalysisCache &Cache) {
     return Cache.CalleeSignatures.get();
   }
+  static size_t retentionLimit(const PipelineAnalysisCache &Cache) {
+    return Cache.RetentionLimit;
+  }
 };
 } // namespace neverd
 
@@ -5836,6 +5839,35 @@ TEST_F(SessionCAPITest, DataAccessWidthsWaitForAnImageDataConsumer) {
               nullptr);
     EXPECT_EQ(Emit(Eager.get(), DataELFEntry), Data);
     EXPECT_EQ(Emit(Eager.get(), DataELFEntry + 0x20), Scalar);
+  }
+}
+
+TEST_F(SessionCAPITest, AnalysisCacheLimitSurvivesLoadsAndIsSessionLocal) {
+  const auto Input = write("cache.elf", accessWidthCacheELF());
+  std::unique_ptr<void, decltype(&neverd_session_destroy)> Plain(
+      neverd_session_create(), neverd_session_destroy);
+  const auto Limit = [](neverd_session_t S) {
+    return neverd::PipelineTestPeer::retentionLimit(
+        neverd::sdk::toSession(S)->AnalysisCache);
+  };
+  constexpr size_t Budget = 1u << 20;
+  const auto Default = Limit(Plain.get());
+  EXPECT_EQ(neverd_session_set_analysis_cache_limit(Session, 1), 0);
+  ASSERT_EQ(neverd_session_set_analysis_cache_limit(Session, Budget), 1);
+  ASSERT_EQ(neverd_session_set_analysis_cache_limit(Session, 0), 1);
+  EXPECT_EQ(Limit(Session), Default);
+  ASSERT_EQ(neverd_session_set_analysis_cache_limit(Session, Budget), 1);
+  ASSERT_EQ(neverd_session_load(Plain.get(), Input.c_str()), 1);
+  seedAccessWidthFunctions(Plain.get());
+  const auto Expected = takeString(neverd_decompile(Plain.get(), DataELFEntry));
+  ASSERT_FALSE(Expected.empty());
+  for (int I = 0; I < 2; ++I) {
+    ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+    seedAccessWidthFunctions(Session);
+    EXPECT_EQ(neverd_session_set_analysis_cache_limit(Session, 0), 0);
+    EXPECT_EQ(takeString(neverd_decompile(Session, DataELFEntry)), Expected);
+    EXPECT_EQ(Limit(Session), Budget);
+    EXPECT_EQ(Limit(Plain.get()), Default);
   }
 }
 

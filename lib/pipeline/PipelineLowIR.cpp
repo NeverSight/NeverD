@@ -6491,22 +6491,24 @@ struct PipelineAnalysisCache::Impl {
 
   /// Entries are the inventory's starts when \p SymbolEntries is true.
   Impl(std::shared_ptr<ImageInputs> Inputs, std::set<va_t> Entries,
-       bool RetainBodies, bool SymbolEntries)
+       bool RetainBodies, bool SymbolEntries, size_t RetentionLimit)
       : Inputs(std::move(Inputs)),
         BuiltFrom(SymbolEntries ? this->Inputs->Inventory : nullptr),
         Entries(std::move(Entries)),
         Callees(*this->Inputs->Image, &this->Entries, &this->Inputs->Targets,
                 &this->Inputs->Roots, &this->Inputs->Owners),
-        Graphs(createGraphCache(RetainBodies)) {}
+        Graphs(createGraphCache(RetainBodies, RetentionLimit)) {}
 
   /// A cache of x87 call graphs for builders that borrow these facts: Graphs,
   /// and the one a run's jump-table rebuilds keep (buildLowIR).
-  std::shared_ptr<X87CallGraphCache> createGraphCache(bool RetainBodies) const {
-    return createX87CallGraphCache(&Callees, &Inputs->Targets, RetainBodies,
-                                   {limits::kMaxPipelineCallGraphEntries,
-                                    limits::kMaxPipelineCallGraphBytes,
-                                    limits::kMaxPipelineCallBodyBytes},
-                                   &Entries, Inputs->X87FloatingImports);
+  std::shared_ptr<X87CallGraphCache>
+  createGraphCache(bool RetainBodies, size_t Limit = SIZE_MAX) const {
+    return createX87CallGraphCache(
+        &Callees, &Inputs->Targets, RetainBodies,
+        {limits::kMaxPipelineCallGraphEntries,
+         std::min(limits::kMaxPipelineCallGraphBytes, Limit),
+         std::min(limits::kMaxPipelineCallBodyBytes, Limit)},
+        &Entries, Inputs->X87FloatingImports);
   }
 
   /// The facts a selected-function run of a symbol start keeps (buildLowIR),
@@ -6526,7 +6528,7 @@ struct PipelineAnalysisCache::Impl {
       Cache.Facts = std::make_shared<Impl>(
           imageInputs(Img, Dbg, Inventory, Cache.Facts, Cache.SelectionFacts),
           std::set<va_t>(CandidateEntries.begin(), CandidateEntries.end()),
-          /*RetainBodies=*/true, /*SymbolEntries=*/true);
+          /*RetainBodies=*/true, /*SymbolEntries=*/true, Cache.RetentionLimit);
     else
       Cache.Facts->Callees.trimMemoizedProofs(
           limits::kMaxRetainedNoReturnAnswers);
@@ -6836,9 +6838,7 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
     setOmittedImportArguments(Img, Dbg, PointerCallees,
                               /*ExportStarts=*/nullptr, &Cache.ImportCounts,
                               Summaries);
-    if (!Cache.CalleeSignatures)
-      Cache.CalleeSignatures = std::make_shared<OmittedCalleeMemo>();
-    Summaries.CalleeSignatureMemo = Cache.CalleeSignatures;
+    Summaries.CalleeSignatureMemo = Cache.calleeSignatures();
     return warmOmittedCallees(Img, Summaries, Functions);
   }
   // The entries a selected-function run of a symbol start knows (buildLowIR
@@ -6944,9 +6944,7 @@ std::optional<AnalysisCacheWarmup> Pipeline::prefillCalleeSignatures(
                             &Facts.Inputs->Inventory->ExportStarts,
                             &Cache.ImportCounts, Summaries);
   pipeline_detail::applyImageCallSummaries(*Facts.CallSummaries, Summaries);
-  if (!Cache.CalleeSignatures)
-    Cache.CalleeSignatures = std::make_shared<OmittedCalleeMemo>();
-  Summaries.CalleeSignatureMemo = Cache.CalleeSignatures;
+  Summaries.CalleeSignatureMemo = Cache.calleeSignatures();
   const std::vector<va_t> &Order = Facts.CallSummaries->CalleesByCallers;
   // Past the order the cursor steps the image-wide solve of the bodies read
   // (stepGlobalCalleeSignatures) until it completes.
@@ -7034,7 +7032,7 @@ void Pipeline::buildLowIR(
         PipelineAnalysisCache::Impl::imageInputs(
             Img, Dbg, Inventory, Cache.Facts, Cache.SelectionFacts),
         std::set<va_t>(CandidateEntries.begin(), CandidateEntries.end()),
-        Restricted, /*SymbolEntries=*/!AddsEntries);
+        Restricted, /*SymbolEntries=*/!AddsEntries, Cache.RetentionLimit);
   else {
     // Earlier runs' no-return answers hold for the same facts, and replaying
     // a retained body asks them again; the screening data behind them does

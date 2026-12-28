@@ -4,10 +4,9 @@ For the offline JavaScript/web analysis surface implemented entirely in C++,
 use the separate [neverd-web-mcp](../neverd-web-mcp/README.md) executable.
 
 `neverd-mcp` is one native executable, built with the worker and installed
-beside it (`NeverD.app/Contents/MacOS/neverd-mcp` on macOS). It runs the
-worker's engine in its own process, over the same C ABI library: no interpreter,
-no worker process and no framing between a query and its answer. It has no Qt,
-network listener, model provider, or agent loop. It implements MCP
+beside it (`NeverD.app/Contents/MacOS/neverd-mcp` on macOS). It uses the same C ABI library as the worker. File sessions can share
+one local analysis process. There is no interpreter, TCP listener, Qt, model
+provider, or agent loop. It implements MCP
 **2025-11-25** JSON-RPC over newline-delimited stdio, and answers a client that
 asks for 2025-06-18 in kind. As with the tools-only Harness gateway, send
 `initialize` as a request with an ID. After its reply, send
@@ -52,12 +51,65 @@ MCP callers cannot select other files, load plugins, edit annotations, run
 targets on the host or launch commands. Two explicit guest tools can emulate
 the opened file. Decompilation and some queries may trigger the existing
 full-image analysis; read-only means no persistent project edits rather than
-no internal analysis work. While no request waits, the server runs
-the workbench's idle-time analysis: function discovery, the reference index,
-then each function's preparation for its first decompile, so a model's later
-calls find that work done. The engine library must be the one the executable
-was built with. `--worker`, which named the worker an earlier Python adapter
-started, is refused.
+no internal analysis work. File mode discovers functions and prepares code
+and incoming references on demand, not by warming every function in the
+background. Deploy the matching SDK with the executable. `--worker`, which
+named the worker an earlier Python adapter started, is refused.
+
+### Shared file engines
+
+Separate clients can launch the ordinary `neverd-mcp --file INPUT` command.
+Each keeps its own stdio process, initialization, IDs, cancellations and
+snapshot links. Compatible processes start **one** additional invocation of
+the same executable to own the image, analysis and caches. For example, 22
+clients still have 22 pipes and 22 small frontends, not 22 copies of the
+engine. Different queries still execute serially, so an unrelated slow query
+on the same image can delay other callers. Use `--no-share` for the prior
+private in-process behavior when isolation or parallel execution matters more.
+
+When clients request the same decompilation page concurrently, the engine can run
+the read once and send each client the same successful result. It matches
+the backend operation, payload, response shape and expected revision.
+The frontend applies presentation options such as `exact` to its own result.
+For example, different decompilation pages, source options, representations
+or expected revisions never merge. There is no batching delay or persistent
+reply cache: only requests admitted before the first reply can reuse it.
+Each frontend still handles its own cancellation and assigns its own
+snapshot links. Metadata, explicit analysis tools and errors
+are not coalesced.
+
+On a cached file decompilation, the tool reads the page text and header
+without rebuilding the worker's row, reference and name tables. Reading
+the corresponding `neverd://project/decompile` resource still returns the
+full page. This does not change the selected representation or introduce
+another cache.
+
+Sharing is local to the user and runtime directory. The canonical input
+path, file identity and version (size and timestamps), executable generation
+and idle setting must agree. A copy at another path has its own engine.
+The socket is local (AF_UNIX, including on modern Windows), not a network
+endpoint. Its protocol only accepts read-only MCP file queries; a client
+cannot request an arbitrary worker operation or choose another file.
+If local sockets are unavailable, use `--no-share`. Workbench attachments
+never participate. Assuming new ARM/Thumb modes moves just that client to a
+private engine; other clients keep their own decoding choices.
+
+The shared engine exits when its last frontend disconnects or after **five minutes**
+without file queries. It never applies this idle limit to running analysis.
+Override the interval with `--engine-idle-seconds N` (1–86400). A connected
+frontend still answers pings, lists tools and serves cached snapshots.
+The next file query starts or joins an engine, checking that the original
+input generation is still available. Reopen the session if the file changed.
+Frontends encode requests before reserving a slot. While the previous call
+guarantees that the host has not yet idled out, only the reply wakes the
+frontend; there is no separate slot acknowledgement. A new or possibly idle
+connection waits for confirmation before submitting work. On POSIX the sender
+writes the frame length and body together when possible. A submitted query
+is never automatically replayed, even if the reply is lost.
+A cache hit still requires scheduling both processes,
+so there is no fixed latency bound under CPU contention. To diagnose sharing,
+add `--trace-engine`: each successful connection reports the engine PID on
+stderr, never on the protocol stream.
 
 `read_file_bytes` reads a window of the original input using a 0x-prefixed
 `file_offset` and a `size` of up to 4096 bytes. Use `next_file_offset` to
@@ -344,6 +396,12 @@ subscriptions and legacy HTTP+SSE transports are not implemented.
 
 ## Budgets and cancellation
 
+File engines ask the SDK to retain at most 64 MiB per analysis cache
+(callee bodies, machine bodies and call graph). Rendered documents and
+encoded pages share 128 MiB without an edit archive for evicted views.
+These reuse budgets do not limit the analysis of a requested function or
+cap total process memory. They do not apply to workbench attachments.
+
 - MCP input: 1 MiB per newline-delimited message; workbench frames: 8 MiB.
 - Server queue: 16 messages, answered in order by one executor; GUI client: 32
   requests.
@@ -376,7 +434,9 @@ ctest --test-dir build-mcp-tests --output-on-failure
 backend, the reading view, and attachment to a stand-in workbench (credential
 privacy, handshake, idle events, load progress, fatal messages and timeouts).
 `NeverDMCPProcess` launches the executable on the test's own binary with the
-real engine and reads it as a client does. In a full build,
+real engine and reads it as a client does. `NeverDMCPSharedFile` checks
+22 independent streams, identical concurrent reads, file replacement,
+idle retirement and reconnection. In a full build,
 `NeverDMCPAnalysisQueries` runs the same queries through MCP and the Harness
 worker, including the edited LLVM round trip. With driver emulation, Unicorn
 and the fixture toolchain, `NeverDMCPDriverInit` also checks the WDM guest

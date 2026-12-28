@@ -429,7 +429,7 @@ OmittedCalleeMemo::Callee *OmittedCalleeMemo::find(va_t Entry) {
   return &Found;
 }
 
-size_t OmittedCalleeMemo::maxBytes() {
+size_t OmittedCalleeMemo::maxBytes() const {
   namespace L = ::neverd::limits::pipeline;
   static const size_t Bound = [] {
     const auto Host = hostPhysicalMemoryBytes();
@@ -440,7 +440,7 @@ size_t OmittedCalleeMemo::maxBytes() {
                              L::kPipelineCallAbiDetailMaxBytesCeiling),
         std::numeric_limits<size_t>::max()));
   }();
-  return Bound;
+  return std::min(Bound, Limit);
 }
 
 const OmittedCalleeMemo::Conversion &
@@ -2728,7 +2728,7 @@ AnalysisCacheWarmup warmOmittedCallees(const BinaryImage &Img,
     return Warmup;
   // Warming fills three quarters of the memo, and leaves the rest to the
   // callees selections read: bodies past it would only push those out.
-  const size_t WarmedBytes = OmittedCalleeMemo::maxBytes() / 4 * 3;
+  const size_t WarmedBytes = Memo->maxBytes() / 4 * 3;
   // Optional warming converts small bodies. A selected caller can demand a
   // larger signature under the ordinary function-work bound (conversion).
   constexpr size_t MaxWarmedOperations =
@@ -2766,7 +2766,7 @@ AnalysisCacheWarmup prefillOmittedCallees(const BinaryImage &Img,
     return Warmup;
   // As warming: three quarters of the memo, the rest left to the callees
   // runs read.
-  const size_t WarmedBytes = OmittedCalleeMemo::maxBytes() / 4 * 3;
+  const size_t WarmedBytes = Memo->maxBytes() / 4 * 3;
   std::vector<va_t> Next;
   for (size_t At = 0; At < Functions.size();) {
     if (Memo->bytes() >= WarmedBytes) {

@@ -1026,8 +1026,10 @@ private:
   neverd::ProjectWriteLock guard_;
 };
 
-Engine::Engine()
-    : session_(neverd_session_create()),
+Engine::Engine() : Engine(CacheLimits{}) {}
+
+Engine::Engine(CacheLimits limits)
+    : cacheLimits_(limits), session_(neverd_session_create()),
       contributions_(std::make_unique<Contributions>()) {
   if (!session_)
     throw Error("engine_unavailable", "Cannot create NeverD session");
@@ -1683,7 +1685,8 @@ void Engine::namedViewsTakeRevision(bool storesStand) {
 
 void Engine::archiveNamedView(
     const std::shared_ptr<const NamedView> &document) {
-  if (archivedViewsBySource_.contains(document->sourceKey))
+  if (!cacheLimits_.archiveEvictedViews ||
+      archivedViewsBySource_.contains(document->sourceKey))
     return;
   if (!archivedViewStorage_)
     archivedViewStorage_ = std::make_shared<ViewStorage>();
@@ -2503,10 +2506,8 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
     std::size_t originalBytes = document->original.capacity();
     for (const auto &page : document->enginePages)
       originalBytes += page.capacity();
-    if (jsonBytes > ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes ||
-        originalBytes >
-            ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                jsonBytes) {
+    if (jsonBytes > cacheLimits_.namedViewBytes ||
+        originalBytes > cacheLimits_.namedViewBytes - jsonBytes) {
       document->spill();
       jsonBytes = namedViewJsonBytes(document->value);
     }
@@ -2552,22 +2553,18 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
     for (const auto *bounds :
          {&document->rowBounds, &document->referenceBounds,
           &document->sourceNameBounds, &document->codeNameBounds}) {
-      if (overhead > ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes ||
-          bounds->capacity() >
-              (::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-               overhead) /
-                  sizeof(ViewBounds::value_type)) {
+      if (overhead > cacheLimits_.namedViewBytes ||
+          bounds->capacity() > (cacheLimits_.namedViewBytes - overhead) /
+                                   sizeof(ViewBounds::value_type)) {
         archiveNamedView(document);
         return document;
       }
       overhead += bounds->capacity() * sizeof(ViewBounds::value_type);
     }
-    if (jsonBytes <= ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes &&
-        overhead <= ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                        jsonBytes &&
+    if (jsonBytes <= cacheLimits_.namedViewBytes &&
+        overhead <= cacheLimits_.namedViewBytes - jsonBytes &&
         document->lines.capacity() <=
-            (::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-             jsonBytes - overhead) /
+            (cacheLimits_.namedViewBytes - jsonBytes - overhead) /
                 sizeof(std::size_t)) {
       document->bytes = jsonBytes + overhead +
                         document->lines.capacity() * sizeof(std::size_t);
@@ -2580,12 +2577,11 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
         keepPreviousView(std::move(*it));
         namedViews_.erase(it);
       }
-      while (!namedViews_.empty() &&
-             (namedViews_.size() >=
-                  ::neverd::limits::worker::kEngineMaxNamedViews ||
-              document->bytes >
-                  ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                      namedViewBytes_)) {
+      while (
+          !namedViews_.empty() &&
+          (namedViews_.size() >=
+               ::neverd::limits::worker::kEngineMaxNamedViews ||
+           document->bytes > cacheLimits_.namedViewBytes - namedViewBytes_)) {
         archiveNamedView(namedViews_.back());
         unindexNamedView(std::prev(namedViews_.end()));
         namedViewBytes_ -= namedViews_.back()->bytes;
@@ -2596,8 +2592,7 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
       // Keep completed documents ahead of optional encoded pages. Loading a
       // document may retire pages, but cannot exceed the shared byte limit.
       if (encodedPageBytes_ >
-          ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-              namedViewBytes_ - document->bytes)
+          cacheLimits_.namedViewBytes - namedViewBytes_ - document->bytes)
         forgetEncodedPages();
       namedViews_.push_front(document);
       namedViewsByKey_[document->key] = namedViews_.begin();
@@ -2935,13 +2930,11 @@ Engine::namedViewPage(std::uint64_t address, const std::string &representation,
     if (codePageFitsFrame(**encoded) && !namedViews_.empty() &&
         namedViews_.front() == document &&
         bytes <= ::neverd::limits::worker::kEngineMaxEncodedBytes &&
-        bytes <= ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                     namedViewBytes_) {
+        bytes <= cacheLimits_.namedViewBytes - namedViewBytes_) {
       if (encodedPageBytes_ >
               ::neverd::limits::worker::kEngineMaxEncodedBytes - bytes ||
           encodedPageBytes_ >
-              ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                  namedViewBytes_ - bytes)
+              cacheLimits_.namedViewBytes - namedViewBytes_ - bytes)
         forgetEncodedPages();
       if (document->pages.size() >=
           ::neverd::limits::worker::kEngineMaxEncodedPages) {
@@ -3062,6 +3055,9 @@ Listing &Engine::listing() {
     newListing();
   return *listing_;
 }
+
+void Engine::discoverFunctions() { listing().discoverFunctions(); }
+
 bool Engine::hasIdleWork() const {
   if ((summaryWorkPending() || prefillPending() || renderAheadPending() ||
        localTypeNamesPending_) &&
@@ -5709,6 +5705,16 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         neverd_session_create(), neverd_session_destroy);
     if (!next)
       throw Error("engine_unavailable", "Cannot create NeverD session");
+    if (cacheLimits_.analysisBytes) {
+      const auto set =
+          engineSymbol<decltype(&neverd_session_set_analysis_cache_limit)>(
+              "neverd_session_set_analysis_cache_limit");
+      if (!set)
+        throw Error("unsupported", "This engine cannot limit analysis caches");
+      if (!set(next.get(), cacheLimits_.analysisBytes))
+        throw Error("invalid_request",
+                    ownedString(neverd_last_error(next.get())));
+    }
     const auto utf8 = path.u8string();
     const std::string loadPath(utf8.begin(), utf8.end());
     const auto fileSize = fs::file_size(path);

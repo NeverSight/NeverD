@@ -1178,10 +1178,13 @@ compactResult(const std::string &Operation, const Json &Arguments,
     Out["error"] = Ordered(member(Response, "error"));
     return {encode(pruned(Out)), true};
   }
-  Json Payload = member(Response, "payload");
-  if (!Payload.is_object())
-    Payload = Payload.is_null() ? Json::object()
-                                : Json{{"value", std::move(Payload)}};
+  // The formatters borrow their input. Don't deep-copy the worker's rows,
+  // references and name tables just to read a code page's header and text.
+  const auto &Value = member(Response, "payload");
+  Json Wrapped;
+  if (!Value.is_object())
+    Wrapped = Value.is_null() ? Json::object() : Json{{"value", Value}};
+  const auto &Payload = Value.is_object() ? Value : Wrapped;
   if (Operation == "metadata")
     return {encode(metadata(Payload, std::move(Out))), false};
   if (Operation == "functions")

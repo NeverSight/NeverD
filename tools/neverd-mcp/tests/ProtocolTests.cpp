@@ -1427,6 +1427,73 @@ MCP_TEST(CallTreesIndentEachLevel) {
           "the header: " + Header.dump());
 }
 
+MCP_TEST(GeneratedPageProjectionKeepsNestedKeysAndBounds) {
+  Json Page{{"rows", Json::array({1, 2})},
+            {"options", {{"rows", 3}}},
+            {"text", "rows: \"quoted\"\n"}};
+  for (const auto &Number : {Json(42), Json(1.25), Json(-0.0)}) {
+    Page["value"] = Number;
+    const auto Text = Page.dump();
+    auto Expected = Page;
+    Expected.erase("rows");
+    const auto Projected =
+        transport::projectGeneratedObject(Text, Text.size(), {"rows"});
+    require(Projected.dump() == Expected.dump(), "page projection lost data");
+    try {
+      (void)transport::projectGeneratedObject(Text, Text.size() - 1, {"rows"});
+      require(false, "projection bypassed the original frame size limit");
+    } catch (const transport::Error &Failure) {
+      require(Failure.code == "invalid_frame", Failure.what());
+    }
+  }
+}
+
+MCP_TEST(CompleteFilePageAlreadyContainsTheDefinition) {
+  FakeBackend Engine;
+  Server Service(Engine);
+  ready(Service);
+  const std::string Prelude = "// π\r\n\r\n";
+  const std::string Body = "int f(void) {\n    return 0;\n}";
+  Engine.Response = {
+      {"status", "ok"},
+      {"revision", "7"},
+      {"payload",
+       {{"address", "0x10"},
+        {"representation", "c"},
+        {"text", Prelude + Body},
+        {"offset", 0},
+        {"total_lines", 5},
+        {"next_offset", nullptr},
+        {"complete", true},
+        {"prelude", {{"lines", 2}, {"end_byte", Prelude.size()}}}}}};
+  const Json Args{
+      {"address", "0x10"}, {"expected_revision", "7"}, {"exact", true}};
+  const auto [Header, Text] = code(call(Service, "read_decompilation", Args));
+  require(Engine.Calls.size() == 1 && Engine.Calls.front().Revision == "7",
+          "a complete first page needs only one backend read");
+  require(Text == Body && Header == Json{{"revision", "7"},
+                                         {"address", "0x10"},
+                                         {"representation", "c"},
+                                         {"prelude_lines", 2},
+                                         {"offset", 2},
+                                         {"total_lines", 5},
+                                         {"complete", true}},
+          "the definition retains its bytes and absolute line numbers");
+  auto Options = Args;
+  Options["prelude"] = true;
+  require(code(call(Service, "read_decompilation", Options)).second ==
+              Prelude + Body,
+          "the full page is still available");
+  Options.erase("prelude");
+  Options["exact"] = false;
+  Options["format"] = "json";
+  auto Page = Json::parse(text(call(Service, "read_decompilation", Options)));
+  require(
+      Page.at("text") == Body && Page.at("offset") == 2 &&
+          Engine.Calls.size() == 3,
+      "the reading view needs neither a definition nor a whole-file reread");
+}
+
 MCP_TEST(SourcePagesStartAtTheDefinition) {
   FakeBackend Session;
   Server Service(Session);
