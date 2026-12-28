@@ -676,16 +676,18 @@ TEST(HighControlFlowSemantics,
   }
 }
 
-TEST(HighControlFlowSemantics, DeepLoopGuardsDoNotNeedResidualJumps) {
-  // This loop already uses structured statements. Requiring a residual
-  // jump would leave the final assignment under nine independent tests.
+HighFunc nestedLoopGuards(bool WithPrefix) {
+  auto Arg = local(0);
+  Arg->Var.Kind = MedVar::Param;
   HighStmt Step = assign(0x2040, 1, 51);
   for (unsigned I = 0; I < 9; ++I) {
     HighStmt Test;
     Test.Kind = StmtKind::IfElse;
     Test.Addr = 0x2000 + 4 * I;
-    Test.Cond = HighExpr::makeBinop(NdOp::INT_AND, local(0),
+    Test.Cond = HighExpr::makeBinop(NdOp::INT_AND, Arg,
                                     HighExpr::makeConst(1u << I, 8));
+    if (WithPrefix)
+      Test.Body.push_back(assign(0x2080 + 4 * I, 3, 100 + I));
     Test.Body.push_back(std::move(Step));
     Test.ElseBody.push_back(assign(0x2100 + 4 * I, 1, I));
     Step = std::move(Test);
@@ -695,7 +697,32 @@ TEST(HighControlFlowSemantics, DeepLoopGuardsDoNotNeedResidualJumps) {
   Loop.Cond = local(2);
   Loop.Body = {Step, assign(0x2200, 2, 0)};
   HighFunc F;
-  F.Body = {assign(0x1000, 2, 1), Loop, result(0x2300, local(1))};
+  F.Name = "guarded_loop";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeInt(8, false);
+  F.Params.push_back({"bits", Arg->Type});
+  F.Body = {
+      assign(0x1000, 2, 1), assign(0x1004, 3, 0), Loop,
+      result(0x2300, HighExpr::makeBinop(NdOp::INT_ADD, local(1), local(3)))};
+  return F;
+}
+
+TEST(HighControlFlowSemantics, LoopElseIfChainNeedsNoSavedDecisions) {
+  // The true arm alone contains the next test. The writer can invert it
+  // and keep the whole ladder at one indentation without rewriting IR.
+  auto F = nestedLoopGuards(false);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(HighCEmitter().emit({F}, Stream, {}));
+  EXPECT_EQ(llvm::StringRef(Source).count("} else if ("), 8u) << Source;
+  EXPECT_EQ(Source.find("goto "), std::string::npos) << Source;
+}
+
+TEST(HighControlFlowSemantics, DeepLoopGuardsDoNotNeedResidualJumps) {
+  // The assignment before each inner test prevents an else-if chain.
+  // Each prefix contributes to the result when the next test fails.
+  auto F = nestedLoopGuards(true);
   const auto Original = F;
   ASSERT_TRUE(recoverHighSourceRegions(F));
   EXPECT_TRUE(gotoTargets(F.Body).empty());
