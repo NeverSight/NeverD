@@ -11,6 +11,13 @@ from terminal_workspace import command, CTRL_K, ESC
 F2, F3, F6, CTRL_U = b"\x1bOQ", b"\x1bOR", b"\x1b[17~", b"\x15"
 
 
+def expect_folder(view, folder):
+    # The previous listing already names the child on a different row.
+    # Wait until Enter will select that folder, even during a partial redraw.
+    selected = re.compile(r"› Select folder +· +" + re.escape(folder.name) + r" *$", re.M)
+    view.expect(selected, "Parent folder")
+
+
 def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [
         stream("From the conversation."), stream("From the other project.")
@@ -40,8 +47,12 @@ def exercise(tui, cli, root, server):
                        ("文件.txt", "example"), (".private", "hidden")):
         (entries / name).write_text(data, encoding="utf-8")
     output = ws.book / "Saved reports"
+    report = output / "record.md"
 
-    with terminal(tui, root) as view:
+    # Leave room for the filename in the one-line export notice even
+    # when the host puts temporary projects under a long directory.
+    notice = f"  Conversation exported to {report}.  "
+    with terminal(tui, root, columns=max(125, len(notice.encode()))) as view:
         view.expect("Keep the draft")
         # Returning from cross-project search restores the second matching
         # row as well as the text, so Enter still opens the selected action.
@@ -93,7 +104,7 @@ def exercise(tui, cli, root, server):
         view.write(F6 + b"new folder\rSaved reports\r")
         view.expect("Saved reports", "Y Confirm")
         view.write(b"y")
-        view.expect("Select folder", "Saved reports", "Parent folder")
+        expect_folder(view, output)
         assert output.is_dir()
         view.write(b"\r")
         view.expect("Directory for new project", "Saved reports", "F3 Browse")
@@ -103,16 +114,16 @@ def exercise(tui, cli, root, server):
         command(view, "export", "Export conversation")
         view.write(b"export conversation\r")
         view.expect("F3 Browse", ".md")
-        view.write(b"record.md" + F3)
+        view.write(report.name.encode() + F3)
         view.expect("Saved reports/", "Select folder")
         view.write(b"saved reports\r")
-        view.expect("Select folder", "Saved reports", "Parent folder")
+        expect_folder(view, output)
         view.write(b"\r")
-        view.expect("Saved reports", "record.md", "Enter Apply")
+        view.expect("Saved reports", report.name, "Enter Apply")
         assert not any(output.iterdir())
         view.write(b"\r")
-        view.expect("Keep the draft", "record.md")
-        assert "From the conversation." in (output / "record.md").read_text(encoding="utf-8")
+        view.expect("Keep the draft", "Conversation exported to", report.name)
+        assert "From the conversation." in report.read_text(encoding="utf-8")
 
         # F2 lists only this project's chats. Expand a failed search to
         # other projects with Ctrl-K without retyping the conversation name.
@@ -128,7 +139,7 @@ def exercise(tui, cli, root, server):
         directory = view.expect("Review copies/", "Select folder")
         assert "Saved reports/" not in directory
         view.write(b"review copies\r")
-        view.expect("Parent folder", "Select folder", "Review copies")
+        expect_folder(view, copies)
         view.write(b"\r")
         view.expect("Review copies", "other.md", "Enter Apply")
         view.write(b"\r")
