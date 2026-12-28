@@ -488,7 +488,9 @@ including a value split across two registers. Native calls use typed
 inline functions. The GNU fallback binds operands directly so that even
 unoptimized C needs no helper parameters on the stack. Compiler selection
 and volatile assembly with a memory clobber stay outside the function
-being read. Intrinsic aliases are scoped to the unit.
+being read. Intrinsic aliases are scoped to the unit. A scalar adapter
+alone needs no SIMD header. Both C writers retain `<intrin.h>` for the
+Microsoft spelling on COFF and collect headers for other uses separately.
 Scalar port and REP assembly in exported C accepts either GNU assembler
 dialect. This does not change LLVM's owned templates or the GUI's
 independent spelling of an original instruction.

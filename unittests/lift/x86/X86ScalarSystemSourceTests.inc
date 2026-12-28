@@ -70,6 +70,10 @@ TEST(X86ScalarSystemSource, TheBodyUsesOneShortCallPerEffect) {
       EXPECT_FALSE(Body.contains("NEVERD_X86_SCALAR_SYSTEM(")) << Source.str();
       EXPECT_FALSE(Body.contains("__asm__")) << Source.str();
       EXPECT_FALSE(Source.contains("__builtin_ia32_inword")) << Source.str();
+      EXPECT_FALSE(Source.contains("#include <immintrin.h>")) << Source.str();
+      EXPECT_EQ(Source.contains("#include <intrin.h>"),
+                Format == BinaryFormat::COFF)
+          << Source.str();
       EXPECT_TRUE(Source.contains("\"memory\"")) << Source.str();
     }
   }

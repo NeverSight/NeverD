@@ -1585,10 +1585,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod,
                   Opts.TheArch, Opts.Format, *CI, "result", true,
                   std::vector<std::string>(CI->arg_size(), "0"),
                   &ScalarSystem)) {
-            if (System->SetIntrinsics) {
+            if (System->SetIntrinsics)
               Headers.insert("intrin.h");
-              HasCIntrinsics = true;
-            }
             continue;
           }
           if (auto SystemRegister = renderX86SystemRegisterCall(

@@ -317,6 +317,10 @@ namespace {
 /// or the instruction as inline assembly, as LLVM C spells llvm.trap: no
 /// header declares either.
 bool intrinsicCNameNeedsHeader(Intrinsic Id) {
+  // The scalar adapter owns the spelling. Neither the builtin nor the
+  // assembly needs a SIMD header; x86UsesMsvcIntrinsicHeader covers MSVC.
+  if (isX86ScalarSystemIntrinsic(Id))
+    return false;
   const char *Name = intrinsicCName(Id);
   return Name && llvm::StringRef(Name) != "__builtin_trap";
 }
