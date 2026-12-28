@@ -17,8 +17,9 @@ Item {
         .filter(item => item.ref.kind === "image")
     visible: images.length > 0
     implicitHeight: visible ? (removable ? 78 : 120) : 0
-    function sourceFor(ref) {
-        return typeof imageInput === "undefined" ? "" : imageInput.fileUrl(rootPath, ref.sha256)
+    function preview(ref, thumbnail) {
+        return ref && typeof imageInput !== "undefined"
+               ? imageInput.preview(rootPath, ref.sha256, thumbnail) : null
     }
     ListView {
         id: list
@@ -39,17 +40,15 @@ Item {
             radius: Theme.controlRadius
             color: Theme.fieldPaper
             border.color: Theme.inputLine
-            Image {
+            AttachmentPreview {
                 id: picture
                 anchors.fill: parent
                 anchors.margins: 4
-                asynchronous: true
-                fillMode: Image.PreserveAspectFit
-                sourceSize: Qt.size(320, 240)
-                source: strip.sourceFor(thumb.ref)
+                request: strip.preview(thumb.ref, true)
             }
             Label {
-                visible: picture.status === Image.Error || picture.status === Image.Null
+                textFormat: Text.PlainText
+                visible: !picture.ready && !picture.loading
                 anchors.centerIn: parent
                 color: Theme.secondary
                 text: qsTr("Unavailable")
@@ -59,7 +58,7 @@ Item {
                 id: openButton
                 objectName: "imagePreview:" + thumb.modelData.i
                 anchors.fill: parent
-                enabled: picture.status === Image.Ready
+                enabled: picture.ready
                 Accessible.name: qsTr("View image") + " · " + thumb.ref.title
                 background: Rectangle {
                     color: "transparent"
@@ -144,11 +143,20 @@ Item {
                     contentX = Math.max(0, Math.min(dx, width * (scale - 1)))
                     contentY = Math.max(0, Math.min(dy, height * (scale - 1)))
                 }
-                Image {
+                AttachmentPreview {
+                    id: full
+                    objectName: "imageFullPreview"
                     width: viewport.contentWidth
                     height: viewport.contentHeight
-                    fillMode: Image.PreserveAspectFit
-                    source: viewer.ref ? strip.sourceFor(viewer.ref) : ""
+                    request: strip.preview(viewer.ref, false)
+                }
+                Label {
+                    objectName: "imagePreviewUnavailable"
+                    anchors.centerIn: parent
+                    visible: !full.ready && !full.loading
+                    textFormat: Text.PlainText
+                    text: qsTr("Unavailable")
+                    color: Theme.secondary
                 }
                 MouseArea {
                     anchors.fill: parent

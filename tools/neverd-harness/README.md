@@ -535,6 +535,10 @@ thumbnails before sending. Select a thumbnail to zoom and pan, use **×**
 to remove it, or choose **Attach again** from an earlier message. You can
 send images alone. During an active run they queue for the next turn.
 
+The standalone preview reads the saved PNG from the active project, not
+the original file picked on disk. If the saved copy is missing or changed,
+the preview shows **Unavailable**. Remove the attachment and add it again.
+
 The desktop reader accepts static PNG, JPEG, WebP, GIF and BMP images with
 the corresponding Qt image plugins. Each input file may be up to 32 MiB
 and 40 million pixels. The app applies orientation and makes a PNG copy
@@ -5383,8 +5387,11 @@ default as styled text when the text looks like markup, and fetch the image it
 names; so every `Label` and `Text` states `textFormat: Text.PlainText`
 (`scripts/check_harness_qml_text.py`), an `Image` takes a literal path in the
 application's resources, and the window's QML engine answers any request with
-an error instead of a connection (`../neverd-harness-gui/platform/OfflineQml.h`). The window reaches
-no machine; model requests are made by `neverd-harness`.
+an error instead of a connection (`../neverd-harness-gui/platform/OfflineQml.h`).
+The attachment strip uses a native preview item instead of a QML image URL.
+It verifies and decodes the same bounded PNG bytes off the UI thread;
+zooming changes only the displayed rectangle. The window reaches no machine;
+model requests are made by `neverd-harness`.
 
 A right click or the menu key in a text input offers Undo, Redo, Cut, Copy,
 Paste and Select all in the Harness's own menu (`../neverd-harness-gui/ui/EditMenu.qml`). From Qt 6.9

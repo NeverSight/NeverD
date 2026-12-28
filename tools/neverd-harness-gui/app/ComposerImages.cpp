@@ -13,13 +13,23 @@
 #include "client/WorkspaceClient.h"
 #include "platform/AppPaths.h"
 
+#include <QBuffer>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QMimeData>
+#include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSGImageNode>
+#include <QSGTexture>
+#include <QtConcurrentRun>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::harness {
 ComposerImages::ComposerImages(WorkspaceClient &client) : Client(client) {}
@@ -88,12 +98,18 @@ bool ComposerImages::paste(bool side) {
   files(mime->urls(), side);
   return true;
 }
-QUrl ComposerImages::fileUrl(const QString &root, const QString &sha) const {
-  static const QRegularExpression hash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
-  if (root.isEmpty() || isRemotePath(root) || !hash.match(sha).hasMatch() ||
-      Client.activeProject().value("imageRoot").toString() != root)
-    return {};
-  QDir dir(root);
+
+namespace {
+// Only native code constructs these. No client-supplied path or URL enters
+// the QML image loader, and no workspace object goes to the decoder thread.
+struct Preview {
+  QString Root, Hash;
+  bool Thumbnail;
+  bool operator==(const Preview &) const = default;
+};
+
+QImage decode(const Preview &preview) {
+  QDir dir(preview.Root);
   for (const auto &part : {QStringLiteral("."), QStringLiteral("attachments"),
                            QStringLiteral("images")}) {
     if (!dir.cd(part))
@@ -102,10 +118,105 @@ QUrl ComposerImages::fileUrl(const QString &root, const QString &sha) const {
     if (info.isSymLink() || info.isJunction())
       return {};
   }
-  const QFileInfo file(dir.filePath(sha + ".png"));
-  if (file.isSymLink() || file.isJunction() || !file.isFile() ||
-      file.size() > kImageStoredBytes)
+  const QFileInfo info(dir.filePath(preview.Hash + ".png"));
+  QFile file(info.absoluteFilePath());
+  if (info.isSymLink() || info.isJunction() || !info.isFile() ||
+      !file.open(QIODevice::ReadOnly) || file.size() > kImageStoredBytes)
     return {};
-  return QUrl::fromLocalFile(file.absoluteFilePath());
+  // Check and display the same bytes. A valid but replaced PNG must not
+  // masquerade as the attachment that was sent to the model.
+  auto data = file.read(kImageStoredBytes + 1);
+  if (data.size() > kImageStoredBytes ||
+      QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() !=
+          preview.Hash.toLatin1())
+    return {};
+  QBuffer source(&data);
+  source.open(QIODevice::ReadOnly);
+  QImageReader reader(&source, "png");
+  reader.setAutoDetectImageFormat(false);
+  const auto size = reader.size();
+  if (size.isEmpty() || qMax(size.width(), size.height()) > kImageMaxSide)
+    return {};
+  const QSize thumbnail(320, 240);
+  if (preview.Thumbnail && size.boundedTo(thumbnail) != size)
+    reader.setScaledSize(
+        size.scaled(thumbnail, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+  return reader.read();
+}
+} // namespace
+
+QVariant ComposerImages::preview(const QString &root, const QString &sha,
+                                 bool thumbnail) const {
+  static const QRegularExpression hash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+  if (root.isEmpty() || isRemotePath(root) || !hash.match(sha).hasMatch() ||
+      Client.activeProject().value("imageRoot").toString() != root)
+    return {};
+  return QVariant::fromValue(Preview{root, sha, thumbnail});
+}
+
+AttachmentPreview::AttachmentPreview(QQuickItem *parent) : QQuickItem(parent) {
+  setFlag(ItemHasContents);
+  connect(this, &AttachmentPreview::requestChanged, this,
+          &AttachmentPreview::load);
+}
+
+void AttachmentPreview::load() {
+  const auto revision = ++Revision;
+  Pixels = {};
+  update();
+  const auto *preview = get_if<Preview>(&std::as_const(Request));
+  Loading = preview != nullptr;
+  if (!preview) {
+    emit statusChanged();
+    return;
+  }
+  auto *watcher = new QFutureWatcher<QImage>(this);
+  connect(watcher, &QFutureWatcherBase::finished, this,
+          [this, watcher, revision] {
+            watcher->deleteLater();
+            if (revision != Revision)
+              return;
+            Pixels = watcher->result();
+            Loading = false;
+            NewTexture = true;
+            update();
+            emit statusChanged();
+          });
+  watcher->setFuture(QtConcurrent::run(decode, *preview));
+  emit statusChanged();
+}
+
+void AttachmentPreview::geometryChange(const QRectF &geometry,
+                                       const QRectF &old) {
+  QQuickItem::geometryChange(geometry, old);
+  if (geometry.size() != old.size())
+    update();
+}
+
+QSGNode *AttachmentPreview::updatePaintNode(QSGNode *old,
+                                            UpdatePaintNodeData *) {
+  auto *node = static_cast<QSGImageNode *>(old);
+  if (Pixels.isNull() || NewTexture) {
+    delete node;
+    node = nullptr;
+  }
+  if (Pixels.isNull())
+    return nullptr;
+  // Zoom changes only the destination rectangle, never the texture size.
+  if (!node) {
+    auto *texture = window()->createTextureFromImage(Pixels);
+    if (!texture)
+      return nullptr;
+    node = window()->createImageNode();
+    node->setOwnsTexture(true);
+    node->setTexture(texture);
+    node->setFiltering(QSGTexture::Linear);
+    NewTexture = false;
+  }
+  QRectF target(QPointF(),
+                QSizeF(Pixels.size()).scaled(size(), Qt::KeepAspectRatio));
+  target.moveCenter(boundingRect().center());
+  node->setRect(target);
+  return node;
 }
 } // namespace neverd::harness

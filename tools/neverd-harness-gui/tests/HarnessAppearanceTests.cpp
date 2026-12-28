@@ -210,6 +210,8 @@ private slots:
     QVERIFY(!theme.isEmpty());
     qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
                              "Theme");
+    qmlRegisterType<AttachmentPreview>("NeverD.Harness", 1, 0,
+                                       "AttachmentPreview");
     qmlRegisterType<ProjectGit>("NeverD.Harness", 1, 0, "ProjectGit");
     qmlRegisterType<ProjectDocument>("NeverD.Harness", 1, 0, "ProjectDocument");
     qmlRegisterType<PathDirectory>("NeverD.Harness", 1, 0, "PathDirectory");
@@ -7190,8 +7192,48 @@ private:
       };
       clickImageControl("imagePreview:0");
       QTRY_VERIFY(find("imageViewer"));
+      // The popup must render the attachment, not just open a blank viewport.
+      QTRY_VERIFY(find("imageFullPreview") &&
+                  find("imageFullPreview")->property("ready").toBool());
+      const auto *viewport = find("imageViewer");
+      const auto center =
+          viewport->mapToScene(viewport->boundingRect().center()).toPoint();
+      const auto centerPixel = [&] {
+        const auto frame = window->grabWindow();
+        const auto pixel =
+            (QPointF(center) * window->devicePixelRatio()).toPoint();
+        return frame.valid(pixel) ? frame.pixelColor(pixel) : QColor{};
+      };
+      QTRY_COMPARE(centerPixel(), QColor(Qt::red));
+      QWheelEvent zoom(center, window->mapToGlobal(center), {}, {0, 120},
+                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+      QCoreApplication::sendEvent(window, &zoom);
+      QTRY_VERIFY(viewport->property("contentWidth").toReal() >
+                  viewport->width());
+      QVERIFY(waitForFrame(*window));
+      QCOMPARE(centerPixel(), QColor(Qt::red));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("imageViewer"));
+
+      // Reopening rechecks the saved bytes, even with a valid PNG at the
+      // original path and a thumbnail already visible.
+      const auto ref = workspace.draftContext().first().toMap();
+      QDir root(workspace.activeProject()["imageRoot"].toString());
+      QFile saved(root.filePath("attachments/images/" +
+                                ref["sha256"].toString() + ".png"));
+      QVERIFY(saved.open(QIODevice::ReadOnly));
+      const auto original = saved.readAll();
+      saved.close();
+      QImage replacement(image.size(), image.format());
+      replacement.fill(Qt::blue);
+      QVERIFY(replacement.save(saved.fileName()));
+      clickImageControl("imagePreview:0");
+      QTRY_VERIFY(find("imagePreviewUnavailable"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("imageViewer"));
+      QVERIFY(saved.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      QCOMPARE(saved.write(original), original.size());
+      saved.close();
       clickImageControl("removeImage:0");
       QTRY_VERIFY(workspace.draftContext().isEmpty());
       paste(main);
