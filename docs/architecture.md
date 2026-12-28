@@ -20971,7 +20971,9 @@ does not return where the slot's name never returns wherever it is defined
 through the slot does not.
 
 Call arguments come from facts, in this order: the callee's own parameters,
-the C library catalog for an import, and for a stub of an import that the
+the C library catalog for an import, its declaration in the headers
+(`LibraryRecords`) where that names all it is passed and a register holds each,
+and for a stub of an import that the
 image itself also defines, that definition's parameters, whether the stub is
 one of the functions written or only an address calls go to. A function that
 stores its trailing integer argument registers in order in its frame without

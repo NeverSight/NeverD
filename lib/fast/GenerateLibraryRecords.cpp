@@ -40,21 +40,29 @@ constexpr unsigned LibraryCount = 0
     ;
 static_assert(LibraryCount <= 32, "a row has a bit for each library");
 
-/// A routine as some libraries declare it: its result's record and its
-/// parameters', each with its kind.
-using Declared =
-    std::pair<uint16_t, std::vector<std::pair<uint16_t, fast::ArgumentKind>>>;
+/// A routine as some libraries declare it: its result's record, whether its
+/// parameters are all it is passed, and their records, each with its kind.
+using List = std::vector<std::pair<uint16_t, fast::ArgumentKind>>;
+using Declared = std::tuple<uint16_t, bool, List>;
 
 const char *kindName(fast::ArgumentKind Kind) {
   switch (Kind) {
-  case fast::ArgumentKind::Register:
-    return "Register";
-  case fast::ArgumentKind::Floating:
-    return "Floating";
-  case fast::ArgumentKind::Wide:
-    return "Wide";
   case fast::ArgumentKind::Other:
     return "Other";
+  case fast::ArgumentKind::Integer1:
+    return "Integer1";
+  case fast::ArgumentKind::Integer2:
+    return "Integer2";
+  case fast::ArgumentKind::Integer4:
+    return "Integer4";
+  case fast::ArgumentKind::Integer8:
+    return "Integer8";
+  case fast::ArgumentKind::Pointer:
+    return "Pointer";
+  case fast::ArgumentKind::Float4:
+    return "Float4";
+  case fast::ArgumentKind::Float8:
+    return "Float8";
   }
   return "Other";
 }
@@ -97,7 +105,8 @@ bool emit(llvm::raw_ostream &OS) {
     for (const fast::RecordRows::Record &Each : Rows.Records)
       Names.insert(Each.Pointer);
     for (const fast::RecordRows::Routine &Each : Rows.Routines)
-      if (Each.Result || llvm::any_of(Each.Arguments, [](const auto &Argument) {
+      if (Each.Result || Each.Complete ||
+          llvm::any_of(Each.Arguments, [](const auto &Argument) {
             return Argument.Record != 0;
           }))
         Routines.insert(Each.Name);
@@ -128,10 +137,15 @@ bool emit(llvm::raw_ostream &OS) {
     for (const fast::RecordRows::Routine &Each : Library.Routines) {
       if (!Routines.count(Each.Name))
         continue;
-      Declared Says{NumberOf(Each.Result), {}};
+      List Takes;
       for (const fast::RecordRows::Argument &Argument : Each.Arguments)
-        Says.second.emplace_back(NumberOf(Argument.Record), Argument.Kind);
-      Rows[Each.Name][std::move(Says)] |= Bit;
+        Takes.emplace_back(NumberOf(Argument.Record), Argument.Kind);
+      if (Takes.size() > UINT8_MAX) {
+        llvm::errs() << Each.Name << " takes too many arguments to count\n";
+        return false;
+      }
+      Rows[Each.Name]
+          [{NumberOf(Each.Result), Each.Complete, std::move(Takes)}] |= Bit;
     }
   }
   PointerText.write(OS, "PointerText");
@@ -146,25 +160,26 @@ bool emit(llvm::raw_ostream &OS) {
   std::string RoutineRows;
   llvm::raw_string_ostream RowsOS(RoutineRows);
   // Routines that take the same share the list.
-  std::map<decltype(Declared::second), size_t> Lists;
-  std::vector<const decltype(Declared::second) *> InOrder;
+  std::map<List, size_t> Lists;
+  std::vector<const List *> InOrder;
   size_t Arguments = 0;
   for (const auto &[Name, Each] : Rows) {
     const auto [Offset, Length] = RoutineText.add(Name);
     for (const auto &[Says, Said] : Each) {
-      const auto [List, Added] = Lists.try_emplace(Says.second, Arguments);
+      const auto &[Result, Complete, Takes] = Says;
+      const auto [Known, Added] = Lists.try_emplace(Takes, Arguments);
       if (Added) {
-        InOrder.push_back(&List->first);
-        Arguments += Says.second.size();
+        InOrder.push_back(&Known->first);
+        Arguments += Takes.size();
       }
       RowsOS << "  {{" << Offset << ", " << Length << "}, " << Said << "u, "
-             << List->second << ", " << Says.second.size() << ", " << Says.first
-             << "},\n";
+             << Known->second << ", " << Result << ", " << Takes.size() << ", "
+             << (Complete ? "true" : "false") << "},\n";
     }
   }
   OS << "static constexpr LibraryRecords::Argument Arguments[] = {\n";
-  for (const auto *List : InOrder)
-    for (const auto &[Record, Kind] : *List)
+  for (const List *Takes : InOrder)
+    for (const auto &[Record, Kind] : *Takes)
       OS << "  {RecordName(" << Record << "), ArgumentKind::" << kindName(Kind)
          << "},\n";
   OS << "};\n";

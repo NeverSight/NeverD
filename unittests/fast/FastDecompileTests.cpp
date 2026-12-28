@@ -1455,9 +1455,9 @@ TEST(FastDecompile, AWin64StubOfADeclaredRoutinePassesItsStackWordsOn) {
   const BinaryImage Image =
       win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "CreateFileW");
   const std::string Out = fasttest::decompile(Image, {{0x401000, "stub"}});
-  EXPECT_NE(Out.find("stub(uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t "
-                     "r9, uint32_t stack_28, uint32_t stack_30, uint64_t "
-                     "stack_38)"),
+  EXPECT_NE(Out.find("stub(uint64_t rcx, uint64_t rdx, uint64_t r8, "
+                     "SECURITY_ATTRIBUTES *r9, uint32_t stack_28, uint32_t "
+                     "stack_30, uint64_t stack_38)"),
             std::string::npos)
       << Out;
   EXPECT_NE(Out.find("CreateFileW(rcx, rdx, r8, r9, stack_28, stack_30, "

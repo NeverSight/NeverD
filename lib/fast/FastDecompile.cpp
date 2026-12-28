@@ -4116,6 +4116,41 @@ std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
   return Shape;
 }
 
+/// What the headers of a library list of \p Routine as the positions it takes,
+/// where each argument takes one and registers hold them all. False where they
+/// do not list all it is passed.
+bool listedPositions(const LibraryRecords::Routine &Routine,
+                     const RegisterModel &Registers,
+                     RegisterModel::DeclaredPositions &Positions) {
+  if (!Routine.Complete ||
+      Routine.Arguments.size() > Registers.IntegerArguments.size())
+    return false;
+  Positions.Count = Routine.Arguments.size();
+  for (const auto &[P, Argument] : llvm::enumerate(Routine.Arguments))
+    if (isFloating(Argument.Kind))
+      Positions.Floating |= 1u << P;
+  return true;
+}
+
+/// The same where integers and floating numbers have registers of their own:
+/// how many of each it takes. None where one takes more than a register, or is
+/// passed as the machine decides.
+std::optional<CalleeFacts>
+listedArguments(const LibraryRecords::Routine &Routine,
+                const RegisterModel &Registers) {
+  if (!Routine.Complete)
+    return std::nullopt;
+  CalleeFacts Known;
+  for (const LibraryRecords::Argument &Argument : Routine.Arguments) {
+    const unsigned Bytes = bytesOf(Argument.Kind, Registers.AddressBytes);
+    if (Bytes == 0 || Bytes > Registers.AddressBytes)
+      return std::nullopt;
+    ++(isFloating(Argument.Kind) ? Known.Arguments.Floats
+                                 : Known.Arguments.Integers);
+  }
+  return Known;
+}
+
 /// What the C library catalog says a routine of this name takes, on a target
 /// whose argument words are \p WordBytes wide.
 std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
@@ -4725,11 +4760,15 @@ llvm::Error run(const BinaryImage &Image,
     // What declarations the route carries for the image say of a routine
     // the catalog does not know. Each argument takes a position of its own,
     // in an integer or a floating register for the first ones and in a word
-    // on the stack past them.
+    // on the stack past them. Where the two have registers of their own, the
+    // headers' count of each says what the catalog's does.
     RegisterModel::DeclaredPositions Declaration;
-    if (!Known && Registers.DeclaredImportPositions &&
-        Registers.SharesArgumentPositions &&
-        Registers.DeclaredImportPositions(Image, Name, Declaration)) {
+    if (!Known && !Registers.SharesArgumentPositions)
+      Known = listedArguments(Facts.Records.find(Name), Registers);
+    if (!Known && Registers.SharesArgumentPositions &&
+        ((Registers.DeclaredImportPositions &&
+          Registers.DeclaredImportPositions(Image, Name, Declaration)) ||
+         listedPositions(Facts.Records.find(Name), Registers, Declaration))) {
       const unsigned Positions = Declaration.Count;
       const unsigned Floating = Declaration.Floating;
       CalleeFacts Declared;
@@ -4875,19 +4914,18 @@ llvm::Error run(const BinaryImage &Image,
       return Known;
     unsigned Position = 0;
     for (const LibraryRecords::Argument &Argument : Declared.Arguments) {
-      if (Argument.Kind == ArgumentKind::Floating) {
-        // It goes in a register of its own, or takes the position an integer
-        // would.
-        if (Registers.SharesArgumentPositions ||
-            Registers.FloatsTakeArgumentPositions)
-          ++Position;
-        continue;
+      if (!Registers.SharesArgumentPositions) {
+        // A floating number goes in a register of its own, or takes the
+        // position an integer would.
+        if (isFloating(Argument.Kind) && !Registers.FloatsTakeArgumentPositions)
+          continue;
+        // Past one that takes more, or as much as the machine decides,
+        // nothing is known.
+        const unsigned Bytes = bytesOf(Argument.Kind, Registers.AddressBytes);
+        if (Bytes == 0 || Bytes > Registers.AddressBytes)
+          break;
       }
-      // Past one the registers of the machine decide the place of, nothing
-      // is known.
-      if (Argument.Kind != ArgumentKind::Register ||
-          Position >= kParameterFacts ||
-          Position >= Known->Arguments.Integers)
+      if (Position >= kParameterFacts || Position >= Known->Arguments.Integers)
         break;
       Known->Parameters[Position++].Record = Argument.Record;
     }

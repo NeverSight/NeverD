@@ -59,8 +59,9 @@ struct RoutineRow {
   TextRow Name;
   uint32_t Libraries;
   uint32_t First;
-  uint16_t Count;
   uint16_t Result;
+  uint8_t Count;
+  bool Complete;
 };
 
 #include "FastLibraryRecords.inc"
@@ -95,7 +96,7 @@ LibraryRecords::Routine LibraryRecords::find(llvm::StringRef Name) const {
   for (const uint8_t Library : {First, Second})
     for (const RoutineRow &Row : llvm::make_range(Rows.first, Rows.second))
       if (Row.Libraries & bitOf(Library))
-        return {static_cast<RecordName>(Row.Result),
+        return {static_cast<RecordName>(Row.Result), Row.Complete,
                 llvm::ArrayRef(Arguments + Row.First, Row.Count)};
   return {};
 }
@@ -112,9 +113,10 @@ RecordName LibraryRecords::named(llvm::StringRef Pointer) const {
 
 bool LibraryRecords::holds(RecordName Of, uint64_t Bytes) const {
   const auto Record = static_cast<uint16_t>(Of);
-  const SizeRow *Row = llvm::lower_bound(
-      Sizes, Record,
-      [](const SizeRow &Each, uint16_t Asked) { return Each.Record < Asked; });
+  const SizeRow *Row =
+      llvm::lower_bound(Sizes, Record, [](const SizeRow &Each, uint16_t Asked) {
+        return Each.Record < Asked;
+      });
   for (; Row != std::end(Sizes) && Row->Record == Record; ++Row)
     if (Row->Libraries & (bitOf(First) | bitOf(Second)))
       return Bytes <= Row->Bytes;
@@ -129,6 +131,7 @@ namespace {
 struct Library {
   struct Routine {
     RecordName Result;
+    bool Complete;
     std::vector<LibraryRecords::Argument> Arguments;
   };
   llvm::StringMap<Routine> Routines;
@@ -149,8 +152,7 @@ Registry &registry() {
 }
 
 RecordName numberOf(Registry &Known, llvm::StringRef Pointer) {
-  const auto [Row, Added] =
-      Known.Names.try_emplace(Pointer, RecordName::None);
+  const auto [Row, Added] = Known.Names.try_emplace(Pointer, RecordName::None);
   if (Added) {
     Known.Pointers.push_back(Pointer.str());
     Row->second = static_cast<RecordName>(Known.Pointers.size());
@@ -177,8 +179,10 @@ const Library *libraryOf(uint8_t Number) {
       for (const RecordRows::Routine &Each : Rows.Routines) {
         Library::Routine &Routine = Made->Routines[Each.Name];
         Routine.Result = Records[Each.Result];
+        Routine.Complete = Each.Complete;
         for (const RecordRows::Argument &Argument : Each.Arguments)
-          Routine.Arguments.push_back({Records[Argument.Record], Argument.Kind});
+          Routine.Arguments.push_back(
+              {Records[Argument.Record], Argument.Kind});
       }
     }
     Of = std::move(Made);
@@ -198,7 +202,8 @@ LibraryRecords::Routine LibraryRecords::find(llvm::StringRef Name) const {
   for (const uint8_t Number : {First, Second})
     if (const Library *Of = libraryOf(Number))
       if (const auto Row = Of->Routines.find(Name); Row != Of->Routines.end())
-        return {Row->second.Result, Row->second.Arguments};
+        return {Row->second.Result, Row->second.Complete,
+                Row->second.Arguments};
   return {};
 }
 

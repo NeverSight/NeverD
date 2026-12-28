@@ -18005,6 +18005,12 @@ number and a place inside a string are no addresses; and an x86-64 one at
 0x400000, where the address of a page is one only if memory is reached
 through it, and where every number stays one once a loader may move the
 image.
+`FastLibraryRecordTests.cpp` covers pointers to the records of library
+headers, in x64 and AArch64 Linux code and in x64 Windows code: a parameter
+handed on, a slot given a routine's result, a record read past its end or in
+front of it, one pointer two routines name different records for, an image of
+no known library, the arguments a declaration counts, and the same text in
+every order and by pages.
 `FastJumpTableTests.cpp` also covers tables no guard bounds: one that ends
 where another function's starts, one whose end the image does not show, an
 entry that names the end of the function, and a jump through a table of

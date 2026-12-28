@@ -115,6 +115,10 @@ private:
     return Record;
   }
   ArgumentKind kindOf(const TypeExpr *Type) const;
+  /// Whether a routine that returns \p Type may take the address its result
+  /// goes to in front of its arguments: the type is a record, or another whose
+  /// place each machine decides.
+  bool returnsByValue(const TypeExpr *Type) const;
   RecordRows::Record named(const LocalType &Record) const;
   uint16_t number(const TypeExpr *Type, RecordRows &Rows);
 
@@ -140,11 +144,16 @@ ArgumentKind RecordReader::kindOf(const TypeExpr *Type) const {
   case TypeExprKind::Pointer:
   case TypeExprKind::Array:
   case TypeExprKind::Function:
-    return ArgumentKind::Register;
+    return ArgumentKind::Pointer;
   case TypeExprKind::Builtin:
     switch (types::builtinInfo(Known->TheBuiltin).Class) {
-    case types::BuiltinClass::Float:
-      return ArgumentKind::Floating;
+    case types::BuiltinClass::Float: {
+      // How a wider one is passed is each machine's own.
+      const std::optional<uint64_t> Bytes = Library.sizeOf(*Known);
+      return Bytes == 4   ? ArgumentKind::Float4
+             : Bytes == 8 ? ArgumentKind::Float8
+                          : ArgumentKind::Other;
+    }
     case types::BuiltinClass::Void:
     case types::BuiltinClass::Complex:
       return ArgumentKind::Other;
@@ -164,12 +173,27 @@ ArgumentKind RecordReader::kindOf(const TypeExpr *Type) const {
   case TypeExprKind::Record:
     return ArgumentKind::Other;
   }
-  const std::optional<uint64_t> Bytes = Library.sizeOf(*Known);
-  if (!Bytes || *Bytes == 0 || *Bytes > 8)
+  switch (Library.sizeOf(*Known).value_or(0)) {
+  case 1:
+    return ArgumentKind::Integer1;
+  case 2:
+    return ArgumentKind::Integer2;
+  case 4:
+    return ArgumentKind::Integer4;
+  case 8:
+    return ArgumentKind::Integer8;
+  default:
     return ArgumentKind::Other;
-  return *Bytes <= types::pointerBytes(Library.dataModel())
-             ? ArgumentKind::Register
-             : ArgumentKind::Wide;
+  }
+}
+
+bool RecordReader::returnsByValue(const TypeExpr *Type) const {
+  if (kindOf(Type) != ArgumentKind::Other)
+    return false;
+  const TypeExpr *Known = resolved(Type);
+  return !Known || Known->Kind != TypeExprKind::Builtin ||
+         types::builtinInfo(Known->TheBuiltin).Class !=
+             types::BuiltinClass::Void;
 }
 
 RecordRows::Record RecordReader::named(const LocalType &Record) const {
@@ -204,9 +228,8 @@ RecordRows::Record RecordReader::named(const LocalType &Record) const {
   llvm::StringRef Name;
   if (const auto All = Typedefs.find(Record.Name); All != Typedefs.end())
     for (const llvm::StringRef Each : All->second)
-      if (isPublic(Each) &&
-          (Name.empty() || (Each == Bare) > (Name == Bare) ||
-           ((Each == Bare) == (Name == Bare) && Each < Name)))
+      if (isPublic(Each) && (Name.empty() || (Each == Bare) > (Name == Bare) ||
+                             ((Each == Bare) == (Name == Bare) && Each < Name)))
         Name = Each;
   if (!Name.empty())
     return Declared(Name);
@@ -266,6 +289,12 @@ RecordRows RecordReader::read() {
     RecordRows::Routine Routine;
     Routine.Name = Name.str();
     Routine.Result = number(Function.Return.get(), Rows);
+    if (returnsByValue(Function.Return.get())) {
+      // Nothing says which registers its arguments go in.
+      Rows.Routines.push_back(std::move(Routine));
+      continue;
+    }
+    Routine.Complete = !Function.Variadic;
     for (const types::Parameter &Each : Function.Params)
       Routine.Arguments.push_back(
           {kindOf(Each.Type.get()), number(Each.Type.get(), Rows)});
@@ -276,9 +305,16 @@ RecordRows RecordReader::read() {
 
 void RecordReader::addUndeclared(types::HeaderLibrary Of,
                                  RecordRows &Rows) const {
-  // Each takes its arguments in one register apiece.
+  const bool LongAddresses = types::pointerBytes(Library.dataModel()) == 8;
+  // Each takes addresses, ints, and integers as wide as an address.
+  const auto KindOf = [&](std::string_view Type) {
+    return libc::isPointerType(Type)         ? ArgumentKind::Pointer
+           : Type == "int" || !LongAddresses ? ArgumentKind::Integer4
+                                             : ArgumentKind::Integer8;
+  };
   const auto Add = [&](std::string_view Name, std::string_view Result,
-                       llvm::ArrayRef<std::string_view> Parameters) {
+                       llvm::ArrayRef<std::string_view> Parameters,
+                       bool Variadic) {
     if (Library.findPrototype(llvm::StringRef(Name.data(), Name.size())))
       return;
     const auto Number = [&](std::string_view Type) -> uint16_t {
@@ -290,21 +326,22 @@ void RecordReader::addUndeclared(types::HeaderLibrary Of,
     RecordRows::Routine Routine;
     Routine.Name = Name;
     Routine.Result = Number(Result);
+    Routine.Complete = !Variadic;
     for (const std::string_view Type : Parameters)
-      Routine.Arguments.push_back({ArgumentKind::Register, Number(Type)});
+      Routine.Arguments.push_back({KindOf(Type), Number(Type)});
     Rows.Routines.push_back(std::move(Routine));
   };
   // What glibc's headers have a program call in place of what it names.
   if (joins(types::HeaderImageKind::GNULinux, Of))
     for (const libc::LibCPrototype &Each : libc::kFortifyPrototypes)
       Add(Each.Name, Each.Return,
-          llvm::ArrayRef(Each.Params.data(), Each.ParamCount));
+          llvm::ArrayRef(Each.Params.data(), Each.ParamCount), Each.Variadic);
   // The queries of <stdio_ext.h> take the stream first.
   if (joins(types::HeaderImageKind::GNULinux, Of) ||
       joins(types::HeaderImageKind::MuslLinux, Of) ||
       joins(types::HeaderImageKind::Android, Of))
     for (const std::string_view Name : libc::kStdioExtFunctions)
-      Add(Name, {}, {"FILE *"});
+      Add(Name, {}, {"FILE *"}, /*Variadic=*/false);
 }
 
 RecordRows neverd::fast::recordRows(types::HeaderLibrary Of,

@@ -65,11 +65,12 @@ public:
   };
   struct Routine {
     RecordName Result = RecordName::None;
+    /// Whether Arguments are all it is passed (RecordRows::Routine).
+    bool Complete = false;
     llvm::ArrayRef<Argument> Arguments;
   };
   /// What the first of the libraries to declare the routine \p Name says of
-  /// the records it takes and returns pointers to; nothing where none does or
-  /// where it names none.
+  /// it; nothing where none does.
   Routine find(llvm::StringRef Name) const;
   /// The record C declares a pointer to as \p Pointer (pointerTo), or None.
   RecordName named(llvm::StringRef Pointer) const;
