@@ -24297,6 +24297,9 @@ the condition. A computation before the test stays inside the loop.
 A trailing branch can become the latch only if no continue bypasses it.
 A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces.
+A final conditional continue followed by a break can instead test the
+retry directly. When the retry does work, test for the exit first and
+keep that work on the back edge.
 Two retries of the same header need not be two nested loops. If the
 inner loop has just one guarded exit, place the shallower retry under
 that guard and leave the other at loop scope. Preserve each path's

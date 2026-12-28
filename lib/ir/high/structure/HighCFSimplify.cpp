@@ -2073,7 +2073,7 @@ bool foldTempsInReturnTails(std::vector<HighStmt> &Body) {
 
 /// True when \p Stmts contains a continue that would restart a loop wrapped
 /// around it. Only a nested loop owns a continue.
-static bool hasLooseContinue(const std::vector<HighStmt> &Stmts) {
+static bool hasLooseContinue(llvm::ArrayRef<HighStmt> Stmts) {
   for (const HighStmt &S : Stmts) {
     switch (S.Kind) {
     case StmtKind::Continue:
@@ -2702,9 +2702,7 @@ bool recoverHighLoopTests(HighFunc &Function,
                           const MovingBranchObserver &BeforeMove) {
   bool Changed = false;
   walkStmts(Function.Body, [&](HighStmt &Loop) {
-    if (Loop.Kind != StmtKind::While ||
-        (Loop.Cond &&
-         (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)))
+    if (Loop.Kind != StmtKind::While)
       return;
     auto &Body = Loop.Body;
     size_t End = Body.size();
@@ -2712,28 +2710,63 @@ bool recoverHighLoopTests(HighFunc &Function,
       --End;
     if (End < 2)
       return;
+
+    auto MoveTest = [&](size_t At, bool RetryOnTrue) {
+      const auto &Test = Body[At];
+      if (At)
+        Loop.Kind = StmtKind::DoWhile;
+      Loop.Cond = RetryOnTrue ? Test.Cond
+                              : HighExpr::makeUnary(NdOp::BOOL_NOT, Test.Cond);
+      if (Test.sourceAddress() && Test.sourceAddress() != InvalidVA) {
+        Loop.NonEntryInstruction = Test.sourceAddress();
+        if (BeforeMove)
+          BeforeMove(Test, Loop);
+      }
+      if (At)
+        Body.erase(Body.begin() + At, Body.end());
+      else
+        Body.erase(Body.begin());
+      Changed = true;
+    };
     auto BreakTest = [](const HighStmt &S) {
       return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
              S.Body.size() == 1 && S.Body.front().Kind == StmtKind::Break;
     };
+    const bool Forever = !Loop.Cond || (Loop.Cond->Kind == ExprKind::Const &&
+                                        Loop.Cond->ConstVal);
+    const bool Header = Forever && BreakTest(Body.front());
     // A continue reaches the first statement but skips the last.
-    const bool Header = BreakTest(Body.front());
-    const auto &Test = Header ? Body.front() : Body[End - 1];
-    if (!Header && (!BreakTest(Test) || hasLooseContinue(Body)))
+    if (Forever && !Header && BreakTest(Body[End - 1])) {
+      if (!hasLooseContinue(Body))
+        MoveTest(End - 1, /*RetryOnTrue=*/false);
       return;
-    if (!Header)
-      Loop.Kind = StmtKind::DoWhile;
-    Loop.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Test.Cond);
-    if (Test.sourceAddress() && Test.sourceAddress() != InvalidVA) {
-      Loop.NonEntryInstruction = Test.sourceAddress();
-      if (BeforeMove)
-        BeforeMove(Test, Loop);
+    }
+
+    // if (again) { work; continue; } break;
+    // A bare retry can itself be the latch. Only earlier continues
+    // bypass that test, including those in a switch but not a nested loop.
+    auto &Again = Body[End - 2];
+    if (Body[End - 1].Kind == StmtKind::Break && Again.Kind == StmtKind::If &&
+        Again.Cond && Again.ElseBody.empty() && !Again.Body.empty() &&
+        Again.Body.back().Kind == StmtKind::Continue) {
+      if (Forever && !Header && End > 2 && Again.Body.size() == 1 &&
+          !hasLooseContinue(
+              llvm::ArrayRef<HighStmt>(Body).take_front(End - 2))) {
+        MoveTest(End - 2, /*RetryOnTrue=*/true);
+        return;
+      }
+      // Leave the transfers after the exit test, never on the last trip.
+      auto Work = std::exchange(Again.Body, {});
+      Work.pop_back();
+      Again.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Again.Cond);
+      Again.Body.push_back(std::move(Body[End - 1]));
+      Body.erase(Body.begin() + End - 1);
+      Body.insert(Body.begin() + End - 1, std::make_move_iterator(Work.begin()),
+                  std::make_move_iterator(Work.end()));
+      Changed = true;
     }
     if (Header)
-      Body.erase(Body.begin());
-    else
-      Body.erase(Body.begin() + End - 1, Body.end());
-    Changed = true;
+      MoveTest(0, /*RetryOnTrue=*/false);
   });
   return Changed;
 }

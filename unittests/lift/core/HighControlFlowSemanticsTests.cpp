@@ -677,6 +677,85 @@ TEST(HighControlFlowSemantics, RetryTestsAtTheLatchUnlessContinueBypassesIt) {
   EXPECT_EQ(execute(Before, 1), 1u);
 }
 
+TEST(HighControlFlowSemantics, ExplicitRetryFallsThroughOnlyAfterItsCopies) {
+  auto Increment = assign(0x20, 1, 0);
+  Increment.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  HighStmt Again;
+  Again.Kind = StmtKind::If;
+  Again.Addr = 0x28;
+  Again.Cond = HighExpr::makeBinop(NdOp::INT_LESS, local(1), local(0));
+  Again.Body.emplace_back().Kind = StmtKind::Continue;
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Body = {Increment, Again};
+  Loop.Body.emplace_back().Kind = StmtKind::Break;
+  HighFunc F;
+  F.Body = {assign(0x10, 1, 0), Loop, result(0x40, local(1))};
+  auto Before = F;
+  unsigned Moves = 0;
+  ASSERT_TRUE(recoverHighSourceRegions(
+      F, [&](const HighStmt &From, const HighStmt &To) {
+        EXPECT_EQ(From.sourceAddress(), Again.Addr);
+        EXPECT_EQ(To.sourceAddress(), Again.Addr);
+        ++Moves;
+      }));
+  EXPECT_EQ(Moves, 1u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::DoWhile);
+  EXPECT_EQ(F.Body[1].Body.size(), 1u);
+  for (unsigned I = 0; I != 32; ++I) {
+    EXPECT_EQ(execute(F, I), std::max(I, 1u));
+    EXPECT_EQ(execute(F, I), execute(Before, I));
+  }
+
+  // The last trip must not run the back-edge transfer.
+  auto Copy = assign(0x30, 2, 0);
+  Copy.Val = local(1);
+  Copy.IsPhiCopy = true;
+  Loop.Body[1].Body.insert(Loop.Body[1].Body.begin(), Copy);
+  F.Body = {assign(0x10, 1, 0), assign(0x14, 2, 0), Loop,
+            result(0x40, local(2))};
+  Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  const auto &Code = F.Body[2].Body;
+  ASSERT_EQ(F.Body[2].Kind, StmtKind::While);
+  ASSERT_EQ(Code.size(), 3u);
+  ASSERT_EQ(Code[1].Kind, StmtKind::If);
+  ASSERT_EQ(Code[1].Body.size(), 1u);
+  EXPECT_EQ(Code[1].Body.front().Kind, StmtKind::Break);
+  EXPECT_TRUE(Code.back().IsPhiCopy);
+  EXPECT_EQ(Code.back().sourceAddress(), Copy.Addr);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  for (unsigned I = 0; I != 32; ++I) {
+    EXPECT_EQ(execute(F, I), I ? I - 1 : 0u);
+    EXPECT_EQ(execute(F, I), execute(Before, I));
+  }
+
+  // An earlier switch continue must bypass the positive retry as well.
+  HighStmt Skip;
+  Skip.Kind = StmtKind::Switch;
+  Skip.SwitchExpr = local(1);
+  Skip.Cases.emplace_back().Value = 1;
+  Skip.Cases.front().Body.emplace_back().Kind = StmtKind::Continue;
+  Loop.Body = {Increment, Skip, Again};
+  Loop.Body.emplace_back().Kind = StmtKind::Break;
+  F.Body = {assign(0x10, 1, 0), Loop, result(0x40, local(1))};
+  Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::While);
+  EXPECT_EQ(execute(F, 1), 2u);
+  EXPECT_EQ(execute(F, 1), execute(Before, 1));
+
+  // A pretest still controls entry, even if the last test is a bare retry.
+  Loop.Body.erase(Loop.Body.begin() + 1);
+  Loop.Cond = local(0);
+  F.Body[1] = Loop;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::While);
+  EXPECT_EQ(execute(F, 0), 0u);
+  EXPECT_EQ(execute(F, 7), 7u);
+}
+
 TEST(HighControlFlowSemantics,
      BooleanExitTransfersUseTheBitOnlyOnTheirOwnEdge) {
   auto Arm = [](va_t At, unsigned Value, bool Mask) {
