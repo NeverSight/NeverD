@@ -5222,6 +5222,46 @@ TEST(LoadDebugInfoTest, CompressedLocationListsAreExpandedWhenOneIsRead) {
   }
 }
 
+// Where a function's registers stand is read for the variables that count from
+// them, unless no one will ask for those.
+TEST(LoadDebugInfoTest, FrameRegistersAreReadWhereVariablesMayBeAskedFor) {
+  const std::vector<uint8_t> Bytes = makeELFDWARFLocationsFixture(4);
+  ScratchDir Dir;
+  const auto Path = Dir.writeBytes("frame.elf", Bytes);
+  BinaryImage Img;
+  Img.Format = BinaryFormat::ELF;
+  Img.Arch = Arch::X64;
+  Img.Raw = Bytes;
+  // The frame of `f` begins 16 bytes above the stack pointer it is entered
+  // with, not the 8 of a call, which is the answer without a description.
+  DwarfCIE CIE;
+  CFIInstruction Rule;
+  Rule.Kind = CFIOpKind::DefCFA;
+  Rule.Register = 7;
+  Rule.Offset = 16;
+  CIE.InitialInstructions = {Rule};
+  Img.ExceptionMetadata.CIEs = {CIE};
+  ExceptionFunction Function;
+  Function.CodeRange = {0x1000, 0x1010};
+  Function.Kind = RuntimeFunctionKind::Primary;
+  Function.Dwarf.emplace();
+  Function.Dwarf->InitialLocation = 0x1000;
+  Function.Dwarf->AddressRange = 16;
+  Img.ExceptionMetadata.Functions = {Function};
+  Img.ExceptionMetadata.rebuildIndex();
+  for (const bool Asked : {true, false}) {
+    SCOPED_TRACE(Asked);
+    DebugInfoRequest Request;
+    Request.FrameVariables = Asked;
+    const DebugInfoResult Debug = loadDebugInfo(Path, Img, Request);
+    ASSERT_TRUE(Debug) << Debug.Error;
+    const auto Local =
+        Debug.Context->resolveFrameVariable(0x1000, Asked ? -8 : -16);
+    ASSERT_TRUE(Local);
+    EXPECT_EQ(Local->Name, "count");
+  }
+}
+
 TEST(LoadDebugInfoTest, CompressedDWARFExpansionBoundsAlignmentPadding) {
   std::vector<uint8_t> Compressed =
       fixtureBytes(companionFixture("companion-zlib.debug"));

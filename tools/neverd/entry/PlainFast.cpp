@@ -185,7 +185,9 @@ int runPlain(const PlainArguments &Plain) {
   Expected<BinaryImage> Image = loadBinary(Input, Options);
   if (!Image)
     return failedToLoad(errorText(Image.takeError()));
-  DebugInfoResult Debug = loadDebugInfo(Input, *Image, {}, Progress);
+  DebugInfoRequest Request;
+  Request.FrameVariables = false;
+  DebugInfoResult Debug = loadDebugInfo(Input, *Image, Request, Progress);
   if (!Debug.Error.empty())
     return failedToLoad(Debug.Error);
   applyDebugInfo(*Image, Debug);
