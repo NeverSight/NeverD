@@ -1,6 +1,6 @@
 **اللغات**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # المساهمة في NeverD
 
@@ -90,13 +90,16 @@ python scripts/build.py build-debug --parallel
 ### مخصّص ذاكرة العملية
 
 تفعّل أبنية Linux وmacOS وWindows MSVC/clang-cl الخيار `NEVERD_ENABLE_MIMALLOC` افتراضيًا.
-تستخدم الأدوات وعامل التحليل والاختبارات المنشأة بمساعد CMake المشترك الفرع الافتراضي
-لفرع mimalloc الخاص بـ NeverSight، وفق نموذج مخصّص المضيف في NeverC. يُضمّن مرة واحدة
+تستخدم جميع تطبيقات NeverD، بما فيها العامل المبني بصورة مستقلة وخوادم MCP ومضيف الإضافات
+وعملاء سطح المكتب والطرفية، وكذلك الاختبارات المنشأة بدالة CMake المساعدة المشتركة، الفرع
+الافتراضي من نسخة mimalloc التي تديرها NeverSight. وكما في NeverC، يوفّر المضيف المخصّص. يُضمّن مرة واحدة
 في كل ملف تنفيذي على Unix. يستخدم Windows مكتبة mimalloc DLL و`mimalloc-redirect*.dll`
 بالمعمارية نفسها لإعادة توجيه تخصيص CRT الديناميكي، بما فيه libneverd والإضافات الأصلية.
 توضع المكتبتان بجانب الملفات التنفيذية وتُثبّتان في `bin`؛ وزّعهما معًا. يتطلب Windows
-الخيار `/MD` أو `/MDd`؛ عطّل mimalloc مع CRT ثابت. لا تفرض مكتبة SDK مخصّصًا على التطبيق
-المضيف. استخدم بناء ARM64 أصليًا على Windows ARM64؛ لا تستطيع DLL بمعمارية x64 إعادة
+الخيار `/MD` أو `/MDd`؛ عطّل mimalloc مع CRT ثابت. تستخدم المكتبات الديناميكية
+والإضافات مخصّص عملية المضيف. لا تُضمّن آلية أخرى لاستبدال المخصّص في حزمة SDK أو الإضافات
+أو الأرشيفات الثابتة للمكوّنات. ويحتفظ أي تطبيق يدمج حزمة SDK خارج NeverD بسياسته الخاصة
+لتخصيص الذاكرة. استخدم بناء ARM64 أصليًا على Windows ARM64؛ لا تستطيع DLL بمعمارية x64 إعادة
 توجيه CRT من نوع ARM64EC المستخدم لمحاكاة x64. يحتفظ MinGW بمخصّص النظام. راجع
 [متطلبات Windows في المصدر](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).
 

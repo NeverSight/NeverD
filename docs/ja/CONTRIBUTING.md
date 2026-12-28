@@ -1,6 +1,6 @@
 **Languages**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # NeverD への貢献
 
@@ -95,12 +95,16 @@ Debug ビルドのデコードまたはリフトのスループットを報告�
 ### プロセスアロケータ
 
 Linux、macOS、Windows MSVC/clang-cl では `NEVERD_ENABLE_MIMALLOC` が既定で有効です。
-共通 CMake ヘルパーで作るツール、解析 worker、テストは NeverC のホスト方式に従い、
-NeverSight mimalloc fork の既定ブランチを使います。Unix は実行ファイルごとに一度組み込み、
+単独でビルドした worker、MCP サーバー、プラグインホスト、デスクトップおよび端末クライアントを含む
+すべての NeverD アプリケーションと、共通の CMake ヘルパーで作成するテストは、
+NeverC のホスト側アロケータ方式に従い、NeverSight 版 mimalloc の既定ブランチを使います。Unix は実行ファイルごとに一度組み込み、
 Windows は mimalloc DLL と同じアーキテクチャの `mimalloc-redirect*.dll` で動的 CRT の
 割り当て（libneverd、ネイティブプラグインを含む）をリダイレクトします。両 DLL は実行ファイル横と
 インストール先 `bin` に配置されるため、一緒に配布してください。Windows は `/MD` または `/MDd`
-が必要で、静的 CRT では無効にします。SDK 自体は埋め込み先にアロケータを強制しません。
+が必要で、静的 CRT では無効にします。動的ライブラリとプラグインはホストプロセスの
+アロケータを使います。SDK、プラグイン、コンポーネントの静的アーカイブには、アロケータを
+置き換える実装を別途組み込まないでください。NeverD の外部で SDK を組み込むアプリケーションは、
+独自のアロケータポリシーを維持できます。
 Windows ARM64 はネイティブ ARM64 ビルドを使用します。x64 DLL は x64 エミュレーションの
 ARM64EC CRT をリダイレクトできません。MinGW はシステムアロケータを維持します。
 [上流の Windows 要件](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md)を参照してください。

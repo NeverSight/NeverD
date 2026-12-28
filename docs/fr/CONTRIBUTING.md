@@ -1,6 +1,6 @@
 **Langues**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # Contribuer à NeverD
 
@@ -98,13 +98,18 @@ le profilage nécessite des symboles.
 ### Allocateur du processus
 
 Les builds Linux, macOS et Windows MSVC/clang-cl activent `NEVERD_ENABLE_MIMALLOC`
-par défaut. Les outils, workers d’analyse et tests créés par l’utilitaire CMake commun
-utilisent la branche par défaut du fork mimalloc de NeverSight, suivant le modèle hôte
-de NeverC. Unix l’intègre une fois par exécutable. Windows utilise une DLL mimalloc et
+par défaut. Toutes les applications NeverD, dont le worker compilé séparément, les
+serveurs MCP, l’hôte des plugins et les clients de bureau et de terminal, ainsi que
+les tests créés avec la fonction CMake commune, utilisent la branche par défaut du
+fork de mimalloc de NeverSight. Comme dans NeverC, l’hôte fournit l’allocateur. Unix l’intègre une fois par exécutable. Windows utilise une DLL mimalloc et
 `mimalloc-redirect*.dll` de même architecture pour les allocations du CRT dynamique,
 y compris libneverd et les plugins natifs. Les deux DLL sont placées près des exécutables
 et installées dans `bin` : distribuez-les ensemble. Windows exige `/MD` ou `/MDd` ;
-désactivez mimalloc pour un CRT statique. Le SDK n’impose aucun allocateur à l’hôte.
+désactivez mimalloc pour un CRT statique. Les bibliothèques dynamiques et les
+plugins utilisent l’allocateur du processus hôte. N’intégrez pas d’autre mécanisme
+de remplacement de l’allocateur dans le SDK, les plugins ou les archives statiques
+des composants. Les applications qui intègrent le SDK en dehors de NeverD conservent
+leur propre politique d’allocation.
 Sur Windows ARM64, utilisez un build ARM64 natif : une DLL x64 ne peut pas rediriger le
 CRT ARM64EC de l’émulation x64. MinGW conserve l’allocateur système. Voir les
 [exigences Windows en amont](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).

@@ -1,6 +1,6 @@
 **語言**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # 為 NeverD 做出貢獻
 
@@ -86,12 +86,14 @@ python scripts/build.py build-debug --parallel
 ### 程序記憶體配置器
 
 Linux、macOS 和 Windows MSVC/clang-cl 建置預設啟用 `NEVERD_ENABLE_MIMALLOC`。
-透過公開 CMake 輔助函式建立的工具、分析 worker 和測試使用 NeverSight mimalloc fork
-的預設分支，遵循 NeverC 的宿主記憶體配置器方案。Unix 在每個可執行檔案中嵌入一次記憶體配置器；
+所有 NeverD 應用程式（包括獨立建置的 worker、MCP 伺服器、外掛宿主、桌面與終端機用戶端）
+以及透過共用 CMake 輔助函式建立的測試，皆採用 NeverSight 維護的 mimalloc fork 的預設分支，
+沿用 NeverC 的宿主記憶體配置器方案。Unix 在每個可執行檔案中嵌入一次記憶體配置器；
 Windows 使用一個 mimalloc DLL 和對應架構的 `mimalloc-redirect*.dll` 重定向動態 CRT
 分配，覆蓋 libneverd 和原生外掛。兩個 DLL 都放在可執行檔案旁並安裝至 `bin`，發布時一併分發。
-Windows 要求 `/MD` 或 `/MDd`，靜態 CRT 建置必須關閉 mimalloc。SDK 程式庫本身不強制嵌入
-應用使用某個記憶體配置器。Windows ARM64 應使用原生 ARM64 建置；x64 記憶體配置器 DLL 無法重定向
+Windows 要求 `/MD` 或 `/MDd`，靜態 CRT 建置必須關閉 mimalloc。動態程式庫和外掛使用宿主
+程序的記憶體配置器。請勿在 SDK、外掛或元件靜態程式庫中再嵌入另一套覆寫配置器的實作。
+在 NeverD 以外整合 SDK 的應用程式仍可自行決定記憶體配置策略。Windows ARM64 應使用原生 ARM64 建置；x64 記憶體配置器 DLL 無法重定向
 x64 模擬所用的 ARM64EC CRT。MinGW 保留系統記憶體配置器。參見
 [上游 Windows 要求](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md)。
 
