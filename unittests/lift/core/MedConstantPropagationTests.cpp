@@ -1686,6 +1686,115 @@ TEST(MedConstantPropagation, AnnihilatingMaskKeepsMemoryEffectsAndProvenance) {
                 }));
           }
 }
+TEST(MedConstantPropagation, ABranchClearsNoBitsOfAFunctionsAddress) {
+  // PowerPC and RISC-V clear the lowest bits of a register that they branch
+  // to. A function has none there, so what is left is still its address.
+  constexpr va_t Function = 0x20000, Import = 0x30000, Data = 0x40000;
+  struct Case {
+    const char *Name;
+    Arch Machine;
+    va_t Address;
+    uint64_t Cleared;
+    bool StaysAddress;
+    bool MaskFirst = false;
+    ConstantAddressProvenance Provenance = ConstantAddressProvenance::Address;
+  };
+  const Case Cases[] = {
+      {"PowerPC", Arch::PPC32, Function, 3, true},
+      {"64-bit PowerPC", Arch::PPC64LE, Function, 3, true},
+      {"RISC-V", Arch::RISCV64, Function, 1, true},
+      {"the mask in front", Arch::PPC32, Function, 3, true, true},
+      {"what the linker says is code", Arch::PPC32, Function, 3, true, false,
+       ConstantAddressProvenance::CodeAddress},
+      {"an import", Arch::PPC32, Import, 3, true},
+      // A rebuilt function can begin at any word.
+      {"more bits than a branch clears", Arch::PPC32, Function, 7, false},
+      {"two bits on RISC-V", Arch::RISCV64, Function, 3, false},
+      {"a place where no function begins", Arch::PPC32, Function + 8, 3, false},
+      {"data", Arch::PPC32, Data, 3, false},
+      // The lowest bit says which instruction set a function has.
+      {"ARM", Arch::ARM, Function, 1, false},
+      {"a machine whose branches clear nothing", Arch::AArch64, Function, 3,
+       false},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    const auto &TRI = getTargetRegInfo(C.Machine);
+    const uint16_t Width = TRI.PointerSize;
+    BinaryImage Image;
+    Image.Arch = C.Machine;
+    Image.Bits = Width == 8 ? Bitness::Bits64 : Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    for (const auto &[Start, Flags] :
+         {std::pair(Function,
+                    SegmentFlags::Readable | SegmentFlags::Executable),
+          std::pair(Data, SegmentFlags::Readable | SegmentFlags::Writable)}) {
+      Segment Seg;
+      Seg.VA = Start;
+      Seg.Size = Seg.FileSz = 0x1000;
+      Seg.Flags = Flags;
+      Seg.Data.assign(Seg.Size, 0);
+      Image.Segments.push_back(std::move(Seg));
+    }
+    Image.VerifiedFunctionEntries.insert(Function);
+    Image.Imports.emplace_back();
+    Image.Imports.back().Name = "imported";
+    Image.Imports.back().IATAddr = Import;
+
+    const auto Target = NdVar::reg(TRI.IntReturnReg, Width);
+    auto Address = NdVar::address(C.Address, Width);
+    Address.Provenance = C.Provenance;
+    const auto Mask = NdVar::scalar(
+        Width == 8 ? ~C.Cleared : uint64_t(uint32_t(~C.Cleared)), Width);
+    LowFunc Low;
+    Low.Entry = Function;
+    Low.Name = "cleared_bits";
+    Low.Blocks.resize(1);
+    auto &Block = Low.Blocks.front();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 4;
+    const auto Add = [&](NdOp Opcode, NdVar Output,
+                         std::initializer_list<NdVar> Inputs) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = Low.Entry;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      Block.Ops.push_back(Op);
+    };
+    Add(NdOp::INT_AND, Target,
+        {C.MaskFirst ? Mask : Address, C.MaskFirst ? Address : Mask});
+    Add(NdOp::STORE, {}, {NdVar::address(Data + 0x100, Width), Target});
+    Add(NdOp::RETURN, {}, {});
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, C.Machine, BinaryFormat::ELF);
+    ASSERT_TRUE(verifyMedFunc(Med, "cleared-bits"));
+    const auto &Ops = Med.Blocks.front().Ops;
+    const auto Store = llvm::find_if(
+        Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+    ASSERT_NE(Store, Ops.end());
+    const MedVar *Stored = &Store->Inputs[1];
+    for (const auto &Op : Ops)
+      if (!Stored->isConst() && Op.Output == *Stored &&
+          Op.Opcode == NdOp::COPY) {
+        Stored = &Op.Inputs[0];
+        break;
+      }
+    EXPECT_EQ(Stored->isConst(), C.StaysAddress);
+    if (Stored->isConst()) {
+      EXPECT_EQ(Stored->ConstVal, C.Address);
+      EXPECT_TRUE(isAddressProvenance(Stored->Provenance));
+    } else {
+      // The arithmetic stays, on the address that the rebuilt image has.
+      EXPECT_TRUE(llvm::any_of(
+          Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::INT_AND; }));
+    }
+  }
+}
+
 TEST(MedConstantPropagation, ByteProjectionSelectsOnlyOneConcatPart) {
   for (auto Architecture : {Arch::X64, Arch::AArch64, Arch::MIPS64}) {
     const auto &TRI = getTargetRegInfo(Architecture);

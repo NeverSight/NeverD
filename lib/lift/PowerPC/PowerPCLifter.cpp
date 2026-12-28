@@ -469,6 +469,16 @@ bool scalar(State &S, Arch A, uint32_t W) {
       S.emit(NdOp::COPY, X, {EA});
     return true;
   }
+  if (Op == opcode::ADDIS && !RA)
+    for (const RelocatedAddressOperand &Half : S.Relocs)
+      if (Half.Provenance == ConstantAddressProvenance::AddressFragment &&
+          Half.EncodedValue == (W & 0xffff)) {
+        NdVar High = NdVar::cst((SI << 16) & 0xffffffff, S.Width);
+        High.Provenance = Half.Provenance;
+        High.AddressOwnerVA = Half.TargetOwnerVA;
+        S.emit(NdOp::COPY, S.reg(T), {High});
+        return true;
+      }
   if (Op == opcode::ADDI || Op == opcode::ADDIS) {
     S.result(
         T,
@@ -867,8 +877,10 @@ IntegerControl control(Arch A, const cs_insn &I) {
              : IntegerControl{};
 }
 void lift(Arch A, const cs_insn &I, std::vector<LowOp> &Ops,
-          LowInstructionUndefinedEffects *UndefinedEffects) {
+          LowInstructionUndefinedEffects *UndefinedEffects,
+          llvm::ArrayRef<RelocatedAddressOperand> Relocs) {
   State S(I.address, I.size, Ops, isPowerPC64(A) ? 8 : 4);
+  S.Relocs = Relocs;
   std::optional<LowInstructionUndefinedEffects> Draft;
   if (UndefinedEffects)
     S.UndefinedEffects = &Draft.emplace();

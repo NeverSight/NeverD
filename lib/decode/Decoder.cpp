@@ -828,7 +828,7 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
   } else if (isRISCV(TargetArch) && Insn.Raw) {
     riscv::lift(TargetArch, RISCV, *Insn.Raw, Ops);
   } else if (isPowerPC(TargetArch) && Insn.Raw) {
-    ppc::lift(TargetArch, *Insn.Raw, Ops, UndefinedEffects);
+    ppc::lift(TargetArch, *Insn.Raw, Ops, UndefinedEffects, Relocs);
   } else if (isSPARC(TargetArch) && Insn.Raw) {
     if (!sparc::lift(TargetArch, *Insn.Raw, Ops))
       throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,

@@ -41,6 +41,8 @@ class InstructionRelocationCursor {
 public:
   explicit InstructionRelocationCursor(const BinaryImage &Image);
   bool hasAddressField(va_t At, unsigned Size);
+  /// Whether hasAddressField() holds of any instruction of the image.
+  bool hasAnyAddressField() const;
   InstructionRelocations read(const DecodedInsn &DI);
 
 private:
@@ -53,6 +55,8 @@ private:
   };
   const BinaryImage &Img;
   Cursor Data, Code;
+  /// Whether instructions hold halves of the addresses relocations name.
+  const bool HoldsHalves;
 };
 
 /// The relocation fields inside \p DI, an instruction of \p Img.

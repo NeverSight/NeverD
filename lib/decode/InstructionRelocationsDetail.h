@@ -39,6 +39,10 @@ void addAArch64Fields(const BinaryImage &Img, const DecodedInsn &DI,
 void addARMFields(const BinaryImage &Img, const DecodedInsn &DI,
                   InstructionRelocations &Result);
 
+/// PowerPC fields of \p DI (PowerPC/PowerPCInstructionRelocations.cpp).
+void addPowerPCFields(const BinaryImage &Img, const DecodedInsn &DI,
+                      InstructionRelocations &Result);
+
 } // namespace instruction_relocations_detail
 } // namespace neverd
 

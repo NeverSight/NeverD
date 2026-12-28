@@ -17,6 +17,7 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -344,6 +345,53 @@ TEST(RISCVCounter, WideHPMResultRequiresTheSameIndexInEveryRead) {
         A, {FirstHPMHigh, Counters[0].Low, FirstHPMAgain, Retry, Return}, 4,
         false, ISA);
   }
+}
+
+TEST(PowerPCRelocation, TheHighHalfOfAnAddressIsNoNumber) {
+  constexpr va_t Code = 0x02000000, Data = 0x10000000, Datum = 0x10008010;
+  // lis r3, 0x1001: the low half of the datum, -0x7ff0, is a signed number.
+  const uint8_t Bytes[] = {0x3c, 0x60, 0x10, 0x01};
+  BinaryImage Img;
+  Img.Arch = Arch::PPC32;
+  Img.Bits = Bitness::Bits32;
+  Img.Format = BinaryFormat::ELF;
+  for (const auto &[VA, Size] : {std::pair(Code, 0x100), {Data, 0x10000}}) {
+    Section Sec;
+    Sec.VA = VA;
+    Sec.Size = Size;
+    Sec.Flags = SegmentFlags::Readable;
+    Img.Sections.push_back(Sec);
+  }
+  Decoder D;
+  ASSERT_TRUE(D.init(Img));
+  const auto Half = [&]() -> std::optional<NdVar> {
+    DecodedInsn I;
+    if (!D.decodeOne(Bytes, sizeof(Bytes), Code, I))
+      return std::nullopt;
+    const InstructionRelocations Held = instructionRelocations(Img, I);
+    std::vector<LowOp> Ops;
+    D.liftToLow(I, Ops, Held.Addresses, Held.Scalars);
+    for (const LowOp &Op : Ops)
+      for (const NdVar &In : Op.Inputs)
+        if (In.isConst() && In.Offset)
+          return In;
+    return std::nullopt;
+  };
+  const std::optional<NdVar> Number = Half();
+  ASSERT_TRUE(Number);
+  EXPECT_EQ(Number->Offset, 0x10010000u);
+  EXPECT_NE(Number->Provenance, ConstantAddressProvenance::AddressFragment);
+  EXPECT_FALSE(InstructionRelocationCursor(Img).hasAnyAddressField());
+
+  Img.InstructionPageAddressFragments[Code] = {Datum, Data};
+  const std::optional<NdVar> Address = Half();
+  ASSERT_TRUE(Address);
+  EXPECT_EQ(Address->Offset, 0x10010000u);
+  EXPECT_EQ(Address->Provenance, ConstantAddressProvenance::AddressFragment);
+  InstructionRelocationCursor Cursor(Img);
+  EXPECT_TRUE(Cursor.hasAnyAddressField());
+  EXPECT_TRUE(Cursor.hasAddressField(Code, 4));
+  EXPECT_FALSE(Cursor.hasAddressField(Code + 4, 4));
 }
 
 TEST(PowerPCFloating, ScalarArithmeticReadsTheEncodedFPRs) {

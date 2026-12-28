@@ -55,6 +55,11 @@ void LowToMedConverter::propagate(MedFunc &Func) {
   llvm::DenseMap<DefKey, MedOp *> Defs;
 
   const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
+  // PowerPC and RISC-V clear the lowest bits of a register that they branch
+  // to. On other machines these can say which instruction set a function has.
+  const unsigned BranchAlign = isPowerPC(TargetArch) || isRISCV(TargetArch)
+                                   ? getTargetRegInfo(TargetArch).MinInsnAlign
+                                   : 1;
   const bool MIPSWordAddresses =
       Image && Image->isELF() && hasMIPS32BitAddressIn64BitGPR(TargetArch);
   auto HasExactLoaderProvenance = [&](uint64_t Value) {
@@ -933,7 +938,19 @@ void LowToMedConverter::propagate(MedFunc &Func) {
                 B->IsStableScalar)) &&
               OutputIsPointerWidth && Image &&
               Image->isPotentiallyRelocatableAddress(Result);
-          if (!CanonicalAddressAdjustment)
+          // The bits that a branch clears are clear in the address of a
+          // function already, wherever a rebuilt image places it.
+          const auto KeepsFunction = [&](const ConstantInfo &Address,
+                                         const ConstantInfo &Mask) {
+            return Op.Opcode == NdOp::INT_AND && Address.HasAddressOrigin &&
+                   Mask.IsStableScalar && Unsigned(~Mask.Value) < BranchAlign &&
+                   Result == Unsigned(Address.Value) && OutputIsPointerWidth &&
+                   Image &&
+                   (Image->findImportAt(Result) ||
+                    Image->hasAuthenticatedFunctionEntryAt(Result));
+          };
+          if (!CanonicalAddressAdjustment && !KeepsFunction(*A, *B) &&
+              !KeepsFunction(*B, *A))
             continue;
           // A function plus a numeric displacement observes that function's
           // rebuilt address. Even if the old sum lies inside another code

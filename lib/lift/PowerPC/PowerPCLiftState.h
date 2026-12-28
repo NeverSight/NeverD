@@ -43,6 +43,8 @@ struct State : IntegerLiftState {
   /// asked for, and whether the form lifted names all its undefined bits.
   LowInstructionUndefinedEffects *UndefinedEffects = nullptr;
   bool UndefinedAudited = false;
+  /// The addresses the instruction holds a half of.
+  llvm::ArrayRef<RelocatedAddressOperand> Relocs;
   /// Bits \p BitOffset to \p BitOffset + \p BitCount of \p Output, as the
   /// operations emitted so far leave it, are the ISA's to choose.
   void recordUndefinedBits(NdVar Output, uint16_t BitOffset,

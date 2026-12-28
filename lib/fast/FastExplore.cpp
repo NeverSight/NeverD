@@ -1061,8 +1061,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Templates.enable(Image, InstructionBudget);
   const bool Share = Function.Ops.bind(Templates.published());
   InstructionRelocationCursor Fields(Image);
-  const bool HasAddressOperands = !Image.CodeAddressRelocOperands.empty() ||
-                                  !Image.DataAddressRelocOperands.empty();
+  const bool HasAddressOperands = Fields.hasAnyAddressField();
   const auto Unrelocated = [&](va_t At, unsigned Size) {
     return !HasAddressOperands || !Fields.hasAddressField(At, Size);
   };
