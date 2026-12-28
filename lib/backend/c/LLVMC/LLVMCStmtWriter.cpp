@@ -2618,9 +2618,11 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         return;
       if (auto Member = typedStoreAccess(*SI)) {
         emitIndent(Indent);
-        if (std::string Up =
-                inplaceIntegerUpdate(*SI, Member->Text, SI->getValueOperand());
-            !Up.empty())
+        if (const auto Number = storedNumber(*Member, SI->getValueOperand()))
+          OS << *Number << ";\n";
+        else if (std::string Up = inplaceIntegerUpdate(*SI, Member->Text,
+                                                       SI->getValueOperand());
+                 !Up.empty())
           OS << Up << ";\n";
         else {
           // A pointer parameter stored whole is the address it holds.
@@ -2898,8 +2900,11 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                          "))";
         }
         emitIndent(Indent);
-        if (std::string Up = inplaceIntegerUpdate(*SI, Member->Text, Stored);
-            !Up.empty())
+        if (const auto Number = storedNumber(*Member, Stored))
+          OS << *Number << ";\n";
+        else if (std::string Up =
+                     inplaceIntegerUpdate(*SI, Member->Text, Stored);
+                 !Up.empty())
           OS << Up << ";\n";
         else
           OS << Member->Text << " = " << StoredText << ";\n";
@@ -2918,8 +2923,10 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                                 /*Synthesize=*/true,
                                 /*Overlay=*/false, Stored->getType())) {
           emitIndent(Indent);
-          OS << Member->Text << " = "
-             << integerCallStoredText(Stored, /*AsInteger=*/FrameRecord)
+          OS << storedNumber(*Member, Stored)
+                    .value_or(Member->Text + " = " +
+                              integerCallStoredText(Stored,
+                                                    /*AsInteger=*/FrameRecord))
              << ";\n";
           return;
         }

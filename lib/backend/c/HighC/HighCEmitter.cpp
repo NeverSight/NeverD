@@ -18,6 +18,7 @@
 #include "../../../loader/Swift/SwiftErrorRuntime.h"
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../../AArch64LinuxAddress.h"
+#include "../CFloatConstant.h"
 #include "../LibraryPrototype.h"
 #include "../NativeIntegerTypes.h"
 #include "../OriginalImageSlotNotes.h"
@@ -96,7 +97,6 @@
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/Parallel.h"
 
-#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -110,7 +110,6 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
-#include <charconv>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -6455,27 +6454,11 @@ HighCWriter::floatConstantText(uint64_t Value, const TypeRef &Type) const {
   if (!Type || Type->Kind != NdTypeKind::Float ||
       (Type->Size != 4 && Type->Size != 8))
     return std::nullopt;
-  const llvm::APFloat Float(Type->Size == 4 ? llvm::APFloat::IEEEsingle()
-                                            : llvm::APFloat::IEEEdouble(),
-                            llvm::APInt(Type->Size * 8, Value));
-  // C has no constant for infinities and NaNs, which take their bits.
-  if (!Float.isFinite())
-    return "__builtin_bit_cast(" + typeToC(Type) + ", 0x" +
-           llvm::utohexstr(Value) + (Type->Size == 4 ? "u" : "ull") + ")";
-  // The shortest decimal that reads back as the same bits: exact, the way
-  // the source spelled it, and in no locale's notation.
-  const bool Single = Type->Size == sizeof(float);
-  char Buffer[64];
-  const std::to_chars_result Written =
-      Single ? std::to_chars(Buffer, Buffer + sizeof(Buffer),
-                             Float.convertToFloat())
-             : std::to_chars(Buffer, Buffer + sizeof(Buffer),
-                             Float.convertToDouble());
-  std::string Text(Buffer, Written.ptr);
-  // `1` alone would be an integer constant.
-  if (Text.find_first_of(".e") == std::string::npos)
-    Text += ".0";
-  return Text + (Single ? "f" : "");
+  if (auto Number = cFloatConstant(Value, Type->Size))
+    return Number;
+  // Infinities and NaNs take their bits.
+  return "__builtin_bit_cast(" + typeToC(Type) + ", 0x" +
+         llvm::utohexstr(Value) + (Type->Size == 4 ? "u" : "ull") + ")";
 }
 
 void HighCWriter::writeX64SyscallHelper() {

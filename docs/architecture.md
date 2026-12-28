@@ -24479,6 +24479,13 @@ callable and registration-owned storage keep their original-image contracts.
 
 The lifted stack frame prints as the byte array `frame0`. Its named slots become separate C locals only while a type bounds every frame address the function passes to a call or stores to memory: the callee's prototype, a debug-typed local passed in the same position of the same callee, or the debug type of the local at that offset. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out exactly like the frame bytes. Such a member prints as `frame0.var_m10`, and the gaps are named `gapXX`, as IDA names structure gaps. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record type keeps its bytes raw, because its layout comes from the reader's headers. A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
 
+An instruction that moves an object's bytes through a register of the other
+class moves its bits. C converts a value it assigns, so an access of another
+class than the field or local it names is a view of the object
+(`LLVMCWriter::accessedAs`): `*(uint64_t *)&p->ratio = bits;`. A constant moved
+into a floating object prints as the number it is, `p->ratio = 6.5;`, in both C
+views (`cFloatConstant`), and as its bits where C has no number for it.
+
 An x86 load through FS or GS reads the thread's block at an offset. The offset
 is no address of the image, whose bytes at such a small address, the ELF
 header of an image linked at 0, are not what it reads

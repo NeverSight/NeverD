@@ -362,6 +362,8 @@ public:
   struct TypedAccess {
     std::string Text;
     TypeRef Type;
+    /// The floating object whose bits Text reads or writes as an integer.
+    std::string Number;
   };
   /// \p Text, a member of type \p Member that \p Load reads, as the value
   /// the load gives: an integer read of a pointer member converts it.
@@ -399,12 +401,22 @@ public:
   /// for call-argument addresses; unnamed load/store soup stays soup.
   /// `Overlay` uses `CallType` (`ArgList.types_`) on integer stores of a
   /// richer PDB record (`TPtr.p`). Loads and address-of stay the PDB field.
-  std::optional<TypedAccess>
   /// \p ValueType is the type a value access reads or writes; a frame
   /// record member serves only integer accesses.
+  std::optional<TypedAccess>
   frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize, bool AddressOf,
                   bool Synthesize = false, bool Overlay = false,
                   const llvm::Type *ValueType = nullptr) const;
+  /// frameSlotAccess, whatever type the object there has.
+  std::optional<TypedAccess> frameSlotObject(const llvm::Value *Ptr,
+                                             uint16_t AccessSize,
+                                             bool AddressOf, bool Synthesize,
+                                             bool Overlay,
+                                             const llvm::Type *ValueType) const;
+  /// The assignment that gives a floating object the number whose bits
+  /// \p Stored is, where \p Access is of such bits; else none.
+  static std::optional<std::string> storedNumber(const TypedAccess &Access,
+                                                 const llvm::Value *Stored);
   std::optional<TypedAccess> typedIndexAccess(const llvm::Value *Ptr);
   std::string indexExprStr(const llvm::Value *V);
   bool isComposedRemValue(const llvm::Value *V);

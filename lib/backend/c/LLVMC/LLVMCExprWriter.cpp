@@ -13,6 +13,7 @@
 #include "../CDeferredValue.h"
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
+#include "../CFloatConstant.h"
 #include "../COFFSEHTransfer.h"
 #include "../OriginalImageSlotNotes.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -2262,8 +2263,72 @@ LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
          FrameRecordName + ";\n";
 }
 
+namespace {
+/// The class of an access of LLVM type \p Ty: a floating value's, a
+/// pointer's or an integer's.
+NdAccessClass accessClassOf(const llvm::Type *Ty) {
+  if (!Ty)
+    return NdAccessClass::Unknown;
+  if (Ty->isFloatingPointTy())
+    return NdAccessClass::Floating;
+  if (Ty->isPointerTy())
+    return NdAccessClass::Pointer;
+  if (Ty->isIntegerTy())
+    return NdAccessClass::Integer;
+  return NdAccessClass::Unknown;
+}
+
+/// The type of an access of \p Class and \p Bytes to bytes that no member
+/// names.
+TypeRef viewType(NdAccessClass Class, uint16_t Bytes) {
+  return Class == NdAccessClass::Floating ? NdType::makeFloat(Bytes)
+                                          : NdType::makeInt(Bytes, false);
+}
+
+/// \p Object as an access of \p Class and \p Bytes reads or writes it. One
+/// that moves a number's bits as an integer, or an integer's as a number, is
+/// of a view of that type: C converts a value it assigns from one to the other.
+LLVMCWriter::TypedAccess accessedAs(LLVMCWriter::TypedAccess Object,
+                                    NdAccessClass Class, uint16_t Bytes) {
+  const NdAccessClass Held =
+      Object.Type ? Object.Type->accessClass() : NdAccessClass::Unknown;
+  const bool ToNumber = Class == NdAccessClass::Floating;
+  if (!Bytes || Class == NdAccessClass::Unknown ||
+      Held == NdAccessClass::Unknown ||
+      (Held == NdAccessClass::Floating) == ToNumber)
+    return Object;
+  const TypeRef View = viewType(Class, Bytes);
+  return {"*(" + typeToC(View) + " *)&" + Object.Text, View,
+          ToNumber ? std::string() : std::move(Object.Text)};
+}
+} // namespace
+
+std::optional<std::string>
+LLVMCWriter::storedNumber(const TypedAccess &Access,
+                          const llvm::Value *Stored) {
+  const auto *Bits = llvm::dyn_cast<llvm::ConstantInt>(Stored);
+  if (Access.Number.empty() || !Bits || Bits->getBitWidth() > 64)
+    return std::nullopt;
+  const auto Number =
+      cFloatConstant(Bits->getZExtValue(), Bits->getBitWidth() / 8);
+  if (!Number)
+    return std::nullopt;
+  return Access.Number + " = " + *Number;
+}
+
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
+                             bool AddressOf, bool Synthesize, bool Overlay,
+                             const llvm::Type *ValueType) const {
+  auto Object = frameSlotObject(Ptr, AccessSize, AddressOf, Synthesize, Overlay,
+                                ValueType);
+  if (Object && !AddressOf)
+    return accessedAs(std::move(*Object), accessClassOf(ValueType), AccessSize);
+  return Object;
+}
+
+std::optional<LLVMCWriter::TypedAccess>
+LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
                              bool AddressOf, bool Synthesize, bool Overlay,
                              const llvm::Type *ValueType) const {
   if (!Ptr || !SyntheticFrame ||
@@ -2312,6 +2377,11 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     return std::nullopt;
   const int64_t Disp =
       static_cast<int64_t>(Off) - static_cast<int64_t>(FrameBaseOffset);
+  // The bytes at \p Address as the access reads or writes them.
+  const auto ViewOf = [&](const std::string &Address) {
+    const TypeRef Type = viewType(accessClassOf(ValueType), AccessSize);
+    return TypedAccess{"*(" + typeToC(Type) + " *)" + Address, Type, {}};
+  };
 
   auto Remember = [&](uint64_t SlotOff, const VariableSym &Var) {
     // A frame record member keeps the name, place and extent the body
@@ -2474,9 +2544,7 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     if (AccessSize != 1 && AccessSize != 2 && AccessSize != 4 &&
         AccessSize != 8 && AccessSize != 16)
       return std::nullopt;
-    Out.Type = NdType::makeInt(AccessSize, false);
-    Out.Text = "*(" + typeToC(Out.Type) + " *)" + Bytes;
-    return Out;
+    return ViewOf(Bytes);
   }
   if (!Owner && Synthesize && FrameBaseOffset != 0) {
     if (OverlappingFrameAccessOffsets.count(Off))
@@ -2564,10 +2632,7 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     if (AccessSize != 1 && AccessSize != 2 && AccessSize != 4 &&
         AccessSize != 8)
       return std::nullopt;
-    const TypeRef View = NdType::makeInt(AccessSize, false);
-    Out.Text = "*(" + typeToC(View) + " *)&" + OwnerText;
-    Out.Type = View;
-    return Out;
+    return ViewOf("&" + OwnerText);
   }
   uint64_t Cover = Owner->Type && Owner->Type->Size ? Owner->Type->Size : 8;
   if (Owner->Type && Owner->Type->SourceName == "ArgList" && Cover < 16)
@@ -2605,12 +2670,12 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     }
     // A short store updates the bytes at this address, not the complete
     // wider scalar. A memory view also preserves the target's byte order.
-    if (AccessSize && FrameScalarWidths.count(Off) && !Owner->DebugType &&
-        Owner->Type && Owner->Type->Kind == NdTypeKind::Int &&
+    if (AccessSize && Owner->Type &&
+        Owner->Type->accessClass() != NdAccessClass::Unknown &&
         AccessSize < Owner->Type->Size) {
-      Out.Type = NdType::makeInt(AccessSize, false);
-      Out.Text = "*(" + typeToC(Out.Type) + " *)&" + OwnerText;
-      return Out;
+      if (!llvm::isPowerOf2_32(AccessSize))
+        return std::nullopt;
+      return ViewOf("&" + OwnerText);
     }
     // A value access to an array, or to a record this unit declares as its
     // bytes, reads its leading bytes.
@@ -2625,19 +2690,14 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       if (AccessSize == 16 && localRecordIsBytes(Owner->Type) &&
           localRecordBytesAlignment(Owner->Type) < AccessSize)
         return std::nullopt;
-      Out.Type = NdType::makeInt(AccessSize, false);
-      Out.Text = "*(" + typeToC(Out.Type) + " *)&" + OwnerText;
-      return Out;
+      return ViewOf("&" + OwnerText);
     }
     if (AccessSize && Owner->Type && Owner->Type->Size &&
         Owner->Type->Size < AccessSize &&
         (!Display || !Display->Size || Display->Size < AccessSize) &&
         (AccessSize == 2 || AccessSize == 4 || AccessSize == 8 ||
          AccessSize == 16)) {
-      TypeRef Raw = NdType::makeInt(AccessSize, false);
-      Out.Text = "*(" + typeToC(Raw) + " *)&" + OwnerText;
-      Out.Type = Raw;
-      return Out;
+      return ViewOf("&" + OwnerText);
     }
     if (AccessSize && Display) {
       if (auto Field = Display->displayFieldPathAt(0, AccessSize,
@@ -2682,12 +2742,8 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     if (Owner->Type && Owner->Type->Kind == NdTypeKind::Struct &&
         !Owner->Type->IsEnum && AccessSize && Owner->Type->Size > AccessSize) {
       if (AccessSize == 1 || AccessSize == 2 || AccessSize == 4 ||
-          AccessSize == 8) {
-        Out.Text =
-            "*(uint" + std::to_string(AccessSize * 8) + "_t *)&" + OwnerText;
-        Out.Type = NdType::makeInt(AccessSize, false);
-        return Out;
-      }
+          AccessSize == 8)
+        return ViewOf("&" + OwnerText);
       // A wider one, as a 16-byte store clearing the first two words of
       // Go's addrRanges, has no scalar of the record's alignment to view
       // it: its bytes are copied (writeRawMemoryCopy).
@@ -2912,22 +2968,6 @@ TypeRef LLVMCWriter::typeOfValue(const llvm::Value *V) const {
                                              /*ArrayElements=*/false);
 }
 
-namespace {
-/// The class of an access of LLVM type \p Ty: a floating value's, a
-/// pointer's or an integer's.
-NdAccessClass accessClassOf(const llvm::Type *Ty) {
-  if (!Ty)
-    return NdAccessClass::Unknown;
-  if (Ty->isFloatingPointTy())
-    return NdAccessClass::Floating;
-  if (Ty->isPointerTy())
-    return NdAccessClass::Pointer;
-  if (Ty->isIntegerTy())
-    return NdAccessClass::Integer;
-  return NdAccessClass::Unknown;
-}
-} // namespace
-
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::typedLoadAccess(const llvm::LoadInst &LI) const {
   auto Access = typedRecordAccess(
@@ -3079,7 +3119,7 @@ LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     AccessedRecords.try_emplace(Rec->SourceName, Rec);
   }
   MemberRecords.insert(Rec->SourceName);
-  return Out;
+  return accessedAs(std::move(Out), Class, AccessSize);
 }
 
 namespace {

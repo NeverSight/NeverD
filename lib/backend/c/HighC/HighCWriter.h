@@ -1491,6 +1491,10 @@ public:
   /// constant, or one read from constant data; else nullopt.
   std::optional<std::string> floatConstantBitsText(const HighExpr &Bits,
                                                    const TypeRef &Float) const;
+  /// The number whose bits the constant \p Value moves into \p Object, a
+  /// floating object as wide.
+  std::optional<std::string> storedNumber(const HighExpr &Value,
+                                          const TypeRef &Object) const;
   /// \p Arg passed to a parameter of floating type \p Expected, when its
   /// integer bits carry the value.
   std::optional<std::string> floatArgumentText(const HighExpr &Arg,

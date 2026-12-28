@@ -1889,10 +1889,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         const TypeRef MemberType =
             typedMemberType(*Stmt.StoreAddr, StoredType ? StoredType->Size : 0,
                             accessClassOf(Stmt.StoreVal.get()));
-        if (!Overlayed)
-          if (const auto Bits =
-                  reinterpretedBits(MemberType, StoredType, Value))
+        if (!Overlayed) {
+          if (const auto Number = storedNumber(*Stmt.StoreVal, MemberType))
+            Value = *Number;
+          else if (const auto Bits =
+                       reinterpretedBits(MemberType, StoredType, Value))
             Value = *Bits;
+        }
         // A constant stored to an enumeration names its enumerator.
         if (MemberType && MemberType->Kind == NdTypeKind::Struct &&
             MemberType->IsEnum)
@@ -2023,6 +2026,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                   printsPointerElement(*Stmt.StoreVal, ValueText)))
           OS << "(" << typeToC(ProjectedDestType) << ")(uintptr_t)("
              << ValueText << ")";
+        else if (const auto Number =
+                     storedNumber(*Stmt.StoreVal, ProjectedDestType))
+          OS << *Number;
         else if (const auto Bits = reinterpretedBits(
                      ProjectedDestType, Stmt.StoreVal->Type, ValueText))
           OS << *Bits;

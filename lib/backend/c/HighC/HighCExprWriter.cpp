@@ -6617,6 +6617,14 @@ HighCWriter::floatConstantBitsText(const HighExpr &Bits,
 }
 
 std::optional<std::string>
+HighCWriter::storedNumber(const HighExpr &Value, const TypeRef &Object) const {
+  if (!Object || Object->Kind != NdTypeKind::Float || !Value.Type ||
+      Value.Type->Kind != NdTypeKind::Int || Value.Type->Size != Object->Size)
+    return std::nullopt;
+  return floatConstantBitsText(Value, Object);
+}
+
+std::optional<std::string>
 HighCWriter::floatArgumentText(const HighExpr &Arg, const TypeRef &Expected) {
   if (!Expected || Expected->Kind != NdTypeKind::Float ||
       (Expected->Size != sizeof(float) && Expected->Size != sizeof(double)) ||
@@ -10857,6 +10865,8 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         const TypeRef MemberType =
             typedMemberType(*E.Operands[0], E.Operands[1]->Type->Size,
                             accessClassOf(E.Operands[1].get()));
+        if (const auto Number = storedNumber(*E.Operands[1], MemberType))
+          return *Member + " = " + *Number;
         return *Member + " = " +
                reinterpretedBits(MemberType, E.Operands[1]->Type, Val)
                    .value_or(Val);
