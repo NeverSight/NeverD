@@ -54,9 +54,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check out the Harness interpreter and terminal sources
+      - name: Check out the LLVM, Harness interpreter and terminal sources
         shell: bash
-        run: git submodule update --init --depth 1 third_party/monty third_party/FTXUI
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/monty third_party/FTXUI
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -110,6 +110,16 @@ jobs:
         run: |
           cmake -S tools/neverd-gui/tests/mock-sdk -B build-fixture -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-fixture --parallel 3
+      - name: Build the workbench checksum dependencies
+        shell: bash
+        run: |
+          # The fixture replaces the engine, not the workbench's NeverDDigest.
+          # Use the fork's build-tree package instead of a runner's system LLVM.
+          cmake -S third_party/llvm-project/llvm -B build-gui-llvm -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=Native -DLLVM_ENABLE_RTTI=ON \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_TOOLS=OFF \
+            -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF
+          cmake --build build-gui-llvm --parallel 3 --target LLVMSupport LLVMTargetParser
       - name: Build workbench with fixture SDK
         id: build_workbench
         shell: bash
@@ -124,6 +134,7 @@ jobs:
           cmake -S tools/neverd-gui -B build-gui -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$qt_root" \
+            -DLLVM_DIR="$GITHUB_WORKSPACE/build-gui-llvm/lib/cmake/llvm" \
             -DNEVERD_ENGINE_LIBRARY="$GITHUB_WORKSPACE/build-fixture/bin/${{ matrix.library }}" \
             -DNEVERD_ENGINE_IMPLIB="$GITHUB_WORKSPACE/build-fixture/bin/neverd_fixture.lib" \
             -DNEVERD_GUI_CI_DIAGNOSTICS=${{ runner.os != 'Linux' && 'ON' || 'OFF' }} \

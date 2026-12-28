@@ -805,6 +805,16 @@ find() { return 0; }
         for route in ("attached-worker", "external-mcp"):
             self.assertIn(route, verify)
 
+    def test_fixture_desktop_uses_the_pinned_llvm_for_checksums(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        desktop = gui.split("\n  desktop:\n", 1)[1].split("\n  terminal:\n", 1)[0]
+        checkout = self.workflow_step_containing(desktop, "git submodule update --init")
+        self.assertIn("third_party/llvm-project", checkout)
+        llvm = self.workflow_step_containing(desktop, "cmake -S third_party/llvm-project/llvm")
+        self.assertIn("--target LLVMSupport LLVMTargetParser", llvm)
+        workbench = self.workflow_step_containing(desktop, "cmake -S tools/neverd-gui -B build-gui")
+        self.assertIn('-DLLVM_DIR="$GITHUB_WORKSPACE/build-gui-llvm/lib/cmake/llvm"', workbench)
+
     def test_harness_desktop_jobs_check_out_the_pinned_terminal_library(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
         for job, source in (("desktop", "tools/neverd-gui"), ("terminal", "tools/neverd-harness-tui"),
