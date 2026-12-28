@@ -10310,6 +10310,12 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       // The definition printed in place keeps the type of its own text;
       // arithmetic of no known type reads as C converts its operands.
       if (Forwarded) {
+        // Forwarding removes the floating local, not the integer view of
+        // its register. Reading the call's bits is not an FP conversion.
+        if (Forwarded->Kind == ExprKind::Call && isPlainFloat(Forwarded->Type))
+          if (auto Bits = reinterpretedBits(E.Type, Forwarded->Type, Printed))
+            return typedText(E, std::move(*Bits), E.Type->Size,
+                             E.Type->IsSigned);
         if (const auto Typed = printedIntegerType(*Forwarded))
           PrintedIntegerTypes[&E] = *Typed;
         else if (printsIntegerArithmetic(*Forwarded))

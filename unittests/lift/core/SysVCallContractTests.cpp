@@ -1240,6 +1240,49 @@ __attribute__((no_sanitize("function"))) int main(void) {
   }
 }
 
+TEST(SysVCallContract, ASecondMixedMathCallKeepsItsArgumentOrder) {
+  // Two wrappers share an import. The declaration exists by the second call.
+  // Carry the input and result as bits so both C views have integer boundaries.
+  constexpr va_t First = Text, Second = Text + 0x20, Stub = Text + 0x40;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  auto Wrap = [&](va_t At, uint8_t Exponent) {
+    std::vector<uint8_t> Body = {
+        0x48, 0x83,     0xEC, 0x08,       // sub rsp, 8
+        0x66, 0x48,     0x0F, 0x6E, 0xC7, // movq xmm0, rdi
+        0xBF, Exponent, 0,    0,    0,    // mov edi, n
+        0xE8};                            // call ldexp
+    for (uint8_t B : rel32(At + Body.size() + 4, Stub))
+      Body.push_back(B);
+    for (uint8_t B : {0x66, 0x48, 0x0F, 0x7E, 0xC0, // movq rax, xmm0
+                      0x48, 0x83, 0xC4, 0x08, 0xC3})
+      Body.push_back(B);
+    put(Code, At, Body);
+  };
+  Wrap(First, 2);
+  Wrap(Second, 3);
+  const BinaryImage Img =
+      makeImportImage(Code, {{First, "scale_first"}, {Second, "scale_next"}},
+                      {{Stub, "ldexp"}});
+  for (const auto &Source : {liftEntries(Img, {First, Second}),
+                             liftLLVMCEntries(Img, {First, Second})}) {
+    compileAndRun("#include <math.h>\n#define ldexp neverd_test_ldexp\n"
+                  "double ldexp(double, int);\n" +
+                  Source + R"(
+double ldexp(double value, int exponent) {
+  if (exponent == 2) return value * 4.0;
+  if (exponent == 3) return value * 8.0;
+  return -100.0;
+}
+int main(void) {
+  return scale_first(__builtin_bit_cast(uint64_t, 1.5)) ==
+             __builtin_bit_cast(uint64_t, 6.0) &&
+         scale_next(__builtin_bit_cast(uint64_t, 0.25)) ==
+             __builtin_bit_cast(uint64_t, 2.0) ? 0 : 1;
+}
+)");
+  }
+}
+
 TEST(SysVCallContract, VoidFloatingImportsKeepTheirCallEffects) {
   constexpr va_t Stub = Text + 0x40;
   class Header : public NullDebugContext {

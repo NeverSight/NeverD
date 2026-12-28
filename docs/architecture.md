@@ -24346,6 +24346,12 @@ directly. Preserve its integer view, the local identity after coalescing
 and the source address. Keep separate statements for distinct addresses
 or a required name.
 
+Forwarding a floating call through an integer register view preserves the
+bits, not the integer value of the floating result. HighC uses the same
+bit cast with or without a named local. For mixed math calls without a
+bound signature, the LLVM emitter restores source argument order at every
+call, even when an earlier one supplied the declaration.
+
 A short return can go on its incoming branches.
 This includes an inlined integer conversion or sum passed from a loop exit
 to a return PHI. When the only transfer is an integer PHI immediately
