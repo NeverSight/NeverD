@@ -663,6 +663,7 @@ TEST(FunctionDiscoveryAlignment, UsesVirtualAddressForEveryArchitecture) {
   const Case Cases[] = {
       {Arch::AArch64, 4, {0xff, 0x83, 0x00, 0xd1}}, // sub sp, sp, #32
       {Arch::ARM, 2, {0x10, 0xb5, 0x70, 0x47}},     // push; bx lr (Thumb)
+      {Arch::ARM, 4, {0x00, 0x48, 0x2d, 0xe9}},     // push {fp, lr} (ARM)
       {Arch::X86, 1, {0x55, 0x89, 0xe5, 0xc3}},
       {Arch::X64, 1, {0x55, 0x48, 0x89, 0xe5}},
   };

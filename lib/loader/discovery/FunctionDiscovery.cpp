@@ -390,7 +390,13 @@ bool checkPrologueAtOffset(const Segment &Seg, size_t Off, Arch A) {
   const size_t Alignment = prologueAlignment(A);
   if (Address == InvalidVA || Address % Alignment != 0)
     return false;
-  return isPrologueAt(Seg.Data.data() + Off, Seg.Data.size() - Off, A);
+  size_t Size = Seg.Data.size() - Off;
+  // ARM-state instructions stand on words. At the halfword between two, the
+  // end of a literal and the Thumb `push.w` behind it read as an ARM push, so
+  // only the halfword there is asked.
+  if (A == Arch::ARM && Address % arm::kInsnSize != 0)
+    Size = std::min(Size, arm::kThumbInsnSize);
+  return isPrologueAt(Seg.Data.data() + Off, Size, A);
 }
 
 static bool checkCodePrologueAtOffset(const BinaryImage &Img,
