@@ -896,6 +896,7 @@ TEST(UpdatePortableRoot, FindsTheTreeFromCliAndHarnessBinaries) {
   EXPECT_EQ(portableInstallRoot("C:\\NeverD\\bin\\neverd.exe"), "C:\\NeverD");
 #else
   EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd"), "/tmp/NeverD");
+  EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd-cli"), "/tmp/NeverD");
   EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd-harness-gui"),
             "/tmp/NeverD");
 #endif

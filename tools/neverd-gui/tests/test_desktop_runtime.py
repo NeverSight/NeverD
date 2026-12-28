@@ -74,6 +74,22 @@ include("{COLLECTOR}")
         digest = hashlib.sha256(plugin.read_bytes()).hexdigest()
         self.assertIn(digest + "  plugins/sqldrivers/libqsqlite.so", audit)
 
+    def test_program_of_system_libraries_is_left_as_it_is(self):
+        entry, whole = (self.prefix / "bin" / name for name in ("neverd", "neverd-cli"))
+        for program, text, arguments in (
+                (entry, "int main(void) { return 0; }", ()),
+                (whole, "extern int desktopDependency(void); "
+                        "int main(void) { return desktopDependency() != 42; }",
+                 ("-L" + str(self.external), "-ldesktopdependency"))):
+            subprocess.run(["cc", "-x", "c", "-", "-o", str(program), *arguments],
+                           input=text, text=True, check=True, capture_output=True)
+        original = entry.read_bytes()
+        result = self.collect()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(entry.read_bytes(), original)
+        shutil.rmtree(self.external)
+        subprocess.run([str(whole)], check=True)
+
     def test_missing_sqlite_preserves_optional_drivers(self):
         (self.sql / "libqsqlite.so").unlink()
         self.assertNotEqual(self.collect().returncode, 0)

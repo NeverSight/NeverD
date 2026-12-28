@@ -15284,11 +15284,35 @@ create a `neverd_session_t` and call the public API in
 `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in `lib/sdk/SessionImpl.h`;
 `neverd_session_load` selects a loader and builds a
 `BinaryImage`, while IR-backed operations run `lib/pipeline/Pipeline.cpp`
-lazily. The `neverd` executable links `neverd_shared`. Commands that accept
+lazily. The command line links `neverd_shared`. Commands that accept
 non-native input dispatch before the shared native load. For example, `wasm`,
 `cil` and `bytecode` use the session-free recovery reports; they do not
 guess a native loader. `bench` times its own session and `emulate` submits the
 same process request whether options came from a file or an argument.
+
+On Linux the command line is two programs in one directory. `neverd` is a
+light entry (`tools/neverd/entry`): it runs
+[`fast-decompile`](#fast-decompile-route) of a plain input by itself and
+becomes `neverd-cli`, the whole command line, for everything else, by
+`execv` with the same arguments, environment and open files. Starting the
+engine library, which the dynamic linker relocates and initializes, takes
+longer than the fast route takes for a small program, and the entry does
+without it: it links the loaders, the debug information readers, function
+discovery and the fast route from their component libraries and has no
+session. Elsewhere `neverd` is the whole command line.
+
+An input is plain when the arguments are `fast-decompile FILE` with at most
+`-o OUTPUT`, the file's first bytes are those of an ELF, PE or thin Mach-O
+image, and no project belongs to it. The entry decides that by reading and
+writes nothing before, so it hands over whatever it does not know: any other
+option, a response file, an input it cannot open. What it runs, it runs by
+the functions a session uses: the function list and the prototypes debug
+information states come from `NeverDImageFunctions` (`ImageFunctions.h` and
+`DebugPrototypes.h` in `lib/sdk/capi`), and the text around the result from
+`NeverDRunText.h`. A change to what a session lists, names or declares of an
+image without edits belongs there, where both see it, and an option that
+changes what `fast-decompile` reads needs nothing of the entry.
+`light_entry_test.py` compares the two programs, and the packages hold both.
 
 Two offline producers also use component helpers in-process: `sigmaker` uses
 the pattern generator and parser, and `bytecode-observe` supplies bounded
@@ -28325,7 +28349,7 @@ assignments. Functions without record bitfield stores skip the capture analysis.
 | Change structured control-flow recovery | `lib/ir/high` | `NeverDCFGLoopXformTests` and structured-C tests |
 | Add an LLVM transform | `lib/pass/ir`, public header in `include/neverd/pass/ir`, pipeline toggle if exposed | Focused transform suite + `NeverDPatchFullTests` when patch output changes |
 | Add a C API operation | `include/neverd/sdk/NeverDCAPI.h`, focused `lib/sdk/NeverDCAPI*.cpp`, `SessionImpl.h` only for state | SDK/CLI semantic tests; preserve `neverd_last_error` and allocation conventions |
-| Add a CLI command | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, a focused `NeverDCmd*.cpp`, and dispatch in `neverd.cpp` | `unittests/semantic/CLIEndToEndTests.cpp` and direct CLI smoke test |
+| Add a CLI command | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, a focused `NeverDCmd*.cpp`, and dispatch in `neverd.cpp`; the light entry hands it over as it is | `unittests/semantic/CLIEndToEndTests.cpp` and direct CLI smoke test |
 | Change heap-lifetime audit or copy-overflow hunt | `lib/safety`, `include/neverd/safety`, `include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` and `NeverDSafetyIntegrationTests` |
 | Add a semantic regression | Focused `unittests/semantic/*Tests.cpp`; register a new file in `unittests/semantic/CMakeLists.txt` | Build its test binary, then use `ctest -R` for the named case |
 

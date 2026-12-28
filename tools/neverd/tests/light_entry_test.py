@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""The light entry says what the whole command line says.
+
+`neverd` reads a plain input for `fast-decompile` by itself and becomes
+`neverd-cli` for everything else (entry/NeverDEntry.cpp). Both programs run
+the same arguments here, started under one name, and give the same text, the
+same messages and the same exit status."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ENTRY = Path(sys.argv.pop(1)).resolve()
+WHOLE = ENTRY.with_name("neverd-cli")
+FIXTURES = Path(__file__).resolve().parents[3] / "unittests"
+
+# One image of each format and processor the entry reads by itself, with
+# DWARF, a PDB beside the image, and imports among them.
+PLAIN = (
+    "types/fixtures/linux_libc_calls_x64",
+    "types/fixtures/linux_libc_calls_x86",
+    "types/fixtures/linux_libc_calls_arm",
+    "types/fixtures/linux_libc_calls_arm64",
+    "types/fixtures/dwarf_types.clang.o",
+    "types/fixtures/local_types.exe",
+    "types/fixtures/user_imports_x86.exe",
+    "types/fixtures/uefi_calls_arm64.efi",
+    "types/fixtures/mingw_types.x64.exe",
+    "types/fixtures/darwin_libc_calls_x64",
+    "types/fixtures/darwin_libc_calls_arm64",
+    "concolic/fixtures/binaries/lowir_concolic_macho_x64",
+    "safety/fixtures/elf-profiles/binaries/mips",
+    "safety/fixtures/elf-profiles/binaries/mips64",
+    "safety/fixtures/elf-profiles/binaries/powerpc64le",
+    "safety/fixtures/elf-profiles/binaries/riscv64",
+)
+X64 = FIXTURES / PLAIN[0]
+
+
+class LightEntry(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix="neverd entry ")
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def run_program(self, program, *args, **options):
+        options.setdefault("stdout", subprocess.PIPE)
+        environment = dict(os.environ, **options.pop("extra", {}))
+        ran = subprocess.run([str(ENTRY), *map(str, args)], executable=str(program),
+                             cwd=self.root, env=environment, stderr=subprocess.PIPE,
+                             timeout=60, **options)
+        return ran.returncode, ran.stdout, ran.stderr
+
+    def both(self, *args, **options):
+        """What both programs give for the arguments, which is the same."""
+        output = self.root / "out.c"
+        results = []
+        for program in (WHOLE, ENTRY):
+            output.unlink(missing_ok=True)
+            result = self.run_program(program, *args, **options)
+            results.append((*result, output.read_bytes() if output.exists() else None))
+        self.assertEqual(results[1], results[0], args)
+        return results[0]
+
+    def alone(self, *args):
+        """Whether the entry runs the arguments without the other program."""
+        copy = self.root / "alone" / "neverd"
+        if not copy.exists():
+            copy.parent.mkdir()
+            shutil.copy2(ENTRY, copy)
+        status, _, errors = self.run_program(copy, *args)
+        if b"cannot run" in errors:
+            self.assertEqual(status, 1)
+            self.assertIn(str(copy.with_name("neverd-cli")).encode(), errors)
+            return False
+        return True
+
+    def test_plain_inputs(self):
+        for name in PLAIN:
+            with self.subTest(name=name):
+                image = FIXTURES / name
+                status, text, _, _ = self.both("fast-decompile", image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"=== NeverD", text)
+                status, _, _, written = self.both("fast-decompile", image, "-o", "out.c")
+                self.assertEqual(status, 0)
+                self.assertIn(written, text)
+                self.assertTrue(self.alone("fast-decompile", image))
+
+    def test_order_of_the_arguments(self):
+        self.assertTrue(self.alone("fast-decompile", "-o", "out.c", X64))
+        status, _, _, written = self.both("fast-decompile", "-o", "out.c", X64)
+        self.assertEqual(status, 0)
+        self.assertEqual(written, self.both("fast-decompile", X64, "-o", "out.c")[3])
+
+    def test_other_commands_and_options(self):
+        for args in ((), ("--version",), ("--help",), ("fast-decompile",),
+                     ("fast-decompile", "--help"), ("info", X64), ("funcs", X64),
+                     ("fast-decompile", X64, "--func", "main"),
+                     ("fast-decompile", X64, "--no-symtab"),
+                     ("fast-decompile", "--no-debug", X64),
+                     ("fast-decompile", X64, "-oout.c"),
+                     ("fast-decompile", X64, "-o"),
+                     ("fast-decompile", X64, X64),
+                     ("fast-decompile", X64, "-o", "out.c", "-o", "out.c"),
+                     ("fast-decompile", X64, "-o", "-"),
+                     ("--", "fast-decompile", X64)):
+            with self.subTest(args=args[:3]):
+                self.assertFalse(self.alone(*args))
+                self.both(*args)
+
+    def test_arguments_from_a_file(self):
+        (self.root / "arguments").write_text(f'fast-decompile "{X64}"')
+        self.assertFalse(self.alone("@arguments"))
+        self.both("@arguments")
+        self.assertFalse(self.alone("fast-decompile", "@arguments"))
+
+    def test_input_that_cannot_be_read(self):
+        (self.root / "empty").touch()
+        (self.root / "text").write_text("not a program\n")
+        locked = self.root / "locked"
+        shutil.copy2(X64, locked)
+        locked.chmod(0)
+        for name in ("missing", ".", "empty", "text", "locked"):
+            with self.subTest(name=name):
+                if name == "locked" and os.access(locked, os.R_OK):
+                    continue
+                self.assertFalse(self.alone("fast-decompile", name))
+                self.assertNotEqual(self.both("fast-decompile", name)[0], 0)
+
+    def test_damaged_input(self):
+        image = X64.read_bytes()
+        for size in (20, 64, 200, 4096, len(image) // 2):
+            with self.subTest(size=size):
+                (self.root / "cut").write_bytes(image[:size])
+                self.both("fast-decompile", "cut")
+        # A processor no decoder reads, and a kind of file no loader reads.
+        (self.root / "other").write_bytes(image[:18] + b"\xff\xfe" + image[20:])
+        for name in ("other", FIXTURES / "types/fixtures/dwarf_mips_bitfields.mips.o"):
+            with self.subTest(name=name):
+                self.assertTrue(self.alone("fast-decompile", name))
+                self.assertNotEqual(self.both("fast-decompile", name)[0], 0)
+
+    def test_input_with_a_project(self):
+        name = "libc calls"
+        shutil.copy2(X64, self.root / name)
+        self.assertTrue(self.alone("fast-decompile", name))
+        functions = self.both("fast-decompile", name)[1]
+        renaming = self.run_program(WHOLE, "rename", name, "--func", "main", "--to", "renamed_main")
+        self.assertEqual(renaming[0], 0, renaming)
+        self.assertFalse(self.alone("fast-decompile", name))
+        renamed = self.both("fast-decompile", name)[1]
+        self.assertIn(b"renamed_main", renamed)
+        self.assertNotEqual(renamed, functions)
+        # The project is the file's, whatever name leads to it.
+        (self.root / "link").symlink_to(name)
+        self.assertFalse(self.alone("fast-decompile", "link"))
+        self.both("fast-decompile", "link")
+
+    def test_output_that_cannot_be_written(self):
+        self.assertNotEqual(self.both("fast-decompile", X64, "-o", "no directory/out.c")[0], 0)
+        self.assertNotEqual(self.both("fast-decompile", X64, "-o", ".")[0], 0)
+        if not Path("/dev/full").exists():
+            return
+        self.assertNotEqual(self.both("fast-decompile", X64, "-o", "/dev/full")[0], 0)
+        statuses = []
+        for program in (WHOLE, ENTRY):
+            with open("/dev/full", "wb") as full:
+                statuses.append(self.run_program(program, "fast-decompile", X64, stdout=full))
+        self.assertEqual(statuses[1], statuses[0])
+        self.assertNotEqual(statuses[0][0], 0)
+
+    def test_the_program_is_found_through_links(self):
+        links = self.root / "links"
+        links.mkdir()
+        (links / "nd").symlink_to(ENTRY)
+        self.assertEqual(self.run_program(links / "nd", "--version"),
+                         self.run_program(WHOLE, "--version"))
+        # Found by its name alone, in the directories of the search path.
+        found = subprocess.run(["nd", "--version"], cwd=self.root, capture_output=True,
+                               env=dict(os.environ, PATH=str(links)), timeout=60)
+        self.assertEqual(found.returncode, 0, found.stderr)
+
+    def test_git_runs_the_program_people_run(self):
+        git = shutil.which("git")
+        if not git:
+            self.skipTest("git is not installed")
+        subprocess.run([git, "init", "-q", self.root / "work"], check=True)
+        status, text, _ = self.run_program(ENTRY, "setup-git", "work")
+        self.assertEqual(status, 0)
+        driver = subprocess.run([git, "-C", self.root / "work", "config", "merge.neverd.driver"],
+                                check=True, capture_output=True, text=True).stdout.strip()
+        self.assertTrue(driver.startswith(f'"{ENTRY}" merge-project '), driver)
+        self.assertIn(driver.encode(), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

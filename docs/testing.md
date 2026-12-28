@@ -17482,6 +17482,12 @@ For a named ARM64 PE export, the FAST CLI can preselect the entry from the
 original export table. `NeverDPEProgramExportsTests` covers exact spellings,
 aliases, non-code targets and malformed tables. Compare named and address
 exports on the same file when checking CLI load performance.
+On Linux `NeverDLightEntryCLI` runs `neverd` and `neverd-cli` with the same
+arguments under one name: images of each format and several processors, other
+commands and options, a response file, inputs that are damaged or cannot be
+read, one with a project, and output that cannot be written. Both must give
+the same text, messages and exit status. A copy of the entry without the
+other program shows which runs it takes by itself.
 `SessionFunctionDiscovery.ImageAlone*` compares the function list a program
 without a session makes with a session's, on every platform.
 The `FastDecompile.PartialListing*` tests cover the skipped instruction's

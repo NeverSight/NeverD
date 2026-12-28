@@ -6,13 +6,14 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import unittest
+
+from cli_files import copy_cli
 
 
 CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
@@ -38,7 +39,7 @@ class SignatureFetch(unittest.TestCase):
         home = Path(env["HOME"])
         portable = home / "bin" / CLI.name
         portable.parent.mkdir()
-        shutil.copy2(CLI, portable)
+        copy_cli(CLI, portable)
         search = {"win32": "PATH", "darwin": "DYLD_LIBRARY_PATH"}.get(
             sys.platform, "LD_LIBRARY_PATH")
         dirs = [str(CLI.parent), str(CLI.parent.parent / "lib")]
