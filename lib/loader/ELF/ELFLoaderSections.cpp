@@ -233,7 +233,15 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
       // zero names no address, but where the code a symbol is defined in
       // starts there, as a microcontroller's flash does.
       const auto CodeAtZero = [&] {
-        if (Sym.st_shndx >= SHN_LORESERVE || Sym.st_shndx >= Sections.size())
+        if (Sym.st_shndx >= SHN_LORESERVE)
+          return false;
+        // Without the file's section headers the segment there tells whether
+        // it is code or, as in most images, the ELF header.
+        if (OwnerSections.empty()) {
+          const Segment *Seg = Img.getSegmentFor(0);
+          return Seg && Seg->isExecutable() && !Img.isELFHeaderByte(*Seg, 0);
+        }
+        if (Sym.st_shndx >= Sections.size())
           return false;
         const Elf_Shdr &Section = Sections[Sym.st_shndx];
         return Section.sh_addr == 0 && Section.sh_size != 0 &&

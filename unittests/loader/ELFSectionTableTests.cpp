@@ -104,6 +104,48 @@ Sections:
   return std::string(Storage.begin(), Storage.end());
 }
 
+/// A library for x86-64 without section headers. Its code is loaded at address
+/// zero, or behind the file's header where \p AfterHeader says so, and the
+/// value of the function it exports, `answer`, is zero either way.
+std::string withoutSections(bool AfterHeader) {
+  const std::string YAML =
+      llvm::formatv(R"(--- !ELF
+FileHeader: {{ Class: ELFCLASS64, Data: ELFDATA2LSB, Type: ET_DYN, Machine: EM_X86_64, EShOff: 0, EShNum: 0, EShStrNdx: 0 }
+Sections:
+  - {{ Name: .text, Type: SHT_PROGBITS, Flags: [ SHF_ALLOC, SHF_EXECINSTR ], Address: {0}, Offset: 0x1000, Content: "{2}" }
+  - {{ Name: .hash, Type: SHT_HASH, Flags: [ SHF_ALLOC ], Address: 0x2000, Offset: 0x2000, Bucket: [ 1 ], Chain: [ 0, 0 ] }
+  - {{ Name: .dynsym, Type: SHT_DYNSYM, Flags: [ SHF_ALLOC ], Address: 0x2100, Offset: 0x2100 }
+  - {{ Name: .dynstr, Type: SHT_STRTAB, Flags: [ SHF_ALLOC ], Address: 0x2200, Offset: 0x2200 }
+  - Name: .dynamic
+    Type: SHT_DYNAMIC
+    Flags: [ SHF_ALLOC ]
+    Address: 0x2300
+    Offset: 0x2300
+    Entries:
+      - {{ Tag: DT_HASH, Value: 0x2000 }
+      - {{ Tag: DT_SYMTAB, Value: 0x2100 }
+      - {{ Tag: DT_SYMENT, Value: 24 }
+      - {{ Tag: DT_STRTAB, Value: 0x2200 }
+      - {{ Tag: DT_STRSZ, Value: 8 }
+      - {{ Tag: DT_NULL, Value: 0 }
+DynamicSymbols:
+  - {{ Name: answer, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0, Size: 6 }
+ProgramHeaders:
+  - {{ Type: PT_LOAD, Flags: [ PF_R, PF_X ], VAddr: 0, Offset: {1}, LastSec: .text, FirstSec: .text }
+  - {{ Type: PT_LOAD, Flags: [ PF_R ], VAddr: 0x2000, FirstSec: .hash, LastSec: .dynamic }
+  - {{ Type: PT_DYNAMIC, Flags: [ PF_R ], VAddr: 0x2300, FirstSec: .dynamic, LastSec: .dynamic }
+)",
+                    AfterHeader ? "0x1000" : "0", AfterHeader ? "0" : "0x1000",
+                    kKinds[0].Code)
+          .str();
+  llvm::SmallVector<char, 0> Storage;
+  std::string Diagnostic;
+  auto Obj = llvm::yaml::yaml2ObjectFile(
+      Storage, YAML, [&](const llvm::Twine &T) { Diagnostic = T.str(); });
+  EXPECT_TRUE(Obj) << Diagnostic << "\n" << YAML;
+  return std::string(Storage.begin(), Storage.end());
+}
+
 /// A file of \p Bytes for as long as this lives.
 class OnDisk {
 public:
@@ -227,6 +269,32 @@ TEST(ELFSectionTable, TakesNoSectionForACompressedOne) {
     ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
     EXPECT_EQ(bytesOf(*Img, ".rodata"), Stream);
   }
+}
+
+// Zero is the address of a function where the code of a segment starts there,
+// and names nothing where the header of the file does.
+TEST(ELFSectionTable, AFunctionAtAddressZeroNeedsNoSectionHeaders) {
+  const auto IsAnswer = [](const auto &Named) {
+    return Named.Name == "answer";
+  };
+  llvm::Expected<BinaryImage> Img =
+      loadAs<ELFLoader>(withoutSections(/*AfterHeader=*/false));
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  EXPECT_TRUE(Img->Sections.empty());
+  const auto Function = llvm::find_if(Img->Symbols, IsAnswer);
+  ASSERT_NE(Function, Img->Symbols.end());
+  EXPECT_TRUE(Function->IsFunc);
+  EXPECT_EQ(Function->Addr, 0u);
+  EXPECT_EQ(Function->Size, 6u);
+  ASSERT_EQ(Img->Exports.size(), 1u);
+  EXPECT_EQ(Img->Exports[0].Name, "answer");
+  EXPECT_EQ(Img->Exports[0].Addr, 0u);
+
+  llvm::Expected<BinaryImage> Behind =
+      loadAs<ELFLoader>(withoutSections(/*AfterHeader=*/true));
+  ASSERT_TRUE(static_cast<bool>(Behind)) << llvm::toString(Behind.takeError());
+  EXPECT_FALSE(llvm::any_of(Behind->Symbols, IsAnswer));
+  EXPECT_FALSE(llvm::any_of(Behind->Exports, IsAnswer));
 }
 
 TEST(ELFSectionTable, OnlyTheConsolesTypeUnderItsABIIsAModule) {
