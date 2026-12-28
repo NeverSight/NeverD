@@ -565,6 +565,133 @@ runs under `LD_PRELOAD`: the profiling timer of `taskset` survives the
 exec and may fire before the program installs its handler. Run
 `taskset -c N env LD_PRELOAD=... program`, never the preload in front.
 
+### A command of a few milliseconds
+
+The bar of 2026-12-27 was another tool that reads a program of 16 KB in 3 ms.
+The fast route took 3 ms of the 10 ms NeverD needed on one core; the rest was
+the program's start, the loader, first touches and the end. What found the
+time, and what removed it:
+
+**Measure the start as part of the work.**
+
+- **Pair the runs, alternate them, and take hundreds.** On a shared host the
+  lower quarter of the wall time of 300 alternating runs repeats to about
+  1%, and so do the means of user and system time; their quartiles do not,
+  because the kernel counts them in ticks. Figures of two sessions cannot be
+  compared.
+- **Stamp the stages with `rdtsc` in the program itself,** from its first
+  instruction to its last, and take fork, exec and exit from the parent. An
+  empty program and a program of one function are the floor: what the second
+  costs above the first is what every input pays.
+- **Count instructions to rank, never to price.** Single steps rank functions
+  exactly where a sampler has no samples. They count a repeated string
+  instruction once per repetition, overrate tight vector code, and see
+  neither faults nor cold misses. Two tools with equal counts were 20% apart:
+  ours ran through 18,300 lines of code and missed the first-level cache
+  256,000 times, theirs through 12,900 and 44,000.
+- **Count by call, not only by function.** A profile by function hides work
+  done twice. mkfontscale cost a third more for each instruction read than
+  its neighbours; counts by call showed its largest function written twice, a
+  fifth of the run, because its callers had been told one argument too few.
+  Compare the cost for a unit of input between inputs, and open the one that
+  stands out call by call. `FastDecompileStats::Rewritten` counts this case.
+- **Repeat the work in one process** to tell cold from warm. Four fifths of
+  the route's time stayed when it ran again, so its price is its instructions
+  and their spread, not its first touches.
+- **Settle the files.** What a page of code costs depends on how its file
+  reached the page cache: with large folios a fault maps 16 pages for
+  0.35 µs, without them for 0.9. Read every program and library to its end
+  the same way before the first run, and compare copies made the same way.
+- **Write to memory when comparing compute.** A tool that syncs its output
+  waits 4 ms for the disk; that is its user's time and not its work. Report
+  both.
+
+**What a start pays for.**
+
+- **Give the short command a program of its own.** `libneverd` starts for 4
+  to 5 ms. `neverd` is a small static program now that reads a plain input
+  itself and becomes `neverd-cli` for everything else (`tools/neverd/entry`).
+  It is position-independent: a static program at fixed addresses starts by
+  registering every unwind record it has, 4 million instructions here.
+- **Count relocated pages, not bytes.** A page of `.data.rel.ro` is read,
+  copied and written at every start, whether the command uses it or not.
+  Sort the offsets of `readelf -rW` into the symbols of `nm -S` to name the
+  tables. A table of numbers costs nothing whatever its size; one whose rows
+  point at texts has a relocation a row. Lay the texts behind one another in
+  one constant and keep offsets (`neverd/support/ConstantNames.h`). With the
+  tables gone and the pages asked for in one call, what is left costs about
+  0.5 µs a page and is not worth another rewrite.
+- **A constant the compiler cannot evaluate is code that runs at every
+  start.** Clang and MSVC stop after about a million steps, so a table of
+  more than some 100,000 characters becomes a constructor. Look for the
+  object's `.init_array` after such a change, not only for its text.
+- **Ask the kernel for pages in bulk where they are all written.** One
+  `madvise(MADV_POPULATE_WRITE)` over the relocated part makes its pages for
+  half the price of one fault each. The same over the heap gained nothing:
+  the allocator did not take those pages. Committing the allocator's arenas
+  whole, in small pages, took 45 `mprotect` calls off a run of 2 ms; huge
+  pages cost more to clear than they saved.
+- **CPUID is no register read.** A leaf costs 0.1 to 1.3 µs. Ask once.
+- **An optional library that is not there costs a search.** oneTBB looked
+  for a resource manager in every directory of the loader's path, 30 system
+  calls, at the first arena. `strace -c` shows it, a profile does not.
+- **Do not open the input twice.** Three later stages opened the file again
+  to learn what the loader already had, and a digest of all its bytes was
+  computed that this command never reads.
+
+**What a small input pays for.**
+
+- **Size a table by what fills it.** The registers' cells were 1364 because of
+  AMX tiles no such program uses, and every table indexed by a cell was four
+  times as long as it had to be. The table of lifts was cleared whole for a
+  program of 40 instructions.
+- **A cache that admits at the second sight serves only what repeats.** In a
+  small program nearly every instruction is seen for the first time, lifted
+  twice and never kept. Keep it at first sight while the table has room.
+- **Objects built once per pass are built four times per run.** Hand the
+  calling thread's worker from one pass to the next.
+- **A fact of a name is asked once per name,** not once per slot, stub and
+  call that carries it.
+
+**What gained little or nothing here,** each measured: a profile for the
+route's own objects (3%), `-Os`, ordering whole functions by first use,
+functions in sections of their own, prefetching the code, running each phase
+over all functions before the next, a fixed-address program, lazy relocations,
+a worker pool kept between passes, bodies kept unpacked, and fewer threads for
+a small input.
+
+Moving blocks inside functions is what reaches the cold misses. BOLT in its
+in-place mode took a third of them and 0.2 ms of a run of 4.6. It is not used:
+the program it instruments or relocates does not run, and the in-place result
+depends on how the static program finds its own headers.
+
+Forks are part of the measurement: a build takes oneTBB, mimalloc and the
+others from the default branches of their forks as of its first configuration
+(`.neverd-deps/snapshot.json`), so two trees of one commit may differ.
+
+**Where it stood on 2026-12-28.** Lower quarter of the wall time in ms over
+80 to 150 alternating runs (9 for the last three), NeverD first, the other
+tool second, on an i9-13900H shared with other work:
+
+| Input | Default threads, to disk | Default threads, to memory | One core, to memory |
+| --- | --- | --- | --- |
+| one function | 2.91 / 7.54 | 2.83 / 2.63 | 2.16 / 2.02 |
+| fc-cat, 50 functions | 6.17 / 9.72 | 6.10 / 5.22 | 4.13 / 3.55 |
+| getopt | 6.50 / 11.53 | 6.46 / 6.57 | 5.18 / 4.73 |
+| mkfontscale | 13.11 / 19.85 | 14.13 / 15.80 | 17.58 / 18.62 |
+| agetty | 12.35 / 26.11 | 14.54 / 22.89 | 24.03 / 26.96 |
+| lscpu | 13.37 / 42.85 | 13.80 / 38.90 | 38.71 / 48.19 |
+| sqlite | 78.4 / 324 | | |
+| libcrypto | 283 / 492 | | |
+| ntoskrnl | 856 / 1739 | | |
+
+On the smallest of these the other tool still needs 0.1 to 0.6 ms less when
+neither waits for a disk. System time is level there; the rest is user time
+for as many instructions over more code. 40 of the functions of fc-cat are
+stubs of imports, two instructions each, and each runs through every stage:
+two fifths of the run's misses for code and a sixth of its instructions. No
+single step of theirs stands out.
+
 ## 6. Prove the fast path exact
 
 - **Give a memo whose exactness rests on an argument a self-checking build.**
