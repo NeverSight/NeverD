@@ -650,8 +650,11 @@ if(TARGET neverd_shared)
   target_include_directories(NeverDSessionFunctionDiscoveryTests PRIVATE
     "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/lib/sdk/capi"
     ${LLVM_INCLUDE_DIRS})
+  target_compile_definitions(NeverDSessionFunctionDiscoveryTests PRIVATE
+    NEVERD_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   if(WIN32)
-    target_link_libraries(NeverDSessionFunctionDiscoveryTests PRIVATE NeverDIR)
+    target_link_libraries(NeverDSessionFunctionDiscoveryTests PRIVATE
+      NeverDImageFunctions NeverDIR)
   endif()
   target_include_directories(NeverDSessionCAPITests PRIVATE
     "${CMAKE_SOURCE_DIR}/include"

@@ -6292,6 +6292,8 @@ void Listing::setSteppedDiscovery(bool enabled) {
   impl_->allowSteppedDiscovery = enabled;
 }
 
+void Listing::discoverFunctions() { impl_->discover(); }
+
 bool Listing::hasIdleWork() const {
   return (impl_->discoverFunctions && !impl_->discovered) ||
          impl_->discoveryListingPending ||

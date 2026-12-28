@@ -7637,6 +7637,11 @@ metadata. The session cache finds graphs and bodies through a hash index and
 has its own allowances (`kMaxPipelineCallGraphEntries`,
 `kMaxPipelineCallGraphBytes` and `kMaxPipelineCallBodyBytes` in
 `Limits.h`); other x87 graph caches keep the smaller defaults.
+Before loading, `neverd_session_set_analysis_cache_limit` can lower each
+retained graph, machine-body and omitted-callee body budget for one session.
+The limit survives image resets. It changes cache reuse, not function
+selection or analysis work limits. The [file MCP server](../tools/neverd-mcp/README.md#budgets-and-cancellation)
+opts in; the workbench and attached sessions keep their existing defaults.
 `neverd_warm_functions_json`, which the worker calls in idle steps when
 `open` asks for `warm`, builds a page of functions' graphs and bodies into
 that cache with the entries a selected run of a symbol start uses. Warming

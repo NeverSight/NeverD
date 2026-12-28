@@ -19,6 +19,13 @@
 #include <cstdint>
 
 namespace neverd::limits::binary_tools {
+/// Keep the queried functions hot, not a workbench replica's image-wide
+/// read-ahead budget in every file engine.
+inline constexpr std::size_t kFileAnalysisCacheBytes = 64u << 20;
+/// Parsed views include the source prelude and navigation metadata. A
+/// smaller window can evict an entire batch before its second pass.
+inline constexpr std::size_t kFileNamedViewBytes = 128u << 20;
+
 // Interactive analysis shares a serial worker with navigation. Restrict the
 // SDK's work budgets here; callers can lower them, never request exhaustive
 // searches. Text limits count Unicode code points, not encoded JSON bytes.

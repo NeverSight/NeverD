@@ -92,8 +92,9 @@ benchmarks, or RelWithDebInfo when profiling needs symbols.
 ### Process allocator
 
 Linux, macOS and Windows MSVC/clang-cl builds enable `NEVERD_ENABLE_MIMALLOC`
-by default. NeverD tools,
-the analysis worker and tests created through the common CMake helper use the
+by default. Every NeverD application, including the independently built
+worker, MCP servers, plugin host, desktop and terminal clients, and tests
+created through the common CMake helper use the
 NeverSight mimalloc fork from its default branch, following
 NeverC's host allocator approach.
 On Unix the allocator is embedded once in each executable. Windows uses one
@@ -101,7 +102,9 @@ mimalloc DLL and the matching architecture's `mimalloc-redirect*.dll` to redirec
 dynamic CRT allocation, including libneverd and native plugins. Both DLLs are
 staged beside executables and installed into `bin`; distribute them together.
 Windows requires `/MD` or `/MDd`; static CRT builds must disable mimalloc.
-The SDK library itself does not impose an allocator on embedding applications.
+Dynamic libraries and plugins use the host's process allocator. Do not embed
+another override in an SDK, plugin or component archive. An application
+embedding the SDK outside NeverD retains its own allocator policy.
 Use a native ARM64 build on Windows ARM64: an x64 allocator DLL cannot redirect
 the ARM64EC CRT used for x64 emulation. MinGW builds retain the system allocator.
 See the [upstream Windows requirements](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).

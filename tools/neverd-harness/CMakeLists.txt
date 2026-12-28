@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  project(NeverDHarness VERSION 0.1.0 LANGUAGES CXX)
+  project(NeverDHarness VERSION 0.1.0 LANGUAGES C CXX)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include(CTest)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMimalloc.cmake")
 endif()
 
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Concurrent Network LinguistTools)
@@ -110,6 +111,7 @@ endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
   bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp platform/SeriesSupervisor.cpp
   gateway/Gateway.cpp)
+neverd_link_mimalloc(neverd-harness COMPONENT NeverDDesktop)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
 qt_add_resources(neverd-harness harness_client_probes
   PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs

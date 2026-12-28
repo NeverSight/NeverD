@@ -19,6 +19,8 @@ namespace neverd::harness::syntax {
 QVariantList languages();
 QString detect(const QString &fileName, const QString &source);
 QString fence(const QString &label);
+QString documentLanguage(const QString &language, const QString &dialect,
+                         const QString &view, int function);
 
 // State at the start of a logical line. A stream may extend its last
 // line, so its input state must survive until the next full parse.

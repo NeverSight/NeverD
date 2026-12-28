@@ -6072,7 +6072,14 @@ python scripts/build.py build-release --target NeverDAllocatorTests
 ctest --test-dir build-release/unittests/allocator --output-on-failure
 ```
 
-`NeverDMimallocConfigure` checks explicit opt-out and suppression for combined,
+`NeverDMimallocConfigure` checks the real standalone MCP, nested worker,
+web MCP and plugin host link lists, including reconfiguration and the worker-only
+opt-out. Each enabled executable must link the override exactly once. Inspect the
+final link in desktop builds too; an enabled cache option is not proof of linkage.
+`NeverDWorkerAllocator` checks actual SDK session allocations against the
+executable's mimalloc heap. Do not link another allocator into the shared library.
+
+The configuration test also checks explicit opt-out and suppression for combined,
 configuration-specific and LLVM sanitizer settings, plus Windows CRT/toolchain
 rejections, without fetching dependencies. It also checks that upstream THP
 defaults and explicit `MI_ALLOW_THP` selections (`OFF`, `ON`, `FULL` and
@@ -13114,8 +13121,15 @@ runs the worker's engine in process. `ctest -L '^mcp$'` runs `NeverDMCP`, the
 protocol, tool, result-shape, reading-view and workbench-attachment cases
 against a recording backend and a stand-in workbench socket, and
 `NeverDMCPProcess`, which launches the executable on the test's own binary with
-the real engine and skips on Windows. Changes to the worker engine or its
-operations also run `NeverDMCPProcess`.
+the real engine and skips on Windows. `NeverDMCPSharedFile` runs 22 stdio
+sessions, checks their shared file engine, idle recovery and file replacement,
+and on POSIX counts simultaneous reads. With a real engine, `NeverDMCP`
+also opens the `entry_notype_elf_x64` fixture to check idle quiescence,
+immediate function discovery and on-demand source and reference reads.
+`SessionCAPITest.AnalysisCacheLimitSurvivesLoadsAndIsSessionLocal` and
+`CalleeSignatureMemo.ASessionLimitOnlyEvictsItsOwnOldBodies` check the
+per-session cache policy below the adapter. Changes to the worker engine
+or its operations also run `NeverDMCPProcess`.
 
 `WebNexe.*` covers pinned EOF framing, strict first-shim JSON, malformed binary64
 lengths, first-sentinel window boundaries, private paths, overlap/alias coverage
@@ -17468,6 +17482,8 @@ For a named ARM64 PE export, the FAST CLI can preselect the entry from the
 original export table. `NeverDPEProgramExportsTests` covers exact spellings,
 aliases, non-code targets and malformed tables. Compare named and address
 exports on the same file when checking CLI load performance.
+`SessionFunctionDiscovery.ImageAlone*` compares the function list a program
+without a session makes with a session's, on every platform.
 The `FastDecompile.PartialListing*` tests cover the skipped instruction's
 assembly, invalidated integer and flag values, exact successor, a sibling
 return beside an unknown transfer, and a truncated opcode with no invented

@@ -566,16 +566,18 @@ std::unique_ptr<Backend> openInput(const fs::path &Input) {
   auto Path = fs::canonical(Input, Error);
   if (Error)
     Path = fs::absolute(Input);
-  auto Owned = std::make_unique<worker::Engine>();
+  auto Owned = std::make_unique<worker::Engine>(worker::Engine::CacheLimits{
+      .analysisBytes = limits::binary_tools::kFileAnalysisCacheBytes,
+      .namedViewBytes = limits::binary_tools::kFileNamedViewBytes,
+      .archiveEvictedViews = false});
   try {
-    // Never written back. Each function's analysis is prepared between
-    // requests because this engine answers the decompiles itself; the
-    // workbench skips that, as its analysis replicas cannot reuse it.
+    // File clients can finish after listing tools. Discover and prepare
+    // functions on the first read that needs them, not across the image.
     return openWith(
         [&] {
           (void)Owned->executeResponse(
               "open",
-              {{"path", utf8(Path)}, {"read_only", true}, {"warm", true}});
+              {{"path", utf8(Path)}, {"read_only", true}, {"analysis", false}});
         },
         [&] { return std::make_unique<EngineBackend>(std::move(Owned)); },
         [&](const std::string &Refusal) {

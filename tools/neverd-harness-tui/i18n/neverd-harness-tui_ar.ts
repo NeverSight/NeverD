@@ -829,6 +829,14 @@ F10      خروج
       <source>Set start</source>
       <translation>تعيين البداية</translation>
     </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>إضافة عدة ملفات…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>مسار ملف مطلق واحد في كل سطر</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

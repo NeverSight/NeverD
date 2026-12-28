@@ -100,6 +100,12 @@ public:
   PipelineAnalysisCache() = default;
   PipelineAnalysisCache(const PipelineAnalysisCache &) = delete;
   PipelineAnalysisCache &operator=(const PipelineAnalysisCache &) = delete;
+  /// An optional lower ceiling for each retained body/graph cache. This
+  /// survives image resets and never limits the work of a selected function.
+  void setRetentionLimit(size_t Bytes) {
+    reset();
+    RetentionLimit = Bytes ? Bytes : SIZE_MAX;
+  }
   void reset() {
     Facts.reset();
     SelectionFacts.reset();
@@ -124,6 +130,8 @@ private:
   friend class PipelineTestPeer;
   struct Impl;
   struct SymbolInventory;
+  size_t RetentionLimit = SIZE_MAX;
+  std::shared_ptr<OmittedCalleeMemo> calleeSignatures();
   std::shared_ptr<Impl> Facts;
   /// The latest selection whose entries the symbol inventory lacks.
   std::shared_ptr<Impl> SelectionFacts;

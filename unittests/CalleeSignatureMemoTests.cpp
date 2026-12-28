@@ -217,6 +217,27 @@ TEST(CalleeSignatureMemo, WideOperandsCountAgainstTheBodyBudget) {
   EXPECT_GE(HeldBytes(65, true), Inline + 65 * sizeof(neverd::MedVar));
 }
 
+TEST(CalleeSignatureMemo, ASessionLimitOnlyEvictsItsOwnOldBodies) {
+  using Memo = neverd::OmittedCalleeMemo;
+  const auto Add = [](Memo &Cache, neverd::va_t Entry) {
+    Memo::Conversion Converted;
+    Converted.Body = std::make_shared<const neverd::MedFunc>();
+    return Cache.keep(*Cache.find(Entry), std::move(Converted)).Body;
+  };
+  Memo Default;
+  Add(Default, 0x1000);
+  ASSERT_GT(Default.bytes(), 0u);
+  Memo Limited(Default.bytes());
+  const auto Active = Add(Limited, 0x1000);
+  Add(Limited, 0x2000);
+  Add(Default, 0x2000);
+  EXPECT_TRUE(Limited.find(0x1000)->Conversions.empty());
+  EXPECT_EQ(Limited.find(0x2000)->Conversions.size(), 1u);
+  EXPECT_EQ(Default.find(0x1000)->Conversions.size(), 1u);
+  EXPECT_EQ(Default.bytes(), 2 * Limited.bytes());
+  EXPECT_NE(Active, nullptr);
+}
+
 TEST(CalleeSignatureMemo, AConversionKeepsTheProbesUsedLast) {
   // A conversion keeps the forwarder probes of its body under the summaries
   // of the last runs, the latest first, and the memo counts them against its

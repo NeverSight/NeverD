@@ -611,6 +611,8 @@ void WorkspaceScreen::syncSession() {
   SideId.clear();
   ProjectId = Client.activeId();
   SessionId = id;
+  DocumentHistory.clear();
+  DocumentHeader.clear();
   Located.reset();
   SaveDraft.stop();
   Follow = true;
@@ -2643,6 +2645,10 @@ Element WorkspaceScreen::render() {
     hint = extra.join("   ");
     if (!EvidenceId.isEmpty()) {
       QStringList keys;
+      const bool document =
+          field(Client.evidence(), "representation").startsWith("script-");
+      if (document && More)
+        keys << "Enter " + MoreLabel;
       if (EvidenceOffsets.size() > 1)
         keys << (width < 64 ? TerminalText::tr("P Prev")
                             : TerminalText::tr("P Previous"))
@@ -2656,9 +2662,11 @@ Element WorkspaceScreen::render() {
       keys << TerminalText::tr("Esc Chat");
       if (!Passage)
         keys << TerminalText::tr("Ctrl-F Find");
-      if (width >= 80)
-        keys << "Enter " + guiText("Main", "Function evidence")
-             << TerminalText::tr("PgUp/PgDn Scroll");
+      if (width >= 80) {
+        if (!document)
+          keys << "Enter " + guiText("Main", "Function evidence");
+        keys << TerminalText::tr("PgUp/PgDn Scroll");
+      }
       hint = keys.join(width < 64 ? "  " : "   ");
     }
     break;

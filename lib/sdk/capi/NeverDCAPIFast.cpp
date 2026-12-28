@@ -11,6 +11,7 @@
 
 #include "FastPrototypes.h"
 #include "FastSessionLoad.h"
+#include "FastTextStream.h"
 #include "FastView.h"
 #include "SessionImpl.h"
 
@@ -163,27 +164,6 @@ bool readWholeFastView(Session &S, FastFunctionsView &View) {
   return true;
 }
 
-/// Gives what is written to it to a caller's writer, in pieces.
-class TextWriterStream final : public llvm::raw_ostream {
-public:
-  TextWriterStream(FastTextWrite Write, void *Context)
-      : Write(Write), Context(Context) {
-    SetBufferSize(kFastTextWriteBytes);
-  }
-  ~TextWriterStream() override { flush(); }
-
-private:
-  void write_impl(const char *Bytes, size_t Size) override {
-    Write(Context, Bytes, Size);
-    Position += Size;
-  }
-  uint64_t current_pos() const override { return Position; }
-
-  FastTextWrite Write;
-  void *Context;
-  uint64_t Position = 0;
-};
-
 const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
   auto *S = toSession(Sess);
   if (!S)
@@ -274,7 +254,7 @@ int neverd::sdk::writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
     if (ReleaseFileBytes && S->Img.Arch != Arch::EVM)
       std::vector<uint8_t>().swap(S->Img.Raw);
     // The route writes once it has read every function.
-    TextWriterStream OS(Write, Context);
+    FastTextStream OS(Write, Context);
     if (llvm::Error Failure = fast::fastDecompile(
             S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr,
             Stated.get())) {

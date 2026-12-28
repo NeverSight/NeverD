@@ -52,7 +52,6 @@ set(NEVERD_SDK_SOURCES
     capi/ComparisonSource.cpp
     capi/NeverDCAPIDiff.cpp
     capi/NeverDCAPILineage.cpp
-    capi/ProgramMain.cpp
     capi/ImageStrings.cpp
     capi/LLVMFunctionView.cpp
     capi/NeverDCAPICallPaths.cpp
@@ -188,6 +187,21 @@ set_property(SOURCE capi/NeverDCAPICSupport.cpp APPEND PROPERTY
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDProjectDatabase.cmake)
 neverd_add_project_database()
+# What a session and the command line's light entry, which has none, both
+# read of an image: its list of functions and what its debug information
+# declares of them.
+add_neverd_component_library(NeverDImageFunctions
+    capi/DebugPrototypes.cpp
+    capi/ImageFunctions.cpp
+    capi/ProgramMain.cpp
+
+    LINK_COMPONENTS
+    DebugInfo
+    Decode
+    Fast
+    IRLow
+    LibC
+    Loader)
 add_library(neverd_shared SHARED ${NEVERD_SDK_SOURCES})
 neverd_stage_notices(neverd_shared nlohmann-json "${CMAKE_SOURCE_DIR}/LICENSES/nlohmann-json/LICENSE.MIT")
 if(BUILD_TESTING)
@@ -209,6 +223,7 @@ target_link_libraries(neverd_shared PRIVATE
     NeverDLibC
     NeverDSupport
     NeverDDebugInfo
+    NeverDImageFunctions
     NeverDPipeline)
 if(NEVERD_ENABLE_WEB_ANALYSIS)
     target_sources(neverd_shared PRIVATE capi/TauriInitializer.cpp)

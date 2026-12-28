@@ -699,7 +699,7 @@ cl::opt<bool> NoDebug(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<bool> NoDwarf(
     "no-dwarf",
@@ -716,7 +716,7 @@ cl::opt<bool> NoDwarf(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<bool> NoPdb(
     "no-pdb",
@@ -733,7 +733,7 @@ cl::opt<bool> NoPdb(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<bool> NoSymtab(
     "no-symtab",
@@ -752,7 +752,7 @@ cl::opt<bool> NoSymtab(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<std::string> LoadLoader(
     "loader", cl::desc(macho_loader::cache_load::kLoaderHelp), cl::init(""),

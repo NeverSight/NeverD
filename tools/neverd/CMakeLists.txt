@@ -54,6 +54,8 @@ add_neverd_tool(neverd
   NeverDSymbolDownload.cpp
   NeverDSignatureFetch.cpp
   NeverDUpdateCLI.cpp
+  NeverDRunText.cpp
+  NeverDSkillHint.cpp
   # The macOS CLI resolves C++ helpers through libneverd, which does not
   # export NeverDSigs internals. Compile the installer into the tool as well.
   ${CMAKE_SOURCE_DIR}/lib/sigs/SignatureInstall.cpp

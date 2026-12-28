@@ -11,11 +11,11 @@ from terminal_workspace import command, CTRL_K, ESC
 F2, F3, F6, CTRL_U = b"\x1bOQ", b"\x1bOR", b"\x1b[17~", b"\x15"
 
 
-def expect_folder(view, folder):
-    # The previous listing already names the child on a different row.
-    # Wait until Enter will select that folder, even during a partial redraw.
-    selected = re.compile(r"› Select folder +· +" + re.escape(folder.name) + r" *$", re.M)
-    view.expect(selected, "Parent folder")
+def expect_current_folder(view, name):
+    # ConPTY can still be repainting the parent, which shows both "Select
+    # folder" and the child's name on separate rows. Accept Enter only once
+    # the selected action names the destination itself.
+    view.expect(re.compile(rf"› +Select folder +· +{re.escape(name)} *$", re.M), "Parent folder")
 
 
 def exercise(tui, cli, root, server):
@@ -67,7 +67,9 @@ def exercise(tui, cli, root, server):
         # Cancelling a request also restores the cursor, even if a listing
         # arrives after the dialog has closed.
         view.write(b"book/abc" + b"\x1b[D" + F3)
-        view.write(ESC)  # A separate key lets ConPTY encode the Escape press and release.
+        # Send a discrete key so ConPTY can distinguish Escape from a VT
+        # prefix. Do not wait for the directory listing before cancelling.
+        view.write(ESC)
         view.expect("book/abc", "F3 Browse")
         view.write(b"X")
         view.expect("book/abXc")
@@ -104,7 +106,7 @@ def exercise(tui, cli, root, server):
         view.write(F6 + b"new folder\rSaved reports\r")
         view.expect("Saved reports", "Y Confirm")
         view.write(b"y")
-        expect_folder(view, output)
+        expect_current_folder(view, output.name)
         assert output.is_dir()
         view.write(b"\r")
         view.expect("Directory for new project", "Saved reports", "F3 Browse")
@@ -117,7 +119,7 @@ def exercise(tui, cli, root, server):
         view.write(report.name.encode() + F3)
         view.expect("Saved reports/", "Select folder")
         view.write(b"saved reports\r")
-        expect_folder(view, output)
+        expect_current_folder(view, output.name)
         view.write(b"\r")
         view.expect("Saved reports", report.name, "Enter Apply")
         assert not any(output.iterdir())
@@ -139,7 +141,7 @@ def exercise(tui, cli, root, server):
         directory = view.expect("Review copies/", "Select folder")
         assert "Saved reports/" not in directory
         view.write(b"review copies\r")
-        expect_folder(view, copies)
+        expect_current_folder(view, copies.name)
         view.write(b"\r")
         view.expect("Review copies", "other.md", "Enter Apply")
         view.write(b"\r")
@@ -156,6 +158,38 @@ def exercise(tui, cli, root, server):
         ws.open()
         assert ws.state["draft"] == "Keep the draft"
         assert not ws.state["activeProject"].get("objects")
+    finally:
+        ws.close()
+    with terminal(tui, root, columns=128) as view:
+        view.expect("Keep the draft")
+        command(view, "objects", "Add multiple files")
+        view.write(b"add multiple files\r")
+        view.expect("One absolute file path per line", "F5 Save")
+        first, second = entries / "a-long.txt", entries / "文件.txt"
+        view.submit(f"{first}\nfile://example.invalid/share/test.txt", chat=False)
+        view.expect("Check the path and file type.", "example.invalid")
+        view.write(CTRL_U)
+        view.submit(f'"{first}"\n{second.as_uri()}\n{first.as_uri()}', chat=False)
+        preview = view.expect("Y Confirm", "Project  ·  Path fixture", "Files  ·  2",
+                              "1.  ", "a-long.txt", "2.  ", "文件.txt")
+        assert preview.count("a-long.txt") == 1
+        view.write(ESC)
+        view.expect("One absolute file path per line", "F5 Save", "a-long.txt")
+        view.write(b"\x1b[15~")
+        view.expect("Y Confirm", "Path fixture", "文件.txt")
+        view.write(b"y")
+        # The imports run independently. Wait until the project is idle and
+        # confirm both rows in the TUI before closing the workspace.
+        view.expect("READY", "Keep the draft", "Its file fingerprint is saved")
+        command(view, "objects", "Add multiple files", first.name, second.name)
+        view.quit()
+    try:
+        ws.open()
+        assert ws.state["activeId"] == current and ws.state["draft"] == "Keep the draft"
+        assert not ws.state.get("draftContext")
+        assert sorted(row["name"] for row in ws.state["activeProject"]["objects"]) == [
+            first.name, second.name
+        ]
     finally:
         ws.close()
     assert len(server.requests) == 2

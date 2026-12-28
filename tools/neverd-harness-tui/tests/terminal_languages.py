@@ -163,6 +163,17 @@ def exercise(tui, cli, root, server):
                         desktop["WorkspaceSettings", "System prompt"])
             view.write(b"\x1b")
             view.expect("Earlier reply.", "Keep this draft", labels["READY"])
+            # The localized batch entry is also searchable from the command
+            # palette. Back out through both levels without editing the chat.
+            batch = labels["Add multiple files…"]
+            view.write(b"\x10" + batch.encode() + b"\r")
+            view.expect(desktop["ProjectSidebar", "Analysis objects"], batch)
+            view.write(b"\x1b[B\r")
+            view.expect(labels["One absolute file path per line"], "F5")
+            view.write(b"\x1b")
+            view.expect(batch)
+            view.write(b"\x1b")
+            view.expect("Earlier reply.", "Keep this draft", labels["READY"])
         assert len(server.requests) == 1
         view.write(b"\x10interface language\r")
         view.expect("Language for this session", "日本語", "العربية")

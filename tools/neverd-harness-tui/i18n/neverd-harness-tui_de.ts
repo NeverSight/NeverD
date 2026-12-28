@@ -829,6 +829,14 @@ F10      Beenden
       <source>Set start</source>
       <translation>Anfang setzen</translation>
     </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>Mehrere Dateien hinzufügen…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>Ein absoluter Dateipfad pro Zeile</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

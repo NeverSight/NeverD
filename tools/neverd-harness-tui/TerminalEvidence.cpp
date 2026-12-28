@@ -6,6 +6,7 @@
 /// \file
 /// Keep saved byte ranges, display options and verified evidence IDs together.
 
+#include "TerminalDocument.h"
 #include "TerminalScreen.h"
 
 #include <QHash>
@@ -71,6 +72,39 @@ StyledText renderSource(const QString &prefix, const QString &source,
   }
   result.append(body);
   return result;
+}
+
+StyledText renderDocumentList(const QString &prefix,
+                              const QList<DocumentRow> &rows, int width) {
+  StyledText text;
+  text.append(plain(prefix, true));
+  if (rows.isEmpty())
+    text.append(guiText("EvidenceView", "No results."), "comment");
+  for (qsizetype i = 0; i < rows.size(); ++i) {
+    if (i)
+      text.append("\n");
+    const auto &row = rows[i];
+    const auto id = QString::number(row.Id);
+    text.append(id, "number");
+    text.append("  " + row.Name);
+    // Wrap between fields so a count stays with its translated label,
+    // including when resizing into the side-by-side evidence pane.
+    int used = columns(id) + 2 + columns(row.Name);
+    for (const auto &item : row.Details) {
+      const int cells = columns(item);
+      if (used + 3 + cells <= width) {
+        text.append(" · ", "comment");
+        used += 3;
+      } else {
+        const int indent = cells + 2 <= width ? 2 : 0;
+        text.append(indent ? "\n  " : "\n");
+        used = indent;
+      }
+      text.append(item, "comment");
+      used += cells;
+    }
+  }
+  return text;
 }
 
 struct Reference {
@@ -329,29 +363,53 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
   const QString opened = field(record, "id");
   const auto start = record.value("offset").toLongLong();
   EvidenceNext = record.value("nextOffset").toLongLong();
+  // Store only IDs from a traversal the user initiated. Returning to a
+  // list reopens the original evidence without asking the worker again.
+  if (opened != EvidenceHistoryId) {
+    if (!PendingParent.isEmpty() && PendingParent == EvidenceHistoryId)
+      DocumentHistory.append(PendingParent);
+    else if (!DocumentHistory.isEmpty() && DocumentHistory.last() == opened)
+      DocumentHistory.removeLast();
+    else
+      DocumentHistory.clear();
+  }
   // The runtime may extend a page past the nominal size to complete UTF-8.
   // Only its returned cursors identify a previous page's start.
-  if (opened != EvidenceHistoryId || start == 0)
+  if (opened != EvidenceHistoryId || start == 0) {
     EvidenceOffsets.clear();
+    DocumentHeader.clear();
+  }
   while (!EvidenceOffsets.isEmpty() && EvidenceOffsets.last() >= start)
     EvidenceOffsets.removeLast();
   EvidenceOffsets.append(start);
   EvidenceHistoryId = opened;
+  const QString page = field(record, "text");
+  const auto document = documentPage(
+      record, Client.activeProject().value("objects").toList(), DocumentHeader);
+  if (document && !document->list() && start == 0 && EvidenceNext >= 0)
+    DocumentHeader = page.left(page.indexOf('\n'));
   QStringList source{field(record, "objectName"), field(record, "address")};
+  if (document)
+    source << document->Title;
   const auto revision = field(record, "revision");
   if (!revision.isEmpty())
     source << TerminalText::tr("Revision %1").arg(revision);
   source.removeAll({});
-  QStringList metadata{source.join("  ·  "), "ID  " + opened,
-                       field(record, "issue")};
+  QStringList metadata{source.join(document ? " · " : "  ·  ")};
+  if (document) {
+    // In a split pane each ID needs to stay with its label. Keep the same
+    // identifiers when quoting a selection from the formatted view.
+    metadata << document->Locations;
+    source << document->Locations;
+  }
+  metadata << "ID  " + opened << field(record, "issue");
   metadata.removeAll({});
-  const QString page = field(record, "text");
   const auto end =
       EvidenceNext >= 0 ? EvidenceNext : start + page.toUtf8().size();
   QString range = page.isEmpty()
                       ? TerminalText::tr("Empty record")
                       : TerminalText::tr("Bytes %1–%2").arg(start + 1).arg(end);
-  if (EvidenceNext < 0)
+  if (EvidenceNext < 0 && (!document || document->Next < 0))
     range = TerminalText::tr("Last page") + " · " + range;
   const auto prefix = metadata.join('\n') + "\n\n";
   const auto listing = sourceListing(record, page);
@@ -371,20 +429,54 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
     }
     return result;
   };
-  details(TerminalText::tr("Evidence") + " · " + range, prefix + page,
-          guiText("Main", "Function evidence"),
+  const auto action = !document          ? guiText("Main", "Function evidence")
+                      : document->list() ? guiText("ProjectSidebar", "Open")
+                                         : guiText("ExecutionView", "Details");
+  details(TerminalText::tr("Evidence") + " · " + range, prefix + page, action,
           [this, raw, bookmark] { evidenceOptions(raw, bookmark()); });
   EvidenceId = opened;
   ReaderAnchor = raw ? position.Raw : position.Formatted;
   // The formatted table has synthetic padding and headings. Its exact
   // stored text can be selected in the raw view.
-  if ((!table || raw) && !page.isEmpty())
+  if ((raw || (!table && (!document || !document->list()))) && !page.isEmpty())
     Passage = PassageSource{source.join(" · "), [this, opened, raw, position] {
                               if (field(Client.evidence(), "id") == opened)
                                 showEvidencePage(raw, position);
                               else
                                 chat();
                             }};
+  if (!DocumentHistory.isEmpty() && EvidenceOffsets.size() == 1)
+    ReaderKeys.push_back(
+        {Event::p, TerminalText::tr("P Prev"),
+         [this, id = DocumentHistory.last()] { readEvidence(id); }});
+  if (document) {
+    if (!raw && document->list()) {
+      ReaderLayout = [prefix, rows = document->Rows](int width) {
+        return renderDocumentList(prefix, rows, width);
+      };
+    } else if (!raw) {
+      auto text = renderSource(prefix, document->Text, document->Syntax);
+      ReaderLayout = [text = std::move(text)](int) { return text; };
+    }
+    // N consumes local bytes first. Only the last saved page can advance
+    // the worker's line cursor. P and R retain their byte-page meanings.
+    if (document->Next >= 0)
+      ReaderKeys.push_back({Event::n, TerminalText::tr("N Next"),
+                            [this, target = document->Target,
+                             view = document->View, offset = document->Next] {
+                              requestDocument(target, view, offset);
+                            }});
+    if (EvidenceOffsets.size() == 1) {
+      const auto mode =
+          raw ? document->Title : guiText("EvidenceView", "Show raw data");
+      ReaderKeys.push_back(
+          {Event::r, "R " + mode, [this, raw, opened, bookmark] {
+             if (field(Client.evidence(), "id") == opened)
+               showEvidencePage(!raw, bookmark());
+           }});
+    }
+    return;
+  }
   if (!table && !listing)
     return;
   const bool assembly = field(record, "representation") == "disasm";
@@ -456,11 +548,18 @@ void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position) {
     if (Client.openEvidence(id, offset))
       showEvidencePage(raw, position);
   };
+  const auto document = documentPage(
+      record, Client.activeProject().value("objects").toList(), DocumentHeader);
+  if (document)
+    documentActions(*document);
   choose(guiText("EvidenceView", "Attach as reference"), [this, id] {
     Client.attachEvidence(id, isSide());
     chat();
   });
-  if (record.value("hasWorkbenchLocation").toBool()) {
+  const bool native = record.value("hasWorkbenchLocation").toBool() &&
+                      !field(record, "representation").startsWith("script-");
+  if (native || (document && !document->list() &&
+                 record.value("hasDocumentLocation").toBool())) {
     auto open = [this, id](int choice) {
       Client.openEvidenceInGui(id, choice);
       const auto options =
@@ -484,6 +583,8 @@ void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position) {
             ? guiText("EvidenceView", "Open references in NeverD")
             : guiText("EvidenceView", "Open in the NeverD workbench");
     choose(label, [open] { open(-1); });
+  }
+  if (native) {
     choose(guiText("EvidenceView", "Propose rename"), [this, id] {
       ask(guiText("EvidenceView", "New function name"), {},
           [this, id](const QString &name) {

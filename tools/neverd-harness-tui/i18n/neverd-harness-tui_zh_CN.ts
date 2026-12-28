@@ -829,6 +829,14 @@ F10      退出
       <source>Set start</source>
       <translation>设为起点</translation>
     </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>批量添加文件…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>每行输入一个文件的绝对路径</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

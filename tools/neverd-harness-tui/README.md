@@ -202,6 +202,13 @@ Review it before sending.
 
 ## Browse a local path
 
+To add a group of analysis objects, open `/objects` and choose **Add multiple
+files…**. Paste one absolute local path or `file:///` URL per line. Quotes
+around a path are optional. Press **F5** to review the project and files,
+then **Y** to add them. **Esc** returns to the list you entered. A directory,
+an unreadable file or a remote path blocks the whole selection before import.
+Adding files preserves the draft and does not start analysis or send a turn.
+
 Choose **Copy · Project folder** in `/project` to review and copy the full
 directory. File locations use paths relative to this directory. In the
 editor, **Ctrl-O → Copy file location** includes both line and column.
@@ -345,6 +352,21 @@ records whose metadata matches the object address and revision. Press **R**
 to check the original text, including the metadata line. An unexpected header,
 partial page or mismatch leaves the source text visible in its original form.
 
+For Lua, Java, Python, Web, Wasm and .NET documents, choose the file in
+`/inspect`. Document menus need a CLI and worker with document support.
+If an older CLI asks for an address, update the CLI and worker together.
+Java and Python also offer **Components**. Press **Enter** in a list to
+filter by name or ID. Press **Enter** again to open the member or function
+by its saved ID. You can also set **Component ID** or **Function ID**
+directly. Clearing a field restores the worker default.
+
+**Source** shows the text or recovered body. On a VM document, use **Enter**
+to switch between source and **Instructions**. **N** finishes the current
+saved record before requesting the next set of lines. **P** returns to the
+previous saved page or list without repeating the read. Press **A** to attach
+the page to your draft. A partial or mismatched record stays readable as raw
+text. Only a verified document location offers a workbench jump.
+
 The **Cross references** view shows the direction, count, addresses and
 locations of a complete table. Use **N** and **P** to jump by groups of 24
 or scroll one row at a time. **Ctrl-F** searches across all groups. Resizing the terminal keeps
@@ -430,6 +452,14 @@ Builds with FriBidi additionally check Arabic display and search.
 Windows ConPTY and the macOS and Linux PTYs share the history, transcript
 search, evidence paging, queue and model catalog tests. The backend suspension
 and raw input mode tests use POSIX signals and termios on macOS and Linux.
+The POSIX inspection test also delivers the CLI reply and the evidence
+notification together, which can happen when a local read finishes quickly.
+
+The full project build with `NEVERD_WORKER_REAL_ENGINE_TESTS=ON` adds
+`NeverDHarness.TerminalScriptDocuments`. It reads a JavaScript file across
+pages, opens a .NET method by its recorded ID, switches views and reopens
+the attached source. Neither input is executed. A mismatched saved header
+must leave the stored text readable with navigation disabled.
 
 The session test restores a temporary project in each terminal. It checks that
 the first question includes the old conversation and **F4** displays the real

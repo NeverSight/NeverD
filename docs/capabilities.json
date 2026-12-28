@@ -226,6 +226,7 @@
           "neverd_session_restrict_function",
           "neverd_session_section_count",
           "neverd_session_segment_count",
+          "neverd_session_set_analysis_cache_limit",
           "neverd_session_set_arm_function_mode",
           "neverd_session_set_debug_info_enabled",
           "neverd_session_set_dwarf_path",
