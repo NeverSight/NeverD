@@ -25,6 +25,19 @@ def check_outgoing(payload, source, expected):
     assert actual == Counter((source, *item) for item in expected), payload
 
 
+def check_indexed_outgoing(client, source, expected):
+    request = {'address': hex(source), 'direction': 'from', 'source': 'index'}
+    indexed = ok(client, 'xrefs', request)
+    assert indexed['source'] == 'index', indexed
+    check_outgoing(indexed, source, expected)
+    for offset, row in enumerate(indexed['items']):
+        page = ok(client, 'xrefs', dict(request, limit=1, offset=offset))
+        last = offset + 1 == len(expected)
+        assert page['items'] == [row] and page['total'] == len(expected), page
+        assert page['complete'] == last, page
+        assert page['next_offset'] == (None if last else offset + 1), page
+
+
 def run(server):
     base = int(BASE, 16)
     text = base + 0x3100
@@ -48,10 +61,13 @@ def run(server):
             assert not prefix['function'] and 'function_address' not in prefix
             assert 'embedded ELF' in prefix['text']
             assert 'text starts at ' in prefix['text']
+            by_text = ok(client, 'xrefs', {'address': hex(text), 'source': 'index'})
+            assert by_text['items'] == rows, by_text
             exact = ok(client, 'xrefs', {'address': hex(text - 1)})['items']
             assert len(exact) == 1 and exact[0]['to'] == prefix['to'], exact
             outgoing = ok(client, 'xrefs', {'address': hex(source), 'direction': 'from'})
             check_outgoing(outgoing, source, [ordinary, prefix_edge])
+            check_indexed_outgoing(client, source, [ordinary, prefix_edge])
             # Lookup of the visible text aliases the prefix; it never invents
             # a second source relocation or changes the true target.
             paged = []
@@ -86,6 +102,7 @@ def run(server):
             assert 'text_prefix_target' not in embedded[0], embedded
             outgoing = ok(client, 'xrefs', {'address': hex(source), 'direction': 'from'})
             check_outgoing(outgoing, source, [ordinary, prefix_edge, exact_edge])
+            check_indexed_outgoing(client, source, [ordinary, prefix_edge, exact_edge])
     print('embedded refs: exact target, text-prefix alias, both directions and pages passed')
 
 

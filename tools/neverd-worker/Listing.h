@@ -84,7 +84,8 @@ public:
   /// `overview`: address classes in equal linear buckets.
   Json overview(const Json &payload);
   /// `xrefs` from the reference index or, for "from", the instruction's lift.
-  Json references(std::uint64_t address, const Json &payload);
+  Json references(std::uint64_t address, const Json &payload,
+                  bool reuseEntryScans = false);
   /// `string_references`: every instruction that refers to a string, directly
   /// or through a pointer slot, as a filtered and sorted table page.
   Json stringReferences(const Json &payload);

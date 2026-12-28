@@ -68,10 +68,18 @@ on the same image can delay other callers. Use `--no-share` for the prior
 private in-process behavior when isolation or parallel execution matters more.
 
 When clients request the same decompilation page concurrently, the engine can run
-the read once and send each client the same successful result. It matches
+the read once and send each client the same successful result. For
+`list_xrefs` with a label and `source="index"`, the host resolves the exact
+address and reads the index in one round trip. Consecutive identical requests
+in the same batch can share that successful page. A different read ends
+this reuse: rendering another function can add virtual references without
+changing the project revision. Neither labels nor pages are cached between
+batches by the transport.
+
+For both kinds of reads the host matches
 the backend operation, payload, response shape and expected revision.
 The frontend applies presentation options such as `exact` to its own result.
-For example, different decompilation pages, source options, representations
+For example, different directions, offsets, labels, source options, representations
 or expected revisions never merge. There is no batching delay or persistent
 reply cache: only requests admitted before the first reply can reuse it.
 Each frontend still handles its own cancellation and assigns its own
@@ -132,15 +140,20 @@ before filtering or sorting by address, name, size or category.
 `list_xrefs` defaults to `source="direct"` and can prepare the owner's CFG.
 For outgoing references at an exact native function entry, a complete
 fall-through instruction with no references can be answered without that
-preparation when the SDK's function reference scan agrees. Embedded data and
-rendered virtual references are still included. An undecoded instruction,
+preparation when the SDK's function reference scan agrees. Read-only file
+engines remember only that negative instruction evidence for the entry in
+the current inventory. Each request still reads embedded data and current
+virtual references and applies its own pagination. An undecoded instruction,
 an interior address or positive instruction evidence follows the usual path.
 For an exact instruction or data address, `source="index"` reads the current
-reference index in either direction without preparing a new CFG. The first
-read may build the index for the image. Results include references already
-recovered by earlier views. An empty indexed page does not rule out computed
-targets or references that require further analysis. Indexed replies identify
-their source and the scope of virtual references.
+reference index in either direction without preparing a new CFG. A label
+resolves to the exact address without first recovering its owner. The first
+read may build the index for the image. A string's printable start can find
+an incoming embedded relocation but does not add a second outgoing edge.
+Results include references already recovered by earlier views. An empty
+indexed page does not rule out computed targets or references that require
+further analysis. Indexed replies identify their source and the scope of
+virtual references.
 
 `read_disassembly` can filter its instruction window by mnemonic and operand
 text, keeping the window's continuation address.
