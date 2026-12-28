@@ -2089,14 +2089,7 @@ void FuncDetector::scanCallTargets(
   };
   std::vector<PieceScan> PieceSteps(PieceJobs.size());
 
-  auto Worker = [&]() {
-    Decoder LocalDec;
-    if (!LocalDec.init(Img))
-      return;
-    if (SweepWithoutDetail) {
-      LocalDec.setDetail(false);
-      LocalDec.setText(false);
-    }
+  const auto Sweep = [&](Decoder &LocalDec) {
     func_detect_detail::AArch64EntryScan LocalA64;
     std::set<va_t> LocalEntries;
     std::vector<std::pair<va_t, va_t>> LocalCodeAddresses;
@@ -2150,10 +2143,26 @@ void FuncDetector::scanCallTargets(
                          LocalCodeAddresses.end());
   };
 
-  // Short symbol and section ranges do not need a new thread. Use the same
-  // private decoder so their targets do not depend on the caller's settings.
+  // The targets do not depend on the settings the caller's decoder has.
+  const auto Worker = [&] {
+    Decoder LocalDec;
+    if (!LocalDec.init(Img))
+      return;
+    if (SweepWithoutDetail) {
+      LocalDec.setDetail(false);
+      LocalDec.setText(false);
+    }
+    Sweep(LocalDec);
+  };
+
+  // Short symbol and section ranges do not need a new thread, nor, where the
+  // caller's decoder has been set as a worker's is, a second decoder: the
+  // tables of its handle take longer to fill than so little code to read.
   if (PieceJobs.empty() && BytesUntilParallel != 0) {
-    Worker();
+    if (SweepWithoutDetail)
+      Sweep(Dec);
+    else
+      Worker();
   } else {
     std::vector<std::thread> Ts;
     Ts.reserve(ThreadsN);
