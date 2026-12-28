@@ -1702,6 +1702,15 @@ private:
   /// outside the code hold: what an indirect jump of it can name.  They are
   /// roots of the function already, entered with its frame.
   std::set<va_t> addressTakenLabels(const BinaryImage &Img) const;
+  /// The state an ARM function's \p Label runs in, where the image does not
+  /// say and the pointers to it do not either: the function's own, unless ARM
+  /// code of another function may stand there.  Nothing for a machine with one
+  /// state, and where it stays unknown.
+  std::optional<InstructionMode> armLabelMode(const BinaryImage &Img,
+                                              va_t Label) const;
+  /// The numbers \p Jump goes to \p Label with: its address, and on ARM the
+  /// state in bit 0 where the jump reads it.
+  std::vector<va_t> valuesNaming(const InsnRecord &Jump, va_t Label) const;
   const detail::AbsoluteRelocationRootIndex &
   absoluteRelocationRootIndex(const BinaryImage &Img);
   bool isOwnedInteriorTarget(const BinaryImage &Img, va_t Target) const;

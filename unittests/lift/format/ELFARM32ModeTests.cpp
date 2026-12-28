@@ -3518,6 +3518,182 @@ unguarded:
   EXPECT_TRUE(Broken.ValueDispatches.empty());
 }
 
+// `goto *table[i]` names its labels by their addresses alone: in Thumb code
+// `mov pc` keeps the state, and `bx` gets the bit from an instruction.
+TEST_F(ELFARM32ModeTest, TheCasesOfAnInterpreterRunInItsState) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  const std::string Source = R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+  ldr r3, .L\name\()_table
+.L\name\()_pc:
+  add r3, pc, r3
+.endm
+.macro next jump
+  ldrb r2, [r0], #1
+  ldr r2, [r3, r2, lsl #2]
+  \jump
+.endm
+.macro cases name, bias, jump
+  next "\jump"
+.L\name\()_add:
+  adds r1, r1, #1
+  next "\jump"
+.L\name\()_double:
+  lsls r1, r1, #1
+  next "\jump"
+.L\name\()_stop:
+  mov r0, r1
+  bx lr
+.p2align 2
+.L\name\()_table:
+  .word \name\()_labels-(.L\name\()_pc+\bias)
+.size \name, .-\name
+.pushsection .data.rel.ro,"aw",%progbits
+\name\()_labels:
+  .word .L\name\()_add
+  .word .L\name\()_double
+  .word .L\name\()_stop
+.popsection
+.endm
+.thumb
+routine keeps
+cases keeps, 4, "mov pc, r2"
+routine exchanges
+cases exchanges, 4, "orr r2, r2, #1; bx r2"
+.arm
+routine arms
+cases arms, 8, "bx r2"
+)";
+  struct Routine {
+    std::string Name;
+    InstructionMode Mode;
+    /// What the jump adds to the address of a label.
+    va_t Bit;
+  };
+  const Routine Routines[] = {{"keeps", InstructionMode::Thumb, 0},
+                              {"exchanges", InstructionMode::Thumb, 1},
+                              {"arms", InstructionMode::ARM, 0}};
+  for (const bool StripSections : {false, true}) {
+    SCOPED_TRACE(StripSections ? "without sections" : "with sections");
+    auto Image =
+        loadStrippedSharedAssembly("interpreter", Source, StripSections);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    const std::vector<va_t> Slots(Image->CodePtrRelocSlots.begin(),
+                                  Image->CodePtrRelocSlots.end());
+    ASSERT_EQ(Slots.size(), 9u);
+    std::vector<std::string> Texts;
+    for (const bool LLVM : {false, true}) {
+      std::vector<std::string> Arguments = {"decompile", "--language=c"};
+      if (LLVM)
+        Arguments.push_back("--llvm");
+      const auto Output = tmpFile(LLVM ? "llvm.c" : "high.c");
+      Arguments.insert(Arguments.end(), {tmpFile("interpreter.so").string(),
+                                         "-o", Output.string()});
+      const auto Result = exec(ndBin(), Arguments);
+      ASSERT_TRUE(Result.ok()) << Result.err;
+      std::ifstream Input(Output);
+      Texts.emplace_back(std::istreambuf_iterator<char>(Input),
+                         std::istreambuf_iterator<char>());
+      // One for each jump, and none is taken for a call.
+      EXPECT_EQ(llvm::StringRef(Texts.back()).count("switch ("), 9u)
+          << Texts.back();
+    }
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    for (size_t R = 0; R != std::size(Routines); ++R) {
+      const Routine &Tested = Routines[R];
+      SCOPED_TRACE(Tested.Name);
+      const Symbol *Named = Image->findSymbol(Tested.Name);
+      ASSERT_NE(Named, nullptr);
+      const LowFunc Low =
+          CFGBuilder().build(*Image, Dec, clearThumbBit(Named->Addr));
+      std::vector<va_t> Labels;
+      std::vector<int64_t> Values;
+      for (size_t Slot = 3 * R; Slot != 3 * R + 3; ++Slot) {
+        const uint8_t *Word = Image->readVA(Slots[Slot], sizeof(uint32_t));
+        ASSERT_NE(Word, nullptr);
+        Labels.push_back(readLE<uint32_t>(Word));
+        Values.push_back(static_cast<int64_t>(Labels.back() | Tested.Bit));
+        EXPECT_EQ(Labels.back() % 2, 0u);
+        EXPECT_EQ(llvm::StringRef(Texts[0]).count(
+                      "case 0x" + llvm::utohexstr(Values.back()) + ":"),
+                  3u);
+        EXPECT_EQ(llvm::StringRef(Texts[1]).count(
+                      "case " + llvm::utostr(Values.back()) + "ULL:"),
+                  3u);
+      }
+      EXPECT_EQ(Low.ValueDispatches.size(), 3u);
+      for (const JumpTable &Dispatch : Low.ValueDispatches) {
+        EXPECT_EQ(Dispatch.Targets, Labels);
+        EXPECT_EQ(Dispatch.CaseLabels, Values);
+      }
+      for (const LowBlock &Block : Low.Blocks) {
+        for (const LowInstructionBoundary &Boundary :
+             Block.InstructionBoundaries)
+          EXPECT_EQ(Boundary.Mode, Tested.Mode);
+        for (const LowOp &Op : Block.Ops)
+          EXPECT_NE(Op.Opcode, NdOp::INDIR_CALL);
+      }
+    }
+  }
+}
+
+// The table of a routine's callees may name ARM code right behind Thumb code.
+// Read as Thumb code it would be the routine's own.
+TEST_F(ELFARM32ModeTest, AnEvenPointerBehindThumbCodeMayNameARMCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("callees", R"(
+.syntax unified
+.text
+.thumb
+.p2align 2
+.globl asks
+.type asks,%function
+.thumb_func
+asks:
+  ldr r3, .Ltable
+.Lpc:
+  add r3, pc
+  ldr.w r3, [r3, r0, lsl #2]
+  bx r3
+.p2align 2
+.Ltable:
+  .word callees-(.Lpc+4)
+.arm
+first:
+  mov r0, #1
+  bx lr
+second:
+  mov r0, #2
+  bx lr
+.section .data.rel.ro,"aw",%progbits
+.p2align 2
+callees:
+  .word first
+  .word second
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const Symbol *Asks = Image->findSymbol("asks");
+  ASSERT_NE(Asks, nullptr);
+  const va_t Entry = clearThumbBit(Asks->Addr);
+  ASSERT_EQ(Image->CodePtrRelocSlots.size(), 2u);
+  // Nobody lists the two as functions here.
+  const LowFunc Low = CFGBuilder().build(*Image, Dec, Entry);
+  EXPECT_TRUE(Low.ValueDispatches.empty());
+  for (const LowBlock &Block : Low.Blocks)
+    EXPECT_LT(Block.StartAddr, Entry + 16);
+}
+
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverADirectThumbCallee) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";

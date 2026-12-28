@@ -387,7 +387,7 @@ void CFGBuilder::exploreAddressTakenRoots(const BinaryImage &Img,
         DurableCFGRoots.insert(Target);
       }
       if (!ExploredAddrs.count(Target))
-        explore(Img, Dec, Target);
+        explore(Img, Dec, Target, armLabelMode(Img, Target));
       Added = true;
     }
     if (!Added)
@@ -1523,9 +1523,13 @@ void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
   // exact field names, or the one a frame copy the jump reads was made from.
   std::vector<std::vector<bool>> Allowed(
       Jumps.size(), std::vector<bool>(Labels.size(), false));
-  for (size_t J = 0; J < UnprovedJumps; ++J)
+  // A jump that keeps the state of the code goes to code in that state only.
+  for (size_t J = 0; J < UnprovedJumps; ++J) {
+    const InsnRecord &Rec = Insns.at(Jumps[J]);
     for (size_t L = 0; L < RootLabels; ++L)
-      Allowed[J][L] = true;
+      Allowed[J][L] = Rec.TargetMode != LowInstructionTargetMode::Preserve ||
+                      Insns.at(Labels[L]).Mode == Rec.Mode;
+  }
   for (size_t J = UnprovedJumps; J < Jumps.size(); ++J)
     for (va_t Target : Insns.at(Jumps[J]).JumpTableTargets)
       Allowed[J][LabelIndex.at(Target)] = true;

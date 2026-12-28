@@ -15364,6 +15364,14 @@ data holds (`addressTakenLabels`). A word that names a function, or that a
 relocation makes a pointer, is no distance: a function that only jumps through
 a table of functions still makes tail calls.
 
+The words of such a table do not say which state ARM code runs in: `&&label`
+has bit 0 clear in Thumb code too, and the jump keeps the state it is in. The
+label is read in the state of its function (`armLabelMode`), unless the code
+there reads as ARM code and no other word of the table is one of Thumb code. A
+dispatch by value has a case for the number that the jump uses
+(`valuesNaming`), which is the address with bit 0 set where `bx` reads the
+state from it.
+
 The CLI parses commands once in `tools/neverd`. Session-based commands
 create a `neverd_session_t` and call the public API in
 `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in `lib/sdk/SessionImpl.h`;

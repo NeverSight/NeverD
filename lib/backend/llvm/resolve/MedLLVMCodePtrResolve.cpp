@@ -1165,7 +1165,8 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
       // same exact symbol/addend identity as an immutable direct GOT load.
       FieldVal = resolveDataSymbolAddress(Binding->second);
     } else if (K.Kind == PtrSlotKind::Code &&
-               ModuleValueDispatchLabels.count(K.TargetVA)) {
+               ModuleValueDispatchLabels.count(
+                   normalizeCodeAddress(K.TargetVA, Img->Arch, Img->Mode))) {
       // A label a value dispatch reaches: the slot keeps the address the
       // label had in the image, which is the number that dispatch compares.
       FieldVal = llvm::ConstantInt::get(PtrIntTy, K.TargetVA);

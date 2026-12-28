@@ -470,6 +470,25 @@ TEST(IndirectJumpScope, ACaseOfAnInterpreterFindsTheTableInItsRegister) {
   }
 }
 
+// `mov pc, rN` keeps the state, so the table of a Thumb function holds the
+// addresses alone. They are no addresses of ARM code.
+TEST(IndirectJumpScope, TheTableOfAThumbInterpreterHoldsEvenAddresses) {
+  // movw r3,#0x1004; movt r3,#0; add r3,pc; ldrb r2,[r0];
+  // ldr.w r2,[r3,r2,lsl #2]; mov pc,r2; one: adds r1,#1; adds r0,#1;
+  // ldrb r2,[r0]; ldr.w r2,[r3,r2,lsl #2]; mov pc,r2; two: mov r0,r1; bx lr
+  BinaryImage Image = interpreter(
+      {"Thumb",
+       Arch::ARM,
+       {0x41, 0xf2, 0x04, 0x03, 0xc0, 0xf2, 0x00, 0x03, 0x7b, 0x44, 0x02, 0x78,
+        0x53, 0xf8, 0x22, 0x20, 0x97, 0x46, 0x01, 0x31, 0x01, 0x30, 0x02, 0x78,
+        0x53, 0xf8, 0x22, 0x20, 0x97, 0x46, 0x08, 0x46, 0x70, 0x47}},
+      {Entry + 18, Entry + 30});
+  Image.Mode = InstructionMode::Thumb;
+  const IndirectTransfers Found = transfersOf(Image);
+  EXPECT_EQ(Found.Jumps, (std::set<va_t>{Entry + 16, Entry + 28}));
+  EXPECT_EQ(Found.Calls, std::set<va_t>());
+}
+
 // The address of a table and a pointer in it have no sum that means anything.
 // Nothing but the code's end stands behind the last function to rule it out.
 TEST(IndirectJumpScope, ATableOfFunctionsIsNoTableOfDistances) {

@@ -817,10 +817,20 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
                Op.Inputs[0].Size});
       if (JT.SelectorUseRefs.size() != 1)
         continue;
-      for (va_t Target : JT.Targets)
-        JT.CaseLabels.push_back(static_cast<int64_t>(Target));
-      (JT.ValueDispatch ? Func.ValueDispatches : Func.JumpTables)
-          .push_back(std::move(JT));
+      if (!JT.ValueDispatch) {
+        for (va_t Target : JT.Targets)
+          JT.CaseLabels.push_back(static_cast<int64_t>(Target));
+        Func.JumpTables.push_back(std::move(JT));
+        continue;
+      }
+      std::vector<va_t> Labels;
+      Labels.swap(JT.Targets);
+      for (va_t Label : Labels)
+        for (va_t Value : valuesNaming(Rec, Label)) {
+          JT.Targets.push_back(Label);
+          JT.CaseLabels.push_back(static_cast<int64_t>(Value));
+        }
+      Func.ValueDispatches.push_back(std::move(JT));
       continue;
     }
 
