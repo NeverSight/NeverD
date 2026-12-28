@@ -321,6 +321,13 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   QVERIFY(dialog.findChild<QLabel *>("updateStatus")
               ->text()
               .contains(QStringLiteral("neverd.deb")));
+
+  // Styles can give the primary and ordinary buttons opposite height parity.
+  const int even = (qMax(primary->height(), later->height()) + 1) & ~1;
+  later->setMinimumHeight(even);
+  primary->setMinimumHeight(even + 1);
+  QCoreApplication::processEvents();
+  QCOMPARE(primary->geometry().center().y(), later->geometry().center().y());
 }
 
 void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {

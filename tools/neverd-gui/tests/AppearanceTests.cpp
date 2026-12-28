@@ -2877,6 +2877,10 @@ private slots:
     const auto previous = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
     theme.setMode(Theme::Mode(mode));
+    // A row icon is not a filter hit, even at high contrast.
+    for (auto role : {"RowIconList", "RowIconSearch", "RowIconNavigation"})
+      QVERIFY(!withinTolerance(theme.chrome(role), theme.chrome("FilterMatch"),
+                               12));
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
     const QString full =

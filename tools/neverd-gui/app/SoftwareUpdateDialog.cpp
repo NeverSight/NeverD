@@ -38,6 +38,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSizePolicy>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QUrl>
@@ -139,10 +140,14 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   // Let supplementary commands wrap first. Keep the final choice together
   // and aligned to the reading edge even when it needs a separate row.
   auto *choice = new QHBoxLayout;
-  choice->addWidget(later_);
-  choice->addWidget(retry_);
-  choice->addWidget(cancel_);
-  choice->addWidget(primary_);
+  // Share the tallest button's height. Centring fixed odd and even heights
+  // independently can put their integer centres on different pixels.
+  for (auto *button : {later_, retry_, cancel_, primary_}) {
+    auto policy = button->sizePolicy();
+    policy.setVerticalPolicy(QSizePolicy::Minimum);
+    button->setSizePolicy(policy);
+    choice->addWidget(button);
+  }
   buttons->addLayout(choice);
   buttons->setAlignment(choice, Qt::AlignTrailing);
   // Keep the status and version together when retrying in a window
