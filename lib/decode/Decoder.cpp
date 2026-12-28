@@ -822,7 +822,7 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
   } else if (AArch64) {
     liftAArch64ToLow(Insn, Ops, ScalarRelocs);
   } else if (ARM) {
-    liftARMToLow(Insn, Ops, ScalarRelocs);
+    liftARMToLow(Insn, Ops, Relocs, ScalarRelocs);
   } else if (MIPS) {
     MIPS->lift(*Insn.Raw, Ops, Insn.MIPSForbiddenFollower);
   } else if (isRISCV(TargetArch) && Insn.Raw) {

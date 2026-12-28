@@ -55,15 +55,23 @@ bool Decoder::initARMImageMode(const BinaryImage &Img) {
 
 void Decoder::liftARMToLow(
     const DecodedInsn &Insn, std::vector<LowOp> &Ops,
+    llvm::ArrayRef<RelocatedAddressOperand> Relocs,
     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs) {
-  bool Unrelocated = false;
-  if (Insn.Raw)
+  bool MovesNumbers = false;
+  std::optional<NdVar> HighHalf;
+  if (Insn.Raw) {
     for (const RelocatedScalarOperand &Scalar : ScalarRelocs)
-      Unrelocated |=
-          Scalar.Semantics ==
-              RelocatedScalarOperand::Kind::ARMELFUnrelocatedInstruction &&
+      MovesNumbers |=
+          Scalar.Semantics == RelocatedScalarOperand::Kind::ARMMovesNumbers &&
           Scalar.FieldVA == Insn.Raw->address && Scalar.Width == Insn.Raw->size;
-  ARM->lift(Insn.Raw, Ops, Unrelocated);
+    for (const RelocatedAddressOperand &Half : Relocs)
+      if (Half.Provenance == ConstantAddressProvenance::AddressFragment &&
+          Half.FieldVA == Insn.Raw->address && Half.Width == 2) {
+        HighHalf = NdVar::addressFragment(Half.EncodedValue << 16, 4);
+        HighHalf->AddressOwnerVA = Half.TargetOwnerVA;
+      }
+  }
+  ARM->lift(Insn.Raw, Ops, MovesNumbers, HighHalf);
 }
 
 LowInstructionTargetMode

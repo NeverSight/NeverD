@@ -871,9 +871,7 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
                 static_cast<uint32_t>(*PageDelta >> 14) & 0x7ffffu;
             Insn = (Insn & 0x9f00001fu) | (ImmLo << 29) | (ImmHi << 5);
             std::memcpy(ApplySeg->Data.data() + RAddr, &Insn, 4);
-            if (Img.hasExecutableCodeOwnerAt(P) &&
-                Img.relocatedTargetBelongsToOwner(*Target, SymOwnerVA))
-              Img.InstructionPageAddressFragments[P] = {*Target, SymOwnerVA};
+            recordUpperAddressPart(Img, P, *Target, SymOwnerVA);
           } else if (RType == IMAGE_REL_ARM64_PAGEOFFSET_12A ||
                      RType == IMAGE_REL_ARM64_PAGEOFFSET_12L) {
             if (RAddr + 4 > ApplySeg->Data.size())
@@ -1073,6 +1071,7 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             std::memcpy(ApplySeg->Data.data() + RAddr + 4, &MovTHi, 2);
             std::memcpy(ApplySeg->Data.data() + RAddr + 6, &MovTLo, 2);
             RecordMaterializedTarget(*Target, SymOwnerVA, true);
+            recordUpperAddressPart(Img, P + 4, *Target, SymOwnerVA);
           } else if (RType == IMAGE_REL_ARM_MOV32A) {
             if (RAddr + 8 > ApplySeg->Data.size())
               continue;
@@ -1100,6 +1099,7 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             std::memcpy(ApplySeg->Data.data() + RAddr, &MovW, 4);
             std::memcpy(ApplySeg->Data.data() + RAddr + 4, &MovT, 4);
             RecordMaterializedTarget(*Target, SymOwnerVA, true);
+            recordUpperAddressPart(Img, P + 4, *Target, SymOwnerVA);
           }
         }
       }

@@ -155,12 +155,13 @@ ARMLifter::ARMLifter(Arch A, InstructionMode M)
 // ===----------------------------------------------------------------------===//
 
 void ARMLifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
-                     bool UnrelocatedObjectInstruction) {
+                     bool OnlyNumbers, std::optional<NdVar> HighHalf) {
   auto *Detail = Insn->detail;
   if (!Detail)
     return;
-  const llvm::SaveAndRestore<bool> Numbers(MovesNumbers,
-                                           UnrelocatedObjectInstruction);
+  const llvm::SaveAndRestore<bool> Numbers(MovesNumbers, OnlyNumbers);
+  const llvm::SaveAndRestore<std::optional<NdVar>> Half(MovedHighHalf,
+                                                        HighHalf);
 
   auto &ARM = Detail->arm;
   LiftState S(Insn->address, static_cast<uint16_t>(Insn->size), Ops);

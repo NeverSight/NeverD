@@ -4598,6 +4598,106 @@ thumb_call_arm:
   }
 }
 
+TEST_F(ELFARM32ModeTest, AnAddressMovedInTwoHalvesNamesWhatStandsThere) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM address halves require cross-target clang";
+  auto Image = loadAssembly(R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+.endm
+.macro routines state
+routine \state\()_greet
+  push {r4, lr}
+  movw r0, #:lower16:.Lgreeting
+  movt r0, #:upper16:.Lgreeting
+  bl say
+  adds r0, r0, #1
+  pop {r4, pc}
+routine \state\()_count
+  movw r2, #:lower16:calls
+  movw r1, #:lower16:total
+  movt r2, #:upper16:calls
+  movt r1, #:upper16:total
+  ldr r3, [r2]
+  adds r3, r3, #1
+  str r3, [r2]
+  ldr r1, [r1]
+  adds r0, r0, r1
+  bx lr
+routine \state\()_each
+  push {r4, lr}
+  mov r1, r0
+  movw r0, #:lower16:thumb_count
+  movt r0, #:upper16:thumb_count
+  bl apply
+  adds r0, r0, #1
+  pop {r4, pc}
+routine \state\()_number
+  movw r0, #0x5678
+  movt r0, #0x1234
+  bx lr
+.endm
+.arm
+routines arm
+.thumb
+routines thumb
+.section .rodata.str1.1,"aMS",%progbits,1
+.Lgreeting:
+  .asciz "hello there"
+.bss
+.p2align 2
+.globl calls
+calls:
+  .skip 4
+.globl total
+total:
+  .skip 4
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto Object = tmpFile("mode.o").string();
+  const auto textOf = [&](std::vector<std::string> Arguments,
+                          const std::string &Name) {
+    const auto Output = tmpFile(Name);
+    Arguments.insert(Arguments.end(), {Object, "-o", Output.string()});
+    const auto Result = exec(ndBin(), Arguments);
+    EXPECT_TRUE(Result.ok()) << Result.err;
+    std::ifstream Input(Output);
+    return std::string(std::istreambuf_iterator<char>(Input), {});
+  };
+  struct Route {
+    std::string Name;
+    std::vector<std::string> Arguments;
+    llvm::StringRef Greets;
+    llvm::StringRef Applies;
+  };
+  for (const Route &R :
+       std::vector<Route>{{"high.c",
+                           {"decompile", "--language=c"},
+                           "say(\"hello there\")",
+                           "apply(thumb_count, "},
+                          {"llvm.c",
+                           {"decompile", "--language=c", "--llvm"},
+                           "say((uint32_t)(void*)Lgreeting)",
+                           "apply((uint32_t)(void*)thumb_count, "},
+                          {"fast.txt",
+                           {"fast-decompile"},
+                           "say(\"hello there\")",
+                           "apply(&thumb_count, "}}) {
+    SCOPED_TRACE(R.Name);
+    const std::string Written = textOf(R.Arguments, R.Name);
+    const llvm::StringRef Text = Written;
+    // Once in ARM and once in Thumb code.
+    EXPECT_EQ(Text.count(R.Greets), 2u) << Written;
+    EXPECT_EQ(Text.count(R.Applies), 2u) << Written;
+    EXPECT_EQ(Text.count("return 0x12345678;"), 2u) << Written;
+  }
+}
+
 TEST_F(ELFARM32ModeTest, RecoversForwardedArgumentsAcrossModeChains) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM interworking fixture requires cross-target clang";

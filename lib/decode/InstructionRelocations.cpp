@@ -25,7 +25,8 @@ InstructionRelocationCursor::InstructionRelocationCursor(
     : Img(Image),
       Data{Img.DataAddressRelocOperands, Img.DataAddressRelocOperands.begin()},
       Code{Img.CodeAddressRelocOperands, Img.CodeAddressRelocOperands.begin()},
-      HoldsHalves((Img.Arch == Arch::PPC32 || Img.Arch == Arch::PPC32LE) &&
+      HoldsHalves((Img.Arch == Arch::PPC32 || Img.Arch == Arch::PPC32LE ||
+                   Img.Arch == Arch::ARM) &&
                   !Img.InstructionPageAddressFragments.empty()) {}
 
 bool InstructionRelocationCursor::hasAnyAddressField() const {

@@ -194,6 +194,8 @@ struct LoadedCallSlotProof {
 /// constant bits it sets over the rest, when Ops[\p Index] of \p Block ends
 /// it as `r = (r & mask) | bits`: ARM's movt, whose `lo = r & 0xffff` and
 /// `hi = imm16 << 16` it ORs, writes the high half of an address movw set.
+/// Where a relocation names that address, the half is one constant, which
+/// the instruction adds: without a bit in common the sum is the same.
 struct MergedRegisterBits {
   NdVar Register;
   uint64_t KeptMask = 0;
@@ -204,47 +206,52 @@ inline std::optional<MergedRegisterBits>
 mergedRegisterBits(const LowBlock &Block, size_t Index) {
   if (Index >= Block.Ops.size())
     return std::nullopt;
-  const LowOp &Or = Block.Ops[Index];
-  if (Or.Opcode != NdOp::INT_OR || Or.NumInputs != 2 || !Or.Output.isReg() ||
-      !Or.Output.Size || Or.Output.Size > 8 || !Or.Inputs[0].isTemp() ||
-      !Or.Inputs[1].isTemp() || Or.Inputs[0].Offset == Or.Inputs[1].Offset)
+  const LowOp &Join = Block.Ops[Index];
+  if ((Join.Opcode != NdOp::INT_OR && Join.Opcode != NdOp::INT_ADD) ||
+      Join.NumInputs != 2 || !Join.Output.isReg() || !Join.Output.Size ||
+      Join.Output.Size > 8)
     return std::nullopt;
-  // The last write of each temporary before the OR, in its instruction.
-  const LowOp *Defs[2] = {nullptr, nullptr};
-  for (size_t J = Index; J-- > 0 && Block.Ops[J].Addr == Or.Addr;)
-    for (unsigned I = 0; I < 2; ++I)
-      if (!Defs[I] && Block.Ops[J].Output.isTemp() &&
-          Block.Ops[J].Output.Offset == Or.Inputs[I].Offset &&
-          Block.Ops[J].Output.Size == Or.Inputs[I].Size)
-        Defs[I] = &Block.Ops[J];
-  if (!Defs[0] || !Defs[1])
+  // The last write of a temporary before the join, in its instruction.
+  const auto writeOf = [&](const NdVar &Var) -> const LowOp * {
+    if (Var.isTemp())
+      for (size_t J = Index; J-- > 0 && Block.Ops[J].Addr == Join.Addr;)
+        if (const NdVar &Out = Block.Ops[J].Output;
+            Out.isTemp() && Out.Offset == Var.Offset && Out.Size == Var.Size)
+          return &Block.Ops[J];
+    return nullptr;
+  };
+  // The bits a side of the join sets: a constant, or one shifted into place.
+  const auto bitsOf = [&](const NdVar &Var) -> std::optional<uint64_t> {
+    if (Var.isConst())
+      return Var.Offset;
+    const LowOp *Set = writeOf(Var);
+    if (!Set || !Set->NumInputs || !Set->Inputs[0].isConst())
+      return std::nullopt;
+    if (Set->Opcode == NdOp::COPY && Set->NumInputs == 1)
+      return Set->Inputs[0].Offset;
+    if (Set->Opcode == NdOp::INT_LEFT && Set->NumInputs == 2 &&
+        Set->Inputs[1].isConst() &&
+        Set->Inputs[1].Offset < 8 * Join.Output.Size)
+      return Set->Inputs[0].Offset << Set->Inputs[1].Offset;
     return std::nullopt;
-  const uint64_t Width = Or.Output.Size == 8
+  };
+  const uint64_t Width = Join.Output.Size == 8
                              ? ~uint64_t{0}
-                             : (uint64_t{1} << (8 * Or.Output.Size)) - 1;
+                             : (uint64_t{1} << (8 * Join.Output.Size)) - 1;
   for (unsigned I = 0; I < 2; ++I) {
-    const LowOp &And = *Defs[I];
-    const LowOp &Set = *Defs[1 - I];
-    if (And.Opcode != NdOp::INT_AND || And.NumInputs != 2 ||
-        !And.Inputs[0].isReg() || And.Inputs[0].Offset != Or.Output.Offset ||
-        And.Inputs[0].Size != Or.Output.Size || !And.Inputs[1].isConst())
+    const LowOp *And = writeOf(Join.Inputs[I]);
+    if (!And || And->Opcode != NdOp::INT_AND || And->NumInputs != 2 ||
+        !And->Inputs[0].isReg() ||
+        And->Inputs[0].Offset != Join.Output.Offset ||
+        And->Inputs[0].Size != Join.Output.Size || !And->Inputs[1].isConst())
       continue;
-    std::optional<uint64_t> Bits;
-    if (Set.Opcode == NdOp::COPY && Set.NumInputs == 1 &&
-        Set.Inputs[0].isConst())
-      Bits = Set.Inputs[0].Offset;
-    else if (Set.Opcode == NdOp::INT_LEFT && Set.NumInputs == 2 &&
-             Set.Inputs[0].isConst() && Set.Inputs[1].isConst() &&
-             Set.Inputs[1].Offset < 8 * Or.Output.Size)
-      Bits = Set.Inputs[0].Offset << Set.Inputs[1].Offset;
-    if (!Bits)
-      continue;
-    const uint64_t KeptMask = And.Inputs[1].Offset & Width;
-    // A bit both kept and set ORs into the kept value: two halves do not
+    const std::optional<uint64_t> Bits = bitsOf(Join.Inputs[1 - I]);
+    const uint64_t KeptMask = And->Inputs[1].Offset & Width;
+    // A bit both kept and set changes the kept value: two halves do not
     // merge so.
-    if (*Bits & Width & KeptMask)
+    if (!Bits || (*Bits & Width & KeptMask))
       continue;
-    return MergedRegisterBits{Or.Output, KeptMask, *Bits & Width};
+    return MergedRegisterBits{Join.Output, KeptMask, *Bits & Width};
   }
   return std::nullopt;
 }

@@ -505,13 +505,6 @@ void recordARMAddressMaterialization(BinaryImage &Img, va_t Place,
     Img.RelCodeTableAnchors.insert(TargetVA);
 }
 
-void recordARMPageFragment(BinaryImage &Img, va_t Place, va_t TargetVA,
-                           va_t OwnerVA) {
-  if (Img.hasExecutableCodeOwnerAt(Place) && OwnerVA != InvalidVA &&
-      Img.relocatedTargetBelongsToOwner(TargetVA, OwnerVA))
-    Img.InstructionPageAddressFragments[Place] = {TargetVA, OwnerVA};
-}
-
 void synchronizeObjectSectionData(BinaryImage &Img) {
   for (Section &Sec : Img.Sections) {
     for (const Segment &Seg : Img.Segments) {
@@ -823,7 +816,7 @@ llvm::Error applyObjectRelocations(const llvm::object::MachOObjectFile &Obj,
             if (!Target)
               return relocationError("ARM64 page target overflows", SecAddr,
                                      RAddr);
-            recordARMPageFragment(Img, P, *Target, SymOwnerVA);
+            recordUpperAddressPart(Img, P, *Target, SymOwnerVA);
           }
           if (RType == ARM64_RELOC_PAGEOFF12 &&
               isARM64AddImmediate(Instruction)) {
@@ -1186,8 +1179,11 @@ llvm::Error applyObjectRelocations(const llvm::object::MachOObjectFile &Obj,
           std::memcpy(ApplySeg->Data.data() + SegOff, &Instruction, 4);
           // A difference is not an address. Its later PC/base addition owns
           // reconstruction; never label this immediate as the target pointer.
-          if (!SectionDifference)
+          if (!SectionDifference) {
             recordARMAddressMaterialization(Img, P, *Target, SymOwnerVA);
+            if (IsHigh)
+              recordUpperAddressPart(Img, P, *Target, SymOwnerVA);
+          }
           ++I;
         } else {
           return relocationError("unsupported ARM relocation", SecAddr, RAddr);

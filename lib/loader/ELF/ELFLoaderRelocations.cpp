@@ -1132,10 +1132,7 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
           std::memcpy(&Insn, ApplySeg->Data.data() + RAddr, 4);
           Insn = (Insn & 0x9F00001Fu) | (ImmLo << 29) | (ImmHi << 5);
           std::memcpy(ApplySeg->Data.data() + RAddr, &Insn, 4);
-          const va_t PageTarget = S + RAddend;
-          if (Img.hasExecutableCodeOwnerAt(P) &&
-              Img.relocatedTargetBelongsToOwner(PageTarget, SymOwnerVA))
-            Img.InstructionPageAddressFragments[P] = {PageTarget, SymOwnerVA};
+          recordUpperAddressPart(Img, P, S + RAddend, SymOwnerVA);
         } else if (RType == R_AARCH64_ADD_ABS_LO12_NC ||
                    RType == R_AARCH64_LDST64_ABS_LO12_NC ||
                    RType == R_AARCH64_LDST128_ABS_LO12_NC ||
@@ -1387,6 +1384,8 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
                  ((static_cast<uint32_t>(Result) & 0xf000u) << 4) |
                  (static_cast<uint32_t>(Result) & 0x0fffu);
           Put32(Insn);
+          if (RType == R_ARM_MOVT_ABS)
+            recordUpperAddressPart(Img, P, Target, SymOwnerVA);
           RecordCodeRef(Target);
           RecordDataTarget(Target);
           RecordWritableDataTarget(Target);
@@ -1424,6 +1423,8 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
               (Lo & ~0x70ffu) | ((Result << 4) & 0x7000u) | (Result & 0x00ffu));
           std::memcpy(ApplySeg->Data.data() + RAddr, &Hi, 2);
           std::memcpy(ApplySeg->Data.data() + RAddr + 2, &Lo, 2);
+          if (RType == R_ARM_THM_MOVT_ABS)
+            recordUpperAddressPart(Img, P, Target, SymOwnerVA);
           RecordCodeRef(Target);
           RecordDataTarget(Target);
           RecordWritableDataTarget(Target);

@@ -16,6 +16,7 @@
 #include "neverd/lift/ARM/ARMRegs.h"
 
 #include <capstone/capstone.h>
+#include <optional>
 #include <vector>
 
 namespace neverd {
@@ -25,14 +26,18 @@ public:
   explicit ARMLifter(Arch TargetArch,
                      InstructionMode SourceMode = InstructionMode::Default);
 
-  /// Lift \p Insn.  \p UnrelocatedObjectInstruction says no relocation of an
-  /// unlinked object writes it, so the immediates it moves are numbers.
+  /// Lift \p Insn.  \p OnlyNumbers says that the immediates it moves are
+  /// numbers (RelocatedScalarOperand::Kind::ARMMovesNumbers).  \p HighHalf is
+  /// what a MOVT adds, where a relocation says that this is the high half of
+  /// an address.
   void lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
-            bool UnrelocatedObjectInstruction = false);
+            bool OnlyNumbers = false,
+            std::optional<NdVar> HighHalf = std::nullopt);
 
-  /// Whether the instruction being lifted moves only numbers: an unlinked
-  /// object's instruction that no relocation writes.
+  /// Whether the instruction being lifted moves only numbers.
   bool movesNumbers() const { return MovesNumbers; }
+  /// The high half of an address that the instruction being lifted adds.
+  const std::optional<NdVar> &movedHighHalf() const { return MovedHighHalf; }
 
   void setStrict(bool S) { Strict = S; }
   bool isStrict() const { return Strict; }
@@ -184,6 +189,7 @@ private:
   InstructionMode SourceMode = InstructionMode::Default;
   bool Strict = true;
   bool MovesNumbers = false;
+  std::optional<NdVar> MovedHighHalf;
 };
 
 } // namespace neverd

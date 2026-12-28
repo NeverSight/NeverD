@@ -36,6 +36,17 @@
 
 namespace neverd {
 
+/// Whether \p Address is what code holds of a Thumb function to call it, its
+/// entry with bit 0 set. The halves an address is put together from do not
+/// say what stands there.
+static bool isThumbFunctionPointer(const BinaryImage &Image, va_t Address) {
+  if (Image.Arch != Arch::ARM || clearThumbBit(Address) == Address)
+    return false;
+  const auto Mode = Image.instructionModeAt(clearThumbBit(Address));
+  return Mode.value_or(Image.Mode) == InstructionMode::Thumb &&
+         Image.hasAuthenticatedFunctionEntryAt(Address);
+}
+
 void LowToMedConverter::propagate(MedFunc &Func) {
   propagateInvariantConstants(Func);
   recomposeSplitPhis(Func, &NextVarId);
@@ -978,7 +989,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           ResultOwnerVA = Base.AddressOwnerVA;
           if (Base.Provenance == ConstantAddressProvenance::DataAddress)
             ResultProvenance = ConstantAddressProvenance::DataAddress;
-          else if (Base.Provenance == ConstantAddressProvenance::CodeAddress)
+          else if (Base.Provenance == ConstantAddressProvenance::CodeAddress ||
+                   isThumbFunctionPointer(*Image, Result))
             ResultProvenance = ConstantAddressProvenance::CodeAddress;
           else
             ResultProvenance = ConstantAddressProvenance::Address;

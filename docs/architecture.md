@@ -6691,7 +6691,8 @@ A call through a register loaded from an import's slot names the import as
 the slot does (`loadedCallSlot`). The walk back from the load follows copies,
 a 32-bit literal's widening, additions, and an instruction that keeps a
 register's bits under a mask and sets the rest (`mergedRegisterBits`), as
-ARM's movt writes the high half of an address movw set. An MSVC ARM import
+ARM's movt writes the high half of an address movw set, or adds it where a
+relocation names that address. An MSVC ARM import
 thunk is `movw r12, #lo; movt r12, #hi; ldr pc, [r12]`. Without the merge its
 call named no import, and a thunk no call of the image names, as the
 exception directory alone names `__C_specific_handler`'s, took no argument
@@ -15944,6 +15945,16 @@ instruction lands on the literal word itself, as in a getter whose literal
 follows its `bx lr`: the PC then equals a literal-pool address, and treating it
 as a reference to that word made the rebuilt access depend on where the copied
 code sat.
+
+ARM code also makes an address in two instructions: `movw` sets a register to
+its low half and `movt` writes the high one. A relocation of an ELF, COFF or
+Mach-O object that names the address says so of the `movt`
+(`recordUpperAddressPart`, `BinaryImage::InstructionPageAddressFragments`). The
+lifter then adds that half as a part of an address, and what `movw` moves is a
+number, so the sum is an address inside what the relocation names, and every
+route names what stands there: a string, a variable, or a function with its
+Thumb bit. A pair no relocation completes makes the number it holds. So does
+one for an address outside the section of its symbol.
 
 On x86-64, `mov r32, imm32` sets a register's low half to an absolute 32-bit
 field and zero-extends it into the whole register. Where the field's relocation

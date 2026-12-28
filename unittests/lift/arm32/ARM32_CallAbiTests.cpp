@@ -1445,17 +1445,24 @@ TEST(ARM32_ImportCalls, AnImportNoHeaderDeclaresTakesItsTablesTypes) {
 // exception directory alone names `__C_specific_handler`'s, the thunk took
 // no argument and passed the import unknown values.  Folded to the slot,
 // its call is the import's, and it forwards the six words a caller passes.
+// So it does where a relocation names the slot, as an object file's does.
 TEST(ARM32_ImportThunks, AThunkComposingItsSlotForwardsItsArguments) {
-  const BinaryImage Img = thumbThunkImage(std::vector<uint8_t>(0x10, 0x00),
-                                          "__stdio_common_vfprintf");
-  StdioHeader Header;
-  const std::string Source = thumbHighC(Img, Header);
-  EXPECT_NE(Source.find("__stdio_common_vfprintf(((uint64_t)((uint32_t)(arg1)) "
-                        "<< 32 | (uint64_t)((uint32_t)(arg0))), (FILE *)arg2, "
-                        "(const char *)arg3, (_locale_t)arg4, (char *)arg5)"),
-            std::string::npos)
-      << Source;
-  EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+  for (const bool Relocated : {false, true}) {
+    SCOPED_TRACE(Relocated);
+    BinaryImage Img = thumbThunkImage(std::vector<uint8_t>(0x10, 0x00),
+                                      "__stdio_common_vfprintf");
+    if (Relocated)
+      Img.InstructionPageAddressFragments[0x401004] = {0x402000, 0x402000};
+    StdioHeader Header;
+    const std::string Source = thumbHighC(Img, Header);
+    EXPECT_NE(
+        Source.find("__stdio_common_vfprintf(((uint64_t)((uint32_t)(arg1)) "
+                    "<< 32 | (uint64_t)((uint32_t)(arg0))), (FILE *)arg2, "
+                    "(const char *)arg3, (_locale_t)arg4, (char *)arg5)"),
+        std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+  }
 }
 
 // Windows on ARM passes and returns a double in d0 (AAPCS-VFP).  The
