@@ -65,6 +65,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/xxhash.h"
@@ -4600,35 +4601,51 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Known;
   };
-  // Where a register stack carries floating results: the imports the
-  // catalog says return on it, through a slot or a stub.
-  if (Registers.CatalogReturnsOnStack)
-    for (const auto &[Address, Name] : Names.Imports)
-      if (const std::optional<libc::LibCArity> Arity = libc::libcArityForSymbol(
-              std::string_view(Name.data(), Name.size()), Variant,
-              Image.getPointerSize());
-          Arity && Registers.CatalogReturnsOnStack(*Arity)) {
-        if (!HasEntry(Address) &&
-            std::binary_search(Names.ImportStubs.begin(),
-                               Names.ImportStubs.end(), Address))
-          Facts.StackResults.insert(Address);
-        else
-          Facts.SlotStackResults.insert(Address);
-      }
-  for (const auto &[Address, Name] : Names.Imports)
-    if (isFloatingEnvironmentRoutine(Name))
+  // What is said of an import by its name. A slot and the stub that jumps
+  // through it share one, which is looked up once.
+  struct NamedImport {
+    std::optional<CalleeFacts> Known;
+    /// Where a register stack carries floating results: whether the catalog
+    /// says that it returns on it.
+    bool ReturnsOnStack = false;
+    bool FloatingEnvironment = false;
+  };
+  llvm::StringMap<NamedImport> NamedImports;
+  const auto ImportNamed = [&](llvm::StringRef Name) -> const NamedImport & {
+    const auto [Entry, New] = NamedImports.try_emplace(Name);
+    NamedImport &Import = Entry->second;
+    if (New) {
+      if (Registers.CatalogReturnsOnStack)
+        if (const std::optional<libc::LibCArity> Arity =
+                libc::libcArityForSymbol(
+                    std::string_view(Name.data(), Name.size()), Variant,
+                    Image.getPointerSize()))
+          Import.ReturnsOnStack = Registers.CatalogReturnsOnStack(*Arity);
+      Import.FloatingEnvironment = isFloatingEnvironmentRoutine(Name);
+      Import.Known = Catalog(Name);
+    }
+    return Import;
+  };
+  for (const auto &[Address, Name] : Names.Imports) {
+    const NamedImport &Import = ImportNamed(Name);
+    if (Import.FloatingEnvironment)
       Facts.FloatingEnvironment.insert(Address);
+    if (!Import.ReturnsOnStack && !Import.Known)
+      continue;
+    const bool IsStub = !HasEntry(Address) &&
+                        std::binary_search(Names.ImportStubs.begin(),
+                                           Names.ImportStubs.end(), Address);
+    if (Import.ReturnsOnStack)
+      (IsStub ? Facts.StackResults : Facts.SlotStackResults).insert(Address);
+    if (Import.Known) {
+      Facts.Slots.try_emplace(Address, *Import.Known);
+      if (IsStub)
+        Facts.Functions.try_emplace(Address, *Import.Known);
+    }
+  }
   for (size_t I = 0; I < Listed.size(); ++I)
     if (isFloatingEnvironmentRoutine(*Names.Functions.Spellings[I]))
       Facts.FloatingEnvironment.insert(Listed[I]);
-  for (const auto &[Address, Name] : Names.Imports)
-    if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
-      Facts.Slots.try_emplace(Address, *Known);
-      if (!HasEntry(Address) &&
-          std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
-                             Address))
-        Facts.Functions.try_emplace(Address, *Known);
-    }
   // Where a callee may take its arguments off the stack: what each import
   // takes off, through its slot or a call of its stub. A stub of an import
   // nothing says it of may take off anything.
