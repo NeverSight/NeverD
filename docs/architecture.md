@@ -15418,7 +15418,10 @@ Thumb address tags. Distinct ARM and Thumb regions produce explicit mixed-mode
 metadata; `BinaryImage::instructionModeAt` is the shared address-specific mode
 contract for discovery, decoding, lifting, SDK disassembly and rewriting.
 Conflicting evidence at one address is rejected, and `$d` mapping intervals
-cannot be decoded as instructions. CFG edges carry their incoming mode when
+cannot be decoded as instructions. A function symbol can still stand on one,
+where instructions were written as words: nothing says how to read them, so
+that function has no mode, and a diagnostic counts such symbols.
+CFG edges carry their incoming mode when
 the target lacks stronger mapping evidence. For linked ELF images without
 mapping symbols, the loader follows direct branches from exact code entries.
 A bounded inline dispatch can extend this walk only when the checked index

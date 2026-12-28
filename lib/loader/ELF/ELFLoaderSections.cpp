@@ -405,13 +405,29 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
             llvm::inconvertibleErrorCode());
     Img.ARMCodeModeEntries = std::move(ARMCodeModes);
     Img.Mode = ARMMode.value_or(InstructionMode::ARM);
+    // A function may stand on what a mapping symbol calls data: instructions
+    // that were written as words. Nothing says then how to read them, and
+    // the function has no mode. It keeps no other from being read.
+    std::vector<va_t> OnData;
     for (const auto &[Address, Mode] : Img.ARMCodeModeEntries) {
       const auto Mapped = Img.instructionModeAt(Address);
-      if (!Mapped || *Mapped != Mode)
+      if (Mapped && *Mapped == Mode)
+        continue;
+      const ARMCodeRegion *Region = Img.armMappingRegionAt(Address);
+      if (!Region || Region->Kind != ARMCodeRegionKind::Data)
         return llvm::make_error<llvm::StringError>(
             "elf: conflicting ARM/Thumb instruction modes at one code address",
             llvm::inconvertibleErrorCode());
+      OnData.push_back(Address);
     }
+    for (const va_t Address : OnData)
+      Img.ARMCodeModeEntries.erase(Address);
+    if (!OnData.empty())
+      Img.addLoadDiagnostic(
+          "elf.arm_function_on_data",
+          "function symbols on bytes that mapping symbols call data: " +
+              std::to_string(OnData.size()) + ", the first at 0x" +
+              llvm::utohexstr(OnData.front()));
   }
   return llvm::Error::success();
 }

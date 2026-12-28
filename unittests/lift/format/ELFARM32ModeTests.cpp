@@ -4416,6 +4416,47 @@ arm32_add:
             std::string::npos);
 }
 
+TEST_F(ELFARM32ModeTest, AFunctionSymbolOnDataLeavesTheFileReadable) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM mode fixture requires cross-target clang";
+  // A stub that was written as words: the assembler calls them data. The
+  // Thumb bit of the second is no evidence against that either.
+  auto Image = loadAssembly(R"(
+.syntax unified
+.text
+.thumb
+.globl first
+.type first,%function
+.thumb_func
+first:
+  adds r0, r0, #1
+  bx lr
+.size first, .-first
+.p2align 2
+.globl stub
+.type stub,%function
+stub:
+  .word 0xe3e00000, 0xe12fff1e
+.size stub, .-stub
+.globl thumb_stub
+.type thumb_stub,%function
+.thumb_func
+thumb_stub:
+  .word 0x47702000
+.size thumb_stub, .-thumb_stub
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->instructionModeAt(0), InstructionMode::Thumb);
+  EXPECT_EQ(Image->ARMCodeModeEntries.size(), 1u);
+  EXPECT_FALSE(Image->instructionModeAt(4));
+  EXPECT_FALSE(Image->instructionModeAt(12));
+  ASSERT_EQ(Image->LoadDiagnostics.size(), 1u);
+  EXPECT_EQ(Image->LoadDiagnostics.front().Code, "elf.arm_function_on_data");
+  EXPECT_NE(Image->LoadDiagnostics.front().Message.find("data: 2, the first"),
+            std::string::npos)
+      << Image->LoadDiagnostics.front().Message;
+}
+
 TEST_F(ELFARM32ModeTest, DecompilesCallsAcrossARMAndThumbRegions) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM interworking fixture requires cross-target clang";
