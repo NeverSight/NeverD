@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 using namespace neverd;
@@ -558,6 +559,37 @@ TEST(HighCParamUsage, RepeatedCallsReuseCompleteDefaultParameterQueries) {
               std::vector<size_t>({0, 1, 2, 3, 4, 5}));
     EXPECT_NE(Text.find(F.Name + "("), std::string::npos);
   }
+}
+
+TEST(HighCParamUsage, AWordAVariadicCalleeReadsIsNoZero) {
+  // The callee reads the arguments a call passes: what this one leaves unset
+  // takes zero, but for the word its format converts.
+  HighFunc Caller = makeFunction(0), Callee = makeFunction(1);
+  Callee.IsVariadic = true;
+  Callee.Body.front().RetVal = HighExpr::makeBinop(
+      NdOp::INT_ADD, makeParam(1),
+      HighExpr::makeBinop(NdOp::INT_ADD, makeParam(2), makeParam(3)));
+  const auto Read = HighExpr::makeUndef(8);
+  Read->Var = ReadUnknownArgument::make(8, Arch::X64);
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr =
+      HighExpr::makeCall(Callee.Name, Callee.Entry,
+                         {HighExpr::makeConst(7, 8), HighExpr::makeUndef(8),
+                          Read, HighExpr::makeUndef(8)});
+  Caller.Body.insert(Caller.Body.begin(), std::move(Call));
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  CEmitterOptions Options;
+  HighCWriter Writer(OS, Options, nullptr);
+  Writer.writeAll({Caller, Callee});
+  const llvm::StringRef Printed = llvm::StringRef(Text)
+                                      .split("int64_t fan_0(")
+                                      .second.split("fan_1(")
+                                      .second.split('\n')
+                                      .first;
+  EXPECT_EQ(Printed.count("__builtin_trap()"), 1u) << Text;
+  EXPECT_TRUE(Printed.starts_with("7, 0, (__builtin_trap()")) << Text;
 }
 
 TEST(HighCParamUsage, RecursiveCallsKeepEveryReadOperand) {

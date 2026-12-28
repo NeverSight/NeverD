@@ -2503,7 +2503,8 @@ TEST(WindowsEHModesCorpus, Win32OnexitInitializationSkipsResumedInputs) {
 
 // Every print of a count sets RCX and EDX alone. The local in the first stack
 // slot, which follows R9's, is no argument of theirs whatever the format reads,
-// and test43's is not even stored on the way that its handler resumes.
+// and test43's is not even stored on the way that its handler resumes.  R8 and
+// R9 pass zero unless the format converts them, as nothing sets them.
 TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2026/x86_64/fh3/gs/o2/"
@@ -2537,8 +2538,8 @@ TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
               .second.split('\n')
               .first;
       ASSERT_FALSE(Print.empty());
-      EXPECT_TRUE(Print.contains(", 0, 0);")) << Print.str();
-      EXPECT_FALSE(Print.contains("no recovered")) << Print.str();
+      EXPECT_EQ(Print.contains(", 0, 0);"), !Extra) << Print.str();
+      EXPECT_EQ(Print.count("no recovered"), Extra ? 2u : 0u) << Print.str();
     }
   }
 }

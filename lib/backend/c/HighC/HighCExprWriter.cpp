@@ -86,6 +86,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
@@ -3762,11 +3763,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     }
     // A variadic callee saves an argument register the call never set, and
     // va_arg reads no more arguments than a caller passes: no defined run
-    // observes it, and it passes as zero.  So does a declared parameter the
+    // observes it, and it passes as zero, unless its literal format reads it
+    // after all (ReadUnknownArgument).  So does a declared parameter the
     // callee's code never reads (unreadDeclaredParams), and any parameter
     // its converted code never names: bash's own glob_pattern_p takes the
     // quote flag of glibc's declaration and never reads it.
     if (Defined && isUnknownCallOperand(Op) &&
+        !ReadUnknownArgument::is(Op->Var) &&
         (Defined->IsVariadic || I >= emittedParamIndices(*Defined).size() ||
          (!RecordCall && Defined->ConversionFailure.empty() &&
           !Defined->AnalysisOnly && Source < Defined->Params.size() &&
