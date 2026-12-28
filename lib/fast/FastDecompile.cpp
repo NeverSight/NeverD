@@ -16,6 +16,7 @@
 #include "neverd/fast/FastDecompile.h"
 
 #include "FastBytecode.h"
+#include "FastCodeLabels.h"
 #include "FastEvaluate.h"
 #include "FastExplore.h"
 #include "FastFixedAddresses.h"
@@ -532,6 +533,9 @@ public:
     Assumptions Given;
     /// The walk went on after calls that were found never to return.
     bool FollowedEnds = false;
+    /// The function could not be read with the cases of a table whose index
+    /// nothing checks.
+    bool LeavesTablesOpen = false;
   };
   enum class Purpose { Summary, Listing, Walk, EntryCall };
   /// Reads the function at \p Entry: its instructions, its computed jumps
@@ -553,10 +557,11 @@ public:
     const bool Settled = JumpsSettled && NotHeld.empty() &&
                          (!CaseTargets.empty() || !EndingCalls.empty() ||
                           !Given.empty() || FollowedEnds);
-    if (!Settled && NotHeld.empty())
+    if (!Settled && NotHeld.empty() && !LeavesTablesOpen)
       return nullptr;
     auto Found = std::make_unique<JumpFindings>();
     Found->NotHeld = NotHeld;
+    Found->LeavesTablesOpen = LeavesTablesOpen;
     if (Settled) {
       Found->Settled = true;
       Found->Cases = CaseTargets;
@@ -927,6 +932,10 @@ private:
   /// The function was read, and each round found all the earlier ones did.
   bool JumpsSettled = false;
   bool FollowedEnds = false;
+  /// Whether the last rounds read a table whose index nothing checks, and
+  /// whether such tables are left alone.
+  bool ReadOpenTable = false;
+  bool LeavesTablesOpen = false;
   /// What the function is left out for where nothing assumed for the jump
   /// that asked is left.
   std::string Unassumed;
@@ -1271,22 +1280,30 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
 bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
                       const JumpFindings *Known,
                       const std::string *FloatingFailure) {
+  LeavesTablesOpen = Known && Known->LeavesTablesOpen;
   // Nothing is known of a function a summary reads for the first time: what
   // its walk guesses of its computed jumps is tried first.
   const bool Guess = Use == Purpose::Summary && !Known;
   if ((Known && Known->Settled && !FloatingFailure &&
        Use != Purpose::EntryCall &&
        readRounds(Entry, Facts, Use, Known, Known, nullptr, false)) ||
-      readRounds(Entry, Facts, Use, Known, nullptr, FloatingFailure, Guess))
+      readRounds(Entry, Facts, Use, Known, nullptr, FloatingFailure, Guess) ||
+      (GuessFailed && readRounds(Entry, Facts, Use, Known, nullptr,
+                                 FloatingFailure, /*Guess=*/false)))
     return true;
-  return GuessFailed && readRounds(Entry, Facts, Use, Known, nullptr,
-                                   FloatingFailure, /*Guess=*/false);
+  // The cases found for a table whose index nothing checks have to read as
+  // one function. Where they do not, its jump goes where nothing is known.
+  if (!ReadOpenTable)
+    return false;
+  LeavesTablesOpen = true;
+  return readRounds(Entry, Facts, Use, Known, nullptr, FloatingFailure,
+                    /*Guess=*/false);
 }
 
 bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
                         const JumpFindings *Known, const JumpFindings *Settled,
                         const std::string *FloatingFailure, bool Guess) {
-  FailedFloating = JumpLost = GuessFailed = false;
+  FailedFloating = JumpLost = GuessFailed = ReadOpenTable = false;
   JumpsSettled = FollowedEnds = false;
   FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
@@ -1457,11 +1474,12 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       continue;
     }
     resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Function,
-                         Jumps, &Facts);
+                         Jumps, &Facts, !LeavesTablesOpen);
     NewCases.clear();
     NewTargets.clear();
     bool Again = false;
     for (ResolvedJump &Jump : Jumps) {
+      ReadOpenTable |= Jump.OpenTable;
       const Statement &S = Body.Statements[Jump.Statement];
       // The reader can show a runtime transfer. It supplies no summary
       // to callers and no closed list of successors to the walk checker.
@@ -4233,6 +4251,7 @@ struct NativeFunctionIndex {
   std::vector<va_t> RelativeAt;
   std::vector<va_t> Listed;
   ListedNames Names;
+  CodeLabels Labels;
   /// What is stated of functions of the image, by entry, where the places
   /// it puts their arguments in are ones the route names.
   llvm::DenseMap<va_t, CalleeFacts> Stated;
@@ -4251,7 +4270,7 @@ NativeFunctionIndex::NativeFunctionIndex(
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     NameLifetime Lifetime, const StatedFunctions *Prototypes,
     llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
-    : Exports(Image.Exports) {
+    : Labels(Image, Names), Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
   const auto Targets = [&] { NoReturn.emplace(Image); };
   const auto Relocations = [&] {
@@ -4669,6 +4688,7 @@ llvm::Error run(const BinaryImage &Image,
   std::optional<fast::FixedAddresses> Fixed;
   if (fast::FixedAddresses::apply(Image))
     Names.Fixed = &Fixed.emplace(Image, Names);
+  Names.Labels = &Prepared->Labels;
   // What the C library declares for the imports. A stub that is not one of
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);

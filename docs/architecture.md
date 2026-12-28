@@ -20051,18 +20051,44 @@ relocation kinds has it, which the loaded image holds. An entry the
 program can write, one a symbol's relocation names and one two relocations
 name are not known for good, and the address has to be one of code. A table
 of labels that only a mask bounds, as an interpreter's dispatch table, runs
-on into what follows it and is refused there. A computed call
+on into what follows it, and ends where the image shows that. A computed call
 or jump whose destination is a constant, as after a pair of instructions that
 first make a far address in a register, is the direct call or jump it stands
 for; where such a call goes to something that never returns, the function is
 walked again with its path ending there. Any other computed jump is a jump to
 another function only when the frame has been given back and the destination
-is a call result, a pointer loaded from an unscaled address, or an incoming
+is a call result, a pointer loaded from an unscaled address or from a table of
+functions, or an incoming
 register, which a register may hold on every way into the jump, for at most
 `kMaxCalleePointerChain` blocks back; a way that comes back around a loop that
 leaves the register alone brings what the loop's other ways bring. A jump to
 the stub of an import leaves the function whether or not the stub is one of
 the functions written.
+
+An index that no guard bounds is one the compiler knew to stay in the table,
+and the table ends where the image shows something else behind it. One of
+addresses ends before the first slot that holds no address of code for good
+or, after labels, holds the entry of a function. One of signed offsets from
+its own start is read by `OpenTableReader` where the function has an unwind
+record and the table lies in read-only memory that holds no code. It ends
+with its section, at the next address in it that the function's code makes,
+before an entry that leads to no code, and before one that, as the first of a
+table starting there, leads into a function that makes that address. An entry
+that leads anywhere else outside the function may be a case the compiler put
+apart from it: then the end is not known, and the jump stays as it was. The
+same holds where the cases found do not read as one function. In any table an
+entry that names the end of the function's own code stands for a value the
+compiler knew the index never to have, and is no case. The default says which
+values have none, and traps: `default: __builtin_trap(); // nothing bounds the
+index; its table ends after 5`.
+
+A table is one of functions (`holdsFunctions`) where every entry the index can
+reach starts one and none leads into the function that jumps; where nothing
+bounds the index, up to `kMaxFunctionsReadOfATable` entries are asked, to the
+first that starts none. A jump through it leaves for one of them, once the
+frame has been given back. So does one through a table that cannot hold a
+place in the function, because no word of the image has the address of one and
+the function's code makes none (`CodeLabels`).
 
 The value graph keeps what a constant is to the image: a number, an address or
 an address negated. An address moved by a number is an address and two

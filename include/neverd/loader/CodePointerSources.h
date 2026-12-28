@@ -28,6 +28,10 @@ struct BinaryImage;
 std::optional<va_t> normalizedRelocatedCodeTarget(const BinaryImage &Image,
                                                   va_t Slot);
 
+/// Whether \p Image is one its loader may move, so that every address of its
+/// own it holds as a number has a relocation: a number without one is none.
+bool relocatesItsAddresses(const BinaryImage &Image);
+
 } // namespace neverd
 
 #endif // NEVERD_LOADER_CODEPOINTERSOURCES_H

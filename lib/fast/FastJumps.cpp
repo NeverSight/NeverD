@@ -11,7 +11,9 @@
 
 #include "FastJumps.h"
 
+#include "FastCodeLabels.h"
 #include "FastImageBytes.h"
+#include "FastOpenTables.h"
 
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
@@ -75,10 +77,11 @@ public:
   Resolver(const BinaryImage &Image, const RegisterModel &Registers,
            const ImageNames &Names, const FunctionGraph &Graph,
            const FunctionBody &Body, ValueGraph &Values,
-           const ExploredFunction &Function, const CallFacts *Facts)
+           const ExploredFunction &Function, const CallFacts *Facts,
+           bool ReadsOpenTables)
       : Image(Image), Registers(Registers), Names(Names), Graph(Graph),
         Body(Body), Values(Values), FunctionEntry(Function.Entry),
-        Function(Function), Facts(Facts) {}
+        Function(Function), Facts(Facts), ReadsOpenTables(ReadsOpenTables) {}
 
   void resolve(uint32_t Index, ResolvedJump &Jump);
   /// Whether a jump resolved so far asked for the bound of what a function
@@ -155,10 +158,9 @@ private:
   Value storedBy(uint32_t Block, int64_t Offset, unsigned Size,
                  uint32_t Order) const;
   /// The largest value \p Index, a value of \p Block, can have where the
-  /// block's end is reached. \p ByFormOnly is set where no guard lets through
-  /// less than the index's form does.
-  std::optional<uint64_t> boundOf(Value Index, uint32_t Block,
-                                  bool &ByFormOnly);
+  /// block's end is reached. \p Unchecked is set where no guard lets through
+  /// less than the index's form does, or the values it is given.
+  std::optional<uint64_t> boundOf(Value Index, uint32_t Block, bool &Unchecked);
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
   /// The largest value \p Index can be where every value it is carried
   /// from is a constant or what a function returns that only returns
@@ -189,12 +191,19 @@ private:
     /// up.
     bool OfIndex;
   };
+  /// The largest value of an index, and whether a guard says so or only what
+  /// the index is.
+  struct IndexBound {
+    uint64_t Most;
+    bool Checked;
+  };
   /// Whether \p Test is understood as a guard of \p Index: it bounds it,
   /// tightening \p Best, rules out one value, adding it to \p Excluded, or
   /// bounds nothing, as a test of equality or one of order between two
   /// values neither of which is a number. A test of order against a number
   /// not read is not: it might be the tighter bound.
-  bool readGuard(const Guard &Test, Value Index, std::optional<uint64_t> &Best,
+  bool readGuard(const Guard &Test, Value Index,
+                 std::optional<IndexBound> &Best,
                  llvm::SmallVectorImpl<uint64_t> &Excluded);
   /// A block on the way back from a jump table, and its index there.
   struct Passed {
@@ -208,12 +217,12 @@ private:
   /// of the block: the largest any of them lets through. \p Pending are the
   /// tests of the index not read yet, \p Best and \p Excluded what those
   /// read so far give, \p Path the blocks gone back through to this one.
-  std::optional<uint64_t> guardsBack(Value Index, uint32_t Block,
-                                     llvm::SmallVector<Guard, 4> Pending,
-                                     std::optional<uint64_t> Best,
-                                     llvm::SmallVector<uint64_t, 4> Excluded,
-                                     llvm::SmallVectorImpl<Passed> &Path,
-                                     unsigned &Budget);
+  std::optional<IndexBound> guardsBack(Value Index, uint32_t Block,
+                                       llvm::SmallVector<Guard, 4> Pending,
+                                       std::optional<IndexBound> Best,
+                                       llvm::SmallVector<uint64_t, 4> Excluded,
+                                       llvm::SmallVectorImpl<Passed> &Path,
+                                       unsigned &Budget);
   /// The registers, reads and results \p V is computed from.
   void leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves, unsigned Depth);
   /// The \p Bytes of a table's entry at \p At that is an offset, read from
@@ -228,6 +237,33 @@ private:
     return {Address & ~va_t(Registers.JumpClears), Index,
             Registers.ModeByAddress && (Address & 1)};
   }
+  /// What the entry of \p Shape's table at \p At names, or nothing where the
+  /// image does not keep that for good. \p Settled is set where it is the
+  /// address the loader leaves there, which may be one of anything.
+  std::optional<uint64_t> destinationOf(const JumpTableShape &Shape, va_t At,
+                                        bool &Settled) const;
+  /// \p Shape's table read to its end, where no code checks its index and
+  /// \p Mask is all that the index's form says of its largest value;
+  /// nothing where the image does not show the end.
+  std::optional<OpenTable> readOpenTable(const JumpTableShape &Shape,
+                                         std::optional<uint64_t> Mask);
+  /// Whether the table \p Shape reads holds the entries of functions and
+  /// no address inside this one, so that a jump through it leaves for one of
+  /// them. \p First to \p Last are the entries a check lets through; where
+  /// \p Checked is false, the index may have other values too, and the
+  /// entries that say so are those from the first one on.
+  bool holdsFunctions(const JumpTableShape &Shape, uint64_t First,
+                      std::optional<uint64_t> Last, bool Checked);
+  /// Whether a pointer this function loads may name a place in it other than
+  /// its entry.
+  bool mayLeadBack();
+  std::optional<bool> LeadsBack;
+  OpenTableReader &openTables() {
+    if (!OpenTables)
+      OpenTables.emplace(Image, Registers, FunctionEntry);
+    return *OpenTables;
+  }
+  std::optional<OpenTableReader> OpenTables;
   /// Whether \p V, a value of \p Block, can only be the address of code
   /// outside the function: something a call returned, a pointer read from
   /// memory at an address no index scales, a register as the function
@@ -256,6 +292,7 @@ private:
   va_t FunctionEntry;
   const ExploredFunction &Function;
   const CallFacts *Facts;
+  const bool ReadsOpenTables;
   llvm::DenseMap<Value, Value> Memo;
 };
 
@@ -1040,26 +1077,37 @@ bool Resolver::broughtIn(Value V, unsigned Depth) const {
 }
 
 std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block,
-                                          bool &ByFormOnly) {
+                                          bool &Unchecked) {
   // The guards on the ways in may let through less than the index's form
   // does, as a test of a masked value does, and the table holds no more
   // than both let through. The form alone bounds a table no guard search
   // bounds; a mask too wide to bound a table, as one that keeps a
   // register's low word, leaves a guard to.
   const std::optional<uint64_t> ByForm = boundByForm(Index, 0);
-  unsigned Budget = fast::limits::kMaxGuardSteps;
-  llvm::SmallVector<Passed, 8> Path;
-  LeftOut = false;
-  const std::optional<uint64_t> ByGuards =
-      guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
-  ByFormOnly = !LeftOut && ByForm && (!ByGuards || *ByGuards == *ByForm);
+  const auto Guarded = [&](Value Tested) {
+    std::optional<IndexBound> Best;
+    if (ByForm)
+      Best = {*ByForm, /*Checked=*/false};
+    unsigned Budget = fast::limits::kMaxGuardSteps;
+    llvm::SmallVector<Passed, 8> Path;
+    LeftOut = false;
+    return guardsBack(Tested, Block, {}, Best, {}, Path, Budget);
+  };
+  std::optional<IndexBound> ByGuards = Guarded(Index);
+  // A guard tests the low half of a register that writes of that half clear
+  // the rest of: it tests the index where every way there left it so.
+  constexpr unsigned Half = sizeof(uint32_t);
+  if (!ByGuards && !LeftOut && Values.node(Index).Size == 2 * Half &&
+      zeroUpper(Index, Half))
+    ByGuards = Guarded(Values.operation(NdOp::INT_ZEXT, 2 * Half,
+                                        Values.bytes(Index, 0, Half)));
+  Unchecked = !LeftOut && (!ByGuards || !ByGuards->Checked);
   if (LeftOut)
     return std::nullopt;
   if (ByGuards)
-    return ByGuards;
+    return ByGuards->Most;
   if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
     return ByForm;
-  ByFormOnly = false;
   return boundBySources(Index);
 }
 
@@ -1091,11 +1139,11 @@ std::optional<uint64_t> Resolver::boundBySources(Value Index) {
 }
 
 bool Resolver::readGuard(const Guard &Test, Value Index,
-                         std::optional<uint64_t> &Best,
+                         std::optional<IndexBound> &Best,
                          llvm::SmallVectorImpl<uint64_t> &Excluded) {
   const auto Tighten = [&](std::optional<uint64_t> Bound) {
-    if (Bound)
-      Best = Best ? std::min(*Best, *Bound) : *Bound;
+    if (Bound && (!Best || *Bound < Best->Most))
+      Best = {*Bound, /*Checked=*/true};
     return Bound.has_value();
   };
   if (Tighten(boundFrom(Test.Condition, Test.Holds, Index)))
@@ -1178,9 +1226,9 @@ bool Resolver::readGuard(const Guard &Test, Value Index,
   return true;
 }
 
-std::optional<uint64_t> Resolver::guardsBack(
+std::optional<Resolver::IndexBound> Resolver::guardsBack(
     Value Index, uint32_t Block, llvm::SmallVector<Guard, 4> Pending,
-    std::optional<uint64_t> Best, llvm::SmallVector<uint64_t, 4> Excluded,
+    std::optional<IndexBound> Best, llvm::SmallVector<uint64_t, 4> Excluded,
     llvm::SmallVectorImpl<Passed> &Path, unsigned &Budget) {
   // Each branch passed on the way back either bounds the index, or tests
   // something the index does not come from, or is carried further back
@@ -1194,7 +1242,7 @@ std::optional<uint64_t> Resolver::guardsBack(
     return std::nullopt;
   Path.push_back({Block, Index});
   const auto Leave = llvm::scope_exit([&] { Path.pop_back(); });
-  std::optional<uint64_t> Largest;
+  std::optional<IndexBound> Largest;
   for (uint32_t K = 0; K < G.PredCount; ++K) {
     if (Budget == 0)
       return std::nullopt;
@@ -1225,10 +1273,11 @@ std::optional<uint64_t> Resolver::guardsBack(
     if (!Statements.empty() && Statements.back().Kind == StatementKind::Branch)
       Tests.push_back(
           {Statements.back().A, Graph.Blocks[Pred].Taken == Block, false});
-    std::optional<uint64_t> Bound = Best;
+    std::optional<IndexBound> Bound = Best;
     llvm::SmallVector<uint64_t, 4> Ruled(Excluded.begin(), Excluded.end());
-    if (const std::optional<uint64_t> ByForm = boundByForm(Back, 0))
-      Bound = Bound ? std::min(*Bound, *ByForm) : *ByForm;
+    if (const std::optional<uint64_t> ByForm = boundByForm(Back, 0);
+        ByForm && (!Bound || *ByForm < Bound->Most))
+      Bound = {*ByForm, /*Checked=*/false};
     llvm::SmallVector<Value, 8> Leaves, Tested;
     leavesOf(Back, Leaves, 0);
     llvm::SmallVector<Guard, 4> Still;
@@ -1247,17 +1296,21 @@ std::optional<uint64_t> Resolver::guardsBack(
       Open |= Test.OfIndex;
       Still.push_back(Test);
     }
-    if (!Bound || *Bound >= fast::limits::kMaxJumpTableEntries || Open)
+    if (!Bound || Bound->Most >= fast::limits::kMaxJumpTableEntries || Open)
       Bound = guardsBack(Back, Pred, Still, Bound, Ruled, Path, Budget);
     if (!Bound)
       return std::nullopt;
     // Values ruled out at the top of the bound lower it.
-    while (*Bound && llvm::is_contained(Ruled, *Bound))
-      --*Bound;
-    Largest = Largest ? std::max(*Largest, *Bound) : *Bound;
+    while (Bound->Most && llvm::is_contained(Ruled, Bound->Most))
+      Bound = {Bound->Most - 1, /*Checked=*/true};
+    // The way that lets the most through decides, and one no guard is on
+    // before one that a guard bounds as far.
+    if (!Largest || Bound->Most > Largest->Most ||
+        (Bound->Most == Largest->Most && !Bound->Checked))
+      Largest = Bound;
   }
   // Every way came back around a loop: none lets a value through.
-  return Largest ? Largest : std::optional<uint64_t>(0);
+  return Largest ? Largest : IndexBound{0, /*Checked=*/true};
 }
 
 bool Resolver::scalesIndex(Value V, unsigned Depth) {
@@ -1293,6 +1346,128 @@ std::optional<uint64_t> Resolver::offsetEntry(va_t At, unsigned Bytes) const {
   }
   // The loader's reader does not take this image's machine.
   return unrelocatedBytes(Image, Names.RelocatedAt, At, Bytes);
+}
+
+std::optional<uint64_t> Resolver::destinationOf(const JumpTableShape &Shape,
+                                                va_t At, bool &Settled) const {
+  if (Shape.Entries == JumpTableShape::Entry::Place)
+    return At & llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
+  if (Shape.Entries != JumpTableShape::Entry::Address) {
+    const std::optional<uint64_t> Entry = offsetEntry(At, Shape.EntryBytes);
+    if (!Entry)
+      return std::nullopt;
+    const uint64_t Offset = Shape.Entries == JumpTableShape::Entry::SignedOffset
+                                ? static_cast<uint64_t>(llvm::SignExtend64(
+                                      *Entry, Shape.EntryBytes * 8))
+                                : *Entry;
+    return (Shape.Base + (Offset << Shape.Shift)) &
+           llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
+  }
+  // PE DIR64 entries may name cases inside the current function.
+  // The ordinary code-pointer reader authenticates callable entries.
+  if (Image.Format == BinaryFormat::COFF && Registers.AddressBytes == 8)
+    return readImmutablePE64JumpTableTarget(Image, At);
+  if (Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X86 &&
+      Image.Bits == Bitness::Bits32 && Image.LoadsAtLinkAddress &&
+      !Image.IsRelocatable && Image.BaseRelocations.empty() &&
+      At <= UINT32_MAX - 3) {
+    // A fixed image needs no HIGHLOW record. The raw word is only
+    // a branch destination, never a callable identity or a constant
+    // to preserve when rebasing.
+    size_t Remaining = fast::limits::kMaxTableEntryReadWork;
+    const auto Case = readImmutableBranchScalar(Image, At, 4, &Remaining);
+    if (Case && readImmutableCodeBytes(Image, *Case, 1))
+      return *Case;
+    return std::nullopt;
+  }
+  if (const std::optional<va_t> Pointer =
+          readImmutableImageCodePointer(Image, At))
+    return *Pointer;
+  size_t Work = 0;
+  if (const std::optional<va_t> Case = readImmutablePE32JumpTableTarget(
+          Image, At, Work, fast::limits::kMaxTableEntryReadWork))
+    return *Case;
+  // The loader's reader takes no ELF image: the entry is the address its
+  // slot holds for good.
+  const std::optional<uint64_t> Slot = settledAddress(
+      Image, Names.RelocatedAt, Names.RelativeAt, At, Registers.AddressBytes);
+  Settled = Slot.has_value();
+  return Slot;
+}
+
+bool Resolver::mayLeadBack() {
+  if (!LeadsBack) {
+    llvm::SmallVector<va_t, 32> Reached;
+    for (const fast::Block &G : Graph.Blocks)
+      if (G.Count)
+        Reached.push_back(Function.Instructions[G.First].Address);
+    LeadsBack = !Names.Labels ||
+                Names.Labels->mayLeadInto(FunctionEntry, Reached, Registers);
+  }
+  return *LeadsBack;
+}
+
+bool Resolver::holdsFunctions(const JumpTableShape &Shape, uint64_t First,
+                              std::optional<uint64_t> Last, bool Checked) {
+  const std::optional<va_t> End = openTables().codeEnd();
+  if (!End)
+    return false;
+  uint64_t Count = Last ? *Last - First + 1 : UINT64_MAX;
+  if (!Checked)
+    Count = std::min(Count, fast::limits::kMaxFunctionsReadOfATable);
+  uint64_t Functions = 0;
+  for (uint64_t I = First; I - First < Count; ++I) {
+    const va_t At = Shape.Table + I * Shape.EntryBytes;
+    // The loader puts the address of a symbol there: no place inside a
+    // function has one.
+    if (Image.isELF() && llvm::binary_search(Names.RelocatedAt, At) &&
+        !llvm::binary_search(Names.RelativeAt, At)) {
+      ++Functions;
+      continue;
+    }
+    bool Settled = false;
+    std::optional<uint64_t> Entry = destinationOf(Shape, At, Settled);
+    // What the program may write there later is another function as well: a
+    // label it could store would be a word of the image or an address its
+    // own code makes, and those stand in the table it starts with.
+    if (!Entry)
+      Entry = initialBytes(Image, At, Shape.EntryBytes);
+    // An operation the program does not have.
+    if (Entry && *Entry == 0)
+      continue;
+    const va_t To = Entry ? *Entry & ~Registers.JumpClears : InvalidVA;
+    if (To > FunctionEntry && To < *End)
+      return false;
+    if (!Entry || !Names.functionAt(To)) {
+      if (Checked)
+        return false;
+      break;
+    }
+    ++Functions;
+  }
+  return Functions >= fast::limits::kMinUnguardedTableEntries;
+}
+
+std::optional<OpenTable> Resolver::readOpenTable(const JumpTableShape &Shape,
+                                                 std::optional<uint64_t> Mask) {
+  // The index has no more values than its bytes, and what widens them with
+  // zeros adds none.
+  Value Narrow = Shape.Index;
+  while (Values.isOperation(Narrow, NdOp::INT_ZEXT))
+    Narrow = Values.node(Narrow).A;
+  constexpr uint64_t Most = fast::limits::kMaxJumpTableEntries;
+  uint64_t Limit = Mask ? *Mask + 1 : Most + 1;
+  if (const unsigned Bits = Values.node(Narrow).Size * 8; Bits && Bits < 64)
+    Limit = std::min(Limit, uint64_t(1) << Bits);
+  Limit = std::min(Limit, Most + 1);
+  std::optional<OpenTable> Table =
+      openTables().read(Shape, Limit, [&](va_t At) -> std::optional<va_t> {
+        bool Settled = false;
+        return destinationOf(Shape, At, Settled);
+      });
+  if (Table && Table->Entries > Most)
+    return std::nullopt;
+  return Table;
 }
 
 // A return dispatcher pops the saved PC, then adds a signed offset
@@ -1374,7 +1549,10 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block) {
         return false;
       continue;
     case ValueKind::Load: {
-      if (N.Aux != 0 || scalesIndex(N.A, 0))
+      // One of several pointers an index selects may be a label of a table,
+      // where the function has any.
+      if (N.Aux != 0 || (scalesIndex(N.A, 0) &&
+                         (N.Size != Registers.AddressBytes || mayLeadBack())))
         return false;
       const std::optional<uint64_t> Slot = Values.asConstant(N.A);
       // A fixed slot: an import's, one the program can change, or one that
@@ -1635,11 +1813,13 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
   }
   if (Matched) {
     uint64_t First = 0;
-    bool ByFormOnly = false;
+    bool Unchecked = false;
     const auto FindBound = [&](Value Index) {
-      auto Bound = boundOf(Index, Block, ByFormOnly);
-      if (!Bound && Image.Arch == Arch::X64)
+      auto Bound = boundOf(Index, Block, Unchecked);
+      if (!Bound && Image.Arch == Arch::X64) {
         Bound = guardedRange(Index, Block, First);
+        Unchecked &= !Bound;
+      }
       return Bound;
     };
     Value Selector = Shape.Index;
@@ -1685,6 +1865,26 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
         }
       }
     }
+    // Where nothing checks the index, what lies behind the table shows where
+    // it ends: a mask lets through more than the table has, and so do the
+    // values the index is given where the compiler knew some not to come.
+    const bool OfTheTable =
+        Cases.empty() && Intervals.empty() && Indices.Index == NoValue;
+    std::optional<OpenTable> Open;
+    if (ReadsOpenTables && Unchecked && OfTheTable) {
+      Open = readOpenTable(Shape, Bound);
+      if (Open)
+        Bound = Open->Entries - 1;
+    }
+    // An interpreter that has a function for each of its operations leaves
+    // for the next one through a table of them.
+    if (FrameGivenBack && OfTheTable && !Open &&
+        Shape.Entries == JumpTableShape::Entry::Address &&
+        (!mayLeadBack() ||
+         holdsFunctions(Shape, First, Bound, Bound && !Unchecked))) {
+      Jump.Kind = JumpKind::Tail;
+      return true;
+    }
     if (!Bound) {
       Jump.OpenTarget = true;
       Jump.Why = "no guard bounds the index of its jump table";
@@ -1718,20 +1918,18 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
     // Each entry is the address of a case for good, so the table ends before
     // the first slot that holds something else: no address of code, or,
     // after cases that are not, the entry of a function.
-    bool MayEnd = ByFormOnly && Indices.Index == NoValue &&
+    bool MayEnd = !Open && Unchecked && OfTheTable &&
                   Shape.Entries == JumpTableShape::Entry::Address;
+    bool Ends = Open && Open->Ends;
+    llvm::SmallVector<uint32_t, 2> Unused;
     const auto TableEnds = [&](uint64_t J) {
-      if (!MayEnd || J < fast::limits::kMinUnguardedTableEntries ||
-          Jump.Targets.size() != J)
+      if (!MayEnd ||
+          Jump.Targets.size() < fast::limits::kMinUnguardedTableEntries ||
+          Jump.Targets.size() + Unused.size() != J)
         return false;
-      Jump.Describe = true;
-      Jump.Why = "nothing bounds the index; its table ends after " +
-                 std::to_string(J - 1);
-      return true;
+      return Ends = true;
     };
-    const bool OfTheTable =
-        Cases.empty() && Intervals.empty() && Indices.Index == NoValue;
-    const bool Unguarded = MayEnd;
+    const bool Unguarded = MayEnd || Open;
     bool ReadBefore =
         OfTheTable && LastTable.readBy(Shape, First, Count, Unguarded);
     if (ReadBefore) {
@@ -1770,61 +1968,25 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
         Entry = *Picked;
       }
       const va_t At = Shape.Table + Entry * Shape.EntryBytes;
-      std::optional<uint64_t> Target;
-      if (Shape.Entries == JumpTableShape::Entry::Place) {
-        Target =
-            At & llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
-      } else if (Shape.Entries == JumpTableShape::Entry::Address) {
-        // PE DIR64 entries may name cases inside the current function.
-        // The ordinary code-pointer reader authenticates callable entries.
-        size_t Work = 0;
-        if (Image.Format == BinaryFormat::COFF && Registers.AddressBytes == 8) {
-          Target = readImmutablePE64JumpTableTarget(Image, At);
-        } else if (Image.Format == BinaryFormat::COFF &&
-                   Image.Arch == Arch::X86 && Image.Bits == Bitness::Bits32 &&
-                   Image.LoadsAtLinkAddress && !Image.IsRelocatable &&
-                   Image.BaseRelocations.empty() && At <= UINT32_MAX - 3) {
-          // A fixed image needs no HIGHLOW record. The raw word is only
-          // a branch destination, never a callable identity or a constant
-          // to preserve when rebasing.
-          size_t Remaining = fast::limits::kMaxTableEntryReadWork;
-          const auto Case = readImmutableBranchScalar(Image, At, 4, &Remaining);
-          if (Case && readImmutableCodeBytes(Image, *Case, 1))
-            Target = *Case;
-        } else if (const std::optional<va_t> Pointer =
-                       readImmutableImageCodePointer(Image, At)) {
-          Target = *Pointer;
-        } else if (const std::optional<va_t> Case =
-                       readImmutablePE32JumpTableTarget(
-                           Image, At, Work,
-                           fast::limits::kMaxTableEntryReadWork)) {
-          Target = *Case;
-        } else if (const std::optional<uint64_t> Settled = settledAddress(
-                       Image, Names.RelocatedAt, Names.RelativeAt, At,
-                       Registers.AddressBytes)) {
-          // The loader's reader takes no ELF image: the entry is the
-          // address its slot holds for good, which has to be one of code.
-          if (!Image.isCodeRange(*Settled, 1)) {
-            if (TableEnds(J))
-              break;
-            Jump.Targets.clear();
-            Jump.Why = "the entry of its jump table at 0x" +
-                       llvm::utohexstr(At) + " is no address of code";
-            return true;
-          }
-          Target = *Settled;
-        }
-      } else if (const std::optional<uint64_t> Entry =
-                     offsetEntry(At, Shape.EntryBytes)) {
-        const uint64_t Offset =
-            Shape.Entries == JumpTableShape::Entry::SignedOffset
-                ? static_cast<uint64_t>(
-                      llvm::SignExtend64(*Entry, Shape.EntryBytes * 8))
-                : *Entry;
-        Target = (Shape.Base + (Offset << Shape.Shift)) &
-                 llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
+      bool Settled = false;
+      const std::optional<uint64_t> Target = destinationOf(Shape, At, Settled);
+      const JumpCase Case =
+          caseAt(Target.value_or(0), static_cast<uint32_t>(I));
+      // An address the loader leaves in the slot of an ELF image has to be
+      // one of code.
+      if (Settled && !Image.isCodeRange(Case.Target, 1)) {
+        if (TableEnds(J))
+          break;
+        Jump.Targets.clear();
+        Jump.Why = "the entry of its jump table at 0x" + llvm::utohexstr(At) +
+                   " is no address of code";
+        return true;
       }
-      if (MayEnd && Target && Names.functionAt(*Target)) {
+      if (Target && openTables().codeEnd() == Case.Target) {
+        Unused.push_back(static_cast<uint32_t>(I));
+        continue;
+      }
+      if (MayEnd && Target && Names.functionAt(Case.Target)) {
         if (TableEnds(J))
           break;
         // A table of functions, not of cases.
@@ -1844,12 +2006,19 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
         return true;
       }
 
-      const JumpCase Case = caseAt(*Target, static_cast<uint32_t>(I));
       if (!Image.isCodeRange(Case.Target, 1) && excluded(Selector, I, Block)) {
         LeftOut = true;
         continue;
       }
       Jump.Targets.push_back(Case);
+    }
+    if (!ReadBefore && !Jump.Targets.empty()) {
+      const uint32_t Last = Jump.Targets.back().Index;
+      while (Ends && !Unused.empty() && Unused.back() > Last)
+        Unused.pop_back();
+      Jump.Why = describeTable(
+          Ends ? std::optional<uint64_t>(Last) : std::nullopt, Unused);
+      Jump.Describe = !Jump.Why.empty();
     }
     if (OfTheTable && !ReadBefore && !LeftOut)
       LastTable = {Shape, First, Count, Unguarded, Jump};
@@ -1859,6 +2028,7 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
     }
     Jump.Index = Selector;
     Jump.IntoCode = Shape.Entries == JumpTableShape::Entry::Place;
+    Jump.OpenTable = Open.has_value();
     if (Intervals.empty()) {
       Jump.Kind = JumpKind::Table;
     } else {
@@ -2262,9 +2432,10 @@ void neverd::fast::resolveComputedJumps(
     const ImageNames &Names, const FunctionGraph &Graph,
     const FunctionBody &Body, ValueGraph &Values,
     const ExploredFunction &Function, std::vector<ResolvedJump> &Jumps,
-    const CallFacts *Facts) {
+    const CallFacts *Facts, bool ReadsOpenTables) {
   Jumps.clear();
-  Resolver R(Image, Registers, Names, Graph, Body, Values, Function, Facts);
+  Resolver R(Image, Registers, Names, Graph, Body, Values, Function, Facts,
+             ReadsOpenTables);
   for (uint32_t I = 0; I < Body.Statements.size(); ++I)
     if (Body.Statements[I].Kind == StatementKind::ComputedJump) {
       Jumps.emplace_back();

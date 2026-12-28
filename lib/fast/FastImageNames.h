@@ -33,6 +33,7 @@ struct BinaryImage;
 
 namespace neverd::fast {
 
+class CodeLabels;
 class FixedAddresses;
 
 /// The address index serves both the complete analysis and name lookups.
@@ -106,6 +107,9 @@ struct ImageNames {
   /// What tells the addresses among the numbers of the code, where nothing
   /// else of the image does.
   const FixedAddresses *Fixed = nullptr;
+  /// What tells whether a pointer may lead back into the function that loads
+  /// it.
+  const CodeLabels *Labels = nullptr;
 };
 
 } // namespace neverd::fast

@@ -56,6 +56,12 @@ std::optional<uint64_t> unrelocatedBytes(const BinaryImage &Image,
 llvm::StringRef stringAt(const BinaryImage &Image, va_t At,
                          bool AmongCode = false);
 
+/// The number the \p Bytes bytes at \p At of a linked image start with, where
+/// the program may write there later: an address of the image itself, if the
+/// loader makes the slot one. Nothing where the file holds no bytes.
+std::optional<uint64_t> initialBytes(const BinaryImage &Image, va_t At,
+                                     unsigned Bytes);
+
 /// The addresses of a linked ELF image, ascending, that one relocation and
 /// no other names, of the kind that starts the slot there at an address of
 /// the image itself, as the loader's own table of relocation kinds has it.

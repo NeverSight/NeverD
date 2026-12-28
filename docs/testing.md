@@ -18005,6 +18005,10 @@ number and a place inside a string are no addresses; and an x86-64 one at
 0x400000, where the address of a page is one only if memory is reached
 through it, and where every number stays one once a loader may move the
 image.
+`FastJumpTableTests.cpp` also covers tables no guard bounds: one that ends
+where another function's starts, one whose end the image does not show, an
+entry that names the end of the function, and a jump through a table of
+functions beside tables that hold places of their own function.
 `FastSystemInstructionTests.cpp` covers instructions that give several
 registers: a counter in two halves as one number, whole and by half, a
 third result kept apart from it, and four results by the name of each

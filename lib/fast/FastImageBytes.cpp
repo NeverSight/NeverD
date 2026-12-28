@@ -27,6 +27,21 @@
 
 using namespace neverd;
 
+namespace {
+
+/// The number in the \p Bytes bytes at \p First, in the order the machine
+/// of \p Image keeps them.
+uint64_t numberAt(const BinaryImage &Image, const uint8_t *First,
+                  unsigned Bytes) {
+  uint64_t Value = 0;
+  for (unsigned I = 0; I < Bytes; ++I)
+    Value |= uint64_t(First[I])
+             << (8 * (archLittleEndian(Image.Arch) ? I : Bytes - 1 - I));
+  return Value;
+}
+
+} // namespace
+
 std::vector<va_t> neverd::fast::relocatedAddresses(const BinaryImage &Image) {
   std::vector<va_t> At;
   At.reserve(Image.Relocations.size() + Image.BaseRelocations.size());
@@ -85,12 +100,16 @@ neverd::fast::unrelocatedBytes(const BinaryImage &Image,
                                       At >= Widest - 1 ? At - (Widest - 1) : 0);
   if (Near != RelocatedAt.end() && *Near < At + Bytes)
     return std::nullopt;
-  const uint8_t *First = Seg->Data.data() + (At - Seg->VA);
-  uint64_t Value = 0;
-  for (unsigned I = 0; I < Bytes; ++I)
-    Value |= uint64_t(First[I])
-             << (8 * (archLittleEndian(Image.Arch) ? I : Bytes - 1 - I));
-  return Value;
+  return numberAt(Image, Seg->Data.data() + (At - Seg->VA), Bytes);
+}
+
+std::optional<uint64_t> neverd::fast::initialBytes(const BinaryImage &Image,
+                                                   va_t At, unsigned Bytes) {
+  if (Image.IsRelocatable || Bytes == 0 || Bytes > sizeof(uint64_t))
+    return std::nullopt;
+  const uint8_t *First = Image.readVA(At, Bytes);
+  return First ? std::optional<uint64_t>(numberAt(Image, First, Bytes))
+               : std::nullopt;
 }
 
 std::optional<neverd::fast::FormatArguments>
@@ -183,12 +202,5 @@ std::optional<uint64_t> neverd::fast::settledAddress(
                     : *Near > At || !Relative || *Near + Width > At)
       return std::nullopt;
   }
-  const uint8_t *First = Image.readVA(At, Bytes);
-  if (!First)
-    return std::nullopt;
-  uint64_t Value = 0;
-  for (unsigned I = 0; I < Bytes; ++I)
-    Value |= uint64_t(First[I])
-             << (8 * (archLittleEndian(Image.Arch) ? I : Bytes - 1 - I));
-  return Value;
+  return initialBytes(Image, At, Bytes);
 }

@@ -19,6 +19,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DataSectionRun.h"
 #include "neverd/object/SectionNames.h"
 
@@ -633,8 +634,7 @@ bool MedLLVMEmitter::hasObjectDataProvenance(uint64_t VA) const {
 }
 
 bool MedLLVMEmitter::imageNamesObjectsOnlyByProvenance() const {
-  return Img && !Img->LoadsAtLinkAddress &&
-         (Img->isELF() || Img->isCOFF() || Img->isMachO());
+  return Img && relocatesItsAddresses(*Img);
 }
 
 bool MedLLVMEmitter::constantNamesNoImageObject(const MedVar &Value) const {

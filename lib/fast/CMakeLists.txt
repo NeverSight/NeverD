@@ -3,6 +3,7 @@ neverd_add_item_packing()
 
 add_neverd_component_library(NeverDFast
   FastBytecode.cpp
+  FastCodeLabels.cpp
   FastDecompile.cpp
   FastElements.cpp
   FastEvaluate.cpp
@@ -16,6 +17,7 @@ add_neverd_component_library(NeverDFast
   FastJumps.cpp
   FastKept.cpp
   FastLoopTests.cpp
+  FastOpenTables.cpp
   FastParameters.cpp
   FastPrint.cpp
   FastPrototype.cpp

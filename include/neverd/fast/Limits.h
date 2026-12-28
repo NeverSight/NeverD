@@ -153,6 +153,11 @@ inline constexpr uint64_t kMaxJumpTableEntries = 4096;
 /// Entries that have to be cases before a table whose index nothing checks
 /// may end at a slot that holds no case.
 inline constexpr uint64_t kMinUnguardedTableEntries = 2;
+/// The entries read of a table nothing checks the index of to tell that it
+/// holds functions.
+inline constexpr uint64_t kMaxFunctionsReadOfATable = 16;
+/// The values such a table has no code for that the text names one by one.
+inline constexpr size_t kMaxUnusedEntriesNamed = 4;
 /// The work the loader may spend proving one entry of a jump table, in its
 /// own measure of lookups.
 inline constexpr size_t kMaxTableEntryReadWork = size_t{1} << 16;

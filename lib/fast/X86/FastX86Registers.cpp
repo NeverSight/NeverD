@@ -110,6 +110,8 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
       {x86reg::X87ContextHandle, x86reg::X87ContextHandle + 8,
        RestCell + static_cast<uint32_t>((x86reg::TileBase - WordsEnd) / 8), 8});
   Model.MatchJumpTable = matchX86JumpTable;
+  if (Wide)
+    Model.FindNamedAddresses = findX64NamedAddresses;
   Model.ReadIntrinsic = readX86Intrinsic;
   Model.NameOf = nameOfX86Operation;
   Model.NamesElements = true;

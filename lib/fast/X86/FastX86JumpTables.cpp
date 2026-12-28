@@ -18,6 +18,7 @@
 #include "../FastJumps.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/support/X86AddressReference.h"
 
 #include "llvm/Support/Endian.h"
 
@@ -31,6 +32,33 @@ bool neverd::fast::matchX86JumpTable(const ValueGraph &Values,
     return false;
   return Shape.Entries == JumpTableShape::Entry::Address ||
          (Shape.EntryBytes == 4 && Shape.Shift == 0);
+}
+
+void neverd::fast::findX64NamedAddresses(llvm::ArrayRef<uint8_t> Code, va_t At,
+                                         va_t Begin, va_t End,
+                                         llvm::SmallVectorImpl<va_t> &Named) {
+  // The bytes of LEA r64,[RIP+disp32] are looked for at every address, not
+  // only where a decode of the code comes by: others that look the same and
+  // give an address of a table hardly occur, and data among the code does
+  // not hide what follows it.
+  constexpr size_t Size = x86::kAddressInstructionSize;
+  constexpr uint8_t Opcode = 0x8d;
+  if (Code.size() < Size)
+    return;
+  const uint8_t *const Last = Code.end() - (Size - 1);
+  for (const uint8_t *P = std::find(Code.begin() + 1, Last, Opcode); P != Last;
+       P = std::find(P + 1, Last, Opcode)) {
+    const llvm::ArrayRef<uint8_t> Instruction(P - 1, Size);
+    if (!x86::isRipRelativeAddressInstruction(Instruction))
+      continue;
+    const va_t Address =
+        At + static_cast<uint64_t>(Instruction.end() - Code.begin()) +
+        static_cast<int64_t>(
+            static_cast<int32_t>(llvm::support::endian::read32le(
+                Instruction.data() + x86::kAddressDisplacementOffset)));
+    if (Address >= Begin && Address < End)
+      Named.push_back(Address);
+  }
 }
 
 bool neverd::fast::hasRelocatedX86TableBase(const BinaryImage &Image,

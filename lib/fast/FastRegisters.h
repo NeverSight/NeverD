@@ -530,6 +530,13 @@ struct RegisterModel {
   /// give a jump through a table.
   bool (*MatchJumpTable)(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape) = nullptr;
+  /// Adds to \p Named every address in [\p Begin, \p End) that one
+  /// instruction of \p Code, the bytes at \p At, makes whole, as code does
+  /// that names a jump table. Null where the architecture takes several
+  /// instructions for an address.
+  void (*FindNamedAddresses)(llvm::ArrayRef<uint8_t> Code, va_t At, va_t Begin,
+                             va_t End,
+                             llvm::SmallVectorImpl<va_t> &Named) = nullptr;
   /// Reads an intrinsic of the architecture's lifter as plain operations,
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
@@ -864,6 +871,8 @@ RegisterModel riscvRegisterModel(const BinaryImage &Image);
 RegisterModel sparcRegisterModel(const BinaryImage &Image);
 RegisterModel xtensaRegisterModel(const BinaryImage &Image);
 RegisterModel avrRegisterModel(const BinaryImage &Image);
+void findX64NamedAddresses(llvm::ArrayRef<uint8_t> Code, va_t At, va_t Begin,
+                           va_t End, llvm::SmallVectorImpl<va_t> &Named);
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
