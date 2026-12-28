@@ -15446,14 +15446,30 @@ entry of a jump table. These starts are followed with the other inferred
 ones, and a conflict withdraws them all. Function discovery still verifies
 each before listing it.
 
+Relocations that a linked image keeps say more (`ARMRelocatedCode`). A
+branch that one completes leads to code, and its encoding says to which
+instruction set. An address with its low bit set, stored by one in a word or
+in the two halves that a pair of instructions holds, is one of Thumb code if
+it lies among the code, which goes from the first of these places to the
+last. Each such address is an exact entry. It is a function where a call
+leads to it or an address names it. A jump may lead into the middle of its
+own routine, so what one leads to is a function only if it first pushes the
+link register. The words right behind `ldr.w pc, [rN, rM, lsl #2]` are the
+table of that jump and name places in its function
+(`BinaryImage::JumpDispatchTableSources`). The address of an odd byte of data
+among the code looks like one of Thumb code. Where an entry that only an
+address names leads to code that others contradict, discovery withdraws it
+and starts again with the rest. After `kFunctionDiscoveryARMMaxWithdrawals`
+such rounds it does without all entries of that kind.
+
 An `.ARM.exidx` record describes an unwind range. The index is the section
 of that type. In a file without section headers it is the table that the
-`PT_ARM_EXIDX` program header names, which the unwinder goes by, unless the
-loader knows another place for it. Adjacent callbacks may share a record. A
-final `CANTUNWIND` at the exclusive end of a covered section can close the
-range without introducing a function in alignment padding. A segment without
-sections does not show where its code ends, so there the last record of the
-index is no function if it is a `CANTUNWIND`.
+`PT_ARM_EXIDX` program header names, which the unwinder goes by, and a module
+of a console states it in a record of its own. Adjacent callbacks may share a
+record. A final `CANTUNWIND` at the exclusive end of a covered section can
+close the range without introducing a function in alignment padding. A segment
+without sections does not show where its code ends, so there the last record
+of the index is no function if it is a `CANTUNWIND`.
 An indexed start paired with a fixed PC-relative address, a relocated
 virtual function pair backed by class RTTI, or a GOT word passed as
 `main` to a known startup routine can supply local mode evidence.

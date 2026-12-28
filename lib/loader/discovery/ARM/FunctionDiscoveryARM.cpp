@@ -31,6 +31,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -440,11 +441,10 @@ void recordARMCodePointerMode(BinaryImage &Img, uint64_t Pointer,
     return;
   const auto Contradiction = [&](llvm::StringRef What) {
     if (Use == ARMCodePointerUse::Called)
-      Img.addLoadDiagnostic("elf.arm_code_pointer_mode",
-                            "the " + std::string(Thumb ? "Thumb" : "ARM") +
-                                " code pointer the runtime calls at 0x" +
-                                llvm::utohexstr(Address) + " contradicts " +
-                                What.str());
+      Img.addLoadDiagnostic(
+          "elf.arm_code_pointer_mode",
+          "the " + std::string(Thumb ? "Thumb" : "ARM") + " code called at 0x" +
+              llvm::utohexstr(Address) + " contradicts " + What.str());
   };
   // `blx` to an ARM address with bit 1 set is unpredictable.
   if ((Address & (Width - 1)) != 0)
@@ -1187,6 +1187,20 @@ struct ARMModeDiscovery::State {
   // The first conflict of a pass, which fails only if the pass found no
   // literal it did not start with.
   std::optional<std::string> Conflict;
+  // The code that each path of a pass decoded, and for each conflict the
+  // path that met it and the address it was met at. They are kept where a
+  // conflict may cost only the entries it rests on.
+  struct Path {
+    va_t Begin, End;
+    InstructionMode Mode;
+  };
+  struct Dispute {
+    ModeAt Path;
+    va_t At;
+  };
+  bool KeepsPaths = false;
+  std::vector<Path> Paths;
+  std::vector<Dispute> Disputes;
   bool FoundLiterals = false;
   // The branch each target was first reached from, for the diagnostics.
   std::map<ModeAt, va_t> Origins;
@@ -1220,6 +1234,65 @@ struct ARMModeDiscovery::State {
            (It == Origins.end()
                 ? std::string(", an entry")
                 : ", the target of the branch at " + hexAddress(It->second));
+  }
+
+  /// A path from \p Start, in \p Mode, contradicts what is at \p At.
+  void disagree(va_t Start, InstructionMode Mode, va_t At,
+                llvm::function_ref<std::string()> Why) {
+    if (!Conflict)
+      Conflict = std::string(Format) + ": " + Why();
+    if (KeepsPaths)
+      Disputes.push_back({{Start, Mode}, At});
+  }
+
+  /// Those of \p Named, sorted entries, that a conflict of the last pass
+  /// rests on: the path that met one goes back to them, or what it met does.
+  std::vector<va_t> disputedAmong(llvm::ArrayRef<va_t> Named) {
+    llvm::sort(Paths,
+               [](const Path &A, const Path &B) { return A.Begin < B.Begin; });
+    const auto PathWith = [&](va_t At) -> const Path * {
+      const auto After = llvm::partition_point(
+          Paths, [&](const Path &P) { return P.Begin <= At; });
+      return After != Paths.begin() && At < std::prev(After)->End
+                 ? &*std::prev(After)
+                 : nullptr;
+    };
+    std::vector<va_t> Found;
+    // Each path was reached from one that was decoded before it.
+    const auto NoteEntryOf = [&](ModeAt Start) {
+      while (true) {
+        if (const auto Entry = Img.ARMCodeModeEntries.find(Start.first);
+            Entry != Img.ARMCodeModeEntries.end() &&
+            Entry->second == Start.second) {
+          if (llvm::binary_search(Named, Start.first))
+            Found.push_back(Start.first);
+          return;
+        }
+        const auto Branch = Origins.find(Start);
+        const Path *From =
+            Branch != Origins.end() ? PathWith(Branch->second) : nullptr;
+        if (!From)
+          return;
+        Start = {From->Begin, From->Mode};
+      }
+    };
+    for (const Dispute &D : Disputes) {
+      NoteEntryOf(D.Path);
+      if (const auto Entry = Img.ARMCodeModeEntries.find(D.At);
+          Entry != Img.ARMCodeModeEntries.end())
+        NoteEntryOf(*Entry);
+      else if (const Path *Other = PathWith(D.At))
+        NoteEntryOf({Other->Begin, Other->Mode});
+    }
+    llvm::sort(Found);
+    Found.erase(llvm::unique(Found), Found.end());
+    return Found;
+  }
+
+  /// Forget what paths from an entry that is none have proved.
+  void forget() {
+    Literals = {};
+    InferredNoReturn.clear();
   }
 
   llvm::Error open() {
@@ -1447,6 +1520,8 @@ struct ARMModeDiscovery::State {
       Entries.clear();
       Origins.clear();
       Conflict.reset();
+      Paths.clear();
+      Disputes.clear();
       FoundLiterals = false;
       std::deque<ModeAt> Pending;
       for (const auto &[Address, Mode] : Img.ARMCodeModeEntries)
@@ -1795,6 +1870,7 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
     const auto [Start, Mode] = Pending.front();
     Pending.pop_front();
     va_t Cur = Start;
+    va_t End = Start;
     // The system call number, while this path has set it.
     std::optional<uint32_t> R7;
     // The words PC-relative loads on this path gave registers, by gprIndex.
@@ -1815,31 +1891,31 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       const uint64_t Align = Mode == InstructionMode::Thumb ? 2 : 4;
       if ((Cur & (Align - 1)) != 0 ||
           Img.instructionModeAt(Cur, Mode) != Mode) {
-        if (!Conflict)
-          Conflict = std::string(Format) +
-                     ": conflicting or misaligned reachable ARM/Thumb mode "
-                     "at " +
-                     hexAddress(Cur) + ", reached as " + modeName(Mode) +
-                     " from " + from(Start, Mode);
+        disagree(Start, Mode, Cur, [&] {
+          return "conflicting or misaligned reachable ARM/Thumb mode at " +
+                 hexAddress(Cur) + ", reached as " + modeName(Mode) + " from " +
+                 from(Start, Mode);
+        });
         break;
       }
       if (const uint8_t Here = Halfwords.decoded(Cur);
           Here & HalfwordMap::Start) {
-        if (decodedMode(Here) != Mode && !Conflict)
-          Conflict = std::string(Format) +
-                     ": conflicting reachable ARM/Thumb instructions at " +
-                     hexAddress(Cur) + ", reached as " + modeName(Mode) +
-                     " from " + from(Start, Mode);
+        if (decodedMode(Here) != Mode)
+          disagree(Start, Mode, Cur, [&] {
+            return "conflicting reachable ARM/Thumb instructions at " +
+                   hexAddress(Cur) + ", reached as " + modeName(Mode) +
+                   " from " + from(Start, Mode);
+          });
         break;
       }
       if (const uint8_t Before = Cur >= 2 ? Halfwords.decoded(Cur - 2) : 0;
           (Before & HalfwordMap::Start) && decodedEnd(Cur - 2, Before) > Cur) {
-        if (!Conflict)
-          Conflict = std::string(Format) + ": " + modeName(Mode) +
-                     " code reached at " + hexAddress(Cur) + " from " +
-                     from(Start, Mode) +
-                     " enters the middle of the instruction at " +
-                     hexAddress(Cur - 2);
+        disagree(Start, Mode, Cur - 2, [&] {
+          return std::string(modeName(Mode)) + " code reached at " +
+                 hexAddress(Cur) + " from " + from(Start, Mode) +
+                 " enters the middle of the instruction at " +
+                 hexAddress(Cur - 2);
+        });
         break;
       }
 
@@ -1848,11 +1924,11 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
           Literals.overlaps(Cur, Cur + F.Size))
         break;
       if (F.Size > 2 && (Halfwords.decoded(Cur + 2) & HalfwordMap::Start)) {
-        if (!Conflict)
-          Conflict = std::string(Format) + ": the " + modeName(Mode) +
-                     " instruction at " + hexAddress(Cur) + ", reached from " +
-                     from(Start, Mode) + ", overlaps the instruction at " +
-                     hexAddress(Cur + 2);
+        disagree(Start, Mode, Cur + 2, [&] {
+          return std::string("the ") + modeName(Mode) + " instruction at " +
+                 hexAddress(Cur) + ", reached from " + from(Start, Mode) +
+                 ", overlaps the instruction at " + hexAddress(Cur + 2);
+        });
         break;
       }
       if (DecodedCount == kMaxDiscoveredInstructions)
@@ -1867,6 +1943,7 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       if (F.Size > 2)
         Bits |= HalfwordMap::Wide;
       ++DecodedCount;
+      End = Cur + F.Size;
       // `_Unwind_SetIP` keeps the Thumb bit of the PC it replaces, so a
       // landing pad runs in the mode of the code its call site guards.
       if (Pads)
@@ -2019,6 +2096,8 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         break;
       Cur += F.Size;
     }
+    if (KeepsPaths && End != Start)
+      Paths.push_back({Start, End, Mode});
   }
   return llvm::Error::success();
 }
@@ -2082,11 +2161,12 @@ ARMModeDiscovery::ARMModeDiscovery(BinaryImage &Image) : Img(Image) {}
 
 ARMModeDiscovery::~ARMModeDiscovery() = default;
 
-llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
+llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts,
+                                       llvm::ArrayRef<va_t> Pointed) {
   // An indexed start or a class vtable establishes that the stored word
   // is a function pointer. Odd pointers were read with the symbols. An
   // earlier exact entry keeps its mode.
-  std::vector<va_t> PointedStarts;
+  std::vector<va_t> PointedStarts(Pointed.begin(), Pointed.end());
   if (Img.Arch == Arch::ARM && !Img.IsRelocatable && !FunctionStarts.empty()) {
     const auto Types = relocatedClassTypes(Img);
     for (const BaseRelocation &Slot : Img.BaseRelocations) {
@@ -2158,7 +2238,28 @@ llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
         Entry->second == InstructionMode::ARM)
       PointedStarts.push_back(Address);
   }
-  if (llvm::Error E = S->run(FunctionStarts)) {
+  // An address with bit 0 set can be one of an odd byte of data, which reads
+  // as code that disagrees with the rest. That costs the entries of its kind
+  // on either side of the conflict.
+  std::vector<va_t> Named(Pointed.begin(), Pointed.end());
+  llvm::sort(Named);
+  S->KeepsPaths = !Named.empty();
+  llvm::Error Failure = S->run(FunctionStarts);
+  for (unsigned Withdrawals = 0;
+       Failure &&
+       Withdrawals != limits::loader::kFunctionDiscoveryARMMaxWithdrawals;
+       ++Withdrawals) {
+    const std::vector<va_t> Disputed = S->disputedAmong(Named);
+    if (Disputed.empty())
+      break;
+    for (const va_t Start : Disputed)
+      Img.ARMCodeModeEntries.erase(Start);
+    llvm::consumeError(std::move(Failure));
+    S->forget();
+    Failure = S->run(FunctionStarts);
+  }
+  S->KeepsPaths = false;
+  if (llvm::Error E = std::move(Failure)) {
     if (PointedStarts.empty() && !S->FollowedDispatch &&
         llvm::none_of(S->TakenAddresses, [](const CodeKey &Key) {
           return Key.second == InstructionMode::ARM;

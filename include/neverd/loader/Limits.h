@@ -476,6 +476,9 @@ inline constexpr size_t kFunctionDiscoveryARMMaxDiscoveredInstructions =
 /// How many instructions the loader reads in a straight line from the address
 /// a rebased data word names before it follows that word as an ARM routine.
 inline constexpr unsigned kFunctionDiscoveryARMPointedRoutineInstructions = 16;
+/// How often discovery withdraws the entries that only an address names and
+/// that disagree with other code, before it does without all of that kind.
+inline constexpr unsigned kFunctionDiscoveryARMMaxWithdrawals = 8;
 
 // lib/loader/discovery/X86/FunctionDiscoveryX86.cpp
 /// The most bytes of literals and padding the check reads, and the most

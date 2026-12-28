@@ -670,6 +670,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         RelocationCallableCandidates.insert(Target);
         continue;
       }
+      // The table of a jump names places in the function it is in.
+      if (Img.JumpDispatchTableSources.count(Slot))
+        continue;
       // Consecutive AArch32 routines can share one unwind recipe. A
       // relocated function pointer in data can still name a separate
       // routine inside the range. Require a matching local instruction

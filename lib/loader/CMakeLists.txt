@@ -270,6 +270,7 @@ add_neverd_component_library(NeverDLoader
   discovery/FunctionDiscovery.cpp
   discovery/AArch64/FunctionDiscoveryAArch64.cpp
   discovery/ARM/FunctionDiscoveryARM.cpp
+  discovery/ARM/RelocatedCodeARM.cpp
   discovery/X86/FunctionDiscoveryX86.cpp
   discovery/MIPS/FunctionDiscoveryMIPS.cpp
   language/LanguageEH.cpp

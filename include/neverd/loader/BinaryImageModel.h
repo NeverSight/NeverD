@@ -665,8 +665,10 @@ struct BinaryImage {
   /// indexed CALL. The loader records storage; callable-entry verification
   /// still owns admission of each target.
   std::set<uint64_t> CallDispatchRelocSlots;
-  /// Exact jump-table slots and the instructions that dispatch through them.
-  /// A table's storage section does not identify its owning function.
+  /// Exact jump-table slots and the instructions that dispatch through them,
+  /// where relocations show them. A table's storage
+  /// section does not identify its owning function, and what a slot holds is
+  /// a place in one, not a function of its own.
   std::map<uint64_t, std::set<uint64_t>> JumpDispatchTableSources;
   /// Virtual addresses of relocation slots that hold an absolute pointer into
   /// mapped non-code data (R_386_32 / R_ARM_ABS32 / R_X86_64_64 /
