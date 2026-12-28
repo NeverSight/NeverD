@@ -176,14 +176,28 @@ class MimallocConfigureTests(unittest.TestCase):
             fork = source / "allocator"
             fork.mkdir()
             fork.joinpath("CMakeLists.txt").write_text(
-                "add_library(mimalloc-obj INTERFACE)\n", encoding="utf-8"
+                """if(WIN32)
+  add_library(mimalloc SHARED IMPORTED GLOBAL)
+  set_target_properties(mimalloc PROPERTIES
+    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/mimalloc.dll"
+    IMPORTED_IMPLIB "${CMAKE_CURRENT_SOURCE_DIR}/mimalloc.lib")
+  file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/bin/mimalloc-redirect.dll" "")
+else()
+  add_library(mimalloc-obj INTERFACE)
+endif()
+""", encoding="utf-8"
             )
             source.joinpath("CMakeLists.txt").write_text(
                 """cmake_minimum_required(VERSION 3.24)
 project(ProcessPolicy LANGUAGES C CXX)
-set(CMAKE_SYSTEM_NAME Linux)
-set(WIN32 OFF)
+# Keep native thread detection and the host's real link model. Only the
+# macOS fork-source check needs a full checkout, not this target fixture.
 set(APPLE OFF)
+if(WIN32)
+  set(allocator mimalloc)
+else()
+  set(allocator mimalloc-obj)
+endif()
 foreach(dep neverd_shared neverd_tool_web neverd_tool_json neverd_binary_queries
             neverd_source_reading neverd_plugin_protocol neverd_tools)
   add_library(${dep} INTERFACE)
@@ -195,7 +209,7 @@ add_subdirectory("${root}/tools/neverd-web-mcp" web)
 add_subdirectory("${root}/tools/neverd-plugin-host" plugin)
 foreach(exe neverd-worker neverd-mcp neverd-web-mcp neverd-plugin-host)
   get_target_property(links ${exe} LINK_LIBRARIES)
-  list(FILTER links INCLUDE REGEX "^mimalloc-obj$")
+  list(FILTER links INCLUDE REGEX "^${allocator}$")
   list(LENGTH links count)
   if(NOT expected OR (exe STREQUAL "neverd-worker" AND NOT NEVERD_WORKER_MIMALLOC))
     set(want 0)
@@ -231,7 +245,6 @@ endforeach()
                         capture_output=True, text=True, timeout=60,
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
 
     def test_worker_reuses_process_policy_and_preserves_legacy_opt_out(self):
         # A pre-existing process allocator must prevent the worker wrapper

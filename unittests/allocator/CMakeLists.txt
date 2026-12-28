@@ -67,11 +67,11 @@ find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 add_test(NAME NeverDMimallocConfigure
   COMMAND "${Python3_EXECUTABLE}" -u
     "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/tests/test_mimalloc_configure.py" -v)
-# Keep nested policy fixtures on the selected generator. Otherwise Windows
-# repeats platform-default generator discovery for every configure-only case.
+# Reuse the toolchain that built the allocator. In a clang-cl job, searching
+# PATH again can select clang's GNU driver instead of the MSVC frontend.
 set_tests_properties(NeverDMimallocConfigure PROPERTIES
   LABELS NeverDAllocatorTests TIMEOUT 120
-  ENVIRONMENT "CMAKE_GENERATOR=${CMAKE_GENERATOR}")
+  ENVIRONMENT "CMAKE_GENERATOR=${CMAKE_GENERATOR};CC=${CMAKE_C_COMPILER};CXX=${CMAKE_CXX_COMPILER}")
 
 if(WIN32 AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   # The standalone fixture also checks relocation of the installed runtime.
