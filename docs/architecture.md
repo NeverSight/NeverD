@@ -20453,6 +20453,20 @@ and `void **` where they are other pointers and the function counts to them.
 A word read through it is a pointer as a variable declared one is:
 `strlen(p[i])`, `**p`, `*p = *p + 1`.
 
+A record the headers of a library name is declared by that name.
+`LibraryRecords` says which routines take or return a pointer to a named
+structure or union, by the header libraries the image joins. The table comes
+from the headers NeverD embeds, when it is built; a cross build, which cannot
+run the program that makes the table, reads the headers when an image first
+asks. A variable passed where such a routine takes the pointer, or given the
+one it returns, is a `FILE *`, a `struct stat *` or an `HWND`, as the headers
+spell it, and a function tells its callers so as it tells the rest of a
+parameter. The name says nothing against what the code itself does: a variable
+that counts elements, is a string, or is read or written past the end of the
+record, or in one the headers only declare, is what it was without the name,
+and so is one that two routines name different records for. What lies in the
+record is read by its place, `*(uint32_t *)((uint64_t)rsi + 0x18)`.
+
 Code compiled without optimization keeps each variable in a slot of its own,
 and may do no more with one than set it and pass it on. Such a slot points to
 what it is given (`findGivenPointers`). Every value the function stores in it

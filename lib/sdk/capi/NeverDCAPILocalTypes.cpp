@@ -19,9 +19,9 @@
 #include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/PDBLoader.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
+#include "neverd/loader/HeaderImageKind.h"
 #include "neverd/loader/ImageProfile.h"
 #include "neverd/loader/LinuxKernelTypes.h"
-#include "neverd/loader/MachO/DarwinOperatingSystem.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
@@ -295,33 +295,7 @@ using types::HeaderImageKind;
 /// The kind of the session's image, as its headers tell it; none for an
 /// image no header library describes.
 std::optional<HeaderImageKind> headerImageKind(const Session &S) {
-  // A Linux EFI stub is not a UEFI application. A vmlinux GNU ABI tag
-  // does not identify the user-space C library either.
-  if (isLinuxKernelTypeImage(S.Img))
-    return HeaderImageKind::LinuxKernel;
-  if (const std::optional<uint16_t> Subsystem = peSubsystem(S))
-    if (const std::optional<HeaderImageKind> Kind =
-            types::peHeaderImageKind(*Subsystem))
-      return Kind;
-  if (const std::optional<LinuxLibC> LibC = linuxLibC(S.Img)) {
-#define NEVERD_HEADER_LINUX_LIBC(Library, Kind)                                \
-  if (*LibC == LinuxLibC::Library)                                             \
-    return HeaderImageKind::Kind;
-#include "neverd/types/HeaderLibraryImages.def"
-  }
-  if (const std::optional<DarwinPlatform> Platform = darwinPlatform(S.Img)) {
-#define NEVERD_HEADER_DARWIN_PLATFORM(Name, Kind)                              \
-  if (*Platform == DarwinPlatform::Name)                                       \
-    return HeaderImageKind::Kind;
-#include "neverd/types/HeaderLibraryImages.def"
-  }
-  if (const std::optional<ELFSystem> System = elfSystem(S.Img)) {
-#define NEVERD_HEADER_ELF_SYSTEM(Name, Kind)                                   \
-  if (*System == ELFSystem::Name)                                              \
-    return HeaderImageKind::Kind;
-#include "neverd/types/HeaderLibraryImages.def"
-  }
-  return std::nullopt;
+  return neverd::headerImageKind(S.Img, peSubsystem(S));
 }
 
 /// The header libraries the session's image joins by its kind and

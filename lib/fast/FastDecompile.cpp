@@ -2748,9 +2748,12 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
     const uint32_t Cell = Registers.IntegerArguments[P];
     unsigned Uses = 0;
     ElementFact At;
+    RecordName Record = RecordName::None;
     for (const ParameterReads::Candidate &W : Candidates)
       if (W.Cell == Cell) {
         Uses = W.Seen;
+        if (const CallFacts *Known = Flow.facts())
+          Record = W.record(Known->Records);
         At =
             W.told(Words[&W - Candidates.begin()].Seen, Registers.AddressBytes);
         // A pointer to bytes by what the function does itself is one to its
@@ -2760,7 +2763,7 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
             if (Pass.From == P)
               Pass.Certain = false;
       }
-    Own[P] = ParameterFact(ParameterBytes[Cell], Uses, At);
+    Own[P] = ParameterFact(ParameterBytes[Cell], Uses, At, Record);
   }
 }
 
@@ -4693,6 +4696,7 @@ llvm::Error run(const BinaryImage &Image,
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
   CallFacts Facts;
+  Facts.Records = LibraryRecords(Image);
   Facts.CookieChecks = Image.DynInfo.SecurityCookieCheckVAs;
   // What is stated of the listed functions is known before any is read, as
   // what the catalog says of an import is.
@@ -4805,7 +4809,7 @@ llvm::Error run(const BinaryImage &Image,
   // takes in registers: where it takes a string, and, of a routine of the
   // GNU library on a target whose registers are eight bytes wide, how wide
   // each integer is and which pointers are to characters or to anything.
-  const auto Catalog = [&](llvm::StringRef Name) {
+  const auto CatalogUses = [&](llvm::StringRef Name) {
     std::optional<CalleeFacts> Known = CatalogArguments(Name);
     const std::string_view Routine(Name.data(), Name.size());
     if (Known)
@@ -4856,6 +4860,36 @@ llvm::Error run(const BinaryImage &Image,
                                      : Shape == 'v' ? ParameterFact::IsPointer
                                                     : 0),
                         Fact.At);
+    }
+    return Known;
+  };
+  // And which of its pointers, and whether its result, point to a record of
+  // the library's headers.
+  const auto Catalog = [&](llvm::StringRef Name) {
+    std::optional<CalleeFacts> Known = CatalogUses(Name);
+    if (!Known)
+      return Known;
+    const LibraryRecords::Routine Declared = Facts.Records.find(Name);
+    Known->ReturnsRecord = Declared.Result;
+    if (Registers.ArgumentsOnStack)
+      return Known;
+    unsigned Position = 0;
+    for (const LibraryRecords::Argument &Argument : Declared.Arguments) {
+      if (Argument.Kind == ArgumentKind::Floating) {
+        // It goes in a register of its own, or takes the position an integer
+        // would.
+        if (Registers.SharesArgumentPositions ||
+            Registers.FloatsTakeArgumentPositions)
+          ++Position;
+        continue;
+      }
+      // Past one the registers of the machine decide the place of, nothing
+      // is known.
+      if (Argument.Kind != ArgumentKind::Register ||
+          Position >= kParameterFacts ||
+          Position >= Known->Arguments.Integers)
+        break;
+      Known->Parameters[Position++].Record = Argument.Record;
     }
     return Known;
   };
@@ -6353,6 +6387,7 @@ llvm::Error run(const BinaryImage &Image,
     struct Seen {
       std::array<uint8_t, kParameterFacts> Low, Uses;
       std::array<ElementFact, kParameterFacts> At;
+      std::array<RecordName, kParameterFacts> Record;
     };
     std::vector<Seen> Of(Count);
     // The bytes a prototype gives the argument at position P.
@@ -6383,14 +6418,17 @@ llvm::Error run(const BinaryImage &Image,
                                                           : Whole);
         Of[I].Uses[P] = S.Parameters[P].Uses;
         Of[I].At[P] = S.Parameters[P].At;
+        Of[I].Record[P] = S.Parameters[P].Record;
       }
       for (const ParameterPass &Pass : S.Passes) {
         const auto Reads = [&](unsigned Bytes, unsigned Uses,
-                               const ElementFact &At = {}) {
+                               const ElementFact &At = {},
+                               RecordName Record = RecordName::None) {
           uint8_t &Low = Of[I].Low[Pass.From];
           if (!Prototype[I])
             Low = std::max<uint8_t>(
                 Low, static_cast<uint8_t>(Bytes ? Bytes : Whole));
+          Of[I].Record[Pass.From] = joined(Of[I].Record[Pass.From], Record);
           if (!Pass.Certain)
             return;
           Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
@@ -6430,7 +6468,8 @@ llvm::Error run(const BinaryImage &Image,
           if (Takes(Known->Arguments, Pass.To))
             Reads(Known->Parameters[Pass.To].bytes(),
                   Known->Parameters[Pass.To].Uses,
-                  Known->Parameters[Pass.To].At);
+                  Known->Parameters[Pass.To].At,
+                  Known->Parameters[Pass.To].Record);
           else if (Known->Variadic)
             Reads(Whole, 0);
         } else {
@@ -6445,6 +6484,13 @@ llvm::Error run(const BinaryImage &Image,
         if (const uint8_t Read = Of[E.To].Low[E.ToPosition];
             Read > Low && !Prototype[E.From]) {
           Low = Read;
+          Changed = true;
+        }
+        RecordName &Record = Of[E.From].Record[E.FromPosition];
+        if (const RecordName Both =
+                joined(Record, Of[E.To].Record[E.ToPosition]);
+            Both != Record) {
+          Record = Both;
           Changed = true;
         }
         if (!E.Certain)
@@ -6464,7 +6510,7 @@ llvm::Error run(const BinaryImage &Image,
       ParameterFacts Told{};
       for (unsigned P = 0; P < kParameterFacts; ++P)
         Told[P] = ParameterFact(Of[I].Low[P] == Whole ? 0 : Of[I].Low[P],
-                                Of[I].Uses[P], Of[I].At[P]);
+                                Of[I].Uses[P], Of[I].At[P], Of[I].Record[P]);
       return Told;
     };
     // A prototype's widths are told with it, a function that was not read
@@ -7468,7 +7514,7 @@ llvm::Error run(const BinaryImage &Image,
                 Bytes == FunctionPrinter::NoBytesRead ||
                 (Bytes && Bytes <= Before))
               continue;
-            Was = ParameterFact(Bytes, Was.Uses, Was.At);
+            Was = ParameterFact(Bytes, Was.Uses, Was.At, Was.Record);
             Calls[I].Widened = true;
           }
         }

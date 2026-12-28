@@ -496,7 +496,7 @@ private:
   /// its slot's offset: the text names such a parameter as the slot.
   llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
   /// What a variable the text declares a pointer points to.
-  enum class Pointee : uint8_t {
+  enum class Pointee : uint16_t {
     /// It is no pointer.
     None,
     /// Nothing told, `void *`: memory is read or written at it itself or a
@@ -516,9 +516,22 @@ private:
     /// Pointers to bytes, and pointers of which nothing is told.
     Strings,
     Pointers,
+    /// The first record library headers name (RecordName), and past it the
+    /// others.
+    Record,
   };
+  static Pointee recordPointee(RecordName Of) {
+    return static_cast<Pointee>(static_cast<unsigned>(Pointee::Record) +
+                                static_cast<unsigned>(Of) - 1);
+  }
+  static bool isRecord(Pointee To) { return To >= Pointee::Record; }
+  /// The record \p To is.
+  static RecordName recordOf(Pointee To) {
+    return static_cast<RecordName>(static_cast<unsigned>(To) -
+                                   static_cast<unsigned>(Pointee::Record) + 1);
+  }
   /// How the text declares a pointer to \p To, up to its name.
-  static const char *pointerType(Pointee To);
+  static llvm::StringRef pointerType(Pointee To);
   /// What a word read through a pointer to \p Of points to.
   static Pointee wordPointee(Pointee Of);
   /// How many bytes one of what \p To names takes, zero where nothing is told.

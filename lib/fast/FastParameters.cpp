@@ -1042,14 +1042,12 @@ void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
       Out.push_back({N.A, V, N.Size, false});
 }
 
-DeclaredResult ParameterReads::declaredResult(Value V) const {
+const CalleeFacts *ParameterReads::calledFor(Value V) const {
   const ValueNode &N = Values.node(V);
   if (N.Kind != ValueKind::Result || N.B != 0 || N.A >= Body->Statements.size())
-    return DeclaredResult::Unknown;
+    return nullptr;
   const Statement &S = Body->Statements[N.A];
-  const CalleeFacts *Callee =
-      S.Kind == StatementKind::Call ? destination(S) : nullptr;
-  return Callee ? Callee->Returns : DeclaredResult::Unknown;
+  return S.Kind == StatementKind::Call ? destination(S) : nullptr;
 }
 
 std::array<uint8_t, kParameterFacts>
@@ -1375,6 +1373,7 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         StoredIn.emplace_back(S.B, W);
         MayBeStored |= Bit(S.B);
         W->Seen |= givenResult(S.B);
+        W->Record = joined(W->Record, givenRecord(S.B));
       }
   // The slot whose variable the text names \p V as: a read of the slot,
   // or a value stored in it, as one read from memory is.
@@ -1460,6 +1459,7 @@ void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
           continue;
         }
         W->Seen |= Based;
+        W->touches(Number, Size);
         Counted = false;
       } else if (!Values.isConstant(Beside)) {
         if (!isNumber(Beside))
@@ -1468,6 +1468,7 @@ void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
       }
     } else if (W) {
       W->Seen |= Based;
+      W->touches(0, Size);
     }
     if (W) {
       W->Seen |= Size == 1 ? Byte : Other;
@@ -1529,6 +1530,7 @@ void ParameterReads::askDestinations(llvm::MutableArrayRef<Candidate> Variables,
         ToldUses &By = Told[W - Variables.begin()];
         By.Uses |= Callee->Parameters[K].Uses | Formatted[K];
         By.At.add(Callee->Parameters[K].At, Registers.AddressBytes);
+        By.Record = joined(By.Record, Callee->Parameters[K].Record);
       }
     }
   }
@@ -1554,10 +1556,12 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
     for (const uint32_t I : Body->FrameStores)
       if (const Statement &S = Body->Statements[I];
           S.Size == Registers.AddressBytes)
-        if (const uint8_t Given = givenResult(S.B))
+        if (calledFor(S.B))
           for (Candidate &W : Candidates)
-            if (W.Kept && W.Home == Values.stackOffset(S.A))
-              W.Seen |= Given;
+            if (W.Kept && W.Home == Values.stackOffset(S.A)) {
+              W.Seen |= givenResult(S.B);
+              W.Record = joined(W.Record, givenRecord(S.B));
+            }
   // Most addresses are counted from none of them, which the flow and the
   // reads of memory say at once: a value is looked into only where it
   // reads the register of one, by the bit the flow gave it, or reads
@@ -1614,6 +1618,7 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
     if (Undecided(W) || (Records && !W.Kept && !(W.Seen & Indexed)))
       return;
     InRegisters &= ~Places(W);
+    W.Dropped = true;
     if (W.Kept)
       InSlots = llvm::any_of(Candidates, [&](const Candidate &Each) {
         return Each.Kept && Undecided(Each);
@@ -1767,6 +1772,8 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
       // from. So it is where all that is added to it is a number.
       if (Plain && (Offsets || Counted))
         W->Seen |= Based;
+      if (Plain && Offsets)
+        W->touches(Distance, Size);
       addElement(*W, Access, Read);
       // In front of what it points to lies nothing of that, as the header an
       // allocator keeps there: it is a pointer, to nothing told.
@@ -1783,6 +1790,22 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
       Settle(*W);
     }
   }
+  // How far one that is no longer looked at is reached through is asked of
+  // every access all the same.
+  if (llvm::any_of(Candidates, [](const Candidate &W) { return W.Dropped; }))
+    for (const MemoryAccess &Access : Accesses) {
+      Value At = Access.Address;
+      int64_t Distance = 0;
+      if (const ValueNode &N = Values.node(At);
+          N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+          N.B != NoValue && Values.isConstant(N.B) &&
+          Values.node(N.B).Aux == ValueGraph::NotAddress) {
+        Distance = Values.signedConstant(N.B);
+        At = N.A;
+      }
+      if (Candidate *W = Variable(At); W && W->Dropped)
+        W->touches(Distance, Access.Size);
+    }
   // A block whose statements read none of their registers passes none of
   // those.
   askDestinations(

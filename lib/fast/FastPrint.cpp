@@ -1168,7 +1168,7 @@ bool FunctionPrinter::readsUpdated(Value V) const {
                                        N.A, Values.stackOffset(UpdatedAt)));
 }
 
-const char *FunctionPrinter::pointerType(Pointee To) {
+llvm::StringRef FunctionPrinter::pointerType(Pointee To) {
   switch (To) {
   case Pointee::None:
     break;
@@ -1190,6 +1190,8 @@ const char *FunctionPrinter::pointerType(Pointee To) {
     return "uint8_t **";
   case Pointee::Pointers:
     return "void **";
+  default:
+    return fast::pointerTo(recordOf(To));
   }
   return "";
 }
@@ -1218,6 +1220,8 @@ unsigned FunctionPrinter::elementBytes(Pointee To) const {
   case Pointee::Strings:
   case Pointee::Pointers:
     return Registers.AddressBytes;
+  default:
+    break;
   }
   return 0;
 }
@@ -1356,7 +1360,7 @@ void FunctionPrinter::pointerValue(Value V, Pointee To) {
   if (pointerLoad(V, To))
     return;
   Out->push_back('(');
-  Out->append(pointerType(To));
+  Out->append(pointerType(To).rtrim(' '));
   Out->push_back(')');
   value(V, PrecUnary);
 }
@@ -7903,11 +7907,16 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
     }
   };
   // One only bytes are read through, or that a routine takes as a string,
-  // points to bytes; one a record is reached through points to that.
+  // points to bytes; one a record is reached through points to that, and to
+  // the one the headers of a library name where one of its routines says.
+  const CallFacts *Known = Flow->facts();
   const auto PointsTo = [&](const Wide &W) {
     // An index is a number whatever else is read through it.
     if (W.Seen & Indexed)
       return Pointee::None;
+    if (Known)
+      if (const RecordName Of = W.record(Known->Records); namesRecord(Of))
+        return recordPointee(Of);
     if (!(W.Seen & Other) && (W.Seen & (Byte | String)))
       return Pointee::Byte;
     if (const Pointee To = Numbers(W); To != Pointee::None)
@@ -8073,6 +8082,8 @@ void FunctionPrinter::findGivenPointers(
         return std::nullopt;
       return Pointee::Byte;
     }
+    if (const RecordName Of = ParameterReader.givenRecord(V); namesRecord(Of))
+      return recordPointee(Of);
     if (const uint8_t Result = ParameterReader.givenResult(V))
       return Result & ParameterFact::IsString ? Pointee::Byte
                                               : Pointee::Nothing;
@@ -8097,6 +8108,9 @@ void FunctionPrinter::findGivenPointers(
         continue;
       if (To == Pointee::Byte || To == Pointee::Nothing)
         return To;
+      // What lies in a record or behind it is told nothing of.
+      if (isRecord(To))
+        return Pointee::Nothing;
       const std::optional<ElementAddress> At = elementAddress(
           Values, V,
           [&, Base = Base](Value X) {
@@ -8114,6 +8128,10 @@ void FunctionPrinter::findGivenPointers(
       return true;
     if (To == Pointee::Byte)
       return !(W.Seen & ParameterFact::ReadsOther);
+    if (isRecord(To))
+      return W.Record != RecordName::Several && Flow->facts() &&
+             !Wide::contradicts(Flow->facts()->Records, recordOf(To), W.Seen,
+                                W.Extent);
     return !(W.Seen & (ParameterFact::ReadsByte | ParameterFact::IsString)) &&
            (W.Element == 0 || W.Element == elementBytes(To));
   };
@@ -8551,7 +8569,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
             Signed = signedSlot(Offset, Use->second);
       type(Bytes, Signed);
     }
-    if (To == Pointee::None || Text.back() != '*')
+    if (Text.back() != '*' && Text.back() != ' ')
       Text.push_back(' ');
     cellName(Cell);
     // The slot's name says where the function keeps the parameter; the

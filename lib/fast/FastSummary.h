@@ -17,6 +17,7 @@
 #define NEVERD_LIB_FAST_FASTSUMMARY_H
 
 #include "FastKeys.h"
+#include "FastLibraryRecords.h"
 
 #include "neverd/Common.h"
 #include "neverd/fast/FastPrototype.h"
@@ -184,12 +185,15 @@ struct ParameterFact {
   uint8_t Uses : 6;
   /// What lies where it points.
   ElementFact At;
+  /// The record of a library's headers it points to.
+  RecordName Record = RecordName::None;
   constexpr ParameterFact() : Low(0), Uses(0) {}
-  constexpr ParameterFact(unsigned Bytes, unsigned Uses, ElementFact At = {})
+  constexpr ParameterFact(unsigned Bytes, unsigned Uses, ElementFact At = {},
+                          RecordName Record = RecordName::None)
       : Low(static_cast<uint8_t>(Bytes == 4   ? 3
                                  : Bytes <= 2 ? Bytes
                                               : 0)),
-        Uses(static_cast<uint8_t>(Uses)), At(At) {}
+        Uses(static_cast<uint8_t>(Uses)), At(At), Record(Record) {}
   /// 1, 2 or 4, or zero for the whole register.
   constexpr unsigned bytes() const { return Low == 3 ? 4 : Low; }
   bool operator==(const ParameterFact &Other) const = default;
@@ -240,6 +244,9 @@ struct CalleeFacts {
   ArgumentShape Arguments;
   /// What it does with each integer argument register it takes.
   ParameterFacts Parameters{};
+  /// The record of the headers of the library it is a routine of that it
+  /// returns a pointer to.
+  RecordName ReturnsRecord = RecordName::None;
   bool ArgumentsKnown = true;
   /// Whether these facts were still to come (CallFacts::Later) when its
   /// callers were first read.
@@ -301,6 +308,8 @@ struct FunctionDependencies {
 
 /// Built between the two passes over the functions; read by every worker.
 struct CallFacts {
+  /// What the headers of the libraries the image joins say.
+  LibraryRecords Records;
   /// By function entry, and by the address of a slot an import is bound to.
   llvm::DenseMap<va_t, CalleeFacts> Functions;
   llvm::DenseMap<va_t, CalleeFacts> Slots;
