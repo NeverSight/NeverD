@@ -6,6 +6,8 @@
 //===----------------------------------------------------------------------===//
 #include "neverd/ir/high/HighSourceFlow.h"
 
+#include "structure/HighSourceRegions.h"
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/libc/LibCNames.h"
@@ -112,6 +114,7 @@ class SourceFlow {
   std::vector<Node> Nodes;
   std::map<HighSourceLocalIdentity, size_t> Locals;
   std::map<va_t, size_t> Labels;
+  bool ForRegions = false;
   std::vector<std::pair<size_t, va_t>> Gotos;
   size_t Operations = 0, EdgeCount = 0, CaseCount = 0;
   std::set<size_t> AddressTaken;
@@ -394,8 +397,20 @@ class SourceFlow {
     Nodes[Index].ExpressionStatement = &Statement;
     if (Statement.Addr && Statement.Addr != InvalidVA) {
       auto [It, Fresh] = Labels.emplace(Statement.Addr, Index);
-      if (!Fresh)
-        It->second = NoNode; // An emitted goto label must be unique.
+      if (!Fresh) {
+        // An empty branch-entry anchor left by copy cleanup at the very
+        // start of an if arm can share the if's printed entry. The label
+        // precedes the test, not its empty child. Never resolve two distinct
+        // instructions this way or weaken validation of the input body.
+        const HighStmt *Owner =
+            It->second == NoNode ? nullptr : Nodes[It->second].Statement;
+        if (!(ForRegions && Owner &&
+              (Owner->Kind == StmtKind::If ||
+               Owner->Kind == StmtKind::IfElse) &&
+              Statement.Kind == StmtKind::Block && Statement.Body.empty() &&
+              !Owner->Body.empty() && &Owner->Body.front() == &Statement))
+          It->second = NoNode;
+      }
     }
     switch (Statement.Kind) {
     case StmtKind::Assign:
@@ -480,6 +495,9 @@ class SourceFlow {
       // normal back edge evaluate its trailing condition first.
       const size_t Test = node();
       Nodes[Test].Address = Statement.Addr;
+      if (ForRegions)
+        Nodes[Test].Statement =
+            &Statement; // Retain the trailing test's origin.
       Nodes[Index].ExpressionStatement = nullptr;
       Nodes[Test].ExpressionStatement = &Statement;
       const size_t Body = block(Statement.Body, Test, {Next, Test}, Depth + 1);
@@ -514,7 +532,17 @@ class SourceFlow {
           fail("method source switch has duplicate case values");
         FollowingCase = Body;
       }
-      if (Statement.SwitchExpr->Kind == ExprKind::Const) {
+      if (ForRegions) {
+        // The plan spells cases in source order. A shared empty label
+        // belongs to the next body; no branch enters it separately.
+        for (const auto &Case : Statement.Cases) {
+          if (Case.FallsThrough && !Case.Body.empty())
+            fail("source regions require an empty shared case label");
+          if (!Case.FallsThrough)
+            edge(Index, Cases.at(Case.Value));
+        }
+        edge(Index, Default);
+      } else if (Statement.SwitchExpr->Kind == ExprKind::Const) {
         auto It = Cases.find(Statement.SwitchExpr->ConstVal);
         edge(Index, It == Cases.end() ? Default : It->second);
       } else {
@@ -525,7 +553,10 @@ class SourceFlow {
       break;
     }
     case StmtKind::Goto:
-      Gotos.emplace_back(Index, Statement.GotoTarget);
+      // The unproved indirect target is itself a terminal trap in source.
+      // Retain it as a statement. It is not an edge to a guessed address.
+      if (!ForRegions || Statement.GotoTarget != InvalidVA)
+        Gotos.emplace_back(Index, Statement.GotoTarget);
       break;
     case StmtKind::Break:
       edge(Index, Scope.Break);
@@ -1593,7 +1624,9 @@ class SourceFlow {
                        Nodes[I].Next.end());
       }
     }
-    return refine(Entry);
+    // Refinement can bypass a repeated test. A rewrite needs its actual
+    // occurrence and both edges, even when one has no feasible execution.
+    return ForRegions ? Entry : refine(Entry);
   }
 
   void analyze(bool NeedsReturn) {
@@ -1786,7 +1819,8 @@ public:
     }
   }
 
-  void graph(HighSourceFlowGraph &Result) {
+  void graph(HighSourceFlowGraph &Result, bool Exact = false) {
+    ForRegions = Exact;
     try {
       const auto Entry = build();
       if (!Entry)
@@ -1813,6 +1847,12 @@ public:
 };
 
 } // namespace
+HighSourceFlowGraph buildHighRegionGraph(const HighFunc &Function) {
+  HighSourceFlowGraph Result;
+  SourceFlow(Function, Result.Diagnostics).graph(Result, /*Exact=*/true);
+  return Result;
+}
+
 HighSourceFlowGraph buildHighSourceFlowGraph(const HighFunc &Function) {
   HighSourceFlowGraph Result;
   SourceFlow(Function, Result.Diagnostics).graph(Result);

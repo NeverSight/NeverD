@@ -22,6 +22,7 @@
 #include "../../med/MedMemoryGuard.h"
 #include "../pass/HighDCEDetail.h"
 #include "../pass/HighSemanticSimplifier.h"
+#include "../structure/HighSourceRegions.h"
 #include "../structure/X86/WindowsStartupExit.h"
 #include "../structure/X86/X86RegistrationDisplay.h"
 #include "../structure/X86/X86RegistrationRegions.h"
@@ -2695,8 +2696,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   loopJumpsAsBreakAndContinue(Func.Body);
   // Jumps to a return tail that structuring left become copies of it when
   // the tail prints short; earlier, such a jump may still become a break.
-  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true,
-                            dispatcherEntries());
+  const auto Dispatchers = dispatcherEntries();
+  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, Dispatchers);
   foldTempsInReturnTails(Func.Body);
   foldDuplicateTerminalContinuations(Func, CurMed);
   mergeJumpsIntoNextIfArms(Func);
@@ -2721,6 +2722,10 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   finishRegistrationDisplay(Func, Med, TheArch);
   if (Startup.Exit)
     restoreWindowsStartupExit(Func, Startup);
+  // Structure the remaining explicit edges only after copy coalescing and
+  // naming. The final flow oracle must see precisely the new control scopes.
+  if (!Startup.Exit && Dispatchers.empty())
+    recoverHighSourceRegions(Func, MovingBranchObserver);
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
 

@@ -19,6 +19,7 @@
 
 #include "../HighExprUseCounts.h"
 #include "HighCFSimplifyDetail.h"
+#include "HighSourceRegions.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -48,6 +49,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace neverd {
 
@@ -2531,6 +2533,105 @@ bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body) {
         }
       };
   Visit(Body);
+  return Changed;
+}
+
+bool flattenHighReturnGuards(HighFunc &Function) {
+  auto &Body = Function.Body;
+  if (Body.size() < 2 || Body.back().Kind != StmtKind::Return)
+    return false;
+  // Only repeat a plain return, never a computation, load or call.
+  const auto &Value = Body.back().RetVal;
+  if (!Value ||
+      (Value->Kind != ExprKind::Var && Value->Kind != ExprKind::Const))
+    return false;
+
+  struct Step {
+    size_t Index;
+    bool LeaveOnTrue;
+  };
+  llvm::SmallVector<Step, 8> Path;
+  auto Part = llvm::ArrayRef<HighStmt>(Body).drop_back();
+  while (!Part.empty()) {
+    if (isEmptyAnchor(Part.back())) {
+      Part = Part.drop_back();
+      continue;
+    }
+    const auto &S = Part.back();
+    if ((S.Kind != StmtKind::If && S.Kind != StmtKind::IfElse) || !S.Cond)
+      break;
+    bool Yes = std::all_of(S.Body.begin(), S.Body.end(), isEmptyAnchor);
+    bool No = std::all_of(S.ElseBody.begin(), S.ElseBody.end(), isEmptyAnchor);
+    if (Yes == No)
+      break;
+    Path.push_back({Part.size() - 1, Yes});
+    Part = Yes ? S.ElseBody : S.Body;
+  }
+  if (Path.size() < limits::ir::kSourceRegionGuardDepth)
+    return false;
+
+  // Move each prefix once. The only native entry to the return stays
+  // at the end, after the original empty label anchors in their old order.
+  HighStmt Return = std::move(Body.back());
+  Body.pop_back();
+  std::vector<HighStmt> Flat, Anchors;
+  for (auto [At, LeaveOnTrue] : Path) {
+    for (size_t I = 0; I < At; ++I)
+      Flat.push_back(std::move(Body[I]));
+    for (size_t I = Body.size(); I > At + 1; --I)
+      Anchors.push_back(std::move(Body[I - 1]));
+    auto &Guard = Flat.emplace_back(std::move(Body[At]));
+    if (!LeaveOnTrue) {
+      Guard.Body.swap(Guard.ElseBody);
+      Guard.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Guard.Cond);
+    }
+    Guard.Kind = StmtKind::If;
+    auto &Exit = Guard.Body.emplace_back(Return);
+    Exit.NonEntryInstruction = Return.sourceAddress();
+    Exit.Addr = 0;
+    Body = std::exchange(Guard.ElseBody, {});
+  }
+  for (auto &S : Body)
+    Flat.push_back(std::move(S));
+  for (auto I = Anchors.rbegin(); I != Anchors.rend(); ++I)
+    Flat.push_back(std::move(*I));
+  Flat.push_back(std::move(Return));
+  Body = std::move(Flat);
+  return true;
+}
+
+// At the end of structuring a jump over the next iteration may already
+// have become a break. This no longer needs a post-loop goto. A continue
+// would skip that test in a while, but reach it in a do-while.
+bool recoverHighLoopLatches(HighFunc &Function,
+                            const MovingBranchObserver &BeforeMove) {
+  bool Changed = false;
+  walkStmts(Function.Body, [&](HighStmt &Loop) {
+    if (Loop.Kind != StmtKind::While ||
+        (Loop.Cond &&
+         (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)))
+      return;
+    auto &Body = Loop.Body;
+    size_t End = Body.size();
+    while (End && isEmptyAnchor(Body[End - 1]))
+      --End;
+    if (End < 2)
+      return;
+    const auto &Test = Body[End - 1];
+    if (Test.Kind != StmtKind::If || !Test.Cond || !Test.ElseBody.empty() ||
+        Test.Body.size() != 1 || Test.Body.front().Kind != StmtKind::Break ||
+        hasLooseContinue(Body))
+      return;
+    Loop.Kind = StmtKind::DoWhile;
+    Loop.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Test.Cond);
+    if (Test.sourceAddress() && Test.sourceAddress() != InvalidVA) {
+      Loop.NonEntryInstruction = Test.sourceAddress();
+      if (BeforeMove)
+        BeforeMove(Test, Loop);
+    }
+    Body.erase(Body.begin() + End - 1, Body.end());
+    Changed = true;
+  });
   return Changed;
 }
 

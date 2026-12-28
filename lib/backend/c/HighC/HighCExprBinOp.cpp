@@ -432,38 +432,77 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     return "(" + Condition + " ? " + Arm(true, false) + " : " +
            Arm(false, false) + ")";
   }
-  auto atomicMemberAddr = [&]() -> std::string {
-    if (E.SourceReturnSlotOffset) {
+  auto atomicMemberAddr = [&](const HighExpr &Atomic) -> std::string {
+    if (Atomic.SourceReturnSlotOffset) {
       auto Address = renderX86ReturnSlotAddress(
           MemoryIdentifiers.allocate("llvm_return_slot"));
-      if (*E.SourceReturnSlotOffset)
+      if (*Atomic.SourceReturnSlotOffset)
         Address = "((unsigned char *)" + Address + " + " +
-                  std::to_string(*E.SourceReturnSlotOffset) + ")";
+                  std::to_string(*Atomic.SourceReturnSlotOffset) + ")";
       return Address;
     }
-    if (E.Operands.empty() || !E.Operands[0])
+    if (Atomic.Operands.empty() || !Atomic.Operands[0])
       return {};
-    if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      if (auto Member =
-              typedMemberAccess(*E.Operands[0], E.Type ? E.Type->Size : 0,
-                                /*EnterNestedAtZero=*/true, accessClassOf(&E)))
+    if (Atomic.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+      if (auto Member = typedMemberAccess(
+              *Atomic.Operands[0], Atomic.Type ? Atomic.Type->Size : 0,
+              /*EnterNestedAtZero=*/true, accessClassOf(&Atomic)))
         return "&" + *Member;
-    return addrStr(*E.Operands[0], 0,
-                   E.MemoryAddressSpace == NdMemoryAddressSpace::Default);
+    return addrStr(*Atomic.Operands[0], 0,
+                   Atomic.MemoryAddressSpace == NdMemoryAddressSpace::Default);
+  };
+  auto CompareExchange = [&](const HighExpr &Atomic, bool SuccessOnly) {
+    return atomicCompareExchangeExpr(
+        Atomic.Type, atomicMemberAddr(Atomic), exprStr(*Atomic.Operands[1]),
+        exprStr(*Atomic.Operands[2]), Atomic.MemoryOrdering,
+        Atomic.MemoryAddressSpace, SuccessOnly);
   };
   if (E.Op == NdOp::ATOMIC_CMPXCHG && E.Operands.size() == 3)
-    return atomicCompareExchangeExpr(
-        E.Type, atomicMemberAddr(), exprStr(*E.Operands[1]),
-        exprStr(*E.Operands[2]), E.MemoryOrdering, E.MemoryAddressSpace);
+    return CompareExchange(E, false);
   if (E.Operands.size() != 2)
     return "/* bad binop */";
 
+  // old == expected is exactly the success bit of a strong exchange only
+  // for the same unchanged, full-width word. Do not fold loads, stack
+  // storage, forwarded expressions or a comparison with a different value.
+  if (Fold == FoldedRelation::None &&
+      (E.Op == NdOp::INT_EQUAL || E.Op == NdOp::INT_NOTEQUAL)) {
+    for (unsigned Side : {0u, 1u}) {
+      const auto &CAS = E.Operands[Side];
+      const auto &Word = E.Operands[!Side];
+      if (!CAS || CAS->Kind != ExprKind::BinOp ||
+          CAS->Op != NdOp::ATOMIC_CMPXCHG || CAS->Operands.size() != 3 ||
+          !CAS->Type || CAS->Type->Kind != NdTypeKind::Int || !Word ||
+          Word->Kind != ExprKind::Var ||
+          (Word->Var.Kind != MedVar::Temp && Word->Var.Kind != MedVar::Reg) ||
+          !Word->Type || Word->Type->Kind != NdTypeKind::Int ||
+          Word->Type->Size != CAS->Type->Size ||
+          Word->Var.Size != CAS->Type->Size || !CAS->Operands[1] ||
+          CAS->Operands[1]->Kind != ExprKind::Var || !CAS->Operands[1]->Type ||
+          CAS->Operands[1]->Type->Kind != NdTypeKind::Int ||
+          !sameComparisonValue(Word.get(), CAS->Operands[1].get()))
+        continue;
+      const auto Name = varName(Word->Var);
+      const auto Decl = DeclaredCTypes.find(Name);
+      if (Decl == DeclaredCTypes.end() || !Decl->second ||
+          Decl->second->Kind != NdTypeKind::Int ||
+          Decl->second->Size != CAS->Type->Size || CopyForward.count(Name) ||
+          ValueForward.count(Name))
+        continue;
+      auto Call = CompareExchange(*CAS, true);
+      if (SourceRecorder && CurrentFunc)
+        Call = SourceRecorder->expression(CurrentFunc->Entry, *CAS,
+                                          std::move(Call));
+      return E.Op == NdOp::INT_EQUAL ? Call : "!" + Call;
+    }
+  }
+
   if (E.Op == NdOp::ATOMIC_XCHG)
-    return atomicExchangeExpr(E.Type, atomicMemberAddr(),
+    return atomicExchangeExpr(E.Type, atomicMemberAddr(E),
                               exprStr(*E.Operands[1]), E.MemoryOrdering,
                               E.MemoryAddressSpace);
   if (E.Op == NdOp::ATOMIC_ADD)
-    return atomicFetchAddExpr(E.Type, atomicMemberAddr(),
+    return atomicFetchAddExpr(E.Type, atomicMemberAddr(E),
                               exprStr(*E.Operands[1]), E.MemoryOrdering,
                               E.MemoryAddressSpace);
 

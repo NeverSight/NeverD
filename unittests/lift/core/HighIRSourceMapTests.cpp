@@ -307,6 +307,92 @@ TEST(HighIRSources, ReplacedExpiredChangedKindAndAmbiguousExpressionsNeverMap) {
   EXPECT_FALSE(HighStatementSourceIndex({Expired}).lookup(0x1000, S));
 }
 
+TEST(HighIRSources, RetryBranchFollowsItsTrailingTest) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  PipelineResult Result;
+  auto &Function = Result.MedFuncs.emplace_back();
+  Function.Entry = 0x1000;
+  Function.Name = "retry";
+  Function.ReturnType = NdType::makeInt(8, false);
+  auto Word = [&](int Id) {
+    MedVar V;
+    V.Kind = Id ? MedVar::Temp : MedVar::Param;
+    V.TheArch = Image.Arch;
+    V.Id = Id;
+    V.Size = 8;
+    V.RegOff = kNoParamReg;
+    return V;
+  };
+  const auto Ptr = Word(0), Old = Word(2);
+  auto Expected = Word(1);
+  Expected.Kind = MedVar::Reg;
+  Expected.RegOff = getTargetRegInfo(Image.Arch).IntReturnReg;
+  auto Failed = Word(3);
+  Failed.Size = 1;
+  Function.Params = {Ptr};
+  Function.SourceParametersBound = true;
+  Function.Blocks.resize(3);
+  for (int I = 0; I < 3; ++I) {
+    auto &B = Function.Blocks[I];
+    B.Id = I;
+    B.StartAddr = 0x1000 + I * 0x10;
+    B.EndAddr = B.StartAddr + 0x10;
+  }
+  auto Add = [&](int I, va_t At, NdOp Op, MedVar Dst,
+                 std::initializer_list<MedVar> Args) -> MedOp & {
+    auto &Inst = Function.Blocks[I].Ops.emplace_back();
+    Inst.Opcode = Op;
+    Inst.Addr = At;
+    Inst.OriginSeq = 0;
+    Inst.Output = Dst;
+    for (auto V : Args)
+      Inst.addInput(V);
+    return Inst;
+  };
+  Function.Blocks[0].Succs = {1};
+  Function.Blocks[1].Preds = {0, 1};
+  Function.Blocks[1].Succs = {1, 2};
+  Function.Blocks[2].Preds = {1};
+  Add(0, 0x1000, NdOp::BRANCH, {}, {MedVar::makeConst(0x1010, 8)});
+  Add(1, 0x1010, NdOp::LOAD, Expected, {Ptr});
+  Add(1, 0x1014, NdOp::ATOMIC_CMPXCHG, Old,
+      {Ptr, Expected, MedVar::makeConst(0, 8)})
+      .MemoryOrdering = NdMemoryOrdering::AcquireRelease;
+  Add(1, 0x1018, NdOp::INT_NOTEQUAL, Failed, {Old, Expected});
+  Add(1, 0x101c, NdOp::COND_BR, {}, {MedVar::makeConst(0x1010, 8), Failed});
+  Add(2, 0x1020, NdOp::RETURN, {}, {Expected});
+
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.SymbolicHighC = false;
+  Pipeline().rebuildHighIR(Image, Options, Result);
+  ASSERT_EQ(Result.HighFuncs.size(), 1u);
+  ASSERT_TRUE(Result.HighFuncs[0].ConversionFailure.empty());
+  CEmitterOptions COptions;
+  COptions.TheArch = Image.Arch;
+  COptions.Format = Image.Format;
+  CSourceMap Map;
+  Map.HighSources = &Result.HighSources;
+  COptions.SourceMap = &Map;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions));
+  ASSERT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+  ASSERT_NE(Text.find("} while ("), std::string::npos) << Text;
+  bool Found = false;
+  for (const auto &Anchor : Map.Anchors)
+    for (const auto &Occ : Anchor.Occurrences)
+      if (Occ.Address == 0x101c) {
+        const auto Code =
+            llvm::StringRef(Text).slice(Anchor.Span.Begin, Anchor.Span.End);
+        EXPECT_TRUE(Code.ltrim().starts_with("} while (")) << Code.str();
+        Found = true;
+      }
+  EXPECT_TRUE(Found) << Text;
+}
+
 TEST(HighIRSources, StructuredBranchesKeepTheirOriginalPredicate) {
   MedVar Input;
   Input.Kind = MedVar::Param;

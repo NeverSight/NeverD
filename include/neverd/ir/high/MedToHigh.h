@@ -377,9 +377,14 @@ public:
       std::function<void(const ExprPtr &, const ExprPtr &)> Observer) {
     ExpressionCloneObserver = std::move(Observer);
   }
+  /// When a final branch becomes a loop test or a saved decision, report
+  /// the original statement and the statement now evaluating its predicate.
   void setStatementObserver(
-      std::function<void(const MedOp &, const HighStmt &)> Observer) {
+      std::function<void(const MedOp &, const HighStmt &)> Observer,
+      std::function<void(const HighStmt &, const HighStmt &)> MovingBranch =
+          {}) {
     StatementObserver = std::move(Observer);
+    MovingBranchObserver = std::move(MovingBranch);
   }
   /// Forget what the observers recorded for the function being converted.
   /// With it, convert() lets the observers watch the conversion it most
@@ -743,6 +748,7 @@ private:
   std::function<void(const MedOp &, const ExprPtr &)> ExpressionObserver;
   std::function<void(const ExprPtr &, const ExprPtr &)> ExpressionCloneObserver;
   std::function<void(const MedOp &, const HighStmt &)> StatementObserver;
+  std::function<void(const HighStmt &, const HighStmt &)> MovingBranchObserver;
   std::function<void()> ObservationReset;
   Arch TargetArch = Arch::Unknown;
   const std::map<va_t, std::string> *FuncNames = nullptr;

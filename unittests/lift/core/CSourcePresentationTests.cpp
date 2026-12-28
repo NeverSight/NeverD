@@ -903,6 +903,77 @@ HighStmt flowAssign(ExprPtr Destination, ExprPtr Value) {
   return S;
 }
 
+TEST(CSourcePresentation, AtomicRetryTestsOnlyTheOriginalExpectedWord) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Pointer = NdType::makePtr(Word);
+  // A strong CAS compares all bits with the expected word. Never use its
+  // success bit if the program tests its result against some other value.
+  for (bool Same : {false, true}) {
+    for (bool Equal : {false, true}) {
+      SCOPED_TRACE(Same);
+      SCOPED_TRACE(Equal);
+      HighFunc F;
+      F.Name = "attempt";
+      F.Entry = 0x1000;
+      F.ReturnType = Word;
+      F.Params = {{"arg0", Pointer}, {"arg1", Word}};
+      auto Address = flowWord(0, 8, true);
+      Address->Type = Pointer;
+      F.Body.push_back(flowAssign(flowWord(4), flowWord(1, 8, true)));
+      auto CAS =
+          HighExpr::makeBinop(NdOp::ATOMIC_CMPXCHG, Address, flowWord(4));
+      CAS->Operands.push_back(HighExpr::makeConst(0, 8));
+      CAS->MemoryOrdering = NdMemoryOrdering::AcquireRelease;
+      CAS->Type = Word;
+      auto Return = [&](uint64_t Value) {
+        HighStmt S;
+        S.Kind = StmtKind::Return;
+        S.RetVal = HighExpr::makeConst(Value, 8);
+        return S;
+      };
+      HighStmt Test;
+      Test.Kind = StmtKind::If;
+      Test.Cond =
+          HighExpr::makeBinop(Equal ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL, CAS,
+                              Same ? flowWord(4) : HighExpr::makeConst(42, 8));
+      Test.Body = {Return(1)};
+      F.Body.push_back(Test);
+      F.Body.push_back(Return(0));
+
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      ASSERT_TRUE(HighCEmitter().emit({F}, Out, {}));
+      EXPECT_EQ(llvm::StringRef(Text).count("__atomic_compare_exchange_n("), 1u)
+          << Text;
+      EXPECT_NE(Text.find("__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE"),
+                std::string::npos)
+          << Text;
+      EXPECT_EQ(Text.find("neverd_expected") == std::string::npos, Same)
+          << Text;
+      if (Same)
+        EXPECT_NE(Text.find(Equal ? "if (__atomic_compare_exchange_n("
+                                  : "if (!__atomic_compare_exchange_n("),
+                  std::string::npos)
+            << Text;
+      Text += "\n#define SAME " + std::to_string(Same);
+      Text += "\n#define EQUAL " + std::to_string(Equal);
+      source_call_execution_test::compileAndRun(Text + R"(
+int main(void) {
+  uint64_t words[] = {0, 42, 0x100, 0x10000002aULL, UINT64_MAX};
+  for (unsigned i = 0; i < 5; ++i)
+    for (unsigned j = 0; j < 5; ++j) {
+      uint64_t value = words[i], expected = words[j];
+      int match = value == (SAME ? expected : 42);
+      if (attempt(&value, expected) != (match == EQUAL)) return 1;
+      if (value != (words[i] == expected ? 0 : words[i])) return 2;
+    }
+  return 0;
+}
+)");
+    }
+  }
+}
+
 static void checkArgumentFlow(
     HighFunc Function, llvm::StringRef IR,
     llvm::function_ref<void(llvm::StringRef, llvm::StringRef)> Check,

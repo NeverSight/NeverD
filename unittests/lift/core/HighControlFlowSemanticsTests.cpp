@@ -2,6 +2,7 @@
 #include "../../../lib/ir/high/lower/VariadicStackArguments.h"
 #include "../../../lib/ir/high/pass/HighDCEDetail.h"
 #include "../../../lib/ir/high/structure/HighCFSimplifyDetail.h"
+#include "../../../lib/ir/high/structure/HighSourceRegions.h"
 #include "../../../lib/ir/high/structure/X86/X86RegistrationDisplay.h"
 #include "gtest/gtest.h"
 
@@ -480,6 +481,394 @@ std::optional<uint64_t> execute(const HighFunc &F, uint64_t Condition,
     Position = I - F.Body.begin();
   }
   return {};
+}
+
+TEST(HighControlFlowSemantics, DeepReturnGuardsTestOnlyTheirOwnPrefix) {
+  // Each failed guard returns the last completed step. Do not hoist a
+  // later condition, lose an assignment, or introduce a new label.
+  HighStmt Step;
+  for (unsigned I = 5; I; --I) {
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Addr = 0x100 + I * 8;
+    Guard.Cond = HighExpr::makeBinop(NdOp::INT_AND, local(0),
+                                     HighExpr::makeConst(1U << (I - 1), 8));
+    Guard.Body.push_back(assign(Guard.Addr + 4, 1, I));
+    if (I != 5)
+      Guard.Body.push_back(std::move(Step));
+    Step = std::move(Guard);
+  }
+  HighFunc F;
+  F.Body = {assign(0x100, 1, 0), Step, result(0x180, local(1))};
+  const auto Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  unsigned Early = 0;
+  for (const auto &S : F.Body) {
+    if (S.Kind != StmtKind::If)
+      continue;
+    ASSERT_EQ(S.Body.size(), 1u);
+    ASSERT_EQ(S.Body[0].Kind, StmtKind::Return);
+    EXPECT_EQ(S.Body[0].sourceAddress(), 0x180u);
+    EXPECT_NE(S.Body[0].Addr, 0x180u);
+    ++Early;
+  }
+  EXPECT_EQ(Early, 5u);
+  for (unsigned I = 0; I < 32; ++I)
+    EXPECT_EQ(execute(F, I), execute(Before, I)) << I;
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  // The continuing side can be the else arm. A removed statement
+  // can still anchor the original empty arm or the common epilogue.
+  F = Before;
+  for (auto *Guard = &F.Body[1]; Guard->Kind == StmtKind::If;
+       Guard = &Guard->ElseBody.back()) {
+    Guard->Kind = StmtKind::IfElse;
+    Guard->Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Guard->Cond);
+    Guard->ElseBody.swap(Guard->Body);
+    Guard->Body.emplace_back().Kind = StmtKind::Nop;
+  }
+  HighStmt Anchor;
+  Anchor.Kind = StmtKind::Block;
+  Anchor.Addr = 0x17c;
+  F.Body.insert(F.Body.end() - 1, Anchor);
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  ASSERT_GE(F.Body.size(), 2u);
+  EXPECT_EQ(F.Body[F.Body.size() - 2].Addr, Anchor.Addr);
+  for (unsigned I = 0; I < 32; ++I)
+    EXPECT_EQ(execute(F, I), execute(Before, I)) << I;
+
+  F = Before;
+  F.Body.back().RetVal =
+      HighExpr::makeLoad(local(1), NdType::makeInt(8, false));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+}
+
+TEST(HighControlFlowSemantics, RetryTestsAtTheLatchUnlessContinueBypassesIt) {
+  auto Increment = assign(0x20, 1, 0);
+  Increment.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  HighStmt Exit;
+  Exit.Kind = StmtKind::If;
+  Exit.Addr = 0x30;
+  Exit.Cond = HighExpr::makeBinop(
+      NdOp::INT_EQUAL, local(1),
+      HighExpr::makeBinop(NdOp::INT_ADD, local(0), HighExpr::makeConst(1, 8)));
+  Exit.Body.emplace_back().Kind = StmtKind::Break;
+  HighStmt Retry;
+  Retry.Kind = StmtKind::While;
+  Retry.Body = {Increment, Exit};
+  HighFunc F;
+  F.Body = {assign(0x10, 1, 0), Retry, result(0x40, local(1))};
+  auto Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  ASSERT_EQ(F.Body[1].Kind, StmtKind::DoWhile);
+  EXPECT_EQ(F.Body[1].Body.size(), 1u);
+  EXPECT_EQ(F.Body[1].sourceAddress(), Exit.Addr);
+  for (unsigned I = 0; I != 32; ++I) {
+    EXPECT_EQ(execute(Before, I), I + 1);
+    EXPECT_EQ(execute(F, I), I + 1);
+  }
+
+  // A continue inside a switch belongs to the outer loop. It skips the
+  // test when the count is one; the next odd count is three.
+  HighStmt Dispatch;
+  Dispatch.Kind = StmtKind::Switch;
+  Dispatch.SwitchExpr = local(1);
+  Dispatch.Cases.emplace_back().Value = 1;
+  Dispatch.Cases.front().Body.emplace_back().Kind = StmtKind::Continue;
+  Exit.Cond =
+      HighExpr::makeBinop(NdOp::INT_AND, local(1), HighExpr::makeConst(1, 8));
+  Before.Body[1].Body = {Increment, Dispatch, Exit};
+  EXPECT_FALSE(recoverHighSourceRegions(Before));
+  EXPECT_EQ(execute(Before, 0), 3u);
+
+  // An ordinary header condition can prevent the very first attempt.
+  Before.Body[1].Body = {Increment, Exit};
+  Before.Body[1].Cond = local(0);
+  EXPECT_FALSE(recoverHighSourceRegions(Before));
+  EXPECT_EQ(execute(Before, 0), 0u);
+  EXPECT_EQ(execute(Before, 1), 1u);
+}
+
+TEST(HighControlFlowSemantics,
+     BooleanExitTransfersUseTheBitOnlyOnTheirOwnEdge) {
+  auto Arm = [](va_t At, unsigned Value, bool Mask) {
+    auto Copy = assign(At, 1, Value);
+    Copy.IsPhiCopy = true;
+    auto Read = local(1);
+    if (Mask)
+      Read =
+          HighExpr::makeBinop(NdOp::INT_AND, Read, HighExpr::makeConst(1, 8));
+    return std::vector<HighStmt>{Copy, result(At + 4, Read)};
+  };
+  for (bool Ordinary : {false, true}) {
+    HighFunc F;
+    F.Body = {conditional(0x1000, 0x1100)};
+    auto Zero = Arm(0x1004, 0, false);
+    auto One = Arm(0x1100, Ordinary ? 2 : 1, true);
+    // A named assignment is not a transfer. A mask can change a value
+    // other than zero or one. Neither is a reason to return the input.
+    if (Ordinary)
+      Zero.front().IsPhiCopy = false;
+    F.Body.insert(F.Body.end(), Zero.begin(), Zero.end());
+    F.Body.insert(F.Body.end(), One.begin(), One.end());
+    const auto Before = F;
+    ASSERT_TRUE(recoverHighSourceRegions(F));
+    EXPECT_TRUE(gotoTargets(F.Body).empty());
+    unsigned Copies = 0, Literals = 0;
+    walkStmts(F.Body, [&](const HighStmt &S) {
+      Copies += S.Kind == StmtKind::Assign;
+      Literals += S.Kind == StmtKind::Return && S.RetVal &&
+                  S.RetVal->Kind == ExprKind::Const;
+    });
+    EXPECT_EQ(Copies, Ordinary ? 2u : 0u);
+    EXPECT_EQ(Literals, Ordinary ? 0u : 2u);
+    for (auto I : {0u, 1u, 256u})
+      EXPECT_EQ(execute(F, I, true), execute(Before, I, true));
+  }
+}
+
+TEST(HighControlFlowSemantics, CrossedBranchesKeepWideDecisionsAndAssignments) {
+  auto Bit = [](unsigned Mask) {
+    return HighExpr::makeBinop(NdOp::INT_AND, local(0),
+                               HighExpr::makeConst(Mask, 8));
+  };
+  auto Choice = [&](unsigned Mask, va_t Yes, va_t No) {
+    HighStmt S;
+    S.Kind = StmtKind::IfElse;
+    S.Cond = Bit(Mask);
+    S.Body = {jump(0, Yes)};
+    S.ElseBody = {jump(0, No)};
+    return S;
+  };
+  auto Gate = Choice(1, 0x2000, 0x3000);
+  Gate.Body = {assign(0x1010, 1, 13), Choice(256, 0x2000, 0x3000)};
+  Gate.ElseBody = {assign(0x1020, 1, 27), Choice(512, 0x3000, 0x2000)};
+  Gate.Body.back().Addr = 0x1014;
+  Gate.ElseBody.back().Addr = 0x1024;
+  auto Update = [](va_t Addr, NdOp Op) {
+    auto S = assign(Addr, 1, 0);
+    S.Val = HighExpr::makeBinop(Op, local(1), HighExpr::makeConst(7, 8));
+    return S;
+  };
+  HighFunc F;
+  F.Body = {Gate, Update(0x2000, NdOp::INT_ADD), jump(0, 0x4000),
+            Update(0x3000, NdOp::INT_SUB), result(0x4000, local(1))};
+  const auto Before = F;
+  std::set<va_t> Saved;
+  ASSERT_TRUE(recoverHighSourceRegions(
+      F, [&](const HighStmt &From, const HighStmt &To) {
+        if (To.Kind == StmtKind::Assign) {
+          EXPECT_EQ(To.sourceAddress(), From.sourceAddress());
+          EXPECT_TRUE(To.Val);
+          Saved.insert(To.sourceAddress());
+        }
+      }));
+  EXPECT_EQ(Saved, (std::set<va_t>{0x1014, 0x1024}));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  for (unsigned I = 0; I != 1024; ++I)
+    EXPECT_EQ(execute(F, I, true), execute(Before, I, true)) << I;
+}
+
+TEST(HighControlFlowSemantics, BranchEntryAnchorNamesTheTestNotItsFirstArm) {
+  HighStmt Anchor;
+  Anchor.Kind = StmtKind::Block;
+  Anchor.Addr = 0x2000;
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Addr = Anchor.Addr;
+  Branch.Cond =
+      HighExpr::makeBinop(NdOp::INT_AND, local(0), HighExpr::makeConst(2, 8));
+  Branch.Body = {Anchor, result(0x2004, HighExpr::makeConst(3, 8))};
+  Branch.ElseBody = {result(0x2008, local(1))};
+  HighFunc F;
+  F.Body = {assign(0x1000, 1, 19), conditional(0x1004, Anchor.Addr),
+            assign(0x1008, 1, 27), Branch};
+  const auto Before = F;
+  EXPECT_FALSE(buildHighSourceFlowGraph(F).Diagnostics.Complete);
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  for (unsigned I = 0; I < 4; ++I)
+    EXPECT_EQ(execute(F, I, true), execute(Before, I, true));
+}
+
+TEST(HighControlFlowSemantics, PlainUnwindDoesNotIntroduceAHandlerEdge) {
+  // A compiler can add a frame description to this ordinary two-way return
+  // without changing a single instruction. Keep the record in both cases.
+  auto Check = [](const ExceptionFunction &Frame, bool Plain) {
+    HighFunc F;
+    F.Entry = 0x1000;
+    F.ExceptionMetadata = Frame;
+    F.Body = {conditional(0x1000, 0x1020),
+              result(0x1004, HighExpr::makeConst(3, 8)),
+              result(0x1020, HighExpr::makeConst(7, 8))};
+    EXPECT_EQ(recoverHighSourceRegions(F), Plain);
+    ASSERT_TRUE(F.ExceptionMetadata);
+    EXPECT_EQ(F.ExceptionMetadata->Encoding, Frame.Encoding);
+    EXPECT_EQ(F.ExceptionMetadata->UnwindInfoVA, Frame.UnwindInfoVA);
+    EXPECT_EQ(gotoTargets(F.Body).empty(), Plain);
+    EXPECT_EQ(execute(F, 0), 3u);
+    EXPECT_EQ(execute(F, 256), 7u);
+  };
+  ExceptionFunction Frame;
+  Frame.CodeRange = {0x1000, 0x1024};
+  Frame.UnwindInfoVA = 0x3000;
+  Frame.Encoding = ExceptionEncoding::DwarfFDE;
+  Frame.Dwarf.emplace();
+  Check(Frame, true);
+  Frame.Dwarf->LSDAVA = 0x3100;
+  Check(Frame, false);
+  Frame.Dwarf->LSDAVA = 0;
+  Frame.Itanium.emplace();
+  Check(Frame, false);
+  Frame.Itanium.reset();
+  Frame.ParseStatus = ExceptionParseStatus::Partial;
+  Check(Frame, false);
+
+  Frame.ParseStatus = ExceptionParseStatus::Complete;
+  Frame.Dwarf.reset();
+  Frame.Encoding = ExceptionEncoding::CompactUnwind;
+  Frame.Compact.emplace().SemanticStatus =
+      CompactUnwindSemanticStatus::Complete;
+  Check(Frame, true);
+  Frame.Compact->HasLSDA = true;
+  Check(Frame, false);
+  Frame.Compact->HasLSDA = false;
+  Frame.PersonalityVA = 0x5000;
+  Check(Frame, false);
+}
+
+TEST(HighControlFlowSemantics, UnprovedTransfersAreNeverInventedOrDropped) {
+  HighFunc F;
+  F.Body = {conditional(0x1000, 0x1020), jump(0x1004, InvalidVA),
+            result(0x1020, HighExpr::makeConst(3, 8))};
+  F.Body[1].LeftImageAt = 0x1060;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_EQ(gotoTargets(F.Body), std::set<va_t>{InvalidVA});
+  unsigned Traps = 0;
+  walkStmts(F.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Goto) {
+      ++Traps;
+      EXPECT_EQ(S.Addr, 0x1004u);
+      EXPECT_EQ(S.LeftImageAt, 0x1060u);
+    }
+  });
+  EXPECT_EQ(Traps, 1u);
+  EXPECT_FALSE(buildHighSourceFlowGraph(F).Diagnostics.Complete);
+  F.Body = {conditional(0x1000, 0x1020), result(0x1024, local(0))};
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  F.Body = {conditional(0x1000, 0x1020), assign(0x1020, 1, 3),
+            result(0x1020, local(1))};
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  EXPECT_EQ(gotoTargets(F.Body), std::set<va_t>{0x1020});
+}
+
+TEST(HighControlFlowSemantics, ResidualSwitchEdgesKeepSharedLabelsAndDefault) {
+  HighStmt Dispatch;
+  Dispatch.Kind = StmtKind::Switch;
+  Dispatch.Addr = 0x1000;
+  Dispatch.SwitchExpr = local(0);
+  // Label order is independent of the numeric order of the case values.
+  Dispatch.Cases = {{11, {}, true},
+                    {1, {assign(0x1010, 1, 73), jump(0, 0x2000)}},
+                    {5, {result(0x1020, HighExpr::makeConst(10, 8))}}};
+  Dispatch.DefaultBody = {assign(0x1030, 1, 12)};
+  HighFunc F;
+  auto Tail = assign(0x2000, 2, 0);
+  Tail.Val = HighExpr::makeBinop(NdOp::INT_ADD, local(1), local(0));
+  F.Body = {Dispatch, Tail, result(0x2004, local(2))};
+  const auto Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  ASSERT_EQ(F.Body.front().Kind, StmtKind::Switch);
+  ASSERT_EQ(F.Body.front().Cases.size(), 3u);
+  EXPECT_TRUE(F.Body.front().Cases[0].FallsThrough);
+  EXPECT_EQ(F.Body.front().Cases[0].Value, 11u);
+  for (unsigned I = 0; I < 32; ++I)
+    EXPECT_EQ(execute(F, I, true), execute(Before, I, true)) << I;
+
+  F = Before;
+  F.Body.front().Cases[0].Body = {assign(0x1040, 1, 42)};
+  // Only an empty label is allowed to disappear into another arm.
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  EXPECT_EQ(gotoTargets(F.Body), std::set<va_t>{0x2000});
+}
+
+TEST(HighControlFlowSemantics, ResidualSwitchRetrySkipsTheLatch) {
+  HighStmt Dispatch;
+  Dispatch.Kind = StmtKind::Switch;
+  Dispatch.Addr = 0x1000;
+  Dispatch.SwitchExpr = local(0);
+  Dispatch.Cases = {{3, {assign(0x1010, 0, 2), jump(0, 0x1000)}},
+                    {2, {assign(0x1020, 1, 6), jump(0, 0x1100)}},
+                    {1, {assign(0x1030, 1, 12), jump(0, 0x1100)}}};
+  Dispatch.DefaultBody = {result(0x1040, local(0))};
+  auto Latch = assign(0x1100, 0, 0);
+  Latch.Val = local(1);
+  HighFunc F;
+  F.Body = {Dispatch, Latch, jump(0x1104, 0x1000)};
+  const auto Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  // Case 3 retries before local 1 has a value. A switch break instead
+  // of a loop continue would read the uninitialized latch input.
+  for (unsigned I = 0; I < 8; ++I)
+    EXPECT_EQ(execute(F, I), execute(Before, I, true)) << I;
+}
+
+TEST(HighControlFlowSemantics, SparseReturnSwitchPreservesBothRangeBoundaries) {
+  auto Arg = local(0);
+  Arg->Var.Kind = MedVar::Param;
+  auto Choose = [&](uint64_t Key, uint64_t Match, ExprPtr Miss) {
+    auto E = HighExpr::makeBinop(
+        NdOp::SELECT,
+        HighExpr::makeBinop(NdOp::INT_EQUAL, Arg, HighExpr::makeConst(Key, 8)),
+        HighExpr::makeConst(Match, 8));
+    E->Operands.push_back(Miss);
+    E->Type = Miss->Type;
+    return E;
+  };
+  constexpr uint64_t Sign = UINT64_C(1) << 63;
+  HighStmt Low;
+  Low.Kind = StmtKind::Switch;
+  Low.SwitchExpr = Arg;
+  Low.Cases = {{0, {result(0x1010, HighExpr::makeConst(11, 8))}},
+               {7, {result(0x1014, HighExpr::makeConst(4, 8))}}};
+  Low.DefaultBody = {result(0x1018, HighExpr::makeConst(99, 8))};
+  HighStmt Guard;
+  Guard.Kind = StmtKind::If;
+  Guard.Cond =
+      HighExpr::makeBinop(NdOp::INT_LESS, Arg, HighExpr::makeConst(Sign, 8));
+  Guard.Body = {Low};
+  for (uint64_t Fallback : {99u, 100u}) {
+    HighFunc F;
+    F.ReturnType = NdType::makeInt(8, false);
+    F.Body = {Guard,
+              result(0x1030, Choose(Sign, 2,
+                                    Choose(UINT64_MAX, 1,
+                                           HighExpr::makeConst(Fallback, 8))))};
+    const auto Before = F;
+    // Different defaults denote a range decision, not isolated cases.
+    EXPECT_EQ(recoverHighSourceRegions(F), Fallback == 99);
+    if (Fallback == 99) {
+      ASSERT_EQ(F.Body.size(), 1u);
+      ASSERT_EQ(F.Body.front().Kind, StmtKind::Switch);
+      EXPECT_EQ(F.Body.front().Cases.size(), 4u);
+      F.Name = "lookup";
+      F.Entry = 0x1000;
+      F.Params.push_back({"key", Arg->Type});
+      std::string Source;
+      llvm::raw_string_ostream Stream(Source);
+      ASSERT_TRUE(HighCEmitter().emit({F}, Stream, {}));
+      EXPECT_NE(Source.find("case 7: return 4;"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("default: return "), std::string::npos) << Source;
+    }
+    for (uint64_t I : {UINT64_C(0), UINT64_C(1), UINT64_C(7), Sign - 1, Sign,
+                       Sign + 1, UINT64_MAX - 1, UINT64_MAX})
+      EXPECT_EQ(execute(F, I), execute(Before, I));
+  }
 }
 
 HighFunc guardedPhiCopy() {
@@ -10880,6 +11269,80 @@ TEST(HighControlFlowSemantics, UnreachableCleanupDistinguishesNestedBackedges) {
     EXPECT_EQ(F.Body.size(), Incoming ? 4u : 2u);
     expectUniqueGotoTargets(F);
     EXPECT_EQ(execute(F, 0), std::optional<uint64_t>(7));
+  }
+}
+
+TEST(HighControlFlowSemantics, ImpliedGuardsKeepTheComparedBits) {
+  // A low-word zero does not imply the whole word is zero. Conversely
+  // a nonzero full word says nothing about the low word. Losing the nested
+  // test here can turn an early loop continue into an unconditional one.
+  auto Nested = [](ExprPtr First, ExprPtr Second, bool FromField = false) {
+    HighStmt Inner;
+    Inner.Kind = StmtKind::If;
+    Inner.Cond = std::move(Second);
+    Inner.Body = {result(0x1010, HighExpr::makeConst(1, 4))};
+    HighStmt Outer;
+    Outer.Kind = StmtKind::If;
+    Outer.Cond = std::move(First);
+    Outer.Body = {Inner, result(0x1020, HighExpr::makeConst(2, 4))};
+    HighFunc F;
+    F.Body = {Outer, result(0x1030, HighExpr::makeConst(3, 4))};
+    if (FromField) {
+      HighStmt Read;
+      Read.Kind = StmtKind::Assign;
+      Read.Dst = local(0);
+      Read.Val =
+          HighExpr::makeLoad(HighExpr::makeBinop(NdOp::INT_ADD, local(1),
+                                                 HighExpr::makeConst(8, 8)),
+                             NdType::makeInt(8));
+      F.Body.insert(F.Body.begin(), Read);
+    }
+    invertSkipGotos(F);
+    return F;
+  };
+  auto Count = [](const HighFunc &F) {
+    unsigned Tests = 0;
+    walkStmts(F.Body, [&](const HighStmt &S) { Tests += bool(S.Cond); });
+    return Tests;
+  };
+  for (NdOp Op : {NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL, NdOp::INT_SLESS}) {
+    SCOPED_TRACE(static_cast<int>(Op));
+    auto Test = [&](ExprPtr X) {
+      auto Zero = HighExpr::makeConst(0, X->Type->Size);
+      return HighExpr::makeBinop(Op, std::move(X), std::move(Zero));
+    };
+    auto Whole = local(0);
+    auto Low =
+        HighExpr::makeBinop(NdOp::SUBBYTES, Whole, HighExpr::makeConst(0, 4));
+    Low->Type = NdType::makeInt(4);
+    auto View = local(0);
+    View->Var.Size = 4;
+    View->Type = Low->Type;
+    auto Cast = std::make_shared<HighExpr>();
+    Cast->Kind = ExprKind::Cast;
+    Cast->CastTo = Cast->Type = Low->Type;
+    Cast->Operands = {Whole};
+    for (bool Reverse : {false, true}) {
+      SCOPED_TRACE(Reverse);
+      auto Guards = [&](const ExprPtr &Part, bool FromField = false) {
+        return Reverse ? Nested(Test(Whole), Test(Part), FromField)
+                       : Nested(Test(Part), Test(Whole), FromField);
+      };
+      EXPECT_EQ(Count(Guards(View)), 2u);
+      EXPECT_EQ(Count(Guards(View, true)), 2u);
+      EXPECT_EQ(Count(Guards(Cast)), 2u);
+      auto F = Guards(Low);
+      EXPECT_EQ(Count(F), 2u);
+      if (Op != NdOp::INT_SLESS) {
+        const bool Enter =
+            Reverse ? Op == NdOp::INT_NOTEQUAL : Op == NdOp::INT_EQUAL;
+        EXPECT_EQ(execute(F, UINT64_C(1) << 32), Enter ? 2u : 3u);
+      }
+    }
+    auto Wide = HighExpr::makeUnary(NdOp::INT_ZEXT, Low);
+    Wide->Type = Whole->Type;
+    EXPECT_EQ(Count(Nested(Test(Low), Test(Wide))),
+              Op == NdOp::INT_SLESS ? 2u : 1u);
   }
 }
 

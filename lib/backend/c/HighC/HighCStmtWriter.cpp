@@ -788,6 +788,16 @@ void HighCWriter::writeMappedStmt(const HighStmt &Stmt,
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, &Stmt);
   llvm::SaveAndRestore<va_t> Site(
       EmittingAddr, Stmt.sourceAddress() ? Stmt.sourceAddress() : EmittingAddr);
+  // As in HighIR rows, a post-tested loop's instruction belongs to
+  // its trailing predicate, not the do keyword or the first body line.
+  if (Stmt.Kind == StmtKind::DoWhile)
+    Write();
+  else
+    writeObserved(Stmt, Write);
+}
+
+void HighCWriter::writeObserved(const HighStmt &Stmt,
+                                llvm::function_ref<void()> Write) {
   auto Event = SourceRecorder && CurrentFunc
                    ? SourceRecorder->statement(CurrentFunc->Entry, Stmt)
                    : std::nullopt;
@@ -2317,8 +2327,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     emitIndent(Indent);
     OS << "do {\n";
     writeLoopBody(Stmt, Indent + 1);
-    emitIndent(Indent);
-    OS << "} while (" << (Stmt.Cond ? condStr(*Stmt.Cond) : "1") << ");\n";
+    writeObserved(Stmt, [&] {
+      emitIndent(Indent);
+      OS << "} while (" << (Stmt.Cond ? condStr(*Stmt.Cond) : "1") << ");\n";
+    });
     break;
 
   case StmtKind::For:
@@ -2347,6 +2359,29 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       return K == StmtKind::Return || K == StmtKind::Goto ||
              K == StmtKind::Break || K == StmtKind::Continue;
     };
+    // A pure result table reads as one key/value pair per line. Only
+    // compact single unlabelled literal returns. Keep the ordinary writer
+    // for every return, including its expression and navigation spans.
+    auto Literal = [&](const std::vector<HighStmt> &Arm) {
+      if (Arm.size() != 1 || !endsInJump(Arm))
+        return false;
+      const auto &S = Arm.front();
+      return S.Kind == StmtKind::Return && !S.Addr && S.RetVal &&
+             S.RetVal->Kind == ExprKind::Const &&
+             S.RetVal->ConstProvenance == ConstantAddressProvenance::Scalar;
+    };
+    const bool Table = !currentVaStart() && Literal(Stmt.DefaultBody) &&
+                       llvm::all_of(Stmt.Cases, [&](const auto &C) {
+                         return !C.FallsThrough && Literal(C.Body);
+                       });
+    auto WriteArm = [&](const std::vector<HighStmt> &Body) {
+      OS << (Table ? ": " : ":\n");
+      writeStmtsIsolated(Body, Table ? 0 : Indent + 1);
+      if (!endsInJump(Body)) {
+        emitIndent(Indent + 1);
+        OS << "break;\n";
+      }
+    };
     const auto Enum = enumTypeOfExpr(*Stmt.SwitchExpr);
     for (auto &C : Stmt.Cases) {
       emitIndent(Indent);
@@ -2357,23 +2392,15 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         OS << *Name;
       else
         OS << constStr(C.Value, Stmt.SwitchExpr->Type);
-      OS << ":\n";
       if (C.FallsThrough)
-        continue;
-      writeStmtsIsolated(C.Body, Indent + 1);
-      if (!endsInJump(C.Body)) {
-        emitIndent(Indent + 1);
-        OS << "break;\n";
-      }
+        OS << ":\n";
+      else
+        WriteArm(C.Body);
     }
     if (!Stmt.DefaultBody.empty()) {
       emitIndent(Indent);
-      OS << "default:\n";
-      writeStmtsIsolated(Stmt.DefaultBody, Indent + 1);
-      if (!endsInJump(Stmt.DefaultBody)) {
-        emitIndent(Indent + 1);
-        OS << "break;\n";
-      }
+      OS << "default";
+      WriteArm(Stmt.DefaultBody);
     }
     emitIndent(Indent);
     OS << "}\n";

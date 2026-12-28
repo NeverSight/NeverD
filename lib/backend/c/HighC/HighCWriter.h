@@ -426,11 +426,12 @@ public:
                                  llvm::StringRef Val,
                                  NdMemoryOrdering MemoryOrdering,
                                  NdMemoryAddressSpace MemoryAddressSpace) const;
-  std::string
-  atomicCompareExchangeExpr(const TypeRef &Ty, llvm::StringRef Addr,
-                            llvm::StringRef Expected, llvm::StringRef Desired,
-                            NdMemoryOrdering MemoryOrdering,
-                            NdMemoryAddressSpace MemoryAddressSpace) const;
+  std::string atomicCompareExchangeExpr(const TypeRef &Ty, llvm::StringRef Addr,
+                                        llvm::StringRef Expected,
+                                        llvm::StringRef Desired,
+                                        NdMemoryOrdering MemoryOrdering,
+                                        NdMemoryAddressSpace MemoryAddressSpace,
+                                        bool SuccessOnly) const;
   void writeForwardDecls(const std::vector<HighFunc> &Funcs);
   void collectCallTargets(const std::vector<HighStmt> &Stmts,
                           std::set<std::string> &Targets);
@@ -477,6 +478,7 @@ public:
   //--- Statement rendering (HighCStmtWriter.cpp) ---
   void writeStmt(const HighStmt &Stmt, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
+  void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeStmtImpl(const HighStmt &Stmt, int Indent);
   /// One `__try` statement with its `__except` or `__finally`.
   void writeSEHTry(const HighStmt &Stmt, int Indent);

@@ -65,6 +65,8 @@ add_neverd_component_library(NeverDIRHigh
   structure/X86/X86RegistrationNestedTry.cpp
   structure/HighIfChainToSwitch.cpp
   structure/HighLoopRecovery.cpp
+  structure/HighReturnSwitch.cpp
+  structure/HighSourceRegions.cpp
 
   LINK_COMPONENTS
   IRMed
