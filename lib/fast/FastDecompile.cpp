@@ -81,6 +81,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -484,6 +485,18 @@ public:
   ~Worker() {
     if (Storage)
       Storage->give(std::move(Function));
+  }
+  /// Readies a worker that served one pass for the next, before which stubs
+  /// of imports may have been named and functions found never to return.
+  void nextPass() {
+    Explorer.setImportStubs(Names.ImportStubs);
+    Explorer.setAlsoNeverReturn(&NeverReturns);
+  }
+  /// Whether one function has grown the worker's buffers past what the
+  /// others need.
+  bool outgrown() const {
+    return Function.Instructions.capacity() >=
+           fast::limits::kRetainedListingInstructions;
   }
   Worker(const Worker &) = delete;
   Worker &operator=(const Worker &) = delete;
@@ -5081,6 +5094,25 @@ llvm::Error run(const BinaryImage &Image,
     NeverReturns.insert(Found.begin(), Found.end());
     return Found;
   };
+  // The calling thread has a share of every pass, the whole of it where the
+  // image is small, and keeps its worker from one to the next: a worker is
+  // made of the same things in all of them, and copies the registers' model.
+  std::unique_ptr<Worker> Resident;
+  const auto OnCaller = [Caller = std::this_thread::get_id()] {
+    return std::this_thread::get_id() == Caller;
+  };
+  const auto TakeWorker = [&] {
+    if (OnCaller() && Resident) {
+      Resident->nextPass();
+      return std::move(Resident);
+    }
+    return std::make_unique<Worker>(Image, Listed, Owners, NoReturn, Registers,
+                                    Names, NeverReturns, Budget, &Walks);
+  };
+  const auto KeepWorker = [&](std::unique_ptr<Worker> W) {
+    if (!Only && OnCaller() && !W->outgrown())
+      Resident = std::move(W);
+  };
   // The walks alone say which functions no path returns from, but for what
   // computed jumps and calls hide, and what each may write. With that known,
   // most functions are evaluated once: a value kept across a call in a
@@ -5097,8 +5129,8 @@ llvm::Error run(const BinaryImage &Image,
     while (!Todo.empty()) {
       Schedule([&](auto Claim, size_t Total) {
         ReadOnlyBytesScope Reads(Fixups);
-        Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
-                 NeverReturns, Budget, &Walks);
+        std::unique_ptr<Worker> Own = TakeWorker();
+        Worker &W = *Own;
         for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
           const size_t I = Todo[Slot];
           Stub[I] = W.walkOnly(Entries[I], Facts, Summaries[I],
@@ -5106,6 +5138,7 @@ llvm::Error run(const BinaryImage &Image,
           if (Stub[I])
             JumpsFound[I] = W.findings();
         }
+        KeepWorker(std::move(Own));
       });
       const std::vector<va_t> Found = FindNeverReturning(Todo);
       Todo.clear();
@@ -5144,8 +5177,8 @@ llvm::Error run(const BinaryImage &Image,
     if (!Reuse)
       Schedule([&](auto Claim, size_t Total) {
         ReadOnlyBytesScope Reads(Fixups);
-        Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
-                 NeverReturns, Budget, &Walks);
+        std::unique_ptr<Worker> Own = TakeWorker();
+        Worker &W = *Own;
         for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
           const size_t I = Todo[Slot];
           const bool Read = W.readSummary(Entries[I], Facts, Summaries[I],
@@ -5193,6 +5226,7 @@ llvm::Error run(const BinaryImage &Image,
                               });
           }
         }
+        KeepWorker(std::move(Own));
       });
     if (CalledFunctions) {
       for (size_t I : Todo) {
@@ -5360,8 +5394,8 @@ llvm::Error run(const BinaryImage &Image,
     Facts.LaterWrites = WritesOf;
     Schedule([&](auto Claim, size_t Total) {
       ReadOnlyBytesScope Reads(Fixups);
-      Worker W(Image, Listed, Owners, NoReturn, Registers, Names, NeverReturns,
-               Budget, &Walks);
+      std::unique_ptr<Worker> Own = TakeWorker();
+      Worker &W = *Own;
       for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
         const size_t I = Todo[Slot];
         Summary Again;
@@ -5382,6 +5416,7 @@ llvm::Error run(const BinaryImage &Image,
           High[I] = std::move(AgainHigh);
         JumpsFound[I] = W.findings();
       }
+      KeepWorker(std::move(Own));
     });
     Facts.LaterWrites = nullptr;
     Todo.clear();
@@ -7005,9 +7040,7 @@ llvm::Error run(const BinaryImage &Image,
           std::string().swap(Rendered);
         }
         if (!Reuse && !Local)
-          Local = std::make_unique<Worker>(Image, Listed, Owners, NoReturn,
-                                           Registers, Names, NeverReturns,
-                                           Budget, &Walks);
+          Local = TakeWorker();
         Worker &W = Reuse ? *Saved : *Local;
         if (First && I == BufferedWalkIndex)
           W.exchangeBuffers(SpareWalkBuffers);
@@ -7146,6 +7179,8 @@ llvm::Error run(const BinaryImage &Image,
           }
         }
       }
+      if (Local)
+        KeepWorker(std::move(Local));
       if (!Used.empty()) {
         std::lock_guard Guard(NeededLock);
         Needed.insert(Used.begin(), Used.end());
