@@ -5499,7 +5499,12 @@ manual precedence, advisor consent and answer-model isolation.
 withdrawals, ambiguous changes and repeated compaction.
 `NeverDHarness.ChatEffort` runs both comparisons against loopback, including
 a planted wrong answer and missing, stale, reordered, duplicate and parallel
-reads. `ChatPreview` tests 66 worker races and
+reads. `NeverDHarness.ChatEffort.evidence` checks local evidence, review,
+conclusions and mapping roles. Each has its own loopback server and the
+same 180-second deadline. Run both with `-R '^NeverDHarness[.]ChatEffort([.]evidence)?$'`.
+The script's `--self-test` still runs all checks; `--shard policy` or
+`--shard evidence` selects one group and cannot be used with `--live`.
+`ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.

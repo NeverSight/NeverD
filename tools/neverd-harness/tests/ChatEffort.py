@@ -3843,7 +3843,7 @@ def check_calculation_gains():
     assert budget.count_allowance([complete] * 3 + [complete[:1]] * 3, 1200) == 450
 
 
-def self_test(cli):
+def check_comparison_inputs(cli):
     check_calculation_gains()
     trial_preflight(cli)
     trial_preflight(cli, savings=CAP - 1)
@@ -3893,6 +3893,14 @@ def self_test(cli):
         dict(kind="tool_result", callId="c", elapsedMs=11),
     ]
     assert tool_wall_ms(calls) == 7
+
+
+def self_test(cli, shard=None):
+    # A full local run keeps the original order. CTest gives each independent
+    # group a fresh loopback server and the same per-test deadline.
+    policy_checks = shard != "evidence"
+    if policy_checks:
+        check_comparison_inputs(cli)
     model = dict(
         protocol="responses",
         url="https://api.morphllm.com",
@@ -3918,18 +3926,23 @@ def self_test(cli):
                 cap=CAP,
                 level="medium",
             )
-            check_trial_guards(cli, model, server, policy["route"])
-            check_serial_reads(cli, model, server, policy["route"])
-            check_read_scope(cli, model, server, policy["route"])
-            check_lean_reads(cli, model, server, policy["route"])
-            check_read_review(cli, model, server, policy["route"])
-            check_local_reads(cli, model, server, policy["route"])
-            check_read_relations(cli, model, server, policy["route"])
-            check_read_conclusions(cli, model, server, policy["route"])
-            check_read_conclusions(cli, model, server, policy["route"], discourse=True)
-            check_read_judge(cli, model, server, policy["route"], candidate_study=True,
-                             locator_study=True, choice_study=True, graph_study=True,
-                             binding_study=True, citation_study=True, role_study=True)
+            if policy_checks:
+                check_trial_guards(cli, model, server, policy["route"])
+                check_serial_reads(cli, model, server, policy["route"])
+                check_read_scope(cli, model, server, policy["route"])
+                check_lean_reads(cli, model, server, policy["route"])
+            if shard != "policy":
+                check_read_review(cli, model, server, policy["route"])
+                check_local_reads(cli, model, server, policy["route"])
+                check_read_relations(cli, model, server, policy["route"])
+                check_read_conclusions(cli, model, server, policy["route"])
+                check_read_conclusions(cli, model, server, policy["route"], discourse=True)
+                check_read_judge(cli, model, server, policy["route"], candidate_study=True,
+                                 locator_study=True, choice_study=True, graph_study=True,
+                                 binding_study=True, citation_study=True, role_study=True)
+            if not policy_checks:
+                print("PASS: file evidence, review, conclusions and role checks")
+                return
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -4279,6 +4292,9 @@ def main():
     parser.add_argument("cli", type=Path)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--shard", choices=("policy", "evidence"), help="Run part of the offline self-test"
+    )
     action.add_argument("--live", choices=["morph"])
     parser.add_argument("--samples", type=Path)
     parser.add_argument(
@@ -4434,6 +4450,8 @@ def main():
         help="billable experiment only: measure fallback at the calibration ceiling, never promote",
     )
     args = parser.parse_args()
+    if args.shard and not args.self_test:
+        parser.error("--shard requires --self-test")
     if not __debug__:
         parser.error("Assertions must be enabled")
     cli = args.cli.resolve()
@@ -4509,7 +4527,7 @@ def main():
     ):
         parser.error("positive --paired-rounds requires --study and a comparison")
     if args.self_test:
-        self_test(cli)
+        self_test(cli, args.shard)
         return
     if not args.samples or not hasattr(signal, "alarm"):
         parser.error("Live comparison requires --samples and a POSIX deadline")
