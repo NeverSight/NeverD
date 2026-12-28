@@ -3880,7 +3880,10 @@ void DWARFDebugContext::forEachVariableName(
   const auto Function = PImpl->Functions.find(FuncAddr);
   if (Function == PImpl->Functions.end())
     return;
-  for (const auto &Local : *PImpl->localsFor(FuncAddr, Function->second))
+  // Another worker's queries may drop them from the ones kept meanwhile.
+  const Impl::FunctionLocals Locals =
+      PImpl->localsFor(FuncAddr, Function->second);
+  for (const auto &Local : *Locals)
     Visit(Local.Variable.Name);
 }
 
