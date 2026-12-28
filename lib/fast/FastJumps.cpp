@@ -1023,6 +1023,21 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
         return (*Last + Bias) >> *By;
     }
   }
+  // A choice made by the test itself, or by its opposite, is on this way what
+  // it chooses there: code that runs instructions under a condition may give
+  // the index's register another value for the ways that do not jump.
+  if (!Bound && Tested == Other && Values.isOperation(Narrow, NdOp::SELECT)) {
+    const ValueNode Choice = Values.node(Narrow);
+    if (Choice.B == NoValue || Choice.C == NoValue)
+      return std::nullopt;
+    const bool Same = Choice.A == Condition;
+    if (!Same && Values.operation(NdOp::BOOL_NOT, 1, Condition) != Choice.A)
+      return std::nullopt;
+    const Value Arm = Same == Holds ? Choice.B : Choice.C;
+    if (const std::optional<uint64_t> Bits = Values.asConstant(Arm))
+      return Bits;
+    return boundFrom(Condition, Holds, Arm, Depth + 1);
+  }
   return Bound;
 }
 
@@ -2365,6 +2380,11 @@ bool matchScaledIndex(const ValueGraph &Values, Value Address,
   const ValueNode &Scaled = Values.node(N.A);
   if (Scaled.Kind != ValueKind::Operation || Scaled.Size != AddressBytes)
     return false;
+  // Twice a value is also the value added to itself.
+  if (Scaled.Opcode == NdOp::INT_ADD && Scaled.A == Scaled.B && Scale == 2) {
+    Index = Scaled.A;
+    return true;
+  }
   const std::optional<uint64_t> Factor = Values.asConstant(Scaled.B);
   if (!Factor)
     return false;

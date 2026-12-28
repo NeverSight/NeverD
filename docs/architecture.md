@@ -20067,7 +20067,9 @@ nothing is passed over, and so is a test of order between two values neither
 of which is a number, as a check of the index against a length. A test that
 the index is not a value lowers a bound that ends at that value, and an index
 chosen between itself and a number, as a clamp to the last case, is bounded by
-both arms where each is chosen. The guard may test the index itself, the value
+both arms where each is chosen. Where the guard's own condition chooses the
+index, as in ARM code that writes the register only on the way past the jump,
+it is the arm chosen on the way to the jump. The guard may test the index itself, the value
 it widens with zeros, the value it widens with its sign where the bound leaves
 the sign clear, a wider value whose low bytes it is, or whose low bits a mask
 of them keeps, where the bound fits in them, or the index's own low bytes

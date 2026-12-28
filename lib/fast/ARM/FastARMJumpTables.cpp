@@ -12,6 +12,8 @@
 ///   base + load32(table + index * 4)                offsets from a base
 ///   base + (zext(load8(table + index)) << 1)        the table branch of
 ///   base + (zext(load16(table + index * 2)) << 1)   Thumb code
+///   base + (zext(load8(table + index)) << 2)        the same in ARM code,
+///   base + (zext(load16(table + index * 2)) << 2)   which counts words
 ///   pc + (index << 2)                               a run of branches
 ///
 //===----------------------------------------------------------------------===//
@@ -54,7 +56,7 @@ bool neverd::fast::matchARMJumpTable(const ValueGraph &Values,
   case 1:
   case 2:
     return Shape.Entries == JumpTableShape::Entry::UnsignedOffset &&
-           Shape.Shift == 1;
+           (Shape.Shift == 1 || Shape.Shift == 2);
   case 4:
     return Shape.Shift == 0;
   default:
