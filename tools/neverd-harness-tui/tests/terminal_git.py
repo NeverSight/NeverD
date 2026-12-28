@@ -96,7 +96,8 @@ def exercise(tui, cli, root, server):
         view.write(ESC)
         blocked = view.expect("2/2", "F8", "+closing")
         assert "Stage block" not in blocked and "Ctrl-O" not in blocked
-        assert note.read_text() == changed and not git("diff", "--cached")
+        assert note.read_text(encoding="utf-8") == changed
+        assert not git("diff", "--cached")
         view.write(ESC)
         view.expect("View diff", "+opening", "+closing")
         view.write(b"\r")

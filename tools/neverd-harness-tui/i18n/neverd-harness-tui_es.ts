@@ -829,6 +829,14 @@ F10      Salir
       <source>Set start</source>
       <translation>Fijar inicio</translation>
     </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>Añadir varios archivos…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>Una ruta absoluta de archivo por línea</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

@@ -1,7 +1,11 @@
 """Capture a synthetic function in the worker and reuse the saved record from the TUI."""
 
 import json
+import os
 from pathlib import Path
+import shlex
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -9,6 +13,53 @@ from terminal_mouse import click
 from terminal_session import F4, SAMPLE_INSTRUCTION, Workspace, native_elf, run_fixture, terminal
 from terminal_syntax import capture, highlighted
 from terminal_workspace import command, ESC
+
+
+def group_inspection_reply(cli, marker, *args):
+    """Deliver the real CLI's reply and its evidence notification together."""
+    with subprocess.Popen([cli, *args], stdout=subprocess.PIPE) as process:
+        pending = []
+        for line in process.stdout:
+            update = json.loads(line)
+            if pending or (update["type"] == "workspace_state" and
+                           update["values"].get("evidenceBusy")):
+                pending.append(line)
+                if update["type"] not in ("evidence_opened", "operation_error"):
+                    continue
+                assert any(json.loads(row)["type"] == "response" for row in pending)
+                line = b"".join(pending)
+                pending.clear()
+                Path(marker).touch()
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+        assert not pending
+    return process.returncode
+
+
+def check_fast_reply(tui, cli, root, address):
+    # A separate POSIX installation lets the adjacent CLI group frames
+    # without changing the real workspace, the worker, or the user's PATH.
+    folder = root / "fast" / "bin"
+    folder.mkdir(parents=True)
+    for name in ("lib", "Frameworks"):
+        source = tui.parent.parent / name
+        if source.is_dir():
+            (folder.parent / name).symlink_to(source, target_is_directory=True)
+    program = folder / tui.name
+    shutil.copy2(tui, program)
+    marker = folder / "grouped"
+    adapter = folder / "neverd-harness"
+    launch = shlex.join([sys.executable, "-IB", str(Path(__file__).resolve()),
+                         "--group-reply", str(cli), str(marker)])
+    adapter.write_text(f'#!/bin/sh\nexec {launch} "$@"\n', encoding="utf-8")
+    adapter.chmod(0o700)
+    with terminal(program, root) as view:
+        view.expect("Keep my draft")
+        command(view, "inspect", "Function evidence", "sample.elf")
+        view.write(b"\r" + hex(address).encode() + b"\rdisassembly\r")
+        view.expect(SAMPLE_INSTRUCTION, "Last page", "A Attach")
+        assert marker.is_file()
+        view.quit()
 
 
 def check_references(tui, root, ws, address, original):
@@ -251,8 +302,12 @@ def exercise(tui, cli, root, server):
         view.quit()
     check_references(tui, root, ws, address, evidence)
     check_listing(tui, root, address, evidence)
+    if os.name == "posix":
+        check_fast_reply(tui, cli, root, address)
     assert not server.requests, "Reading a local record should not call a model"
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--group-reply"]:
+        sys.exit(group_inspection_reply(*sys.argv[2:]))
     run_fixture(exercise, __doc__)

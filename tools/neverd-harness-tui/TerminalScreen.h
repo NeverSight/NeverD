@@ -113,6 +113,9 @@ struct SearchHit {
   bool operator==(const SearchHit &) const = default;
 };
 
+struct DocumentTarget;
+struct DocumentPage;
+
 struct EvidencePosition {
   // UTF-8 offsets in the two independent views. Table rows can change
   // length when columns are fitted to a new width.
@@ -227,6 +230,9 @@ private:
   // Reader, evidence and inspection.
   QList<qint64> EvidenceOffsets;
   qint64 EvidenceNext = -1;
+  QString DocumentHeader;
+  QString PendingParent;
+  QStringList DocumentHistory;
   QString WrappedReaderBody, ReaderLanguage;
   std::vector<Line> ReaderLines;
   int ReaderWidth = 0;
@@ -518,7 +524,15 @@ private:
   void projectMenu();
   void review();
   void objectMenu();
+  void addObjectPaths(const QString &project, const QString &initial = {});
   void inspect();
+  void inspectQuery(const QString &id, const QString &query,
+                    const QString &mode, const QString &label,
+                    const QString &parent = {});
+  void documentMenu(DocumentTarget target);
+  void requestDocument(const DocumentTarget &target, const QString &view,
+                       int offset = 0);
+  void documentActions(const DocumentPage &page);
   void evidenceOptions(bool raw, EvidencePosition position);
   void showModes();
   void showReview(QVariantMap entry);

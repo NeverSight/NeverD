@@ -829,6 +829,14 @@ F10      Esci
       <source>Set start</source>
       <translation>Imposta inizio</translation>
     </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>Aggiungi più file…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>Un percorso assoluto di file per riga</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

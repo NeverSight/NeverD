@@ -829,6 +829,14 @@ F10      종료
       <source>Set start</source>
       <translation>시작점 설정</translation>
     </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>여러 파일 추가…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>한 줄에 파일 절대 경로 하나씩 입력</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

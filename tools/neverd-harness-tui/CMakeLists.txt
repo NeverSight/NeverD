@@ -28,7 +28,7 @@ qt_standard_project_setup(REQUIRES 6.12)
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
 qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalMouse.cpp TerminalSelection.cpp TerminalSyntax.cpp
   TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp TerminalEvidence.cpp
-  TerminalProjects.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
+  TerminalProjects.cpp TerminalDocument.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
   TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
   TerminalNavigation.cpp TerminalPaths.cpp TerminalUpdates.cpp
   "${harness_dir}/client/SourceTokens.cpp"
@@ -125,6 +125,10 @@ if(BUILD_TESTING)
       endfunction()
       neverd_terminal_test(Session terminal_session.py 180)
       neverd_terminal_test(Inspection terminal_inspection.py 180)
+      if(TARGET neverd-harness AND TARGET neverd-worker AND NEVERD_WORKER_REAL_ENGINE_TESTS)
+        # Installed runtimes may predate the document inspector.
+        neverd_terminal_test(ScriptDocuments terminal_script_documents.py 180)
+      endif()
       neverd_terminal_test(Workspace terminal_workspace.py 180)
       neverd_terminal_test(Documents terminal_documents.py 180)
       neverd_terminal_test(Editor terminal_editor.py 180)

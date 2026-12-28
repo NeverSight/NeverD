@@ -121,6 +121,7 @@ void WorkspaceScreen::resetActions() {
   if (!PendingInspection.isEmpty())
     Client.dismissPendingViews();
   PendingInspection.clear();
+  PendingParent.clear();
   EvidenceId.clear();
   PendingReview = false;
   if (ToolRequest && GatewayTest && Client.connected())
