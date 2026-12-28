@@ -261,6 +261,11 @@ def exercise(tui, cli, root, server):
         view.write(b"disassembly\r")
         shown = view.expect(SAMPLE_INSTRUCTION, "Last page", "A Attach", "R Show raw data")
         assert '"revision"' not in shown and '"next_address"' not in shown
+        view.write(b"\x19")
+        shown = view.expect(SAMPLE_INSTRUCTION, "OSC 52", "Y Confirm")
+        assert '"revision"' not in shown and "ID  " not in shown
+        view.write(ESC)
+        view.expect(SAMPLE_INSTRUCTION, "R Show raw data")
         # A selected excerpt is plain text. Cancel its side-chat preview
         # before attaching the complete record by immutable ID.
         view.write(b"\x06eax")
@@ -276,6 +281,12 @@ def exercise(tui, cli, root, server):
         view.expect("R Show raw data", "A Attach")
         view.write(b"r")
         view.expect(SAMPLE_INSTRUCTION, '"revision"', '"next_address"', "R Disassembly")
+        view.write(b"\r")
+        view.expect("Copy", "Attach as reference")
+        view.write(b"copy\r")
+        view.expect('"revision"', '"next_address"', "OSC 52", "Y Confirm")
+        view.write(ESC)
+        view.expect('"revision"', "R Disassembly")
         view.write(b"R")
         shown = view.expect(SAMPLE_INSTRUCTION, "R Show raw data")
         assert '"revision"' not in shown

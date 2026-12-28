@@ -81,6 +81,11 @@ def exercise(tui, cli, root, server):
             view.write(F1)
             view.expect(labels["Keyboard"], "F2")
             desktop = desktop_catalog(code)
+            assert desktop["CodeEditor", "Find"], code
+            for source in ("L%1", "VM row %1"):
+                assert "%1" in desktop["EvidenceView", source], code
+            limit = "Use at most %1 characters for this search."
+            assert "%1" in desktop["neverd::harness::HarnessController", limit], code
             view.write(b"F1")
             view.expect("F1▎", desktop["ShortcutGuide", "Keyboard shortcuts"])
             editor = desktop["EditorWorkspace", "Code editor"]

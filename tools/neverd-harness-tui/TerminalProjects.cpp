@@ -294,7 +294,7 @@ void WorkspaceScreen::showModes() {
 
 void WorkspaceScreen::inspectQuery(const QString &id, const QString &query,
                                    const QString &mode, const QString &label,
-                                   const QString &parent) {
+                                   const DocumentOrigin &parent) {
   if (Client.evidenceBusy() || Client.reviewBusy())
     return;
   reader(label, guiText("EvidenceView", "Reading and saving evidence…"));

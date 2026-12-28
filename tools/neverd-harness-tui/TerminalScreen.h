@@ -12,6 +12,7 @@
 #include "../neverd-harness-gui/app/PathDirectory.h"
 #include "../neverd-harness-gui/app/ProjectGit.h"
 #include "Terminal.h"
+#include "TerminalDocument.h"
 #include "TerminalMarkdown.h"
 #include "TerminalSyntax.h"
 #include "TerminalText.h"
@@ -113,14 +114,12 @@ struct SearchHit {
   bool operator==(const SearchHit &) const = default;
 };
 
-struct DocumentTarget;
-struct DocumentPage;
-
 struct EvidencePosition {
   // UTF-8 offsets in the two independent views. Table rows can change
   // length when columns are fitted to a new width.
   qsizetype Raw = 0, Formatted = 0;
   size_t Row = 0;
+  int Choice = -1;
 };
 
 struct LocatedPassage {
@@ -224,6 +223,9 @@ private:
   QString MoreLabel;
   Options Sheet;
   bool Multiline = false;
+  // Only document filters preserve outer spaces in a single-line field.
+  // Buffer a paste until we know it contains exactly one line.
+  std::optional<std::string> FilterPaste;
   bool Slash = false;
   QString Argument;
 
@@ -231,8 +233,8 @@ private:
   QList<qint64> EvidenceOffsets;
   qint64 EvidenceNext = -1;
   QString DocumentHeader;
-  QString PendingParent;
-  QStringList DocumentHistory;
+  DocumentOrigin PendingParent;
+  QList<DocumentOrigin> DocumentHistory;
   QString WrappedReaderBody, ReaderLanguage;
   std::vector<Line> ReaderLines;
   int ReaderWidth = 0;
@@ -528,12 +530,14 @@ private:
   void inspect();
   void inspectQuery(const QString &id, const QString &query,
                     const QString &mode, const QString &label,
-                    const QString &parent = {});
+                    const DocumentOrigin &parent = {});
   void documentMenu(DocumentTarget target);
+  void documentSearch(DocumentTarget target, QString scope, QString filter,
+                      Action back);
   void requestDocument(const DocumentTarget &target, const QString &view,
-                       int offset = 0);
-  void documentActions(const DocumentPage &page);
-  void evidenceOptions(bool raw, EvidencePosition position);
+                       int offset = 0, const QString &filter = {});
+  void documentActions(const DocumentPage &page, int choice);
+  void evidenceOptions(bool raw, EvidencePosition position, QString preview);
   void showModes();
   void showReview(QVariantMap entry);
   void projectCommands();

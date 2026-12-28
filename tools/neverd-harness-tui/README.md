@@ -163,6 +163,11 @@ and quoting all use the same source text.
 
 ### Select part of a reply, file or evidence record
 
+On an evidence page, **Ctrl-Y** with no selection previews a copy of the
+current page. Formatted source omits the record header. Use **R** first
+to copy the raw page. Confirm with **Y**, or press **Esc** to return
+without writing to the clipboard.
+
 Open **Details** on a message or code block, preview a file, or read a saved
 record with **F4**. For a formatted cross-reference table, press **R** first
 to see the original text.
@@ -243,7 +248,8 @@ The preview keeps line numbers visible as you scroll. Press **Alt-Z** to
 turn wrapping off and use Left and Right to pan across long lines. **Ctrl-F**
 brings a match into view. **Ctrl-Y** offers to copy the file location. With
 text selected, it offers to copy the text instead. Quoting part of a file
-includes the relative path and line range in the attachment title.
+includes the relative path and line range in the attachment title. To copy
+the file preview, press **Enter** and choose **Copy original text**.
 
 In a trusted Git project, the two marks beside a changed file show staged and
 working-tree status. **F6** opens file actions, including either diff when available.
@@ -360,6 +366,20 @@ filter by name or ID. Press **Enter** again to open the member or function
 by its saved ID. You can also set **Component ID** or **Function ID**
 directly. Clearing a field restores the worker default.
 
+Choose **Find** in that menu or press **F** while reading a document.
+Choose the scope, type a literal search of up to 256 characters and press
+**Enter**. Searches ignore case and preserve spaces. Press **Ctrl-U** to
+clear a previous query. You can search member names, function names,
+source text and VM instructions where available. For
+archives, select the member before searching its contents. **Ctrl-F**
+still searches just the open page.
+
+Use **N** to see more matches. Press **Enter** to pick a result by its
+line label, text or function ID. A source line and a VM row both count
+from one. A VM row can differ from the instruction address. **P** returns
+to the saved results and remembers the chosen row. Searching a document
+does not submit a prompt or change the draft.
+
 **Source** shows the text or recovered body. On a VM document, use **Enter**
 to switch between source and **Instructions**. **N** finishes the current
 saved record before requesting the next set of lines. **P** returns to the
@@ -458,7 +478,9 @@ notification together, which can happen when a local read finishes quickly.
 The full project build with `NEVERD_WORKER_REAL_ENGINE_TESTS=ON` adds
 `NeverDHarness.TerminalScriptDocuments`. It reads a JavaScript file across
 pages, opens a .NET method by its recorded ID, switches views and reopens
-the attached source. Neither input is executed. A mismatched saved header
+the attached source. It checks name, source and instruction searches,
+including a later results page, a resized pane and a return to the picked
+row. Neither input is executed. A mismatched saved header or search result
 must leave the stored text readable with navigation disabled.
 
 The session test restores a temporary project in each terminal. It checks that

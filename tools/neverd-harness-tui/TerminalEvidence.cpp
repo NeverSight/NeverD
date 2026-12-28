@@ -74,19 +74,46 @@ StyledText renderSource(const QString &prefix, const QString &source,
   return result;
 }
 
-StyledText renderDocumentList(const QString &prefix,
-                              const QList<DocumentRow> &rows, int width) {
+void appendMatch(StyledText &text, const QString &value,
+                 const QString &filter) {
+  const auto at =
+      filter.isEmpty() ? -1 : value.indexOf(filter, 0, Qt::CaseInsensitive);
+  if (at < 0) {
+    text.append(value);
+    return;
+  }
+  text.append(value.left(at));
+  text.append(value.mid(at, filter.size()), "keyword", Face::Strong);
+  text.append(value.mid(at + filter.size()));
+}
+
+StyledText renderDocumentList(const QString &prefix, const DocumentPage &page,
+                              int width, std::vector<qsizetype> &anchors) {
   StyledText text;
+  anchors.clear();
   text.append(plain(prefix, true));
+  const auto &rows = page.Rows;
   if (rows.isEmpty())
     text.append(guiText("EvidenceView", "No results."), "comment");
   for (qsizetype i = 0; i < rows.size(); ++i) {
     if (i)
       text.append("\n");
+    anchors.push_back(text.byteLength());
     const auto &row = rows[i];
     const auto id = QString::number(row.Id);
+    if (page.Matches) {
+      text.append(row.location(), "number", Face::Strong);
+      if (page.Target.Language != "web") {
+        text.append("  " + id + "  " + row.Name, "comment");
+        text.append("\n");
+      }
+      text.append("  ");
+      appendMatch(text, row.Excerpt, page.Filter);
+      continue;
+    }
     text.append(id, "number");
-    text.append("  " + row.Name);
+    text.append("  ");
+    appendMatch(text, row.Name, page.Filter);
     // Wrap between fields so a count stays with its translated label,
     // including when resizing into the side-by-side evidence pane.
     int used = columns(id) + 2 + columns(row.Name);
@@ -363,15 +390,19 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
   const QString opened = field(record, "id");
   const auto start = record.value("offset").toLongLong();
   EvidenceNext = record.value("nextOffset").toLongLong();
-  // Store only IDs from a traversal the user initiated. Returning to a
-  // list reopens the original evidence without asking the worker again.
+  // Only remember the saved ID and the picked row. Returning to a list
+  // neither runs another search nor keeps a second copy of its contents.
   if (opened != EvidenceHistoryId) {
-    if (!PendingParent.isEmpty() && PendingParent == EvidenceHistoryId)
+    if (!PendingParent.Id.isEmpty() && PendingParent.Id == EvidenceHistoryId) {
       DocumentHistory.append(PendingParent);
-    else if (!DocumentHistory.isEmpty() && DocumentHistory.last() == opened)
-      DocumentHistory.removeLast();
-    else
+    } else if (!DocumentHistory.isEmpty() &&
+               DocumentHistory.last().Id == opened) {
+      position.Choice = DocumentHistory.takeLast().Choice;
+      if (position.Choice > 2)
+        position.Row = position.Choice;
+    } else {
       DocumentHistory.clear();
+    }
   }
   // The runtime may extend a page past the nominal size to complete UTF-8.
   // Only its returned cursors identify a previous page's start.
@@ -414,7 +445,25 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
   const auto prefix = metadata.join('\n') + "\n\n";
   const auto listing = sourceListing(record, page);
   auto table = references(record, page);
-  auto index = !raw && table ? std::make_shared<ReferenceIndex>() : nullptr;
+  const bool rows = table || (document && document->list());
+  auto index = !raw && rows ? std::make_shared<ReferenceIndex>() : nullptr;
+  // A narrow pane can put a label or excerpt on its own line. Carry the
+  // same row across reflow, independently of the byte lengths of its cells.
+  const auto indexedLayout = [this, index,
+                              initial = position.Row](auto render) {
+    ReaderLayout = [this, index, initial,
+                    render = std::move(render)](int width) {
+      const auto &anchors = index->Anchors;
+      size_t row = anchors.empty() ? initial : 0;
+      if (!ReaderFinding && !anchors.empty() &&
+          static_cast<size_t>(ReaderTop) < ReaderLines.size())
+        row = index->rowAt(ReaderLines[ReaderTop].SourceOffset);
+      auto page = render(width, *index);
+      if (row && row <= anchors.size())
+        ReaderAnchor = anchors[row - 1];
+      return page;
+    };
+  };
   const auto bookmark = [this, raw, index, position] {
     auto result = position;
     if (static_cast<size_t>(ReaderTop) < ReaderLines.size()) {
@@ -423,19 +472,51 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
         result.Raw = byte;
       } else {
         result.Formatted = byte;
-        if (index)
+        if (index) {
           result.Row = index->rowAt(byte);
+          const auto last =
+              std::min(ReaderLines.size() - 1,
+                       static_cast<size_t>(ReaderTop + PageRows - 1));
+          const auto end = index->rowAt(ReaderLines[last].SourceOffset);
+          if (result.Choice < 0 ||
+              static_cast<size_t>(result.Choice + 1) < result.Row ||
+              static_cast<size_t>(result.Choice) >= end)
+            result.Choice = static_cast<int>(result.Row) - 1;
+        }
       }
     }
     return result;
   };
-  const auto action = !document          ? guiText("Main", "Function evidence")
-                      : document->list() ? guiText("ProjectSidebar", "Open")
-                                         : guiText("ExecutionView", "Details");
+  const auto action = !document ? guiText("Main", "Function evidence")
+                      : !document->Rows.isEmpty()
+                          ? guiText("ProjectSidebar", "Open")
+                          : guiText("ExecutionView", "Details");
+  // Copy the current presentation after reflow, without the synthetic
+  // evidence ID and status lines. The raw view retains the stored envelope.
+  const auto preview = [this, prefix] {
+    const auto header = ReaderLayout ? plain(prefix, true) : prefix;
+    return Body.startsWith(header) ? Body.mid(header.size()) : QString{};
+  };
   details(TerminalText::tr("Evidence") + " · " + range, prefix + page, action,
-          [this, raw, bookmark] { evidenceOptions(raw, bookmark()); });
+          [this, raw, bookmark, preview] {
+            evidenceOptions(raw, bookmark(), preview());
+          });
   EvidenceId = opened;
   ReaderAnchor = raw ? position.Raw : position.Formatted;
+  const auto addCopy = [this, raw, bookmark, preview, opened, start, &page] {
+    if (page.isEmpty())
+      return;
+    ReaderKeys.push_back(
+        {Event::CtrlY, "Ctrl-Y " + guiText("ChatTranscript", "Copy"),
+         [this, raw, bookmark, preview, opened, start] {
+           const auto text = preview();
+           if (!text.isEmpty())
+             copyText(text, [this, opened, start, raw, position = bookmark()] {
+               if (Client.openEvidence(opened, start))
+                 showEvidencePage(raw, position);
+             });
+         }});
+  };
   // The formatted table has synthetic padding and headings. Its exact
   // stored text can be selected in the raw view.
   if ((raw || (!table && (!document || !document->list()))) && !page.isEmpty())
@@ -448,12 +529,13 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
   if (!DocumentHistory.isEmpty() && EvidenceOffsets.size() == 1)
     ReaderKeys.push_back(
         {Event::p, TerminalText::tr("P Prev"),
-         [this, id = DocumentHistory.last()] { readEvidence(id); }});
+         [this, id = DocumentHistory.last().Id] { readEvidence(id); }});
   if (document) {
     if (!raw && document->list()) {
-      ReaderLayout = [prefix, rows = document->Rows](int width) {
-        return renderDocumentList(prefix, rows, width);
-      };
+      indexedLayout(
+          [prefix, page = *document](int width, ReferenceIndex &index) {
+            return renderDocumentList(prefix, page, width, index.Anchors);
+          });
     } else if (!raw) {
       auto text = renderSource(prefix, document->Text, document->Syntax);
       ReaderLayout = [text = std::move(text)](int) { return text; };
@@ -461,11 +543,12 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
     // N consumes local bytes first. Only the last saved page can advance
     // the worker's line cursor. P and R retain their byte-page meanings.
     if (document->Next >= 0)
-      ReaderKeys.push_back({Event::n, TerminalText::tr("N Next"),
-                            [this, target = document->Target,
-                             view = document->View, offset = document->Next] {
-                              requestDocument(target, view, offset);
-                            }});
+      ReaderKeys.push_back(
+          {Event::n, TerminalText::tr("N Next"),
+           [this, target = document->Target, view = document->View,
+            offset = document->Next, filter = document->Filter] {
+             requestDocument(target, view, offset, filter);
+           }});
     if (EvidenceOffsets.size() == 1) {
       const auto mode =
           raw ? document->Title : guiText("EvidenceView", "Show raw data");
@@ -475,10 +558,25 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
                showEvidencePage(!raw, bookmark());
            }});
     }
+    ReaderKeys.push_back(
+        {Event::f, "F " + guiText("ChatFindBar", "Find in file"),
+         [this, target = document->Target, view = document->View,
+          filter = document->Filter, raw, bookmark, opened] {
+           documentSearch(target, view, filter,
+                          [this, raw, opened, position = bookmark()] {
+                            if (field(Client.evidence(), "id") == opened)
+                              showEvidencePage(raw, position);
+                            else
+                              chat();
+                          });
+         }});
+    addCopy();
     return;
   }
-  if (!table && !listing)
+  if (!table && !listing) {
+    addCopy();
     return;
+  }
   const bool assembly = field(record, "representation") == "disasm";
   if (!raw && table) {
     // Keep the whole table searchable. N and P land on the same groups
@@ -509,20 +607,10 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
       ReaderKeys.push_back(
           {Event::p, TerminalText::tr("P Prev"), [move] { move(false); }});
     }
-    ReaderLayout = [this, prefix, index, initial = position.Row,
-                    rows = std::move(*table)](int width) {
-      // Changing column widths can put the location on a separate line.
-      // Carry the row index across the change, not the old byte offset.
-      const auto &anchors = index->Anchors;
-      size_t row = anchors.empty() ? initial : 0;
-      if (!ReaderFinding && !anchors.empty() &&
-          static_cast<size_t>(ReaderTop) < ReaderLines.size())
-        row = index->rowAt(ReaderLines[ReaderTop].SourceOffset);
-      auto page = rows.render(width, prefix, *index);
-      if (row && row <= anchors.size())
-        ReaderAnchor = anchors[row - 1];
-      return page;
-    };
+    indexedLayout(
+        [prefix, rows = std::move(*table)](int width, ReferenceIndex &index) {
+          return rows.render(width, prefix, index);
+        });
   } else if (!raw) {
     auto text = renderSource(prefix, *listing, assembly ? "asm" : "c");
     ReaderLayout = [text = std::move(text)](int) { return text; };
@@ -535,9 +623,11 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
                           if (field(Client.evidence(), "id") == opened)
                             showEvidencePage(!raw, bookmark());
                         }});
+  addCopy();
 }
 
-void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position) {
+void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position,
+                                      QString preview) {
   const auto record = Client.evidence();
   const auto id = field(record, "id");
   const auto offset = record.value("offset").toLongLong();
@@ -551,11 +641,16 @@ void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position) {
   const auto document = documentPage(
       record, Client.activeProject().value("objects").toList(), DocumentHeader);
   if (document)
-    documentActions(*document);
+    documentActions(*document, position.Choice);
   choose(guiText("EvidenceView", "Attach as reference"), [this, id] {
     Client.attachEvidence(id, isSide());
     chat();
   });
+  if (!preview.isEmpty())
+    choose(guiText("ChatTranscript", "Copy"),
+           [this, preview = std::move(preview), back = Back] {
+             copyText(preview, back);
+           });
   const bool native = record.value("hasWorkbenchLocation").toBool() &&
                       !field(record, "representation").startsWith("script-");
   if (native || (document && !document->list() &&

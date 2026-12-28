@@ -1,12 +1,14 @@
 """Read two project-bound documents in a PTY and resume the cited page."""
 
 import json
+import os
 from pathlib import Path
 import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F4, REPO, Workspace, run_fixture, terminal
+from terminal_mouse import click
 from terminal_workspace import ESC, command
 
 
@@ -24,6 +26,89 @@ def reopen(view, evidence):
     view.write(evidence.encode() + b"\r")
 
 
+def search(view, mode, needle, *, from_page=False):
+    view.write(b"f" if from_page else b"find\r")
+    view.expect(re.compile(r"Find\s+·\s+(web|cil)"), "Functions", "Source")
+    view.write(mode.encode() + b"\r")
+    view.expect("Find", "Enter Apply", "Ctrl-U Clear")
+    view.write(b"\x15" + needle.encode() + b"\r")
+
+
+def search_documents(view, script, library, draft, token):
+    inspect(view, script)
+    search(view, "source", "MiDdLe ")
+    view.expect("100 / 199", "L2 ", "// middle 1", "N Next", "Enter Open", "Esc Chat")
+    view.resize(64, 20)
+    view.expect("Enter Open", "A Attach", "N Next", "F Find in file", "Esc Chat")
+    view.resize(88, 40)
+    view.expect("R Show raw data", "F Find in file", "Esc Chat")
+    view.write(b"n")
+    view.expect("199 / 199", "L102 ", "// middle 101", "P Prev")
+    view.write(b"\r")
+    view.expect("Function evidence", "L104 ", "// middle 103")
+    # The third hit on the second list page is line 104 of function 0.
+    # Neither of those two result indices is the line's offset.
+    view.write(b"L104\r")
+    shown = view.expect("Function ID 0", "L104", "Enter Details", "// middle 103", "P Prev")
+    assert "// middle 102" not in shown
+    view.write(b"p")
+    view.expect("199 / 199", "L102 ", "F Find in file", "Esc Chat")
+    # Cancel both input and scope selection without creating a new record.
+    click(view, "F Find in file")
+    view.expect("Find", "Functions", "Source")
+    view.write(b"source\r")
+    view.expect("MiDdLe", "Enter Apply")
+    if os.name != "nt":
+        # A bracketed paste containing a newline must not silently join
+        # two unrelated terms or overwrite the existing query.
+        view.write(b"\x1b[200~first\r\nsecond\x1b[201~")
+        held = view.expect("Enter a single line of text.", "MiDdLe")
+        assert "first" not in held and "second" not in held
+    view.write(b"\x15" + b"x" * 257 + b"\r")
+    view.expect("Use at most 256 characters for this search.", "Enter Apply")
+    view.write(ESC)
+    view.expect("Find", "Functions", "Source")
+    view.write(ESC)
+    view.expect("199 / 199", "L102 ", "P Prev")
+    # Return to a result far below the fold, even across width changes.
+    view.write(b"\r")
+    view.expect("Function evidence", "L104 ")
+    view.write(b"L164\r")
+    view.expect("Function ID 0", "L164", "Enter Details", "// middle 163")
+    view.write(b"p")
+    view.expect("L164 ", "// middle 163", "Enter Open")
+    view.resize(108, 22)
+    view.expect("│", "L164 ", "// middle 163")
+    view.write(b"\r")
+    view.expect("Function evidence", "L164 ", "// middle 163")
+    view.write(ESC)
+    view.expect("L164 ", "// middle 163", "Enter Open")
+    view.resize(88, 40)
+    view.expect("L164 ", "R Show raw data", "P Prev")
+    view.write(b"p")
+    view.expect("100 / 199", "L2 ", "N Next")
+    # One supplementary character consumes two UTF-16 units but one scalar.
+    search(view, "source", "x" * 254 + "针🍏", from_page=True)
+    empty = view.expect("No results.", "0 / 0", "P Prev", "Enter Details")
+    assert "Use at most" not in empty
+    view.write(ESC)
+    view.expect(draft)
+
+    inspect(view, library)
+    search(view, "functions", "l::aDd")
+    view.expect("Find", token, "L::Add", "Enter Open")
+    search(view, "instructions", "LDARG.1", from_page=True)
+    view.expect("VM row ", "ldarg.1", "Enter Open")
+    view.write(b"\r")
+    view.expect("Function evidence", "VM row ")
+    view.write(token.encode() + b"\r")
+    view.expect("Function ID " + token, "VM row ", "ldarg.1", "Enter Details")
+    view.write(b"p")
+    view.expect("VM row ", "ldarg.1", "Enter Open")
+    view.write(ESC)
+    view.expect(draft)
+
+
 def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [], [], []
     ws = Workspace(cli, server, root)
@@ -32,7 +117,9 @@ def exercise(tui, cli, root, server):
         ws.create({}, title="Document fixture")
         assert ws.invoke("updateToolAccess", "chat-only")
         script = ws.book / "chapter.js"
-        script.write_bytes(b"// Start of chapter\n" + b"// middle\n" * 199 + b"const lastPage = 42;\n")
+        lines = ["// Start of chapter", *(f"// middle {i}" for i in range(1, 200)),
+                 "const lastPage = 42;"]
+        script.write_bytes(("\n".join(lines) + "\n").encode())
         # Only the managed metadata is read. The fixture is never executed.
         library = ws.book / "sample.dll"
         library.write_bytes((REPO / "unittests/Inputs/cil/Methods.dll").read_bytes())
@@ -56,6 +143,10 @@ def exercise(tui, cli, root, server):
         assert "lastPage" not in screen and "Last page" not in screen
         view.write(b"n")
         view.expect("const lastPage = 42;", "P Prev", "Last page")
+        view.write(b"\x19")
+        preview = view.expect("const lastPage = 42;", "OSC 52", "Y Confirm")
+        assert "Start of chapter" not in preview and '"revision"' not in preview
+        view.check_copy("const lastPage = 42;\n", "P Prev", "Last page")
         view.write(b"p")
         view.expect("Start of chapter", "N Next")
         view.write(ESC)
@@ -114,11 +205,51 @@ def exercise(tui, cli, root, server):
                r["arguments"] == {"function": 0, "view": "source", "offset": 200}
                for r in records)
 
-    with terminal(tui, root, columns=88) as view:
+    with terminal(tui, root, columns=88, mouse=True) as view:
         view.expect(draft, "1 attached")
         reopen(view, evidence)
         view.expect(evidence, "int32_t L__Add(", "R Show raw data")
+        view.write(ESC)
+        view.expect(draft)
+        search_documents(view, script.name, library.name, draft, token)
         view.quit()
+
+    searches = {f.parent: json.loads(f.read_bytes()) for f in ws.book.rglob("evidence.json")
+                if f not in files}
+    arguments = [r["arguments"] for r in searches.values()]
+    assert len(arguments) == 8, arguments
+    hits = {"part": "matches", "view": "source", "filter": "MiDdLe "}
+    assert hits in arguments and dict(hits, offset=100) in arguments
+    assert {"function": 0, "view": "source", "offset": 103} in arguments
+    assert {"function": 0, "view": "source", "offset": 163} in arguments
+    assert dict(hits, filter="x" * 254 + "针🍏") in arguments
+    assert {"part": "functions", "filter": "l::aDd"} in arguments
+    assert {"part": "matches", "view": "instructions", "filter": "LDARG.1"} in arguments
+    assert any(a.get("function") == int(token) and a["view"] == "instructions"
+               for a in arguments)
+
+    # A Web match cannot change a root line into a function selector.
+    folder, saved = next((p, r) for p, r in searches.items() if r["arguments"] == hits)
+    content = folder / "content.txt"
+    payload = json.loads(content.read_bytes())
+    payload["rows"][0][0] = 4
+    data = json.dumps(payload).encode()
+    content.write_bytes(data)
+    saved["bytes"] = len(data)
+    (folder / "evidence.json").write_text(json.dumps(saved), encoding="utf-8")
+    try:
+        ws.open()
+        assert ws.state["draft"] == draft
+        assert [r["evidenceId"] for r in ws.state["draftContext"]] == [evidence]
+    finally:
+        ws.close()
+    with terminal(tui, root, columns=96) as view:
+        view.expect(draft)
+        reopen(view, saved["id"])
+        raw = view.expect('"rows"', '"offset"', "A Attach")
+        assert "Enter Open" not in raw and "Show raw data" not in raw
+        view.quit()
+    print("Verified name, source and VM searches, saved results and individual row offsets.")
 
     # Keep the original object binding but make the saved header disagree.
     # A mismatch must remain readable without inventing a navigation target.

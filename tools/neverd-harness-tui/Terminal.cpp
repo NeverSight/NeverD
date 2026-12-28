@@ -2583,6 +2583,8 @@ Element WorkspaceScreen::render() {
                ? TerminalText::tr(
                      "F5 Save   Enter New line   Ctrl-U Clear   Esc Cancel")
                : TerminalText::tr("Enter Apply   Esc Cancel");
+    if (FilterPaste)
+      hint += "   " + TerminalText::tr("Ctrl-U Clear");
     if (FieldPath != PathKind::None)
       hint = "F3 " + guiText("Main", "Browse…") + "   " + hint;
     break;
@@ -2633,18 +2635,20 @@ Element WorkspaceScreen::render() {
         hint = "F6 " + TerminalText::tr("Select text") + "   " + hint;
       break;
     }
-    if (!Passage)
-      hint += "   " + TerminalText::tr("Ctrl-F Find");
-    QStringList extra;
-    if (More)
-      extra << "Enter " + MoreLabel;
-    for (const auto &key : ReaderKeys)
-      if (key.enabled())
-        extra << key.Hint;
-    extra << hint;
-    hint = extra.join("   ");
-    if (!EvidenceId.isEmpty()) {
+    if (EvidenceId.isEmpty()) {
+      if (!Passage)
+        hint += "   " + TerminalText::tr("Ctrl-F Find");
+      QStringList extra;
+      if (More)
+        extra << "Enter " + MoreLabel;
+      for (const auto &key : ReaderKeys)
+        if (key.enabled())
+          extra << key.Hint;
+      extra << hint;
+      hint = extra.join("   ");
+    } else {
       QStringList keys;
+      QStringList secondary;
       const bool document =
           field(Client.evidence(), "representation").startsWith("script-");
       if (document && More)
@@ -2656,18 +2660,39 @@ Element WorkspaceScreen::render() {
       if (EvidenceNext >= 0)
         keys << TerminalText::tr("N Next");
       keys << TerminalText::tr("A Attach");
-      for (const auto &key : ReaderKeys)
-        if (key.enabled())
+      for (const auto &key : ReaderKeys) {
+        if (!key.enabled())
+          continue;
+        if (key.Key == Event::r || key.Key == Event::CtrlY)
+          secondary << key.Hint;
+        else
           keys << key.Hint;
-      keys << TerminalText::tr("Esc Chat");
+      }
       if (!Passage)
-        keys << TerminalText::tr("Ctrl-F Find");
+        secondary << TerminalText::tr("Ctrl-F Find");
       if (width >= 80) {
         if (!document)
-          keys << "Enter " + guiText("Main", "Function evidence");
-        keys << TerminalText::tr("PgUp/PgDn Scroll");
+          secondary << "Enter " + guiText("Main", "Function evidence");
+        secondary << TerminalText::tr("PgUp/PgDn Scroll");
       }
-      hint = keys.join(width < 64 ? "  " : "   ");
+      // Keep a visible path back to the draft. Long translations of raw
+      // data and copy must not displace document navigation or search.
+      auto back = TerminalText::tr("Esc Chat");
+      const int needed = columns(keys.join("  ") + "  " + back);
+      const int gap = width < 64 || needed + keys.size() > width ? 2 : 3;
+      if (needed > width)
+        back = "Esc";
+      int remaining = width - columns(back);
+      keys << secondary;
+      hint.clear();
+      const QString spaces(gap, ' ');
+      for (const auto &key : keys) {
+        remaining -= columns(key) + gap;
+        if (remaining < 0)
+          break;
+        hint += key + spaces;
+      }
+      hint += back;
     }
     break;
   }
@@ -2824,12 +2849,20 @@ bool WorkspaceScreen::handle(Event event) {
   if (event.input() == "\x1b[200~") {
     if (Current == Page::File && !Pasting)
       rememberFile();
+    if (FilterPaste)
+      FilterPaste->clear();
     Pasting = true;
     PasteAfterCR = false;
     return true;
   }
   if (event.input() == "\x1b[201~") {
     Pasting = false;
+    if (FilterPaste && !FilterPaste->empty()) {
+      auto pasted = std::exchange(*FilterPaste, std::string{});
+      Feedback = documentFilterError(QString::fromStdString(pasted));
+      if (Feedback.isEmpty())
+        Entry->OnEvent(Event::Character(std::move(pasted)));
+    }
     if (ReaderFinding)
       readerSearch();
     return true;
@@ -2859,7 +2892,14 @@ bool WorkspaceScreen::handle(Event event) {
     } else if (Current == Page::Provider && event.is_character()) {
       editProvider(event);
     } else if (Current == Page::Field) {
-      if (event.is_character())
+      if (FilterPaste) {
+        if (carriageReturn || event == Event::Return)
+          *FilterPaste += '\n';
+        else if (event == Event::Tab)
+          *FilterPaste += '\t';
+        else if (event.is_character())
+          *FilterPaste += event.character();
+      } else if (event.is_character())
         Entry->OnEvent(event);
       else if (Multiline && (carriageReturn || event == Event::Return))
         Entry->OnEvent(Event::Return);
@@ -2896,6 +2936,7 @@ bool WorkspaceScreen::handle(Event event) {
       if (!key.enabled())
         continue;
       if (event == key.Key || (event == Event::R && key.Key == Event::r) ||
+          (event == Event::F && key.Key == Event::f) ||
           (event == Event::A && key.Key == Event::a) ||
           (event == Event::S && key.Key == Event::s) ||
           (event == Event::N && key.Key == Event::n) ||
@@ -3130,12 +3171,14 @@ bool WorkspaceScreen::handle(Event event) {
     if ((!Multiline && event == Event::Return) || event == Event::F5) {
       auto action = AcceptField;
       const auto text = QString::fromStdString(FieldValue);
-      if (action && action(Multiline ? text : text.trimmed()) &&
+      if (action && action(Multiline || FilterPaste ? text : text.trimmed()) &&
           Current == Page::Field)
         chat();
     } else if (event == Event::CtrlU) {
       FieldValue.clear();
       FieldCursor = 0;
+      if (FilterPaste)
+        Feedback.clear();
     } else if (Multiline && FieldWidth &&
                (event == Event::ArrowUp || event == Event::ArrowDown))
       moveInputCursor(FieldValue, FieldCursor, FieldWidth,
