@@ -622,13 +622,13 @@ struct BinaryImage {
   /// Only a field disjoint from this complete set can be classified as an
   /// unrelocated numeric immediate; target-VA coincidence supplies no role.
   std::optional<std::set<va_t>> ObjectRelocationWriteBytes;
-  /// Relocation fields in the executable code of an ELF ET_REL object that
-  /// the loader left as the assembler wrote them, by mapped field VA, with the
-  /// relocation type: a type it does not model (a thread-local access, a MOVW
-  /// group), or a conditional branch whose field cannot reach its target.  An
-  /// instruction over such a field does not read as it will run, so CFG
-  /// lifting reports it as unsupported instead of lifting the unrelocated
-  /// bytes.
+  /// Relocation fields in the executable code of an ELF ET_REL object or of a
+  /// Wii U module that the loader left as the file has them, by mapped field
+  /// VA, with the relocation type: a type it does not model (a thread-local
+  /// access, a MOVW group), or a conditional branch whose field cannot reach
+  /// its target.  An instruction over such a field does not read as it will
+  /// run, so CFG lifting reports it as unsupported instead of lifting the
+  /// unrelocated bytes.
   std::map<va_t, uint32_t> UnappliedCodeRelocations;
   /// Virtual addresses that a relocation resolves to inside a WRITABLE data
   /// segment (.data/.bss), filled by the loader as it applies relocations.  The
@@ -794,9 +794,12 @@ struct BinaryImage {
   /// slot, historically a Mach-O stub); recording another executable spelling
   /// of the import must never repurpose that field.
   std::map<va_t, size_t> ImportStubIndices;
-  /// Callable identities synthesized for undefined functions of relocatable
-  /// objects by ObjectExterns. Their extern storage is not executable code or
-  /// an IAT pointer slot, but a relocated direct branch may tail-call them.
+  /// Callable identities synthesized by ObjectExterns for functions that code
+  /// branches to and another module defines: the undefined functions of a
+  /// relocatable object, and the imports of a module whose system relocates
+  /// each such branch as it loads it (a Wii U RPX or RPL). Their extern
+  /// storage is not executable code or an IAT pointer slot, but a relocated
+  /// direct branch may tail-call them.
   std::set<va_t> ObjectExternFunctionEntries;
   /// An undefined data symbol of a relocatable object, whose storage
   /// ObjectExterns places in the `extern` segment.  Another module defines
@@ -2180,45 +2183,7 @@ struct BinaryImage {
   /// A function an export names is listed by it.
   /// Loading calls this, and so does a change to the symbols that can name
   /// functions (applyDebugSymbols).
-  void numberSharedFunctionNames() {
-    SharedFunctionNames.clear();
-    std::set<va_t> Exported;
-    for (const Export &Exp : Exports)
-      if (!Exp.Name.empty())
-        Exported.insert(Exp.Addr);
-    // The first stated function symbol at an address names it, as
-    // functionNameRank chooses.
-    std::map<va_t, const Symbol *> Named;
-    for (const Symbol &Sym : Symbols)
-      if (Sym.IsFunc && !Sym.Name.empty() &&
-          Sym.Origin != NameOrigin::Synthesized && !Exported.count(Sym.Addr))
-        Named.try_emplace(Sym.Addr, &Sym);
-    std::map<llvm::StringRef, std::vector<va_t>> Entries;
-    for (const auto &[Addr, Sym] : Named)
-      Entries[Sym->Name].push_back(Addr);
-    std::set<std::string> Held;
-    for (auto &[Name, Addrs] : Entries) {
-      if (Addrs.size() < 2)
-        continue;
-      std::stable_partition(Addrs.begin(), Addrs.end(), [&](va_t Addr) {
-        return Named.find(Addr)->second->Origin >= NameOrigin::Stated;
-      });
-      if (Held.empty()) {
-        for (const Symbol &Sym : Symbols)
-          Held.insert(Sym.Name);
-        for (const Export &Exp : Exports)
-          Held.insert(Exp.Name);
-      }
-      unsigned Number = 0;
-      for (size_t I = 1; I < Addrs.size(); ++I) {
-        std::string Listed;
-        do
-          Listed = (Name + "_" + llvm::Twine(Number++)).str();
-        while (!Held.insert(Listed).second);
-        SharedFunctionNames[Addrs[I]] = {Name.str(), std::move(Listed)};
-      }
-    }
-  }
+  void numberSharedFunctionNames();
 
   /// Register an executable import veneer without changing Import::IATAddr.
   bool recordImportStub(va_t StubAddr, size_t ImportIndex) {
@@ -2345,7 +2310,7 @@ struct BinaryImage {
     for (const auto &[Start, End] : ImportStubRanges)
       if (Start < End && Start == Normalized)
         return true;
-    if (hasKnownFunctionEntryAt(Addr))
+    if (hasKnownFunctionEntryAt(Addr, Index))
       return true;
     if (hasFunctionSymbolAt(Normalized, Index))
       return true;
@@ -2476,9 +2441,10 @@ struct BinaryImage {
   /// start so `jmp` to an unmaterialized callee stays a tail call.  A range
   /// beginning inside an earlier range can also describe an interior code
   /// chunk, so its start alone is not independent function-entry evidence.
-  bool hasKnownFunctionEntryAt(va_t Addr) const {
+  bool hasKnownFunctionEntryAt(
+      va_t Addr, const ExecutableCodeOwnerIndex *Index = nullptr) const {
     const va_t Normalized = normalizeCodeAddress(Addr, Arch, Mode);
-    if (!isFunctionEntryCandidateAt(Addr))
+    if (!isFunctionEntryCandidateAt(Addr, Index))
       return false;
     if (isRuntimeFunctionAt(Addr))
       return true;
@@ -2486,23 +2452,15 @@ struct BinaryImage {
       return true;
     if (hasPdataFunctionEntryAt(Addr) || hasPdataFunctionEntryAt(Normalized))
       return true;
-    if (KnownCodeRanges.empty())
-      return false;
-    const auto It = std::lower_bound(
-        KnownCodeRanges.begin(), KnownCodeRanges.end(), Normalized,
-        [](const std::pair<va_t, va_t> &Range, va_t Needle) {
-          return Range.first < Needle;
-        });
-    if (It == KnownCodeRanges.end() || It->first != Normalized ||
-        It->second <= Normalized)
-      return false;
-    for (auto Prev = It; Prev != KnownCodeRanges.begin();) {
-      --Prev;
-      if (Prev->first < Normalized && Prev->second > Normalized)
-        return false;
-    }
-    return true;
+    return startsKnownCodeRange(Normalized, Index);
   }
+
+  /// True when a range of KnownCodeRanges begins at exactly Addr and no range
+  /// that begins earlier contains it. Without an index of this image the
+  /// lookup passes every earlier range, so repeated ones need one.
+  bool
+  startsKnownCodeRange(va_t Addr,
+                       const ExecutableCodeOwnerIndex *Index = nullptr) const;
 
   /// Smallest function start strictly after Addr from the same metadata used
   /// by hasKnownFunctionEntryAt.  InvalidVA means this is the last start.

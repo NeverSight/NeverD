@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -1566,6 +1567,36 @@ TEST(PowerPCControl, ConditionalReturnRequiresTheCallersLinkOnEveryPath) {
       ASSERT_TRUE(D.init(*Img));
       auto Low = CFGBuilder().build(*Img, D, Img->Entry, "unmodeled");
       EXPECT_FALSE(Low.hasCompleteLiftCoverage());
+    }
+  }
+}
+
+TEST(PowerPCControl, AHintOfTheFirstProcessorsChangesNoBranch) {
+  using namespace conditional_return_fixture;
+  for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isPowerPC64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    const auto Lift = [&](uint32_t Word) {
+      uint8_t Code[4];
+      llvm::support::endian::write32(Code, Word,
+                                     archLittleEndian(A)
+                                         ? llvm::endianness::little
+                                         : llvm::endianness::big);
+      DecodedInsn Insn;
+      EXPECT_EQ(D.decodeOneForLift(Code, 4, 0x1000, Insn), 4);
+      std::vector<LowOp> Ops;
+      D.liftToLow(Insn, Ops);
+      return Ops;
+    };
+    for (const auto &[Word, Plain] : Predicted) {
+      SCOPED_TRACE(::testing::Message() << int(A) << " " << std::hex << Word);
+      if (isPowerPC64(A))
+        EXPECT_THROW(Lift(Word), UnliftedInstruction);
+      else
+        EXPECT_EQ(Lift(Word), Lift(Plain));
     }
   }
 }

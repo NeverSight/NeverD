@@ -52,6 +52,9 @@ struct FastDecompileStats {
   /// Of those operations, the ones evaluated: the rest compute what
   /// nothing can see, as a flag that is written again before it is read.
   uint64_t Evaluated = 0;
+  /// Texts written once more because a function they call turned out to take
+  /// more, by its own text, than its callers were told.
+  size_t Rewritten = 0;
 };
 
 /// One function's text as fastDecompile() writes it, and the instructions

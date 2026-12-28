@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
 
 <div align="center">
 
@@ -66,7 +66,7 @@ NeverD — движок анализа и декомпиляции нативн
 |------|-------|-------------|
 | **MIPS** ELF | Дизассемблирование, восстановление CFG, вывод в C и LLVM. Допущенные функции перекомпилируются в перемещаемый ELF, а `neverd patch --relink` пересобирает исполняемые файлы с фиксированным адресом, PIE и разделяемые библиотеки. Файлы R5900 для PlayStation 2 (EABI, n32 и o32) декомпилируются вместе с целочисленным ядром, умножениями Emotion Engine и 128-битными загрузками и сохранениями. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, образ приложения ESP | Экспериментально. ELF поддерживает little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. Скомпонованные образы EFI для RV32 и RV64 используют целочисленный ABI с расширениями M, A, C и Zicsr. Образы приложений ESP32-C2, ESP32-C3, ESP32-C6 и ESP32-H2 загружаются как RV32IMC или RV32IMAC с целочисленным ABI. | [RISC-V и PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF, модуль Wii U | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. Программы и библиотеки Wii U (RPX, RPL) загружаются как PPC32. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Экспериментально. SPARC32 (V8, V8+) и SPARC64 (V9), big-endian: подмножество целочисленных инструкций со слотами задержки, регистровыми окнами, импортом через PLT и позиционно-независимым кодом GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, образ приложения ESP | Экспериментально. Little-endian-код ESP32 и ESP8266 с оконным ABI и ABI CALL0, а также образы приложений ESP32, ESP32-S2 и ESP32-S3: регистровые окна, пулы литералов, циклы без накладных расходов, вещественная арифметика одинарной точности, атомарные операции и собственные регистры процессора. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Экспериментально. Исполняемые файлы 8-битных микроконтроллеров AVR с ядрами avr2–avr6 в том виде, в каком их компонуют avr-gcc и Clang: 16-битные операции над парами регистров, кадр стека, флаги, команды пропуска и память программ. | [AVR](../avr.md) |
@@ -154,6 +154,8 @@ curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh |
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
 
+В ZIP-архивах CLI и настольной версии для Windows каталог `bin/` находится в корне архива. При ручной установке распакуйте весь архив в отдельную пустую папку для NeverD. При обновлении эта папка заменяется целиком.
+
 Канал по умолчанию — nightly. Закрепите канал или опубликованный тег через `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`. После установки `neverd update` загружает CLI-архив для этой установки.
 
 Пакет CLI для macOS сейчас не подписан. Если Gatekeeper блокирует `neverd`, снимите атрибут карантина командой `xattr -dr com.apple.quarantine ~/.neverd` или укажите путь к распакованному каталогу. `install.sh` также выполняет эту команду `xattr` в macOS, если доступна `xattr`.
@@ -172,7 +174,7 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 **Требования:** CMake ≥ 3.20 · Ninja · компилятор C++20 · подмодули Git (включая форк LLVM и Capstone)
 
-При первой конфигурации форк LLVM собирается локально, что часто занимает 30–60 минут; последующие сборки инкрементальные. В `CMakePresets.json` есть пресеты `release`, `relwithdebinfo` и `debug`. Чтобы пропустить сборку LLVM, используйте [предсобранный пакет LLVM](prebuilt-llvm.md) с параметром `-DNEVERD_LLVM_PREBUILT=ON`.
+При первой сборке NeverD форк LLVM также собирается из исходного кода, что часто занимает 30–60 минут; последующие сборки инкрементальные. В `CMakePresets.json` есть пресеты `release`, `relwithdebinfo` и `debug`.
 
 | Результат | Описание |
 |-----------|----------|
@@ -194,7 +196,6 @@ cmake --build build --target check-neverd
 
 | Параметр CMake | По умолчанию | Описание |
 |----------------|--------------|----------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | Использовать предсобранный пакет LLVM вместо сборки форка |
 | `NEVERD_BUILD_SHARED` | `ON` | Собирать `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | Встроить поддержку плагинов CPython 3.10+ |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | Собирать примеры плагинов |

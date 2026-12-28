@@ -207,6 +207,7 @@ Surface {
             Item { Layout.fillHeight: true }
         }
         EvidenceView {
+            id: inspector
             visible: panel.activeView.kind === "evidence" && !needsObject.visible
             Layout.fillWidth: true; Layout.fillHeight: true
             backend: panel.backend
@@ -441,6 +442,7 @@ Surface {
     }
     onDirectoryChanged: pathCopied.stop()
     onActiveViewChanged: {
+        inspector.activateTab(activeView.kind === "evidence" ? activeView : null)
         if (activeView.objectId)
             backend.selectObject(activeView.objectId)
         else if ((activeView.kind === "progress" || activeView.kind === "memory") && !backend.selectedObjectId && objectPicker.count > 0)

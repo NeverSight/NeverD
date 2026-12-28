@@ -157,6 +157,20 @@ private slots:
     QCOMPARE(text.toPlainText(), code);
   }
 
+  void documentExcerptsUseTheirDisplayedLanguage() {
+    const auto mode = &MarkdownDocument::documentLanguage;
+    QCOMPARE(mode("web", "HTML", "source", 0), "html");
+    QCOMPARE(mode("web", "HTML", "source", 1), "javascript");
+    QCOMPARE(mode("web", "TSX", "source", 0), "typescript");
+    QCOMPARE(mode("web", "CSS", "source", 0), "css");
+    QCOMPARE(mode("wasm", {}, "source", 0), "c");
+    QCOMPARE(mode("cil", {}, "source", 0), "c");
+    QCOMPARE(mode("java", "Java 11", "instructions", 0), "asm");
+    QCOMPARE(mode("lua", "LuaJIT", "source", 1), "lua");
+    QCOMPARE(mode("python", "CPython", "source", 1), "python");
+    QVERIFY(mode("web", "HTML", "functions", 0).isEmpty());
+  }
+
   void languageModesMatchFileNamesInterpretersAndFences() {
     MarkdownDocument document;
     const auto mode = [&](const QString &file, const QString &text = {}) {

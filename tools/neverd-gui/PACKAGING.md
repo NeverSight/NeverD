@@ -145,6 +145,16 @@ references. The `wasm`, `cil`, `bytecode`, `bytecode-observe`, `sigmaker` and
 `bench` commands are part of `neverd`. Use `emulate --options-file` for a
 file-based process request. Keep the matching runtime libraries and the skill
 tree when moving or updating an installation.
+
+Both Windows ZIPs must contain `bin/neverd.exe` at the archive root. Keep
+the version in the filename, not in a wrapper directory: older updaters
+rename the staging directory in place and cannot move a nested payload.
+For manual installs, extract into a dedicated empty folder. Do not wrap the
+files again when publishing. Generate checksums and the update manifest from
+the final ZIPs. `scripts/generate_update_manifest.py` rejects Windows update
+ZIPs missing that root-level path. Linux and macOS tar archives keep their
+top-level directory.
+
 On macOS, pass the whole build or installation prefix, not an isolated copy
 of `bin/`. The packager resolves dependencies in the original layout, including
 the engine under `NeverD.app/Contents/Frameworks/` and the matching ICU data
@@ -227,6 +237,16 @@ real PE import tables for x86, x64 and ARM64 in Debug and Release. Set
 `LLVM_OBJDUMP=/path/to/llvm-objdump` when the executable has a versioned name.
 These cross-compiled fixtures validate DLL collection and exclusions; they do
 not execute Windows code or qualify native Windows runtime behavior.
+
+To test upgrades from older Windows releases, run the packaging tests with
+Windows PowerShell (or `pwsh` on other hosts). They replay the 20261226
+updater's directory swap against newly generated x64 and ARM64 ZIPs and
+compare the installed files with the archive, without launching the binaries.
+
+```sh
+python3 -m unittest scripts.tests.test_package_cli_windows -v
+python3 tools/neverd-gui/tests/test_desktop_archives.py -v
+```
 
 Move the completed install directory away from the build tree and test it with
 developer environment variables cleared. For Linux, launch a native X11 or

@@ -15,6 +15,7 @@
 #ifndef NEVERD_LOADER_WASM_WASMCODE_H
 #define NEVERD_LOADER_WASM_WASMCODE_H
 
+#include "neverd/loader/VMInstructionBudget.h"
 #include "neverd/loader/Wasm/WasmModule.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -86,9 +87,9 @@ struct FunctionCode {
 
 /// The code of the function \p Function (in the module's function index
 /// space, defined there) whose module \p M read from \p File.
-llvm::Expected<FunctionCode> readFunctionCode(const Module &M,
-                                              llvm::ArrayRef<uint8_t> File,
-                                              uint32_t Function);
+llvm::Expected<FunctionCode>
+readFunctionCode(const Module &M, llvm::ArrayRef<uint8_t> File,
+                 uint32_t Function, VMInstructionBudget *Budget = nullptr);
 
 } // namespace neverd::wasm
 

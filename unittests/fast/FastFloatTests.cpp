@@ -878,9 +878,10 @@ TEST(FastFloat, ABranchByteAndARoundingMaskCanShareTheIntegerCell) {
   const auto Adjust = Text(0x99);
   EXPECT_TRUE(Adjust.starts_with("double ")) << Adjust;
   expectHas(Adjust, {"return xmm1_0;", "xmm0_0 & 0xffffffffffffff00"});
+  // The byte on one path and a number's eight on the other: as bits, both.
   const auto Tag = Text(0x94);
-  EXPECT_TRUE(Tag.starts_with("uint8_t ")) << Tag;
-  expectHas(Tag, {"return rax;"});
+  EXPECT_TRUE(Tag.starts_with("uint64_t ")) << Tag;
+  expectHas(Tag, {"return rax;", "return __builtin_bit_cast(uint64_t, "});
 }
 
 TEST(FastFloat, FollowsTheScalarAcrossRangeAndSignTests) {

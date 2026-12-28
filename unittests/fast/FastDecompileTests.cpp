@@ -26,6 +26,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/OperationLimits.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -505,7 +506,8 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
     const auto Expected = B.Ops[B.Instructions.front()];
     ASSERT_EQ(Actual.size(), Expected.size());
     for (size_t I = 0; I < Actual.size(); ++I) {
-      EXPECT_EQ(Actual[I].Addr, Entries[K]);
+      EXPECT_EQ(A.Ops.expand(A.Instructions.front(), Actual[I]).Addr,
+                Entries[K]);
       EXPECT_EQ(Actual[I].expand(), Expected[I].expand());
     }
   }
@@ -557,7 +559,8 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
     const auto Expected = B.Ops[B.Instructions.front()];
     ASSERT_EQ(Actual.size(), Expected.size());
     for (size_t I = 0; I < Actual.size(); ++I)
-      EXPECT_EQ(A.Ops.expand(Insn, Actual[I]), Expected[I].expand());
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[I]),
+                B.Ops.expand(B.Instructions.front(), Expected[I]));
   };
   Check(Ways, false);
   for (size_t K = 0; K < Ways; ++K) {
@@ -618,7 +621,8 @@ TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
       const auto Expected = B.Ops[B.Instructions[I]];
       ASSERT_EQ(Actual.size(), Expected.size());
       for (size_t J = 0; J < Actual.size(); ++J)
-        EXPECT_EQ(A.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+        EXPECT_EQ(A.Ops.expand(Insn, Actual[J]),
+                  B.Ops.expand(B.Instructions[I], Expected[J]));
     }
   }
 }
@@ -688,7 +692,8 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
       auto Actual = X.Ops[Insn], Expected = Y.Ops[Y.Instructions[I]];
       ASSERT_EQ(Actual.size(), Expected.size());
       for (size_t J = 0; J < Actual.size(); ++J)
-        EXPECT_EQ(X.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+        EXPECT_EQ(X.Ops.expand(Insn, Actual[J]),
+                  Y.Ops.expand(Y.Instructions[I], Expected[J]));
     }
     if (ExpectSharedLift && X.Instructions[1].Calls) {
       const va_t Site = X.Instructions[1].Address;
@@ -1202,7 +1207,7 @@ void checkDirectTransfers(Arch Machine, va_t Entry) {
         const auto Expected = B.Ops[Y];
         ASSERT_EQ(Ops.size(), Expected.size());
         for (size_t J = 0; J < Ops.size(); ++J)
-          EXPECT_EQ(A.Ops.expand(X, Ops[J]), Expected[J].expand());
+          EXPECT_EQ(A.Ops.expand(X, Ops[J]), B.Ops.expand(Y, Expected[J]));
       }
     }
   }
@@ -1321,7 +1326,7 @@ TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
         ASSERT_EQ(Actual.size(), Expected.size());
         for (size_t K = 0; K < Actual.size(); ++K)
           EXPECT_EQ(A.Ops.expand(A.Instructions[J], Actual[K]),
-                    Expected[K].expand());
+                    B.Ops.expand(B.Instructions[J], Expected[K]));
       }
     }
   }
@@ -1973,6 +1978,33 @@ TEST(FastDecompile, ABlockPastAPadReadsTheRegistersTheUnwinderRestored) {
   const std::string F = fasttest::functionText(Out, "f");
   EXPECT_NE(F.find("h(__restored_by_unwind(rbx))"), std::string::npos) << Out;
   EXPECT_EQ(F.find("h(rbx)"), std::string::npos) << Out;
+}
+
+// A register a pad leaves alone for the function it calls holds nothing the
+// function with the pad was passed: a call that did not return lost it.
+TEST(FastDecompile, APadPassesOnNoneOfTheFunctionsArguments) {
+  std::vector<uint8_t> Code = {
+      0x53,                   // 0x401000 f: push rbx
+      0x48, 0x89, 0xfb,       //   mov rbx, rdi
+      0xe8, 0x37, 0,    0, 0, //   call g
+      0x5b,                   //   pop rbx
+      0xc3,                   //   ret
+      0x48, 0x89, 0xdf,       // 0x40100b pad: mov rdi, rbx
+      0xe8, 0x3d, 0,    0, 0, //   call h
+      0x0f, 0x0b,             //   ud2
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x8d, 0x04, 0x37, 0xc3}) // 0x401050 h
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401004, 0x401009}}, 0x40100b});
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
+  EXPECT_NE(Out.find("void f()\n"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("h(uint64_t rdi, uint64_t rsi)\n"), std::string::npos)
+      << Out;
 }
 
 // Every pad starts with one value of each register a call keeps: what the
@@ -2677,6 +2709,93 @@ TEST(FastDecompile, AWin64FunctionNamesTheStackWordsItReads) {
   const std::string Calls = fasttest::functionText(Out, "calls");
   EXPECT_NE(Calls.find("adds(1, 2, 3, 4, 7)"), std::string::npos) << Out;
   EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
+}
+
+// The routine that touches a large frame leaves the size of the frame in the
+// register the convention returns a value in: the stack pointer it is taken
+// from is known, and so are the words above the frame.
+TEST(FastDecompile, AWin64FunctionBehindAStackProbeNamesTheStackWordsItReads) {
+  constexpr uint8_t Code[] = {
+      0x4c, 0x8d, 0x54, 0x24, 0x08,                // lea r10, [rsp+8]
+      0x49, 0x29, 0xc2,                            // sub r10, rax
+      0x41, 0xc6, 0x02, 0x00,                      // mov byte [r10], 0
+      0xc3,                                        // ret
+      0xcc, 0xcc, 0xcc,                            // to 0x401010
+      0xb8, 0,    0x10, 0,    0,                   // mov eax, 0x1000
+      0xe8, 0xe6, 0xff, 0xff, 0xff,                // call 0x401000
+      0x48, 0x29, 0xc4,                            // sub rsp, rax
+      0x48, 0x8b, 0x84, 0x24, 0x28, 0x10, 0, 0,    // mov rax, [rsp+0x1028]
+      0x48, 0x01, 0xc8,                            // add rax, rcx
+      0x48, 0x81, 0xc4, 0,    0x10, 0,    0,       // add rsp, 0x1000
+      0xc3,                                        // ret
+      0x48, 0x83, 0xec, 0x38,                      // sub rsp, 0x38
+      0x48, 0xc7, 0x44, 0x24, 0x20, 7,    0, 0, 0, // mov qword [rsp+0x20], 7
+      0xb9, 1,    0,    0,    0,                   // mov ecx, 1
+      0xba, 2,    0,    0,    0,                   // mov edx, 2
+      0x41, 0xb8, 3,    0,    0,    0,             // mov r8d, 3
+      0x41, 0xb9, 4,    0,    0,    0,             // mov r9d, 4
+      0xe8, 0xb8, 0xff, 0xff, 0xff,                // call 0x401010
+      0x48, 0x83, 0xc4, 0x38,                      // add rsp, 0x38
+      0xc3,                                        // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "Sleep");
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "probe"}, {0x401010, "deep"}, {0x401030, "calls"}});
+  EXPECT_NE(Out.find("deep(uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t "
+                     "r9, uint64_t stack_28)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(fasttest::functionText(Out, "calls").find("deep(1, 2, 3, 4, 7)"),
+            std::string::npos)
+      << Out;
+}
+
+// A number made from a stack address by adding one no frame is as large as,
+// as a kernel finds the page table entry that maps the address, is no address
+// of a word above the frame: the function still names those it reads. The
+// number is known past the call, as the function called leaves it alone.
+TEST(FastDecompile, AWin64FunctionNamesStackWordsBesideANumberMadeOfAnAddress) {
+  constexpr uint8_t Code[] = {
+      0x31, 0xc0, 0xc3,                               // xor eax, eax; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,             //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       // to 0x401010
+      0x53,                                           // push rbx
+      0x48, 0x83, 0xec, 0x20,                         // sub rsp, 0x20
+      0x48, 0x89, 0xcb,                               // mov rbx, rcx
+      0x49, 0xba, 0,    0,    0,    0,    0x80, 9,    // mov r10,
+      0,    0,                                        //   0x98000000000
+      0xe8, 0xd9, 0xff, 0xff, 0xff,                   // call 0x401000
+      0x48, 0x8d, 0x54, 0x24, 0x20,                   // lea rdx, [rsp+0x20]
+      0x4c, 0x01, 0xd2,                               // add rdx, r10
+      0x48, 0x89, 0x13,                               // mov [rbx], rdx
+      0x48, 0x8b, 0x44, 0x24, 0x50,                   // mov rax, [rsp+0x50]
+      0x48, 0x03, 0x44, 0x24, 0x58,                   // add rax, [rsp+0x58]
+      0x48, 0x83, 0xc4, 0x20,                         // add rsp, 0x20
+      0x5b, 0xc3,                                     // pop rbx; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,       // to 0x401050
+      0x48, 0x83, 0xec, 0x38,                         // sub rsp, 0x38
+      0x48, 0xc7, 0x44, 0x24, 0x20, 7,    0,    0, 0, // mov qword [rsp+0x20], 7
+      0x48, 0xc7, 0x44, 0x24, 0x28, 8,    0,    0, 0, // mov qword [rsp+0x28], 8
+      0xba, 2,    0,    0,    0,                      // mov edx, 2
+      0x41, 0xb8, 3,    0,    0,    0,                // mov r8d, 3
+      0x41, 0xb9, 4,    0,    0,    0,                // mov r9d, 4
+      0xe8, 0x94, 0xff, 0xff, 0xff,                   // call 0x401010
+      0x48, 0x83, 0xc4, 0x38,                         // add rsp, 0x38
+      0xc3,                                           // ret
+  };
+  const BinaryImage Image =
+      win64Caller(Code, /*Console=*/3, "KERNEL32.dll", "Sleep");
+  const std::string Out = fasttest::decompile(
+      Image, {{0x401000, "zero"}, {0x401010, "entry"}, {0x401050, "calls"}});
+  EXPECT_NE(Out.find("entry(void *rcx, uint64_t rdx, uint64_t r8, uint64_t r9, "
+                     "uint64_t stack_28, uint64_t stack_30)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(fasttest::functionText(Out, "calls").find("2, 3, 4, 7, 8)"),
+            std::string::npos)
+      << Out;
 }
 
 // A word the function stores to on every path before it reads it is room
@@ -4441,19 +4560,15 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   fast::WalkOperations Ops;
   LowOp Wide;
   Wide.Opcode = NdOp::INTRINSIC;
-  Wide.Addr = 0x401020;
-  Wide.Seq = 7;
   Wide.Output = NdVar::tmp(4, 8);
   Wide.addInput(NdVar::cst(17, 4));
   Wide.addInput(NdVar::reg(8, 8));
   while (Wide.NumInputs < kLowOperationInputs)
-    Wide.addInput(NdVar::dataAddress(0x500000 + Wide.NumInputs, 8, 0x500000));
+    Wide.addInput(NdVar::dataAddress(0x500000 + Wide.NumInputs, 8));
   LowOp Atomic;
   Atomic.Opcode = NdOp::ATOMIC_CMPXCHG;
   Atomic.MemoryOrdering = NdMemoryOrdering::AcquireRelease;
   Atomic.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
-  Atomic.Addr = Wide.Addr;
-  Atomic.Seq = Wide.Seq + 1;
   Atomic.Output = NdVar::tmp(12, 8);
   Atomic.addInput(NdVar::reg(16, 8));
   Atomic.addInput(NdVar::tmp(4, 8));
@@ -4512,6 +4627,51 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   EXPECT_EQ(Ops.size(), 1u);
   EXPECT_EQ(Ops.offset(Reused), 0u);
   EXPECT_EQ(Ops[Reused].front().expand(), Atomic);
+}
+
+// A branch and the instruction in its delay slot are read as one, whose
+// operations are of two addresses: the results an intrinsic in the slot
+// leaves are gathered from its own operations, not from the branch's.
+TEST(FastDecompile, KeepsWhichOperationsBelongToTheDelaySlot) {
+  fast::ExploredInstruction Branch;
+  Branch.Address = 0x401000;
+  Branch.Size = 8;
+  Branch.SlotAt = 4;
+  std::vector<LowOp> Lifted(4);
+  Lifted[0].Opcode = NdOp::COPY;
+  Lifted[0].Output = NdVar::tmp(0, 4);
+  Lifted[0].addInput(NdVar::reg(8, 4));
+  Lifted[1].Opcode = NdOp::INTRINSIC;
+  Lifted[1].Output = NdVar::tmp(16, 4);
+  Lifted[1].addInput(NdVar::cst(17, 4));
+  Lifted[2].Opcode = NdOp::COPY;
+  Lifted[2].Output = NdVar::reg(12, 4);
+  Lifted[2].addInput(NdVar::tmp(16, 4));
+  Lifted[3].Opcode = NdOp::COPY;
+  Lifted[3].Output = NdVar::reg(16, 4);
+  Lifted[3].addInput(NdVar::tmp(0, 4));
+  for (size_t I = 0; I < Lifted.size(); ++I) {
+    const bool InSlot = I == 1 || I == 2;
+    Lifted[I].Addr = Branch.Address + (InSlot ? Branch.SlotAt : 0);
+    Lifted[I].Seq = static_cast<int>(I);
+  }
+  Branch.Count = static_cast<uint32_t>(Lifted.size());
+
+  fast::WalkOperations Ops;
+  Ops.append(Branch, Lifted);
+  const auto Kept = Ops[Branch];
+  ASSERT_EQ(Kept.size(), Lifted.size());
+  for (size_t I = 0; I < Lifted.size(); ++I) {
+    EXPECT_EQ(Kept[I].InDelaySlot, I == 1 || I == 2);
+    EXPECT_EQ(Ops.expand(Branch, Kept[I]), Lifted[I]);
+  }
+  const auto Results =
+      collectLowIntrinsicOutputBindings(Kept[1], Kept.drop_front(2), 2);
+  ASSERT_EQ(Results.size(), 1u);
+  EXPECT_EQ(Results.front(), fast::WalkVar(NdVar::tmp(16, 4)));
+
+  Ops.replaceLast(Branch, LowOp());
+  EXPECT_FALSE(Ops[Branch].back().InDelaySlot);
 }
 
 // A store straddling two saved values invalidates both, including the one
@@ -4622,6 +4782,55 @@ TEST(FastDecompile, EndsAPathAtAFunctionThatReturnsOnlyThroughItself) {
   const std::string Caller = functionText(Text, "onward");
   EXPECT_EQ(Caller.find("does not return"), std::string::npos) << Caller;
   EXPECT_NE(Caller.find("again(rdi) + 1"), std::string::npos) << Caller;
+}
+
+// The code a compiler put after a call that never returns is read, however
+// many such calls lead to it one after the other. What does not decode is no
+// such code: the call ends its path, and nothing of the function is missing.
+TEST(FastDecompile, GoesOnAfterCallsThatNeverReturnWhereThereIsCode) {
+  constexpr uint8_t Code[] = {
+      0xc7, 0x07, 1,    0,    0,    0,                // mov dword [rdi], 1
+      0xeb, 0xfe,                                     // jmp to itself
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401010
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x85, 0xf6,                                     // test esi, esi
+      0x74, 0x0a,                                     // je 0x401022
+      0xe8, 0xe3, 0xff, 0xff, 0xff,                   // call 0x401000
+      0x06, 0x07, 0x0e, 0x16, 0x17, // no instructions in 64-bit code
+      0x8b, 0x03,                   // mov eax, [rbx]
+      0x5b, 0xc3,                   // pop rbx; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // to 0x401030
+      0x53,                                                       // push rbx
+      0x48, 0x89, 0xfb,                      // mov rbx, rdi
+      0x85, 0xf6,                            // test esi, esi
+      0x74, 0x18,                            // je 0x401050
+      0xe8, 0xc3, 0xff, 0xff, 0xff,          // call 0x401000
+      0xc7, 0x43, 0x04, 5,    0,    0,    0, // mov dword [rbx+4], 5
+      0xe8, 0xb7, 0xff, 0xff, 0xff,          // call 0x401000
+      0xc7, 0x43, 0x08, 6,    0,    0,    0, // mov dword [rbx+8], 6
+      0x8b, 0x03,                            // mov eax, [rbx]
+      0x5b, 0xc3,                            // pop rbx; ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "dies"}, {0x401010, "ends"}, {0x401030, "goes"}});
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  const std::string Ends = functionText(Text, "ends");
+  EXPECT_NE(Ends.find("dies(rdi); // does not return"), std::string::npos)
+      << Ends;
+  EXPECT_EQ(Ends.find("Incomplete path"), std::string::npos) << Ends;
+  const std::string Goes = functionText(Text, "goes");
+  EXPECT_EQ(Goes.find("does not return"), std::string::npos) << Goes;
+  EXPECT_NE(Goes.find("+ 4) = 5;"), std::string::npos) << Goes;
+  EXPECT_NE(Goes.find("+ 8) = 6;"), std::string::npos) << Goes;
 }
 
 TEST(FastDecompile, WritesAJumpToAnotherFunctionWithItsArguments) {
@@ -8920,6 +9129,135 @@ TEST(FastDecompile, TakesWhatALaterFunctionIsPassedOnlyWhereItTakesIt) {
   EXPECT_NE(Flag.find("consume(rdi)"), std::string::npos) << Flag;
 }
 
+// A register one path to a call of a function read later writes and another
+// leaves as it was, at 0x401000:
+//
+//   some:    test %edi, %edi; je 1f; mov $7, %esi; 1: jmp consume
+//   consume: lea (%rdi,%rsi), %eax; ret
+//   outer:   sub $8, %rsp; mov $1, %edi; mov $2, %esi; call some;
+//            add $8, %rsp; ret
+constexpr uint8_t SomePathCode[] = {
+    0x85, 0xff, 0x74, 0x05, 0xbe, 0x07, 0x00, 0x00, 0x00, 0xe9, 0x12, 0x00,
+    0x00, 0x00, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x8d, 0x04, 0x37, 0xc3,
+    0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90,
+    0x48, 0x83, 0xec, 0x08, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xbe, 0x02, 0x00,
+    0x00, 0x00, 0xe8, 0xbd, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+};
+
+// The text of some reads the rsi it was passed on the path that leaves it
+// alone, because consume takes it.  The first pass finds that once it knows
+// consume, before it tells outer what some takes, so no text is written twice.
+TEST(FastDecompile, TellsCallersWhatOnlySomePathLeavesForALaterFunction) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SomePathCode), std::end(SomePathCode));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "some"}, {0x401020, "consume"}, {0x401030, "outer"}},
+      &Stats);
+  EXPECT_NE(Text.find("some(uint32_t rdi, uint32_t rsi)"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "outer").find("some(1, 2)"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
+// One path writes the low byte of rsi and the other loses rsi to a call, at
+// 0x401000:
+//
+//   part:  push %rbx; mov %edi, %ebx; test %edi, %edi; je 1f; mov $7, %sil;
+//          jmp 2f; 1: call other; 2: mov %ebx, %edi; call low; pop %rbx; ret
+//   other: xor %esi, %esi; ret
+//   low:   movzbl %sil, %eax; add %edi, %eax; ret
+constexpr uint8_t SomePartCode[] = {
+    0x53, 0x89, 0xfb, 0x85, 0xff, 0x74, 0x05, 0x40, 0xb6, 0x07, 0xeb,
+    0x05, 0xe8, 0x0f, 0x00, 0x00, 0x00, 0x89, 0xdf, 0xe8, 0x18, 0x00,
+    0x00, 0x00, 0x5b, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x31,
+    0xf6, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x66, 0x90, 0x40, 0x0f, 0xb6, 0xc6, 0x01, 0xf8, 0xc3,
+};
+
+// The rest of rsi is still what part was passed, but low reads none of that:
+// part takes its one argument.
+TEST(FastDecompile, TheRestOfAPartWrittenOnSomePathIsNoArgument) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SomePartCode), std::end(SomePartCode));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "part"}, {0x401020, "other"}, {0x401030, "low"}},
+      &Stats);
+  EXPECT_NE(Text.find("part(uint32_t rdi)"), std::string::npos) << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
+// The argument a Win64 function reads itself in a floating register, where a
+// function it leaves for takes the integer register of the same position, at
+// 0x140001000:
+//
+//   scale:   mulsd (%rcx), %xmm1; movsd %xmm1, (%rcx); jmp middle
+//   middle:  test %ecx, %ecx; je 1f; mov $7, %edx; 1: jmp consume
+//   consume: lea (%rcx,%rdx), %rax; ret
+//   outer:   sub $0x28, %rsp; movsd factor(%rip), %xmm1;
+//            lea cell(%rip), %rcx; call scale; add $0x28, %rsp; ret
+//   factor:  .double 1.5
+//   cell:    .double 2.0
+constexpr uint8_t OwnFloatCode[] = {
+    0xf2, 0x0f, 0x59, 0x09, 0xf2, 0x0f, 0x11, 0x09, 0xeb, 0x16, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f,
+    0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x90, 0x85, 0xc9, 0x74, 0x05,
+    0xba, 0x07, 0x00, 0x00, 0x00, 0xeb, 0x15, 0x66, 0x2e, 0x0f, 0x1f, 0x84,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x90, 0x48, 0x8d, 0x04, 0x11, 0xc3, 0x66, 0x2e, 0x0f,
+    0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x48, 0x83, 0xec, 0x28, 0xf2, 0x0f, 0x10, 0x0d, 0x14, 0x00, 0x00, 0x00,
+    0x48, 0x8d, 0x0d, 0x15, 0x00, 0x00, 0x00, 0xe8, 0x88, 0xff, 0xff, 0xff,
+    0x48, 0x83, 0xc4, 0x28, 0xc3, 0x0f, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+};
+
+// middle takes the rdx one path leaves it, and scale leaves it what it was
+// passed there. No caller of scale sets rdx: its second argument is the one
+// it multiplies by.
+TEST(FastDecompile, AWin64PositionReadAsAFloatingOneIsNoIntegerPassedOn) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(OwnFloatCode), std::end(OwnFloatCode));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "scale"},
+                                  {Image.Base + 0x1020, "middle"},
+                                  {Image.Base + 0x1040, "consume"},
+                                  {Image.Base + 0x1060, "outer"}});
+  EXPECT_NE(Text.find("middle(uint64_t rcx, uint64_t rdx)"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("scale(double *rcx, double xmm1_0)"), std::string::npos)
+      << Text;
+  EXPECT_NE(
+      functionText(Text, "outer").find("scale(&g_140001088, qword_140001080)"),
+      std::string::npos)
+      << Text;
+}
+
 // Jump tables whose index the guards bound in other forms, with the
 // tables after the code, at 0x401000:
 //
@@ -9139,6 +9477,61 @@ TEST(FastDecompile, BoundsAJumpTableByTheGuardsOfEveryWayIn) {
   EXPECT_NE(Counted.find("case 3:\n"), std::string::npos) << Counted;
   EXPECT_EQ(Counted.find("case 4:"), std::string::npos) << Counted;
   EXPECT_EQ(Counted.find("0x5f"), std::string::npos) << Counted;
+}
+
+// Each of two ways to the jump has its own guard of the masked index, and the
+// mask alone lets through what follows the table's four entries in memory.
+// Read as cases, those would lead between the comparison of a guard and its
+// branch, and so past every guard: they are never taken for cases.
+TEST(FastDecompile, WhatFollowsAJumpTableDoesNotHideItsGuards) {
+  constexpr uint8_t Code[] = {
+      0x8b, 0x07,                            // mov eax, [rdi]
+      0x85, 0xf6,                            // test esi, esi
+      0x74, 0x0c,                            // je 0x401012
+      0x89, 0xc1,                            // mov ecx, eax
+      0x83, 0xe1, 0x7f,                      // and ecx, 0x7f
+      0x83, 0xf9, 3,                         // cmp ecx, 3
+      0x76, 0x12,                            // jbe 0x401022
+      0xeb, 0x3b,                            // jmp 0x40104d
+      0x41, 0x89, 0xc0,                      // mov r8d, eax
+      0x41, 0x83, 0xe0, 0x7f,                // and r8d, 0x7f
+      0x41, 0x83, 0xf8, 3,                   // cmp r8d, 3
+      0x44, 0x89, 0xc0,                      // mov eax, r8d
+      0x77, 0x2b,                            // ja 0x40104d
+      0x83, 0xe0, 0x7f,                      // and eax, 0x7f
+      0x48, 0x8d, 0x15, 0xd4, 0x0f, 0,    0, // lea rdx, [rip+0xfd4]: 0x402000
+      0x48, 0x63, 0x0c, 0x82,                // movsxd rcx, dword [rdx+rax*4]
+      0x48, 0x01, 0xd1,                      // add rcx, rdx
+      0xff, 0xe1,                            // jmp rcx
+      0xb8, 10,   0,    0,    0,    0xc3,    // mov eax, 10; ret
+      0xb8, 11,   0,    0,    0,    0xc3,    // mov eax, 11; ret
+      0xb8, 12,   0,    0,    0,    0xc3,    // mov eax, 12; ret
+      0xb8, 13,   0,    0,    0,    0xc3,    // mov eax, 13; ret
+      0x31, 0xc0, 0xc3,                      // xor eax, eax; ret
+  };
+  constexpr va_t TableAt = 0x402000;
+  std::vector<uint8_t> Table;
+  for (unsigned I = 0; I < 0x80; ++I) {
+    const va_t Target = I < 4 ? 0x401035 + 6 * I : 0x40101d;
+    const auto Offset = static_cast<uint32_t>(Target - TableAt);
+    for (unsigned Byte = 0; Byte < sizeof(Offset); ++Byte)
+      Table.push_back(static_cast<uint8_t>(Offset >> (8 * Byte)));
+  }
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".rodata", TableAt, SegmentFlags::Readable,
+                     Table.data(), Table.data() + Table.size());
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Pick =
+      functionText(fasttest::decompile(Image, {{0x401000, "pick"}}), "pick");
+  EXPECT_NE(Pick.find("case 3:\n        return 0xd;"), std::string::npos)
+      << Pick;
+  EXPECT_EQ(Pick.find("case 4:"), std::string::npos) << Pick;
 }
 
 // based keeps its table's address in rbx across a loop that the jump's
@@ -9617,6 +10010,16 @@ TEST(FastDecompile, AnObjectsUndefinedFunctionsAreImportsWithoutABody) {
   EXPECT_EQ(llvm::toString(std::move(Declared)),
             "the object file declares the function at 0x100 and does not "
             "define it: it has no body to read");
+  // A module whose system relocates it as it loads it has such a slot for
+  // each function it imports.
+  Image.IsRelocatable = false;
+  EXPECT_EQ(fasttest::decompile(Image, Functions), Text);
+  llvm::Error Imported =
+      fast::fastDecompileFunction(Image, Functions, Strlen, Output);
+  ASSERT_TRUE(static_cast<bool>(Imported));
+  EXPECT_EQ(llvm::toString(std::move(Imported)),
+            "the module imports the function at 0x100 and does not define it: "
+            "it has no body to read");
 }
 
 TEST(FastDecompile, UsesThePlatformOfMappedX64Code) {
@@ -10168,10 +10571,9 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
   const uint64_t ExpectedWrites = Evaluator.ownWrites();
   Graph.build(A, {});
   const auto ExpectedValues = Values.size();
-  fast::TemplateLiveness Marks(Registers, A.Ops.templates());
   for (unsigned Round = 0; Round < 2; ++Round) {
     fast::BlockEvaluator Worker(Registers, Values);
-    Worker.shareLiveness(Marks);
+    Worker.shareLiveness(*A.Ops.templates(), Registers);
     ASSERT_TRUE(Worker.evaluate(A, Graph, nullptr, Body, Why)) << Why;
     EXPECT_EQ(Worker.seenOperations(), ExpectedSeen);
     EXPECT_EQ(Worker.ownWrites(), ExpectedWrites);
@@ -10190,7 +10592,8 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
       ASSERT_LT(At, Seen.size());
       EXPECT_FALSE(Seen[At]);
       Seen[At] = true;
-      EXPECT_EQ(A.Ops.expand(Insn, Actual[K]), Expected[K].expand());
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[K]),
+                B.Ops.expand(B.Instructions[I], Expected[K]));
     }
   }
 }

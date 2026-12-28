@@ -216,6 +216,9 @@ public:
   std::optional<std::string> functionName(va_t Addr) const override;
   std::optional<VariableSym> resolveVariable(va_t FuncAddr,
                                              int64_t Offset) const override;
+  void forEachVariableName(
+      va_t FuncAddr,
+      llvm::function_ref<void(llvm::StringRef)> Visit) const override;
   std::optional<VariableSym>
   resolveStackPointerVariable(va_t FuncAddr, int64_t Offset) const override;
   void completeType(const TypeRef &Ty) const override;

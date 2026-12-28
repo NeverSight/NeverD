@@ -141,6 +141,11 @@ public:
                                              int64_t Offset) const override {
     return Inner.resolveVariable(FuncAddr, Offset);
   }
+  void forEachVariableName(
+      va_t FuncAddr,
+      llvm::function_ref<void(llvm::StringRef)> Visit) const override {
+    Inner.forEachVariableName(FuncAddr, Visit);
+  }
   bool hasUserFunctionDeclarations() const override {
     return !Declarations.empty() || !Types->prototypes().empty() ||
            Inner.hasUserFunctionDeclarations();
@@ -419,8 +424,6 @@ private:
       StatedNames;
   /// Fills StatedNames.  Holds Mutex.
   void readStatedNames() const;
-  /// Fills RenamedInC.  Holds Mutex.
-  void readRenamedInC() const;
   /// Makes CRenderer.  Holds Mutex.
   void makeCRenderer() const;
   mutable std::map<va_t, std::string> ImportNames;
@@ -461,8 +464,6 @@ private:
   /// GivenEnumeratorsRead types: Given only grows.
   mutable llvm::StringMap<const types::LocalType *> GivenEnumerators;
   mutable std::optional<size_t> GivenEnumeratorsRead;
-  /// The library's names C spells otherwise, which a unit cannot name.
-  mutable std::optional<llvm::StringSet<>> RenamedInC;
 };
 
 } // namespace neverd::sdk

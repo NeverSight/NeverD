@@ -48,6 +48,7 @@ set(_worker_engine_sources Engine.cpp EngineAnalysis.cpp LinuxGuest.cpp EngineCo
   PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp
   LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp
   ProjectHistory.cpp Contributions.cpp ToolQueries.cpp InputBytes.cpp WasmSource.cpp PythonCode.cpp
+  ScriptRecovery.cpp ScriptCode.cpp WebDocument.cpp
   ../common/binary/EngineBackend.cpp ../common/binary/FileBackend.cpp)
 add_library(neverd_worker_engine STATIC ${_worker_engine_sources})
 target_compile_features(neverd_worker_engine PUBLIC cxx_std_20)
@@ -121,9 +122,16 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
     option(NEVERD_WORKER_WEB_ENGINE_TESTS "Test the web C API worker adapter" ON)
   endif()
   if(NEVERD_WORKER_WEB_ENGINE_TESTS)
+    # WailsFixture hashes its synthetic embedded files with LLVM. Keep
+    # this dependency on the optional test, never on the worker itself.
+    if(NOT TARGET LLVMSupport)
+      find_package(LLVM REQUIRED CONFIG)
+    endif()
     add_executable(neverd-worker-web-tests tests/web_engine_tests.cpp)
     target_include_directories(neverd-worker-web-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
-    target_link_libraries(neverd-worker-web-tests PRIVATE neverd_worker_protocol neverd_tool_web neverd_shared ${CMAKE_DL_LIBS})
+    target_include_directories(neverd-worker-web-tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+    target_link_libraries(neverd-worker-web-tests PRIVATE
+      neverd_worker_protocol neverd_tool_web neverd_shared LLVMSupport ${CMAKE_DL_LIBS})
     add_dependencies(neverd-worker-web-tests neverd-worker)
     add_test(NAME NeverDWorkerWeb COMMAND neverd-worker-web-tests "$<TARGET_FILE:neverd-worker>")
     set_tests_properties(NeverDWorkerWeb PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
@@ -337,6 +345,13 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
                 "$<TARGET_FILE:neverd-worker>" "${_neverd_worker_source_cc}")
       set_tests_properties(NeverDWorkerScalarBranchValues PROPERTIES
         TIMEOUT 120 SKIP_RETURN_CODE 77)
+      add_test(NAME NeverDWorkerScriptSession
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/script_session_test.py"
+                "$<TARGET_FILE:neverd-worker>")
+      add_test(NAME NeverDWorkerWebDocument
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web_document_test.py"
+                "$<TARGET_FILE:neverd-worker>")
+      set_tests_properties(NeverDWorkerScriptSession NeverDWorkerWebDocument PROPERTIES TIMEOUT 60)
       add_test(NAME NeverDWorkerRealEngine
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/real_engine_test.py"
                 "$<TARGET_FILE:neverd-worker>")

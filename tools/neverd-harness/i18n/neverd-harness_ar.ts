@@ -1498,8 +1498,8 @@
         <translation>مشروع بحثك التالي يبدأ هنا</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>أضف البرامج أو المكتبات أو برامج التشغيل ذات الصلة إلى هذا المشروع.</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>أفلِت الملفات الثنائية أو البرامج النصية أو شيفرة البايت هنا لإضافتها إلى هذا المشروع.</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1655,12 +1655,40 @@
         <translation>عرض البيانات الخام</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>لا توجد نتائج.</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>لم يُعثر على مراجع.</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>الصفحة السابقة</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>المكوّنات</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>الدوال</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>الشيفرة المصدرية</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>التعليمات</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>معرّف المكوّن</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>معرّف الدالة</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1707,6 +1735,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open in the NeverD workbench</source>
         <translation>فتح في مساحة عمل NeverD</translation>
+    </message>
+    <message>
+        <source>Read next page</source>
+        <translation>قراءة الصفحة التالية</translation>
     </message>
     <message>
         <source>Partially saved</source>
@@ -2221,6 +2253,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open side chat</source>
         <translation>فتح الدردشة الجانبية</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>افتح مشروعًا أو أنشئ مشروعًا أولًا.</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>أفلت الملفات لإضافتها كعناصر للتحليل</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -3480,6 +3520,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Read a function to open its code.</source>
+        <translation>اقرأ دالة لفتح شيفرتها.</translation>
+    </message>
+    <message>
         <source>Invalid model settings for this chat.</source>
         <translation>إعدادات النموذج غير صالحة لهذه المحادثة.</translation>
     </message>
@@ -3720,6 +3764,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory exported.</source>
         <translation>صُدِّرت الذاكرة.</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>معلمات فحص البرنامج النصي غير صالحة.</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>

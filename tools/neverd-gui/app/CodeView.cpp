@@ -13,6 +13,7 @@
 #include "SettingsKeys.h"
 #include "ShrinkableRow.h"
 #include "Theme.h"
+#include "WorkerCodes.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -115,7 +116,20 @@ constexpr char PreludeRegion[] = "prelude";
 constexpr char EpilogueRegion[] = "epilogue";
 
 /// How a representation is colored; Source takes the language the page names.
-enum class Dialect { C, Cpp, Rust, Go, Java, Python, Lua, IR, LLVM, Source };
+enum class Dialect {
+  C,
+  Cpp,
+  Rust,
+  Go,
+  Java,
+  JavaScript,
+  Markup,
+  Python,
+  Lua,
+  IR,
+  LLVM,
+  Source
+};
 struct Representation {
   const char *name;
   const char *title;
@@ -280,6 +294,18 @@ const Vocabulary &vocabularyOf(Dialect dialect) {
        "false"},
       {"boolean", "byte", "char", "double", "float", "int", "long", "short",
        "void", "String", "Object", "var"}};
+  static const Vocabulary JavaScript = {
+      {"await", "break", "case", "catch", "continue", "default", "do", "else",
+       "finally", "for", "if", "return", "switch", "throw", "try", "while",
+       "yield"},
+      {"as",     "async",     "class",      "const", "debugger", "delete",
+       "export", "extends",   "false",      "from",  "function", "get",
+       "import", "in",        "instanceof", "let",   "new",      "null",
+       "of",     "set",       "static",     "super", "this",     "true",
+       "typeof", "undefined", "var",        "void",  "with"},
+      {"Array", "BigInt", "Boolean", "Map", "Number", "Object", "Promise",
+       "Set", "String"}};
+  static const Vocabulary Markup = {};
   static const Vocabulary Python = {
       {"if", "elif", "else", "for", "while", "break", "continue", "return",
        "try", "except", "finally", "raise", "yield", "await", "with", "match",
@@ -293,13 +319,15 @@ const Vocabulary &vocabularyOf(Dialect dialect) {
        "end", "goto", "break", "return"},
       {"and", "or", "not", "in", "local", "function", "nil", "false", "true"},
       {}};
-  return dialect == Dialect::Java     ? Java
-         : dialect == Dialect::Python ? Python
-         : dialect == Dialect::Lua    ? Lua
-         : dialect == Dialect::Cpp    ? Cpp
-         : dialect == Dialect::Rust   ? Rust
-         : dialect == Dialect::Go     ? Go
-                                      : C;
+  return dialect == Dialect::JavaScript ? JavaScript
+         : dialect == Dialect::Markup   ? Markup
+         : dialect == Dialect::Java     ? Java
+         : dialect == Dialect::Python   ? Python
+         : dialect == Dialect::Lua      ? Lua
+         : dialect == Dialect::Cpp      ? Cpp
+         : dialect == Dialect::Rust     ? Rust
+         : dialect == Dialect::Go       ? Go
+                                        : C;
 }
 
 /// Whether \p word names one of the integer or floating types the dialect
@@ -326,6 +354,10 @@ Dialect dialectOf(const QString &representation, const QString &language) {
     return Dialect::Go;
   if (language == QLatin1String("java"))
     return Dialect::Java;
+  if (language == "javascript" || language == "jsx" || language == "tsx")
+    return Dialect::JavaScript;
+  if (language == "html" || language == "css")
+    return Dialect::Markup;
   if (language == QLatin1String("python"))
     return Dialect::Python;
   if (language == QLatin1String("lua"))
@@ -338,6 +370,7 @@ bool sourceDialect(Dialect dialect) {
   return dialect == Dialect::C || dialect == Dialect::Cpp ||
          dialect == Dialect::Rust || dialect == Dialect::Go ||
          dialect == Dialect::Java || dialect == Dialect::Python ||
+         dialect == Dialect::JavaScript || dialect == Dialect::Markup ||
          dialect == Dialect::Lua;
 }
 const QSet<QString> &llvmWords() {
@@ -778,6 +811,7 @@ void CodeText::cancel(bool finishRunning) {
 
 void CodeText::clear() {
   ++DocumentVersion;
+  firstDisplayedLine_ = 1;
   complete_ = false;
   cancel();
   selectedAddress_.reset();
@@ -830,8 +864,45 @@ void CodeText::clear() {
   emit statusChanged();
 }
 
-void CodeText::showRecovered(const QString &language, const QString &source) {
+StyledLine CodeText::sourceListingLine(int row) const {
+  // Reuse the first pass over the complete source, including block comments.
+  // Keep the listing's palette and token roles distinct from the code pane.
+  const auto &line = lines_[row].styled;
+  StyledLine result;
+  result.text = line.text;
+  for (const auto &span : line.spans) {
+    ListingRole role;
+    switch (span.role) {
+    case Comment:
+      role = ListingRole::Comment;
+      break;
+    case String:
+      role = ListingRole::String;
+      break;
+    case Function:
+      role = ListingRole::CodeName;
+      break;
+    case Constant:
+    case Number:
+      role = ListingRole::Number;
+      break;
+    case Keyword:
+    case Control:
+    case Type:
+      role = ListingRole::Keyword;
+      break;
+    default:
+      continue;
+    }
+    result.spans.append({span.start, span.length, int(role), std::nullopt});
+  }
+  return result;
+}
+
+void CodeText::showRecovered(const QString &language, const QString &source,
+                             int firstLine) {
   clear();
+  firstDisplayedLine_ = firstLine;
   representation_ = CodeView::pseudocodeRepresentation();
   pageLanguage_ = language.toLower();
   source_ = source;
@@ -879,6 +950,7 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
                             std::optional<QJsonObject> options, bool here,
                             bool refresh) {
   ++DocumentVersion;
+  firstDisplayedLine_ = 1;
   const bool same = function_ == function && representation_ == representation;
   const auto nextOptions = options.value_or(
       same ? sourceOptions_ : SourceDefaults::options(representation));
@@ -1635,6 +1707,8 @@ QString CodeText::language() const {
   case Dialect::Go:
     return QStringLiteral("go");
   case Dialect::Java:
+  case Dialect::JavaScript:
+  case Dialect::Markup:
   case Dialect::Python:
   case Dialect::Lua:
     return pageLanguage_;
@@ -1878,7 +1952,7 @@ void CodeText::rebuildLines(bool append) {
   if (!loading_ || refreshPages_)
     readyLines_.clear();
   const int lastSourceLine =
-      lines_.isEmpty() ? 1 : lines_.back().sourceLine + 1;
+      lines_.isEmpty() ? 1 : lines_.back().sourceLine + firstDisplayedLine_;
   gutterChars_ = std::max(3, int(QString::number(lastSourceLine).size()));
   cursorLine_ =
       std::clamp(previousLine, 0, std::max(0, int(lines_.size()) - 1));
@@ -2221,7 +2295,9 @@ void CodeText::highlightLine(Line &line, bool &inComment) const {
   const int n = int(s.size());
   const bool slashComments =
       source && dialect != Dialect::Lua && dialect != Dialect::Python;
-  if (slashComments && dialect != Dialect::Java && !inComment) {
+  if (slashComments && dialect != Dialect::Java &&
+      dialect != Dialect::JavaScript && dialect != Dialect::Markup &&
+      !inComment) {
     int first = 0;
     while (first < n && s.at(first).isSpace())
       ++first;
@@ -2296,7 +2372,8 @@ void CodeText::highlightLine(Line &line, bool &inComment) const {
         continue;
       }
     }
-    if (c == QLatin1Char('"') || (source && c == QLatin1Char('\''))) {
+    if (c == QLatin1Char('"') || (source && c == QLatin1Char('\'')) ||
+        (dialect == Dialect::JavaScript && c == QLatin1Char('\x60'))) {
       int j = i + 1;
       while (j < n && s.at(j) != c) {
         if (s.at(j) == QLatin1Char('\\'))
@@ -2439,7 +2516,7 @@ CodeText::Row CodeText::rowAt(int index, const RowsContext &context) const {
   if (index < 0 || index >= lines_.size())
     return row;
   const Line &line = lines_[index];
-  row.number = line.sourceLine + 1;
+  row.number = line.sourceLine + firstDisplayedLine_;
   row.text = line.styled.text;
   row.spans = line.styled.spans;
   row.current = index == cursorLine_;
@@ -3998,6 +4075,11 @@ QString CodeView::chosenLanguage() const {
     return QStringLiteral("Go");
   if (language == QLatin1String("java"))
     return QStringLiteral("Java");
+  if (language == "javascript")
+    return QStringLiteral("JavaScript");
+  if (language == "jsx" || language == "tsx" || language == "html" ||
+      language == "css")
+    return language.toUpper();
   if (language == QLatin1String("lua"))
     return QStringLiteral("Lua");
   if (language == QLatin1String("python"))

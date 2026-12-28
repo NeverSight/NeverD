@@ -334,6 +334,9 @@ void AnalysisSession::start(const QString &executable,
                     installTools(result["tools"].toArray());
                     if (!attached()) {
                       LoadError = result["load_error"].toString().trimmed();
+                      if (result["document"].isString())
+                        LoadError =
+                            "This object is open as a source or VM document";
                       for (const auto &reader : result["readers"].toArray())
                         if (supportsReadOnly(reader.toString()))
                           Readers.append(reader.toString());

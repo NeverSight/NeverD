@@ -2375,8 +2375,9 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       Rel = 0;
     }
   }
-  // A debug symbol's object that holds the access without a field naming
-  // it: the access stays a view of that object, never a local of its own.
+  // An object that holds the access without a field naming it, a debug
+  // symbol's or the record a callee's parameter says lies there: the access
+  // stays a view of that object, never a local of its own.
   const NamedFrameSlot *Container = nullptr;
   uint64_t ContainerRel = 0;
   if (!Owner) {
@@ -2400,7 +2401,9 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
                                         /*EnterNestedAtZero=*/true,
                                         /*ArrayElements=*/false))));
       if (!Hit) {
-        if (Slot.DebugType && Cover && !Slot.Name.empty() && !Container) {
+        if (Cover && !Slot.Name.empty() && !Container &&
+            (Slot.DebugType ||
+             (Slot.Type->Kind == NdTypeKind::Struct && !Slot.Type->IsEnum))) {
           Container = &Slot;
           ContainerRel = Candidate;
         }
@@ -2643,11 +2646,16 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
         }
       }
     }
+    // C assigns the whole member: one of another width takes the access's
+    // bytes below.
     if (Overlay && Display && AccessSize && AccessSize < 16) {
-      if (auto Field = Display->displayFieldNameAt(0)) {
+      const TypeRef Member =
+          Display->displayFieldTypeAt(0, 0, /*ArrayElements=*/false);
+      if (auto Field = Display->displayFieldNameAt(0);
+          Field && (!Member || !Member->Size || Member->Size == AccessSize)) {
         if (auto Path = canonicalizeDisplayPath(*Field)) {
           Out.Text = FieldText(*Path);
-          Out.Type = Display->displayFieldTypeAt(0, 0, /*ArrayElements=*/false);
+          Out.Type = Member;
           return Out;
         }
       }

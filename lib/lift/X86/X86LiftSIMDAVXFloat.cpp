@@ -1184,9 +1184,12 @@ bool liftEvexFPUnpack(X86Lifter &L, X86Lifter::LiftState &S,
     uint64_t RightResultLanes = 0;
     for (unsigned Lane = 1; Lane < Info.LaneCount; Lane += 2)
       RightResultLanes |= UINT64_C(1) << Lane;
-    NdVar LoadMask = S.makeTemp(Info.MaskSize);
-    S.emit(NdOp::INT_AND, LoadMask,
-           {ActiveMask, NdVar::cst(RightResultLanes, Info.MaskSize)});
+    NdVar LoadMask = NdVar::cst(RightResultLanes, Info.MaskSize);
+    if (Info.MaskOperand) {
+      LoadMask = S.makeTemp(Info.MaskSize);
+      S.emit(NdOp::INT_AND, LoadMask,
+             {ActiveMask, NdVar::cst(RightResultLanes, Info.MaskSize)});
+    }
     Right = emitEvexMaskedMemoryLoad(S, RightOperand, LoadMask, Info.VectorSize,
                                      Info.ElementSize, Info.ElementSize, true);
   } else {
@@ -1494,50 +1497,6 @@ bool hasCanonicalLaneMoveEncoding(
              static_cast<uint8_t>(ImmediateOperand->imm);
 }
 
-NdVar emitRepeatedTuple(X86Lifter::LiftState &S, NdVar Source,
-                        uint16_t TupleSize, uint16_t DestinationSize) {
-  NdVar Tuple = S.makeTemp(TupleSize);
-  S.emit(NdOp::SUBBYTES, Tuple, {Source, NdVar::cst(0, 4)});
-  NdVar Result = Tuple;
-  while (Result.Size < DestinationSize) {
-    NdVar Next = S.makeTemp(Result.Size * 2);
-    S.emit(NdOp::CONCAT, Next, {Result, Result});
-    Result = Next;
-  }
-  return Result;
-}
-
-NdVar addTupleByteOffset(X86Lifter::LiftState &S, NdVar Address,
-                         uint16_t Offset) {
-  if (Offset == 0)
-    return Address;
-  NdVar Adjusted = S.makeTemp(Address.Size);
-  S.emit(NdOp::INT_ADD, Adjusted,
-         {Address, NdVar::scalar(Offset, Address.Size)});
-  return Adjusted;
-}
-
-NdVar emitTupleLoad(X86Lifter::LiftState &S, const cs_x86_op &Memory,
-                    uint16_t TupleSize) {
-  const NdVar Address = S.computeEA(Memory);
-  const NdMemoryAddressSpace AddressSpace =
-      X86Lifter::LiftState::memoryAddressSpace(Memory);
-  NdVar Result = S.makeTemp(0);
-  for (uint16_t Offset = 0; Offset < TupleSize; Offset += 8) {
-    NdVar Part = S.makeTemp(8);
-    S.emit(NdOp::LOAD, Part, {addTupleByteOffset(S, Address, Offset)},
-           NdMemoryOrdering::None, AddressSpace);
-    if (Offset == 0) {
-      Result = Part;
-    } else {
-      NdVar Next = S.makeTemp(Result.Size + 8);
-      S.emit(NdOp::CONCAT, Next, {Part, Result});
-      Result = Next;
-    }
-  }
-  return Result;
-}
-
 NdVar lowCompactMaskWindow(X86Lifter::LiftState &S, NdVar Mask,
                            unsigned FirstLane, unsigned LaneCount) {
   if (Mask.Size == 0 || Mask.Size > 8 || LaneCount == 0 || LaneCount > 8 ||
@@ -1655,19 +1614,6 @@ bool emitMaskedTupleStore(X86Lifter::LiftState &S, const cs_x86_op &Memory,
                   NdMemoryOrdering::None,
                   X86Lifter::LiftState::memoryAddressSpace(Memory));
   return true;
-}
-
-void emitTupleStore(X86Lifter::LiftState &S, const cs_x86_op &Memory,
-                    NdVar Value) {
-  const NdVar Address = S.computeEA(Memory);
-  const NdMemoryAddressSpace AddressSpace =
-      X86Lifter::LiftState::memoryAddressSpace(Memory);
-  for (uint16_t Offset = 0; Offset < Value.Size; Offset += 8) {
-    NdVar Part = S.makeTemp(8);
-    S.emit(NdOp::SUBBYTES, Part, {Value, NdVar::cst(Offset, 4)});
-    S.emit(NdOp::STORE, {}, {addTupleByteOffset(S, Address, Offset), Part},
-           NdMemoryOrdering::None, AddressSpace);
-  }
 }
 
 NdVar emitInsertedTuple(X86Lifter::LiftState &S, NdVar Base, NdVar Tuple,
@@ -1826,7 +1772,7 @@ bool liftLaneMove(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
       MainSource = emitMaskedTupleLoad(S, MainSourceOperand, TupleMask,
                                        Spec.LaneSize, Spec.ElementSize);
     } else {
-      MainSource = emitTupleLoad(S, MainSourceOperand, Spec.LaneSize);
+      MainSource = L.operandRead(S, MainSourceOperand);
     }
   } else {
     MainSource = L.operandRead(S, MainSourceOperand);
@@ -1835,7 +1781,7 @@ bool liftLaneMove(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     return false;
   NdVar Raw;
   if (Spec.Kind == LaneMoveKind::Broadcast) {
-    Raw = emitRepeatedTuple(S, MainSource, Spec.LaneSize, MainVectorSize);
+    Raw = repeatLowElement(S, MainSource, Spec.LaneSize, MainVectorSize);
   } else if (Spec.Kind == LaneMoveKind::Insert) {
     NdVar Tuple;
     if (TupleOperand->type == X86_OP_MEM) {
@@ -1849,7 +1795,7 @@ bool liftLaneMove(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
         Tuple = emitMaskedTupleLoad(S, *TupleOperand, TupleMask, Spec.LaneSize,
                                     Spec.ElementSize);
       } else {
-        Tuple = emitTupleLoad(S, *TupleOperand, Spec.LaneSize);
+        Tuple = L.operandRead(S, *TupleOperand);
       }
     } else {
       Tuple = L.operandRead(S, *TupleOperand);
@@ -1876,7 +1822,7 @@ bool liftLaneMove(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
       return emitMaskedTupleStore(S, DestinationOperand, Raw, StoreMask,
                                   Spec.ElementSize);
     }
-    emitTupleStore(S, DestinationOperand, Raw);
+    S.storeToMem(DestinationOperand, Raw);
     return true;
   }
   if (HasMask)
@@ -2037,7 +1983,7 @@ bool liftApproxFloat(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
   NdVar Source;
   if (MemoryForm) {
     NdVar LoadMask = ActiveMask;
-    if (Spec.Scalar) {
+    if (Spec.Scalar && HasMask) {
       LoadMask = S.makeTemp(ActiveMask.Size);
       S.emit(NdOp::INT_AND, LoadMask,
              {ActiveMask, NdVar::cst(1, ActiveMask.Size)});
@@ -2177,7 +2123,7 @@ bool liftFPClass(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
   NdVar Source;
   if (MemoryForm) {
     NdVar LoadMask = ActiveMask;
-    if (Scalar) {
+    if (Scalar && HasWriteMask) {
       LoadMask = S.makeTemp(ActiveMask.Size);
       S.emit(NdOp::INT_AND, LoadMask,
              {ActiveMask, NdVar::cst(1, ActiveMask.Size)});

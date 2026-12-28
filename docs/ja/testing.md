@@ -2186,6 +2186,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: desktop-gui-workflow -->
 ## Windows、Linux、macOS でのデスクトップ検証
 
+`NeverDGuiBytecode` でドロップと命令位置、`NeverDWorkerScriptSession` と `NeverDWorkerWebDocument` で読み取りを確認します。`NeverDGuiNativeUi` の `documentChatPreviewsAndRevealsTheSelectedLine` はローカルの模擬応答で 6 形式の証拠と移動ボタンをクリックします。`NeverDHarness.Handoff` はファイルの置換後に移動を拒否することを確認します。
+
 対象のブランチを `BRANCH` に指定し、`gh workflow run gui.yml --ref BRANCH` を実行します。両方のオプションをオフにすると、テスト用 SDK でデスクトップの全テストを実行します。バックグラウンドテストで表示されたシステムダイアログがフローティングペインへのクリックを遮らないよう、オフスクリーンの CTest より先にネイティブのマウス操作を検証します。CTest の結果とネイティブのドッキングログを両方確認してください。最大化してもスクロールバーのトラックはクリックに反応するため、サイズ変更には同じ辺の露出した部分をドラッグします。`handoff_only` を単独で指定すると、Windows、Linux、macOS で実エンジンによる引き継ぎを検証できます。
 
 このリポジトリ内のブランチから `dev` への PR で[対象パス](../../.github/workflows/harness-handoff-pr.yml)を変更すると、引き継ぎテストが自動でリクエストされます。リクエストの成功だけでなく、PR の最新コミットで 3 つのジョブがすべて成功したことを確認してください。手動実行時は `handoff_head` を空欄にします。

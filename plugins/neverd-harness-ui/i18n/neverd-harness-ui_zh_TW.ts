@@ -338,6 +338,10 @@
         <translation>拖曳以移動 · 按兩下放回原處</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>詢問這段程式碼…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>詢問這個函式…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>仍可按 %1 開啟對話。若要重新顯示按鈕，請選擇「外掛 → NeverD Harness → 顯示『詢問 Agent』按鈕」。</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>開啟二進位檔案後，即可詢問其分析結果。</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>開啟檔案後，即可詢問其分析結果。</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness 透過工作台讀取此分析，並附上可開啟檢視的證據來回答。它只會提出變更建議，絕不會自行修改。</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>結合上下文說明這段程式碼</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>可以確認哪些輸入和輸出？</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>列出相關程式碼行，並說明控制流程</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

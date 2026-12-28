@@ -31,6 +31,8 @@
 #include <unistd.h>
 #endif
 
+using neverd::strings::detail::addAdlerSums;
+using neverd::strings::detail::bytePairMasks;
 using neverd::strings::detail::byteRunMasks;
 using neverd::strings::detail::findByteSequence;
 using neverd::strings::detail::findNulOrControl;
@@ -139,6 +141,59 @@ void checkRunMaskTargets() {
     }
 }
 
+/// bytePairMasks over the \p Count bytes at \p Data, which one more follows.
+void checkPairMasks(const uint8_t *Data, size_t Count, uint8_t First,
+                    uint8_t Mask, uint8_t Value) {
+  std::vector<uint64_t> Found((Count + 63) / 64, ~uint64_t(0));
+  bytePairMasks(Data, Count, First, Mask, Value, Found.data());
+  for (size_t I = 0; I < Found.size() * 64; ++I)
+    EXPECT_EQ(Found[I / 64] >> (I % 64) & 1,
+              uint64_t(I < Count && Data[I] == First &&
+                       (Data[I + 1] & Mask) == Value))
+        << I << " of " << Count;
+}
+
+/// addAdlerSums over the \p Size bytes at \p Data, with the bytes it leaves
+/// out added one by one.
+void checkAdlerSums(const uint8_t *Data, size_t Size) {
+  uint32_t A = 1, B = 7, PlainA = A, PlainB = B;
+  for (size_t I = 0; I < Size; ++I)
+    PlainB += PlainA += Data[I];
+  const size_t Added = addAdlerSums(Data, Size, A, B);
+  ASSERT_LE(Added, Size);
+  for (size_t I = Added; I < Size; ++I)
+    B += A += Data[I];
+  EXPECT_EQ(A, PlainA) << Size;
+  EXPECT_EQ(B, PlainB) << Size;
+}
+
+void checkSumsAndPairs() {
+  // The most bytes zlib adds before it reduces the sums, at their largest.
+  std::vector<uint8_t> Bytes(5552 + 8, 0xff);
+  checkAdlerSums(Bytes.data(), 5552);
+  for (size_t I = 0; I < Bytes.size(); ++I)
+    Bytes[I] = static_cast<uint8_t>(I * 167 + (I >> 8) * 31 + 5);
+  for (size_t Offset = 0; Offset != 8; ++Offset)
+    for (size_t Size = 0; Size != 300; ++Size)
+      checkAdlerSums(Bytes.data() + Offset, Size);
+  checkAdlerSums(Bytes.data() + 3, 5552);
+  // A pair at each place, across two words, whose second byte tells by some
+  // of its bits; and a first byte alone.
+  std::array<uint8_t, 200> Pairs;
+  for (size_t At = 0; At != 140; ++At) {
+    Pairs.fill(0xff);
+    Pairs[At + 1] = 0x97;
+    for (const size_t Count : {size_t(64), size_t(130), At, At + 1})
+      checkPairMasks(Pairs.data(), Count, 0xff, 0x38, 0x10);
+    Pairs[At + 1] = 0xa7;
+    checkPairMasks(Pairs.data(), 150, 0xff, 0x38, 0x10);
+  }
+  for (size_t Offset = 0; Offset != 8; ++Offset)
+    for (size_t Count = 0; Count != 300; ++Count)
+      checkPairMasks(Bytes.data() + Offset, Count, Bytes[Offset + Count / 2],
+                     0x0f, Bytes[Offset + Count / 2 + 1] & 0x0f);
+}
+
 size_t referencePrefix(const uint8_t *Data, size_t Size) {
   size_t I = 0;
   for (; I < Size; ++I)
@@ -200,6 +255,21 @@ TEST(ByteScan, RunMasksMarkEveryByteAndUnit) {
   }
 #else
   checkRunMaskTargets();
+#endif
+}
+
+TEST(ByteScan, SumsAndPairsAreThoseOfAPlainLoop) {
+#if NEVERD_TEST_HIGHWAY
+  struct Reset {
+    ~Reset() { hwy::SetSupportedTargetsForTest(0); }
+  } Restore;
+  for (const auto Target : hwy::SupportedAndGeneratedTargets()) {
+    SCOPED_TRACE(hwy::TargetName(Target));
+    hwy::SetSupportedTargetsForTest(Target);
+    checkSumsAndPairs();
+  }
+#else
+  checkSumsAndPairs();
 #endif
 }
 
@@ -277,6 +347,10 @@ TEST(ByteScan, EmptyAndGuardedTails) {
         Memory[Page - 2] = 'x';
       }
       checkByteMasks(At, Size);
+      checkAdlerSums(At, Size);
+      // The byte after the last one is read too, and nothing past that.
+      if (Size)
+        checkPairMasks(At, Size - 1, 'x', 0xff, 'x');
       for (const unsigned UnitBytes : {2u, 4u})
         checkUnitMasks(Memory + Page - Size / UnitBytes * UnitBytes,
                        Size / UnitBytes, UnitBytes);

@@ -12,6 +12,8 @@
 
 #include "neverd/pipeline/WasmRecovery.h"
 
+#include "VMDocumentSources.h"
+
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/ir/SourceCallTypeHint.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -25,6 +27,7 @@
 #include "neverd/loader/Wasm/WasmCode.h"
 #include "neverd/loader/Wasm/WasmModule.h"
 #include "neverd/pipeline/Limits.h"
+#include "neverd/pipeline/VMDocument.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -358,11 +361,9 @@ BinaryImage imageOf(const wasm::Module &M, llvm::ArrayRef<uint8_t> File,
   return Img;
 }
 
-} // namespace
-
 llvm::Expected<WasmRecoveryResult>
-recoverWasmSource(llvm::ArrayRef<uint8_t> File,
-                  const WasmRecoveryOptions &Options) {
+recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
+        const VMDocumentView<wasm::FunctionCode> *View) {
   const auto Cancelled = [&] {
     return Options.Cancelled && Options.Cancelled();
   };
@@ -373,6 +374,9 @@ recoverWasmSource(llvm::ArrayRef<uint8_t> File,
   auto M = wasm::parseModule(File);
   if (!M)
     return M.takeError();
+  if (View)
+    if (auto E = View->Begin(M->Functions.size()))
+      return std::move(E);
   std::set<uint32_t> Selected(Options.Functions.begin(),
                               Options.Functions.end());
   for (const uint32_t F : Selected)
@@ -441,16 +445,30 @@ recoverWasmSource(llvm::ArrayRef<uint8_t> File,
       Recovered.Refusal = llvm::toString(std::move(E));
       Result.Functions.push_back(Recovered);
     };
-    if (!Hints.count(Recovered.Entry)) {
+    const auto RefuseSignature = [&] {
       auto ABI = wasm::carrierSignature(*M->functionType(F));
       Refuse(ABI ? llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "its signature has no carrier")
                  : ABI.takeError());
+    };
+    // The document can still list code whose signature has no carrier.
+    const bool HasSignature = Hints.count(Recovered.Entry);
+    if (!HasSignature && !View) {
+      RefuseSignature();
       continue;
     }
-    auto Code = wasm::readFunctionCode(*M, File, F);
+    auto Code =
+        wasm::readFunctionCode(*M, File, F, View ? &View->Budget : nullptr);
     if (!Code) {
+      if (View && View->Budget.Exceeded)
+        return Code.takeError();
       Refuse(Code.takeError());
+      continue;
+    }
+    if (View)
+      View->Decoded(*Code);
+    if (!HasSignature) {
+      RefuseSignature();
       continue;
     }
     auto Low = wasm::lowerFunction(*M, *Code);
@@ -495,6 +513,8 @@ recoverWasmSource(llvm::ArrayRef<uint8_t> File,
     recoverCallAbi(Med, Arch::AArch64, N.Functions);
     MedToHighConverter High;
     High.setFuncNames(&N.Functions);
+    if (View)
+      observeVMFunction(High, Med.Entry, View->Observations);
     Functions.push_back(High.convert(Med, Arch::AArch64));
     Result.Functions.push_back(Recovered);
   }
@@ -504,6 +524,8 @@ recoverWasmSource(llvm::ArrayRef<uint8_t> File,
   Emit.TheArch = Arch::AArch64;
   Emit.Format = BinaryFormat::ELF;
   Emit.Image = &Img;
+  if (View)
+    Emit.SourceMap = &View->Sources;
   // The module is one program: a main C rejects steps aside. The carrier's
   // machine is not the program's.
   Emit.WholeProgram = true;
@@ -513,7 +535,37 @@ recoverWasmSource(llvm::ArrayRef<uint8_t> File,
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "WebAssembly module: C emission failed");
   OS.flush();
+  if (View) {
+    // Keep the C identifiers through emission. A document identifies each
+    // definition by module index, so its label need not be a C identifier
+    // or unique. Prefer the name section over the first nonempty export.
+    const auto Label = [&](uint32_t Index, const std::string &Name) {
+      if (Index >= M->ImportedFunctions && !Name.empty())
+        Result.Functions[Index - M->ImportedFunctions].Name = Name;
+    };
+    for (const auto &E : llvm::reverse(M->Exports))
+      if (E.Kind == ExternalKind::Function)
+        Label(E.Index, E.Name);
+    for (const auto &[Index, Name] : M->FunctionNames)
+      Label(Index, Name);
+  }
   return std::move(Result);
+}
+
+} // namespace
+
+llvm::Expected<WasmRecoveryResult>
+recoverWasmSource(llvm::ArrayRef<uint8_t> File,
+                  const WasmRecoveryOptions &Options) {
+  return recover(File, Options, nullptr);
+}
+
+llvm::Expected<WasmRecoveryResult>
+recoverWasmDocument(llvm::ArrayRef<uint8_t> File,
+                    const VMDocumentView<wasm::FunctionCode> &View) {
+  WasmRecoveryOptions Options;
+  Options.Cancelled = View.Cancelled;
+  return recover(File, Options, &View);
 }
 
 } // namespace neverd

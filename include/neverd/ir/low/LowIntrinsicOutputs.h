@@ -22,17 +22,23 @@
 
 namespace neverd {
 
+inline bool ofOneInstruction(const LowOp &A, const LowOp &B) {
+  return A.Addr == B.Addr;
+}
+
 /// The compact FAST walk and ordinary LowIR keep the same operand identity
-/// and instruction boundaries for these transports.
+/// for these transports, and say each with ofOneInstruction() where an
+/// instruction's operations end.
 template <typename Operation>
-inline std::vector<NdVar> collectLowIntrinsicOutputBindings(
+inline auto collectLowIntrinsicOutputBindings(
     const Operation &Instruction,
     llvm::ArrayRef<std::type_identity_t<Operation>> Following,
     uint8_t OutputCount) {
-  std::vector<NdVar> Outputs;
+  using Operand = std::remove_cvref_t<decltype(Instruction.Output)>;
+  std::vector<Operand> Outputs;
   Outputs.reserve(OutputCount);
   for (const auto &Write : Following) {
-    if (Outputs.size() == OutputCount || Write.Addr != Instruction.Addr)
+    if (Outputs.size() == OutputCount || !ofOneInstruction(Write, Instruction))
       break;
     if (Write.Opcode != NdOp::COPY && Write.Opcode != NdOp::INT_ZEXT &&
         Write.Opcode != NdOp::INT_SEXT && Write.Opcode != NdOp::SUBBYTES)
@@ -41,7 +47,7 @@ inline std::vector<NdVar> collectLowIntrinsicOutputBindings(
       continue;
     const auto &Source = Write.Inputs[0];
     // Match LowToMed's typed temporary identity without merging width views.
-    if (std::none_of(Outputs.begin(), Outputs.end(), [&](const NdVar &V) {
+    if (std::none_of(Outputs.begin(), Outputs.end(), [&](const Operand &V) {
           return V.Offset == Source.Offset && V.Size == Source.Size;
         }))
       Outputs.push_back(Source);

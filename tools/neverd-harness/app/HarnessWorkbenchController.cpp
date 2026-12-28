@@ -26,6 +26,26 @@
 
 namespace neverd::harness {
 namespace {
+// A complete inventory can be read without decoding the transport JSON.
+// Names remain inert plain text; there is no navigation target in a list.
+QString documentInventory(const QJsonObject &page, const QString &fallback) {
+  const auto columns = page["columns"].toArray();
+  const auto rows = page["rows"].toArray();
+  if (columns.size() < 2 || columns[0] != "id" || columns[1] != "name" ||
+      rows.isEmpty())
+    return fallback;
+  QStringList lines;
+  for (const auto &value : rows) {
+    const auto row = value.toArray();
+    if (row.size() != columns.size() || row[0].toInteger(-1) < 0 ||
+        !row[1].isString())
+      return fallback;
+    lines << QString::number(row[0].toInteger()) + QStringLiteral("  ·  ") +
+                 row[1].toString().simplified();
+  }
+  return lines.join(u'\n');
+}
+
 bool recoverWorkbenchInputs(QJsonObject &conversation, QString &error) {
   // Inputs left by an interrupted workbench run stay in the transcript.
   // They do not become part of the next request.
@@ -56,9 +76,18 @@ WorkbenchConversation::open(const QString &dataDirectory,
         HarnessController::tr("The workbench analysis session is unavailable.");
     return std::nullopt;
   }
-  auto input = ProjectStore::fingerprint(inputPath);
+  auto input =
+      ProjectStore::fingerprint(inputPath, binding.contains("document"));
   if (!input.Error.isEmpty()) {
     error = input.Error;
+    return std::nullopt;
+  }
+  if (binding.contains("document") &&
+      (binding.value("sha256").toString() != input.Sha256 ||
+       binding.value("document").toString().isEmpty() ||
+       binding.value("document").toString() != input.ScriptLanguage)) {
+    error =
+        HarnessController::tr("The workbench analysis session is unavailable.");
     return std::nullopt;
   }
   const QFileInfo identity(database.isEmpty() ? inputPath : database);
@@ -136,17 +165,29 @@ HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
   // Never forward the descriptor, arguments or provider metadata. Every
   // explicit open reads the record again; a preview is not a jump token.
   QJsonObject result;
+  const bool document = record["tool"] == "read_script_code";
+  const bool inventory = record["tool"] == "list_script_code";
+  auto text = record["text"].toString();
+  const auto end = text.indexOf('\n');
+  QJsonObject header;
+  if (text.startsWith('{') && (end > 0 || document || inventory))
+    header = QJsonDocument::fromJson(text.left(end).toUtf8()).object();
   if (includePage) {
-    auto text = record["text"].toString();
-    // As in EvidenceView, omit only the matching transport header. The
-    // displayed page and addresses inside it are always inert plain text.
-    const auto end = text.indexOf('\n');
-    if (end > 0 && text.startsWith('{')) {
-      const auto header =
-          QJsonDocument::fromJson(text.left(end).toUtf8()).object();
-      if (header["revision"] == record["revision"] &&
-          (header.contains("representation") || header.contains("address")))
+    // Strip only a matching transport header. Text itself is always inert.
+    if (header["revision"] == record["revision"]) {
+      if (inventory && record["offset"].toInteger() == 0 &&
+          record["nextOffset"].toInteger(-1) < 0)
+        text = documentInventory(header, text);
+      else if (document && header.contains("function") &&
+               header.contains("language")) {
+        if (end > 0)
+          text.remove(0, end + 1);
+        else if (header["text"].isString())
+          text = header["text"].toString();
+      } else if (end > 0 && (header.contains("representation") ||
+                             header.contains("address"))) {
         text.remove(0, end + 1);
+      }
     }
     result.insert("text", text);
     result.insert("tool", record["tool"]);
@@ -156,6 +197,28 @@ HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
   if (runtime && !WorkbenchAttachment.isEmpty() &&
       runtime->ownsAttachedSession(record["objectId"].toString(),
                                    record["analysisSession"].toString())) {
+    if (document) {
+      const auto position = workbench::attachedDocument(record, header);
+      if (!position.isEmpty()) {
+        result.insert("documentLocation", position);
+        if (includePage) {
+          const auto name = header["name"].toString().simplified();
+          const auto member = header["component_name"].toString().simplified();
+          QString label =
+              name.isEmpty() ? record["objectName"].toString() : name;
+          if (!member.isEmpty() && member != label)
+            label = member + QStringLiteral(" · ") + label;
+          result.insert("documentLabel", label);
+          if (header["language"] == "web") {
+            result.insert("documentDialect", header["dialect"].toString());
+            if (header["original_line"].toInt() > 0)
+              result.insert("originalLine", header["original_line"]);
+          }
+        }
+        result.insert("revision", record["revision"]);
+        return result;
+      }
+    }
     if (const auto location = workbench::attachedLocation(record);
         !location.isEmpty()) {
       result.insert("address", location["address"]);
@@ -163,11 +226,15 @@ HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
       return result;
     }
   }
-  const auto reason = record["address"].toString().isEmpty()
-                          ? QCoreApplication::translate(
-                                "neverd::harness::HarnessWorkbench",
-                                "This evidence does not have a code address.")
-                          : historicalEvidence();
+  QString reason;
+  if (record["tool"] == "list_script_code")
+    reason = tr("Read a function to open its code.");
+  else if (document || !record["address"].toString().isEmpty())
+    reason = historicalEvidence();
+  else
+    reason = QCoreApplication::translate(
+        "neverd::harness::HarnessWorkbench",
+        "This evidence does not have a code address.");
   result.insert(includePage ? "hint" : "error", reason);
   return result;
 }

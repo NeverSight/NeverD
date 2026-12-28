@@ -1,8 +1,6 @@
 if(NOT TARGET LLVMSwiftDemangle)
   message(FATAL_ERROR
-    "The selected LLVM lacks LLVMSwiftDemangle. Update the NeverD LLVM fork "
-    "and its matching prebuilt package, or use -DNEVERD_LLVM_PREBUILT=OFF "
-    "with the current fork sources.")
+    "LLVMSwiftDemangle is missing. Update the third_party/llvm-project submodule.")
 endif()
 
 include(${CMAKE_SOURCE_DIR}/cmake/NeverDZlib.cmake)
@@ -176,25 +174,13 @@ else()
   target_link_libraries(neverd PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-# Keep notices with redistributable binaries in both source and package builds.
-if(NEVERD_LLVM_PREBUILT)
-  get_filename_component(_neverd_llvm_prefix "${LLVM_DIR}/../../.." ABSOLUTE)
-  set(_neverd_swift_notices
-    "${_neverd_llvm_prefix}/share/licenses/llvm/swift-demangling")
-  set(_neverd_llvm_license "${_neverd_llvm_prefix}/share/licenses/llvm/LICENSE.TXT")
-else()
-  set(_neverd_swift_source "${CMAKE_SOURCE_DIR}/third_party/llvm-project/llvm/lib/SwiftDemangle")
-  set(_neverd_swift_notices "${_neverd_swift_source}/vendor/swift")
-  set(_neverd_llvm_license "${CMAKE_SOURCE_DIR}/third_party/llvm-project/llvm/LICENSE.TXT")
-endif()
+# Keep the fork's LLVM and Swift notices with redistributable binaries.
+set(_neverd_swift_source "${CMAKE_SOURCE_DIR}/third_party/llvm-project/llvm/lib/SwiftDemangle")
+set(_neverd_llvm_license "${CMAKE_SOURCE_DIR}/third_party/llvm-project/llvm/LICENSE.TXT")
 set(_neverd_swift_license_files
-  "${_neverd_swift_notices}/LICENSE.txt"
-  "${_neverd_swift_notices}/CONTRIBUTORS.txt")
-if(NEVERD_LLVM_PREBUILT)
-  list(APPEND _neverd_swift_license_files "${_neverd_swift_notices}/UPSTREAM.md")
-else()
-  list(APPEND _neverd_swift_license_files "${_neverd_swift_source}/UPSTREAM.md")
-endif()
+  "${_neverd_swift_source}/vendor/swift/LICENSE.txt"
+  "${_neverd_swift_source}/vendor/swift/CONTRIBUTORS.txt"
+  "${_neverd_swift_source}/UPSTREAM.md")
 foreach(_notice IN LISTS _neverd_swift_license_files _neverd_llvm_license)
   if(NOT EXISTS "${_notice}")
     message(FATAL_ERROR "The selected LLVM is missing a required notice: ${_notice}")

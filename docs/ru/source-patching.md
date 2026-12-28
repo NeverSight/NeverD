@@ -1,6 +1,6 @@
 **Languages**: [English](../source-patching.md) | [简体中文](../zh-CN/source-patching.md) | [繁體中文](../zh-TW/source-patching.md) | [日本語](../ja/source-patching.md) | [한국어](../ko/source-patching.md) | [Français](../fr/source-patching.md) | [Deutsch](../de/source-patching.md) | [Español](../es/source-patching.md) | [Italiano](../it/source-patching.md) | [Русский](source-patching.md) | [العربية](../ar/source-patching.md)
 
-<!-- i18n-source: 360a0b82872370d45ddc1c55aa575e69255af24af028a4744f51c8cc2034de02 -->
+<!-- i18n-source: 94b7edbd7ae8b8a3bf5c330e172bc07d34a80c8b05a2efe3c17f8a28161f9d1a -->
 
 [← Documentation Index](README.md)
 
@@ -195,7 +195,7 @@ Linux на Mac разработчика проверяется через Docker
 
 ```sh
 cmake -S . -B build-source -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON -DNEVERD_LLVM_PREBUILT=OFF \
+  -DBUILD_TESTING=ON \
   -DNEVERD_ENABLE_SEMANTIC_TESTS=ON \
   -DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=/path/to/clang
 cmake --build build-source --target NeverDSourcePatchTests \

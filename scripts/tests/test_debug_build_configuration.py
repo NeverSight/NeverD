@@ -67,7 +67,11 @@ class DebugBuildConfigurationTests(unittest.TestCase):
                     "-DBUILD_TESTING=OFF",
                     "-DNEVERD_BUILD_PLUGINS=OFF",
                     "-DNEVERD_BUILD_SHARED=OFF",
-                    "-DNEVERD_LLVM_PREBUILT=OFF",
+                    # Simulate a stale SDK selection in an existing Release tree.
+                    *([] if configuration == "Debug" else [
+                        "-DNEVERD_LLVM_PREBUILT:BOOL=ON",
+                        "-DNEVERD_LLVM_PREBUILT_BASE_URL=file:///unused-llvm-sdk",
+                    ]),
                 ],
                 cwd=ROOT,
                 stdout=subprocess.PIPE,
@@ -97,6 +101,14 @@ class DebugBuildConfigurationTests(unittest.TestCase):
             f"expected one {configuration} compile command for {source_suffix}",
         )
         return command_tokens(matches[0])
+
+    def test_llvm_is_always_built_from_the_submodule(self):
+        for configuration in ("Debug", "Release"):
+            with self.subTest(configuration=configuration):
+                self.tokens_for(
+                    configuration,
+                    "third_party/llvm-project/llvm/lib/Support/SuffixTree.cpp",
+                )
 
     def test_debug_hot_paths_are_unoptimized_and_keep_assertions(self):
         for source_suffix in TARGET_SOURCES:

@@ -8,6 +8,7 @@
 #define NEVERD_TOOLS_NEVERD_GUI_APP_GUIPLUGINUIHOST_H
 
 #include <QCoreApplication>
+#include <QFuture>
 #include <QList>
 #include <QObject>
 #include <QRect>
@@ -31,6 +32,7 @@ public:
                   std::function<QRect()> available, Navigate navigate);
   ~GuiPluginUiHost() override;
   std::function<void(QWidget *, const QString &)> previewObservation;
+  std::function<QFuture<bool>(const QJsonObject &)> locateDocument;
   bool contains(const QWidget *widget) const;
   QList<QAction *> menuActions(const QString &pluginId) const;
   /// Moves every view onto \p surface, another window the person works in,

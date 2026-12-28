@@ -135,6 +135,8 @@ struct Counts {
   uint64_t Supplemental = 0, Initialized = 0, Unobserved = 0;
   uint64_t Direct = 0, Fallthrough = 0, Partial = 0, Recovered = 0;
   uint64_t Blocks = 0, Checked = 0, Skipped = 0, Values = 0, Mismatches = 0;
+  /// Functions with a vector register in one cell.
+  uint64_t HeldVectors = 0;
   std::map<std::string, uint64_t> SkipReasons;
 };
 
@@ -177,15 +179,19 @@ EdgeCheck checkEdge(const ExploredFunction &Function,
 /// One block under one random state.
 class BlockCheck {
 public:
+  /// \p Own is the model the function was evaluated with, which may have
+  /// vector registers in one cell each. \p Registers has them in the cells of
+  /// the ranges, as the emulator does here.
   BlockCheck(const BinaryImage &Image, const RegisterModel &Registers,
-             const ValueGraph &Values, const ExploredFunction &Function,
-             const FunctionGraph &Graph, const FunctionBody &Body,
-             const FunctionFlow &Flow, const BlockEvaluator &Evaluator,
+             const RegisterModel &Own, const ValueGraph &Values,
+             const ExploredFunction &Function, const FunctionGraph &Graph,
+             const FunctionBody &Body, const FunctionFlow &Flow,
+             const BlockEvaluator &Evaluator,
              const BinaryImage *Original = nullptr)
-      : Image(Image), Registers(Registers), Values(Values), Function(Function),
-        Graph(Graph), Body(Body), Flow(Flow), Evaluator(Evaluator),
-        Emulator(Image), Calculator(Image), Original(Original),
-        Synthetic(Original != nullptr) {
+      : Image(Image), Registers(Registers), Own(Own), Values(Values),
+        Function(Function), Graph(Graph), Body(Body), Flow(Flow),
+        Evaluator(Evaluator), Emulator(Image), Calculator(Image),
+        Original(Original), Synthetic(Original != nullptr) {
     if (Synthetic) {
       Emulator.setStoreLimit(kCheckStoreEntries);
       Emulator.setMemoryAddressSpaceBase(NdMemoryAddressSpace::X86FS, FSBase);
@@ -299,6 +305,7 @@ private:
   using Bytes = std::vector<uint8_t>;
   std::optional<uint64_t> eval(Value V);
   std::optional<Bytes> wide(Value V);
+  std::optional<Bytes> elements(Value V);
   bool calculate(const ValueNode &N);
   bool syncView(const NdVar &Var, bool After);
   std::optional<uint64_t> operand(const NdVar &Var);
@@ -353,6 +360,7 @@ private:
 
   const BinaryImage &Image;
   const RegisterModel &Registers;
+  const RegisterModel &Own;
   const ValueGraph &Values;
   const ExploredFunction &Function;
   const FunctionGraph &Graph;
@@ -419,7 +427,7 @@ void BlockCheck::findFlagsLiveOut() {
   const size_t Blocks = Graph.Blocks.size();
   std::vector<uint64_t> Reads(Blocks, 0), Writes(Blocks, 0), LiveIn(Blocks, 0);
   FlagsLiveOut.assign(Blocks, ~uint64_t(0));
-  const auto flagOf = [&](const NdVar &Var, uint32_t &Cell) {
+  const auto flagOf = [&](const WalkVar &Var, uint32_t &Cell) {
     unsigned Within = 0;
     return Var.isReg() && Registers.locate(Var.Offset, Cell, Within) &&
            Cell < 64 && Registers.TruthValued[Cell];
@@ -747,13 +755,173 @@ bool BlockCheck::calculate(const ValueNode &N) {
   return Calculator.step(Op) && !Calculator.skips().any();
 }
 
+// An operation done to each element of vectors, worked out from what its
+// name says it does and not from how the graph takes one element out of it.
+std::optional<BlockCheck::Bytes> BlockCheck::elements(Value V) {
+  const ValueNode N = Values.node(V);
+  const uint8_t Code = Values.elementsOf(V);
+  const ElementOperation &Op = elementOperation(Code);
+  const unsigned Width = elementBytes(Code);
+  Bytes In[3];
+  for (unsigned K = 0; K != 3; ++K) {
+    const Value Operand = K == 0 ? N.A : K == 1 ? N.B : N.C;
+    if (Operand == NoValue)
+      continue;
+    if (Values.node(Operand).Size > 8) {
+      auto Data = wide(Operand);
+      if (!Data)
+        return std::nullopt;
+      In[K] = std::move(*Data);
+      continue;
+    }
+    const auto Bits = eval(Operand);
+    if (!Bits)
+      return std::nullopt;
+    for (unsigned I = 0; I != Values.node(Operand).Size; ++I)
+      In[K].push_back(static_cast<uint8_t>(*Bits >> (I * 8)));
+  }
+  // Element E of an operand, or the one number it is for all of them.
+  const auto At = [&](unsigned K, unsigned E) {
+    const unsigned First = In[K].size() == Width ? 0 : E * Width;
+    uint64_t Bits = 0;
+    for (unsigned I = 0; I != Width; ++I)
+      Bits |= uint64_t(In[K].at(First + I)) << (I * 8);
+    return Bits;
+  };
+  const auto Chosen = [&](unsigned K, unsigned E) {
+    return (In[K].at(E / 8) >> (E % 8)) & 1;
+  };
+  const unsigned Bits = Width * 8;
+  const auto Signed = [&](uint64_t X) { return llvm::SignExtend64(X, Bits); };
+  const auto Less = [&](uint64_t X, uint64_t Y) {
+    return Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_LESSEQUAL
+               ? X < Y
+               : Signed(X) < Signed(Y);
+  };
+  const auto Holds = [&](uint64_t X, uint64_t Y) {
+    switch (Op.Opcode) {
+    case NdOp::INT_EQUAL:
+      return X == Y;
+    case NdOp::INT_NOTEQUAL:
+      return X != Y;
+    case NdOp::INT_LESSEQUAL:
+    case NdOp::INT_SLESSEQUAL:
+      return !Less(Y, X);
+    default:
+      return Less(X, Y);
+    }
+  };
+  const auto Each = [&](uint64_t X, uint64_t Y) -> std::optional<uint64_t> {
+    switch (Op.Opcode) {
+    case NdOp::INT_ADD:
+      return X + Y;
+    case NdOp::INT_SUB:
+      return X - Y;
+    case NdOp::INT_MULT:
+      return X * Y;
+    case NdOp::INT_LEFT:
+      return Y < Bits ? X << Y : 0;
+    case NdOp::INT_RIGHT:
+      return Y < Bits ? X >> Y : 0;
+    case NdOp::INT_ASHR:
+      return static_cast<uint64_t>(Signed(X) >>
+                                   std::min<uint64_t>(Y, Bits - 1));
+    default:
+      return std::nullopt;
+    }
+  };
+  Bytes Result;
+  if (Op.makesMask()) {
+    // A bit for each element of the operands, none above them.
+    Result.assign(N.Size, 0);
+    for (unsigned E = 0; E != In[0].size() / Width; ++E)
+      if (Op.Does == ElementOperation::Gathered ? Signed(At(0, E)) < 0
+          : Op.Does == ElementOperation::Compared
+              ? Holds(At(0, E), At(1, E))
+              : Holds(At(0, E) & At(1, E), 0))
+        Result.at(E / 8) |= static_cast<uint8_t>(1u << (E % 8));
+    return Result;
+  }
+  for (unsigned E = 0; E != N.Size / Width; ++E) {
+    std::optional<uint64_t> Made = 0;
+    switch (Op.Does) {
+    case ElementOperation::Each:
+      Made = Each(At(0, E), At(1, E));
+      break;
+    case ElementOperation::Equal:
+      Made = At(0, E) == At(1, E) ? ~uint64_t(0) : 0;
+      break;
+    case ElementOperation::Greater:
+      Made = Signed(At(0, E)) > Signed(At(1, E)) ? ~uint64_t(0) : 0;
+      break;
+    case ElementOperation::Least:
+      Made = Less(At(0, E), At(1, E)) ? At(0, E) : At(1, E);
+      break;
+    case ElementOperation::Greatest:
+      Made = Less(At(0, E), At(1, E)) ? At(1, E) : At(0, E);
+      break;
+    case ElementOperation::Signs:
+      Made = Chosen(0, E) ? uint64_t(1) << (Bits - 1) : 0;
+      break;
+    case ElementOperation::Ones:
+      Made = Chosen(0, E) ? ~uint64_t(0) : 0;
+      break;
+    case ElementOperation::Kept:
+      Made = Chosen(0, E) ? At(1, E) : 0;
+      break;
+    case ElementOperation::Merged:
+      Made = Chosen(1, E) ? At(2, E) : At(0, E);
+      break;
+    case ElementOperation::Low:
+    case ElementOperation::High: {
+      // Eight bytes of each operand by turns, of every sixteen.
+      const unsigned Lane = 16 / Width, Half = E % Lane / 2;
+      Made = At(E % 2, E - E % Lane + Half +
+                           (Op.Does == ElementOperation::High ? Lane / 2 : 0));
+      break;
+    }
+    case ElementOperation::Shuffled:
+      Made = At(0, E - E % 4 + ((In[1].at(0) >> (E % 4 * 2)) & 3));
+      break;
+    case ElementOperation::Halves: {
+      const auto Low = [&](unsigned K) {
+        const uint64_t Half = At(K, E) & maskOf(Width / 2);
+        return Op.Opcode == NdOp::INT_SEXT
+                   ? static_cast<uint64_t>(llvm::SignExtend64(Half, Bits / 2))
+                   : Half;
+      };
+      Made = Low(0) * Low(1);
+      break;
+    }
+    case ElementOperation::Repeated:
+      Made = In[0].at(E % In[0].size());
+      break;
+    case ElementOperation::Gathered:
+    case ElementOperation::Compared:
+    case ElementOperation::Tested:
+      return std::nullopt;
+    }
+    if (!Made)
+      return std::nullopt;
+    for (unsigned I = 0; I != Width; ++I)
+      Result.push_back(static_cast<uint8_t>(*Made >> (I * 8)));
+  }
+  return Result;
+}
+
 // What the text calls by a packed instruction's name is the numbers of its
 // lanes, which the graph keeps beside it.
 std::optional<BlockCheck::Bytes> BlockCheck::wide(Value V) {
-  if (Values.isNamedOperation(V))
+  if (Values.hasLanes(V))
     V = Values.lanesOf(V);
   if (const auto Done = WideMemo.find(V); Done != WideMemo.end())
     return Done->second;
+  if (Values.elementsOf(V)) {
+    auto Made = elements(V);
+    if (Made)
+      WideMemo.emplace(V, *Made);
+    return Made;
+  }
   const ValueNode N = Values.node(V);
   if (N.Size <= 8 || Image.Arch != Arch::X64)
     return std::nullopt;
@@ -780,6 +948,13 @@ std::optional<BlockCheck::Bytes> BlockCheck::wide(Value V) {
         return std::nullopt;
       Result[I] = *Byte;
     }
+  } else if (N.Kind == ValueKind::Entry && N.B == Block) {
+    for (unsigned I = 0; I < N.Size; I += 8)
+      llvm::support::endian::write64le(Result.data() + I, initial(N.A + I / 8));
+  } else if (N.Kind == ValueKind::Clobbered) {
+    for (unsigned I = 0; I < N.Size; I += 8)
+      llvm::support::endian::write64le(Result.data() + I,
+                                       havoc(N.A, N.B + I / 8));
   } else if (N.Kind == ValueKind::Operation && calculate(N)) {
     auto Data = Calculator.getRegisterBytes(CalculationResult);
     if (!Data || Data->size() != N.Size)
@@ -792,7 +967,7 @@ std::optional<BlockCheck::Bytes> BlockCheck::wide(Value V) {
 }
 
 std::optional<uint64_t> BlockCheck::eval(Value V) {
-  if (Values.isNamedOperation(V))
+  if (Values.hasLanes(V))
     V = Values.lanesOf(V);
   if (const auto Done = Memo.find(V); Done != Memo.end())
     return Done->second;
@@ -856,6 +1031,15 @@ std::optional<uint64_t> BlockCheck::eval(Value V) {
     break;
   }
   case ValueKind::Operation: {
+    if (Values.elementsOf(V)) {
+      const auto Made = elements(V);
+      if (!Made)
+        return std::nullopt;
+      Bits = 0;
+      for (unsigned I = 0; I < N.Size; ++I)
+        *Bits |= uint64_t((*Made)[I]) << (I * 8);
+      break;
+    }
     if (!calculate(N))
       return std::nullopt;
     Bits = Calculator.getRegister(CalculationResult);
@@ -1004,12 +1188,8 @@ bool BlockCheck::checkTransfer(const LowOp &Op, const ExploredInstruction &Insn,
     return false;
   const bool Backward = (*Status >> X86RepDirectionShift) & 1;
   std::vector<LowOp> Code;
-  size_t Position = 0;
-  for (const WalkOp &Part : Function.Ops[Insn]) {
-    if (Part.Seq == Op.Seq && Part.Output == Op.Output)
-      Position = Code.size();
+  for (const WalkOp &Part : Function.Ops[Insn])
     Code.push_back(Function.Ops.expand(Insn, Part));
-  }
   auto Steps = analysis::detail::lowerStringTransfer(
       Op, *Count, Backward, Code, UINT64_MAX, kCheckTransferOperations);
   if (!Steps) {
@@ -1053,7 +1233,7 @@ bool BlockCheck::checkTransfer(const LowOp &Op, const ExploredInstruction &Insn,
 
   const auto Which = static_cast<Intrinsic>(Op.Inputs[0].Offset);
   const auto Outputs = collectLowIntrinsicOutputBindings(
-      Op, llvm::ArrayRef(Code).drop_front(Position + 1),
+      Op, llvm::ArrayRef(Code).drop_front(Op.Seq + 1),
       intrinsicOutputCount(Which));
   if (Outputs.size() != intrinsicOutputCount(Which))
     return false;
@@ -1381,6 +1561,15 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   const fast::Block &G = Graph.Blocks[Id];
   const BlockBody &B = Body.Blocks[Id];
   for (const CellValue &Fact : Body.known(B)) {
+    if (Own.holdsVector(Fact.Cell)) {
+      const std::optional<Bytes> Data = wide(Fact.V);
+      if (!Data)
+        return SkipFor("an entry fact of a vector register is not known");
+      for (unsigned I = 0; I < Data->size(); I += 8)
+        Known[Fact.Cell + I / 8] =
+            llvm::support::endian::read64le(Data->data() + I);
+      continue;
+    }
     const std::optional<uint64_t> Bits = eval(Fact.V);
     if (!Bits)
       return SkipFor("an entry fact is not a scalar");
@@ -1397,7 +1586,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
     for (const WalkOp &Op : Function.Ops[Insn]) {
-      auto Seen = [&](const NdVar &Var) {
+      auto Seen = [&](const WalkVar &Var) {
         if (!Var.isReg())
           return true;
         uint32_t Cell = 0;
@@ -1722,6 +1911,28 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
     const std::string What = "the register at offset " +
                              std::to_string(Registers.cellOffset(Out.Cell)) +
                              " where the block ends";
+    if (Own.holdsVector(Out.Cell)) {
+      Bytes Held(Own.cellBytes(Out.Cell));
+      bool Whole = true;
+      for (unsigned I = 0; I < Held.size() && Whole; I += 8) {
+        const auto Part =
+            Emulator.getRegister(Registers.cellOffset(Out.Cell + I / 8));
+        Whole = Part.has_value();
+        if (Whole)
+          llvm::support::endian::write64le(Held.data() + I, *Part);
+      }
+      const std::optional<Bytes> Derived = wide(Out.V);
+      if (!Whole || !Derived)
+        continue;
+      ++Compared;
+      if (!agrees(Out.V, *Derived, Held) && Trouble.empty())
+        Trouble = What + " at 0x" + llvm::utohexstr(End) +
+                  ": the route derives 0x" +
+                  llvm::toHex(Bytes(Derived->rbegin(), Derived->rend())) +
+                  ", the emulator holds 0x" +
+                  llvm::toHex(Bytes(Held.rbegin(), Held.rend()));
+      continue;
+    }
     Compare(Out.V, Emulator.getRegister(Registers.cellOffset(Out.Cell)),
             What.c_str(), End);
   }
@@ -1786,22 +1997,38 @@ int run() {
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
   const RegisterModel Registers = registerModel(Image);
-  FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
-  Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
-                         Registers.ReturnsCallAddress,
-                         Registers.CallAddressAdds, Registers.CallAddressLink);
-  Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
-                       Registers.StackRegisterAt, Registers.ModuleSaveOffset,
-                       Registers.ModuleSave != UINT32_MAX
-                           ? Registers.cellBytes(Registers.ModuleSave)
-                           : 0);
-  Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
-                   Registers.InstructionFollowers, Registers.GuardFlags,
-                   Registers.GuardFlagsEnd, Registers.IllegalInstruction);
-  ExploredFunction Function;
+  RegisterModel Own = Registers;
+  // The route's walk takes one lift for every instruction of the same bytes,
+  // and keeps a run of operations on the elements of a vector as one. The
+  // emulator steps what the lifter wrote for each, from a walk of its own.
+  FunctionExplorer Explorer(Image, Entries, Owners, NoReturn),
+      Unfolded(Image, Entries, Owners, NoReturn);
+  for (FunctionExplorer *Walk : {&Explorer, &Unfolded}) {
+    Walk->setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
+                        Registers.ReturnsCallAddress, Registers.CallAddressAdds,
+                        Registers.CallAddressLink);
+    Walk->setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
+                      Registers.StackRegisterAt, Registers.ModuleSaveOffset,
+                      Registers.ModuleSave != UINT32_MAX
+                          ? Registers.cellBytes(Registers.ModuleSave)
+                          : 0);
+    Walk->setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
+                  Registers.InstructionFollowers, Registers.GuardFlags,
+                  Registers.GuardFlagsEnd, Registers.IllegalInstruction);
+  }
+  Unfolded.liftEach();
+  if (Registers.NamesElements)
+    Explorer.keepElementRuns();
+  if (Registers.Vectors.Count)
+    Explorer.setVectorBytes(Registers.Vectors.Stride);
+  ExploredFunction Function, AsLifted;
+  const ExploredFunction &Stepped =
+      Registers.NamesElements ? AsLifted : Function;
   FunctionGraph Graph;
   ValueGraph Values;
-  BlockEvaluator Evaluator(Registers, Values);
+  BlockEvaluator Evaluator(Own, Values);
+  if (Own.Vectors.Count)
+    Evaluator.holdVectorsIn(Own);
   // The constants a machine keeps among its code are read as the route
   // reads them.
   const std::vector<va_t> RelocatedAt = Registers.ReadsLiteralsAmongCode
@@ -1834,6 +2061,26 @@ int run() {
       Explorer.explore(Entry, Function);
       Explorer.setListing(false);
     }
+    if (Registers.NamesElements) {
+      Unfolded.setListing(Retry);
+      Unfolded.explore(Entry, AsLifted);
+      const auto Same = [](const ExploredInstruction &A,
+                           const ExploredInstruction &B) {
+        return A.Address == B.Address && A.Size == B.Size && A.Gap == B.Gap &&
+               A.Leaves == B.Leaves && A.Target == B.Target;
+      };
+      if (!std::equal(Function.Instructions.begin(),
+                      Function.Instructions.end(),
+                      AsLifted.Instructions.begin(),
+                      AsLifted.Instructions.end(), Same)) {
+        ++Total.Mismatches;
+        if (Reported++ < MaxReports)
+          llvm::outs() << "MISMATCH function 0x" << llvm::utohexstr(Entry)
+                       << ": the walk that keeps runs reads other "
+                          "instructions\n";
+        continue;
+      }
+    }
     std::string Why = Function.Refusal;
     // What a call comes back to could not be read: the route reads on
     // only where the function's values show the call to stay away, which
@@ -1841,14 +2088,14 @@ int run() {
     if (Why.empty() && Function.Unread != InvalidVA)
       Why = Function.UnreadWhy;
     if (ShowOps && !Only.empty()) {
-      const auto Operand = [](const NdVar &Var) {
+      const auto Operand = [](const WalkVar &Var) {
         return (Var.isConst() ? "cst:0x"
                 : Var.isReg() ? "reg:0x"
                               : "tmp:0x") +
                llvm::utohexstr(Var.Offset) + ":" + std::to_string(Var.Size);
       };
-      for (const ExploredInstruction &Insn : Function.Instructions)
-        for (const WalkOp &Op : Function.Ops[Insn]) {
+      for (const ExploredInstruction &Insn : Stepped.Instructions)
+        for (const WalkOp &Op : Stepped.Ops[Insn]) {
           llvm::outs() << "0x" << llvm::utohexstr(Insn.Address) << "  "
                        << ndOpName(Op.Opcode);
           if (Op.Output.Size)
@@ -1880,9 +2127,10 @@ int run() {
       else
         ++Total.Partial;
     }
-    FunctionFlow Flow(Registers, Values);
+    FunctionFlow Flow(Own, Values);
     Flow.analyze(Graph, Body, nullptr);
-    BlockCheck Check(Image, Registers, Values, Function, Graph, Body, Flow,
+    Total.HeldVectors += Own.heldVectors() != 0;
+    BlockCheck Check(Image, Registers, Own, Values, Stepped, Graph, Body, Flow,
                      Evaluator);
     std::optional<BlockCheck> Extra;
     for (uint32_t Id : Graph.Order) {
@@ -1902,7 +2150,7 @@ int run() {
       const auto &B = Body.Blocks[Id];
       if (Trials && Image.Arch == Arch::X64 && !B.StatementCount &&
           !B.OutCount) {
-        const auto Edge = checkEdge(Function, Graph, G);
+        const auto Edge = checkEdge(Stepped, Graph, G);
         if (Edge != EdgeCheck::Other) {
           ++Total.Checked;
           if (Edge == EdgeCheck::Mismatch) {
@@ -1962,8 +2210,8 @@ int run() {
           break;
       if (!AnyChecked && HasArena) {
         if (!Extra)
-          Extra.emplace(Memory, Registers, Values, Function, Graph, Body, Flow,
-                        Evaluator, &Image);
+          Extra.emplace(Memory, Registers, Own, Values, Stepped, Graph, Body,
+                        Flow, Evaluator, &Image);
         // Try both residues modulo 16 encountered at an x64 call boundary.
         uint64_t Trial = Trials;
         for (State Kind :
@@ -2014,6 +2262,9 @@ int run() {
                << ", skipped " << Total.Skipped << "; values compared "
                << Total.Values << "; mismatching blocks " << Total.Mismatches
                << '\n';
+  if (Total.HeldVectors)
+    llvm::outs() << "  functions with whole vector registers "
+                 << Total.HeldVectors << '\n';
   if (Total.Recovered)
     llvm::outs() << "  recovered complete walks " << Total.Recovered << '\n';
   if (Total.Partial)

@@ -6232,8 +6232,9 @@ them.
 
 ## Acceleration libraries
 
-The bounded byte/Unicode, ordered integer search, JSON and scheduler contracts
-can be checked without LLVM. This includes the default oneTBB scheduler and mimalloc:
+The bounded byte/Unicode, ordered integer search, item packing, JSON and
+scheduler contracts can be checked without LLVM. This includes the default
+oneTBB scheduler and mimalloc:
 
 ```bash
 cmake -S unittests/acceleration -B build-acceleration -G Ninja \
@@ -6257,6 +6258,11 @@ including unsigned high-bit addresses and duplicate keys. Test XML records the
 targets and, on Linux ARM64 with SVE, the actual vector length. For example,
 QEMU's `-cpu max,sve-max-vq=3` exercises 384-bit SVE, whose lane count does not
 divide the fixed tail. Emulation checks correctness, not native speed.
+
+`ItemPacking.*` packs arrays of every small length and item size, checks that
+each target writes the same bytes, and puts what is read before an inaccessible
+page in both directions. See the
+[item packing evaluation](item-packing-evaluation.md).
 
 The optional `neverd-sorted-search-bench` target accepts `std`/`simd` for lower
 bounds, `std-contains`/`contains` for membership, or, in the full build, `owner`,
@@ -6439,6 +6445,14 @@ the same block with its tables written out, a raw block that the next block's
 match reaches back into, an LZSS stream laid out by hand, and streams cut
 short, corrupted or decoding to more than allowed, each failing with its
 reason.
+
+`NeverDInflateTests` compares the expander of zlib streams with zlib. Texts
+of several kinds, packed at every level, strategy and window size, expand to
+themselves; of several thousand streams damaged at random it takes those that
+zlib's `uncompress` takes, with the same bytes, and refuses the others. The
+other cases give the output one byte too few or too many, lay out by hand
+code sets the format allows and forbids, and carry a checksum on from one
+part of a buffer to the next.
 
 `NeverDDigestTests` owns the former Lift `InputDigest.*` vector checks and adds
 multi-block vectors, every byte alignment and padding boundary, read-only input
@@ -6662,8 +6676,7 @@ scalar functions unchanged; it does not establish that every Go pseudocode
 construct is directly compilable. Missing compilers remain explicit local
 skips and are failures in the main CI outcome audit.
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for clone, build-profile, and macOS
-prebuilt-LLVM guidance.
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for clone and build-profile guidance.
 
 ## Structural binary comparison
 
@@ -7118,9 +7131,9 @@ cmake --build build-compression --parallel 4
 ctest --test-dir build-compression --output-on-failure --no-tests=error
 ```
 
-Supply `-DLLVM_DIR=/path/to/lib/cmake/llvm` to include the real prebuilt LLVM
-consumer and `ProjectDatabaseTest.*`. Stale `ZLIB_LIBRARY_RELEASE` and
-`ZLIB_INCLUDE_DIR` cache entries must not replace the bundled provider. Also
+Run `ProjectDatabaseTest.*` through `NeverDProjectDatabaseTests` in the
+integrated build. Stale `ZLIB_LIBRARY_RELEASE` and `ZLIB_INCLUDE_DIR` cache
+entries must not replace the bundled provider. Also
 configure with `Ninja Multi-Config` and build/test both `--config Debug` and
 `--config Release` (`ctest -C` selects the test configuration). For integrated
 LLVM, verify that source configuration retains zlib and resolves its archive
@@ -7746,6 +7759,15 @@ listing and pseudocode together, switches archive members, verifies exports
 and reopens a native file. No sample is executed. Set
 `NEVERD_APPEARANCE_CAPTURES` to an empty directory to inspect the paired
 views in all five themes.
+
+The same group drops local Web source, WebAssembly and .NET CIL inputs
+and checks source ranges, instruction positions and refusal of mismatched
+locations. Run `NeverDWorkerScriptSession` and `NeverDWorkerWebDocument`
+for the object-bound tools. In `NeverDGuiNativeUi`,
+`documentChatPreviewsAndRevealsTheSelectedLine` uses a loopback model
+double to click a citation and its reveal button for all six readers.
+`NeverDHarness.Handoff` tests the standalone return path, including
+refusal when the input has been replaced.
 
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
@@ -8831,6 +8853,18 @@ refused when named unless it is taken unchecked.
 fixtures `unittests/debug/fixtures/Makefile` rebuilds;
 `LoadDebugInfoTest.ANamedDWARFFile*` refuses another build's or machine's file
 and `CompressedDWARFSectionsReadExpanded` reads zlib-compressed sections.
+`CompressedLineTablesAreExpandedWhenALineIsRead` compresses only a line table:
+the lines are those of the plain file, and a broken stream costs the lines
+alone. `CompressedLocationListsAreExpandedWhenOneIsRead` does the same for the
+location lists of DWARF 4 and 5.
+`DWARFParallelLoad.ReadersInTurnReadEveryUnitOnce` loads a file large
+enough for several readers in turn, on one and on four threads, with and without
+DWARF 5 type units among its compile units, and with one or several units to a
+reader. `AUnitFindsTheEntriesOfOthersThatItNames` has units name the types and
+the abstract functions of others by offset, which a reader of a few units alone
+cannot follow.
+`DWARFChangedCopies.AnUnknownLanguageHasNoKnownConvention` gives a unit a
+language code LLVM does not know.
 `SessionCAPITest.DebugFilesLoadedAfterTheImage*` is the workbench flow: the
 open loads the MAP, and a PDB loaded afterwards replaces its names.
 `NeverDWorkerMapReference` runs the MAP and DWARF worker operations against the
@@ -12501,8 +12535,7 @@ runtime hashes, and retained raw state. On x64 it requires 5,760 original
 comparisons. The manual `x87-portable-generated.yml` workflow runs those hosts
 separately. This recorder supplies generated-program evidence; the workflow's
 separate translation, cross-host arithmetic and measurement steps have their
-own records. A pinned Linux AArch64 LLVM package is unavailable, so that lane
-builds the repository's exact LLVM revision from source.
+own records. Both hosts build the pinned LLVM submodule from source.
 
 `NeverDX87TranslationRuntimeTests` checks transactional named-extension import
 and export, full payload/provenance preservation, completion and scalar latches,
@@ -17722,6 +17755,15 @@ one it used before the call, registers set before a branch, which of a
 position's two registers has the argument, an argument after an empty position,
 and a register that an earlier call may have changed, on Windows and on System
 V.
+`FastDecompileTests.cpp` holds what a function passes on without setting it:
+an argument only some path leaves for a function whose facts come later, which
+the callers list from the first text on (`FastDecompileStats::Rewritten` is
+zero there); a register written in part on some path, which is none; the
+integer register of a Win64 position the function reads as a floating one,
+which is none either; and what a landing pad leaves alone, which is no
+argument of the function with the pad.
+`FastX86.TakesNoRegisterBelowTheOnesItPassesOn` has a 32-bit function pass on a
+register that comes after others the callee does not take.
 `FastLeavingJumpTests.cpp` covers a conditional jump to another function: it
 passes that function's arguments and returns its result, also where the other
 way out is a jump to a third function that takes others.
@@ -21032,9 +21074,8 @@ Original-corpus and callback-only runs remain distinct evidence. Missing Wine,
 compiler receipts or skipped reconstruction cannot count as a pass.
 
 The `ci.yml` `windows_eh_only` profile runs the x86 original/callback probes
-and ARM32 cross-target PE checks. Supplying `windows_eh_llvm_artifact_run` adds
-all source reconstruction runs using a successful compiler build whose commit,
-archive checksum and BUILDINFO match the checked-out LLVM submodule. It also
+and ARM32 cross-target PE checks. Setting `windows_eh_rewrite` to `true` adds
+all source reconstruction runs using the integrated LLVM submodule. It also
 executes strict EH4 cookie probes with and without GS, requiring rejection after
 cookie corruption. A dependent Windows job replays the same hashed EXEs with
 the native CRT. Wine callback execution and native Windows replay are recorded
@@ -21508,9 +21549,7 @@ remain deterministic and offline.
 ### Solana SBF sanitizer profile
 
 Use a separate build directory so sanitizer flags cannot contaminate the
-normal integrated-LLVM build. The prebuilt NeverD LLVM package has RTTI
-disabled, so standalone consumers must add `-fno-rtti` as well as the sanitizer
-flags:
+normal build. Compile the LLVM submodule with the same sanitizer flags as NeverD:
 
 ```bash
 cmake -S . -B build-sbf-asan-ubsan -G Ninja \
@@ -21518,9 +21557,8 @@ cmake -S . -B build-sbf-asan-ubsan -G Ninja \
   -DBUILD_TESTING=ON \
   -DNEVERD_BUILD_PLUGINS=OFF \
   -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
-  -DLLVM_DIR=/path/to/neverd-llvm/lib/cmake/llvm \
   -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \
-  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer -fno-rtti' \
+  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \
   -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined' \
   -DCMAKE_SHARED_LINKER_FLAGS='-fsanitize=address,undefined'
 ```
@@ -21529,8 +21567,7 @@ Build and run the focused SBF targets listed below with
 `ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:strict_string_checks=1` and
 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. macOS ASan does not support
 LeakSanitizer, hence the explicit `detect_leaks=0`; use a Linux sanitizer shard
-for leak coverage. The pinned, revisioned prebuilt package includes the NeverD
-LLVM fork's `llvm/MC/BinaryRewrite.h`, so `NeverDSBFIntegrationTests` runs in
+for leak coverage. The LLVM submodule includes `llvm/MC/BinaryRewrite.h`, so `NeverDSBFIntegrationTests` runs in
 the same fail-fast ASan/UBSan profile. Release evidence records named targets
 and their results rather than a brittle aggregate case count.
 
@@ -22612,7 +22649,7 @@ WHP host failures during capability queries, partition/virtual-CPU setup, regist
 
 `NEVERD_ENABLE_SEMANTIC_TESTS` defaults to `ON` and controls the test group in `unittests/semantic`, including its aggregate runners. To build native CPU tests without Unicorn, keep `BUILD_TESTING=ON` and set both `NEVERD_ENABLE_SEMANTIC_TESTS=OFF` and `NEVERD_EMULATION_BACKEND_UNICORN=OFF`. The native KVM/WHP tests remain available, including Windows ARM64/MSVC builds with suitable SDK headers. Enabling Unicorn on Windows ARM64 still requires an ARM64 LLVM-MinGW toolchain. This build separation does not establish native ARM64 runtime coverage.
 
-The native-only CI checkout initializes pinned Capstone sources and uses the verified prebuilt LLVM package. With `NEVERD_ENABLE_SEMANTIC_TESTS=OFF` and the Unicorn adapter disabled, its CPU owners configure, build and link without Unicorn sources. Signatures and the external corpus are not dependencies of these owners. Default CI keeps the complete semantic test group enabled.
+The native-only CI checkout initializes the pinned Capstone and LLVM sources and builds both with NeverD. With `NEVERD_ENABLE_SEMANTIC_TESTS=OFF` and the Unicorn adapter disabled, its CPU owners configure, build and link without Unicorn sources. Signatures and the external corpus are not dependencies of these owners. Default CI keeps the complete semantic test group enabled.
 
 The `ci.yml` manual profile `native_cpu_only` selects Windows x64 with `native_cpu_backend=whp` (the default), or Ubuntu x64 with `native_cpu_backend=kvm`. `NativeCPUTests.def` shares CPU/process requirements while declaring transport-specific owners and cases separately. `run_native_cpu_ci.py --require-whp` or `--require-kvm` validates the host, builds every owner before CTest and retains inventory, JUnit, logs and outcome counts. Missing or skipped mandatory cases fail even when CTest exits successfully. CI disables Unicorn; `--with-drivers` requires the same original/rebased corpus on the selected transport. Compilation and setup probes do not establish guest execution or ARM64 acceptance. The Ubuntu profile uses the signed upstream Clang/LLD 21 packages; Clang 18/19 CR8 declarations conflict with the pinned WDK headers. Native Linux acceptance uses CMake 4.2.3. `NeverDNativeDriverTests` selects `NO_PRETTY_VALUES` so CTest retains declared case names independently of diagnostic parameter rendering.
 
@@ -25209,6 +25246,11 @@ jump to it neither view ends the program at, on to the caller.
 (`NeverDDebugInfoTests`) requires a DWARF function in parts to be entered at the
 first part its ranges list, or at its `DW_AT_entry_pc`, with that part's
 extent, and an address of another part to begin no function.
+`DWARFLoad.AThumbRoutineStartsAtItsEvenAddress` gives an ARM routine a
+`DW_AT_low_pc` with bit 0 set, and an i386 one the same odd address, which
+stays. `DWARFLoad.AnAssemblersRoutineStatesNoReturn` gives the routine GNU as's
+type without a name, which leaves the return unknown, a named one and a
+reference that leads nowhere, which do not.
 `NeverDMsvcSourceEHTests` builds C++ fixtures for x64 Windows with clang and
 lld-link, against import libraries it makes from module definitions of
 msvcrt, vcruntime140 and msvcp140, translates their functions with Microsoft

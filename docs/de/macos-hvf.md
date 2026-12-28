@@ -1,6 +1,6 @@
 **Sprachen**: [English](../macos-hvf.md) | [简体中文](../zh-CN/macos-hvf.md) | [繁體中文](../zh-TW/macos-hvf.md) | [日本語](../ja/macos-hvf.md) | [한국어](../ko/macos-hvf.md) | [Français](../fr/macos-hvf.md) | [Deutsch](macos-hvf.md) | [Español](../es/macos-hvf.md) | [Italiano](../it/macos-hvf.md) | [Русский](../ru/macos-hvf.md) | [العربية](../ar/macos-hvf.md)
 
-<!-- i18n-source: c6842dbcde7494478da5d1a0035e88fb073d2764b43e2a30400a470727685ec4 -->
+<!-- i18n-source: 10eb76a1b44729e1257cc6322db3c2bf41bd9cd67069728b3ddad316a8c5c126 -->
 
 [← Dokumentationsübersicht](README.md)
 
@@ -47,7 +47,7 @@ python3 scripts/run_native_cpu_ci.py --build build-hvf \
   --evidence build-hvf/native-evidence --require-hvf
 ```
 
-Apple Silicon kann `-DNEVERD_LLVM_PREBUILT=ON` verwenden. Der [HVF-Workflow](../../.github/workflows/hvf.yml) wählt jetzt ausschließlich `self-hosted, macOS, ARM64, hvf` und prüft die Hostarchitektur. Vor LLVM müssen VM/vCPU tatsächlich erstellt und beendet werden. `probe` prüft nur Verfügbarkeit, `transport` den Transport, `darwin` alle passenden Darwin-Lasten und `full` Transport sowie vollständige CPU- und Darwin-Prüfungen. Intel-Auswahlen wurden entfernt; die folgenden Intel-Abläufe sind historische, ausgesetzte Verfahren. Ein eigener ARM64-Runner muss vorhanden sein.
+Der [HVF-Workflow](../../.github/workflows/hvf.yml) wählt jetzt ausschließlich `self-hosted, macOS, ARM64, hvf` und prüft die Hostarchitektur. Vor LLVM müssen VM/vCPU tatsächlich erstellt und beendet werden. `probe` prüft nur Verfügbarkeit, `transport` den Transport, `darwin` alle passenden Darwin-Lasten und `full` Transport sowie vollständige CPU- und Darwin-Prüfungen. Intel-Auswahlen wurden entfernt; die folgenden Intel-Abläufe sind historische, ausgesetzte Verfahren. Ein eigener ARM64-Runner muss vorhanden sein.
 
 Die Transportprüfung verlangt 17 ARM64- oder 14 Intel-Fälle, die vollständige CPU-Prüfung 29 beziehungsweise 22 Pflichtfälle. Abgedeckt sind vollständiger Zustand, Privilegien, Speicherrechte, Seitengrenzen, Aliase, CPU-Wechsel, Rollback, Abbruch und Wiederaufnahme. Intel prüft CR8 vor dem großen Build. Inventar, Quellrevision, Host, Ergebnisse und Wiederholungsversuche bleiben als Artefakte erhalten. [GitHub](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners) bezeichnet verschachtelte Virtualisierung als experimentell; für reproduzierbare Abnahme bleibt ein dedizierter nativer Mac sinnvoll.
 

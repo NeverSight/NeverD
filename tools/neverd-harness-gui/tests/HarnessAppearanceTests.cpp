@@ -24,6 +24,10 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFontDatabase>
@@ -34,6 +38,7 @@
 #include <QJSValue>
 #include <QJsonDocument>
 #include <QLocale>
+#include <QMimeData>
 #include <QProcess>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -3770,8 +3775,9 @@ ChatComposer {
 
   void reviewChangedFiles_data() {
     QTest::addColumn<QString>("action");
-    for (const auto *name : {"filter", "diff", "scroll", "history", "review",
-                             "tabs", "open", "blocks"})
+    for (const auto *name :
+         {"filter", "diff", "scroll", "history", "historyDetails", "review",
+          "tabs", "open", "blocks"})
       QTest::newRow(name) << QString::fromLatin1(name);
   }
   void reviewChangedFiles() {
@@ -3792,6 +3798,7 @@ ChatComposer {
   void editInWorkspace() { checkMainWindow(WindowCheck::Editor); }
   void reviewUnsavedFiles() { checkMainWindow(WindowCheck::UnsavedFiles); }
   void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
+  void dropAnalysisObjects() { checkMainWindow(WindowCheck::ObjectDrop); }
   void archivedChatConfirmationStaysAboveSettings() {
     checkMainWindow(WindowCheck::ArchivedChat);
   }
@@ -3849,6 +3856,7 @@ private:
     Context,
     Files,
     Paths,
+    ObjectDrop,
     ArchivedChat,
     RemoveLocation,
     Editor,
@@ -3861,6 +3869,183 @@ private:
     Steering,
     Repeat
   };
+  static void checkObjectDrop(QQuickWindow *window, WorkspaceClient &workspace,
+                              QQmlEngine &engine, HarnessAppearance &appearance,
+                              const QDir &root) {
+    QList<QUrl> files;
+    for (const auto *name : {"sample #1%.bin", "check.py", "notes.xyz"}) {
+      QFile file(root.filePath(name));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      QVERIFY(file.write(files.isEmpty() ? QByteArray("A\0B", 3)
+                                         : QByteArray("example\n")) > 0);
+      files.append(QUrl::fromLocalFile(file.fileName()));
+    }
+    const auto find = [&](const char *id) {
+      return visibleItem(window->contentItem(), id);
+    };
+    // The shared workspace fixture already contains two saved messages.
+    // Start a fresh conversation so the welcome actions are visible.
+    QVERIFY(workspace.createSession(workspace.activeId()));
+    workspace.setDraft("Keep this draft");
+    QTRY_VERIFY(find("welcomeCreate"));
+    QVERIFY(waitForFrame(*window));
+    const auto *button = find("welcomeCreate");
+    const auto point = button->mapToScene(button->boundingRect().center());
+    QMimeData mime;
+    const auto enter = [&](Qt::DropActions actions) {
+      QDragEnterEvent event(point, actions, &mime, Qt::LeftButton,
+                            Qt::ShiftModifier);
+      QCoreApplication::sendEvent(window, &event);
+      if (!event.isAccepted())
+        return Qt::IgnoreAction;
+      QDragMoveEvent move(point, actions, &mime, Qt::LeftButton,
+                          Qt::ShiftModifier);
+      QCoreApplication::sendEvent(window, &move);
+      return move.isAccepted() ? move.dropAction() : Qt::IgnoreAction;
+    };
+    const auto leave = [&] {
+      QDragLeaveEvent event;
+      QCoreApplication::sendEvent(window, &event);
+    };
+    const auto actions = Qt::CopyAction | Qt::MoveAction;
+    const auto drop = [&] {
+      QDropEvent event(point, actions, &mime, Qt::LeftButton,
+                       Qt::ShiftModifier);
+      QCoreApplication::sendEvent(window, &event);
+      return event.isAccepted() ? event.dropAction() : Qt::IgnoreAction;
+    };
+    const auto objects = [&] {
+      return workspace.activeProject().value("objects").toList();
+    };
+
+    // A real click still takes the picker path. Nothing may land behind it.
+    QTest::mouseClick(window, Qt::LeftButton, {}, point.toPoint());
+    QTRY_VERIFY(find("pickerEntries"));
+    mime.setUrls(files);
+    QCOMPARE(enter(actions), Qt::IgnoreAction);
+    leave();
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!find("pickerEntries"));
+
+    // Reject the whole offer, not just the bad member. No plain text,
+    // implicit working directory or transfer that could delete its source.
+    mime.clear();
+    mime.setText(files.first().toString());
+    QCOMPARE(enter(actions), Qt::IgnoreAction);
+    leave();
+    for (const auto &bad :
+         {QUrl("https://example.invalid/file"),
+          QUrl("file://example.invalid/share/file"), QUrl("file:relative.bin"),
+          QUrl::fromLocalFile(root.path()),
+          QUrl::fromLocalFile(root.filePath("missing"))}) {
+      mime.setUrls({files.first(), bad});
+      QCOMPARE(enter(actions), Qt::IgnoreAction);
+      leave();
+    }
+    mime.setUrls(files);
+    QCOMPARE(enter(Qt::MoveAction), Qt::IgnoreAction);
+    leave();
+    QCOMPARE(enter(Qt::LinkAction), Qt::LinkAction);
+    QTRY_VERIFY(find("analysisObjectDropTarget"));
+    leave();
+    QVERIFY(!find("analysisObjectDropTarget"));
+    QVERIFY(objects().isEmpty());
+
+    // A drag identifies one project. Switching before release cannot
+    // add objects to either project.
+    const auto first = workspace.activeId();
+    QCOMPARE(enter(actions), Qt::CopyAction);
+    QVERIFY(workspace.createProject("Other", root.filePath("other")));
+    QCOMPARE(drop(), Qt::IgnoreAction);
+    QVERIFY(objects().isEmpty());
+    QVERIFY(workspace.selectProject(first));
+    QTRY_VERIFY(find("welcomeCreate"));
+    const auto draft = workspace.draft();
+    QCOMPARE(enter(actions), Qt::CopyAction);
+    QTRY_VERIFY(find("analysisObjectDropTarget"));
+    QVERIFY(find("analysisObjectDropTarget")
+                ->property("text")
+                .toString()
+                .contains("Notes"));
+    captureSheet(*window, engine, appearance, "object-drop");
+    QVERIFY(objects().isEmpty());
+    QCOMPARE(drop(), Qt::CopyAction);
+    QVERIFY(!find("analysisObjectDropTarget"));
+    QTRY_COMPARE(objects().size(), files.size());
+    QStringList paths;
+    for (const auto &item : objects())
+      paths.append(item.toMap()["path"].toString());
+    for (const auto &url : files) {
+      QVERIFY(paths.contains(url.toLocalFile()));
+      QVERIFY(QFile::exists(url.toLocalFile()));
+    }
+    QCOMPARE(workspace.draft(), draft);
+    QVERIFY(workspace.draftContext().isEmpty());
+    QVERIFY(!workspace.running() && workspace.messages().isEmpty());
+
+    // A hidden inspector already has a model. Opening evidence for an
+    // explicitly selected object must not reuse the first row of that model.
+    const auto openEvidence = [&](const QString &object) {
+      return QMetaObject::invokeMethod(
+          window, "openSide", Q_ARG(QVariant, QStringLiteral("evidence")),
+          Q_ARG(QVariant, object));
+    };
+    QString binary;
+    for (const auto &item : objects())
+      if (item.toMap()["path"] == files.first().toLocalFile())
+        binary = item.toMap()["id"].toString();
+    QVERIFY(!binary.isEmpty());
+    QVERIFY(openEvidence(binary));
+    QTRY_VERIFY(find("evidenceObjects"));
+    auto *picker = find("evidenceObjects");
+    QTRY_COMPARE(picker->property("currentValue").toString(), binary);
+    QVERIFY(find("evidenceQuery"));
+    QVERIFY(find("evidenceQuery")->setProperty("text", "main"));
+    const auto nativeTab = window->property("sideIndex");
+
+    // Dropping a new object selects it in the project, not in a user's
+    // existing tab. The next explicit Evidence command targets the new one.
+    QFile script(root.filePath("selected.js"));
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    QVERIFY(script.write("function square(n) { return n * n; }\n") > 0);
+    script.close();
+    mime.setUrls({QUrl::fromLocalFile(script.fileName())});
+    QCOMPARE(enter(actions), Qt::CopyAction);
+    QCOMPARE(drop(), Qt::CopyAction);
+    QTRY_COMPARE(objects().size(), files.size() + 1);
+    QTRY_COMPARE(workspace.selectedObject()["name"].toString(), "selected.js");
+    const auto selected = workspace.selectedObjectId();
+    QCOMPARE(picker->property("currentValue").toString(), binary);
+    QVERIFY(openEvidence(selected));
+    QTRY_COMPARE(picker->property("currentValue").toString(), selected);
+    QTRY_VERIFY(find("scriptFunction") && find("inspect_source") &&
+                !find("evidenceQuery"));
+    QVERIFY(find("scriptFunction")->setProperty("text", "2"));
+    const auto scriptTab = window->property("sideIndex");
+    QVERIFY(scriptTab != nativeTab);
+    QVERIFY(QMetaObject::invokeMethod(window, "selectSide",
+                                      Q_ARG(QVariant, nativeTab)));
+    QTRY_COMPARE(picker->property("currentValue").toString(), binary);
+    QTRY_VERIFY(find("evidenceQuery") && !find("inspect_source"));
+    QCOMPARE(find("evidenceQuery")->property("text").toString(), "main");
+    QVERIFY(QMetaObject::invokeMethod(window, "selectSide",
+                                      Q_ARG(QVariant, scriptTab)));
+    QTRY_COMPARE(picker->property("currentValue").toString(), selected);
+    QTRY_VERIFY(find("inspect_source") && find("scriptFunction"));
+    QCOMPARE(find("scriptFunction")->property("text").toString(), "2");
+    QCOMPARE(workspace.draft(), draft);
+    QVERIFY(!workspace.running() && workspace.messages().isEmpty());
+
+    QVERIFY(workspace.removeProject(root.filePath("other"), false));
+    QVERIFY(workspace.removeProject(root.filePath("project"), false));
+    QVERIFY(workspace.activeId().isEmpty());
+    QCOMPARE(enter(actions), Qt::IgnoreAction);
+    leave();
+    QCOMPARE(window->property("noticeText").toString(),
+             "Open or create a project first.");
+    QVERIFY(workspace.projects().isEmpty());
+  }
+
   static void checkComposerMouseSelection(QQuickWindow *window,
                                           WorkspaceClient &workspace) {
     for (auto *name : {"requestComposer", "sideChatComposer"}) {
@@ -4748,7 +4933,9 @@ private:
     QVERIFY(!find("gitInitialize"));
   }
 
-  static void checkChangedFiles(QQuickWindow *window, const QDir &root) {
+  static void checkChangedFiles(QQuickWindow *window, const QDir &root,
+                                QQmlEngine &engine,
+                                HarnessAppearance &appearance) {
     QFETCH(QString, action);
     const GitFixture git{root};
     git.init();
@@ -4770,6 +4957,20 @@ private:
                               : QByteArray("original B\n"));
     QCOMPARE(git({"add", "--", "brief.md", "old.py", "src"}), "");
     QCOMPARE(git({"commit", "-qm", "Start"}), "");
+    const QString folder =
+        "/archive/2026-12/views/localized/resources/analysis/reference";
+    if (action == "historyDetails") {
+      write("brief.md", "Release notes\n");
+      for (const auto *prefix : {"src/a", "src/b"}) {
+        QVERIFY(root.mkpath(prefix + folder));
+        write(prefix + folder + "/index.json", QByteArray(prefix) + "\n");
+      }
+      QCOMPARE(git({"add", "--", "brief.md", "src"}), "");
+      QCOMPARE(git({"commit", "-qm",
+                    "Refresh the release notes and regenerate both local "
+                    "reference indexes for the project archive"}),
+               "");
+    }
     write("brief.md", "New brief\n");
     write("src/a/app.py", "index A\n");
     QCOMPARE(git({"add", "--", "brief.md", "src/a/app.py"}), "");
@@ -5032,6 +5233,52 @@ private:
       QTest::keyClick(window, Qt::Key_PageDown, Qt::AltModifier);
       QTRY_VERIFY_WITH_TIMEOUT(diff().contains("row-00.txt"), 15000);
       QTRY_VERIFY(selected("workingDiff:src/a/row-00.txt"));
+    } else if (action == "historyDetails") {
+      window->resize(1080, 736);
+      click("gitHistory");
+      QTRY_VERIFY_WITH_TIMEOUT(find("gitHistoryFile:brief.md"), 15000);
+      auto *files = find("gitCommitFiles");
+      QVERIFY(files);
+      QTRY_COMPARE(files->property("count").toInt(), 3);
+      const auto row = [&](const QString &prefix) {
+        return visibleItem(files,
+                           "gitHistoryFile:" + prefix + folder + "/index.json");
+      };
+      QTRY_VERIFY(row("src/a") && row("src/b"));
+      QVERIFY(waitForFrame(*window));
+      files->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(window, Qt::Key_Down);
+      QTRY_VERIFY(row("src/a")->property("checked").toBool());
+      auto *other = row("src/b");
+      other->setProperty("hoverEnabled", true);
+      QTest::mouseMove(
+          window, other->mapToScene(other->boundingRect().center()).toPoint());
+      QTRY_VERIFY(other->property("hovered").toBool());
+      captureSheet(*window, engine, appearance, "git-history-details");
+      // Hover must not redirect Enter. Both nested paths need a second
+      // line; moving the cursor must disclose the part still elided.
+      auto *current = row("src/a");
+      QVERIFY(current && current->property("checked").toBool());
+      QVERIFY(current->height() > find("gitHistoryFile:brief.md")->height());
+      auto *hint = current->findChild<QObject *>("filePathHint");
+      auto *otherHint = other->findChild<QObject *>("filePathHint");
+      QVERIFY(hint && otherHint);
+      QTRY_VERIFY(otherHint->property("visible").toBool());
+      QCOMPARE(otherHint->property("text").toString(),
+               "src/b" + folder + "/index.json");
+      QTest::mouseMove(window, {12, 12});
+      QTest::keyClick(window, Qt::Key_Down);
+      QTest::keyClick(window, Qt::Key_Up);
+      QTRY_VERIFY(hint->property("visible").toBool());
+      QVERIFY(!otherHint->property("visible").toBool());
+      QCOMPARE(hint->property("directory").toString(), "src/a" + folder + "/");
+      QCOMPARE(hint->property("pathLeaf").toString(), "index.json");
+      QVERIFY(files->hasActiveFocus() && !find("gitDiffPage"));
+      QTest::keyClick(window, Qt::Key_Down);
+      QTRY_VERIFY(!hint->property("visible").toBool());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+src/b"), 15000);
+      QVERIFY(!find("gitStageHunk") && !find("gitEditFile"));
     } else if (action == "history") {
       click("gitHistory");
       click("gitHistoryFile:src/a/app.py");
@@ -5918,7 +6165,7 @@ private:
         return;
       }
       if (check == WindowCheck::ChangedFiles) {
-        checkChangedFiles(window, root);
+        checkChangedFiles(window, root, engine, appearance);
         QCOMPARE(composer->property("text").toString(), "Keep the draft");
         return;
       }
@@ -6895,6 +7142,9 @@ private:
       QTRY_VERIFY(!visibleItem(rootItem, "removeLocation"));
       return;
     }
+    if (check == WindowCheck::ObjectDrop)
+      return checkObjectDrop(window, workspace, engine, appearance,
+                             QDir(directory.path()));
     if (check == WindowCheck::Paths) {
       const QDir root(directory.filePath("project"));
       QVERIFY(root.mkdir("Tabs"));
@@ -9343,7 +9593,8 @@ import NeverD.Harness
 Icon {
   property string file
   property string language
-  name: Theme.fileGlyph(file, language)
+  property string document
+  name: document ? Theme.objectGlyph(file, document) : Theme.fileGlyph(file, language)
   color: Theme.rowSelectedText
   readonly property string outline: fileIcon ? fileIcon[0] : ""
 }
@@ -9396,6 +9647,23 @@ Icon {
       icon->setProperty("file", "main" + language.value("detail").toString());
       QCOMPARE(icon->property("name").toString(), glyph);
     }
+    // An analysis object knows the actual document kind. This does not
+    // change the suffix-first policy for unrelated project files.
+    const struct {
+      const char *path;
+      const char *kind;
+      const char *glyph;
+    } documents[] = {
+        {"drop.bin", "lua", "_lua"},       {"data.jar", "java", "_java"},
+        {"main.pyc", "python", "_python"}, {"app.js", "web", "_javascript"},
+        {"test.dat", "wasm", "_wasm"},     {"sample.dll", "cil", "_asm"}};
+    for (const auto &entry : documents) {
+      icon->setProperty("file", entry.path);
+      icon->setProperty("document", entry.kind);
+      QCOMPARE(icon->property("name").toString(), entry.glyph);
+      QVERIFY(icon->property("outline").toString().startsWith('M'));
+    }
+    icon->setProperty("document", "");
     icon->setProperty("language", "python");
     icon->setProperty("file", "main.cpp");
     QCOMPARE(icon->property("name").toString(), "_cpp");
@@ -12975,7 +13243,7 @@ ProjectSidebar {
         property var analysisObjectApprovals: []
         property var unavailableProjects: []
         property var projects: [{id:"p", name:"Study", directory:"/project",
-            objects:[{id:"sample",name:"sample.dll",path:"/sample.dll"}],
+            objects:[{id:"sample",name:"sample.dll",path:"/sample.dll",scriptLanguage:"cil"}],
             sessions:[{id:"second",title:"New topic",running:true},{id:"",title:"Original"}]}]
         function createSession(id) { action = "new:" + id; return true }
         function selectSession(id, session) { action = id + ":" + session; return true }
@@ -13004,6 +13272,7 @@ ProjectSidebar {
     QCoreApplication::processEvents();
     QVERIFY(find("objects:p"));
     QVERIFY(find("object:sample"));
+    QCOMPARE(find("object:sample")->property("glyph").toString(), "_asm");
     QVERIFY(find("session:second"));
     const auto checkHeading = [&](const QString &name, int count) {
       auto *item = find(name);
@@ -13641,6 +13910,247 @@ ApplicationWindow {
     header->setWidth(520);
     QTRY_VERIFY(find("sidebarTab0") && !find("openSidebarTabs"));
     QCOMPARE(selected.size(), 4);
+  }
+
+  void scriptEvidenceStaysObjectBound() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+EvidenceView {
+    id: rail
+    width: 300; height: 620
+    property int calls: 0
+    property string request
+    property string kind
+    property string target
+    property var sample: ({
+        revision: "7", language: "java", dialect: "JVM", component: 0,
+        offset: 0, next_offset: 2, complete: false, total: 3,
+        columns: ["id", "name", "kind", "status"],
+        rows: [[0, "gallery/Main", "class", "ok"], [4, "gallery/Canvas", "class", "ok"]]
+    })
+    property string part: "components"
+    property string body: JSON.stringify(sample)
+    property string issue
+    property bool reading: false
+    property int previewOffset: 0
+    property int previewNext: -1
+    property bool verified: false
+    property bool webHint: false
+    property bool moveWeb: false
+    backend: QtObject {
+        property bool evidenceBusy: false
+        property bool reviewBusy: false
+        property var activeProject: {
+            const items = [{id: "one", name: "Gallery.jar", scriptLanguage: "java"},
+                           {id: "two", name: "paint.luac", scriptLanguage: "lua"},
+                           {id: "three", name: "Gallery.exe"}]
+            const web = {id: "web", name: "index.html"}
+            if (rail.webHint) web.scriptLanguage = "web"
+            items.splice(rail.moveWeb ? 1 : items.length, 0, web)
+            return {objects: items}
+        }
+        function inspectObject(id, query, representation) {
+            rail.calls++; rail.request = query; rail.kind = representation; rail.target = id
+        }
+        property var evidence: ({
+            id: rail.reading ? "source" : rail.part, objectId: "one", objectName: "Gallery.jar",
+            createdAt: "2026-01-30T12:00:00Z", revision: "7", complete: true, successful: true,
+            representation: rail.reading ? "script-read" : "script-list",
+            tool: rail.reading ? "read_script_code" : "list_script_code",
+            arguments: rail.reading ? {component: 4, function: 0, view: "source"}
+                       : rail.part === "components" ? {part: rail.part} : {part: rail.part, component: 4},
+            text: rail.body, issue: rail.issue, hasWorkbenchLocation: true,
+            hasDocumentLocation: rail.verified && !rail.previewOffset,
+            offset: rail.previewOffset, nextOffset: rail.previewNext
+        })
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/EvidenceView.qml"))
+            .resolved(QUrl("ScriptRailTest.qml")));
+    QQuickWindow window;
+    window.setColor(appearance.chromeColor("Window", appearance.themeMode()));
+    window.resize(300, 620);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *rail = qobject_cast<QQuickItem *>(root.get());
+    rail->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(waitForFrame(window));
+    const auto find = [&](const QString &name) {
+      return visibleItem(rail, name);
+    };
+    auto *objects = find("evidenceObjects");
+    auto *member = find("scriptComponent");
+    auto *function = find("scriptFunction");
+    QVERIFY(objects && member && function);
+    QVERIFY(!find("evidenceQuery") && !find("inspect_disasm"));
+    QVERIFY(!find("openEvidenceInGui") && !find("proposeRename"));
+    QVERIFY(find("inspect_components") && find("inspect_functions"));
+    QVERIFY(find("inspect_source") && find("inspect_instructions"));
+    QVERIFY(find("scriptRow1") && find("scriptNext"));
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(window.grabWindow().save(captures + "/script-rail.png"));
+    const auto request = [&] {
+      return QJsonDocument::fromJson(rail->property("request").toByteArray())
+          .object();
+    };
+    QVERIFY(QMetaObject::invokeMethod(find("scriptNext"), "click"));
+    QCOMPARE(rail->property("kind").toString(), "script-list");
+    QCOMPARE(request(), (QJsonObject{{"part", "components"}, {"offset", 2}}));
+    QVERIFY(QMetaObject::invokeMethod(find("scriptRow1"), "click"));
+    QCOMPARE(member->property("text").toString(), "4");
+    QCOMPARE(rail->property("calls").toInt(), 1);
+    auto *openMember = find("scriptRead1");
+    QVERIFY(openMember && openMember->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(openMember, "click"));
+    QCOMPARE(request(), (QJsonObject{{"part", "functions"}, {"component", 4}}));
+    const QString list =
+        R"({"revision":"7","language":"java","dialect":"JVM","component":4,"offset":0,"total":1,"complete":true,"columns":["id","name","status","source_lines","instructions"],"rows":[[0,"paint","ok",4,7]]})";
+    rail->setProperty("part", "functions");
+    rail->setProperty("body", list);
+    QTRY_VERIFY(find("scriptRow0") && !find("scriptNext"));
+    QVERIFY(QMetaObject::invokeMethod(find("scriptRow0"), "click"));
+    QCOMPARE(function->property("text").toString(), "0");
+    QCOMPARE(rail->property("calls").toInt(), 2);
+    auto *openSource = find("scriptRead0");
+    QVERIFY(openSource && openSource->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(openSource, "click"));
+    QCOMPARE(rail->property("kind").toString(), "script-read");
+    QCOMPARE(rail->property("target").toString(), "one");
+    QCOMPARE(
+        request(),
+        (QJsonObject{{"component", 4}, {"function", 0}, {"view", "source"}}));
+
+    // A refusal with a complete instruction stream can still be opened;
+    // a declaration without a body cannot.
+    rail->setProperty("body", QString(list).replace(",4,7]", ",0,7]"));
+    QTRY_VERIFY(find("scriptRead0") && find("scriptRead0")->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(find("scriptRead0"), "click"));
+    QCOMPARE(request(),
+             (QJsonObject{
+                 {"component", 4}, {"function", 0}, {"view", "instructions"}}));
+    rail->setProperty("body", QString(list).replace(",4,7]", ",0,0]"));
+    QTRY_VERIFY(!find("scriptRead0") || !find("scriptRead0")->isEnabled());
+
+    // Paging and row selection never trust incomplete, mismatched or malformed
+    // input.
+    rail->setProperty("issue", "Historical");
+    QTRY_VERIFY(find("evidenceText") && !find("scriptRow0"));
+    rail->setProperty("issue", "");
+    for (const auto &invalid :
+         {QString(list).replace("\"7\"", "\"8\""),
+          QString(list).replace("[[0,", "[[0.5,"),
+          QString(list).replace("\"component\":4", "\"component\":3")}) {
+      rail->setProperty("body", invalid);
+      QTRY_VERIFY(find("evidenceText") && !find("scriptRow0"));
+      QCOMPARE(find("evidenceText")->property("source").toString(), invalid);
+    }
+    rail->setProperty("body", list);
+    QTRY_VERIFY(find("scriptRow0"));
+    QVERIFY(objects->setProperty("currentIndex", 1));
+    QTRY_VERIFY(!find("scriptRow0") && !find("scriptComponent") &&
+                !find("inspect_components"));
+    QCOMPARE(function->property("text").toString(), QString{});
+    QVERIFY(QMetaObject::invokeMethod(find("inspect_instructions"), "click"));
+    QCOMPARE(rail->property("target").toString(), "two");
+    QCOMPARE(request(), (QJsonObject{{"view", "instructions"}}));
+    QVERIFY(objects->setProperty("currentIndex", 2));
+    QTRY_VERIFY(find("evidenceQuery") && find("inspect_disasm") &&
+                !find("scriptFunction"));
+    // Old projects publish the same object IDs again once the language
+    // hints arrive. Follow the user's selection, not row zero or a stale
+    // index, and retain an in-progress query for the same object.
+    QVERIFY(objects->setProperty("currentIndex", 3));
+    QCOMPARE(objects->property("currentValue").toString(), "web");
+    QVERIFY(find("evidenceQuery"));
+    rail->setProperty("webHint", true);
+    QVERIFY(waitForFrame(window));
+    QCOMPARE(objects->property("currentValue").toString(), "web");
+    QVERIFY(find("inspect_functions") && find("inspect_source"));
+    QVERIFY(!find("evidenceQuery") && !find("inspect_instructions") &&
+            !find("scriptComponent"));
+    QVERIFY(function->setProperty("text", "37"));
+    rail->setProperty("moveWeb", true);
+    QVERIFY(waitForFrame(window));
+    QCOMPARE(objects->property("currentValue").toString(), "web");
+    QCOMPARE(function->property("text").toString(), "37");
+    QVERIFY(QMetaObject::invokeMethod(find("inspect_source"), "click"));
+    QCOMPARE(rail->property("target").toString(), "web");
+    QCOMPARE(request(), (QJsonObject{{"function", 37}, {"view", "source"}}));
+    QVERIFY(objects->setProperty("currentIndex", 0));
+    QTRY_VERIFY(find("scriptRow0"));
+    rail->setProperty(
+        "body", QString(list).replace("\"offset\":0",
+                                      "\"offset\":0,\"part\":\"components\""));
+    QTRY_VERIFY(find("evidenceText") && !find("scriptRow0"));
+    rail->setProperty("reading", true);
+    const QString code = "return draw();";
+    rail->setProperty(
+        "body",
+        QStringLiteral(
+            R"({"revision":"7","language":"java","dialect":"JVM","component":4,"function":0,"view":"source","offset":0,"next_offset":1,"complete":false})") +
+            "\n" + code);
+    QTRY_VERIFY(find("scriptNext") && find("evidenceText"));
+    QCOMPARE(find("evidenceText")->property("source").toString(), code);
+    QCOMPARE(find("evidenceText")->property("sourceLanguage").toString(),
+             "java");
+    // Following a citation resolves the concrete member/function, including
+    // zero, before the user switches to the other view.
+    QTRY_COMPARE(member->property("text").toString(), QString("4"));
+    QCOMPARE(function->property("text").toString(), QString("0"));
+    QVERIFY(QMetaObject::invokeMethod(find("inspect_instructions"), "click"));
+    QCOMPARE(request(),
+             (QJsonObject{
+                 {"component", 4}, {"function", 0}, {"view", "instructions"}}));
+    QVERIFY(!find("openEvidenceInGui") && !find("proposeRename"));
+    QVERIFY(QMetaObject::invokeMethod(find("scriptNext"), "click"));
+    QCOMPARE(request(), (QJsonObject{{"component", 4},
+                                     {"function", 0},
+                                     {"view", "source"},
+                                     {"offset", 1}}));
+    // A single minified line can span local snapshot pages. Keep the
+    // verified header on the first, and the tool continuation on the last.
+    rail->setProperty("verified", true);
+    rail->setProperty("previewNext", 300);
+    QTRY_VERIFY(find("evidenceNext") && !find("scriptNext"));
+    QVERIFY(find("openEvidenceInGui"));
+    QCOMPARE(find("evidenceText")->property("source").toString(), code);
+    const auto whole = rail->property("body");
+    rail->setProperty("previewOffset", 300);
+    rail->setProperty("body", "continued");
+    rail->setProperty("previewNext", -1);
+    QTRY_VERIFY(find("scriptNext") && !find("evidenceNext"));
+    QVERIFY(!find("openEvidenceInGui"));
+    QCOMPARE(find("evidenceText")->property("source").toString(), "continued");
+    QVERIFY(QMetaObject::invokeMethod(find("scriptNext"), "click"));
+    QCOMPARE(request(), (QJsonObject{{"component", 4},
+                                     {"function", 0},
+                                     {"view", "source"},
+                                     {"offset", 1}}));
+    rail->setProperty("body", whole);
+    rail->setProperty("previewOffset", 0);
+    rail->setProperty(
+        "body",
+        QStringLiteral(
+            R"({"revision":"7","language":"java","dialect":"JVM","component":4,"function":0,"name":"paint","view":"source","offset":0,"total_lines":2,"complete":true,"text":"line 1\nline 2"})"));
+    QTRY_VERIFY(find("openEvidenceInGui"));
+    QVERIFY(!find("proposeRename"));
+    QCOMPARE(find("evidenceText")->property("source").toString(),
+             "line 1\nline 2");
+    QVERIFY(function->setProperty("text", "9"));
+    rail->setProperty("verified", false);
+    QTRY_VERIFY(!find("openEvidenceInGui"));
+    QCOMPARE(function->property("text").toString(), "9");
   }
 
   void evidenceFitsACompactRail() {

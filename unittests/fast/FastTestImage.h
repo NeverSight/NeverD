@@ -72,21 +72,13 @@ inline void bindImport(BinaryImage &Image, const char *Name, va_t Slot) {
   Image.Imports.push_back(Bound);
 }
 
-/// The text the route writes for \p Functions of \p Image.
-inline std::string
+/// The text the route writes for \p Functions of \p Image. It is written once
+/// more with no room to keep what a pass read of a function for the next
+/// one, and has to be the same.
+std::string
 decompile(const BinaryImage &Image,
           const std::vector<std::pair<va_t, std::string>> &Functions,
-          fast::FastDecompileStats *Stats = nullptr) {
-  std::string Text;
-  llvm::raw_string_ostream OS(Text);
-  llvm::Error Failure = fast::fastDecompile(Image, Functions, OS, Stats);
-  EXPECT_FALSE(static_cast<bool>(Failure));
-  llvm::consumeError(std::move(Failure));
-  // The writer marks the addresses of stack objects until it knows how each
-  // is declared: no mark stays in the text.
-  EXPECT_EQ(Text.find('\1'), std::string::npos) << Text;
-  return Text;
-}
+          fast::FastDecompileStats *Stats = nullptr);
 
 /// The text of the function \p Name: from its heading, which starts a line
 /// with the type the function returns, to its closing brace.

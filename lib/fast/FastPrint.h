@@ -399,6 +399,8 @@ private:
   std::vector<uint8_t> CellAssigned;
   std::vector<uint8_t> CellTaken;
   std::vector<uint32_t> RegistersDeclared;
+  /// The registers kept whole that the heading takes the first part of.
+  std::vector<uint32_t> TakenInPart;
   /// By cell: the bytes of an integer argument register the function's
   /// text reads, where every read in it of what a block was entered with
   /// in the register is a read of its low bytes; zero for any other cell.
@@ -595,8 +597,22 @@ private:
   Shown floatValue(Value V, unsigned Parent, unsigned Bytes);
   /// The text of the floating operation \p V.
   Shown floatBody(Value V, unsigned Parent);
+  /// Finds the format of the floating numbers the function returns, before the
+  /// first of its returns is written: C converts what each gives to the type
+  /// the heading has, so all of them give a number, or all give its bits.
+  void findReturnFormat();
+  /// The floating format \p V, what one of them gives, is known to have by
+  /// itself, or zero.
+  unsigned formatReturned(Value V) const;
   /// The text of \p V as the floating result a function returns.
   void floatResult(Value V);
+  /// Whether \p V, as wide as the register floating results are returned in,
+  /// is the low part of a register kept whole, and every operation that leaves
+  /// a value there makes a floating number of that width.
+  bool keepsDouble(Value V) const;
+  /// The floating format the lanes of \p V, a named operation given with
+  /// them, read their operands in, or zero.
+  unsigned laneFormat(Value V) const;
   /// The value \p V only widens, or puts in place of low bytes, where the
   /// low \p Bytes of \p V are that value's: what a narrower result reads.
   Value lowPart(Value V, unsigned Bytes) const;
@@ -733,7 +749,19 @@ private:
   const RegisterModel &Registers;
   const ValueGraph &Values;
   const ImageNames &Names;
+  /// The names registerName() has made, by cell. A pass over a small program
+  /// makes several printers, of which most print nothing.
   std::vector<std::string> CellNames;
+  const std::string &registerName(uint32_t Cell);
+  std::string spellRegister(uint32_t Cell) const;
+  /// Drops the names of the vector registers that the function being printed
+  /// has otherwise than the one before, and how those are held that
+  /// CellNames has now.
+  void nameVectors();
+  VectorView NamedVectors = 0;
+  /// The name of the first part of the vector register whose low bytes
+  /// \p Cell holds, however wide the cell is.
+  std::string firstPartName(uint32_t Cell) const;
 
   const ExploredFunction *Function = nullptr;
   const FunctionGraph *Graph = nullptr;
@@ -876,6 +904,9 @@ private:
   /// the heading then says `void`.
   unsigned ReturnedBytes = 0;
   unsigned ReturnedFloatBytes = 0;
+  /// The format findReturnFormat() found; zero where they give bits, or a
+  /// register stack holds what they give.
+  unsigned ReturnFormat = 0;
   bool ReturnsCalled = false;
   /// The widest value a `return` gives back whose text is a narrower signed
   /// type C widens by its sign, as the machine widened it: `(int32_t)x` of
@@ -1031,9 +1062,19 @@ private:
     uint32_t Number;
   };
   std::vector<Assignment> Pending;
+  /// Writes \p S, an access to those elements of a vector in memory that a
+  /// mask names (RegisterModel::ReadsMasked), as C's function for it, and
+  /// says whether it is one.
+  bool maskedAccess(const Statement &S);
+  /// Whether \p V is a vector each element of which only says what the bit of
+  /// a mask is.
+  bool spreadsMask(Value V) const;
   /// Writes the name that \p A, an assignment of a carried call result,
   /// gives its cell.
   void carriedTemp(const Assignment &A);
+  /// The text of the floating result a call of the block left in the register,
+  /// as the function returns it.
+  void resultLeft(const Assignment &A);
   /// While the transfer that ends a block prints: values the assignments
   /// before it put in registers, by value, as cell plus one.
   llvm::DenseMap<Value, uint32_t> Assigned;

@@ -328,6 +328,16 @@ inline constexpr uint64_t kMaxDiscFileBytes = uint64_t(1) << 30;
 inline constexpr uint64_t kMaxImg4PayloadBytes = uint64_t(1) << 30;
 inline constexpr uint32_t kMaxImg4Elements = 1u << 16;
 
+// lib/loader/RPX/RPXModule.cpp, lib/loader/RPX/RPXLoader.cpp
+/// What reading a Wii U module may take: its sections as they expand, with
+/// the records and names read from them; and what its sections may take in
+/// memory together. The console gives a program 1 GiB.
+inline constexpr uint64_t kMaxRPXModuleBytes = uint64_t(1) << 30;
+/// The most bytes one byte of a deflate stream expands to: two bits can
+/// repeat 258 bytes (zlib's technical details give the bound). A stated size
+/// past it is a lie, whatever the stream holds.
+inline constexpr uint64_t kMaxDeflateExpansion = 1032;
+
 // lib/loader/XBE/XboxDisc.cpp
 /// The largest default.xbe read from an Xbox disc: the console has 64 MiB
 /// of RAM.

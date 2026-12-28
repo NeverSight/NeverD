@@ -67,6 +67,9 @@ inline constexpr int kMaxInferredRecordAlignment = 4096;
 
 // lib/types/PDBTypeImport.cpp
 inline constexpr int kPDBTypeImportImporterFieldsListsLimit = 4096;
+/// How deep types nest in one another: classes by value, as the recursive
+/// bases of a tuple do, pointers, arrays, qualifiers and functions.
+inline constexpr unsigned kPDBTypeImportMaxDepth = 256;
 
 // lib/types/PythonTypeRender.cpp
 inline constexpr int kPythonTypeRenderPythonWriterTypedefinitionHopLimit = 64;

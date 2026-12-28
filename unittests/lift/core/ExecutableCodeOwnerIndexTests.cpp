@@ -133,10 +133,14 @@ BinaryImage makeMetadataImage(BinaryFormat Format = BinaryFormat::MachO,
 
 void expectSame(const BinaryImage &Image,
                 const ExecutableCodeOwnerIndex &Index) {
-  for (va_t Addr = 0; Addr < 0x1100; ++Addr)
+  for (va_t Addr = 0; Addr < 0x1100; ++Addr) {
     EXPECT_EQ(Image.hasExecutableCodeOwnerAt(Addr, &Index),
               Image.hasExecutableCodeOwnerAt(Addr))
         << "address " << Addr;
+    EXPECT_EQ(Image.hasKnownFunctionEntryAt(Addr, &Index),
+              Image.hasKnownFunctionEntryAt(Addr))
+        << "address " << Addr;
+  }
   for (va_t Offset = 0; Offset <= 0x110; ++Offset) {
     const va_t Addr = InvalidVA - Offset;
     EXPECT_EQ(Image.hasExecutableCodeOwnerAt(Addr, &Index),
@@ -148,6 +152,24 @@ void expectSame(const BinaryImage &Image,
 }
 
 } // namespace
+
+// Unwind data can split one function into ranges that begin inside another.
+// Such a start is no function's, however many ranges lie between the two, and
+// neither is a range without code.
+TEST(ExecutableCodeOwnerIndex, FindsWhereAKnownRangeStartsOutsideTheOthers) {
+  BinaryImage Image = makeMetadataImage(BinaryFormat::ELF);
+  Image.KnownCodeRanges = {{0x500, 0x600}, {0x510, 0x520}, {0x520, 0x530},
+                           {0x5f0, 0x610}, {0x600, 0x608}, {0x610, 0x620},
+                           {0x620, 0x620}, {0x620, 0x640}, {0x650, 0x660},
+                           {0x650, 0x690}, {0x660, 0x670}, {0x690, 0x698}};
+  const ExecutableCodeOwnerIndex Index(Image);
+  expectSame(Image, Index);
+  for (const va_t Addr : {0x500, 0x610, 0x650, 0x690})
+    EXPECT_TRUE(Image.startsKnownCodeRange(Addr, &Index)) << Addr;
+  for (const va_t Addr :
+       {0x4ff, 0x501, 0x510, 0x520, 0x5f0, 0x600, 0x620, 0x660, 0x698})
+    EXPECT_FALSE(Image.startsKnownCodeRange(Addr, &Index)) << Addr;
+}
 
 TEST(ExecutableCodeOwnerIndex, COFFCodeContentsDoNotRequireExecutePermission) {
   for (BinaryFormat Format :

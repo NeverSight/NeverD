@@ -45,6 +45,12 @@ Aprire un binario o un progetto con **File → Apri**, oppure trascinare un file
 
 Trascina un file [Lua](lua-recovery.md), [Java](jvm-recovery.md) o [Python](python-recovery.md) nell’avvio rapido o nell’ambiente di lavoro. Per i JAR e i pacchetti Python scegli un elemento sopra il disassemblato. Seleziona una funzione a sinistra: **Bytecode** mostra le istruzioni originali della macchina virtuale e **Pseudocodice** il sorgente ricostruito. Se le righe sono associate, la selezione in una vista porta alla riga corrispondente nell’altra. I file sorgente vengono mostrati senza generare bytecode. Alla chiusura del documento viene ripristinata la disposizione precedente.
 
+Trascina moduli WebAssembly e assembly .NET CLI nella finestra principale. Seleziona la funzione o il metodo a sinistra: al centro trovi le istruzioni originali, a destra il codice C recuperato (non C#) o la diagnostica. Le DLL native si aprono ancora come immagini native.
+
+Per i file Web locali UTF-8 (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx`, `.tsx`), al centro trovi il testo originale e a destra il frammento selezionato. Il lettore offline può isolare le funzioni JavaScript di primo livello e gli script incorporati nell’HTML. Senza un risultato attendibile resta leggibile l’intero file. Non esegue pagine né scarica script. Rimuovi l’etichetta nella chat per omettere la selezione. Premi il numero della citazione per l’anteprima, poi aprila nell’area di lavoro per raggiungere la riga senza perdere la bozza.
+
+Se la sintassi di un file `.js` non è valida per uno script classico, il lettore prova la sintassi dei moduli ES. A destra appare la prima sezione disponibile con i numeri di riga originali. Seleziona il nome del file per leggerlo per intero.
+
 In **Avvio rapido**, l’icona indica il formato del file. Tranne che per i progetti, il formato viene riconosciuto dall’intestazione. Se è sconosciuto, compare `BIN`. Nel menu **File** e nella finestra di selezione dei file, le icone si basano solo sull’estensione.
 
 Fare clic con il pulsante destro su un file recente e scegliere **Cancella cronologia**. Dopo la conferma vengono rimossi solo i percorsi e le date di apertura, non i file.

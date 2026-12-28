@@ -32,9 +32,6 @@ public:
   /// every block that leads to Head gives a value.
   std::optional<Value> atHead(Value V, uint32_t Latch, uint32_t Head) {
     Budget = fast::limits::kMaxLoopTestNodes;
-    // What the head starts with is named in this search's values only:
-    // nothing of the head's own is looked through for it.
-    Gathered.push_back(Head);
     const llvm::ArrayRef<CellValue> Outs = Body.outs(Body.Blocks[Latch]);
     return retell(
         V, Latch,
@@ -77,41 +74,11 @@ public:
         [](Value) { return NoValue; });
   }
 
-  /// Starts on another loop: what was met of the last one says nothing of
-  /// it, and a search through all of a large function's would be long.
-  void forget() {
-    Entries.clear();
-    Gathered.clear();
-  }
-
   /// What the register \p Cell of \p Size bytes holds where \p Block
-  /// starts: the value the block's own values name it by, where its test,
-  /// what it returns or what it leaves in a register reads it, so that it
-  /// is one value however it is come by; else one of this search's own.
-  /// Asking the graph would index every first read of the function.
+  /// starts: the value the block's own values name it by, where they read
+  /// it, so that it is one value however it is come by.
   Value entryOf(uint32_t Cell, uint32_t Block, unsigned Size) {
-    const auto Met = [&] {
-      const auto *At = llvm::find_if(Entries, [&](Value V) {
-        const ValueNode &N = Values.node(V);
-        return N.A == Cell && N.B == Block && N.Size == Size;
-      });
-      return At == Entries.end() ? NoValue : *At;
-    };
-    Value V = Met();
-    if (V == NoValue && !llvm::is_contained(Gathered, Block)) {
-      Gathered.push_back(Block);
-      const BlockBody &B = Body.Blocks[Block];
-      for (const CellValue &Out : Body.outs(B))
-        gather(Out.V);
-      if (const llvm::ArrayRef<Statement> Of = Body.statements(B); !Of.empty())
-        Flow.forEachUse(
-            Body, Of.back(), [&](Value Read) { gather(Read); },
-            /*Written=*/true);
-      V = Met();
-    }
-    if (V == NoValue)
-      Entries.push_back(V = Values.entryApart(Cell, Block, Size));
-    return V;
+    return Values.entry(Cell, Block, Size);
   }
 
   /// Whether the truth values \p A and \p B are one: the same value, or
@@ -149,38 +116,6 @@ private:
   const FunctionFlow &Flow;
   ValueGraph &Values;
   unsigned Budget = 0;
-  /// The registers met as blocks start with them, and the blocks whose
-  /// values were looked through for theirs.
-  llvm::SmallVector<Value, 16> Entries;
-  llvm::SmallVector<uint32_t, 8> Gathered;
-
-  /// Keeps the registers \p Root reads as a block starts with them.
-  void gather(Value Root) {
-    llvm::SmallVector<Value, 8> Work{Root};
-    for (unsigned Seen = 0;
-         !Work.empty() && Seen < fast::limits::kMaxLoopTestNodes; ++Seen) {
-      const Value V = Work.pop_back_val();
-      const ValueNode &N = Values.node(V);
-      switch (N.Kind) {
-      case ValueKind::Entry:
-        if (!llvm::is_contained(Entries, V))
-          Entries.push_back(V);
-        break;
-      case ValueKind::Load:
-        Work.push_back(N.A);
-        break;
-      case ValueKind::Operation:
-        Work.push_back(N.A);
-        if (N.B != NoValue)
-          Work.push_back(N.B);
-        if (N.C != NoValue)
-          Work.push_back(N.C);
-        break;
-      default:
-        break;
-      }
-    }
-  }
 
   /// Whether \p Opcode computes a whole number or a truth value from whole
   /// numbers and truth values, and cannot fail.
@@ -402,7 +337,6 @@ void fast::findLoopTests(const FunctionGraph &Graph, const FunctionBody &Body,
         G.Taken == NoBlock || G.Next == NoBlock || G.Taken == G.Next ||
         G.CaseCount != 0)
       continue;
-    Again.forget();
     const bool Fails = G.Next == Head;
     if ((Fails ? G.Next : G.Taken) != Head ||
         Structure.inLoop(Fails ? G.Taken : G.Next, Head))

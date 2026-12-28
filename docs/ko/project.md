@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
 
 <div align="center">
 
@@ -66,7 +66,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 |------|------|--------|
 | **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. PlayStation 2 R5900 파일(EABI, n32 및 o32)은 정수 코어, Emotion Engine의 곱셈, 128비트 로드와 스토어를 디컴파일합니다. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, ESP 앱 이미지 | 실험적. ELF는 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. 링크된 RV32 및 RV64 EFI 이미지는 정수 ABI와 M, A, C, Zicsr 확장을 사용합니다. ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2 앱 이미지는 정수 ABI의 RV32IMC 또는 RV32IMAC로 로드됩니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF, Wii U 모듈 | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. Wii U 프로그램과 라이브러리(RPX, RPL)는 PPC32로 로드합니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 실험적. SPARC32(V8, V8+)와 SPARC64(V9), 빅 엔디언: 지연 슬롯, 레지스터 윈도우, PLT 임포트, GCC 위치 독립 코드를 다루는 정수 하위 집합입니다. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP 앱 이미지 | 실험적. 윈도우 ABI와 CALL0 ABI의 리틀 엔디언 ESP32·ESP8266 코드와 ESP32, ESP32-S2, ESP32-S3 앱 이미지: 레지스터 윈도우, 리터럴 풀, 제로 오버헤드 루프, 단정밀도 부동소수점, 원자적 연산, 프로세서 고유 레지스터를 다룹니다. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 실험적. avr-gcc와 Clang이 링크한 avr2~avr6 코어용 8비트 AVR 마이크로컨트롤러 실행 파일: 레지스터 쌍의 16비트 연산, 스택 프레임, 플래그, 스킵 명령, 프로그램 메모리. | [AVR](../avr.md) |
@@ -154,6 +154,8 @@ Windows PowerShell에서 독립 CLI를 설치하거나 업데이트합니다.
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
 
+Windows CLI 및 데스크톱 버전의 ZIP 파일에는 최상위에 `bin/`이 있습니다. 수동으로 설치할 때는 NeverD 전용 빈 폴더에 ZIP 전체를 압축 해제하세요. 업데이트 시 해당 폴더 전체가 교체됩니다.
+
 기본 채널은 nightly입니다. `NEVERD_CHANNEL=stable` 또는 `NEVERD_VERSION=v3389.0.1`로 채널이나 게시된 태그를 고정할 수 있습니다. 설치 후 `neverd update`가 이 설치에 맞는 CLI 아카이브를 받습니다.
 
 macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `neverd` 실행을 막으면 `xattr -dr com.apple.quarantine ~/.neverd`로 격리 속성을 지우거나 압축을 푼 디렉터리 경로를 사용하십시오. `xattr`가 있으면 `install.sh`도 macOS에서 같은 `xattr` 명령을 실행합니다.
@@ -172,7 +174,7 @@ macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `n
 
 **요구 사항:** CMake ≥ 3.20 · Ninja · C++20 컴파일러 · Git 서브모듈(LLVM 포크와 Capstone 포함)
 
-처음 구성할 때 LLVM 포크를 로컬에서 빌드하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다. LLVM 빌드를 건너뛰려면 [사전 빌드된 LLVM 패키지](prebuilt-llvm.md)를 `-DNEVERD_LLVM_PREBUILT=ON`과 함께 사용하세요.
+NeverD를 처음 빌드할 때 LLVM 포크도 소스에서 함께 컴파일하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다.
 
 | 산출물 | 설명 |
 |--------|------|
@@ -194,7 +196,6 @@ cmake --build build --target check-neverd
 
 | CMake 옵션 | 기본값 | 설명 |
 |------------|--------|------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | LLVM 포크를 빌드하는 대신 사전 빌드된 LLVM 패키지를 사용 |
 | `NEVERD_BUILD_SHARED` | `ON` | `libneverd` 빌드 |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | CPython 3.10+ 플러그인 지원 내장 |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | 예제 플러그인 빌드 |

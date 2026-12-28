@@ -33,6 +33,7 @@
 #include "neverd/loader/Loader.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/PointerRelocation.h"
+#include "neverd/support/AppleCompression.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/Parallel.h"
@@ -1246,12 +1247,12 @@ int64_t originLocalOffset(unsigned Unit) {
 /// DW_AT_specification of its declaration.  Only the declarations hold types.
 /// Of several \p Units, unit I holds the copy entered at 0x1000 + 16 * I,
 /// whose local originLocalName(I) lies at originLocalOffset(I).  Each unit
-/// ends with \p Padding empty bytes.
-std::vector<uint8_t>
-makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
-                          unsigned RegisterLocal = 0,
-                          unsigned ParameterType = 0, uint8_t PointerBytes = 8,
-                          unsigned Units = 1, size_t Padding = 0) {
+/// ends with \p Padding empty bytes and, with \p TypeUnits, is followed by one
+/// that DWARF 5 describes a type in.
+std::vector<uint8_t> makeELFDWARFOriginFixture(
+    std::optional<bool> ConflictingGlobals = {}, unsigned RegisterLocal = 0,
+    unsigned ParameterType = 0, uint8_t PointerBytes = 8, unsigned Units = 1,
+    size_t Padding = 0, bool TypeUnits = false) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev;
   const auto declare =
@@ -1303,6 +1304,7 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
       {{DW_AT_specification, DW_FORM_ref4}, {DW_AT_location, DW_FORM_exprloc}});
   declare(13, DW_TAG_lexical_block, true,
           {{DW_AT_low_pc, DW_FORM_addr}, {DW_AT_high_pc, DW_FORM_data4}});
+  declare(14, DW_TAG_type_unit, false, {});
   appendULEB(Abbrev, 0);
 
   std::vector<uint8_t> Info;
@@ -1422,6 +1424,18 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
       Info[LocalOffsetAt] = static_cast<uint8_t>(originLocalOffset(I)) & 0x7f;
     }
     All.insert(All.end(), Info.begin(), Info.end());
+    if (!TypeUnits)
+      continue;
+    // The header, whose type offset names the unit's only DIE after it.
+    constexpr uint32_t HeaderBytes = 24;
+    appendU32LE(All, HeaderBytes + 1 - 4);
+    appendU16LE(All, 5);
+    All.push_back(DW_UT_type);
+    All.push_back(8);
+    appendU32LE(All, 0);
+    appendU64LE(All, I + 1);
+    appendU32LE(All, HeaderBytes);
+    appendULEB(All, 14);
   }
   return makeELFWithDWARF(Abbrev, All);
 }
@@ -3694,6 +3708,267 @@ TEST(DWARFParallelLoad, DuplicateDIEsAcrossWorkersCannotAuthenticateAType) {
   }
 }
 
+// The units of a large file are read through one reader after another, and the
+// type units that DWARF 5 keeps among them are none of its compile units.
+TEST(DWARFParallelLoad, ReadersInTurnReadEveryUnitOnce) {
+  constexpr unsigned Units = 48;
+  const unsigned Saved = workerThreadOverride().load();
+  llvm::scope_exit Restore([&] { setWorkerThreadCount(Saved); });
+  // A reader is through with its share after a few units, or after one.
+  for (const auto &[TypeUnits, Padding] :
+       {std::pair{false, limits::debug::kDWARFLoadWindowBytes / 4},
+        std::pair{true, limits::debug::kDWARFLoadWindowBytes / 4},
+        std::pair{false, limits::debug::kDWARFLoadBatchBytes / 4},
+        std::pair{true, limits::debug::kDWARFLoadBatchBytes / 4}}) {
+    SCOPED_TRACE(TypeUnits);
+    SCOPED_TRACE(Padding);
+    ScratchDir Dir;
+    const auto Bytes =
+        makeELFDWARFOriginFixture({}, 0, 0, 8, Units, Padding, TypeUnits);
+    const auto Path = Dir.writeBytes("large.elf", Bytes);
+    for (const unsigned Workers : {1u, 4u}) {
+      SCOPED_TRACE(Workers);
+      setWorkerThreadCount(Workers);
+      const auto Context = DWARFDebugContext::load(
+          Path, BinaryFormat::ELF, DWARFLoadTrust::InImage, Bytes);
+      ASSERT_TRUE(Context && Context->hasInfo());
+      const auto Functions = Context->allFunctions();
+      ASSERT_EQ(Functions.size(), Units);
+      EXPECT_EQ(Context->allDataObjects().size(), Units);
+      for (unsigned I = 0; I < Units; ++I) {
+        EXPECT_EQ(Functions[I].Addr, 0x1000u + 16 * I);
+        EXPECT_EQ(Functions[I].Params.size(), 1u);
+        const auto Local =
+            Context->resolveVariable(Functions[I].Addr, originLocalOffset(I));
+        EXPECT_TRUE(Local && Local->Name == originLocalName(I));
+      }
+    }
+  }
+}
+
+/// An object of \p Units units, each with the function entered at
+/// 0x1000 + 16 * I, which returns the `long` the unit describes.  Unit
+/// \p Naming describes none: \p Reference finds its result's type in the first
+/// unit, or by the signature of the type unit that then follows them all.
+/// Each unit ends with \p Padding empty bytes.
+std::vector<uint8_t> makeELFDWARFNamingFixture(unsigned Units, unsigned Naming,
+                                               llvm::dwarf::Form Reference,
+                                               size_t Padding) {
+  using namespace llvm::dwarf;
+  constexpr uint64_t Signature = 0x1122334455667788;
+  std::vector<uint8_t> Abbrev, Info;
+  // The entries of the units, with the form of a result's type in each table.
+  const auto declare = [&](Form Type) {
+    const auto Table = static_cast<uint32_t>(Abbrev.size());
+    for (const auto &[Code, TheTag] :
+         {std::pair{1, DW_TAG_compile_unit}, std::pair{2, DW_TAG_type_unit}}) {
+      appendULEB(Abbrev, Code);
+      appendULEB(Abbrev, TheTag);
+      Abbrev.insert(Abbrev.end(), {DW_CHILDREN_yes, 0, 0});
+    }
+    appendULEB(Abbrev, 3);
+    appendULEB(Abbrev, DW_TAG_base_type);
+    Abbrev.push_back(DW_CHILDREN_no);
+    appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+    appendAttributeSpec(Abbrev, DW_AT_byte_size, DW_FORM_data1);
+    appendAttributeSpec(Abbrev, DW_AT_encoding, DW_FORM_data1);
+    Abbrev.insert(Abbrev.end(), {0, 0});
+    appendULEB(Abbrev, 4);
+    appendULEB(Abbrev, DW_TAG_subprogram);
+    Abbrev.push_back(DW_CHILDREN_no);
+    appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+    appendAttributeSpec(Abbrev, DW_AT_low_pc, DW_FORM_addr);
+    appendAttributeSpec(Abbrev, DW_AT_high_pc, DW_FORM_data4);
+    appendAttributeSpec(Abbrev, DW_AT_type, Type);
+    Abbrev.insert(Abbrev.end(), {0, 0, 0});
+    return Table;
+  };
+  const uint32_t Own = declare(DW_FORM_ref4), Others = declare(Reference);
+  uint32_t Begin = 0;
+  const auto open = [&](uint8_t Kind, uint32_t Table) {
+    Begin = static_cast<uint32_t>(Info.size());
+    appendU32LE(Info, 0);
+    appendU16LE(Info, 5);
+    Info.insert(Info.end(), {Kind, 8});
+    appendU32LE(Info, Table);
+  };
+  const auto close = [&] {
+    Info.push_back(0);
+    Info.insert(Info.end(), Padding, 0);
+    patchU32LE(Info, Begin, static_cast<uint32_t>(Info.size() - Begin - 4));
+  };
+  const auto describeLong = [&] {
+    const auto At = static_cast<uint32_t>(Info.size());
+    appendULEB(Info, 3);
+    Info.insert(Info.end(), {'l', 'o', 'n', 'g', 0, 8, DW_ATE_signed});
+    return At;
+  };
+  uint32_t FirstLong = 0;
+  for (unsigned I = 0; I < Units; ++I) {
+    const bool Names = I == Naming;
+    open(DW_UT_compile, Names ? Others : Own);
+    appendULEB(Info, 1);
+    const uint32_t Long = Names ? FirstLong : describeLong();
+    if (I == 0)
+      FirstLong = Long;
+    appendULEB(Info, 4);
+    Info.insert(Info.end(), {'f', 0});
+    appendU64LE(Info, 0x1000 + 16 * I);
+    appendU32LE(Info, 16);
+    if (Names && Reference == DW_FORM_ref_sig8)
+      appendU64LE(Info, Signature);
+    else
+      appendU32LE(Info, Names ? Long : Long - Begin);
+    close();
+  }
+  if (Reference == DW_FORM_ref_sig8) {
+    open(DW_UT_type, Own);
+    appendU64LE(Info, Signature);
+    const size_t TypeAt = Info.size();
+    appendU32LE(Info, 0);
+    appendULEB(Info, 2);
+    patchU32LE(Info, TypeAt, describeLong() - Begin);
+    close();
+  }
+  return makeELFWithDWARF(Abbrev, Info);
+}
+
+// What a unit is described by may be an entry of another unit, which is not
+// among those read beside it.
+TEST(DWARFParallelLoad, AUnitFindsTheEntriesOfOthersThatItNames) {
+  constexpr unsigned Units = 12, Naming = 7;
+  const unsigned Saved = workerThreadOverride().load();
+  llvm::scope_exit Restore([&] { setWorkerThreadCount(Saved); });
+  for (const auto Reference :
+       {llvm::dwarf::DW_FORM_ref_addr, llvm::dwarf::DW_FORM_ref_sig8}) {
+    SCOPED_TRACE(llvm::dwarf::FormEncodingString(Reference).str());
+    ScratchDir Dir;
+    const auto Bytes = makeELFDWARFNamingFixture(
+        Units, Naming, Reference, limits::debug::kDWARFLoadWindowBytes / 2);
+    const auto Path = Dir.writeBytes("naming.elf", Bytes);
+    for (const unsigned Workers : {1u, 4u}) {
+      SCOPED_TRACE(Workers);
+      setWorkerThreadCount(Workers);
+      const auto Context = DWARFDebugContext::load(
+          Path, BinaryFormat::ELF, DWARFLoadTrust::InImage, Bytes);
+      ASSERT_TRUE(Context && Context->hasInfo());
+      const auto Functions = Context->allFunctions();
+      ASSERT_EQ(Functions.size(), Units);
+      for (unsigned I = 0; I < Units; ++I) {
+        SCOPED_TRACE(I);
+        EXPECT_EQ(Functions[I].Addr, 0x1000u + 16 * I);
+        ASSERT_TRUE(Functions[I].ReturnType);
+        EXPECT_EQ(Functions[I].ReturnType->Kind, NdTypeKind::Int);
+        EXPECT_EQ(Functions[I].ReturnType->Size, 8u);
+      }
+    }
+  }
+}
+
+/// The unit GNU as makes of a source file with the one routine `f2d`, of eight
+/// bytes from the label \p Label.  Its type is the one that DW_AT_type
+/// \p Reference finds in the unit, else the unit's unspecified type, which
+/// \p TypeName names if it is not empty.
+std::pair<std::vector<uint8_t>, std::vector<uint8_t>>
+makeAssemblyUnit(uint32_t Label, llvm::StringRef TypeName = {},
+                 std::optional<uint32_t> Reference = std::nullopt) {
+  using namespace llvm::dwarf;
+  std::vector<uint8_t> Abbrev, Info;
+  appendULEB(Abbrev, 1);
+  appendULEB(Abbrev, DW_TAG_compile_unit);
+  Abbrev.push_back(DW_CHILDREN_yes);
+  Abbrev.insert(Abbrev.end(), {0, 0});
+  appendULEB(Abbrev, 2);
+  appendULEB(Abbrev, DW_TAG_subprogram);
+  Abbrev.push_back(DW_CHILDREN_no);
+  appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+  appendAttributeSpec(Abbrev, DW_AT_type, DW_FORM_ref4);
+  appendAttributeSpec(Abbrev, DW_AT_low_pc, DW_FORM_addr);
+  appendAttributeSpec(Abbrev, DW_AT_high_pc, DW_FORM_data4);
+  Abbrev.insert(Abbrev.end(), {0, 0});
+  appendULEB(Abbrev, 3);
+  appendULEB(Abbrev, DW_TAG_unspecified_type);
+  Abbrev.push_back(DW_CHILDREN_no);
+  if (!TypeName.empty())
+    appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+  Abbrev.insert(Abbrev.end(), {0, 0, 0});
+  appendU32LE(Info, 0);
+  appendU16LE(Info, 4);
+  appendU32LE(Info, 0);
+  Info.push_back(4);
+  appendULEB(Info, 1);
+  appendULEB(Info, 2);
+  Info.insert(Info.end(), {'f', '2', 'd', 0});
+  const size_t TypeAt = Info.size();
+  appendU32LE(Info, 0);
+  appendU32LE(Info, Label);
+  appendU32LE(Info, 8);
+  patchU32LE(Info, TypeAt,
+             Reference.value_or(static_cast<uint32_t>(Info.size())));
+  appendULEB(Info, 3);
+  if (!TypeName.empty()) {
+    Info.insert(Info.end(), TypeName.begin(), TypeName.end());
+    Info.push_back(0);
+  }
+  Info.push_back(0);
+  patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
+  return {std::move(Abbrev), std::move(Info)};
+}
+
+// GNU as gives a Thumb routine's label for its DW_AT_low_pc, bit 0 set.  The
+// code is at the even address, where the symbol table and the calls have it.
+TEST(DWARFLoad, AThumbRoutineStartsAtItsEvenAddress) {
+  const auto [Abbrev, Info] = makeAssemblyUnit(0x1001);
+  // On a machine whose labels tell nothing the address is what it says.
+  for (const auto &[Machine, Entry] :
+       {std::pair{uint16_t(llvm::ELF::EM_ARM), va_t(0x1000)},
+        std::pair{uint16_t(llvm::ELF::EM_386), va_t(0x1001)}}) {
+    SCOPED_TRACE(Machine);
+    ScratchDir Dir;
+    const auto Bytes =
+        makeELFWithDWARFFor<llvm::object::ELF32LE>(Abbrev, Info, Machine);
+    const auto Context = DWARFDebugContext::load(
+        Dir.writeBytes("routine.elf", Bytes), BinaryFormat::ELF,
+        DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context && Context->hasInfo());
+    const auto Functions = Context->allFunctions();
+    ASSERT_EQ(Functions.size(), 1u);
+    EXPECT_EQ(Functions[0].Name, "f2d");
+    EXPECT_EQ(Functions[0].Addr, Entry);
+    EXPECT_EQ(Functions[0].Size, 8u);
+    EXPECT_TRUE(Context->resolveFunction(Entry + 6));
+  }
+}
+
+// GNU as gives its routines a type without a name, which states nothing: the
+// return stays open to what else declares the routine's name.  A type with a
+// name and a reference that leads nowhere are the unit's own word.
+TEST(DWARFLoad, AnAssemblersRoutineStatesNoReturn) {
+  struct Case {
+    llvm::StringRef TypeName;
+    std::optional<uint32_t> Reference;
+    bool Stated;
+  };
+  for (const Case &C : {Case{"", std::nullopt, false},
+                        Case{"decltype(nullptr)", std::nullopt, true},
+                        Case{"", 0x7fffffffu, true}}) {
+    SCOPED_TRACE(C.TypeName.str());
+    const auto [Abbrev, Info] =
+        makeAssemblyUnit(0x1000, C.TypeName, C.Reference);
+    ScratchDir Dir;
+    const auto Bytes = makeELFWithDWARFFor<llvm::object::ELF32LE>(
+        Abbrev, Info, uint16_t(llvm::ELF::EM_ARM));
+    const auto Context = DWARFDebugContext::load(
+        Dir.writeBytes("routine.elf", Bytes), BinaryFormat::ELF,
+        DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context && Context->hasInfo());
+    const auto Functions = Context->allFunctions();
+    ASSERT_EQ(Functions.size(), 1u);
+    EXPECT_EQ(Functions[0].ReturnType != nullptr, C.Stated);
+    EXPECT_TRUE(Functions[0].Params.empty());
+  }
+}
+
 /// A function a compiler made of
 /// `int show(int item, int unused, int text, int mode)`.
 struct ShowCopy {
@@ -3707,12 +3982,13 @@ struct ShowCopy {
 /// An image of \p Copies, each in a unit of its own that holds the declared
 /// function too, as its abstract instance with \p DeclaredConvention.  Copy I
 /// is entered at 0x1000 + 16 * I, or in \p Relocatable objects at the start
-/// of the section `.text.I`, and is I + 1 bytes long.  Each unit ends with
-/// \p Padding empty bytes.
+/// of the section `.text.I`, and is I + 1 bytes long.  Each unit is in
+/// \p Language and ends with \p Padding empty bytes.
 std::vector<uint8_t> makeELFDWARFCopiesFixture(
     const std::vector<ShowCopy> &Copies,
     uint8_t DeclaredConvention = llvm::dwarf::DW_CC_normal,
-    bool Relocatable = false, size_t Padding = 0) {
+    bool Relocatable = false, size_t Padding = 0,
+    uint16_t Language = llvm::dwarf::DW_LANG_C99) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev, Info;
   const auto declare =
@@ -3764,7 +4040,7 @@ std::vector<uint8_t> makeELFDWARFCopiesFixture(
     appendU32LE(Info, 0);
     Info.push_back(8);
     appendULEB(Info, 1);
-    appendU16LE(Info, DW_LANG_C99);
+    appendU16LE(Info, Language);
     const uint32_t Int = here();
     appendULEB(Info, 2);
     name("int");
@@ -3929,6 +4205,22 @@ TEST(DWARFChangedCopies, AConventionOfItsOwnSaysSo) {
     ASSERT_EQ(Functions.size(), 2u);
     EXPECT_EQ(Functions[0].takesParamsInOrder(), Declared == DW_CC_normal);
     EXPECT_FALSE(Functions[1].takesParamsInOrder());
+  }
+}
+
+// A language this LLVM has no name for says nothing about conventions, and
+// what the DIEs say of the functions is read all the same.
+TEST(DWARFChangedCopies, AnUnknownLanguageHasNoKnownConvention) {
+  for (const uint16_t Language :
+       {uint16_t(llvm::dwarf::DW_LANG_C99), uint16_t(0x7ffe)}) {
+    SCOPED_TRACE(Language);
+    const auto Functions = loadCopies(makeELFDWARFCopiesFixture(
+        {{}}, llvm::dwarf::DW_CC_normal, false, 0, Language));
+    ASSERT_EQ(Functions.size(), 1u);
+    EXPECT_EQ(Functions[0].PlatformConvention,
+              Language == llvm::dwarf::DW_LANG_C99);
+    EXPECT_EQ(Functions[0].Name, "show");
+    EXPECT_EQ(Functions[0].Params.size(), 4u);
   }
 }
 
@@ -4545,7 +4837,7 @@ TEST(LoadDebugInfoTest, CompressedDWARFSectionsReadExpanded) {
       fixtureBytes(companionFixture("companion-zlib.debug"));
   const auto Expanded = expandCompressedSections(llvm::toStringRef(Compressed));
   ASSERT_TRUE(Expanded);
-  EXPECT_GT(Expanded->size(), Compressed.size());
+  EXPECT_GT(Expanded->bytes().size(), Compressed.size());
   const std::vector<uint8_t> Plain =
       fixtureBytes(companionFixture("companion.so.debug"));
   EXPECT_FALSE(expandCompressedSections(llvm::toStringRef(Plain)));
@@ -4564,6 +4856,217 @@ TEST(LoadDebugInfoTest, CompressedDWARFSectionsReadExpanded) {
       std::any_of(Functions.begin(), Functions.end(), [](const FunctionSym &F) {
         return F.Name == "also_named_by_dwarf";
       }));
+}
+
+/// The ELF file \p File with its section \p Name compressed as zlib leaves
+/// bytes it cannot shorten, in one stored block.
+std::vector<uint8_t> withStoredSection(std::vector<uint8_t> File,
+                                       llvm::StringRef Name) {
+  using ELF = llvm::object::ELF64LE;
+  const auto Read = llvm::cantFail(
+      llvm::object::ELFFile<ELF>::create(llvm::toStringRef(File)));
+  const auto Sections = llvm::cantFail(Read.sections());
+  for (size_t Index = 0; Index < Sections.size(); ++Index) {
+    ELF::Shdr Header = Sections[Index];
+    if (llvm::cantFail(Read.getSectionName(Header)) != Name)
+      continue;
+    const std::vector<uint8_t> Plain =
+        llvm::cantFail(Read.getSectionContents(Header)).vec();
+    const size_t HeaderAt =
+        Read.getHeader().e_shoff + Index * sizeof(ELF::Shdr);
+    File.resize(llvm::alignTo(File.size(), alignof(uint64_t)));
+    ELF::Chdr Compression{};
+    Compression.ch_type = llvm::ELF::ELFCOMPRESS_ZLIB;
+    Compression.ch_size = Plain.size();
+    Compression.ch_addralign = 1;
+    Header.sh_offset = File.size();
+    Header.sh_flags = Header.sh_flags | llvm::ELF::SHF_COMPRESSED;
+    const auto *At = reinterpret_cast<const uint8_t *>(&Compression);
+    File.insert(File.end(), At, At + sizeof(Compression));
+    File.insert(File.end(), {0x78, 0x01, 0x01});
+    appendU16LE(File, static_cast<uint16_t>(Plain.size()));
+    appendU16LE(File, static_cast<uint16_t>(~Plain.size()));
+    File.insert(File.end(), Plain.begin(), Plain.end());
+    const uint32_t Sum = compression::adler32(Plain);
+    for (const int Shift : {24, 16, 8, 0})
+      File.push_back(static_cast<uint8_t>(Sum >> Shift));
+    Header.sh_size = File.size() - Header.sh_offset;
+    std::memcpy(File.data() + HeaderAt, &Header, sizeof(Header));
+    return File;
+  }
+  ADD_FAILURE() << "no section " << Name.str();
+  return File;
+}
+
+// Loading reads no line table, so a compressed one stays so until a source
+// line is asked for.  One that is broken costs the lines and nothing else.
+TEST(LoadDebugInfoTest, CompressedLineTablesAreExpandedWhenALineIsRead) {
+  const std::vector<uint8_t> Plain =
+      fixtureBytes(companionFixture("companion.so.debug"));
+  const std::vector<uint8_t> Stored = withStoredSection(Plain, ".debug_line");
+  std::vector<uint8_t> Broken = Stored;
+  Broken.back() ^= 1;
+  ScratchDir Dir;
+  const auto read = [&](llvm::StringRef Name,
+                        const std::vector<uint8_t> &Bytes) {
+    return DWARFDebugContext::load(Dir.writeBytes(Name.str(), Bytes),
+                                   BinaryFormat::ELF, DWARFLoadTrust::InImage,
+                                   Bytes);
+  };
+  const auto FromPlain = read("plain.debug", Plain);
+  const auto FromStored = read("stored.debug", Stored);
+  const auto FromBroken = read("broken.debug", Broken);
+  const auto Functions = FromPlain->allFunctions();
+  ASSERT_FALSE(Functions.empty());
+  EXPECT_EQ(FromStored->allFunctions().size(), Functions.size());
+  EXPECT_EQ(FromBroken->allFunctions().size(), Functions.size());
+  for (const FunctionSym &Function : Functions) {
+    const auto Line = FromPlain->sourceLocation(Function.Addr);
+    ASSERT_TRUE(Line);
+    const auto Same = FromStored->sourceLocation(Function.Addr);
+    ASSERT_TRUE(Same);
+    EXPECT_EQ(Same->File, Line->File);
+    EXPECT_EQ(Same->Line, Line->Line);
+    EXPECT_FALSE(FromBroken->sourceLocation(Function.Addr));
+  }
+}
+
+/// An object of the function `f` at [0x1000, 0x1010), whose local `count` a
+/// list of locations puts 24 bytes below the caller's frame: one of DWARF 4's
+/// .debug_loc, or of the .debug_loclists that \p Version 5 has.
+std::vector<uint8_t> makeELFDWARFLocationsFixture(unsigned Version) {
+  using namespace llvm::dwarf;
+  std::vector<uint8_t> Abbrev, Info, Lists;
+  appendULEB(Abbrev, 1);
+  appendULEB(Abbrev, DW_TAG_compile_unit);
+  Abbrev.push_back(DW_CHILDREN_yes);
+  appendAttributeSpec(Abbrev, DW_AT_low_pc, DW_FORM_addr);
+  if (Version == 5)
+    appendAttributeSpec(Abbrev, DW_AT_loclists_base, DW_FORM_sec_offset);
+  Abbrev.insert(Abbrev.end(), {0, 0});
+  appendULEB(Abbrev, 2);
+  appendULEB(Abbrev, DW_TAG_subprogram);
+  Abbrev.push_back(DW_CHILDREN_yes);
+  appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+  appendAttributeSpec(Abbrev, DW_AT_low_pc, DW_FORM_addr);
+  appendAttributeSpec(Abbrev, DW_AT_high_pc, DW_FORM_data4);
+  appendAttributeSpec(Abbrev, DW_AT_frame_base, DW_FORM_exprloc);
+  Abbrev.insert(Abbrev.end(), {0, 0});
+  appendULEB(Abbrev, 3);
+  appendULEB(Abbrev, DW_TAG_variable);
+  Abbrev.push_back(DW_CHILDREN_no);
+  appendAttributeSpec(Abbrev, DW_AT_name, DW_FORM_string);
+  appendAttributeSpec(Abbrev, DW_AT_type, DW_FORM_ref4);
+  appendAttributeSpec(Abbrev, DW_AT_location,
+                      Version == 5 ? DW_FORM_loclistx : DW_FORM_sec_offset);
+  Abbrev.insert(Abbrev.end(), {0, 0});
+  appendULEB(Abbrev, 4);
+  appendULEB(Abbrev, DW_TAG_base_type);
+  Abbrev.push_back(DW_CHILDREN_no);
+  appendAttributeSpec(Abbrev, DW_AT_byte_size, DW_FORM_data1);
+  appendAttributeSpec(Abbrev, DW_AT_encoding, DW_FORM_data1);
+  Abbrev.insert(Abbrev.end(), {0, 0, 0});
+
+  constexpr uint8_t Below[] = {DW_OP_fbreg, 0x68}; // SLEB128 -24
+  if (Version == 5) {
+    appendU32LE(Lists, 0);
+    appendU16LE(Lists, 5);
+    Lists.insert(Lists.end(), {8, 0});
+    appendU32LE(Lists, 1);
+    appendU32LE(Lists, 4); // the first list, after its own offset
+    Lists.push_back(DW_LLE_start_length);
+    appendU64LE(Lists, 0x1000);
+    Lists.insert(Lists.end(), {16, sizeof(Below)});
+    Lists.insert(Lists.end(), std::begin(Below), std::end(Below));
+    Lists.push_back(DW_LLE_end_of_list);
+    patchU32LE(Lists, 0, static_cast<uint32_t>(Lists.size() - 4));
+  } else {
+    appendU64LE(Lists, 0); // from the unit's own address
+    appendU64LE(Lists, 16);
+    appendU16LE(Lists, sizeof(Below));
+    Lists.insert(Lists.end(), std::begin(Below), std::end(Below));
+    Lists.insert(Lists.end(), 16, 0);
+  }
+
+  appendU32LE(Info, 0);
+  appendU16LE(Info, static_cast<uint16_t>(Version));
+  if (Version == 5)
+    Info.insert(Info.end(), {DW_UT_compile, 8});
+  appendU32LE(Info, 0);
+  if (Version != 5)
+    Info.push_back(8);
+  appendULEB(Info, 1);
+  appendU64LE(Info, 0x1000);
+  if (Version == 5)
+    appendU32LE(Info, 12); // the offsets follow the lists' header
+  const auto Long = static_cast<uint32_t>(Info.size());
+  appendULEB(Info, 4);
+  Info.insert(Info.end(), {8, DW_ATE_signed});
+  appendULEB(Info, 2);
+  Info.insert(Info.end(), {'f', 0});
+  appendU64LE(Info, 0x1000);
+  appendU32LE(Info, 16);
+  Info.insert(Info.end(), {1, DW_OP_call_frame_cfa});
+  appendULEB(Info, 3);
+  Info.insert(Info.end(), {'c', 'o', 'u', 'n', 't', 0});
+  appendU32LE(Info, Long);
+  if (Version == 5)
+    appendULEB(Info, 0);
+  else
+    appendU32LE(Info, 0);
+  Info.insert(Info.end(), {0, 0});
+  patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
+
+  const std::string YAML =
+      llvm::formatv(
+          "--- !ELF\nFileHeader: {{ Class: ELFCLASS64, Data: ELFDATA2LSB, "
+          "Type: ET_EXEC, Machine: EM_X86_64 }\nSections:\n"
+          "  - {{ Name: .text, Type: SHT_PROGBITS, Flags: [ SHF_ALLOC, "
+          "SHF_EXECINSTR ], Address: 0x1000, Size: 16 }\n"
+          "  - {{ Name: .debug_abbrev, Type: SHT_PROGBITS, Content: \"{0}\" }\n"
+          "  - {{ Name: .debug_info, Type: SHT_PROGBITS, Content: \"{1}\" }\n"
+          "  - {{ Name: {2}, Type: SHT_PROGBITS, Content: \"{3}\" }\n",
+          llvm::toHex(Abbrev), llvm::toHex(Info),
+          Version == 5 ? ".debug_loclists" : ".debug_loc", llvm::toHex(Lists))
+          .str();
+  llvm::SmallVector<char, 0> Storage;
+  std::string Diagnostic;
+  EXPECT_TRUE(llvm::yaml::yaml2ObjectFile(
+      Storage, YAML, [&](const llvm::Twine &T) { Diagnostic = T.str(); }))
+      << Diagnostic;
+  return {Storage.begin(), Storage.end()};
+}
+
+// Nor are lists of locations expanded before an attribute that refers to one
+// is read.  Broken ones cost the locations and nothing else.
+TEST(LoadDebugInfoTest, CompressedLocationListsAreExpandedWhenOneIsRead) {
+  for (const unsigned Version : {4u, 5u}) {
+    SCOPED_TRACE(Version);
+    const std::vector<uint8_t> Plain = makeELFDWARFLocationsFixture(Version);
+    const std::vector<uint8_t> Stored = withStoredSection(
+        Plain, Version == 5 ? ".debug_loclists" : ".debug_loc");
+    std::vector<uint8_t> Broken = Stored;
+    Broken.back() ^= 1;
+    ScratchDir Dir;
+    using File = std::tuple<const char *, const std::vector<uint8_t> *, bool>;
+    for (const auto &[Name, Bytes, Located] :
+         {File{"plain.debug", &Plain, true},
+          File{"stored.debug", &Stored, true},
+          File{"broken.debug", &Broken, false}}) {
+      SCOPED_TRACE(Name);
+      const auto Context = DWARFDebugContext::load(
+          Dir.writeBytes(Name, *Bytes), BinaryFormat::ELF,
+          DWARFLoadTrust::InImage, *Bytes);
+      ASSERT_TRUE(Context && Context->hasInfo());
+      const auto Functions = Context->allFunctions();
+      ASSERT_EQ(Functions.size(), 1u);
+      EXPECT_EQ(Functions[0].Name, "f");
+      const auto Local = Context->resolveVariableAt(0x1000, 0x1004, -24);
+      EXPECT_EQ(Local.Status, Located ? VariableExtentLookupStatus::Unique
+                                      : VariableExtentLookupStatus::NotFound);
+      EXPECT_EQ(Local.Variable.Name, Located ? "count" : "");
+    }
+  }
 }
 
 TEST(LoadDebugInfoTest, CompressedDWARFExpansionBoundsAlignmentPadding) {

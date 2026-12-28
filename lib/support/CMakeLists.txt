@@ -9,10 +9,13 @@ add_neverd_component_library(NeverDDigest
 )
 neverd_add_checksum()
 
-# Apple's compression formats, for the loaders and the object inspector.
+# Apple's compression formats, for the loaders and the object inspector, and
+# zlib streams of known size, for compressed debug sections.
 add_neverd_component_library(NeverDCompression
   AppleCompression.cpp
+  Inflate.cpp
   LLVM_COMPONENTS Support
+  LINK_LIBS neverd_text_acceleration
 )
 
 add_neverd_component_library(NeverDSupport

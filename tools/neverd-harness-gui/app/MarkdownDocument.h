@@ -30,6 +30,10 @@ public:
                           const QString &sourceLanguage = {});
   Q_INVOKABLE QString fileLanguage(const QString &name,
                                    const QString &source) const;
+  Q_INVOKABLE static QString documentLanguage(const QString &language,
+                                              const QString &dialect,
+                                              const QString &view,
+                                              int function);
   Q_INVOKABLE QVariantList languages() const;
   Q_INVOKABLE bool needsCharacterWrap(const QString &source) const;
   Q_INVOKABLE int sourceLineCount() const { return Document.blockCount(); }

@@ -29,6 +29,19 @@ inline constexpr uint64_t kDWARFLoaderMaxLayoutElements = uint64_t(1) << 32;
 /// Functions, per worker, whose locals stay read: the one a worker writes and
 /// one it looks at meanwhile.
 inline constexpr unsigned kDWARFRecentLocalsPerWorker = 2;
+/// Bytes of .debug_info in the units that are read through one LLVM reader
+/// while a file is loaded, where none names an entry of another unit: what the
+/// reader makes of them stays within a processor's own cache.
+inline constexpr uint64_t kDWARFLoadWindowBytes = 64 * 1024;
+/// Bytes of .debug_info a worker reads through one LLVM reader where units
+/// name entries of others, and the most readers it gets for all of them.
+inline constexpr uint64_t kDWARFLoadBatchBytes = 512 * 1024;
+inline constexpr unsigned kDWARFLoadBatches = 16;
+
+// lib/debug/CompressedSections.cpp
+/// Compressed bytes in all of a file's sections from which on several threads
+/// expand them: less is done before a second thread is at work.
+inline constexpr uint64_t kParallelExpansionBytes = 256 * 1024;
 
 // lib/debug/DWARFReaderPool.cpp
 /// Bytes of .debug_info in the units one reader keeps parsed, whose DIEs take

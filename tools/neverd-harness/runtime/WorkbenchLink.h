@@ -27,6 +27,12 @@ using Reply = std::function<void(QJsonObject)>;
 bool verifiedLocation(const QJsonObject &record, QString *uri = nullptr);
 /// A session-relative address, never a durable link or an edit grant.
 QJsonObject attachedLocation(const QJsonObject &record);
+/// A document position is scoped to the same live reader, not a desktop RVA.
+QJsonObject attachedDocument(const QJsonObject &record,
+                             const QJsonObject &page);
+
+/// Only local worker evidence, with a matching saved document page.
+QJsonObject desktopDocument(const QJsonObject &record);
 
 void find(QObject *owner, const AnalysisObject &object,
           const QString &operation, const QString &launcher, int timeoutSeconds,

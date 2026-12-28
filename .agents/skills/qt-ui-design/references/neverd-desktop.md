@@ -235,6 +235,14 @@ Build refinement through proportion, alignment, typography, and coherent states.
   not look like an empty or still-loading disassembly. Close the function
   list and check that both selectors remain reachable. Verify a mixed JAR,
   a renamed input and a return to the original native desktop.
+- Web source, Wasm and .NET CLI files use the same main panes, not another
+  viewer. Compare an inline script with its original lines and a managed
+  method with its actual instructions. Keep source language distinct from
+  the language of a recovered body. Don't fabricate a mapping for a brace.
+- Give paired copy and save glyphs the same quiet toolbar ink. Reserve a
+  success check for the button that just copied. Keep its width and its
+  neighbors fixed. Repeat the copy, wait for its tooltip and icon to reset,
+  and try the other pane by keyboard in all five themes.
 
 The workbench keeps IDA's layout, menus, and shortcuts with Visual Studio
 Code's Dark+ and Light+ colors. When asked for more refinement, the user wanted
@@ -2552,6 +2560,14 @@ the workbench.
   Agent's button follows the workbench's size, would meet a view already
   gone. That gap crashed the workbench when a file opened while its window
   was still taking its size.
+- In standalone Harness, dropping an object changes the visible selection
+  and its query together. A late format probe must not select the first file
+  again. Give each readable inventory row an explicit drill-down action;
+  a user should not need to transcribe a member or function number.
+- Don't hide compact chat or acknowledge navigation before a different
+  archive member has loaded and the exact cited row is visible. On failure
+  keep the preview, reading position and draft available. Try another
+  document with the same filename, then a return to the first document.
 - A citation in compact chat opens one read-only shelf above the composer.
   Mark only the clicked link. Keep the excerpt and the draft visible without
   resizing or moving a detached window. Test a second link, Esc, a saved

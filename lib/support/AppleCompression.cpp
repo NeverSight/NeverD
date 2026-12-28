@@ -20,6 +20,8 @@
 
 #include "neverd/support/AppleCompression.h"
 
+#include "neverd/support/ByteScan.h"
+
 #include "llvm/ADT/Twine.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
@@ -699,11 +701,33 @@ llvm::Expected<std::vector<uint8_t>> decodeLZSS(llvm::ArrayRef<uint8_t> Bytes,
   return Out;
 }
 
-uint32_t adler32(llvm::ArrayRef<uint8_t> Bytes) {
-  uint32_t A = 1, B = 0;
-  for (uint8_t Byte : Bytes) {
-    A = (A + Byte) % 65521;
-    B = (B + A) % 65521;
+uint32_t adler32(llvm::ArrayRef<uint8_t> Bytes, uint32_t Sum) {
+  constexpr uint32_t Modulus = 65521;
+  // The most bytes after which neither sum has left its 32 bits.
+  constexpr size_t Unreduced = 5552;
+  constexpr uint32_t Step = 32;
+  uint32_t A = Sum & 0xffff, B = Sum >> 16;
+  while (!Bytes.empty()) {
+    llvm::ArrayRef<uint8_t> Now = Bytes.take_front(Unreduced);
+    Bytes = Bytes.drop_front(Now.size());
+    Now = Now.drop_front(
+        strings::detail::addAdlerSums(Now.data(), Now.size(), A, B));
+    for (; Now.size() >= Step; Now = Now.drop_front(Step)) {
+      const uint8_t *const At = Now.data();
+      uint32_t Plain = 0, Weighted = 0;
+      for (uint32_t I = 0; I < Step; ++I) {
+        Plain += At[I];
+        Weighted += (Step - I) * At[I];
+      }
+      B += Step * A + Weighted;
+      A += Plain;
+    }
+    for (const uint8_t Byte : Now) {
+      A += Byte;
+      B += A;
+    }
+    A %= Modulus;
+    B %= Modulus;
   }
   return B << 16 | A;
 }

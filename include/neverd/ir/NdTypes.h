@@ -295,7 +295,7 @@ struct NdType {
       return ExactTy;
     }
     const std::optional<size_t> Best =
-        displayContainerAt(Offset, ArrayElements);
+        displayContainerAt(Offset, ArrayElements, AccessSize);
     if (!Best)
       return nullptr;
     const std::shared_ptr<NdType> &Container = FieldDisplayTypes[*Best];
@@ -341,7 +341,7 @@ struct NdType {
       return Exact;
     }
     const std::optional<size_t> Best =
-        displayContainerAt(Offset, ArrayElements);
+        displayContainerAt(Offset, ArrayElements, AccessSize);
     if (!Best)
       return std::nullopt;
     const std::shared_ptr<NdType> &Container = FieldDisplayTypes[*Best];
@@ -391,9 +391,12 @@ struct NdType {
   /// The display field of a record type that holds the byte at \p Offset
   /// with others: the record or array member that starts last at or before
   /// it.  None where none holds it, or two such members start together
-  /// under different names, as a union's alternatives do.
+  /// under different names, as a union's alternatives do.  One that ends
+  /// inside an access of \p AccessSize bytes does not hold it: an empty base
+  /// takes one byte where the first member starts.
   std::optional<size_t> displayContainerAt(uint64_t Offset,
-                                           bool ArrayElements = true) const {
+                                           bool ArrayElements = true,
+                                           uint16_t AccessSize = 0) const {
     if (Kind != NdTypeKind::Struct ||
         FieldDisplayNames.size() != FieldDisplayOffsets.size() ||
         FieldDisplayTypes.size() != FieldDisplayOffsets.size())
@@ -411,6 +414,8 @@ struct NdType {
       const uint64_t Rel =
           Offset - static_cast<uint64_t>(FieldDisplayOffsets[I]);
       if (Rel != 0 && !Flexible && (Ty->Size == 0 || Rel >= Ty->Size))
+        continue;
+      if (AccessSize && !Flexible && Ty->Size && Rel + AccessSize > Ty->Size)
         continue;
       if (!Best || FieldDisplayOffsets[I] > FieldDisplayOffsets[*Best]) {
         Best = I;

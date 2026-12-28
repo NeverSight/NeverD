@@ -8,6 +8,7 @@
 /// File replay, rejection atomicity, instruction encoding and PC tests.
 //===----------------------------------------------------------------------===//
 
+#include "../loader/RPXModuleFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
@@ -19,9 +20,12 @@
 #include "neverd/patch/PatchActions.h"
 #include "neverd/patch/PatchIO.h"
 #include "neverd/sigs/SignatureDB.h"
+#include "neverd/support/BinaryLoading.h"
 #include "neverd/support/FilePath.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 
@@ -190,6 +194,94 @@ TEST_F(BytePatch, RejectsRelocationsZeroFillAndAliasesAtomically) {
   llvm::consumeError(std::move(E));
   EXPECT_TRUE(Overlay.empty());
 }
+TEST_F(BytePatch, SaysWhichMemoryTheFileHasNoBytesOf) {
+  // A section the file holds compressed is in memory whole, and none of its
+  // bytes is one of the file's.
+  Img.Segments[0].Name = ".text";
+  Img.Segments[0].FileOff = InvalidVA;
+  for (const va_t Address : {va_t(0x1000), va_t(0x1004)}) {
+    const std::string Refusal = llvm::toString(
+        Overlay.apply(Img, *Input, Address, {0x90}, PatchKind::Bytes));
+    EXPECT_NE(Refusal.find("has no file bytes: .text holds 0 bytes"),
+              std::string::npos)
+        << Refusal;
+  }
+  EXPECT_TRUE(Overlay.empty());
+  Img.Segments[0].FileOff = 0;
+  EXPECT_FALSE(
+      bool(Overlay.apply(Img, *Input, 0x1004, {0x90}, PatchKind::Bytes)));
+  EXPECT_FALSE(Overlay.empty());
+}
+
+TEST_F(BytePatch, RefusesTheFieldsTheSystemWritesInAModule) {
+  // The console writes the distances of a Wii U module's branches and the
+  // halves of its addresses as it loads the module, over any patch. The
+  // image lists none of them; the file does, for each section it holds as it
+  // is in memory.
+  using namespace rpx_test;
+  TestModule Program = program();
+  Program.Sections[Text].Flags &= ~kCompressed;
+  // Its value is a number the console gives the module.
+  Program.OfData.push_back({kData + 12, llvm::ELF::R_PPC_DTPMOD32, Table});
+  reset(Program.file());
+  auto Loaded = loadBinary(Path);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  Img = std::move(*Loaded);
+  EXPECT_TRUE(Img.Relocations.empty());
+  auto Opened = InputFile::open(Path, Img);
+  ASSERT_TRUE(bool(Opened)) << llvm::toString(Opened.takeError());
+  Input = std::move(*Opened);
+
+  const struct {
+    va_t Address;
+    uint64_t Size, Field;
+  } Refused[] = {
+      // bl twice, whole, its first and its last byte, and with its neighbors.
+      {kText + 0x0C, 4, kText + 0x0C},
+      {kText + 0x0C, 1, kText + 0x0C},
+      {kText + 0x0F, 1, kText + 0x0C},
+      {kText + 0x08, 5, kText + 0x0C},
+      {kText + 0x08, 8, kText + 0x0C},
+      // The low half of lis r9, counter@ha.
+      {kText + 0x14, 4, kText + 0x16},
+      {kText + 0x17, 1, kText + 0x16},
+      {kData + 14, 1, kData + 12},
+  };
+  for (const auto &[Address, Size, Field] : Refused) {
+    SCOPED_TRACE(testing::Message() << std::hex << Address << "+" << Size);
+    const std::string Refusal = llvm::toString(
+        Overlay.apply(Img, *Input, Address, std::vector<uint8_t>(Size, 0x60),
+                      PatchKind::Bytes));
+    EXPECT_NE(Refusal.find("a relocation at 0x" +
+                           llvm::utohexstr(Field, /*LowerCase=*/true) +
+                           " reaches into the patch"),
+              std::string::npos)
+        << Refusal;
+  }
+  EXPECT_TRUE(Overlay.empty());
+
+  // What lies between them is the module's own: stw r0, 20(r1) becomes a nop,
+  // and lis r9 loads another register.
+  ASSERT_FALSE(bool(Overlay.apply(Img, *Input, kText + 0x08, {0x60, 0, 0, 0},
+                                  PatchKind::Bytes)));
+  ASSERT_FALSE(bool(Overlay.apply(Img, *Input, kText + 0x14, {0x3D, 0x40},
+                                  PatchKind::Bytes)));
+  const auto Patched = Directory / "patched.rpx";
+  ASSERT_FALSE(bool(exportPatches(Img, *Input, Overlay, Patched)));
+  auto Again = loadBinary(Patched);
+  ASSERT_TRUE(bool(Again)) << llvm::toString(Again.takeError());
+  const uint8_t *Code = Again->readVA(kText + 0x08, 0x10);
+  ASSERT_NE(Code, nullptr);
+  EXPECT_EQ(llvm::support::endian::read32be(Code), 0x60000000u);
+  EXPECT_EQ(llvm::support::endian::read32be(Code + 4), 0x48000025u);
+  EXPECT_EQ(llvm::support::endian::read16be(Code + 12), 0x3D40u);
+  // The export leaves the file's checksums as they were.
+  EXPECT_TRUE(llvm::any_of(Again->LoadDiagnostics, [](const auto &D) {
+    return D.Code == "rpx.checksum" &&
+           D.Message.find(".text") != std::string::npos;
+  }));
+}
+
 TEST_F(BytePatch, AssemblyCoversWholeInstructionsOnlyWithExplicitConsent) {
   auto R = action(PatchKind::Assemble);
   R.Text = "mov eax, 1";

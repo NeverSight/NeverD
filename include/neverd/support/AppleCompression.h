@@ -49,8 +49,9 @@ llvm::Expected<std::vector<uint8_t>> decodeLZVN(llvm::ArrayRef<uint8_t> Bytes,
 llvm::Expected<std::vector<uint8_t>> decodeLZSS(llvm::ArrayRef<uint8_t> Bytes,
                                                 uint64_t RawBytes);
 
-/// The Adler-32 checksum of \p Bytes, as a "complzss" header gives it.
-uint32_t adler32(llvm::ArrayRef<uint8_t> Bytes);
+/// The Adler-32 checksum of \p Bytes, as a "complzss" header and the end of
+/// a zlib stream give it, or of them after the bytes \p Sum is the one of.
+uint32_t adler32(llvm::ArrayRef<uint8_t> Bytes, uint32_t Sum = 1);
 
 } // namespace neverd::compression
 

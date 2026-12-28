@@ -1115,14 +1115,27 @@ find() { return 0; }
         self.assertIn("mozilla-actions/sccache-action@", source)
         self.assertIn("-DCMAKE_C_COMPILER_LAUNCHER=sccache", source)
         self.assertIn("-DCMAKE_CXX_COMPILER_LAUNCHER=sccache", source)
-        self.assertIn('-DNEVERD_LLVM_PREBUILT="$NEVERD_LLVM_PREBUILT_MODE"', source)
-        self.assertEqual(
-            source.split("  build-and-test:\n", 1)[1]
-            .split("  native-cpu:\n", 1)[0]
-            .count("-DNEVERD_LLVM_PREBUILT="),
-            1,
-            "the compiler cache must not introduce a prebuilt-LLVM fast path",
-        )
+        matrix = source.split("  build-and-test:\n", 1)[1].split("  native-cpu:\n", 1)[0]
+        self.assertIn("submodules: recursive", matrix)
+        for name in ("Linux x64", "macOS arm64", "Windows x64"):
+            self.assertIn(f"          - name: {name}\n", matrix)
+        for workflow in WORKFLOW.parent.glob("*.yml"):
+            with self.subTest(workflow=workflow.name):
+                text = workflow.read_text(encoding="utf-8")
+                self.assertNotIn("NEVERD_LLVM_PREBUILT", text)
+                self.assertNotIn("use_prebuilt_llvm", text)
+
+    def test_build_guides_use_only_the_integrated_llvm_fork(self):
+        guides = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*/project.md"))]
+        self.assertEqual(len(guides), 11)
+        for guide in guides:
+            with self.subTest(guide=guide):
+                text = guide.read_text(encoding="utf-8")
+                self.assertNotIn("prebuilt-llvm.md", text)
+                self.assertNotIn("NEVERD_LLVM_PREBUILT", text)
+        testing = (ROOT / "docs/testing.md").read_text(encoding="utf-8")
+        self.assertIn("NeverDSBFSolanaModelTests NeverDSBFIntegrationTests", testing)
+        self.assertNotIn("-E 'SBFIntegration'", testing)
 
     def test_native_exception_source_dispatch_requires_each_applicable_fixture(self):
         source = WORKFLOW.read_text(encoding="utf-8")

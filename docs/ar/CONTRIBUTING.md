@@ -1,6 +1,6 @@
 **اللغات**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](CONTRIBUTING.md)
 
-<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
+<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
 
 # المساهمة في NeverD
 
@@ -157,36 +157,12 @@ oneTBB ربطًا ساكنًا داخل النواة المشتركة، وتبق
 
 راجع [التحقق من التسريع](../testing.md#acceleration-libraries) للاختبارات الأصلية والمقارنات وحدود التوافق.
 
-<!-- i18n-section: prebuilt-llvm -->
-### LLVM جاهز على macOS
-
-يمكن للمساهمين على Apple Silicon تجنب بناء فرع LLVM محليًا:
-
-```bash
-cmake -S . -B build-release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON \
-  -DNEVERD_LLVM_PREBUILT=ON
-python scripts/build.py build-release --parallel
-```
-
-ينزّل CMake حزمة الإصدار المضبوطة في المستودع، ويتحقق من SHA-256، ثم يعيد
-استخدام ذاكرة المستخدم المؤقتة المفكوكة في الأبنية اللاحقة. تدعم القناة
-الجاهزة macOS arm64 فقط. يجب أن تستخدم أجهزة Intel Mac والأبنية العامة بناء
-LLVM المحلي الافتراضي. توثّق الخيارات المتقدمة مثل
-`NEVERD_LLVM_PREBUILT_TAG`، وعنوان المرآة، ودليل الذاكرة المؤقتة، والمجموع
-الصريح في `cmake/NeverDLLVMPrebuilt.cmake`.
-
-لمواصلة استخدام r6، اضبط `NEVERD_LLVM_PREBUILT_TAG` على `neverd-llvm-v23.0.0-r6`
-واضبط `NEVERD_LLVM_PREBUILT_SHA256` على قيمة SHA-256 لأرشيف النظام المضيف.
-تدعم هذه الحزمة توليد الشيفرة لمعالجات X86 وARM وAArch64، بما في ذلك arm64e.
-لتوليد ملفات كائنات MIPS، يلزم استخدام حزمة تتضمن الواجهة الخلفية لـ MIPS مثل r8،
-أو بناء LLVM من المصدر.
+<!-- i18n-section: llvm-source -->
+### LLVM
 
 تُنشر إصلاحات LLVM في [فرع LLVM الخاص بـ NeverSight](https://github.com/NeverSight/llvm-project).
 سجل الإصلاحات وادمجها هناك، ثم حدّث مراجعة الوحدة الفرعية LLVM في NeverD.
 يترجم البناء المتكامل هذا المصدر مباشرة؛ لا تضف ملفات رقع LLVM أو نسخ مصدر معدلة في دليل بناء NeverD.
-يجب إعادة بناء الحزم المسبقة من الفرع المصحح للتحقق من السلوك نفسه.
 
 <!-- i18n-section: workflow -->
 ## سير الفروع وطلبات السحب

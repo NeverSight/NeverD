@@ -190,8 +190,11 @@ ApplicationWindow {
         const found = sideViews.findIndex(v => v.key === key)
         if (found >= 0) sideIndex = found
         else {
-            const empty = sideViews.findIndex(v => v.kind === "evidence" && !v.evidenceId)
             const entry = {key:key, kind:"evidence", evidenceId:id, objectId:backend.evidence.objectId, title:title}
+            // Only consume a blank tab for this object, not an unfinished
+            // query on another object in the same project.
+            let empty = sideViews.findIndex(v => v.kind === "evidence" && !v.evidenceId && v.objectId === entry.objectId)
+            if (empty < 0) empty = sideViews.findIndex(v => v.kind === "evidence" && !v.evidenceId && !v.objectId)
             if (empty >= 0) { const updated = sideViews.slice(); updated[empty] = entry; sideViews = updated; sideIndex = empty }
             else { sideViews = sideViews.concat([entry]); sideIndex = sideViews.length - 1 }
         }
@@ -779,7 +782,7 @@ ApplicationWindow {
                             }
                             readonly property string message: backend.busy ? qsTr("Reading file fingerprints…")
                                 : zoomNotice.running ? qsTr("Reading size · %1 px").arg(zoomNotice.pixels) : window.noticeText
-                            visible: message.length > 0
+                            visible: message.length > 0 && !objectDrop.containsDrag
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top
                             anchors.topMargin: Theme.spaceSmall
@@ -821,6 +824,102 @@ ApplicationWindow {
             }
         }
     }
+
+    function addAnalysisObjects(files) {
+        for (const file of files) backend.addObject(file.toString())
+    }
+    // A file drop is the same explicit import as the picker, never an
+    // attachment, a project switch or a request to start analysis.
+    DropArea {
+        id: objectDrop
+        anchors.fill: shell
+        property string projectId: ""
+        // Popup items, including the editor, live on the overlay. The
+        // floating side pane is part of this same project, not a dialog.
+        readonly property bool blocked: !!startupError || window.editingFiles
+            || Overlay.overlay?.visibleChildren.some(item => item !== details)
+        PathDirectory { id: droppedFiles }
+        // A project change reaches the client before its QML notification.
+        // Read the actual selection again when the user releases the files.
+        function stillTargeted() {
+            return !blocked && !!projectId && projectId === backend.activeId
+        }
+        function actionFor(event) {
+            // Never tell the source to move or delete a file.
+            return event.supportedActions & Qt.CopyAction ? Qt.CopyAction
+                 : event.supportedActions & Qt.LinkAction ? Qt.LinkAction : Qt.IgnoreAction
+        }
+        onEntered: drag => {
+            drag.accepted = false
+            const action = actionFor(drag)
+            if (blocked || !action || !drag.hasUrls || !droppedFiles.canDropFiles(drag.urls)) return
+            if (!backend.activeId) {
+                window.noticeText = qsTr("Open or create a project first.")
+                noticeTimer.restart()
+                return
+            }
+            projectId = backend.activeId
+            drag.accept(action)
+        }
+        onPositionChanged: drag => {
+            const action = actionFor(drag)
+            if (stillTargeted() && action) drag.accept(action)
+            else drag.accepted = false
+        }
+        onDropped: drop => {
+            drop.accepted = false
+            const action = actionFor(drop)
+            if (!stillTargeted() || !action || !drop.hasUrls || !droppedFiles.canDropFiles(drop.urls)) return
+            drop.accept(action)
+            window.addAnalysisObjects(drop.urls)
+        }
+        Surface {
+            visible: objectDrop.containsDrag && objectDrop.stillTargeted()
+            glass: true
+            anchors.top: parent.top
+            anchors.topMargin: Theme.topBarHeight + Theme.spaceMedium
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(parent.width - 2 * Theme.spaceLarge, Theme.readingWidth,
+                            info.implicitWidth + 2 * Theme.spaceMedium)
+            height: info.implicitHeight + 2 * Theme.spaceSmall
+            border.color: Theme.quietFocus
+            RowLayout {
+                id: info
+                anchors.fill: parent
+                anchors.topMargin: Theme.spaceSmall
+                anchors.bottomMargin: Theme.spaceSmall
+                anchors.leftMargin: Theme.spaceMedium
+                anchors.rightMargin: Theme.spaceMedium
+                spacing: Theme.spaceSmall
+                Icon { name: "file_load"; color: Theme.workspaceInk(name) }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceTiny
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        textFormat: Text.PlainText
+                        text: qsTr("Drop files to add analysis objects")
+                        color: Theme.emphasis
+                        font.weight: Font.Medium
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        objectName: "analysisObjectDropTarget"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        textFormat: Text.PlainText
+                        text: backend.activeId ? backend.activeProject.name + " · " + backend.activeProject.directory : ""
+                        color: Theme.secondary
+                        font.pointSize: Theme.smallPointSize
+                        horizontalAlignment: Text.AlignLeft
+                        elide: Text.ElideMiddle
+                    }
+                }
+            }
+        }
+    }
+
     // Stay in the same corner when the projects column leaves the layout.
     ActionButton {
         id: projectToggle
@@ -1113,7 +1212,7 @@ ApplicationWindow {
         objectName: "objectFileDialog"
         title: qsTr("Add analysis object")
         fileMode: PathDialog.OpenFiles
-        onAccepted: { for (const file of selectedFiles) backend.addObject(file.toString()) }
+        onAccepted: window.addAnalysisObjects(selectedFiles)
     }
     PathDialog {
         id: relocateFileDialog

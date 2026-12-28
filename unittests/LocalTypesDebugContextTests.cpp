@@ -1881,24 +1881,41 @@ TEST(LocalTypesDebugContext, TemplateLayoutsUseTheirDistinctCIdentifiers) {
     EXPECT_EQ(Records[I]->SourceName, Names[I]);
 }
 
-TEST(LocalTypesDebugContext, QualifiedEnumeratorCollisionsStayConservative) {
+TEST(LocalTypesDebugContext, EnumeratorsOfOneNameKeepTheirEnumerationsApart) {
   using namespace neverd;
   auto Library = std::make_shared<types::TypeLibrary>();
   ASSERT_TRUE(types::parseCTypes("enum Base { Shared = 1 };", *Library).ok());
-  for (const std::string Name : {"sample::Mode<int>", "sample::Mode<long>"}) {
+  const std::vector<std::string> Names = {"Base", "sample::Mode<int>",
+                                          "sample::Mode<long>"};
+  for (size_t I = 1; I < Names.size(); ++I) {
     auto Type = *Library->find("Base");
-    Type.Name = Name;
+    auto Enum = std::make_shared<types::EnumDef>(*Type.Enum);
+    Enum->Values.front().Value = I + 1;
+    Type.Name = Names[I];
+    Type.Enum = std::move(Enum);
     Library->define(std::move(Type));
   }
   NamesOnlyDebugContext Debug;
   sdk::LocalTypesDebugContext Context(Debug, Library);
-  for (const std::string Name : {"sample::Mode<int>", "sample::Mode<long>"}) {
+  std::vector<TypeRef> Enums;
+  for (const std::string &Name : Names) {
     auto Enum = NdType::makeNamedRecord(Name, 4);
     Enum->IsEnum = true;
     Context.completeType(Enum);
-    // The renderer qualifies the colliding enumerators. Source expression
-    // rendering has no mapping for those values yet and must not reuse them.
-    EXPECT_TRUE(Context.definitions({Enum}).Text.empty());
+    Enums.push_back(Enum);
+  }
+  // The enumerators of all enumerations share one scope in C, so that only
+  // one of these keeps its name.  An expression names a value as the
+  // definition does, or it would read another enumeration's.
+  const std::string Text = Context.definitions(Enums).Text;
+  std::set<std::string> Spelled;
+  for (size_t I = 0; I < Enums.size(); ++I) {
+    ASSERT_EQ(Enums[I]->FieldDisplayNames.size(), 1u);
+    const std::string &Name = Enums[I]->FieldDisplayNames.front();
+    EXPECT_TRUE(Spelled.insert(Name).second) << Name;
+    EXPECT_NE(Text.find(" " + Name + " = " + std::to_string(I + 1)),
+              std::string::npos)
+        << Name << Text;
   }
 }
 

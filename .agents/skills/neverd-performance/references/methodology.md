@@ -461,6 +461,70 @@ same text:
   the result cells from two to three in the evaluator's read and write
   hooks showed; a per-cell table of places makes it one load.
 
+### Keeping a reading for the next pass
+
+The fast route read every function twice: the first pass decoded, evaluated
+and analyzed it to collect facts, the second did all of it again to write the
+text. Since 2026-12-27 it walks every function once, evaluates each from its
+kept walk, and copies the evaluated body back for the second pass unless a
+fact the evaluation took has changed. Whole images take 9 to 32% less time.
+The mechanism was a small part of the work. These points took the rest:
+
+- **Give a kept result a hash of what it took**, one entry added as each fact
+  is used. A list of what a function might depend on goes stale with the next
+  fact someone adds. The hash is made up again from the facts of the moment,
+  and the body is read again where it differs.
+- **Knowing more, earlier, changes what counts as evidence.** The first pass
+  used to take a call to change every register. Once the walks told what each
+  callee leaves alone, a value that only survived a call began to look like
+  an argument handed on, or like the result, in integer, vector and floating
+  registers alike. Use such a fact for values and leave the evidence as it
+  was.
+- **A guess may find no more than the whole function would show without it.**
+  A jump table read from the way to the jump alone can miss the guard on
+  another path, and its own edges then bear the wrong cases out.
+- **Test kept against fresh, everywhere.** Each unit test of the route reads
+  its image a second time with no room to keep anything and compares the
+  text; the corpus runs with a bound of 1 MB beside the default one.
+- **A bound on kept data needs an input that passes it.** Images under the
+  bound gained 9 to 32%, and a 64 MB library read with a sixteenth of it lost
+  6.5%, because its walks were made twice. It broke even with a quarter of its
+  data kept and gained 7% with half. A fixed bound is a loss on some larger
+  input: let it grow with the code.
+- **Packing can cost no more than the page faults it saves.** Kept arrays
+  packed to a third take as long to write as a plain copy
+  ([evaluation](../../../../docs/item-packing-evaluation.md)). The same loop a
+  word at a time cost twice as much: measure the vector form before giving up
+  the idea.
+- **Judge new headings by images with names.** Text that changed was sorted
+  by kind of change, then held against the signatures of Go images, whose
+  convention is known, and of images with debug names. The count of arguments
+  each call passes, compared over a whole image, finds a lost argument that a
+  reader of a diff does not.
+
+### Vector code in an analysis made for scalars
+
+libcrypto took three times as long per instruction as Lua, and nearly all
+of that went to the few functions in 256 and 512-bit code. Three things made
+the difference, and none of them was a faster loop:
+
+- **Carry what is one operation as one.** The lifter spells a vector
+  instruction element by element, several hundred operations for one of 64
+  bytes, which is right for exactness and paid again by every later step.
+  Recognize the run once, where the instruction's lift is cached, and prove
+  it there: the same operation on the same operands, each element in its
+  place. That took 21% off libcrypto and nothing off the price of scalar code.
+- **Hold state in the unit the code uses.** Eight cells for a register that is
+  always written whole made each read, write, join and liveness set eightfold.
+  One cell for it took another 17%, and halved the largest function.
+- **What an instruction leaves alone is no write.** VZEROUPPER keeps the low 16
+  bytes of every register. Read as a copy onto itself it gave every function
+  that ends with it a result and a parameter in xmm0.
+
+Prove such a change by running it: `neverd-fast-check` evaluates each block's
+values against the lifted operations on random state. A text that looks
+better proves nothing, and most of the text changes here.
+
 ### Paying for a feature in the same push
 
 The fast route's void inference (2026-12-02) cost every architecture 1 to

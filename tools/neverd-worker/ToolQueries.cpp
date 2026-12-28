@@ -13,9 +13,8 @@
 
 #include "Engine.h"
 #include "Protocol.h"
+#include "ScriptCode.h"
 #include "common/binary/ARMModes.h"
-
-#include <filesystem>
 
 namespace neverd::worker {
 bool ToolQueries::handles(std::string_view Operation) {
@@ -37,30 +36,9 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
       throw Error("invalid_request", "A binary path and identity are required");
 
     Json Metadata;
-    std::unique_ptr<binary_tools::Backend> Next;
-    if (Attachment.empty()) {
-      // An input the engine cannot load is still a file a reader may read.
-      Next = binary_tools::openInput(Session, Path);
-      auto Response = Next->query("metadata", Json::object(), std::nullopt);
-      if (Response.value("status", "") != "ok")
-        throw Error("load_failed", "Could not read the input's metadata");
-      Metadata = std::move(Response.at("payload"));
-    } else {
-      auto Attached =
-          std::make_unique<binary_tools::AttachBackend>(std::filesystem::path(
-              std::u8string(Attachment.begin(), Attachment.end())));
-      auto Response = Attached->query("metadata", Json::object(), std::nullopt);
-      if (Response.value("status", "") != "ok")
-        throw Error("workbench_unavailable",
-                    "Could not read attached image metadata");
-      Metadata = std::move(Response.at("payload"));
-      Next = std::move(Attached);
-    }
-    if (Metadata.value("sha256", "") != Hash)
-      throw Error("stale_project", "ND opened a different binary identity");
-    if (!Next->attached())
+    Backend = openToolInput(Session, Path, Hash, Attachment, Metadata);
+    if (!Backend->attached())
       ProjectId = Session.projectId();
-    Backend = std::move(Next);
     // The client located the input itself.  What its tools answer goes to a
     // reader without the host's file system, so they name files.
     Files = std::make_unique<binary_tools::NamedFilesBackend>(*Backend);
@@ -68,14 +46,12 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
       Base = Metadata.value("base_address", std::string());
     Queries = std::make_unique<binary_tools::Queries>(*Files);
     auto Catalog = Queries->listTools();
-    // A model can already have requested an image tool in the batch that
-    // opened this file. Let the client explain its absence without calling it.
-    if (!Backend->attached() && Metadata.contains("load_error")) {
-      Catalog["load_error"] = std::move(Metadata["load_error"]);
-      // And name the tools that read such a file instead.
-      if (Metadata.contains("readers"))
-        Catalog["readers"] = std::move(Metadata["readers"]);
-    }
+    // Publish the available document readers even for formats that have
+    // a native image wrapper. A recognized document isn't a failed load.
+    if (!Backend->attached())
+      for (const char *Key : {"load_error", "document", "readers"})
+        if (Metadata.contains(Key))
+          Catalog[Key] = std::move(Metadata[Key]);
     return Catalog;
   }
   if (!Queries)
@@ -91,9 +67,13 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
           Arguments.value("location", false) ? &Location : nullptr);
       if (Location.is_object() && !Result.value("isError", false) &&
           Backend->attached()) {
-        // The resolved address is meaningful only in the current live image.
-        // It carries no durable state token or permission to propose an edit.
+        // A live location carries no permission to propose an edit.
         Result["attachedLocation"] = std::move(Location);
+      } else if (Location.is_object() && !Result.value("isError", false) &&
+                 Location.contains("document")) {
+        // Document positions refer to the exact, immutable input. Never
+        // convert instruction or source row numbers to native RVAs.
+        Result["desktopLocation"] = std::move(Location);
       } else if (Location.is_object() && !Result.value("isError", false) &&
                  !Base.empty()) {
         // Use the resolved tool arguments, never the user's expression or

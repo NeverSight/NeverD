@@ -24,7 +24,6 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
-            prebuilt: 'ON'
             original_target: NeverDX87OriginalReplay
             original_argument: '--original-driver build-x87-portable/bin/NeverDX87OriginalReplay'
             translation_argument: ''
@@ -32,7 +31,6 @@ jobs:
             runner: ubuntu-24.04-arm
             # The pinned package set has no Linux AArch64 archive. Build the
             # exact repository LLVM revision instead of substituting LLVM.
-            prebuilt: 'OFF'
             original_target: ''
             original_argument: ''
             translation_argument: '--translation-record build-x87-portable/translation-evidence/record.json'
@@ -66,7 +64,6 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23 \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DNEVERD_LLVM_PREBUILT=${{ matrix.prebuilt }} \
             -DNEVERD_BUILD_GUI=OFF -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \
             -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF

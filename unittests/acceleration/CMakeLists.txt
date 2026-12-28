@@ -40,18 +40,19 @@ if(DEFINED NEVERD_TEST_EXPECT_ACCELERATION)
 endif()
 neverd_add_text_acceleration()
 neverd_add_sorted_search()
+neverd_add_item_packing()
 neverd_add_task_scheduler()
 if(NOT TARGET neverd_tool_json)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../tools/common/transport" transport)
 endif()
 
-add_executable(NeverDAccelerationTests ByteScanTests.cpp SortedSearchTests.cpp SchedulerTests.cpp JsonTests.cpp AllocatorTests.cpp)
+add_executable(NeverDAccelerationTests ByteScanTests.cpp SortedSearchTests.cpp ItemPackingTests.cpp SchedulerTests.cpp JsonTests.cpp AllocatorTests.cpp)
 if(TARGET NeverDUnitTests)
   add_dependencies(NeverDUnitTests NeverDAccelerationTests)
 endif()
 target_compile_features(NeverDAccelerationTests PRIVATE cxx_std_20)
 target_link_libraries(NeverDAccelerationTests PRIVATE
-  neverd_text_acceleration neverd_sorted_search neverd_task_scheduler neverd_tool_json GTest::gtest_main)
+  neverd_text_acceleration neverd_sorted_search neverd_item_packing neverd_task_scheduler neverd_tool_json GTest::gtest_main)
 neverd_link_mimalloc(NeverDAccelerationTests)
 target_compile_definitions(NeverDAccelerationTests PRIVATE
   NEVERD_USE_TBB=$<BOOL:${NEVERD_ENABLE_TBB}>

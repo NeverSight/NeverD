@@ -2729,12 +2729,11 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // Fallthrough or a queued edge into another function's entry belongs to
       // that function.  Following it here fuses callees into a multi-hundred-
       // thousand-op CFG and leaves the real PDB symbol as an empty HighC stub.
-      // A relocatable object's undefined function has an identity and no
-      // bytes: an edge to it can only be a tail call, as isTailCallTarget
-      // says of an unconditional branch there, and exploring it would find no
-      // code and drop the edge.
-      const bool ExternEntry =
-          Img.IsRelocatable && Img.ObjectExternFunctionEntries.count(Cur);
+      // A function that another module defines and the loader gave a place
+      // has an identity and no bytes: an edge to it can only be a tail call,
+      // as isTailCallTarget says of an unconditional branch there, and
+      // exploring it would find no code and drop the edge.
+      const bool ExternEntry = Img.ObjectExternFunctionEntries.count(Cur);
       if (!Replacement && Cur != CurrentFuncEntry &&
           (ExternEntry ||
            (isKnownFunctionEntry(Cur) && !isCurrentExceptionalEntry(Cur) &&
@@ -3292,8 +3291,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       continue;
     // An undefined function has no bytes whose mode the image could state.
     // Its stub is the edge, in the mode of the branch that takes it.
-    const bool NoBytes = IncomingMode && Img.IsRelocatable &&
-                         Img.ObjectExternFunctionEntries.count(Entry);
+    const bool NoBytes =
+        IncomingMode && Img.ObjectExternFunctionEntries.count(Entry);
     const auto Mode =
         NoBytes ? IncomingMode : Img.instructionModeAt(Entry, IncomingMode);
     if (!Mode) {

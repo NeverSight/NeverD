@@ -95,8 +95,8 @@
         <translation>Ö&amp;ffnen...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>Binärdatei zur Analyse öffnen</translation>
+        <source>Open a file for analysis</source>
+        <translation>Datei zur Analyse öffnen</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>S&amp;chließen</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>Aktuelle Binärdatei schließen</translation>
+        <source>Close the current file</source>
+        <translation>Aktuelle Datei schließen</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -5786,6 +5786,10 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation> · Offset %1</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>Zeile %1</translation>
+    </message>
+    <message>
         <source> · Original line %1</source>
         <translation> · Ursprüngliche Zeile %1</translation>
     </message>
@@ -6333,8 +6337,8 @@ Mit Vorzeichen: %4</translation>
         <translation>Kein gespeicherter Desktop</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>Binärdatei oder Datenbank öffnen</translation>
+        <source>Open file or database</source>
+        <translation>Datei oder Datenbank öffnen</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7742,8 +7746,8 @@ Ziel %1</translation>
         <translation>&amp;Neu</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>Neue Datei disassemblieren</translation>
+        <source>Analyze a new file</source>
+        <translation>Neue Datei analysieren</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -16582,6 +16586,10 @@ Installieren mit: %2</translation></message></context>
 <context>
     <name>neverd::gui::BytecodeView</name>
     <message>
+        <source>Copied</source>
+        <translation>Kopiert</translation>
+    </message>
+    <message>
         <source>Component</source>
         <translation>Komponente</translation>
     </message>
@@ -16660,6 +16668,10 @@ Installieren mit: %2</translation></message></context>
     <message>
         <source>Choose a different file to keep the input unchanged.</source>
         <translation>Wählen Sie eine andere Datei, damit die Eingabedatei unverändert bleibt.</translation>
+    </message>
+    <message>
+        <source>Copy original source</source>
+        <translation>Ursprünglichen Quelltext kopieren</translation>
     </message>
     <message>
         <source>Copy disassembly</source>

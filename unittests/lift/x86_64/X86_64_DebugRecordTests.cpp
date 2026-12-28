@@ -477,3 +477,111 @@ TEST_F(X86_64_DebugRecords, MembersTakeOnlyWhatCAssignsThem) {
 #endif
   }
 }
+
+// The parts of a C++ parameter pack share its name, which C gives to one
+// parameter only.  Clang repeats the name; GCC lists the parts without one,
+// below an entry for the pack.
+TEST_F(X86_64_DebugRecords, EveryPartOfAPackHasAName) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the ELF fixture requires cross-target clang";
+  const auto Repeated = tmpFile("repeated.cpp"), Listed = tmpFile("listed.s");
+  std::ofstream(Repeated) << R"(
+namespace {
+template <class... Args>
+__attribute__((noinline)) int gather(int head, Args... rest) {
+  return head + (0 - ... - (int)rest);
+}
+}
+extern "C" int gathered(int head, int A, int B) { return gather(head, A, B); }
+)";
+  std::ofstream(Listed) << R"(
+	.text
+	.globl	gathered
+	.type	gathered,@function
+gathered:
+.Lbegin:
+	leal	(%rdi,%rsi), %eax
+	subl	%edx, %eax
+	retq
+.Lend:
+	.size	gathered, .-gathered
+	.section	.debug_abbrev,"",@progbits
+.Labbrev:
+	.uleb128 1; .uleb128 0x11; .byte 1        # compile unit
+	.uleb128 0x03; .uleb128 0x08              # name
+	.uleb128 0x13; .uleb128 0x0b              # language
+	.uleb128 0x11; .uleb128 0x01              # low_pc
+	.uleb128 0x12; .uleb128 0x07              # high_pc
+	.byte 0, 0
+	.uleb128 2; .uleb128 0x2e; .byte 1        # subprogram
+	.uleb128 0x3f; .uleb128 0x19              # external
+	.uleb128 0x03; .uleb128 0x08              # name
+	.uleb128 0x49; .uleb128 0x13              # type
+	.uleb128 0x11; .uleb128 0x01              # low_pc
+	.uleb128 0x12; .uleb128 0x07              # high_pc
+	.byte 0, 0
+	.uleb128 3; .uleb128 0x05; .byte 0        # parameter
+	.uleb128 0x03; .uleb128 0x08              # name
+	.uleb128 0x49; .uleb128 0x13              # type
+	.byte 0, 0
+	.uleb128 4; .uleb128 0x4108; .byte 1      # parameter pack
+	.uleb128 0x03; .uleb128 0x08              # name
+	.byte 0, 0
+	.uleb128 5; .uleb128 0x05; .byte 0        # one of a pack
+	.uleb128 0x49; .uleb128 0x13              # type
+	.byte 0, 0
+	.uleb128 6; .uleb128 0x24; .byte 0        # base type
+	.uleb128 0x03; .uleb128 0x08              # name
+	.uleb128 0x3e; .uleb128 0x0b              # encoding
+	.uleb128 0x0b; .uleb128 0x0b              # byte size
+	.byte 0, 0
+	.byte 0
+	.section	.debug_info,"",@progbits
+.Lunit:
+	.long	.Lunit_end-.Lversion
+.Lversion:
+	.short	4
+	.long	.Labbrev
+	.byte	8
+	.uleb128 1; .asciz "pack.cpp"; .byte 0x21; .quad .Lbegin; .quad .Lend-.Lbegin
+	.uleb128 2; .asciz "gathered"; .long .Lint-.Lunit; .quad .Lbegin; .quad .Lend-.Lbegin
+	.uleb128 3; .asciz "head"; .long .Lint-.Lunit
+	.uleb128 4; .asciz "rest"
+	.uleb128 5; .long .Lint-.Lunit
+	.uleb128 5; .long .Lint-.Lunit
+	.byte 0, 0
+.Lint:
+	.uleb128 6; .asciz "int"; .byte 5, 4
+	.byte 0
+.Lunit_end:
+)";
+  const auto Heading = [&](const fs::path &Input, const std::string &Function,
+                           const std::string &Route) {
+    const auto Object = tmpFile("pack.o"), CFile = tmpFile("pack.c");
+    const auto Built =
+        exec(NEVERD_TEST_CLANG, {"--target=x86_64-linux-gnu", "-O1", "-g", "-c",
+                                 Input.string(), "-o", Object.string()});
+    EXPECT_TRUE(Built.ok()) << Built.err;
+    std::vector<std::string> Arguments = {"decompile", "--func", Function, "-o",
+                                          CFile.string()};
+    if (!Route.empty())
+      Arguments.push_back(Route);
+    Arguments.push_back(Object.string());
+    const auto R = exec(ndBin(), Arguments);
+    EXPECT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    std::string Found;
+    for (std::string Line; std::getline(Ifs, Line);)
+      if (Line.find(") {") != std::string::npos && Line[0] != ' ')
+        Found = Line;
+    return Found;
+  };
+  for (const std::string Route : {"", "--llvm"}) {
+    SCOPED_TRACE(Route);
+    for (const std::string &Text :
+         {Heading(Listed, "gathered", Route),
+          Heading(Repeated, "_ZN12_GLOBAL__N_16gatherIJiiEEEiiDpT_", Route)})
+      for (const char *Name : {" head,", " rest_0,", " rest_1)"})
+        EXPECT_NE(Text.find(Name), std::string::npos) << Name << ": " << Text;
+  }
+}

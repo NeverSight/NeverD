@@ -590,6 +590,84 @@ private slots:
     QCOMPARE(answer["text"].toString(), arm_function_modes::text(*modes));
   }
 
+  void scriptHintsFollowObjectBindingsWithoutChangingTheProject() {
+    QTemporaryDir workspace;
+    const auto global = workspace.filePath("global");
+    const auto folder = workspace.filePath("project");
+    const auto source = workspace.filePath("script.PY");
+    QString error;
+    QString id, hash;
+    {
+      HarnessController controller(global);
+      QVERIFY(controller.initialize(error));
+      QVERIFY(controller.createProject("scripts", folder));
+      const struct {
+        QString Name;
+        QByteArray Bytes;
+        QString Language;
+      } samples[] = {
+          {"chunk.bin", QByteArray::fromHex("1b4c756154"), "lua"},
+          {"renamed.dat", QByteArray::fromHex("cafebabe0000003d"), "java"},
+          {"native.lua", QByteArray::fromHex("7f454c4602010100"), {}},
+          {"module.dat", QByteArray::fromHex("0061736d01000000"), "wasm"},
+          {"page.HTM", "<p>Hi</p>", "web"},
+          {"unmanaged.dll", "MZ", {}},
+          {"script.PY", "print(1)", "python"}};
+      for (const auto &sample : samples) {
+        QFile file(workspace.filePath(sample.Name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(sample.Bytes), sample.Bytes.size());
+        file.close();
+        controller.addObject(file.fileName());
+        QTRY_VERIFY(!controller.busy());
+        const auto object = controller.selectedObject();
+        QCOMPARE(object["name"].toString(), sample.Name);
+        QCOMPARE(object["scriptLanguage"].toString(), sample.Language);
+      }
+      id = controller.selectedObjectId();
+      hash = controller.selectedObject()["sha256"].toString();
+      QCOMPARE(hash, ProjectStore::fingerprint(source).Sha256);
+      QVERIFY(controller.prepareClose());
+    }
+
+    QJsonObject saved;
+    const auto path =
+        QDir(ProjectStore::stateDirectory(folder)).filePath("project.json");
+    QVERIFY(ProjectStore::readJson(path, saved, error));
+    for (const auto &object : saved["objects"].toArray())
+      QVERIFY(!object.toObject().contains("scriptLanguage"));
+
+    HarnessController reopened(global);
+    QVERIFY(reopened.initialize(error));
+    const auto project = reopened.activeId();
+    reopened.selectObject(id);
+    QTRY_COMPARE(reopened.selectedObject()["scriptLanguage"].toString(),
+                 "python");
+    const auto objects = reopened.activeProject()["objects"].toList();
+    QCOMPARE(objects.size(), 7);
+    const auto language = [&](int row) {
+      return objects.at(row).toMap().value("scriptLanguage").toString();
+    };
+    QCOMPARE(language(0), "lua");
+    QCOMPARE(language(1), "java");
+    QVERIFY(language(2).isEmpty());
+    QCOMPARE(language(3), "wasm");
+    QCOMPARE(language(4), "web");
+    QVERIFY(language(5).isEmpty());
+    QCOMPARE(language(6), "python");
+    QJsonObject after;
+    QVERIFY(ProjectStore::readJson(path, after, error));
+    QCOMPARE(after, saved);
+
+    const auto moved = workspace.filePath("script.lua");
+    QVERIFY(QFile::rename(source, moved));
+    reopened.relocateObject(project, id, moved);
+    QTRY_VERIFY(!reopened.busy());
+    QCOMPARE(reopened.selectedObjectId(), id);
+    QCOMPARE(reopened.selectedObject()["sha256"].toString(), hash);
+    QCOMPARE(reopened.selectedObject()["scriptLanguage"].toString(), "lua");
+  }
+
   void relocatedObjectKeepsMemoryAndRejectsDifferentBytes() {
     QTemporaryDir workspace;
     QString error;

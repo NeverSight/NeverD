@@ -4,7 +4,9 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "BytecodeView.h"
 #include "ChooserView.h"
+#include "CodeView.h"
 #include "DisassemblyView.h"
 #include "Docking.h"
 #include "ListingView.h"
@@ -19,6 +21,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
@@ -134,6 +137,192 @@ private slots:
     QVERIFY2(client.exitStatus() == QProcess::NormalExit &&
                  client.exitCode() == 0,
              client.readAllStandardError().constData());
+  }
+
+  void scriptContextFollowsWorkbench() {
+    Session session(QStringLiteral(TEST_WORKER));
+    McpConnectionManager mcp;
+    GuiSessionBroker shared;
+    MainWindow window(session, mcp, shared, QStringLiteral(TEST_HARNESS_UI));
+    window.setLayoutPath(root.filePath("document-layout.json"));
+    window.resize(1400, 900);
+    window.initializeLayout();
+    window.show();
+    QFile file(root.filePath("notes.js"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write("function doubleValue(n) {\n  return n + n;\n}\n") > 0);
+    file.close();
+    window.openFile(file.fileName());
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<BytecodeView *>(), 10000);
+    QVERIFY(!session.loaded());
+    QVERIFY(
+        !session.pluginServices().currentContext().value("loaded").toBool());
+    // The document is ready before the plugin host has necessarily laid
+    // out its new binding. Do not pin the retired project's hidden button.
+    const auto visibleButton =
+        [&window](const QString &name) -> QAbstractButton * {
+      for (auto *button : window.findChildren<QAbstractButton *>(name))
+        if (button->isVisible())
+          return button;
+      return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(visibleButton("NeverDHarnessLauncher"), 10000);
+    visibleButton("NeverDHarnessLauncher")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(visibleButton("NeverDHarnessIncludeContext"),
+                             10000);
+    auto *chip = visibleButton("NeverDHarnessIncludeContext");
+    QVERIFY(chip->text().contains("notes.js"));
+    auto *document = window.findChild<BytecodeView *>();
+    document->code()->text()->setCursorLine(1);
+    QTRY_VERIFY(chip->text().contains("L2"));
+    QVERIFY(!chip->text().contains("0x"));
+    QVERIFY(!shared.enabled());
+    auto &plugins = session.pluginServices();
+    const auto context = plugins.currentContext("neverd.harness-ui");
+    QCOMPARE(context["document"].toString(), QString("web"));
+    QCOMPARE(context["document_selection"].toObject()["offset"].toInt(-1), 1);
+    QVERIFY(!plugins.currentContext("other.plugin").contains("input_path"));
+    QVERIFY(!plugins.jobs().context().contains("document_selection"));
+    QVERIFY(!context.contains("address"));
+    GuiSessionBroker broker;
+    broker.setDocument(context);
+    QVERIFY2(broker.start(), qPrintable(broker.status()));
+    QProcess client;
+    client.start(TEST_PYTHON, {"-I", "-B", TEST_EVIDENCE, TEST_HARNESS_CLI});
+    QVERIFY(client.waitForStarted());
+    const QJsonObject fixture{{"context", context},
+                              {"attachment", broker.credentialFile()}};
+    client.write(QJsonDocument(fixture).toJson(QJsonDocument::Compact) + '\n');
+    client.closeWriteChannel();
+    QTRY_VERIFY_WITH_TIMEOUT(client.state() == QProcess::NotRunning, 60000);
+    QVERIFY2(client.exitStatus() == QProcess::NormalExit &&
+                 client.exitCode() == 0,
+             client.readAllStandardError().constData());
+    // Reselecting the same file must still revoke the previous project owner.
+    window.openFile(file.fileName());
+    QTRY_VERIFY(plugins.currentContext("neverd.harness-ui")["project_id"] !=
+                context["project_id"]);
+    QVERIFY(!shared.enabled());
+  }
+
+  void documentEvidenceOpensInMainWindow() {
+    // No chat plugin is necessary to use a standalone reader.
+    Session session(QStringLiteral(TEST_WORKER));
+    McpConnectionManager mcp;
+    GuiSessionBroker shared;
+    MainWindow window(session, mcp, shared);
+    window.setLayoutPath(root.filePath("source-layout.json"));
+    window.resize(1400, 900);
+    window.initializeLayout();
+    window.show();
+    QFile file(root.filePath("gallery.js"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write("function paint() {\n  const width = 320;\n"
+                       "  return width;\n}\n\n"
+                       "export const total = (width, n) => {\n"
+                       "  return width * n;\n};\n") > 0);
+    file.close();
+    window.openFile(file.fileName());
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<BytecodeView *>(), 10000);
+    auto *code = window.findChild<BytecodeView *>()->code()->text();
+    QCOMPARE(code->cursorLine(), 0);
+
+    QString error;
+    WorkspaceClient client(root.filePath("documents-home"));
+    connect(&client, &WorkspaceClient::operationError, this,
+            [&](const QString &message) { error = message; });
+    QVERIFY2(client.initialize({}, error), qPrintable(error));
+    QVERIFY(client.createProject("Gallery", root.filePath("gallery")));
+    client.addObject(file.fileName());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.selectedObjectId().isEmpty(), 10000);
+    client.inspectObject(client.selectedObjectId(),
+                         R"({"function":0,"view":"source","offset":2})",
+                         "script-read");
+    QTRY_VERIFY_WITH_TIMEOUT(!client.evidence()["id"].toString().isEmpty() ||
+                                 !error.isEmpty(),
+                             10000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto evidence = client.evidence();
+    QCOMPARE(evidence["representation"].toString(), QString("script-read"));
+    QVERIFY2(evidence["text"].toString().contains("return width;"),
+             qPrintable(evidence["text"].toString()));
+    QVERIFY(evidence["address"].toString().isEmpty());
+    QVERIFY(!evidence.contains("location"));
+    QVERIFY(evidence["hasDocumentLocation"].toBool());
+    QVERIFY(!evidence["hasWorkbenchLocation"].toBool());
+    auto id = evidence["id"].toString();
+    neverd::harness::HarnessAppearance appearance(
+        root.filePath("document-look"), QApplication::font());
+    QQuickView panel;
+    panel.setColor(appearance.chromeColor("Window", appearance.themeMode()));
+    panel.rootContext()->setContextProperty("appearance", &appearance);
+    panel.setResizeMode(QQuickView::SizeRootObjectToView);
+    panel.resize(352, 710);
+    panel.setInitialProperties({{"backend", QVariant::fromValue(&client)}});
+    panel.setSource(QUrl::fromLocalFile(TEST_QML "EvidenceView.qml"));
+    QVERIFY(panel.status() == QQuickView::Ready);
+    panel.show();
+    QTRY_VERIFY(control(panel.rootObject(), "openEvidenceInGui"));
+    QVERIFY(control(panel.rootObject(), "inspect_functions"));
+    QVERIFY(!control(panel.rootObject(), "inspect_instructions"));
+    QVERIFY(!control(panel.rootObject(), "proposeRename"));
+    auto *field = control(panel.rootObject(), "scriptFunction");
+    QVERIFY(field);
+    QTRY_COMPARE(field->property("text").toString(), QString("0"));
+    if (const auto dir = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+        !dir.isEmpty()) {
+      QTRY_VERIFY(QTest::qWaitForWindowExposed(&panel));
+      QVERIFY(panel.grabWindow().save(dir + "/web-rail.png"));
+    }
+    QVERIFY(click(panel, "openEvidenceInGui"));
+    QTRY_VERIFY_WITH_TIMEOUT(code->cursorLine() == 2 || !error.isEmpty() ||
+                                 client.evidence().contains("workbenches"),
+                             10000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(code->cursorLine(), 2);
+    QCOMPARE(window.disassembly()->listing()->bytecodeRow(), 2);
+    QVERIFY(!session.loaded() && !shared.enabled() &&
+            !QApplication::activeModalWidget());
+
+    // Engines with a JS parser also expose sections. The second function
+    // begins on original line 6, not on the first line of the whole file.
+    auto *method = window.findChild<QComboBox *>("bytecodeMethod");
+    QVERIFY(method);
+    if (method->count() > 1) {
+      QCOMPARE(method->count(), 3);
+      client.inspectObject(client.selectedObjectId(),
+                           R"({"function":2,"view":"source","offset":0})",
+                           "script-read");
+      QTRY_VERIFY_WITH_TIMEOUT((!client.evidence()["id"].toString().isEmpty() &&
+                                client.evidence()["id"].toString() != id) ||
+                                   !error.isEmpty(),
+                               10000);
+      QVERIFY2(error.isEmpty(), qPrintable(error));
+      id = client.evidence()["id"].toString();
+      QVERIFY(client.evidence()["hasDocumentLocation"].toBool());
+      QTRY_COMPARE(field->property("text").toString(), QString("2"));
+      QVERIFY(click(panel, "openEvidenceInGui"));
+      QTRY_COMPARE_WITH_TIMEOUT(method->currentIndex(), 2, 10000);
+      QCOMPARE(code->cursorLine(), 0);
+      QCOMPARE(window.disassembly()->listing()->bytecodeRow(), 5);
+      QVERIFY(code->allText().contains("width * n"));
+      QVERIFY(!code->allText().contains("function paint"));
+      if (const auto dir = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+          !dir.isEmpty()) {
+        QVERIFY(window.grab().save(dir + "/web-return-line-6.png"));
+      }
+    }
+
+    // A file replacement on disk must not navigate even while its earlier
+    // snapshot is still visible in the open workbench.
+    code->setCursorLine(1);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write("let replacement = true;\n") > 0);
+    file.close();
+    client.openEvidenceInGui(id);
+    QTRY_VERIFY_WITH_TIMEOUT(!error.isEmpty(), 10000);
+    QCOMPARE(code->cursorLine(), 1);
+    QVERIFY(client.prepareClose());
   }
 
   void inspectorFollowsProviderChanges() {

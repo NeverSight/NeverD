@@ -8,9 +8,9 @@
 /// distinct native backend for compiled images.
 //===----------------------------------------------------------------------===//
 
-#include "../ReportStream.h"
 #include "Artifacts.h"
 
+#include "neverd/analysis/bytecode/ReportStream.h"
 #include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/STLExtras.h"

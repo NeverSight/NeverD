@@ -17,6 +17,7 @@
 
 #include "neverd/loader/CIL/CILMetadata.h"
 #include "neverd/loader/CIL/CILSignature.h"
+#include "neverd/loader/VMInstructionBudget.h"
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
@@ -94,6 +95,8 @@ struct MethodCode {
   MethodSig Signature;
   std::vector<SigType> Locals;
   uint16_t MaxStack = 0;
+  /// File position of the first instruction (not the method header).
+  uint64_t CodeOffset = 0;
   /// The bytes of its code.
   uint32_t CodeSize = 0;
   bool InitLocals = false;
@@ -113,7 +116,9 @@ struct MethodCode {
 llvm::Expected<MethodSig> calleeSignature(const Metadata &M, uint32_t Token);
 
 /// The code of MethodDef row \p Method.
-llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method);
+llvm::Expected<MethodCode>
+readMethodCode(const Metadata &M, uint32_t Method,
+               VMInstructionBudget *Budget = nullptr);
 
 } // namespace neverd::cil
 

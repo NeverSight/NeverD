@@ -3059,6 +3059,13 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
     if (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi)
       AssignCount[varName(S.Dst->Var)]++;
   });
+  // The member a forwarded variable prints as also stands for a copy whose
+  // views keep that member's value.
+  const auto KeepsForwarded = [&](const HighExpr &Copy, const HighExpr &Var) {
+    const auto Type = FieldForwardTypes.find(varName(Var.Var));
+    return readsAsDeclared(
+        Copy, Var, Type == FieldForwardTypes.end() ? nullptr : Type->second);
+  };
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (stmtHiddenFromC(S) && !Analysis.DeadStmts.count(&S)) {
       const HighExpr *HiddenVal = S.Kind == StmtKind::Assign
@@ -3095,16 +3102,17 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
       if (auto Member = typedMemberAccess(*Val->Operands[0], AccessSize,
                                           /*EnterNestedAtZero=*/true,
                                           accessClassOf(Val))) {
-        if (ForwardName) {
+        TypeRef Ty =
+            typedMemberType(*Val->Operands[0], AccessSize, accessClassOf(Val));
+        if (ForwardName && readsAsDeclared(*S.Val, *Val, Ty)) {
           FieldForward[DestName] = *Member;
           FieldForwardSources[DestName] = S.Val.get();
         }
-        if (TypeRef Ty = typedMemberType(*Val->Operands[0], AccessSize,
-                                         accessClassOf(Val)))
+        if (Ty)
           FieldForwardTypes[DestName] = std::move(Ty);
       } else if (auto Index = typedIndexAccess(*Val->Operands[0], AccessSize,
                                                accessClassOf(Val))) {
-        if (ForwardName) {
+        if (ForwardName && readsAsDeclared(*S.Val, *Val, Index->ElemType)) {
           FieldForward[DestName] = Index->text();
           FieldForwardSources[DestName] = S.Val.get();
         }
@@ -3116,7 +3124,8 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
     if ((Val->Kind == ExprKind::Var || Val->Kind == ExprKind::Phi)) {
       const std::string Src = varName(Val->Var);
       if (ForwardName) {
-        if (auto It = FieldForward.find(Src); It != FieldForward.end()) {
+        if (auto It = FieldForward.find(Src);
+            It != FieldForward.end() && KeepsForwarded(*S.Val, *Val)) {
           FieldForward[DestName] = It->second;
           if (auto Source = FieldForwardSources.find(Src);
               Source != FieldForwardSources.end())
@@ -3149,10 +3158,13 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
     if (auto Member =
             typedMemberAccess(*Val->Operands[0], AccessSize,
                               /*EnterNestedAtZero=*/true, accessClassOf(Val))) {
+      TypeRef Ty =
+          typedMemberType(*Val->Operands[0], AccessSize, accessClassOf(Val));
+      if (!readsAsDeclared(*S.Val, *Val, Ty))
+        return;
       FieldForward[DestName] = *Member;
       FieldForwardSources[DestName] = S.Val.get();
-      if (TypeRef Ty = typedMemberType(*Val->Operands[0], AccessSize,
-                                       accessClassOf(Val)))
+      if (Ty)
         FieldForwardTypes[DestName] = std::move(Ty);
     }
   });
@@ -3262,7 +3274,7 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
             (Val->Kind != ExprKind::Var && Val->Kind != ExprKind::Phi))
           return;
         auto It = FieldForward.find(varName(Val->Var));
-        if (It == FieldForward.end())
+        if (It == FieldForward.end() || !KeepsForwarded(*S.Val, *Val))
           return;
         FieldForward[Dest] = It->second;
         if (auto Source = FieldForwardSources.find(varName(Val->Var));
@@ -6211,8 +6223,7 @@ TypeRef HighCWriter::callResultType(const HighExpr &Call) const {
                                       Record->Size ? Record->Size : 8));
       }
     }
-  } else if (const MsvcCallee *Msvc = msvcCallee(
-                 callIdentifier(Call), Opts.Format, Opts.ItaniumCxxABI)) {
+  } else if (const MsvcCallee *Msvc = msvcMember(callIdentifier(Call))) {
     ReturnType = msvcSyntheticReturn(Msvc->ReturnKind);
   } else if (const llvm::StringRef Symbol = headerDeclaredCallee(Call);
              !Symbol.empty() && callIdentifier(Call) == Symbol &&
@@ -6360,6 +6371,8 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
                       [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
         isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
       Name.clear();
+    else if (isWriterVariableName(Name))
+      Name += '_';
     const auto Member =
         Name.empty() ? std::nullopt : debugParamMember(*DebugFn, B, Dbg);
     ParamDebugNames[PI] = debugPieceName(Name, B, Member);
@@ -7411,6 +7424,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   BitFieldStatements.clear();
   PrintedIntegerTypes.clear();
   UnsignedCarrierTexts.clear();
+  WiderMemberTexts.clear();
   for (const auto &Param : Func.Params)
     MemoryIdentifiers.allocate(Param.Name);
   for (const auto &Local : Func.Locals)
@@ -7749,15 +7763,22 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     int64_t Disp;
     TypeRef Type;
     int64_t RegionBytes;
+    /// The record whose members the text names in the slot.
+    TypeRef Record;
   };
   std::map<std::string, StorageViewSlot> StorageViewSlots;
   auto RewriteStorageViews = [&] {
     if (StorageViewSlots.empty())
       return;
-    std::map<std::string, std::string> StorageViews;
-    for (const auto &[Name, Slot] : StorageViewSlots)
+    std::map<std::string, std::string> StorageViews, RecordViews;
+    for (const auto &[Name, Slot] : StorageViewSlots) {
       StorageViews[Name] =
           frameStorageView(Slot.Disp, Slot.Type, Slot.RegionBytes);
+      // A region of bytes has no members: the record at its start does.
+      if (Slot.Record)
+        RecordViews[Name] =
+            frameStorageView(Slot.Disp, Slot.Record, /*RegionBytes=*/0);
+    }
     auto RewriteSlotNames = [&](std::string &Text) {
       const auto IsIdent = [](char C) {
         return std::isalnum(static_cast<unsigned char>(C)) || C == '_';
@@ -7775,9 +7796,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         const bool Member =
             Pos && (Text[Pos - 1] == '.' ||
                     (Pos > 1 && Text[Pos - 1] == '>' && Text[Pos - 2] == '-'));
-        const auto View =
-            Member ? StorageViews.end() : StorageViews.find(Token);
-        Out += View == StorageViews.end() ? Token : View->second;
+        const auto &Views =
+            End < Text.size() && Text[End] == '.' && RecordViews.count(Token)
+                ? RecordViews
+                : StorageViews;
+        const auto View = Member ? Views.end() : Views.find(Token);
+        Out += View == Views.end() ? Token : View->second;
         Pos = End;
       }
       Text = std::move(Out);
@@ -7795,10 +7819,17 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // Member text and copy aliases chosen before this point can name a slot
     // that byte storage now replaces. Rewrite each such name as a typed view
     // of the same storage bytes, once the storage's members are known.
+    const auto RecordOf = [](const NamedFrameSlot &Slot) -> TypeRef {
+      for (const TypeRef &Type : {Slot.Type, Slot.CallType})
+        if (Type && Type->Kind == NdTypeKind::Struct && !Type->IsEnum)
+          return Type;
+      return nullptr;
+    };
     for (const auto &[Disp, Slot] : FrameSlots)
       if (!Slot.Name.empty())
         StorageViewSlots[Slot.Name] = {
-            Disp, Slot.Type ? Slot.Type : NdType::makeInt(1), Slot.RegionBytes};
+            Disp, Slot.Type ? Slot.Type : NdType::makeInt(1), Slot.RegionBytes,
+            RecordOf(Slot)};
     if (!NeedsFrameStorage)
       RewriteStorageViews();
     if (ProjectFrameAliasesIntoStorage)

@@ -11,43 +11,13 @@
 
 #include "ProjectDatabase.h"
 
-#include "neverd/analysis/PythonVersions.h"
-
 #include <QFile>
 #include <QFileInfo>
-#include <QtEndian>
+#include <cstddef>
+#include <cstdint>
+#include <string>
 
 namespace neverd::gui {
-namespace {
-constexpr auto Lua = BytecodeKind::Lua;
-constexpr auto Java = BytecodeKind::Java;
-constexpr auto Python = BytecodeKind::Python;
-
-InputFormat script(BytecodeKind kind) {
-  switch (kind) {
-  case Lua:
-    return {QStringLiteral("LUA"), QStringLiteral("IconNavigation"), kind};
-  case Java:
-    return {QStringLiteral("JVM"), QStringLiteral("IconSearch"), kind};
-  case Python:
-    return {QStringLiteral("PY"), QStringLiteral("IconList"), kind};
-  case BytecodeKind::None:
-    return {};
-  }
-  Q_UNREACHABLE();
-}
-
-// A .pkg can equally be a macOS installer. Only claim the two PyInstaller
-// cookie layouts, never a native executable with an embedded archive.
-bool pythonPackage(QFile &file) {
-  for (const qint64 size : {88, 24})
-    if (file.size() >= size && file.seek(file.size() - size) &&
-        file.read(8) == "MEI\x0c\x0b\x0a\x0b\x0e")
-      return true;
-  return false;
-}
-} // namespace
-
 InputFormat inputFormat(const QString &path) {
 #define NEVERD_RECENT_DATABASE(Label, Badge)                                   \
   const InputFormat database{QStringLiteral(Label), QStringLiteral(#Badge)};
@@ -62,36 +32,23 @@ InputFormat inputFormat(const QString &path) {
   if (ProjectDatabase::isDatabase(path))
     return database;
   QFile file(path);
-  if (!file.open(QIODevice::ReadOnly))
+  if (!file.open(QIODevice::ReadOnly | QIODevice::Unbuffered))
     return binary;
-  const QByteArray head = file.read(8);
-  if (head.startsWith("\x1bLua") || head.startsWith("\x1bLJ"))
-    return script(Lua);
-  if (QByteArrayView(head).startsWith(QByteArrayView("PYZ\0", 4)) ||
-      (head.size() >= 4 &&
-       python::versionFromMagic(qFromLittleEndian<quint32>(head.constData()))))
-    return script(Python);
-  // A universal Mach-O starts with the same four bytes. The low half of
-  // its architecture count is the major version in a Java class (45+).
-  if (head.startsWith("\xca\xfe\xba\xbe") && head.size() >= 8 &&
-      qFromBigEndian<quint16>(head.constData() + 6) >= 45)
-    return script(Java);
-#define NEVERD_RECENT_FORMAT(Magic, Label, Badge)                              \
-  if (QByteArrayView(head).startsWith(                                         \
-          QByteArrayView(Magic, sizeof(Magic) - 1)))                           \
-    return {QStringLiteral(Label), QStringLiteral(#Badge)};
+  const auto head = file.read(script::kHeadBytes).toStdString();
+  const auto suffix = info.suffix().toLower().toStdString();
+  const auto input = script::probe(
+      head, suffix, file.size(),
+      [&file](std::uint64_t offset, char *out, std::size_t length) {
+        return file.seek(qint64(offset)) &&
+               file.read(out, qint64(length)) == qint64(length);
+      });
+#define NEVERD_RECENT_READER(Tag, Label, Badge)                                \
+  if (input.Reader == BytecodeKind::Tag)                                       \
+    return {QStringLiteral(Label), QStringLiteral(#Badge), input.Reader};
+#define NEVERD_RECENT_FORMAT(Tag, Label, Badge)                                \
+  if (input.Format == script::Binary::Tag)                                     \
+    return {QStringLiteral(Label), QStringLiteral(#Badge), input.Reader};
 #include "RecentFormats.def"
-
-  // Source files and ordinary JARs have no language-specific signature.
-  // In particular, a generic ZIP or an Android package is not a JAR.
-  const auto suffix = info.suffix().toLower();
-  if (suffix == "jar" || suffix == "class" || suffix == "java")
-    return script(Java);
-  if (suffix == "lua" || suffix == "luac" || suffix == "luau")
-    return script(Lua);
-  if (suffix == "py" || suffix == "pyc" || suffix == "pyz" ||
-      (suffix == "pkg" && pythonPackage(file)))
-    return script(Python);
   return binary;
 }
 } // namespace neverd::gui

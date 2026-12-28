@@ -8,9 +8,9 @@
 /// source rendering are requested independently of the inventory.
 //===----------------------------------------------------------------------===//
 
-#include "../ReportStream.h"
 #include "Class.h"
 
+#include "neverd/analysis/bytecode/ReportStream.h"
 #include "neverd/web/Error.h"
 #include "neverd/web/PackageArchive.h"
 

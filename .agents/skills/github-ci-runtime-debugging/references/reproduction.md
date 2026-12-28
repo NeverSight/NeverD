@@ -22,8 +22,7 @@ cmake -S . -B build-ci -G Ninja \
   -DNEVERD_BUILD_PLUGINS=ON \
   -DNEVERD_ENABLE_PYTHON_PLUGINS=ON \
   -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
-  -DPython3_EXECUTABLE="$PYTHON_EXECUTABLE" \
-  -DNEVERD_LLVM_PREBUILT=OFF
+  -DPython3_EXECUTABLE="$PYTHON_EXECUTABLE"
 cmake --build build-ci --config Release --parallel <matrix-parallel>
 ```
 
@@ -31,9 +30,7 @@ On Windows, run from an MSVC x64 developer environment and use `cl` for both C a
 runner configures, builds, and tests through Bash after enabling MSVC; preserve that shell boundary
 when reproducing quoting or child-process failures.
 
-`-DNEVERD_LLVM_PREBUILT=ON` is a valid fast-triage variant on the currently published host set, but
-label the result as non-faithful when the failed CI run used `OFF`. Never reuse one build directory
-while switching LLVM mode or build type.
+Use the same LLVM submodule commit. Keep separate build directories for different build types.
 
 Reproduce only the owning target first:
 
@@ -161,12 +158,10 @@ docker run --rm --platform linux/amd64 --cpuset-cpus=0-3 \
     -DBUILD_TESTING=ON \
     -DNEVERD_BUILD_PLUGINS=ON -DNEVERD_ENABLE_PYTHON_PLUGINS=ON \
     -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
-    -DPython3_EXECUTABLE="$PYTHON_EXECUTABLE" \
-    -DNEVERD_LLVM_PREBUILT=ON && cmake --build /build --parallel 4'
+    -DPython3_EXECUTABLE="$PYTHON_EXECUTABLE" && cmake --build /build --parallel 4'
 ```
 
-This intentionally uses prebuilt LLVM for fast triage. Switch to `OFF` only when integrated LLVM is
-part of the hypothesis and the much slower emulated build is justified.
+Allow time for the first LLVM build, especially under emulation.
 
 QEMU can hide real scheduling, CPU-feature, alignment, and timing bugs. A pass under emulation does
 not clear a native Linux x64 failure.

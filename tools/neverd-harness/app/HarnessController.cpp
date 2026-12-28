@@ -23,6 +23,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
@@ -47,11 +48,13 @@ const QMap<QString, ToolAccess> &accessModes() {
 }
 
 QVariantMap objectView(const AnalysisObject &object) {
+  const bool exists = QFileInfo(object.Path).isFile();
   return {{"id", object.Id},
           {"name", object.Name},
           {"path", object.Path},
           {"sha256", object.Sha256},
-          {"exists", QFileInfo(object.Path).isFile()}};
+          {"exists", exists},
+          {"scriptLanguage", exists ? object.ScriptLanguage : QString{}}};
 }
 
 QVariantMap projectView(const Project &project) {
@@ -406,6 +409,40 @@ bool HarnessController::bindProject(Project project, QString &error) {
     }
   ProjectLocks.push_back(std::move(lock));
   Projects.append(std::move(project));
+  const auto &bound = Projects.constLast();
+  // Display hints are never stored on disk. Probe each registered
+  // file once, off the UI thread; never consult workbench attachment paths.
+  if (!WorkbenchClient && !bound.Objects.isEmpty()) {
+    QtConcurrent::run([objects = bound.Objects] {
+      QHash<QString, AnalysisObject> hints;
+      for (auto object : objects) {
+        object.ScriptLanguage = ProjectStore::scriptLanguageHint(object.Path);
+        if (!object.ScriptLanguage.isEmpty())
+          hints.insert(object.Id, object);
+      }
+      return hints;
+    })
+        .then(this, [this, id = bound.Id](
+                        const QHash<QString, AnalysisObject> &hints) {
+          auto *target = findProject(id);
+          if (!target || hints.isEmpty())
+            return;
+          bool changed = false, selected = false;
+          for (auto &object : target->Objects) {
+            const auto hint = hints.constFind(object.Id);
+            if (hint == hints.cend() || object.Path != hint->Path ||
+                object.Sha256 != hint->Sha256)
+              continue;
+            object.ScriptLanguage = hint->ScriptLanguage;
+            changed = true;
+            selected |= ActiveId == id && SelectedObjectId == object.Id;
+          }
+          if (changed)
+            emit workspaceChanged();
+          if (selected)
+            emit objectChanged();
+        });
+  }
   scheduleMemory();
   return true;
 }
@@ -1303,8 +1340,9 @@ void HarnessController::fingerprintObject(
             emit busyChanged();
             ready(std::move(result));
           });
-  watcher->setFuture(
-      QtConcurrent::run([path] { return ProjectStore::fingerprint(path); }));
+  watcher->setFuture(QtConcurrent::run([path] {
+    return ProjectStore::fingerprint(path, /*withDisplayHint=*/true);
+  }));
 }
 
 void HarnessController::objectAdded(const Project &project) {
@@ -1830,8 +1868,9 @@ void HarnessController::relocateObject(const QString &projectId,
                              "conversations and NeverD project files are "
                              "kept."));
       });
-  watcher->setFuture(
-      QtConcurrent::run([path] { return ProjectStore::fingerprint(path); }));
+  watcher->setFuture(QtConcurrent::run([path] {
+    return ProjectStore::fingerprint(path, /*withDisplayHint=*/true);
+  }));
 }
 
 bool HarnessController::swapDraft(bool side, int cursor) {

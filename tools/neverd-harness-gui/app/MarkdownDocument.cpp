@@ -81,6 +81,24 @@ QString MarkdownDocument::fileLanguage(const QString &name,
   return syntax::detect(name, source);
 }
 
+QString MarkdownDocument::documentLanguage(const QString &language,
+                                           const QString &dialect,
+                                           const QString &view, int function) {
+  if (view == "instructions")
+    return "asm";
+  if (view != "source")
+    return {};
+  if (language == "wasm" || language == "cil")
+    return "c";
+  if (language == "web") {
+    // The root is the HTML itself. Children are inline scripts only.
+    if (dialect == "HTML" && function > 0)
+      return "javascript";
+    return syntax::fence(dialect);
+  }
+  return syntax::fence(language);
+}
+
 QVariantList MarkdownDocument::languages() const { return syntax::languages(); }
 
 bool MarkdownDocument::needsCharacterWrap(const QString &source) const {

@@ -949,9 +949,11 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
 def write_archive(payload: Path, archive: Path, platform_id: str) -> None:
     archive.parent.mkdir(parents=True, exist_ok=True)
     if platform_id.startswith("windows-"):
+        # Older Windows updaters can swap the staging directory itself, but
+        # lose the source path when renaming a nested package directory.
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
             for path in payload.rglob("*"):
-                zipped.write(path, path.relative_to(payload.parent).as_posix())
+                zipped.write(path, path.relative_to(payload).as_posix())
         return
     with tarfile.open(archive, "w:xz") as tar:
         tar.add(payload, arcname=payload.name)

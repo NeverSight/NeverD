@@ -33,6 +33,8 @@
 #include "neverd/loader/PSX/PSXDisc.h"
 #include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/PSX/PSXLoader.h"
+#include "neverd/loader/RPX/RPXLoader.h"
+#include "neverd/loader/RPX/RPXModule.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
@@ -41,6 +43,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/BinaryFormat/ELF.h"
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -369,6 +372,32 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                 .str();
       Rows.push_back(std::move(Row));
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               rpx::hasRPXHeader(Bytes)) {
+      // An ELF file of the console's own ABI and type; its own record says
+      // whether it is a program or a library.
+      LoadCandidate Row;
+      Row.Row = LoadRow::RPX;
+      Row.Format = BinaryFormat::Raw;
+      Row.TheArch = Arch::PPC32;
+      Row.Bits = 32;
+      Row.BigEndian = true;
+      Row.First = true;
+      llvm::Expected<rpx::Information> Info = rpx::readRPXInformation(Bytes);
+      Row.Loadable = static_cast<bool>(Info);
+      const char *Kind = "module", *Name = "RPX, RPL";
+      if (Info) {
+        Kind = Info->IsProgram ? "program" : "library";
+        Name = Info->IsProgram ? "RPX" : "RPL";
+      } else {
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          llvm::toString(Info.takeError()))
+                .str();
+      }
+      Row.Description =
+          llvm::formatv(getLoadRowText(LoadRow::RPX).data(), Kind, Name).str();
+      Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                img4::isImg4(Bytes)) {
       // An Image4 container's payload, decoded: a row for each row its own
       // loader gives it, as each image of a kernel collection's file set.
@@ -542,6 +571,15 @@ std::unique_ptr<Loader> Loader::create(BinaryFormat Format) {
 
 std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
   const BinaryFormat Fmt = detectFormat(Path);
+  // A Wii U module starts as an ELF file does. Only its header is read here,
+  // and any other ELF file goes to the loader it always did.
+  if (Fmt == BinaryFormat::ELF) {
+    auto Header = llvm::MemoryBuffer::getFileSlice(
+        pathToUTF8(Path), sizeof(llvm::ELF::Elf32_Ehdr), /*Offset=*/0);
+    if (Header &&
+        rpx::hasRPXHeader(llvm::arrayRefFromStringRef((*Header)->getBuffer())))
+      return std::make_unique<RPXLoader>();
+  }
   if (Fmt != BinaryFormat::Unknown && Fmt != BinaryFormat::COFF)
     return create(Fmt);
   auto Buffer = llvm::MemoryBuffer::getFile(pathToUTF8(Path), /*IsText=*/false,

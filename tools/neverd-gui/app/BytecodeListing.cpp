@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "ListingView.h"
+#include "CodeView.h"
 #include "WorkerCodes.h"
 
 #include <QJsonArray>
@@ -104,6 +105,26 @@ StyledLine displayInstruction(const QJsonObject &row, int mnemonicWidth,
   return result;
 }
 } // namespace
+
+void ListingView::showOriginal(const CodeText &source) {
+  clear();
+  bytecodeColumns_ = 0;
+  atStart_ = atEnd_ = true;
+  // Raw rows share selection, search and scrolling with bytecode, but have
+  // only a line number. Never create an address, PC, or operand for text.
+  for (int i = 0; i < source.lineCount(); ++i) {
+    auto &line = lines_.emplace_back();
+    line.prefix = QString::number(i + 1);
+    line.row.insert("original_line", i + 1);
+    line.styled = source.sourceListingLine(i);
+    bytecodeColumns_ = std::max(bytecodeColumns_, int(line.styled.text.size()));
+  }
+  updateMetrics();
+  updateScrollBar();
+  updateView();
+  emit searchDocumentChanged();
+  emit cursorChanged();
+}
 
 void ListingView::showBytecode(const QJsonArray &instructions) {
   clear();

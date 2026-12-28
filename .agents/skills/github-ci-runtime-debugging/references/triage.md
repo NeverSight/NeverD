@@ -6,10 +6,7 @@ NeverD is not interchangeable with NeverC:
 
 - The main `ci.yml` currently uploads **no native build artifact**. An old failed run cannot supply
   the exact `neverd` or test binary through `gh run download`.
-- Normal push and pull-request CI builds the integrated `third_party/llvm-project`
-  (`NEVERD_LLVM_PREBUILT=OFF`). Manual dispatch may use the published, pinned prebuilt LLVM
-  packages. Prebuilt mode is faster triage, but it is not proof that an integrated-LLVM failure is
-  fixed.
+- CI builds the pinned `third_party/llvm-project` sources together with NeverD.
 - CTest discovers individual GoogleTest cases with `DISCOVERY_MODE PRE_TEST`; each case is labeled
   with its owning test executable.
 - No single CI matrix leg runs both expensive suites. The three legs together provide the intended
@@ -47,7 +44,7 @@ Record all of the following:
 
 - exact commit SHA and event type;
 - workflow step and matrix leg;
-- whether `use_prebuilt_llvm` was enabled;
+- the pinned LLVM submodule commit;
 - exact CTest/GoogleTest case and owning binary;
 - exit code, signal, exception code, assertion, timeout, or mismatch text;
 - whether reruns fail in the same case and at the same phase;

@@ -428,6 +428,62 @@ TEST(FastARM, LeavesOutThePaddingBeforeANamedArgumentOfTwoRegisters) {
       << Caller;
 }
 
+// A register below one that is read, itself read only past a call, looks
+// like the padding before an argument of two registers until the call is
+// known to leave it alone: the heading names it once the text reads it.
+//
+//   0x00 next:   add r0, r0, #4; bx lr
+//   0x08 stores: push {r4, r5, r6, lr}; mov r5, r2; bl next; cmp r0, #8;
+//                beq 1f; str r1, [r0]; str r5, [r0, #4];
+//                1: pop {r4, r5, r6, pc}
+TEST(FastARM, NamesARegisterReadPastACallThatLeavesItAlone) {
+  const std::string Text = fasttest::decompile(
+      armWordsImage({0xe2800004, 0xe12fff1e, 0xe92d4070, 0xe1a05002, 0xebfffffa,
+                     0xe3500008, 0x0a000001, 0xe5801000, 0xe5805004,
+                     0xe8bd8070}),
+      {{0x401000, "next"}, {0x401008, "stores"}});
+  const std::string Function = functionText(Text, "stores");
+  EXPECT_NE(Function.find("stores(uint32_t r0, uint32_t r1, uint32_t r2)"),
+            std::string::npos)
+      << Function;
+}
+
+// Nor is one that nothing but a later call reads, past a call that leaves it
+// alone.
+//
+//   0x00 line:   mov r0, #32; bx lr
+//   0x08 flush:  str r1, [r0]; str r2, [r0, #4]; bx lr
+//   0x14 ranges: push {r4, lr}; mov r4, r0; bl line; cmp r2, #2;
+//                lsl r2, r0, #1; bne 1f; mov r0, r4; bl flush;
+//                1: pop {r4, pc}
+TEST(FastARM, NamesARegisterPassedOnPastACallThatLeavesItAlone) {
+  const std::string Text = fasttest::decompile(
+      armWordsImage({0xe3a00020, 0xe12fff1e, 0xe5801000, 0xe5802004, 0xe12fff1e,
+                     0xe92d4010, 0xe1a04000, 0xebfffff7, 0xe3520002, 0xe1a02080,
+                     0x1a000001, 0xe1a00004, 0xebfffff4, 0xe8bd8010}),
+      {{0x401000, "line"}, {0x401008, "flush"}, {0x401014, "ranges"}});
+  const std::string Function = functionText(Text, "ranges");
+  EXPECT_NE(Function.find("ranges(uint32_t r0, uint32_t r1, uint32_t r2)"),
+            std::string::npos)
+      << Function;
+}
+
+// AAPCS passes the floating arguments of a variable argument list in the
+// integer registers: a function that reads all eight floating argument
+// registers takes eight arguments, and none of them is such a list's.
+//
+//   sums: vadd.f64 d0, d0, d1; ... vadd.f64 d0, d0, d7; bx lr
+TEST(FastARM, AFunctionThatReadsEveryFloatingArgumentHasNoVariableList) {
+  const std::string Function = functionText(
+      fasttest::decompile(
+          armWordsImage({0xee300b01, 0xee300b02, 0xee300b03, 0xee300b04,
+                         0xee300b05, 0xee300b06, 0xee300b07, 0xe12fff1e}),
+          {{0x401000, "sums"}}),
+      "sums");
+  EXPECT_EQ(Function.find("..."), std::string::npos) << Function;
+  EXPECT_NE(Function.find("s14_0)"), std::string::npos) << Function;
+}
+
 // A shift by a register shifts by its low byte, which may be the width or
 // more; C leaves that undefined.
 TEST(FastARM, TestsAShiftCountThatMayReachTheWidth) {
@@ -618,6 +674,48 @@ TEST(FastARM, TheSecondWordOfAResultIsPassedOnWhereItWasLeft) {
   EXPECT_EQ(functionText(Whole, "passes").find("__second_result"),
             std::string::npos)
       << Whole;
+}
+
+// What a call was passed in the register of a result's second word, and
+// left alone, is no second word of what the function returns, though a
+// caller passes that register on.
+//
+//   0x00 differ: ldrb r2, [r0]; ldrb r3, [r1]; sub r0, r2, r3; bx lr
+//   0x10 finds:  push {r4, r5, r6, lr}; mov r4, r0; mov r5, r1;
+//                1: mov r1, r5; mov r0, r4; bl differ; cmp r0, #0;
+//                addne r4, r4, #1; bne 1b; mov r0, r4; pop {r4, r5, r6, pc}
+//   0x3c uses:   push {r4, lr}; bl finds; bl differ; pop {r4, pc}
+TEST(FastARM, AnArgumentACallLeavesAloneIsNoSecondWordOfAResult) {
+  const std::string Text = fasttest::decompile(
+      armWordsImage({0xe5d02000, 0xe5d13000, 0xe0420003, 0xe12fff1e, 0xe92d4070,
+                     0xe1a04000, 0xe1a05001, 0xe1a01005, 0xe1a00004, 0xebfffff5,
+                     0xe3500000, 0x12844001, 0x1afffff9, 0xe1a00004, 0xe8bd8070,
+                     0xe92d4010, 0xebfffff2, 0xebffffed, 0xe8bd8010}),
+      {{0x401000, "differ"}, {0x401010, "finds"}, {0x40103c, "uses"}});
+  const std::string Function = functionText(Text, "finds");
+  EXPECT_NE(Function.find("uint32_t finds("), std::string::npos) << Function;
+}
+
+// Kept there past a call that does not take it, it is one: a compiler that
+// sees what the call writes keeps both words of a result where they are.
+//
+//   0x00 digit:  sub r0, r0, #48; bx lr
+//   0x08 number: push {r4, lr}; mov r4, r0; mov r2, #0; mov r1, #0;
+//                1: ldrb r0, [r4], #1; bl digit; cmp r0, #10; bhs 2f;
+//                adds r2, r2, r0; adc r1, r1, #0; b 1b;
+//                2: mov r0, r2; pop {r4, pc}
+//   0x3c stores: push {r4, lr}; mov r4, r1; bl number; str r0, [r4];
+//                str r1, [r4, #4]; pop {r4, pc}
+TEST(FastARM, TheSecondWordOfAResultIsKeptPastACallThatDoesNotTakeIt) {
+  const std::string Text = fasttest::decompile(
+      armWordsImage({0xe2400030, 0xe12fff1e, 0xe92d4010, 0xe1a04000, 0xe3a02000,
+                     0xe3a01000, 0xe4d40001, 0xebfffff7, 0xe350000a, 0x2a000002,
+                     0xe0922000, 0xe2a11000, 0xeafffff8, 0xe1a00002, 0xe8bd8010,
+                     0xe92d4010, 0xe1a04001, 0xebffffef, 0xe5840000, 0xe5841004,
+                     0xe8bd8010}),
+      {{0x401000, "digit"}, {0x401008, "number"}, {0x40103c, "stores"}});
+  const std::string Function = functionText(Text, "number");
+  EXPECT_NE(Function.find("uint64_t number("), std::string::npos) << Function;
 }
 
 // ARM code keeps the words its instructions read by an offset from the

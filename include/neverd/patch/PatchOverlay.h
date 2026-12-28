@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -87,6 +88,11 @@ public:
            (Offset <= Base ? Base - Offset < Count
                            : Offset - Base < HeaderSize);
   }
+  /// Where the file has a field that reaches into the \p Count bytes from
+  /// \p Offset, that the system writes when it loads the file, and that the
+  /// image does not record as relocated; none when no field does.
+  std::optional<uint64_t> unrecordedFieldIn(uint64_t Offset,
+                                            uint64_t Count) const;
   /// Immutable \p Size bytes at file offset \p Offset in the captured input.
   /// The view remains valid while this input (or a copy retaining the same
   /// snapshot) is alive.
@@ -103,6 +109,9 @@ private:
   uint64_t HeaderSize = 0;
   std::filesystem::perms Permissions = std::filesystem::perms::unknown;
   std::shared_ptr<const llvm::MemoryBuffer> Snapshot;
+  /// Those fields: each an offset from the base and a size, by offset.
+  std::shared_ptr<const std::vector<std::pair<uint64_t, uint64_t>>>
+      UnrecordedFields;
 };
 
 /// Where a write lands.
@@ -118,10 +127,10 @@ class PatchOverlay {
 public:
   /// Whether \p Size bytes at \p Address may change: they lie in one
   /// segment's file-backed bytes, no relocation or fixup field of the
-  /// loader reaches into them, and those the overlay has not changed are
-  /// still the input file's bytes (a loader that rewrote them, as an object
-  /// file's relocations do, leaves no input byte to restore).  The error
-  /// names the first reason.
+  /// loader reaches into them, nor one that only the input file lists, and
+  /// those the overlay has not changed are still the input file's bytes (a
+  /// loader that rewrote them, as an object file's relocations do, leaves no
+  /// input byte to restore).  The error names the first reason.
   llvm::Expected<WriteTarget> admit(const BinaryImage &Img,
                                     const InputFile &Input, va_t Address,
                                     uint64_t Size) const;

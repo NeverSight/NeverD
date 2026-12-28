@@ -1012,11 +1012,15 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   instances_.setInfo([this] { return instanceInfo(); });
   // The workbench owns navigation, edit approval and receipts. The optional
   // chat plugin only supplies the command to send an observation back.
-  instances_.setHandoffHandler({"location", "rename", "undo", "receipt"},
-                               [this](auto *peer, const auto &request) {
-                                 handleHandoff(peer, request);
-                               });
+  instances_.setHandoffHandler(
+      {"location", "document", "rename", "undo", "receipt"},
+      [this](auto *peer, const auto &request) {
+        handleHandoff(peer, request);
+      });
   if (!bundledHarnessManifest.isEmpty()) {
+    pluginUi_->locateDocument = [this](const QJsonObject &position) {
+      return locateDocument(position);
+    };
     pluginUi_->previewObservation = [this](QWidget *owner,
                                            const QString &question) {
       previewObservation(owner, question);
@@ -1222,6 +1226,7 @@ MainWindow::~MainWindow() {
   // context and outlive them. View teardown releases queries, whose session
   // notifications refresh that context: it must not reach a view being
   // destroyed.
+  session_.pluginServices().setDocumentProvider({});
   plugins_->setSelectionProvider({});
   delete std::exchange(pluginUi_, nullptr);
   qApp->removeEventFilter(this);
@@ -2639,8 +2644,20 @@ QJsonObject MainWindow::instanceInfo() const {
       {QStringLiteral("version"), QCoreApplication::applicationVersion()},
       {QStringLiteral("loaded"), session_.loaded()}};
   if (!session_.loaded()) {
-    if (session_.opening())
+    if (session_.opening()) {
       info.insert(QStringLiteral("opening"), session_.openingFile());
+    } else if (hasBytecode()) {
+      // Keep "loaded" reserved for native projects. Never publish a path,
+      // draft or cursor as part of document discovery.
+      auto document = bytecode_->identity();
+      if (!document.isEmpty()) {
+        document["generation"] =
+            session_.pluginServices().currentContext()["project_id"];
+        document["revision"] = QStringLiteral("1");
+        document["project"] = QFileInfo(bytecode_->path()).fileName();
+        info["reader"] = document;
+      }
+    }
     return info;
   }
   info.insert("generation",
@@ -3999,6 +4016,11 @@ bool MainWindow::openKnownInput(const QString &path) {
   options.bytecode = inputFormat(path).Bytecode;
   if (options.bytecode == BytecodeKind::None)
     return false;
+  // A document goes straight to the session. An earlier file waiting for
+  // a startup prompt must not take its place when the worker says hello.
+  debugPromptPending_.reset();
+  loaderPromptPending_.reset();
+  closesWithoutFile_ = false;
   openNow(path, options);
   return true;
 }
@@ -4025,19 +4047,37 @@ void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
     bytecode_ = new BytecodeView(session_, *functions_, *disassembly_, *view);
     bytecode_->setSynchronized(synchronizeCode_);
     connect(bytecode_, &BytecodeView::notice, output_, &OutputWindow::append);
+    connect(bytecode_, &BytecodeView::positionChanged,
+            &session_.pluginServices(), &PluginServices::contextChanged);
     connect(bytecode_, &BytecodeView::functionChanged, this, [this] {
-      docks_.value(DisassemblyDock)
-          ->setTitle(tr("Bytecode") + QStringLiteral(" · ") +
-                     bytecode_->dialect());
+      docks_.value(DisassemblyDock)->setTitle(bytecode_->listingTitle());
       updateStatusBar();
+      emit session_.pluginServices().contextChanged();
       emit codeDocumentOpened(bytecode_->code());
     });
   }
   bytecode_->showDocument(path, report);
+  session_.pluginServices().setDocumentProvider(
+      [this] { return bytecode_->context(); });
   showBytecodePanes();
   updateTitle();
   updateActions();
   bytecode_->code()->text()->setFocus();
+}
+
+QFuture<bool> MainWindow::locateDocument(const QJsonObject &position) {
+  if (!hasBytecode() || session_.opening())
+    return QtFuture::makeReadyValueFuture(false);
+  const bool source = position["view"] == "source";
+  return bytecode_->locate(position).then(this, [this, source](bool shown) {
+    if (!shown)
+      return false;
+    showBytecodePanes();
+    auto *target = source ? static_cast<QWidget *>(bytecode_->code()->text())
+                          : static_cast<QWidget *>(disassembly_->listing());
+    target->setFocus();
+    return true;
+  });
 }
 
 void MainWindow::showBytecodePanes() {
@@ -4076,6 +4116,7 @@ void MainWindow::showBytecodePanes() {
 void MainWindow::closeBytecode() {
   if (!hasBytecode())
     return;
+  session_.pluginServices().setDocumentProvider({});
   bytecode_->closeDocument();
   resetWorkspaceHistory();
   primaryDisassembly_->addressSpaceChanged();
@@ -4367,7 +4408,7 @@ QString MainWindow::askForFile(QWidget *parent) const {
       QFileInfo(hasBytecode() ? bytecode_->path() : session_.projectPath())
           .absolutePath();
   return QFileDialog::getOpenFileName(
-      parent, tr("Open binary or database"),
+      parent, tr("Open file or database"),
       start.isEmpty() ? QDir::homePath() : start,
       tr("All files (*);;NeverD databases (*.nddb)"));
 }
@@ -8310,9 +8351,7 @@ void MainWindow::retranslateUi() {
   }
   retitleCodeDocks();
   if (hasBytecode())
-    docks_.value(DisassemblyDock)
-        ->setTitle(tr("Bytecode") + QStringLiteral(" · ") +
-                   bytecode_->dialect());
+    docks_.value(DisassemblyDock)->setTitle(bytecode_->listingTitle());
   disassembly_->setSyncName(tr("Hex View-1"));
   // The Toolbars menu names the band by its title.
   navigationToolbar_->setWindowTitle(tr("Navigation band"));

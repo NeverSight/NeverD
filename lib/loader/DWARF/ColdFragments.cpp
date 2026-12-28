@@ -42,11 +42,14 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DWARF/ItaniumEH.h"
+#include "neverd/support/ByteScan.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -130,15 +133,29 @@ struct Frame {
   size_t Index = 0;
   const ExceptionFunction *Function = nullptr;
   const DwarfCIE *CIE = nullptr;
-  CFIRow Initial;
+  /// What the CIE's own rules make, which all its frames share.
+  const CFIRow *Initial = nullptr;
 
   /// The rules in effect at \p Address of this frame.
   std::optional<CFIRow> rowAt(va_t Address) const {
-    CFIRow Row = Initial;
+    CFIRow Row = *Initial;
     if (!applyCFI(Function->Dwarf->Instructions,
-                  Address - Function->CodeRange.Begin, Initial, Row))
+                  Address - Function->CodeRange.Begin, *Initial, Row))
       return std::nullopt;
     return Row;
+  }
+
+  /// Whether no rule of the frame's own takes effect at its first address, as
+  /// in most frames.
+  bool startsAsItsCIE() const {
+    for (const CFIInstruction &I : Function->Dwarf->Instructions) {
+      if (I.CodeOffset > 0)
+        break;
+      if (I.Kind != CFIOpKind::Nop && I.Kind != CFIOpKind::SetLoc &&
+          I.Kind != CFIOpKind::AdvanceLoc && I.Kind != CFIOpKind::GnuArgsSize)
+        return false;
+    }
+    return true;
   }
 };
 
@@ -159,17 +176,17 @@ const Frame *frameContaining(const std::vector<const Frame *> &Sorted,
 /// not (other than the return address).  `_start`'s rule that the return
 /// address is undefined is no frame.
 bool beginsMidFrame(const Frame &F) {
-  if (F.CIE->IsSignalFrame)
+  if (F.CIE->IsSignalFrame || F.startsAsItsCIE())
     return false;
   const std::optional<CFIRow> First = F.rowAt(F.Function->CodeRange.Begin);
   if (!First)
     return false;
-  if (First->CFARegister != F.Initial.CFARegister ||
-      First->CFAOffset != F.Initial.CFAOffset)
+  if (First->CFARegister != F.Initial->CFARegister ||
+      First->CFAOffset != F.Initial->CFAOffset)
     return true;
   return llvm::any_of(First->Saved, [&](const auto &Rule) {
     return Rule.first != F.CIE->ReturnAddressRegister &&
-           !F.Initial.Saved.count(Rule.first);
+           !F.Initial->Saved.count(Rule.first);
   });
 }
 
@@ -270,6 +287,33 @@ bool isColdPartName(llvm::StringRef Name) {
   return Name.ends_with(".cold") || Name.contains(".cold.");
 }
 
+/// Visit the offset of each byte \p Opcode of \p Seg's data that a byte with
+/// \p Value under \p Mask follows and at least \p Size bytes start at.
+template <typename VisitT>
+void forEachOpcode(const Segment &Seg, uint8_t Opcode, uint8_t Mask,
+                   uint8_t Value, size_t Size, VisitT Visit) {
+  if (Seg.Data.size() < Size)
+    return;
+  const size_t Count = Seg.Data.size() - Size + 1;
+  std::array<uint64_t, 64> Found;
+  constexpr size_t Bits = 64;
+  for (size_t Start = 0; Start < Count; Start += Found.size() * Bits) {
+    const size_t Now = std::min(Count - Start, Found.size() * Bits);
+    strings::detail::bytePairMasks(Seg.Data.data() + Start, Now, Opcode, Mask,
+                                   Value, Found.data());
+    for (size_t W = 0; W * Bits < Now; ++W)
+      for (uint64_t Left = Found[W]; Left; Left &= Left - 1)
+        Visit(Start + W * Bits + std::countr_zero(Left));
+  }
+}
+
+/// The address the four bytes at \p At name relative to \p Next.
+va_t relativeTarget(const uint8_t *At, va_t Next) {
+  int32_t Rel;
+  std::memcpy(&Rel, At, sizeof(Rel));
+  return static_cast<va_t>(Next + static_cast<int64_t>(Rel));
+}
+
 /// Visit each code address \p Img's executable code names other than as a
 /// jump target: x86 `call rel32` and a RIP-relative `lea`, matched at every
 /// offset.  A misaligned match can only add an address, and an address keeps
@@ -280,19 +324,14 @@ void forEachNamedCodeAddress(const BinaryImage &Img, VisitT Visit) {
     if (!Seg.isExecutable())
       continue;
     const uint8_t *D = Seg.Data.data();
-    const size_t N = Seg.Data.size();
-    for (size_t I = 0; I + 5 <= N; ++I) {
-      int32_t Rel;
-      if (D[I] == 0xE8) {
-        std::memcpy(&Rel, D + I + 1, sizeof(Rel));
-        Visit(static_cast<va_t>(Seg.VA + I + 5 + static_cast<int64_t>(Rel)));
-      } else if (D[I] == 0x8D && I + 6 <= N && (D[I + 1] & 0xC7) == 0x05) {
-        // `lea disp32(%rip), r` ends after its displacement, with or without
-        // the REX prefix before the opcode.
-        std::memcpy(&Rel, D + I + 2, sizeof(Rel));
-        Visit(static_cast<va_t>(Seg.VA + I + 6 + static_cast<int64_t>(Rel)));
-      }
-    }
+    forEachOpcode(Seg, 0xE8, 0, 0, 5, [&](size_t I) {
+      Visit(relativeTarget(D + I + 1, Seg.VA + I + 5));
+    });
+    // `lea disp32(%rip), r` ends after its displacement, with or without
+    // the REX prefix before the opcode.
+    forEachOpcode(Seg, 0x8D, 0xC7, 0x05, 6, [&](size_t I) {
+      Visit(relativeTarget(D + I + 2, Seg.VA + I + 6));
+    });
   }
 }
 
@@ -305,21 +344,12 @@ void forEachDirectBranch(const BinaryImage &Img, VisitT Visit) {
     if (!Seg.isExecutable())
       continue;
     const uint8_t *D = Seg.Data.data();
-    const size_t N = Seg.Data.size();
-    for (size_t I = 0; I + 5 <= N; ++I) {
-      size_t Length = 0;
-      if (D[I] == 0xE9)
-        Length = 5;
-      else if (D[I] == 0x0F && I + 6 <= N && (D[I + 1] & 0xF0) == 0x80)
-        Length = 6;
-      if (!Length)
-        continue;
-      int32_t Rel;
-      std::memcpy(&Rel, D + I + Length - 4, sizeof(Rel));
-      const va_t Source = Seg.VA + I;
-      Visit(Source,
-            static_cast<va_t>(Source + Length + static_cast<int64_t>(Rel)));
-    }
+    forEachOpcode(Seg, 0xE9, 0, 0, 5, [&](size_t I) {
+      Visit(Seg.VA + I, relativeTarget(D + I + 1, Seg.VA + I + 5));
+    });
+    forEachOpcode(Seg, 0x0F, 0xF0, 0x80, 6, [&](size_t I) {
+      Visit(Seg.VA + I, relativeTarget(D + I + 2, Seg.VA + I + 6));
+    });
   }
 }
 
@@ -341,23 +371,14 @@ void forEachTableRead(const BinaryImage &Img, VisitT Visit) {
     if (!Seg.isExecutable())
       continue;
     const uint8_t *D = Seg.Data.data();
-    const size_t N = Seg.Data.size();
-    for (size_t I = 0; I + 7 <= N; ++I) {
-      int32_t Displacement;
-      if (D[I] == 0x8D && (D[I + 1] & 0xC7) == 0x05) {
-        std::memcpy(&Displacement, D + I + 2, sizeof(Displacement));
-        Visit(TableRead{Seg.VA + I,
-                        static_cast<va_t>(Seg.VA + I + 6 +
-                                          static_cast<int64_t>(Displacement)),
-                        false});
-      } else if (D[I] == 0xFF && D[I + 1] == 0x24 &&
-                 (D[I + 2] & 0xC7) == 0xC5) {
-        std::memcpy(&Displacement, D + I + 3, sizeof(Displacement));
-        Visit(TableRead{Seg.VA + I,
-                        static_cast<va_t>(static_cast<int64_t>(Displacement)),
-                        true});
-      }
-    }
+    forEachOpcode(Seg, 0x8D, 0xC7, 0x05, 7, [&](size_t I) {
+      Visit(TableRead{Seg.VA + I, relativeTarget(D + I + 2, Seg.VA + I + 6),
+                      false});
+    });
+    forEachOpcode(Seg, 0xFF, 0xFF, 0x24, 7, [&](size_t I) {
+      if ((D[I + 2] & 0xC7) == 0xC5)
+        Visit(TableRead{Seg.VA + I, relativeTarget(D + I + 3, 0), true});
+    });
   }
 }
 
@@ -408,6 +429,7 @@ void bindColdFragments(BinaryImage &Img) {
     return;
   ExceptionInfo &Info = Img.ExceptionMetadata;
   std::vector<Frame> Frames;
+  std::map<const DwarfCIE *, std::optional<CFIRow>> Initial;
   for (size_t Index = 0; Index < Info.Functions.size(); ++Index) {
     const ExceptionFunction &F = Info.Functions[Index];
     if (F.Encoding != ExceptionEncoding::DwarfFDE ||
@@ -417,11 +439,14 @@ void bindColdFragments(BinaryImage &Img) {
     const DwarfCIE *CIE = Info.findCIE(F.Dwarf->CIESectionOffset);
     if (!CIE)
       continue;
-    Frame Entry{Index, &F, CIE, {}};
-    if (!applyCFI(CIE->InitialInstructions, std::nullopt, Entry.Initial,
-                  Entry.Initial))
-      continue;
-    Frames.push_back(std::move(Entry));
+    const auto [Row, New] = Initial.try_emplace(CIE);
+    if (New) {
+      CFIRow &Rules = Row->second.emplace();
+      if (!applyCFI(CIE->InitialInstructions, std::nullopt, Rules, Rules))
+        Row->second.reset();
+    }
+    if (Row->second)
+      Frames.push_back({Index, &F, CIE, &*Row->second});
   }
   llvm::sort(Frames, [](const Frame &A, const Frame &B) {
     return A.Function->CodeRange.Begin < B.Function->CodeRange.Begin;
@@ -435,14 +460,19 @@ void bindColdFragments(BinaryImage &Img) {
         endsInTrap(Img, F))
       TrapParts.insert(F.Function->CodeRange.Begin);
   if (!TrapParts.empty()) {
+    const va_t First = *TrapParts.begin(), Last = *TrapParts.rbegin();
     for (const Symbol &Sym : Img.Symbols)
-      if (Sym.IsFunc && TrapParts.count(Sym.Addr) &&
+      if (Sym.IsFunc && Sym.Addr >= First && Sym.Addr <= Last &&
+          TrapParts.count(Sym.Addr) &&
           Sym.Name != Symbol::makeFunc(Sym.Addr).Name &&
           !isColdPartName(Sym.Name))
         TrapParts.erase(Sym.Addr);
-    if (!TrapParts.empty())
-      forEachNamedCodeAddress(Img,
-                              [&](va_t Target) { TrapParts.erase(Target); });
+    if (!TrapParts.empty()) {
+      forEachNamedCodeAddress(Img, [&](va_t Target) {
+        if (Target >= First && Target <= Last)
+          TrapParts.erase(Target);
+      });
+    }
     for (va_t Slot : Img.CodePtrRelocSlots)
       if (const std::optional<va_t> Target =
               normalizedRelocatedCodeTarget(Img, Slot))
@@ -465,7 +495,13 @@ void bindColdFragments(BinaryImage &Img) {
   // Each fragment's parents: the frames a direct branch enters it from with
   // the frame the fragment's rules describe at the target.
   std::map<const Frame *, std::set<const Frame *>> Parents;
+  const va_t FirstPart = Fragments.front()->Function->CodeRange.Begin;
+  const va_t LastPart = Fragments.back()->Function->CodeRange.Begin;
+  const va_t LastPartEnd = Fragments.back()->Function->CodeRange.End;
   forEachDirectBranch(Img, [&](va_t Source, va_t Target) {
+    // GCC puts the parts it splits off together, far from most targets.
+    if (Target < FirstPart || (Target >= LastPart && Target >= LastPartEnd))
+      return;
     const Frame *Fragment = frameContaining(Fragments, Target);
     if (!Fragment)
       return;

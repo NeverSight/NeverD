@@ -4573,7 +4573,8 @@ TEST(X86WideISAState, EvexReciprocal14UsesArchitecturalApproximation) {
   };
 
   // Full and broadcast memory tuples are legal at every packed vector length.
-  // The memory access set is exactly the set selected by the writemask.
+  // The memory access set is exactly the set selected by the writemask; without
+  // one the instruction reads its tuple in a single ordinary load.
   for (const Family &Current : PackedFamilies) {
     const size_t ElementSize = Current.F64 ? 8 : 4;
     for (uint16_t VectorSize : VectorSizes) {
@@ -4599,9 +4600,11 @@ TEST(X86WideISAState, EvexReciprocal14UsesArchitecturalApproximation) {
                        Current.Opcode, 0x08});
           ASSERT_FALSE(Ops.empty());
           ASSERT_TRUE(hasOnlyMappedRegisters(Ops));
-          EXPECT_FALSE(std::any_of(Ops.begin(), Ops.end(), [](const LowOp &Op) {
-            return Op.Opcode == NdOp::LOAD;
-          }));
+          EXPECT_EQ(std::count_if(Ops.begin(), Ops.end(),
+                                  [](const LowOp &Op) {
+                                    return Op.Opcode == NdOp::LOAD;
+                                  }),
+                    Mode == MaskMode::None ? 1 : 0);
 
           std::vector<uint8_t> Memory(VectorSize, 0);
           for (unsigned Lane = 0; Lane < LaneCount; ++Lane)
@@ -4630,7 +4633,7 @@ TEST(X86WideISAState, EvexReciprocal14UsesArchitecturalApproximation) {
             uint64_t Value = 0;
             if (Active) {
               Value = Approximate(Current, BroadcastSource ? 0 : Lane);
-              if (!BroadcastSource)
+              if (!BroadcastSource && Mode != MaskMode::None)
                 ExpectedLoads.push_back({MatrixBase + Lane * ElementSize,
                                          static_cast<uint16_t>(ElementSize)});
             } else if (Mode == MaskMode::Merge) {
@@ -4641,6 +4644,8 @@ TEST(X86WideISAState, EvexReciprocal14UsesArchitecturalApproximation) {
           if (BroadcastSource && AnyActive)
             ExpectedLoads.push_back(
                 {MatrixBase, static_cast<uint16_t>(ElementSize)});
+          else if (Mode == MaskMode::None)
+            ExpectedLoads.push_back({MatrixBase, VectorSize});
 
           NdOpEmulator Emulator(MemoryImage);
           Emulator.setStrictMode(true);
@@ -5103,9 +5108,10 @@ TEST(X86WideISAState, EvexApproximation28AndExp2UseReferenceSemantics) {
              P2, Current.Opcode, 0x08});
         ASSERT_FALSE(Ops.empty());
         ASSERT_TRUE(hasOnlyMappedRegisters(Ops));
-        EXPECT_FALSE(std::any_of(Ops.begin(), Ops.end(), [](const LowOp &Op) {
-          return Op.Opcode == NdOp::LOAD;
-        }));
+        EXPECT_EQ(std::count_if(
+                      Ops.begin(), Ops.end(),
+                      [](const LowOp &Op) { return Op.Opcode == NdOp::LOAD; }),
+                  Mode == MaskMode::None ? 1 : 0);
 
         std::vector<uint8_t> Memory = FullSource;
         if (BroadcastSource)
@@ -5133,7 +5139,7 @@ TEST(X86WideISAState, EvexApproximation28AndExp2UseReferenceSemantics) {
             const unsigned SourceLane = BroadcastSource ? 0 : Lane;
             Value = ExpectedValue(Current, SourceLane);
             Raised |= ExpectedFlags(Current, SourceLane);
-            if (!BroadcastSource)
+            if (!BroadcastSource && Mode != MaskMode::None)
               ExpectedLoads.push_back({MatrixBase + Lane * ElementSize,
                                        static_cast<uint16_t>(ElementSize)});
           } else if (Mode == MaskMode::Merge) {
@@ -5144,6 +5150,9 @@ TEST(X86WideISAState, EvexApproximation28AndExp2UseReferenceSemantics) {
         if (BroadcastSource && AnyActive)
           ExpectedLoads.push_back(
               {MatrixBase, static_cast<uint16_t>(ElementSize)});
+        else if (Mode == MaskMode::None)
+          ExpectedLoads.push_back(
+              {MatrixBase, static_cast<uint16_t>(LaneCount * ElementSize)});
 
         NdOpEmulator Emulator(MemoryImage);
         Emulator.setStrictMode(true);
@@ -5350,8 +5359,9 @@ TEST(X86WideISAState, EvexApproximation28AndExp2UseReferenceSemantics) {
     Emulator.setRegister(x86reg::RAX, Offset);
     ASSERT_EQ(Emulator.run(Ops), Ops.size());
     EXPECT_EQ(Emulator.getRegisterBytes(Destination.Offset), Expected);
-    ASSERT_EQ(Emulator.getLoadRecords().size(), 16u);
+    ASSERT_EQ(Emulator.getLoadRecords().size(), 1u);
     EXPECT_EQ(Emulator.getLoadRecords().front().Addr, GSBase + Offset);
+    EXPECT_EQ(Emulator.getLoadRecords().front().Size, 64u);
     EXPECT_FALSE(Emulator.skips().any());
   }
   {
@@ -5376,8 +5386,9 @@ TEST(X86WideISAState, EvexApproximation28AndExp2UseReferenceSemantics) {
     Emulator.setLoadCollect(true);
     Emulator.setRegister(x86reg::RAX, UINT64_C(0xabcdef0000007200));
     ASSERT_EQ(Emulator.run(Ops), Ops.size());
-    ASSERT_EQ(Emulator.getLoadRecords().size(), 16u);
+    ASSERT_EQ(Emulator.getLoadRecords().size(), 1u);
     EXPECT_EQ(Emulator.getLoadRecords().front().Addr, Address);
+    EXPECT_EQ(Emulator.getLoadRecords().front().Size, 64u);
     EXPECT_FALSE(Emulator.skips().any());
   }
 
@@ -5486,7 +5497,7 @@ TEST(X86WideISAState, EvexTernaryLogicMemoryUsesMaskedTruthTableSemantics) {
             if (Active) {
               const size_t SourceLane = Broadcast ? 0 : Lane;
               Value = Old ^ A ^ getIntegerLane(Memory, SourceLane, ElementSize);
-              if (!Broadcast)
+              if (!Broadcast && Mode != MaskMode::None)
                 ExpectedLoads.push_back({MemoryBase + Lane * ElementSize,
                                          static_cast<uint16_t>(ElementSize)});
             } else if (Mode == MaskMode::Merge) {
@@ -5494,9 +5505,13 @@ TEST(X86WideISAState, EvexTernaryLogicMemoryUsesMaskedTruthTableSemantics) {
             }
             setIntegerLane(Expected, Lane, ElementSize, Value);
           }
+          // Without a writemask the tuple is read in one load.
           if (Broadcast)
             ExpectedLoads.push_back(
                 {MemoryBase, static_cast<uint16_t>(ElementSize)});
+          else if (Mode == MaskMode::None)
+            ExpectedLoads.push_back(
+                {MemoryBase, static_cast<uint16_t>(VectorSize)});
 
           NdOpEmulator Emulator(Image);
           Emulator.setStrictMode(true);

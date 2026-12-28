@@ -986,6 +986,11 @@ EmbeddedCRenderer::sourceTypeName(llvm::StringRef Identifier) const {
   return {};
 }
 
+std::string EmbeddedCRenderer::enumeratorName(const EnumDef &Enum,
+                                              size_t Index) const {
+  return Names->enumerator(Enum, Index);
+}
+
 const std::vector<std::pair<std::string, std::string>> &
 EmbeddedCRenderer::renamed() const {
   return Names->renamed();

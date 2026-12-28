@@ -34,7 +34,9 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
   const auto *object = findObject(*project, record["objectId"].toString());
   QString uri;
   const auto historical = historicalEvidence();
-  if (!object || !workbench::verifiedLocation(record, &uri))
+  const auto position = workbench::desktopDocument(record);
+  if (!object ||
+      (position.isEmpty() && !workbench::verifiedLocation(record, &uri)))
     return emit operationError(historical);
   // The picker can outlive both a file replacement and an open session.
   // Recheck the input on the same background path as the first lookup;
@@ -49,10 +51,10 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
     emit evidenceChanged();
   }
   workbench::find(
-      this, *object, "location",
+      this, *object, position.isEmpty() ? "location" : "document",
       selected.isEmpty() ? findDesktopExecutable(GuiPath) : QString{},
       Profile.TimeoutSeconds,
-      [this, record, session, historical, selected,
+      [this, record, session, historical, selected, position,
        uri](const QJsonArray &matches, const QString &issue) {
         if (session != activeSession() || Evidence["id"] != record["id"])
           return;
@@ -74,8 +76,9 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
           return emit operationError(historical);
         const auto first = matches.first().toObject();
         if (matches.size() == 1 &&
-            QFileInfo(first["project"].toString()).canonicalFilePath() ==
-                record["analysisProject"])
+            (!position.isEmpty() ||
+             QFileInfo(first["project"].toString()).canonicalFilePath() ==
+                 record["analysisProject"]))
           return linkWorkbench(first, record, session, uri);
         Workbenches = matches;
         QJsonArray choices;
@@ -97,6 +100,23 @@ void HarnessController::linkWorkbench(const QJsonObject &peer,
   const auto *project = findProject(ActiveId);
   if (!project || !findObject(*project, record["objectId"].toString()))
     return;
+  const auto position = workbench::desktopDocument(record);
+  if (!position.isEmpty()) {
+    if (peer["document"] != position["document"] ||
+        peer["sha256"] != record["sha256"] ||
+        peer["revision"] != record["revision"])
+      return emit operationError(historicalEvidence());
+    workbench::send(
+        this, peer, {{"kind", "document"}, {"position", position}},
+        Profile.TimeoutSeconds,
+        [this, session, id = record["id"]](const QJsonObject &message) {
+          if (session == activeSession() && Evidence["id"] == id &&
+              message["status"] != "revealed")
+            emit operationError(
+                message["message"].toString(historicalEvidence()));
+        });
+    return;
+  }
   const auto destination = project->Name + " · " +
                            activeProject()["sessionTitle"].toString() + " · " +
                            record["objectName"].toString() + "\n" +

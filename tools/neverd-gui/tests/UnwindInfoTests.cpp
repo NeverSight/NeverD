@@ -358,10 +358,27 @@ private slots:
       QVERIFY(
           Dialog.grab().save(QDir(Capture).filePath(fixture::kCaptureLarge)));
     }
+    auto *Instruction =
+        Dialog.findChild<QPlainTextEdit *>(unwind_info::kInstructionObject);
+    QVERIFY(Instruction && Instruction->isVisible());
     dwarf(Dialog)->setFocus();
     QTRY_COMPARE(Dialog.focusWidget(), dwarf(Dialog));
     QTest::keyClick(dwarf(Dialog), Qt::Key_Tab);
-    QTRY_COMPARE(Dialog.focusWidget(), compact(Dialog));
+    QCOMPARE(Dialog.focusWidget(), Instruction);
+    QTest::keyClick(Instruction, Qt::Key_Tab);
+    QCOMPARE(Dialog.focusWidget(), compact(Dialog));
+    QTest::keyClick(compact(Dialog), Qt::Key_Backtab, Qt::ShiftModifier);
+    QCOMPARE(Dialog.focusWidget(), Instruction);
+
+    // An older report can omit the middle source altogether.
+    refresh(Dialog);
+    QTRY_COMPARE(H.requests().size(), 2);
+    H.reply(1, report(fixture::kAbsentDwarf));
+    QTRY_VERIFY(compact(Dialog)->isVisible());
+    QVERIFY(!Instruction->isVisible());
+    dwarf(Dialog)->setFocus();
+    QTest::keyClick(dwarf(Dialog), Qt::Key_Tab);
+    QCOMPARE(Dialog.focusWidget(), compact(Dialog));
     QTest::keyClick(compact(Dialog), Qt::Key_Escape);
     QTRY_VERIFY(!Dialog.isVisible());
   }

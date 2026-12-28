@@ -136,7 +136,10 @@ IntegerControl branch(Arch A, uint32_t W, va_t PC) {
   const unsigned BO = W >> 21 & 31;
   const bool Conditional = Op != opcode::B && testsCondition(BO);
   // The prediction encoding 01 is reserved for CR-only and CTR-only tests.
-  if (Conditional &&
+  // Before Power ISA 2.00 it was the y bit, which reverses the static
+  // prediction: compilers for 32-bit processors write it, and it says nothing
+  // about what the branch does.
+  if (Conditional && isPowerPC64(A) &&
       ((BO & IgnoreCTR)
            ? (BO & (BranchIfCTRZero | PredictionTaken)) == PredictionTaken
            : (BO & IgnoreCR) &&

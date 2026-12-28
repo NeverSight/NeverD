@@ -401,6 +401,10 @@ static bool isImageCursorBase(const HighExpr &E) {
 void HighCWriter::prepareFunctionIdentifiers(
     const std::vector<HighFunc> &Funcs) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
+  // A function or an object steps around the names the definitions give
+  // storage and values of their own, which would hide it.
+  for (const llvm::StringLiteral Name : writerVariableNames())
+    GlobalIdentifierAllocator.allocateVerbatim(Name);
   // The ordinary identifiers the record definitions declare are the
   // program's names (prepareRecordDefinitions): its typedefs, enumerators,
   // and a header's function named like its record (<sys/sysinfo.h>'s
@@ -555,14 +559,14 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
   // spelled from them can share a stem: Itanium C++ overloads and constructor
   // variants (`_ZN12QDomNodeListC1Ev` and `...C2EP19...` are both
   // `QDomNodeList_ctor`), instances of one Rust generic, Go and GCC names
-  // with punctuation.  Each symbol of such a stem takes its own identifier,
-  // in encounter order after a symbol that is its own identifier.  MSVC
-  // stems merge, as the MSVC rules want, unless the functions they merge
-  // return floats of different widths.
+  // with punctuation, MSVC C++ overloads and instances of one template.  Each
+  // symbol of such a stem takes its own identifier, in encounter order after a
+  // symbol that is its own identifier: one declaration types every call to an
+  // identifier, and links it to one function.
   std::map<std::string, std::vector<std::string>> SymbolsByStem;
   std::map<std::string, std::set<std::string>> SourcesBySymbol;
-  std::map<std::string, std::set<uint16_t>> FloatWidthsBySymbol;
   ImageHeaderSymbols.clear();
+  NumberedStems.clear();
   HighExprSet Calls;
   std::function<void(const ExprPtr &)> VisitCall = [&](const ExprPtr &Expr) {
     if (!Expr || !Calls.insert(Expr.get()).second)
@@ -606,8 +610,6 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     if (!llvm::is_contained(Symbols, Symbol))
       Symbols.push_back(Symbol);
     SourcesBySymbol[Symbol].insert(SourceName);
-    if (Expr->Type && Expr->Type->Kind == NdTypeKind::Float)
-      FloatWidthsBySymbol[Symbol].insert(Expr->Type->Size);
   };
   for (const auto &Func : Funcs)
     walkStmts(Func.Body,
@@ -627,25 +629,12 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     SourcesBySymbol[Symbol].insert(SourceName);
   }
   for (auto &[Stem, Symbols] : SymbolsByStem) {
-    // One declaration types every call to its identifier.  Distinct
-    // functions an MSVC stem merges whose calls return floats of different
-    // widths, as the float and double instances of one template do, keep
-    // identifiers of their own.
-    std::set<uint16_t> FloatWidths;
-    for (const std::string &Symbol : Symbols)
-      if (const auto Widths = FloatWidthsBySymbol.find(Symbol);
-          Widths != FloatWidthsBySymbol.end())
-        FloatWidths.insert(Widths->second.begin(), Widths->second.end());
-    const bool FloatsDiffer = Symbols.size() > 1 && FloatWidths.size() > 1;
-    if (!FloatsDiffer &&
-        llvm::none_of(Symbols,
+    if (llvm::none_of(Symbols,
                       [&](const std::string &Symbol) {
                         return ImageHeaderSymbols.count(Symbol);
                       }) &&
         (Symbols.size() < 2 ||
-         llvm::none_of(Symbols, [](const std::string &Symbol) {
-           return identifierSpelledFromSymbol(Symbol) && !hasMsvcStem(Symbol);
-         })))
+         llvm::none_of(Symbols, identifierSpelledFromSymbol)))
       continue;
     std::stable_partition(Symbols.begin(), Symbols.end(),
                           [](const std::string &Symbol) {
@@ -655,10 +644,33 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
       const std::string Identifier =
           GlobalIdentifierAllocator.allocate(Stem, "nd_external");
       ExternalFunctionIdentifiers.emplace(Identifier, Identifier);
+      if (Identifier != Stem)
+        NumberedStems.emplace(Identifier, Stem);
       for (const std::string &SourceName : SourcesBySymbol[Symbol])
         ExternalSourceIdentifiers[SourceName] = Identifier;
     }
   }
+  // The unit's functions, objects and types have their names: those of the
+  // definitions' values keep clear of them from here on.
+  ValueNumbersOf = nullptr;
+  FileScopeNumbers = {};
+  GlobalIdentifierAllocator.forEach(
+      [&](llvm::StringRef Name) { FileScopeNumbers.hold(Name); });
+  for (const auto &[Stem, Symbols] : SymbolsByStem)
+    FileScopeNumbers.hold(Stem);
+  for (const std::string &SourceName : AddressTakenFunctions)
+    FileScopeNumbers.hold(cNameOfSymbol(SourceName, Opts.Format, Opts.TheArch));
+}
+
+llvm::StringRef HighCWriter::msvcMemberStem(llvm::StringRef Identifier) const {
+  const auto It = NumberedStems.find(
+      std::string_view(Identifier.data(), Identifier.size()));
+  return It == NumberedStems.end() ? Identifier : llvm::StringRef(It->second);
+}
+
+const MsvcCallee *HighCWriter::msvcMember(llvm::StringRef Identifier) const {
+  return msvcCallee(msvcMemberStem(Identifier), Opts.Format,
+                    Opts.ItaniumCxxABI);
 }
 
 std::string HighCWriter::functionIdentifier(const HighFunc &Func) const {
@@ -2613,7 +2625,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (!CallTargets.count(Identifier) &&
         !SourceNativeSignatures.count(Identifier) &&
         !DebugExternSigs.count(Identifier) && !prototypeForSymbol(Symbol) &&
-        !msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI)) {
+        !msvcMember(Identifier)) {
       const std::string Alias = GlobalIdentifierAllocator.allocate(
           "neverd_code_" + Identifier, "neverd_code");
       FunctionAddressAliases.emplace(Symbol, Alias);
@@ -2923,12 +2935,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   // valid C, unless the name is already an ordinary identifier.
   std::set<std::string> DeclaredSyntheticRecords;
   auto DeclareSyntheticThis = [&](llvm::StringRef Identifier) {
-    const MsvcCallee *Msvc =
-        msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI);
+    const MsvcCallee *Msvc = msvcMember(Identifier);
     if (!Msvc)
       return;
-    const std::string Record =
-        cNamedTypeSpelling(msvcSyntheticRecord(Identifier, *Msvc));
+    const std::string Record = cNamedTypeSpelling(
+        msvcSyntheticRecord(msvcMemberStem(Identifier), *Msvc));
     if (Record.empty() || !DeclaredSyntheticRecords.insert(Record).second)
       return;
     if (ExternFuncs.count(Record) || isOwnFunctionName(Record, Funcs)) {
@@ -3185,7 +3196,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       // lose `const`, and conflict with the header a unit includes too.
       const FunctionSym &Library = DebugExternSigs[Name];
       if (Win64 && !ImportSlot && c_detail::hasOnlyWin64SymbolName(Library) &&
-          !msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI)) {
+          !msvcMember(Identifier)) {
         const auto Use = CallUses.find(Name);
         if (Use != CallUses.end() && Use->second.IntegerCallsOnly) {
           DeclareWin64Call("uint64_t");
@@ -3212,9 +3223,10 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         OS << " __attribute__((noreturn))";
       OS << ";" << LinkComment << "\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name) &&
-               msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI)) {
+               msvcMember(Identifier)) {
       DeclareSyntheticThis(Identifier);
-      OS << debugExternPrototype(FunctionSym{}, Identifier) << ";\n";
+      OS << debugExternPrototype(FunctionSym{}, Identifier) << LinkLabel << ";"
+         << LinkComment << "\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name)) {
       // The calls print as many arguments (debugCallArgLimit).  Calls
       // through an i386 stdcall thunk and its slot (`_Validate@8`,
@@ -6824,6 +6836,7 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
   // definition clears before its own: clear them once instead of copying.
   PrintedIntegerTypes.clear();
   UnsignedCarrierTexts.clear();
+  WiderMemberTexts.clear();
   parallelForEachWeighted(Weight, [&](auto Claim, size_t Total) {
     // The unit's declarations are written: each definition reads only what
     // they prepared and resets the rest, so a copy of this writer prints it

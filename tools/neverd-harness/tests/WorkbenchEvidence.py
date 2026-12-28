@@ -100,6 +100,88 @@ def local_chats(cli, root, context):
     assert not (home / "config.json").exists()
 
 
+def document(cli, root, server, context, attachment):
+    """Read the selected file, not arbitrary paths or a native session."""
+    server.requests, server.times = [], []
+    reads = [
+        dict(type="function_call", call_id=tool, name=tool, arguments=json.dumps(arguments))
+        for tool, arguments in (
+            ("inspect_binary_overview", {}),
+            ("list_script_code", {}),
+            ("read_script_code", dict(function=0, view="source", offset=1, limit=1)),
+        )
+    ]
+    server.plan = [dict(status="completed", output=[item])
+                   for item in (*reads, response_item("The selected line doubles n."))]
+    workspace = Workspace(cli, server, root)
+    workspace.create(dict(protocol="responses", model="mock", timeoutSeconds=30,
+                          url=f"http://127.0.0.1:{server.server_port}/responses"))
+    workspace.close()
+    binding = {name: context[name] for name in ("loaded", "epoch", "project_id",
+                                               "input_path", "document", "sha256")}
+    home = root / "home"
+    with conversation(cli, home, binding) as (invoke, until, ready):
+        invoke("prepare", attachment)
+        until("analysis_ready")
+        chosen = dict(context["document_selection"], diagnostic="local_only_probe",
+                      input_path=context["input_path"], address="private_native_address")
+        invoke("send", "Read my selected line.", dict(
+            context, document_selection=chosen, selection_text="selected_span_marker"))
+        while until("state")["running"]:
+            pass
+        assert len(server.requests) >= 4, len(server.requests)
+        request = json.dumps(server.requests[0], ensure_ascii=False)
+        assert "position" in request and "offset" in request and "selected_span_marker" in request
+        for hidden in (context["input_path"], "local_only_probe", "private_native_address"):
+            assert hidden not in request, "unexpected local metadata in a document turn"
+        names = {tool["name"] for tool in server.requests[1]["tools"]}
+        assert {"list_script_code", "read_script_code"} <= names, names
+        assert names.isdisjoint({"read_disassembly", "read_decompilation", "list_xrefs", "propose_rename"}), names
+        records = {}
+        for path in (home / "workbench").glob("*/.nd-harness/evidence/*/evidence.json"):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            records[record["tool"]] = path, record
+        assert "read_script_code" in records, list(records)
+        path, record = records["read_script_code"]
+        assert record["successful"] and record["complete"] and record["attachedSession"]
+        assert record["sha256"] == context["sha256"] and not record["address"]
+        assert "location" not in record
+        page = inspect(invoke, until, record["id"])
+        assert page["text"].strip() == "return n + n;" and "address" not in page, page
+        expected = dict(document="web", function=0, view="source", offset=1)
+        assert page["documentLocation"] == expected and page["revision"] == context["revision"]
+        target = inspect(invoke, until, record["id"], open_here=True)
+        assert target == dict(documentLocation=expected, revision=context["revision"])
+        # A changed descriptor or request must not navigate even within this chat.
+        saved = path.read_bytes()
+        try:
+            changed = dict(record)
+            changed["attachedLocation"] = dict(record["attachedLocation"], offset=0)
+            path.write_text(json.dumps(changed), encoding="utf-8")
+            assert "error" in inspect(invoke, until, record["id"], open_here=True)
+        finally:
+            path.write_bytes(saved)
+        listing = inspect(invoke, until, records["list_script_code"][1]["id"])
+        assert not listing.get("documentLocation") and "address" not in listing["hint"]
+        assert page["documentLabel"] == page["documentDialect"] == "JavaScript"
+        assert listing["text"].splitlines()[0] == "0  ·  JavaScript", listing
+        assert "rows" not in listing["text"] and "columns" not in listing["text"]
+
+        # With the context chip off, even a stray selection cannot export
+        # text, a position, or metadata from a previous task.
+        invoke("newChat", "")
+        assert until("chats")["active"]
+        before = len(server.requests)
+        server.plan = [dict(status="completed", output=[response_item("Ready.")])]
+        invoke("send", "Check the document type.", dict(binding, selection_text="not_attached_marker"))
+        while until("state")["running"]:
+            pass
+        assert len(server.requests) > before
+        clean = json.dumps(server.requests[before], ensure_ascii=False)
+        assert "not_attached_marker" not in clean and "selected_span_marker" not in clean
+        assert context["input_path"] not in clean
+
+
 def run(cli, root, server, context, attachment):
     local_chats(cli, root, context)
     server.requests, server.times = [], []
@@ -323,6 +405,7 @@ if __name__ == "__main__":
             ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            run(sys.argv[1], Path(directory), server, fixture["context"], fixture["attachment"])
+            test = document if fixture["context"].get("document") else run
+            test(sys.argv[1], Path(directory), server, fixture["context"], fixture["attachment"])
         finally:
             server.shutdown()

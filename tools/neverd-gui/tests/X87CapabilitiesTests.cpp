@@ -20,6 +20,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QHeaderView>
+#include <QImage>
 #include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QLabel>
@@ -363,7 +364,108 @@ private slots:
     QTest::keyClick(Search, Qt::Key_Up);
     QCOMPARE(Table->currentIndex().row(), 0);
     QVERIFY(Details->toPlainText().startsWith("FADD_ST"));
+    QTest::keyClick(Search, Qt::Key_Tab);
+    QCOMPARE(Dialog.focusWidget(), Table);
+    QTest::keyClick(Table, Qt::Key_Tab);
+    QCOMPARE(Dialog.focusWidget(), Details);
+    QTest::keyClick(Details, Qt::Key_Backtab, Qt::ShiftModifier);
+    QCOMPARE(Dialog.focusWidget(), Table);
+    QCOMPARE(Table->currentIndex(), Table->model()->index(0, 0));
     QCOMPARE(H.Sent.size(), 1);
+  }
+
+  void clearingFilterKeepsTheLateFormInView() {
+    Harness H;
+    X87CapabilitiesDialog Dialog(H.Queries);
+    auto *Search = Dialog.findChild<QLineEdit *>("x87Filter");
+    auto *Table = Dialog.findChild<QTableView *>("x87Forms");
+    auto *Details = Dialog.findChild<QPlainTextEdit *>("x87Details");
+    QVERIFY(Search && Table && Details);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.Sent.size(), 1);
+    auto Report = report();
+    auto Forms = Report.value("forms").toArray();
+    auto Form = Forms.first().toObject();
+    for (int I = 0; I < 48; ++I) {
+      Form.insert("id", QString("FADD_%1").arg(I));
+      Forms.prepend(Form);
+    }
+    Report.insert("forms", Forms);
+    H.reply(0, Report);
+    QTRY_COMPARE(Table->model()->rowCount(), Forms.size());
+    Search->setFocus();
+    Search->setText("FSUB");
+    QCOMPARE(Table->model()->rowCount(), 1);
+    QVERIFY(Details->toPlainText().startsWith("FSUB_ST"));
+    Search->clear();
+    QCoreApplication::processEvents();
+    const int Last = Forms.size() - 1;
+    QCOMPARE(Table->currentIndex().row(), Last);
+    QVERIFY(Table->selectionModel()->isRowSelected(Last));
+    QVERIFY(Table->rowViewportPosition(Last) >= 0);
+    QVERIFY(Table->rowViewportPosition(Last) + Table->rowHeight(Last) <=
+            Table->viewport()->height());
+    QCOMPARE(Dialog.focusWidget(), Search);
+    QCOMPARE(H.Sent.size(), 1);
+  }
+
+  void unavailableReportKeepsTheQueryWithoutStaleControls() {
+    auto &Palette = Theme::instance();
+    Palette.apply();
+    Harness H;
+    X87CapabilitiesDialog Dialog(H.Queries);
+    auto *Search = Dialog.findChild<QLineEdit *>("x87Filter");
+    auto *Table = Dialog.findChild<QTableView *>("x87Forms");
+    auto *Details = Dialog.findChild<QPlainTextEdit *>("x87Details");
+    auto *Status = Dialog.findChild<QLabel *>("x87Status");
+    auto *Reload = Dialog.findChild<QPushButton *>("x87Reload");
+    auto *Consumer = Dialog.findChild<QComboBox *>("consumer");
+    QVERIFY(Search && Table && Details && Status && Reload && Consumer);
+    Dialog.setProviderAvailable(true, false);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    const int UnavailableHeight = Dialog.height();
+    const auto Capture = qEnvironmentVariable("NEVERD_X87_GUI_CAPTURES");
+    if (!Capture.isEmpty()) {
+      QVERIFY(QDir().mkpath(Capture));
+      QVERIFY(Dialog.grab().save(QDir(Capture).filePath("x87-offline.png")));
+    }
+    QVERIFY(Status->isVisible() && Status->text().contains("does not provide"));
+    QVERIFY(!Reload->isEnabled());
+    QVERIFY(Search->isVisible() && Search->isEnabled());
+    QVERIFY(
+        Search->contentsRect().marginsRemoved(Search->textMargins()).width() >=
+        Search->fontMetrics().horizontalAdvance(Search->placeholderText()));
+    QVERIFY(!Consumer->isVisible() && !Table->isVisible() &&
+            !Details->isVisible());
+    Search->setFocus();
+    QTest::keyClicks(Search, "FSUB");
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.Sent.size(), 1);
+    H.reply(0);
+    QTRY_VERIFY(Details->toPlainText().startsWith("FSUB_ST"));
+    QVERIFY(Consumer->isVisible() && Table->isVisible() &&
+            Details->isVisible());
+    QVERIFY(Dialog.height() > UnavailableHeight);
+    Consumer->setCurrentText("translation");
+    Dialog.resize(Dialog.width(), Dialog.height() + 60);
+    const auto ChosenSize = Dialog.size();
+    Dialog.setProviderAvailable(false, false);
+    QVERIFY(!Consumer->isVisible() && !Table->isVisible() &&
+            !Details->isVisible());
+    QVERIFY(Status->isVisible() && Status->text().contains("disconnected"));
+    QCOMPARE(Dialog.size(), ChosenSize);
+    QCOMPARE(Dialog.focusWidget(), Search);
+    QCOMPARE(Search->text(), "FSUB");
+    Search->clear();
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.Sent.size(), 2);
+    H.reply(1);
+    QTRY_COMPARE(Table->model()->rowCount(), 2);
+    QCOMPARE(Consumer->currentData().toString(), "translation");
+    QCOMPARE(Dialog.size(), ChosenSize);
   }
 
   void palettesLeaveReaderWidthsAndSelectionsAlone() {
@@ -396,6 +498,22 @@ private slots:
       QCOMPARE(Details->toPlainText(), Literal);
       QCOMPARE(Details->textCursor().selectedText(),
                "<b>This is plain text.</b>");
+      Table->setFocus();
+      Details->setFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(Details->hasFocus());
+      const auto Capture = qEnvironmentVariable("NEVERD_X87_GUI_CAPTURES");
+      if (!Capture.isEmpty()) {
+        QVERIFY(QDir().mkpath(Capture));
+        const auto Name = QString("x87-details-%1.png")
+                              .arg(Theme::choiceName(Palette.choice()));
+        QVERIFY(Dialog.grab().save(QDir(Capture).filePath(Name)));
+      }
+      const auto Focused = Details->grab().toImage();
+      const int X = Focused.width() / 2;
+      QCOMPARE(Focused.pixelColor(X, Focused.height() - 1),
+               Palette.chrome("FieldFocus"));
+      QCOMPARE(Focused.pixelColor(X, 0) == Palette.chrome("FieldFocus"),
+               Palette.highContrast());
     }
     QCOMPARE(H.Sent.size(), 1);
     auto *Reload = Dialog.findChild<QPushButton *>("x87Reload");

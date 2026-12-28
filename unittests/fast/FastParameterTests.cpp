@@ -2444,8 +2444,9 @@ TEST(FastParameters, AJumpThroughARegisterACallKeepsLeavesTheFunctionRead) {
             std::string::npos)
       << functionText(Text, "hands_loses");
   // One that turns out never to return stays as it was read first: what its
-  // callers do behind their calls was read with it returning.
-  EXPECT_NE(functionText(Text, "hands_leaves").find("leaves_by()"),
+  // callers do behind their calls was read with it returning. What it takes
+  // is known, since what the called function writes was before either.
+  EXPECT_NE(functionText(Text, "hands_leaves").find("leaves_by(rdi) + 1"),
             std::string::npos)
       << functionText(Text, "hands_leaves");
   // So does one that returns to its caller on another path too, and takes its

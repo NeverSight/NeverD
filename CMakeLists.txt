@@ -20,83 +20,57 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDZlib.cmake)
 set(HAVE_ZLIB 1)
 
 # --- LLVM ---
-# LLVMCodegenTargets.def selects the backends for both LLVM build paths.
-# Two ways to get LLVM (both expose the same LLVM_LIBS to the rest of the build):
-#   default                : build our LLVM fork locally from the
-#                            third_party/llvm-project submodule (integrated build;
-#                            first compile is slow, later builds are incremental).
-#   NEVERD_LLVM_PREBUILT=ON : download the CI/CD-built NeverD LLVM release package
-#                            and use it via find_package (no local LLVM compile).
-#                            Switch to this once the fork is stable.
-option(NEVERD_LLVM_PREBUILT "Use the CI/CD prebuilt NeverD LLVM release instead of building the fork locally" OFF)
-if(NEVERD_LLVM_PREBUILT)
-    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDLLVMPrebuilt.cmake)
-    neverd_fetch_prebuilt_llvm()
-    find_package(LLVM REQUIRED CONFIG)
-endif()
+# Keep the diagnostic cache field accurate when reconfiguring an old build.
+set(NEVERD_LLVM_PREBUILT OFF CACHE INTERNAL "LLVM is built from the submodule" FORCE)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDLLVMTargets.cmake)
+message(STATUS "Building LLVM from third_party/llvm-project")
+# X86 = i386 + x86_64; ARM = 32-bit ARM (separate from AArch64 arm64)
+set(LLVM_TARGETS_TO_BUILD "${NEVERD_LLVM_CODEGEN_TARGETS}" CACHE STRING "" FORCE)
+set(LLVM_ENABLE_PROJECTS  ""            CACHE STRING "" FORCE)
+set(LLVM_BUILD_TOOLS       OFF CACHE BOOL "" FORCE)
+set(LLVM_BUILD_UTILS       OFF CACHE BOOL "" FORCE)
+set(LLVM_BUILD_TESTS       OFF CACHE BOOL "" FORCE)
+set(LLVM_BUILD_EXAMPLES    OFF CACHE BOOL "" FORCE)
+set(LLVM_BUILD_DOCS        OFF CACHE BOOL "" FORCE)
+set(LLVM_BUILD_BENCHMARKS  OFF CACHE BOOL "" FORCE)
+set(LLVM_ENABLE_BINDINGS   OFF CACHE BOOL "" FORCE)
+set(LLVM_INCLUDE_TESTS     OFF CACHE BOOL "" FORCE)
+set(LLVM_INCLUDE_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(LLVM_INCLUDE_EXAMPLES  OFF CACHE BOOL "" FORCE)
+set(LLVM_INCLUDE_DOCS      OFF CACHE BOOL "" FORCE)
+set(LLVM_INCLUDE_TOOLS     OFF CACHE BOOL "" FORCE)
+set(LLVM_INCLUDE_UTILS     OFF CACHE BOOL "" FORCE)
+set(LLVM_ENABLE_RTTI        ON  CACHE BOOL "" FORCE)
+set(LLVM_BUILD_LLVM_DYLIB  OFF CACHE BOOL "" FORCE)
+set(LLVM_LINK_LLVM_DYLIB   OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS       OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/llvm-project/llvm EXCLUDE_FROM_ALL)
 
-if(NEVERD_LLVM_PREBUILT)
-    message(STATUS "Using prebuilt NeverD LLVM ${LLVM_PACKAGE_VERSION} (${LLVM_DIR})")
-    llvm_map_components_to_libnames(LLVM_LIBS
-        core support demangle irreader bitwriter bitreader linker
-        analysis passes target
-        ${NEVERD_LLVM_TARGET_COMPONENTS}
-        debuginfodwarf debuginfopdb debuginfocodeview object
-    )
-    separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND ${LLVM_DEFINITIONS})
-    add_definitions(${LLVM_DEFINITIONS_LIST})
-else()
-    message(STATUS "Building LLVM fork locally from third_party/llvm-project (integrated build)")
-    # X86 = i386 + x86_64; ARM = 32-bit ARM (separate from AArch64 arm64)
-    set(LLVM_TARGETS_TO_BUILD "${NEVERD_LLVM_CODEGEN_TARGETS}" CACHE STRING "" FORCE)
-    set(LLVM_ENABLE_PROJECTS  ""            CACHE STRING "" FORCE)
-    set(LLVM_BUILD_TOOLS       OFF CACHE BOOL "" FORCE)
-    set(LLVM_BUILD_UTILS       OFF CACHE BOOL "" FORCE)
-    set(LLVM_BUILD_TESTS       OFF CACHE BOOL "" FORCE)
-    set(LLVM_BUILD_EXAMPLES    OFF CACHE BOOL "" FORCE)
-    set(LLVM_BUILD_DOCS        OFF CACHE BOOL "" FORCE)
-    set(LLVM_BUILD_BENCHMARKS  OFF CACHE BOOL "" FORCE)
-    set(LLVM_ENABLE_BINDINGS   OFF CACHE BOOL "" FORCE)
-    set(LLVM_INCLUDE_TESTS     OFF CACHE BOOL "" FORCE)
-    set(LLVM_INCLUDE_BENCHMARKS OFF CACHE BOOL "" FORCE)
-    set(LLVM_INCLUDE_EXAMPLES  OFF CACHE BOOL "" FORCE)
-    set(LLVM_INCLUDE_DOCS      OFF CACHE BOOL "" FORCE)
-    set(LLVM_INCLUDE_TOOLS     OFF CACHE BOOL "" FORCE)
-    set(LLVM_INCLUDE_UTILS     OFF CACHE BOOL "" FORCE)
-    set(LLVM_ENABLE_RTTI        ON  CACHE BOOL "" FORCE)
-    set(LLVM_BUILD_LLVM_DYLIB  OFF CACHE BOOL "" FORCE)
-    set(LLVM_LINK_LLVM_DYLIB   OFF CACHE BOOL "" FORCE)
-    set(BUILD_SHARED_LIBS       OFF CACHE BOOL "" FORCE)
-    add_subdirectory(third_party/llvm-project/llvm EXCLUDE_FROM_ALL)
+# DXContainerInfo.cpp consumes the generated revision header.  Keep this
+# ordering edge in the integrating project so a clean Ninja build cannot
+# compile LLVMMC before the header exists.
+add_dependencies(LLVMMC llvm_vcsrevision_h)
 
-    # DXContainerInfo.cpp consumes the generated revision header.  Keep this
-    # ordering edge in the integrating project so a clean Ninja build cannot
-    # compile LLVMMC before the header exists.
-    add_dependencies(LLVMMC llvm_vcsrevision_h)
-
-    set(LLVM_LIBS
-        LLVMCore LLVMSupport LLVMDemangle LLVMIRReader LLVMBitWriter
-        LLVMBitReader LLVMLinker
-        LLVMAnalysis LLVMPasses LLVMTarget
-        ${NEVERD_LLVM_TARGET_LIBRARIES}
-        LLVMDebugInfoDWARF LLVMDebugInfoPDB LLVMDebugInfoCodeView LLVMObject
-    )
-    set(LLVM_INCLUDE_DIRS
-        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/llvm-project/llvm/include
-        ${CMAKE_CURRENT_BINARY_DIR}/third_party/llvm-project/llvm/include
-    )
-endif()
+set(LLVM_LIBS
+    LLVMCore LLVMSupport LLVMDemangle LLVMIRReader LLVMBitWriter
+    LLVMBitReader LLVMLinker
+    LLVMAnalysis LLVMPasses LLVMTarget
+    ${NEVERD_LLVM_TARGET_LIBRARIES}
+    LLVMDebugInfoDWARF LLVMDebugInfoPDB LLVMDebugInfoCodeView LLVMObject
+)
+set(LLVM_INCLUDE_DIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/llvm-project/llvm/include
+    ${CMAKE_CURRENT_BINARY_DIR}/third_party/llvm-project/llvm/include
+)
 
 # ORC is opt-in for differential JIT tests; JITLink is opt-in for the
 # translation graph verifier.  Keep both out of NEVERD_COMMON_LIBS so an
 # unrelated production component does not inherit either dependency.
-if(NEVERD_LLVM_PREBUILT)
-    llvm_map_components_to_libnames(NEVERD_LLVM_JIT_LIBS orcjit)
-    llvm_map_components_to_libnames(NEVERD_LLVM_LINKGRAPH_LIBS jitlink)
-else()
-    set(NEVERD_LLVM_JIT_LIBS LLVMOrcJIT)
-    set(NEVERD_LLVM_LINKGRAPH_LIBS LLVMJITLink)
+set(NEVERD_LLVM_JIT_LIBS LLVMOrcJIT)
+set(NEVERD_LLVM_LINKGRAPH_LIBS LLVMJITLink)
+
+if(WIN32)
+    add_subdirectory(scripts/fixtures/windows_llvm_runtime EXCLUDE_FROM_ALL)
 endif()
 
 # --- Capstone (our fork, built from submodule) ---

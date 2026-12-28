@@ -501,7 +501,20 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
       Arguments["format"] = "json";
     auto [Text, IsError] =
         compactResult(Operation, Arguments, Response, Numbers);
-    if (Location && !IsError && Target.is_string())
+    if (Location && !IsError && Operation == ScriptCodeOperation) {
+      // Use only the reader's resolved identifiers. A document row is not
+      // an address, nor can an empty page authorize a jump.
+      const auto &Page = Response.at("payload");
+      if (Page.at("offset") < Page.at("total_lines")) {
+        *Location = {{"document", Page.at("language")},
+                     {"revision", Response.at("revision")},
+                     {"function", Page.at("function")},
+                     {"view", Page.at("view")},
+                     {"offset", Page.at("offset")}};
+        if (Page.contains("component"))
+          (*Location)["component"] = Page.at("component");
+      }
+    } else if (Location && !IsError && Target.is_string())
       *Location = {{"address", std::move(Target)},
                    {"revision", member(Response, "revision")},
                    {"view", Operation == "decompile" ? "pseudocode"
@@ -532,7 +545,7 @@ Json Queries::overview(const Json &Arguments,
   };
   // A file the engine could not load has no sections, functions or imports
   // to list: what it is, and why, is the whole overview.
-  if (truthy(member(Metadata, "load_error"))) {
+  if (truthy(member(Metadata, "load_error")) || !Session.offers("functions")) {
     Response["payload"] = {
         {"metadata",
          Compact("metadata", {{"status", "ok"}, {"payload", Metadata}})}};

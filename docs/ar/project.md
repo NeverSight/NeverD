@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
 
 <div align="center" dir="rtl">
 
@@ -66,7 +66,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 |-------|--------|--------|
 | **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. تُفكَّك ملفات R5900 الخاصة بـ PlayStation 2 (EABI وn32 وo32) مع نواتها الصحيحة وعمليات الضرب في Emotion Engine وعمليات التحميل والتخزين بعرض 128 بت. | [MIPS](mips.md) |
 | **RISC-V** ELF، UEFI PE، صورة تطبيق ESP | تجريبي. يدعم ELF كلاً من RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) بترتيب بايتات صغير النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. تستخدم صور EFI المرتبطة لنمطي RV32 وRV64 واجهة ABI للأعداد الصحيحة مع امتدادات M وA وC وZicsr. تُحمَّل صور تطبيقات ESP32-C2 وESP32-C3 وESP32-C6 وESP32-H2 بوصفها RV32IMC أو RV32IMAC وفق واجهة ABI للأعداد الصحيحة. | [RISC-V وPowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. | [RISC-V وPowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF، ووحدة Wii U | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. تُحمَّل برامج Wii U ومكتباتها (RPX وRPL) بوصفها PPC32. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | تجريبي. SPARC32 (V8 وV8+) وSPARC64 (V9) بالترتيب كبير النهاية: مجموعة جزئية من التعليمات الصحيحة مع فتحات التأخير ونوافذ السجلات والاستيراد عبر PLT والشيفرة المستقلة عن الموضع من GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF، صورة تطبيق ESP | تجريبي. شيفرة ESP32 وESP8266 بالترتيب صغير النهاية وفق واجهتي ABI ذات النوافذ وCALL0، وصور تطبيقات ESP32 وESP32-S2 وESP32-S3: نوافذ السجلات ومجمّعات الثوابت والحلقات العتادية بلا كلفة إضافية والفاصلة العائمة أحادية الدقة والعمليات الذرية وسجلات المعالج الخاصة. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | تجريبي. الملفات التنفيذية لمتحكمات AVR الدقيقة ذات 8 بتات لأنوية avr2 حتى avr6، كما يربطها avr-gcc وClang: عمليات 16 بت على أزواج المسجلات، وإطار المكدس، والأعلام، وتعليمات التخطي، وذاكرة البرنامج. | [AVR](../avr.md) |
@@ -154,6 +154,8 @@ curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh |
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
 
+يوجد المجلد `bin/` في جذر أرشيفَي ZIP لإصدارَي سطر الأوامر وسطح المكتب على Windows. للتثبيت اليدوي، فكّ ضغط الأرشيف بالكامل في مجلد فارغ مخصّص لـ NeverD، إذ يُستبدل هذا المجلد بالكامل عند التحديث.
+
 القناة الافتراضية هي nightly. ثبّت القناة أو وسمًا منشورًا عبر `NEVERD_CHANNEL=stable` أو `NEVERD_VERSION=v3389.0.1`. بعد التثبيت ينزّل `neverd update` أرشيف CLI المطابق لهذا التثبيت.
 
 حزمة CLI لنظام macOS غير موقّعة حاليًا. إذا منع Gatekeeper تشغيل `neverd`، فامسح سمة الحجر بالأمر `xattr -dr com.apple.quarantine ~/.neverd` أو استخدم مسار المجلد المستخرج. يشغّل `install.sh` أمر `xattr` نفسه على macOS عندما يتوفر `xattr`.
@@ -172,7 +174,7 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 **المتطلبات:** CMake ≥ 3.20 · Ninja · مترجم يدعم C++20 · وحدات Git الفرعية (بما فيها fork LLVM وCapstone)
 
-يبني أول تكوين fork LLVM محليًا، وغالبًا ما يستغرق ذلك 30–60 دقيقة؛ أما عمليات البناء اللاحقة فتزايدية. الإعدادات المسبقة في `CMakePresets.json` هي `release` و`relwithdebinfo` و`debug`. لتخطي بناء LLVM، استخدم [حزمة LLVM مبنية مسبقًا](prebuilt-llvm.md) مع `-DNEVERD_LLVM_PREBUILT=ON`.
+يبني NeverD فرع LLVM من المصدر أثناء البناء الأول، وغالبًا ما يستغرق ذلك 30–60 دقيقة؛ أما عمليات البناء اللاحقة فتزايدية. الإعدادات المسبقة في `CMakePresets.json` هي `release` و`relwithdebinfo` و`debug`.
 
 | المخرج | الوصف |
 |--------|-------|
@@ -194,7 +196,6 @@ cmake --build build --target check-neverd
 
 | خيار CMake | الافتراضي | الوصف |
 |------------|-----------|-------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | استخدام حزمة LLVM مبنية مسبقًا بدل بناء fork |
 | `NEVERD_BUILD_SHARED` | `ON` | بناء `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | تضمين دعم إضافات CPython 3.10+ |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | بناء أمثلة الإضافات |

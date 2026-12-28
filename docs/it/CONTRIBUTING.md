@@ -1,6 +1,6 @@
 **Lingue**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
+<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
 
 # Contribuire a NeverD
 
@@ -168,38 +168,12 @@ non supportate e ne sconsiglia l’uso generale.
 
 Vedere [validazione delle accelerazioni](../testing.md#acceleration-libraries) per test nativi, confronti e limiti di compatibilità.
 
-<!-- i18n-section: prebuilt-llvm -->
-### LLVM precompilato su macOS
-
-Chi contribuisce da Apple Silicon può evitare di compilare localmente il fork
-LLVM:
-
-```bash
-cmake -S . -B build-release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON \
-  -DNEVERD_LLVM_PREBUILT=ON
-python scripts/build.py build-release --parallel
-```
-
-CMake scarica il pacchetto di release configurato dal repository, ne verifica
-il checksum SHA-256 e riutilizza la cache utente estratta nelle build
-successive. Il canale precompilato supporta solo macOS arm64. I Mac Intel e le
-build universali devono usare la build LLVM locale predefinita. Le
-personalizzazioni avanzate, come `NEVERD_LLVM_PREBUILT_TAG`, URL del mirror,
-directory della cache e checksum esplicito, sono documentate in
-`cmake/NeverDLLVMPrebuilt.cmake`.
-
-Per continuare a usare r6, impostare `NEVERD_LLVM_PREBUILT_TAG` su
-`neverd-llvm-v23.0.0-r6` e `NEVERD_LLVM_PREBUILT_SHA256` sul digest SHA-256
-dell’archivio per il proprio host. Il pacchetto genera codice per X86, ARM e
-AArch64, incluso arm64e. Per generare file oggetto MIPS occorre un pacchetto
-con il backend MIPS, come r8, oppure una build di LLVM dai sorgenti.
+<!-- i18n-section: llvm-source -->
+### LLVM
 
 Le correzioni LLVM appartengono al [fork LLVM NeverSight](https://github.com/NeverSight/llvm-project).
 Eseguirne commit e merge nel fork, poi aggiornare la revisione del sottomodulo LLVM di NeverD.
 La compilazione integrata compila direttamente questi sorgenti; non aggiungere file patch LLVM o copie modificate nella directory di build di NeverD.
-I pacchetti precompilati devono essere ricostruiti dal fork corretto per qualificare lo stesso comportamento.
 
 <!-- i18n-section: workflow -->
 ## Flusso di branch e pull request

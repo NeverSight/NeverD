@@ -15,6 +15,8 @@
 #include "ConversationInput.h"
 #include "EvidenceStore.h"
 #include "MemoryStore.h"
+#include "common/DocumentKind.h"
+#include "common/ScriptInput.h"
 #include "platform/AppPaths.h"
 
 #include "neverd/support/ProjectFiles.h"
@@ -33,6 +35,10 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUuid>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace neverd::harness {
@@ -344,7 +350,34 @@ bool ProjectStore::save(const Project &project, QString &error) {
                    error);
 }
 
-FingerprintResult ProjectStore::fingerprint(const QString &path) {
+namespace {
+QString scriptHint(QFile &file, std::string_view head) {
+  const auto suffix = QFileInfo(file).suffix().toLower().toStdString();
+  const auto input = script::probe(
+      head, suffix, file.size(),
+      [&file](std::uint64_t offset, char *out, std::size_t length) {
+        return file.seek(qint64(offset)) &&
+               file.read(out, qint64(length)) == qint64(length);
+      });
+  const auto language = script::languageKey(input.Reader);
+  return QString::fromLatin1(language.data(), qsizetype(language.size()));
+}
+} // namespace
+
+QString ProjectStore::scriptLanguageHint(const QString &path) {
+  if (foreignAbsolutePath(path) || isRemotePath(path))
+    return {};
+  const QFileInfo info(path);
+  if (info.isSymLink() || !info.isFile())
+    return {};
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly | QIODevice::Unbuffered))
+    return {};
+  return scriptHint(file, file.read(script::kHeadBytes).toStdString());
+}
+
+FingerprintResult ProjectStore::fingerprint(const QString &path,
+                                            bool withDisplayHint) {
   const QString absolute = QFileInfo(localPath(path)).absoluteFilePath();
   QFile file(absolute);
   const QFileInfo before(absolute);
@@ -352,12 +385,18 @@ FingerprintResult ProjectStore::fingerprint(const QString &path) {
     return {absolute,
             {},
             Text::tr("Cannot read the analysis object: %1").arg(absolute)};
+  // Peek leaves the stream at byte zero for the identity check. Perform
+  // any format-specific seeks only after the hash consumed the input.
+  const auto head =
+      withDisplayHint ? file.peek(script::kHeadBytes) : QByteArray{};
   QCryptographicHash hash(QCryptographicHash::Sha256);
   if (!hash.addData(&file))
     return {
         absolute,
         {},
         Text::tr("Could not compute the file fingerprint: %1").arg(absolute)};
+  const auto language =
+      withDisplayHint ? scriptHint(file, head.toStdString()) : QString{};
   const QFileInfo after(absolute);
   if (before.size() != after.size() ||
       before.lastModified() != after.lastModified())
@@ -366,7 +405,7 @@ FingerprintResult ProjectStore::fingerprint(const QString &path) {
             Text::tr("The file changed while it was being read. Add it "
                      "again: %1")
                 .arg(absolute)};
-  return {absolute, QString::fromLatin1(hash.result().toHex()), {}};
+  return {absolute, QString::fromLatin1(hash.result().toHex()), {}, language};
 }
 
 bool ProjectStore::addObject(
@@ -384,7 +423,7 @@ bool ProjectStore::addObject(
   }
   Project next = project;
   const AnalysisObject object{newId(), QFileInfo(input.Path).fileName(),
-                              input.Path, input.Sha256};
+                              input.Path, input.Sha256, input.ScriptLanguage};
   if (beforeWrite && !beforeWrite(object, error))
     return false;
   next.Objects.append(object);
@@ -421,6 +460,7 @@ bool ProjectStore::relocateObject(Project &project, const QString &objectId,
         return false;
       }
     object.Path = input.Path;
+    object.ScriptLanguage = input.ScriptLanguage;
     if (!save(next, error))
       return false;
     project = std::move(next);

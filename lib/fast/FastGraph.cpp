@@ -14,6 +14,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <numeric>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -346,4 +347,58 @@ void FunctionGraph::build(const ExploredFunction &Function,
     if (Topological)
       break;
   }
+}
+
+bool FunctionGraph::wayTo(const FunctionGraph &Whole, uint32_t Last,
+                          size_t Instructions) {
+  Blocks.clear();
+  Preds.clear();
+  Cases.clear();
+  CaseIndices.clear();
+  Order.clear();
+  EvaluationOrder.clear();
+  Entry = 0;
+  Topological = true;
+  // From the end back, with the numbers they have there.
+  uint32_t Id = Last;
+  for (size_t Taken = 0; Id != NoBlock && Taken < Instructions;
+       Id = Whole.Blocks[Id].Dominator) {
+    Taken += Whole.Blocks[Id].Count;
+    Order.push_back(Id);
+  }
+  std::reverse(Order.begin(), Order.end());
+  for (uint32_t I = 0; I < Order.size(); ++I) {
+    const Block &From = Whole.Blocks[Order[I]];
+    Block B;
+    B.First = From.First;
+    B.Count = From.Count;
+    B.OrderIndex = I;
+    B.Joined =
+        I != 0 ? From.PredCount != 1 : Id != NoBlock || From.PredCount != 0;
+    if (I != 0) {
+      const uint32_t Before = Order[I - 1];
+      Block &Way = Blocks.back();
+      B.Dominator = I - 1;
+      if (!B.Joined) {
+        B.FirstPred = static_cast<uint32_t>(Preds.size());
+        B.PredCount = 1;
+        Preds.push_back(I - 1);
+      }
+      // What a branch tested holds only on the edge it leads here by.
+      const Block &Leads = Whole.Blocks[Before];
+      if (Leads.Taken == Order[I] && Leads.Next != Order[I]) {
+        Way.Taken = I;
+      } else if (Leads.Next == Order[I] && Leads.Taken != Order[I]) {
+        Way.Next = I;
+      } else {
+        Way.FirstCase = static_cast<uint32_t>(Cases.size());
+        Way.CaseCount = 1;
+        Cases.push_back(I);
+        CaseIndices.push_back(0);
+      }
+    }
+    Blocks.push_back(B);
+  }
+  std::iota(Order.begin(), Order.end(), 0);
+  return Id != NoBlock;
 }

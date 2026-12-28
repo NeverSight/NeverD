@@ -1423,6 +1423,130 @@ private slots:
     QVERIFY2(!sent.contains("host folder"), sent.constData());
   }
 
+  // A document reader comes from the selected object's session, not a
+  // filename hint. Its function IDs do not double as native addresses.
+  void nativeWorkerScopesScriptReadersToTheSelectedObject_data() {
+    QTest::addColumn<bool>("readOnly");
+    QTest::newRow("regular") << false;
+    QTest::newRow("read-only") << true;
+  }
+
+  void nativeWorkerScopesScriptReadersToTheSelectedObject() {
+    QFETCH(bool, readOnly);
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    if (worker.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER to read a Web document.");
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Scripts", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QVERIFY(QDir(directory.path()).mkpath("host folder"));
+    const auto add = [&](const QString &name, const QByteArray &content) {
+      QFile file(directory.filePath("host folder/" + name));
+      if (!file.open(QIODevice::WriteOnly) ||
+          file.write(content) != content.size())
+        return false;
+      file.close();
+      return ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(file.fileName(), true), error);
+    };
+    const QByteArray source = "function doubleValue(n) { return n * 2; }\n";
+    QVERIFY2(add("other.js", "const outsideMarker = 18;\n") &&
+                 add("selected.js", source),
+             qPrintable(error));
+    const auto other = project->Objects.first();
+    const auto target = project->Objects.last();
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    if (readOnly)
+      options.Access = ToolAccess::ReadOnly;
+    QVERIFY2(runtime.start(*project, profile, "", {},
+                           "Read the selected script", target.Id, {}, error,
+                           options),
+             qPrintable(error));
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &entry : server.Requests[request]["input"].toArray()) {
+        const auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto instructions = server.Requests[0]["instructions"].toString();
+    QVERIFY(instructions.contains("\"document_hint\":\"web\""));
+    QVERIFY(instructions.contains("inspect_binary_overview"));
+    QVERIFY(!instructions.contains("other.js"));
+    QVERIFY(advertises(server.Requests[0], "inspect_binary_overview"));
+    QVERIFY(!advertises(server.Requests[0], "read_decompilation"));
+    QVERIFY(!advertises(server.Requests[0], "list_script_code"));
+    QVERIFY(!advertises(server.Requests[0], "read_script_code"));
+    server.respond(0,
+                   response({toolCall("inspect_binary_overview", "overview")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 60000);
+    const auto overview = EvidenceStore::resultText(output(1, "overview"));
+    QVERIFY2(overview.contains("list_script_code") &&
+                 overview.contains("read_script_code"),
+             qPrintable(overview));
+    QVERIFY(advertises(server.Requests[1], "list_script_code"));
+    QVERIFY(advertises(server.Requests[1], "read_script_code"));
+    QVERIFY(!advertises(server.Requests[1], "read_decompilation"));
+    server.respond(1, response({toolCall("list_script_code", "list",
+                                         {{"part", "functions"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 60000);
+    const auto list = EvidenceStore::resultMetadata(output(2, "list"));
+    QCOMPARE(list["language"].toString(), "web");
+    QCOMPARE(list["part"].toString(), "functions");
+    const auto root = list["rows"].toArray().at(0).toArray().at(0);
+    QCOMPARE(root.toInt(-1), 0);
+    server.respond(
+        2, response({toolCall("read_script_code", "source",
+                              {{"function", root}, {"view", "source"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 4, 60000);
+    const auto result = output(3, "source");
+    QCOMPARE(EvidenceStore::resultText(result).section('\n', 1).toUtf8(),
+             source);
+    QJsonObject record;
+    QVERIFY2(EvidenceStore::read(*project, result["evidence_id"].toString(),
+                                 record, error),
+             qPrintable(error));
+    QCOMPARE(record["objectId"].toString(), target.Id);
+    QCOMPARE(record["sha256"].toString(), target.Sha256);
+    QCOMPARE(record["tool"].toString(), "read_script_code");
+    QVERIFY(record["successful"].toBool() && record["complete"].toBool());
+    QVERIFY(record["address"].toString().isEmpty() &&
+            !record.contains("location"));
+    QCOMPARE(record["text"].toString(), EvidenceStore::resultText(result));
+    QCOMPARE(record["documentLocation"].toObject()["document"].toString(),
+             QString("web"));
+    QVERIFY(!result.contains("desktopLocation") &&
+            !result.contains("documentLocation"));
+    for (const auto &request : server.Requests)
+      QVERIFY(!QJsonDocument(request).toJson().contains("host folder"));
+
+    // The caller cannot redirect this read by filename or by another
+    // registered object's ID, even though both documents have a function 0.
+    server.respond(3, response({toolCall("read_script_code", "path",
+                                         {{"path", other.Path}}),
+                                toolCall("read_script_code", "other",
+                                         {{"object_id", other.Id}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 5, 60000);
+    for (const auto *id : {"path", "other"}) {
+      const auto denied = output(4, id);
+      QVERIFY(!denied["error"].toString().isEmpty());
+      const auto text = QJsonDocument(denied).toJson();
+      QVERIFY(!text.contains("outsideMarker") && !text.contains("host folder"));
+    }
+    runtime.cancel();
+  }
+
   // NeverD's own worker on the Python bytecode NEVERD_HARNESS_TEST_PYTHON
   // names, which it loads as no image: the first look names its readers, and
   // its code objects read with what each operand stands for.

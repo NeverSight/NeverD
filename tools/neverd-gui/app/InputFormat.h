@@ -10,11 +10,13 @@
 #ifndef NEVERD_GUI_APP_INPUTFORMAT_H
 #define NEVERD_GUI_APP_INPUTFORMAT_H
 
+#include "../../common/ScriptInput.h"
+
 #include <QString>
 
 namespace neverd::gui {
 
-enum class BytecodeKind { None, Lua, Java, Python };
+using BytecodeKind = script::Kind;
 
 struct InputFormat {
   QString Label, Badge;

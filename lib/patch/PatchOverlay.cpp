@@ -17,6 +17,7 @@
 #include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
+#include "neverd/loader/RPX/RPXModule.h"
 #include "neverd/patch/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/SHA256.h"
@@ -55,6 +56,10 @@ std::string hexAddress(uint64_t Address) {
 /// The bytes of \p Seg that come from the file: its file size, as far as the
 /// loader materialized it and the segment maps it.
 uint64_t fileBackedSize(const Segment &Seg) {
+  // What a loader made of other bytes, as those of a compressed section, has
+  // no offset in the file.
+  if (Seg.FileOff == InvalidVA)
+    return 0;
   return std::min(
       {Seg.FileSz, static_cast<uint64_t>(Seg.Data.size()), Seg.Size});
 }
@@ -213,6 +218,17 @@ llvm::Expected<InputFile> InputFile::open(const std::filesystem::path &Path,
     ImageBytes = llvm::MemoryBufferRef((*Member)->Bytes,
                                        ImageBytes.getBufferIdentifier());
   }
+  // The image of a Wii U module lists none of the relocations that the system
+  // applies to it. A damaged one is no module: the system does not load it.
+  if (const auto Bytes = llvm::arrayRefFromStringRef(ImageBytes.getBuffer());
+      rpx::hasRPXHeader(Bytes)) {
+    if (auto Module = rpx::readRPX(Bytes))
+      File.UnrecordedFields =
+          std::make_shared<const std::vector<std::pair<uint64_t, uint64_t>>>(
+              rpx::relocatedFieldsInFile(*Module));
+    else
+      llvm::consumeError(Module.takeError());
+  }
   if (Img.Format != BinaryFormat::MachO && Img.Format != BinaryFormat::COFF)
     return File;
   auto Binary = llvm::object::createBinary(ImageBytes);
@@ -279,6 +295,21 @@ llvm::Expected<std::vector<uint8_t>> InputFile::read(uint64_t Offset,
   if (!Bytes)
     return Bytes.takeError();
   return std::vector<uint8_t>(Bytes->begin(), Bytes->end());
+}
+
+std::optional<uint64_t> InputFile::unrecordedFieldIn(uint64_t Offset,
+                                                     uint64_t Count) const {
+  if (!UnrecordedFields || Offset < Base)
+    return std::nullopt;
+  const uint64_t First = Offset - Base;
+  constexpr uint64_t Before = patchLimits::kMaxRelocationFieldBytes - 1;
+  auto It = llvm::lower_bound(
+      *UnrecordedFields,
+      std::pair(First > Before ? First - Before : 0, uint64_t(0)));
+  for (; It != UnrecordedFields->end() && It->first < First + Count; ++It)
+    if (First < It->first + It->second)
+      return Base + It->first;
+  return std::nullopt;
 }
 
 // ===--------------------------------------------------------------------===//
@@ -391,14 +422,20 @@ llvm::Expected<WriteTarget> PatchOverlay::admit(const BinaryImage &Img,
         hexAddress(Address), Size,
         Seg.Name.empty() ? std::string("its segment") : Seg.Name, Backed,
         hexAddress(Seg.VA)));
-  if (auto Field = relocatedFieldIn(Img, Address, Size))
-    return patchError(*Field +
+  const auto Overwritten = [](const llvm::Twine &Field) {
+    return patchError(Field +
                       " reaches into the patch; the loader writes that field "
                       "when it loads the image, over any patch");
+  };
+  if (auto Field = relocatedFieldIn(Img, Address, Size))
+    return Overwritten(*Field);
   if (Seg.FileOff > UINT64_MAX - Input.base() ||
       Delta > UINT64_MAX - Input.base() - Seg.FileOff)
     return patchError("the patch's file offset overflows");
   const uint64_t FileOffset = Input.base() + Seg.FileOff + Delta;
+  if (auto Field = Input.unrecordedFieldIn(FileOffset, Size))
+    return Overwritten("a relocation at " +
+                       hexAddress(Address + (*Field - FileOffset)));
   if (Input.overlapsLoadHeaders(FileOffset, Size))
     return patchError("patch overlaps binary load headers");
   if (Img.ELFMetadata) {

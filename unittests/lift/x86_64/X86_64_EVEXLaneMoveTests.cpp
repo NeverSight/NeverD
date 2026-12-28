@@ -495,6 +495,36 @@ TEST(X86EVEXLaneMove, UnmaskedMemoryFormsUseExactTupleWidth) {
   EXPECT_EQ(Fault.getRegisterBytes(x86reg::vectorReg(1)), Old);
 }
 
+// Without a writemask the instruction reads or writes its whole tuple: one
+// access of the tuple's size, and none under a mask.
+TEST(X86EVEXLaneMove, AnUnmaskedMemoryTupleIsOneAccess) {
+  const auto ExpectOne = [](const std::vector<uint8_t> &Bytes,
+                            const LaneFamily &Family, NdOp Access) {
+    SCOPED_TRACE(Family.Name);
+    const auto Ops = liftX64(Bytes, Family.Id);
+    ASSERT_TRUE(Ops);
+    std::vector<uint16_t> Sizes;
+    for (const LowOp &Op : *Ops) {
+      EXPECT_NE(Op.Opcode, NdOp::INTRINSIC);
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      EXPECT_EQ(Op.Opcode, Access);
+      Sizes.push_back(Access == NdOp::LOAD ? Op.Output.Size
+                                           : Op.Inputs[Op.NumInputs - 1].Size);
+    }
+    EXPECT_EQ(Sizes, std::vector<uint16_t>{Family.LaneSize});
+  };
+  for (const LaneFamily &Family : kAllBroadcasts)
+    ExpectOne(broadcastEncoding(Family, 64, MaskMode::None, true), Family,
+              NdOp::LOAD);
+  for (const LaneFamily &Family : kInserts)
+    ExpectOne(insertEncoding(Family, 64, MaskMode::None, 1, true), Family,
+              NdOp::LOAD);
+  for (const LaneFamily &Family : kExtracts)
+    ExpectOne(extractEncoding(Family, 64, MaskMode::None, 1, true), Family,
+              NdOp::STORE);
+}
+
 TEST(X86EVEXLaneMove, EveryMaskedMemoryFamilyHasFaultSuppressingLowering) {
   for (const LaneFamily &Family : kAllBroadcasts) {
     SCOPED_TRACE(Family.Name);

@@ -339,26 +339,6 @@ evexScalarBroadcastSpec(unsigned InsnId) {
   }
 }
 
-NdVar repeatLowElement(X86Lifter::LiftState &S, NdVar Source,
-                       uint16_t ElementSize, uint16_t ResultSize) {
-  if (ElementSize == 0 || Source.Size < ElementSize ||
-      ResultSize < ElementSize || ResultSize % ElementSize != 0)
-    return {};
-  NdVar Result = Source;
-  if (Source.Size != ElementSize) {
-    Result = S.makeTemp(ElementSize);
-    S.emit(NdOp::SUBBYTES, Result, {Source, NdVar::cst(0, 4)});
-  }
-  while (Result.Size < ResultSize) {
-    if (Result.Size > ResultSize / 2)
-      return {};
-    NdVar Next = S.makeTemp(Result.Size * 2);
-    S.emit(NdOp::CONCAT, Next, {Result, Result});
-    Result = Next;
-  }
-  return Result;
-}
-
 bool liftEvexScalarBroadcast(X86Lifter &L, X86Lifter::LiftState &S,
                              const cs_insn *Insn, const cs_x86 &X86,
                              unsigned InsnId) {

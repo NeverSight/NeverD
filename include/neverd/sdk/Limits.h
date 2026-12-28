@@ -46,6 +46,14 @@ inline constexpr uint64_t kInitialViewGraphBytes = 1u << 20;
 inline constexpr size_t kInitialViewReachableFunctions = 256;
 inline constexpr size_t kInitialViewReachableEdges = 1024;
 
+// A VM document travels in one reply, as do JVM and Lua documents.
+// Bound the input before reading it, the inventory and instructions before
+// lowering them and the combined source and listing at serialization.
+inline constexpr size_t kMaxVMDocumentInputBytes = 32u << 20;
+inline constexpr size_t kMaxVMDocumentFunctions = 4096;
+inline constexpr size_t kMaxVMDocumentInstructions = 32u << 10;
+inline constexpr size_t kMaxVMDocumentReportBytes = 4u << 20;
+
 // Query paging and decoding.
 
 inline constexpr int kMaxFunctionsPerPage = 4096;

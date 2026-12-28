@@ -325,6 +325,76 @@ Value namedLanes(ValueGraph &Values, const X86PlainFloating &Reading,
   return Lanes;
 }
 
+/// What the names of Intel's functions on registers of \p Bytes start with.
+std::string registerName(unsigned Bytes) {
+  return Bytes > 32 ? "_mm512_" : Bytes > 16 ? "_mm256_" : "_mm_";
+}
+
+/// What Intel calls \p Op, between the register's width and the element's.
+const char *nameOfElementOperation(const ElementOperation &Op) {
+  switch (Op.Does) {
+  case ElementOperation::Each:
+    switch (Op.Opcode) {
+    case NdOp::INT_ADD:
+      return "add_";
+    case NdOp::INT_SUB:
+      return "sub_";
+    case NdOp::INT_MULT:
+      return "mullo_";
+    case NdOp::INT_LEFT:
+      return "slli_";
+    case NdOp::INT_RIGHT:
+      return "srli_";
+    case NdOp::INT_ASHR:
+      return "srai_";
+    default:
+      llvm_unreachable("no operation on elements has this opcode");
+    }
+  case ElementOperation::Equal:
+    return "cmpeq_";
+  case ElementOperation::Greater:
+    return "cmpgt_";
+  case ElementOperation::Least:
+    return "min_";
+  case ElementOperation::Greatest:
+    return "max_";
+  case ElementOperation::Signs:
+    return "maskz_set1_";
+  case ElementOperation::Ones:
+    return "movm_";
+  case ElementOperation::Kept:
+    return "maskz_mov_";
+  case ElementOperation::Merged:
+    return "mask_mov_";
+  case ElementOperation::Low:
+    return "unpacklo_";
+  case ElementOperation::High:
+    return "unpackhi_";
+  case ElementOperation::Shuffled:
+    return "shuffle_";
+  case ElementOperation::Halves:
+    return "mul_";
+  case ElementOperation::Compared:
+    switch (Op.Opcode) {
+    case NdOp::INT_EQUAL:
+      return "cmpeq_";
+    case NdOp::INT_NOTEQUAL:
+      return "cmpneq_";
+    case NdOp::INT_LESS:
+    case NdOp::INT_SLESS:
+      return "cmplt_";
+    default:
+      return "cmple_";
+    }
+  case ElementOperation::Tested:
+    return Op.Opcode == NdOp::INT_EQUAL ? "testn_" : "test_";
+  case ElementOperation::Gathered:
+  case ElementOperation::Repeated:
+    break;
+  }
+  llvm_unreachable("covered switch");
+}
+
 /// The operation of \p Ops that is a floating instruction's whole effect.
 const WalkOp *numericalState(llvm::ArrayRef<WalkOp> Ops) {
   for (const WalkOp &Op : Ops)
@@ -339,8 +409,81 @@ const WalkOp *numericalState(llvm::ArrayRef<WalkOp> Ops) {
 } // namespace
 
 std::string neverd::fast::nameOfX86Operation(uint8_t Name, unsigned Bytes) {
-  return std::string(Bytes > 16 ? "_mm256_" : "_mm_") +
-         PackedOperations[Name - 1].Name;
+  const std::string Register = registerName(Bytes);
+  if (!(Name & ValueGraph::ElementNames))
+    return Register + PackedOperations[Name - 1].Name;
+  const uint8_t Code = Name & ~ValueGraph::ElementNames;
+  const ElementOperation &Op = elementOperation(Code);
+  // SSE and AVX have a mask of three of the widths of an element, two of them
+  // named for the floating numbers of that width; AVX-512 has the others.
+  if (Op.Does == ElementOperation::Gathered) {
+    if (Bytes <= 32 && elementBytes(Code) != 2)
+      return Register + (elementBytes(Code) == 1   ? "movemask_epi8"
+                         : elementBytes(Code) == 4 ? "movemask_ps"
+                                                   : "movemask_pd");
+    return Register + "movepi" + std::to_string(elementBytes(Code) * 8) +
+           "_mask";
+  }
+  // Only the least and the greatest of two, the product of halves and what is
+  // less than another differ by how the numbers are read.
+  const bool Unsigned = Op.Opcode == NdOp::INT_LESS ||
+                        Op.Opcode == NdOp::INT_LESSEQUAL ||
+                        Op.Opcode == NdOp::INT_ZEXT;
+  const unsigned Read = Op.Does == ElementOperation::Halves
+                            ? elementBytes(Code) / 2
+                            : elementBytes(Code);
+  return Register + nameOfElementOperation(Op) + (Unsigned ? "epu" : "epi") +
+         std::to_string(Read * 8) + (Op.makesMask() ? "_mask" : "");
+}
+
+std::string neverd::fast::nameOfX86Repeated(unsigned ElementBytes,
+                                            bool Floating, unsigned Bytes) {
+  const std::string Register = registerName(Bytes);
+  if (ElementBytes == 32)
+    return Register + "broadcast_i64x4";
+  if (ElementBytes == 16)
+    return Register + (Bytes > 32 ? "broadcast_i32x4" : "broadcastsi128_si256");
+  if (Floating)
+    return Register + (ElementBytes == 4 ? "set1_ps" : "set1_pd");
+  // Below AVX-512 the name without a letter after it is the one that took a
+  // register of MMX.
+  return Register + "set1_epi" + std::to_string(ElementBytes * 8) +
+         (ElementBytes == 8 && Bytes <= 32 ? "x" : "");
+}
+
+MaskedMemory neverd::fast::readsX86Masked(uint64_t Which) {
+  switch (static_cast<Intrinsic>(Which)) {
+  case Intrinsic::MaskedLoadB:
+    return {1, false};
+  case Intrinsic::MaskedLoadW:
+    return {2, false};
+  case Intrinsic::MaskedLoadD:
+    return {4, false};
+  case Intrinsic::MaskedLoadQ:
+    return {8, false};
+  case Intrinsic::MaskedStoreB:
+    return {1, true};
+  case Intrinsic::MaskedStoreW:
+    return {2, true};
+  case Intrinsic::MaskedStoreD:
+    return {4, true};
+  case Intrinsic::MaskedStoreQ:
+    return {8, true};
+  default:
+    return {};
+  }
+}
+
+std::string neverd::fast::nameOfX86Masked(MaskedMemory Access, unsigned Bytes,
+                                          bool ByBits) {
+  // AVX has them for elements of four and eight bytes, AVX-512 for all.
+  if (!ByBits && (Access.ElementBytes < 4 || Bytes > 32))
+    return {};
+  return registerName(Bytes) +
+         (ByBits ? Access.Writes ? "mask_storeu_epi" : "maskz_loadu_epi"
+          : Access.Writes ? "maskstore_epi"
+                          : "maskload_epi") +
+         std::to_string(Access.ElementBytes * 8);
 }
 
 uint8_t
@@ -386,6 +529,12 @@ IntrinsicMeaning neverd::fast::readX86Intrinsic(ValueGraph &Values,
   if (Id == Intrinsic::X87ReadControl)
     return Use.OutputBytes == 2 ? Is(Values.constant(kPlainX87Control, 2))
                                 : Meaning;
+  // The low number of a register in both its halves.
+  if (Id == Intrinsic::Movddup && Use.OutputBytes == 16 &&
+      Use.Operands.size() == 1) {
+    const Value Low = Values.bytes(Use.Operands[0], 0, 8);
+    return Is(Values.joined(Low, Low));
+  }
   // A wait for x87's pending exceptions, of which there are none where
   // every exception is masked.
   if (Id == Intrinsic::X87Wait) {

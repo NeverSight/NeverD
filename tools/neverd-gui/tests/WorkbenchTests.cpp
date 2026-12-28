@@ -18783,12 +18783,114 @@ private slots:
     QVERIFY(dialog);
     auto *choices = dialog->findChild<QTreeWidget *>("typeLibraryChoices");
     QVERIFY(choices);
+    QCOMPARE(choices->topLevelItemCount(), 1);
+    if (auto *filter = dialog->findChild<QLineEdit *>("typeLibraryFilter"))
+      QVERIFY(!filter->isVisible());
     QTRY_COMPARE(choices->header()->length(), choices->viewport()->width());
     const auto nameWidth = choices->columnWidth(0);
     dialog->resize(dialog->width() + 200, dialog->height());
     QTRY_VERIFY(choices->columnWidth(0) > nameWidth);
     QCOMPARE(choices->header()->length(), choices->viewport()->width());
     dialog->reject();
+  }
+
+  void typeLibraryPickerKeepsTheVisibleChoice() {
+    Theme::instance().apply();
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, "local-types.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    bench.action(ActionId::ViewTypeLibraries)->trigger();
+    auto *view = bench.window->findChild<TypeLibrariesView *>();
+    QVERIFY(view);
+    auto *table = view->table();
+    QTRY_COMPARE_WITH_TIMEOUT(table->topLevelItemCount(), 2, OpenTimeoutMs);
+    // Leave one out to have both the kernel and UEFI on offer.
+    table->setCurrentItem(table->topLevelItem(1));
+    view->removeLibrary();
+    QTRY_COMPARE_WITH_TIMEOUT(table->topLevelItemCount(), 1, OpenTimeoutMs);
+    view->addLibrary();
+    QPointer<QDialog> dialog = visibleDialog("addTypeLibraryDialog");
+    QVERIFY(dialog && activateTestWindow(dialog));
+    auto *choices = dialog->findChild<QTreeWidget *>("typeLibraryChoices");
+    auto *buttons = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(choices && buttons);
+    QCOMPARE(choices->topLevelItemCount(), 2);
+    auto *kernel = choices->topLevelItem(0);
+    auto *uefi = choices->topLevelItem(1);
+    auto *add = buttons->button(QDialogButtonBox::Ok);
+    const auto capture = [&](const QString &state) {
+      const auto dir = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+      if (dir.isEmpty())
+        return;
+      QDir().mkpath(dir);
+      auto &theme = Theme::instance();
+      const auto saved = theme.choice();
+      const auto restore = qScopeGuard([&] { theme.setChoice(saved); });
+      // Let the line edit finish fading its clear button in or out.
+      QTest::qWait(200);
+      for (auto choice :
+           {Theme::Choice::Dark, Theme::Choice::Light, Theme::Choice::System,
+            Theme::Choice::HighContrastDark,
+            Theme::Choice::HighContrastLight}) {
+        theme.setChoice(choice);
+        QApplication::processEvents();
+        QVERIFY(dialog->grab().save(dir + "/type-library-" + state + "-" +
+                                    Theme::choiceName(choice) + ".png"));
+      }
+    };
+    capture("open");
+    auto *filter = dialog->findChild<QLineEdit *>("typeLibraryFilter");
+    auto *count = dialog->findChild<QLabel *>("typeLibraryCount");
+    auto *empty = choices->viewport()->findChild<QLabel *>();
+    QVERIFY(filter && count && empty && add);
+    QTRY_VERIFY(filter->hasFocus());
+    QVERIFY(filter->isClearButtonEnabled() &&
+            !filter->accessibleName().isEmpty());
+    QCOMPARE(count->text(), "2 / 2");
+    QCOMPARE(choices->currentItem(), kernel);
+    QTest::keyClicks(filter, "x64");
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(choices->currentItem(), uefi);
+    QVERIFY(filter->hasFocus());
+    QTest::keyClick(filter, Qt::Key_Tab);
+    QTRY_VERIFY(choices->hasFocus());
+    QCOMPARE(choices->currentItem(), uefi);
+    QTest::keyClick(choices, Qt::Key_Backtab);
+    QTRY_VERIFY(filter->hasFocus());
+    filter->setText("UEFI");
+    QCOMPARE(count->text(), "1 / 2");
+    QVERIFY(kernel->isHidden() && !uefi->isHidden());
+    capture("match");
+    QCOMPARE(choices->currentItem(), uefi);
+    QVERIFY(add->isEnabled());
+    // A miss must not leave Return bound to a hidden library.
+    filter->setText("linux");
+    QCOMPARE(count->text(), "0 / 2");
+    QTRY_VERIFY(empty->isVisible());
+    QCOMPARE(empty->text(), ChooserView::tr("No results"));
+    QVERIFY(!choices->currentItem() && !add->isEnabled());
+    QTest::keyClick(filter, Qt::Key_Return);
+    QVERIFY(dialog && dialog->isVisible() && filter->hasFocus());
+    QTest::keyClick(choices, Qt::Key_Enter);
+    QVERIFY(dialog && dialog->isVisible());
+    capture("empty");
+    dialog->setLayoutDirection(Qt::RightToLeft);
+    dialog->resize(1, 1);
+    QTRY_VERIFY(empty->height() >= empty->heightForWidth(empty->width()));
+    filter->clear();
+    QTRY_VERIFY(!empty->isVisible());
+    QCOMPARE(choices->currentItem(), uefi);
+    QVERIFY(uefi->isSelected() && add->isEnabled());
+    QTRY_VERIFY(
+        choices->viewport()->rect().intersects(choices->visualItemRect(uefi)));
+    QTRY_COMPARE(choices->header()->length(), choices->viewport()->width());
+    capture("rtl");
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTRY_VERIFY(!dialog);
+    QTRY_COMPARE_WITH_TIMEOUT(table->topLevelItemCount(), 2, OpenTimeoutMs);
+    QCOMPARE(table->topLevelItem(1)->text(0), "uefi-x64");
   }
 
   void typeLibrariesWaitForTheirCatalogueBeforeOfferingChoices() {

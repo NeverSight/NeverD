@@ -229,6 +229,9 @@ struct CalleeFacts {
   /// What it does with each integer argument register it takes.
   ParameterFacts Parameters{};
   bool ArgumentsKnown = true;
+  /// Whether these facts were still to come (CallFacts::Later) when its
+  /// callers were first read.
+  bool CameLater = false;
   /// Whether Arguments.ResultAddress was read from the callee's own body.
   /// Where it was not, a caller that sets the register for the call and
   /// reads it nowhere else passes it.

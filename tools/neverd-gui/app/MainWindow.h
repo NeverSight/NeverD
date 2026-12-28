@@ -12,6 +12,7 @@
 
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QFuture>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -309,6 +310,7 @@ private:
   bool openKnownInput(const QString &path);
   void showBytecode(const QString &path, const QJsonObject &report);
   bool hasBytecode() const;
+  QFuture<bool> locateDocument(const QJsonObject &position);
   void showBytecodePanes();
   void closeBytecode();
   void chooseLoader(const QString &path);

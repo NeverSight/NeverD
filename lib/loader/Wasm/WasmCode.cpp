@@ -20,6 +20,7 @@
 
 #include "llvm/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <optional>
 
 namespace neverd::wasm {
@@ -128,7 +129,7 @@ public:
             const FunctionType &Type)
       : M(M), R(R), Code(Code), Type(Type) {}
 
-  llvm::Error run();
+  llvm::Error run(VMInstructionBudget *Budget);
 
 private:
   const Module &M;
@@ -674,7 +675,7 @@ llvm::Error Validator::instruction(Opcode C) {
   }
 }
 
-llvm::Error Validator::run() {
+llvm::Error Validator::run(VMInstructionBudget *Budget) {
   // The function's own block takes nothing and leaves its results.
   Instruction Body;
   Body.Offset = R.offset();
@@ -682,11 +683,19 @@ llvm::Error Validator::run() {
   Body.Type.Results = Type.Results;
   Code.Instructions.push_back(Body);
   Frames.push_back({kBlock, Body.Type, 0, false, 0});
+  const size_t Limit =
+      Budget ? std::min(Budget->Remaining, kMaxWasmFunctionInstructions)
+             : kMaxWasmFunctionInstructions;
   while (!Frames.empty()) {
-    if (Code.Instructions.size() > kMaxWasmFunctionInstructions)
-      return R.fail("the function has more than the " +
-                    llvm::Twine(kMaxWasmFunctionInstructions) +
+    // The implicit outer block is not an instruction in the file.
+    if (Code.Instructions.size() > Limit) {
+      if (Budget && Limit == Budget->Remaining) {
+        Budget->Exceeded = true;
+        return R.fail("document instruction budget exceeded");
+      }
+      return R.fail("the function has more than the " + llvm::Twine(Limit) +
                     " instructions this reader reads");
+    }
     if (R.done())
       return R.fail("the function's code ends before its blocks do");
     Instruction I;
@@ -716,6 +725,8 @@ llvm::Error Validator::run() {
   }
   if (!R.done())
     return R.fail("code follows the function's last end");
+  if (Budget)
+    Budget->Remaining -= Code.Instructions.size() - 1;
   return llvm::Error::success();
 }
 
@@ -746,7 +757,8 @@ llvm::StringRef opcodeName(Opcode Code) {
 
 llvm::Expected<FunctionCode> readFunctionCode(const Module &M,
                                               llvm::ArrayRef<uint8_t> File,
-                                              uint32_t Function) {
+                                              uint32_t Function,
+                                              VMInstructionBudget *Budget) {
   if (Function < M.ImportedFunctions ||
       Function - M.ImportedFunctions >= M.Functions.size())
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -768,7 +780,7 @@ llvm::Expected<FunctionCode> readFunctionCode(const Module &M,
   const uint64_t CodeBytes = F.BodyOffset + F.BodySize - F.CodeOffset;
   Reader R(File.slice(F.CodeOffset, CodeBytes), F.CodeOffset);
   Validator V(M, R, Code, Type);
-  if (auto E = V.run())
+  if (auto E = V.run(Budget))
     return std::move(E);
   return Code;
 }

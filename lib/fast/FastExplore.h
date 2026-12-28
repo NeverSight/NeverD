@@ -17,12 +17,14 @@
 #ifndef NEVERD_LIB_FAST_FASTEXPLORE_H
 #define NEVERD_LIB_FAST_FASTEXPLORE_H
 
+#include "FastElements.h"
 #include "FastOperation.h"
 #include "X86/FastX64Templates.h"
 
 #include "neverd/Common.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/support/ItemPacking.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -47,6 +49,8 @@ class NoReturnTargetIndex;
 } // namespace libc
 
 namespace fast {
+
+struct RegisterModel;
 
 /// How control leaves an instruction.
 enum class Transfer : uint8_t {
@@ -124,7 +128,7 @@ struct ExploredInstruction {
   /// A return: the bytes it takes off the stack beside the address it
   /// returns to.
   uint16_t Pops = 0;
-  /// One-based scalar template index. The operations stay immutable.
+  /// One-based number of a shared lift. The operations stay immutable.
   /// Address and Displacement supply any site-specific constants.
   uint16_t Template = 0;
 
@@ -146,6 +150,10 @@ public:
   /// Keep the operations of one instruction or one part of a guarded
   /// instruction. Its range initially refers to the lifter's scratch space.
   void append(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted);
+  /// The same where every run of operations on the elements of a vector is
+  /// kept as one.
+  void appendRuns(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted,
+                  ElementRuns &Runs);
   /// Copy an address-independent sequence with its new instruction address.
   void appendTemplate(ExploredInstruction &Insn, llvm::ArrayRef<WalkOp> Ops);
   /// Bind once per walk. An extension must keep all prior references valid.
@@ -160,11 +168,11 @@ public:
   /// Retain a shared lift. No two occurrences share evaluation bits.
   bool use(ExploredInstruction &Insn, const X64Templates::Entry &Slot,
            int64_t Delta) {
-    static_assert(X64Templates::Slots <= UINT16_MAX);
+    static_assert(X64Templates::Slots < UINT16_MAX);
     if (SharedSize > UINT32_MAX)
       return false;
     Insn.Displacement = static_cast<int32_t>(Delta);
-    Insn.Template = static_cast<uint16_t>(&Slot - Templates->Entries.get() + 1);
+    Insn.Template = Slot.Number;
     Insn.First = static_cast<uint32_t>(SharedSize);
     Insn.Count = static_cast<uint32_t>(Slot.Count);
     SharedSize += Insn.Count;
@@ -174,32 +182,33 @@ public:
     assert(Insn.First + Insn.Count <= (Insn.Template ? SharedSize : size()) &&
            "operations read after they were released");
     if (Insn.Template)
-      return Templates->Entries[Insn.Template - 1].ops();
+      return Templates->Lifts[Insn.Template - 1].ops();
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
   /// Bind only the operand validated at publication.
-  static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
+  static WalkVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
     assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
     if (Op.Bind == WalkOp::Binding::Immediate32)
       return NdVar::cst(static_cast<uint32_t>(Insn.Displacement), 4);
     if (Op.Bind == WalkOp::Binding::Target)
       return NdVar::cst(Insn.Target, Op.Inputs[0].Size);
     const bool PC = Op.Bind == WalkOp::Binding::NextPC;
-    NdVar V = Op.Inputs[PC ? 0 : 1];
+    WalkVar V = Op.Inputs[PC ? 0 : 1];
     V.Offset = PC ? Insn.Address + Insn.Size
                   : static_cast<uint64_t>(Insn.Displacement);
     return V;
   }
-  /// Restore the occurrence PC and operands when replaying as LowIR.
+  /// The operation \p Op of \p Insn as LowIR, with its address, its number
+  /// and the operands that belong to the occurrence, as the emulator in
+  /// neverd-fast-check replays it.
   LowOp expand(const ExploredInstruction &Insn, const WalkOp &Op) const {
     LowOp Copy = Op.expand();
-    if (Insn.Template) {
-      Copy.Addr = Insn.Address;
-      if (Op.Bind != WalkOp::Binding::None)
-        Copy.Inputs[Op.Bind == WalkOp::Binding::Displacement ? 1 : 0] =
-            boundInput(Insn, Op);
-    }
+    Copy.Addr = Insn.Address + (Op.InDelaySlot ? Insn.SlotAt : 0);
+    Copy.Seq = static_cast<int>(&Op - (*this)[Insn].begin());
+    if (Insn.Template && Op.Bind != WalkOp::Binding::None)
+      Copy.Inputs[Op.Bind == WalkOp::Binding::Displacement ? 1 : 0] =
+          boundInput(Insn, Op).expand();
     return Copy;
   }
   llvm::MutableArrayRef<WalkOp> edit(const ExploredInstruction &Insn) {
@@ -215,7 +224,10 @@ public:
             llvm::ArrayRef<LowOp> Ops);
   /// A later instruction can change where a guarded part leads.
   void replaceLast(const ExploredInstruction &Insn, const LowOp &Op) {
-    edit(Insn).back() = WalkOp(Op, extraInputs(Op));
+    WalkOp &Last = edit(Insn).back();
+    const bool InDelaySlot = Last.InDelaySlot;
+    Last = WalkOp(Op, extraInputs(Op));
+    Last.InDelaySlot = InDelaySlot;
   }
   /// Give every occurrence its own evaluation bits, even where two
   /// instructions refer to the same lift. The evaluator assigns these
@@ -229,6 +241,26 @@ public:
   /// Template numbers are local to this reading.
   const X64Templates::Table &templates() const { return Templates; }
   size_t size() const { return SharedSize + storedSize(); }
+
+  /// What pack() does not say of the operations: how many of them are shared
+  /// lifts, how many chunks the others lie in, and how many inputs lie apart
+  /// from those.
+  struct Lying {
+    size_t Shared;
+    size_t Extra;
+    uint32_t Chunks;
+  };
+  Lying lying() const;
+  /// Adds the operations the walk holds itself to \p To, chunk by chunk, and
+  /// the inputs that lie apart from them.
+  void pack(packing::Packer &To) const;
+  /// Takes up those pack() added next to what \p From gives back, of
+  /// instructions that use the shared lifts of \p Table, in place of any it
+  /// holds.
+  void unpack(const Lying &As, packing::Unpacker &From,
+              const X64Templates::Table &Table);
+  /// What the operations the walk holds itself take.
+  size_t storedBytes() const { return storedSize() * sizeof(WalkOp); }
   void clear() {
     // Release surplus chunks between functions. Reuse a small prefix
     // across the common short walks on each worker.
@@ -242,46 +274,83 @@ public:
   }
 
 private:
+  struct Chunk {
+    size_t Base = 0;
+    std::vector<WalkOp> Ops;
+  };
+  llvm::ArrayRef<Chunk> chunksInUse() const {
+    return llvm::ArrayRef(Chunks).take_front(Chunks.empty() ? 0 : Current + 1);
+  }
   size_t storedSize() const {
     return Chunks.empty() ? 0
                           : Chunks[Current].Base + Chunks[Current].Ops.size();
   }
   std::vector<WalkOp> &start(ExploredInstruction &Insn, size_t Count);
-  NdVar *extraInputs(const LowOp &Op);
+  WalkVar *extraInputs(const LowOp &Op);
   llvm::BumpPtrAllocator Extra;
-  struct Chunk {
-    size_t Base = 0;
-    std::vector<WalkOp> Ops;
-  };
   X64Templates::Table Templates;
   size_t SharedSize = 0;
   std::vector<Chunk> Chunks;
   uint32_t Current = 0;
 };
 
-/// What a walk from one entry found.
-struct ExploredFunction {
-  va_t Entry = 0;
-  /// The instructions, by address.
-  std::vector<ExploredInstruction> Instructions;
-  /// The permutation used to order a dense walk also maps branch targets
-  /// to instruction indices. Empty on ordered and sparse walks.
-  std::vector<uint32_t> Starts;
-  /// Their operations, in the order the walk lifted them. They are released
-  /// before the text is written.
-  WalkOperations Ops;
+/// What a walk says of the function as a whole. All of it is plain data:
+/// a member added here is cleared with the rest and copied with it.
+struct WalkMarks {
   /// What the block the function starts with leaves in the frame pointer,
   /// as an offset from the entry stack pointer, where that is the word right
   /// below it, the one the caller's frame pointer is saved in; zero for any
   /// other function. Read from the operations as they are released.
   int64_t FrameBase = 0;
-  /// The runs of instructions a model fused into their first one
-  /// (RegisterModel::FuseRuns): its address and how many instructions.
-  struct FusedRun {
-    va_t Head;
-    uint8_t Taken;
-  };
-  std::vector<FusedRun> FusedRuns;
+  /// How many operations the walk lifted, and how many of them were
+  /// evaluated, counted as they are released.
+  uint64_t Operations = 0;
+  uint64_t Evaluated = 0;
+  /// A listing can preserve an exact far transfer in assembly. Neither
+  /// this nor overlapping instruction streams are used in summaries.
+  bool AssemblyExit = false;
+  bool OverlappingEntry = false;
+  /// Distinct instruction starts reached on different paths share bytes.
+  bool OverlappingStreams = false;
+  size_t MissingInstructions = 0;
+  bool PushedArgumentBytesKnown = true;
+  /// The processor enters the function below the error code of an exception
+  /// (x64EntersBelowAnErrorCode()): on an aligned stack and on no return
+  /// address, as the kernel starts a program.
+  bool EntersBelowErrorCode = false;
+  /// Whether only calls raise into the function's landing pads, as the
+  /// personalities of C, C++, Objective-C and Rust have it. Those of Ada and
+  /// D, and one not known, may enter them from a fault of any instruction of
+  /// the guarded code, where a register need not hold what it held at the
+  /// calls.
+  bool LandingFromCallsOnly = false;
+  /// An operation reads or writes a register the route does not follow.
+  bool UsesUnfollowed = false;
+  /// An operation reads or makes a floating value, or may, as a bitwise
+  /// operation of a vector register; one is an intrinsic.
+  bool Floating = false;
+  bool Intrinsics = false;
+  /// An operation writes a whole vector register.
+  bool WritesVectors = false;
+  /// The register cells below 64 the operations write, but for what a call
+  /// returns, where the walk is told of the cells
+  /// (FunctionExplorer::setRegisters()).
+  uint64_t Writes = 0;
+  /// The first stack register supplies a proven floating argument.
+  bool TakesStackInput = false;
+  /// An instruction whose stack inputs or continuation could not be
+  /// established. A partial listing can stop before it on a separate arm.
+  va_t UnprovedStackAt = InvalidVA;
+  /// The first place a call comes back to that could not be read, and why
+  /// (WalkPlaces::UnreadWhy): the walk stopped that path there. Whoever reads
+  /// the function's values either finds that the call does not come back, and
+  /// walks again with that said, or leaves the function out for this reason.
+  va_t Unread = InvalidVA;
+};
+
+/// What a walk says of single places of the function, and why it is left
+/// out. Most functions have none of this.
+struct WalkPlaces {
   /// Only populated for a partial listing. A skipped scalar invalidates
   /// whole cells by register-file offset. A path end has no successor.
   struct Gap {
@@ -300,13 +369,6 @@ struct ExploredFunction {
   llvm::DenseMap<va_t, Gap> Gaps;
   /// Proven runtime exits with a source worth recording at the transfer.
   llvm::DenseMap<va_t, std::string> RuntimeNotes;
-  /// A listing can preserve an exact far transfer in assembly. Neither
-  /// this nor overlapping instruction streams are used in summaries.
-  bool AssemblyExit = false;
-  bool OverlappingEntry = false;
-  /// Distinct instruction starts reached on different paths share bytes.
-  bool OverlappingStreams = false;
-  size_t MissingInstructions = 0;
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
   std::vector<va_t> ExceptionEntries;
@@ -330,26 +392,9 @@ struct ExploredFunction {
   /// Where the unwinder, entering a landing pad from a call at or past each
   /// address, takes this many bytes of arguments pushed for the call off the
   /// stack, as DWARF's GNU_args_size says; by address. Known unless the
-  /// frame's description could not be read whole.
+  /// frame's description could not be read whole
+  /// (WalkMarks::PushedArgumentBytesKnown).
   std::vector<std::pair<va_t, uint64_t>> PushedArgumentBytes;
-  bool PushedArgumentBytesKnown = true;
-  /// The processor enters the function below the error code of an exception
-  /// (x64EntersBelowAnErrorCode()): on an aligned stack and on no return
-  /// address, as the kernel starts a program.
-  bool EntersBelowErrorCode = false;
-  /// Whether only the calls of that code raise into its pads, as the
-  /// personalities of C, C++, Objective-C and Rust have it. Ada's and D's,
-  /// and one not known, may be entered from a fault of any instruction there,
-  /// where a register need not hold what it held at the calls.
-  bool LandingFromCallsOnly = false;
-  /// An operation reads or writes a register the route does not follow.
-  bool UsesUnfollowed = false;
-  /// An operation reads or makes a floating value, or may, as a bitwise
-  /// operation of a vector register; one is an intrinsic.
-  bool Floating = false;
-  bool Intrinsics = false;
-  /// The first stack register supplies a proven floating argument.
-  bool TakesStackInput = false;
   /// Listing only. Transfers missing a proved floating argument.
   llvm::DenseSet<va_t> MissingStackInputs;
   /// Why the function is left out. Partial listings keep reasons in Gaps.
@@ -358,9 +403,6 @@ struct ExploredFunction {
   std::string SharedFailure;
   /// Listing only. No x87 value or depth is inferred after this failure.
   std::string FloatingFailure;
-  /// An instruction whose stack inputs or continuation could not be
-  /// established. A partial listing can stop before it on a separate arm.
-  va_t UnprovedStackAt = InvalidVA;
   /// The reader can display an exact assembly leaf even when the lifter
   /// cannot assign a calling convention to the machine interaction.
   struct AssemblyLeaf {
@@ -368,15 +410,56 @@ struct ExploredFunction {
     va_t Return;
   };
   std::optional<AssemblyLeaf> Assembly;
-  /// The first place a call comes back to that could not be read, and why:
-  /// the walk stopped that path there. Whoever reads the function's values
-  /// either finds that the call does not come back, and walks again with
-  /// that said, or leaves the function out for this reason.
-  va_t Unread = InvalidVA;
+  /// See WalkMarks::Unread.
   std::string UnreadWhy;
   /// Calls of functions found never to return that the walk went on after,
   /// to the code the compiler put after them.
   std::vector<va_t> FollowedCalls;
+
+  bool empty() const {
+    return Gaps.empty() && RuntimeNotes.empty() && ExceptionEntries.empty() &&
+           FrameEntries.empty() && LandingRanges.empty() &&
+           GuardedCode.empty() && PushedArgumentBytes.empty() &&
+           MissingStackInputs.empty() && Refusal.empty() &&
+           SharedFailure.empty() && FloatingFailure.empty() && !Assembly &&
+           UnreadWhy.empty() && FollowedCalls.empty();
+  }
+  void clear() {
+    Gaps.clear();
+    RuntimeNotes.clear();
+    ExceptionEntries.clear();
+    FrameEntries.clear();
+    LandingRanges.clear();
+    GuardedCode.clear();
+    PushedArgumentBytes.clear();
+    MissingStackInputs.clear();
+    Refusal.clear();
+    SharedFailure.clear();
+    FloatingFailure.clear();
+    Assembly.reset();
+    UnreadWhy.clear();
+    FollowedCalls.clear();
+  }
+};
+
+/// What a walk from one entry found.
+struct ExploredFunction : WalkMarks, WalkPlaces {
+  va_t Entry = 0;
+  /// The instructions, by address.
+  std::vector<ExploredInstruction> Instructions;
+  /// The permutation used to order a dense walk also maps branch targets
+  /// to instruction indices. Empty on ordered and sparse walks.
+  std::vector<uint32_t> Starts;
+  /// Their operations, in the order the walk lifted them. They are released
+  /// before the text is written.
+  WalkOperations Ops;
+  /// The runs of instructions a model fused into their first one
+  /// (RegisterModel::FuseRuns): its address and how many instructions.
+  struct FusedRun {
+    va_t Head;
+    uint8_t Taken;
+  };
+  std::vector<FusedRun> FusedRuns;
 
   /// Sort by address, using the byte span of the start bitmap when dense.
   void orderInstructions(size_t Span);
@@ -392,33 +475,8 @@ struct ExploredFunction {
   void clear() {
     Entry = 0;
     clearInstructions();
-    Gaps.clear();
-    RuntimeNotes.clear();
-    AssemblyExit = false;
-    OverlappingEntry = false;
-    OverlappingStreams = false;
-    MissingInstructions = 0;
-    ExceptionEntries.clear();
-    FrameEntries.clear();
-    LandingRanges.clear();
-    GuardedCode.clear();
-    PushedArgumentBytes.clear();
-    PushedArgumentBytesKnown = true;
-    EntersBelowErrorCode = false;
-    LandingFromCallsOnly = false;
-    UsesUnfollowed = false;
-    TakesStackInput = false;
-    MissingStackInputs.clear();
-    Floating = false;
-    Intrinsics = false;
-    Refusal.clear();
-    SharedFailure.clear();
-    FloatingFailure.clear();
-    UnprovedStackAt = InvalidVA;
-    Assembly.reset();
-    Unread = InvalidVA;
-    UnreadWhy.clear();
-    FollowedCalls.clear();
+    static_cast<WalkMarks &>(*this) = {};
+    WalkPlaces::clear();
   }
 };
 
@@ -447,6 +505,20 @@ public:
     UnfollowedBegin = Begin;
     UnfollowedEnd = End;
   }
+
+  /// Has every run of operations on the elements of a vector kept as the one
+  /// operation it is (ElementRuns).
+  void keepElementRuns() { KeepsRuns = true; }
+  /// The bytes of a whole vector register, which the walk notes writes of
+  /// (WalkMarks::WritesVectors); zero where it need not.
+  void setVectorBytes(unsigned Bytes) { VectorBytes = Bytes; }
+  /// Has the walk note which cells of \p Model, which outlives the explorer,
+  /// the operations write (WalkMarks::Writes).
+  void setRegisters(const RegisterModel &Model) { Registers = &Model; }
+
+  /// Has every instruction lifted where it lies, with no lift of the same
+  /// bytes elsewhere taken for it: what a check of those holds them against.
+  void liftEach() { ReusesLifts = false; }
 
   /// How the machine's code is walked: whether the image has code of more
   /// than one instruction mode and says which one an address is in;
@@ -578,6 +650,28 @@ public:
   /// Walks the function at \p Entry into \p Function, replacing what it held.
   void explore(va_t Entry, ExploredFunction &Function);
 
+  /// A direct call whose path a walk ended only because the function it
+  /// calls was found never to return, and where the path would go on.
+  struct InferredEnd {
+    va_t Call = 0;
+    va_t Next = 0;
+    std::optional<InstructionMode> Mode;
+  };
+  /// Those of the last walk that followInferredEnds() has not looked at.
+  llvm::ArrayRef<InferredEnd> inferredEnds() const { return InferredEnds; }
+  /// Whether a walk of explore() can be taken up again by resume(): where one
+  /// instruction mode serves the whole image, and nothing the decoder keeps
+  /// from one instruction to the next was in use.
+  bool resumes(const ExploredFunction &Function) const {
+    return !ModeByAddress && !GuardsInstructions && !InstructionFollowers &&
+           !Function.UsesUnfollowed;
+  }
+  /// Goes on with \p Function, which holds what a walk of explore() left of
+  /// it, and \p Ends, what inferredEnds() were: it can be extended as after
+  /// that walk.
+  void resume(const ExploredFunction &Function,
+              llvm::ArrayRef<InferredEnd> Ends);
+
   /// Whether a transfer through the constant slot \p Slot goes to something
   /// that never returns, by the image's names; and whether a call to
   /// \p Target does.
@@ -610,10 +704,27 @@ public:
 
 private:
   void walk(ExploredFunction &Function);
+  /// The cells below 64 that \p Ops write (WalkMarks::Writes).
+  uint64_t cellsWritten(llvm::ArrayRef<WalkOp> Ops) const;
+  /// Sets the bounds of the code around the entry the walk is at. \p After
+  /// is the first listed entry past it.
+  void bound(const va_t *After) {
+    // Every path starting in [Entry, EntryBoundary) has the same
+    // fall-through boundary. Only [Entry, NextEntry) is free of other
+    // listed entries. A jump in that gap can still name an import stub.
+    NextEntry = After == Entries.end() ? InvalidVA : *After;
+    EntryBoundary = boundaryFrom(After);
+  }
   /// Whether a known entry belongs to another function.
   bool separateEntry(va_t Address);
   /// Whether this walk has already started an instruction at \p Address.
   bool seen(va_t Address) const;
+  /// Records that it starts one at \p Address, in \p Mode; false, with the
+  /// mode of the earlier visit in \p Before, where it already did.
+  bool visit(va_t Address, InstructionMode Mode, InstructionMode &Before);
+  /// Forgets the walk before and sets out on that of \p Function, with its
+  /// entry given: the state no walk of a function shares with another's.
+  void begin(const ExploredFunction &Function);
   /// Writes the instruction at index \p At, where it is a conditional jump to
   /// another function, as the jump there under a condition: the jump over the
   /// rest of it where the condition fails, and the rest, which leaves as any
@@ -661,6 +772,11 @@ private:
   /// The lifter writes an instruction that runs under a condition as a
   /// jump over the rest of its own operations.
   bool GuardsInstructions = false;
+  bool KeepsRuns = false;
+  unsigned VectorBytes = 0;
+  const RegisterModel *Registers = nullptr;
+  bool ReusesLifts = true;
+  ElementRuns Runs;
   va_t (*ResolveTarget)(const BinaryImage &Image, va_t Target,
                         bool &SavesModule, bool &KeepsModule) = nullptr;
   uint64_t ModuleRegisterAt = 0;
@@ -732,13 +848,6 @@ private:
   ReturnCache *SharedReturns = nullptr;
   llvm::DenseMap<va_t, bool> NoReturnTargets;
   llvm::DenseMap<va_t, bool> NoReturnSlots;
-  /// A direct call whose path a walk ended only because the function it
-  /// calls was found never to return, and where the path would go on.
-  struct InferredEnd {
-    va_t Call = 0;
-    va_t Next = 0;
-    std::optional<InstructionMode> Mode;
-  };
   llvm::SmallVector<InferredEnd, 4> InferredEnds;
   /// Whether the image's names say \p Target never returns.
   bool neverReturnsByImage(va_t Target);

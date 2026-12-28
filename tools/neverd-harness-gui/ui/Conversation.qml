@@ -350,7 +350,7 @@ Surface {
                             objectName: "welcomeNote"
                             textFormat: Text.PlainText
                             text: conversation.backend.activeId
-                                  ? qsTr("Add related programs, libraries or drivers to this project.")
+                                  ? qsTr("Drop binaries, scripts or bytecode here to add them to this project.")
                                   : qsTr("Each project has a working directory and its own chats.")
                             color: Theme.secondary
                             font.pointSize: Theme.basePointSize

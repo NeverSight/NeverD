@@ -13,6 +13,7 @@
 
 #include "FastKeys.h"
 #include "FastOperation.h"
+#include "FastRegisters.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 #include "X86/FastX86Gaps.h"
 
@@ -41,6 +42,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <span>
 #include <tuple>
 #include <type_traits>
 
@@ -474,8 +476,7 @@ bool raisesFromCallsOnly(ExceptionPersonality Personality) {
 
 } // namespace
 
-void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
-  Function.clear();
+void FunctionExplorer::begin(const ExploredFunction &Function) {
   // The walk before this one stopped among instructions the decoder was
   // still reading in the light of an earlier one: it starts afresh.
   if (Following != 0) {
@@ -483,18 +484,13 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
     Ready = initDecoder();
     Following = 0;
   }
-  Function.Entry = Entry;
-  if (!Ready) {
-    Function.Refusal = "no decoder for the image";
-    return;
-  }
   Seen.clear();
   SeenWords.clear();
   Pending.clear();
   OwnedParts.clear();
   InferredEnds.clear();
   Literals.clear();
-  Current = Entry;
+  Current = Function.Entry;
   CurrentExceptionEntries = &Function.ExceptionEntries;
   // The decoder's state that runs from one instruction to the next starts
   // over with each function, so a function lifts the same whichever was
@@ -502,6 +498,32 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   // targets.
   Dec.resetX86FpuState();
   StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
+}
+
+void FunctionExplorer::resume(const ExploredFunction &Function,
+                              llvm::ArrayRef<InferredEnd> Ends) {
+  begin(Function);
+  bound(std::upper_bound(Entries.begin(), Entries.end(), Current));
+  InferredEnds.assign(Ends.begin(), Ends.end());
+  // The jump splitLeavingJump() made of the rest of an instruction starts
+  // where no path came.
+  InstructionMode Before;
+  va_t Rest = InvalidVA;
+  for (const ExploredInstruction &Insn : Function.Instructions) {
+    if (Insn.Address != Rest)
+      visit(Insn.Address, InstructionMode::Default, Before);
+    Rest = Insn.GuardsNext ? Insn.Address + Insn.Size : InvalidVA;
+  }
+}
+
+void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
+  Function.clear();
+  Function.Entry = Entry;
+  begin(Function);
+  if (!Ready) {
+    Function.Refusal = "no decoder for the image";
+    return;
+  }
 
   // The tables' handlers are reached by unwinding, which no instruction of
   // the function names.
@@ -602,11 +624,7 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
     for (va_t Address : llvm::reverse(Function.ExceptionEntries))
       Pending.push_back({Address, std::nullopt});
   }
-  // Every path starting in [Entry, EntryBoundary) has the same
-  // fall-through boundary. Only [Entry, NextEntry) is free of other
-  // listed entries. A jump in that gap can still name an import stub.
-  NextEntry = After == Entries.end() ? InvalidVA : *After;
-  EntryBoundary = boundaryFrom(After);
+  bound(After);
   Pending.push_back({Entry, std::nullopt});
   walk(Function);
 }
@@ -616,6 +634,29 @@ bool FunctionExplorer::seen(va_t Address) const {
   if (Address >= Current && Offset / 64 < SeenWords.size())
     return (SeenWords[Offset / 64] >> (Offset % 64)) & 1;
   return Seen.count(Address);
+}
+
+bool FunctionExplorer::visit(va_t Address, InstructionMode Mode,
+                             InstructionMode &Before) {
+  const uint64_t Offset = Address - Current;
+  // Extend a dense walk one word at a time. Once any distant start
+  // is in the address map, keep the boundary fixed so the bitmap
+  // cannot hide that start on a later visit.
+  if (!ModeByAddress && Address >= Current &&
+      (Offset < limits::kWalkBitmapBytes || Offset / 64 < SeenWords.size() ||
+       (Offset / 64 == SeenWords.size() && Seen.empty()))) {
+    const size_t Word = Offset / 64;
+    const uint64_t Bit = uint64_t{1} << (Offset % 64);
+    if (Word >= SeenWords.size())
+      SeenWords.resize(Word + 1);
+    Before = Mode;
+    const bool First = !(SeenWords[Word] & Bit);
+    SeenWords[Word] |= Bit;
+    return First;
+  }
+  const auto [Previous, First] = Seen.try_emplace(Address, Mode);
+  Before = Previous->second;
+  return First;
 }
 
 void FunctionExplorer::extend(ExploredFunction &Function,
@@ -693,14 +734,14 @@ void FunctionExplorer::splitLeavingJump(ExploredFunction &Function,
   Function.Instructions.push_back(Rest);
 }
 
-NdVar *WalkOperations::extraInputs(const LowOp &Op) {
+WalkVar *WalkOperations::extraInputs(const LowOp &Op) {
   constexpr unsigned Inline = WalkOp::Operands::Inline;
   if (Op.NumInputs <= Inline)
     return nullptr;
   // Resetting the walk releases all extra operands without destructors.
-  static_assert(std::is_trivially_destructible_v<NdVar>);
+  static_assert(std::is_trivially_destructible_v<WalkVar>);
   const size_t Count = Op.NumInputs - Inline;
-  NdVar *More = Extra.Allocate<NdVar>(Count);
+  WalkVar *More = Extra.Allocate<WalkVar>(Count);
   std::uninitialized_copy_n(Op.Inputs + Inline, Count, More);
   return More;
 }
@@ -735,6 +776,36 @@ void WalkOperations::append(ExploredInstruction &Insn,
   auto &Stored = start(Insn, Part.size());
   for (const LowOp &Op : Part)
     Stored.emplace_back(Op, extraInputs(Op));
+  if (Insn.SlotAt)
+    for (auto [Op, Kept] : llvm::zip_equal(
+             Part, llvm::MutableArrayRef(Stored).take_back(Part.size())))
+      Kept.InDelaySlot = Op.Addr == Insn.Address + Insn.SlotAt;
+}
+
+void WalkOperations::appendRuns(ExploredInstruction &Insn,
+                                llvm::ArrayRef<LowOp> Lifted,
+                                ElementRuns &Runs) {
+  const auto Part = Lifted.slice(Insn.First, Insn.Count);
+  const llvm::ArrayRef<ElementRuns::Kept> Keeps =
+      Insn.SlotAt ? llvm::ArrayRef<ElementRuns::Kept>() : Runs.find(Part);
+  if (Keeps.empty())
+    return append(Insn, Lifted);
+  Insn.Count = static_cast<uint32_t>(Keeps.size());
+  auto &Stored = start(Insn, Keeps.size());
+  for (const ElementRuns::Kept &Keep : Keeps) {
+    const LowOp &Op = Part[Keep.At];
+    if (!Keep.Elements) {
+      Stored.emplace_back(Op, extraInputs(Op));
+      continue;
+    }
+    constexpr unsigned Inline = WalkOp::Operands::Inline;
+    WalkVar *More = Keep.NumInputs > Inline
+                        ? Extra.Allocate<WalkVar>(Keep.NumInputs - Inline)
+                        : nullptr;
+    Stored.emplace_back(Op, Keep.Elements, elementOpcode(Keep.Elements),
+                        llvm::ArrayRef(Keep.Inputs).take_front(Keep.NumInputs),
+                        More);
+  }
 }
 
 bool WalkOperations::fuse(llvm::MutableArrayRef<ExploredInstruction> Run,
@@ -766,15 +837,69 @@ void WalkOperations::appendTemplate(ExploredInstruction &Insn,
   Insn.Count = static_cast<uint32_t>(Ops.size());
   auto &Stored = start(Insn, Ops.size());
   Stored.insert(Stored.end(), Ops.begin(), Ops.end());
-  for (WalkOp &Op : llvm::MutableArrayRef(Stored).take_back(Ops.size())) {
-    Op.Addr = Insn.Address;
+  for (WalkOp &Op : llvm::MutableArrayRef(Stored).take_back(Ops.size()))
     if (Op.Inputs.More) {
       const size_t Count = Op.NumInputs - WalkOp::Operands::Inline;
-      NdVar *Inputs = Extra.Allocate<NdVar>(Count);
+      WalkVar *Inputs = Extra.Allocate<WalkVar>(Count);
       std::uninitialized_copy_n(Op.Inputs.More, Count, Inputs);
       Op.Inputs.More = Inputs;
     }
+}
+
+WalkOperations::Lying WalkOperations::lying() const {
+  Lying As{SharedSize, 0, static_cast<uint32_t>(chunksInUse().size())};
+  for (const Chunk &Part : chunksInUse())
+    for (const WalkOp &Op : Part.Ops)
+      if (Op.Inputs.More)
+        As.Extra += Op.NumInputs - WalkOp::Operands::Inline;
+  return As;
+}
+
+void WalkOperations::pack(packing::Packer &To) const {
+  llvm::SmallVector<uint32_t, 16> Counts;
+  for (const Chunk &Part : chunksInUse())
+    Counts.push_back(static_cast<uint32_t>(Part.Ops.size()));
+  To.add(std::span<const uint32_t>(Counts.data(), Counts.size()));
+  std::vector<WalkVar> Inputs;
+  for (const Chunk &Part : chunksInUse()) {
+    To.add(std::span<const WalkOp>(Part.Ops));
+    for (const WalkOp &Op : Part.Ops)
+      if (Op.Inputs.More)
+        Inputs.insert(Inputs.end(), Op.Inputs.More,
+                      Op.Inputs.More + Op.NumInputs - WalkOp::Operands::Inline);
   }
+  To.add(std::span<const WalkVar>(Inputs));
+}
+
+void WalkOperations::unpack(const Lying &As, packing::Unpacker &From,
+                            const X64Templates::Table &Table) {
+  clear();
+  Templates = Table;
+  SharedSize = As.Shared;
+  if (As.Chunks == 0)
+    return;
+  const std::span<const uint32_t> Counts = From.next<uint32_t>(As.Chunks);
+  const llvm::SmallVector<uint32_t, 16> Sizes(Counts.begin(), Counts.end());
+  Chunks.resize(As.Chunks);
+  Current = As.Chunks - 1;
+  size_t Base = 0;
+  for (size_t I = 0; I < Sizes.size(); ++I) {
+    const std::span<const WalkOp> Ops = From.next<WalkOp>(Sizes[I]);
+    Chunks[I].Base = Base;
+    Chunks[I].Ops.assign(Ops.begin(), Ops.end());
+    Base += Ops.size();
+  }
+  if (As.Extra == 0)
+    return;
+  const WalkVar *Inputs = From.next<WalkVar>(As.Extra).data();
+  for (Chunk &Part : Chunks)
+    for (WalkOp &Op : Part.Ops)
+      if (Op.Inputs.More) {
+        const size_t Count = Op.NumInputs - WalkOp::Operands::Inline;
+        Op.Inputs.More = Extra.Allocate<WalkVar>(Count);
+        std::uninitialized_copy_n(Inputs, Count, Op.Inputs.More);
+        Inputs += Count;
+      }
 }
 
 void ExploredFunction::orderInstructions(size_t Span) {
@@ -837,6 +962,19 @@ bool FunctionExplorer::stopsBeforeStackUse(va_t Address) const {
   return !StackStops.empty() && llvm::is_contained(StackStops, Address);
 }
 
+uint64_t FunctionExplorer::cellsWritten(llvm::ArrayRef<WalkOp> Ops) const {
+  uint64_t Cells = 0;
+  if (Registers)
+    for (const WalkOp &Op : Ops)
+      if (Op.Output.isReg() && Op.Output.Size && Op.Opcode != NdOp::CALL &&
+          Op.Opcode != NdOp::INDIR_CALL) {
+        const WalkVar To = Op.written();
+        uint32_t First = UINT32_MAX;
+        Cells |= Registers->cellsWritten(To.Offset, To.Size, First);
+      }
+  return Cells;
+}
+
 void FunctionExplorer::walk(ExploredFunction &Function) {
   const va_t Entry = Function.Entry;
   std::vector<ExploredInstruction> &Instructions = Function.Instructions;
@@ -874,7 +1012,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           {Part.Address, Part.Address + Part.Size, Dec.currentMode()});
   };
 
-  if (!Templates.enabled())
+  const auto NoteWrites = [&](const X64Templates::Entry &Lift) {
+    Function.Writes |= X64Templates::notesWrites(Lift)
+                           ? Templates.writes(Lift)
+                           : cellsWritten(Templates.ops(Lift));
+  };
+
+  if (ReusesLifts && !Templates.enabled())
     Templates.enable(Image, InstructionBudget);
   const bool Share = Function.Ops.bind(Templates.published());
   InstructionRelocationCursor Fields(Image);
@@ -971,30 +1115,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                       (Incoming
                            ? " conflicts with the incoming path or code mapping"
                            : " is not known"));
-      const uint64_t Offset = Cur - Entry;
-      // Extend a dense walk one word at a time. Once any distant start
-      // is in the address map, keep the boundary fixed so the bitmap
-      // cannot hide that start on a later visit.
-      if (!ModeByAddress && Cur >= Entry &&
-          (Offset < limits::kWalkBitmapBytes ||
-           Offset / 64 < SeenWords.size() ||
-           (Offset / 64 == SeenWords.size() && Seen.empty()))) {
-        const size_t Word = Offset / 64;
-        const uint64_t Bit = uint64_t{1} << (Offset % 64);
-        if (Word >= SeenWords.size())
-          SeenWords.resize(Word + 1);
-        if (SeenWords[Word] & Bit)
-          break;
-        SeenWords[Word] |= Bit;
-      } else {
-        const auto [Previous, FirstVisit] =
-            Seen.try_emplace(Cur, Dec.currentMode());
-        if (!FirstVisit) {
-          if (ModeByAddress && Previous->second != Dec.currentMode())
-            return Refuse("paths reach " + hex(Cur) +
-                          " in different instruction modes");
-          break;
-        }
+      if (InstructionMode Before; !visit(Cur, Dec.currentMode(), Before)) {
+        if (ModeByAddress && Before != Dec.currentMode())
+          return Refuse("paths reach " + hex(Cur) +
+                        " in different instruction modes");
+        break;
       }
       if (InstructionBudget) {
         if (!*InstructionBudget)
@@ -1049,7 +1174,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         uint64_t Register = 0;
         if (Control.ready() &&
             !(ReturnsCallAddress &&
-              Control.Slot->ops().back().Opcode == NdOp::CALL &&
+              Templates.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
               ReturnsCallAddress(Image, Control.Target, Register)) &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
@@ -1058,8 +1183,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Address = Cur;
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          const auto Ops = Control.Slot->ops();
+          const auto Ops = Templates.ops(*Control.Slot);
           const NdOp Opcode = Ops.back().Opcode;
+          NoteWrites(*Control.Slot);
           if (!Share || !Function.Ops.use(Insn, *Control.Slot, 0)) {
             Function.Ops.appendTemplate(Insn, Ops);
             if (Opcode != NdOp::RETURN) {
@@ -1103,19 +1229,21 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Unrelocated(Cur, Slot->Size) &&
             (!Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
              Slot->Field.Relative ||
-             Slot->ops()[Slot->Field.Operation].Inputs[1].Offset ==
+             Templates.ops(*Slot)[Slot->Field.Operation].Inputs[1].Offset ==
                  static_cast<uint64_t>(Delta))) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           if (!Share || !Function.Ops.use(Insn, *Slot, Delta)) {
-            Function.Ops.appendTemplate(Insn, Slot->ops());
+            Function.Ops.appendTemplate(Insn, Templates.ops(*Slot));
             if (Slot->Field.Bytes)
               Slot->rebind(Function.Ops.edit(Insn), Cur + Insn.Size, Delta);
           }
+          NoteWrites(*Slot);
           Function.Floating |= Slot->Floating;
           Function.Intrinsics |= Slot->Intrinsic;
+          Function.WritesVectors |= Slot->WritesVector;
           Insn.Intrinsic = Slot->Intrinsic;
           Insn.Calls = Slot->CallsIndirectly;
           if (Insn.Calls && IsEndingSite(Cur)) {
@@ -1439,6 +1567,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       // How control leaves a run of operations, from the operations.
       bool Refused = false;
       bool Floating = false;
+      bool WritesVector = false;
       const auto Classify = [&](ExploredInstruction &Part, bool Whole) {
         for (uint32_t I = Part.First, E = Part.First + Part.Count; I != E;
              ++I) {
@@ -1472,6 +1601,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           // moved.
           if (Op.Output.Size == 10)
             Floating = true;
+          if (Op.Output.Size == VectorBytes && Op.Output.isReg())
+            WritesVector = true;
           switch (Op.Opcode) {
           case NdOp::BRANCH:
             Part.Leaves = Transfer::Jump;
@@ -1563,6 +1694,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           }
         }
         Function.Floating |= Floating;
+        Function.WritesVectors |= WritesVector && VectorBytes;
         if (Whole && Part.Leaves == Transfer::None && !Part.Calls &&
             Dec.isFunctionTerminator(DI))
           Part.Leaves = Transfer::Stop;
@@ -1806,6 +1938,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               return;
             Run.Guard = Instructions.size();
             Function.Ops.append(Insn, Ops);
+            Function.Writes |= cellsWritten(Function.Ops[Insn]);
             Instructions.push_back(Insn);
             Rest.Address = Cur + 1;
             Rest.Size = static_cast<uint16_t>(Size - 1);
@@ -1895,15 +2028,29 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const bool Continues = Follow(Insn);
       if (Refused)
         return;
-      Function.Ops.append(Insn, Ops);
+      // An operation written in place of a lifted one has no address, and
+      // belongs to this instruction alone.
+      const auto AsLifted = [&, Lifted = llvm::ArrayRef<LowOp>(Ops).slice(
+                                    Insn.First, Insn.Count)] {
+        return llvm::all_of(
+            Lifted, [&](const LowOp &Op) { return Op.Addr == DI.Addr; });
+      };
+      if (KeepsRuns)
+        Function.Ops.appendRuns(Insn, Ops, Runs);
+      else
+        Function.Ops.append(Insn, Ops);
+      const uint64_t Writes = cellsWritten(Function.Ops[Insn]);
+      Function.Writes |= Writes;
       if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
-          Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size))
-        Control.remember(Templates, DI, Function.Ops[Insn]);
+          Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size) &&
+          AsLifted())
+        Control.remember(Templates, DI, Function.Ops[Insn], Writes);
       if (Vacant && Insn.Size <= Available && Insn.Leaves == Transfer::None &&
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
-          Unrelocated(Cur, Insn.Size))
+          Unrelocated(Cur, Insn.Size) && AsLifted())
         Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
-                           Floating, Insn.Calls, Insn.Intrinsic);
+                           Floating, Insn.Calls, Insn.Intrinsic, WritesVector,
+                           Writes);
       Instructions.push_back(Insn);
       if (!Continues)
         break;

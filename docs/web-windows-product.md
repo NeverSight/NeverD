@@ -87,11 +87,10 @@ receipt also records the actual frontend, MSVC toolset and Windows SDK selected 
 runner. `NEVERD_BUILD_WEB_PRODUCT=ON` selects the archive's install component;
 ordinary builds leave this optional packaging disabled.
 
-The fixed LLVM package was built with MSVC 14.51.36231 and clang-cl 20.1.8.
-Older MSVC libraries can miss its standard-library helper symbols. The product
-lane enforces the recorded minimum toolset, links and runs a small consumer of
-the actual LLVM Core/Object/Support libraries before building the engine, and
-selects the x64 CRT from that same toolset. Native host qualification uses the
+The product lane builds the LLVM submodule with the same toolchain as NeverD.
+It enforces the recorded minimum toolset, links and runs a small consumer of
+LLVM Core/Object/Support before building the engine, and selects the x64 CRT
+from that same toolset. Native host qualification uses the
 named Server 2025 image; other Windows releases need separate evidence.
 
 Dispatch `web-product-release.yml` on `dev` with a new

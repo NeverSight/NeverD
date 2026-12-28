@@ -95,8 +95,8 @@
         <translation>فتح(&amp;O)...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>فتح ملف ثنائي لتحليله</translation>
+        <source>Open a file for analysis</source>
+        <translation>فتح ملف لتحليله</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>إغلاق(&amp;C)</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>إغلاق الملف الثنائي الحالي</translation>
+        <source>Close the current file</source>
+        <translation>إغلاق الملف الحالي</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -5806,6 +5806,10 @@ Double-click to go to the declaration.</source>
         <translation> · الإزاحة %1</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>السطر %1</translation>
+    </message>
+    <message>
         <source> · Original line %1</source>
         <translation> · السطر الأصلي %1</translation>
     </message>
@@ -6357,8 +6361,8 @@ Signed: %4</source>
         <translation>لا يوجد سطح مكتب محفوظ</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>فتح ملف ثنائي أو قاعدة بيانات</translation>
+        <source>Open file or database</source>
+        <translation>فتح ملف أو قاعدة بيانات</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7766,8 +7770,8 @@ Target %1</source>
         <translation>جديد(&amp;N)</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>تفكيك ملف جديد</translation>
+        <source>Analyze a new file</source>
+        <translation>تحليل ملف جديد</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -16730,6 +16734,10 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
 <context>
     <name>neverd::gui::BytecodeView</name>
     <message>
+        <source>Copied</source>
+        <translation>تم النسخ</translation>
+    </message>
+    <message>
         <source>Component</source>
         <translation>المكوّن</translation>
     </message>
@@ -16808,6 +16816,10 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     <message>
         <source>Choose a different file to keep the input unchanged.</source>
         <translation>اختر ملفًا آخر للحفاظ على ملف الإدخال دون تغيير.</translation>
+    </message>
+    <message>
+        <source>Copy original source</source>
+        <translation>نسخ الشفرة المصدرية الأصلية</translation>
     </message>
     <message>
         <source>Copy disassembly</source>

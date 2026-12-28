@@ -65,6 +65,10 @@ struct Block {
   /// The return is part of a predicated instruction, either split from
   /// its own guard or joined to the preceding instruction's condition.
   bool GuardedReturn = false;
+  /// Paths a graph of only the way to one block leaves out lead here
+  /// (FunctionGraph::wayTo()): it has no predecessors, as what they bring is
+  /// not known, and the block before it on the way is its dominator.
+  bool Joined = false;
 };
 
 struct FunctionGraph {
@@ -87,12 +91,31 @@ struct FunctionGraph {
   /// Every predecessor of a reachable block precedes it in Order.
   bool Topological = false;
 
+  /// Gives \p Visit each array of the graph. The rest of it is Entry and
+  /// Topological.
+  template <typename Fn> void eachArray(Fn Visit) {
+    Visit(Blocks);
+    Visit(Preds);
+    Visit(Cases);
+    Visit(CaseIndices);
+    Visit(Order);
+    Visit(EvaluationOrder);
+  }
+
   /// Cuts \p Function into blocks. \p CaseTargets lists, for each computed
   /// jump that has cases, its instruction address and the addresses its
   /// cases start at. A checker can isolate gaps to test the complete
   /// instructions on either side without executing the gap.
   void build(const ExploredFunction &Function,
              llvm::ArrayRef<JumpCases> CaseTargets, bool SplitGaps = false);
+
+  /// Takes from \p Whole only the way to the end of its block \p Last: that
+  /// block and those every path to it passes, back over \p Instructions of
+  /// their instructions at least. A block other paths lead to as well has no
+  /// predecessor there: an evaluation is quick, and finds nothing by what is
+  /// left out that one of the whole would not find. False where all of it
+  /// from the entry fits.
+  bool wayTo(const FunctionGraph &Whole, uint32_t Last, size_t Instructions);
 
   /// The order an evaluation reads the blocks in, each after its
   /// predecessors but for those whose edges close loops.

@@ -21,6 +21,7 @@
 #include "neverd/loader/NE/NEModule.h"
 #include "neverd/loader/PSX/PSXDisc.h"
 #include "neverd/loader/PSX/PSXExecutable.h"
+#include "neverd/loader/RPX/RPXModule.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
@@ -977,6 +978,16 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
     return failure("unsupported_input",
                    "An ESP app image: neverd decompile loads its segments; "
                    "the object inspector does not read it");
+  // A Wii U module is an ELF file whose sections LLVM's reader cannot
+  // follow: compressed, and of types of the console's own.
+  if (InputKind != "elf" && rpx::hasRPXHeader(arrayRefFromStringRef(File))) {
+    if (Request.get("member"))
+      return failure("invalid_selection",
+                     "Extract a module's section to inspect it on its own");
+    if (auto Issue = inspectRPX(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
   auto Binary = createBinary(Buffer);
   if (!Binary) {
     return failure(Magic == file_magic::unknown ? "unsupported_input"

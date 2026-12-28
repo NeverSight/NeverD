@@ -264,10 +264,6 @@ Value ValueGraph::entryOnFirstCellRead(uint32_t Cell, uint32_t Block,
   return V;
 }
 
-Value ValueGraph::entryApart(uint32_t Cell, uint32_t Block, unsigned Size) {
-  return entryOnFirstCellRead(Cell, Block, Size);
-}
-
 Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
   // A landing pad can name a shared cell and a jump resolver can ask
   // about a predecessor. Include all first reads before looking one up.
@@ -591,6 +587,37 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
       }
       break;
     case NdOp::INTRINSIC: {
+      if (const uint8_t Code =
+              N.Aux & ElementNames ? N.Aux & ~ElementNames : 0) {
+        if (Code == kRepeatedElement) {
+          const unsigned One = Nodes[N.A].Size, In = Offset % One;
+          if (In + Size <= One)
+            return bytes(N.A, In, Size, Exposed, Budget);
+          if (In || Size % One || !llvm::isPowerOf2_32(Size / One))
+            break;
+          return repeated(N.A, Size);
+        }
+        const unsigned Bytes = elementBytes(Code), K = Offset / Bytes;
+        if (elementOperation(Code).makesMask()) {
+          // No bit is set past those of the elements.
+          if (Offset * 8 * Bytes >= Nodes[N.A].Size)
+            return constant(0, Size);
+          break;
+        }
+        if (Offset + Size > (K + 1) * Bytes) {
+          if (const Value Half = movedHalf(Code, V, Offset, Size);
+              Half != NoValue)
+            return Half;
+          if (const Value Part = ofParts(Code, V, Offset, Size);
+              Part != NoValue)
+            return bytes(Part, Offset, Size, Exposed, Budget);
+          break;
+        }
+        const Value One = element(Code, K, N.A, N.B, N.C, Budget);
+        const Value Part = bytes(One, Offset - K * Bytes, Size);
+        Exposed = true;
+        return Part;
+      }
       const Value Lane = bytes(lanesOf(V), Offset, Size, Exposed, Budget);
       if (!isOperation(Lane, NdOp::CONCAT))
         return Lane;
@@ -755,16 +782,352 @@ Value ValueGraph::named(uint8_t Name, Value Lanes, Value A, Value B, Value C) {
   const Value V = make(ValueKind::Operation, NdOp::INTRINSIC, Nodes[Lanes].Size,
                        Name, A, B, C);
   if (Nodes.size() != Before)
-    NamedLanes.emplace_back(V, Lanes);
+    NamedLanes.push_back({V, Lanes});
   return V;
+}
+
+Value ValueGraph::element(uint8_t Code, unsigned K, Value A, Value B, Value C,
+                          unsigned &Budget) {
+  const unsigned Bytes = elementBytes(Code);
+  const ElementOperation &Op = elementOperation(Code);
+  const auto Of = [&](Value V) {
+    bool Ignored = false;
+    return Nodes[V].Size == Bytes ? V
+                                  : bytes(V, K * Bytes, Bytes, Ignored, Budget);
+  };
+  const auto Selected = [&](Value Mask) {
+    const unsigned Size = Nodes[Mask].Size;
+    const Value Down =
+        K ? operation(NdOp::INT_RIGHT, Size, Mask, constant(K, Size)) : Mask;
+    return bytes(operation(NdOp::INT_AND, Size, Down, constant(1, Size)), 0, 1);
+  };
+  const auto Choice = [&](Value Condition, Value Then, Value Else) {
+    return operation(NdOp::SELECT, Bytes, Condition, Then, Else);
+  };
+  const auto Zero = [&] { return constant(0, Bytes); };
+  const auto Ones = [&] { return constant(maskOf(Bytes), Bytes); };
+  switch (Op.Does) {
+  case ElementOperation::Each:
+    return operation(Op.Opcode, Bytes, Of(A), Of(B));
+  case ElementOperation::Equal:
+    return Choice(operation(NdOp::INT_EQUAL, 1, Of(A), Of(B)), Ones(), Zero());
+  case ElementOperation::Greater:
+    return Choice(operation(NdOp::INT_SLESS, 1, Of(B), Of(A)), Ones(), Zero());
+  case ElementOperation::Least:
+  case ElementOperation::Greatest: {
+    const Value X = Of(A), Y = Of(B);
+    const Value Less = operation(Op.Opcode, 1, X, Y);
+    return Op.Does == ElementOperation::Least ? Choice(Less, X, Y)
+                                              : Choice(Less, Y, X);
+  }
+  case ElementOperation::Signs:
+    return Choice(Selected(A), B, Zero());
+  case ElementOperation::Ones:
+    return Choice(Selected(A), Ones(), Zero());
+  case ElementOperation::Kept:
+    return Choice(Selected(A), Of(B), Zero());
+  case ElementOperation::Merged:
+    return Choice(Selected(B), Of(C), Of(A));
+  case ElementOperation::Low:
+  case ElementOperation::High:
+  case ElementOperation::Shuffled: {
+    const MovedElement From = movedElement(
+        Op.Does, Bytes, K,
+        Op.Does == ElementOperation::Shuffled ? constantBits(B) : 0);
+    bool Ignored = false;
+    return bytes(From.Second ? B : A, From.Element * Bytes, Bytes, Ignored,
+                 Budget);
+  }
+  case ElementOperation::Halves: {
+    const auto Half = [&](Value V) {
+      bool Ignored = false;
+      return operation(Op.Opcode, Bytes,
+                       bytes(V, K * Bytes, Bytes / 2, Ignored, Budget));
+    };
+    const Value X = Half(A);
+    return operation(NdOp::INT_MULT, Bytes, X, Half(B));
+  }
+  case ElementOperation::Gathered: {
+    // The bit of the mask that is the element's, in its lowest.
+    bool Ignored = false;
+    return operation(NdOp::INT_RIGHT, Bytes,
+                     bytes(A, K * Bytes, Bytes, Ignored, Budget),
+                     constant(Bytes * 8 - 1, Bytes));
+  }
+  case ElementOperation::Compared: {
+    const Value X = Of(A);
+    return operation(Op.Opcode, 1, X, Of(B));
+  }
+  case ElementOperation::Tested: {
+    const Value X = Of(A);
+    return operation(Op.Opcode, 1, operation(NdOp::INT_AND, Bytes, X, Of(B)),
+                     Zero());
+  }
+  case ElementOperation::Repeated:
+    return A;
+  }
+  llvm_unreachable("covered switch");
+}
+
+Value ValueGraph::repeatedIn(Value V) const {
+  return elementsOf(V) == kRepeatedElement ? Nodes[V].A : NoValue;
+}
+
+Value ValueGraph::repeated(Value V, unsigned Size) {
+  while (Nodes[V].Size < Size)
+    V = joined(V, V);
+  return V;
+}
+
+Value ValueGraph::readParts(Value V, uint8_t Halves, uint32_t Entered,
+                            unsigned Offset) {
+  const ValueNode N = Nodes[V];
+  if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::CONCAT) {
+    const Value Low = readParts(N.B, Halves, Entered, Offset);
+    const Value High =
+        readParts(N.A, Halves, Entered, Offset + Nodes[N.B].Size);
+    return Low == N.B && High == N.A ? V : joined(High, Low);
+  }
+  if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT) {
+    const Value Low = readParts(N.A, Halves, Entered, Offset);
+    return Low == N.A ? V : zeroExtended(Low, N.Size);
+  }
+  constexpr unsigned Half = 8;
+  if (Offset % Half + N.Size > Half || ((Halves >> (Offset / Half)) & 1) ||
+      (Entered != UINT32_MAX && (N.Kind != ValueKind::Entry || N.B != Entered)))
+    return V;
+  return constant(0, N.Size);
+}
+
+Value ValueGraph::movedHalf(uint8_t Code, Value V, unsigned Offset,
+                            unsigned Size) {
+  const ValueNode N = Nodes[V];
+  const ElementOperation &Op = elementOperation(Code);
+  constexpr unsigned Half = 8;
+  if (!Op.movesElements() || Size != Half || Offset % Half)
+    return NoValue;
+  const unsigned Bytes = elementBytes(Code), First = Offset / Bytes;
+  const auto Moved = [&](unsigned K) {
+    return movedElement(
+        Op.Does, Bytes, First + K,
+        Op.Does == ElementOperation::Shuffled ? constantBits(N.B) : 0);
+  };
+  const MovedElement Low = Moved(0);
+  bool Same = true, Next = Low.Element * Bytes % Half == 0;
+  for (unsigned K = 1; K * Bytes < Half && (Same || Next); ++K) {
+    const MovedElement From = Moved(K);
+    Same &= From.Second == Low.Second && From.Element == Low.Element;
+    Next &= From.Second == Low.Second && From.Element == Low.Element + K;
+  }
+  const Value From = Low.Second ? N.B : N.A;
+  if ((!Same && !Next) || Nodes[From].Size != N.Size)
+    return NoValue;
+  return Next ? bytes(From, Low.Element * Bytes, Half)
+              : repeated(bytes(From, Low.Element * Bytes, Bytes), Half);
+}
+Value ValueGraph::ofParts(uint8_t Code, Value V, unsigned Offset,
+                          unsigned Size) {
+  const ValueNode N = Nodes[V];
+  const ElementOperation &Op = elementOperation(Code);
+  if (EntryBlock == UINT32_MAX || N.B == NoValue || N.C != NoValue)
+    return NoValue;
+  constexpr unsigned Half = 8;
+  const unsigned Bytes = elementBytes(Code);
+  uint8_t OfA = 0, OfB = 0;
+  for (unsigned K = Offset / Bytes; K * Bytes < Offset + Size; ++K) {
+    if (!Op.movesElements()) {
+      OfA |= 1u << (K * Bytes / Half);
+      OfB = OfA;
+      continue;
+    }
+    const MovedElement From = movedElement(
+        Op.Does, Bytes, K,
+        Op.Does == ElementOperation::Shuffled ? constantBits(N.B) : 0);
+    (From.Second ? OfB : OfA) |= 1u << (From.Element * Bytes / Half);
+  }
+  const Value A =
+      Nodes[N.A].Size == N.Size ? readParts(N.A, OfA, EntryBlock) : N.A;
+  const Value B =
+      Nodes[N.B].Size == N.Size ? readParts(N.B, OfB, EntryBlock) : N.B;
+  return A == N.A && B == N.B ? NoValue : elements(Code, N.Size, A, B);
+}
+
+bool ValueGraph::isNumbers(Value V) const {
+  while (isOperation(V, NdOp::CONCAT)) {
+    if (!isNumbers(Nodes[V].A))
+      return false;
+    V = Nodes[V].B;
+  }
+  while (isOperation(V, NdOp::INT_ZEXT) || repeatedIn(V) != NoValue)
+    V = Nodes[V].A;
+  return isConstant(V) && Nodes[V].Aux == NotAddress;
+}
+
+/// Whether \p V is a vector some instruction made or memory held as a whole,
+/// and no numbers put side by side.
+bool ValueGraph::isVector(Value V, unsigned Depth) const {
+  const ValueNode &N = Nodes[V];
+  if (N.Size < 16)
+    return false;
+  if (N.Kind != ValueKind::Operation)
+    return N.Kind == ValueKind::Load || N.Kind == ValueKind::Result ||
+           N.Kind == ValueKind::Entry;
+  switch (N.Opcode) {
+  case NdOp::INTRINSIC:
+    return true;
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+  case NdOp::INT_NOT:
+    return Depth && (isVector(N.A, Depth - 1) ||
+                     (N.B != NoValue && isVector(N.B, Depth - 1)));
+  case NdOp::CONCAT: {
+    // The cells of a register that came into the block as they are.
+    if (N.Size > 16)
+      return isVector(N.B, Depth);
+    const ValueNode &Low = Nodes[N.B], &High = Nodes[N.A];
+    return Low.Kind == ValueKind::Entry && High.Kind == ValueKind::Entry &&
+           High.A == Low.A + 1 && High.B == Low.B;
+  }
+  default:
+    return false;
+  }
+}
+
+Value ValueGraph::elements(uint8_t Code, unsigned Size, Value A, Value B,
+                           Value C) {
+  const ElementOperation &Op = elementOperation(Code);
+  if (Op.movesElements()) {
+    // What a register holds in the half the operation reads nothing of, as
+    // one a number was passed in does, is no part of what it makes.
+    constexpr uint8_t Low = 0x55, High = 0xaa;
+    uint8_t Halves = Op.Does == ElementOperation::High ? High : Low;
+    if (Op.Does == ElementOperation::Shuffled) {
+      // The four numbers of two bits, by their higher ones.
+      const uint64_t Upper = constantBits(B) & 0xaa;
+      Halves = (Upper != 0xaa ? Low : 0) | (Upper ? High : 0);
+    } else {
+      B = readParts(B, Halves, UINT32_MAX);
+    }
+    A = readParts(A, Halves, UINT32_MAX);
+  }
+  // What it makes of operands that are alike all over is alike all over.
+  if (const Value One = repeatedIn(A);
+      One != NoValue && Nodes[One].Size <= elementBytes(Code) &&
+      (Op.worksInPlace() ||
+       (Op.movesElements() && (B == A || isConstant(B))))) {
+    const Value Other = B == NoValue ? NoValue : repeatedIn(B);
+    if (B == NoValue || Nodes[B].Size != Size ||
+        (Other != NoValue && Nodes[Other].Size <= elementBytes(Code))) {
+      unsigned Budget = limits::kMaxByteSliceNodes;
+      return repeated(element(Code, 0, A, B, C, Budget), Size);
+    }
+  }
+  const auto IsZero = [&](Value V) {
+    return V != NoValue &&
+           (isWideZero(V) || (isConstant(V) && constantBits(V) == 0));
+  };
+  // A sum with zero, or a shift by it, is what it is of. What two equal
+  // operands or two numbers come to is said element by element: a register
+  // compared with itself is all ones, taken from itself it is zero.
+  bool Apart = isNumbers(A) && (B == NoValue || isNumbers(B)) &&
+               (C == NoValue || isNumbers(C));
+  // A register whose upper half is zero holds a number or a pair of them,
+  // and what is done to those is said of each.
+  const auto IsPair = [&](Value V) {
+    return V == NoValue || Nodes[V].Size <= 8 || isNumbers(V) ||
+           (isOperation(V, NdOp::INT_ZEXT) && Nodes[Nodes[V].A].Size <= 8);
+  };
+  const bool SpreadsMask =
+      Op.Does == ElementOperation::Signs || Op.Does == ElementOperation::Ones;
+  if (elementBytes(Code) >= 4 && !SpreadsMask && !Op.makesMask())
+    Apart |= IsPair(A) && IsPair(B) && IsPair(C);
+  switch (Op.Does) {
+  case ElementOperation::Each:
+    if (IsZero(B) && Op.Opcode != NdOp::INT_MULT)
+      return A;
+    if (IsZero(A) && Op.Opcode == NdOp::INT_ADD && Nodes[B].Size == Size)
+      return B;
+    Apart |= (A == B && Op.Opcode == NdOp::INT_SUB) || IsZero(A) || IsZero(B);
+    break;
+  case ElementOperation::Equal:
+  case ElementOperation::Greater:
+    Apart |= A == B;
+    break;
+  case ElementOperation::Least:
+  case ElementOperation::Greatest:
+    if (A == B)
+      return A;
+    break;
+  case ElementOperation::Signs:
+  case ElementOperation::Ones:
+    break;
+  case ElementOperation::Kept:
+    if (IsZero(B))
+      return B;
+    Apart |= isConstant(A);
+    break;
+  case ElementOperation::Merged:
+    if (A == C)
+      return A;
+    Apart |= isConstant(B);
+    break;
+  case ElementOperation::Low:
+  case ElementOperation::High:
+  case ElementOperation::Shuffled:
+    // Numbers put together to a vector say more one by one, as a pair two
+    // registers were moved to does.
+    Apart |= elementBytes(Code) >= 4 && !isVector(A, limits::kMaxVectorDepth) &&
+             !(B != NoValue && isVector(B, limits::kMaxVectorDepth));
+    break;
+  case ElementOperation::Halves:
+    Apart |= IsZero(A) || IsZero(B);
+    break;
+  case ElementOperation::Gathered:
+  case ElementOperation::Compared:
+  case ElementOperation::Tested:
+  case ElementOperation::Repeated:
+    if (Apart || (A == B && Op.Does == ElementOperation::Compared)) {
+      uint64_t Mask = 0;
+      const unsigned Count = Nodes[A].Size / elementBytes(Code);
+      for (unsigned K = 0; K != Count; ++K) {
+        unsigned Budget = limits::kMaxByteSliceNodes;
+        const Value Bit = element(Code, K, A, B, C, Budget);
+        if (!isConstant(Bit))
+          return make(ValueKind::Operation, NdOp::INTRINSIC, Size,
+                      static_cast<uint8_t>(ElementNames | Code), A, B, C);
+        Mask |= constantBits(Bit) << K;
+      }
+      return constant(Mask, Size);
+    }
+    Apart = false;
+    break;
+  }
+  // The number an element holds where its bit is set is an operand of the
+  // operation, as C's function for it takes it.
+  if (Op.Does == ElementOperation::Signs)
+    B = constant(uint64_t{1} << (elementBytes(Code) * 8 - 1),
+                 elementBytes(Code));
+  if (!Apart)
+    return make(ValueKind::Operation, NdOp::INTRINSIC, Size,
+                static_cast<uint8_t>(ElementNames | Code), A, B, C);
+  llvm::SmallVector<Value, 64> Parts;
+  for (unsigned K = 0; K != Size / elementBytes(Code); ++K) {
+    unsigned Budget = limits::kMaxByteSliceNodes;
+    Parts.push_back(element(Code, K, A, B, C, Budget));
+  }
+  for (; Parts.size() > 1; Parts.truncate(Parts.size() / 2))
+    for (size_t I = 0; I < Parts.size() / 2; ++I)
+      Parts[I] = joined(Parts[2 * I + 1], Parts[2 * I]);
+  return Parts.front();
 }
 
 Value ValueGraph::lanesOf(Value V) const {
   // The operations were made in the order of their numbers.
   const auto At = llvm::partition_point(
-      NamedLanes, [&](const auto &Made) { return Made.first < V; });
-  assert(At != NamedLanes.end() && At->first == V && "not a named operation");
-  return At->second;
+      NamedLanes, [&](const NamedOperation &Made) { return Made.Named < V; });
+  assert(At != NamedLanes.end() && At->Named == V && "not a named operation");
+  return At->Lanes;
 }
 
 Value ValueGraph::joined(Value High, Value Low) {
@@ -783,8 +1146,32 @@ Value ValueGraph::joined(Value High, Value Low) {
       L.Kind == ValueKind::Operation && L.Opcode == NdOp::SUBBYTES &&
       H.A == L.A && constantBits(H.B) == constantBits(L.B) + LowSize)
     return bytes(H.A, static_cast<unsigned>(constantBits(L.B)), Size);
-  if (isConstant(High) && constantBits(High) == 0)
+  if (isWideZero(High))
     return operation(NdOp::INT_ZEXT, Size, Low);
+  // The same twice is one number or one vector all over: the shortest that
+  // is.
+  constexpr unsigned LeastVector = 16;
+  if (High == Low && NamesRepeated && Size >= LeastVector &&
+      llvm::isPowerOf2_32(Size)) {
+    Value One = repeatedIn(Low) != NoValue ? Nodes[Low].A : Low;
+    while (isOperation(One, NdOp::CONCAT) && Nodes[One].A == Nodes[One].B)
+      One = Nodes[One].A;
+    while (isConstant(One) && Nodes[One].Aux == NotAddress &&
+           Nodes[One].Size > 1) {
+      const unsigned Half = Nodes[One].Size / 2;
+      const Value Lower = constant(constantBits(One) & maskOf(Half), Half);
+      if (constantBits(One) >> (Half * 8) != constantBits(Lower))
+        break;
+      One = Lower;
+    }
+    return make(ValueKind::Operation, NdOp::INTRINSIC, Size,
+                static_cast<uint8_t>(ElementNames | kRepeatedElement), One, 0,
+                0);
+  }
+  // A vector whose upper half is zero, of a register's cells.
+  if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::INT_ZEXT &&
+      LowSize >= 8 && Nodes[H.A].Size == LowSize)
+    return operation(NdOp::INT_ZEXT, Size, joined(H.A, Low));
   // The sign of the low half spread over the high half, as cdq makes it,
   // is the low half widened by its sign.
   if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::INT_ASHR &&
@@ -1223,9 +1610,12 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
   const auto Generic = [&] {
     return make(ValueKind::Operation, Opcode, Size, 0, A, B, C);
   };
-  if (A == NoValue || Opcode == NdOp::COPY)
+  if (A == NoValue)
     return Generic();
   const unsigned ASize = Nodes[A].Size;
+  // A copy to fewer bytes keeps the low ones, one to more adds zeros.
+  if (Opcode == NdOp::COPY)
+    return Size < ASize ? bytes(A, 0, Size) : zeroExtended(A, Size);
   const std::optional<uint64_t> KA = asConstant(A);
   const std::optional<uint64_t> KB =
       B == NoValue ? std::nullopt : asConstant(B);

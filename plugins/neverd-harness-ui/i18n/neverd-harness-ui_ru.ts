@@ -338,6 +338,10 @@
         <translation>Перетащите для перемещения · Дважды щёлкните, чтобы вернуть на место</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>Спросите об этом коде…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>Спросите об этой функции…</translation>
     </message>
@@ -378,8 +382,8 @@
         <translation>%1 по-прежнему открывает беседу. Чтобы снова показать кнопку, выберите Плагины → NeverD Harness → Показывать кнопку «Спросить агента».</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>Откройте двоичный файл, чтобы задавать вопросы о его анализе.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>Откройте файл, чтобы задавать вопросы о его анализе.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -444,6 +448,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness читает этот анализ через рабочую область и отвечает со свидетельствами, которые можно открыть. Он предлагает изменения, но никогда не вносит их сам.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>Объясните этот код с учётом контекста</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>Какие входные и выходные данные можно подтвердить?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>Покажите соответствующие строки и объясните поток управления</translation>
     </message>
     <message>
         <source>Explain what this function does</source>

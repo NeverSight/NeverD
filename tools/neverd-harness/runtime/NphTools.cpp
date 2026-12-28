@@ -29,10 +29,12 @@ bool projectRead(const tools::ToolInfo &tool) {
          id == "search_project_files" || id == "read_project_file" ||
          id == "read_evidence" || id == "read_research_plan" ||
          id == "read_file_bytes" || id == "inspect_binary" ||
-         id == "list_functions" || id == "inspect_function" ||
-         id == "list_xrefs" || id == "read_decompilation" ||
-         id == "ask_advisor" || id == "submit_result" ||
-         id == "report_goal_progress" || id == "end_turn";
+         id == "inspect_binary_overview" || id == "list_functions" ||
+         id == "inspect_function" || id == "list_xrefs" ||
+         id == "read_decompilation" || id == "list_script_code" ||
+         id == "read_script_code" || id == "ask_advisor" ||
+         id == "submit_result" || id == "report_goal_progress" ||
+         id == "end_turn";
 }
 
 QString searchText(QString text) {

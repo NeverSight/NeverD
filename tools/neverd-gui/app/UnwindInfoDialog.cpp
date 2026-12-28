@@ -134,6 +134,7 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
   InstructionHeading->hide();
   AddSource(Compact, kCompactTitle, kCompactObject,
             QStringLiteral("view_details"));
+  setTabOrder({Dwarf, Instruction, Compact});
   Layout->addWidget(Sources, 1);
   setReportVisible(false);
   auto *Buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);

@@ -6,7 +6,7 @@
 
 #include "ChatEvidence.h"
 
-#include "SourceSyntax.h"
+#include "MarkdownDocument.h"
 
 #include <QCoreApplication>
 #include <QFontDatabase>
@@ -77,6 +77,20 @@ void ChatEvidence::present(const QJsonObject &page, const QString &number) {
              : tool == "read_decompilation" ? "c"
                                             : "plain";
   Address = page["address"].toString();
+  const auto position = page["documentLocation"].toObject();
+  if (!position.isEmpty()) {
+    const auto line =
+        page["originalLine"].toInt(position["offset"].toInt() + 1);
+    const bool instructions = position["view"] == "instructions";
+    const auto label = page["documentLabel"].toString(
+        position["document"].toString().toUpper());
+    Address = label +
+              (instructions ? QStringLiteral(" · #") : QStringLiteral(" · L")) +
+              QString::number(line);
+    Language = harness::MarkdownDocument::documentLanguage(
+        position["document"].toString(), page["documentDialect"].toString(),
+        position["view"].toString(), position["function"].toInt());
+  }
   HasMore = page["hasMore"].toBool();
   Hint->setAccessibleName(page["hint"].toString());
   Hint->setVisible(Address.isEmpty());

@@ -435,7 +435,8 @@ bool liftEvexUnaryInteger(X86Lifter &L, X86Lifter::LiftState &S,
   NdVar Source;
   if (Info.MemoryForm) {
     NdVar LoadMask = ActiveMask;
-    if (Info.Spec.Operation == EvexUnaryIntegerOperation::Conflict)
+    if (Info.Spec.Operation == EvexUnaryIntegerOperation::Conflict &&
+        Info.MaskOperand)
       LoadMask = evexConflictMemoryMask(S, ActiveMask, Info.LaneCount);
     Source = emitEvexMaskedMemoryLoad(
         S, SourceOperand, LoadMask, Info.VectorSize, Info.Spec.ElementSize,

@@ -1498,8 +1498,8 @@
         <translation>Ваше следующее исследование начинается здесь</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>Добавьте в проект связанные программы, библиотеки или драйверы.</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>Перетащите сюда двоичные файлы, скрипты или байт-код, чтобы добавить их в проект.</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1655,12 +1655,40 @@
         <translation>Показать исходные данные</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>Нет результатов.</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>Ссылок не найдено.</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>Предыдущая страница</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Компоненты</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Функции</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Исходный код</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>Инструкции</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>ID компонента</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>ID функции</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1707,6 +1735,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open in the NeverD workbench</source>
         <translation>Открыть в NeverD</translation>
+    </message>
+    <message>
+        <source>Read next page</source>
+        <translation>Прочитать следующую страницу</translation>
     </message>
     <message>
         <source>Partially saved</source>
@@ -2221,6 +2253,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open side chat</source>
         <translation>Открыть побочный чат</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>Сначала откройте или создайте проект.</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>Отпустите файлы, чтобы добавить их как объекты анализа</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -3480,6 +3520,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Read a function to open its code.</source>
+        <translation>Прочитайте функцию, чтобы открыть её код.</translation>
+    </message>
+    <message>
         <source>Invalid model settings for this chat.</source>
         <translation>Некорректные настройки модели для этого чата.</translation>
     </message>
@@ -3720,6 +3764,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory exported.</source>
         <translation>Память экспортирована.</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>Недопустимые параметры анализа скрипта.</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>

@@ -17,7 +17,11 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Go/GoRuntimeEH.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/bit.h"
+
 #include <algorithm>
+#include <cassert>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -116,29 +120,29 @@ void RegisterModel::bindConvention() {
   CallPreserved.assign(CellCount, 0);
   TruthValued.assign(CellCount, 0);
   // Each operand the evaluator reads or writes is found by these: what the
-  // ranges say of each byte and cell, read once here.
-  ByteCells.clear();
+  // ranges say of each byte and cell, read once here. A byte or a cell is of
+  // the first range that has it, which is written last.
   const uint64_t TableBytes =
       std::min(Ranges.empty() ? uint64_t{0} : Ranges.back().End,
                limits::kMaxRegisterTableBytes);
   ByteCells.assign(TableBytes, NoByteCell);
-  for (uint64_t Offset = 0; Offset < TableBytes; ++Offset) {
-    uint32_t Cell = 0;
-    unsigned Within = 0;
-    if (locateInRanges(Offset, Cell, Within))
-      ByteCells[Offset] = Cell << 8 | Within;
-  }
   CellWidths.assign(CellCount, 0);
   CellOffsets.assign(CellCount, 0);
-  for (uint32_t Cell = 0; Cell < CellCount; ++Cell)
-    for (const CellRange &Range : Ranges)
-      if (Cell <
-          Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes) {
+  for (const CellRange &Range : llvm::reverse(Ranges)) {
+    uint32_t Cell = Range.FirstCell;
+    for (uint64_t Offset = Range.Begin; Offset < Range.End;
+         Offset += Range.CellBytes, ++Cell) {
+      const uint64_t Bytes =
+          std::min<uint64_t>(Range.CellBytes, Range.End - Offset);
+      if (Bytes == Range.CellBytes && Cell < CellCount) {
         CellWidths[Cell] = Range.CellBytes;
-        CellOffsets[Cell] =
-            Range.Begin + uint64_t(Cell - Range.FirstCell) * Range.CellBytes;
-        break;
+        CellOffsets[Cell] = Offset;
       }
+      for (uint32_t Within = 0; Within < Bytes && Offset + Within < TableBytes;
+           ++Within)
+        ByteCells[Offset + Within] = Cell << 8 | Within;
+    }
+  }
 
   const auto CellOf = [&](uint64_t Offset) {
     uint32_t Cell = UINT32_MAX;
@@ -199,6 +203,44 @@ void RegisterModel::bindConvention() {
     if (const uint32_t Cell = CellOf(Flag);
         Cell != UINT32_MAX && cellBytes(Cell) == 1)
       TruthValued[Cell] = 1;
+
+  Held = 0;
+  Vectors.Passed = Vectors.Returned = Vectors.Preserved = 0;
+  if (!Vectors.Count)
+    return;
+  assert(Vectors.Count <= limits::kMaxVectorRegisters &&
+         Vectors.Stride <= limits::kMaxVectorBytes &&
+         Vectors.Begin + uint64_t(Vectors.Count) * Vectors.Stride <=
+             ByteCells.size() &&
+         "the view of a vector register has two bits, and its bytes a cell");
+  Vectors.FirstCell = CellOf(Vectors.Begin);
+  for (unsigned R = 0; R < Vectors.Count; ++R) {
+    const uint32_t First = CellOf(Vectors.Begin + uint64_t(R) * Vectors.Stride);
+    assert(cellBytes(First) == VectorFile::PartBytes);
+    const uint32_t Bit = uint32_t(1) << R;
+    if (First == FloatResult)
+      Vectors.Returned |= Bit;
+    if (First == FloatResult || llvm::is_contained(FloatArguments, First))
+      Vectors.Passed |= Bit;
+    if (CallPreserved[First])
+      Vectors.Preserved |= Bit;
+  }
+}
+
+void RegisterModel::holdVectors(VectorView View) {
+  constexpr unsigned Part = VectorFile::PartBytes;
+  for (VectorView Changes = View ^ Held; Changes;) {
+    const unsigned R = llvm::countr_zero(Changes) / 2;
+    Changes &= ~(VectorView(3) << (2 * R));
+    const unsigned Width = Part << ((View >> (2 * R)) & 3);
+    const uint32_t First = Vectors.FirstCell + R * (Vectors.Stride / Part);
+    uint32_t *Bytes = &ByteCells[Vectors.Begin + uint64_t(R) * Vectors.Stride];
+    for (unsigned At = 0; At < Vectors.Stride; ++At)
+      Bytes[At] =
+          At < Width ? First << 8 | At : (First + At / Part) << 8 | At % Part;
+    CellWidths[First] = static_cast<uint8_t>(Width);
+  }
+  Held = View;
 }
 
 namespace {

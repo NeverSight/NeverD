@@ -98,8 +98,7 @@ const Symbol *dataSymbol(const BinaryImage &Img, llvm::StringRef Name) {
   return nullptr;
 }
 
-TEST(ObjectExterns,
-     OnlyLoaderOwnedObjectCalleesBypassExecutableEntryAdmission) {
+TEST(ObjectExterns, OnlyLoaderOwnedCalleesBypassExecutableEntryAdmission) {
   for (bool Relocatable : {false, true}) {
     for (bool Callable : {false, true}) {
       SCOPED_TRACE(::testing::Message() << Relocatable << ':' << Callable);
@@ -135,7 +134,9 @@ TEST(ObjectExterns,
           if (Op.Opcode == NdOp::CALL && Op.NumInputs &&
               Op.Inputs[0].isConst() && Op.Inputs[0].Offset == 0x2000)
             ++Calls;
-      EXPECT_EQ(Calls, unsigned(Relocatable && Callable));
+      // The loader says which addresses are such functions, of an object
+      // file or of a module its system relocates as it loads it.
+      EXPECT_EQ(Calls, unsigned(Callable));
     }
   }
 }

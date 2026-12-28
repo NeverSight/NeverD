@@ -1021,6 +1021,22 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
       Goal.isEmpty() && !SideConversation && GuiAttachment.isEmpty() &&
       ProjectValue.Objects.isEmpty() && Access == ToolAccess::Full)
     loop->CalculationSystem = system;
+  const bool documents =
+      McpPath.isEmpty() && !WorkerPath.isEmpty() &&
+      std::any_of(ProjectValue.Objects.cbegin(), ProjectValue.Objects.cend(),
+                  [&](const auto &entry) {
+                    return !entry.ScriptLanguage.isEmpty() &&
+                           objectInScope(object ? object->Id : QString{},
+                                         entry.Id);
+                  });
+  if (documents)
+    system +=
+        "For a source or VM object, use inspect_binary_overview to discover "
+        "its available readers. Use list_script_code for member and function "
+        "IDs and read_script_code for source or instructions when offered. "
+        "The document hint is not evidence. Distinguish original text from "
+        "reconstructed code. Page offsets are zero-based rows, not "
+        "addresses.\n";
   const auto backendStart = system.size();
   if (!replaceRole)
     system +=
@@ -1121,11 +1137,15 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
     // round. A file name is data: JSON keeps it quoted and bounded.
     if (ProjectValue.Objects.size() <= kObjectRosterSize) {
       QJsonArray roster;
-      for (const auto &entry : ProjectValue.Objects)
-        if (objectInScope({}, entry.Id))
-          roster.append(QJsonObject{
-              {"name", entry.Name.left(kObjectRosterNameCharacters)},
-              {"id", entry.Id}});
+      for (const auto &entry : ProjectValue.Objects) {
+        if (!objectInScope({}, entry.Id))
+          continue;
+        QJsonObject item{{"name", entry.Name.left(kObjectRosterNameCharacters)},
+                         {"id", entry.Id}};
+        if (!entry.ScriptLanguage.isEmpty())
+          item["document_hint"] = entry.ScriptLanguage;
+        roster.append(item);
+      }
       if (!roster.isEmpty())
         system += "Objects: " +
                   QString::fromUtf8(
@@ -1581,6 +1601,8 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         // Routing metadata is local to the desktop, not model context.
         value.remove("analysisProject");
         value.remove("location");
+        value.remove("documentLocation");
+        value.remove("attachedLocation");
         reply(call, value);
       });
   add("read_project_file",
@@ -1787,9 +1809,15 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         "List analysis objects (not project files), IDs and hashes.", {},
         [this](Call call) {
           QJsonArray objects;
-          for (const auto &o : ProjectValue.Objects)
-            objects.append(QJsonObject{
-                {"id", o.Id}, {"name", o.Name}, {"sha256", o.Sha256}});
+          for (const auto &o : ProjectValue.Objects) {
+            if (!objectInScope({}, o.Id))
+              continue;
+            QJsonObject item{
+                {"id", o.Id}, {"name", o.Name}, {"sha256", o.Sha256}};
+            if (!o.ScriptLanguage.isEmpty())
+              item["document_hint"] = o.ScriptLanguage;
+            objects.append(item);
+          }
           reply(call, {{"objects", objects}, {"selectedObjectId", SelectedId}});
         });
     return;

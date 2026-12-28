@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -142,6 +143,16 @@ void GuiSessionBroker::setSelection(const QJsonObject &selection) {
   selection_ = selection;
 }
 
+void GuiSessionBroker::setDocument(const QJsonObject &context) {
+  Q_ASSERT(!enabled());
+  selection_ = {{"project_id", context["project_id"]},
+                {"revision", context["revision"]}};
+  documentMetadata_ = {
+      {"document", context["document"]},
+      {"sha256", context["sha256"]},
+      {"path", QFileInfo(context["input_path"].toString()).fileName()}};
+}
+
 void GuiSessionBroker::acceptClients() {
   while (server_.hasPendingConnections()) {
     auto *socket = server_.nextPendingConnection();
@@ -235,7 +246,8 @@ void GuiSessionBroker::handle(QLocalSocket *socket,
     // Never publish its unrelated (including write) capabilities.
     QJsonArray reads;
     for (const auto &operation : neverd::gui::sharedSessionReads())
-      if (workerCapabilities_.contains(operation))
+      if (documentMetadata_.isEmpty() &&
+          workerCapabilities_.contains(operation))
         reads.append(operation);
     write(socket, {{"type", "hello"},
                    {"protocol_major", 1},
@@ -243,13 +255,32 @@ void GuiSessionBroker::handle(QLocalSocket *socket,
                    {"engine_version", "gui-session"},
                    {"optional_reads", reads},
                    {"capabilities",
-                    QJsonArray{"read_only", "selection", "navigation"}}});
+                    documentMetadata_.isEmpty()
+                        ? QJsonArray{"read_only", "selection", "navigation"}
+                        : QJsonArray{"read_only"}}});
     return;
   }
   const auto revision = request.value("expected_revision").toString();
   if (revision.size() >
       ::neverd::limits::gui::kGuiSessionBrokerHandleRevisionSizeLimit) {
     error(socket, id, "invalid_request", "Revision is too long");
+    return;
+  }
+  if (!documentMetadata_.isEmpty()) {
+    if (operation != "metadata" || !payload.isEmpty()) {
+      error(socket, id, "unsupported", "Only the document identity is shared");
+      return;
+    }
+    if (!revision.isEmpty() && revision != selection_["revision"].toString()) {
+      error(socket, id, "stale_revision", "Document revision changed");
+      return;
+    }
+    write(socket, {{"type", "response"},
+                   {"request_id", id},
+                   {"status", "ok"},
+                   {"revision", selection_["revision"]},
+                   {"project_id", sharedProject_},
+                   {"payload", documentMetadata_}});
     return;
   }
   if (operation == "selection" || operation == "navigate" ||

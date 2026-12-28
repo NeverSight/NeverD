@@ -841,6 +841,9 @@ void Session::openBytecode(const QString &path, BytecodeKind kind) {
         // Keep the old image intact until the new document is ready.
         if (loaded_)
           closeFile();
+        else if (!filePath_.isEmpty())
+          // Saving, discarding or a worker exit already unloaded the image.
+          forgetNativeProject();
         rememberFile(path);
         emit message(
             tr("Opened %1 · %2 · read-only")
@@ -1122,6 +1125,14 @@ void Session::sendOpen(const QString &requested, const QString &path,
       });
 }
 
+void Session::forgetNativeProject() {
+  resetState();
+  filePath_.clear();
+  projectPath_.clear();
+  databasePath_.clear();
+  loadOptions_ = {};
+}
+
 void Session::closeFile() {
   if (!loaded_)
     return;
@@ -1131,9 +1142,7 @@ void Session::closeFile() {
   }
   // The worker has no unload operation: restart it without a file.
   pendingFile_.clear();
-  resetState();
-  filePath_.clear();
-  loadOptions_ = {};
+  forgetNativeProject();
   emit unloaded();
   restartPending_ = true;
   client_.stop();
@@ -1166,13 +1175,14 @@ void Session::restart() {
     requestTransition(QStringLiteral("restart"));
     return;
   }
-  // The project the user opened, so a database stays the one saving
-  // writes back, and the place the user was.
+  // Recover the last native project, not a request left by a failed start.
   saveDatabaseState();
   pendingFile_ = projectPath_.isEmpty() ? filePath_ : projectPath_;
   pendingOptions_ = loadOptions_;
   resetState();
-  emit unloaded();
+  // The workbench owns read-only documents; restarting must not clear them.
+  if (!pendingFile_.isEmpty())
+    emit unloaded();
   restartPending_ = true;
   client_.stop();
 }

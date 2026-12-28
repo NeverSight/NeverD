@@ -4987,7 +4987,31 @@ a DWARF file the user names must be of the image's machine and build. A
 companion stays `UnauthenticatedCompanion` trust: its names and lines load, its
 object extents do not. `debug/CompressedSections` expands SHF_COMPRESSED
 sections before the DWARF reader sees them, since the LLVM NeverD links may
-lack the decompressors.
+lack the decompressors. It lays all sections out first and expands each into
+its place of the one copy it makes: zlib streams through `NeverDCompression`,
+large files on several threads. Loading reads the line tables of Go units
+alone, whose files tell a function of the register ABI from an assembly
+routine; any other is read when a line is asked for. So `.debug_line` and
+`.debug_aranges` only get their places in the copy: `ExpandedObject::expandLines`
+expands them for the first Go unit, source line or whole-unit type import.
+`.debug_loclists` and `.debug_loc` wait the same way for `expandLocations`: a
+location written as an expression needs neither, and the first Go unit or entry
+that names a list reads them.
+
+An LLVM `DWARFContext` keeps the DIEs and the abbreviations of every unit it has
+parsed, several times the bytes they come from, and loading copies what it needs
+of a unit. So `parseUnitsApart` reads the units through one small context after
+another, each over the next `kDWARFLoadWindowBytes` of `.debug_info` alone
+(`openDWARFUnits`), in the memory the last one gave back. Such a context finds
+no entry of a unit outside its window. Units whose abbreviations have a form
+that can name one, `DW_FORM_ref_addr`, `DW_FORM_ref_sig8` or
+`DW_FORM_indirect`, are therefore read with all others in reach, from the first
+of them on: there loading goes on with a fresh context after
+`kDWARFLoadBatchBytes`, or after a `kDWARFLoadBatches`-th of a large file. A
+relocatable object, whose relocations each context reads, and a file that stays
+compressed, which each expands, keep the one. The walk over a unit leaves out
+what declares neither functions nor objects: the members of arrays,
+enumerations and function types, and those of C's records.
 
 A DWARF subprogram in parts, as GCC's hot/cold partitioning emits one, lists
 them in `DW_AT_ranges` with the part it is entered at first and states its
@@ -4995,7 +5019,11 @@ entry nowhere else; the linker places `.text.unlikely` before `.text`, so that
 part need not be the lowest. The reader enters the function at an address-form
 `DW_AT_entry_pc` inside its ranges, else at the first range listed, and gives
 it that part's extent; its ranges keep the others, so `resolveFunction` gives
-the function for an address of any part. A declaration describes the function
+the function for an address of any part. On ARM and MIPS, where bit 0 of a label
+tells the instruction set, the reader takes that bit off: GNU as describes a
+Thumb routine, such as libgcc's floating-point ones, by its label as it is, and
+an entry at the odd address inside the routine's first instruction cost the
+listing both. A declaration describes the function
 where it is entered (`FunctionSym::enteredAt`): at its entry, or in the part it
 is entered at, as a PowerPC64 ELFv2 local entry is. A jump into another part,
 which both C views show as a call of GCC's `foo.cold`, takes none of the
@@ -8926,7 +8954,10 @@ through its declaration or abstract instance, states nothing about its return.
 Without an authenticated return state its declaration binds no argument
 (`hasFixedPlatformCallDeclaration`), and the lift's recovery decides, as it
 does without DWARF. A unit built with `-g` keeps every declaration, `void
-f(void)` included.
+f(void)` included. GNU as gives the routines of a source file a type without a
+name, DWARF's word for one that is not stated (`isUnstatedType`): it is no
+return type either, so the library prototype of a routine's name types it, as
+newlib's `memcpy` in a firmware image.
 
 For a recovered platform signature, HighC retains the positions preceding
 an observed integer register or stack argument when all carriers up to
@@ -18214,23 +18245,25 @@ it answers as the ordinary scan of every relocation does:
 
 | Stage | Files | Owns |
 | --- | --- | --- |
-| Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
+| Explore | `FastExplore`, `FastElements`, and `FastX64Templates` for x86 | The walk from each entry over direct transfers, with the default decoder and lifters. Instructions of the same bytes share one lift, and a run of its operations that do the same to every element of a register is kept as one. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastVectors`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
-| Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first. |
+| Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first, and where the others are live is solved from the values themselves (`solveWideLiveness`). |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
-| Driver | `FastDecompile`, `FastSummary`, `FastTextStore` | Two passes over the functions, with the facts of each kept between them, and the finished texts until all are written. |
+| Driver | `FastDecompile`, `FastSummary`, `FastKept`, `FastTextStore` | A walk of every function and two passes over them, with the facts, the walk and the evaluated body of each kept between them, and the finished texts until all are written. |
 
 For a whole-image read, the driver merges the sorted entries and unwind
 ranges once when the ranges are valid and disjoint. The resulting table
 includes entries inside a frame and gaps between frames. A tie, overlap
 or malformed range discards the table. Bounded reads and the fallback
 use the loader's exact entry and containing-range queries. Workers share
-the table for that read only. Each worker keeps its own liveness results
-keyed by immutable lift and outgoing flags, including single operations.
+the table for that read only. Which operations of an instruction only
+flags nobody reads need is found once for each lift the walks share and
+the flags read after it, by the worker that meets it first; each worker
+keeps its own results for the other lifts it reads.
 On full visits, workers claim long walks individually and take nearby
 short walks in batches. Each block drains its touched register mask in
 cell order, including on failure. The printer follows operands in
@@ -18361,6 +18394,42 @@ never changes is the constant. A RISC-V jump
 through a register goes to the address without its lowest bit, and so does an
 ARM one; the statement keeps the masked value, and the text and the matching
 of forms look through the mask.
+
+An x86 integer vector instruction is lifted as the same operation on every
+element of its operands, several hundred operations for one of 64 bytes.
+The walk keeps such a run as one operation (`ElementRuns`): each element has
+to come of the same operation on the same operands, at its own place in
+them, so the lift alone says what the instruction does. The graph has one
+value for it (`ValueGraph::elements`), written as Intel's function for the
+instruction, and gives what a single element is where only that one is
+read. Where all elements are known, each is computed by itself, and an
+instruction of fewer than `kMinElementRun` operations is kept as it was
+lifted. The products of the elements' low halves, each twice as wide
+(`_mm256_mul_epu32`), and the number made of every element's highest bit
+(`_mm_movemask_epi8`) are such runs too, and so are the opmask a comparison
+makes, with a bit for each element (`_mm512_cmpneq_epi8_mask`), and the one of
+the elements in which two vectors have a bit in common
+(`_mm512_test_epi32_mask`). An access to the elements in memory that an
+opmask names is written as C's function for it (`_mm512_maskz_loadu_epi8`),
+which takes the opmask itself (`RegisterModel::NameMasked`). One value in
+every element is a value of its own (`ValueGraph::repeated`), whatever put it
+there, and written as the function that makes it (`_mm256_set1_epi32`,
+`_mm512_broadcast_i64x4`); the bytes of a part that only moving elements put
+there are read where they were before.
+
+The cells of a vector register are eight bytes wide, since an instruction
+may write no more of it than that. A register that a function always writes
+whole is one cell there, as wide as what the function reads of it, up to 64
+bytes (`vectorsHeldBy`), and one variable of the text, `ymm3`. A register
+that some instruction leaves with only a part written, or whose low bytes
+floating operations read as a number, stays in its cells; an instruction for
+one number copies the rest of a register along, which is no use of it. So does
+one that may carry an argument or a result to or from another function, with
+the registers it is copied to, and what lies above the 16 bytes that a call
+keeps: other functions are told of those by their cells of eight bytes. Where
+a heading names a register that the function has whole, by its first cell as
+its callers do, the body opens with the variable made of it. A function that
+leaves a `double` in a register it has whole returns that number.
 
 x87's registers form a stack, and an instruction names one by where it lies
 from the top; the lifter names it by the register it lies in, counting the
@@ -18549,10 +18618,10 @@ registers it passes (Win64's 32 bytes, O32's 16, the 64-bit PowerPC header
 and the words that mirror the registers) and, on x86-64, the address the
 call returns to. A model lists them by the conventions the image is read
 under (`BinaryImage::abiFormat`), so a raw image whose loader gives it the
-ELF conventions, as an ESP app image or a PS-X EXE, lists them as an ELF
-file does. The outgoing words lie in room the caller's frame keeps for
-them, as likely its lowest locals, so a call lists only the words its callee
-is known to take: those of a routine the Windows headers declare
+ELF conventions, as an ESP app image, a PS-X EXE or a Wii U module, lists
+them as an ELF file does. The outgoing words lie in room the caller's frame
+keeps for them, as likely its lowest locals, so a call lists only the words
+its callee is known to take: those of a routine the Windows headers declare
 (`WindowsKernelRoutines.inc`, and for a Windows program's imports
 `WindowsUserRoutines.inc`), of a C library routine whose counts say which
 words, and of a function of the image, which takes a word it reads before it
@@ -18896,7 +18965,12 @@ floating register the text names is declared at the top of the body unless
 the heading takes it. What the floating result register returns is written
 as a floating number where its format is certain: a value of a floating
 type, one read whole from memory of a format's width, or a constant of
-eight bytes whose upper half no float widened with zeros has. Integer
+eight bytes whose upper half no float widened with zeros has. C converts what
+a `return` gives to the type of the heading, so one format is found for all
+returns before the first is written (`FunctionPrinter::findReturnFormat`):
+where one gives a number, zero is returned as `0.0` and other bits as the
+number they are; where the numbers differ in format, or one path returns an
+integer register, all of them give bits. Integer
 operations that clear, flip or copy the sign bit of a floating operation's
 value are `__builtin_fabs`, a negation and `__builtin_copysign`; floating
 comparisons are truth values, combined with `&&`, `||` and `!`. A truth
@@ -19097,15 +19171,31 @@ constants taken, and the walk check compares them with where a 32-bit x86
 image says its table of addresses lies.
 
 The text may read more of what a function was passed than its callers
-were told. The first pass counts what a function passes on to a callee whose
-facts are still to come only where no path wrote it; the text lists what
-the callee takes, also where one path wrote the cell and another did not,
-and a function that is left out, or a stub of an import nothing is known
-of, is passed what the call itself shows. So the second pass keeps what each
-function's text reads as passed, and where that is more than its callers
-were told, they are told and written again, with the stubs that stand for
-the function, until every heading and every call of it agree. What a
-function takes only grows, so this ends.
+were told. What a function passes on to a callee whose facts are still to come
+counts for certain only where no path wrote it; the text lists what the callee
+takes, also where one path wrote the cell and another did not. So the first
+pass keeps, apart from the certain ones, the arguments that only some path
+leaves in their registers (`Summary::LaterPass::BySome`), as
+`FunctionFlow::keptIn` has them. The decisions about
+the whole image, as which functions return nothing, use the certain ones; just
+before any text is written, a second propagation adds the others, and every
+caller is told what the text will read. A function that is left out, or a stub
+of an import nothing is known of, is passed what the call itself shows, which
+only the text finds. So the second pass keeps what each function's text reads
+as passed, and where that is still more than its callers were told, they are
+told and written again, with the stubs that stand for the function, until every
+heading and every call of it agree. What a function takes only grows, so this
+ends. `FastDecompileStats::Rewritten` counts the texts written again: each
+costs what it did the first time, so what the first pass can tell belongs there.
+
+Heading and callers merge two counts of a function's arguments by one rule,
+`refineArguments`. A position that one of them counts anew, and that no text
+reads, is listed as a register the function was not entered with a value in.
+On Win64 a position the function takes by its floating register stays a
+floating one: whatever the integer register of that position holds when it
+calls on is left there by chance, and is no argument of the function. Neither
+is what an argument register holds where unwinding enters: a call that did not
+return lost it.
 
 Neither does the first pass take a value a function passes, in a register it
 set, to a callee whose facts are still to come for something the function
@@ -19158,28 +19248,67 @@ The loader supplies the image format, ABI and executable ranges. EVM and SBF
 use their bytecode decoders and instruction C emitters. Changing a VM session
 profile invalidates its cached FAST text. See [Fast decompile checks](testing.md#fast-decompile-checks).
 
-The first pass reads every function and keeps a summary: the argument cells it
-reads as passed, the cells it passes on unchanged, its callees, the register
-cells it writes and whether it can return. Fixed points over the summaries
-give each function its parameters, the registers a call of it may change, and
-the functions that never return, after which their callers are read again. A
-function never returns when no path of it reaches a return, a jump to
-something that may return, or a computed jump it does not know; nor when
-every such path runs through a call of the function itself, since each
-return would then need an earlier one. A path that unwinding enters counts
-from where it enters: each place the loader's exception tables name inside
-the function, but a 32-bit SEH scope's filter and `__finally` body, which
-lie among the function's code but are routines the runtime, and for a
-`__finally` the function itself, calls and that return to their caller. An
-`__except` body starts with the frame pointer the runtime gives it, 16
-bytes above the registration record the function's first block put in
-`fs:[0]`, and with each frame slot only that block stores holding what it
-stored there, as the slot the function saved its stack pointer in does,
-which the body puts back; a callee and a store through a pointer are taken
-to leave such a slot alone, as with a saved register. A registration is the
-frame of the function it starts only, not of another function of the list
-that lies among its code. The second pass reads each function with those facts
-and writes its text.
+Every function is walked before any is evaluated (`Worker::walkOnly`). The
+operations alone say which functions a function calls or leaves for, which
+register cells it writes and whether a path of it may return, but for what a
+computed jump or call hides. Closed over the calls, that gives most of the
+functions that never return, and what each may write (`WalkWrites`): the
+first evaluation of a caller then ends its paths where they end, and finds a
+value kept across a call in a register the callee leaves alone. The walk goes
+on to the cases of a jump table that the code on the way to the jump shows by
+itself (`FunctionGraph::wayTo`, `Worker::guessCases`). It is a guess until
+the values of the whole function name the same cases, and the function is
+read again without it where they do not. So the guess must find no more than
+they would: where paths left out of the way join it, one of them may hold a
+tighter guard, and the index they bring there has no bound.
+
+The first pass evaluates every function from its walk and keeps a summary: the
+argument cells it reads as passed, the cells it passes on unchanged, its
+callees, the register cells it writes and whether it can return. Fixed points
+over the summaries give each function its parameters, the registers a call of
+it may change, and any more functions that never return, after which their
+callers are read again.
+
+What only the walk of a callee says it leaves alone is used for values and
+not as evidence. A register the convention lets the call change still holds
+what it did by chance: it is no argument passed on to the next call
+(`BlockBody::LeftSome`) and no result handed back (`ResultPastCall`). The
+check of a stack cookie, which stands between a result and its return, is no
+such call.
+
+The second pass writes the text. It starts from the body the first evaluated
+where nothing that evaluation took of the function's callees has changed
+since. `BlockEvaluator::factsTaken` lists all it takes of one, each fact as
+the evaluation uses it, and a body is kept with a hash of them: a fact an
+evaluation newly reads has to be added there. The words a function takes on
+the stack come to be known only after its callers were evaluated, and are
+added to the kept calls (`tellStackArguments`).
+
+Walks and bodies are kept packed (`ItemPacking.h`): each 32-bit word of an
+item as the bits it differs in from the same word of the item before it, in
+none, one, two or four bytes. That is about a third of what the arrays take,
+and as fast to write and read back as a copy, which touches three times the
+memory. Together they take up to `kKeptReadingBytes`, or up to
+`kKeptBytesPerCodeByte` for each byte of a large image's code
+(`KeptReadings`): with too few kept, walking first would cost more than it
+saves. A function whose walk or body is not kept is read again, to the same
+text, which every test of the route checks.
+
+A function never returns when no path of it reaches a return, a jump to
+something that may return, or a computed jump it does not know; nor when every
+such path runs through a call of the function itself, since each return would
+then need an earlier one. A path that unwinding enters counts from where it
+enters: each place the loader's exception tables name inside the function, but
+a 32-bit SEH scope's filter and `__finally` body, which lie among the
+function's code but are routines the runtime, and for a `__finally` the
+function itself, calls and that return to their caller. An `__except` body
+starts with the frame pointer the runtime gives it, 16 bytes above the
+registration record the function's first block put in `fs:[0]`, and with each
+frame slot only that block stores holding what it stored there, as the slot the
+function saved its stack pointer in does, which the body puts back; a callee
+and a store through a pointer are taken to leave such a slot alone, as with a
+saved register. A registration is the frame of the function it starts only, not
+of another function of the list that lies among its code.
 
 The argument pass resolves tail destinations and named aliases once in
 entry order. It drops these edges before growing the callee table. The
@@ -19211,9 +19340,11 @@ size of the instruction records and the existing walk bitmap span.
 Sparse walks use comparison sort. Ordered walks skip sorting. Every
 extension discards the previous index before ordering the new list.
 
-A `WalkOp` stores the first two inputs inline and takes space for any further
-inputs from the walk's arena. All active operands keep their width, provenance
-and owning address. The register stack pass can rename registers in either
+A `WalkOp` takes one cache line. It stores the first two inputs inline and
+takes space for any further inputs from the walk's arena. All active operands
+keep their width and provenance. Its address is its instruction's, or that of
+the one in the instruction's delay slot, which a bit says, and its number its
+place there. The register stack pass can rename registers in either
 part. The evaluator uses the same intrinsic result binding rule as LowIR.
 Extending the walk keeps earlier operands valid. Starting a new function
 resets the arena and keeps up to `kRetainedWalkChunks` chunks per worker.
@@ -19613,9 +19744,10 @@ parameter is declared and is not checked again.
 
 A compiler that sees a function and what it calls keeps values across the
 call in registers the convention lets any function change, and code may then
-jump through one: `mov %rdx, %r10; call compare; jmp *%r10`. For the first
-pass the call loses the register, so where the jump goes is not known and the
-function is left out. One left out for that alone
+jump through one: `mov %rdx, %r10; call compare; jmp *%r10`. Where the walks
+do not show that the callee leaves the register alone, the call loses it for
+the first pass: where the jump goes is not known and the function is left out.
+One left out for that alone
 (`ResolvedJump::LeftByCall`) is read once more when what each function writes
 is known: a call then loses only what its callee, and whatever that calls,
 writes (`CallFacts::LaterWrites`). That reading is taken where it says of the
@@ -27128,7 +27260,7 @@ libraries supplied by the CMake helper.
 
 `NeverDDigest` owns one-shot SHA-256 in `lib/support`, with no Loader or IR dependency. Runtime dispatch selects x86 SHA extensions or little-endian ARM64 SHA2 only when the host reports support, otherwise retaining LLVM's portable implementation. Linux ARM64 checks the kernel's `AT_HWCAP` SHA2/Advanced SIMD bits, including when `/proc` is unavailable; Windows uses LLVM's processor-feature mapping. Darwin ARM64 uses the documented `hw.optional.arm.FEAT_SHA256` sysctl because LLVM's host map is empty there. The decision is cached, unknown or failed queries fall back, and target-specific instructions stay inside the compression function. Both accelerated implementations share the `.def` constants, padding, digest encoding and bounded cancellation checkpoints. `loader/InputDigest.h` remains a forwarding header.
 
-`NeverDCompression` owns the decoders of Apple's compression formats in `lib/support` (`support/AppleCompression.h`), with no Loader dependency, for the loaders and the object inspector: an LZFSE stream (blocks of compressed or plain tables, LZVN blocks and raw blocks, to its end marker), an LZVN stream alone and the LZSS of a kernel cache's `complzss` payload. They follow the format of Apple's reference implementation of LZFSE and LZVN (release 1.0) and Okumura's LZSS, read only within their input, write at most what the caller allows, and fail with the reason where the reference only asserts: a state past its table, a match before the output's start, a block that decodes to another size than it says.
+`NeverDCompression` owns the decoders of Apple's compression formats in `lib/support` (`support/AppleCompression.h`), with no Loader dependency, for the loaders and the object inspector: an LZFSE stream (blocks of compressed or plain tables, LZVN blocks and raw blocks, to its end marker), an LZVN stream alone and the LZSS of a kernel cache's `complzss` payload. They follow the format of Apple's reference implementation of LZFSE and LZVN (release 1.0) and Okumura's LZSS, read only within their input, write at most what the caller allows, and fail with the reason where the reference only asserts: a state past its table, a match before the output's start, a block that decodes to another size than it says. It also owns `support/Inflate.h`, which expands a zlib stream (RFC 1950 and 1951) whose size the caller knows, as a compressed debug section states it, into the caller's memory; it takes a stream only if it fills that memory exactly and its checksum holds. Knowing both ends lets it keep 64 bits of input at hand and copy matches in words, which takes about half zlib's time.
 
 `NeverDRemoteDebug` owns the client of GDB's remote serial protocol in `lib/remote` (`remote/GdbRemote.h`), with no dependency on a loader or an IR: a `Transport` (a TCP connection, a Unix socket, or on POSIX hosts a stub's command run with its standard input and output as the stream, each wait bounded), packets framed and acknowledged until the stub stops asking, run-length and escaped data, and a `Session` that reads the stub's features and target description, registers and memory, sets breakpoints and watchpoints, resumes to the next stop or without waiting for it, interrupts a program that runs past its time, and reads the auxiliary vector and the dynamic linker's list of shared libraries. A description is read in both layouts stubs serve: GDB's, where a register lies after those numbered below it, and `lldb-server`'s, where each has an offset of its own and may be part of another. The byte order is the stub's own word where it gives one, else the order GDB takes for the architecture, and a caller may state it; signals are named in the numbering the stub uses. The bounds of a session are `neverd::limits::remote` (`remote/Limits.h`). `neverd debug` is the one caller: through the C API it adds what a file knows, names for addresses, the load bias (from the auxiliary vector's entry address for a program, from the linker's list for a shared library) and a stop's line of pseudocode. That line comes from the instruction anchors of the function's C view (`neverd_ir_view_json`): the statement made from the instruction at the program counter, else the first made from a later instruction, the rule the fast view places instructions on lines by; the report says which. The CLI compiles the client's source itself: a library of its own on the CLI's link line would order `libneverd` after LLVM's archives and give the CLI a second copy of LLVM's options. The [remote debugging guide](remote-debugging.md) describes the command.
 
@@ -27297,6 +27429,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | PlayStation disc image (ISO 9660) | `lib/loader/ISO`, `lib/loader/PSX` | none |
 | Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
 | Image4 container (IMG4, IM4P) | `lib/loader/Apple`, `lib/loader/MachO` | none |
+| Wii U module (RPX, RPL) | `lib/loader/RPX` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 A hybrid PE image, ARM64EC or ARM64X, loads as AArch64 code
@@ -27436,6 +27569,56 @@ run of data sectors to copy, for the loaders and the inspector alike. The
 walk lists no directory twice and none past the path limit, and a
 directory it cannot read is a problem of the listing, not its end.
 
+A Wii U program (RPX) or library (RPL) is a big-endian PowerPC ELF file of
+the console's own ABI (`EI_OSABI` 0xCA) and of a type ELF leaves to operating
+systems, without program headers and with its sections held as zlib streams.
+It has a loader of its own, `RPXLoader`. The file header alone decides
+between that one and the ELF loader (`rpx::hasRPXHeader`), which knows none
+of the module's rules and keeps its own for every other file, one with only
+the ABI or only the type among them.
+
+`rpx::readRPX` asks of the file what the console's loader does: every
+record, offset, size and index lies where it can, and the last two sections
+are the checksums and the record of how to load the module. A section
+expands to the size it states, by all of its stream and nothing more. A size
+no stream of that length can expand to is refused before room is made for
+it (`limits::loader::kMaxDeflateExpansion`), as is all that takes the module
+past the memory it may hold (`kMaxRPXModuleBytes`): expanded sections,
+sections without bytes, names and records alike. What the console's loader
+passes over, as a symbol whose name is not in the file, is a diagnostic. So
+is a section whose bytes differ from the file's checksum of it, which loads
+as it is.
+
+`RPXLoader` puts each section at its address and applies the relocations the
+file keeps for every address in it. A compressed section is initialized to
+its expanded size and has no offset in the file, so that no byte of a stream
+passes for one of the section's (`BinaryImage::vaToFileOffset`). A
+relocation of a type only the system can apply, as the number it gives the
+module with some thread-local storage, or one no tool documents leaves the
+word as the file has it. A diagnostic names the type, and an instruction
+with such a word is one of `BinaryImage::UnappliedCodeRelocations`: only
+its function is refused. Relocations against the high half of an address
+say which address it is (`BinaryImage::InstructionPageAddressFragments`), so
+the pair of instructions that makes one is an address, not a number that may
+be one. The image does not list the relocations: a reader of
+`BinaryImage::Relocations` may take an addend for an address, and here it
+counts from a symbol. The byte patches read them from the file, for the
+sections it holds as they are in memory, and refuse a patch over one
+(`patch::InputFile::unrecordedFieldIn`): the console writes that field when it
+loads the module.
+
+Each function and variable another module defines has a place behind the code
+(`object_externs::layoutExterns`), so that branches reach it, and
+`Import::Module` is the library that its section names. A branch that does
+not reach its target goes through a jump of four instructions behind the
+code or before it, as the console's loader writes one; those are the section
+`trampolines`. Such a jump to an import is that import
+(`BinaryImage::recordImportStub`), and so is one the linker wrote. A weak
+symbol that no module defines is zero, which code asks for before it
+branches there: only the branches name the routine, at a place of its own.
+The console maps every data section for writing, and modules mark them all
+so; the loader goes by the names the ELF convention keeps for constants.
+
 An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
 or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each
 segment at the address its header names, as code where the chip's
@@ -27511,12 +27694,13 @@ gawk defines in its own copy of the library: typed `int64_t` beside
 
 `ObjectExterns` also records each undefined callable identity in
 `BinaryImage::ObjectExternFunctionEntries`. CFG recovery uses that provenance
-for direct external tail calls in relocatable objects without admitting the
-extern storage as executable code. An IAT address or function symbol alone
-does not grant this exception. A conditional branch there is the same tail
-call on its taken path, modelled as a `CALL` and `RETURN` at the callee's
-identity. That stub is in the instruction set of the branch: an AArch32
-callee with no bytes states none of its own.
+for direct external tail calls in relocatable objects, and in modules whose
+system relocates such a branch as it loads them (a Wii U RPX or RPL), without
+admitting the extern storage as executable code. An IAT address or function
+symbol alone does not grant this exception. A conditional branch there is the
+same tail call on its taken path, modelled as a `CALL` and `RETURN` at the
+callee's identity. That stub is in the instruction set of the branch: an
+AArch32 callee with no bytes states none of its own.
 
 <a id="support-and-test-depth"></a>
 

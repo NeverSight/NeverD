@@ -20,6 +20,7 @@ class QEvent;
 class QLineEdit;
 class QPushButton;
 class QSortFilterProxyModel;
+class QSplitter;
 
 class QueryService;
 
@@ -32,6 +33,7 @@ class X87CapabilitiesDialog final : public QDialog {
 public:
   X87CapabilitiesDialog(QueryService &Queries, QWidget *Parent = nullptr);
   ~X87CapabilitiesDialog() override;
+  QSize sizeHint() const override;
   /// Availability comes from the worker hello, never from a loaded binary.
   void setProviderAvailable(bool Connected, bool Supported);
 
@@ -45,7 +47,9 @@ private:
   QueryService &Queries;
   X87CapabilitiesModel *Model;
   QSortFilterProxyModel *Filter;
+  QWidget *Profiles;
   QLineEdit *Search;
+  QSplitter *Split;
   ReportTable *Table;
   RecordDetails *Details;
   QLabel *Empty;

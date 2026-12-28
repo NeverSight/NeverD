@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
 
 <div align="center">
 
@@ -66,7 +66,7 @@ Los demás objetivos tienen cada uno su propia guía:
 |----------|---------|------|
 | **MIPS** ELF | Desensamblado, recuperación del CFG y salida en C y LLVM. Las funciones admitidas se recompilan a ELF reubicable, y `neverd patch --relink` reconstruye ejecutables de dirección fija, PIE y bibliotecas compartidas. Los archivos R5900 de PlayStation 2 (EABI, n32 y o32) se descompilan con su núcleo entero, las multiplicaciones del Emotion Engine y sus cargas y almacenamientos de 128 bits. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, imagen de aplicación ESP | Experimental. ELF admite RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) little-endian con las extensiones M, A y C, más funciones seleccionadas de Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm y Zicsr. Las imágenes EFI enlazadas para RV32 y RV64 utilizan la ABI de enteros con M, A, C y Zicsr. Las imágenes de aplicación de ESP32-C2, ESP32-C3, ESP32-C6 y ESP32-H2 se cargan como RV32IMC o RV32IMAC con la ABI de enteros. | [RISC-V y PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. | [RISC-V y PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF, módulo de Wii U | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. Los programas y bibliotecas de Wii U (RPX, RPL) se cargan como PPC32. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) y SPARC64 (V9), big-endian: un subconjunto de instrucciones enteras con ranuras de retardo, ventanas de registros, importaciones PLT y código independiente de la posición de GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, imagen de aplicación ESP | Experimental. Código little-endian de ESP32 y ESP8266 con las ABI de ventanas y CALL0, e imágenes de aplicación de ESP32, ESP32-S2 y ESP32-S3: ventanas de registros, pools de literales, bucles sin sobrecarga, coma flotante de precisión simple, operaciones atómicas y los registros propios del procesador. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Experimental. Ejecutables para microcontroladores AVR de 8 bits con los núcleos avr2 a avr6, tal como los enlazan avr-gcc y Clang: operaciones de 16 bits sobre pares de registros, el marco de pila, las banderas, las instrucciones de salto condicional y la memoria de programa. | [AVR](../avr.md) |
@@ -154,6 +154,8 @@ Instale o actualice la CLI independiente en Windows PowerShell:
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
 
+Los archivos ZIP de la CLI y de la versión de escritorio para Windows contienen `bin/` en la raíz. Para una instalación manual, extraiga todo el ZIP en una carpeta vacía exclusiva para NeverD. Las actualizaciones reemplazan esa carpeta.
+
 El canal predeterminado es nightly. Fije un canal o una etiqueta publicada con `NEVERD_CHANNEL=stable` o `NEVERD_VERSION=v3389.0.1`. Tras la instalación, `neverd update` descarga el archivo CLI correspondiente a esta instalación.
 
 El paquete CLI de macOS aún no está firmado. Si Gatekeeper bloquea `neverd`, quite el atributo de cuarentena con `xattr -dr com.apple.quarantine ~/.neverd` o use la ruta del directorio extraído. `install.sh` también ejecuta ese comando `xattr` en macOS cuando `xattr` está disponible.
@@ -172,7 +174,7 @@ En modo interactivo, `neverd update` muestra la misma ruta en la salida de error
 
 **Requisitos:** CMake ≥ 3.20 · Ninja · un compilador de C++20 · submódulos de Git (incluidos el fork de LLVM y Capstone)
 
-La primera configuración compila el fork de LLVM en local, lo que suele tardar entre 30 y 60 minutos; las compilaciones posteriores son incrementales. Los presets de `CMakePresets.json` son `release`, `relwithdebinfo` y `debug`. Para omitir la compilación de LLVM, usa un [paquete de LLVM precompilado](prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
+La primera compilación de NeverD incluye el código fuente del fork de LLVM, lo que suele tardar entre 30 y 60 minutos; las compilaciones posteriores son incrementales. Los presets de `CMakePresets.json` son `release`, `relwithdebinfo` y `debug`.
 
 | Salida | Descripción |
 |--------|-------------|
@@ -194,7 +196,6 @@ cmake --build build --target check-neverd
 
 | Opción de CMake | Predeterminado | Descripción |
 |-----------------|----------------|-------------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | Usar un paquete de LLVM precompilado en lugar de compilar el fork |
 | `NEVERD_BUILD_SHARED` | `ON` | Compilar `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | Incorporar compatibilidad con plugins de CPython 3.10+ |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | Compilar los plugins de ejemplo |

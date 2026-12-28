@@ -45,6 +45,12 @@ Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sob
 
 Arrastre un archivo de [Lua](lua-recovery.md), [Java](jvm-recovery.md) o [Python](python-recovery.md) al inicio rápido o al banco de trabajo. En un JAR o paquete de Python, elija el miembro encima del desensamblado. Seleccione una función a la izquierda: **Bytecode** muestra las instrucciones originales de la máquina virtual y **Pseudocódigo** el código fuente recuperado. Si hay correspondencia entre líneas, al seleccionar una se localiza la otra. Los archivos fuente se muestran tal cual, sin generar bytecode. Al cerrar el documento se restaura la disposición anterior.
 
+Suelte también módulos WebAssembly o ensamblados .NET CLI en la ventana principal. Elija la función o el método a la izquierda para ver las instrucciones originales en el centro y el código C recuperado (no C#) a la derecha. Si no se recupera el código, se muestra el diagnóstico. Las DLL nativas se siguen abriendo como imágenes nativas.
+
+Para archivos web UTF-8 locales (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx`, `.tsx`), se muestra el original en el centro y el fragmento elegido a la derecha. El lector sin conexión puede separar funciones JavaScript de nivel superior y scripts incrustados en HTML. Si no puede hacerlo, el texto completo sigue disponible. No ejecuta páginas ni descarga scripts. En el chat, retire la etiqueta para omitir la selección. Pulse el número de una referencia para previsualizarla y ábrala en el área de trabajo para ir a la línea sin perder el borrador.
+
+Si la sintaxis de un archivo `.js` no es válida como script clásico, el lector prueba la de los módulos ES. A la derecha se muestra la primera sección disponible con la numeración original. Selecciona el nombre del archivo para verlo entero.
+
 En **Inicio rápido**, el icono indica el formato del archivo. Salvo en los proyectos, el formato se reconoce por la cabecera. Si no se reconoce, aparece `BIN`. En el menú **Archivo** y en el selector de archivos, los iconos solo se basan en la extensión.
 
 Haga clic con el botón derecho en un archivo reciente y elija **Borrar historial**. Tras la confirmación, solo se borran las rutas y las fechas de apertura, no los archivos.

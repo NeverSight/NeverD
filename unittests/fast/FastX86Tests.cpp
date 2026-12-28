@@ -565,6 +565,48 @@ TEST(FastX86, PassesArgumentsInTheRegistersAFunctionReads) {
       << Text;
 }
 
+// Functions that pass on what they were passed in edx and ecx, at 0x10000:
+//
+//   first:  jmp second
+//   second: test %ecx, %ecx; je 1f; mov $7, %edx; 1: jmp third
+//   third:  lea (%edx,%ecx), %eax; ret
+//   outer:  mov $1, %edx; mov $2, %ecx; call first; ret
+constexpr uint8_t PassedOnCode[] = {
+    0xeb, 0x0e, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x85, 0xc9, 0x74, 0x05, 0xba, 0x07,
+    0x00, 0x00, 0x00, 0xeb, 0x05, 0x90, 0x90, 0x90, 0x90, 0x90, 0x8d,
+    0x04, 0x0a, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0xba, 0x01, 0x00, 0x00, 0x00, 0xb9, 0x02,
+    0x00, 0x00, 0x00, 0xe8, 0xc1, 0xff, 0xff, 0xff, 0xc3,
+};
+
+// The registers are not filled in order: a function that takes edx and ecx
+// for the ones it leaves for takes no eax, which none of them reads.
+TEST(FastX86, TakesNoRegisterBelowTheOnesItPassesOn) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x10000;
+  Image.Entry = 0x10030;
+  fasttest::mapBytes(Image, ".text", 0x10000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PassedOnCode), std::end(PassedOnCode));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(Image,
+                                               {{0x10000, "first"},
+                                                {0x10010, "second"},
+                                                {0x10020, "third"},
+                                                {0x10030, "outer"}},
+                                               &Stats);
+  for (const char *Heading :
+       {"first(uint32_t edx, uint32_t ecx)\n",
+        "second(uint32_t edx, uint32_t ecx)\n",
+        "third(uint32_t edx, uint32_t ecx)\n", "first(/* edx */ 1, 2)"})
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
 // What a block left in a register is passed only to a function known to
 // read it: a call through a pointer lists none.
 TEST(FastX86, PassesNoRegisterToAFunctionNothingIsKnownOf) {

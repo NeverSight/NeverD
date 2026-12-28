@@ -1498,8 +1498,8 @@
         <translation>次の調査プロジェクトはここから始まります</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>関連するプログラム、ライブラリ、ドライバーをこのプロジェクトに追加します。</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>バイナリ、スクリプト、バイトコードをここにドラッグして、このプロジェクトに追加します。</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1655,12 +1655,40 @@
         <translation>生データを表示</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>結果がありません。</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>参照が見つかりません。</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>前のページ</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>コンポーネント</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>関数</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>ソース</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>命令</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>コンポーネント ID</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>関数 ID</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1707,6 +1735,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open in the NeverD workbench</source>
         <translation>NeverD ワークベンチで開く</translation>
+    </message>
+    <message>
+        <source>Read next page</source>
+        <translation>次のページを読み込む</translation>
     </message>
     <message>
         <source>Partially saved</source>
@@ -2221,6 +2253,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open side chat</source>
         <translation>サイドチャットを開く</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>先にプロジェクトを開くか、新規作成してください。</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>ファイルをドロップして分析対象に追加</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -3480,6 +3520,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Read a function to open its code.</source>
+        <translation>関数を読み取るとコードを開けます。</translation>
+    </message>
+    <message>
         <source>Invalid model settings for this chat.</source>
         <translation>このチャットのモデル設定が無効です。</translation>
     </message>
@@ -3720,6 +3764,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory exported.</source>
         <translation>記憶をエクスポートしました。</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>スクリプトの解析パラメーターが無効です。</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>

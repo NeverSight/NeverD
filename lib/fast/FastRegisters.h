@@ -127,6 +127,43 @@ struct CellRange {
   uint8_t CellBytes = 0;
 };
 
+/// The registers that hold vectors, each Stride bytes after the one before.
+/// The ranges cut them into cells of PartBytes, since a function may write
+/// less of one than it reads. Where one writes all of a register each time,
+/// it has it as one cell (RegisterModel::holdVectors()).
+struct VectorFile {
+  static constexpr unsigned PartBytes = 8;
+  uint64_t Begin = 0;
+  unsigned Stride = 0;
+  unsigned Count = 0;
+  uint32_t FirstCell = 0;
+  /// By register: the convention passes an argument or a result in its first
+  /// cell; a return hands a result back there; a call leaves that cell as it
+  /// was.
+  uint32_t Passed = 0;
+  uint32_t Returned = 0;
+  uint32_t Preserved = 0;
+
+  /// The register of \p Offset, or Count and more for a byte of none.
+  uint64_t indexOf(uint64_t Offset) const {
+    return Stride ? (Offset - Begin) / Stride : UINT64_MAX;
+  }
+  /// Where the register \p Index starts.
+  uint64_t offsetOf(uint64_t Index) const { return Begin + Index * Stride; }
+};
+
+/// Of each vector register, by two bits of its own, how a function has it: 0
+/// for cells of VectorFile::PartBytes, and otherwise one cell of twice as
+/// many bytes for each step.
+using VectorView = uint64_t;
+
+/// An access to some elements of a vector in memory: how many bytes each has,
+/// zero for no such access, and whether it writes them.
+struct MaskedMemory {
+  uint8_t ElementBytes = 0;
+  bool Writes = false;
+};
+
 struct RegisterModel {
   const TargetRegInfo *Target = nullptr;
   BinaryFormat Convention = BinaryFormat::Unknown;
@@ -246,6 +283,24 @@ struct RegisterModel {
   /// and its result: C's function for the instruction. Null where the
   /// architecture names none.
   std::string (*NameOf)(uint8_t Name, unsigned Bytes) = nullptr;
+  /// Whether NameOf also names one operation done to each element of a
+  /// vector (ElementOperation): the walk then keeps each as that.
+  bool NamesElements = false;
+  /// C's function for a register of \p Bytes with one number, or one vector,
+  /// of \p ElementBytes in the place of every element, as such an operation
+  /// has it (ElementOperation::Repeated): the one that takes a floating number
+  /// where \p Floating. Set where NamesElements is.
+  std::string (*NameRepeated)(unsigned ElementBytes, bool Floating,
+                              unsigned Bytes) = nullptr;
+  /// Says of a lifter intrinsic, by its number, that it reads or writes those
+  /// elements of a vector in memory whose highest bit another vector has set.
+  /// Its operands are the address, that vector and what it writes, if it
+  /// writes. NameMasked is C's function for one on \p Bytes, which takes a
+  /// mask with a bit for each element where \p ByBits, and else that vector;
+  /// empty where there is none. Null where the architecture has neither.
+  MaskedMemory (*ReadsMasked)(uint64_t Intrinsic) = nullptr;
+  std::string (*NameMasked)(MaskedMemory Access, unsigned Bytes,
+                            bool ByBits) = nullptr;
   /// What the names of the text's own variables start with, before their
   /// number: a letter no register of the machine is named with a number
   /// after.
@@ -460,6 +515,12 @@ struct RegisterModel {
   /// conversions name another number of floating arguments is not the one
   /// the call passes.
   uint32_t FloatArgumentCount = UINT32_MAX;
+  /// A function that reads every floating argument register keeps them all
+  /// for a variable argument list, whose floating arguments are passed there,
+  /// as System V passes them on x86-64 and 32-bit PowerPC, and AAPCS64. Where
+  /// the convention passes them in integer registers, such a function takes
+  /// that many floating arguments.
+  bool ListsUseFloatRegisters = false;
   /// The code keeps constants among its instructions and reads them by
   /// their address: such a read, of bytes the image never changes, is the
   /// bytes.
@@ -671,6 +732,31 @@ struct RegisterModel {
     return Cell < CellWidths.size() ? CellWidths[Cell] : 0;
   }
 
+  /// The cells below 64 a write of \p Size bytes at \p Offset touches, by
+  /// bit: a partial write touches its whole cell, and a wide one can extend
+  /// over the cells that follow. Whoever is told of the cells knows no other
+  /// than those of the ranges, however many the model holds in one. \p First
+  /// is the first of them; UINT32_MAX where the model has none there.
+  uint64_t cellsWritten(uint64_t Offset, unsigned Size, uint32_t &First) const {
+    unsigned Within = 0;
+    First = UINT32_MAX;
+    if (!locate(Offset, First, Within))
+      return 0;
+    unsigned Width = cellBytes(First);
+    if (holdsVector(First)) {
+      Width = VectorFile::PartBytes;
+      First += Within / Width;
+      Within %= Width;
+    }
+    if (First >= 64)
+      return 0;
+    uint64_t Mask = uint64_t(1) << First;
+    for (unsigned Byte = Width, C = First + 1; Byte < Within + Size && C < 64;
+         Byte += Width, ++C)
+      Mask |= uint64_t(1) << C;
+    return Mask;
+  }
+
   /// The register-file offset of the first byte of \p Cell.
   uint64_t cellOffset(uint32_t Cell) const {
     return Cell < CellOffsets.size() ? CellOffsets[Cell] : 0;
@@ -678,6 +764,23 @@ struct RegisterModel {
 
   /// Fills the roles from Target and Convention once Ranges is set.
   void bindConvention();
+
+  /// The registers the machine has vectors in; Count is zero where the model
+  /// always has them in cells.
+  VectorFile Vectors;
+  /// Has each vector register as \p View says from here on: in one cell, its
+  /// first, which locate() and cellBytes() then give for its low bytes, or in
+  /// the cells of the ranges. Those keep their numbers. What one function
+  /// tells another of its cells is always said of the latter.
+  void holdVectors(VectorView View);
+  VectorView heldVectors() const { return Held; }
+  /// Whether \p Cell is all this function reads of a vector register.
+  bool holdsVector(uint32_t Cell) const {
+    return Held &&
+           Cell - Vectors.FirstCell <
+               Vectors.Count * (Vectors.Stride / VectorFile::PartBytes) &&
+           CellWidths[Cell] > VectorFile::PartBytes;
+  }
 
   /// Whether \p V reads the guard the image's functions keep in their
   /// frames, as the fields above say where it is kept. \p ImportAt gives
@@ -704,6 +807,7 @@ private:
   std::vector<uint32_t> ByteCells;
   std::vector<uint8_t> CellWidths;
   std::vector<uint64_t> CellOffsets;
+  VectorView Held = 0;
 };
 
 /// The address a computed transfer goes to, as the text names it:
@@ -788,6 +892,12 @@ IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
 /// What Intel calls packed operation \p Name of readX86Intrinsic's on
 /// registers of \p Bytes.
 std::string nameOfX86Operation(uint8_t Name, unsigned Bytes);
+/// What it calls a register of one element all over (NameRepeated).
+std::string nameOfX86Repeated(unsigned ElementBytes, bool Floating,
+                              unsigned Bytes);
+/// The masked accesses to memory (RegisterModel::ReadsMasked) and their names.
+MaskedMemory readsX86Masked(uint64_t Which);
+std::string nameOfX86Masked(MaskedMemory Access, unsigned Bytes, bool ByBits);
 /// The environments of x86FloatingEnvironmentUse (X86SSEEnvironment,
 /// X87Environment) the function's instructions \p Ops read or set.
 uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);

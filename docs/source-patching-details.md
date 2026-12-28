@@ -222,7 +222,7 @@ integrated build:
 
 ```sh
 cmake -S . -B build-source -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON -DNEVERD_LLVM_PREBUILT=OFF \
+  -DBUILD_TESTING=ON \
   -DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=/path/to/clang
 python3 scripts/build.py build-source --target neverd NeverDSourcePatchTests \
   NeverDNativeExceptionRewriteContractTests --parallel 4

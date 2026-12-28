@@ -640,6 +640,12 @@ if(BUILD_TESTING)
         TEST_HARNESS_UI="$<TARGET_FILE_DIR:neverd-harness-ui>/plugin.json"
         TEST_MCP="$<TARGET_FILE:neverd-mcp>")
       add_dependencies(neverd-gui-native-ui-tests neverd-harness-ui neverd-harness neverd-mcp)
+      if(NEVERD_WORKER_REAL_ENGINE_TESTS)
+        target_compile_definitions(neverd-gui-native-ui-tests PRIVATE
+          TEST_DOCUMENT_WORKER="$<TARGET_FILE:neverd-worker>"
+          TEST_MANIFESTS="${CMAKE_CURRENT_SOURCE_DIR}/../../unittests")
+        add_dependencies(neverd-gui-native-ui-tests neverd-worker)
+      endif()
     endif()
     set_target_properties(neverd-gui-native-ui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
     add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests)

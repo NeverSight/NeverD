@@ -9,6 +9,7 @@ from unittest import mock
 import zipfile
 
 from scripts import package_cli as pack
+from scripts.tests.legacy_windows_update import check_legacy_windows_update
 
 
 X64 = 0x8664
@@ -159,8 +160,8 @@ class WindowsRuntimeTests(unittest.TestCase):
                 self.assertEqual(result, 0)
                 with zipfile.ZipFile(output / f"neverd-test-cli-windows-{arch}.zip") as archive:
                     names = archive.namelist()
-                    files = {name.split("/bin/", 1)[1]: archive.read(name)
-                             for name in names if "/bin/" in name and not name.endswith("/")}
+                    files = {name.removeprefix("bin/"): archive.read(name)
+                             for name in names if name.startswith("bin/") and not name.endswith("/")}
                 expected = {"neverd.exe", "neverd.dll", "msvcp140.dll",
                             "msvcp140_1.dll", "vcruntime140.dll"}
                 if arch == "x64":
@@ -175,6 +176,16 @@ class WindowsRuntimeTests(unittest.TestCase):
                     machine_offset = struct.unpack_from("<I", content, 0x3C)[0] + 4
                     self.assertEqual(struct.unpack_from("<H", content, machine_offset)[0],
                                      machine, name)
+
+    def test_legacy_windows_cli_update(self):
+        for arch, machine in (("x64", X64), ("arm64", ARM64)):
+            with self.subTest(arch=arch):
+                prefix = self.make_cli(arch)
+                write_pe(prefix / "bin/neverd-worker.exe", machine)
+                archive = pack.package_cli(
+                    source=prefix, release_id="1.2.3", output=self.root / "dist",
+                    platform_id="windows-" + arch, msvc_runtime_dirs=[self.runtime[arch]])
+                check_legacy_windows_update(self, archive, "WindowsCliZip")
 
     def test_preserves_runtime_already_in_source_package(self):
         prefix = self.make_cli("arm64")
@@ -212,7 +223,7 @@ class WindowsRuntimeTests(unittest.TestCase):
             archive = pack.package_cli(source=prefix, release_id="test",
                                        output=self.root / "dist", platform_id="windows-arm64")
         with zipfile.ZipFile(archive) as zipped:
-            content = zipped.read("neverd-test-cli-windows-arm64/bin/vcruntime140.dll")
+            content = zipped.read("bin/vcruntime140.dll")
         self.assertEqual(content, (self.runtime["arm64"] / "vcruntime140.dll").read_bytes())
 
     def test_windows_discovery_prefers_newest_installed_redist(self):

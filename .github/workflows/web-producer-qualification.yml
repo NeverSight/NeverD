@@ -41,7 +41,7 @@ jobs:
   qualify:
     name: All fixed full producer inputs (macOS arm64 reader)
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       CORPUS_URL: ${{ inputs.corpus_url }}
       CORPUS_SHA256: ${{ inputs.corpus_sha256 }}
@@ -103,8 +103,6 @@ jobs:
         run: |
           cmake -S . -B build-web-qualification -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-            -DNEVERD_LLVM_PREBUILT=ON \
-            -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r4 \
             -DNEVERD_ENABLE_WEB_ANALYSIS=ON \
             -DNEVERD_ENABLE_WEB_JAVASCRIPT=ON \
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \

@@ -64,7 +64,7 @@ The other targets each have their own guide:
 |--------|-------|-------|
 | **MIPS** ELF | Disassembly, CFG recovery, C and LLVM output. Admitted functions recompile to relocatable ELF, and `neverd patch --relink` rebuilds fixed-address executables, PIEs and shared libraries. PlayStation 2 R5900 files (EABI, n32 and o32) decompile with their integer core, the Emotion Engine's multiplies and 128-bit loads and stores. | [MIPS](docs/mips.md) |
 | **RISC-V** ELF, UEFI PE, ESP app image | Experimental. ELF supports little-endian RV32 (ILP32, ILP32D) and RV64 (LP64, LP64D) with M, A, C and selected Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm and Zicsr features. Linked RV32 and RV64 EFI images use the integer ABI with M, A, C and Zicsr. ESP32-C2, ESP32-C3, ESP32-C6 and ESP32-H2 app images load as RV32IMC or RV32IMAC under the integer ABI. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
-| **PowerPC** ELF | Experimental. PPC32 System V and PPC64 ELFv1 / ELFv2, big- and little-endian: a scalar integer subset, POWER10 prefixed instructions and part of VMX. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
+| **PowerPC** ELF, Wii U module | Experimental. PPC32 System V and PPC64 ELFv1 / ELFv2, big- and little-endian: a scalar integer subset, POWER10 prefixed instructions and part of VMX. Wii U programs and libraries (RPX, RPL) load as PPC32. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) and SPARC64 (V9), big-endian: an integer subset with delay slots, register windows, PLT imports and GCC’s position-independent code. | [SPARC](docs/sparc.md) |
 | **Xtensa** ELF, ESP app image | Experimental. Little-endian ESP32 and ESP8266 code under the windowed and CALL0 ABIs, and ESP32, ESP32-S2 and ESP32-S3 app images: register windows, literal pools, zero-overhead loops, single-precision floating point, atomics and the processor's own registers. | [Xtensa](docs/xtensa.md) |
 | **AVR** ELF | Experimental. 8-bit AVR microcontroller executables for the avr2 to avr6 cores, as avr-gcc and Clang link them: 16-bit register-pair operations, the stack frame, flags, skips and program memory. | [AVR](docs/avr.md) |
@@ -152,6 +152,8 @@ Install or update the standalone CLI on Windows PowerShell:
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
 
+Windows CLI and desktop ZIPs contain `bin/` at the archive root. For a manual install, extract the entire ZIP into an empty folder dedicated to NeverD. Updates replace that folder.
+
 The default channel is nightly. Pin a channel or a published tag with `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`. After install, `neverd update` downloads the matching CLI archive for this install.
 
 The macOS CLI package is currently unsigned. If Gatekeeper blocks `neverd`, clear the quarantine attribute with `xattr -dr com.apple.quarantine ~/.neverd`, or use the extracted directory path. `install.sh` also runs that `xattr` command on macOS when `xattr` is available.
@@ -170,7 +172,7 @@ An interactive `neverd update` prints the same path to stderr after the portable
 
 **Requirements:** CMake ≥ 3.20 · Ninja · a C++20 compiler · Git submodules (including the LLVM fork and Capstone)
 
-The first configure builds the LLVM fork locally, which often takes 30–60 minutes; later builds are incremental. The presets in `CMakePresets.json` are `release`, `relwithdebinfo` and `debug`. To skip the LLVM build, use a [prebuilt LLVM package](docs/prebuilt-llvm.md) with `-DNEVERD_LLVM_PREBUILT=ON`.
+The first build compiles the LLVM submodule together with NeverD and often takes 30–60 minutes. Later builds are incremental. The presets in `CMakePresets.json` are `release`, `relwithdebinfo` and `debug`.
 
 | Output | Description |
 |--------|-------------|
@@ -192,7 +194,6 @@ cmake --build build --target check-neverd
 
 | CMake option | Default | Description |
 |--------------|---------|-------------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | Use a prebuilt LLVM package instead of building the fork |
 | `NEVERD_BUILD_SHARED` | `ON` | Build `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | Embed CPython 3.10+ plugin support |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | Build the example plugins |

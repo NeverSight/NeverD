@@ -43,10 +43,40 @@ inline uint8_t floatingSkips(const RegisterModel &Registers,
   return Shape.FloatSkipped | (((1u << Both) - 1) & ~Shape.Skipped);
 }
 
+/// The argument cells a function's callers leave out: the ones \p Told says of
+/// the \p Counted first, but for those the function turns out to read, which
+/// are the ones among its first \p Count that \p Read does not leave out. Of a
+/// cell only the second count reaches, \p Read alone says it.
+inline uint8_t leftOutStill(uint8_t Told, unsigned Counted, uint8_t Read,
+                            unsigned Count) {
+  const auto Past = [](unsigned Cells) {
+    return static_cast<uint8_t>(~((1u << std::min(Cells, 8u)) - 1));
+  };
+  return (Told | Past(Counted)) & (Read | Past(Count)) &
+         static_cast<uint8_t>(~Past(std::max(Counted, Count)));
+}
+
 inline void sharedArgumentPositions(const RegisterModel &Registers,
                                     ArgumentShape &Shape) {
   Shape.FloatSkipped = floatingSkips(Registers, Shape);
 }
+
+/// Where each position has one register, the ones at which \p Shape takes the
+/// floating one. An integer register the function leaves there for one it
+/// calls is what its caller happened to leave.
+inline uint8_t floatingPositions(const RegisterModel &Registers,
+                                 const ArgumentShape &Shape) {
+  if (!Registers.SharesArgumentPositions)
+    return 0;
+  return static_cast<uint8_t>(lowWords(std::min(Shape.Floats, 8u)) &
+                              ~uint32_t(floatingSkips(Registers, Shape)));
+}
+
+/// Adds to \p Told, what a function's callers are told it takes, the argument
+/// registers \p Reads says its text reads as passed. Both the heading of the
+/// function and the calls of it go by that. True where it changes \p Told.
+bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
+                     ArgumentShape Reads);
 
 /// Calls \p Visit with each argument \p Shape takes in a register, as whether
 /// it is a floating one and its position among its kind, in the order a
@@ -109,6 +139,8 @@ public:
   /// The integer argument positions whose cells the function itself reads
   /// as passed, as parameters() finds them: it counts up to the last one.
   uint8_t integerReads(const FunctionGraph &Graph) const;
+  /// The same of the floating argument positions.
+  uint8_t floatReads(const FunctionGraph &Graph) const;
   /// Whether the transfer \p S goes to a function of the image whose facts
   /// are still to come, as they are in the first pass.
   bool later(const Statement &S) const;
@@ -118,6 +150,19 @@ public:
   /// bit 16 for the address of a result.
   uint32_t laterFrom(const FunctionBody &Body, const Statement &S,
                      unsigned Position) const;
+  /// The argument positions of such a transfer that hold something not every
+  /// path to it put there, or only by chance still hold what the function
+  /// was passed: neither passed() nor forwarded() counts them, but a function
+  /// that takes one of them reads it.  Numbered as passed() numbers them, and
+  /// none where nothing the function was passed is left on any path.
+  uint16_t passedBySome(const Statement &S) const;
+  /// For such a position: the arguments, numbered as laterFrom() numbers them,
+  /// that the function does not read itself and that may still stand there,
+  /// with other values added at most.  Whichever bytes the function called
+  /// reads, it reads some of theirs.  Of one that another block moved to
+  /// another register only the text will tell.
+  uint32_t laterFromSome(const FunctionBody &Body, const Statement &S,
+                         unsigned Position) const;
   /// Whether laterFrom() can find anything: some argument the function
   /// does not read itself may be passed on to such a function.
   bool defersAny() const { return !Held.empty(); }
@@ -129,13 +174,11 @@ public:
   /// function itself was passed, in the register kept for it.
   bool forwardsResultAddress(const Statement &S) const;
 
-  /// Whether a later block may read \p Cell as \p Block left it. A cell
-  /// the masks have no bit for may be read by any block that follows; no
-  /// block follows one the function leaves through.
+  /// Whether a later block may read \p Cell as \p Block left it.
   bool liveOut(uint32_t Block, uint32_t Cell) const {
     const uint8_t Index = CellIndex[Cell];
     if (Index == Untracked)
-      return !Last[Block];
+      return hasWide(WideOut, Block, Cell);
     return Index != Unread && (LiveOut[Block] >> Index) & 1;
   }
   /// Whether \p Block, or a block after it, reads \p Cell as it stands
@@ -143,7 +186,7 @@ public:
   bool liveIn(uint32_t Block, uint32_t Cell) const {
     const uint8_t Index = CellIndex[Cell];
     if (Index == Untracked)
-      return true;
+      return hasWide(WideIn, Block, Cell);
     return Index != Unread && (LiveIn[Block] >> Index) & 1;
   }
   /// Whether the function may have written \p Cell on a path to where
@@ -500,8 +543,31 @@ private:
                             const FunctionBody &Body);
   /// Reads, and ReadsNow where it is kept, of block \p Id.
   void blockReads(const FunctionBody &Body, uint32_t Id);
-  /// LiveIn and LiveOut from Reads.
+  /// LiveIn and LiveOut from Reads; and where the function names more cells
+  /// than the masks have bits for, those with WideIn and WideOut.
   void solveLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// The same for a function that names more, from the values themselves: a
+  /// cell without a bit is in no mask of what a value reads.
+  void solveWideLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Whether \p V, what a landing pad's block \p N.B starts with in a
+  /// register, is a value of its own rather than a read of the register.
+  bool ownsAtLandingPad(const FunctionGraph &Graph, const ValueNode &N) const;
+  /// Whether \p Cell, whether or not the masks have a bit for it, holds
+  /// where \p B ends what a call left.
+  bool leftByCall(const BlockBody &B, uint32_t Cell) const {
+    return B.LastCall != NoStatement &&
+           (Cell < 64 ? (B.Lost >> Cell) & 1
+                      : B.WideLost && !Registers.CallPreserved[Cell]);
+  }
+  /// Whether \p Sets, WideIn or WideOut, has \p Cell, which the masks have
+  /// no bit for, at \p Block.
+  bool hasWide(const std::vector<uint64_t> &Sets, uint32_t Block,
+               uint32_t Cell) const {
+    const unsigned Index = WideIndex[Cell];
+    return (Sets[Block * wideWords() + Index / 64] >> (Index % 64)) & 1;
+  }
+  /// The words of a set of the cells the masks have no bit for.
+  size_t wideWords() const { return (Overflowed.size() + 63) / 64; }
   /// Finds the stores storesUnread() answers for, from the reads counted
   /// with every store taken to read what it stores. True where that
   /// changes what a block reads: where one stores an argument as the
@@ -550,6 +616,12 @@ private:
   /// The argument cells \p S finds as the function was passed them or as
   /// its caller happened to leave them, numbered as forwarded() does.
   uint16_t leftAlone(const Statement &S) const;
+  /// While the facts of later functions are to come, whether \p S follows a
+  /// call BlockBody::LeftSome counts on some path: what a register holds that
+  /// nothing wrote since is not passed on for that.
+  bool leftByChance(const Statement &S) const {
+    return !LeftSomeIn.empty() && (S.LeftSome || LeftSomeIn[S.Block]);
+  }
   /// Whether the transfer \p S goes to a function read from a table that the
   /// object at its first integer argument points to, as a virtual call does.
   bool passesItsObject(const Statement &S) const;
@@ -560,8 +632,26 @@ private:
   /// to take.
   void countPositions(const Statement &S, uint16_t Passed,
                       ArgumentShape &Shape) const;
-  /// Fills what laterFrom() and the first pass's parameters() read.
+  /// The positions of the argument registers \p Cells the function itself
+  /// reads as passed; \p First is the bit of the first one in OwnReads.
+  uint8_t readsItself(const FunctionGraph &Graph,
+                      llvm::ArrayRef<uint32_t> Cells, unsigned First) const;
+  /// Fills what laterFrom(), passedBySome() and the first pass's parameters()
+  /// read, where the facts of functions of the image are still to come.
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Its first part: which arguments the function reads itself, and where the
+  /// others may be held.
+  void findOwnReads(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Calls \p Visit with the number laterFrom() has for each argument in a
+  /// register, and the bit of its cell among the tracked ones.
+  template <typename VisitT> void forEachArgument(VisitT Visit) const;
+  /// The cells of the arguments the function does not read itself that can
+  /// hold where \p Block starts what it was passed in them.
+  uint64_t keptBySome(uint32_t Block) const;
+  /// The cell, as a mask of tracked ones, whose value where its block starts
+  /// \p V has in its low bytes, whatever else was done with the others; none
+  /// where they are anything else.
+  uint64_t movedCell(Value V) const;
 
   const RegisterModel &Registers;
   using Result = StatedFunction::Result;
@@ -594,12 +684,19 @@ private:
   /// incoming value, or Untracked when the masks have no bit left for it.
   std::vector<uint8_t> CellIndex;
   std::vector<uint32_t> Tracked;
-  /// The cells the masks had no bit left for.
+  /// The cells the masks had no bit left for, and by cell the place of each
+  /// among them.
   std::vector<uint32_t> Overflowed;
+  std::vector<uint16_t> WideIndex;
   std::vector<uint64_t> Leaves;
   uint64_t LoadLeaves = 0;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
+  /// The same of the cells in Overflowed, wideWords() words for each block;
+  /// and a bit for each value solveWideLiveness() found read.
+  std::vector<uint64_t> WideOut;
+  std::vector<uint64_t> WideIn;
+  std::vector<uint64_t> Followed;
   /// Where the facts of the functions of the image are still to come:
   /// the argument cells live where the function starts that it does not
   /// read where no path has changed them, each as its bit in laterFrom()'s
@@ -613,6 +710,8 @@ private:
   std::vector<uint64_t> Held;
   std::vector<uint64_t> HeldOut;
   uint32_t OwnReads = 0;
+  /// The tracked cells of the arguments it does not read itself.
+  uint64_t LeftCells = 0;
   /// What demandedBytes() found last, kept for its room.
   struct ByteDemand {
     /// By block and tracked cell, Block * Tracked.size() + index: the bytes
@@ -643,6 +742,10 @@ private:
   std::vector<uint64_t> ReadsNow;
   std::vector<uint64_t> ChangedIn;
   std::vector<uint64_t> ChangedOut;
+  /// Where they are filled, whether some path to the block, or through it,
+  /// made a call BlockBody::LeftSome counts.
+  std::vector<uint8_t> LeftSomeIn;
+  std::vector<uint8_t> LeftSomeOut;
   /// By statement of LaterBody, the body analyzed while those facts are to
   /// come: whether it goes to such a function.
   const FunctionBody *LaterBody = nullptr;
@@ -658,7 +761,10 @@ private:
   /// holds what an instruction wrote and nothing read since, and whether
   /// on some or all paths the floating one does. The latter distinguishes
   /// a fresh floating result on a subset of the paths from none at all.
-  enum : uint8_t { SomePath = 1, AllPaths = 2 };
+  /// While the facts of later functions are to come, also whether some path
+  /// made a call after which the integer one holds what the call left, or
+  /// what it held before where the call leaves it alone.
+  enum : uint8_t { SomePath = 1, AllPaths = 2, PastCall = 4 };
   std::vector<uint8_t> IntegerUnread;
   std::vector<uint8_t> FloatUnread;
   /// By block: what clearedResults() answers.

@@ -1,4 +1,3 @@
-include(${CMAKE_SOURCE_DIR}/cmake/NeverDZlib.cmake)
 add_neverd_component_library(NeverDDebugInfo
   CompressedSections.cpp
   DWARFContexts.cpp
@@ -8,6 +7,7 @@ add_neverd_component_library(NeverDDebugInfo
   DebugInfoDiscovery.cpp
   IDADatabaseNames.cpp
   InteropNames.cpp
+  ParameterPacks.cpp
   PDBFunctionNameHint.cpp
   PDBLoader.cpp
   PDBProcedureSignatures.cpp
@@ -24,9 +24,9 @@ add_neverd_component_library(NeverDDebugInfo
   map/MapFile.cpp
 
   LINK_COMPONENTS
+  Compression
   IR
   Loader
-  LINK_LIBS ZLIB::ZLIB
 )
 # The prebuilt LLVM may read no zstd-compressed section; the pinned static SDK
 # then expands them (CompressedSections.cpp), as the web reader does.

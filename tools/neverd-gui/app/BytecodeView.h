@@ -11,9 +11,11 @@
 #ifndef NEVERD_GUI_APP_BYTECODEVIEW_H
 #define NEVERD_GUI_APP_BYTECODEVIEW_H
 
+#include <QFuture>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QTimer>
 #include <QWidget>
 
 class QComboBox;
@@ -44,7 +46,15 @@ public:
   bool active() const { return !path_.isEmpty(); }
   QString path() const { return path_; }
   QString dialect() const;
+  QString listingTitle() const;
   QString selectedFunction() const;
+  /// Identity only, for matching open documents. No snapshots, paths or
+  /// selection.
+  QJsonObject identity() const;
+  /// Current position in the reader's coordinate system. No native address.
+  QJsonObject context() const;
+  /// A different archive member must be read and verified before success.
+  QFuture<bool> locate(const QJsonObject &position);
   void focusFilter();
   void stepFunction(bool forward);
   void setSynchronized(bool enabled) { synchronized_ = enabled; }
@@ -54,9 +64,12 @@ public:
 
 signals:
   void functionChanged();
+  void positionChanged();
   void notice(const QString &message, int severity);
 
 private:
+  bool reveal(const QJsonObject &position, int member, const QJsonArray &rows,
+              int root);
   void selectComponent();
   void readMemberWhenReady();
   void componentFailed(const QString &reason);
@@ -65,6 +78,8 @@ private:
   void updateFunctionLabels();
   QString anonymousName(int id) const;
   void selectRow();
+  void copyText(QToolButton *button, const QString &text);
+  void resetCopy();
   void saveSource();
   void followInstruction();
   void followSource();
@@ -83,9 +98,14 @@ private:
   ElidedLabel *memberName_;
   QLabel *instructionCount_;
   QToolButton *copy_, *save_, *copyListing_;
+  QToolButton *copied_ = nullptr;
+  QTimer copyFeedback_;
   QLabel *count_, *empty_, *noSource_, *noInstructions_;
 
-  QString path_, language_, dialect_, digest_, source_;
+  bool webDocument() const { return language_ == QLatin1String("Web"); }
+  QString path_, language_, dialect_, digest_, source_, original_, document_;
+  bool listingActive_ = false, opening_ = false;
+  int sectionStart_ = 0, sectionLines_ = 0;
   QHash<int, QJsonObject> components_;
   QHash<int, QJsonArray> initialMembers_;
   QJsonArray methods_;

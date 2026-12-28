@@ -158,6 +158,7 @@ executed on each path before updating assembly expectations.
 | Need | Use | Where |
 | --- | --- | --- |
 | Lower bound or membership on sorted u64 keys | `neverd::sorted::lowerBound64`, `contains64` | `include/neverd/support/SortedSearch.h` |
+| Arrays of plain items kept for a later phase | `neverd::packing::Packer`, `Unpacker`: a third of the memory at the price of a copy | `include/neverd/support/ItemPacking.h` |
 | Length of an ASCII text run | `neverd::strings::detail::textASCIIPrefix` | `include/neverd/support/ByteScan.h` |
 | Whole-buffer UTF-8 fast path | `neverd::knownValidUTF8`; `false` means "take the exact path", not "invalid" | `include/neverd/support/ByteScan.h` |
 | Parallel independent items | `parallelForEach`, `parallelForEachWeighted` | `include/neverd/support/Parallel.h` |

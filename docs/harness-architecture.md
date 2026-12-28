@@ -20,6 +20,15 @@ In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-acce
 
 Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
 
+**Source and VM documents.** Drop a local file onto a project in Harness
+or open it directly in the workbench. Both clients use the same worker
+readers for Lua, Java, Python, Web source, WebAssembly and .NET CIL.
+A project hint selects controls, not file access. Each read stays bound to
+the selected object. A document citation identifies a member, function,
+view and row, never a native address. The receiving workbench verifies
+the binding before navigating. Preview does not change the workbench.
+[Reader tools](../tools/neverd-harness/README.md#tool-discovery).
+
 The workbench can show saved model choices without contacting a provider.
 Opening the model list explicitly asks the runtime to read the saved
 connection and fetch its catalog. The plugin gets IDs, local family labels
@@ -197,7 +206,7 @@ The [Tool Center](harness-tools.md) registers local MCP servers and eligible pro
 
 External clients use `neverd-harness gateway --stdio` without an open window. They share a catalog, not running providers, credentials or conversations. To inspect a specific input or an explicitly shared workbench session, use [NeverD MCP](../tools/neverd-mcp/README.md) with `--file` or `--attach`. Both registration paths default to the name `neverd`. When using both in one client configuration, give the direct connection a distinct name with `--name`.
 
-The evidence inspector uses the selected worker or MCP provider on the next read. A read already in progress keeps its original source. In plugin chat, an address in a question is not a destination. When the bridge advertises `evidencePreview`, `previewEvidence` returns the saved text for a run in the displayed conversation, not the arguments or provider metadata. It neither starts a worker nor changes the desktop inspector. `locateEvidence` reads the record again for an explicit jump. Neither call issues a navigation event; the plugin ignores a late response to a superseded or dismissed preview. Following evidence requires a complete, successful read with a resolved address from the same live worker attachment. The workbench checks the project, session and revision again. Older evidence remains readable. An empty disassembly is not a jump target. A function with no cross-references is still navigable if the worker can confirm its address at the same revision.
+The evidence inspector uses the selected worker or MCP provider on the next read. A read already in progress keeps its original source. In plugin chat, an address in a question is not a destination. When the bridge advertises `evidencePreview`, `previewEvidence` returns the saved text for a run in the displayed conversation, not the arguments or provider metadata. It neither starts a worker nor changes the desktop inspector. `locateEvidence` reads the record again for an explicit jump. Neither call issues a navigation event; the plugin ignores a late response to a superseded or dismissed preview. Following native code evidence requires a complete, successful read with a resolved address from the same live worker attachment. The workbench checks the project, session and revision again. Older evidence remains readable. An empty disassembly is not a jump target. A function with no cross-references is still navigable if the worker can confirm its address at the same revision.
 
 Harness checks that snapshot pages are consecutive and reach the declared end. A gap or an early end leaves only the verified prefix, marked partial. The inspector offers navigation and rename proposals only for a [verified saved location](../tools/neverd-harness/runtime/WorkbenchLink.cpp). The runtime rereads the evidence on use. For an open project, the user approves the change in the matching workbench, which alone performs the edit.
 

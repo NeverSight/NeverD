@@ -35,6 +35,7 @@ add_neverd_component_library(NeverDBackendC
   HighC/HighCFuncWriter.cpp
   HighC/HighCStmtWriter.cpp
   HighC/HighCValueAvailability.cpp
+  HighC/HighCValueNames.cpp
   HighC/HighCVirtualCalls.cpp
   HighC/HighCBitFields.cpp
   HighC/HighCWindowsThrow.cpp

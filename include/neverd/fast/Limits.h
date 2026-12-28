@@ -48,12 +48,13 @@ inline constexpr unsigned kX86TemplateIndexBits = 9;
 inline constexpr unsigned kX64TemplateIndexBits = 13;
 inline constexpr size_t kX64TemplateWays = 4;
 
+/// Bytes of an image's code for each slot of its table of 64-bit lifts,
+/// which has at least the 32-bit table's index and at most its own.
+inline constexpr size_t kX64TemplateCodeBytes = 4;
+
 /// Include integer shifts with their flag writes.
 /// Longer sequences still lift normally without occupying a slot.
 inline constexpr size_t kMaxX64TemplateOps = 24;
-
-/// Amortize the shared liveness table over a batch of functions.
-inline constexpr size_t kMinSharedLivenessFunctions = 256;
 
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.
@@ -77,10 +78,26 @@ inline constexpr size_t kMaxListingReserveBytes = size_t{8} << 20;
 /// Bytes of finished function texts a whole-image reading keeps in memory;
 /// those that would pass it wait in a temporary file until all are written
 /// (FastTextStore.h).
-inline constexpr size_t kHeldTextBytes = size_t{8} << 20;
+inline constexpr size_t kHeldTextBytes = size_t{16} << 20;
+
+/// Bytes of packed walks and evaluated bodies a whole-image reading keeps from
+/// one pass to the next, which reads the functions past it again
+/// (FastKept.h): all those of some 45 MB of code.
+inline constexpr size_t kKeptReadingBytes = size_t{512} << 20;
+/// What it keeps for each byte of a larger image's code, where that is more:
+/// about half of them. Below a quarter, walking every function first costs
+/// more than it saves.
+inline constexpr size_t kKeptBytesPerCodeByte = 6;
+/// How many times its packed size a reading was seen to take as it is, at
+/// most. Where not even that share of one is left, it is not packed to see.
+inline constexpr size_t kMostPackedTimes = 5;
 
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
+
+/// Code for each worker of a small image. One more costs what reading a few
+/// functions does: a stack and tables of its own.
+inline constexpr uint64_t kCodeBytesPerWorker = 4096;
 
 /// Amortize dispatching independent index builds on large inventories.
 inline constexpr size_t kMinParallelIndexFunctions = 256;
@@ -119,6 +136,11 @@ inline constexpr size_t kRetainedValueNodes = 4096;
 /// Bytes of a register file found by table: the cell of each byte below
 /// this is looked up directly, and a byte above it among the cells' ranges.
 inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
+
+/// The vector registers of a machine that a function may have in one cell
+/// each, and the bytes of the widest of them.
+inline constexpr unsigned kMaxVectorRegisters = 32;
+inline constexpr unsigned kMaxVectorBytes = 64;
 
 /// Entries a jump table may have. A guard that allows more is taken for
 /// something other than a table's bound.
@@ -167,6 +189,16 @@ inline constexpr unsigned kMaxGuardExpressionDepth = 32;
 
 /// Times a function is read again after its jump tables named new code.
 inline constexpr unsigned kMaxJumpTableRounds = 16;
+
+/// Instructions on the way to a computed jump that a walk evaluates to find
+/// the cases it goes on to: first those that usually hold the guard and the
+/// table's address, then those a table's address is kept over.
+inline constexpr size_t kJumpWayInstructions = 24;
+inline constexpr size_t kLongJumpWayInstructions = 512;
+
+/// Instructions of a function that is read whole where it is walked, if all
+/// it does is jump on by an address it computes, as the stub of an import.
+inline constexpr size_t kStubInstructions = 8;
 
 /// Values looked at to find what a value may be where it is read: the
 /// constants and call results it is carried from through the registers of
@@ -220,6 +252,19 @@ inline constexpr unsigned kMaxPassedResultNodes = 64;
 /// Visits shared by both operands while simplifying one byte slice.
 /// Beyond this bound a SUBBYTES node keeps the exact operation.
 inline constexpr unsigned kMaxByteSliceNodes = 128;
+
+/// The fewest operations of one instruction, and the narrowest register put
+/// together in it, that are looked at for one operation done to each element
+/// of a vector: two elements take two parts of each operand, the operation
+/// on each and one that joins them.
+inline constexpr size_t kMinElementRun = 7;
+inline constexpr unsigned kMinElementRunBytes = 16;
+/// Slots the lifter's temporaries may take up for each of its operations in
+/// such an instruction. A temporary of a whole register takes eight.
+inline constexpr size_t kMaxElementRunSlots = 16;
+/// Bitwise operations looked through for a vector that is no numbers put side
+/// by side, where some of its elements are moved to other places.
+inline constexpr unsigned kMaxVectorDepth = 4;
 
 /// Operations looked through in each choice by a condition for choices by
 /// the same condition, which it makes as the condition holds there. A run
@@ -333,6 +378,11 @@ inline constexpr unsigned kTestedArgumentPositions = 3;
 /// arguments on the stack. A callee that reads further up its caller's
 /// frame than that is written as taking a variable number.
 inline constexpr unsigned kMaxStackArguments = 32;
+
+/// Bytes above a frame at which an address still is one of the stack: as far
+/// as an instruction's displacement reaches. One further up is a number made
+/// from an address, as that of the page table entry that maps it.
+inline constexpr int64_t kMaxStackReach = int64_t{1} << 31;
 
 /// Words of a table whose ends one function passes another that are read to
 /// find it holds nothing but functions.

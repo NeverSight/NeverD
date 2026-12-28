@@ -2302,6 +2302,8 @@ Die Rückgabetypanalyse verfolgt kopierte Importadressen und geladene Aufrufziel
 <!-- i18n-section: desktop-gui-workflow -->
 ## Desktop-Tests unter Windows, Linux und macOS
 
+`NeverDGuiBytecode` prüft das Ablegen und die Positionen, `NeverDWorkerScriptSession` und `NeverDWorkerWebDocument` die Leser. `documentChatPreviewsAndRevealsTheSelectedLine` in `NeverDGuiNativeUi` klickt mit einer lokalen Modellattrappe in allen sechs Formaten auf Beleg und Öffnen. `NeverDHarness.Handoff` prüft die Ablehnung nach einem Dateiaustausch.
+
 Ersetzen Sie `BRANCH` in `gh workflow run gui.yml --ref BRANCH` durch den zu prüfenden
 Branch. Wenn beide Optionen deaktiviert sind, läuft die gesamte Desktop-Testsuite mit dem
 Test-SDK. Die nativen Mausgesten kommen vor CTest im Offscreen-Modus, da Systemdialoge aus

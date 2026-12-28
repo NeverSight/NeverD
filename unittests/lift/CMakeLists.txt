@@ -5,6 +5,7 @@ add_neverd_unittest(NeverDELFIntegerTargetTests
   PPC64ELFv1Tests.cpp
   PPC64ELFv2Tests.cpp
   RISCVPLTTests.cpp
+  RPXModulePipelineTests.cpp
   SPARCTests.cpp
   XtensaTests.cpp
   LINK_COMPONENTS Pipeline BackendLLVM BackendC
@@ -656,6 +657,7 @@ add_neverd_unittest(NeverDLiftTests
   core/IntegerCallArgumentsTests.cpp
   core/HighCIntegerWidthTests.cpp
   core/HighCDemandedBytesTests.cpp
+  core/HighCMemberValueTests.cpp
   core/CSourceDefinitionTests.cpp
   core/CStringCommentTests.cpp
   core/CSourcePresentationTests.cpp
@@ -685,6 +687,8 @@ add_neverd_unittest(NeverDLiftTests
   format/ELFObjectBranchRelocationTests.cpp
   format/ELFObjectDebugInfoTests.cpp
   format/COFFFunctionListingTests.cpp
+  format/PDBCallTests.cpp
+  format/PDBTypeTests.cpp
   format/RegistrationFunctionSelectionTests.cpp
   format/MachOLLVMNameBoundaryTests.cpp
   format/COFFImportStorageBoundaryTests.cpp
@@ -1439,6 +1443,7 @@ target_include_directories(NeverDX86EVEXMaskedMoveTests PRIVATE
 # runnable through decode, lift, and strict concrete emulation.
 add_neverd_unittest(NeverDX86EVEXLaneMoveTests
   x86_64/X86_64_EVEXLaneMoveTests.cpp
+  x86_64/X86_64_EVEXUnmaskedMemoryTests.cpp
 
   LINK_COMPONENTS
   Decode

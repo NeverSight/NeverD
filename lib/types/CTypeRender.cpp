@@ -677,6 +677,27 @@ void CWriter::enumerators(const EnumDef &Enum, unsigned Indent,
   }
 }
 
+/// \p Type without the const of the object it declares, an array's elements'
+/// included. Machine code writes a member its source declares const, as a
+/// constructor does, and copies whole the record that holds it, which C lets
+/// no unit do that defines the member so.
+static TypeExprRef assignable(const TypeExprRef &Type) {
+  if (Type->Kind == TypeExprKind::Array && Type->Element) {
+    TypeExprRef Element = assignable(Type->Element);
+    if (Element == Type->Element && !Type->Const)
+      return Type;
+    auto Array = std::make_shared<TypeExpr>(*Type);
+    Array->Element = std::move(Element);
+    Array->Const = false;
+    return Array;
+  }
+  if (!Type->Const)
+    return Type;
+  auto Plain = std::make_shared<TypeExpr>(*Type);
+  Plain->Const = false;
+  return Plain;
+}
+
 void CWriter::body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
                    uint64_t Base, bool Outer, std::string &Out) {
   if (Record.MemberPointer)
@@ -703,6 +724,7 @@ void CWriter::body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
   for (const Member &Field : Record.Members) {
     if (!Field.Type)
       continue;
+    const TypeExprRef Declared = Embedded ? assignable(Field.Type) : Field.Type;
     const uint64_t Bit = Base + Field.BitOffset;
     const uint64_t Size = Library.sizeOf(*Field.Type).value_or(0);
     const uint32_t Align = Library.alignOf(*Field.Type);
@@ -711,7 +733,7 @@ void CWriter::body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
       UnionSize = std::max(UnionSize, Size);
       UnionAlign = std::max(UnionAlign, Align);
     } else if (Field.isBitfield() && Gnu) {
-      const std::string Type = declare(*Field.Type, "");
+      const std::string Type = declare(*Declared, "");
       const uint64_t Unit = Size * 8;
       // Where GNU puts the field: the bit after the last member, or the
       // next unit of its type where it would cross one, unless packed.
@@ -735,7 +757,7 @@ void CWriter::body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
     } else if (Field.isBitfield()) {
       const uint64_t Storage = Field.StorageBitOffset;
       if (!Bits || Bits->Storage != Storage) {
-        const std::string Type = declare(*Field.Type, "");
+        const std::string Type = declare(*Declared, "");
         // A run before this one with room left is closed by an unnamed
         // bitfield of width 0: MSVC would go on filling it with a field of
         // its size, and GCC with any field that fits.
@@ -770,7 +792,7 @@ void CWriter::body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
 
     // A pointer to an unnamed type still needs its definition. Let the
     // ordinary C declarator retain pointer qualifiers and array precedence.
-    const TypeExpr *Element = Field.Type.get();
+    const TypeExpr *Element = Declared.get();
     bool Indirect = false;
     while ((Element->Kind == TypeExprKind::Array ||
             Element->Kind == TypeExprKind::Pointer) &&
@@ -794,7 +816,7 @@ void CWriter::body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
       if (Field.Name.empty())
         line(Indent, "};", "", Out);
       else
-        line(Indent, "} " + declare(*Field.Type, Name, Element) + ";",
+        line(Indent, "} " + declare(*Declared, Name, Element) + ";",
              offset(Bit / 8), Out);
       if (InnerPack != Pack)
         Out += "#pragma pack(pop)\n";
@@ -804,11 +826,11 @@ void CWriter::body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
       line(Indent, qualifiers(*Element) + enumHead(*Element->Enum), "", Out);
       line(Indent, "{", "", Out);
       enumerators(*Element->Enum, Indent + 4, Out);
-      line(Indent, "} " + declare(*Field.Type, Name, Element) + ";",
+      line(Indent, "} " + declare(*Declared, Name, Element) + ";",
            offset(Bit / 8), Out);
       continue;
     }
-    std::string Code = declare(*Field.Type, Name);
+    std::string Code = declare(*Declared, Name);
     // An eight-byte scalar keeps the alignment the library gives it on every
     // 32-bit compiler, unless a pack below eight decides it: a pack only
     // lowers an alignment, so under pack(8) GNU's stays four.

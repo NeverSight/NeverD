@@ -148,6 +148,10 @@ bool automaticName(llvm::StringRef Name, va_t Entry) {
 
 } // namespace
 
+/// The parts of a vector register are named after the register of this many
+/// bytes, which every machine with vectors has.
+static constexpr uint16_t PartsNamedAfter = 16;
+
 FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
                                  const RegisterModel &Registers,
                                  const ValueGraph &Values,
@@ -155,43 +159,65 @@ FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
     : ParameterReader(Image, Registers, Values), Image(Image),
       Registers(Registers), Values(Values), Names(Names) {
   CellNames.resize(Registers.CellCount);
-  for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell) {
-    const uint64_t Offset = Registers.cellOffset(Cell);
-    const unsigned Width = Registers.cellBytes(Cell);
-    const char *Name = Registers.Target->GetRegName
-                           ? Registers.Target->GetRegName(Offset, Width)
-                           : nullptr;
-    std::string &Text = CellNames[Cell];
-    if (Name && *Name && Name[0] != '?')
-      Text = llvm::StringRef(Name).lower();
-    else
-      Text = "reg_" + llvm::utohexstr(Offset, /*LowerCase=*/true);
-  }
+}
+
+std::string FunctionPrinter::spellRegister(uint32_t Cell) const {
+  for (const auto &[Named, Name] : Registers.CellNames)
+    if (Named == Cell)
+      return Name;
+  const TargetRegInfo &Target = *Registers.Target;
+  const uint64_t Offset = Registers.cellOffset(Cell);
+  const unsigned Width = Registers.cellBytes(Cell);
+  const auto NameOf = [&](uint64_t At, unsigned Bytes) {
+    return Target.GetRegName
+               ? Target.GetRegName(At, static_cast<uint16_t>(Bytes))
+               : nullptr;
+  };
   // The cells of a wider register after its first have no name of their
-  // own: name them after the register and their place in it.
-  if (Registers.Target->VecRegCount && Registers.Target->GetRegName)
-    for (unsigned I = 0; I < Registers.Target->VecRegCount; ++I) {
-      const uint64_t Base = Registers.Target->VecRegBase +
-                            uint64_t(I) * Registers.Target->VecRegStride;
-      const char *Name = Registers.Target->GetRegName(Base, 16);
-      if (!Name)
-        continue;
-      constexpr unsigned PartBytes = sizeof(uint64_t);
-      const unsigned Stride = Registers.Target->VecRegStride;
-      for (unsigned Part = 0; Part * PartBytes < Stride; ++Part) {
-        uint32_t Cell = 0;
-        unsigned Within = 0;
-        // A scalar bank names even its single eight-byte part. A vector
-        // held in one wider cell already has its full architectural name.
-        if (Registers.locate(Base + Part * PartBytes, Cell, Within) &&
-            Within == 0 &&
-            (Stride <= PartBytes || Registers.cellBytes(Cell) < Stride))
-          CellNames[Cell] =
-              llvm::StringRef(Name).lower() + "_" + std::to_string(Part);
-      }
-    }
-  for (const auto &[Cell, Name] : Registers.CellNames)
-    CellNames[Cell] = Name;
+  // own: name them after the register and their place in it. A scalar bank
+  // names even its single eight-byte part. A vector held in one wider cell
+  // has its full architectural name.
+  const uint64_t Stride = Target.VecRegStride;
+  if (!Registers.holdsVector(Cell) && Offset >= Target.VecRegBase &&
+      Offset - Target.VecRegBase < Target.VecRegCount * Stride &&
+      (Stride <= VectorFile::PartBytes || Width < Stride)) {
+    const uint64_t Within = (Offset - Target.VecRegBase) % Stride;
+    if (Within % VectorFile::PartBytes == 0)
+      if (const char *Name = NameOf(Offset - Within, PartsNamedAfter))
+        return llvm::StringRef(Name).lower() + "_" +
+               std::to_string(Within / VectorFile::PartBytes);
+  }
+  if (const char *Name = NameOf(Offset, Width); Name && *Name && Name[0] != '?')
+    return llvm::StringRef(Name).lower();
+  return "reg_" + llvm::utohexstr(Offset, /*LowerCase=*/true);
+}
+
+const std::string &FunctionPrinter::registerName(uint32_t Cell) {
+  std::string &Name = CellNames[Cell];
+  if (Name.empty())
+    Name = spellRegister(Cell);
+  return Name;
+}
+
+void FunctionPrinter::nameVectors() {
+  const VectorFile &File = Registers.Vectors;
+  for (VectorView Changes = Registers.heldVectors() ^ NamedVectors; Changes;) {
+    const unsigned R = llvm::countr_zero(Changes) / 2;
+    Changes &= ~(VectorView(3) << (2 * R));
+    const uint64_t Offset = File.Begin + uint64_t(R) * File.Stride;
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (Registers.locate(Offset, Cell, Within))
+      CellNames[Cell].clear();
+  }
+  NamedVectors = Registers.heldVectors();
+}
+
+std::string FunctionPrinter::firstPartName(uint32_t Cell) const {
+  return llvm::StringRef(Registers.Target->GetRegName(
+                             Registers.cellOffset(Cell), PartsNamedAfter))
+             .lower() +
+         "_0";
 }
 
 void FunctionPrinter::indent() { Out->append(4 * Level, ' '); }
@@ -254,7 +280,7 @@ void FunctionPrinter::cellName(uint32_t Cell) {
       slot(Offset);
       return;
     }
-  Out->append(CellNames[Cell]);
+  Out->append(registerName(Cell));
   if (!Dry && Cell < CellNamed.size())
     CellNamed[Cell] = 1;
 }
@@ -598,7 +624,7 @@ FunctionPrinter::Shown FunctionPrinter::constant(const ValueNode &N,
 bool FunctionPrinter::isImportSlot(uint64_t Address) const {
   // An object file's undefined function has a slot of no bytes that stands
   // for the function, not a pointer to it.
-  if (Image.IsRelocatable && Image.ObjectExternFunctionEntries.count(Address))
+  if (Image.ObjectExternFunctionEntries.count(Address))
     return false;
   return Image.getSegmentFor(Address) && !Image.isCodeAddress(Address);
 }
@@ -1958,20 +1984,24 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
   case NdOp::FLOAT_LESSEQUAL: {
     // C's comparisons of floating numbers are these: false for a NaN,
     // but != true.
-    const unsigned SizeL = Values.node(N.A).Size;
-    const unsigned SizeR = Values.node(N.B).Size;
-    if (!isFloatFormat(SizeL) || !isFloatFormat(SizeR))
-      break;
     const bool Equality =
         N.Opcode == NdOp::FLOAT_EQUAL || N.Opcode == NdOp::FLOAT_NOTEQUAL;
+    // The graph has the older of two values first, whichever is a number.
+    const bool Turned =
+        Equality && Values.isConstant(N.A) && !Values.isConstant(N.B);
+    const Value Left = Turned ? N.B : N.A, Right = Turned ? N.A : N.B;
+    const unsigned SizeL = Values.node(Left).Size;
+    const unsigned SizeR = Values.node(Right).Size;
+    if (!isFloatFormat(SizeL) || !isFloatFormat(SizeR))
+      break;
     const unsigned Prec = Equality ? PrecEquality : PrecRelational;
     const bool Wrapped = Open(Prec);
-    floatValue(N.A, Prec, SizeL);
+    floatValue(Left, Prec, SizeL);
     Out->append(N.Opcode == NdOp::FLOAT_EQUAL      ? " == "
                 : N.Opcode == NdOp::FLOAT_NOTEQUAL ? " != "
                 : N.Opcode == NdOp::FLOAT_LESS     ? " < "
                                                    : " <= ");
-    floatValue(N.B, Prec + 1, SizeR);
+    floatValue(Right, Prec + 1, SizeR);
     return Close(Wrapped, Prec, typed(1, Prec));
   }
   case NdOp::FLOAT_ISNAN: {
@@ -2117,7 +2147,10 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     if (N.Size > 16)
       break;
     // The high part moved up past the low one, in a type that holds both.
-    const bool Wrapped = Open(PrecBitOr);
+    // Nothing is below it where the low one is zero.
+    const bool Alone = N.Size == 16 && Values.isWideZero(N.B);
+    const unsigned Prec = Alone ? PrecShift : PrecBitOr;
+    const bool Wrapped = Open(Prec);
     const size_t At = Out->size();
     Shown TH = pointerText(N.A) ? numberOperand(N.A, PrecShift)
                                 : operand(N.A, PrecShift, Need::Zero);
@@ -2125,18 +2158,42 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
       TH = cast(At, Out->size(), Natural, false, TH);
     Out->append(" << ");
     decimal(LowBytes * 8);
+    if (Alone)
+      return Close(Wrapped, Prec, TH);
     Out->append(" | ");
     const Shown TL = pointerText(N.B) ? numberOperand(N.B, PrecBitOr + 1)
                                       : operand(N.B, PrecBitOr + 1, Need::Zero);
     Shown T = usual(TH, TL);
-    return Close(Wrapped, PrecBitOr, T);
+    return Close(Wrapped, Prec, T);
   }
   default:
     break;
   }
+  if (const Value One = Values.repeatedIn(V); One != NoValue) {
+    const unsigned Format = One < FloatOf.size() ? FloatOf[One] : 0;
+    Out->append(
+        Registers.NameRepeated(Values.node(One).Size, Format != 0, N.Size));
+    Out->push_back('(');
+    if (Format)
+      floatValue(One, PrecLowest, Format);
+    else
+      operand(One, PrecLowest, Need::Zero);
+    Out->push_back(')');
+    return typed(N.Size, PrecPrimary);
+  }
   // Everything else is spelled as its operation applied to its operands:
   // by the architecture's name for it, or by LowIR's, with the width of the
   // result where that alone leaves it open.
+  // The mask of the elements' highest bits is an int to C. That of a
+  // comparison has a type as wide as it is.
+  const uint8_t Code = Values.elementsOf(V);
+  const bool Mask =
+      Code && elementOperation(Code).Does == ElementOperation::Gathered;
+  if (Mask) {
+    Out->push_back('(');
+    typeName(*Out, N.Size, /*Signed=*/false);
+    Out->push_back(')');
+  }
   if (Values.isNamedOperation(V)) {
     Out->append(Registers.NameOf(
         N.Aux, std::max<unsigned>(N.Size, Values.node(N.A).Size)));
@@ -2156,7 +2213,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     operand(N.C, PrecLowest, Need::Zero);
   }
   Out->push_back(')');
-  return typed(N.Size, PrecPrimary);
+  return typed(N.Size, Mask ? PrecUnary : PrecPrimary);
 }
 
 FunctionPrinter::SignIdiom
@@ -2212,6 +2269,23 @@ FunctionPrinter::signIdiomOf(Value V, Value &X, Value &Y,
     return CopySignIdiom;
   }
   return NoSignIdiom;
+}
+
+unsigned FunctionPrinter::laneFormat(Value V) const {
+  for (Value Lane = Values.lanesOf(V);;) {
+    const ValueNode &N = Values.node(Lane);
+    if (N.Kind != ValueKind::Operation)
+      return 0;
+    if (readsFloat(N.Opcode))
+      return Values.node(N.A).Size;
+    if (N.Opcode == NdOp::CONCAT)
+      Lane = N.B;
+    else if (N.Opcode == NdOp::INT_ZEXT || N.Opcode == NdOp::SELECT ||
+             Values.repeatedIn(Lane) != NoValue)
+      Lane = N.A;
+    else
+      return 0;
+  }
 }
 
 void FunctionPrinter::floatTypes() {
@@ -2353,6 +2427,16 @@ void FunctionPrinter::floatTypes() {
         AsInteger(N.A);
         break;
       }
+      // One number all over a vector is what the operations on the vector
+      // read it as.
+      if (Values.repeatedIn(V) != NoValue)
+        break;
+      if (Values.hasLanes(V))
+        if (const unsigned Format = laneFormat(V))
+          for (Value X : {N.A, N.B, N.C})
+            if (const Value One = X == NoValue ? NoValue : Values.repeatedIn(X);
+                One != NoValue && Values.node(One).Size == Format)
+              AsFloat(One);
       if (producesFloat(N.Opcode) && isFloatFormat(N.Size))
         FloatOf[V] = static_cast<uint8_t>(N.Size);
       const bool Floating = readsFloat(N.Opcode);
@@ -2782,6 +2866,8 @@ Value FunctionPrinter::lowPart(Value V, unsigned Bytes) const {
       New = N.A;
     else if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::CONCAT)
       New = N.B;
+    else if (const Value One = Values.repeatedIn(V); One != NoValue)
+      New = One;
     else if (!Values.lowBytesWritten(V, Old, New))
       break;
     if (Values.node(New).Size < Bytes)
@@ -2791,32 +2877,164 @@ Value FunctionPrinter::lowPart(Value V, unsigned Bytes) const {
   return V;
 }
 
-void FunctionPrinter::floatResult(Value V) {
+bool FunctionPrinter::keepsDouble(Value V) const {
+  const ValueNode &Part = Values.node(V);
+  if (FloatOf.empty() || Part.Kind != ValueKind::Operation ||
+      Part.Opcode != NdOp::SUBBYTES || Values.asConstant(Part.B) != 0u)
+    return false;
+  const ValueNode &Kept = Values.node(Part.A);
+  if (Kept.Kind != ValueKind::Entry || !Registers.holdsVector(Kept.A))
+    return false;
+  bool Some = false;
+  for (uint32_t Id : Graph->Order)
+    for (const CellValue &Left : Body->outs(Body->Blocks[Id])) {
+      if (Left.Cell != Kept.A)
+        continue;
+      Value Low = Left.V;
+      for (Value Within = Low; Within != NoValue;) {
+        Low = Values.hasLanes(Within) ? Values.lanesOf(Within) : Within;
+        const ValueNode &N = Values.node(Low);
+        Within = NoValue;
+        if (N.Kind == ValueKind::Operation)
+          Within =
+              N.Opcode == NdOp::CONCAT ? N.B
+              : N.Opcode == NdOp::INT_ZEXT || (N.Opcode == NdOp::SUBBYTES &&
+                                               Values.asConstant(N.B) == 0u)
+                  ? N.A
+                  : Values.repeatedIn(Low);
+      }
+      const ValueNode &N = Values.node(Low);
+      if (N.Kind != ValueKind::Operation)
+        continue;
+      // Numbers of another kind are left there too, or none that are read so.
+      if (!producesFloat(N.Opcode) || N.Size != Part.Size)
+        return false;
+      Some = true;
+    }
+  return Some;
+}
+
+unsigned FunctionPrinter::formatReturned(Value V) const {
+  const ValueNode &N = Values.node(V);
+  if (V < FloatOf.size() && FloatOf[V])
+    return FloatOf[V];
+  return keepsDouble(V) ? N.Size : 0;
+}
+
+void FunctionPrinter::findReturnFormat() {
+  ReturnFormat = 0;
   // What is stated of the result outranks what its bits show.
   if (Stated && Stated->Returns == StatedFunction::Result::Floating) {
-    returned(Stated->ResultBytes, /*Float=*/true);
-    floatValue(lowPart(V, Stated->ResultBytes), PrecLowest,
-               Stated->ResultBytes);
+    ReturnFormat = Stated->ResultBytes;
     return;
   }
-  // What the floating result register carries is floating where its format
-  // is known: a value of a floating type, one read whole from memory of a
-  // format's width, or a constant of eight bytes that no float of four
-  // widened with zeros is. Bits of another kind stay bits.
-  const ValueNode &N = Values.node(V);
-  unsigned Bytes = V < FloatOf.size() ? FloatOf[V] : 0;
-  if (!Bytes && N.Kind == ValueKind::Load && (N.Size == 4 || N.Size == 8))
-    Bytes = N.Size;
-  if (!Bytes && N.Kind == ValueKind::Constant &&
-      N.Aux != ValueGraph::IsAddress &&
-      (N.Size == 4 || (N.Size == 8 && Values.constantBits(V) >> 32)))
-    Bytes = N.Size;
-  if (Bytes) {
-    returned(Bytes, /*Float=*/true);
-    floatValue(V, PrecLowest, Bytes);
-  } else {
-    returned(value(V, PrecLowest).Bytes);
+  const uint32_t Result = Registers.FloatResult;
+  if (Result == UINT32_MAX || Flow->returnsOnStack())
+    return;
+  // Of the numbers it returns, and of the words that are only read from memory
+  // or given, the one format there is; and whether any other bits are.
+  constexpr unsigned Unlike = UINT_MAX;
+  unsigned Numbers = 0, Words = 0;
+  bool Bits = false, Kept = false;
+  const auto Add = [](unsigned &To, unsigned Of) {
+    To = To == 0 || To == Of ? Of : Unlike;
+  };
+  const auto See = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    if (const unsigned Of = formatReturned(V)) {
+      Add(Numbers, Of);
+    } else if (N.Kind == ValueKind::Load && (N.Size == 4 || N.Size == 8)) {
+      Add(Words, N.Size);
+    } else if (N.Kind == ValueKind::Constant &&
+               N.Aux != ValueGraph::IsAddress && (N.Size == 4 || N.Size == 8)) {
+      // Zero is a number of either format, and one of eight bytes that a float
+      // of four widened with zeros is says nothing.
+      const uint64_t Of = Values.constantBits(V);
+      if (N.Size == 4 || Of >> 32)
+        Add(Words, N.Size);
+      else
+        Bits |= Of != 0;
+    } else if (N.Kind == ValueKind::Operation || N.Kind == ValueKind::Piece) {
+      Bits = true;
+    } else {
+      Kept |= N.Kind == ValueKind::Entry && N.A == Result;
+    }
+  };
+  for (uint32_t Id : Graph->Order) {
+    const llvm::ArrayRef<Statement> Statements =
+        Body->statements(Body->Blocks[Id]);
+    if (Statements.empty() || Statements.back().Kind != StatementKind::Return)
+      continue;
+    if (Flow->returnsInteger(Statements.back()))
+      return;
+    if (Flow->returnsFloat(Statements.back()))
+      See(Body->operands(Statements.back())[2]);
   }
+  // What the blocks before leave in the register for it.
+  for (uint32_t Id : Graph->Order) {
+    if (!Kept)
+      break;
+    const BlockBody &B = Body->Blocks[Id];
+    if (!Flow->liveOut(Id, Result))
+      continue;
+    for (const CellValue &Left : Body->outs(B))
+      if (Left.Cell == Result)
+        See(Left.V);
+    if (B.ResultOf[2] != NoStatement && Result < CellFloat.size() &&
+        CellFloat[Result])
+      Add(Numbers, CellFloat[Result]);
+  }
+  const unsigned Format = Numbers ? Numbers : Bits ? 0 : Words;
+  ReturnFormat = isFloatFormat(Format) ? Format : 0;
+}
+
+void FunctionPrinter::floatResult(Value V) {
+  const ValueNode &N = Values.node(V);
+  unsigned Bytes = ReturnFormat;
+  // A register stack holds numbers, whatever the format each was made in.
+  if (!Bytes && Flow->returnsOnStack())
+    Bytes = V < FloatOf.size() ? FloatOf[V] : 0;
+  if (!Bytes) {
+    returned(value(V, PrecLowest).Bytes);
+    return;
+  }
+  returned(Bytes, /*Float=*/true);
+  floatValue(keepsDouble(V) ? N.A : lowPart(V, Bytes), PrecLowest, Bytes);
+}
+
+void FunctionPrinter::resultLeft(const Assignment &A) {
+  // The type its name was declared with, bits as wide as the register or a
+  // number, may be another than the one the function returns.
+  const unsigned Named = A.Cell < CellFloat.size() && !BitTemps.count(A.Temp)
+                             ? CellFloat[A.Cell]
+                             : 0;
+  const unsigned Holds = Named ? Named : Registers.cellBytes(A.Cell);
+  const unsigned Bytes = ReturnFormat ? ReturnFormat : Holds;
+  returned(Bytes, /*Float=*/ReturnFormat != 0);
+  if (Named == ReturnFormat) {
+    temp(A.Temp);
+    return;
+  }
+  if (ReturnFormat) {
+    Out->append("__builtin_bit_cast(");
+    Out->append(floatTypeName(ReturnFormat));
+    Out->append(", ");
+    if (Bytes < Holds) {
+      Out->push_back('(');
+      type(Bytes);
+      Out->push_back(')');
+    }
+  }
+  if (Named) {
+    Out->append("__builtin_bit_cast(");
+    type(Named);
+    Out->append(", ");
+  }
+  temp(A.Temp);
+  if (Named)
+    Out->push_back(')');
+  if (ReturnFormat)
+    Out->push_back(')');
 }
 
 FunctionPrinter::Shown FunctionPrinter::floatBody(Value V, unsigned Parent) {
@@ -3302,6 +3520,16 @@ void FunctionPrinter::settleMarked() {
               }
           if (isCheap(V)) {
             Deep[V] = static_cast<uint8_t>(Deepest);
+          } else if (spreadsMask(V)) {
+            // The accesses to memory that read it take the mask itself, which
+            // has the name.
+            if (Count[V] > 1 && !(Need[N.A] & NeedsName) &&
+                !Values.isConstant(N.A) && !isCheap(N.A, /*Slots=*/false)) {
+              Need[N.A] |= NeedsName;
+              NamedLate = true;
+              Deepest = 0;
+            }
+            Deep[V] = static_cast<uint8_t>(Deepest);
           } else {
             if (Count[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
               Need[V] |= NeedsName;
@@ -3530,6 +3758,66 @@ void FunctionPrinter::arguments(const Statement &S) {
   Out->push_back(')');
 }
 
+bool FunctionPrinter::spreadsMask(Value V) const {
+  const uint8_t Code = Values.elementsOf(V);
+  return Code && (elementOperation(Code).Does == ElementOperation::Signs ||
+                  elementOperation(Code).Does == ElementOperation::Ones);
+}
+
+bool FunctionPrinter::maskedAccess(const Statement &S) {
+  const MaskedMemory Access =
+      Registers.ReadsMasked ? Registers.ReadsMasked(S.Target) : MaskedMemory();
+  const llvm::ArrayRef<Value> Operands = Body->operands(S);
+  if (!Access.ElementBytes || S.Space != 0 ||
+      Operands.size() != (Access.Writes ? 3u : 2u))
+    return false;
+  // An instruction with a mask of bits spreads them out to a vector.
+  const Value By = Operands[1];
+  const unsigned Bytes = Values.node(By).Size;
+  const bool Spread =
+      spreadsMask(By) && !isNamed(By) &&
+      fast::elementBytes(Values.elementsOf(By)) == Access.ElementBytes;
+  std::string Name = Registers.NameMasked(Access, Bytes, Spread);
+  // C has a function that takes a mask of bits for every vector, and one that
+  // gives the highest bits of one.
+  const bool Gathers = Name.empty();
+  if (Gathers)
+    Name = Registers.NameMasked(Access, Bytes, /*ByBits=*/true);
+  const auto Mask = [&] {
+    if (!Gathers) {
+      operand(Spread ? Values.node(By).A : By, PrecLowest, Need::Number);
+      return;
+    }
+    Out->append(
+        Registers.NameOf(ValueGraph::ElementNames |
+                             elementCode(ElementOperation::Gathered,
+                                         NdOp::INT_OR, Access.ElementBytes),
+                         Bytes));
+    Out->push_back('(');
+    operand(By, PrecLowest, Need::Number);
+    Out->push_back(')');
+  };
+  Out->append(Name);
+  Out->push_back('(');
+  // One that reads under a mask of bits takes the mask first.
+  const bool MaskFirst = (Spread || Gathers) && !Access.Writes;
+  if (MaskFirst) {
+    Mask();
+    Out->append(", ");
+  }
+  operand(Operands[0], PrecLowest, Need::Number);
+  if (!MaskFirst) {
+    Out->append(", ");
+    Mask();
+  }
+  if (Access.Writes) {
+    Out->append(", ");
+    operand(Operands[2], PrecLowest, Need::Number);
+  }
+  Out->push_back(')');
+  return true;
+}
+
 void FunctionPrinter::carriedTemp(const Assignment &A) {
   // A result declared as bits, carried out in a floating cell, is read as
   // the cell's type.
@@ -3627,7 +3915,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
         if (Name && *Name && Name[0] != '?')
           Out->append(llvm::StringRef(Name).lower());
         else if (Cell < Registers.CellCount)
-          Out->append(CellNames[Cell]);
+          Out->append(registerName(Cell));
         else
           decimal(Cell - Registers.CellCount);
         Out->append("();\n");
@@ -3772,6 +4060,11 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       Out->append(" / ");
       operand(Operands[1], PrecMultiplicative + 1, Each);
       Out->append(");\n");
+      Others();
+      break;
+    }
+    if (maskedAccess(S)) {
+      Out->append(";\n");
       Others();
       break;
     }
@@ -4241,12 +4534,16 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         if (A.V == NoValue) {
           // What a call left in the register: all of it, but where the
           // function's own result is narrower.
-          if (!Integer && A.Cell < CellFloat.size() && CellFloat[A.Cell])
-            returned(CellFloat[A.Cell], /*Float=*/true);
-          else
-            returned(Integer && ResultBytes ? ResultBytes
-                                            : Registers.cellBytes(A.Cell));
-          carriedTemp(A);
+          if (!Integer && !Flow->returnsOnStack()) {
+            resultLeft(A);
+          } else {
+            if (!Integer && A.Cell < CellFloat.size() && CellFloat[A.Cell])
+              returned(CellFloat[A.Cell], /*Float=*/true);
+            else
+              returned(Integer && ResultBytes ? ResultBytes
+                                              : Registers.cellBytes(A.Cell));
+            carriedTemp(A);
+          }
         } else if (!Integer)
           floatResult(A.V);
         else
@@ -7085,9 +7382,11 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
   }
   // A jump to another function hands back a register of what that one
   // returns, whose type this function's text does not say: as much of it as
-  // is known to be a result.
+  // is known to be a result. Where the function returns floating numbers
+  // otherwise, and nothing else, that one does too.
   unsigned Called = 0;
-  if (ReturnsCalled && Registers.IntegerResult != UINT32_MAX)
+  if (ReturnsCalled && !ReturnedFloatBytes &&
+      Registers.IntegerResult != UINT32_MAX)
     Called = ResultBytes ? ResultBytes
                          : Registers.cellBytes(Registers.IntegerResult);
   const unsigned Bytes = std::max(ReturnedBytes, Called);
@@ -7781,6 +8080,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Flow = &Fl;
   Structure = &St;
   Out = &Text;
+  nameVectors();
   Temps = 0;
   BitTemps.clear();
   Homes.clear();
@@ -7898,8 +8198,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         Dereferences.push_back(
             {S.A, S.B, static_cast<uint8_t>(S.Size), /*Written=*/true});
       }
-    } else if (ParameterReads::isNamedTransfer(S) &&
-               S.Block < G.Blocks.size() &&
+    } else if (S.isNamedTransfer() && S.Block < G.Blocks.size() &&
                G.Blocks[S.Block].OrderIndex != NoBlock) {
       // The calls and jumps to named destinations, for what the function
       // does with its parameters.
@@ -7975,6 +8274,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   findProtector();
   findEnds();
   floatTypes();
+  findReturnFormat();
   narrowParameters();
   if (Stated)
     stateParameters(Known->Arguments);
@@ -7985,17 +8285,13 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   bool Unprototyped = false;
   if (Known) {
     Variadic = Known->Variadic;
-    Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
-    Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
-    Takes.ResultAddress |= Known->Arguments.ResultAddress;
-    // What its callers leave out is what the facts say: a cell it passes
-    // on to a callee that reads it is not left out.
-    Takes.Skipped = Known->Arguments.Skipped;
-    Takes.FloatSkipped = Known->Arguments.FloatSkipped;
-    sharedArgumentPositions(Registers, Takes);
-    // A prototype says all it takes, whatever else its body reads.
-    if (Known->Declared)
-      Takes = Known->Arguments;
+    // What its callers were told, and what the text reads beside that, which
+    // they are told of next. A prototype says all it takes, whatever else
+    // its body reads.
+    const ArgumentShape Reads = Takes;
+    Takes = Known->Arguments;
+    if (!Known->Declared)
+      refineArguments(Registers, Takes, Reads);
   } else if (Fl.facts()) {
     // A listing without a closed summary can show register reads, but
     // callers were given no fixed prototype for this entry.
@@ -8119,6 +8415,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   std::fill(CellNamed.begin(), CellNamed.end(), 0);
   CellAssigned.assign(Registers.CellCount, 0);
   CellTaken.assign(Registers.CellCount, 0);
+  TakenInPart.clear();
   Text.append("// 0x");
   hex(F.Entry);
   Text.push_back('\n');
@@ -8137,6 +8434,15 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     if (!First)
       Text.append(", ");
     First = false;
+    // What a call passes in a vector register is its first part, however the
+    // function has the register.
+    if (Registers.holdsVector(Cell)) {
+      type(VectorFile::PartBytes);
+      Text.push_back(' ');
+      Text.append(firstPartName(Cell));
+      TakenInPart.push_back(Cell);
+      return;
+    }
     const Pointee To = registerPointee(Cell);
     if (F.TakesStackInput && Cell == Registers.StackCellBegin)
       Text.append(floatTypeName(Registers.cellBytes(Cell)));
@@ -8166,7 +8472,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     // register it arrives in follows.
     if (llvm::is_contained(llvm::make_first_range(Homes), Cell)) {
       Text.append(" /* ");
-      Text.append(CellNames[Cell]);
+      Text.append(registerName(Cell));
       Text.append(" */");
     }
   };
@@ -8293,7 +8599,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     if (!CellTaken[Cell] && !(Cell < CellFloat.size() && CellFloat[Cell]))
       RegistersDeclared.push_back(Cell);
   });
-  if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty())
+  if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty() &&
+      TakenInPart.empty())
     return;
   llvm::sort(Declared, [](const DeclaredSlot &L, const DeclaredSlot &R) {
     return L.Offset < R.Offset;
@@ -8321,15 +8628,24 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         continue;
       Declarations.append(First ? " " : ", ");
       First = false;
-      Declarations.append(CellNames[Cell]);
+      Declarations.append(registerName(Cell));
     }
+    Declarations.append(";\n");
+  }
+  for (uint32_t Cell : TakenInPart) {
+    Declarations.append("    ");
+    typeName(Declarations, Registers.cellBytes(Cell), /*Signed=*/false);
+    Declarations.push_back(' ');
+    Declarations.append(registerName(Cell));
+    Declarations.append(" = ");
+    Declarations.append(firstPartName(Cell));
     Declarations.append(";\n");
   }
   for (uint32_t Cell : FloatDeclared) {
     Declarations.append("    ");
     Declarations.append(floatTypeName(CellFloat[Cell]));
     Declarations.push_back(' ');
-    Declarations.append(CellNames[Cell]);
+    Declarations.append(registerName(Cell));
     Declarations.append(";\n");
   }
   for (const auto &[Offset, Bytes, Room] : Declared) {

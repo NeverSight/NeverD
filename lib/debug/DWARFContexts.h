@@ -15,11 +15,13 @@
 
 #include "neverd/Common.h"
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace llvm {
 class DWARFContext;
+class DWARFObject;
 namespace object {
 class ObjectFile;
 } // namespace object
@@ -38,6 +40,14 @@ loadedSectionAddresses(const llvm::object::ObjectFile &Object);
 /// their own would all lie at the same address.
 std::unique_ptr<llvm::DWARFContext>
 openDWARF(const llvm::object::ObjectFile &Object);
+
+/// The units in the bytes [\p Begin, \p End) of the .debug_info of \p Whole,
+/// which outlives them, in a context of their own that counts their offsets
+/// from \p Begin; null where the object has not the one such section.  An
+/// entry of theirs that names one by its offset in the section, or by a type's
+/// signature, does not find it.
+std::unique_ptr<llvm::DWARFContext>
+openDWARFUnits(const llvm::DWARFObject &Whole, uint64_t Begin, uint64_t End);
 
 } // namespace neverd
 

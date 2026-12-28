@@ -788,6 +788,32 @@ bool declaresLocal(const std::string &Source, const std::string &Name) {
                                               Name + "(\\[[0-9]+\\])?;"));
 }
 
+TEST(NdTypeDisplayPaths, AnEmptyBaseHidesNoMember) {
+  // An empty base takes one byte where the first member starts, as a
+  // container's allocator does before the pointers it holds.  An access that
+  // byte cannot hold is the member's.
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Values = NdType::makeNamedRecord("VALUES_LIKE", 16);
+  Values->FieldDisplayNames = {"Head", "Count"};
+  Values->FieldDisplayOffsets = {0, 8};
+  Values->FieldDisplayTypes = {Pointer, NdType::makeInt(8, false)};
+  auto Holder = NdType::makeNamedRecord("HOLDER_LIKE", 16);
+  Holder->FieldDisplayNames = {"Allocator", "Values"};
+  Holder->FieldDisplayOffsets = {0, 0};
+  Holder->FieldDisplayTypes = {NdType::makeNamedRecord("EMPTY_LIKE", 1),
+                               Values};
+  auto Tree = NdType::makeNamedRecord("TREE_LIKE", 24);
+  Tree->FieldDisplayNames = {"Kind", "Items"};
+  Tree->FieldDisplayOffsets = {0, 8};
+  Tree->FieldDisplayTypes = {NdType::makeInt(8), Holder};
+  EXPECT_EQ(Tree->displayFieldPathAt(8, 8), "Items.Values.Head");
+  EXPECT_EQ(Tree->displayFieldTypeAt(8, 8), Pointer);
+  EXPECT_EQ(Tree->displayFieldPathAt(16, 8), "Items.Values.Count");
+  // Two records that both hold the access stay raw.
+  Holder->FieldDisplayTypes[0] = Values;
+  EXPECT_EQ(Tree->displayFieldPathAt(8, 8), std::nullopt);
+}
+
 TEST(NdTypeDisplayPaths, FlexibleArrayMembersHoldTheirElements) {
   // libgcc's fde_vector ends in `const fde *array[]`, an array of no stated
   // length: an access at or past its start reads an element, which a store
@@ -26728,7 +26754,7 @@ TEST(HighCPointerAddresses, TypedCallResultOmitsSubbytesZeroCast) {
   EXPECT_EQ(Source.find("(int32_t)IsEmpty"), std::string::npos) << Source;
 }
 
-TEST(HighCPointerAddresses, CollidingDebugStemsKeepRicherPrototype) {
+TEST(HighCPointerAddresses, CollidingDebugStemsKeepTheirPrototypes) {
   class OverloadDbg : public NullDebugContext {
   public:
     std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
@@ -26778,24 +26804,22 @@ TEST(HighCPointerAddresses, CollidingDebugStemsKeepRicherPrototype) {
   Options.TheArch = Arch::X64;
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
   OS.flush();
+  // Two functions of one stem have a name each, and each its own prototype.
   EXPECT_NE(Source.find("extern __fastcall CStringT* LookupTextW("
-                        "CStringT* result, int32_t msgID, CStringT* name);"),
+                        "CStringT* result, int32_t msgID);"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("extern __fastcall CStringT* LookupTextW_2("
+                        "CStringT* result, int32_t msgID, CStringT* name) "
+                        "__asm__(\"??$LookupTextW@V?$CStringT@H@@@\");"),
             std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("extern int LookupTextW"), std::string::npos) << Source;
-  const auto First = Source.find("LookupTextW(");
-  ASSERT_NE(First, std::string::npos) << Source;
-  const auto Second = Source.find("LookupTextW(", First + 1);
-  ASSERT_NE(Second, std::string::npos) << Source;
-  const auto Third = Source.find("LookupTextW(", Second + 1);
-  ASSERT_NE(Third, std::string::npos) << Source;
-  auto ArgCount = [&](size_t CallAt) {
-    return argumentSeparators(callArguments(Source, CallAt));
-  };
-  // Prototype + two call sites. The 2-operand site stays 2 args; the
-  // 3-operand site keeps the fmt/name pointer. Do not invent a 1-arg FS.
-  EXPECT_EQ(ArgCount(Second), 1u) << Source;
-  EXPECT_EQ(ArgCount(Third), 2u) << Source;
+  const auto Two = lastCallArguments(Source, "LookupTextW");
+  const auto Three = lastCallArguments(Source, "LookupTextW_2");
+  ASSERT_TRUE(Two && Three) << Source;
+  EXPECT_EQ(Two->size(), 2u) << Source;
+  EXPECT_EQ(Three->size(), 3u) << Source;
 }
 
 TEST(HighCPointerAddresses, DebugArityDoesNotInventMissingCallArgs) {
@@ -33245,7 +33269,7 @@ public:
     if (FuncAddr != 0x140001000 || Disp != -112)
       return std::nullopt;
     VariableSym Var;
-    Var.Name = "var_m80";
+    Var.Name = "Box";
     Var.Type = Record;
     Var.StackOffset = Disp;
     return Var;
@@ -33255,7 +33279,7 @@ public:
     if (FuncAddr != 0x140001000 || Disp != 128)
       return std::nullopt;
     VariableSym Var;
-    Var.Name = "var_m80";
+    Var.Name = "Box";
     Var.Type = Record;
     Var.StackOffset = Disp;
     return Var;
@@ -33305,15 +33329,15 @@ TEST(HighCPointerAddresses, PointerStoreIntoNamedRecordPreservesWidth) {
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
   OS.flush();
   // The pointer is the bits of the slot's eight-byte member.
-  EXPECT_NE(Source.find("stack_storage.var_m80 = (uintptr_t)(get_text());"),
+  EXPECT_NE(Source.find("stack_storage.Box = (uintptr_t)(get_text());"),
             std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("unknown register"), std::string::npos) << Source;
-  EXPECT_EQ(Source.find("\n    var_m80 ="), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("\n    Box ="), std::string::npos) << Source;
   const auto Args = lastCallArguments(Source, "use_record");
   ASSERT_TRUE(Args) << Source;
   ASSERT_EQ(Args->size(), 2u) << Source;
-  EXPECT_EQ((*Args)[0], "(uintptr_t)&stack_storage.var_m80") << Source;
+  EXPECT_EQ((*Args)[0], "(uintptr_t)&stack_storage.Box") << Source;
   EXPECT_EQ(llvm::StringRef((*Args)[1]).trim(),
             "(uintptr_t)&stack_storage.var_m70")
       << Source;
@@ -33361,7 +33385,7 @@ TEST(HighCPointerAddresses, FullWidthIntegerStoreIntoNamedRecordIsValidC) {
   OS.flush();
   expectPortableStore(Source, "unsigned __int128", "- 128", "0xB2");
   EXPECT_EQ(Source.find("unknown register"), std::string::npos) << Source;
-  EXPECT_EQ(Source.find("\n    var_m80 = 0xB2;"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("\n    Box = 0xB2;"), std::string::npos) << Source;
 }
 
 TEST(HighCPointerAddresses, InteriorPartialStoreKeepsMachineWidth) {
@@ -33403,7 +33427,7 @@ TEST(HighCPointerAddresses, InteriorPartialStoreKeepsMachineWidth) {
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
   OS.flush();
   expectFrameStore(Source, "uint32_t", "- 120", "0x2A");
-  EXPECT_EQ(Source.find("var_m80.p = 0x2A;"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("Box.p = 0x2A;"), std::string::npos) << Source;
 }
 
 TEST(HighCPointerAddresses, ArgListWidenedImmediateStorePrintsTypesField) {
@@ -43602,7 +43626,7 @@ TEST(LLVMCPointerAddresses, LeftoverEaxNarrowStoreThenWideCopyTakesCallResult) {
   EXPECT_EQ(PeriodCalls, 1u) << Source;
 }
 
-TEST(LLVMCPointerAddresses, DistantArgListCopyOfNarrowCallPrintsTypes) {
+TEST(LLVMCPointerAddresses, DistantArgListCopyKeepsANarrowStoreNarrow) {
   auto ArgTy = NdType::makeNamedRecord("ArgList", 16);
   ArgTy->FieldDisplayNames = {"types_", "values_"};
   ArgTy->FieldDisplayOffsets = {0, 8};
@@ -43722,9 +43746,11 @@ TEST(LLVMCPointerAddresses, DistantArgListCopyOfNarrowCallPrintsTypes) {
       LLVMCEmitter().emit(Module, OS, Options, &Dbg, nullptr, Function));
   OS.flush();
   const std::string Body = sourceFunctionDefinition(Source, "adjustment_level");
-  EXPECT_NE(Body.find("var_m50.types_"), std::string::npos) << Source;
-  EXPECT_EQ(Body.find("var_m50 = var_mC8"), std::string::npos) << Source;
-  EXPECT_EQ(Body.find("var_mC8.types_"), std::string::npos) << Source;
+  // The store writes four of the member's eight bytes, and the copy takes the
+  // record with whatever the rest of it holds.
+  EXPECT_NE(Body.find("*(uint32_t *)&var_mC8 = "), std::string::npos) << Source;
+  EXPECT_NE(Body.find("var_m50 = var_mC8"), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("types_ ="), std::string::npos) << Source;
   unsigned Calls = 0;
   for (size_t At = 0;
        (At = Body.find("GetAdjustmentLevel(", At)) != std::string::npos;

@@ -193,6 +193,13 @@ bool isXAStream(llvm::StringRef File);
 llvm::Error inspectXAStream(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 decodeXAChannel(llvm::StringRef File, const llvm::json::Value &Member);
+/// A Wii U module: its headers, sections, imports, exports, symbols and
+/// relocations; and the bytes of the section \p Member names, by its name or
+/// by its index in the sections table, expanded where the file compresses
+/// them.
+llvm::Error inspectRPX(llvm::StringRef File, Report &);
+llvm::Expected<std::vector<uint8_t>>
+extractRPXSection(llvm::StringRef File, const llvm::json::Value &Member);
 /// The files of an ISO 9660 image or of an Xbox disc image's XDVDFS volume.
 llvm::Error inspectISO9660(llvm::StringRef File, Report &);
 llvm::Error inspectXboxDisc(llvm::StringRef File, Report &);

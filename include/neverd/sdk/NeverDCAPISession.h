@@ -111,6 +111,19 @@ NEVERD_API const char *neverd_jvm_recover_json_v1(const char *Path,
                                                   neverd_cancel_probe_fn Stop,
                                                   void *Context);
 
+/// Inspect one local WebAssembly module or CLI assembly without executing
+/// it or searching for other assemblies. Format is "wasm" or "cil". The
+/// owned language-recovery-v1 report lists the functions the file defines
+/// by module index or MethodDef token. Instruction PCs are byte offsets
+/// within a body, offsets are file positions, and source is recovered C.
+/// A refused body retains its diagnostic and any complete instruction list.
+/// Stop is synchronous. Cancellation and budget failures publish no partial
+/// inventory. Release the report with neverd_free_string().
+NEVERD_API const char *neverd_vm_document_json_v1(const char *Path,
+                                                  const char *Format,
+                                                  neverd_cancel_probe_fn Stop,
+                                                  void *Context);
+
 /// Decompile the functions of the WebAssembly binary module at \p Path to C,
 /// as "neverd wasm" does (docs/wasm.md). \p Options is NULL or a JSON object:
 /// "functions", an array of C names and function indices, reads only those

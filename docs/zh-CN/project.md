@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
 
 <div align="center">
 
@@ -66,7 +66,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 |------|------|------|
 | **MIPS** ELF | 反汇编、CFG 恢复，输出 C 和 LLVM。通过准入检查的函数可重新编译为可重定位 ELF，`neverd patch --relink` 可重建固定地址可执行文件、PIE 和共享库。PlayStation 2 的 R5900 文件（EABI、n32 与 o32）可反编译其整数核心、Emotion Engine 的乘法以及 128 位加载与存储。 | [MIPS](mips.md) |
 | **RISC-V** ELF、UEFI PE、ESP 应用镜像 | 实验性。ELF 支持小端 RV32（ILP32、ILP32D）与 RV64（LP64、LP64D），支持 M、A、C 扩展及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 和 Zicsr 特性。 已链接的 RV32 和 RV64 EFI 镜像采用整数 ABI，支持 M、A、C 和 Zicsr 扩展。 ESP32-C2、ESP32-C3、ESP32-C6 和 ESP32-H2 应用镜像按 RV32IMC 或 RV32IMAC 在整数 ABI 下加载。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF | 实验性。PPC32 System V 与 PPC64 ELFv1 / ELFv2，大小端均支持：标量整数子集、POWER10 前缀指令以及部分 VMX。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF、Wii U 模块 | 实验性。PPC32 System V 与 PPC64 ELFv1 / ELFv2，大小端均支持：标量整数子集、POWER10 前缀指令以及部分 VMX。Wii U 程序和库（RPX、RPL）按 PPC32 加载。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 实验性。SPARC32（V8、V8+）与 SPARC64（V9），大端：整数子集，支持延迟槽、寄存器窗口、PLT 导入以及 GCC 位置无关代码。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP 应用镜像 | 实验性。窗口 ABI 与 CALL0 ABI 下的小端 ESP32 和 ESP8266 代码，以及 ESP32、ESP32-S2、ESP32-S3 应用镜像：支持寄存器窗口、字面量池、零开销循环、单精度浮点、原子操作以及处理器自身的寄存器。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 实验性。avr-gcc 与 Clang 链接的 avr2 至 avr6 内核 8 位 AVR 单片机可执行文件：支持寄存器对的 16 位运算、栈帧、标志位、跳过指令与程序存储器。 | [AVR](../avr.md) |
@@ -154,6 +154,8 @@ curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh |
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
 
+Windows 的独立 CLI 包和完整桌面包都将 `bin/` 放在 ZIP 根目录。手动安装时，请将整个 ZIP 解压到 NeverD 专用的空文件夹中。更新时会替换整个文件夹。
+
 默认通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已发布标签。安装后，`neverd update` 会下载适用于此安装的 CLI 归档。
 
 macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，请用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔离属性，或改用解压目录路径。当系统提供 `xattr` 时，`install.sh` 也会在 macOS 上执行该 `xattr` 命令。
@@ -172,7 +174,7 @@ macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，�
 
 **环境要求：** CMake ≥ 3.20 · Ninja · 支持 C++20 的编译器 · Git 子模块（包括 LLVM fork 和 Capstone）
 
-首次配置时会在本地构建 LLVM fork，通常耗时 30–60 分钟，后续构建为增量构建。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 和 `debug` 三个预设。若要跳过 LLVM 构建，请使用[预编译 LLVM 包](prebuilt-llvm.md)并加上 `-DNEVERD_LLVM_PREBUILT=ON`。
+首次构建时，NeverD 会一并编译 LLVM 子模块，通常耗时 30–60 分钟，后续构建为增量构建。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 和 `debug` 三个预设。
 
 | 产物 | 说明 |
 |------|------|
@@ -194,7 +196,6 @@ cmake --build build --target check-neverd
 
 | CMake 选项 | 默认值 | 说明 |
 |------------|--------|------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | 使用预编译 LLVM 包，而不是构建 LLVM fork |
 | `NEVERD_BUILD_SHARED` | `ON` | 构建 `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | 内嵌 CPython 3.10+ 的插件支持 |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | 构建示例插件 |

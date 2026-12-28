@@ -2703,6 +2703,57 @@ private slots:
     QVERIFY(workspace.prepareClose());
   }
 
+  void scriptInspectionRejectsPathsAndNativeLocations() {
+    QTemporaryDir directory;
+    QString error;
+    const auto folder = directory.filePath("project");
+    auto project = ProjectStore::create(folder, "Evidence", error);
+    QVERIFY2(project, qPrintable(error));
+    AnalysisObject object{QUuid::createUuid().toString(QUuid::WithoutBraces),
+                          "sample", "fixture", QString(64, 'a')};
+    project->Objects.append(object);
+    QVERIFY(ProjectStore::save(*project, error));
+    HarnessController controller(directory.filePath("home"));
+    QVERIFY2(controller.initialize(error), qPrintable(error));
+    QVERIFY(controller.openProject(folder));
+    QSignalSpy errors(&controller, &HarnessController::operationError);
+    QSignalSpy changes(&controller, &HarnessController::evidenceChanged);
+    for (const auto &kind :
+         {QStringLiteral("script-list"), QStringLiteral("script-read")}) {
+      for (const auto *query :
+           {"[]", R"({"path":"fixture"})", R"({"component":"0"})",
+            R"({"component":-1})", R"({"offset":1.5})",
+            R"({"offset":2147483648})", R"({"view":"native"})",
+            R"({"part":"unknown"})", R"({"function":false})"}) {
+        controller.inspectObject(object.Id, QString::fromLatin1(query), kind);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.takeFirst().first().toString(),
+                 "Invalid script inspection parameters.");
+        QVERIFY(!controller.evidenceBusy());
+        QVERIFY(changes.isEmpty());
+      }
+    }
+    // A saved script inspection must not offer a native action even when
+    // the old record has plausible workbench coordinates.
+    auto record = EvidenceStore::descriptor(
+        *project, object, QUuid::createUuid().toString(QUuid::WithoutBraces),
+        "read_script_code", {{"view", "source"}}, {});
+    record["revision"] = "7";
+    record["address"] = "0x4000";
+    record["analysisProject"] = "other";
+    record["location"] = QJsonObject{{"revision", "7"},
+                                     {"view", "disasm"},
+                                     {"state", QString(64, 'd')},
+                                     {"rva", "0x1000"}};
+    QVERIFY(EvidenceStore::save(*project, record, "historical text", error));
+    QVERIFY(controller.openEvidence(record["id"].toString()));
+    const auto saved = controller.evidence();
+    QCOMPARE(saved["representation"].toString(), "script-read");
+    QCOMPARE(saved["text"].toString(), "historical text");
+    QVERIFY(!saved["hasWorkbenchLocation"].toBool());
+    QVERIFY(saved["address"].toString().isEmpty());
+  }
+
   void evidenceAndPlanSurviveRestartAndRejectWrongObject() {
     QTemporaryDir directory;
     QString error;

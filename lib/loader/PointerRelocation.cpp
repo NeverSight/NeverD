@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -348,6 +349,11 @@ unsigned neverd::recordDataInCode(BinaryImage &Img,
 unsigned neverd::recordDataInCode(BinaryImage &Img,
                                   llvm::ArrayRef<va_t> Objects,
                                   llvm::ArrayRef<DataInCodePool> Pools) {
+  // Most images keep no object among their code, and need no index of it.
+  if (Pools.empty() && llvm::none_of(Objects, [&](va_t Addr) {
+        return Img.isCodeAddress(Addr);
+      }))
+    return 0;
   const CodeMetadata Code(Img);
   unsigned Recorded = 0;
   for (const va_t Addr : Objects)
@@ -366,7 +372,8 @@ neverd::recordDataPointerTargets(BinaryImage &Img,
   const uint32_t PointerSize = Img.getPointerSize();
   if (PointerSize == 0 || Img.CodePtrRelocSlots.empty())
     return 0;
-  const CodeMetadata Code(Img);
+  // Built for the first target that lies in data: most images have none.
+  std::optional<CodeMetadata> Code;
   std::vector<Effect> Effects;
   for (va_t Slot : Img.CodePtrRelocSlots) {
     const uint8_t *Bytes = Img.readVA(Slot, PointerSize);
@@ -374,7 +381,11 @@ neverd::recordDataPointerTargets(BinaryImage &Img,
       continue;
     const va_t Target = static_cast<va_t>(
         readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch)));
-    if (Code.claims(Target) || !InData(Target))
+    if (!InData(Target))
+      continue;
+    if (!Code)
+      Code.emplace(Img);
+    if (Code->claims(Target))
       continue;
     // The relocation as it would have been recorded had the target's section
     // kept data only.  The slot stays the data it was recorded as, though

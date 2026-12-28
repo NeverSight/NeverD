@@ -55,6 +55,10 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
   // passes floating ones in integer registers.
   Model.FormatArguments =
       Image.Format == BinaryFormat::ELF && Image.Bits == Bitness::Bits64;
+  // On those too a function that reads all eight floating argument registers
+  // is shown with an open list: most only save what their callers keep there
+  // and take no eight arguments.
+  Model.ListsUseFloatRegisters = true;
   // AAPCS64 passes the arguments past its eight integer and eight floating
   // registers in words of eight bytes from where the call leaves the stack
   // pointer, and Windows passes a function's named arguments so too. Apple's

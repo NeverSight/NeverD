@@ -2212,6 +2212,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: desktop-gui-workflow -->
 ## اختبار واجهة سطح المكتب على Windows وLinux وmacOS
 
+يتحقق `NeverDGuiBytecode` من الإسقاط والمواضع، ويختبر `NeverDWorkerScriptSession` و`NeverDWorkerWebDocument` القراءة. يستخدم `documentChatPreviewsAndRevealsTheSelectedLine` ضمن `NeverDGuiNativeUi` ردودًا محلية تجريبية للنقر على الدليل وزر الانتقال في الصيغ الست. يتحقق `NeverDHarness.Handoff` من رفض الانتقال بعد استبدال الملف.
+
 شغّل `gh workflow run gui.yml --ref BRANCH` مع تحديد الفرع المراد مراجعته. اترك الخيارين
 معطّلين لتشغيل مجموعة اختبارات سطح المكتب كاملة باستخدام حزمة التطوير التجريبية. تُختبر حركات
 الفأرة في نظام النوافذ قبل تشغيل CTest خارج الشاشة، لأن مربع حوار يفتحه اختبار في الخلفية قد

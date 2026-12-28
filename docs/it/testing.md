@@ -2282,6 +2282,8 @@ L’analisi del tipo restituito segue le copie degli indirizzi di importazione e
 <!-- i18n-section: desktop-gui-workflow -->
 ## Verifica del desktop su Windows, Linux e macOS
 
+`NeverDGuiBytecode` verifica il trascinamento e le posizioni, `NeverDWorkerScriptSession` e `NeverDWorkerWebDocument` i lettori. In `NeverDGuiNativeUi`, `documentChatPreviewsAndRevealsTheSelectedLine` usa un modello simulato in locale per fare clic sulle citazioni e sul pulsante di apertura per i sei formati. `NeverDHarness.Handoff` controlla il rifiuto dopo la sostituzione del file.
+
 Eseguire `gh workflow run gui.yml --ref BRANCH` indicando il ramo da verificare. Lasciare
 entrambe le opzioni disattivate per eseguire tutti i test desktop con l’SDK di prova. I gesti
 nativi vengono verificati prima di CTest in modalità fuori schermo: una finestra di dialogo

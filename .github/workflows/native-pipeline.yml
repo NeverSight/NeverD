@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Initialize the pinned decoder
-        run: git submodule update --init --depth 1 third_party/capstone
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14'
@@ -82,7 +82,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DCMAKE_C_COMPILER_LAUNCHER="$COMPILER_LAUNCHER" -DCMAKE_CXX_COMPILER_LAUNCHER="$COMPILER_LAUNCHER" \
-            -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_WORKER=ON \
+            -DNEVERD_BUILD_WORKER=ON \
             -DNEVERD_TEST_EXPECT_MIMALLOC=ON -DNEVERD_ENABLE_PYTHON_PLUGINS=ON \
             -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF \
             -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF
