@@ -758,16 +758,20 @@ TEST(HighControlFlowSemantics, ExplicitRetryFallsThroughOnlyAfterItsCopies) {
 
 TEST(HighControlFlowSemantics,
      BooleanExitTransfersUseTheBitOnlyOnTheirOwnEdge) {
-  auto Arm = [](va_t At, unsigned Value, bool Mask) {
-    auto Copy = assign(At, 1, Value);
-    Copy.IsPhiCopy = true;
-    auto Read = local(1);
-    if (Mask)
-      Read =
-          HighExpr::makeBinop(NdOp::INT_AND, Read, HighExpr::makeConst(1, 8));
-    return std::vector<HighStmt>{Copy, result(At + 4, Read)};
-  };
-  for (bool Ordinary : {false, true}) {
+  auto Check = [](bool Distinct, bool Ordinary) {
+    auto Arm = [Distinct](va_t At, unsigned Value, bool Mask) {
+      auto Copy = assign(At, 1, Value);
+      Copy.IsPhiCopy = true;
+      auto Read = local(1);
+      if (Mask)
+        Read =
+            HighExpr::makeBinop(NdOp::INT_AND, Read, HighExpr::makeConst(1, 8));
+      // A shared source location is not a second branch target.
+      auto Exit = result(Distinct ? At + 4 : 0, Read);
+      if (!Distinct)
+        Exit.NonEntryInstruction = At;
+      return std::vector<HighStmt>{Copy, Exit};
+    };
     HighFunc F;
     F.Body = {conditional(0x1000, 0x1100)};
     auto Zero = Arm(0x1004, 0, false);
@@ -782,16 +786,26 @@ TEST(HighControlFlowSemantics,
     ASSERT_TRUE(recoverHighSourceRegions(F));
     EXPECT_TRUE(gotoTargets(F.Body).empty());
     unsigned Copies = 0, Literals = 0;
+    std::set<va_t> Returns;
     walkStmts(F.Body, [&](const HighStmt &S) {
       Copies += S.Kind == StmtKind::Assign;
-      Literals += S.Kind == StmtKind::Return && S.RetVal &&
-                  S.RetVal->Kind == ExprKind::Const;
+      if (S.Kind == StmtKind::Return) {
+        Returns.insert(S.sourceAddress());
+        Literals += S.RetVal && S.RetVal->Kind == ExprKind::Const;
+      }
     });
-    EXPECT_EQ(Copies, Ordinary ? 2u : 0u);
-    EXPECT_EQ(Literals, Ordinary ? 0u : 2u);
+    // Do not lose a separate instruction just to remove a temporary.
+    const bool Keep = Distinct || Ordinary;
+    EXPECT_EQ(Copies, Keep ? 2u : 0u);
+    EXPECT_EQ(Literals, Keep ? 0u : 2u);
+    EXPECT_EQ(Returns, Distinct ? (std::set<va_t>{0x1008, 0x1104})
+                                : (std::set<va_t>{0x1004, 0x1100}));
     for (auto I : {0u, 1u, 256u})
       EXPECT_EQ(execute(F, I, true), execute(Before, I, true));
-  }
+  };
+  for (bool Distinct : {false, true})
+    for (bool Ordinary : {false, true})
+      Check(Distinct, Ordinary);
 }
 
 HighFunc nestedLoopGuards(bool WithPrefix) {

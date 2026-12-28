@@ -34591,6 +34591,22 @@ TEST(HighCPointerAddresses, NestedIfFlattensImpliedGuardThroughNestedIf) {
   EXPECT_EQ(PtrIfCount, 1u) << Source;
 }
 
+void expectPointerRetest(HighFunc &Func, const char *Effect) {
+  Func.Params = {{"arg0", NdType::makeInt(8)}, {"arg1", NdType::makeInt(8)}};
+  invertSkipGotos(Func);
+  // The effect separates the first check from the other two. The
+  // renderer can join those two, but not discard the pointer retest.
+  unsigned Checks = 0;
+  walkStmts(Func.Body,
+            [&](const HighStmt &S) { Checks += S.Kind == StmtKind::If; });
+  EXPECT_EQ(Checks, 3u);
+  const std::string Source = emitFunctions({Func});
+  const auto Outer = Source.find("if (arg0)");
+  const auto Change = Source.find(Effect, Outer);
+  const auto Again = Source.find("if (arg1 == 1 && arg0)", Change);
+  EXPECT_NE(Source.find("dtor(arg0);", Again), std::string::npos) << Source;
+}
+
 TEST(HighCPointerAddresses, NestedIfKeepsImpliedGuardAfterPointerAssign) {
   HighFunc Func;
   Func.Name = "keep_after_assign";
@@ -34622,16 +34638,7 @@ TEST(HighCPointerAddresses, NestedIfKeepsImpliedGuardAfterPointerAssign) {
   Guard.Cond = NeZero(Ptr());
   Guard.Body = {Clear, Last};
   Func.Body = {Guard};
-  invertSkipGotos(Func);
-  const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("dtor("), std::string::npos) << Source;
-  const auto BodyAt = Source.find("void keep_after_assign");
-  ASSERT_NE(BodyAt, std::string::npos) << Source;
-  size_t IfCount = 0;
-  for (size_t Pos = BodyAt;
-       (Pos = Source.find("if (", Pos)) != std::string::npos; Pos += 4)
-    ++IfCount;
-  EXPECT_EQ(IfCount, 3u) << Source;
+  expectPointerRetest(Func, "arg0 = 0;");
 }
 
 TEST(HighCPointerAddresses, NestedIfKeepsImpliedGuardAfterPointerCall) {
@@ -34664,17 +34671,7 @@ TEST(HighCPointerAddresses, NestedIfKeepsImpliedGuardAfterPointerCall) {
   Guard.Cond = NeZero(Ptr());
   Guard.Body = {Free, Last};
   Func.Body = {Guard};
-  invertSkipGotos(Func);
-  const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("release("), std::string::npos) << Source;
-  EXPECT_NE(Source.find("dtor("), std::string::npos) << Source;
-  const auto BodyAt = Source.find("void keep_after_call");
-  ASSERT_NE(BodyAt, std::string::npos) << Source;
-  size_t IfCount = 0;
-  for (size_t Pos = BodyAt;
-       (Pos = Source.find("if (", Pos)) != std::string::npos; Pos += 4)
-    ++IfCount;
-  EXPECT_EQ(IfCount, 3u) << Source;
+  expectPointerRetest(Func, "release(arg0);");
 }
 
 TEST(HighCPointerAddresses, NestedIfFlattensImpliedFalseElseInNestedIfElse) {
