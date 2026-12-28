@@ -15505,7 +15505,10 @@ lowering completes, used to cost its whole shard every pass: 204 of 249 shard
 optimizations of a Go 1.26.5 image ran none, and `runtime.f64equal`, whose
 `SETNP CL` leaves RCX's upper bits undefined before a mask discards them,
 trapped on every call. A module whose every definition blocks keeps the
-promotion alone. Optimization now folds operands of those shards to
+promotion alone. A function whose only exception data is the stack cookie
+`__GSHandlerCheck` tests has nothing to lower in a source view, which optimizes
+it like any other; a rewritten image still blocks it. Optimization now folds
+operands of those shards to
 constants, so LLVM C spells a constant `__builtin_bit_cast` source with its
 own type (`bitCastSourceStr`): a literal `0` is an int, whose size Clang
 compares with the destination's, and undef and poison print as `0` too. Missing machine state none of whose

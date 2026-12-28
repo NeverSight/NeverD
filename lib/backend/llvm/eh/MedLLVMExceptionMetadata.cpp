@@ -50,7 +50,14 @@ void MedLLVMEmitter::emitExceptionMetadata(const MedFunc &Func,
   // Missing. Eligible emitters overwrite this with Complete after they finish.
   exception_rewrite::LoweringState Lowering =
       exception_rewrite::LoweringState::NotRequired;
-  if (EH.hasLanguageTable()) {
+  // __GSHandlerCheck handles nothing. It tests the stack cookie while an
+  // exception passes the function by, which the compiler of a C view adds
+  // again by itself.
+  const bool OnlyTestsCookie =
+      AnalysisRecoveryForSource &&
+      EH.Personality == ExceptionPersonality::GSHandlerCheck && !EH.SEH &&
+      !EH.Cxx;
+  if (EH.hasLanguageTable() && !OnlyTestsCookie) {
     const WindowsEHNativeSourceClassification IR =
         classifyWindowsEHNativeSource(EH, TargetArch, TargetFormat,
                                       WindowsEHNativeCapability::IRLowering);
