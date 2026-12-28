@@ -30963,22 +30963,21 @@ TEST(HighCPointerAddresses, ThenGotoJoinFoldsCallDiamond) {
   structureIfElse(Func, 8);
   const std::string Source = emitFunctions({Func});
   EXPECT_EQ(Source.find("goto "), std::string::npos) << Source;
-  EXPECT_NE(Source.find("else"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("0x58A"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("0x588"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("0x589"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("Format("), std::string::npos) << Source;
-  EXPECT_NE(Source.find("adjustment("), std::string::npos) << Source;
-  const size_t NoneAt = Source.find("0x588");
-  const size_t KillAt = Source.find("0x589");
-  const size_t MasterAt = Source.find("0x58A");
-  ASSERT_NE(NoneAt, std::string::npos);
-  ASSERT_NE(KillAt, std::string::npos);
-  ASSERT_NE(MasterAt, std::string::npos);
-  EXPECT_LT(KillAt, MasterAt) << Source;
-  const size_t ElseMaster = Source.find("else", KillAt);
-  EXPECT_NE(ElseMaster, std::string::npos) << Source;
-  EXPECT_LT(ElseMaster, MasterAt) << Source;
+  // The old nested form put the two count cases before Master. In the
+  // flat chain the inverted comparison selects Master first, and only
+  // the other arm tests the count. All four calls share one adjustment.
+  const size_t From = test::cDefinitionAt(Source, "label_diamond");
+  ASSERT_NE(From, std::string::npos);
+  size_t At = From;
+  for (const char *Part :
+       {"if (arg2 == 0)", "Format(arg3);", "} else if (!(", "GetCommon(0x58A);",
+        "} else if (arg1 == 0)", "GetCommon(0x588);", "} else {",
+        "GetCommon(0x589);", "}\n    adjustment();"}) {
+    At = Source.find(Part, At);
+    ASSERT_NE(At, std::string::npos) << Part << "\n" << Source;
+  }
+  EXPECT_EQ(Source.find("adjustment();", From), Source.rfind("adjustment();"))
+      << Source;
 }
 
 TEST(HighCPointerAddresses, ThenGotoJoinDoesNotSwallowSiblingSkip) {
