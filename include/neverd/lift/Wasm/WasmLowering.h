@@ -8,8 +8,9 @@
 /// backends read, on AArch64 as the carrier machine, as external bytecode is
 /// lowered (BytecodeRecovery). The function's signature is an explicit source
 /// ABI of AAPCS64: integers in x0-x7 and floats in v0-v7 in order, the rest
-/// on the stack, one result in x0 or v0. Its locals and the values of its
-/// operand stack live in frame slots below the entry stack pointer, a slot
+/// on the stack, one result in x0 or v0. Each v128 parameter uses four
+/// i32 words in little-endian order in this internal ABI. Locals and operand
+/// stack values live in frame slots below the entry stack pointer, a slot
 /// for each local and for each stack height and type, so MedIR makes them
 /// variables. Linear memory is memory 0 at address 0: a WebAssembly address
 /// is the pointer the source wrote, and the image maps the data segments
@@ -98,7 +99,7 @@ struct WasmLayout {
 };
 
 /// The source ABI of a function of type \p Type on the carrier, or an error
-/// for a type it cannot carry (several results, a SIMD or reference value).
+/// for a type it cannot carry (several results, a SIMD result or a reference).
 llvm::Expected<SourceFunctionTypeHint>
 carrierSignature(const FunctionType &Type);
 

@@ -9,7 +9,7 @@
 /// before it, and for each block, loop and if the instructions that end it.
 /// Validation follows the specification's algorithm, so the types of every
 /// operand are known. An instruction of a proposal this reader does not read
-/// (SIMD, threads, exceptions, tail calls, garbage collection) fails clearly.
+/// fails explicitly. The supported instruction set is in WasmOpcodes.def.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_WASM_WASMCODE_H
@@ -56,8 +56,17 @@ struct Instruction {
   uint32_t Index = 0;
   /// call_indirect's table.
   uint32_t Table = 0;
+  /// The SIMD element being loaded, stored or extracted.
+  uint8_t Lane = 0;
+  /// Memory operation width independent of the alignment hint.
+  uint8_t AccessBytes = 0;
   /// A constant's bits (floats' as stored), or a memory access's offset.
   uint64_t Constant = 0;
+  /// Bits 64 through 127 of v128.const or i8x16.shuffle, little-endian.
+  uint64_t ConstantHigh = 0;
+  uint32_t vectorWord(unsigned N) const {
+    return uint32_t((N < 2 ? Constant : ConstantHigh) >> (32 * (N % 2)));
+  }
   /// A memory access's alignment, as a power of two.
   uint32_t Align = 0;
   /// For block, loop and if: their types, and the instruction indices of

@@ -310,6 +310,23 @@ TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
   ASSERT_TRUE(Ops && Ops->size() == 8);
   EXPECT_EQ((*Ops)[3].getAsObject()->getString("argument"), "0 1 1");
 
+  // Keep both halves of the constant and the validated lane in the document.
+  Module = header() + section(1, vec({{FuncType, 0, 1, I32}})) +
+           section(3, vec({Bytes{0}})) +
+           section(10, vec({body({}, {0xfd, 0x0c, 0,    1,    2,  3,  4,  5,
+                                      6,    7,    8,    9,    10, 11, 12, 13,
+                                      14,   15,   0xfd, 0x1b, 3,  End})}));
+  const auto Vector = Read();
+  const auto *VectorFunctions = Vector.getArray("functions");
+  ASSERT_TRUE(VectorFunctions && VectorFunctions->size() == 1);
+  const auto *VectorOps =
+      VectorFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(VectorOps && VectorOps->size() == 3);
+  EXPECT_EQ(VectorOps->front().getAsObject()->getString("argument"),
+            "0x0f0e0d0c0b0a09080706050403020100");
+  EXPECT_EQ((*VectorOps)[1].getAsObject()->getInteger("operand"), 3);
+  EXPECT_EQ((*VectorOps)[1].getAsObject()->getInteger("pc"), 18);
+
   // These two exports would have the same C identifier. Only the document
   // carries their original names; the third, unnamed function keeps its label.
   const auto Zero = body({}, {0x41, 0, End});

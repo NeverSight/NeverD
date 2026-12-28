@@ -33,7 +33,8 @@ constexpr Opcode kBlock = 0x02, kLoop = 0x03, kIf = 0x04, kElse = 0x05,
                  kEnd = 0x0B;
 
 constexpr ValueType I32 = ValueType::I32, I64 = ValueType::I64,
-                    F32 = ValueType::F32, F64 = ValueType::F64;
+                    F32 = ValueType::F32, F64 = ValueType::F64,
+                    V128 = ValueType::V128;
 
 /// The operand stack holds types; an unknown one stands for any type, as the
 /// stack of unreachable code does.
@@ -282,13 +283,14 @@ llvm::Error Validator::memoryAccess(const Signature &S) {
                   std::to_string(I.Align) + ", more than its " +
                   std::to_string(S.Bytes) + " bytes");
   const ValueType Address = Is64 ? I64 : I32;
-  if (S.Store)
+  for (unsigned N = 0; N < S.Operands; ++N)
     if (auto V = pop(S.Operand); !V)
       return V.takeError();
   if (auto V = pop(Address); !V)
     return V.takeError();
   if (S.Load)
     push(S.Operand);
+  I.AccessBytes = uint8_t(S.Bytes);
   I.Operand = S.Operand;
   return llvm::Error::success();
 }
@@ -516,8 +518,6 @@ llvm::Error Validator::instruction(Opcode C) {
     Operand Result = *First ? *First : *Second;
     if (C == 0x1B && Result && isReference(*Result))
       return R.fail("select without a type chooses references");
-    if (C == 0x1B && Result && *Result == ValueType::V128)
-      return R.fail("select chooses a SIMD value");
     push(Result);
     I.Operand = Result ? *Result : I32;
     return llvm::Error::success();
@@ -608,6 +608,74 @@ llvm::Error Validator::instruction(Opcode C) {
       I.Constant |= uint64_t((*Bits)[N]) << (8 * N);
     I.Operand = Size == 4 ? F32 : F64;
     push(I.Operand);
+    return llvm::Error::success();
+  }
+  case 0xFD52:   // v128.bitselect
+  case 0xFDAB:   // i32x4.shl
+  case 0xFDAC:   // i32x4.shr_s
+  case 0xFDAD: { // i32x4.shr_u
+    if (auto V = pop(C == 0xFD52 ? V128 : I32); !V)
+      return V.takeError();
+    if (C == 0xFD52)
+      if (auto V = pop(V128); !V)
+        return V.takeError();
+    if (auto V = pop(V128); !V)
+      return V.takeError();
+    I.Operand = V128;
+    push(V128);
+    return llvm::Error::success();
+  }
+  case 0xFD1B:   // i32x4.extract_lane
+  case 0xFD1C:   // i32x4.replace_lane
+  case 0xFD1F:   // f32x4.extract_lane
+  case 0xFD20:   // f32x4.replace_lane
+  case 0xFD56:   // v128.load32_lane
+  case 0xFD5A:   // v128.store32_lane
+  case 0xFD5B: { // v128.store64_lane
+    const unsigned Width = C == 0xFD5B ? 8 : 4;
+    if (C >= 0xFD56) {
+      const bool Load = C == 0xFD56;
+      if (auto E = memoryAccess(Signature{1, V128, {}, Width, Load, !Load}))
+        return E;
+    } else {
+      const bool Replace = C == 0xFD1C || C == 0xFD20;
+      const ValueType Scalar = C < 0xFD1F ? I32 : F32;
+      if (Replace)
+        if (auto V = pop(Scalar); !V)
+          return V.takeError();
+      if (auto V = pop(V128); !V)
+        return V.takeError();
+      I.Operand = Replace ? V128 : Scalar;
+      push(I.Operand);
+    }
+    auto Lane = R.byte("a SIMD lane index");
+    if (!Lane)
+      return Lane.takeError();
+    if (*Lane >= 16 / Width)
+      return R.fail(opcodeName(C) + " needs a lane index below " +
+                    llvm::Twine(16 / Width));
+    I.Lane = *Lane;
+    return llvm::Error::success();
+  }
+  case 0xFD0C:   // v128.const
+  case 0xFD0D: { // i8x16.shuffle
+    auto Bits = R.take(16, C == 0xFD0C ? "a v128 constant" : "a shuffle mask");
+    if (!Bits)
+      return Bits.takeError();
+    if (C == 0xFD0D) {
+      for (uint8_t Byte : *Bits)
+        if (Byte >= 32)
+          return R.fail("i8x16.shuffle needs indices below 32");
+      for (unsigned K = 0; K != 2; ++K)
+        if (auto V = pop(V128); !V)
+          return V.takeError();
+    }
+    for (unsigned N = 0; N < 8; ++N) {
+      I.Constant |= uint64_t((*Bits)[N]) << (8 * N);
+      I.ConstantHigh |= uint64_t((*Bits)[N + 8]) << (8 * N);
+    }
+    I.Operand = V128;
+    push(V128);
     return llvm::Error::success();
   }
   case 0xFC08:   // memory.init
