@@ -569,6 +569,19 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // classification, provider output or errors to the answer transcript.
     if (!ReadingDraft && !audit(response))
       return;
+    // A validation failure has already been settled and recorded. Re-enter
+    // normal admission with the other spelling before consuming the first
+    // answer or advancing a summary. Never restart a one-shot assessment.
+    if (!turn.AlternateChatField.isEmpty() &&
+        Profile.ChatTokenTrial.isEmpty() && !Budget->LimitReached &&
+        !PrepareOnly && !ReadingDraft && !CitingRead && !reviewingReads() &&
+        !checkingRead() && Calculation == CalculationPhase::Off &&
+        (Usage.Compacting ? SummaryRetries : TransientRetries) <
+            transientRetryLimit()) {
+      Profile.ChatTokenTrial = turn.AlternateChatField;
+      scheduleRetry(turn);
+      return;
+    }
     if (Usage.Compacting) {
       acceptCompaction(turn);
       return;

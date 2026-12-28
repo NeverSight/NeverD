@@ -757,9 +757,22 @@ void HarnessController::testConnection(const QVariantMap &settings,
   }
   profile->OutputTokens = std::min(profile->OutputTokens,
                                    model_limits::kConnectionTestOutputTokens);
+  // An unsaved key must not read or change the saved account's preference.
+  profile->ShareChatTokenField = key.isEmpty() && !clearKey;
   TestClient = new ModelClient(this);
+  const auto probe = [this, secret](const ModelProfile &candidate) {
+    TestClient->start(candidate, secret, "Reply briefly.",
+                      {ProviderCodec::message("user", "Reply with OK.")}, {});
+  };
   connect(
-      TestClient, &ModelClient::finished, this, [this](const ModelTurn &turn) {
+      TestClient, &ModelClient::finished, this,
+      [this, candidate = *profile, probe](const ModelTurn &turn) mutable {
+        if (!turn.AlternateChatField.isEmpty() &&
+            candidate.ChatTokenTrial.isEmpty()) {
+          candidate.ChatTokenTrial = turn.AlternateChatField;
+          probe(candidate);
+          return;
+        }
         ConnectionStatus = turn.Error.isEmpty()
                                ? tr("Connected · %1").arg(turn.Text.left(120))
                                : turn.Error;
@@ -769,8 +782,7 @@ void HarnessController::testConnection(const QVariantMap &settings,
       });
   ConnectionStatus = tr("Contacting the model.");
   emit connectionChanged();
-  TestClient->start(*profile, secret, "Reply briefly.",
-                    {ProviderCodec::message("user", "Reply with OK.")}, {});
+  probe(*profile);
 }
 void HarnessController::cancelConnectionTest() {
   if (TestClient)

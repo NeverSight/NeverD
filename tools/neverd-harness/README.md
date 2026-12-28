@@ -2302,10 +2302,11 @@ grant; revocation does not undo work that has already started. See the
    **Use model defaults** to restore both. **Test connection** sends a short
    model request without project data. Save to use the settings for new tasks.
    For DeepSeek use **OpenAI Chat Completions** and leave **Chat output field**
-   on **Automatic**. This sends `max_tokens` to `api.deepseek.com` and for
-   `deepseek-…` or `deepseek/deepseek-…` model IDs, and `max_completion_tokens`
-   otherwise. The old OpenAI default migrates to automatic on DeepSeek's
-   official endpoint. An explicit field on a custom gateway is preserved.
+   on **Automatic**. This normally sends `max_tokens` to `api.deepseek.com`
+   and for `deepseek-…` or `deepseek/deepseek-…` model IDs, unless the catalog
+   advertises a different field. The old OpenAI default migrates to automatic
+   on DeepSeek's official endpoint. Explicit preferences on a custom gateway
+   are preserved.
    Optional: add [your own instructions](#additional-system-instructions)
    under **Workspace settings → System prompt**.
 4. Enter a project-wide or object-specific request and press **Enter**.
@@ -3117,9 +3118,23 @@ Supported protocols are **OpenAI Responses**, **Anthropic Messages** and
 **OpenAI-compatible Chat Completions**. API roots ending in `/v1` and complete
 endpoint paths are accepted; other roots get `/v1/<protocol path>` appended.
 For providers with a different root convention, enter the complete endpoint.
-Chat's output field defaults to **Automatic**. You can select
-`max_completion_tokens` or `max_tokens` for compatible gateways. The
-Anthropic version header is configurable. No automatic model substitution,
+Chat's output field defaults to **Automatic**. A model catalog advertising
+only one of the two names in `supported_parameters` takes precedence over
+defaults. Otherwise the DeepSeek routes above and the native Together, Z.ai,
+BigModel, NVIDIA and Chutes endpoints use `max_tokens`; other routes use
+`max_completion_tokens`. You can select either field for a custom gateway.
+NeverD sends only one, with the same output budget.
+
+If a Chat endpoint explicitly rejects the name before generation (HTTP 400
+or 422), the connection test and ordinary chat or analysis runs can try the
+other name once. The retry is subject to the run's limits and is accounted
+for separately. A successful correction is reused by the same runtime for
+that endpoint, credential, model and field preference. Testing an unsaved
+key is isolated. The correction does not edit saved settings.
+Authentication, quota, context and invalid-value errors do not
+trigger this switch. Responses and Messages keep their own fields.
+
+The Anthropic version header is configurable. No automatic model substitution,
 HTTP redirect with credentials, or tool-effect retry is performed.
 A saved API key belongs to the server it was saved for: when the URL names a
 different server (scheme, host or port), saving or testing asks for that
@@ -5465,11 +5480,11 @@ always uses the production CLI.
   test only; it does not change the product's backup format.
 
 `ChatReplay.py` starts the built CLI and a loopback fixture with Python 3.10+
-(standard library only). CTest schedules the 418 replay scenarios in three
-independent suites: `NeverDHarness.ChatReplayWorkspace` (148),
+(standard library only). CTest schedules the 438 replay scenarios in three
+independent suites: `NeverDHarness.ChatReplayWorkspace` (168),
 `NeverDHarness.ChatReplayEnvelopes` (102) and
 `NeverDHarness.ChatReplayPreflight` (168). Each keeps the 360-second timeout.
-Use `--suite replay` to run all 418 in one process.
+Use `--suite replay` to run all 438 in one process.
 `NeverDHarness.ChatContinuity` covers 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
