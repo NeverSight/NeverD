@@ -174,6 +174,16 @@ public:
                  {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
   }
 
+  Json sampleFunctions(const Json &Payload,
+                       const std::optional<std::string> &Revision) override {
+    if (Private)
+      return Private->sampleFunctions(Payload, Revision);
+    return call({{"op", "functions"},
+                 {"payload", Payload},
+                 {"sample", true},
+                 {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
+  }
+
   Json decompileText(const Json &Payload,
                      const std::optional<std::string> &Revision) override {
     if (Private)
@@ -257,6 +267,8 @@ class Host {
         Revision = Request.at("revision").get<std::string>();
       if (Op == "decompile" && Request.value("text", false))
         return Engine->decompileText(Payload, Revision);
+      if (Op == "functions" && Request.value("sample", false))
+        return Engine->sampleFunctions(Payload, Revision);
       return Engine->query(Op, Payload, Revision);
     } catch (const std::exception &Error) {
       return {{"failure", Error.what()}};

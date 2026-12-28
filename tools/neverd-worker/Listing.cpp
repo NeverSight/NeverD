@@ -774,6 +774,7 @@ struct Listing::Impl {
   std::unordered_map<std::string, EncodingInfo> stringEncodings;
   /// Whether the engine's function detector has run for this image.
   bool discovered = false;
+  bool discoveryFailed = false;
   bool allowSteppedDiscovery = false;
   bool discoveryListingPending = false;
   OperandDialect dialect = OperandDialect::Generic;
@@ -1052,6 +1053,7 @@ struct Listing::Impl {
       return;
     discovered = true;
     if (discoverFunctions && discoverFunctions(session) < 0) {
+      discoveryFailed = true;
       indexState = IndexState::Unavailable;
       indexError = takeString(neverd_last_error(session));
     }
@@ -6292,7 +6294,19 @@ void Listing::setSteppedDiscovery(bool enabled) {
   impl_->allowSteppedDiscovery = enabled;
 }
 
-void Listing::discoverFunctions() { impl_->discover(); }
+void Listing::discoverFunctions() {
+  impl_->discover();
+  // A separate failure while indexing references must not hide a valid list.
+  if (impl_->discoveryFailed)
+    throw Error("analysis_failed", impl_->indexError);
+}
+
+const char *Listing::functionInventory() const {
+  if (impl_->discoveryFailed)
+    return "failed";
+  return impl_->discoverFunctions && impl_->discovered ? "discovered"
+                                                       : "initial";
+}
 
 bool Listing::hasIdleWork() const {
   return (impl_->discoverFunctions && !impl_->discovered) ||
@@ -6316,6 +6330,7 @@ bool Listing::idleStep() {
         return false;
       impl_->discovered = true;
       if (status < 0) {
+        impl_->discoveryFailed = true;
         impl_->indexState = Impl::IndexState::Unavailable;
         impl_->indexError = takeString(neverd_last_error(impl_->session));
         return true;

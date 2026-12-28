@@ -121,8 +121,14 @@ continue until `eof`. `read_bytes` takes a mapped virtual address.
 fields in section records describe the on-disk range.
 
 `inspect_binary_overview` combines image metadata, section samples, the
-function count and a sample of functions and imports. `list_functions` can
-filter by size and category and sort by address, name or size.
+currently known function count and a sample of functions and imports.
+In a native file session the overview samples the current inventory, even
+when a peer requests discovery. Its count and rows come from the same read.
+The overview metadata and `project_metadata` include `function_inventory`.
+`initial` means the loader inventory, `discovered` means discovery succeeded
+and `failed` records a discovery error. Use `list_functions` to run discovery
+before filtering or sorting by address, name, size or category.
+
 `read_disassembly` can filter its instruction window by mnemonic and operand
 text, keeping the window's continuation address.
 

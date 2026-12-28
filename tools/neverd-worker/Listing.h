@@ -259,6 +259,7 @@ public:
   void setSteppedDiscovery(bool enabled);
   /// Synchronous, once per inventory. Does not build the reference index.
   void discoverFunctions();
+  const char *functionInventory() const;
   bool hasIdleWork() const;
   /// Advance discovery/reference indexing. False while an owned discovery
   /// snapshot is computing, so the executor can wait for interactive reads.

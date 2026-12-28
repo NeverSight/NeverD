@@ -106,6 +106,7 @@ public:
   void noteFollowingRead() { ++followingReads_; }
   /// Settle the function inventory without scheduling the reference index.
   void discoverFunctions();
+  const char *functionInventory() const;
   /// Background work (the reference index) runs between requests.
   bool hasIdleWork() const;
   bool idleStep();

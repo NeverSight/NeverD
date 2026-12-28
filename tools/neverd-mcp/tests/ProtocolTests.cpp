@@ -582,6 +582,24 @@ MCP_TEST(CgroupHeadroomIncludesMountRootAndParentPressure) {
 }
 #endif
 
+MCP_TEST(OverviewUsesSampleCountWhenAPeerDiscoversBetweenReads) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  auto First = Session.Response;
+  First["payload"] = {{"function_count", 1}, {"function_inventory", "initial"}};
+  auto Sample = Session.Response;
+  Sample["payload"]["total"] = 2;
+  Sample["payload"]["function_inventory"] = "discovered";
+  Session.Replies = {First, Session.Response, Sample, Session.Response};
+  auto Result =
+      transport::parseJson(text(call(Service, "inspect_binary_overview")));
+  require(Result.at("metadata").at("function_count") == 2 &&
+              Result.at("functions").at("total") == 2 &&
+              Result.at("metadata").at("function_inventory") == "discovered",
+          "one inventory for sample and count: " + Result.dump());
+}
+
 MCP_TEST(AnOverviewOfAFileWithoutAnImageIsItsMetadata) {
   FakeBackend Session;
   Server Service(Session);

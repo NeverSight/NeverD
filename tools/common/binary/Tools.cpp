@@ -108,8 +108,9 @@ std::vector<Tool> catalog() {
            "Read metadata for the explicitly opened NeverD input."),
       tool("inspect_binary_overview", "binary_overview",
            "Identify an object and discover its document readers. A native "
-           "image also has entry points, a section sample, function count "
-           "and top function/import rows.",
+           "image also has entry points, a section sample, currently known "
+           "function count and top function/import rows. Use list_functions "
+           "for discovery.",
            {{"limit", integer(1, DefaultOverviewRows)}}),
       tool("inspect_binary", "binary_layout",
            "Read the engine's headers, sections, segments, exports or "

@@ -155,8 +155,26 @@ def concurrent_reads(server, path):
         assert trace[-1].startswith("neverd-mcp: requests="), trace
 
 
+def inventory(server, path):
+    # A call followed by two returns. The only direct call is at ENTRY.
+    path.write_bytes(elf(bytes.fromhex("e801000000 c3 c3")))
+    with Client(server, path) as a, Client(server, path) as b:
+        a.start()
+        b.start()
+        assert a.engine() == b.engine()
+        first = a.call("inspect_binary_overview", limit=1)
+        assert first["metadata"]["function_inventory"] == "initial", first
+        assert first["metadata"]["function_count"] == first["functions"]["total"]
+        assert b.call("project_metadata")["function_inventory"] == "initial"
+        found = b.call("list_functions", limit=1)
+        later = a.call("inspect_binary_overview", limit=1)
+        assert later["metadata"]["function_inventory"] == "discovered", later
+        assert later["metadata"]["function_count"] == found["total"]
+
+
 def main(server):
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
+        inventory(server, Path(temp) / "inventory.elf")
         path = Path(temp) / "shared sample.elf"
         other = Path(temp) / "copy.elf"
         data = elf(bytes.fromhex("b807000000 c3"))
