@@ -683,12 +683,19 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
   // before the counter changes, so their old-counter reads need no snapshot.
   std::map<const llvm::BasicBlock *, const ScalarRegion *> ForLoops;
   // A direct or split edge can carry only identities after coalescing.
-  // Check each live transfer in its SSA group. The intervening blocks
-  // must contain nothing but PHIs and an unconditional branch.
+  // Check each live transfer in its SSA group. An unused state seed
+  // before an unconditional branch emits no work either.
   auto PassesThrough = [&](const auto &Arm) {
     return llvm::all_of(Arm, [&](const ScalarRegion &Step) {
-      if (Step.K == ScalarRegion::Kind::Block)
-        return llvm::isa<llvm::UncondBrInst>(*Step.Block->getFirstNonPHIIt());
+      if (Step.K == ScalarRegion::Kind::Block) {
+        const auto *Jump = Step.Block->getTerminator();
+        return llvm::isa<llvm::UncondBrInst>(Jump) &&
+               llvm::all_of(*Step.Block, [&](const llvm::Instruction &I) {
+                 return &I == Jump || llvm::isa<llvm::PHINode>(I) ||
+                        (llvm_source_unknown::isValue(&I) &&
+                         !instructionIsPrinted(I));
+               });
+      }
       if (Step.K != ScalarRegion::Kind::Edge)
         return false;
       return llvm::all_of(Step.Target->phis(), [&](const llvm::PHINode &Phi) {

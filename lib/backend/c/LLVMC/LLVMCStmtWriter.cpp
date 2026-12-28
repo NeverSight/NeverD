@@ -10424,10 +10424,18 @@ bool LLVMCWriter::phiPrintedAsJoinCallArg(const llvm::PHINode *Phi) {
   return false;
 }
 
+// A planner predicting edge work and the parallel-copy writer must agree:
+// even a PHI with SSA users may feed only a suppressed frame store.
+bool LLVMCWriter::phiNeedsEdgeValue(const llvm::PHINode *Phi) {
+  return !Analysis.Inlinable.count(Phi) &&
+         !Analysis.DeadFrameStores.count(Phi) &&
+         (!Phi->use_empty() || phiPrintedAsJoinCallArg(Phi));
+}
+
 bool LLVMCWriter::phiIncomingIsPrinted(const llvm::PHINode *Phi,
                                        llvm::Value *Incoming,
                                        bool ForceMaterialized) {
-  if (!Phi || !Incoming || Analysis.Inlinable.count(Phi))
+  if (!Phi || !Incoming || !phiNeedsEdgeValue(Phi))
     return false;
   if (DeferredUnknownFlags.count(Phi))
     return true;
@@ -10541,9 +10549,7 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
     const auto *Phi = llvm::dyn_cast<llvm::PHINode>(&Inst);
     if (!Phi)
       break;
-    if (Phi == Deferred ||
-        (Phi->use_empty() && !phiPrintedAsJoinCallArg(Phi)) ||
-        Analysis.Inlinable.count(Phi) || Analysis.DeadFrameStores.count(Phi))
+    if (Phi == Deferred || !phiNeedsEdgeValue(Phi))
       continue;
     const int IncomingIndex = Phi->getBasicBlockIndex(From);
     if (IncomingIndex < 0)

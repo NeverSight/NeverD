@@ -888,6 +888,7 @@ public:
                       int Indent, bool ForceMaterialized = false,
                       const llvm::PHINode *Deferred = nullptr,
                       const llvm::PHINode *Declare = nullptr);
+  bool phiNeedsEdgeValue(const llvm::PHINode *Phi);
   bool phiIncomingIsPrinted(const llvm::PHINode *Phi, llvm::Value *Incoming,
                             bool ForceMaterialized = false);
   bool phiEdgeNeedsMaterialization(const llvm::BasicBlock *From,

@@ -21,6 +21,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -84,6 +85,24 @@ std::optional<PhiGuard> guardedJoin(llvm::BasicBlock &BB) {
   }
   return std::nullopt;
 }
+
+// A private bit test over an argument can be shared after either arm.
+// Reject even identical loads: a call in one arm may change the value.
+const llvm::ICmpInst *argumentBitTest(const llvm::BasicBlock &BB) {
+  auto *Br = llvm::cast<llvm::CondBrInst>(BB.getTerminator());
+  auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(Br->getCondition());
+  if (!Cmp || Cmp->getParent() != &BB || !Cmp->hasOneUse() ||
+      !Cmp->isEquality() || Cmp->hasSameSign() ||
+      !llvm::isa<llvm::ConstantInt>(Cmp->getOperand(1)))
+    return nullptr;
+  auto *Mask = llvm::dyn_cast<llvm::BinaryOperator>(Cmp->getOperand(0));
+  if (!Mask || Mask->getParent() != &BB || !Mask->hasOneUse() ||
+      Mask->getOpcode() != llvm::Instruction::And ||
+      !llvm::isa<llvm::Argument>(Mask->getOperand(0)) ||
+      !llvm::isa<llvm::ConstantInt>(Mask->getOperand(1)))
+    return nullptr;
+  return Cmp;
+}
 } // namespace
 
 bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
@@ -92,10 +111,20 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
   if ((!Opts.Image && !FunctionEntry) || DebugFn || Fn.hasPersonalityFn() ||
       !AddressLabelBlocks.empty() || !JoinCallArgAllocas.empty() ||
       !ForwardedFieldArgs.empty() || !InlinedFallthroughBlocks.empty() ||
-      !FoldedJoinArms.empty() || ReferencedBlocks.empty() ||
-      Fn.size() > limits::ir::kSourceRegionBlocks ||
+      !FoldedJoinArms.empty() || Fn.size() > limits::ir::kSourceRegionBlocks ||
       Fn.getInstructionCount() >
           limits::backend::kLLVMCScalarRegionsBuildInstructionsLimit)
+    return false;
+
+  // The layout scan can predict that a common return will be inlined.
+  // With a PHI fed by calls or loads, the ordinary writer may still need
+  // a jump after emitting the transfers. Plan those return edges too.
+  if (ReferencedBlocks.empty() &&
+      llvm::none_of(Fn, [](const llvm::BasicBlock &BB) {
+        return llvm::isa<llvm::ReturnInst>(BB.getTerminator()) &&
+               !BB.phis().empty() &&
+               BB.phis().begin()->getNumIncomingValues() > 1;
+      }))
     return false;
 
   std::vector<Block> Blocks(Fn.size());
@@ -115,14 +144,35 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         !llvm::isa<llvm::UncondBrInst, llvm::CondBrInst, llvm::SwitchInst,
                    llvm::ReturnInst, llvm::UnreachableInst>(Term))
       return false;
+    // A direct read of missing machine state prints a trapping expression.
+    // Preserve its guard. A PHI, deferred copy or omitted conversion
+    // transports availability instead of observing the value here.
+    for (auto &I : BB) {
+      auto *Call = llvm::dyn_cast<llvm::CallInst>(&I);
+      if (!Call || Call->use_empty() || !Call->arg_empty() ||
+          !llvm_source_unknown::isValue(Call))
+        continue;
+      for (auto *User : Call->users()) {
+        auto *Read = llvm::cast<llvm::Instruction>(User);
+        if (!llvm::isa<llvm::PHINode>(Read) &&
+            !DeferredUnknownFlags.count(Read) && !OmittedUnknowns.count(Read))
+          Blocks[BlockLayout.lookup(Read->getParent())].KeepGuard = true;
+      }
+    }
     // An edge split can retain a missing-state seed after the last use
     // disappeared. Just as in writeInstructionImpl, the marker is not a
     // call to emit. Do not build a guard for it or skip a real call.
-    const bool OnlyTerminator = llvm::all_of(BB, [&](const auto &I) {
-      return &I == Term || llvm::isa<llvm::PHINode>(I) ||
-             (I.use_empty() && llvm_source_unknown::isValue(&I));
-    });
-    B.Empty = OnlyTerminator && llvm::isa<llvm::UncondBrInst>(Term);
+    // A value inlined into its consumer needs no Body, but does not
+    // turn a return prefix into an empty, freely duplicable transfer.
+    bool PureEdge = true;
+    B.Empty = llvm::isa<llvm::CondBrInst, llvm::UncondBrInst>(Term) &&
+              llvm::all_of(BB, [&](const auto &I) {
+                if (&I == Term || llvm::isa<llvm::PHINode>(I) ||
+                    (I.use_empty() && llvm_source_unknown::isValue(&I)))
+                  return true;
+                PureEdge = false;
+                return Analysis.Inlinable.count(&I) && !instructionIsPrinted(I);
+              });
     // A return PHI can select a small expression over the values published
     // at a loop exit. Spell it after those copies, not before the loop or
     // on its retry edge. Never duplicate a read, call or named definition.
@@ -140,9 +190,9 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         B.ReturnPrefix =
             llvm::hasNItemsOrLess(Phis.begin(), Phis.end(),
                                   limits::kMaxReturnTailStatements) &&
-            (B.Empty || (Value.getNextNode() == Term && ReturnStep(Value) &&
-                         Value.hasOneUse() &&
-                         llvm::isa<llvm::PHINode>(*Value.user_begin())));
+            (PureEdge || (Value.getNextNode() == Term && ReturnStep(Value) &&
+                          Value.hasOneUse() &&
+                          llvm::isa<llvm::PHINode>(*Value.user_begin())));
       }
     }
     if (llvm::isa<llvm::ReturnInst>(Term)) {
@@ -202,6 +252,44 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       Blocks[BlockLayout.lookup(&BB)].Edges.front().HasCopies = false;
       Guards.try_emplace(&BB, *Guard);
     }
+
+  // A sequence of optional operations can have two copies of every
+  // following test, one after the call and one on its bypass. Reuse
+  // the empty test block in the display plan, not in the source IR.
+  // No incoming PHI, outgoing copy or guarded read may change paths.
+  llvm::DenseMap<unsigned, const llvm::ICmpInst *> SharedTests;
+  for (const auto &Head : Blocks) {
+    if (Head.Switch || Head.Edges.size() != 2)
+      continue;
+    unsigned A = Head.Edges[0].Target, B = Head.Edges[1].Target;
+    if (!Blocks[A].Empty)
+      std::swap(A, B);
+    const auto &X = Blocks[A];
+    auto &Y = Blocks[B];
+    if (!X.Empty || Y.Empty || X.Switch || Y.Switch || X.KeepGuard ||
+        Y.KeepGuard || X.Edges.size() != 2 || Y.Edges.size() != 2 ||
+        !Layout[A]->phis().empty() || SharedTests.count(A))
+      continue;
+    auto SameEdge = [&](unsigned I) {
+      const auto &E = X.Edges[I], &F = Y.Edges[I];
+      return E.Target == F.Target && E.Target != A && E.Target != B &&
+             !E.HasCopies && !F.HasCopies;
+    };
+    if (!SameEdge(0) || !SameEdge(1))
+      continue;
+    const auto *L = argumentBitTest(*Layout[A]);
+    const auto *R = argumentBitTest(*Layout[B]);
+    if (!L || !R || L->getPredicate() != R->getPredicate() ||
+        L->getOperand(1) != R->getOperand(1) ||
+        !llvm::cast<llvm::Instruction>(L->getOperand(0))
+             ->isIdenticalTo(llvm::cast<llvm::Instruction>(R->getOperand(0))) ||
+        !Analysis.Inlinable.count(R) ||
+        !Analysis.Inlinable.count(R->getOperand(0)))
+      continue;
+    SharedTests.try_emplace(A, R);
+    Y.Edges = {{A, false}};
+  }
+
   auto Plan = source_regions::build(Blocks, 0);
   if (!Plan)
     return false;
@@ -211,14 +299,29 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
   std::vector<std::string> Flags;
   if (Plan->Flags) {
     reserveRegionNames(Fn);
+    // Number local decisions independently of register and temporary names.
+    llvm::SaveAndRestore<int> Number(NextVar, 0);
     for (unsigned I = 0; I < Plan->Flags; ++I)
       Flags.push_back(freshVar("guard"));
   }
+  // The region replaces the terminator, not just a subexpression.
+  // Record the instruction on the finished condition so that private
+  // delimiters cannot affect negation or comparison simplification.
+  auto Anchor = [&](const llvm::Instruction *I, std::string &Text) {
+    if (SourceRecorder)
+      if (auto Event = SourceRecorder->instruction(*I))
+        Text =
+            SourceRecorder->begin(*Event) + Text + SourceRecorder->end(*Event);
+  };
   auto Condition = [&](Test T) -> std::string {
     if (T.K == Test::Constant)
       return T.Invert ? "0" : "1";
     if (T.K == Test::Flag)
       return T.Invert ? "!" + Flags[T.Index] : Flags[T.Index];
+    // An inline test no longer needs a Body operation, but starts a
+    // distinct path just as it did when Body visited its instructions.
+    if (Blocks[T.Index].Empty)
+      clearRegionPath();
     const auto *Br =
         llvm::cast<llvm::CondBrInst>(Layout[T.Index]->getTerminator());
     llvm::SaveAndRestore<const llvm::Instruction *> Context(EmittingInstruction,
@@ -227,8 +330,18 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     auto Text = condStr(V);
     if (T.Invert)
       Text = invertCondition(V, std::move(Text));
-    return SourceRecorder ? SourceRecorder->expression(*Br, std::move(Text))
-                          : Text;
+    if (!SourceRecorder)
+      return Text;
+    if (const auto *Other = SharedTests.lookup(T.Index)) {
+      // Both paths now navigate to this spelling of the test.
+      for (const auto *Cmp : {llvm::cast<llvm::ICmpInst>(V), Other}) {
+        Anchor(llvm::cast<llvm::Instruction>(Cmp->getOperand(0)), Text);
+        Anchor(Cmp, Text);
+      }
+      Anchor(Other->getParent()->getTerminator(), Text);
+    }
+    Anchor(Br, Text);
+    return Text;
   };
   auto Copies = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
                     int Level) {
@@ -238,7 +351,8 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     writePhiCopies(From, To, Level, /*ForceMaterialized=*/true);
   };
   auto Write = [&](auto &&Self, const Region::List &Code, int Level) -> void {
-    for (const auto &R : Code) {
+    for (auto Pos = Code.begin(); Pos != Code.end(); ++Pos) {
+      const auto &R = *Pos;
       switch (R.K) {
       case Region::Body: {
         clearRegionPath();
@@ -247,8 +361,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         if (It != Guards.end()) {
           const auto &G = It->second;
           std::string Value = getName(G.Value);
-          if (SourceRecorder)
-            Value = SourceRecorder->expression(*G.Branch, std::move(Value));
+          Anchor(G.Branch, Value);
           emitIndent(Level);
           OS << "if (" << Value << ") {\n";
         }
@@ -294,18 +407,38 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       case Region::Copies:
         Copies(Layout[R.Index], Layout[R.Target], Level);
         break;
-      case Region::If:
+      case Region::If: {
+        auto CanJoin = [](const Region::List &Arm) {
+          return Arm.size() == 1 && Arm.front().K == Region::If;
+        };
+        const Region *Current = &R;
         emitIndent(Level);
-        OS << "if (" << Condition(R.Condition) << ") {\n";
-        Self(Self, R.Arms[0], Level + 1);
-        emitIndent(Level);
-        if (!R.Arms[1].empty()) {
-          OS << "} else {\n";
-          Self(Self, R.Arms[1], Level + 1);
+        for (;;) {
+          // Prefer a chain whichever successor supplied the next test.
+          // An intervening statement, including a copy, still needs braces.
+          const auto &Arms = Current->Arms;
+          const bool Flip =
+              !Arms[1].empty() && !CanJoin(Arms[1]) && CanJoin(Arms[0]);
+          Test T = Current->Condition;
+          OS << "if (" << Condition(Flip ? T.inverted() : T) << ") {\n";
+          Self(Self, Arms[Flip], Level + 1);
           emitIndent(Level);
+          const auto &Other = Arms[!Flip];
+          if (CanJoin(Other)) {
+            OS << "} else ";
+            Current = &Other.front();
+            continue;
+          }
+          if (!Other.empty()) {
+            OS << "} else {\n";
+            Self(Self, Other, Level + 1);
+            emitIndent(Level);
+          }
+          OS << "}\n";
+          break;
         }
-        OS << "}\n";
         break;
+      }
       case Region::Switch: {
         auto *SW =
             llvm::cast<llvm::SwitchInst>(Layout[R.Index]->getTerminator());
@@ -313,8 +446,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         llvm::SaveAndRestore<const llvm::Instruction *> Context(
             EmittingInstruction, SW);
         auto Selector = switchSelector(*SW);
-        if (SourceRecorder)
-          Selector = SourceRecorder->expression(*SW, std::move(Selector));
+        Anchor(SW, Selector);
         emitIndent(Level);
         OS << "switch (" << Selector << ") {\n";
         for (auto [Index, Arm] : llvm::enumerate(R.Arms)) {
@@ -338,7 +470,10 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       case Region::Loop:
       case Region::DoWhile:
         emitIndent(Level);
-        OS << (R.K == Region::Loop ? "while (1) {\n" : "do {\n");
+        if (R.K == Region::Loop)
+          OS << "while (" << Condition(R.Condition) << ") {\n";
+        else
+          OS << "do {\n";
         Self(Self, R.Arms.front(), Level + 1);
         emitIndent(Level);
         if (R.K == Region::Loop)
@@ -355,7 +490,14 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         emitIndent(Level);
         // condStr may spell an i1 comparison as the original wide operand.
         // Conversion to bool tests all its bits, not just the lowest byte.
-        OS << "bool " << Flags[R.Index] << ";\n";
+        OS << "bool " << Flags[R.Index];
+        if (auto Next = std::next(Pos); Next != Code.end() &&
+                                        Next->K == Region::Set &&
+                                        Next->Index == R.Index) {
+          OS << " = " << Condition(Next->Condition);
+          Pos = Next;
+        }
+        OS << ";\n";
         break;
       case Region::Set:
         emitIndent(Level);
