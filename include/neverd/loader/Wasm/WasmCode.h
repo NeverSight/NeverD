@@ -9,7 +9,7 @@
 /// before it, and for each block, loop and if the instructions that end it.
 /// Validation follows the specification's algorithm, so the types of every
 /// operand are known. An instruction of a proposal this reader does not read
-/// (SIMD, threads, exceptions, tail calls, garbage collection) fails clearly.
+/// fails explicitly. The supported instruction set is in WasmOpcodes.def.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_WASM_WASMCODE_H
@@ -41,6 +41,18 @@ struct BlockType {
   std::vector<ValueType> Results;
 };
 
+/// Integer accesses with sequentially consistent ordering. The validated
+/// alignment gives the exact access width, including sub-word operations.
+enum class AtomicOp : uint8_t {
+  None,
+  Load,
+  Store,
+  Add,
+  Sub,
+  Exchange,
+  CompareExchange
+};
+
 struct Instruction {
   /// Where it lies in the file, and its size in bytes.
   uint64_t Offset = 0;
@@ -60,6 +72,7 @@ struct Instruction {
   uint64_t Constant = 0;
   /// A memory access's alignment, as a power of two.
   uint32_t Align = 0;
+  AtomicOp Atomic = AtomicOp::None;
   /// For block, loop and if: their types, and the instruction indices of
   /// their else (if one) and end. For else and end: the index of the block,
   /// loop or if they close. For br and br_if: the index of the block, loop

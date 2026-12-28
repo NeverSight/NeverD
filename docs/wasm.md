@@ -75,8 +75,8 @@ The readers refuse the following, with a message:
 - A table with an initializer.
 - An extended constant that multiplies a global, combines two globals or
   subtracts a global.
-- Function bodies that use SIMD, atomics, exception handling, tail calls,
-  typed function references, reference or table instructions.
+- Function bodies that use unlisted SIMD, atomic or exception instructions,
+  tail calls, typed function references, reference or table instructions.
 
 ## How the C reads
 
@@ -117,6 +117,16 @@ Floating-point:
 
 - `min` and `max` propagate NaN and order -0 below +0.
 - `nearest` rounds half to even.
+
+Integer atomic memory operations:
+
+- For wasm32 memory 0 the reader and lowering support atomic loads, stores,
+  add, subtract, exchange and compare-exchange. A read-modify-write returns
+  the old value. Narrow accesses truncate inputs and zero-extend the result.
+- The encoded alignment must be natural. Misaligned or out-of-range effective
+  addresses trap before the sequentially consistent operation. The instruction
+  view includes the access width and memory order.
+- Wait, notify, fence and bitwise atomic updates remain unsupported.
 
 Linear memory and globals:
 

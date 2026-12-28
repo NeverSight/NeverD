@@ -162,6 +162,27 @@ TEST(WasmCode, IllTypedAndUnreadCodeFailClearly) {
             std::string::npos);
 }
 
+TEST(WasmCode, AtomicWidthsAndNaturalAlignment) {
+  const Bytes Args{0x20, 0, 0x20, 1};
+  auto Code = read(withCode(Args + Bytes{0xFE, 0x25, 2, 12, End}));
+  ASSERT_TRUE(bool(Code)) << llvm::toString(Code.takeError());
+  const auto &Rmw = Code->Instructions[3];
+  EXPECT_EQ(Rmw.Atomic, AtomicOp::Sub);
+  EXPECT_EQ(opcodeName(Rmw.Code), "i32.atomic.rmw.sub");
+  EXPECT_EQ(Rmw.Align, 2u);
+  EXPECT_EQ(Rmw.Height, 2u);
+  EXPECT_EQ(Rmw.Constant, 12u);
+  EXPECT_EQ(Code->Instructions[4].Height, 1u);
+  EXPECT_NE(failure(withCode(Args + Bytes{0xFE, 0x25, 1, 0, End}))
+                .find("natural alignment"),
+            std::string::npos);
+  EXPECT_FALSE(failure(withCode(Args + Bytes{0xFE, 0x25, 3, 0, End})).empty());
+  // Wrong value width, missing desired operand, and truncated memarg.
+  EXPECT_FALSE(failure(withCode(Args + Bytes{0xFE, 0x26, 3, 0, End})).empty());
+  EXPECT_FALSE(failure(withCode(Args + Bytes{0xFE, 0x48, 2, 0, End})).empty());
+  EXPECT_FALSE(failure(withCode(Args + Bytes{0xFE, 0x25, 2})).empty());
+}
+
 TEST(WasmCode, MemoryAccessesTakeTheirAlignmentAndOffset) {
   // i32.load offset=16 align=4 of local 0, then i64.load8_u.
   auto Code = read(withCode({0x20, 0x00, 0x28, 0x02, 0x10, 0x20, 0x01, 0x31,

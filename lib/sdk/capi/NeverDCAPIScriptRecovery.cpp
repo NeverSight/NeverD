@@ -129,11 +129,21 @@ namespace neverd::sdk {
 namespace {
 namespace json = llvm::json;
 
+std::string memoryArgument(const wasm::Instruction &I) {
+  return (I.Index ? "memory=" + std::to_string(I.Index) + " " : "") +
+         "offset=" + std::to_string(I.Constant) +
+         " align=" + std::to_string(uint64_t(1) << I.Align);
+}
+
 json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
   json::Object Row{{"pc", I.Offset - Start},
                    {"offset", I.Offset},
                    {"opcode", wasm::opcodeName(I.Code)},
                    {"size", I.Size}};
+  if (I.Atomic != wasm::AtomicOp::None) {
+    Row["access_bytes"] = uint64_t(1) << I.Align;
+    Row["memory_order"] = "seq_cst";
+  }
   switch (I.Code) {
   case 0x02:   // block
   case 0x03:   // loop
@@ -198,13 +208,11 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
   case 0x44:
     Row["argument"] = "0x" + llvm::utohexstr(I.Constant, true);
     break;
+#define NEVERD_WASM_ATOMIC(C, Name, T, N, Op) case C:
 #define NEVERD_WASM_LOAD(C, Name, Result, N) case C:
 #define NEVERD_WASM_STORE(C, Name, Operand, N) case C:
 #include "neverd/loader/Wasm/WasmOpcodes.def"
-    Row["argument"] =
-        (I.Index ? "memory=" + std::to_string(I.Index) + " " : "") +
-        "offset=" + std::to_string(I.Constant) +
-        " align=" + std::to_string(uint64_t(1) << I.Align);
+    Row["argument"] = memoryArgument(I);
     break;
   }
   return Row;
