@@ -138,8 +138,15 @@ executed on each path before updating assembly expectations.
 7. **Allocation.** Reserve when sizes are known, avoid per-element heap
    allocation in hot loops, and use a phase-scoped arena when lifetimes match
    (`std::pmr::monotonic_buffer_resource` in
-   `lib/ir/low/jumptable/JumpTableResolverSlice.cpp`). Allocator replacement
-   stays in executables: the SDK never imposes one.
+   `lib/ir/low/jumptable/JumpTableResolverSlice.cpp`). **One mimalloc per NeverD process.**
+   On supported builds, use the process allocator helper for every executable,
+   including independently configured tools, GUI launchers and child hosts.
+   Dynamic libraries (including the SDK and native plugins) must use that same
+   allocator, never a second embedded override. External SDK hosts own their
+   allocator. Preserve the documented opt-outs and sanitizer exclusions.
+   Check the final link or imports in both build layouts, not just CMake
+   options. Verify ownership of allocations made inside a real shared library
+   with `NeverDWorkerAllocator` and `NeverDAllocatorTests` before timing.
 8. **I/O and serialization.**
    - Map inputs with `RequiresNullTerminator=false` (`caf7af4f5c`).
    - Stream large JSON instead of building a whole DOM (`d75ead04bc`).

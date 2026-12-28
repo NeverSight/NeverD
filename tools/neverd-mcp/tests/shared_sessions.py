@@ -119,7 +119,9 @@ def concurrent_reads(server, path):
         assert large == results[:2]
         different = [
             full,
-            dict(full, limit=1),
+            # Include the prelude so a one-line page stays one engine
+            # request. Otherwise the frontend asks for the definition too.
+            dict(full, limit=1, prelude=True),
             dict(full, exact=False),
             dict(full, expected_revision="999"),
         ]

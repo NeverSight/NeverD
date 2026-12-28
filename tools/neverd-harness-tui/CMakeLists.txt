@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  project(NeverDHarnessTui VERSION 0.1.0 LANGUAGES CXX)
+  project(NeverDHarnessTui VERSION 0.1.0 LANGUAGES C CXX)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include(CTest)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMimalloc.cmake")
 endif()
 
 set(ftxui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/FTXUI")
@@ -37,6 +38,7 @@ qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp Term
   "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp")
+neverd_link_mimalloc(neverd-harness-tui)
 set_target_properties(neverd-harness-tui PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
 target_compile_features(neverd-harness-tui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../../include"

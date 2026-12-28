@@ -103,7 +103,10 @@ endif()
 option(NEVERD_ENABLE_MIMALLOC
   "Use mimalloc in NeverD executables (Linux, macOS and Windows MSVC ABI)"
   ${_neverd_mimalloc_default})
-set(NEVERD_MIMALLOC_ENABLED OFF)
+# include_guard(GLOBAL) lets a nested worker initialize this module first.
+# The helper is visible to its parent and siblings, so its effective decision
+# must be too. Recompute it before every early return on each configure.
+set(NEVERD_MIMALLOC_ENABLED OFF CACHE INTERNAL "Effective process allocator override")
 if(NOT NEVERD_ENABLE_MIMALLOC)
   message(STATUS "NeverD allocator: system")
   return()
@@ -227,7 +230,7 @@ function(neverd_fetch_mimalloc)
 endfunction()
 
 neverd_fetch_mimalloc()
-set(NEVERD_MIMALLOC_ENABLED ON)
+set(NEVERD_MIMALLOC_ENABLED ON CACHE INTERNAL "Effective process allocator override")
 message(STATUS "NeverD allocator: mimalloc from NeverSight default branch (executables only)")
 get_property(_neverd_mimalloc_notices GLOBAL PROPERTY NEVERD_FORK_NOTICES_neverd_mimalloc)
 install(DIRECTORY "${_neverd_mimalloc_notices}/"
