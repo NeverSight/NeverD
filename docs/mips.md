@@ -3750,6 +3750,14 @@ the odd single-precision registers alone as FR=1
 code means the same under either mode, and an instruction that names an
 odd-numbered FPR is then not lifted. The default pipeline does not ask, so
 FPXX establishes no FPR mode for it.
+
+For a GNU ELF o32 import of `lseek64`, the default declaration takes a file
+descriptor in a0, a signed 64-bit offset in a2/a3 in target word order and
+an origin at sp+16. The a1 slot is padding. The result occupies v0/v1.
+An explicit declaration takes precedence. For a load relative to the global
+pointer, the pipeline requires an unmodified import slot and proves the
+address from the entry value of t9. It preserves the runtime load and call.
+
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and

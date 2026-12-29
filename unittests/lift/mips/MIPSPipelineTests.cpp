@@ -1440,6 +1440,105 @@ TEST(MIPSScalarCalls, IntegerCallsDoNotRequireFloatingPointProfiles) {
   }
 }
 
+TEST(MIPSScalarCalls, LargeFileSeekUsesAnAlignedPairAndAStackArgument) {
+  enum class Call {
+    Stub,
+    Slot,
+    PIC,
+    ChangedGP,
+    OtherSlot,
+    OtherName,
+    PatchedSlot,
+    PatchedBody
+  };
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL})
+    for (Call Via :
+         {Call::Stub, Call::Slot, Call::PIC, Call::ChangedGP, Call::OtherSlot,
+          Call::OtherName, Call::PatchedSlot, Call::PatchedBody}) {
+      SCOPED_TRACE(getArchName(Target));
+      SCOPED_TRACE(int(Via));
+      const bool ThroughSlot = Via != Call::Stub;
+      const bool PIC = ThroughSlot && Via != Call::Slot;
+      const bool Known =
+          Via == Call::Stub || Via == Call::Slot || Via == Call::PIC;
+      const unsigned Load = PIC ? 0x8f99ff00 : 0x8c194000; // gp-256 or 0x4000
+      mips_test::ELFBytes File(Target);
+      File.Bytes.resize(0x180);
+      File.put(52 + 16, File.Bytes.size(), 4);
+      File.put(52 + 20, File.Bytes.size(), 4);
+      const uint32_t Caller[] = {
+          0x3c1cffff,
+          0x279c4000,
+          0x0399e021, // gp = t9 - 0xc000
+          0x10800002,
+          0,                                         // beqz a0,join; nop
+          Via == Call::ChangedGP ? 0x0000e025u : 0u, // one path zeroes gp
+          0x27bdffe0,
+          0xafbf001c, // frame and saved link
+          0x24040007,
+          0x24050008, // fd and a spare word in a1
+          0x2406fffe,
+          0x2407fffd, // a2, a3 hold the offset
+          0x24080002,
+          0xafa80010, // whence at sp+16
+          ThroughSlot ? Load : 0u,
+          ThroughSlot ? 0x0320f809u : 0x0c004058u,
+          0,          // jalr t9 or jal stub
+          0x00431026, // xor v0,v0,v1 observes both result registers
+          0x8fbf001c,
+          0x03e00008,
+          0x27bd0020};
+      for (unsigned I = 0; I < std::size(Caller); ++I)
+        File.put(0x100 + I * 4, Caller[I], 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, sizeof(Caller)));
+      Import Seek;
+      Seek.Name = Via == Call::OtherName ? "other" : "lseek64";
+      Seek.IATAddr = Via == Call::OtherSlot ? 0x4004 : 0x4000;
+      Image->Imports.push_back(Seek);
+      if (PIC)
+        Image->MIPS->PICGP = 0x4100;
+      if (Via == Call::PatchedSlot)
+        Image->BytePatchRanges.emplace_back(Seek.IATAddr + 1, 1);
+      if (Via == Call::PatchedBody)
+        Image->BytePatchRanges.emplace_back(Image->Entry + 4, 1);
+      if (!ThroughSlot)
+        Image->ImportStubIndices[0x10160] = 0;
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Image->Entry};
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      unsigned Seen = 0;
+      for (const auto &Block : Result.MedFuncs.front().Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+            continue;
+          ++Seen;
+          EXPECT_EQ(bool(Op.ScalarCallSignature), Known);
+          if (!Op.ScalarCallSignature)
+            continue;
+          ASSERT_EQ(Op.NumInputs, 4u);
+          EXPECT_EQ(Op.Output.Size, 8u);
+          EXPECT_EQ(Op.Inputs[1].Size, 4u);
+          EXPECT_EQ(Op.Inputs[2].Size, 8u);
+          EXPECT_EQ(Op.Inputs[3].Size, 4u);
+          const auto &Params = Op.ScalarCallSignature->Scalars;
+          const auto GPRs =
+              getTargetRegInfo(Target).integerArgumentLayout(BinaryFormat::ELF);
+          ASSERT_EQ(Params.size(), 3u);
+          EXPECT_EQ(Params[0].Register, GPRs.Registers[0]);
+          EXPECT_EQ(Params[1].Register, GPRs.Registers[2]);
+          EXPECT_EQ(Params[2].Kind, SourceABICarrierKind::Stack);
+          EXPECT_EQ(Params[2].StackOffset, 16);
+        }
+      EXPECT_EQ(Seen, 1u);
+    }
+}
+
 TEST(MIPSScalarCalls, UnframedDirectTailPreservesThePhysicalLink) {
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                       Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})

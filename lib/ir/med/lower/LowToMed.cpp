@@ -2371,14 +2371,27 @@ MedFunc LowToMedConverter::convertFunction(
     Physical = std::move(SEHPhysical->Function);
   if (Image && isMIPS(TheArch) && Image->Arch == TheArch &&
       Fmt == BinaryFormat::ELF) {
-    const auto StaticSlot = [&](va_t Slot) {
-      return StaticAllocatorSlots->contains(Slot) ||
-             StaticReleaseSlots->contains(Slot);
+    // The source ABI needs the imported signature before SSA, while
+    // the argument registers and the stack still have physical names.
+    // Project the address proved from entry t9, keeping the load and
+    // the indirect transfer intact.
+    const bool TypedImports =
+        isMIPSO32(TheArch) && CallEntryFloatingArguments &&
+        !CallEntryFloatingArguments->empty() && !Image->IsRelocatable &&
+        !Image->functionHasBytePatch(SourceLow.Entry);
+    const auto CallSlot = [&](va_t Slot) {
+      if (StaticAllocatorSlots && (StaticAllocatorSlots->contains(Slot) ||
+                                   StaticReleaseSlots->contains(Slot)))
+        return true;
+      return TypedImports && CallEntryFloatingArguments->contains(Slot) &&
+             !Image->hasBytePatchIn(Slot, Image->getPointerSize()) &&
+             !importCalleeName(*Image, Slot).empty();
     };
     Physical = projectMIPSPICGlobalPointer(
         SourceLow, *Image,
-        StaticAllocatorSlots ? llvm::function_ref<bool(va_t)>(StaticSlot)
-                             : nullptr);
+        StaticAllocatorSlots || TypedImports
+            ? llvm::function_ref<bool(va_t)>(CallSlot)
+            : nullptr);
   }
   if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
       SourceReturnProjectionEnabled && !BoundEntry)

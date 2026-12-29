@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The declaration of a C library routine of only floating arguments, as
-/// its arity table counts them, where no header declares it.
+/// C library declarations for calls whose argument count alone does
+/// not determine their physical parameter locations.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -24,6 +24,23 @@
 #include <string_view>
 
 namespace neverd::libc {
+
+/// The large-file seek offset occupies two words on a 32-bit ABI.
+/// Keep its type until the target assigns the argument and return registers.
+inline std::optional<FunctionSym> largeFileSeekPrototype(std::string_view Name,
+                                                         LibCVariant Variant) {
+  if (Variant != LibCVariant::GNU || Name != "lseek64")
+    return std::nullopt;
+  FunctionSym Function;
+  Function.Name = std::string(Name);
+  Function.CallConv = DebugCallConv::Cdecl;
+  Function.PrototypeFromCLibrary = true;
+  Function.ReturnType = NdType::makeInt(sizeof(int64_t), /*Signed=*/true);
+  for (auto Bytes : {sizeof(int32_t), sizeof(int64_t), sizeof(int32_t)})
+    Function.Params.emplace_back(std::string(),
+                                 NdType::makeInt(Bytes, /*Signed=*/true));
+  return Function;
+}
 
 /// The declaration of the C library routine \p Name of \p Variant that takes
 /// floating arguments, as its arity table counts them (libcArity), for an
