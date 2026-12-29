@@ -1861,15 +1861,25 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
     Replaced,
     FrameArgument,
     Indirect,
-    Omitted
+    Omitted,
+    OmittedLiteral,
+    OmittedScratch,
+    OmittedPatched,
+    OmittedOutside
   };
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (auto C : {Case::Argument, Case::Literal, Case::Missing, Case::Scratch,
-                   Case::Memory, Case::Replaced, Case::FrameArgument,
-                   Case::Indirect, Case::Omitted}) {
+    for (auto C :
+         {Case::Argument, Case::Literal, Case::Missing, Case::Scratch,
+          Case::Memory, Case::Replaced, Case::FrameArgument, Case::Indirect,
+          Case::Omitted, Case::OmittedLiteral, Case::OmittedScratch,
+          Case::OmittedPatched, Case::OmittedOutside}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
       const bool Wide = isMIPS64(A);
+      const bool Omitted = C == Case::Omitted || C == Case::OmittedLiteral ||
+                           C == Case::OmittedScratch ||
+                           C == Case::OmittedPatched ||
+                           C == Case::OmittedOutside;
       // Publish the first result, then call again. A terminal store proof
       // cannot cover this. The executed delay slots supply both arguments.
       std::array<uint32_t, 10> Caller{
@@ -1886,11 +1896,11 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       std::array<uint32_t, 3> Callee{
           0x00041040, 0x03e00008,
           0x00441021}; // sll v0,a0,1; jr ra; addu v0,v0,a0
-      if (C == Case::Literal)
+      if (C == Case::Literal || C == Case::OmittedLiteral)
         Callee = {0, 0x03e00008, 0x24020009}; // li v0,9
       if (C == Case::Missing)
         Callee = {0, 0x03e00008, 0};
-      if (C == Case::Scratch)
+      if (C == Case::Scratch || C == Case::OmittedScratch)
         Callee[2] = 0x02201025; // or v0,s1,zero
       if (C == Case::Memory)
         Callee[2] = 0x8c820000; // lw v0,0(a0)
@@ -1900,6 +1910,8 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         Caller[3] = 0x03a02025; // or a0,sp,zero
       if (C == Case::Indirect)
         Caller[2] = 0x0320f809; // jalr t9
+      if (C == Case::OmittedOutside)
+        Caller[2] = 0x0c004200; // jal 0x10800, outside the image
       mips_test::ELFBytes File(
           isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
                        : A);
@@ -1926,24 +1938,28 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       Image->Symbols.back().Name = "publish";
       Image->Symbols.push_back(Symbol::makeFunc(0x10180, Callee.size() * 4));
       Image->Symbols.back().Name = "scale";
+      if (C == Case::OmittedPatched)
+        Image->BytePatchRanges.emplace_back(0x10188, 4);
       for (bool LLVM : {false, true}) {
         SCOPED_TRACE(LLVM);
         llvm::LLVMContext Context;
         PipelineOptions Options;
         Options.OnlyFunctionEntries = {Image->Entry};
-        if (C != Case::Omitted)
+        if (!Omitted)
           Options.OnlyFunctionEntries.insert(0x10180);
         Options.LiftMode = LLVM;
         Options.EmitDumpOutput = false;
         auto Result = Pipeline().run(*Image, Context, Options);
-        EXPECT_EQ(Result.Success, C == Case::Argument || C == Case::Literal)
+        EXPECT_EQ(Result.Success, C == Case::Argument || C == Case::Literal ||
+                                      C == Case::Omitted ||
+                                      C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),
                     std::string::npos)
               << Result.Error;
         else {
-          EXPECT_EQ(Result.MedFuncs.size(), 2u);
+          EXPECT_EQ(Result.MedFuncs.size(), Omitted ? 1u : 2u);
           EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
           if (LLVM) {
             ASSERT_TRUE(Result.LlvmModule);

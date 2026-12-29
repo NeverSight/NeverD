@@ -2277,6 +2277,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           ? Total
           : 0);
   std::set<va_t> ConfinedCallees, ArgumentResults;
+  const auto OriginalMIPSBody = [&](const LowFunc &Body) {
+    return !Body.AnalysisOnly && !Img.functionHasBytePatch(Body.Entry) &&
+           !Result.CallUserPrototypes.count(Body.Entry) &&
+           !SourceSites.contains(Body.Entry) &&
+           !SourceEntryHints.contains(Body.Entry);
+  };
   auto FallbackOne = [&](size_t I) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
@@ -2370,14 +2376,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           Local.setOwnFormattedCalls(&OwnCalls);
         }
       const auto &Low = Projected ? *Projected : Result.LowFuncs[I];
-      if (!MIPSFrames.empty()) {
-        const bool Original = !Projected && !Low.AnalysisOnly &&
-                              !Img.functionHasBytePatch(Low.Entry) &&
-                              !Result.CallUserPrototypes.count(Low.Entry) &&
-                              Sites == SourceSites.end() &&
-                              !SourceEntryHints.contains(Low.Entry);
-        Local.setMIPSReturnFrameFacts(Original ? &MIPSFrames[I] : nullptr);
-      }
+      if (!MIPSFrames.empty())
+        Local.setMIPSReturnFrameFacts(
+            !Projected && OriginalMIPSBody(Low) ? &MIPSFrames[I] : nullptr);
       const FixedIntegerCallArguments *BoundEntry = nullptr;
       if (const auto KernelEntry = KernelEntryArguments.find(Low.Entry);
           KernelEntry != KernelEntryArguments.end())
@@ -2503,13 +2504,49 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   if (!MIPSFrames.empty()) {
     // Join before reading another slot. Only a completed, original body
     // can help its immediate callers. Never chain facts through retries.
+    llvm::SmallVector<va_t, 1> OmittedResults;
     for (size_t I = 0; I < Total; ++I) {
-      if (!Converted[I] || ConversionErrors[I])
+      if (!Converted[I] || ConversionErrors[I]) {
+        const va_t Target = MIPSFrames[I].StoredResultTarget;
+        if (!Converted[I] && ConversionErrors[I] && Target != InvalidVA &&
+            !SourceCalleeFunctions.contains(Target) &&
+            !SourceCalleeHints.contains(Target))
+          OmittedResults.push_back(Target);
         continue;
+      }
       if (MIPSFrames[I].WritesBelowEntry)
         ConfinedCallees.insert(Result.LowFuncs[I].Entry);
       if (MIPSFrames[I].ReturnsArgumentExpression)
         ArgumentResults.insert(Result.LowFuncs[I].Entry);
+    }
+    // A single-function request may omit the direct leaf whose result the
+    // caller stores. Inspect at most one target per failed caller, once per
+    // entry. Neither the selection nor its published signatures change.
+    if (!OmittedResults.empty()) {
+      llvm::sort(OmittedResults);
+      OmittedResults.erase(llvm::unique(OmittedResults), OmittedResults.end());
+      visitOmittedCallSignatureBodies(
+          Img, Result, OmittedResults, [&](const LowFunc &Body) {
+            if (Body.Blocks.size() != 1 || !OriginalMIPSBody(Body))
+              return;
+            const auto &Block = Body.Blocks.front();
+            if (Block.StartAddr != Body.Entry || Block.EndAddr <= Body.Entry ||
+                Img.hasBytePatchIn(Body.Entry, Block.EndAddr - Body.Entry))
+              return;
+            MIPSReturnFrameFacts Facts;
+            LowToMedConverter Callee;
+            Callee.setBinaryImage(&Img, &IndexedData);
+            Callee.setSourceCallHintsEnabled(false);
+            Callee.setMIPSReturnFrameFacts(&Facts);
+            try {
+              const auto Converted =
+                  Callee.convert(Body, Img.Arch, Img.abiFormat());
+              if (!Converted.SkippedSSA && Facts.ReturnsArgumentExpression)
+                ArgumentResults.insert(Body.Entry);
+            } catch (const LowToMedConversionError &) {
+              // Keep the caller's original error for an unproved result.
+            }
+          });
     }
     if (!ConfinedCallees.empty() || !ArgumentResults.empty()) {
       std::vector<size_t> Pending;

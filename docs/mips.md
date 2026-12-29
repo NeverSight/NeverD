@@ -1527,7 +1527,10 @@ remains the default for r19 and r20 inputs.
   body must complete conversion independently. In a single block without
   memory access it must define all of `v0` from literals and integer argument
   registers, including the effects of the return delay slot. The caller must
-  prove every possible argument free of frame pointers. This establishes
+  prove every possible argument free of frame pointers. A single-function
+  selection may inspect the omitted leaf's original instructions using the
+  same checks. It requires a complete lift at a known local entry and leaves
+  the selected function list unchanged. This establishes
   only the stored value's origin. A callee's write boundary remains a
   separate check, and a retried caller supplies no facts to other callers.
   On n32/n64 a full-GPR comparison can prove that an opaque result equals
