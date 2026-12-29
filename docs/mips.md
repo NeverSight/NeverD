@@ -3758,9 +3758,16 @@ FPXX establishes no FPR mode for it.
 For a GNU ELF o32 import of `lseek64`, the default declaration takes a file
 descriptor in a0, a signed 64-bit offset in a2/a3 in target word order and
 an origin at sp+16. The a1 slot is padding. The result occupies v0/v1.
-An explicit declaration takes precedence. For a load relative to the global
-pointer, the pipeline requires an unmodified import slot and proves the
-address from the entry value of t9. It preserves the runtime load and call.
+An explicit declaration takes precedence.
+
+For a typed import loaded through the global pointer, the pipeline proves
+the linked slot address from the entry value of t9 on every incoming path.
+It requires an unmodified caller and slot and preserves the runtime load
+and indirect call. On n64 the entire eight-byte address identifies the
+slot. On n32 and wide o32, a register call can carry a four-byte pointer
+sign-extended by `lw`. The early call analysis checks the original load
+width and retains its location. A zero-extended word or a doubleword load
+does not establish this ELF32 pointer.
 
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named

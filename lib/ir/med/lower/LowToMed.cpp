@@ -2376,9 +2376,9 @@ MedFunc LowToMedConverter::convertFunction(
     // Project the address proved from entry t9, keeping the load and
     // the indirect transfer intact.
     const bool TypedImports =
-        isMIPSO32(TheArch) && CallEntryFloatingArguments &&
-        !CallEntryFloatingArguments->empty() && !Image->IsRelocatable &&
-        !Image->functionHasBytePatch(SourceLow.Entry);
+        (isMIPSO32(TheArch) || isMIPSN32(TheArch) || isMIPSN64(TheArch)) &&
+        CallEntryFloatingArguments && !CallEntryFloatingArguments->empty() &&
+        !Image->IsRelocatable && !Image->functionHasBytePatch(SourceLow.Entry);
     const auto CallSlot = [&](va_t Slot) {
       if (StaticAllocatorSlots && (StaticAllocatorSlots->contains(Slot) ||
                                    StaticReleaseSlots->contains(Slot)))

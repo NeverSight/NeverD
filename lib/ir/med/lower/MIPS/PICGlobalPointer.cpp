@@ -145,11 +145,16 @@ public:
     return std::nullopt;
   }
 
-  std::optional<va_t> linkedWordAddress(const NdVar &Address) const {
+  std::optional<va_t> linkedSlot(const NdVar &Address, unsigned Bytes) const {
+    if (Bytes != (WordPointers ? 4u : 8u))
+      return std::nullopt;
     const auto V = read(Address);
-    if (!WordPointers || !V || V->Base != Origin::AdjustedEntry ||
-        (V->Size != 4 && (V->Size != 8 || uint64_t(llvm::SignExtend64<32>(
-                                              V->Bits)) != V->Bits)))
+    if (!V || V->Base != Origin::AdjustedEntry)
+      return std::nullopt;
+    if (!WordPointers)
+      return V->Size == 8 ? std::optional<va_t>(V->Bits) : std::nullopt;
+    if (V->Size != 4 &&
+        (V->Size != 8 || uint64_t(llvm::SignExtend64<32>(V->Bits)) != V->Bits))
       return std::nullopt;
     return uint32_t(V->Bits);
   }
@@ -252,9 +257,8 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
       }
       if (!Op.Output.isReg() && !Op.Output.isTemp())
         continue;
-      if (StaticSlot && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
-          Op.Output.Size == 4)
-        if (const auto Slot = Values.linkedWordAddress(Op.Inputs[0]);
+      if (StaticSlot && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1)
+        if (const auto Slot = Values.linkedSlot(Op.Inputs[0], Op.Output.Size);
             Slot && StaticSlot(*Slot))
           Proof.StaticSlotLoads.emplace_back(I, *Slot);
       if (Op.Opcode == NdOp::LOAD && !UnmappedGOTPageSlots.empty() &&
@@ -424,8 +428,9 @@ projectMIPSPICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
     for (const auto &[Id, State] : Inputs)
       for (const auto &[Index, Slot] : State.Proof.StaticSlotLoads) {
         auto &Address = Projected.Blocks[Id].Ops[Index].Inputs[0];
-        const uint64_t Bits =
-            Address.Size == 8 ? llvm::SignExtend64<32>(Slot) : Slot;
+        const uint64_t Bits = WordPointers && Address.Size == 8
+                                  ? llvm::SignExtend64<32>(Slot)
+                                  : Slot;
         Address = NdVar::dataAddress(Bits, Address.Size, Slot);
       }
   return Projected;
