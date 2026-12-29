@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
+<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
 
 <div align="center">
 
@@ -235,6 +235,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | C, Solidity per EVM o Rust per SBF, scelti con `--language` |
 | `decompile --check-all` | conteggi | Elabora ogni funzione caricata con il C predefinito; ogni corpo viene scartato dopo il controllo |
 | `decompile --llvm` | `.c` | Tramite LLVM IR e l’ottimizzatore |
+| `decompile --stack-layout` | `.c` | Nel codice C mostra la disposizione completa dello stack anziché la vista compatta delle variabili locali, anche con `--llvm` |
 | `decompile --devirtualize` | `.c` + JSON opzionale | Recupero sperimentale di interpreti x64; richiede `--func`; vedi il [contratto e gli esempi](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocodice veloce per la lettura; non ricompilabile |
 | `wasm` | `.c` / JSON | [Moduli binari WebAssembly](../wasm.md) |

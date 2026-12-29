@@ -13,6 +13,105 @@ from source_synthesis_test import ENTRY, elf
 from source_variable_edits_test import fixture
 from source_variable_types_test import ok, source
 from transport_test import Client
+from call_site_types_test import pe
+from stack_frame_test import indexed_fixture
+
+
+def check_layout(invoke, root, compiler):
+    # A full text view uses the same checked projection as F5. C on
+    # stdout is also a translation unit; JSON stays in the engine's
+    # original row/byte coordinates. Neither is a stack policy.
+    entry, caller, fill = indexed_fixture()
+    indexed = root / "indexed.exe"
+    indexed.write_bytes(pe(caller + fill))
+    for flags in ([], ["--llvm"]):
+        args = ["--func", hex(entry), *flags]
+        compact = invoke(*args, path=indexed).stdout
+        assert "uint16_t var_m68;" in compact and "uint16_t var_m58[44];" in compact, compact
+        assert "var_m58[1]" in compact and "_Alignas(" not in compact, compact
+        assert not any(x in compact for x in ("stack_storage", "frame0.", "gap2[", "=== NeverD"))
+        original = invoke(*args, "--stack-layout", path=indexed).stdout
+        assert "_Alignas(16) struct" in original and "gap2[14]" in original
+        assert invoke(*args, "--exact", path=indexed).stdout == original
+        pages = json.loads(invoke(*args, "--json", path=indexed).stdout)["pages"]
+        assert original == "".join(page["text"] for page in pages)
+        assert pages[0]["frame_suffix"]["alignment"] == 2
+        for options, expected in (([], compact), (["--stack-layout"], original)):
+            assert invoke(*args, *options, "-o", "-", path=indexed).stdout == expected
+            target = root / "display.c"
+            invoke(*args, *options, "-o", str(target), path=indexed)
+            assert target.read_text(encoding="utf-8") == expected
+            if Path(compiler).stem.lower() not in ("cl", "clang-cl"):
+                subprocess.run([compiler, "-std=c17", "-fno-strict-aliasing",
+                                "-c", str(target), "-o", str(root / "display.o")],
+                               cwd=root, check=True, timeout=60)
+        # Whole-program spelling cannot assume one function's split
+        # evidence. The pointer must stay inside the backing object.
+        unit = invoke(*flags, path=indexed).stdout
+        assert "var_m68[52]" in unit and "&var_m68[8]" in unit, unit
+        assert "_Alignas(16) struct" in invoke(
+            *flags, "--stack-layout", path=indexed).stdout
+    # An observation before the proposed split invalidates separation.
+    indexed.write_bytes(pe(caller + bytes.fromhex("668951f0") + fill))
+    for flags in ([], ["--llvm"]):
+        compact = invoke("--func", hex(entry), *flags, path=indexed).stdout
+        assert "var_m68[52]" in compact and "var_m58[44]" not in compact, compact
+    for flags in (["--json"], ["--stack-frame-info"], ["--language=cpp"],
+                  ["--check-all"], ["--devirtualize"]):
+        invoke("--func", hex(entry), "--stack-layout", *flags,
+               path=indexed, success=False)
+
+    # Win64: pass the base of a 40-byte object to a leaf that stores
+    # two 32-bit words (offsets 0 and 28). Length is not element count.
+    header = bytes.fromhex("4883ec48 89ca 488d4c2420 e810000000 4883c448 c3")
+    header = header.ljust(32, b"\xcc")
+    fixed = root / "fixed.exe"
+    fixed.write_bytes(pe(header + bytes.fromhex(
+        "4883ec28 8911 89511c 89d0 4883c428 c3")))
+    for flags in ([], ["--llvm"]):
+        args = ["--func", hex(entry), *flags]
+        compact = invoke(*args, path=fixed).stdout
+        page = json.loads(invoke(*args, "--json", path=fixed).stdout)["pages"][0]
+        assert "_Alignas(16) struct" in page["text"]
+        assert page["frame_alignment"] == {
+            "bytes": 40, "alignment": 4, "element_bytes": 4}, page
+        assert "frame_suffix" not in page
+        assert "_Alignas(" not in compact, compact
+        if flags:
+            assert "uint8_t var_m20[32];" in compact and "&frame.var_m28" in compact
+        else:
+            assert "uint32_t var_m28[10];" in compact, compact
+        if Path(compiler).stem.lower() in ("cl", "clang-cl"):
+            continue
+        # Link a separate synthetic borrower to avoid assuming the form
+        # of the open prototype. Check the lowest and last written word.
+        caller = root / "caller.c"
+        callee = root / "callee.c"
+        program = root / "words.exe"
+        caller.write_text(compact + """
+int main(void) { return sub_140001000(91) != 91; }
+""", encoding="utf-8")
+        signature = ("uint64_t sub_140001020(uint64_t p, uint32_t n)" if flags
+                     else "int64_t sub_140001020(uintptr_t p, int32_t n)")
+        callee.write_text("#include <stdint.h>\n" + signature + """
+{
+    if (p % _Alignof(uint32_t)) return 0;
+    volatile uint32_t *a = (volatile uint32_t *)(uintptr_t)p;
+    a[0] = n;
+    a[7] = n + 1;
+    return a[7] == a[0] + 1 ? a[0] : 0;
+}
+""", encoding="utf-8")
+        subprocess.run([compiler, "-std=c17", "-O2", "-fno-strict-aliasing",
+                        str(caller), str(callee), "-o", str(program)],
+                       cwd=root, check=True, timeout=60)
+        subprocess.run([str(program)], cwd=root, check=True, timeout=10)
+    # Returning the pointer makes its alignment observable.
+    fixed.write_bytes(pe(header + bytes.fromhex(
+        "4883ec28 8911 89511c 4889c8 4883c428 c3")))
+    for flags in ([], ["--llvm"]):
+        text = invoke("--func", hex(entry), *flags, path=fixed).stdout
+        assert "_Alignas(16)" in text, text
 
 
 def run(worker, cli, compiler):
@@ -37,6 +136,8 @@ def run(worker, cli, compiler):
 
         def write_policy(policy):
             policy_file.write_text(json.dumps(policy), encoding="utf-8")
+
+        check_layout(invoke, root, compiler)
 
         inspected = inspect()
         policy = inspected["policy"]

@@ -500,10 +500,14 @@ static int realMain(int Argc, char *Argv[]) {
     }
   }
 
-  if (!PatchBytesCmd && !JsonOutput && !SymbolicCmd && !ScanCmd &&
-      !(PatchCmd && PatchReport)) {
-    if (!ExportCmd)
-      maybeShowUpdatedSkill();
+  // Plain C redirected to a compiler must start with C, not the run
+  // heading. File output and non-source commands keep their usual banner.
+  const bool Announce = !PatchBytesCmd && !JsonOutput && !SymbolicCmd &&
+                        !ScanCmd && !(PatchCmd && PatchReport);
+  if (Announce && !ExportCmd)
+    maybeShowUpdatedSkill();
+  const bool COnStdout = DecompileCmd && decompileCToStdout();
+  if (Announce && !COnStdout) {
     const char *ArchStr = neverd_session_arch_name(Sess);
     const std::string ArchName = ArchStr ? ArchStr : "";
     neverd_free_string(ArchStr);

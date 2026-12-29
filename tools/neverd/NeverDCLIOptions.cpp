@@ -1181,6 +1181,11 @@ cl::opt<bool> SourceSymbolic(
     cl::desc("Symbolically simplify the source: the function --func selects, "
              "or else every function"),
     cl::sub(DecompileCmd));
+cl::opt<bool>
+    StackLayout("stack-layout",
+                cl::desc("Show the complete generated stack layout in C text "
+                         "(default: compact locals, also with --llvm)"),
+                cl::sub(DecompileCmd));
 cl::opt<bool> StackFrameInfo(
     "stack-frame-info",
     cl::desc("Inspect entry-relative stack offsets and emit a reusable JSON "
@@ -2436,7 +2441,7 @@ cl::opt<std::string>
                cl::sub(FastDecompileCmd));
 cl::opt<bool> DecompileExact(
     "exact",
-    cl::desc("Keep each x87 call-boundary operation expanded in C output"),
+    cl::desc("Keep stack layout and x87 call boundaries expanded in C output"),
     cl::sub(DecompileCmd));
 cl::opt<bool> DecompileCallees(
     "callees",

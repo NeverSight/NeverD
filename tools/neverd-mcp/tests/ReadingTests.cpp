@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../common/reading/Reading.h"
+#include "../../common/reading/StackLayout.h"
 #include "Testing.h"
 
 using neverd::binmcp::test::require;
@@ -38,6 +39,89 @@ bool contains(const std::string &Text, const std::string &Part) {
   return Text.find(Part) != std::string::npos;
 }
 } // namespace
+
+MCP_TEST(CompactStackPlansBelongToOneFunction) {
+  using neverd::reading::compactStacks;
+  const std::string First = R"(void f(void) {
+    _Alignas(16) struct frame_7 {
+        uint8_t var_m50[48];
+    } stack_storage;
+    pass((uintptr_t)&stack_storage.var_m50);
+}
+)";
+  const std::string Second = R"(void g(void) {
+    _Alignas(16) struct {
+        uint8_t var_m50[48];
+    } frame2;
+    pass((uintptr_t)(&frame2.var_m50));
+}
+)";
+  const auto Compact = compactStacks(First + Second);
+  require(Compact && contains(*Compact, "_Alignas(16) uint8_t var_m50[48];") &&
+              contains(*Compact, "pass((uintptr_t)&var_m50);") &&
+              contains(*Compact, "pass((uintptr_t)(&var_m50));"),
+          "function-local names do not collide across a translation unit");
+  const neverd::reading::StackProof Whole{48, 0, 0, 8, true, 8};
+  const auto Words = compactStacks(First, Whole);
+  require(Words && contains(*Words, "uint64_t var_m50[6];"),
+          "complete word evidence preserves the original byte count");
+  require(!compactStacks(First + Second, Whole),
+          "never apply one function's proof to a sibling");
+  require(!compactStacks(First + "void g(void) {\n"),
+          "do not publish edits to a partial translation unit");
+  require(!compactStacks(*Compact), "compact output is stable");
+}
+
+MCP_TEST(CompactStackKeepsDeclarationRunsLocal) {
+  const auto Compact = neverd::reading::compactStacks(R"(#define PTR uint64_t *
+void f(void) {
+    _Alignas(16) struct frame_1 {
+        uint64_t var_mF0;
+        uint64_t var_mE8;
+        uint64_t var_mE0;
+        uint64_t var_mD8;
+        uint64_t var_mD0;
+        uint64_t var_mC8;
+        uint64_t var_mC0;
+        uint64_t var_mB8;
+        uint64_t var_mB0;
+        uint64_t var_mA8;
+        PTR var_mA0;
+        PTR var_m98;
+        uint64_t var_m90;
+    } stack_storage;
+    pass(&stack_storage.var_mF0);
+}
+)");
+  require(Compact &&
+              contains(*Compact,
+                       "var_mC0, var_mB8;\n        uint64_t var_mB0, var_mA8;"),
+          "start a new declaration before the joined line gets too long");
+  require(contains(*Compact, "PTR var_mA0;\n        PTR var_m98;\n"
+                             "        uint64_t var_m90;"),
+          "opaque type spellings can hide pointer stars and interrupt a run");
+}
+
+MCP_TEST(CompactCLeavesOtherIdentifiersAndNonCodeAlone) {
+  using neverd::reading::compactStacks;
+  const std::string Prelude = R"c(/* 中文 } stack_storage; */
+const char *s = "} frame0; stack_storage.var_4";
+)c";
+  const std::string Body = R"(    struct frame_12 {
+        uint32_t var_4;
+    } stack_storage;
+    // Keep stack_storage.var_4; and gap2.
+    return stack_storage.var_4;
+}
+)";
+  const auto Plain = compactStacks(Prelude + "unsigned f(void) {\n" + Body);
+  require(Plain && Plain->starts_with(Prelude) &&
+              contains(*Plain, "// Keep stack_storage.var_4; and gap2.") &&
+              contains(*Plain, "return var_4;"),
+          "only generated tokens are projected");
+  require(!compactStacks("unsigned f(unsigned var_4) {\n" + Body),
+          "an existing parameter would shadow the generated local");
+}
 
 MCP_TEST(AbbreviationsAreListedAndReversible) {
   const auto View = readingView(std::string(Image) + Function);

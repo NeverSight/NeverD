@@ -88,6 +88,7 @@ a guarantee of recompilable C.
 | --- | --- |
 | Quick reading | `fast-decompile`, a separate pseudocode view, not a successful retry of default C. |
 | Compiler IR versus C | `lift` produces LLVM IR; `decompile --llvm` renders C via LLVM. Do not assume all commands accept `--json`. |
+| Inspect stack storage | Ordinary `decompile` and `decompile --llvm` show compact locals in C text. Add `--stack-layout` to inspect generated fields, padding and alignment, not `--stack-frame` (a correction policy). JSON already carries the original text. |
 | Whole-input coverage | `decompile --check-all` checks the default C route and reports counts, not bodies. Omit `--func` and `--json`. Do not combine a positive `--max-func` with `--func`. |
 | Two local builds | Preserve A/B order below. Report `matched`, `added` and `removed` as comparison results, not proof of equivalence. Omit `--save`. |
 

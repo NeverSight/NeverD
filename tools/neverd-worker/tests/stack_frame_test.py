@@ -14,7 +14,7 @@ from source_synthesis_test import ENTRY
 from call_site_types_test import pe
 
 
-def indexed_buffer(executable, directory, compiler):
+def indexed_fixture():
     # Win64 caller: save a halfword, pass the address 16 bytes beyond it
     # to fill(p, n), then test the first two halfwords there.
     entry = 0x140001000
@@ -24,6 +24,11 @@ def indexed_buffer(executable, directory, compiler):
         "0f43ca 85c0 0f45c1 4881c488000000 c3 cccccc")
     # for (unsigned i = 0; i < 15; ++i) store32(p + 4*i, n);
     fill = bytes.fromhex("31c0 4189c0 42891481 83c001 83f80f 72f1 c3")
+    return entry, caller, fill
+
+
+def indexed_buffer(executable, directory, compiler):
+    entry, caller, fill = indexed_fixture()
     path = Path(directory) / "indexed.exe"
     path.write_bytes(pe(caller + fill))
     with Client(executable) as client:
