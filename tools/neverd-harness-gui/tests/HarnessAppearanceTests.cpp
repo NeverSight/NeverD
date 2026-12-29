@@ -5650,6 +5650,8 @@ private:
           editor->setProperty("text", later);
           captureSheet(*window, engine, appearance,
                        side ? "side-send" : "main-send");
+          // Let the layout assign a width before checking the full captions.
+          QVERIFY(waitForFrame(*window));
           QVERIFY(queue() && steer() && stop() && !send());
           QVERIFY(stop()->property("primary").toBool());
           QCOMPARE(queue()->property("text").toString(), "排到下一轮");
@@ -5658,7 +5660,6 @@ private:
           QVERIFY(!steer()->property("enterAction").toBool());
           auto *box = editor->property("commandAnchor").value<QQuickItem *>();
           QVERIFY(box);
-          QVERIFY(waitForFrame(*window));
           const auto left =
               steer()->mapRectToItem(box, steer()->boundingRect());
           const auto right =
