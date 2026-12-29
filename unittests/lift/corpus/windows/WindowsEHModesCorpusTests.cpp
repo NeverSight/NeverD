@@ -2382,6 +2382,40 @@ TEST(WindowsEHModesCorpus, StartupUsesLiftedHandlerAndOmittedMain) {
   }
 }
 
+TEST(WindowsEHModesCorpus, OmittedMainNeedsTheFullArgumentSequence) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/abi-probe/"
+      "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const auto Bytes = (*File)->getBuffer();
+  const StringRef Setup("\x57\x56\xff\x30\xe8\xee\xfc\xff\xff\x83\xc4\x0c", 12);
+  ASSERT_EQ(Bytes.count(Setup), 1U);
+  const std::array<StringRef, 1> Select{"--func=0x4016e8"};
+  // Change just envp, argv, argc or the caller's stack adjustment.
+  for (const auto &[Offset, Byte] :
+       {std::pair{0, 0x52}, {1, 0x57}, {3, 0x36}, {11, 0x08}}) {
+    SCOPED_TRACE(Offset);
+    auto Patched = Bytes.str();
+    Patched[Bytes.find(Setup) + Offset] = static_cast<char>(Byte);
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-main", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source = decompileToSource(Path.str().str(), 120, Select, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      EXPECT_TRUE(StringRef(*Source).contains(" = sub_4014D0();"));
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, StartupDeclinesDifferentExitRegister) {
   const auto Input =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
