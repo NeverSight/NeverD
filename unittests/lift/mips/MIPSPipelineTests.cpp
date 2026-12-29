@@ -242,6 +242,64 @@ TEST_P(MIPSPipeline, CheckedDivisionNeedsItsOwnDivisorAndSourceView) {
       }
 }
 
+TEST(MIPSWordDivision, WideCallReconversionKeepsTheSourceGuard) {
+  enum class Route { HighC, LLVMC, Machine };
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL})
+    for (auto View : {Route::HighC, Route::LLVMC, Route::Machine}) {
+      SCOPED_TRACE(getArchName(Target));
+      SCOPED_TRACE(int(View));
+      mips_test::ELFBytes File(Target);
+      File.Bytes.resize(0x150);
+      File.put(52 + 16, File.Bytes.size(), 4);
+      File.put(52 + 20, File.Bytes.size(), 4);
+      // Both halves of the leaf's return are read. Once its return type is
+      // known the pipeline rebuilds this caller with a paired result.
+      const uint32_t Caller[] = {
+          0x27bdffe0, 0xafbf001c, // addiu sp,sp,-32; sw ra,28(sp)
+          0x0c004050, 0,          // jal 0x10140; nop
+          0x006001f4, 0x0043001b, // teq v1,zero,7; divu v0,v1
+          0x00001012, 0x8fbf001c, // mflo v0; lw ra,28(sp)
+          0x03e00008, 0x27bd0020};
+      for (unsigned I = 0; I != std::size(Caller); ++I)
+        File.put(0x100 + 4 * I, Caller[I], 4);
+      File.put(0x140, 0x24820002, 4); // addiu v0,a0,2
+      File.put(0x144, 0x03e00008, 4); // jr ra
+      File.put(0x148, 0x24a30001, 4); // addiu v1,a1,1
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, sizeof(Caller)));
+      Image->Symbols.back().Name = "consume";
+      Image->Symbols.push_back(Symbol::makeFunc(0x10140, 12));
+      Image->Symbols.back().Name = "pair";
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Image->Entry, 0x10140};
+      Options.LiftMode = View != Route::HighC;
+      Options.SourceProjection = View == Route::LLVMC;
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 2u);
+      bool Pair = false, Guard = false, Division = false, Packed = false;
+      for (const auto &Func : Result.MedFuncs)
+        if (Func.Entry == Image->Entry)
+          for (const auto &Block : Func.Blocks)
+            for (const auto &Op : Block.Ops) {
+              Pair |= Op.Opcode == NdOp::CALL && Op.Output.Size == 8;
+              Division |= Op.Opcode == NdOp::INT_DIV;
+              if (Op.Opcode != NdOp::INTRINSIC)
+                continue;
+              const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+              Guard |= Id == Intrinsic::MIPSTrapIf;
+              Packed |= mips::isWordDivision(Id);
+            }
+      EXPECT_TRUE(Pair);
+      EXPECT_TRUE(Guard);
+      EXPECT_EQ(Division, View != Route::Machine);
+      EXPECT_EQ(Packed, View == Route::Machine);
+    }
+}
+
 TEST(MIPSEntryGP, AnExplicitWriteReachesLaterReadsAtRegisterWidth) {
   for (bool N32 : {false, true})
     for (bool Little : {false, true}) {
