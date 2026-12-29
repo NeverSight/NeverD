@@ -1433,3 +1433,55 @@ TEST(SymMBAProductField, LocalGateProofDoesNotHideWorkFromALargerRequest) {
   EXPECT_EQ(Hot.Expr, Cold.Expr);
   EXPECT_EQ(Cache.reusedRoots(), 0u);
 }
+
+TEST(SymMBAProductField, ALocalGateIsStillARewriteWhenReusedBelowADivide) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Z = C.mkVar("z", 8);
+  auto D = C.mkVar("d", 8);
+  auto Scale = C.mkAdd(X, C.mkLShr(X, X));
+  auto In = C.mkAdd(C.mkMul(Scale, C.mkXor(Y, Z)),
+                    C.mkMul({C.mkConst(8, 2), Scale, C.mkAnd(Y, Z)}));
+  auto Parent = C.mkUDiv(In, D);
+  MBARewriteCache Cache(C);
+  MBAOptions Opts;
+  Opts.MaxWork = 48;
+  Opts.VerifySamples = 0;
+  auto Local = simplifyMBADeep(C, In, Opts, Cache);
+  ASSERT_EQ(Local.Expr, C.mkMul(Scale, C.mkAdd(Y, Z)));
+  auto Reused = simplifyMBADeep(C, Parent, Opts, Cache);
+  EXPECT_EQ(Reused.Expr, C.mkUDiv(Local.Expr, D));
+  EXPECT_TRUE(Reused.Changed);
+  EXPECT_EQ(Reused.Outcome, MBAOutcome::Rewritten);
+  EXPECT_EQ(Reused.Evidence, MBAEvidence::Derivation);
+  EXPECT_EQ(Cache.reusedCompletions(), 1u);
+  EXPECT_LE(Reused.Work, Opts.MaxWork);
+  Opts.MaxWork = 65536;
+  auto Cold = simplifyMBADeep(C, Parent, Opts);
+  auto Hot = simplifyMBADeep(C, Parent, Opts, Cache);
+  EXPECT_EQ(Hot.Expr, Cold.Expr);
+  EXPECT_EQ(Cache.reusedRoots(), 0u);
+}
+
+TEST(SymMBAProductField, AParentCannotPublishALocalGateAcrossBudgets) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Z = C.mkVar("z", 8),
+       M = C.mkVar("m", 8);
+  auto Scale = C.mkAdd(X, C.mkLShr(X, X));
+  auto In = C.mkAdd(C.mkMul(Scale, C.mkXor(Y, Z)),
+                    C.mkMul({C.mkConst(8, 2), Scale, C.mkAnd(Y, Z)}));
+  auto Parent = C.mkAdd(C.mkAnd(In, M), C.mkAnd(In, C.mkNot(M)));
+  ASSERT_NE(Parent, In);
+  MBARewriteCache Cache(C);
+  MBAOptions Opts;
+  Opts.MaxWork = 4 * C.dagSize(Parent) + 48;
+  Opts.VerifySamples = 0;
+  auto First = simplifyMBADeep(C, Parent, Opts, Cache);
+  EXPECT_EQ(First.Expr, C.mkMul(Scale, C.mkAdd(Y, Z)));
+  EXPECT_LT(First.Work, Opts.MaxWork);
+  Opts.MaxWork = 65536;
+  auto Cold = simplifyMBADeep(C, Parent, Opts);
+  EXPECT_EQ(Cold.Expr, C.mkMul(X, C.mkAdd(Y, Z)));
+  auto Hot = simplifyMBADeep(C, Parent, Opts, Cache);
+  EXPECT_EQ(Hot.Expr, Cold.Expr);
+  EXPECT_EQ(Cache.reusedRoots(), 0u);
+}

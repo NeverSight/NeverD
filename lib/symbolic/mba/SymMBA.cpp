@@ -2048,6 +2048,11 @@ MBAResult simplifyMBA(SymContext &Ctx, SymRef E, const MBAOptions &Opts) {
 namespace detail {
 
 class MBADeepSimplifier {
+  // A changed completion is valid under the options that paid for it.
+  // Its parents must not become permanent rewrites. Share this restriction
+  // with recursive calls, but not with the next top-level request.
+  bool OptionsOnly = false;
+
   static void makeRoom(MBARewriteCache &Cache) {
     while (Cache.size() >= Cache.Capacity) {
       assert(Cache.OrderFront < Cache.Order.size());
@@ -2103,8 +2108,8 @@ public:
       Cache.CompletedOptions = Opts;
     }
   }
-  static MBAResult run(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
-                       MBARewriteCache &Cache, WorkBudget &Budget);
+  MBAResult run(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                MBARewriteCache &Cache, WorkBudget &Budget);
 };
 
 } // namespace detail
@@ -2122,7 +2127,7 @@ MBAResult simplifyMBADeep(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   Budget.MemoCapacity = Opts.MaxTableBytes /
                         detail::limits::kCompletedMemoStorageDivisor /
                         detail::limits::kCompletedMemoEntryBytes;
-  return detail::MBADeepSimplifier::run(Ctx, E, Opts, Cache, Budget);
+  return detail::MBADeepSimplifier{}.run(Ctx, E, Opts, Cache, Budget);
 }
 
 MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
@@ -2140,6 +2145,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   const size_t WorkStart = Budget.used();
   const bool ReuseCompleted = Cache.Capacity && Cache.CompletedOptions &&
                               *Cache.CompletedOptions == Opts;
+  auto RememberRoot = [&] {
+    if (!OptionsOnly)
+      remember(Cache, E.index(), Result.Expr);
+    else if (ReuseCompleted)
+      rememberCompletion(Cache, E.index(), Result);
+  };
   if (auto Hit = Cache.Rewrites.find(E.index());
       Hit != Cache.Rewrites.end() && Budget.consume()) {
     if ((Opts.AllowGrowth || doesNotGrow(Ctx, Hit->second, E)) &&
@@ -2158,6 +2169,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     if (const auto Hit = Cache.Completed.find(E.index());
         Hit != Cache.Completed.end() && Budget.consume()) {
       Result = Hit->second;
+      OptionsOnly |= Result.Changed;
       Result.Work = Budget.used() - WorkStart;
       ++Cache.ReusedCompletions;
       return Result;
@@ -2214,8 +2226,8 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       Result.Outcome = MBAOutcome::Rewritten;
       Result.Evidence = MBAEvidence::Derivation;
       Result.Work = Budget.used() - WorkStart;
-      if (ReuseCompleted)
-        rememberCompletion(Cache, E.index(), Result);
+      OptionsOnly = true;
+      RememberRoot();
       return Result;
     }
   }
@@ -2319,17 +2331,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                        .SizeBefore = Result.SizeBefore,
                        .SizeAfter = Result.SizeBefore,
                        .Work = Result.Work};
+    OptionsOnly |= Product == ProductFold::Local;
     if (Result.Evidence == MBAEvidence::Derivation &&
         Finished.Outcome != MBAOutcome::BudgetExhausted &&
         !Budget.exhausted() && Cache.Capacity &&
-        readingScore(Ctx, Result.Expr) < readingScore(Ctx, E)) {
-      // A local finish can be reused with these same options. It must
-      // not short-circuit a later request with a larger allowance.
-      if (Product != ProductFold::Local)
-        remember(Cache, E.index(), Result.Expr);
-      else if (ReuseCompleted)
-        rememberCompletion(Cache, E.index(), Result);
-    }
+        readingScore(Ctx, Result.Expr) < readingScore(Ctx, E))
+      RememberRoot();
     return Result;
   }
   SolveReport FastRep;
@@ -2360,7 +2367,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     if (Result.Evidence == MBAEvidence::Derivation &&
         Words.Outcome != MBAOutcome::BudgetExhausted && !Budget.exhausted() &&
         Cache.Capacity && readingScore(Ctx, Words.Expr) < readingScore(Ctx, E))
-      remember(Cache, E.index(), Words.Expr);
+      RememberRoot();
     return Result;
   }
 
@@ -2445,7 +2452,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
           Result.Evidence =
               Sampled ? MBAEvidence::Samples : MBAEvidence::Derivation;
           if (!Sampled && !Incomplete && Cache.Capacity)
-            remember(Cache, E.index(), Combined);
+            RememberRoot();
           return Result;
         }
       }
@@ -2655,10 +2662,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       if (ReuseCompleted)
         if (const auto Hit = Cache.Completed.find(R.index());
             Hit != Cache.Completed.end() && Budget.consume()) {
-          Solved.try_emplace(R.index(), R);
+          Solved.try_emplace(R.index(), Hit->second.Expr);
+          OptionsOnly |= Hit->second.Changed;
           CompletedFrontier.insert(R.index());
           Result.NumAtoms = std::max(Result.NumAtoms, Hit->second.NumAtoms);
-          if (Result.Outcome == MBAOutcome::NotApplicable)
+          if (!Hit->second.Changed &&
+              Result.Outcome == MBAOutcome::NotApplicable)
             Result.Outcome = Hit->second.Outcome;
           FinishedReports[R.index()].NumAtoms = Hit->second.NumAtoms;
           FinishedReports[R.index()].Outcome = Hit->second.Outcome;
@@ -2715,7 +2724,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
             ThroughWindow ? Reading::Projected : Reading::Same;
     }
     constexpr size_t CacheEntryBytes = 128;
-    if (Complete && Value != SymRef(Index) &&
+    if (!OptionsOnly && Complete && Value != SymRef(Index) &&
         PendingRewrites.size() < Cache.Capacity &&
         RefinementStorage >= CacheEntryBytes && Budget.consume() &&
         readingScore(Ctx, Value) < readingScore(Ctx, SymRef(Index))) {
@@ -3048,6 +3057,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     return Result;
   }
 
+  Result.Expr = Out;
+  Result.SizeAfter = readingCost(Ctx, Out);
+  Result.Changed = true;
+  Result.Outcome = MBAOutcome::Rewritten;
+  Result.Evidence =
+      AnySampled && !KeptWhole ? MBAEvidence::Samples : MBAEvidence::Derivation;
   if (!AnySampled) {
     for (auto [Index, Value] : PendingRewrites)
       remember(Cache, Index, Value);
@@ -3055,17 +3070,11 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     // children. Retain that final composition, not only whole-root rewrites.
     if (!Skipped && !Budget.exhausted() && Cache.Capacity &&
         readingScore(Ctx, Out) < readingScore(Ctx, E))
-      remember(Cache, E.index(), Out);
+      RememberRoot();
     RememberCompletions();
     if (Reused)
       ++Cache.ReusedRoots;
   }
-  Result.Expr = Out;
-  Result.SizeAfter = readingCost(Ctx, Out);
-  Result.Changed = true;
-  Result.Outcome = MBAOutcome::Rewritten;
-  Result.Evidence =
-      AnySampled && !KeptWhole ? MBAEvidence::Samples : MBAEvidence::Derivation;
   return Result;
 }
 
