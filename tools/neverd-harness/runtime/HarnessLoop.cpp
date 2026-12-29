@@ -587,7 +587,10 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         scheduleRetry(turn);
         return;
       }
-      if (Steps == 1 && !Usage.Compacting && !CompactOnly &&
+      // A read trial pins its tool catalog or discovery instructions to
+      // one endpoint. Report the rejection instead of changing the trial.
+      if (Steps == 1 && !Usage.Compacting && !CompactOnly && !SerialReadTrial &&
+          ReadSystem.isEmpty() &&
           std::all_of(History.cbegin(), History.cend(),
                       [](const auto &value) {
                         const auto item = value.toObject();

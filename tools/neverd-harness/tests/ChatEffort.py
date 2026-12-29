@@ -2586,6 +2586,7 @@ def check_lean_reads(cli, model, server, route, *, phases=False):
         _, regular = phase_policy(policy, "regularOld")
         _, single = phase_policy(policy, "shortNew")
         _, short = phase_policy(policy, "shortOld")
+        check_read_route(cli, model, server, single, linked.prompt)
         live.check(play(linked, draft, budget=short)[1] == after)
         row, old = play(linked, draft, budget=regular)
         live.check(row["correct"] and row["roleCue"] and old == before[:-1] + after[-1:])
@@ -2667,6 +2668,38 @@ def check_lean_reads(cli, model, server, route, *, phases=False):
         for req in server.requests:
             live.check(req["instructions"].count(extra) == 1)
             live.check("Prefer static analysis" not in req["instructions"])
+
+
+def check_read_route(cli, model, server, policy, prompt):
+    # A gateway may reject Responses before the model calls a tool. A
+    # second protocol is fine for ordinary chat, not a measured read.
+    rejected = (404, dict(code="unsupported_endpoint", message="Unsupported endpoint"))
+    fallback = replay.protocol_reply("chat-completions", "OK")
+    discovery = "Think carefully. List project objects. Then read note.txt."
+    for trial, text, guidance in (
+        (None, prompt, None),
+        (serial_read_policy(model, policy["route"]), prompt, None),
+        (policy, prompt, "next"),
+        (policy, discovery, "paths"),
+    ):
+        server.requests, server.times, server.plan = [], [], [rejected, fallback]
+        with live.project(
+            cli, model, "morph", WORKSPACE_CAP, server, workspace=True,
+            effort_judge=True, effort_budget=trial,
+        ) as c:
+            settings = dict(c.state["modelSettings"], autoProtocol=True,
+                            capabilities=dict(model["capabilities"], recommended_api="responses"))
+            live.check(c.invoke("updateModelSettings", settings, "", False, ""))
+            row, _, _, events = live.ask(c, text)
+        live.check("input" in server.requests[0] and not any(e["kind"] == "tool_request" for e in events))
+        if trial is None:
+            live.check(row["status"] == "succeeded" and row["text"] == "OK")
+            live.check(len(server.requests) == 2 and "messages" in server.requests[1])
+        else:
+            live.check(row["status"] == "failed" and len(server.requests) == 1)
+            step, = [e["effort"] for e in events if e["kind"] == "model_request"]
+            live.check(step.get("readGuidance") == guidance)
+            live.check(bool(step.get("serialRead")) == (guidance != "paths"))
 
 
 def check_read_scope(cli, model, server, route):

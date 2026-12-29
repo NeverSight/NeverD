@@ -9136,6 +9136,11 @@ prompt for an explicit, uniquely resolved lookup on the verified final
 CSV. Neither flag on its own enables the study. They do not change the
 model, effort, output reserve, history, available tools or file receipts.
 
+A read trial pins its tool catalog or discovery hint to one endpoint.
+If the gateway explicitly rejects that protocol, the trial reports the
+error rather than retrying the same instructions on a different endpoint.
+Ordinary chats can still switch protocols automatically.
+
 The model is asked to collect the record number and target value together.
 The prompt keeps physical column order and the direction of the lookup.
 It supplies neither a selected row nor any target value. A shared ID is
@@ -9251,8 +9256,11 @@ the lookup prompt. This saving cannot be attributed to the new answer
 wording. In the other 19 pairs, with matching verified read sequences,
 effort levels and both cues present, tokens fell from 60,229 to 58,738.
 Final request P90 fell from 3,138 to 2,284 ms but end-to-end P90 **rose**
-from 7,173 to 7,770 ms. This diagnostic subset does not replace the
-20 scheduled attempts.
+from 7,173 to 7,770 ms. Exact replies rose from 17 to 19. Strict passes
+stayed at 16: three gains and three losses. The record number was the
+first failed check once with the previous answer prompt and three times
+with the new one. This diagnostic subset does not replace the 20
+scheduled attempts.
 
 The shared-ID tail was not stable. Dropping each question in turn,
 the P90 difference for `shortNew` minus `shortOld` ranged from −1,033
