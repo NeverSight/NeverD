@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 from scripts import generate_update_manifest as gen
@@ -59,6 +60,40 @@ class GenerateUpdateManifestTests(unittest.TestCase):
                 "--output", str(output),
             ])
             self.assertEqual(status, 1)
+            self.assertFalse(output.exists())
+
+    def test_notes_and_output_io_errors_are_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bad_notes = root / "invalid-notes.txt"
+            bad_notes.write_bytes(b"\xff")
+            output = root / "update-manifest.json"
+            for extra, target in (
+                (["--notes-file", str(root / "missing.txt")], output),
+                (["--notes-file", str(bad_notes)], output),
+                ([], root / "missing-parent" / "manifest.json"),
+            ):
+                with self.subTest(extra=extra, target=target):
+                    with redirect_stderr(io.StringIO()) as errors:
+                        status = gen.main(["--channel", "stable", "--tag", "v1.2.3",
+                                           *extra, "--output", str(target)])
+                    self.assertEqual(status, 1)
+                    self.assertTrue(errors.getvalue())
+                    self.assertFalse(target.exists())
+
+    def test_invalid_channel_tag_rejects_before_reading_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            asset = root / "large.tar.xz"
+            asset.write_bytes(b"payload")
+            output = root / "update-manifest.json"
+            with mock.patch.object(gen, "sha256_file", wraps=gen.sha256_file) as digest:
+                with redirect_stderr(io.StringIO()) as errors:
+                    status = gen.main(["--channel", "nightly", "--tag", "v1.2.3",
+                                       "--asset", str(asset), "--output", str(output)])
+                self.assertEqual(status, 1)
+                self.assertIn("nightly release_id", errors.getvalue())
+                digest.assert_not_called()
             self.assertFalse(output.exists())
 
     def test_manifest_rejects_wrapped_windows_updates(self):
