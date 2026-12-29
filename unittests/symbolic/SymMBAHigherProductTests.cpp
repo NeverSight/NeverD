@@ -2442,6 +2442,72 @@ TEST(SymMBAHigherProduct, KeepsAnEndpointResidualBesideAMixedLayer) {
     }
 }
 
+TEST(SymMBAHigherProduct, RefactorsSeparateRowsBeforeOpeningTheirViews) {
+  for (unsigned W : {19u, 65u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto M = C.mkVar("m", W), N = C.mkVar("n", W);
+    auto U = C.mkZExt(
+        C.mkExtract(C.mkLShr(X, C.mkAnd(Y, C.mkConst(W, 3))), 1, W - 3), W);
+    auto V = C.mkSExt(C.mkExtract(Y, 2, W - 2), W);
+    auto A = C.mkAnd(U, M), B = C.mkAnd(U, C.mkNot(M));
+    auto P = C.mkAnd(V, N), Q = C.mkAnd(V, C.mkNot(N));
+    auto K = powerRow(3, llvm::APInt(W, 3));
+    K[0] += 2;
+    auto Left = expandedPower(C, A, B, K);
+    auto Right = expandedPower(C, P, Q, powerRow(2, llvm::APInt(W, 1)));
+    auto E = C.mkMul(Left, Right);
+    auto Ref = C.mkMul({C.mkAdd(C.mkMul({C.mkConst(W, 3), U, U, U}),
+                                C.mkMul({C.mkConst(W, 2), A, A, A})),
+                        V, V});
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    auto R = simplifyMBADeep(C, E, Opts);
+    EXPECT_LE(R.Work, Opts.MaxWork);
+    EXPECT_LE(C.readabilityCost(R.Expr), C.readabilityCost(Ref));
+    expectBooleanColumns(C, E, R.Expr);
+    std::array<llvm::APInt, 4> Args;
+    for (unsigned I = 0; I < 16; ++I) {
+      for (unsigned J = 0; J < Args.size(); ++J)
+        Args[J] = llvm::APInt::getAllOnes(W).udiv(uint64_t(2 * I + J + 3));
+      EXPECT_EQ(C.eval(E, Args), C.eval(R.Expr, Args));
+      EXPECT_EQ(C.eval(E, Args), C.eval(Ref, Args));
+    }
+    EXPECT_EQ(foldPowerRow(C, E, 2), E);
+    Opts.MaxTableBytes = 0;
+    detail::WorkBudget Budget(Opts.MaxWork);
+    auto Status = detail::ProductFold::Partial;
+    EXPECT_EQ(detail::foldPartitionPowers(C, E, Opts, Budget, Status), E);
+    EXPECT_EQ(Budget.used(), 0u);
+  }
+}
+
+TEST(SymMBAHigherProduct, ReservesTheProductOfTwoWideRowScales) {
+  constexpr unsigned W = 4097;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto M = C.mkVar("m", W);
+  auto Row = [&](SymRef S, const llvm::APInt &K) {
+    return expandedPower(C, C.mkAnd(S, M), C.mkAnd(S, C.mkNot(M)),
+                         powerRow(2, K));
+  };
+  auto K = llvm::APInt::getAllOnes(W).udiv(3);
+  auto L = llvm::APInt::getAllOnes(W).udiv(5);
+  auto E = C.mkMul(Row(X, K), Row(Y, L));
+  auto Ref = C.mkMul({C.mkConst(K * L), X, X, Y, Y});
+  auto Low = foldPowerRow(C, E, 512);
+  EXPECT_NE(Low, Ref);
+  EXPECT_LT(C.readabilityCost(Low), C.readabilityCost(E));
+  expectBooleanColumns(C, E, Low);
+  EXPECT_EQ(foldPowerRow(C, E, 8192), Ref);
+  // A repeated factor reuses the row proof but not its scale product.
+  auto Twice = C.mkMul(Row(X, K), Row(X, K));
+  auto Square = C.mkMul({C.mkConst(K * K), X, X, X, X});
+  EXPECT_NE(foldPowerRow(C, Twice, 512), Square);
+  EXPECT_EQ(foldPowerRow(C, Twice, 8192), Square);
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

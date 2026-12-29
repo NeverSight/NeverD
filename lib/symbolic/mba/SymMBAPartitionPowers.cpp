@@ -276,19 +276,20 @@ struct PartitionPowers {
     return true;
   }
 
-  bool collect(const SymContext &Ctx, llvm::ArrayRef<SymRef> Terms) {
+  bool collect(const SymContext &Ctx, llvm::ArrayRef<SymRef> Terms,
+               size_t MinDegree = 3) {
     const size_t N = Terms.size();
     // A row represents C[i] A^(d-i) B^i. Reject other factors before
     // constructing a coefficient table. Missing entries are zeros.
     for (auto Term : Terms) {
-      if (Ctx.op(Term) != SymOp::Mul || Ctx.numOperands(Term) < 3)
+      if (Ctx.op(Term) != SymOp::Mul || Ctx.numOperands(Term) < MinDegree)
         return false;
       auto Factors = Ctx.operands(Term);
       if (Ctx.isConst(Factors.front()))
         Factors = Factors.drop_front();
       if (!Degree) {
         Degree = Factors.size();
-        if (Degree < 3 || Degree > MaxDegree || N > Degree + 1)
+        if (Degree < MinDegree || Degree > MaxDegree || N > Degree + 1)
           return false;
       } else if (Factors.size() != Degree)
         return false;
@@ -3154,6 +3155,99 @@ SymRef foldPowerTerms(SymContext &Ctx, PowerSum &Input, const MBAOptions &Opts,
   return Out;
 }
 
+// Recover each homogeneous factor before opening its descendants.
+// Multiplying two expanded rows first would form their Cartesian
+// product and spend the allowance on unrelated word leaves.
+SymRef foldPowerFactors(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                        WorkBudget &Budget, ProductFold &Status) {
+  const size_t N = Ctx.numOperands(E);
+  const unsigned Width = Ctx.width(E);
+  llvm::SmallVector<SymRef, MaxDegree> Factors;
+  // A join can expose all factors and a leading scale in each row.
+  if (N > MaxDegree)
+    return E;
+  const size_t Live = sizeof(Factors) + N * (MaxDegree + 1) * sizeof(SymRef);
+  if (Opts.MaxTableBytes < Live + PowerExpansion::storage(Width))
+    return E;
+  for (auto T : Ctx.operands(E))
+    if (Ctx.op(T) != SymOp::Add || Ctx.numOperands(T) < 3 ||
+        Ctx.numOperands(T) > MaxDegree + 1 ||
+        Ctx.op(Ctx.operand(T, 0)) != SymOp::Mul)
+      return E;
+
+  // Reserve the final product. The next row cannot spend the
+  // allowance to flatten or rescale a previous successful row.
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  size_t Reserve = N + llvm::divideCeil(Words, PowerWindows::Block);
+  if (!Budget.canConsume(Reserve + N))
+    return E;
+  Budget.consume(N);
+  bool Scaled = false, Changed = false, Closed = !Budget.unlimited();
+  SymRef Previous, Reduced;
+  for (size_t I = 0; I < N; ++I) {
+    const auto T = Ctx.operand(E, I);
+    if (T != Previous) {
+      Previous = T;
+      Reduced = T;
+      PartitionPowers Row;
+      const size_t Terms = Ctx.numOperands(T);
+      // A square is itself a product of two operands. Only here
+      // does it not compete with the ordinary root quadratic pass.
+      if (Budget.canConsume(Reserve + Terms * (1 + MaxDegree))) {
+        const bool Match = Row.collect(Ctx, Ctx.operands(T), 2);
+        Budget.consume(Terms + Row.Edges);
+        if (Match && Row.Mask && !Row.Remainder) {
+          WorkBudget Free(Budget.unlimited() ? Budget.available()
+                                             : Budget.available() - Reserve);
+          PowerExpansion P{Ctx, Row, Free, Width};
+          if (P.prepare(Opts.MaxTableBytes - Live - P.storage(Width))) {
+            auto Out = P.reconstruct(Row.Inputs.Source);
+            if (Out && readingScore(Ctx, Out) < readingScore(Ctx, T))
+              Reduced = Out;
+          }
+          Budget.consume(Free.used());
+        }
+      }
+      // Only products of bare variables and scales are final. A
+      // collapsed word can still contain a reducible displacement.
+      auto Simple = [&](SymRef V) { return Ctx.isVar(V) || Ctx.isConst(V); };
+      Closed =
+          Closed && Reduced != T &&
+          (Simple(Reduced) || (Ctx.op(Reduced) == SymOp::Mul &&
+                               llvm::all_of(Ctx.operands(Reduced), Simple)));
+    }
+    if (Reduced != T) {
+      const bool Product = Ctx.op(Reduced) == SymOp::Mul;
+      const bool Scale =
+          Ctx.isConst(Product ? Ctx.operand(Reduced, 0) : Reduced);
+      size_t Extra = Product ? Ctx.numOperands(Reduced) : 0;
+      // The builder joins the scales, including repeated factors.
+      // A second wide scale can require a full limb product.
+      if (Scale)
+        Extra = llvm::SaturatingAdd(
+            Extra, Scaled ? llvm::SaturatingMultiply(Words, Words) : Words);
+      if (Extra <= Budget.available() - Reserve) {
+        Reserve += Extra;
+        Scaled |= Scale;
+        Changed = true;
+        Factors.push_back(Reduced);
+        continue;
+      }
+    }
+    Closed = false;
+    Factors.push_back(T);
+  }
+  if (!Changed)
+    return E;
+  Budget.consume(Reserve);
+  auto Out = Ctx.mkMul(Factors);
+  if (readingScore(Ctx, Out) >= readingScore(Ctx, E))
+    return E;
+  if (Closed)
+    Status = ProductFold::Complete;
+  return Out;
+}
+
 // Read both expressions again, independently of the chosen axes, recovered
 // coefficients and source spelling. Each truth column is the union of some
 // disjoint sets of assignments. The full-width words selecting those sets are
@@ -3555,6 +3649,8 @@ SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   const auto N = Ctx.numOperands(E);
   if (N < 2)
     return E;
+  if (Ctx.op(E) == SymOp::Mul)
+    return foldPowerFactors(Ctx, E, Opts, Budget, Status);
   const auto Bias = Ctx.operand(E, 0);
   const bool Offset = Ctx.isConst(Bias);
   const size_t Terms = N - Offset;

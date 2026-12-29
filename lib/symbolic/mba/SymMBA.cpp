@@ -2190,10 +2190,14 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   bool Power = false;
   if (Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor)
     Folded = foldConditionalControls(Ctx, E, Budget, ControlStorage);
-  else if (Balanced == E &&
-           (Ctx.op(E) == SymOp::Add ||
-            (Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) >= 3 &&
-             Ctx.isConst(Ctx.operand(E, 0))))) {
+  else if (Balanced == E && Ctx.op(E) == SymOp::Mul &&
+           Ctx.op(Ctx.operand(E, 0)) == SymOp::Add) {
+    Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
+    Power = Folded != E;
+  } else if (Balanced == E &&
+             (Ctx.op(E) == SymOp::Add ||
+              (Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) >= 3 &&
+               Ctx.isConst(Ctx.operand(E, 0))))) {
     if (Ctx.op(E) == SymOp::Add) {
       const auto First = Ctx.operand(E, 0);
       const auto Term = Ctx.isConst(First) && Ctx.numOperands(E) > 2
