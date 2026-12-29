@@ -2870,6 +2870,23 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Use.Carried = [](void *Context, Value V) {
           return static_cast<const BlockEvaluator *>(Context)->carriedValue(V);
         };
+        Use.Adjacent = [](void *Context, bool Next) -> llvm::ArrayRef<WalkOp> {
+          const auto &E = *static_cast<const BlockEvaluator *>(Context);
+          const Block &B = E.Graph->Blocks[E.Current];
+          if (!E.Instruction)
+            return {};
+          const auto I = E.Instruction - 1;
+          if (Next ? I + 1 >= B.First + B.Count : I <= B.First)
+            return {};
+          const auto &Here = E.Function->Instructions[I];
+          const auto &Other = E.Function->Instructions[Next ? I + 1 : I - 1];
+          if (Here.SlotAt || Other.SlotAt || Here.Gap || Other.Gap ||
+              Here.Template || Other.Template ||
+              (Next ? Here.Address + Here.Size != Other.Address
+                    : Other.Address + Other.Size != Here.Address))
+            return {};
+          return E.Function->Ops[Other];
+        };
         const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(Values, Use);
         Value Result = NoValue;
         if (Meaning.Kind == IntrinsicMeaning::IsValue) {

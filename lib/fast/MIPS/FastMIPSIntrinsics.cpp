@@ -5,6 +5,9 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
+/// A division of two words gives LO and HI. Only a zero check on the
+/// divisor lets us read each half as an operation in C.
+///
 /// The MIPS lifter writes each scalar floating instruction of COP1 and COP1X
 /// as an intrinsic of its own, over the registers' bits. Every one of them
 /// rounds as FCSR's mode is set, as C's operations round in the mode of
@@ -48,7 +51,9 @@
 
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalarFPOperations.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSWordDivision.h"
 
 #include "llvm/ADT/SmallVector.h"
 
@@ -229,6 +234,98 @@ IntrinsicMeaning readFloating(ValueGraph &Values, const IntrinsicUse &Use,
 
 namespace {
 
+bool trapsOnZero(llvm::ArrayRef<WalkOp> Ops, const WalkVar &Divisor) {
+  if (Ops.size() != 2)
+    return false;
+  const auto &Equal = Ops[0];
+  const auto &Trap = Ops[1];
+  if (Equal.Opcode != NdOp::INT_EQUAL || Equal.NumInputs != 2 ||
+      !Equal.Output.isTemp() || Equal.Output.Size != 1 ||
+      Trap.Opcode != NdOp::INTRINSIC || Trap.NumInputs != 2 ||
+      Trap.Output.Size || !Trap.Inputs[0].isConst() ||
+      Trap.Inputs[0].Offset != uint64_t(Intrinsic::MIPSTrapIf) ||
+      Trap.Inputs[1] != Equal.Output || Equal.InDelaySlot || Trap.InDelaySlot)
+    return false;
+  const unsigned Zero = Equal.Inputs[1].isConst() ? 1 : 0;
+  return Equal.Inputs[Zero].isConst() && !Equal.Inputs[Zero].Offset &&
+         Equal.Inputs[Zero].Size == Divisor.Size &&
+         Equal.Inputs[1 - Zero] == Divisor;
+}
+
+/// The test on either side of DIV sees the same register. On MIPS64 a
+/// nonzero register need not have a nonzero low word. Require the lifter's
+/// word check and the extraction from that same register.
+const WalkVar *wordDivisor(const IntrinsicUse &Use) {
+  const WalkVar *Input = nullptr;
+  for (const auto &Op : Use.InstructionOps) {
+    if (Op.InDelaySlot)
+      return nullptr;
+    if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 3 &&
+        Op.Inputs[0].isConst() && Op.Inputs[0].Offset == Use.Which) {
+      if (Input || Op.Inputs[2].Size != 4)
+        return nullptr;
+      Input = &Op.Inputs[2];
+    }
+  }
+  if (!Input)
+    return nullptr;
+  if (Input->isTemp()) {
+    const WalkVar *Wide = nullptr;
+    for (const auto &Op : Use.InstructionOps) {
+      if (Op.Output != *Input)
+        continue;
+      if (Wide || Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+          Op.Inputs[0].Size != 8 || !Op.Inputs[1].isConst() ||
+          Op.Inputs[1].Offset)
+        return nullptr;
+      Wide = &Op.Inputs[0];
+    }
+    if (!Wide || !llvm::any_of(Use.InstructionOps, [&](const WalkOp &Op) {
+          return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+                 Op.Inputs[0].isConst() &&
+                 Op.Inputs[0].Offset == uint64_t(Intrinsic::MIPSRequireWord) &&
+                 Op.Inputs[1] == *Wide;
+        }))
+      return nullptr;
+    Input = Wide;
+  }
+  if (!Input->isReg() ||
+      llvm::any_of(Use.InstructionOps, [&](const WalkOp &Op) {
+        return Op.Output.isReg() && Op.Output.Offset == Input->Offset;
+      }))
+    return nullptr;
+  return Input;
+}
+
+IntrinsicMeaning readWordDivision(ValueGraph &Values, const IntrinsicUse &Use) {
+  if (Use.Operands.size() != 2 || Use.OutputBytes != 8 || !Use.Adjacent)
+    return {};
+  const Value A = Use.Operands[0];
+  Value B = Use.Operands[1];
+  if (Values.node(A).Size != 4 || Values.node(B).Size != 4 ||
+      Values.asConstant(B) == 0)
+    return {};
+  const WalkVar *Input = wordDivisor(Use);
+  if (!Input || (!trapsOnZero(Use.Adjacent(Use.FactsContext, false), *Input) &&
+                 !trapsOnZero(Use.Adjacent(Use.FactsContext, true), *Input)))
+    return {};
+  const bool Signed = Use.Which == uint64_t(Intrinsic::MIPSDivWord);
+  if (Signed)
+    B = mips::checkedSignedWordDivisor(
+        A, B, [&](uint32_t N) { return Values.constant(N, 4); },
+        [&](NdOp Code, unsigned Size, Value X, Value Y, Value Z = NoValue) {
+          return Values.operation(Code, Size, X, Y, Z);
+        });
+  const auto Q =
+      Values.operation(Signed ? NdOp::INT_SDIV : NdOp::INT_DIV, 4, A, B);
+  const auto R =
+      Values.operation(Signed ? NdOp::INT_SREM : NdOp::INT_REM, 4, A, B);
+  IntrinsicMeaning Meaning;
+  Meaning.Kind = IntrinsicMeaning::IsValue;
+  Meaning.V = Values.joined(R, Q);
+  return Meaning;
+}
+
 /// FCCR, read where the reader writes the condition codes: each code at its
 /// own bit from bit 0 up, gathered in pairs so that a test of one bit finds
 /// its code within a few operations. A code is a bit: kept to its lowest,
@@ -270,21 +367,25 @@ IntrinsicMeaning readConditionCodes(ValueGraph &Values,
   return Meaning;
 }
 
+IntrinsicMeaning readIntrinsic(ValueGraph &Values, const IntrinsicUse &Use,
+                               bool Saturates) {
+  if (mips::isWordDivision(static_cast<Intrinsic>(Use.Which)))
+    return readWordDivision(Values, Use);
+  if (const IntrinsicMeaning Codes = readConditionCodes(Values, Use);
+      Codes.Kind != IntrinsicMeaning::Unknown)
+    return Codes;
+  return readFloating(Values, Use, Saturates);
+}
+
 } // namespace
 
 IntrinsicMeaning neverd::fast::readMIPSIntrinsic(ValueGraph &Values,
                                                  const IntrinsicUse &Use) {
-  if (const IntrinsicMeaning Codes = readConditionCodes(Values, Use);
-      Codes.Kind != IntrinsicMeaning::Unknown)
-    return Codes;
-  return readFloating(Values, Use, /*Saturates=*/false);
+  return readIntrinsic(Values, Use, /*Saturates=*/false);
 }
 
 IntrinsicMeaning
 neverd::fast::readMIPSIntrinsicNaN2008(ValueGraph &Values,
                                        const IntrinsicUse &Use) {
-  if (const IntrinsicMeaning Codes = readConditionCodes(Values, Use);
-      Codes.Kind != IntrinsicMeaning::Unknown)
-    return Codes;
-  return readFloating(Values, Use, /*Saturates=*/true);
+  return readIntrinsic(Values, Use, /*Saturates=*/true);
 }

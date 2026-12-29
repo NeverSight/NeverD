@@ -19,6 +19,8 @@
 
 #include "FastTestImage.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -402,6 +404,101 @@ TEST(FastMIPS, LeavesOutTheAlignmentTrapsAndSaysSo) {
   EXPECT_NE(Function.find("return *(uint32_t *)(a0 + 4);"), std::string::npos)
       << Function;
   EXPECT_EQ(Text.find("__neverd_require_aligned"), std::string::npos) << Text;
+}
+
+constexpr Arch ClassicProfiles[] = {Arch::MIPS32,    Arch::MIPS32EL,
+                                    Arch::MIPS64,    Arch::MIPS64EL,
+                                    Arch::MIPS64N32, Arch::MIPS64N32EL};
+
+std::string classicBody(Arch A, llvm::ArrayRef<uint32_t> Words) {
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(uint8_t(Word >> (8 * (archLittleEndian(A) ? K : 3 - K))));
+  BinaryImage Image;
+  Image.Arch = A;
+  Image.Bits = isMIPS64(A) && !isMIPSN32(A) ? Bitness::Bits64 : Bitness::Bits32;
+  if (isMIPSN32(A)) {
+    Image.MIPS.emplace();
+    Image.MIPS->ABI = MIPSABI::N32;
+  }
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "checked"}});
+  return functionText(Text, "checked");
+}
+
+TEST(FastMIPS, ShowsTheTrapBeforeTheEffectOnTheContinuingPath) {
+  for (Arch A : ClassicProfiles) {
+    SCOPED_TRACE(getArchName(A));
+    const uint32_t Words[] = {
+        0x00a001f4, // teq a1,zero,7
+        0xacc40000, // sw a0,0(a2)
+        0x03e00008, // jr ra
+        0x24020007, // addiu v0,zero,7
+    };
+    const auto Body = classicBody(A, Words);
+    const auto Trap = Body.find("if (a1 == 0) __builtin_trap();");
+    const auto Store = Body.find("a2 = a0;");
+    EXPECT_LT(Trap, Store) << Body;
+    EXPECT_LT(Store, Body.find("return 7;")) << Body;
+    EXPECT_EQ(Body.find("mips_trap_if"), std::string::npos) << Body;
+  }
+}
+
+TEST(FastMIPS, ReadsOnlyDivisionsCheckedOnTheirOwnDivisor) {
+  for (Arch A : ClassicProfiles)
+    for (bool Unsigned : {false, true})
+      for (bool Remainder : {false, true})
+        for (bool Early : {false, true}) {
+          SCOPED_TRACE(testing::Message()
+                       << getArchName(A) << Unsigned << Remainder << Early);
+          const auto Divide = Unsigned ? 0x0085001bu : 0x0085001au;
+          const auto Read = Remainder ? 0x00001010u : 0x00001012u;
+          std::vector<uint32_t> Words{Divide, 0x00a001f4, 0x03e00008, Read};
+          if (Early)
+            std::swap(Words[0], Words[1]);
+          const auto Body = classicBody(A, Words);
+          EXPECT_EQ(Body.find("mips_div"), std::string::npos) << Body;
+          const auto At = Body.find(Remainder ? " % " : " / ");
+          EXPECT_NE(At, std::string::npos) << Body;
+          EXPECT_LT(Body.find("__builtin_trap()"), At) << Body;
+          EXPECT_EQ(Body.find(Remainder ? " / " : " % "), std::string::npos)
+              << Body;
+          Words[Early ? 0 : 1] = 0x008001f4; // teq a0,zero,7
+          const auto Other = classicBody(A, Words);
+          EXPECT_NE(Other.find("mips_div"), std::string::npos) << Other;
+          Words[Early ? 0 : 1] = 0x00a001f4;
+          Words.insert(Words.begin() + 1, 0x38a50001); // xori a1,a1,1
+          const auto Changed = classicBody(A, Words);
+          EXPECT_NE(Changed.find("mips_div"), std::string::npos) << Changed;
+        }
+}
+
+TEST(FastMIPS, KeepsSignedOverflowDefinedWhenBothHalvesAreRead) {
+  for (Arch A : ClassicProfiles) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Body = classicBody(A, {
+                                         0x0085001a, // div zero,a0,a1
+                                         0x00a001f4, // teq a1,zero,7
+                                         0x00001010, // mfhi v0
+                                         0xacc20000, // sw v0,0(a2)
+                                         0x03e00008, // jr ra
+                                         0x00001012, // mflo v0
+                                     });
+    const auto Trap = Body.find("__builtin_trap()");
+    const auto Guard = Body.find("? 1 :");
+    EXPECT_LT(Trap, Guard) << Body;
+    EXPECT_LT(Guard, Body.find(" % ")) << Body;
+    EXPECT_LT(Guard, Body.find(" / ")) << Body;
+    EXPECT_NE(Body.find(" % "), std::string::npos) << Body;
+    EXPECT_NE(Body.find(" / "), std::string::npos) << Body;
+    EXPECT_EQ(Body.find("mips_div"), std::string::npos) << Body;
+  }
 }
 
 // Big-endian code reads the same: the instruction words and the table's

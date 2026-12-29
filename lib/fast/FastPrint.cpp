@@ -4065,6 +4065,14 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       }
     }
     const llvm::ArrayRef<Value> Operands = Body->operands(S);
+    if (Which == Intrinsic::MIPSTrapIf && !S.Size && Operands.size() == 1 &&
+        Values.node(Operands.front()).Size == 1) {
+      Out->append("if (");
+      condition(Operands.front(), false, PrecLowest);
+      Out->append(") __builtin_trap();\n");
+      Others();
+      break;
+    }
     // A division nothing reads what it gives of still stops the program
     // where its operands do not allow it.
     if (Registers.ChecksDivision && Registers.ChecksDivision(S.Target) &&

@@ -19239,6 +19239,16 @@ single-precision registers alone means the same under either FR mode, and
 an instruction of it that names an odd-numbered register, whose meaning is
 the mode's, is not lifted.
 
+Fast prints a MIPS conditional trap at its position among the effects.
+It reads a word quotient or remainder as `/` or `%` when the instruction
+immediately before or after the division traps on the same divisor being
+zero. Both instructions must be in the same basic block. A delay slot,
+gap or intervening write prevents this match. For a wide register the
+checked low word must come from the register the trap tests. Fast and
+the two C routes share the signed overflow rule in
+`mips::checkedSignedWordDivisor`. A division without a matching check
+retains its intrinsic in Fast.
+
 PowerPC, of 32-bit and of 64-bit code in either byte order, is read under
 the convention without function descriptors; the one with them is refused.
 The loader says what the linkage of the image is, and the model passes it

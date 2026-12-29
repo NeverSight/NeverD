@@ -10,6 +10,7 @@
 
 #include "../../abi/MedABIPassDetail.h"
 
+#include "neverd/ir/intrinsics/MIPS/MIPSWordDivision.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSSourceAccumulators.h"
@@ -21,7 +22,6 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 
-#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -174,12 +174,9 @@ bool trapsOnZero(const MedOp &Equal, const MedOp &Trap, const MedVar &Input,
          Tested == Input;
 }
 
-// Like State::divide, use MIN / +1 for the one overflowing signed pair.
-// Both the wrapped quotient and the zero remainder agree, even on o32.
 MedVar safeSignedDivisor(std::vector<MedOp> &Ops, const MedOp &Div,
                          llvm::function_ref<int()> NewTempId) {
-  const auto Emit = [&](NdOp Opcode, uint16_t Size,
-                        std::initializer_list<MedVar> Inputs) {
+  const auto Emit = [&](NdOp Opcode, uint16_t Size, const auto &...Inputs) {
     MedOp &Op = Ops.emplace_back();
     Op.Opcode = Opcode;
     Op.Addr = Div.Addr;
@@ -187,18 +184,14 @@ MedVar safeSignedDivisor(std::vector<MedOp> &Ops, const MedOp &Div,
     Op.Output.Id = NewTempId();
     Op.Output.SSAVer = 1;
     Op.Output.Size = Size;
-    for (const auto &Input : Inputs)
-      Op.addInput(Input);
+    (Op.addInput(Inputs), ...);
     return Op.Output;
   };
   const auto Word = [](uint32_t Value) {
     return MedVar::makeConst(Value, 4, ConstantAddressProvenance::Scalar);
   };
-  const auto Min = Emit(NdOp::INT_EQUAL, 1, {Div.Inputs[1], Word(0x80000000)});
-  const auto MinusOne =
-      Emit(NdOp::INT_EQUAL, 1, {Div.Inputs[2], Word(UINT32_MAX)});
-  const auto Overflow = Emit(NdOp::BOOL_AND, 1, {Min, MinusOne});
-  return Emit(NdOp::SELECT, 4, {Overflow, Word(1), Div.Inputs[2]});
+  return mips::checkedSignedWordDivisor(Div.Inputs[1], Div.Inputs[2], Word,
+                                        Emit);
 }
 
 } // namespace

@@ -82,7 +82,10 @@ struct IntrinsicUse {
   /// What \p V, a cell's value where the instruction's block starts, is:
   /// what the only block before it computed and left in the cell, or \p V.
   Value (*Carried)(void *Context, Value V) = nullptr;
-  /// What the two above are given.
+  /// The preceding or following instruction in this block. An empty span
+  /// marks a boundary, a gap or a transfer with a delay slot.
+  llvm::ArrayRef<WalkOp> (*Adjacent)(void *Context, bool Next) = nullptr;
+  /// What the queries above are given.
   void *FactsContext = nullptr;
 };
 
