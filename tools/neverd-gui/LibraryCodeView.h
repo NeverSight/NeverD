@@ -28,7 +28,8 @@ public:
   void reset(const QString &original, const QVariantList &mappings,
              const QJsonArray &regions, qint64 byteOffset = 0,
              bool keepFolded = false, bool sourceBlocks = false,
-             const QJsonObject &frameSuffix = {});
+             const QJsonObject &frameSuffix = {},
+             const QJsonObject &frameAlignment = {});
   QString text() const { return text_; }
   /// The rows' mappings as the projection shows them: each on the display
   /// line its source line moved to, without the rows a folded block hides.
@@ -146,7 +147,6 @@ private:
     QString text;
     bool row = false;
   };
-  struct StackViews;
   struct Frame {
     QString id, storage;
     bool keepStorage = false;
@@ -160,10 +160,8 @@ private:
   bool hiddenFrameBlock(const QString &id) const {
     return compactStack() && !frame_.keepStorage && id == frame_.id;
   }
-  void readStackLayout(const Region &record, Span scope,
-                       const QVector<Span> &names,
-                       const QJsonObject &frameSuffix);
-  void readStackArray(const QVector<Span> &names);
+  void readStackLayout(const QByteArray &bytes, const QJsonObject &frameSuffix,
+                       const QJsonObject &frameAlignment);
   struct Assembly {
     Span span;
     QString intel, att;
@@ -173,7 +171,8 @@ private:
   int displayPosition(int position) const;
   void rebuild();
   std::optional<Region> localDeclarations(int begin, int end, int owner) const;
-  void addSourceBlocks(const QJsonObject &frameSuffix);
+  void addSourceBlocks(const QByteArray &bytes, const QJsonObject &frameSuffix,
+                       const QJsonObject &frameAlignment);
   QString original_, text_;
   QString blockStructure_;
   QVector<int> sourceLines_, displayLines_;

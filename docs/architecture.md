@@ -16504,11 +16504,13 @@ object, so a member and the bytes around it always alias. The record's tag is
 namespace of record tags, and the Go and Rust views print the record's type
 where the frame is declared.
 
-The [workbench's stack layout switch](gui.md#views) is downstream of both
-C writers. It does not rediscover object regions or decide which machine
-bytes are live. In particular the arrays that `CFrameRecordMembers` names
-for reachable bytes are real members, not padding. `LibraryCodeView` projects
-a complete function for reading; the worker's original text and offsets
+The [workbench's stack layout switch](gui.md#views) and CLI
+`decompile --stack-layout` are downstream of both C writers.
+`tools/common/reading/StackLayout.cpp` plans disjoint edits in UTF-8 byte
+coordinates. It does not rediscover object regions or decide which bytes
+are live. In particular, the arrays that `CFrameRecordMembers` names for
+reachable bytes are real members, not padding. `LibraryCodeView` maps
+the edits to UTF-16 positions; the original worker text and offsets
 remain authoritative for navigation, edits, full copy and export. A member
 displayed as a local is not proof of independent storage. Neither an omitted
 prefix nor hidden padding justifies splitting a frame, deleting a store or
@@ -16539,7 +16541,7 @@ the backing storage, not the extent of a recovered source object. Preserve
 the object's alignment or, inside a record, the original member type's
 alignment. The declaration, not the size of a transfer, proves this span.
 
-For shared integer storage, `LibraryCodeView::StackViews` can replace a
+For shared integer storage, `StackViews` in the shared reader can replace a
 record with one aligned array and local pointers into it. This is a
 different operation from enlarging a single field into a byte buffer.
 The array starts at offset zero, has the first integer's element type
@@ -16583,7 +16585,7 @@ trigger another lift.
 
 Full C and LLVM C pages from `neverd_ir_view_json` can carry an optional
 `frame_suffix` (`bytes`, `scalar_bytes` and `offset`, all in bytes).
-The workbench checks those coordinates and the alignment against the complete
+The reader checks those coordinates and the alignment against the complete
 declarations before showing a scalar and an array of
 `(bytes - offset) / scalar_bytes` elements. Each subscript maps back to
 its original member or byte access. The complete emitted source and row
@@ -16599,6 +16601,35 @@ alignment. Otherwise omit the qualifier if the element type suffices, or
 show just the proved minimum. A raw byte array used only by direct element
 loads and stores needs no stronger alignment either.
 
+For an intact Win64 object, `sourceFrameAlignment` can instead provide
+`frame_alignment` (`bytes`, `alignment` and optional `element_bytes`).
+No split follows from this fact. All fixed accesses must fit the single
+settled region with aligned displacements. Each direct borrow must bind
+the actual register or stack argument to a complete current body. There
+is no recursive call graph search. For a narrow result, use byte demand
+to distinguish unused register merges and unobserved upper bytes from a
+pointer handed back or otherwise read. A verified void byte-copy import can
+bound an access but does not raise the minimum or imply an element type.
+An address-only byte array may use the corresponding unsigned word array
+if every non-copy access has that width, the capacity is an exact multiple
+and no use observes the element type. Keep offsets, aliases and any member
+alignment used to place a field. A verified offset argument still pins
+the whole record. Unknown consumers retain the guarantee.
+
+When storage is shared, only join adjacent plain members with the same
+base type. Keep every array dimension, name, offset and alignment. Unlike
+a list of independent locals, a record is never sorted by type. A write
+may span several members. Pointer declarators, padding and unknown type
+spellings break the run.
+
+Ordinary CLI C text applies the same plan before x87 compaction. A
+single-function fact belongs only to the complete matching text. Never
+reuse another route's page or one function's evidence for its neighbours.
+Multi-function output can still use safe local views with common backing
+storage. `--stack-layout` bypasses the stack plan; `--exact` bypasses both
+reading passes. Machine-readable output, manual stack policies and the
+engine's C source remain unprojected.
+
 An untyped leaf can access an indexed buffer in wider units than its
 caller. For a proved noncapturing indexed borrow with one possible pointer
 input, the two C views select the emitters' existing exact-width byte
@@ -16609,8 +16640,8 @@ or depends on which function the user opened previously.
 
 Machine recompilation goes through `Pipeline::runPatchLiftMode` and
 `Codegen::compile` on the LLVM module. The separate source replacement
-editor starts from the C API's source context. Neither consumes the Qt
-presentation. Check the projected text itself for legal compiler syntax;
+editor starts from the C API's source context. Neither consumes the
+reading projection. Check the projected text itself for legal compiler syntax;
 compiling only an export cannot exercise a view-only change.
 
 The HighIR `HighSourceFlow` analysis owns emitted statement edges, local identities,

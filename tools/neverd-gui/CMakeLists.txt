@@ -67,6 +67,10 @@ FetchContent_MakeAvailable(neverd_docking)
 # the desktop runtime install. Referenced targets still build normally.
 set_property(DIRECTORY "${neverd_docking_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
+if(NOT TARGET neverd_source_reading)
+  add_subdirectory(../common/reading reading)
+endif()
+
 # Worker transport, request dispatch and MCP bridges: no widgets.
 add_library(neverd_gui_core STATIC EngineClient.cpp QueryService.cpp PageDelta.cpp
   plugins/PluginManifest.cpp plugins/PluginJobs.cpp
@@ -75,7 +79,8 @@ target_include_directories(neverd_gui_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 target_compile_features(neverd_gui_core PUBLIC cxx_std_20)
-target_link_libraries(neverd_gui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network neverd_plugin_protocol)
+target_link_libraries(neverd_gui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network neverd_plugin_protocol
+  PRIVATE neverd_source_reading)
 
 # Offline package data, session and local journals. The dialog belongs to
 # the workbench so it can use the shared controls without a reverse link.

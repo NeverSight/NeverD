@@ -1433,6 +1433,9 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
                    false, CodeView::isSource(representation_),
                    regionsValid_ && offersStackLayout()
                        ? pages_.front().value("frame_suffix").toObject()
+                       : QJsonObject{},
+                   regionsValid_ && offersStackLayout()
+                       ? pages_.front().value("frame_alignment").toObject()
                        : QJsonObject{});
     if (foldAfterLoad_)
       library_.setFolded(true);

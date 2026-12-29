@@ -1579,6 +1579,195 @@ struct BorrowedSuffix {
   }
 };
 
+std::optional<SourceFrameAlignment> alignment(const BorrowedSuffix &F,
+                                              const BinaryImage &Image) {
+  return sourceFrameAlignment(F.Caller.Func, Image, [&](va_t Target) {
+    return Target == F.Callee.Func.Entry ? &F.Callee.Func : nullptr;
+  });
+}
+
+TEST(SourceFrameAlignment, ChecksTheWholeObjectIncludingTheBorrower) {
+  for (const bool Stack : {false, true}) {
+    BorrowedSuffix F(Stack);
+    F.Callee.store(F.Parameter, MedVar::makeConst(1, 4));
+    // An access between the two starts prevents splitting, not over-alignment.
+    F.Caller.load(F.Caller.place(-96), 4);
+    EXPECT_FALSE(F.proof());
+    const auto Proof = alignment(F, image());
+    ASSERT_TRUE(Proof);
+    EXPECT_EQ(Proof->Bytes, 96);
+    EXPECT_EQ(Proof->Alignment, 4u);
+    EXPECT_EQ(Proof->ElementBytes, 4u);
+    F.Callee.load(F.Callee.plus(F.Parameter, number(56)), 8);
+    const auto Mixed = alignment(F, image());
+    ASSERT_TRUE(Mixed);
+    EXPECT_EQ(Mixed->Alignment, 8u);
+    EXPECT_EQ(Mixed->ElementBytes, 0u);
+    F.Callee.load(F.Callee.plus(F.Parameter, number(60)), 8);
+    EXPECT_FALSE(alignment(F, image()));
+  }
+}
+
+TEST(SourceFrameAlignment, RejectsEscapesUnboundCallsAndMisalignedViews) {
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, number(1));
+  ASSERT_TRUE(alignment(F, image()));
+  auto Bad = F;
+  Bad.Callee.store(number(Variables), Bad.Parameter);
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Callee.add(NdOp::RETURN, none(), {Bad.Parameter});
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Callee.load(Bad.Callee.plus(Bad.Parameter, number(2)), 4);
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Callee.Func.Blocks[0].Ops.back().MemoryOrdering =
+      NdMemoryOrdering::Release;
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Caller.Func.ObjectRegions->Indexed = true;
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Caller.Func.CallInfos[0].IsIndirect = true;
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Caller.Func.CallInfos[0].Args[0] = number(0);
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Caller.load(Bad.Caller.place(-108), 8);
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
+  Bad.Caller.add(NdOp::INT_AND, Bad.Caller.value(), {Bad.Buffer, number(15)});
+  EXPECT_FALSE(alignment(Bad, image()));
+  BorrowedSuffix ViaStack(true);
+  ViaStack.Callee.store(ViaStack.Parameter, number(0));
+  ASSERT_TRUE(alignment(ViaStack, image()));
+  ViaStack.Callee.load(ViaStack.Callee.plus(StackPointer, number(48)));
+  EXPECT_FALSE(alignment(ViaStack, image()));
+}
+
+TEST(SourceFrameAlignment,
+     AByteCopyNeedsKnownIdentityAndExtentNotLengthAlignment) {
+  auto Image = image();
+  Import Imp;
+  Imp.IATAddr = Variables;
+  Imp.Name = "RtlCopyMemory";
+  Imp.Module = "ntoskrnl.exe";
+  Image.Imports.push_back(Imp);
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, MedVar::makeConst(1, 4));
+  // Omitted bodies can have only the instruction operands. A call without
+  // a verified byte contract must not be inferred from a display name.
+  F.Callee.add(NdOp::INDIR_CALL, none(),
+               {number(Variables), F.Parameter, number(Constants), number(32)});
+  const auto Proof = alignment(F, Image);
+  ASSERT_TRUE(Proof);
+  EXPECT_EQ(Proof->Alignment, 4u);
+  EXPECT_EQ(Proof->ElementBytes, 4u);
+  auto &Copy = F.Callee.Func.Blocks.front().Ops.back();
+  Copy.Inputs[3] = number(65);
+  EXPECT_FALSE(alignment(F, Image));
+  Copy.Inputs[3] = F.Callee.value();
+  EXPECT_FALSE(alignment(F, Image));
+  Copy.Inputs[3] = number(32);
+  Image.Imports[0].Module = "other.dll";
+  EXPECT_FALSE(alignment(F, Image));
+  Image.Imports[0].Module = Imp.Module;
+  Copy.Inputs[0] = number(Constants);
+  EXPECT_FALSE(alignment(F, Image));
+}
+
+TEST(SourceFrameAlignment, IgnoreOnlyADeadNarrowRegisterMerge) {
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, MedVar::makeConst(1, 4));
+  const auto Then = F.Callee.block({0});
+  F.Callee.block({0, Then});
+  // The same incoming register is carried through an unused 32-bit PHI.
+  auto Low = reg(kOther, First.RegOff, 0);
+  Low.Size = 4;
+  auto Merged = Low;
+  Merged.SSAVer = 1;
+  F.Callee.join({{0, Low}, {Then, MedVar::makeConst(0, 4)}});
+  F.Callee.Func.Blocks.back().Phis.back().Output = Merged;
+  F.Callee.Func.DefinedReturnBytes = 1;
+  F.Callee.Func.ReturnType = NdType::makeInt(1);
+  auto Observed = F;
+  Observed.Callee.store(number(Variables), Merged);
+  EXPECT_FALSE(alignment(Observed, image()));
+  Observed = F;
+  Observed.Callee.add(NdOp::RETURN, none(), {Merged});
+  EXPECT_FALSE(alignment(Observed, image()));
+  F.Callee.add(NdOp::RETURN, none(), {MedVar::makeConst(1, 1)});
+  ASSERT_TRUE(alignment(F, image()));
+  EXPECT_FALSE(F.proof());
+}
+
+TEST(SourceFrameAlignment, OnlyUnobservedBytesOfANarrowReturnCanBeIgnored) {
+  BorrowedSuffix F(true);
+  F.Callee.store(F.Parameter, number(42));
+  // An 8-bit result is packed into a full register. Its seven high
+  // bytes incidentally came from the pointer, not from the result.
+  const auto Upper = F.Callee.add(NdOp::SUBBYTES, F.Callee.value(7),
+                                  {F.Parameter, MedVar::makeConst(1, 4)});
+  const auto Packed = F.Callee.add(NdOp::CONCAT, F.Callee.value(),
+                                   {Upper, MedVar::makeConst(1, 1)});
+  F.Callee.add(NdOp::RETURN, none(), {Packed});
+  EXPECT_FALSE(alignment(F, image()));
+  F.Callee.Func.DefinedReturnBytes = 1;
+  F.Callee.Func.ReturnType = NdType::makeInt(8);
+  EXPECT_FALSE(alignment(F, image()));
+  F.Callee.Func.ReturnType = NdType::makeInt(1);
+  ASSERT_TRUE(alignment(F, image()));
+  EXPECT_FALSE(F.proof()); // No new permission to separate a suffix.
+  auto Other = F;
+  Other.Callee.store(number(Variables), Packed);
+  EXPECT_FALSE(alignment(Other, image()));
+  F.Callee.Func.DefinedReturnBytes = 0;
+  EXPECT_FALSE(alignment(F, image()));
+}
+
+TEST(SourceFrameAlignment, CopyOperandsRemainInsideOneObject) {
+  auto Image = image();
+  Import Imp;
+  Imp.IATAddr = Variables;
+  Imp.Name = "RtlCopyMemory";
+  Imp.Module = "ntoskrnl.exe";
+  Image.Imports.push_back(Imp);
+  Frame F;
+  F.moveStack(-96);
+  F.Func.ObjectRegions = FrameObjects{{{-64, -24}}};
+  const auto Buffer = F.place(-64);
+  F.store(Buffer, number(1));
+  F.pass({F.place(-56), Buffer, number(8)});
+  auto &Call = F.Func.CallInfos[0];
+  Call.IsIndirect = true;
+  Call.ArgumentsFromPrototype = true;
+  Call.TargetAddr = Variables;
+  auto &Copy = F.Func.Blocks[0].Ops.back();
+  Copy.Opcode = NdOp::INDIR_CALL;
+  Copy.Inputs[0] = number(Variables);
+  for (const auto &Arg : Call.Args)
+    Copy.addInput(Arg);
+  const auto Check = [&] {
+    return sourceFrameAlignment(
+        F.Func, Image, [](va_t) -> const MedFunc * { return nullptr; });
+  };
+  const auto Proof = Check();
+  ASSERT_TRUE(Proof);
+  EXPECT_EQ(Proof->Alignment, 8u);
+  EXPECT_EQ(Proof->Bytes, 40);
+  Call.Args.back() = number(33);
+  EXPECT_FALSE(Check()); // The instruction and metadata must agree.
+  Copy.Inputs[3] = number(33);
+  EXPECT_FALSE(Check()); // The destination has only 32 bytes left.
+  Copy.Inputs[3] = Call.Args.back() = number(8);
+  ASSERT_TRUE(Check());
+  const auto Result = Copy.Output;
+  F.add(NdOp::RETURN, none(), {Result});
+  EXPECT_FALSE(Check()); // No return alias may be observed.
+}
+
 TEST(SourceFrameSuffix, OnlyCompleteDirectBorrowsLetTheObjectMove) {
   BorrowedSuffix F;
   F.Callee.store(F.Parameter, number(0));

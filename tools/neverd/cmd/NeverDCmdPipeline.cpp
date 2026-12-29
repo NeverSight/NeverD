@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../common/reading/Reading.h"
+#include "../../common/reading/StackLayout.h"
 #include "../NeverDCLI.h"
 #include "../ResourceLimits.h"
 #include "NeverDSanitizerPublicationCLI.h"
@@ -95,7 +96,8 @@ int writeSupportFiles(StringRef Text) {
     OS << Body;
     neverd_free_string(Body);
   }
-  outs() << "Support files written to " << SupportDir.getValue() << "\n";
+  (decompileCToStdout() ? errs() : outs())
+      << "Support files written to " << SupportDir.getValue() << "\n";
   return 0;
 }
 
@@ -946,7 +948,82 @@ int auditEveryLoadedFunction(neverd_session_t Sess) {
   return Ok ? 0 : 1;
 }
 
+static reading::StackProof sourceStackProof(const json::Object &Page) {
+  if (const auto *Suffix = Page.getObject("frame_suffix"))
+    return {Suffix->getInteger("bytes").value_or(0),
+            Suffix->getInteger("scalar_bytes").value_or(0),
+            Suffix->getInteger("offset").value_or(0),
+            Suffix->getInteger("alignment").value_or(0)};
+  if (const auto *Whole = Page.getObject("frame_alignment"))
+    return {Whole->getInteger("bytes").value_or(0),
+            0,
+            0,
+            Whole->getInteger("alignment").value_or(0),
+            true,
+            Whole->getInteger("element_bytes").value_or(0)};
+  return {};
+}
+
+// Ordinary CLI emission also accepts non-paged sources and has its own
+// refusal semantics. Only ask for a presentation proof on an explicitly
+// aligned frame candidate. Bind it to the *entire* unit before applying it,
+// never to a name or the page that happens to contain the declaration.
+static reading::StackProof matchingStackProof(neverd_session_t Sess,
+                                              uint64_t Entry, StringRef Text) {
+  if (!Text.contains("_Alignas(") ||
+      (!Text.contains("} stack_storage;") && !Text.contains("} frame")))
+    return {};
+  reading::StackProof Proof;
+  size_t Offset = 0;
+  for (;;) {
+    const char *Raw = neverd_ir_view_json(
+        Sess, Entry, LlvmRoute ? "llvmc" : "c", Offset, 2048);
+    if (!Raw)
+      return {};
+    auto Value = json::parse(Raw);
+    neverd_free_string(Raw);
+    if (!Value) {
+      consumeError(Value.takeError());
+      return {};
+    }
+    const auto *Page = Value->getAsObject();
+    if (!Page)
+      return {};
+    if (!Offset) {
+      Proof = sourceStackProof(*Page);
+      if (!Proof.Bytes)
+        return {};
+    }
+    const auto Chunk = Page->getString("text");
+    if (!Chunk || Chunk->empty() || !Text.consume_front(*Chunk))
+      return {};
+    if (Page->getBoolean("complete").value_or(false))
+      return Text.empty() ? Proof : reading::StackProof{};
+    const auto Next = Page->getInteger("next_offset");
+    if (!Next || *Next <= 0 || size_t(*Next) <= Offset)
+      return {};
+    Offset = size_t(*Next);
+  }
+}
+
+static bool decompileCText() {
+  return OutputLanguage == NEVERD_OUTPUT_C && !JsonOutput && !StackFrameInfo &&
+         !OriginalCallState.getNumOccurrences() && !Devirtualize &&
+         !DecompileCheckAll && !X64Continuation.getNumOccurrences() &&
+         !X86LegacySource.getNumOccurrences() &&
+         !ContinuationReport.getNumOccurrences() &&
+         !X64XbeginObservation.getNumOccurrences();
+}
+
+bool decompileCToStdout() {
+  return (OutputFile.empty() || OutputFile == "-") && decompileCText();
+}
+
 int runDecompile(neverd_session_t Sess) {
+  if (StackLayout.getNumOccurrences() && !decompileCText()) {
+    WithColor::error() << "--stack-layout requires ordinary C text output\n";
+    return 1;
+  }
   if (X64Continuation.getNumOccurrences() ||
       X86LegacySource.getNumOccurrences() ||
       ContinuationReport.getNumOccurrences() ||
@@ -968,6 +1045,9 @@ int runDecompile(neverd_session_t Sess) {
     return 1;
   }
   const bool HasStackFrame = StackFrameFile.getNumOccurrences() != 0;
+  const bool ToFile = !OutputFile.empty() && !decompileCToStdout();
+  const bool CompactStack =
+      decompileCText() && !StackLayout && !DecompileExact && !HasStackFrame;
   if ((StackFrameInfo || HasStackFrame) &&
       (ExportFunc.empty() || NoOpt || Devirtualize ||
        OutputLanguage != NEVERD_OUTPUT_C)) {
@@ -1212,6 +1292,7 @@ int runDecompile(neverd_session_t Sess) {
     // The engine owns range validity and the nonwrapping entry predicate.
   }
   const char *Source = nullptr;
+  reading::StackProof Proof;
   if (!ExportFunc.empty()) {
     const auto SelectedEntry =
         resolveDecompileEntry(Sess, ExportFunc.getValue());
@@ -1240,7 +1321,10 @@ int runDecompile(neverd_session_t Sess) {
         WithColor::error() << "decompile failed: " << *Refused << "\n";
         return 1;
       }
-      if (OutputFile.empty()) {
+      if (CompactStack)
+        if (auto Locals = reading::compactStacks(Text))
+          Text = std::move(*Locals);
+      if (!ToFile) {
         outs() << Text;
         return 0;
       }
@@ -1341,6 +1425,8 @@ int runDecompile(neverd_session_t Sess) {
                              << '\n';
           return 1;
         }
+        if (!Offset && CompactStack)
+          Proof = sourceStackProof(*Page);
         if (!JsonOutput)
           if (auto PageText = Page->getString("text")) {
             if (PageText->size() >
@@ -1369,13 +1455,16 @@ int runDecompile(neverd_session_t Sess) {
           json::Object{{"schema_version", 1}, {"pages", std::move(Pages)}});
       std::error_code EC;
       std::optional<raw_fd_ostream> File;
-      if (!OutputFile.empty()) {
+      if (ToFile) {
         File.emplace(OutputFile, EC);
         if (EC) {
           WithColor::error() << "cannot open: " << EC.message() << '\n';
           return 1;
         }
       }
+      if (CompactStack)
+        if (auto Locals = reading::compactStacks(Text, Proof))
+          Text = std::move(*Locals);
       raw_ostream &OS = File ? *File : outs();
       if (JsonOutput)
         OS << Output << '\n';
@@ -1521,6 +1610,8 @@ int runDecompile(neverd_session_t Sess) {
                                  OriginalCallState.getValue().c_str())
                : LlvmRoute ? neverd_decompile_llvm_ex(Sess, Entry, NoOpt)
                            : neverd_decompile_image_view(Sess, Entry);
+      if (Source && CompactStack && !(LlvmRoute && NoOpt))
+        Proof = matchingStackProof(Sess, Entry, Source);
     }
   } else {
     neverd_session_set_source_symbolic(Sess, SourceSymbolic ? 1 : 0);
@@ -1535,13 +1626,15 @@ int runDecompile(neverd_session_t Sess) {
     neverd_free_string(Source);
     return 1;
   }
-  const StringRef Text(Source);
+  const auto Locals =
+      CompactStack ? reading::compactStacks(Source, Proof) : std::nullopt;
+  const StringRef Text = Locals ? StringRef(*Locals) : StringRef(Source);
   const auto Compact =
       Language == NEVERD_OUTPUT_C && !Precall && !DecompileExact
           ? reading::compactX87Calls(Text)
           : std::nullopt;
   const StringRef Printed = Compact ? StringRef(*Compact) : Text;
-  if (!OutputFile.empty()) {
+  if (ToFile) {
     std::error_code EC;
     raw_fd_ostream OS(OutputFile, EC);
     if (EC) {

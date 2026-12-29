@@ -46,6 +46,13 @@ shows the typed locals and their uses, not the generated `stack_storage` or
 original declaration and qualifications for inspection. It is a session
 display choice, not Fast mode, a source option or a new analysis.
 
+Ordinary `neverd decompile` C text (stdout and `-o`, including `--llvm`)
+uses the same `tools/common/reading/StackLayout.cpp` plan. `--stack-layout`
+restores just the stack spelling; `--exact` also expands x87. Never apply a
+single-function proof across a unit. JSON text and rows, manual stack
+policies, exports, Fast and the engine's C remain unprojected. Test the
+actual command, not only the pages the SDK returns.
+
 - Respect the engine's object boundaries. `settleFrameRegions`, HighC's
   `splitFrameStorage` and LLVM C's `SplitPrivateFramePass` decide what is
   separate. In `CFrameRecordMembers` a byte run named by its place (e.g.
@@ -72,7 +79,7 @@ display choice, not Fast mode, a source option or a new analysis.
   or type use, including `sizeof`. Never replace a named reachable run.
 - Where an address can reach neighbouring fields, **one array with local
   views is still one object**, not a set of independent variables. Use the
-  shared `LibraryCodeView::StackViews` rule for both writers. Prove the
+  shared `StackViews` rule for both writers. Prove the
   complete extent including internal gaps and named byte runs, the explicit
   alignment, and every access before removing the record. Keep the first
   integer's element type, use constant pointers at exact element indices,
@@ -111,6 +118,19 @@ display choice, not Fast mode, a source option or a new analysis.
   an escaping pointer or belongs to a global or an analyst's declaration.
   For a bare byte array, check every use: direct element reads and writes
   need no extra alignment, but `&buffer[i]` and array decay expose addresses.
+- Keeping the **whole** object needs a different proof. `frame_alignment`
+  must match its byte extent and cover every direct access, fixed borrow and
+  outgoing argument slot. It permits no split. A byte offset passed as
+  an address still pins the layout. Only ignore a narrow register merge
+  or an upper slice when `MedByteDemand` proves it unobserved; reject
+  anything read or handed back. Join only adjacent plain declarations
+  in a retained record; never reorder fields, lose a dimension or let a
+  pointer star change owners. A trusted void byte copy
+  contributes bounds, not a word width. Re-spell an entire address-only byte
+  array as unsigned words only with uniform `element_bytes`, exact capacity
+  and immediate pointer erasure at every use. Never change the stride of an
+  indexed or observed array. A missing body, capture, unknown call contract,
+  overrun or misaligned displacement keeps the original guarantee.
 - Account for the accesses in **both generated C functions**, not just the
   machine's tolerance of unaligned loads. Check widths, displacements and
   strides. A cast to a wider pointer can promise more alignment even with
@@ -118,7 +138,8 @@ display choice, not Fast mode, a source option or a new analysis.
   exact-width byte copies; never narrow a transaction or move a guarded read.
   Verify the borrower independently of view order. Ordered, observed, special
   or unproven accesses are not candidates for that substitution. Exercise
-  `SourceFrameSuffix.*`, `NeverDWorkerStackFrame` and `NeverDGuiLibraryView`.
+  `SourceFrameSuffix.*`, `SourceFrameAlignment.*`, `NeverDWorkerStackFrame`,
+  `NeverDWorkerCLIStackFrame` and `NeverDGuiLibraryView`.
 - If these proofs fail, retain the C `struct`, alignment, `frame.member`
   accesses and offsets. Examples include a typed pointer escape, arithmetic
   before pointer erasure, mixed-width value uses, indexing a named tail,
@@ -133,7 +154,8 @@ display choice, not Fast mode, a source option or a new analysis.
   compiler layouts, alignment, array capacity, byte ranges behind passed
   addresses and the widths and offsets of loads/stores. Exercise writes
   through one view and reads through another on a synthetic fixture.
-- Keep this reversible in `tools/neverd-gui/LibraryCodeView.cpp` and
+- Keep the shared edits in original UTF-8 byte coordinates. The workbench
+  adapts these once in `tools/neverd-gui/LibraryCodeView.cpp` and
   `app/CodeView.cpp`. Work in original coordinates for mappings, names, edits,
   search and copying. Preserve the addressed bytes. Do not strip
   names by substring or rewrite strings, comments, user locals or other

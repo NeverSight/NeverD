@@ -827,8 +827,12 @@ private slots:
                                .arg(header, storage);
     LibraryCodeView view;
     view.reset(source, {}, {}, 0, false, true);
-    QCOMPARE(view.text().simplified(),
-             QString(source).replace(storage, "frame").simplified());
+    const auto expected =
+        QString(source)
+            .replace(storage, "frame")
+            .replace(";\n    uint16_t var_m146;", ", var_m146;");
+    QCOMPARE(view.text().simplified(), expected.simplified());
+    QCOMPARE(view.originalSelection(0, view.text().size()), source);
     compileSource(view.text(), header.startsWith("alignas"));
     const auto decay = QString(source)
                            .replace("var_m148;", "var_m148[2];")
@@ -969,6 +973,180 @@ private slots:
       view.reset(taken, {}, {}, 0, false, true);
       QCOMPARE(view.text(), taken);
     }
+  }
+
+  void wholeFrameEvidenceCanRelaxButNeverSeparate() {
+    const QString bytes =
+        QStringLiteral("#include <stdint.h>\n"
+                       "void consume(uintptr_t);\n"
+                       "void f(void) {\n"
+                       "  /* 非 ASCII 🧭 } stack_storage; */\n"
+                       "  _Alignas(16) struct frame_ABC {\n"
+                       "    uint8_t var_m78[40];\n"
+                       "  } stack_storage;\n"
+                       "  consume((uintptr_t)&stack_storage.var_m78);\n"
+                       "}\n");
+    LibraryCodeView view;
+    view.reset(bytes, {}, {}, 0, false, true);
+    const auto original = view.text();
+    QVERIFY(original.contains("_Alignas(16) uint8_t var_m78[40];"));
+    const QJsonObject proof{
+        {"bytes", 40}, {"alignment", 4}, {"element_bytes", 4}};
+    view.reset(bytes, {}, {}, 0, false, true, {}, proof);
+    const auto typed = view.text();
+    QVERIFY2(typed.contains("  uint32_t var_m78[10];"), qPrintable(typed));
+    QVERIFY(!typed.contains("_Alignas"));
+    QVERIFY(typed.contains("consume((uintptr_t)&var_m78);"));
+    QCOMPARE(view.originalSelection(0, typed.size()), bytes);
+    compileSource(typed, false);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), bytes);
+    view.setStackLayoutVisible(false);
+    QCOMPARE(view.text(), typed);
+
+    // A copy length is a bound, not an element type. With no uniform
+    // word accesses retain the byte array and its minimum alignment.
+    view.reset(bytes, {}, {}, 0, false, true, {},
+               {{"bytes", 40}, {"alignment", 4}});
+    QVERIFY(view.text().contains("_Alignas(4) uint8_t var_m78[40];"));
+    for (const auto &bad : {QJsonObject{{"bytes", 39}, {"alignment", 4}},
+                            QJsonObject{{"bytes", 40}, {"alignment", 3}},
+                            QJsonObject{{"bytes", 40}, {"alignment", 32}}}) {
+      view.reset(bytes, {}, {}, 0, false, true, {}, bad);
+      QCOMPARE(view.text(), original);
+    }
+    for (const auto &use :
+         {"stack_storage.var_m78[1] = 1;",
+          "(void)sizeof(stack_storage.var_m78[0]);",
+          "consume((uintptr_t)(&stack_storage.var_m78 + 1));"}) {
+      auto other = bytes;
+      other.insert(other.lastIndexOf('}'), QStringLiteral("  ") + use + "\n");
+      view.reset(other, {}, {}, 0, false, true, {}, proof);
+      QVERIFY(view.text().contains("uint8_t var_m78[40];"));
+    }
+  }
+
+  void sharedFrameCombinesAdjacentDeclarationsWithoutReordering() {
+    const QString source = QStringLiteral(
+        "#include <stdint.h>\n"
+        "typedef struct Note Note;\n"
+        "struct Note { uint64_t size, value; };\n"
+        "void use(void *, void *);\n"
+        "void f(void) {\n"
+        "  _Alignas(16) struct frame_C0 {\n"
+        "    uint64_t var_mC0;\n"
+        "    uint64_t var_mB8;\n"
+        "    Note var_mB0;\n"
+        "    Note var_mA0;\n"
+        "    uint8_t var_m90[32];\n"
+        "    uint8_t var_m70[40];\n"
+        "    uint64_t *var_m48;\n"
+        "    uint64_t *var_m40;\n"
+        "    uint64_t var_m38;\n"
+        "  } stack_storage;\n"
+        "  use(&stack_storage.var_mC0, &stack_storage.var_mB8);\n"
+        "  use(&stack_storage.var_mB0, &stack_storage.var_m70);\n"
+        "}\n");
+    LibraryCodeView view;
+    for (const bool llvm : {false, true}) {
+      const QString storage = llvm ? "frame3" : "stack_storage";
+      auto original = QString(source).replace("stack_storage", storage);
+      if (llvm)
+        original.replace("struct frame_C0", "struct");
+      view.reset(original, {}, {}, 0, false, true);
+      auto expected = QString(original)
+                          .replace(storage, "frame")
+                          .replace(";\n    uint64_t var_mB8", ", var_mB8")
+                          .replace(";\n    Note var_mA0", ", var_mA0")
+                          .replace(";\n    uint8_t var_m70", ", var_m70");
+      QCOMPARE(view.text(), expected);
+      compileSource(view.text(), false);
+      for (const auto *key : {"var_mB8", "var_mA0", "var_m70"}) {
+        const int at = int(expected.indexOf(key));
+        const int from = int(original.indexOf(key));
+        QCOMPARE(view.originalPosition(at), from);
+        QCOMPARE(view.projectedPosition(from), at);
+        QCOMPARE(view.originalSelection(at, at + int(QString(key).size())),
+                 QString(key));
+      }
+      QCOMPARE(view.originalSelection(0, expected.size()), original);
+      view.setStackLayoutVisible(true);
+      QCOMPARE(view.text(), original);
+      view.setStackLayoutVisible(false);
+      QCOMPARE(view.text(), expected);
+    }
+  }
+
+  void aCheckedOffsetArgumentStillUsesTheWholeFrame() {
+    const QString source =
+        QStringLiteral("#include <stdint.h>\n"
+                       "void borrow(uintptr_t, uint64_t);\n"
+                       "void f(void) {\n"
+                       "  _Alignas(16) struct {\n"
+                       "    uint64_t var_m60;\n"
+                       "    uint8_t var_m58[32];\n"
+                       "  } frame1;\n"
+                       "  *(uint32_t *)((char*)&frame1 + 12) = 2;\n"
+                       "  borrow((uintptr_t)&frame1.var_m60, "
+                       "(uint64_t)(uintptr_t)(((char*)&frame1 + 8)));\n"
+                       "}\n");
+    const QJsonObject proof{{"bytes", 40}, {"alignment", 8}};
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true);
+    QVERIFY(view.text().contains("_Alignas(16)"));
+    view.reset(source, {}, {}, 0, false, true, {}, proof);
+    QCOMPARE(
+        view.text(),
+        QString(source).replace("frame1", "frame").remove("_Alignas(16) "));
+    compileSource(view.text(), false);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    view.setStackLayoutVisible(false);
+    for (const auto &other : {"16", "40", "9", "i", "8 + 1", "0x8"}) {
+      view.reset(QString(source).replace(" + 8)", QString(" + %1)").arg(other)),
+                 {}, {}, 0, false, true, {}, proof);
+      QVERIFY2(view.text().contains("_Alignas(16)"), other);
+    }
+    view.reset(QString(source).replace(" + 8))", " + 8) + 1)"), {}, {}, 0,
+               false, true, {}, proof);
+    QVERIFY(view.text().contains("_Alignas(16)"));
+    view.reset(QString(source).replace("(uint64_t)(uintptr_t)", "(uint64_t)"),
+               {}, {}, 0, false, true, {}, proof);
+    QVERIFY(view.text().contains("_Alignas(16)"));
+  }
+
+  void wholeFrameKeepsRelativeAddresses() {
+    const QString source =
+        QStringLiteral("#include <stdint.h>\n"
+                       "void use(uintptr_t);\n"
+                       "void f(void) {\n"
+                       "  _Alignas(16) struct {\n"
+                       "    uint64_t var_m60;\n"
+                       "    uint8_t var_m58[32];\n"
+                       "  } frame1;\n"
+                       "  use((uintptr_t)(&frame1.var_m60));\n"
+                       "}\n");
+    const QJsonObject proof{{"bytes", 40}, {"alignment", 8}};
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true, {}, proof);
+    QCOMPARE(
+        view.text(),
+        QString(source).replace("frame1", "frame").remove("_Alignas(16) "));
+    compileSource(view.text(), false);
+    const auto shared = QString(source).replace(
+        "  use((uintptr_t)",
+        "  frame1.var_m60 = 1;\n  use((uintptr_t)&frame1.var_m58);\n  "
+        "use((uintptr_t)");
+    view.reset(shared, {}, {}, 0, false, true, {}, proof);
+    QVERIFY2(view.text().contains("uint64_t var_m60[5];"),
+             qPrintable(view.text()));
+    QVERIFY(!view.text().contains("_Alignas"));
+    QVERIFY(view.text().contains("&var_m60[1]"));
+    compileSource(view.text(), false);
+    const auto observer = QString(source).replace(
+        "  use(", "  (void)__alignof__(frame1);\n  use(");
+    view.reset(observer, {}, {}, 0, false, true, {}, proof);
+    QVERIFY(view.text().contains("_Alignas(16)"));
   }
 
   void alignmentOfDirectByteAccessesIsNotObservable() {

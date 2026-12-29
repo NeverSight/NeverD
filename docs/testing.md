@@ -8507,6 +8507,20 @@ simplified record with extra tail padding. Check the required alignment
 against actual accesses, not one compiler's choice of a stack address.
 Check pointer arguments, loads and stores at their original byte offsets
 in optimized IR. Run cross-view write/read tests on synthetic input only.
+`NeverDWorkerCLIStackFrame` compares default C on stdout, `-o -` and `-o file`
+to `--stack-layout`, `--exact` and original JSON page text on both routes.
+Compile the compact file too. A unit with several functions cannot borrow
+a single function's separation proof. `SourceFrameAlignment.*` checks whole
+objects, register and stack arguments, bounded byte transfers and rejection
+of escapes, invalid bindings, misaligned displacements and stack reloads.
+`wholeFrameEvidenceCanRelaxButNeverSeparate`,
+`wholeFrameKeepsRelativeAddresses` and
+`aCheckedOffsetArgumentStillUsesTheWholeFrame` exercise the shared reading
+plan, including a non-ASCII prefix and the original selection.
+`sharedFrameCombinesAdjacentDeclarationsWithoutReordering` checks that
+the second name still maps to its original declaration on both routes,
+array lengths stay with their names, and pointer stars are not lost.
+
 `SourceFrameSuffix.*` in `NeverDMedFrameRegionsTests` exercises direct
 register and stack borrows, guarded index bounds, forward scans and
 counterexamples (capture, backward access, different bases and missing
