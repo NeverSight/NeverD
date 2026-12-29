@@ -34,6 +34,7 @@ struct BinaryImage;
 struct MedFunc;
 struct MedReturnReg;
 struct MedOp;
+struct MedVar;
 struct PipelineResult;
 class DebugContext;
 
@@ -227,6 +228,13 @@ void settleReturnContracts(
     const BinaryImage &Img, PipelineResult &Result,
     const DebugContext *Dbg = nullptr,
     MedStackProjection Projection = MedStackProjection::Machine);
+
+/// What the returns of \p Func leave in the integer result register, for each
+/// that one value reaches. An x86 return names it; elsewhere a return names
+/// the address it goes to.
+std::vector<MedVar> integerReturnValues(const MedFunc &Func,
+                                        const TargetRegInfo &TRI,
+                                        const BinaryImage &Img);
 
 /// Source signature probe of one complete arm64 Linux idle poll body. Require
 /// an exit that supplies no result. Untyped calls and full-width scratch used

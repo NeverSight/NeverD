@@ -655,7 +655,9 @@ void promoteFloatReturnsByCallers(const BinaryImage &Img,
           // What each value is a copy, a view or a join of.
           MedValueMap<const MedOp *> Copies;
           MedValueMap<const PhiNode *> Joins;
-          std::vector<MedVar> Returned;
+          std::vector<MedVar> Returned = integerReturnValues(Caller, TRI, Img);
+          for (const MedVar &Value : Returned)
+            Demand->handBack(Value);
           for (const MedBlock &Each : Caller.Blocks) {
             for (const PhiNode &Phi : Each.Phis) {
               Demand->define(Phi);
@@ -671,9 +673,6 @@ void promoteFloatReturnsByCallers(const BinaryImage &Img,
                      (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
                       Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 0)))
                   Copies[medValueKey(Op.Output)] = &Op;
-              } else if (Op.NumInputs >= 1) {
-                Demand->handBack(Op.Inputs[0]);
-                Returned.push_back(Op.Inputs[0]);
               }
           }
           Demand->settle();

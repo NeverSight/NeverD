@@ -3007,6 +3007,19 @@ void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
   ReturnContracts(Img, Result, Dbg, nullptr, Projection).settle();
 }
 
+std::vector<MedVar> integerReturnValues(const MedFunc &Func,
+                                        const TargetRegInfo &TRI,
+                                        const BinaryImage &Img) {
+  ReturnRegisterLookup Registers(Func, TRI, Img);
+  std::vector<MedVar> Values;
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I)
+      if (Block.Ops[I].Opcode == NdOp::RETURN)
+        if (const MedVar *Value = Registers.at(Block, I).Value)
+          Values.push_back(*Value);
+  return Values;
+}
+
 bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
                                          PipelineResult &Probe,
                                          const DebugContext *Dbg) {

@@ -1325,7 +1325,8 @@ chain chain_local, __aeabi_ui2d
 
 // A successful check leaves its flag in r0 and returns the converted
 // double in d0. Only consume passes it straight through to cos. Another
-// caller overwrites d0 and the disputed function has an integer reader.
+// caller overwrites d0, and the disputed and the contested function have an
+// integer reader that returns what it makes of r0, which no return names.
 TEST_F(ELFARM32ModeTest, ARMDoubleThroughCheckedPLTCalls) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
@@ -1379,6 +1380,7 @@ begin \name
 wrap through
 wrap overwritten
 wrap disputed
+wrap contested
 .macro use name, callee, replace=0
 begin \name
   push {r4, lr}
@@ -1396,12 +1398,19 @@ begin \name
 use consume, through
 use independent, overwritten, 1
 use ambiguous, disputed
+use unsettled, contested
 begin conflict
   push {r4, lr}
   bl disputed
   adds r0, #1
   pop {r4, pc}
 .size conflict, .-conflict
+begin increment
+  push {r4, lr}
+  bl contested
+  add.w r0, r0, #1
+  pop {r4, pc}
+.size increment, .-increment
 )");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   ASSERT_TRUE(Image->ELFMetadata);
@@ -1417,6 +1426,7 @@ begin conflict
     EXPECT_NE(C.out.find("double through("), std::string::npos) << C.out;
     EXPECT_EQ(C.out.find("double overwritten("), std::string::npos) << C.out;
     EXPECT_EQ(C.out.find("double disputed("), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("double contested("), std::string::npos) << C.out;
     const auto Caller = neverd::test::cDefinitionAt(C.out, "store_if_nonnull");
     ASSERT_NE(Caller, std::string::npos) << C.out;
     const auto StoreBody =
