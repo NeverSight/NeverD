@@ -16532,6 +16532,11 @@ share a jump, with and without a no-op at each entry. Keep both jumps
 for different destinations and for cleanup work on just one path. A
 missing argument should identify the call rather than the outer test.
 
+In `HighControlFlowSemantics`, jump over a return to the original test
+of a nested loop. Drop the intervening store but keep the branch that
+contains the test. Check the same entry after an unconditional jump and
+remove the branch only when the jump bypasses it.
+
 Check both directions of a loop branch
 whose bypass copies coalesce, and keep a real observer on the other path.
 Check a split bypass too: neither a dead PHI cycle nor an unused missing-state

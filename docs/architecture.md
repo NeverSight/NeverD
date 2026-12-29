@@ -25057,6 +25057,12 @@ structure its ordinary branches. A list of Rust panic calls alone adds no
 handler to an otherwise plain frame. An unresolved frame or a structured
 exception scope prevents the rewrite.
 
+After a return or an endless loop cuts the last fallthrough, HighIR's
+unreachable-code pass can drop statements up to the next live entry.
+Count a jump to the original loop test even if its address differs from
+that of the loop statement. This applies inside a branch as well. The
+region builder does not discard disconnected work on its own.
+
 With a complete Itanium call-site table, HighIR can instead isolate an
 ordinary prefix before all dispatch entries. Check the full graph first:
 neither jumps nor fallthrough may cross the boundary in either direction.
