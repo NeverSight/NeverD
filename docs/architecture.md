@@ -25079,7 +25079,11 @@ Keep the casts in the output.
 
 HighC can put a short exit before nested work instead of enclosing the
 work in an `else`. A write on the exit path stays before the transfer.
-If the test is itself an unbraced `else if`, keep both arms inside it.
+Compare the exit with the work and its immediate children, not just
+the top-level statements. A single test can already print as an
+`else if` at the same depth. Split a longer exit there only if the
+child can also put a guard before nested work. If the test is itself
+an unbraced `else if`, keep both arms inside it.
 
 An optional operation and its bypass can each end in the same bit test.
 The LLVM image writer can use a single test after the operation if both
