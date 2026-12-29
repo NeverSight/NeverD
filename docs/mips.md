@@ -1719,6 +1719,15 @@ comparison true. This includes `TEQ` of a register with itself and
 `TGEIU` against zero. A conditional comparison keeps its continuation.
 The scheduled evaluator retains the original comparison and exception timing.
 
+On classic MIPS32 and MIPS64 before Release 6, `MADD`, `MADDU`, `MSUB`
+and `MSUBU` use HI and LO without requiring DSP. Only the other
+accumulator banks require that extension. The low words of HI and LO
+form a 64-bit accumulator. The instruction adds or subtracts the signed
+or unsigned word product modulo 2^64. MIPS64 checks that both input
+GPRs hold sign-extended words, including for unsigned multiplication,
+and sign-extends each half of the result independently. See the
+[MIPS64 specification, MSUB and MSUBU](https://bitsavers.org/components/mips/MIPS64_Specification_199911.pdf#page=50).
+
 Classic, microMIPS and MIPS16 word `DIV`/`DIVU` capture both operands and define
 HI/LO together. Signed division truncates toward zero; remainder follows the
 dividend's sign. MIN32/-1 produces the truncated word quotient and zero

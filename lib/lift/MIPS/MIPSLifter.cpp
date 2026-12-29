@@ -671,13 +671,14 @@ bool MIPSLifter::liftInteger(State &S, uint32_t Word) const {
       return false;
     S.write(RT, S.binary(NdOp::INT_ADD, S.read(RS), NdVar::cst(Immediate, 8)));
     return true;
-  case mips::major::SPECIAL2: { // SPECIAL2: MUL, CLZ/CLO, DCLZ/DCLO
+  case mips::major::SPECIAL2: {
+    // MIPS32 and MIPS64 both accumulate a word product in HI:LO. Only
+    // selecting a different accumulator requires the DSP extension.
     if ((Function == mips::special2::MADD ||
          Function == mips::special2::MADDU ||
          Function == mips::special2::MSUB ||
          Function == mips::special2::MSUBU) &&
-        !SA && RD <= 3 && (!Wide || HasDSP) &&
-        Mode != InstructionMode::MIPS16 && (!RD || HasDSP)) {
+        !SA && RD <= 3 && Mode != InstructionMode::MIPS16 && (!RD || HasDSP)) {
       S.requireWord(RS);
       S.requireWord(RT);
       const bool Signed = !(Function & 1);

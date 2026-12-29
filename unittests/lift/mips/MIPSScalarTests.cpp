@@ -659,6 +659,92 @@ TEST_P(MIPSScalar, ZeroDestinationStillReadsAndBaseMayEqualDestination) {
   EXPECT_NE(Emulator.getRegister(mipsreg::A0), 0x2000u);
 }
 
+TEST_P(MIPSScalar, WordAccumulatesUseTheLowHalvesOfBothMultiplyRegisters) {
+  const bool Wide = isMIPS64(GetParam());
+  const auto Extend = [Wide](uint32_t Bits) -> uint64_t {
+    return Wide ? uint64_t(int64_t(int32_t(Bits))) : Bits;
+  };
+  auto Image = image(0x2000, {});
+  for (uint32_t Word : {0x70850000, 0x70850001, 0x70850004, 0x70850005}) {
+    SCOPED_TRACE(Word);
+    const auto Ops = lift(Word);
+    ASSERT_FALSE(Ops.empty());
+    for (uint32_t A : {0u, 3u, 0x80000000u, 0xffffffffu})
+      for (uint32_t B : {0u, 5u, 0x80000001u, 0xffffffffu})
+        for (uint64_t Seed : {UINT64_C(0), UINT64_C(0x800000007fffffff),
+                              UINT64_C(0x12345678ffffffff), UINT64_MAX}) {
+          SCOPED_TRACE(A);
+          SCOPED_TRACE(B);
+          SCOPED_TRACE(Seed);
+          NdOpEmulator E(Image);
+          E.setStrictMode(true);
+          E.setRegister(mipsreg::A0, Extend(A));
+          E.setRegister(mipsreg::A1, Extend(B));
+          E.setRegister(mipsreg::HI,
+                        (Seed >> 32) |
+                            (Wide ? UINT64_C(0x55aa55aa00000000) : 0));
+          E.setRegister(mipsreg::LO, Wide ? Seed : uint32_t(Seed));
+          E.setRegister(mipsreg::AC0Pending, 1);
+          for (const auto &Op : Ops)
+            ASSERT_TRUE(E.step(Op));
+          const uint64_t Product =
+              Word & 1 ? uint64_t(A) * B
+                       : uint64_t(int64_t(int32_t(A)) * int64_t(int32_t(B)));
+          const uint64_t Result = Word & 4 ? Seed - Product : Seed + Product;
+          EXPECT_EQ(E.getRegister(mipsreg::HI), Extend(uint32_t(Result >> 32)));
+          EXPECT_EQ(E.getRegister(mipsreg::LO), Extend(uint32_t(Result)));
+          EXPECT_EQ(E.getRegister(mipsreg::AC0Pending), 0u);
+        }
+    if (Wide)
+      for (const auto Bad : {mipsreg::A0, mipsreg::A1}) {
+        NdOpEmulator E(Image);
+        E.setStrictMode(true);
+        E.setRegister(mipsreg::A0, 1);
+        E.setRegister(mipsreg::A1, 2);
+        E.setRegister(Bad, UINT64_C(0x0000000080000000));
+        E.setRegister(mipsreg::HI, 3);
+        E.setRegister(mipsreg::LO, 4);
+        E.setRegister(mipsreg::AC0Pending, 1);
+        EXPECT_FALSE(execute(E, Word));
+        EXPECT_EQ(E.getRegister(mipsreg::HI), 3u);
+        EXPECT_EQ(E.getRegister(mipsreg::LO), 4u);
+        EXPECT_EQ(E.getRegister(mipsreg::AC0Pending), 1u);
+      }
+  }
+}
+
+TEST_P(MIPSScalar, WordAccumulatesRequireTheClassicEncodingWithoutDSP) {
+  auto Image = image(0x2000, {});
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = isMIPS64(GetParam()) ? MIPSABI::N64 : MIPSABI::O32;
+  for (unsigned Revision : {1u, 2u, 3u, 5u, 6u}) {
+    SCOPED_TRACE(Revision);
+    Image.MIPS->ISARevision = Revision;
+    Decoder Decode;
+    ASSERT_TRUE(Decode.init(Image));
+    for (uint32_t Base : {0x70850000, 0x70850001, 0x70850004, 0x70850005})
+      for (uint32_t Extra : {0, 0x40, 0x800, 0x2000}) {
+        SCOPED_TRACE(Base | Extra);
+        const auto Bytes = bytes(Base | Extra);
+        DecodedInsn Instruction;
+        std::vector<LowOp> Ops;
+        const bool Allowed = Revision != 6 && Extra == 0;
+        if (!Decode.decodeOneForLift(Bytes.data(), Bytes.size(), 0x1000,
+                                     Instruction)) {
+          EXPECT_FALSE(Allowed);
+          continue;
+        }
+        if (Allowed) {
+          ASSERT_NO_THROW(Decode.liftToLow(Instruction, Ops));
+          EXPECT_FALSE(Ops.empty());
+        } else {
+          EXPECT_THROW(Decode.liftToLow(Instruction, Ops), UnliftedInstruction);
+          EXPECT_TRUE(Ops.empty());
+        }
+      }
+  }
+}
+
 TEST_P(MIPSScalar, MulInvalidatesBothAccumulatorsUntilTheyAreOverwritten) {
   auto Image = image(0x2000, {});
   for (unsigned Destination : {0u, 2u}) {
