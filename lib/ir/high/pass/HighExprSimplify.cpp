@@ -483,16 +483,27 @@ static ExprPtr foldDifferenceZeroTest(const ExprPtr &E) {
     };
     auto Difference = Bits(Input);
     if (!Difference || Difference->Kind != ExprKind::BinOp ||
-        Difference->Operands.size() != 2 || !Word(Difference->Operands[0]) ||
-        !Word(Difference->Operands[1]))
+        Difference->Operands.size() != 2)
+      return ViewOnly;
+    ExprPtr Terms[] = {Difference->Operands[0], Difference->Operands[1]};
+    // An immediate may be narrower than the word it is taken from. Without a
+    // sign bit both extensions give the same number.
+    if (Word(Terms[0]) && isScalarLiteral(Terms[1]) && Plain(Terms[1]) &&
+        Terms[1]->Type->Size < Bytes &&
+        !(Terms[1]->ConstVal >> (8 * Terms[1]->Type->Size - 1))) {
+      Terms[1] = HighExpr::makeConst(Terms[1]->ConstVal, Bytes,
+                                     Terms[1]->ConstProvenance);
+      Terms[1]->Type = Terms[0]->Type;
+    }
+    if (!Word(Terms[0]) || !Word(Terms[1]))
       return ViewOnly;
     ExprPtr Left, Right;
     if (Difference->Op == NdOp::INT_SUB || Difference->Op == NdOp::INT_XOR) {
-      Left = Difference->Operands[0];
-      Right = Difference->Operands[1];
+      Left = Terms[0];
+      Right = Terms[1];
     } else if (Difference->Op == NdOp::INT_ADD) {
       for (unsigned J = 0; J != 2 && !Left; ++J) {
-        const auto Negative = Bits(Difference->Operands[J]);
+        const auto Negative = Bits(Terms[J]);
         if (!Negative)
           continue;
         ExprPtr Value;
@@ -519,8 +530,8 @@ static ExprPtr foldDifferenceZeroTest(const ExprPtr &E) {
           }
         }
         if (Value) {
-          Left = J == 0 ? Value : Difference->Operands[0];
-          Right = J == 0 ? Difference->Operands[1] : Value;
+          Left = J == 0 ? Value : Terms[0];
+          Right = J == 0 ? Terms[1] : Value;
         }
       }
     }

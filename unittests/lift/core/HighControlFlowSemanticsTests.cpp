@@ -3497,6 +3497,31 @@ TEST(HighControlFlowSemantics, AShiftByZeroIsItsOperand) {
   EXPECT_EQ(F.Body[0].RetVal->Op, NdOp::INT_RIGHT);
 }
 
+TEST(HighControlFlowSemantics, ADifferenceFromANarrowImmediateIsAComparison) {
+  // AArch64's `cmp x0, #5` takes a word of four bytes from one of eight.
+  // One with its sign bit set may stand for either of two numbers.
+  for (const uint64_t Number : {uint64_t(5), uint64_t(0x80000000)}) {
+    SCOPED_TRACE(Number);
+    HighFunc F;
+    F.Body = {result(0, HighExpr::makeBinop(
+                            NdOp::INT_EQUAL,
+                            HighExpr::makeBinop(NdOp::INT_SUB, local(0),
+                                                HighExpr::makeConst(Number, 4)),
+                            HighExpr::makeConst(0, 8)))};
+    simplifyAllExprs(F.Body);
+    const HighExpr &Equal = *F.Body[0].RetVal;
+    ASSERT_EQ(Equal.Op, NdOp::INT_EQUAL);
+    if (Number != 5) {
+      EXPECT_EQ(Equal.Operands[0]->Op, NdOp::INT_SUB);
+      continue;
+    }
+    EXPECT_EQ(Equal.Operands[0]->Kind, ExprKind::Var);
+    ASSERT_EQ(Equal.Operands[1]->Kind, ExprKind::Const);
+    EXPECT_EQ(Equal.Operands[1]->ConstVal, Number);
+    EXPECT_EQ(Equal.Operands[1]->Type->Size, 8u);
+  }
+}
+
 TEST(HighControlFlowSemantics, ATruthValueSelectingOneOrZeroIsItself) {
   // -O0 AArch64 materializes `x == 0` as `cset w8, eq; and w8, w8, #1`,
   // which reads `(x == 0 ? 1 : 0) & 1`.
