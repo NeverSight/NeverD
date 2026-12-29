@@ -132,6 +132,87 @@ TEST(SymMBAProductField, RepeatedShiftReservesTheRestoredMask) {
   checkRepeatedProjection(C, C.mkAdd(A, C.mkMul({K(128), S, S})), 10);
 }
 
+TEST(SymMBAProductField, SharesOnlyComplementaryViewsOfTheSameWord) {
+  for (unsigned W : {8u, 129u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto S = C.mkVar("s", W), T = C.mkVar("t", W);
+    auto U = C.mkVar("u", W), V = C.mkVar("v", W);
+    auto G =
+        C.mkXor(C.mkLShr(U, C.mkOne(W)), C.mkSExt(C.mkExtract(V, 1, W - 2), W));
+    auto A = C.mkAnd(G, S), B = C.mkAnd(G, C.mkNot(S));
+    auto L = C.mkOr(G, T), H = C.mkOr(G, C.mkNot(T));
+    auto Sum = [&](SymRef P, SymRef Q) {
+      return C.mkAdd(C.mkMul(X, P), C.mkMul(Y, Q));
+    };
+    auto Fold = [&](SymRef E, size_t Work = 128, size_t Bytes = 4096) {
+      MBAOptions Opts;
+      Opts.VerifySamples = 0;
+      Opts.MaxTableBytes = Bytes;
+      detail::WorkBudget Budget(Work);
+      auto Status = detail::ProductFold::Partial;
+      auto R = detail::foldProductSlices(C, E, Opts, Budget, Status);
+      EXPECT_LE(Budget.used(), Work);
+      return R;
+    };
+    auto Want = C.mkMul(G, C.mkAdd(X, Y));
+    for (auto E : {Sum(C.mkOr(A, B), G), Sum(C.mkXor(A, B), C.mkAnd(L, H))}) {
+      ASSERT_NE(E, Want);
+      EXPECT_EQ(Fold(E, 1), E);
+      EXPECT_EQ(Fold(E, 128, 1), E);
+      EXPECT_EQ(Fold(E), Want);
+      EXPECT_EQ(Fold(E, 512), Want);
+    }
+
+    // X=1, Y=S=0 exposes the second arm. Set G's sign via the narrow
+    // slice so that a missing top bit is observable even above limb zero.
+    llvm::APInt Zero(W, 0), One(W, 1), Top = llvm::APInt::getSignMask(W);
+    auto Read = [&](SymRef E) {
+      return C.eval(E, {One, Zero, Zero, One, Zero, Top.lshr(1)});
+    };
+    auto Near = C.mkAnd(G, C.mkXor(C.mkNot(S), C.mkConst(Top)));
+    auto Other = C.mkAnd(U, C.mkNot(S));
+    // OR arms overlap on G: their XOR reads ~G, not G.
+    for (auto P : {C.mkOr(A, Near), C.mkOr(A, Other), C.mkXor(L, H)}) {
+      auto E = Sum(P, G);
+      ASSERT_NE(Read(E), Read(Want));
+      EXPECT_EQ(Read(Fold(E)), Read(E));
+    }
+  }
+}
+
+TEST(SymMBAProductField, SharedWordLeavesReducibleCoordinatesOpen) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  auto S = C.mkVar("s", 8), G = C.mkVar("g", 8);
+  auto Split = [&](SymRef W) {
+    return C.mkOr(C.mkAnd(S, W), C.mkAnd(C.mkNot(S), W));
+  };
+  auto Check = [&](SymRef W, SymRef A, SymRef B, SymRef Want) {
+    const auto E = C.mkAdd(C.mkMul(Split(W), A), C.mkMul(W, B));
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Joined = detail::foldProductSlices(C, E, Opts, Budget, Status);
+    ASSERT_NE(Joined, E);
+    EXPECT_EQ(Status, detail::ProductFold::Partial);
+    auto Reduced = simplifyMBADeep(C, E, Opts);
+    EXPECT_LE(C.readabilityCost(Reduced.Expr), C.readabilityCost(Want))
+        << C.toString(Reduced.Expr);
+    SymEvalPlan Output(C, Reduced.Expr), Target(C, Want);
+    for (unsigned I = 0; I < 256; ++I) {
+      llvm::SmallVector<uint64_t> Values{I, 255 - I, I ^ 85, 3 * I % 256};
+      ASSERT_EQ(Output.evalU64(Values), Target.evalU64(Values));
+    }
+  };
+  Check(C.mkLShr(G, G), X, Y, C.mkZero(8));
+  Check(G, C.mkAnd(X, Y), C.mkOr(X, Y), C.mkMul(G, C.mkAdd(X, Y)));
+  Check(G, C.mkXor(X, C.mkOne(8)), C.mkXor(X, C.mkConst(8, 254)),
+        C.mkMul(G, C.mkConst(8, 255)));
+}
+
 TEST(SymMBAProductField, MergingNarrowGatesReservesTheExposedShift) {
   SymContext C;
   auto K = [&](unsigned N) { return C.mkConst(8, N); };

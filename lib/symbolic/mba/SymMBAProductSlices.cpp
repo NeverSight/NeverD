@@ -4782,6 +4782,119 @@ bool hasHighDigit(const SymContext &Ctx, SymRef Body, unsigned Width,
   return High;
 }
 
+// Two copies under complementary masks partition the bits of a word.
+// The AND arms are disjoint, so XOR also joins them. The dual OR arms
+// overlap on the word and require an AND join.
+SymRef partitionWord(const SymContext &Ctx, SymRef R) {
+  const auto Op = Ctx.op(R);
+  if (Ctx.numOperands(R) != 2 ||
+      (Op != SymOp::Or && Op != SymOp::And && Op != SymOp::Xor))
+    return R;
+  const auto Gate = Op == SymOp::And ? SymOp::Or : SymOp::And;
+  const auto L = Ctx.operand(R, 0), H = Ctx.operand(R, 1);
+  if (Ctx.op(L) != Gate || Ctx.op(H) != Gate || Ctx.numOperands(L) != 2 ||
+      Ctx.numOperands(H) != 2)
+    return R;
+  const auto A = Ctx.operands(L), B = Ctx.operands(H);
+  for (unsigned I = 0; I < 2; ++I)
+    for (unsigned J = 0; J < 2; ++J)
+      if (A[I] == B[J] && isDirectComplement(Ctx, A[1 - I], B[1 - J]))
+        return A[I];
+  return R;
+}
+
+// A single gate on scalar views is already one product coordinate.
+// Leave nested gates and arithmetic open to the normal inner walk.
+bool directGate(const SymContext &Ctx, SymRef V) {
+  auto Field = [&](SymRef R) {
+    if (Ctx.isVar(R) || Ctx.isConst(R))
+      return true;
+    if (Ctx.op(R) == SymOp::ZExt || Ctx.op(R) == SymOp::SExt)
+      R = Ctx.operand(R, 0);
+    return Ctx.op(R) == SymOp::Extract && Ctx.isVar(Ctx.operand(R, 0));
+  };
+  auto Atom = [&](SymRef R) {
+    if (Ctx.op(R) == SymOp::AShr || Ctx.op(R) == SymOp::LShr ||
+        Ctx.op(R) == SymOp::Shl)
+      return !isLogicalSelfShift(Ctx, R) && Ctx.isVar(Ctx.operand(R, 0)) &&
+             Field(Ctx.operand(R, 1));
+    return Field(R) || (scaledAtom(Ctx, R) && Ctx.isVar(Ctx.operand(R, 1)));
+  };
+  return Atom(V) || (isBitwise(Ctx.op(V)) && Ctx.numOperands(V) == 2 &&
+                     !Ctx.isConst(Ctx.operand(V, 0)) &&
+                     llvm::all_of(Ctx.operands(V), Atom));
+}
+
+// Compare the two words before optimizing their individual masks.
+// A split can hide the entire common factor, even on both sides.
+SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                               size_t Bytes, ProductFold &Status) {
+  const auto L = Ctx.operand(Root, 0), H = Ctx.operand(Root, 1);
+  if (Ctx.op(L) != SymOp::Mul || Ctx.op(H) != SymOp::Mul ||
+      Ctx.numOperands(L) != 2 || Ctx.numOperands(H) != 2)
+    return Root;
+  const auto A = Ctx.operands(L), B = Ctx.operands(H);
+  const SymRef X[] = {partitionWord(Ctx, A[0]), partitionWord(Ctx, A[1])};
+  const SymRef Y[] = {partitionWord(Ctx, B[0]), partitionWord(Ctx, B[1])};
+  for (unsigned I = 0; I < 2; ++I) {
+    const auto Common = X[I];
+    for (unsigned J = 0; J < 2; ++J) {
+      if (Common != Y[J] || (A[I] == Common && B[J] == Common) ||
+          Ctx.isConst(Common) || Ctx.op(Common) == SymOp::Mul)
+        continue;
+      // A sum of distinct unscaled terms needs no coefficient, mask
+      // merge or wide literal. Count its edges without descending into
+      // the data words. A flattened product or a repeated term would
+      // require a different reservation.
+      const auto U = A[1 - I], V = B[1 - J];
+      llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Terms;
+      bool Independent = true;
+      for (auto R : {U, V}) {
+        const auto T =
+            Ctx.op(R) == SymOp::Add ? Ctx.operands(R) : llvm::ArrayRef(R);
+        if (T.size() > limits::kMaxSliceProductFactors - Terms.size())
+          return Root;
+        for (auto F : T) {
+          if (Ctx.isConst(F) ||
+              ((Ctx.op(F) == SymOp::And || Ctx.op(F) == SymOp::Mul) &&
+               Ctx.isConst(Ctx.operand(F, 0))) ||
+              llvm::is_contained(Terms, F))
+            return Root;
+          // AND and OR of the same pair still add to the sum of
+          // their inputs. Do not close such a product prematurely.
+          if (isBitwise(Ctx.op(F)) && Ctx.numOperands(F) == 2 &&
+              llvm::any_of(Terms, [&](SymRef T) {
+                return isBitwise(Ctx.op(T)) &&
+                       Ctx.operands(F) == Ctx.operands(T);
+              }))
+            Independent = false;
+          Terms.push_back(F);
+        }
+      }
+      // The sum, two products, four possible partitions and final
+      // product have at most 32 fixed edges. Include comparisons.
+      const size_t Work = 32 + Terms.size() * (Terms.size() + 1);
+      if (Work > Bytes / sizeof(SymRef) || !Budget.canConsume(Work))
+        return Root;
+      Budget.consume(Work);
+      auto Result = Ctx.mkMul(Common, Ctx.mkAdd(U, V));
+      if (readingCost(Ctx, Result) >= readingCost(Ctx, Root))
+        return Root;
+      auto Direct = [&](SymRef F) { return directGate(Ctx, F); };
+      if (Independent && !Budget.unlimited() && Direct(Common) &&
+          llvm::all_of(Terms, [&](SymRef F) {
+            if (Ctx.op(F) != SymOp::Mul)
+              return Direct(F);
+            return Ctx.numOperands(F) == 2 &&
+                   llvm::all_of(Ctx.operands(F), Direct);
+          }))
+        Status = ProductFold::Complete;
+      return Result;
+    }
+  }
+  return Root;
+}
+
 bool isSliceFactor(const SymContext &Ctx, SymRef V) {
   const auto Op = Ctx.op(V);
   if (Op == SymOp::LShr || Op == SymOp::AShr)
@@ -5476,6 +5589,12 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
         (Collapsed || directProduct(Ctx, Candidate, false, true)))
       Status = ProductFold::Complete;
     return product::finishProduct(Ctx, Candidate, Budget, Opts.MaxTableBytes);
+  }
+  if (Ctx.numOperands(Root) == 2) {
+    auto Joined =
+        joinPartitionedProducts(Ctx, Root, Budget, Opts.MaxTableBytes, Status);
+    if (Joined != Root)
+      return Joined;
   }
   const auto Terms = Ctx.operands(Root);
   if (Terms.size() > limits::kMaxPolynomialCofactorTerms)
