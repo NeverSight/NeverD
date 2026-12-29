@@ -454,6 +454,19 @@ TEST(WindowsEHModesCorpus, DirectCxxReservationIsNotAnECXArgument) {
       EXPECT_TRUE(Text.contains(GS ? "sub_401340();" : "sub_401330();"));
       EXPECT_TRUE(Text.contains(GS ? "sub_4013F0(0xD);" : "sub_4013E0(0xD);"));
       EXPECT_TRUE(Text.contains(GS ? "sub_4014D0();" : "sub_4014A0();"));
+      // A selected caller asks the signature reader about these functions.
+      // It has no catch continuation bodies to use as parameter evidence.
+      const std::array<StringRef, 1> Select{GS ? "--func=0x4014d0"
+                                               : "--func=0x4014a0"};
+      auto Single = decompileToSource(Input, 120, Select, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Single)) << toString(Single.takeError());
+      const StringRef Caller(*Single);
+      EXPECT_TRUE(Caller.contains(" = sub_4011B0(7);"));
+      EXPECT_TRUE(
+          Caller.contains(GS ? " = sub_401340();" : " = sub_401330();"));
+      EXPECT_TRUE(
+          Caller.contains(GS ? " = sub_4013F0(0xD);" : " = sub_4013E0(0xD);"));
+      EXPECT_FALSE(Caller.contains("no recovered"));
     }
   }
 }
@@ -621,6 +634,16 @@ TEST(WindowsEHModesCorpus, DirectCxxReservationNeedsTheEntirePrefix) {
     ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
     EXPECT_TRUE(
         StringRef(*Source).contains("sub_4013F0(int32_t arg0, int32_t arg1)"));
+    const std::array<StringRef, 1> Select{"--func=0x4014d0"};
+    for (bool LLVMC : {false, true}) {
+      SCOPED_TRACE(LLVMC);
+      auto Single = decompileToSource(Path.str().str(), 120, Select, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Single)) << toString(Single.takeError());
+      const auto Args =
+          StringRef(*Single).split(" = sub_4013F0(").second.split(");").first;
+      EXPECT_TRUE(Args.contains("no recovered"));
+      EXPECT_TRUE(Args.ends_with(", 0xD"));
+    }
   }
 }
 

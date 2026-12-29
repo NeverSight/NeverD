@@ -219,6 +219,18 @@ public:
 
   /// Whether nothing reads what the push at \p Index of \p Block stored.
   bool onlyMakesRoom(size_t Block, size_t Index) {
+    // The C++ runtime can read SavedESP without an explicit load in this
+    // CFG. Only dropCxxStackReservation may discard a push into that cell.
+    // The registration is relative to EBP, one saved word below entry ESP,
+    // and SavedESP immediately precedes the registration.
+    if (const auto &EH = Func.ExceptionMetadata;
+        EH && EH->Encoding == ExceptionEncoding::X86CxxFuncInfo) {
+      const auto &Chain = EH->Registration;
+      if (!Chain || !Chain->RegistrationOffset || Chain->RealignedFrame ||
+          bytesOf(int64_t(*Chain->RegistrationOffset) - 2 * WordBytes,
+                  WordBytes))
+        return false;
+    }
     Arrived.assign(Func.Blocks.size(), std::nullopt);
     if (!follow(Block, Index + 1, {0, Slot}))
       return false;
@@ -476,11 +488,15 @@ bool isReadElsewhere(const MedFunc &Func, const MedVar &LiveIn,
 /// The source continuation analysis has proved the stack the runtime
 /// resumes on. Check the two straight-line installation orders separately:
 /// neither exposes the reserved value to a call, an active try, or a read.
-/// This is a display proof only. Keep the physical frame untouched.
-bool dropCxxStackReservation(MedFunc &Func, const BinaryImage &Image) {
-  if (!Func.AnalysisOnly || Func.SkippedSSA || Func.AnalystStackFrame ||
+/// A signature query needs only this prefix, never a reconstructed catch
+/// continuation. Neither projection changes the physical function.
+bool dropCxxStackReservation(MedFunc &Func, const BinaryImage &Image,
+                             bool ForCallSignature) {
+  const bool SignatureOnly =
+      ForCallSignature && !Func.AnalysisOnly && Func.CompleteLiftCoverage;
+  if ((!Func.AnalysisOnly && !SignatureOnly) || Func.SkippedSSA ||
+      Func.AnalystStackFrame || Image.functionHasBytePatch(Func.Entry) ||
       Func.EntryKind != StackEntryKind::Call || !Func.RegistrationStates ||
-      Func.RegistrationStates->AnalysisCxxContinuations.empty() ||
       !Func.ExceptionMetadata || Image.Arch != Arch::X86 ||
       Image.abiFormat() != BinaryFormat::COFF)
     return false;
@@ -563,8 +579,8 @@ bool dropCxxStackReservation(MedFunc &Func, const BinaryImage &Image) {
   constexpr int32_t Word = sizeof(uint32_t);
   const int32_t Slot = *Chain.RegistrationOffset - Word;
   const int32_t Saved = Slot - *Allocation - (InstallFirst ? 3 : 4) * Word;
-  // Nested catch returns restore their own stack. Require an independent
-  // parent continuation and agreement on every such return.
+  // Nested catch returns restore their own stack. For a displayed body
+  // require an independent parent continuation and agreement on each return.
   bool Parent = false;
   for (const auto &C : Func.RegistrationStates->AnalysisCxxContinuations) {
     if (C.SavedCallbackVA)
@@ -573,7 +589,7 @@ bool dropCxxStackReservation(MedFunc &Func, const BinaryImage &Image) {
       return false;
     Parent = true;
   }
-  if (!Parent)
+  if (!Parent && !SignatureOnly)
     return false;
   // The two stores must still agree in SSA. Offsets from the entry stack
   // pointer include the word that saved EBP before establishing the frame.
@@ -607,11 +623,12 @@ bool dropCxxStackReservation(MedFunc &Func, const BinaryImage &Image) {
 
 } // namespace
 
-void dropReservingPushes(MedFunc &Func, const BinaryImage *Image) {
+void dropReservingPushes(MedFunc &Func, const BinaryImage *Image,
+                         bool ForCallSignature) {
   if (Func.Blocks.empty() || Func.SkippedSSA)
     return;
   llvm::SmallVector<uint64_t, 2> Registers;
-  if (Image && dropCxxStackReservation(Func, *Image))
+  if (Image && dropCxxStackReservation(Func, *Image, ForCallSignature))
     Registers.push_back(x86reg::RCX);
   std::optional<EntryValues> Entered;                     // once a push asks
   llvm::SmallVector<std::pair<size_t, size_t>, 4> Pushes; // block, operation

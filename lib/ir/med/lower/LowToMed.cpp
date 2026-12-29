@@ -2336,21 +2336,36 @@ MedFunc
 LowToMedConverter::convert(const LowFunc &SourceLow, Arch TheArch,
                            BinaryFormat Fmt,
                            const FixedIntegerCallArguments *BoundEntry) {
+  return convertWithUnwindFallback(SourceLow, TheArch, Fmt, BoundEntry,
+                                   /*ForCallSignature=*/false);
+}
+
+MedFunc LowToMedConverter::convertCallSignature(const LowFunc &Low,
+                                                Arch TheArch,
+                                                BinaryFormat Fmt) {
+  return convertWithUnwindFallback(Low, TheArch, Fmt, nullptr,
+                                   /*ForCallSignature=*/true);
+}
+
+MedFunc LowToMedConverter::convertWithUnwindFallback(
+    const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
+    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   SEHLocalUnwindExitsEnabled = true;
   ModeledSEHLocalUnwindExits = false;
   try {
-    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry);
+    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry,
+                           ForCallSignature);
   } catch (const LowToMedConversionError &) {
     if (!ModeledSEHLocalUnwindExits)
       throw;
   }
   SEHLocalUnwindExitsEnabled = false;
-  return convertFunction(SourceLow, TheArch, Fmt, BoundEntry);
+  return convertFunction(SourceLow, TheArch, Fmt, BoundEntry, ForCallSignature);
 }
 
 MedFunc LowToMedConverter::convertFunction(
     const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
-    const FixedIntegerCallArguments *BoundEntry) {
+    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   TargetArch = TheArch;
   TargetFormat = Fmt;
   auto Physical = Image && TheArch == Arch::X86 && Fmt == BinaryFormat::COFF
@@ -5222,7 +5237,7 @@ MedFunc LowToMedConverter::convertFunction(
     if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
-    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry);
+    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry, ForCallSignature);
     if (XenBridge)
       Func.IsVariadic = true;
     // An interrupt handler takes no arguments: what it reads of the

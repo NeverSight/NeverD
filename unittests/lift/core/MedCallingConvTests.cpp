@@ -262,6 +262,48 @@ TEST(MedCallABI, EntryWordMayEscapeOnlyAfterACompleteOverwrite) {
   }
 }
 
+TEST(MedCallABI, PushedWordNeedsSeparateProofAtCxxSavedESP) {
+  for (const int Registration : {-12, -24}) {
+    for (const int Delta : {-8, -4, 0}) {
+      SCOPED_TRACE(Registration);
+      SCOPED_TRACE(Delta);
+      MedFunc F;
+      F.Entry = 0x1000;
+      auto &EH = F.ExceptionMetadata.emplace();
+      EH.Encoding = ExceptionEncoding::X86CxxFuncInfo;
+      EH.Registration.emplace().RegistrationOffset = Registration;
+      auto &Entry = F.Blocks.emplace_back();
+      Entry.Id = 0;
+      Entry.StartAddr = F.Entry;
+      auto &Ops = Entry.Ops;
+      const auto SP = [](int Version) {
+        return reg(2, Version, 4, x86reg::RSP, Arch::X86);
+      };
+      const auto ECX = reg(1, 0, 4, x86reg::RCX, Arch::X86);
+      addLiveIn(Entry, SP(0));
+      addLiveIn(Entry, ECX);
+      // Entry ESP is one word above EBP. Allocate down to the registration
+      // and push the candidate word immediately below it or farther down.
+      Ops.push_back(binary(NdOp::INT_SUB, SP(1), SP(0),
+                           MedVar::makeConst(4 - Registration - Delta, 4)));
+      Ops.push_back(
+          binary(NdOp::INT_SUB, SP(2), SP(1), MedVar::makeConst(4, 4)));
+      Ops.back().Addr = F.Entry + 3;
+      Ops.push_back(binary(NdOp::STORE, {}, SP(2), ECX));
+      Ops.back().Addr = F.Entry + 3;
+      Ops.push_back(binary(NdOp::STORE, {}, SP(2), MedVar::makeConst(1, 4)));
+      Ops.back().Addr = F.Entry + 4;
+      med_calling_conv_detail::dropReservingPushes(F);
+      EXPECT_EQ(llvm::any_of(Ops,
+                             [&](const MedOp &Op) {
+                               return Op.Opcode == NdOp::STORE &&
+                                      Op.Inputs[1] == ECX;
+                             }),
+                Delta == 0);
+    }
+  }
+}
+
 TEST(MedCallABI, LinuxSyscallSelectorArithmeticRespectsItsWidth) {
   struct Case {
     uint16_t Bytes;
