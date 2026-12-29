@@ -361,12 +361,21 @@ class PackageCliTests(unittest.TestCase):
             (root / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
                 "project(ToolScope CXX)\n"
+                "add_library(test_mimalloc INTERFACE)\n"
+                "function(neverd_link_mimalloc target)\n"
+                "  target_link_libraries(${target} PRIVATE test_mimalloc)\n"
+                "endfunction()\n"
                 "function(add_neverd_tool name)\n"
                 '  add_executable(${name} "${CMAKE_SOURCE_DIR}/main.cpp")\n'
                 '  add_custom_command(TARGET ${name} POST_BUILD COMMAND "${CMAKE_COMMAND}" '
                 '-E touch "${CMAKE_BINARY_DIR}/${name}.built")\n'
                 "endfunction()\n"
-                "add_subdirectory(tools)\n")
+                "add_subdirectory(tools)\n"
+                # The excluded MIPS executable bypasses add_neverd_tool.
+                "get_target_property(links neverd-mips-bench LINK_LIBRARIES)\n"
+                "if(NOT test_mimalloc IN_LIST links)\n"
+                '  message(FATAL_ERROR "neverd-mips-bench missed the process allocator")\n'
+                "endif()\n")
             for tool in regular_tools:
                 subdir = root / "tools" / tool
                 subdir.mkdir()

@@ -301,6 +301,9 @@ void compileAndRun(const std::string &Source, bool NeedsCallerFrame = false) {
         "-fno-sanitize-recover=undefined",
         "-Werror=uninitialized",
         "-Werror=return-type"};
+#ifdef NEVERD_TEST_GETTEXT_INCLUDE
+    Arguments.push_back("-I" NEVERD_TEST_GETTEXT_INCLUDE);
+#endif
 #if defined(__APPLE__) && defined(__aarch64__)
     // These x86-64 fixtures retain MXCSR and x86 floating-point helpers.
     // Compile for their ISA and execute with Rosetta on Apple Silicon.

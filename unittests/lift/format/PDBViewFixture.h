@@ -116,6 +116,11 @@ protected:
     if (HasFailure() || Triple.rfind("x86_64", 0) != 0 ||
         !neverd::test::hostRunsProgramsBuiltWith(NEVERD_TEST_CLANG, {}))
       return;
+#if defined(__APPLE__) && defined(__aarch64__)
+    // Run views retaining x86 intrinsics and their driver together on Rosetta.
+    if (neverd::test::namesX86Instructions(Texts))
+      Host.insert(Host.end(), {"-arch", "x86_64"});
+#endif
     const fs::path Program = tmpExecutable("views");
     Host.insert(Host.end(), {"-o", Program.string()});
     const auto Built = exec(NEVERD_TEST_CLANG, Host);
