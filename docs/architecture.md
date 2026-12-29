@@ -27006,10 +27006,15 @@ gates on all four assignments of two whole-word inputs. Matching
 columns cancel under opposite coefficients. Parity and carry columns
 with weights one and two give the sum of the inputs. The common factor
 may be nonlinear. When one input has merged into a like gate, removing
-one operand must recover its complete list. For wider words the first
-and last limbs can rule out a coefficient, but cannot prove it. After
-matching the gates, the pass reserves work and scratch for the full
-width and checks every limb of the coefficient.
+one operand must recover its complete list.
+
+For a multiword coefficient `k`, the low limb only selects the identity.
+The pass reserves work for the remaining limbs. If the gates agree but
+`k` differs from minus one, their product keeps the full `k + 1` scale.
+If the carry weight differs from two, the sum keeps `(k - 2) * (X & Y)`
+inside the common factor. A high bit cannot disappear just because the
+low word matches. Building the correction and materializing a wide zero
+each need their own work and storage.
 
 A single remaining term stays open to nested search. For a newly
 formed product, a tight budget can permit only a local finish. The
@@ -27017,6 +27022,9 @@ identity is exact, but the choice of reading is local to those options.
 When a parent reuses that result, it uses the shortened child rather
 than the original one. The same restriction applies to the parent:
 a later request with more work can still simplify the retained words.
+The cache records the winning root after the final table pass. When that
+pass shortens a table and rebuilds its parents, the intermediate readings
+from the preceding walk are not published.
 
 For four to six inputs the pass can shorten a surviving word by splitting
 its truth table down to three-input recipes. It skips unused branches,
