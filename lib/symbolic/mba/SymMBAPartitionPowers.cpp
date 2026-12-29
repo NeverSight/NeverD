@@ -977,13 +977,23 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
       Partial && Overlap &&
       !Budget.canConsume(Scan + MorePairs +
                          std::max(PairCost, N + Expand + 3 * Blocks + 9));
-  if (!Budget.canConsume(Ends ? 4 * N + PairCost : Scan) ||
+  // An endpoint probe reads the first and last two factors. Even
+  // an unprobed addend needs one shape check before we can copy it.
+  // Reserve the final sum and a pair, then probe as many terms as fit.
+  constexpr size_t EndsRead = 2 * 2;
+  constexpr size_t ExtraReads = EndsRead - 1;
+  const size_t Fixed = N + PairCost;
+  if (!Budget.canConsume(Ends ? Fixed + 2 * ExtraReads : Scan) ||
       Opts.MaxTableBytes < CommonBytes)
     return false;
+  const size_t Inspect = Ends ? (Budget.available() - Fixed) / ExtraReads : N;
   SymRef A, B;
   for (auto [I, T] : llvm::enumerate(Input.terms(Ctx))) {
-    if (Ends)
-      Budget.consume(4);
+    if (Ends) {
+      if (I == Inspect && !PendingAxes)
+        return false;
+      Budget.consume(I < Inspect ? EndsRead : 1);
+    }
     if (Ctx.op(T) != SymOp::Mul)
       return false;
     auto Factors = Ctx.operands(T);
@@ -991,6 +1001,8 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
       Factors = Factors.drop_front();
     if (Factors.size() != D)
       return false;
+    if (I >= Inspect)
+      continue;
     // Decode runs during nomination only when one coefficient
     // merge costs more than visiting every factor. Otherwise a
     // streaming scan is cheaper than planning the boundaries.
@@ -1137,11 +1149,29 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
     return false;
   auto Limits = Opts;
   Limits.MaxTableBytes -= Extra;
-  Budget.consume(Scan - Skipped);
+  // Without overlap the nomination read only the endpoints. If a
+  // full scan leaves too little for even the cheapest pair, pause
+  // while we can still extract a single shared factor. A pair in
+  // that prefix rules out the full path: it must reserve at least
+  // PairCost. With no pair, finish the scan for the column proof.
+  const size_t MoreReads = D + 1 - EndsRead;
+  size_t Prefix = N;
+  if (Partial && !Overlap && MoreReads && !Budget.canConsume(Scan + PairCost)) {
+    const size_t Reserve = EndsRead * N + N + Price(1);
+    if (Budget.canConsume(Reserve + 2 * MoreReads))
+      Prefix = (Budget.available() - Reserve) / MoreReads;
+  }
+  const size_t Deferred = (N - Prefix) * MoreReads;
+  Budget.consume(Scan - Skipped - Deferred);
   All.push_back(A);
   All.push_back(B);
   size_t Resolve = N;
   for (auto [I, T] : llvm::enumerate(Input.terms(Ctx))) {
+    if (I == Prefix) {
+      if (auto Shared = std::max(Low.Shared, High.Shared))
+        return Fallback(N + Price(Shared));
+      Budget.consume(Deferred);
+    }
     auto Factors = Ctx.operands(T);
     if (Ctx.isConst(Factors.front()))
       Factors = Factors.drop_front();

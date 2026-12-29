@@ -2698,11 +2698,56 @@ TEST(SymMBAHigherProduct, ReservesTheSecondPairForAnotherAxis) {
     auto YYY = C.mkMul({Y, Y, Y}), YYZ = C.mkMul({Y, Y, Z});
     auto In = C.mkAdd({XXX, XXZ, XXL, XXR, YYY, YYZ});
     ASSERT_EQ(C.numOperands(In), 6u);
+    // Only the first two terms fit. An ineligible pair does not
+    // authorize a later pair, nor can it hide a malformed suffix.
+    EXPECT_EQ(foldPowerRow(C, In, 31), In);
+    auto Prefix = foldPowerRow(C, In, 32);
+    EXPECT_EQ(Prefix, Masked ? In
+                             : C.mkAdd({C.mkMul({X, X, C.mkAdd(L, R)}), XXX,
+                                        XXZ, YYY, YYZ}));
+    expectBooleanColumns(C, In, Prefix);
+    auto Mixed = C.mkAdd({XXL, XXR, XXX, XXZ, YYY, C.mkMul(Y, Z)});
+    EXPECT_EQ(foldPowerRow(C, Mixed, 32), Mixed);
     auto Out = foldPowerRow(C, In, 58);
     auto GroupY = C.mkMul({Y, Y, C.mkAdd(Y, Z)});
     auto Expected =
         Masked ? C.mkAdd({C.mkMul({X, X, C.mkAdd(X, Z)}), XXL, XXR, GroupY})
                : C.mkAdd({C.mkMul({X, X, C.mkAdd(L, R)}), XXX, XXZ, GroupY});
+    EXPECT_EQ(Out, Expected);
+    expectBooleanColumns(C, In, Out);
+  }
+}
+
+TEST(SymMBAHigherProduct, ReservesTheSharedRunBeforeDecodingTheLastColumns) {
+  for (unsigned W : {65u, 65536u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto S = C.mkXor(C.mkVar("a", W), C.mkVar("b", W));
+    auto M = C.mkVar("m", W);
+    auto X = C.mkAnd(S, M), Y = C.mkAnd(S, C.mkNot(M));
+    auto Z = C.mkAnd(M, C.mkVar("z", W));
+    llvm::SmallVector<SymRef, 9> Sum;
+    auto Add = [&](unsigned I) {
+      llvm::SmallVector<SymRef, 8> Args(7 - I, X);
+      Args.append(I, Y);
+      Args.push_back(Z);
+      Sum.push_back(C.mkMul(Args));
+    };
+    Add(0);
+    Add(1);
+    Add(7);
+    for (unsigned I = 2; I < 7; ++I)
+      Add(I);
+    Sum.push_back(C.mkMul(llvm::SmallVector<SymRef, 8>(8, Z)));
+    auto In = C.mkAdd(Sum);
+    ASSERT_EQ(C.numOperands(In), 9u);
+    // A complete scan cannot also pay for a grouping. The first
+    // two products already share six factors, not seven. Retain
+    // both distinct tails and every term outside that pair.
+    auto Tail = C.mkAdd(C.mkMul(X, Z), C.mkMul(Y, Z));
+    Sum[1] = C.mkMul({X, X, X, X, X, X, Tail});
+    auto Expected = C.mkAdd(llvm::ArrayRef(Sum).drop_front());
+    auto Out = foldPowerRow(C, In, W == 65 ? 81 : 128);
     EXPECT_EQ(Out, Expected);
     expectBooleanColumns(C, In, Out);
   }
