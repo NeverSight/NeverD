@@ -1848,17 +1848,75 @@ bool proveArithmeticIdentity(SymContext &Ctx, SymRef Before, SymRef After,
   if (!Left)
     return false;
   auto Right = Normalizer.normalize(After);
-  if (!Right || Left->size() != Right->size())
+  if (!Right)
     return false;
-  const size_t Words = (size_t(Ctx.width(Before)) + 63) / 64;
-  auto R = Right->begin();
-  for (const auto &[Key, Coefficient] : *Left) {
-    if (!Resources.charge(1 + Key.size() + Words) || Key != R->first ||
-        Coefficient != R->second)
+
+  // Visit the difference without materializing a third polynomial.
+  // At the sign scale only bit zero of each factor survives. Match
+  // discrepancies by the set of opaque inputs, not their positive
+  // exponents. Equal supports need not be adjacent in monomial order.
+  const auto W = Ctx.width(Before);
+  const auto Words = llvm::APInt::getNumWords(W);
+  const uint64_t Sign = uint64_t{1} << ((W - 1) % 64);
+  std::vector<const ArithmeticMonomial *> Pending;
+  auto L = Left->begin(), R = Right->begin();
+  while (L != Left->end() || R != Right->end()) {
+    const auto Size = L == Left->end() ? R->first.size() : L->first.size();
+    if (!Resources.charge(1 + Size + Words))
       return false;
-    ++R;
+    const ArithmeticMonomial *Key;
+    if (L != Left->end() && R != Right->end() && L->first == R->first) {
+      const auto &A = *L++;
+      const auto &B = *R++;
+      // Check all limbs once, without allocating a temporary APInt.
+      auto U = A.second.getRawData(), V = B.second.getRawData();
+      if (!std::equal(U, U + (Words - 1), V))
+        return false;
+      const auto Top = U[Words - 1] ^ V[Words - 1];
+      if (!Top)
+        continue;
+      if (Top != Sign)
+        return false;
+      Key = &A.first;
+    } else {
+      if (!Resources.charge(Size))
+        return false;
+      const auto &Term =
+          R == Right->end() || (L != Left->end() && L->first < R->first) ? *L++
+                                                                         : *R++;
+      if (!Term.second.isSignMask())
+        return false;
+      Key = &Term.first;
+    }
+    auto Match = Pending.end();
+    for (auto It = Pending.begin(); It != Pending.end(); ++It) {
+      const auto &Other = **It;
+      if (!Resources.charge(1 +
+                            (Other.size() == Key->size() ? Key->size() : 0)))
+        return false;
+      if (Other.size() == Key->size() &&
+          std::equal(Other.begin(), Other.end(), Key->begin(),
+                     [](const auto &X, const auto &Y) {
+                       return X.first == Y.first;
+                     })) {
+        Match = It;
+        break;
+      }
+    }
+    if (Match != Pending.end()) {
+      *Match = Pending.back();
+      Pending.pop_back();
+      continue;
+    }
+    if (Pending.size() == Pending.capacity()) {
+      const size_t Space = Pending.empty() ? 1 : 2 * Pending.size();
+      if (!Resources.array(Space, sizeof(Key)))
+        return false;
+      Pending.reserve(Space);
+    }
+    Pending.push_back(Key);
   }
-  return true;
+  return Pending.empty();
 }
 
 static SymRef solveArithmeticImpl(SymContext &Ctx, SymRef E,

@@ -2301,6 +2301,101 @@ TEST(SymMBAHigherProduct, SplitsOnlyAWholeWidthSmallQuadratic) {
   }
 }
 
+TEST(SymMBAHigherProduct, ComparesOnlyEqualSupportsAtTheSignScale) {
+  for (unsigned W : {8u, 65u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto K = llvm::APInt::getSignMask(W);
+    auto A = C.mkMul({C.mkConst(K + 3), X, X, Y});
+    auto B = C.mkMul({C.mkConst(W, 3), X, X, Y});
+    auto Right = [&](SymRef Word, const llvm::APInt &Scale) {
+      return C.mkAdd(B, C.mkMul({C.mkConst(Scale), X, Word, Word}));
+    };
+    auto Same = Right(Y, K);
+    detail::WorkBudget Enough(8192), Other(8192), Carry(8192);
+    EXPECT_TRUE(detail::proveArithmeticIdentity(C, A, Same, Enough));
+    EXPECT_FALSE(detail::proveArithmeticIdentity(C, A, Right(Z, K), Other));
+    EXPECT_FALSE(
+        detail::proveArithmeticIdentity(C, A, Right(Y, K.lshr(1)), Carry));
+    ASSERT_NE(Enough.used(), 0u);
+    detail::WorkBudget Short(Enough.used() - 1), NoTable(8192);
+    EXPECT_FALSE(detail::proveArithmeticIdentity(C, A, Same, Short));
+    EXPECT_FALSE(detail::proveArithmeticIdentity(C, A, Same, NoTable, 0));
+  }
+}
+
+TEST(SymMBAHigherProduct, KeepsOnlyTheObservableParityOfInteriorErrors) {
+  for (unsigned W : {8u, 65u, 4097u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W);
+    auto A = C.mkAnd(X, C.mkVar("p", W)), B = C.mkAnd(X, C.mkVar("q", W));
+    auto S = C.mkAdd(A, B);
+    auto High = C.mkConst(llvm::APInt::getSignMask(W));
+    auto Linear =
+        C.mkAdd(C.mkMul(C.mkConst(W, 3), A), C.mkMul(C.mkConst(W, 5), B));
+    for (bool Mixed : {false, true}) {
+      // S^6*(3A+5B), optionally plus 7*A*B*S^5. The masks
+      // overlap, so an odd number of sign errors is observable.
+      llvm::SmallVector<llvm::APInt, 8> Base;
+      for (unsigned V : {3u, 23u, 75u, 135u, 145u, 93u, 33u, 5u})
+        Base.emplace_back(W, V);
+      auto Tail = C.mkMul(S, Linear);
+      if (Mixed) {
+        size_t I = 1;
+        for (unsigned V : {7u, 35u, 70u, 70u, 35u, 7u})
+          Base[I++] += V;
+        Tail = C.mkAdd(Tail, C.mkMul({C.mkConst(W, 7), A, B}));
+      }
+      auto Clean = C.mkMul({S, S, S, S, S, Tail});
+      for (unsigned Count : {1u, 2u, 3u}) {
+        SCOPED_TRACE(::testing::Message() << W << '/' << Mixed << '/' << Count);
+        auto Row = Base;
+        for (unsigned I = 0; I < Count; ++I)
+          Row[2 + 2 * I].flipBit(W - 1);
+        auto Expected =
+            Count % 2 ? C.mkAdd(Clean, C.mkMul({High, A, B})) : Clean;
+        auto E = expandedPower(C, A, B, Row);
+        auto Out = foldPowerRow(C, E, 256);
+        EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Expected));
+        expectBooleanColumns(C, Expected, Out);
+        // One bit below the sign is not a parity correction.
+        Row[4].flipBit(W - 2);
+        E = expandedPower(C, A, B, Row);
+        Out = foldPowerRow(C, E, 256);
+        std::array<llvm::APInt, 3> Args;
+        Args.fill(llvm::APInt(W, 1));
+        EXPECT_NE(C.eval(Expected, Args), C.eval(E, Args));
+        EXPECT_EQ(C.eval(Out, Args), C.eval(E, Args));
+      }
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, InterleavesSignResidualsOnDifferentSupports) {
+  for (unsigned W : {8u, 64u, 65u, 129u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto K = llvm::APInt::getSignMask(W);
+    auto Scale = C.mkConst(K);
+    auto Left = C.mkAdd(C.mkMul({Scale, X, Y}), C.mkMul({Scale, X, Z}));
+    auto Right = [&](SymRef Word, SymRef Value) {
+      return C.mkAdd(C.mkMul({Scale, X, X, Y}), C.mkMul({Value, X, X, Word}));
+    };
+    auto Other = Right(Z, Scale);
+    detail::WorkBudget Proof(8192), Wrong(8192), Low(8192);
+    EXPECT_TRUE(detail::proveArithmeticIdentity(C, Left, Other, Proof));
+    EXPECT_FALSE(
+        detail::proveArithmeticIdentity(C, Left, Right(X, Scale), Wrong));
+    EXPECT_FALSE(detail::proveArithmeticIdentity(
+        C, Left, Right(Z, C.mkConst(K + 1)), Low));
+    ASSERT_GT(Proof.used(), 0u);
+    detail::WorkBudget Short(Proof.used() - 1);
+    EXPECT_FALSE(detail::proveArithmeticIdentity(C, Left, Other, Short));
+  }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

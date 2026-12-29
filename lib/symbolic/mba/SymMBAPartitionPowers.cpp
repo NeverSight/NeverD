@@ -1441,6 +1441,7 @@ struct PowerExpansion {
   llvm::SmallVector<llvm::APInt, MaxDegree / 2 + 1> Layers{};
   std::array<uint64_t, MaxDegree / 2 + 1> Choose{};
   bool Different = false;
+  bool OddProduct = false;
 
   // Full precision may be needed when a packed probe fails. Also cover
   // the coefficient scratch used by the structural fallback.
@@ -1612,6 +1613,44 @@ struct PowerExpansion {
     return true;
   }
 
+  // Do not displace the ordinary peeling search for a single
+  // saved summand. Two endpoint scales, an optional cross term
+  // and the correction should replace at least two more cells.
+  bool allowParity(size_t Scales) const {
+    return !Row.Mask && W == Width && Row.Entries >= Scales + 1 + 2;
+  }
+
+  // Every interior monomial has both A and B as factors.
+  // At the sign bit, A^i B^j for i,j > 0 contributes exactly
+  // the low bit of A & B. Charge a comparison before accepting
+  // a disagreement and retain the parity across the whole row.
+  bool matches(const llvm::APInt &Cell, const llvm::APInt &Expected, bool &Odd,
+               bool Allow, size_t After) {
+    if (Cell == Expected)
+      return true;
+    if (!Allow ||
+        ((Cell.getRawData()[0] ^ Expected.getRawData()[0]) &
+         llvm::maskTrailingOnes<uint64_t>(std::min(W - 1, 64u))) ||
+        !Budget.canConsume(After + Units))
+      return false;
+    Budget.consume(Units);
+    if (!(Cell ^ Expected).isSignMask())
+      return false;
+    Odd = !Odd;
+    return true;
+  }
+  bool keepParity(bool Odd) {
+    if (!Odd)
+      return true;
+    // Three factors, two summands and the full-width sign constant.
+    const auto Price = 5 + 2 * Units;
+    if (!Budget.canConsume(Price))
+      return false;
+    Budget.consume(Price);
+    OddProduct = true;
+    return true;
+  }
+
   // Try two integer linear factors for U*A^2 + C*A*B + V*B^2.
   // With signed 30-bit U,V,T, C = U + V + T has magnitude below 2^31
   // and both C^2 and 4*U*V together fit a signed native word.
@@ -1691,19 +1730,23 @@ struct PowerExpansion {
       return false;
     Budget.consume(Units);
     auto T = Cell - Expected;
+    bool Odd = false;
     uint64_t Prev = Span - 1, Inner = 1;
     for (size_t I = 2; I < Span; ++I) {
       Budget.consume(4 * Units);
       const auto C = Prev * (Span - I) / I;
       Inner = Inner * (Span - I) / (I - 1);
-      if (read(F + I) != predict([&](auto Add) {
-            Add(U, C);
-            Add(V, Prev);
-            Add(T, Inner);
-          }))
+      if (!matches(read(F + I), predict([&](auto Add) {
+                     Add(U, C);
+                     Add(V, Prev);
+                     Add(T, Inner);
+                   }),
+                   Odd, allowParity(3), 4 * Units * (Span - I - 1)))
         return false;
       Prev = C;
     }
+    if (!keepParity(Odd))
+      return false;
 
     if (split(U, V, T))
       return true;
@@ -1741,9 +1784,17 @@ struct PowerExpansion {
       return K ? Ctx.constWords(K).front() : uint64_t(bool(Row.Weights[I]));
     };
     const auto F = Row.First, L = Row.Last;
-    if ((Low(F + 1) - Low(L - 1) - (Span - 2) * (Low(F) - Low(L))) &
-        llvm::maskTrailingOnes<uint64_t>(std::min(W, 64u)))
-      return false;
+    const auto X = Low(F + 1) - (Span - 1) * Low(F) - Low(L);
+    const auto Y = Low(L - 1) - (Span - 1) * Low(L) - Low(F);
+    const auto Live = llvm::maskTrailingOnes<uint64_t>(std::min(W, 64u));
+    if ((X ^ Y) & Live) {
+      // A nonzero residual below the sign bit needs the cross
+      // term too. Do not start a fit that cannot afford that form.
+      const auto Lower = llvm::maskTrailingOnes<uint64_t>(std::min(W - 1, 64u));
+      if (((X ^ Y) & Lower) || !allowParity((X & Lower) ? 3 : 2))
+        return false;
+    }
+    bool Odd = false;
     Budget.consume(2 * Units);
     auto A = read(Row.First), B = read(Row.Last);
     uint64_t Prev = 1;
@@ -1755,10 +1806,13 @@ struct PowerExpansion {
         Add(A, C);
         Add(B, Prev);
       });
-      if (Cell != Expected)
+      if (!matches(Cell, Expected, Odd, allowParity(2),
+                   3 * Units * (Span - I - 1)))
         return I == 1 && mixed(A, B, Cell, Expected, Peel);
       Prev = C;
     }
+    if (!keepParity(Odd))
+      return false;
     emit(A, Row.First, Row.Last - 1);
     emit(B, Row.First + 1, Row.Last);
     return true;
@@ -1993,6 +2047,10 @@ struct PowerExpansion {
       Common.push_back(Answer);
       Answer = Ctx.mkMul(Common);
     }
+    if (OddProduct)
+      Answer = Ctx.mkAdd(
+          Answer,
+          Ctx.mkMul({Ctx.mkConst(llvm::APInt::getSignMask(Width)), A, B}));
     return Answer;
   }
 };
