@@ -270,19 +270,18 @@ TEST(ItaniumHandlerBodies, AHandlerKeepsTheFunctionsIncomingValues) {
       Result = HighExpr::makeLoad(
           HighExpr::makeBinop(NdOp::INT_ADD, Param(1), constant(8)),
           NdType::makeInt(8, false));
-    auto Func = function({clause(1, "")},
-                         {statement(beginCatch(exception())), endCatch(),
-                          ret(Result)},
-                         {1});
+    auto Func = function(
+        {clause(1, "")},
+        {statement(beginCatch(exception())), endCatch(), ret(Result)}, {1});
     Func.Params = {{"arg0", NdType::makeInt(8, false)},
                    {"arg1", NdType::makeInt(8, false)}};
     Func.Body.front().Body.front().Val =
         call("risky", kRisky, {Param(0), Param(1)});
     if (Shape == 1)
-      Func.Body.insert(Func.Body.begin(),
-                       assign(9, HighExpr::makeBinop(
-                                     NdOp::INT_ADD, Param(0), constant(17)),
-                              kEntry));
+      Func.Body.insert(
+          Func.Body.begin(),
+          assign(9, HighExpr::makeBinop(NdOp::INT_ADD, Param(0), constant(17)),
+                 kEntry));
     SourceDialectOptions Options;
     Options.Dialect = SourceDialect::Cpp;
     const auto Cpp = spellInDialect(emit(Func), Options);
@@ -303,8 +302,7 @@ int main() {
   if (guarded(0, (uintptr_t)values) != 19) return 1;
   shouldThrow = true;
   return guarded(5, (uintptr_t)values) != )" +
-                               std::to_string(Expected) +
-                               ";\n}\n";
+                               std::to_string(Expected) + ";\n}\n";
     for (llvm::StringRef Level : {"-O0", "-O2"}) {
       SCOPED_TRACE(Level.str());
       source_call_execution_test::compileAndRun(
