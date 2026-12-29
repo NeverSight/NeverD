@@ -28,6 +28,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <numeric>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -1236,6 +1238,17 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
   const auto X = Data[0], Y = Data[1];
   if (X == Y)
     return false;
+  // If a single correction no longer fits, check the foreign
+  // columns before spending the fallback's second structural pair.
+  const size_t Compare = All.size() - 2;
+  if (!Overlap && Keep &&
+      !Budget.canConsume(Resolve + Expand + D + 4 * Blocks) &&
+      Budget.canConsume(Resolve + Expand + Compare)) {
+    Budget.consume(Compare);
+    for (size_t J = 2; J < All.size(); ++J)
+      if (Data[J] != X && Data[J] != Y)
+        return Fallback(Keep);
+  }
   Budget.consume(Resolve);
   Row.A = A;
   Row.B = B;
@@ -1419,6 +1432,7 @@ struct PowerExpansion {
   const size_t Pairs = Span / 2;
   const size_t FullWords = llvm::APInt::getNumWords(Width);
   unsigned W = Width;
+  SymRef Factored;
   // Dense predictions use one contiguous limb pass per source.
   // Compressed and native coefficients use one scalar operation.
   size_t Units = llvm::divideCeil(FullWords, PowerWindows::Block);
@@ -1492,10 +1506,15 @@ struct PowerExpansion {
     Different = !same(Row.First, Row.Last);
     if (Different && Span == 1)
       return false;
-    size_t Asymmetric = 0;
+    // An unequal pair leaves a zero layer unless align() pays for
+    // its probe and all remaining cross products. Only equal pairs
+    // can impose unconditional work on subsequent layers.
+    size_t Asymmetric = 0, Cross = 0;
     for (size_t I = 1; I <= Pairs; ++I)
       if (!same(Row.First + I, Row.Last - I))
         ++Asymmetric;
+      else
+        Cross += 2 * (Pairs - I);
     // Disagreement in every inner pair can force many separate
     // monomials. Prefer the structural split before scanning wide
     // coefficients unless the endpoints suggest a linear factor.
@@ -1532,10 +1551,10 @@ struct PowerExpansion {
       W = Packed.Layout.Bits;
       Units = 1;
     }
-    if (linear())
+    const size_t Peel = (Steps + Cross) * Units;
+    if (linear(Peel))
       return true;
-    const size_t Extra = Pairs ? Pairs * (Pairs - 1) : 0;
-    if (!Budget.canConsume((Steps + Extra) * Units))
+    if (!Budget.canConsume(Peel))
       return false;
     Budget.consume(Steps * Units);
     peel();
@@ -1593,21 +1612,82 @@ struct PowerExpansion {
     return true;
   }
 
+  // Try two integer linear factors for U*A^2 + C*A*B + V*B^2.
+  // With signed 30-bit U,V,T, C = U + V + T has magnitude below 2^31
+  // and both C^2 and 4*U*V together fit a signed native word.
+  bool split(const llvm::APInt &U, const llvm::APInt &V, const llvm::APInt &T) {
+    constexpr unsigned Bits = (std::numeric_limits<int64_t>::digits - 3) / 2;
+    const auto S = Row.Inputs.Source;
+    const size_t Build = 4 * Units + Row.Degree + 8;
+    // Preserve the mask's own pending optimization: the two factors each
+    // contain the selected arm, so refining the selector can save more.
+    if (!Row.Mask || Row.Remainder || W != Width || Width < Bits ||
+        Budget.unlimited() || Ctx.op(S) == SymOp::Add ||
+        Ctx.op(S) == SymOp::LShr || !Budget.canConsume(3 * Units + 8 + Build) ||
+        !simpleInput(Ctx, Row.Mask))
+      return false;
+    // Let word synthesis go first when all three forms fit. Previously
+    // read columns still incur the cost of emitting wide ternary gates.
+    const size_t Wide = Row.Verified.active()
+                            ? (FullWords - 1) / limits::kSynthesisMaskBlockLimbs
+                            : 0;
+    const auto Free = Budget.available();
+    if (readingCost(Ctx, S) <=
+        (Free - std::min(Free, Wide * bitwiseSynthesisWork(3))) / 3)
+      return false;
+    Budget.consume(3 * Units);
+    if (!U.isSignedIntN(Bits) || !V.isSignedIntN(Bits) || !T.isSignedIntN(Bits))
+      return false;
+    Budget.consume(8);
+    const int64_t A = U.getSExtValue(), B = V.getSExtValue();
+    const int64_t C = A + B + T.getSExtValue();
+    const int64_t D = C * C - 4 * A * B;
+    if (D < 0)
+      return false;
+    const int64_t R = llvm::APInt(64, D).sqrt().getZExtValue();
+    if (R * R != D)
+      return false;
+    const int64_t H = (C + R) / 2;
+    if (!H)
+      return false;
+    const auto K = std::gcd(A, H), X = A / K, Y = H / K, Z = B / Y;
+    if (X * Z + Y * K != C || Y * Z != B)
+      return false;
+    Budget.consume(Build);
+    const bool Left = readingCost(Ctx, Row.A) <= readingCost(Ctx, Row.B);
+    auto Scale = [&](int64_t Value, SymRef Word) {
+      return Ctx.mkMul(Ctx.mkConst(llvm::APInt(Width, Value, true, true)),
+                       Word);
+    };
+    auto Pair = [&](int64_t P, int64_t Q) {
+      if (!Left)
+        std::swap(P, Q);
+      return Ctx.mkAdd(Scale(Q, S), Scale(P - Q, Left ? Row.A : Row.B));
+    };
+    llvm::SmallVector<SymRef, MaxDegree> Terms(Span - 2, S);
+    Terms.append(Row.Degree - Row.Last, Row.A);
+    Terms.append(Row.First, Row.B);
+    Terms.push_back(Pair(X, Y));
+    Terms.push_back(Pair(K, Z));
+    Factored = Ctx.mkMul(Terms);
+    return true;
+  }
+
   // For S=A+B, unequal endpoints U,V also admit the quadratic
   // S^(n-2) * (S*(U*A+V*B) + T*A*B). The first interior cell fixes T.
   // Check all other cells before emitting anything, including holes.
   bool mixed(const llvm::APInt &U, const llvm::APInt &V,
-             const llvm::APInt &Cell, const llvm::APInt &Expected) {
+             const llvm::APInt &Cell, const llvm::APInt &Expected,
+             size_t Peel) {
     const auto F = Row.First, L = Row.Last;
-    // Keep the main peeling recurrence affordable on a failed probe.
-    // At most three scales can need new full-width literals on success.
-    const size_t Peel =
-        (5 + 2 * Pairs + (Span - 1) / 2 + Pairs * (Pairs - 1)) * Units;
+    // A rejection still needs the peeling budget. Only a successful
+    // probe may subtract its two scales and expand new literals.
     const size_t Fill =
         W == Width ? 0
                    : 3 * (Packed.Layout.Spans.size() +
                           2 * llvm::divideCeil(FullWords, PowerWindows::Block));
-    if (!Budget.canConsume((2 + 4 * (Span - 2)) * Units + std::max(Peel, Fill)))
+    const size_t Test = (1 + 4 * (Span - 2)) * Units;
+    if (!Budget.canConsume(Test + std::max(Peel, Units + Fill)))
       return false;
     Budget.consume(Units);
     auto T = Cell - Expected;
@@ -1625,6 +1705,8 @@ struct PowerExpansion {
       Prev = C;
     }
 
+    if (split(U, V, T))
+      return true;
     // Prefer V*S + (U-V)*A or its mirror when S is the original
     // word. Do not open a sum or expose an isolated scaled shift.
     const auto S = Row.Inputs.Source;
@@ -1643,7 +1725,7 @@ struct PowerExpansion {
 
   // A different scale at each endpoint may be a single linear
   // factor times the remaining power. Check every interior column.
-  bool linear() {
+  bool linear(size_t Peel) {
     if (!Different || Span < 3 ||
         (Width > 64 && same(Row.First + 1, Row.Last - 1)) ||
         !Budget.canConsume((2 + 3 * (Span - 1)) * Units))
@@ -1674,7 +1756,7 @@ struct PowerExpansion {
         Add(B, Prev);
       });
       if (Cell != Expected)
-        return I == 1 && mixed(A, B, Cell, Expected);
+        return I == 1 && mixed(A, B, Cell, Expected, Peel);
       Prev = C;
     }
     emit(A, Row.First, Row.Last - 1);
@@ -1844,6 +1926,8 @@ struct PowerExpansion {
   }
 
   SymRef reconstruct(SymRef S) {
+    if (Factored)
+      return Factored;
     if (Span == 1 && Row.Mask && Ctx.op(S) == SymOp::LShr) {
       // prepare() has established equal observable end scales.
       // Include the common powers before multiplying the shift:

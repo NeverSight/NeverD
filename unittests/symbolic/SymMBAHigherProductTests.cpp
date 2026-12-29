@@ -2182,6 +2182,125 @@ TEST(SymMBAHigherProduct, FitsSignedCarryAndMuxInOnePowerRowBudget) {
     }
 }
 
+TEST(SymMBAHigherProduct, SharesOnlyAnExactXorPrefixInTheSameColumnOrder) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  std::array<SymRef, 5> V;
+  for (unsigned I = 0; I < V.size(); ++I)
+    V[I] = C.mkVar("x" + std::to_string(I), W);
+  llvm::SmallVector<SymRef, 20> Terms;
+  for (unsigned Mask = 1; Mask <= 20; ++Mask) {
+    llvm::SmallVector<SymRef, 5> Factors;
+    for (unsigned J = 0; J < V.size(); ++J)
+      if (Mask & (1u << J))
+        Factors.push_back(V[J]);
+    Terms.push_back(C.mkAnd(Factors));
+  }
+  auto Tail = C.mkAnd(V);
+  auto Word = [&](unsigned Skip, bool More) {
+    auto Parts = Terms;
+    Parts.erase(Parts.begin() + Skip);
+    if (More)
+      Parts.push_back(Tail);
+    return C.mkXor(Parts);
+  };
+  auto S = Word(6, false), T = Word(6, true), Changed = Word(10, true);
+  auto M = C.mkVar("m", W), N = C.mkNot(M);
+  auto Check = [&](SymRef Base, SymRef Other, SymRef Difference, size_t Work) {
+    std::array Values{C.mkAnd(Base, M), C.mkAnd(Base, N), C.mkAnd(Other, N),
+                      C.mkAnd(Difference, N)};
+    llvm::SmallVector<SymRef, 6> Inputs;
+    std::array<uint64_t, 4> Data;
+    detail::BooleanColumns Columns;
+    detail::WorkBudget Budget(Work);
+    ASSERT_TRUE(Columns.read(C, Base, Values, Data, Inputs, {}, Budget));
+    ASSERT_NE(Data[3], 0u);
+    EXPECT_EQ(Data[1] ^ Data[2], Data[3]);
+    EXPECT_LE(Budget.used(), Work);
+  };
+  Check(S, T, Tail, 108);
+  Check(T, S, Tail, 108);
+  // Both endpoints of the prefix match, but a middle gate changed.
+  Check(S, Changed, C.mkXor({Terms[6], Terms[10], Tail}), 144);
+}
+
+TEST(SymMBAHigherProduct, KeepsAnAffordableMaskedAliasWhenXorTermsDiffer) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), M = C.mkVar("m", W), Y = C.mkVar("y", W);
+  auto YM = C.mkAnd(Y, M), XM = C.mkAnd(X, M);
+  auto Z = C.mkVar("z", W), ZM = C.mkAnd(Z, M);
+  auto S = C.mkXor({X, YM, Z}), T = C.mkXor({X, XM, Z, ZM});
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  auto L = C.mkAnd(T, C.mkNot(M));
+  // L and B agree under the mask even though S and T differ.
+  auto In = C.mkAdd({C.mkMul({A, A, A}), C.mkMul({C.mkConst(W, 2), A, A, B}),
+                     C.mkMul({A, A, L}), C.mkMul({C.mkConst(W, 3), A, B, B}),
+                     C.mkMul({B, B, B})});
+  EXPECT_EQ(foldPowerRow(C, In, 72), C.mkMul({S, S, S}));
+}
+
+TEST(SymMBAHigherProduct, ReservesCrossProductsOnlyForLiveInnerLayers) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), M = C.mkVar("m", W);
+  auto A = C.mkAnd(X, M), B = C.mkAnd(X, C.mkNot(M));
+  auto U = llvm::APInt(W, 21), V = llvm::APInt(W, -55, true);
+  auto T = llvm::APInt(W, 36);
+  auto Row = powerRow(8, U, 1), Right = powerRow(8, V, 0, 1);
+  auto Mixed = powerRow(8, T, 1, 1);
+  for (unsigned I = 0; I <= 8; ++I)
+    Row[I] += Right[I] + Mixed[I];
+  auto In = expandedPower(C, A, B, Row);
+  auto Out = foldPowerRow(C, In, 88);
+  auto Linear = C.mkAdd(C.mkMul(C.mkConst(U), A), C.mkMul(C.mkConst(V), B));
+  auto Core = C.mkAdd(C.mkMul(X, Linear), C.mkMul({C.mkConst(T), A, B}));
+  auto Bound = C.mkMul({X, X, X, X, X, X, Core});
+  EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Bound));
+  auto Restored = C.substitute(
+      Out, {{A.index(), A}, {B.index(), B}, {X.index(), C.mkAdd(A, B)}});
+  detail::WorkBudget Proof(1u << 20);
+  EXPECT_TRUE(detail::proveArithmeticIdentity(C, In, Restored, Proof));
+}
+
+TEST(SymMBAHigherProduct, SplitsOnlyAWholeWidthSmallQuadratic) {
+  constexpr unsigned W = 129;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto U = C.mkVar("u", W), M = C.mkVar("m", W);
+  auto S = C.mkXor({X, C.mkAnd(X, Y), C.mkAnd(Z, U), C.mkAnd(Y, Z),
+                    C.mkAnd({X, Y, Z}), C.mkAnd(X, U), C.mkAnd(Y, U)});
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  auto Scale = [&](int K, SymRef V) {
+    return C.mkMul(C.mkConst(llvm::APInt(W, K, true)), V);
+  };
+  // (3A+5B)(7A-11B) = S*(21A-55B)+36AB, with S=A+B.
+  auto L = C.mkAdd(Scale(5, S), Scale(-2, A));
+  auto R = C.mkAdd(Scale(-11, S), Scale(18, A));
+  auto Expected = C.mkMul({S, S, S, S, S, S, L, R});
+  for (bool High : {false, true}) {
+    llvm::APInt T(W, 36);
+    if (High)
+      T.setBit(100);
+    auto Row = powerRow(8, llvm::APInt(W, 21), 1);
+    auto Right = powerRow(8, llvm::APInt(W, -55, true), 0, 1);
+    auto Mixed = powerRow(8, T, 1, 1);
+    for (unsigned I = 0; I <= 8; ++I)
+      Row[I] += Right[I] + Mixed[I];
+    auto In = expandedPower(C, A, B, Row);
+    auto Out = foldPowerRow(C, In, 128);
+    if (!High)
+      EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Expected));
+    auto Restored = C.substitute(
+        Out, {{A.index(), A}, {B.index(), B}, {S.index(), C.mkAdd(A, B)}});
+    detail::WorkBudget Proof(1u << 20);
+    EXPECT_TRUE(detail::proveArithmeticIdentity(C, In, Restored, Proof));
+    std::array Args{llvm::APInt(W, 3), llvm::APInt(W, 0), llvm::APInt(W, 0),
+                    llvm::APInt(W, 0), llvm::APInt(W, 1)};
+    EXPECT_EQ(C.eval(Out, Args) == C.eval(Expected, Args), !High);
+  }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

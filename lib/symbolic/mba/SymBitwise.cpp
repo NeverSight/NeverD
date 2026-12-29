@@ -54,6 +54,7 @@
 #include <bit>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -453,22 +454,51 @@ using WordMemo =
                         2 * detail::limits::kMaxBooleanBoundaryNodes>;
 using WordAtoms = llvm::SmallVector<SymRef, WordColumns.size()>;
 
+struct XorPrefix {
+  SymRef Root;
+  uint64_t Bits = 0;
+};
+
 std::optional<uint64_t> readWord(const SymContext &Ctx, SymRef Root,
                                  WordAtoms &Atoms, unsigned Limit,
-                                 detail::WorkBudget &Budget, WordMemo &Seen) {
+                                 detail::WorkBudget &Budget, WordMemo &Seen,
+                                 XorPrefix *LastXor = nullptr) {
   size_t Slots = detail::limits::kMaxBooleanBoundaryNodes - Seen.size();
   auto Visit = [&](auto &Self, SymRef V) -> std::optional<uint64_t> {
     if (auto It = Seen.find(V.index()); It != Seen.end())
       return It->second;
-    const size_t Work = size_t(1) + Ctx.numOperands(V);
+    auto Terms = Ctx.operands(V);
+    const auto Op = Ctx.op(V);
+    uint64_t F = 0;
+    // Canonical XOR chains may differ only by a suffix. Compare the
+    // contiguous reference arrays in blocks instead of looking up each
+    // shared child. Removing a suffix uses the same XOR as adding one.
+    constexpr size_t Block = detail::limits::kSynthesisMaskBlockLimbs *
+                             sizeof(uint64_t) / sizeof(SymRef);
+    if (LastXor && Op == SymOp::Xor && Terms.size() > Block && LastXor->Root) {
+      auto Long = Terms, Short = Ctx.operands(LastXor->Root);
+      if (Long.size() < Short.size())
+        std::swap(Long, Short);
+      const auto Check = 2 * llvm::divideCeil(Short.size(), Block);
+      const auto Tail = Long.size() - Short.size();
+      if (Tail && Check + Tail < Terms.size() &&
+          Long.front() == Short.front() &&
+          Long[Short.size() - 1] == Short.back() && Budget.canConsume(Check)) {
+        Budget.consume(Check);
+        if (std::memcmp(Long.data(), Short.data(),
+                        Short.size() * sizeof(SymRef)) == 0) {
+          F = LastXor->Bits;
+          Terms = Long.drop_front(Short.size());
+        }
+      }
+    }
+    const size_t Work = size_t(1) + Terms.size();
     if (!Slots || !Budget.canConsume(Work))
       return std::nullopt;
     --Slots;
     Budget.consume(Work);
     if (Ctx.width(V) != Ctx.width(Root))
       return std::nullopt;
-    uint64_t F = 0;
-    const auto Op = Ctx.op(V);
     if (Op == SymOp::Var || Op == SymOp::AShr || Op == SymOp::LShr ||
         Op == SymOp::Shl || Op == SymOp::Extract || Op == SymOp::SExt ||
         Op == SymOp::ZExt) {
@@ -485,7 +515,7 @@ std::optional<uint64_t> readWord(const SymContext &Ctx, SymRef Root,
         return std::nullopt;
       if (Op == SymOp::And)
         F = ~uint64_t{0};
-      for (auto Operand : Ctx.operands(V)) {
+      for (auto Operand : Terms) {
         auto T = Self(Self, Operand);
         if (!T)
           return std::nullopt;
@@ -500,6 +530,8 @@ std::optional<uint64_t> readWord(const SymContext &Ctx, SymRef Root,
       }
     }
     Seen[V.index()] = F;
+    if (LastXor && Op == SymOp::Xor && Ctx.numOperands(V) > Block)
+      *LastXor = {V, F};
     return F;
   };
   return Visit(Visit, Root);
@@ -1457,14 +1489,15 @@ bool detail::BooleanColumns::read(const SymContext &Ctx, SymRef Shared,
   const unsigned Max =
       std::min<unsigned>(Limits.MaxSynthesisAtoms, WordColumns.size());
   // The containing row already accounts for Bindings.
-  if (Opts.MaxTableBytes < sizeof(WordMemo))
+  if (Opts.MaxTableBytes < sizeof(WordMemo) + sizeof(XorPrefix))
     return false;
   WorkBudget Work(std::min(Budget.available(), Limits.SynthesisWork));
   auto &Atoms = Bindings;
   size_t Prefix = 0;
   WordMemo Seen;
+  XorPrefix LastXor;
   for (auto [I, V] : llvm::enumerate(Values)) {
-    auto Bits = readWord(Ctx, V, Atoms, Max, Work, Seen);
+    auto Bits = readWord(Ctx, V, Atoms, Max, Work, Seen, &LastXor);
     if (!Bits) {
       Budget.consume(Work.used());
       return false;
