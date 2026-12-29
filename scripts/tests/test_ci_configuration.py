@@ -812,6 +812,8 @@ find() { return 0; }
         verify = self.workflow_step_containing(handoff, "ctest --test-dir build-handoff")
         for suite in ("NeverDMCP", "NeverDMCPAnalysisQueries", "NeverDMCPSharedFile", "NeverDGuiNativeUi"):
             self.assertIn(suite, verify)
+        for suite in ("KeptReads", "DeclaredRender", "SourceVariableTypes", "NativeMapping"):
+            self.assertIn("NeverDWorker" + suite, verify)
         self.assertIn("NeverDMCPProcess", verify)
         for route in ("attached-worker", "external-mcp"):
             self.assertIn(route, verify)
@@ -894,6 +896,9 @@ find() { return 0; }
         self.assertCountEqual(matrix[1].split(", "), lanes)
         self.assertCountEqual(lanes, ["provider", "replay", "panel"])
         self.assertIn("runner: [ubuntu-24.04, macos-15, windows-2025]", source)
+        self.assertCountEqual(re.findall(r"\bChatEffort(?:\.\w+)?\b", source),
+                              ["ChatEffort", "ChatEffort.guards", "ChatEffort.relations",
+                               "ChatEffort.judge", "ChatEffort.schedule"])
 
     def test_mobile_requires_manual_dispatch(self):
         self.assert_manually_dispatched(WORKFLOW.with_name("mobile.yml").read_text())

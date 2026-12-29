@@ -78,7 +78,8 @@ jobs:
               "provider": """
                   ChatDeepSeek ChatDeepSeek.context ChatDeepSeek.responses ChatDeepSeek.messages
                   ChatDeepSeek.chat-completions ChatDeepSeek.deadlines ChatDeepSeekPolicy
-                  ChatEffort ChatAutomatic ChatJoinStudy ChatPolicy ChatPolicyGrid ChatSummaryTimeout
+                  ChatEffort ChatEffort.guards ChatEffort.relations ChatEffort.judge ChatEffort.schedule
+                  ChatAutomatic ChatJoinStudy ChatPolicy ChatPolicyGrid ChatSummaryTimeout
                   ChatJsonRestart ChatCsvContinuation ChatRangeEcho ChatQuality ChatCompactionQuality
               """,
               "replay": """

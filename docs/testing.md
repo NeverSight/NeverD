@@ -7772,6 +7772,11 @@ desktop diagnostics artifact. For `NeverDGuiUpdate`,
 `NeverDGuiSignatureDownload` and `NeverDGuiNativeUi` the per-case reports
 are `update.txt`, `signature-download.txt` and `native-ui.txt`, respectively.
 
+The linked Harness handoff job also requires `NeverDWorkerKeptReads`,
+`NeverDWorkerDeclaredRender`, `NeverDWorkerSourceVariableTypes` and
+`NeverDWorkerNativeMapping` with the SDK built from the checkout. It checks
+each CTest result, so a missing or skipped real-engine test cannot qualify.
+
 With GUI tests and `NEVERD_WORKER_REAL_ENGINE_TESTS` enabled, build
 `neverd-gui-bytecode-tests` and run `ctest -R '^NeverDGuiBytecode$'`.
 The test drops local Lua, LuaJIT, Java and Python fixtures on Quick Start
@@ -8915,7 +8920,20 @@ discovery has published it, with eight already known call targets nearby.
 Each source, IR and CFG route must prepare one pipeline invocation, without
 first analyzing neighboring owners. This counts actual work instead of imposing
 a timing threshold; the same suite retains x64/AArch64 navigation and mapping
-checks under both discovery orders.
+checks under both discovery orders. Both cold and read-ahead FAST pages must
+show `uint32_t start()` and map the return statement to the two instructions,
+not to the header or braces. To check a pre-typed-header SDK independently,
+run `python3 tools/neverd-worker/tests/native_mapping_test.py /path/to/neverd-worker --legacy-fast`
+with that SDK. This explicitly requires `start()` instead. The two snapshots
+can report the same engine version; CTest always requires the typed header.
+
+`NeverDWorkerSourceVariableTypes` selects the local receiving the fixture
+call by its source token and variable ID. Restoring the stack pointer at
+the end of a function does not require another local; its removal can
+renumber temporaries without changing the value being edited.
+`NeverDWorkerKeptReads` compares renamed pages to a fresh replica, including
+renames that take or release a number reserved by HighC. `NeverDWorkerDeclaredRender`
+reads hit counts in request order rather than from a queued heartbeat.
 
 `PipelineOutcome.ArbitrationRebuildsUnderUnchangedInputsKeepTheirBodies`
 exhausts the module jump-table evidence budget, so the fallback rebuilds every

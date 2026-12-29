@@ -3661,7 +3661,7 @@ def check_calculation_gains():
     assert budget.count_allowance([complete] * 3 + [complete[:1]] * 3, 1200) == 450
 
 
-def self_test(cli):
+def check_panels(cli):
     check_calculation_gains()
     trial_preflight(cli)
     trial_preflight(cli, savings=CAP - 1)
@@ -3711,6 +3711,13 @@ def self_test(cli):
         dict(kind="tool_result", callId="c", elapsedMs=11),
     ]
     assert tool_wall_ms(calls) == 7
+
+
+def self_test(cli, shard=None):
+    if shard in (None, "panels"):
+        check_panels(cli)
+        if shard:
+            return
     model = dict(
         protocol="responses",
         url="https://api.morphllm.com",
@@ -3736,17 +3743,22 @@ def self_test(cli):
                 cap=CAP,
                 level="medium",
             )
-            check_trial_guards(cli, model, server, policy["route"])
-            check_serial_reads(cli, model, server, policy["route"])
-            check_read_scope(cli, model, server, policy["route"])
-            check_read_review(cli, model, server, policy["route"])
-            check_local_reads(cli, model, server, policy["route"])
-            check_read_relations(cli, model, server, policy["route"])
-            check_read_conclusions(cli, model, server, policy["route"])
-            check_read_conclusions(cli, model, server, policy["route"], discourse=True)
-            check_read_judge(cli, model, server, policy["route"], candidate_study=True,
-                             locator_study=True, choice_study=True, graph_study=True,
-                             binding_study=True, citation_study=True, role_study=True)
+            if shard in (None, "guards"):
+                check_trial_guards(cli, model, server, policy["route"])
+                check_serial_reads(cli, model, server, policy["route"])
+                check_read_scope(cli, model, server, policy["route"])
+                check_read_review(cli, model, server, policy["route"])
+                check_local_reads(cli, model, server, policy["route"])
+            if shard in (None, "relations"):
+                check_read_relations(cli, model, server, policy["route"])
+                check_read_conclusions(cli, model, server, policy["route"])
+                check_read_conclusions(cli, model, server, policy["route"], discourse=True)
+            if shard in (None, "judge"):
+                check_read_judge(cli, model, server, policy["route"], candidate_study=True,
+                                 locator_study=True, choice_study=True, graph_study=True,
+                                 binding_study=True, citation_study=True, role_study=True)
+            if shard not in (None, "schedule"):
+                return
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -4086,9 +4098,6 @@ def self_test(cli):
             assert failed["input"] is failed["output"] is None and len(server.requests) == 1
         finally:
             server.shutdown()
-    print(
-        "PASS: balanced and paired comparisons, judge costs, serial reads and planted errors"
-    )
 
 
 def main():
@@ -4097,6 +4106,7 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--self-test", action="store_true")
     action.add_argument("--live", choices=["morph"])
+    parser.add_argument("--shard", choices=("panels", "guards", "relations", "judge", "schedule"))
     parser.add_argument("--samples", type=Path)
     parser.add_argument(
         "--study",
@@ -4320,8 +4330,14 @@ def main():
         or not (args.baseline_cli or experiment or calculator or read_study)
     ):
         parser.error("positive --paired-rounds requires --study and a comparison")
+    if args.shard and not args.self_test:
+        parser.error("--shard requires --self-test")
     if args.self_test:
-        self_test(cli)
+        self_test(cli, args.shard)
+        if args.shard:
+            print("PASS: ChatEffort", args.shard)
+        else:
+            print("PASS: balanced and paired comparisons, judge costs, serial reads and planted errors")
         return
     if not args.samples or not hasattr(signal, "alarm"):
         parser.error("Live comparison requires --samples and a POSIX deadline")

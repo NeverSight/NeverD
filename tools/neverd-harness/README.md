@@ -5501,7 +5501,10 @@ manual precedence, advisor consent and answer-model isolation.
 withdrawals, ambiguous changes and repeated compaction.
 `NeverDHarness.ChatEffort` runs both comparisons against loopback, including
 a planted wrong answer and missing, stale, reordered, duplicate and parallel
-reads. `ChatPreview` tests 66 worker races and
+reads. Run all five offline groups with `-R '^NeverDHarness[.]ChatEffort([.]|$)'`
+or `ChatEffort.py CLI --self-test`. For a single group use `--self-test --shard`
+with `panels`, `guards`, `relations`, `judge` or `schedule`. Shards are not live
+studies. `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.

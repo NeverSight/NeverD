@@ -638,6 +638,8 @@ jobs:
           # The process harness uses posix_spawn. AnalysisQueries checks the
           # no-image solver through both providers on every platform.
           desktop=(NeverDGuiNativeUi NeverDMCP NeverDMCPSharedFile NeverDMCPAnalysisQueries)
+          desktop+=(NeverDWorkerKeptReads NeverDWorkerDeclaredRender
+                    NeverDWorkerSourceVariableTypes NeverDWorkerNativeMapping)
           if [ "$RUNNER_OS" != Windows ]; then desktop+=(NeverDMCPProcess); fi
           selection=$(IFS='|'; echo "${desktop[*]}")
           # On Windows CTest can report success without forwarding QtTest
