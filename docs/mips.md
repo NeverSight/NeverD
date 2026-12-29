@@ -23,6 +23,14 @@ prototype. An unsupported body still appears in the lift diagnostics.
 Mixed-mode images, the R5900, tables with pending relocations and executable
 mappings above the 32-bit address range require other entry evidence.
 
+In linked pre-R6 classic ELF code, a relocated local GOT cell can supply
+the high part of a call address. A 64 KiB boundary alone says nothing
+about this use. NeverD checks a GP-relative load into `t9`, a nonzero
+signed low adjustment and a linked `bal` to exactly that sum, including
+the delay slot. Such a cell keeps its relocation but does not by itself
+start a function. A separate descriptor, symbol, direct call, another
+pointer cell or an observed call through the unadjusted `t9` still counts.
+
 DWARF 2/3 bit-field layouts use the target byte order when converting offsets
 within a storage unit. A struct inside a union keeps its member declaration
 order in both MIPS byte orders, including fields that span bytes.

@@ -630,9 +630,15 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   if (IsX86LinkedCOFF && Img.Entry != 0 && !RelocationsOnly)
     func_detect_detail::scanCodeAddressImmediatesX86(Img, Dec, CodeImmediates,
                                                      Cancellation);
+  // Keep all relocation facts. A local GOT page used to form a call
+  // address is not itself evidence for a function at the page boundary.
+  const auto MIPSPages =
+      func_detect_detail::adjustedMIPSGOTPages(Img, Dec, Cancellation);
   if (PointerSize != 0)
     for (va_t Slot : Img.CodePtrRelocSlots) {
       func_detect_detail::checkCancellation(Cancellation);
+      if (MIPSPages.count(Slot))
+        continue;
       const uint8_t *Bytes = Img.readVA(Slot, PointerSize);
       if (!Bytes)
         continue;

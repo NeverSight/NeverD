@@ -7,6 +7,7 @@
 /// Check execution order, byte ownership, annulment and independently entered
 /// slots using hand-authored machine words with known architectural outcomes.
 
+#include "MIPSFixtures.h"
 #include "gtest/gtest.h"
 
 #include "neverd/ArchSupport.h"
@@ -23,6 +24,7 @@
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/loader/ELF/ELFLoader.h"
 
 #include "llvm/Support/Error.h"
 
@@ -174,6 +176,129 @@ TEST_P(MIPSControl,
     EXPECT_TRUE(Decode.detailEnabled());
     EXPECT_TRUE(std::any_of(Functions.begin(), Functions.end(),
                             [](const auto &F) { return F.first == 0x1010; }));
+  }
+}
+
+TEST(MIPSFunctionDiscovery, AnAdjustedLocalGOTPageDoesNotStartAFunction) {
+  enum class Evidence {
+    Page,
+    Symbol,
+    DirectCall,
+    SecondSlot,
+    FullUse,
+    ArgumentSetup,
+    ReplacedTarget,
+    TakenDelay,
+    SkippedAdd,
+    NoGP,
+    WrongLoad,
+    WrongOffset,
+    DelayWrite,
+    NotLocal,
+    Unaligned
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPSN64(A);
+    const unsigned Width = Wide ? 8 : 4;
+    for (Evidence Case :
+         {Evidence::Page, Evidence::Symbol, Evidence::DirectCall,
+          Evidence::SecondSlot, Evidence::FullUse, Evidence::ArgumentSetup,
+          Evidence::ReplacedTarget, Evidence::TakenDelay, Evidence::SkippedAdd,
+          Evidence::NoGP, Evidence::WrongLoad, Evidence::WrongOffset,
+          Evidence::DelayWrite, Evidence::NotLocal, Evidence::Unaligned}) {
+      SCOPED_TRACE(int(Case));
+      mips_test::ELFBytes File(
+          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                       : A);
+      File.dynamicGOT();
+      if (isMIPSN32(A))
+        File.put(36, 0x80000020, 4);
+      File.Bytes.resize(0x440);
+      File.put(24, Case == Evidence::SkippedAdd ? 0x1013c : 0x10140, Width);
+      // An independent executable segment straddles the 64-KiB boundary.
+      File.put(Wide ? 56 : 44, 4, 2);
+      const size_t PH = Wide ? 232 : 148;
+      File.put(PH, 1, 4);
+      File.put(PH + (Wide ? 4 : 24), 5, 4);
+      File.put(PH + (Wide ? 8 : 4), 0x400, Width);
+      File.put(PH + (Wide ? 16 : 8), 0x1fff0, Width);
+      File.put(PH + (Wide ? 24 : 12), 0x1fff0, Width);
+      File.put(PH + (Wide ? 32 : 16), 0x40, Width);
+      File.put(PH + (Wide ? 40 : 20), 0x40, Width);
+      File.put(PH + (Wide ? 48 : 28), 16, Width);
+      File.put(0x40c, 0x10000001, 4); // b 0x20004
+      File.put(0x410, 0x24820007, 4); // addiu v0,a0,7 in the delay slot
+      File.put(0x414, 0x03e00008, 4);
+      File.put(0x420, 0x03e00008, 4); // a separate procedure at 0x20010
+      const va_t Page = Case == Evidence::Unaligned ? 0x20004 : 0x20000;
+      const unsigned Count = Case == Evidence::SecondSlot ? 4 : 3;
+      File.put(0x180 + 13 * Width, Count, Width); // DT_MIPS_LOCAL_GOTNO
+      const va_t Slot = 0x10380 + 2 * Width;
+      File.put(0x380 + 2 * Width, Page, Width);
+      if (Case == Evidence::SecondSlot)
+        File.put(0x380 + 3 * Width, Page, Width);
+      // lw/ld t9,disp(gp); addiu/daddiu t9,t9,lo; bal 0x20010; move a0,a1
+      const uint32_t Load = (Wide ? 0xdf998010u : 0x8f998010u) + 2 * Width;
+      File.put(0x140, Case == Evidence::WrongLoad ? Load ^ 0x50000000u : Load,
+               4);
+      File.put(0x144,
+               (Wide ? 0x67390000u : 0x27390000u) |
+                   (Case == Evidence::WrongOffset ? 8 : 0x20010 - Page),
+               4);
+      File.put(0x148, 0x04113fb1, 4);
+      if (Case == Evidence::SkippedAdd)
+        File.put(0x13c, 0x10000004, 4); // b 0x10150
+      File.put(0x14c, Case == Evidence::DelayWrite ? 0x00a0c825 : 0x00a02025,
+               4);
+      File.put(0x150, 0x03e00008, 4);
+      if (Case == Evidence::DirectCall)
+        File.put(0x160, 0x0c008000, 4); // jal 0x20000
+      if (Case == Evidence::TakenDelay)
+        File.put(0x15c, 0x10000004, 4); // b 0x10170
+      if (Case == Evidence::FullUse || Case == Evidence::TakenDelay) {
+        File.put(0x160, Load, 4);
+        File.put(0x164, 0x0320f809, 4); // jalr t9
+      }
+      if (Case == Evidence::ArgumentSetup || Case == Evidence::ReplacedTarget) {
+        File.put(0x160, Load, 4);
+        File.put(0x164,
+                 Case == Evidence::ArgumentSetup ? 0x00a02025 : 0x00a0c825, 4);
+        File.put(0x168, 0x0320f809, 4);
+      }
+      if (Case == Evidence::NotLocal)
+        File.put(0x3c0, Page, Width);
+      ELFLoader Loader;
+      auto Image = Loader.loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, A);
+      ASSERT_TRUE(Image->MIPS);
+      ASSERT_TRUE(Image->CodePtrRelocSlots.count(Slot));
+      Image->MIPS->PICGP = Case == Evidence::NoGP
+                               ? std::nullopt
+                               : std::optional<uint64_t>(0x18370);
+      Image->Symbols.push_back(Symbol::makeFunc(0x20010));
+      if (Case == Evidence::Symbol)
+        Image->Symbols.push_back(Symbol::makeFunc(Page));
+      if (Case == Evidence::NotLocal) {
+        Image->CodePtrRelocSlots.erase(Slot);
+        Image->CodePtrRelocSlots.insert(0x103c0);
+        Image->MIPS->PICGP = 0x18370 + 0x103c0 - Slot;
+      }
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      FuncDetector Detector;
+      const auto Functions = Detector.detect(*Image, Decode);
+      const auto Found = [&](va_t Address) {
+        return llvm::any_of(Functions,
+                            [&](const auto &F) { return F.first == Address; });
+      };
+      EXPECT_TRUE(Found(0x20010));
+      EXPECT_EQ(Found(Page), Case != Evidence::Page &&
+                                 Case != Evidence::TakenDelay &&
+                                 Case != Evidence::ReplacedTarget);
+    }
   }
 }
 
