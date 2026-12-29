@@ -728,6 +728,10 @@ public:
     TableEnd = End;
   }
 
+  /// Whether a target has the form of a pointer read at a fixed offset
+  /// from a base still to be proved. This does not bind a slot.
+  bool mayReadAddressTable(Value Target) const;
+
 private:
   struct CellState {
     /// The value whose part Part the cell holds, or NoValue before the

@@ -1475,24 +1475,23 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // A call the walk went on after, to the code the compiler put after
     // it, is one the walk knew of.
     const size_t Known = EndingCalls.size();
-    bool RecheckFallthrough = false;
+    bool RecheckCall = false;
     for (const auto &[I, S] : llvm::enumerate(Body.Statements)) {
       if (S.Kind != StatementKind::Call || S.NeverReturns)
         continue;
       if (S.A != NoValue) {
-        // A return into the next procedure can give this function all
-        // that procedure's parameters. Check a saved base of the call
-        // target before passing them on. Only a proved no-return target
-        // can remove the edge. Otherwise keep the fallthrough.
-        if (!Settled && !RecheckFallthrough && I + 1 < Body.Statements.size()) {
-          const Statement &Next = Body.Statements[I + 1];
-          // The saved address can itself cross a loop. Try the slot
-          // first so the walk can still use it if a back edge changes
-          // the register that held it.
-          // Padding after the call can put the fallthrough on a later
-          // instruction in the same block.
-          if (Next.Kind == StatementKind::RunsInto && Next.Block == S.Block)
-            RecheckFallthrough = RetryTarget(S.A, /*ForCall=*/true);
+        // A fallthrough into the next procedure can give this function
+        // all its parameters. Padding may put that fallthrough on a
+        // later instruction in the same block. A call through the image's
+        // address table can also have a saved base earlier in the code.
+        // Only a proved no-return target can remove either continuation.
+        if (!Settled && !RecheckCall) {
+          const bool FallsIntoNext =
+              I + 1 < Body.Statements.size() &&
+              Body.Statements[I + 1].Kind == StatementKind::RunsInto &&
+              Body.Statements[I + 1].Block == S.Block;
+          if (FallsIntoNext || Evaluator.mayReadAddressTable(S.A))
+            RecheckCall = RetryTarget(S.A, /*ForCall=*/true);
         }
         continue;
       }
@@ -1518,7 +1517,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       CaseTargets.clear();
       continue;
     }
-    if (RecheckFallthrough)
+    if (RecheckCall)
       continue;
     resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Function,
                          Jumps, &Facts, !LeavesTablesOpen);

@@ -1056,6 +1056,70 @@ TEST(FastMIPS, ChecksTheEndingCallsBaseAroundALoop) {
   }
 }
 
+// A call can return to more code in the same procedure. Recover its
+// address with the same checks as at the end of the procedure.
+TEST(FastMIPS, ChecksATableCallBeforeTheEpilogue) {
+  for (Arch A : ClassicProfiles) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    const bool Word = !isMIPSN64(A);
+    const auto Read = [&](const char *Target, bool Changed) {
+      const uint32_t Base = Word ? 0x273c2000 : 0x673c2000; // gp = t9 + 0x2000
+      std::vector<uint32_t> Words{Word ? 0x27bdffe0u : 0x67bdffe0u,
+                                  Wide ? 0xffbf0018u : 0xafbf0018u};
+      if (Wide) {
+        Words.insert(Words.end(), {
+                                      0xffbc0010,
+                                      Base, // save the incoming gp
+                                      0x10a00003,
+                                      0x64a5ffff, // loop: beqz a1,done; --a1
+                                      0x1000fffd,
+                                      Changed ? Base + 8 : Base,
+                                  });
+      } else {
+        Words.insert(Words.end(),
+                     {
+                         Base,
+                         0xafbc0010, // save this function's gp
+                         0x8f990018,
+                         0x0320f809,
+                         0, // getppid()
+                         0x10000001,
+                         Changed ? 0xafa20010u : 0u, // replace the saved word
+                         0x8fbc0010,
+                     });
+      }
+      Words.insert(Words.end(), {
+                                    Word ? 0x8f990010u : 0xdf990010u,
+                                    0x0320f809,
+                                    0,
+                                    Wide ? 0xdfbc0010u : 0u,
+                                    Wide ? 0xdfbf0018u : 0x8fbf0018u,
+                                    0x03e00008,
+                                    Word ? 0x27bd0020u : 0x67bd0020u,
+                                });
+      auto Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, Target, 0x403010);
+      fasttest::bindImport(Image, "getppid", 0x403018);
+      return fasttest::decompile(Image, {{Image.Entry, "query"}});
+    };
+    const auto Gets = Read("getpid", false);
+    EXPECT_NE(Gets.find("getpid()"), std::string::npos) << Gets;
+    EXPECT_NE(Gets.find("return "), std::string::npos) << Gets;
+    const auto Ends = Read("abort", false);
+    EXPECT_NE(Ends.find("abort(); // does not return"), std::string::npos)
+        << Ends;
+    const auto Unproved = Read("abort", true);
+    EXPECT_EQ(Unproved.find("abort();"), std::string::npos) << Unproved;
+    EXPECT_NE(Unproved.find("return "), std::string::npos) << Unproved;
+  }
+}
+
 TEST(FastMIPS, StartsTheSavedAddressAfterItsStore) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
     SCOPED_TRACE(getArchName(A));

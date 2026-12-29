@@ -895,31 +895,50 @@ struct ImportRead {
   }
 };
 
-/// A loaded import must have the ABI pointer width and reach the jump with
-/// the promised extension. The ELF slot key is the narrow virtual address.
-static std::optional<ImportRead> importRead(const ValueGraph &Values,
-                                            const RegisterModel &Registers,
-                                            Value Target) {
+/// A loaded pointer must have the ABI pointer width and reach the jump
+/// with the promised extension.
+static const ValueNode *pointerLoad(const ValueGraph &Values,
+                                    const RegisterModel &Registers,
+                                    Value Target) {
   unsigned Width = Registers.AddressBytes;
   if (Registers.SignedPointerBytes) {
     const auto &Extended = Values.node(Target);
     if (!Values.isOperation(Target, NdOp::INT_SEXT) || Extended.Size != Width)
-      return std::nullopt;
+      return nullptr;
     Target = Extended.A;
     Width = Registers.SignedPointerBytes;
   }
   const auto &Read = Values.node(Target);
   if (Read.Kind != ValueKind::Load || Read.Aux != 0 || Read.Size != Width)
+    return nullptr;
+  return &Read;
+}
+
+bool BlockEvaluator::mayReadAddressTable(Value Target) const {
+  if (!TableImage)
+    return false;
+  const auto *Read = pointerLoad(Values, Registers, Target);
+  return Read && Values.isOperation(Read->A, NdOp::INT_ADD) &&
+         Values.isConstant(Values.node(Read->A).B);
+}
+
+/// The ELF slot key is the narrow virtual address.
+static std::optional<ImportRead> importRead(const ValueGraph &Values,
+                                            const RegisterModel &Registers,
+                                            Value Target) {
+  const auto *Read = pointerLoad(Values, Registers, Target);
+  if (!Read)
     return std::nullopt;
-  const auto Slot = Values.asConstant(Read.A);
+  const unsigned Width = Read->Size;
+  const auto Slot = Values.asConstant(Read->A);
   if (!Slot)
     return std::nullopt;
   if (!Registers.SignedPointerBytes)
-    return ImportRead{*Slot, Read.B, Width};
+    return ImportRead{*Slot, Read->B, Width};
   if (uint64_t(llvm::SignExtend64(*Slot, Width * 8)) != *Slot)
     return std::nullopt;
-  return ImportRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8), Read.B,
-                    Width};
+  return ImportRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
+                    Read->B, Width};
 }
 
 /// A store in the frame or to disjoint image bytes cannot rebind the
