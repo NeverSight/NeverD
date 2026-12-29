@@ -3373,6 +3373,41 @@ TEST(SymExpr, WideBitwiseVariablePairsShareTheVariadicIdentity) {
   }
 }
 
+TEST(SymExpr, WideMasklessGatesKeepVariadicOrderAndAbsorption) {
+  for (unsigned W : {65u, 257u, 32769u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Zero = C.mkZero(W), Ones = C.mkOnes(W);
+    auto P = C.mkMul(C.mkConst(llvm::APInt::getSignMask(W)), Z);
+    auto G = C.mkXor(X, Y);
+    auto Check = [&](SymRef A, SymRef B) {
+      auto And = C.mkAnd({A, B, Ones});
+      auto Or = C.mkOr({A, B, Zero});
+      EXPECT_EQ(C.mkAnd(A, B), And);
+      EXPECT_EQ(C.mkAnd(B, A), And);
+      EXPECT_EQ(C.mkOr(A, B), Or);
+      EXPECT_EQ(C.mkOr(B, A), Or);
+    };
+    for (auto V : {Z, C.mkNot(Z), P}) {
+      Check(X, V);
+      Check(C.mkNot(X), V);
+      Check(G, V);
+      Check(G, C.mkAnd(V, C.mkNot(Y)));
+      Check(G, C.mkOr(V, Y));
+    }
+    Check(C.mkNot(X), X);
+    Check(G, C.mkOr(G, P));
+    Check(G, C.mkAnd(G, P));
+    // A hidden AND or OR can make the entire XOR redundant.
+    Check(C.mkXor(X, C.mkAnd(X, Y)), X);
+    Check(C.mkXor(X, C.mkOr(X, Y)), Y);
+    EXPECT_EQ(C.mkOr(X, C.mkXor(X, C.mkAnd(X, Y))), X);
+    EXPECT_EQ(C.mkAnd(G, C.mkOr(G, P)), G);
+    EXPECT_EQ(C.mkOr(G, C.mkAnd(G, P)), G);
+  }
+}
+
 TEST(SymExpr, ConcatenatedProductScalePreservesPartialAndSharedDemands) {
   constexpr unsigned Width = 385, High = 7;
   std::mt19937_64 Random(0x434f4e434154);

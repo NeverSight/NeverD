@@ -43,7 +43,9 @@ SymRef joinPackedByteSlices(SymContext &C, llvm::ArrayRef<SymRef> Terms,
   };
   const unsigned Width = Constant.getBitWidth();
   llvm::SmallVector<Part, 8> Parts;
-  llvm::APInt Occupied(Width, 0);
+  // Most ORs are not packed byte fields. Validate the shape before
+  // allocating a width-sized bitmap and reuse the first field's mask.
+  llvm::APInt Occupied;
   for (auto Term : Terms) {
     unsigned Low = 0;
     if (C.op(Term) == SymOp::Shl && C.isConst(C.operand(Term, 1))) {
@@ -53,9 +55,13 @@ SymRef joinPackedByteSlices(SymContext &C, llvm::ArrayRef<SymRef> Terms,
       Low = Shift.getZExtValue();
       Term = C.operand(Term, 0);
     } else if (C.op(Term) == SymOp::Mul && C.numOperands(Term) == 2 &&
-               C.isConst(C.operand(Term, 0)) &&
-               C.constValue(C.operand(Term, 0)).isPowerOf2()) {
-      Low = C.constValue(C.operand(Term, 0)).logBase2();
+               C.isConst(C.operand(Term, 0))) {
+      if (C.op(C.operand(Term, 1)) != SymOp::ZExt)
+        return {};
+      const auto Scale = C.constValue(C.operand(Term, 0));
+      if (!Scale.isPowerOf2())
+        return {};
+      Low = Scale.logBase2();
       Term = C.operand(Term, 1);
     }
     if (C.op(Term) != SymOp::ZExt || Low % 8)
@@ -64,10 +70,14 @@ SymRef joinPackedByteSlices(SymContext &C, llvm::ArrayRef<SymRef> Terms,
     const unsigned Bits = C.width(Value);
     if (Bits % 8 || Bits > Width - Low)
       return {};
-    const auto Mask = llvm::APInt::getBitsSet(Width, Low, Low + Bits);
-    if (!(Occupied & Mask).isZero())
-      return {};
-    Occupied |= Mask;
+    auto Mask = llvm::APInt::getBitsSet(Width, Low, Low + Bits);
+    if (Parts.empty())
+      Occupied = std::move(Mask);
+    else {
+      if (!(Occupied & Mask).isZero())
+        return {};
+      Occupied |= Mask;
+    }
     Parts.push_back({Value, Low, Bits});
   }
   if (!(Constant & Occupied).isZero())
@@ -191,13 +201,47 @@ SymRef removeDiscardedShiftTerms(SymContext &C, SymRef A, unsigned Amount) {
   return C.mkXor(Kept);
 }
 
-// Two distinct variables have no constants, nested bitwise operators or
-// complementary operands to fold. Keep their existing canonical order.
-std::optional<std::array<SymRef, 2>>
-wideVariablePair(const SymContext &Ctx, llvm::ArrayRef<SymRef> Ops,
-                 unsigned Width) {
+// Avoid constructing an identity mask for already-canonical binary
+// gates. Exclude everything that could flatten, absorb a peer, contract
+// an extension or pack a byte slice. A scale on a variable cannot pack.
+bool plainPair(const SymContext &C, SymOp Gate, SymRef A, SymRef B) {
+  if (C.isVar(A) && C.isVar(B))
+    return true;
+  if (Gate == SymOp::Xor)
+    return false;
+  auto Leaf = [&](SymRef V) {
+    if (C.op(V) == SymOp::Not)
+      return C.isVar(C.operand(V, 0));
+    if (C.op(V) == SymOp::Mul && C.numOperands(V) == 2 &&
+        C.isConst(C.operand(V, 0)))
+      return C.isVar(C.operand(V, 1));
+    return C.isVar(V);
+  };
+  if (Leaf(A) && Leaf(B))
+    return !(C.op(A) == SymOp::Not && C.operand(A, 0) == B) &&
+           !(C.op(B) == SymOp::Not && C.operand(B, 0) == A);
+  // An XOR of two unmasked terms cannot be covered by one other
+  // operand. The opposite gate must not contain that XOR either.
+  if (C.op(B) == SymOp::Xor)
+    std::swap(A, B);
+  if (C.op(A) != SymOp::Xor || C.numOperands(A) != 2 ||
+      llvm::any_of(C.operands(A), [&](SymRef V) {
+        return C.op(V) == SymOp::Or || C.op(V) == SymOp::And || C.isConst(V);
+      }))
+    return false;
+  if (Leaf(B))
+    return true;
+  auto Dual = Gate == SymOp::And ? SymOp::Or : SymOp::And;
+  return C.op(B) == Dual && C.numOperands(B) == 2 &&
+         llvm::all_of(C.operands(B), Leaf);
+}
+
+std::optional<std::array<SymRef, 2>> wideLogicPair(const SymContext &Ctx,
+                                                   SymOp Gate,
+                                                   llvm::ArrayRef<SymRef> Ops,
+                                                   unsigned Width) {
   if (Width <= 64 || Ops.size() != 2 || Ops[0] == Ops[1] ||
-      !Ctx.isVar(Ops[0]) || !Ctx.isVar(Ops[1]))
+      !plainPair(Ctx, Gate, Ops[0], Ops[1]))
     return std::nullopt;
   assert(Ctx.width(Ops[1]) == Width);
   const auto [A, B] = std::minmax(Ops[0], Ops[1]);
@@ -212,7 +256,7 @@ wideVariablePair(const SymContext &Ctx, llvm::ArrayRef<SymRef> Ops,
 SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
   assert(!Ops.empty());
   uint32_t W = width(Ops[0]);
-  if (const auto Pair = wideVariablePair(*this, Ops, W))
+  if (const auto Pair = wideLogicPair(*this, SymOp::And, Ops, W))
     return intern(SymOp::And, W, *Pair, 0);
 
   if (W > 64 && Ops.size() == 2) {
@@ -402,7 +446,7 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
       return Rotated;
   assert(!Ops.empty());
   uint32_t W = width(Ops[0]);
-  if (const auto Pair = wideVariablePair(*this, Ops, W))
+  if (const auto Pair = wideLogicPair(*this, SymOp::Or, Ops, W))
     return intern(SymOp::Or, W, *Pair, 0);
 
   llvm::APInt Acc(W, 0);
@@ -657,7 +701,7 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
       return Rotated;
   assert(!Ops.empty());
   uint32_t W = width(Ops[0]);
-  if (const auto Pair = wideVariablePair(*this, Ops, W))
+  if (const auto Pair = wideLogicPair(*this, SymOp::Xor, Ops, W))
     return intern(SymOp::Xor, W, *Pair, 0);
 
   llvm::APInt Acc(W, 0);
