@@ -788,7 +788,6 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
                        Type->Size == 10 && Type->SourceName.empty();
   };
   HighExprSet Seen;
-  bool HideEHRuntimeMemory = false;
   std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
     if (!Seen.insert(&E).second)
       return;
@@ -798,11 +797,6 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         dynamicStackCallArea(Opts.TheArch, Opts.Format))
       StackAllocationSizeHelper =
           MemoryIdentifiers.allocate("neverd_stack_allocation_size");
-    if (HideEHRuntimeMemory &&
-        E.MemoryAddressSpace == NdMemoryAddressSpace::X86FS &&
-        !(E.Kind == ExprKind::Call &&
-          isX86FPStateMemoryIntrinsic(E.IntrinsicId)))
-      return;
     CollectWideType(E.Type, E.Kind == ExprKind::Call &&
                                 E.FloatingCallSignature &&
                                 E.FloatingCallSignature->ReturnElements);
@@ -993,7 +987,9 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
     CurrentFunc = &Func;
     // Shared expressions can have different memory spellings in each body.
     Seen.clear();
+    RegistrationStatements.clear();
     collectNamedFrameSlots(Func);
+    collectRegistrationStatements(Func);
     // A debug pointer (e.g. a catch variable) can be recovered solely
     // from loads and stores. It need not have a HighLocal. Reuse the
     // slot's chosen type instead of guessing another debug coordinate.
@@ -1007,12 +1003,10 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       Aliases->emplace(&Func, FrameAliases);
     for (const HighLocal &Local : Func.Locals)
       CollectWideType(Local.Type);
-    HideEHRuntimeMemory = hidesRegistrationMemory(Func);
     walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+      if (isRegistrationMaintenance(Stmt))
+        return;
       if (Stmt.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
-        if (HideEHRuntimeMemory &&
-            Stmt.MemoryAddressSpace == NdMemoryAddressSpace::X86FS)
-          return;
         validateMemoryAddressSpaceForC(Stmt.MemoryAddressSpace, Opts.TheArch);
         HasSegmentedMemory = true;
         if (Stmt.Kind != StmtKind::Store)

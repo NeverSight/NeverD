@@ -8,12 +8,20 @@
 #include "HighCWindowsStartup.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
+#include "neverd/ir/high/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/ErrorHandling.h"
 
+#include <functional>
+#include <map>
+#include <optional>
 #include <set>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace neverd {
 
@@ -105,6 +113,133 @@ bool HighCWriter::hidesRegistrationMemory(const HighFunc &Func) {
   return Func.ExceptionMetadata &&
          !exceptionEncodingIsOutsideWindows(Func.ExceptionMetadata->Encoding) &&
          !preservesRegistrationMemory(Func);
+}
+
+bool HighCWriter::isRegistrationMaintenance(const HighStmt &Stmt) const {
+  return Opts.TheArch == Arch::X86 && CurrentFunc &&
+         hidesRegistrationMemory(*CurrentFunc) &&
+         RegistrationStatements.count(&Stmt);
+}
+
+void HighCWriter::collectRegistrationStatements(const HighFunc &Func) {
+  RegistrationStatements.clear();
+  if (Opts.TheArch != Arch::X86 || !hidesRegistrationMemory(Func))
+    return;
+
+  // The compiler can spill the link from fs:[0] to the registration
+  // record and reload it on every exit. Only the copies used exclusively
+  // by this chain disappear. A filter can read a copy too.
+  const auto Name = [](const HighExpr *E) -> std::optional<VarKey> {
+    if (!E || (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi) ||
+        E->Var.Id < 0)
+      return std::nullopt;
+    return varKey(E->Var);
+  };
+  const unsigned Width = getTargetRegInfo(Arch::X86).PointerSize;
+  const auto Slot = [&](const HighExpr *Addr) -> std::optional<int64_t> {
+    if (!Addr || FrameAddressEscapes)
+      return std::nullopt;
+    const auto At = frameDisplacement(*Addr);
+    if (!At)
+      return std::nullopt;
+    const auto It = FrameSlots.find(*At);
+    if (It == FrameSlots.end())
+      return std::nullopt;
+    const NamedFrameSlot &S = It->second;
+    if (!S.Type || S.Type->Size != Width || S.AddressTaken || S.Chosen ||
+        S.FilterWrites || S.RegionBytes || !S.Outer.empty() ||
+        !S.Interior.empty())
+      return std::nullopt;
+    return At;
+  };
+  const auto Loaded = [&](const HighExpr &E) -> std::optional<int64_t> {
+    if (E.Kind != ExprKind::Load || E.Operands.size() != 1 ||
+        E.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return std::nullopt;
+    return Slot(E.Operands[0].get());
+  };
+
+  VarKeyMap<unsigned> Uses, Definitions;
+  VarKeyMap<const HighStmt *> Links;
+  std::map<int64_t, unsigned> Reads;
+  const auto Observe = [&](auto &&Self, const HighExpr &E) -> void {
+    if (auto Key = Name(&E))
+      ++Uses[*Key];
+    if (auto At = Loaded(E))
+      ++Reads[*At];
+    E.forEachChildExpr([&](const ExprPtr &Child) { Self(Self, *Child); });
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    const bool Restore = writesX86RegistrationList(S);
+    if (Restore)
+      RegistrationStatements.insert(&S);
+    if (S.Kind == StmtKind::Assign)
+      if (const auto Key = Name(S.Dst.get())) {
+        ++Definitions[*Key];
+        if (S.Val && readsX86RegistrationList(*S.Val))
+          Links[*Key] = &S;
+      }
+    forEachExprAndFilter(S, [&](const ExprPtr &E) {
+      if (!E || (&E == &S.Dst && Name(E.get())))
+        return;
+      // Only the actual restored word can be omitted. An operation
+      // computing that word still reads every value it takes.
+      if (Restore && (&E == &S.StoreVal || &E == &S.Val) && Name(E.get()))
+        return;
+      Observe(Observe, *E);
+    });
+  });
+
+  // A matched restore may itself go through a temporary. A second use
+  // of that temporary keeps the slot and the read that initialized it.
+  std::map<int64_t, std::vector<const HighStmt *>> Restores;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    const HighExpr *Read =
+        S.Kind == StmtKind::Store ? S.StoreVal.get() : S.Val.get();
+    if (!Read || !Read->Type || Read->Type->Size != Width ||
+        Read->MemoryOrdering != NdMemoryOrdering::None)
+      return;
+    const auto At = Loaded(*Read);
+    if (!At)
+      return;
+    const auto Dst = Name(S.Dst.get());
+    if (writesX86RegistrationList(S) || (S.Kind == StmtKind::Assign && Dst &&
+                                         Definitions[*Dst] == 1 && !Uses[*Dst]))
+      Restores[*At].push_back(&S);
+  });
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.MemoryOrdering != NdMemoryOrdering::None || S.ObservedStore ||
+        S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return;
+    const HighExpr *Addr = nullptr;
+    const HighExpr *Value = nullptr;
+    if (S.Kind == StmtKind::Store) {
+      Addr = S.StoreAddr.get();
+      Value = S.StoreVal.get();
+    } else if (S.Kind == StmtKind::Assign && S.Dst &&
+               S.Dst->Kind == ExprKind::Load && S.Dst->Operands.size() == 1 &&
+               S.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+               S.Dst->MemoryOrdering == NdMemoryOrdering::None) {
+      Addr = S.Dst->Operands[0].get();
+      Value = S.Val.get();
+    }
+    if (!Value || !Value->Type || Value->Type->Size != Width)
+      return;
+    const auto At = Slot(Addr);
+    if (!At || !Reads[*At] || Restores[*At].size() != Reads[*At])
+      return;
+    if (const auto Key = Name(Value)) {
+      if (!Links.count(*Key) || Definitions[*Key] != 1 || !Uses[*Key])
+        return;
+      --Uses[*Key];
+    } else if (!readsX86RegistrationList(*Value))
+      return;
+    RegistrationStatements.insert(&S);
+    RegistrationStatements.insert(Restores[*At].begin(), Restores[*At].end());
+  });
+  for (const auto &[Key, Read] : Links)
+    if (Definitions[Key] == 1 && !Uses[Key])
+      RegistrationStatements.insert(Read);
 }
 
 bool HighCWriter::isEmbeddedRegistrationCallback(const HighStmt &Stmt,

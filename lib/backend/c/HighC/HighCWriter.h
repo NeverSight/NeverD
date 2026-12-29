@@ -383,13 +383,16 @@ public:
   /// Whether \p E reads the frame pointer an unwind action is entered with.
   bool isX86UnwindActionFrameEntry(const HighExpr &E) const;
   static bool preservesRegistrationMemory(const HighFunc &Func);
-  /// Whether the FS memory \p Func reads and writes is the x86 SEH
-  /// registration chain its exception metadata implies (FS:[0]), which the
-  /// C leaves out.  A function another platform's tables describe, as an
-  /// ELF function's DWARF FDE does, has none: its FS is the thread's, as
-  /// the stack protector's canary at FS:0x28 is
-  /// (exceptionEncodingIsOutsideWindows).
+  /// Whether the C leaves out how \p Func links its x86 SEH registration into
+  /// the list at FS:[0], which its exception metadata implies.  A function
+  /// another platform's tables describe, as an ELF function's DWARF FDE does,
+  /// has none (exceptionEncodingIsOutsideWindows).
   static bool hidesRegistrationMemory(const HighFunc &Func);
+  /// Finds the statements used only to maintain the registration of \p Func.
+  void collectRegistrationStatements(const HighFunc &Func);
+  /// Whether \p Stmt only links the function's registration into the list at
+  /// FS:[0] or takes it out again, so that the C leaves it out.
+  bool isRegistrationMaintenance(const HighStmt &Stmt) const;
   /// Use the same segmented-read spelling for declarations and expressions.
   bool useMsvcSegmentedRead(const TypeRef &Ty) const;
   bool isEmbeddedRegistrationCallback(const HighStmt &Stmt, size_t I) const;
@@ -1841,7 +1844,6 @@ public:
   /// The read of the x86-64 register \p V names as the machine holds it, in
   /// either assembly dialect; empty for any other view.
   static std::string x64MachineRegisterText(const MedVar &V);
-  void hideX86SehRegistration(const HighFunc &Func);
   void hideIncrementOnlyLoads(const HighFunc &Func);
   void hideBitClearSlotCopies(const HighFunc &Func);
   void hideCleanupSlotCopyIntoCall(const HighFunc &Func);
@@ -2147,6 +2149,8 @@ public:
   bool declareNestedFinallies(const HighStmt &Try, const FinallyPlan &Plan,
                               int Indent);
   std::set<const HighExpr *> RegistrationCaptures;
+  /// The statements collectRegistrationStatements found.
+  std::set<const HighStmt *> RegistrationStatements;
   bool isRegistrationCapture(const HighExpr &Call, bool EH4) const;
   /// The variable that keeps whether the try whose body prints ended normally,
   /// or empty.

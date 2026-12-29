@@ -6,6 +6,7 @@
 
 #include "neverd/ir/high/X86/X86RegistrationFrame.h"
 
+#include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
@@ -63,6 +64,41 @@ ExprPtr lowerX86RegistrationRoot(const MedFunc &Func, const MedOp &Op) {
     return HighExpr::makeUndef(Op.Output.Size);
   auto Address = x86RegistrationFrameAddress(*Coordinate);
   return Address ? Address : HighExpr::makeUndef(Op.Output.Size);
+}
+
+static bool isRegistrationHead(NdMemoryAddressSpace Space,
+                               const HighExpr *Address, const HighExpr *Word) {
+  if (Space != NdMemoryAddressSpace::X86FS || !Word || !Word->Type ||
+      Word->Type->Size != getTargetRegInfo(Arch::X86).PointerSize)
+    return false;
+  // The offset may stand in a wider container.
+  for (unsigned Depth = 0;
+       Address && Depth < limits::kMaxIntegerViewUnwrapDepth &&
+       (Address->Kind == ExprKind::Cast || Address->Kind == ExprKind::BitCast ||
+        (Address->Kind == ExprKind::UnaryOp &&
+         Address->Op == NdOp::INT_ZEXT)) &&
+       Address->Operands.size() == 1;
+       ++Depth)
+    Address = Address->Operands[0].get();
+  return Address && Address->Kind == ExprKind::Const && Address->Type &&
+         Address->Type->Size && Address->ConstVal == 0;
+}
+
+bool readsX86RegistrationList(const HighExpr &Read) {
+  return Read.Kind == ExprKind::Load && Read.Operands.size() == 1 &&
+         Read.MemoryOrdering == NdMemoryOrdering::None &&
+         isRegistrationHead(Read.MemoryAddressSpace, Read.Operands[0].get(),
+                            &Read);
+}
+
+bool writesX86RegistrationList(const HighStmt &Stmt) {
+  if (Stmt.MemoryOrdering != NdMemoryOrdering::None || Stmt.ObservedStore)
+    return false;
+  if (Stmt.Kind == StmtKind::Store)
+    return isRegistrationHead(Stmt.MemoryAddressSpace, Stmt.StoreAddr.get(),
+                              Stmt.StoreVal.get());
+  return Stmt.Kind == StmtKind::Assign && Stmt.Dst && Stmt.Val &&
+         readsX86RegistrationList(*Stmt.Dst);
 }
 
 } // namespace neverd

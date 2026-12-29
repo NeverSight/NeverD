@@ -153,9 +153,9 @@ enum class ReturnedValue : uint8_t {
   /// A system call's result, which the call writes to the return register
   /// whatever the function means: a value where a caller reads it.
   SystemCallResult,
-  /// What the exception runtime leaves in the register where it resumes the
-  /// function for a termination handler (MedBlockRole::HandlerResume), whatever
-  /// the function means: a value where a caller reads it.
+  /// A value left by the exception runtime at a termination handler
+  /// (MedBlockRole::HandlerResume) or by linking a 32-bit registration.
+  /// A caller that reads the register still gives it a result.
   RuntimeResult,
   /// The GOT address reloaded from its spill: no value the function means,
   /// unless a caller reads what a call to it returns.  A read the stack model
@@ -752,6 +752,9 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   MedByteDemand &Demand = OmittedBodyDemand ? *OmittedBodyDemand : CallerDemand;
   ReturnRegisterLookup ReturnRegisters(Func, TRI, Img);
   bool JoinsReturnRegister = false;
+  const bool HasRegistration = Img.Arch == Arch::X86 && Img.isCOFF() &&
+                         Func.ExceptionMetadata &&
+                         Func.ExceptionMetadata->Registration;
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
       JoinsReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
@@ -776,6 +779,10 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
           });
       if (Op.Output.Size && !Op.Output.isConst())
         Facts.Defs.try_emplace(keyOf(Op.Output), &Op);
+      if (HasRegistration)
+        if (const MedVar *Link = x86RegistrationLink(Op);
+            Link && !Link->isConst() && Link->Id >= 0)
+          Facts.RuntimeResults.insert(keyOf(*Link));
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (!Output.isConst())
           Facts.IntrinsicOutputDefs.try_emplace(keyOf(Output), &Op);

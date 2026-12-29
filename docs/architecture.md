@@ -7363,6 +7363,15 @@ as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
 
+A Win32 function that links an exception registration reads the head of the
+thread's list at `fs:[0]` on entry and restores it on exit. A complete
+pointer load or store can leave the link in EAX. The return analysis treats
+that link as a runtime value only for a function with its own registration.
+A caller that consumes the value keeps the result. HighC lets `__try`
+supply the link and restore, hiding reads used only to save the link in
+the frame or put it back (`collectRegistrationStatements`). Reads with
+other uses, accesses to other fields and partial accesses remain visible.
+
 On linked ARM32 ELF, a guard in R0 is only evidence for an unused
 integer result. The return analysis checks the imported guard, its
 entry-frame save, the reload at the same offset and an inequality edge

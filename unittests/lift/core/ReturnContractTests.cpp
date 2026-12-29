@@ -32,6 +32,7 @@
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -331,6 +332,93 @@ TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
   Reader.Entry = 0x3000;
   Reader.Blocks.front().Ops.front() = callTo(CallerEntry, 1);
   EXPECT_FALSE(settle({Spill(4), Wrapper, Reader}, BinaryFormat::COFF).front());
+}
+
+/// A function that links an exception registration and returns with the link in
+/// EAX: the one its prologue read from fs:[0], or the one its epilogue put back
+/// there. \p Field is the thread block's field it reads instead.
+MedFunc returningALink(bool PutBack, uint64_t Field = 0) {
+  const auto Word = [](int Version) {
+    MedVar Value = inRegister(x86reg::RAX, 4, 0, Version);
+    Value.TheArch = Arch::X86;
+    return Value;
+  };
+  const auto Address = [&] { return MedVar::makeConst(Field, 4); };
+  MedOp Read = operation(NdOp::LOAD, Word(1), {Address()});
+  Read.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  std::vector<MedOp> Ops = {Read};
+  if (PutBack) {
+    // The epilogue reads the link from the frame.
+    MedVar Slot = temporary(3);
+    Slot.Size = 4;
+    Ops.push_back(operation(NdOp::LOAD, Word(2), {Slot}));
+    MedOp Write = operation(NdOp::STORE, {}, {Address(), Word(2)});
+    Write.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    Ops.push_back(Write);
+  }
+  Ops.push_back(returning(Word(PutBack ? 2 : 1)));
+  MedFunc Func = function(CalleeEntry, {block(std::move(Ops))});
+  Func.ReturnType = NdType::makeInt(4);
+  Func.ExceptionMetadata = ExceptionFunction{};
+  Func.ExceptionMetadata->Registration = RegistrationChainInfo{};
+  return Func;
+}
+
+TEST(ReturnContracts, OnlyACompleteRegistrationLinkIdentifiesTheList) {
+  MedFunc F = returningALink(/*PutBack=*/true);
+  auto &Ops = F.Blocks.front().Ops;
+  MedOp Read = Ops.front(), Write = Ops[2];
+  EXPECT_EQ(x86RegistrationLink(Read), &Read.Output);
+  EXPECT_EQ(x86RegistrationLink(Write), &Write.Inputs[1]);
+  Read.Output.Size = 1;
+  EXPECT_EQ(x86RegistrationLink(Read), nullptr);
+  Read = Ops.front();
+  Read.MemoryOrdering = NdMemoryOrdering::Acquire;
+  EXPECT_EQ(x86RegistrationLink(Read), nullptr);
+  Write.Inputs[1].Size = 2;
+  EXPECT_EQ(x86RegistrationLink(Write), nullptr);
+  Write = Ops[2];
+  Write.NumInputs = 1;
+  EXPECT_EQ(x86RegistrationLink(Write), nullptr);
+  Write = Ops[2];
+  Write.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  EXPECT_EQ(x86RegistrationLink(Write), nullptr);
+}
+
+// A function with a registration may leave its link in EAX. A caller
+// observing the same value still needs it as a result.
+TEST(ReturnContracts, ACallerCanReadTheLinkOfAnExceptionRegistration) {
+  const auto NoValue = [](MedFunc Func, bool Read = false) {
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(Func));
+    if (Read) {
+      MedVar Word = inRegister(x86reg::RAX, 4, 0, 1);
+      Word.TheArch = Image.Arch;
+      const auto Target = MedVar::makeConst(
+          CalleeEntry, 4, ConstantAddressProvenance::CodeAddress);
+      Result.MedFuncs.push_back(function(
+          CallerEntry, {block({operation(NdOp::CALL, Word, {Target}),
+                               operation(NdOp::STORE, {},
+                                         {MedVar::makeConst(0x8000, 4), Word}),
+                               returning(MedVar::makeConst(0, 4))})}));
+    }
+    settleReturnContracts(Image, Result, nullptr);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  for (bool PutBack : {false, true}) {
+    EXPECT_TRUE(NoValue(returningALink(PutBack)));
+    EXPECT_FALSE(NoValue(returningALink(PutBack), /*Read=*/true));
+  }
+  // Another field of the thread block is a value like any other.
+  EXPECT_FALSE(NoValue(returningALink(/*PutBack=*/false, 0x18)));
+  // So is the head of the list in a function that links nothing into it.
+  MedFunc Walks = returningALink(/*PutBack=*/false);
+  Walks.ExceptionMetadata.reset();
+  EXPECT_FALSE(NoValue(std::move(Walks)));
 }
 
 TEST(ReturnContracts, AArch64SEHLeafRequiresACompleteUnwrittenResult) {

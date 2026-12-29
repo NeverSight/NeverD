@@ -8,6 +8,8 @@
 
 #include "../HighCFSimplifyDetail.h"
 
+#include "neverd/ir/high/X86/X86RegistrationFrame.h"
+
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
@@ -1133,14 +1135,6 @@ private:
     }
   }
 
-  static bool writesRuntimeChain(const HighStmt &S) {
-    return (S.Kind == StmtKind::Store &&
-            S.MemoryAddressSpace == NdMemoryAddressSpace::X86FS) ||
-           (S.Kind == StmtKind::Assign && S.Dst &&
-            S.Dst->Kind == ExprKind::Load &&
-            S.Dst->MemoryAddressSpace == NdMemoryAddressSpace::X86FS);
-  }
-
   /// What runs from \p Target on, when it is one jump or `return` past what no
   /// C says.
   const HighStmt *leaveAt(va_t Target) const {
@@ -1150,7 +1144,7 @@ private:
     const std::vector<HighStmt> &List = *At->second.List;
     for (size_t I = At->second.Index; I < List.size(); ++I) {
       const HighStmt &S = List[I];
-      if (isEmptyAnchor(S) || writesRuntimeChain(S))
+      if (isEmptyAnchor(S) || writesX86RegistrationList(S))
         continue;
       // The read of the chain's old head: a label can hold it in a block.
       const bool ReadsTheHead =
@@ -1160,7 +1154,7 @@ private:
              return Inner.Kind == StmtKind::Assign;
            }));
       if (ReadsTheHead && I + 1 < List.size() &&
-          writesRuntimeChain(List[I + 1]))
+          writesX86RegistrationList(List[I + 1]))
         continue;
       if (S.Kind == StmtKind::Goto)
         return &S;

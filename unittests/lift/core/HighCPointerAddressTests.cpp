@@ -13010,6 +13010,77 @@ TEST(HighCPointerAddresses, X86SehRegistrationSlotIsHidden) {
   EXPECT_EQ(Source.find("var_m14"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("t24"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("fs:"), std::string::npos) << Source;
+
+  // If the caller reads the saved word, the assignment to that word and
+  // the segmented read it came from must both stay visible.
+  Func.Body.back().RetVal = HighExpr::makeVar(Restored);
+  const std::string Observed = emitFunctions({Func}, Arch::X86);
+  const size_t Body = Observed.rfind("probe(");
+  ASSERT_NE(Body, std::string::npos) << Observed;
+  EXPECT_NE(Observed.find("__readfsdword(", Body), std::string::npos)
+      << Observed;
+}
+
+// Only fs:[0] holds the exception registration. A function with one also reads
+// other fields of the thread block, and it may walk the list itself. Before,
+// every such read disappeared and its uses named an undeclared variable.
+TEST(HighCPointerAddresses, X86ThreadBlockReadsPrintBesideARegistration) {
+  const auto Temporary = [](int Id) {
+    MedVar Value;
+    Value.Kind = MedVar::Temp;
+    Value.Id = Id;
+    Value.Size = 4;
+    Value.TheArch = Arch::X86;
+    return Value;
+  };
+  const auto ReadsField = [&](uint64_t Offset, int Id) {
+    HighStmt Read;
+    Read.Kind = StmtKind::Assign;
+    Read.Dst = HighExpr::makeVar(Temporary(Id));
+    Read.Val =
+        HighExpr::makeLoad(HighExpr::makeConst(Offset, 4), NdType::makeInt(4),
+                           NdMemoryOrdering::None, NdMemoryAddressSpace::X86FS);
+    return Read;
+  };
+  const auto Returns = [&](int Id) {
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeVar(Temporary(Id));
+    return Return;
+  };
+  for (const uint64_t Offset : {uint64_t{0}, uint64_t{0x18}}) {
+    SCOPED_TRACE(Offset);
+    HighFunc Func;
+    Func.Name = "probe";
+    Func.Entry = 0x401040;
+    Func.FrameSize = 32;
+    Func.ReturnType = NdType::makeInt(4);
+    Func.ExceptionMetadata = ExceptionFunction{};
+    Func.Body = {ReadsField(Offset, 24), Returns(24)};
+    const std::string Source = emitFunctions({Func}, Arch::X86);
+    // The read stands in the function, not only in a helper's definition.
+    const size_t Body = Source.rfind("probe(");
+    ASSERT_NE(Body, std::string::npos) << Source;
+    EXPECT_NE(Source.find("__readfsdword(", Body), std::string::npos) << Source;
+  }
+}
+
+// A byte access at the same offset neither restores nor links a record.
+TEST(HighCPointerAddresses, APartialWriteDoesNotLinkARegistration) {
+  HighFunc Func;
+  Func.Name = "probe";
+  Func.Entry = 0x401040;
+  Func.ExceptionMetadata = ExceptionFunction{};
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  Store.StoreAddr = HighExpr::makeConst(0, 4);
+  Store.StoreVal = HighExpr::makeConst(77, 1);
+  Func.Body = {Store};
+  const std::string Source = emitFunctions({Func}, Arch::X86);
+  const size_t Body = Source.rfind("probe(");
+  ASSERT_NE(Body, std::string::npos) << Source;
+  EXPECT_NE(Source.find("77", Body), std::string::npos) << Source;
 }
 
 TEST(HighCPointerAddresses, X86StdcallPushesBecomeCallArgs) {

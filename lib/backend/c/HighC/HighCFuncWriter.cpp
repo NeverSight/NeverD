@@ -6730,184 +6730,6 @@ HighCWriter::emittedParamIndices(const HighFunc &Func) const {
   return All;
 }
 
-void HighCWriter::hideX86SehRegistration(const HighFunc &Func) {
-  // `_except_handler3` saves FS:[0] into a frame slot and restores it on
-  // exit. The FS load/store already hide; the slot copies must not print.
-  if (Opts.TheArch != Arch::X86 || !hidesRegistrationMemory(Func))
-    return;
-
-  struct Scalar {
-    MedVar::VarKind Kind = MedVar::Temp;
-    int Id = -1;
-    int SSA = 0;
-    bool valid() const { return Id >= 0; }
-    bool operator==(const Scalar &O) const {
-      return Kind == O.Kind && Id == O.Id && SSA == O.SSA;
-    }
-  };
-  auto Peel = [this](const HighExpr *E) { return unwrapIntegerView(E); };
-  auto ScalarOf = [&](const HighExpr *E) -> Scalar {
-    E = Peel(E);
-    if (!E || (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi))
-      return {};
-    return {E->Var.Kind, E->Var.Id, E->Var.SSAVer};
-  };
-  auto IsFSLoad = [&](const HighExpr *E) {
-    E = Peel(E);
-    return E && E->Kind == ExprKind::Load &&
-           E->MemoryAddressSpace == NdMemoryAddressSpace::X86FS;
-  };
-  auto IsFSStore = [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Store)
-      return S.MemoryAddressSpace == NdMemoryAddressSpace::X86FS;
-    return S.Kind == StmtKind::Assign && S.Dst &&
-           S.Dst->Kind == ExprKind::Load &&
-           S.Dst->MemoryAddressSpace == NdMemoryAddressSpace::X86FS;
-  };
-  auto SlotOfStore = [&](const HighStmt &S) -> std::optional<std::string> {
-    if (S.Kind == StmtKind::Store && S.StoreAddr)
-      return namedFrameSlot(*S.StoreAddr);
-    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Load &&
-        !S.Dst->Operands.empty() && S.Dst->Operands[0])
-      return namedFrameSlot(*S.Dst->Operands[0]);
-    return std::nullopt;
-  };
-  auto SlotOfLoadVal = [&](const HighExpr *E) -> std::optional<std::string> {
-    E = Peel(E);
-    if (!E || E->Kind != ExprKind::Load || E->Operands.empty() ||
-        !E->Operands[0])
-      return std::nullopt;
-    return namedFrameSlot(*E->Operands[0]);
-  };
-
-  std::vector<Scalar> FSLoadDests;
-  std::function<void(const std::vector<HighStmt> &)> Collect =
-      [&](const std::vector<HighStmt> &Body) {
-        for (const HighStmt &S : Body) {
-          if (S.Kind == StmtKind::Assign && S.Dst && IsFSLoad(S.Val.get()))
-            if (Scalar D = ScalarOf(S.Dst.get()); D.valid())
-              FSLoadDests.push_back(D);
-          Collect(S.Body);
-          Collect(S.ElseBody);
-          Collect(S.DefaultBody);
-          for (const auto &C : S.Cases)
-            Collect(C.Body);
-          for (const auto &Clause : S.EHClauseBodies)
-            Collect(Clause);
-        }
-      };
-  Collect(Func.Body);
-
-  auto IsFSLoadDest = [&](const HighExpr *E) {
-    Scalar S = ScalarOf(E);
-    if (!S.valid())
-      return false;
-    for (const Scalar &D : FSLoadDests)
-      if (D == S)
-        return true;
-    return false;
-  };
-
-  std::set<std::string> SehSlots;
-  std::function<void(const std::vector<HighStmt> &)> HideFS =
-      [&](const std::vector<HighStmt> &Body) {
-        for (const HighStmt &S : Body) {
-          if (S.Kind == StmtKind::Assign && S.Dst && IsFSLoad(S.Val.get()))
-            Analysis.DeadStmts.insert(&S);
-          if (IsFSStore(S))
-            Analysis.DeadStmts.insert(&S);
-          const HighExpr *Val = nullptr;
-          if (S.Kind == StmtKind::Store)
-            Val = S.StoreVal.get();
-          else if (S.Kind == StmtKind::Assign)
-            Val = S.Val.get();
-          if (Val && (IsFSLoad(Val) || IsFSLoadDest(Val)))
-            if (auto Slot = SlotOfStore(S)) {
-              SehSlots.insert(*Slot);
-              Analysis.DeadStmts.insert(&S);
-            }
-          HideFS(S.Body);
-          HideFS(S.ElseBody);
-          HideFS(S.DefaultBody);
-          for (const auto &C : S.Cases)
-            HideFS(C.Body);
-          for (const auto &Clause : S.EHClauseBodies)
-            HideFS(Clause);
-        }
-      };
-  HideFS(Func.Body);
-  if (SehSlots.empty())
-    return;
-
-  auto Mentions = [&](const HighExpr *E, Scalar Want) -> bool {
-    if (!E || !Want.valid())
-      return false;
-    std::function<bool(const HighExpr &)> Walk = [&](const HighExpr &N) {
-      if (ScalarOf(&N) == Want)
-        return true;
-      for (const auto &Op : N.Operands)
-        if (Op && Walk(*Op))
-          return true;
-      return false;
-    };
-    return Walk(*E);
-  };
-  auto LiveUse = [&](Scalar Want) {
-    bool Found = false;
-    std::function<void(const std::vector<HighStmt> &)> Walk =
-        [&](const std::vector<HighStmt> &Body) {
-          for (const HighStmt &S : Body) {
-            if (!Analysis.DeadStmts.count(&S) && !IsFSStore(S)) {
-              if (S.Dst && Mentions(S.Dst.get(), Want))
-                Found = true;
-              if (S.Val && Mentions(S.Val.get(), Want))
-                Found = true;
-              if (S.StoreAddr && Mentions(S.StoreAddr.get(), Want))
-                Found = true;
-              if (S.StoreVal && Mentions(S.StoreVal.get(), Want))
-                Found = true;
-              if (S.Cond && Mentions(S.Cond.get(), Want))
-                Found = true;
-              if (S.RetVal && Mentions(S.RetVal.get(), Want))
-                Found = true;
-              if (S.CallExpr && Mentions(S.CallExpr.get(), Want))
-                Found = true;
-            }
-            Walk(S.Body);
-            Walk(S.ElseBody);
-            Walk(S.DefaultBody);
-            for (const auto &C : S.Cases)
-              Walk(C.Body);
-            for (const auto &Clause : S.EHClauseBodies)
-              Walk(Clause);
-          }
-        };
-    Walk(Func.Body);
-    return Found;
-  };
-
-  std::function<void(const std::vector<HighStmt> &)> HideRestore =
-      [&](const std::vector<HighStmt> &Body) {
-        for (const HighStmt &S : Body) {
-          if (S.Kind == StmtKind::Assign && S.Dst && S.Val)
-            if (auto Slot = SlotOfLoadVal(S.Val.get());
-                Slot && SehSlots.count(*Slot)) {
-              Scalar D = ScalarOf(S.Dst.get());
-              if (!D.valid() || D.Kind == MedVar::Param || !LiveUse(D))
-                Analysis.DeadStmts.insert(&S);
-            }
-          HideRestore(S.Body);
-          HideRestore(S.ElseBody);
-          HideRestore(S.DefaultBody);
-          for (const auto &C : S.Cases)
-            HideRestore(C.Body);
-          for (const auto &Clause : S.EHClauseBodies)
-            HideRestore(Clause);
-        }
-      };
-  HideRestore(Func.Body);
-}
-
 void HighCWriter::foldCxxThrowConstructors(const HighFunc &Func) {
   if (!Opts.StructuredExceptionSyntax)
     return;
@@ -7537,8 +7359,10 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
     if (const auto Own = DeclaredFrameAliases->find(&Func);
         Own != DeclaredFrameAliases->end())
       FrameAliases = Own->second;
+  RegistrationStatements.clear();
   runAnalysisPasses(Func);
   collectNamedFrameSlots(Func);
+  collectRegistrationStatements(Func);
   // A fixed slot write can be read later through an indexed address even if
   // no named slot load mentions it. Preserve those writes before the
   // local-only dead-store pass runs; the backing store is selected below.
@@ -7579,7 +7403,8 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   // Copy propagation belongs to the HighIR passes, which prove reaching
   // definitions. A function-wide textual alias map cannot represent loop
   // backedges, branches, or a later redefinition of a printed variable.
-  hideX86SehRegistration(Func);
+  Analysis.DeadStmts.insert(RegistrationStatements.begin(),
+                            RegistrationStatements.end());
   if (!PreserveFrameStores)
     hideUnusedFrameSlotWrites(Func);
   {

@@ -1248,11 +1248,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       return;
     }
   }
-  const bool HideEHRuntimeMemory =
-      CurrentFunc && hidesRegistrationMemory(*CurrentFunc);
-  auto IsEHRuntimeSpace = [&](NdMemoryAddressSpace Space) {
-    return HideEHRuntimeMemory && Space == NdMemoryAddressSpace::X86FS;
-  };
+  if (isRegistrationMaintenance(Stmt))
+    return;
   switch (Stmt.Kind) {
   case StmtKind::Assign: {
     if (!Stmt.Dst || !Stmt.Val)
@@ -1306,9 +1303,6 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       OS << ";\n";
       break;
     }
-    if (Stmt.Val->Kind == ExprKind::Load &&
-        IsEHRuntimeSpace(Stmt.Val->MemoryAddressSpace))
-      return;
     if (Stmt.Val->Kind == ExprKind::Call) {
       auto Rendered = renderMemoryIntrinsicStatement(
           Opts.TheArch, *Stmt.Val, Stmt.Dst.get(),
@@ -1455,8 +1449,6 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       break;
     }
     if (Stmt.Dst->Kind == ExprKind::Load && !Stmt.Dst->Operands.empty()) {
-      if (IsEHRuntimeSpace(Stmt.Dst->MemoryAddressSpace))
-        return;
       if (Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None &&
           Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (auto Slot =
@@ -1875,8 +1867,6 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           break;
       }
     }
-    if (IsEHRuntimeSpace(Stmt.MemoryAddressSpace))
-      return;
     if (isCompilerEHStore(Stmt, *Stmt.StoreVal))
       break;
     {

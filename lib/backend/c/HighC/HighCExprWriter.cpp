@@ -13349,13 +13349,8 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
   if (Stmt.Kind == StmtKind::Block)
     return stmtsEffectivelyEmpty(Stmt.Body);
 
-  const bool HideEHRuntimeMemory =
-      CurrentFunc && hidesRegistrationMemory(*CurrentFunc);
-  auto HiddenEH = [&](NdMemoryAddressSpace Space) {
-    // x86 SEH registration is FS:[0].  x64 GS holds the TEB/TLS pointer and
-    // must print when the value is used (NtCurrentTeb / __readgsqword).
-    return HideEHRuntimeMemory && Space == NdMemoryAddressSpace::X86FS;
-  };
+  if (isRegistrationMaintenance(Stmt))
+    return true;
   auto IsForeignFuncletParam = [&](const HighExpr &E) {
     if (!InEHClauseBody || !CurrentFunc || exceptionClausesUseFunctionFrame() ||
         !isParamCopy(E))
@@ -13384,12 +13379,7 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
       return true;
     if (IsForeignFuncletParam(*Stmt.Val))
       return true;
-    if (Stmt.Val->Kind == ExprKind::Load &&
-        HiddenEH(Stmt.Val->MemoryAddressSpace))
-      return true;
     if (Stmt.Dst->Kind == ExprKind::Load) {
-      if (HiddenEH(Stmt.Dst->MemoryAddressSpace))
-        return true;
       if (!Stmt.Dst->Operands.empty() &&
           Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None &&
           Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
@@ -13449,8 +13439,6 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
     if (!Stmt.StoreAddr || !Stmt.StoreVal)
       return true;
     if (IsForeignFuncletParam(*Stmt.StoreVal))
-      return true;
-    if (HiddenEH(Stmt.MemoryAddressSpace))
       return true;
     if (isCompilerEHStore(Stmt, *Stmt.StoreVal))
       return true;

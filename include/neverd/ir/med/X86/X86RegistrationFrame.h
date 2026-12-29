@@ -45,6 +45,10 @@ cxxRegistrationFrameCoordinate(const MedFunc &Function);
 /// `__finally` body, not out of the function.
 bool isRegistrationDisplayRuntimeReturn(const MedFunc &Func, va_t Address);
 
+/// The link read or written by a complete access to the 32-bit exception
+/// registration list at fs:[0], or null for any other operation.
+const MedVar *x86RegistrationLink(const MedOp &Op);
+
 /// The continuation the C++ catch return \p Op of \p Func transfers to, as a
 /// native proof records it or, in the decompile view, as the catch's own code
 /// names it; null when \p Op returns from no catch.
