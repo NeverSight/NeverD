@@ -656,9 +656,12 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   };
   // A guard may return on one outcome and stop the process on the
   // other, in either order. A labelled return is another entry.
+  auto PlainGuard = [&](const HighStmt &T) {
+    return T.Kind == StmtKind::If && T.Cond && SingleEntry(T) &&
+           T.ElseBody.empty() && T.Body.size() == 1;
+  };
   auto StopCheck = [&](const HighStmt &T) {
-    if (T.Kind != StmtKind::If || !T.Cond || !SingleEntry(T) ||
-        !T.ElseBody.empty() || T.Body.size() != 1)
+    if (!PlainGuard(T))
       return false;
     const auto &Exit = T.Body.front();
     return Straight(Exit) && !ItaniumInvokes.count(&Exit) &&
@@ -705,7 +708,10 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
         if (!U.CxxContinuationReturnTargets.empty() ||
             (Ends(U) && &U != &Arm->back()) || !Visit(U))
           return false;
-        if (U.Kind == StmtKind::Nop ||
+        // A pad copy already runs before the record is declared.
+        // Keep any work after the call outside its lifetime.
+        if ((!First && U.Kind == StmtKind::Assign && U.IsPhiCopy) ||
+            U.Kind == StmtKind::Nop ||
             (U.Kind == StmtKind::Block && U.Body.empty()))
           continue;
         if (First)
@@ -776,10 +782,25 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   const va_t Landing = Calls.front()->Landing;
   if (!Landing || EmittedLabels.count(Landing))
     return false;
+  // The normal continuation may already jump over the pad. Keep
+  // that jump and any guarded exit to the very same continuation.
+  // Only the failure edges can become breaks to the adjacent pad.
+  auto NormalJump = [&](const HighStmt &T) {
+    return T.Kind == StmtKind::Goto && SingleEntry(T) &&
+           isLabelAddress(T.GotoTarget) && !EmittedLabels.count(T.GotoTarget) &&
+           !LandingPadLabels.count(T.GotoTarget) && !isFallthroughTryExit(T) &&
+           !stmtHiddenFromC(T) && !stmtSuppressedAsDead(T);
+  };
+  const bool SkipsPad = Try && S.Body.size() > 1 && !GoLowered &&
+                        Index + 1 < End && NormalJump(Body[Index + 1]);
   if (Try && S.Body.size() > 1) {
     // Reuse the existing try scope for several exits to the same pad.
     for (const auto &T : llvm::drop_begin(S.Body)) {
       if (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse) {
+        if (SkipsPad && PlainGuard(T) && !BitFieldStatements.count(&T) &&
+            NormalJump(T.Body.front()) &&
+            T.Body.front().GotoTarget == Body[Index + 1].GotoTarget)
+          continue;
         // A protected arm can break out of the try just like a call
         // in the sequence. Do not extend the scope over unrelated
         // control flow. Passing Index requires the same pad throughout.
@@ -833,7 +854,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     return size_t{0};
   };
   const bool Group = CanGroup && !Guard;
-  const size_t Pad = Terminal(Body, Index + 1, End, Group);
+  const size_t Pad =
+      SkipsPad ? Index + 2 : Terminal(Body, Index + 1, End, Group);
   const bool Several = Group && Calls.size() > 1;
   if (Several && NextGroup <= Index)
     NextGroup = LastSite;
@@ -966,8 +988,8 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   if (!ItaniumInvokesPrinted.insert(&Stmt).second)
     refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
            " prints twice");
-  // A conditional arm holding only this bridge already gives the
-  // argument record and exception pair exactly their own scope.
+  // An arm ending with its only bridge can close the record's scope.
+  // Any saved landing value precedes the record's declaration.
   const bool Braced = Invoke.NormalExit && Invoke.NormalExit->InOwnArm;
   if (Braced)
     --Indent;

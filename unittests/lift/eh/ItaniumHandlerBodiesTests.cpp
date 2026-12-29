@@ -675,6 +675,86 @@ TEST(ItaniumHandlerBodies, GuardedArmsShareTheExitNotTheirArgumentRecords) {
   }
 }
 
+TEST(ItaniumHandlerBodies, SavingAPadValueDoesNotNestTheLastCallInTheArm) {
+  for (bool Before : {false, true}) {
+    SCOPED_TRACE(Before);
+    auto Save = assign(8, constant(9));
+    Save.IsPhiCopy = true;
+    auto Last = statement(callAt("next", kRisky2, kOther, true), kOther);
+    auto Arm = branch(use(7), {Last, Save});
+    if (Before)
+      std::swap(Arm.Body.front(), Arm.Body.back());
+    auto F = cleanupFunction(
+        cleanupSites({{kCall, kPad}, {kOther, kPad}}),
+        {assign(7, call("seed", kDtor, {}), kEntry), assign(8, constant(3)),
+         statement(callAt("act", kRisky, kCall, true), kCall), Arm,
+         ret(use(8))},
+        {ret(use(8))});
+    const std::string C = body(emit(located(F), false));
+    EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("break;"), 2u) << C;
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    const auto Arg = C.rfind("struct ", C.rfind("neverd_eh_invoke("));
+    const auto SaveAt = C.find(" = 9;");
+    ASSERT_NE(Arg, std::string::npos) << C;
+    ASSERT_NE(SaveAt, std::string::npos) << C;
+    if (Before) {
+      EXPECT_LT(SaveAt, Arg) << C;
+      EXPECT_LT(C.rfind('{', Arg), SaveAt) << C;
+    } else {
+      EXPECT_LT(C.rfind("break;"), SaveAt) << C;
+      EXPECT_LT(C.find("}", C.find("}", C.rfind("break;")) + 1), SaveAt) << C;
+    }
+  }
+}
+
+TEST(ItaniumHandlerBodies, AGuardAndTheNormalPathSkipTheSameHandler) {
+  for (bool Same : {false, true}) {
+    SCOPED_TRACE(Same);
+    auto F = function({}, {assign(6, exception()), resume(use(6))}, {0});
+    F.ExceptionMetadata->Itanium =
+        cleanupSites({{kCall, kPad}, {kOther, kPad}});
+    auto &Try = F.Body.front();
+    Try.EHRange.End = kOther + 5;
+    Try.Body.front().Val = callAt("risky", kRisky, kCall);
+    HighStmt Leave;
+    Leave.Kind = StmtKind::Goto;
+    Leave.GotoTarget = Same ? kPad + 16 : kPad + 8;
+    Try.Body.push_back(branch(use(1), {Leave}));
+    Try.Body.push_back(
+        statement(callAt("second", kRisky2, kOther, true), kOther));
+    Leave.GotoTarget = kPad + 16;
+    F.Body[1] = Leave;
+    if (!Same) {
+      F.Body.push_back(anchor(kPad + 8));
+      F.Body.push_back(ret(constant(5)));
+    }
+    F.Body.push_back(anchor(kPad + 16));
+    F.Body.push_back(ret(constant(9)));
+    const auto C = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(Text.count("eh_exception = "), 2u) << C;
+    if (!Same) {
+      EXPECT_EQ(Text.count("goto L_401040;"), 2u) << C;
+      EXPECT_EQ(Text.count("goto L_401048;"), 1u) << C;
+      EXPECT_EQ(Text.count("break;"), 0u) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("goto L_401040;"), 0u) << C;
+    EXPECT_EQ(Text.count("goto L_401050;"), 2u) << C;
+    EXPECT_EQ(Text.count("break;"), 2u) << C;
+    const auto Guard = C.find("goto L_401050;");
+    EXPECT_LT(C.find("break;"), Guard) << C;
+    EXPECT_LT(Guard, C.rfind("neverd_eh_invoke(")) << C;
+    EXPECT_LT(C.rfind("break;"), C.rfind("goto L_401050;")) << C;
+    EXPECT_LT(C.rfind("goto L_401050;"), C.find("} while (0);")) << C;
+    EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+    EXPECT_LT(C.find("L_401040:"), C.find("L_401050:")) << C;
+    EXPECT_NE(C.find("L_401050:"), std::string::npos) << C;
+  }
+}
+
 TEST(ItaniumHandlerBodies, OneBridgedCallNeedsOnlyItsRecordScope) {
   auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
   Func.Body.front().Body.front().Val = callAt("risky", kRisky, kCall);

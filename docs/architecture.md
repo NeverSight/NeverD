@@ -24441,12 +24441,15 @@ When ordinary execution also runs on to the pad, only success makes the
 ordinary edge's copies. A group can start with a conditional whose calls
 share a pad. Its arms may include a guarded step, but not another break
 owner, a second entry or a deeper tree of tests. A single bridge in an
-arm uses that arm's braces for its argument record. Empty anchors need no
-scope; other statements keep the record in its own block.
+arm uses that arm's braces for its argument record. Empty anchors and
+copies that save landing-pad values before the record is declared need
+no extra scope. Work after the call stays outside the record's lifetime.
 The same rule applies inside a recovered Itanium try. A guarded call
-can leave an existing group for that try's pad. The group does not
-cross a different pad, another entry, an unrelated conditional or a
-loop or switch that would take ownership of the break.
+can leave an existing group for that try's pad. If normal flow already
+jumps over the adjacent pad, keep that jump and any single-entry guard
+to the same continuation. Only the failure edges turn into breaks.
+The group does not cross a different pad, another entry, an unrelated
+conditional or a loop or switch that would take ownership of the break.
 When a selector's other path ends in a return or a resume, that path
 can end first. The selected arm then returns on success and falls
 through to its own pad only on failure. If it ends in a non-returning
