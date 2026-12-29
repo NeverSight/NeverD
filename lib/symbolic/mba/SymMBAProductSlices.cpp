@@ -4202,6 +4202,12 @@ struct SliceSum {
       if (!reserveProjection(Source))
         return T;
     }
+    // A slice of a variable already has an absolute bit coordinate.
+    // Read its first bit directly, just like the low bit of a variable.
+    // Do not open a projection of its full source or charge for one.
+    auto VariableSlice = [&](SymRef V) {
+      return Ctx.op(V) == SymOp::Extract && Ctx.isVar(Ctx.operand(V, 0));
+    };
     if (Project || Live == 2) {
       size_t Work = Project ? Args.size() : 0;
       // A prepaid factor list covers leaves but not the tree opened
@@ -4210,7 +4216,8 @@ struct SliceSum {
         for (size_t I = 1; I < Factors.size(); ++I)
           if (Factors[I] == Factors[I - 1] &&
               (I == 1 || Factors[I] != Factors[I - 2]) &&
-              (Project || !Ctx.isVar(Factors[I])))
+              (Project ||
+               (!Ctx.isVar(Factors[I]) && !VariableSlice(Factors[I]))))
             Work = llvm::SaturatingAdd(Work, readingCost(Ctx, Factors[I]));
       }
       if (!Budget.canConsume(Work) || Work > Bytes / sizeof(SymRef))
@@ -4231,7 +4238,10 @@ struct SliceSum {
       }
       if (Copies & 1)
         F.push_back(V);
-      F.push_back(Ctx.mkZExt(Ctx.mkExtract(V, 0, 1), Ctx.width(T)));
+      const auto Low = VariableSlice(V) ? Ctx.mkExtract(Ctx.operand(V, 0),
+                                                        Ctx.node(V).Aux, 1)
+                                        : Ctx.mkExtract(V, 0, 1);
+      F.push_back(Ctx.mkZExt(Low, Ctx.width(T)));
     }
     auto M = Ctx.mkMul(F);
     return readingScore(Ctx, M) < readingScore(Ctx, T) ? M : T;

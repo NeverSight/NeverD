@@ -110,6 +110,45 @@ static void checkRepeatedProjection(SymContext &C, SymRef Input,
   }
 }
 
+TEST(SymMBAProductField, RepeatedVariableSliceKeepsItsBitOffset) {
+  SymContext C;
+  auto X = C.mkVar("x", 7);
+  auto K = [&](unsigned N) { return C.mkConst(5, N); };
+  auto L = C.mkExtract(X, 0, 5);
+  auto Other = C.mkMul(L, C.mkAnd(L, K(3)));
+  auto Input = [&](SymRef Word) {
+    auto D = C.mkExtract(Word, 2, 5);
+    return C.mkAdd({K(1), Other, C.mkMul({K(8), D, D})});
+  };
+  auto Direct = Input(X);
+  auto Sum = Input(C.mkAdd(X, C.mkConst(7, 1)));
+  auto Fold = [&](SymRef E, size_t Work) {
+    detail::WorkBudget Budget(Work);
+    auto Status = detail::ProductFold::Partial;
+    auto R = detail::foldProductSlices(C, E, {}, Budget, Status);
+    EXPECT_LE(Budget.used(), Work);
+    return R;
+  };
+
+  // Two units cover the pair of factors, not a projection through
+  // the addition. Carries into bit two are observable in the latter.
+  const auto First = C.numNodes();
+  EXPECT_EQ(Fold(Direct, 1), Direct);
+  EXPECT_EQ(Fold(Sum, 2), Sum);
+  EXPECT_EQ(C.numNodes(), First);
+  auto A = Fold(Direct, 2), B = Fold(Sum, 6);
+  EXPECT_LT(C.readabilityCost(A), C.readabilityCost(Direct));
+  EXPECT_LT(C.readabilityCost(B), C.readabilityCost(Sum));
+
+  // Modulo 32, 8*D*D sees only the parity of D, not that of X.
+  SymEvalPlan Variable(C, A), Addition(C, B);
+  for (unsigned I = 0; I < 128; ++I) {
+    const unsigned Base = 1 + I * (I & 3);
+    ASSERT_EQ(Variable.evalU64({I}), (Base + 8 * ((I >> 2) & 1)) & 31);
+    ASSERT_EQ(Addition.evalU64({I}), (Base + 8 * (((I + 1) >> 2) & 1)) & 31);
+  }
+}
+
 TEST(SymMBAProductField, RepeatedSquareReservesTheLowBitProjection) {
   SymContext C;
   auto K = [&](unsigned N) { return C.mkConst(8, N); };
