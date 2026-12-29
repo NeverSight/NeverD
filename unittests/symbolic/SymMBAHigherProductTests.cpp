@@ -1619,6 +1619,100 @@ TEST(SymMBAHigherProduct, LeavesVerificationRoomWhenOnlyEmissionFits) {
   }
 }
 
+TEST(SymMBAHigherProduct, ProvesOneParityGateWithoutLosingTheUnopenedTail) {
+  constexpr unsigned W = 513;
+  for (bool Invert : {false, true}) {
+    SymContext C;
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W), D = C.mkVar("d", W);
+    auto Q = C.mkVar("q", W), X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    llvm::SmallVector<SymRef, 24> Terms;
+    for (auto P : {C.mkAnd(A, B), C.mkAnd(A, D), C.mkAnd(B, D)}) {
+      Terms.push_back(P);
+      Terms.push_back(C.mkAnd(P, Q));
+    }
+    std::array<SymRef, 4> Vars{A, B, D, Q};
+    for (unsigned Mask = 1; Mask != 16; ++Mask) {
+      llvm::SmallVector<SymRef, 5> Product{X};
+      for (unsigned J = 0; J != Vars.size(); ++J)
+        if ((Mask >> J) & 1)
+          Product.push_back(Vars[J]);
+      Terms.push_back(C.mkAnd(Product));
+    }
+    // Only the final product depends on Y.
+    Terms.push_back(C.mkAnd({Y, X, A, Q}));
+    auto E = C.mkXor(Terms);
+    if (Invert)
+      E = C.mkNot(E);
+    auto Before = C.readabilityCost(E);
+    unsigned Inputs = 0;
+    detail::WorkBudget Small(64), Work(128);
+    EXPECT_EQ(detail::foldBooleanWord(C, E, {}, Small, &Inputs), E);
+    auto Out = detail::foldBooleanWord(C, E, {}, Work, &Inputs);
+    EXPECT_LT(C.readabilityCost(Out), Before);
+    EXPECT_LE(Work.used(), 128u);
+    expectBooleanColumns(C, E, Out);
+  }
+}
+
+TEST(SymMBAHigherProduct, DoesNotOpenAnUncostedMaskAfterPrefixCancellation) {
+  for (unsigned Arity : {2u, 5u}) {
+    SymContext C;
+    llvm::SmallVector<SymRef, 5> Factors;
+    for (unsigned I = 0; I < Arity; ++I)
+      Factors.push_back(C.mkVar("x" + std::to_string(I), 32));
+    auto P = C.mkAnd(Factors);
+    auto Z = C.mkVar("z", 32);
+    auto Q = C.mkAnd(P, C.mkNot(Z));
+    auto Gate = C.mkAnd(P, Z);
+    auto R = C.mkVar("r", 32);
+    llvm::SmallVector<SymRef, 16> Tail;
+    for (unsigned I = 0; I < 256; ++I)
+      Tail.push_back(C.mkVar("h" + std::to_string(I), 32));
+    auto Mask = C.mkAnd(Tail);
+    auto In = C.mkXor({P, Q, Gate, R, C.mkAnd(R, Mask)});
+    // P ^ Q equals Gate. Rebuilding with the untouched Gate
+    // would expose R ^ (R & Mask) and reopen all 256 factors.
+    (void)C.readabilityCost(In);
+    const auto Before = C.numNodes();
+    unsigned Inputs = 0;
+    detail::WorkBudget Work(Arity == 2 ? 55 : 62);
+    EXPECT_EQ(detail::foldBooleanWord(C, In, {}, Work, &Inputs), In);
+    EXPECT_EQ(C.numNodes(), Before);
+  }
+}
+
+TEST(SymMBAHigherProduct, ChecksOneSignedProductWhenThePrefixHasNoPairs) {
+  for (unsigned W : {129u, 513u}) {
+    for (bool Invert : {false, true}) {
+      SymContext C;
+      std::array<SymRef, 6> X;
+      for (unsigned I = 0; I < X.size(); ++I)
+        X[I] = C.mkVar("x" + std::to_string(I), W);
+      llvm::SmallVector<SymRef, 20> Terms;
+      // All supports have size three, so no two differ by one
+      // literal. An unopened term must not be dropped from the XOR.
+      for (unsigned I = 0; I < 4; ++I)
+        for (unsigned J = I + 1; J < 5; ++J)
+          for (unsigned K = J + 1; K < 6; ++K)
+            Terms.push_back(C.mkAnd(
+                {C.mkNot(X[I]), C.mkNot(X[J]), Invert ? C.mkNot(X[K]) : X[K]}));
+      auto In = C.mkXor(Terms);
+      if (Invert)
+        In = C.mkNot(In);
+      auto Cost = C.readabilityCost(In);
+      unsigned Arity = 0;
+      detail::WorkBudget Work(128);
+      auto Out = detail::foldBooleanWord(C, In, {}, Work, &Arity);
+      EXPECT_LE(Work.used(), 128u);
+      EXPECT_LT(C.readabilityCost(Out), Cost);
+      expectBooleanColumns(C, In, Out);
+      Terms.front() = Invert ? C.mkOr({X[0], X[1], X[2]})
+                             : C.mkAnd(C.mkNot(C.mkOr(X[0], X[1])), X[2]);
+      EXPECT_EQ(Out, C.mkXor(Terms));
+    }
+  }
+}
+
 TEST(SymMBAHigherProduct, PricesProofAndScoreAtTheWordSearchBoundary) {
   for (unsigned W : {9217u, 3073u, 3585u}) {
     const bool Local = W == 9217;

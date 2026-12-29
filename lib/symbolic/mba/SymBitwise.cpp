@@ -634,7 +634,8 @@ bool chargeWordScore(const SymContext &Ctx, detail::WorkBudget &Work) {
 // Recheck the gate for a single split or the entire joined word
 // when splitting further, using the original products as leaves.
 SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
-                        detail::WorkBudget &Work, unsigned *Inputs) {
+                        detail::WorkBudget &Work, unsigned *Inputs,
+                        bool AllowPrefix = false) {
   const bool Invert = Ctx.op(E) == SymOp::Not;
   const auto Root = Invert ? Ctx.operand(E, 0) : E;
   const size_t N = Ctx.numOperands(Root);
@@ -645,24 +646,54 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   // There is at most one product per non-empty support.
   const auto Scan = 2 * N + 3 * Max + 5 * Blocks + 2;
   if (Ctx.op(Root) != SymOp::Xor || N < 2 || N >= Keys ||
-      !Work.canConsume(Scan) ||
-      detail::readingCost(Ctx, E) / 2 > Work.available() - Scan)
+      !Work.canConsume(Scan))
     return E;
+  bool Prefix = detail::readingCost(Ctx, E) / 2 > Work.available() - Scan;
+  if (Prefix && !AllowPrefix)
+    return E;
+  constexpr size_t CheckSplit = 2 * (3 + 4 + 1);
+  // When the whole cone cannot fit, prove just one gate over a
+  // prefix. Hold room for selecting its axis, copying and scoring
+  // the entire root, and checking the new gate. These are estimates;
+  // builders and both actual checks below still pay their own costs.
+  // A flattened AND or an absorbed XOR can reopen one negative
+  // literal per input: include the NOT and its incoming edge.
+  const size_t Held = AllowPrefix ? 2 * N + Max + (4 + Invert) * Blocks +
+                                        CheckSplit + 2 * (Invert + Max)
+                                  : 0;
   WordAtoms Atoms;
   uint64_t Present = 0;
   std::array<SymRef, Keys> Terms;
   unsigned Positive = 0, Negative = 0;
   uint64_t Original = 0;
+  unsigned SignedKey = 0, Degrees = 0, Inversions = 0;
+  size_t SignsWork = 0;
+  bool Flip = false;
   std::array<uint64_t, Keys> Columns;
-  for (size_t I = 0; I < N; ++I) {
-    auto Term = Ctx.operand(Root, I);
+  size_t Read = 0;
+  for (; Read < N; ++Read) {
+    auto Term = Ctx.operand(Root, Read);
     auto Factors = Ctx.op(Term) == SymOp::And ? Ctx.operands(Term)
                                               : llvm::ArrayRef<SymRef>(Term);
     const auto Cost = 1 + Ctx.numOperands(Term);
-    if (Factors.size() > Max || !Work.canConsume(Cost))
+    if (Factors.size() > Max)
       return E;
+    // A saturated binding set can still leave room for more
+    // terms than for the final readback. Protect that readback
+    // even when the initial tree estimate was optimistic.
+    const auto Reserve =
+        (Prefix || Atoms.size() == Max)
+            ? std::max(Held, SignsWork ? SignsWork + Max + 1 : size_t(0))
+            : 0;
+    if (!Work.canConsume(Cost + Reserve)) {
+      if (!AllowPrefix)
+        return E;
+      Prefix = true;
+      Work.consume(); // The last arity probe did not open its operands.
+      break;
+    }
     Work.consume(Cost);
-    unsigned Key = 0;
+    unsigned Key = 0, Signs = 0;
     uint64_t Column = ~uint64_t{0};
     for (auto T : Factors) {
       const bool Neg = Ctx.op(T) == SymOp::Not;
@@ -676,6 +707,7 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
         Atoms.push_back(U);
       }
       (Neg ? Negative : Positive) |= 1u << J;
+      Signs += Neg;
       Key |= 1u << J;
       Column &= Neg ? ~WordColumns[J] : WordColumns[J];
     }
@@ -685,10 +717,36 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     Terms[Key] = Term;
     Original ^= Column;
     Columns[Key] = Column;
+    Degrees |= 1u << Factors.size();
+    if (AllowPrefix && Signs >= 2) {
+      // Prefer a short product. With an outer complement a wholly
+      // negative product can put that complement on the inputs.
+      const bool All = Invert && Signs == Factors.size();
+      // Allow for the general case: up to four visits per input
+      // (emission, edges and variables of the proof, scoring), the
+      // entire XOR twice, and the OR, NOT, AND and XOR builders.
+      const auto Price =
+          2 * N + 4 * Factors.size() + 13 + 2 * Invert + (4 + Invert) * Blocks;
+      if (!SignedKey || (All && !Flip) || (All == Flip && Price < SignsWork)) {
+        SignedKey = Key;
+        SignsWork = Price;
+        Flip = All;
+        Inversions = Signs;
+      }
+    }
   }
-  if (!Work.canConsume(Atoms.size()))
+  // P and P&q have consecutive degrees. Without such a pair,
+  // do not pay for axis selection. If a single saved NOT would
+  // use up the reserve, keep the ordinary per-term simplifier.
+  const bool NoPair = Prefix && !(Degrees & (Degrees >> 1));
+  if (NoPair && Inversions == 2 && !Flip &&
+      !Work.canConsume(SignsWork + Atoms.size() + 1))
     return E;
-  Work.consume(Atoms.size());
+  if (!NoPair) {
+    if (!Work.canConsume(Atoms.size()))
+      return E;
+    Work.consume(Atoms.size());
+  }
   // Supports only nominate a group. A previous rewrite may
   // have flipped just one literal: check each eligible pair in that
   // case, and keep looking if the first pivot has no legal join.
@@ -748,8 +806,12 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
             continue;
         }
         Best = Count;
-      } else if (std::popcount(Match) <= std::popcount(Pairs))
-        continue;
+      } else if (std::popcount(Match) <= std::popcount(Pairs)) {
+        // X ^ (X & ~Y) removes a NOT as well as the duplicate X.
+        if (!Prefix || (Positive & Negative) || !Negate || Negated ||
+            !std::has_single_bit(Match) || !std::has_single_bit(Pairs))
+          continue;
+      }
       if (Positive & Negative) {
         if (!Work.canConsume(Hold + std::popcount(Match)))
           break;
@@ -774,14 +836,85 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     }
     return Selection{Pivot, Pairs, Negated};
   };
-  const unsigned Axes = (1u << Atoms.size()) - 1;
-  const auto [Pivot, Pairs, Negated] = Select(Present, 0, Axes);
+  const unsigned Axes = NoPair ? 0 : (1u << Atoms.size()) - 1;
+  auto [Pivot, Pairs, Negated] = Select(Present, Prefix ? SignsWork : 0, Axes);
+  if (Prefix && std::popcount(Pairs) == 2) {
+    // X XOR (X & M) can cause a mask to be rebuilt and flattened
+    // again during the readback. Only group the compound base here.
+    const unsigned Base = std::countr_zero(Pairs);
+    const auto Other = Pairs & (Pairs - 1);
+    if (std::has_single_bit(Base) && (std::countr_zero(Other) & Base))
+      Pairs = Other;
+  }
+  // Keep unexamined terms opaque. A newly built gate can
+  // cancel one other operand of the canonical XOR. Do not let
+  // that expose a binary XOR that can reopen an entire mask.
+  if (Read != N && (N <= 4 || N <= 2 * size_t(std::popcount(Pairs)) + 3))
+    return E;
+  auto CanCopy = [&](SymRef V) {
+    // A root consisting only of zero extensions, for example,
+    // can be flattened at another width after cancellation.
+    return Ctx.isVar(V) ||
+           (Ctx.op(V) == SymOp::Not && Ctx.isVar(Ctx.operand(V, 0))) ||
+           (Ctx.op(V) == SymOp::And && Ctx.numOperands(V) <= Max);
+  };
+  // A prefix without matching supports may still have a product
+  // with multiple inverted inputs. Share their NOT using De Morgan
+  // and check the new gate against the measured column.
+  if (Prefix && SignedKey &&
+      (!Pairs || (Flip && std::has_single_bit(Pairs) &&
+                  std::has_single_bit(unsigned(std::countr_zero(Pairs)))))) {
+    const auto T = Terms[SignedKey];
+    const size_t F = Ctx.numOperands(T);
+    // Two distinct variables go straight to a canonical OR.
+    // Its complement needs no mask. A wholly negative product
+    // has no positive factors to join, so omit that AND as well.
+    const auto Emit = N + F + (Inversions == 2 ? 1 : Blocks) + !Flip +
+                      (1 + (F != Inversions) + (Invert && !Flip)) * Blocks;
+    if (!Work.canConsume(Emit + N + 2))
+      return E;
+    Work.consume(Emit);
+    std::array<SymRef, Keys> Rebuilt;
+    unsigned Pos = 0, Neg = 0;
+    for (auto V : Ctx.operands(T)) {
+      if (Ctx.op(V) == SymOp::Not)
+        Rebuilt[Keys - 1 - Neg++] = Ctx.operand(V, 0);
+      else
+        Rebuilt[Pos++] = V;
+    }
+    auto X = Ctx.mkOr(llvm::ArrayRef(Rebuilt).take_back(Neg));
+    auto Gate = X;
+    if (!Flip) {
+      Rebuilt[Pos++] = Ctx.mkNot(X);
+      Gate = Pos == 1 ? Rebuilt.front()
+                      : Ctx.mkAnd(llvm::ArrayRef(Rebuilt).take_front(Pos));
+    }
+    WordMemo Seen;
+    auto Expected = Flip ? ~Columns[SignedKey] : Columns[SignedKey];
+    if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Seen) != Expected)
+      return E;
+    size_t Count = 0;
+    for (auto V : Ctx.operands(Root)) {
+      if (Count >= Read && !CanCopy(V))
+        return E;
+      Rebuilt[Count++] = V == T ? Gate : V;
+    }
+    auto Out = Ctx.mkXor(llvm::ArrayRef(Rebuilt).take_front(Count));
+    if (Invert && !Flip)
+      Out = Ctx.mkNot(Out);
+    if (!chargeWordScore(Ctx, Work) ||
+        detail::readingScore(Ctx, Out) >= detail::readingScore(Ctx, E))
+      return E;
+    *Inputs = Atoms.size();
+    return Out;
+  }
   if (!Pairs)
     return E;
   const size_t K = std::popcount(Pairs);
   const auto Untouched = Present & ~(Pairs | (Pairs << (1u << Pivot)));
   const size_t Emit =
-      N - K + Blocks * (1 + Invert + !Negated + (K > 1) + bool(Untouched));
+      N - K +
+      Blocks * (1 + Invert + !Negated + (K > 1) + (Untouched || Read != N));
   if (!Work.canConsume(Emit + N + 2))
     return E;
 
@@ -815,7 +948,6 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   // (XOR, AND, NOT, their four edges and the pivot). Charge
   // actual visits and full-width builders separately.
   const size_t Check = 2 * (N - K + 2 * Atoms.size());
-  constexpr size_t CheckSplit = 2 * (3 + 4 + 1);
   auto CanSplit = [&](size_t Hold) {
     return Work.canConsume(Hold + Atoms.size() + CheckSplit + 2 + Blocks);
   };
@@ -901,6 +1033,14 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
       }
       if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Memo) != Expected)
         return Incumbent;
+      // Original contains only the scanned terms. Copy every other
+      // operand unchanged, using a fresh view after interning the gate.
+      if (Read != N)
+        for (auto V : Ctx.operands(Root).drop_front(Read)) {
+          if (!CanCopy(V))
+            return Incumbent;
+          Args[Count++] = V;
+        }
     }
     auto Out = Count > 1 ? Join(llvm::ArrayRef(Args).take_front(Count)) : Gate;
     if (!Out || (Refine && readWord(Ctx, Out, Atoms, Atoms.size(), Work,
@@ -917,7 +1057,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   if (Result == E || !Inputs)
     return Result;
   *Inputs = Atoms.size();
-  if ((K < 2 && std::popcount(Untouched) < 2) || !CanSplit(Emit + Check))
+  if (Prefix || (K < 2 && std::popcount(Untouched) < 2) ||
+      !CanSplit(Emit + Check))
     return Result;
   return Build(Result);
 }
@@ -1701,7 +1842,8 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
         (Read > Work.available() / 3 &&
          (Read > Work.available() / 2 || !Work.canConsume(Read + Plan)));
     if (Tight || !Work.canConsume(3 * optimalTableWork(3) + 4 * ExtraBlocks)) {
-      auto Result = pairWordProducts(Ctx, E, Max, Work, NumAtoms);
+      auto Result =
+          pairWordProducts(Ctx, E, Max, Work, NumAtoms, Tight && !Proof);
       if (Tight || Result != E) {
         Budget.consume(Work.used());
         return Result;
