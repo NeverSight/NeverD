@@ -81,6 +81,11 @@ def exercise(tui, cli, root, server):
             view.write(F1)
             view.expect(labels["Keyboard"], "F2")
             desktop = desktop_catalog(code)
+            assert desktop["CodeEditor", "Find"], code
+            for source in ("L%1", "VM row %1"):
+                assert "%1" in desktop["EvidenceView", source], code
+            limit = "Use at most %1 characters for this search."
+            assert "%1" in desktop["neverd::harness::HarnessController", limit], code
             view.write(b"F1")
             view.expect("F1▎", desktop["ShortcutGuide", "Keyboard shortcuts"])
             editor = desktop["EditorWorkspace", "Code editor"]
@@ -161,6 +166,17 @@ def exercise(tui, cli, root, server):
             view.expect(desktop["WorkspaceSettings", "Workspace settings"],
                         desktop["ToolCenter", "Tool Center"],
                         desktop["WorkspaceSettings", "System prompt"])
+            view.write(b"\x1b")
+            view.expect("Earlier reply.", "Keep this draft", labels["READY"])
+            # The localized batch entry is also searchable from the command
+            # palette. Back out through both levels without editing the chat.
+            batch = labels["Add multiple files…"]
+            view.write(b"\x10" + batch.encode() + b"\r")
+            view.expect(desktop["ProjectSidebar", "Analysis objects"], batch)
+            view.write(b"\x1b[B\r")
+            view.expect(labels["One absolute file path per line"], "F5")
+            view.write(b"\x1b")
+            view.expect(batch)
             view.write(b"\x1b")
             view.expect("Earlier reply.", "Keep this draft", labels["READY"])
         assert len(server.requests) == 1

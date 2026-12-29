@@ -304,8 +304,11 @@ constexpr auto kBareName = [](const auto &Row) {
 template <typename Mask, const auto &Rows, typename NamesT>
 constexpr auto parameterMasks(NamesT Names) {
   std::array<Mask, std::size(Rows)> Masks{};
-  for (const RoutineParameter &Row : Rows)
+  // MSVC binds the range-for temporary to a pointer to the template array.
+  for (size_t I = 0; I < std::size(Rows); ++I) {
+    const auto &Row = Rows[I];
     Masks[Names.find(kBareName(Row))] |= Mask(1) << Row.Index;
+  }
   return Masks;
 }
 
@@ -885,8 +888,21 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
 }
 
 void NoReturnTargetIndex::clearMemoizedNames() {
-  std::lock_guard<std::mutex> Lock(LazyMutex);
-  LazyAnswers.clear();
+  {
+    std::lock_guard<std::mutex> Lock(LazyMutex);
+    LazyAnswers.clear();
+  }
+  if (ImageOnly)
+    ImageOnly->clearMemoizedNames();
+}
+
+const NoReturnTargetIndex &NoReturnTargetIndex::imageOnly() const {
+  if (isImageOnly())
+    return *this;
+  std::call_once(ImageOnlyOnce, [&] {
+    ImageOnly = std::make_unique<NoReturnTargetIndex>(*Image);
+  });
+  return *ImageOnly;
 }
 
 bool NoReturnTargetIndex::contains(const BinaryImage &Img, va_t Target) const {

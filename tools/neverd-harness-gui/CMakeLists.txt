@@ -4,6 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDReleaseIdentity.cmake")
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include(CTest)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMimalloc.cmake")
 endif()
 
 if(NOT TARGET NeverDUpdate)
@@ -32,13 +33,15 @@ set(harness_editor_sources "${harness_dir}/client/ProjectText.cpp"
   app/PathDirectory.cpp app/ProjectDocument.cpp app/ProjectGit.cpp)
 set(harness_desktop_fonts "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app/DesktopFonts.cpp")
 set(harness_client_sources
+  "${harness_dir}/client/ImageInput.cpp"
   "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
-  main.cpp app/HarnessUpdate.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
+  main.cpp app/HarnessUpdate.cpp app/ComposerImages.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
   platform/HarnessWindowFrame.cpp ${harness_client_sources} ${harness_editor_sources})
+neverd_link_mimalloc(neverd-harness-gui COMPONENT NeverDDesktop)
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_DOCUMENT_SOURCES "${harness_document_sources}")
 target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
@@ -82,15 +85,16 @@ qt_add_qml_module(neverd-harness-gui
   QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Seti.js ui/Surface.qml
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/SettingsSwitch.qml ui/PromptSettings.qml
     ui/PromptTarget.qml ui/ConversationTitles.js
-    ui/ToolCenter.qml ui/InputSurface.qml ui/Field.qml ui/NoteField.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ConversationHistory.js ui/ChatComposer.qml ui/ComposerSurface.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
+    ui/ToolCenter.qml ui/InputSurface.qml ui/Field.qml ui/NoteField.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ConversationHistory.js ui/ChatComposer.qml ui/FollowUpActions.qml ui/ComposerButtons.qml ui/ComposerSurface.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/PickerLabel.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
-    ui/CaptionButton.qml ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/SessionModelDialog.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
+    ui/CaptionButton.qml ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/SessionModelDialog.qml ui/CoordinationDialog.qml ui/ModelSettings.qml ui/SubscriptionConnection.qml ui/ModelPicker.qml ui/ContextWindowField.qml
     ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/CostReport.qml ui/CompactSelection.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/ExpertTeam.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceLinks.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
     ui/CodeEditor.qml ui/ProjectTree.qml ui/PaneGrip.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/GitDiffNavigator.qml ui/GitPathButton.qml ui/GitSetup.qml ui/GitHistoryDialog.qml ui/GitRemoteDialog.qml ui/GitSplitView.qml ui/GitHunkPreview.qml ui/EditorWorkspace.qml
     ui/PathDialog.qml ui/FolderTrail.qml ui/SheetDialog.qml ui/SheetHeading.qml ui/SheetBar.qml ui/FormLabel.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
-    ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
+    ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml
+    ui/ImageStrip.qml ui/AttachmentButton.qml)
 
 # Keep attribution alongside the path data, including standalone packages.
 set(_harness_icon_notices
@@ -175,7 +179,7 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.BackupGui PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   endif()
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
-    platform/HarnessAppearance.cpp ${harness_desktop_fonts} ${harness_document_sources} ${harness_contrast}
+    app/ComposerImages.cpp platform/HarnessAppearance.cpp ${harness_desktop_fonts} ${harness_document_sources} ${harness_contrast}
     ${harness_client_sources} ${harness_editor_sources})
   add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
@@ -194,7 +198,7 @@ if(BUILD_TESTING)
   set_tests_properties(NeverDHarness.Appearance PROPERTIES
     LABELS "NeverDHarness" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(NAME NeverDHarness.ScaledForm COMMAND NeverDHarnessAppearanceTests
-    modelFormKeepsToolsVisible memorySourcesStayWithTheirEntry)
+    modelFormKeepsToolsVisible subscriptionSignInNeedsApprovalAndSave memorySourcesStayWithTheirEntry)
   set_tests_properties(NeverDHarness.ScaledForm PROPERTIES LABELS "NeverDHarness"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=2")
   qt_add_executable(NeverDHarnessMarkdownTests tests/MarkdownTests.cpp ${harness_document_sources})

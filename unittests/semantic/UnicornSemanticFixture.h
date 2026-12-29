@@ -483,13 +483,8 @@ public:
     uint64_t SP = STACK_BASE + STACK_SIZE - 0x100;
     uc_reg_write(UC, SPReg, &SP);
 
-    // ARM32: enable VFP/NEON and NZCV
+    // ARM32: enable VFP/NEON
     if (IsARM32) {
-      uint32_t CPSR;
-      uc_reg_read(UC, UC_ARM_REG_CPSR, &CPSR);
-      CPSR |= (0xFu << 20);
-      uc_reg_write(UC, UC_ARM_REG_CPSR, &CPSR);
-
       uint32_t CPACR = 0x00F00000;
       uc_reg_write(UC, UC_ARM_REG_C1_C0_2, &CPACR);
       uint32_t FPEXC = 0x40000000;

@@ -146,9 +146,9 @@ Esc      رجوع</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    إرسال أو إضافة إلى قائمة الانتظار في المحادثة واختيار عنصر في القوائم
+      <translation>Enter    إرسال (أثناء المهمة: %1)؛ اختيار عنصر في القوائم
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      رجوع</translation>
       <translation>Ctrl-P الأوامر</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter إرسال/انتظار</translation>
+      <source>Send</source>
+      <translation>إرسال</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      خروج
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   إرسال الرسالة أو إضافتها إلى قائمة الانتظار</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 إرسال/انتظار</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +824,22 @@ F10      خروج
     <message>
       <source>Set start</source>
       <translation>تعيين البداية</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>إضافة عدة ملفات…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>مسار ملف مطلق واحد في كل سطر</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>لصق صورة</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>لا توجد صورة متاحة في الحافظة. اضغط على F3 لاختيار ملف.</translation>
     </message>
   </context>
   <context>

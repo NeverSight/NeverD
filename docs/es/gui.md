@@ -51,6 +51,10 @@ Para archivos web UTF-8 locales (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`,
 
 Si la sintaxis de un archivo `.js` no es válida como script clásico, el lector prueba la de los módulos ES. A la derecha se muestra la primera sección disponible con la numeración original. Selecciona el nombre del archivo para verlo entero.
 
+Pulsa `G` en cualquiera de los paneles para ir a un número del margen. En el código fuente, introduce la línea que se muestra, que en un fragmento web es la del archivo original. En las instrucciones de la máquina virtual, el PC decimal debe corresponder a una instrucción de la función actual. Usa `Ctrl+P` para filtrar funciones, las flechas para recorrerlas e Intro para abrir la selección. Con `Ctrl+F` puedes filtrar nombres en la lista de funciones o buscar texto en el panel de código activo. Atrás y Adelante restauran ambos cursores incluso al cambiar de miembro dentro del mismo JAR o paquete de Python. Si ya no se puede verificar el destino, la vista y el historial se mantienen intactos.
+
+Al abrir una referencia de código, solo pasa al frente la pestaña o el panel flotante de destino. Si solo hay código fuente o solo hay instrucciones, el chat del área de trabajo usa la posición del panel con contenido.
+
 En **Inicio rápido**, el icono indica el formato del archivo. Salvo en los proyectos, el formato se reconoce por la cabecera. Si no se reconoce, aparece `BIN`. En el menú **Archivo** y en el selector de archivos, los iconos solo se basan en la extensión.
 
 Haga clic con el botón derecho en un archivo reciente y elija **Borrar historial**. Tras la confirmación, solo se borran las rutas y las fechas de apertura, no los archivos.
@@ -88,11 +92,17 @@ Las tareas de plugins se abren en otra pestaña del mismo grupo. Los resultados 
 
 ## Vistas
 
-Abre el [inspector de objetos](object-inspector.md) desde **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas**. Los rangos de archivo, miembro y memoria virtual están disponibles antes del análisis. El menú de planes permite previsualizar y exportar una copia.
+El [Inspector de objetos](object-inspector.md) muestra el programa principal o el script abierto en el entorno de trabajo. Al restaurar la disposición se muestra el archivo actual. La vista se actualiza al cambiar de archivo y se vacía al cerrar el proyecto. Los rangos de archivo, miembro y memoria virtual están disponibles antes del análisis.
+
+Si no hay ningún proyecto abierto, se puede arrastrar un archivo objeto independiente o una carpeta a la pestaña. La paleta de comandos también ofrece las opciones **Inspeccionar archivo objeto…** e **Inspeccionar carpeta de artefactos…**. La pestaña no tiene botones de selección de archivos ni de carpetas.
+
+Haga clic con el botón derecho en la fila que quiere modificar y elija **Editar valor**. También puede hacer doble clic en la fila o seleccionarla y pulsar F2 o Intro. Pulse Intro para confirmar o Esc para cancelar. **Guardar como…** escribe una copia verificada en un archivo nuevo sin modificar el original.
 
 **Desensamblado** es la imagen completa como un único listado ordenado por dirección en el formato clásico: cabeceras de segmento, cabeceras de función con sus atributos y variables de pila, `proc`/`endp`, etiquetas `loc_`, elementos de datos, alineación y comentarios de referencias cruzadas, y la grafía clásica de las instrucciones (`retn`, `[rbp+var_30]`). La canaleta de flechas dibuja las ramas, hacer clic en un identificador resalta todas sus apariciones, y **Buscar → Bloquear resaltado** mantiene resaltadas hasta ocho palabras, cada una en su propio color. Pulse **Shift+V** sobre una instrucción para abrir el inspector de instrucciones: explica qué hace la instrucción y, en una instrucción nativa, muestra sus bytes, sus operaciones LowIR ordenadas y las operaciones MedIR que descienden de ellas (consulte la [guía de navegación por instrucciones](../gui-instruction-navigation.md#inspect-one-instruction)). La **vista de grafo** (Space) dispone la función actual en capas, con aristas condicionales verdes y rojas y una vista general del grafo.
 
 Abrir un archivo solo inicia el desensamblado. **F5** abre una ventana de pseudocódigo independiente para la función actual y **Tab** cambia a la última ventana de código; dentro de una ventana de código fuente, F5 reconstruye el análisis de esa función. Los cursores se siguen mutuamente, como en Hex-Rays: un movimiento en cualquiera de las vistas selecciona las filas correspondientes de la otra sin añadir historial, y **Sincronizar con el desensamblado** en el menú de la ventana de código lo desactiva. Cambiar de pestaña deja que una descompilación iniciada termine en segundo plano, y **Cancelar solicitudes pendientes** detiene el trabajo de forma explícita.
+
+En la vista normal de F5, HighC y LLVM C muestran las variables locales directamente y ocultan la estructura de almacenamiento generada y el relleno sin referencias. Active **Diseño de la pila** para ver la disposición original en las ventanas de la sesión sin repetir el análisis. Al copiar todo el texto o exportar se conserva la disposición original.
 
 El pseudocódigo se lee en el lenguaje en que se escribió la función, C++, Rust o Go cuando su símbolo lo indica y C en caso contrario, y **C** en el menú de la ventana lee toda función como C. `neverd decompile --language=rust`, `go` o `source` imprime las mismas vistas desde la CLI. El interruptor **Rápido** muestra el texto de la ruta de descompilación rápida para una lectura veloz; es menos exacto, y Ctrl+F5 sigue escribiendo la descompilación completa. Los números se imprimen en hexadecimal salvo que el decimal sea su lectura natural; el clic derecho sobre un número ofrece sus bases, y **H** alterna entre hexadecimal y decimal. Los bloques entre llaves se pliegan con la flecha junto al número de línea o con Ctrl+Shift+[ y Ctrl+Shift+], y al copiar siempre se incluye el código oculto.
 

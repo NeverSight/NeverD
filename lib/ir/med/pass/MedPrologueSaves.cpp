@@ -27,6 +27,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
+#include "neverd/ir/med/MedDCE.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
@@ -112,6 +113,18 @@ struct ValueKeyInfo {
   }
 };
 
+/// Whether \p Op makes of a code address the same one: RISC-V adds zero to
+/// its link register and clears the lowest bit before it returns there.
+bool keepsCodeAddress(const MedOp &Op) {
+  if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() || !Op.Output.Size ||
+      Op.Output.Size > sizeof(uint64_t) || Op.Output.Size != Op.Inputs[0].Size)
+    return false;
+  const uint64_t Ones = llvm::maskTrailingOnes<uint64_t>(Op.Output.Size * 8);
+  const uint64_t Operand = Op.Inputs[1].ConstVal & Ones;
+  return (Op.Opcode == NdOp::INT_ADD && !Operand) ||
+         (Op.Opcode == NdOp::INT_AND && Operand == (Ones & ~uint64_t{1}));
+}
+
 /// Explicit and implicit readers, shared by both source spill proofs. A
 /// clobber or PHI is not an ordinary operation that a restore can skip.
 struct ValueReads {
@@ -185,8 +198,12 @@ struct ValueReads {
   /// A routine that keeps a register round a loop saves again what it
   /// reloaded: \p SavedAgainBy, the save of the bytes the value came from,
   /// may store it there once more (markKeptRegisterSpills).
-  bool onlyDeadCopiesAndExtensions(const MedVar &V, size_t &Budget,
-                                   const MedOp *SavedAgainBy = nullptr) const {
+  /// With \p Returned, the value comes from the frame record of a function
+  /// whose returns name the address they go to, and hand back the values of
+  /// \p Returned.
+  bool onlyDeadCopiesAndExtensions(
+      const MedVar &V, size_t &Budget, const MedOp *SavedAgainBy = nullptr,
+      const llvm::DenseSet<ValueKey, ValueKeyInfo> *Returned = nullptr) const {
     std::vector<ValueKey> Pending{keyOf(V)};
     std::set<ValueKey> Seen;
     while (!Pending.empty()) {
@@ -197,11 +214,11 @@ struct ValueReads {
       Pending.pop_back();
       if (!Seen.insert(Key).second)
         continue;
-      if (ImplicitReads.count(Key))
+      if (ImplicitReads.count(Key) || (Returned && Returned->count(Key)))
         return false;
       if (const auto It = Ops.find(Key); It != Ops.end())
         for (const MedOp *Read : It->second) {
-          if (Read->PrologueSave)
+          if (Read->PrologueSave || (Returned && Read->Opcode == NdOp::RETURN))
             continue;
           if (Read == SavedAgainBy && Read->Opcode == NdOp::STORE &&
               Read->NumInputs >= 2 && keyOf(Read->Inputs[1]) == Key &&
@@ -214,7 +231,10 @@ struct ValueReads {
               Read->Opcode == NdOp::CONCAT && Read->NumInputs == 2;
           const bool Piece = Read->Opcode == NdOp::SUBBYTES &&
                              Read->NumInputs == 2 && Read->Inputs[1].isConst();
-          if (!Budget || !(Unary || Join || Piece) || Read->Output.Id < 0)
+          if (!Budget ||
+              !(Unary || Join || Piece ||
+                (Returned && keepsCodeAddress(*Read))) ||
+              Read->Output.Id < 0)
             return false;
           --Budget;
           Pending.push_back(keyOf(Read->Output));
@@ -1273,6 +1293,9 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
   };
   std::vector<ProvenSave> Saves;
   std::vector<MedOp *> Uses;
+  // What the function hands back in registers, once a word of its frame
+  // record is asked about: __builtin_return_address reads one again.
+  std::optional<llvm::DenseSet<ValueKey, ValueKeyInfo>> Returned;
   // Go code keeps no register for its caller but the stack and frame
   // pointers, as its calls keep none (callRegisterContractOf): an incoming
   // RBX, R12 or X19 is a parameter or scratch there, and a store of it, such
@@ -1402,6 +1425,14 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                  Saved.RegOff < Param.RegOff + Param.Size;
         });
     Uses.clear();
+    const bool InRecord =
+        TRI.LinkRegister &&
+        (TRI.isLinkRegister(Saved.RegOff) || TRI.isFramePointer(Saved.RegOff));
+    if (InRecord && !Returned) {
+      Returned.emplace();
+      visitReturnedRegisters(
+          Func, TRI, [&](const MedVar &V) { Returned->insert(keyOf(V)); });
+    }
     // Each read of the bytes is a restore nothing uses: a load into that
     // register, or into a value only a copy into it takes, or a load no one
     // reads.  Those loads read nothing a source statement uses either.  Any
@@ -1413,7 +1444,8 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
       if (Read.Offset != Save.Offset || Read.Size != Saved.Size)
         return false;
       const MedVar &Out = Read.Op->Output;
-      if (Reads.onlyDeadCopiesAndExtensions(Out, ReadBudget))
+      if (Reads.onlyDeadCopiesAndExtensions(Out, ReadBudget, nullptr,
+                                            InRecord ? &*Returned : nullptr))
         return true;
       if (const MedOp *Copy = Reads.singleReader(Out);
           Copy && !SameRegister(Out) && Copy->Opcode == NdOp::COPY &&
@@ -1452,6 +1484,27 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     return llvm::any_of(
         Saves, [&](const ProvenSave &Save) { return InSave(Save, At); });
   };
+  // An unwinder that is handed the frame pointer reads the return address
+  // beside the caller's frame pointer. RISC-V's points behind the two. The
+  // addresses that lead it to \p Save, as the first and the one past them.
+  const auto RecordOf = [&](const ProvenSave &Save) {
+    const bool Behind = isRISCV(Architecture);
+    const bool Link = TRI.isLinkRegister(Save.Saved.RegOff);
+    int64_t Begin = Save.Access->Offset, End = Begin + Save.Saved.Size;
+    if (!Link && !(Behind && TRI.isFramePointer(Save.Saved.RegOff)))
+      return std::pair{Begin, Begin};
+    for (const FrameAccess &Other : Stores) {
+      const MedVar &Word = Other.Op->Inputs[1];
+      if (Word.Kind != MedVar::Reg || !(Link ? TRI.isFramePointer(Word.RegOff)
+                                             : TRI.isLinkRegister(Word.RegOff)))
+        continue;
+      if (Other.Offset + Other.Size == Save.Access->Offset)
+        Begin = Other.Offset;
+      else if (Other.Offset == Save.Access->Offset + Save.Saved.Size)
+        End = Other.Offset + Other.Size;
+    }
+    return std::pair{Begin, Behind ? End + 1 : End};
+  };
   for (const ProvenSave &Save : Saves) {
     // Without a run-time index the constants place the address exactly.
     // With one, the object may start at the base or at the base plus the
@@ -1463,6 +1516,10 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
           return Observer.Reach && InSave(Save, Observer.Address);
         }))
       continue;
+    const auto [RecordBegin, RecordEnd] = RecordOf(Save);
+    const auto InRecord = [Begin = RecordBegin, End = RecordEnd](int64_t At) {
+      return At >= Begin && At < End;
+    };
     if (llvm::any_of(*Observers, [&](const FrameObserver &Observer) {
           // A callee whose body bounds its accesses reads those bytes alone,
           // and none where it has no access.
@@ -1472,7 +1529,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                        Observer.Address + Observer.Reach->first,
                        Observer.Address + Observer.Reach->second);
           if (!Observer.Indexed)
-            return InSave(Save, Observer.Address);
+            return InSave(Save, Observer.Address) || InRecord(Observer.Address);
           return InAnySave(Observer.Base) && InAnySave(Observer.Address) &&
                  (InSave(Save, Observer.Base) ||
                   InSave(Save, Observer.Address));

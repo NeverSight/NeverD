@@ -11,6 +11,7 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -18,9 +19,11 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <optional>
 #include <set>
 #include <tuple>
+#include <vector>
 
 namespace neverd {
 
@@ -28,27 +31,15 @@ using namespace x64_walk;
 
 namespace {
 
-/// Whether the argument register \p Position still holds what the function was
-/// entered with where \p Store of its first block runs.
-bool holdsIncoming(const LowBlock &First, const LowOp &Store, size_t Position,
-                   const IntegerArgumentLayout &Layout) {
-  for (const LowOp &Op : First.Ops) {
-    if (&Op == &Store)
-      return true;
-    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-        (Op.Output.isReg() && Op.Output.Offset / kPointerBytes ==
-                                  Layout.Registers[Position] / kPointerBytes))
-      return false;
-  }
-  return false;
-}
-
 /// The body whose first block stores its argument registers.
 class HomeSpillWalk final : public AddressWalk {
 public:
-  HomeSpillWalk(CallRegisterBodyView F, const IntegerArgumentLayout &Layout)
-      : AddressWalk(F, Layout,
-                    StackKey{false, getTargetRegInfo(Arch::X64).StackPointer}),
+  HomeSpillWalk(const BinaryImage &Img, CallRegisterBodyView F,
+                const IntegerArgumentLayout &Layout,
+                const libc::StackProbeIndex *StackProbes)
+      : AddressWalk(Img, F, Layout,
+                    StackKey{false, getTargetRegInfo(Arch::X64).StackPointer},
+                    StackProbes),
         First(F.Blocks.data()) {}
 
   std::array<std::optional<X64HomeSpill>, kHomeSlots> Spills;
@@ -56,6 +47,18 @@ public:
   std::array<bool, kHomeSlots> Own{};
 
 private:
+  /// Whether the argument register at \p Position still holds what the function
+  /// was entered with where \p Store of its first block runs.
+  bool holdsIncoming(const LowOp &Store, size_t Position) const {
+    for (const LowOp &Op : First->Ops) {
+      if (&Op == &Store)
+        return true;
+      if (changes(Op, Layout.Registers[Position]))
+        return false;
+    }
+    return false;
+  }
+
   void observe(size_t K, WalkState &S) {
     if (S.Held[K] && Spills[K])
       Spills[K]->Read = true;
@@ -141,7 +144,7 @@ private:
           S.Held[K] &= uint8_t(~(1u << Byte));
       if (!Entry || *At != homeSlot(K) || !Value.isReg() || !Value.Size ||
           Value.Size > kPointerBytes || Value.Offset != Layout.Registers[K] ||
-          !holdsIncoming(Block, Op, K, Layout)) {
+          !holdsIncoming(Op, K)) {
         Own[K] |= *At < homeSlot(K) + kPointerBytes &&
                   homeSlot(K) < *At + int64_t(Value.Size);
         continue;
@@ -162,19 +165,92 @@ private:
   bool Escaped = false;
 };
 
-/// The operations of a body that use the home slots from one argument on, and
-/// the words behind them, as no variadic body does (x64HoldsOwnValues).
+/// The operations of a body that use the home slots from its first variable
+/// argument on, and the words behind them, as no variadic body does.
 class OwnValueWalk final : public AddressWalk {
 public:
-  OwnValueWalk(CallRegisterBodyView F, const IntegerArgumentLayout &Layout,
-               size_t First)
-      : AddressWalk(F, Layout,
-                    StackKey{false, getTargetRegInfo(Arch::X64).StackPointer}),
-        Entry(F.Blocks.data()), Lowest(homeSlot(First)) {}
+  /// \p Homes are the stores of the variable arguments (x64VariadicHomes).
+  OwnValueWalk(const BinaryImage &Img, CallRegisterBodyView F,
+               const IntegerArgumentLayout &Layout,
+               llvm::ArrayRef<X64HomeStore> Homes,
+               const libc::StackProbeIndex *StackProbes)
+      : AddressWalk(Img, F, Layout,
+                    StackKey{false, getTargetRegInfo(Arch::X64).StackPointer},
+                    StackProbes),
+        Body(F), Homes(Homes) {
+    for (const auto &[Index, Block] : llvm::enumerate(F.Blocks))
+      IndexOfId.emplace(Block.Id, Index);
+  }
+
+  /// Whether the registers hold what the function was entered with where the
+  /// homes are stored, and the body reads it nowhere else.
+  bool homesArguments() const {
+    return llvm::all_of(Homes, [&](const X64HomeStore &Home) {
+      return holdsIncoming(Home) && !readsBeside(Home);
+    });
+  }
 
   std::set<const LowOp *> Found;
 
 private:
+  /// On the one way there from the entry.
+  bool holdsIncoming(const X64HomeStore &Home) const {
+    const uint64_t Register = Layout.Registers[Home.Position];
+    size_t At = Home.Block, End = Home.Op;
+    for (size_t Left = Body.Blocks.size(); Left; --Left) {
+      const LowBlock &Block = Body.Blocks[At];
+      if (!Block.ExceptionalPreds.empty() ||
+          llvm::any_of(llvm::ArrayRef(Block.Ops).take_front(End),
+                       [&](const LowOp &Op) { return changes(Op, Register); }))
+        return false;
+      if (!At)
+        return Block.Preds.empty();
+      if (Block.Preds.size() != 1)
+        return false;
+      const auto Pred = IndexOfId.find(Block.Preds.front());
+      if (Pred == IndexOfId.end())
+        return false;
+      At = Pred->second;
+      End = Body.Blocks[At].Ops.size();
+    }
+    return false;
+  }
+
+  bool readsBeside(const X64HomeStore &Home) const {
+    const uint64_t Register = Layout.Registers[Home.Position];
+    const auto Reads = [&](const LowOp &Op) {
+      return !isLowSelfXor(Op) && !lowAbsorbingConstant(Op) &&
+             llvm::any_of(llvm::ArrayRef(Op.Inputs, Op.NumInputs),
+                          [&](const NdVar &In) {
+                            return In.isReg() && In.Offset / kPointerBytes ==
+                                                     Register / kPointerBytes;
+                          });
+    };
+    std::vector<bool> Seen(Body.Blocks.size());
+    std::vector<size_t> Work{0};
+    Seen.front() = true;
+    while (!Work.empty()) {
+      const size_t At = Work.back();
+      Work.pop_back();
+      const LowBlock &Block = Body.Blocks[At];
+      bool Held = true;
+      for (size_t I = 0; Held && I < Block.Ops.size(); ++I) {
+        if ((At != Home.Block || I != Home.Op) && Reads(Block.Ops[I]))
+          return true;
+        Held = !changes(Block.Ops[I], Register);
+      }
+      if (!Held)
+        continue;
+      for (const int Id : Block.Succs)
+        if (const auto Next = IndexOfId.find(Id);
+            Next != IndexOfId.end() && !Seen[Next->second]) {
+          Seen[Next->second] = true;
+          Work.push_back(Next->second);
+        }
+    }
+    return false;
+  }
+
   /// A loop steps a va_list over these slots, so an operation counts only
   /// where every way there gives it the same address: its last visit decides.
   void note(const LowOp &Op, bool Own) {
@@ -197,49 +273,70 @@ private:
   bool pass(va_t, unsigned, const StackValue &, WalkState &) override {
     return true;
   }
-  bool store(const LowBlock &Block, const LowOp &Op, WalkState &S) override {
+  bool store(const LowBlock &, const LowOp &Op, WalkState &S) override {
     const auto At = stackValueOf(S.Sure, Op.Inputs[0]).exact();
-    const NdVar &Value = Op.Inputs[1];
-    const auto IsSpill = [&] {
-      if (&Block != Entry || !Value.isReg())
-        return false;
-      const auto Register = llvm::find(Layout.Registers, Value.Offset);
-      const size_t K = size_t(Register - Layout.Registers.begin());
-      return Register != Layout.Registers.end() && *At == homeSlot(K) &&
-             holdsIncoming(Block, Op, K, Layout);
-    };
-    note(Op, At && *At >= Lowest && !IsSpill());
+    note(Op, At && *At >= homeSlot(Homes.front().Position) &&
+                 llvm::none_of(Homes, [&](const X64HomeStore &Home) {
+                   return &Op == &Body.Blocks[Home.Block].Ops[Home.Op];
+                 }));
     return true;
   }
 
-  const LowBlock *Entry;
-  const int64_t Lowest;
+  CallRegisterBodyView Body;
+  llvm::ArrayRef<X64HomeStore> Homes;
+  std::map<int, size_t> IndexOfId;
 };
 
 } // namespace
 
-bool x64HoldsOwnValues(const BinaryImage &Img, CallRegisterBodyView F,
-                       size_t First) {
+std::vector<X64HomeStore>
+x64VariadicHomes(const BinaryImage &Img, CallRegisterBodyView F, int64_t List,
+                 llvm::ArrayRef<X64HomeStore> Stores,
+                 const libc::StackProbeIndex *StackProbes) {
   const auto Layout = homeSlotLayout(Img);
-  if (!Layout || F.Blocks.empty())
-    return false;
-  OwnValueWalk Walk(F, *Layout, First);
-  size_t Work = 0;
-  // What the walk finds holds without the blocks only a handler enters, which
-  // it does not reach.
-  (void)walk(F, bodyEntry(), Work,
-             [&](const LowBlock &Block, size_t I, WalkState &S) {
-               return Walk.step(Block, I, S);
-             });
-  return Work <= limits::ir::kCallRegisterUnreadWork && !Walk.Found.empty();
+  // C names one parameter at least before the variable ones.
+  if (!Layout || List < homeSlot(1) || List >= homeSlot(kHomeSlots) ||
+      (List - homeSlot(0)) % kPointerBytes)
+    return {};
+  const size_t First = size_t((List - homeSlot(0)) / kPointerBytes);
+  for (const X64HomeStore &Head : Stores) {
+    if (Head.Position != First)
+      continue;
+    std::vector<X64HomeStore> Homes{Head};
+    for (size_t K = First + 1; K < kHomeSlots; ++K)
+      if (const auto Next = llvm::find_if(Stores,
+                                          [&](const X64HomeStore &Store) {
+                                            return Store.Position == K &&
+                                                   Store.Block == Head.Block;
+                                          });
+          Next != Stores.end())
+        Homes.push_back(*Next);
+    if (Homes.size() != kHomeSlots - First)
+      continue;
+    OwnValueWalk Walk(Img, F, *Layout, Homes, StackProbes);
+    if (!Walk.homesArguments())
+      return {};
+    size_t Work = 0;
+    // What the walk finds holds without the blocks only a handler enters,
+    // which it does not reach.
+    (void)walk(F, bodyEntry(), Work,
+               [&](const LowBlock &Block, size_t I, WalkState &S) {
+                 return Walk.step(Block, I, S);
+               });
+    if (Work <= limits::ir::kCallRegisterUnreadWork && !Walk.Found.empty())
+      return {};
+    return Homes;
+  }
+  return {};
 }
 
-std::vector<X64HomeSpill> x64HomeSpills(const BinaryImage &Img,
-                                        CallRegisterBodyView F) {
+std::vector<X64HomeSpill>
+x64HomeSpills(const BinaryImage &Img, CallRegisterBodyView F,
+              const libc::StackProbeIndex *StackProbes) {
   const auto Layout = homeSlotLayout(Img);
   if (!Layout || !walkable(F) || !F.Blocks.front().Preds.empty())
     return {};
-  HomeSpillWalk Walk(F, *Layout);
+  HomeSpillWalk Walk(Img, F, *Layout, StackProbes);
   size_t Work = 0;
   if (!walk(F, bodyEntry(), Work,
             [&](const LowBlock &Block, size_t I, WalkState &S) {
@@ -316,7 +413,7 @@ X64ArgumentReads::Reads X64ArgumentReads::scan(CallRegisterBodyView F,
       getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
   if (Position >= Layout.Registers.size() || !walkable(F))
     return Result;
-  ArgumentReadWalk Walk(F, Layout, std::nullopt);
+  ArgumentReadWalk Walk(Img, F, Layout, std::nullopt, StackProbes);
   Result.Bounded =
       walk(F, argumentEntry(Layout.Registers[Position], /*ThroughHomes=*/false),
            Result.Work, [&](const LowBlock &Block, size_t I, WalkState &S) {

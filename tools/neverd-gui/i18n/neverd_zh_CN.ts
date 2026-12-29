@@ -1487,12 +1487,16 @@
         <translation>检查对象文件…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>检查已打开文件的磁盘内容</translation>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>检查对象文件或制品文件夹</translation>
     </message>
     <message>
         <source>Object Inspector</source>
         <translation>对象检查器</translation>
+    </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>跳转到指定行或指令 PC</translation>
     </message>
 </context>
 <context>
@@ -1921,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>补丁</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>审查工具</translation>
     </message>
 </context>
 <context>
@@ -5526,6 +5534,14 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>栈布局</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>显示栈存储和填充区。复制和导出时保留完整代码。</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>折叠库代码</translation>
     </message>
@@ -7219,12 +7235,6 @@ Byte order: %1</source>
     </message>
     <message>
         <source>
-Field %1</source>
-        <translation>
-字段 %1</translation>
-    </message>
-    <message>
-        <source>
 Field ID: %1</source>
         <translation>
 字段 ID %1</translation>
@@ -7234,12 +7244,6 @@ Field ID: %1</source>
 Raw bytes: %1</source>
         <translation>
 原始字节 %1</translation>
-    </message>
-    <message>
-        <source>
-Target %1</source>
-        <translation>
-目标 %1</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7262,14 +7266,6 @@ Target %1</source>
         <translation>已取消</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>从「文件」菜单选择要检查的文件。</translation>
-    </message>
-    <message>
-        <source>Clear staged plan</source>
-        <translation>清除暂存计划</translation>
-    </message>
-    <message>
         <source>Copy original bytes</source>
         <translation>复制原始字节</translation>
     </message>
@@ -7290,18 +7286,6 @@ Target %1</source>
         <translation>EVM 硬分叉</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>编辑计划</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>编辑预览</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>编辑计划已就绪。</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>可编辑</translation>
     </message>
@@ -7314,28 +7298,12 @@ Target %1</source>
         <translation>入口 %1</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>需要版本 1 的对象编辑计划。</translation>
-    </message>
-    <message>
         <source>Export Artifacts to a New Directory</source>
         <translation>将制品导出到新目录</translation>
     </message>
     <message>
         <source>Export Artifacts…</source>
         <translation>导出制品…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>导出编辑后的副本</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>导出副本…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>已导出经校验的副本。</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7382,18 +7350,6 @@ Target %1</source>
         <translation>筛选表</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>导入对象编辑计划</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>导入计划…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>输入 %1 字节 · 输出 %2 字节</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>输入类型</translation>
     </message>
@@ -7402,16 +7358,8 @@ Target %1</source>
         <translation>输入选项…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>输入范围 %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>检查器工作进程已停止。</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>JSON 文件 (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7422,32 +7370,12 @@ Target %1</source>
         <translation>成员或包</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>新建 GGUF 编辑计划</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>新建 Web 编辑计划</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>新建编辑计划…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>%1 的新十六进制字节</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>新模板文本</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>下一个</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>字节没有变化。</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7480,22 +7408,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>操作</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>输出范围 %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>输出零填充</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>预览计划</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>预览已就绪。</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7534,10 +7446,6 @@ Target %1</source>
         <translation>重建并保留模板</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>重做暂存的编辑</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>移除对话模板</translation>
     </message>
@@ -7550,18 +7458,6 @@ Target %1</source>
         <translation>重写步骤</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>保存对象编辑计划</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>保存计划…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>编辑计划已保存。</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>显示字段在磁盘上的编码字节</translation>
     </message>
@@ -7570,28 +7466,12 @@ Target %1</source>
         <translation>显示字段引用的物理字节</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>签名影响 %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>存在签名，尚未校验</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>切片 %1（%2）</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>暂存字段编辑</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>暂存字段编辑…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>已暂存 %1 项字段编辑。</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7614,32 +7494,200 @@ Target %1</source>
         <translation>Tauri 初始化函数 VA</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>计划选定的切片不存在。</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>此字段超出了结构编辑器的字节限制。</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>此字段没有映射到任何指令位置</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>撤销暂存的编辑</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>重建时省略的未引用输入范围</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>值</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>已校验 %1 个张量的载荷</translation>
+        <source>Back to folder</source>
+        <translation>返回文件夹</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>双击或按 Enter 打开</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>筛选文件和文件夹</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>文件夹不可用</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>修改时间</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名称</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>没有文件或文件夹</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>没有匹配的文件或文件夹</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>大小</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>查找可编辑字段</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>已检查的页面中没有可编辑字段。</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>搜索当前页及各个可见表的首页。</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+字段：%1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+目标：%1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>已损坏</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>解码后偏移</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>目录</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>外部</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>文件偏移</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>链接</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>成员偏移</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>切片偏移</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>大端</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>小端</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>应用此值</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>请另选文件名。已有文件不会被覆盖。</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>复制值</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>以十六进制编辑</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>编辑值</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>已修改</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>请输入 %1 个可打印的 ASCII 字符。</translation>
+    </message>
+    <message>
+        <source>Enter a number from 0 to 65535.</source>
+        <translation>请输入 0 到 65535 之间的整数。</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>已修改 %1 个字段</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>对象检查器</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>在工作台中打开文件即可查看文件结构。</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>已恢复原值。</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>恢复原值</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>另存为…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>另存为新文件，不改动原文件</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>要将对 %1 的修改另存为新文件吗？</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>已保存经校验的副本：%1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>正在保存…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>请输入 4 个 0 到 65535 之间的整数，如 1.0.0.0。</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>仅限可打印的 ASCII 字符，不含引号或反斜杠。</translation>
     </message>
 </context>
 <context>
@@ -8605,6 +8653,18 @@ Target %1</source>
         <translation>
             <numerusform>%n 个匹配项</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>字节码：当前函数，含显示的指令 PC</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>原文：包含显示的行号</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>源码：当前显示的文本</translation>
     </message>
 </context>
 <context>
@@ -16648,6 +16708,26 @@ Install with: %2</source><translation>已下载的软件包：%1
         <source>Instructions: %1</source>
         <translation>指令数：%1</translation>
     </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>请输入 %1 到 %2 之间的行号</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>指令 PC：</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>此 PC 处没有指令</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>原文行号：</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>源码行号：</translation>
+    </message>
 </context>
 <context>
     <name>BytecodeReader</name>
@@ -16658,6 +16738,257 @@ Install with: %2</source><translation>已下载的软件包：%1
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>文件已更改。请重新加载文件，再选择其他组件。</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>快捷键表</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>音频通道</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>包存储区</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>字节码区域</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>缓存映射</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>缓存映像</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>类</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>代码范围</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>组件</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>数据目录</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>声明的映射</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>对话框</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>动态表项</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>动态库</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>条目</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>导出表</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>文件附加数据</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>文件集映像</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>发现项</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>文件头</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>混合代码</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>导入表</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>指令</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>密钥包</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>加载命令</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>本地注解</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>本地产物</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>清单</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>清单列表</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>成员</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>菜单</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>消息表</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>元数据</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>尾部元数据</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>说明</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>ONNX 图</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>软件包</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>参数</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>载荷</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>图片</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>PlayStation 媒体</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>程序头表</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>重定位表</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>资源</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>恢复信息</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>SBF 指令</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>SBF 加载器重定位</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>SBF 虚拟机区域</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>节头表</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>节</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>段</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>所选映像的节</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>所选映像的段</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>声音</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>字符串表</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>结构记录</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>符号表</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>张量</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>通用二进制切片</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>用户元数据</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>版本信息</translation>
     </message>
 </context>
 </TS>

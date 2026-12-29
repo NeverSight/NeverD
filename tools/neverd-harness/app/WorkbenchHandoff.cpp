@@ -29,7 +29,8 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
   QString error;
   if (!project || Evidence["id"] != id)
     return;
-  if (!EvidenceStore::read(*project, id, record, error))
+  if (!EvidenceStore::read(*project, id, record, error, 0,
+                           EvidenceStore::View::Reader))
     return emit operationError(error);
   const auto *object = findObject(*project, record["objectId"].toString());
   QString uri;

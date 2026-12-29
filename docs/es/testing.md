@@ -501,7 +501,9 @@ Las pruebas de cancelación cubren plazos virtuales solo para transferencias y c
 
 ## Distribución de pruebas
 
-Las [pruebas del inspector de objetos](object-inspector.md#qualification) comprueban las coordenadas en disco, la exportación de planes y la coincidencia entre la CLI, la API C, el proceso de trabajo y Qt.
+Las [pruebas del inspector de objetos](object-inspector.md#qualification) comprueban las coordenadas en disco, la exportación de copias verificadas y la coincidencia entre la CLI, la API C, el proceso de trabajo y Qt.
+
+`findAndEditInWorkbench` comprueba la búsqueda de campos, la edición en la tabla y la cancelación. `rightClickEditsThePointedRow` comprueba que se edite la fila en la que se hizo clic con el botón derecho. `objectInspectorRestoresTheCurrentProject` verifica la restauración del inspector antes de abrir un archivo y durante la apertura. `objectInspectorFollowsScriptReplacement` comprueba que la vista se actualice al cambiar de script y se vacíe al cerrarlo.
 
 `add_neverd_unittest` crea un ejecutable GoogleTest y asigna a cada caso
 descubierto una etiqueta CTest igual al nombre de ese objetivo ejecutable.
@@ -2288,6 +2290,8 @@ El análisis del tipo de retorno sigue las copias de las direcciones de importac
 ## Pruebas de escritorio en Windows, Linux y macOS
 
 `NeverDGuiBytecode` comprueba el arrastre y las posiciones; `NeverDWorkerScriptSession` y `NeverDWorkerWebDocument`, la lectura. En `NeverDGuiNativeUi`, `documentChatPreviewsAndRevealsTheSelectedLine` simula el modelo en local y pulsa las referencias y el botón de apertura para los seis formatos. `NeverDHarness.Handoff` comprueba el rechazo tras sustituir el archivo.
+
+`NeverDGuiBytecode` también comprueba los saltos a las líneas visibles y a los PC exactos, los huecos entre instrucciones y el historial. Las pruebas del proceso de trabajo cubren las páginas filtradas, los extractos Unicode y la relectura de resultados. En `NeverDHarness.Appearance`, `scriptSearchReadsTheExactSavedHit` comprueba el uso del teclado, el cambio de pestaña y el regreso al resultado guardado.
 
 Ejecute `gh workflow run gui.yml --ref BRANCH` con la rama que va a revisar. Deje ambas
 opciones desactivadas para ejecutar todas las pruebas de escritorio con el SDK de prueba. Los

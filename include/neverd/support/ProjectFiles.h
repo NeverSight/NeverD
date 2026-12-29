@@ -49,14 +49,35 @@ inline const Description &describe(File Id) {
   return Files[static_cast<std::size_t>(Id)];
 }
 
-/// The project folder of \p Input: its path with ".neverd" appended.
+/// What the path of an input's project folder has after the input's own.
+inline constexpr std::string_view FolderSuffix = ".neverd";
+
+/// The project folder of \p Input.
 inline std::filesystem::path folder(std::filesystem::path Input) {
-  Input += ".neverd";
+  Input += FolderSuffix;
   return Input;
 }
 
 inline std::filesystem::path path(const std::filesystem::path &Input, File Id) {
   return (folder(Input) / std::string(describe(Id).Path)).make_preferred();
+}
+
+/// Whether the file at the path \p Input has a project: its folder, or a file
+/// an older NeverD kept beside the input, which migrate() moves there.
+/// \p Exists says of a path, given as a C string, whether something is there.
+template <typename ExistsFn> bool present(std::string Input, ExistsFn Exists) {
+  const std::size_t Length = Input.size();
+  const auto Beside = [&](std::string_view Suffix) {
+    Input.resize(Length);
+    Input += Suffix;
+    return Exists(Input.c_str());
+  };
+  if (Beside(FolderSuffix))
+    return true;
+  for (const Description &File : Files)
+    if (!File.Legacy.empty() && Beside(File.Legacy))
+      return true;
+  return false;
 }
 
 /// What the folder's .gitignore and .gitattributes say: each user's own

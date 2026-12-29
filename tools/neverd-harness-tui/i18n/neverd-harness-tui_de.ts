@@ -146,9 +146,9 @@ Esc      Zurück</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    Im Chat senden oder einreihen, in Listen auswählen
+      <translation>Enter    Senden (bei laufender Aufgabe: %1); in Listen auswählen
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      Zurück</translation>
       <translation>Ctrl-P Befehle</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Senden/Einreihen</translation>
+      <source>Send</source>
+      <translation>Senden</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      Beenden
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Nachricht senden oder einreihen</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Senden/Einreihen</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +824,22 @@ F10      Beenden
     <message>
       <source>Set start</source>
       <translation>Anfang setzen</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>Mehrere Dateien hinzufügen…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>Ein absoluter Dateipfad pro Zeile</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Bild einfügen</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>Kein Bild in der Zwischenablage verfügbar. Mit F3 eine Datei auswählen.</translation>
     </message>
   </context>
   <context>

@@ -12,6 +12,8 @@
 
 #include "HighCWriter.h"
 
+#include "neverd/ir/FrameRegion.h"
+
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
@@ -69,12 +71,7 @@ bool isWriterVariableName(llvm::StringRef Name) {
     return true;
   if (Name.consume_front(SEHExceptionCode))
     return Name.consume_front("_") && isNumber(Name);
-  if (!Name.consume_front("var_"))
-    return false;
-  Name.consume_front("m");
-  return !Name.empty() && llvm::all_of(Name, [](char C) {
-    return llvm::isDigit(C) || (C >= 'A' && C <= 'F');
-  });
+  return isFrameSlotName(Name);
 }
 
 } // namespace neverd

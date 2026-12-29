@@ -514,8 +514,8 @@
         <translation>Nouvelle conversation à partir d’un message…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Appuyez sur %1 pour poser une question sur cette fonction. Faites glisser le bouton ou la barre de titre pour les déplacer. Le menu Plus (⋯) permet de détacher la discussion ou de réinitialiser sa position.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Appuyez sur %1 pour poser une question sur ce code. Faites glisser le bouton ou la barre de titre pour les déplacer. Le menu Plus (⋯) permet de détacher la discussion ou de réinitialiser sa position.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -909,6 +909,10 @@
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Enter while a task is running</source>
+        <translation>Touche Entrée pendant une tâche</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Annuler</translation>
     </message>
@@ -1201,6 +1205,106 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>Aucun texte n’a été enregistré pour cette preuve.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Composants</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Copier l’aperçu</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Copier la sélection</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Fonctions</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Résultats dans les instructions</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Résultats dans le code source</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Ligne VM %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Fermer la recherche</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Rechercher dans l’aperçu</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>Ajouter des images…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Joignez au maximum %1 images par message.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Joindre à nouveau</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Ajuster</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Retirer l’image</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Indisponible</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Voir l’image</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Choisissez des images locales PNG, JPEG, WebP, GIF ou BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Capture d’écran</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Image illisible ou trop grande.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>Impossible d’encoder l’image.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Image non prise en charge, animée ou trop grande : %1</translation>
     </message>
 </context>
 </TS>

@@ -1,5 +1,9 @@
 # Stack frame corrections
 
+To inspect the generated storage without changing the analysis, turn on
+**Stack layout** in the full C pseudocode window. That [display choice](gui.md#views)
+is separate from the project corrections below.
+
 In a native x64 or AArch64 function, **Edit → Stack variables** (`Ctrl+K`)
 lists observed stack accesses by their signed offset from SP at function entry.
 Enter a name and, optionally, an exact-width integer or pointer C type. An empty

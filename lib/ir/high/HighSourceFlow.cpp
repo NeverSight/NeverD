@@ -100,6 +100,8 @@ class SourceFlow {
     const HighStmt *ExpressionStatement = nullptr;
     ExprPtr Test;
     bool PhiCopy = false;
+    /// Assigns a call's result to a local.
+    bool CallResult = false;
     std::optional<size_t> Definition;
     bool Returns = false;
     va_t Address = 0;
@@ -121,6 +123,8 @@ class SourceFlow {
   std::set<size_t> AddressTaken;
   std::set<size_t> ExceptionUses;
   std::set<const HighStmt *> *DeadCopies;
+  /// Whether DeadCopies names calls with an unread result as well.
+  bool DeadResults;
   std::map<HighSourceLocalIdentity, HighSourceLocalIdentity> *Merges = nullptr;
 
   [[noreturn]] void
@@ -487,6 +491,7 @@ class SourceFlow {
         Nodes[Index].Writes.push_back(Written);
         if (!entryValue(Statement.Dst->Var))
           Nodes[Index].Definition = Written;
+        Nodes[Index].CallResult = callResult(Statement);
         Nodes[Index].PhiCopy =
             Statement.IsPhiCopy && Statement.Body.empty() &&
             Statement.ElseBody.empty() && Statement.Cases.empty() &&
@@ -1302,8 +1307,9 @@ class SourceFlow {
   void deadPhiCopies(const std::vector<bool> &Reachable, size_t Words) {
     std::map<const HighStmt *, std::vector<size_t>> Candidates;
     for (size_t I = 0; I < Nodes.size(); ++I)
-      if (Reachable[I] && Nodes[I].PhiCopy && Nodes[I].Definition &&
-          !AddressTaken.count(*Nodes[I].Definition) &&
+      if (Reachable[I] &&
+          (Nodes[I].PhiCopy || (DeadResults && Nodes[I].CallResult)) &&
+          Nodes[I].Definition && !AddressTaken.count(*Nodes[I].Definition) &&
           !ExceptionUses.count(*Nodes[I].Definition))
         Candidates[Nodes[I].Statement].push_back(I);
     while (!Candidates.empty()) {
@@ -1366,7 +1372,9 @@ class SourceFlow {
         }
         DeadCopies->insert(It->first);
         for (size_t Index : It->second) {
-          Nodes[Index].Uses.clear();
+          // The call still reads its operands.
+          if (!Nodes[Index].CallResult)
+            Nodes[Index].Uses.clear();
           Nodes[Index].Definition.reset();
         }
         It = Candidates.erase(It);
@@ -1801,8 +1809,21 @@ class SourceFlow {
 
 public:
   SourceFlow(const HighFunc &Function, HighSourceFlowReport &Diagnostics,
-             std::set<const HighStmt *> *DeadCopies = nullptr)
-      : Function(Function), Diagnostics(Diagnostics), DeadCopies(DeadCopies) {}
+             std::set<const HighStmt *> *DeadCopies = nullptr,
+             bool DeadResults = false)
+      : Function(Function), Diagnostics(Diagnostics), DeadCopies(DeadCopies),
+        DeadResults(DeadResults) {}
+
+  /// Whether \p S does nothing but keep a call's result in a local.
+  static bool callResult(const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && !S.IsPhiCopy && S.Dst && S.Val &&
+           S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Call &&
+           S.Body.empty() && S.ElseBody.empty() && S.Cases.empty() &&
+           S.DefaultBody.empty() && S.EHClauses.empty() &&
+           S.EHClauseBodies.empty() &&
+           S.MemoryOrdering == NdMemoryOrdering::None &&
+           S.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  }
 
   void coalescing(
       std::map<HighSourceLocalIdentity, HighSourceLocalIdentity> &Result) {
@@ -1936,7 +1957,8 @@ HighSourceFlowReport analyzeHighSourceFlow(const HighFunc &Function,
   SourceFlow(Function, Result).collect(NeedsReturn);
   return Result;
 }
-bool eliminateHighDeadPhiCopies(HighFunc &Function) {
+namespace {
+bool eliminateDeadDefinitions(HighFunc &Function, bool Results) {
   // The exception runtime resumes there along no jump of the body.
   if (!Function.SEHHandlerUnwindTargets.empty())
     return false;
@@ -1944,7 +1966,7 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function) {
   std::vector<std::pair<HighStmt *, unsigned>> Pending;
   for (auto &S : Function.Body)
     Pending.emplace_back(&S, 1);
-  bool HasPhiCopy = false;
+  bool Any = false;
   while (!Pending.empty()) {
     const auto [S, Depth] = Pending.back();
     Pending.pop_back();
@@ -1955,7 +1977,8 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function) {
                 kHighSourceFlowEliminateHighDeadPhiCopiesStatementsSizeLimit)
       return false;
     Statements.push_back(S);
-    HasPhiCopy |= S->Kind == StmtKind::Assign && S->IsPhiCopy;
+    Any |= S->Kind == StmtKind::Assign &&
+           (S->IsPhiCopy || (Results && SourceFlow::callResult(*S)));
     auto Append = [&](auto &Body) {
       for (auto &Child : Body)
         Pending.emplace_back(&Child, Depth + 1);
@@ -1966,21 +1989,34 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function) {
     for (auto &Case : S->Cases)
       Append(Case.Body);
   }
-  if (!HasPhiCopy)
+  if (!Any)
     return false;
   HighSourceFlowReport Report;
   std::set<const HighStmt *> Dead;
-  SourceFlow(Function, Report, &Dead).collect(false);
+  SourceFlow(Function, Report, &Dead, Results).collect(false);
   if (!Report.Complete || Dead.empty())
     return false;
   for (auto *S : Statements)
     if (Dead.count(S)) {
+      if (SourceFlow::callResult(*S)) {
+        S->Kind = StmtKind::ExprStmt;
+        S->Dst.reset();
+        continue;
+      }
       const va_t Address = S->Addr;
       *S = HighStmt{};
       S->Kind = StmtKind::Nop;
       S->Addr = Address; // A goto may still target this source label.
     }
   return true;
+}
+} // namespace
+
+bool eliminateHighDeadPhiCopies(HighFunc &Function) {
+  return eliminateDeadDefinitions(Function, false);
+}
+bool eliminateHighDeadResults(HighFunc &Function) {
+  return eliminateDeadDefinitions(Function, true);
 }
 bool coalesceHighPhiCopies(HighFunc &Function) {
   if (Function.StructuredExceptionRegions ||

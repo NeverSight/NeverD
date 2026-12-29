@@ -9,9 +9,9 @@ ListView {
     // and replay. In the view, the live reply belongs below its corrections.
     property var sourceMessages: []
     property var outgoing: null
-    function stage(ticket, text, run) {
+    function stage(ticket, text, run, context = []) {
         outgoing = {id: "sending:" + ticket, role: "user", text: text, status: "sending",
-                    inputKind: run ? "steer" : "", target: run, base: sourceMessages.length}
+                    context, inputKind: run ? "steer" : "", target: run, base: sourceMessages.length}
     }
     property var messages: {
         const entries = sourceMessages
@@ -935,6 +935,17 @@ ListView {
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
             }
             Loader {
+                id: sentImages
+                Layout.fillWidth: true
+                active: messageRow.fromUser && !!messageRow.entry.context?.some(ref => ref.kind === "image")
+                visible: active
+                sourceComponent: ImageStrip {
+                    references: messageRow.entry.context
+                    rootPath: messageList.backend?.activeProject?.imageRoot || ""
+                    onReuseRequested: ref => imageInput.reuse(rootPath, ref, messageList.sideContext)
+                }
+            }
+            Loader {
                 id: sentQuotes
                 Layout.fillWidth: true
                 // Only instantiate a strip for messages with anchored quotes.
@@ -1080,7 +1091,7 @@ ListView {
             }
             Rectangle {
                 id: bubble
-                visible: !messageRow.editing
+                visible: !messageRow.editing && (!sentImages.active || !!messageRow.entry.text)
                 TextMetrics { id: userMetrics; text: messageRow.fromUser ? messageRow.entry.text : ""; font: messageText.font }
                 // The person's words are as wide as they are, within four
                 // fifths of the column; an answer takes the column.

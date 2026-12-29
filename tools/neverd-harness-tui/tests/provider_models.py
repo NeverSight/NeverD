@@ -8,11 +8,12 @@ import sys
 import tempfile
 import threading
 from unittest.mock import patch
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F5, Workspace, terminal
 
-F2, F3 = b"\x1bOQ", b"\x1bOR"
+F2, F3, F6 = b"\x1bOQ", b"\x1bOR", b"\x1b[17~"
 
 
 class Catalog(BaseHTTPRequestHandler):
@@ -50,6 +51,7 @@ def run(tui, cli, root, server):
         workspace = Workspace(str(cli), server, root)
         try:
             workspace.create({"model": "fixture-base", "followModelContext": False})
+            subscriptions_supported = "subscriptionLogin" in workspace.state
         finally:
             workspace.close()
         with terminal(tui, root) as view:
@@ -73,6 +75,14 @@ def run(tui, cli, root, server):
             view.expect("fixture-next", "F5 Save")
             view.write(F5)
             view.expect("Model settings saved")
+            if subscriptions_supported:
+                view.write(F2 + b"configure model provider\r")
+                view.expect("F3 Browse models")
+                view.write(F6)
+                view.expect("Sign in with Grok", "Sign in with OpenCode Go", "Test connection")
+                view.write(b"\x1b")
+                view.expect("F3 Browse models")
+                view.write(b"\x1b")
             view.quit()
         try:
             workspace.open()
@@ -107,7 +117,7 @@ def run(tui, cli, root, server):
             # ConPTY enables bracketed paste directly. This POSIX fixture
             # withholds DECRQM, so Enter edits the draft there.
             send = "Enter" if os.name == "nt" else "F5"
-            narrow.expect("就绪", f"{send} 发送/排队", "中文模型-备用")
+            narrow.expect("就绪", f"{send} 发送", "中文模型-备用")
             narrow.quit()
         try:
             workspace.open()
@@ -115,6 +125,49 @@ def run(tui, cli, root, server):
             assert model == "中文模型-备用", repr(model)
         finally:
             workspace.close()
+
+        # A saved subscription may show its model and sign-out confirmation
+        # without contacting xAI or touching the native credential store.
+        if not subscriptions_supported:  # The standalone terminal can use an older installed runtime.
+            return
+        file = root / "home/config.json"
+        config = json.loads(file.read_bytes())
+        config["beforeSubscription"] = config["model"]
+        config["model"] = dict(config["model"], protocol="responses",
+                               url="https://api.x.ai/v1", model="grok-4.7",
+                               subscription="grok", credentialId=str(uuid4()))
+        config["savedSubscriptions"] = {"opencode-go": dict(
+            config["model"], url="https://opencode.ai/inference/go",
+            model="kimi-k3", protocol="chat-completions", subscription="opencode-go",
+            credentialId=str(uuid4()))}
+        file.write_text(json.dumps(config), encoding="utf-8")
+        with terminal(tui, root) as view:
+            view.expect("grok-4.7")
+            view.write(F2 + b"configure model provider\r")
+            screen = view.expect("Grok subscription", "grok-4.7", "F5 Save")
+            assert "API key" not in screen and "API URL" not in screen
+            view.write(F6 + b"sign out\r")
+            view.expect("Sign out of Grok?", "previous API settings")
+            view.write(b"\x1b")
+            view.expect("Grok subscription", "F5 Save")
+            view.write(F6 + b"opencode\r")
+            view.expect("OpenCode Go subscription", "kimi-k3", "F5 Save")
+            view.write(b"\x1b")
+            view.quit()
+        assert json.loads(file.read_bytes())["model"]["subscription"] == "grok"
+        with terminal(tui, root) as view:
+            view.expect("grok-4.7")
+            view.write(F2 + b"configure model provider\r")
+            view.expect("Grok subscription", "F5 Save")
+            view.write(F6 + b"custom api\r")
+            view.expect("API URL", "API key", "中文模型-备用", "F5 Save")
+            view.write(F5)
+            view.expect("Model settings saved")
+            view.quit()
+        restored = json.loads(file.read_bytes())
+        assert restored["model"]["url"] == config["beforeSubscription"]["url"]
+        assert restored["model"]["model"] == "中文模型-备用"
+        assert set(restored["savedSubscriptions"]) == {"grok", "opencode-go"}
 
 
 if __name__ == "__main__":

@@ -5,17 +5,21 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "ImageFunctions.h"
 #include "SessionImpl.h"
 #include "SessionTestAccess.h"
 #include "gtest/gtest.h"
 
+#include "neverd/debug/DebugInfoDiscovery.h"
 #include "neverd/sdk/NeverDCAPI.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Object/ELFTypes.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/MemoryBuffer.h"
 
 #include <algorithm>
 #include <atomic>
@@ -96,6 +100,90 @@ protected:
     return File.string();
   }
 };
+
+/// The functions of \p Path as a program without a session lists them.
+std::vector<std::pair<neverd::va_t, std::string>>
+functionsOfImage(const std::string &Path) {
+  auto Image = neverd::loadBinary(Path);
+  EXPECT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  if (!Image)
+    return {};
+  neverd::DebugInfoResult Debug = neverd::loadDebugInfo(Path, *Image);
+  EXPECT_EQ(Debug.Error, "");
+  neverd::applyDebugInfo(*Image, Debug);
+  return neverd::sdk::imageFunctions(*Image,
+                                     neverd::sdk::detectsFunctions(*Image)
+                                         ? neverd::sdk::detectFunctions(*Image)
+                                         : std::nullopt);
+}
+
+/// Expects that \p Path lists the same functions with and without a session,
+/// which it returns.
+std::vector<std::pair<neverd::va_t, std::string>>
+expectSessionListsImage(neverd_session_t Session, const std::string &Path) {
+  EXPECT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_GE(neverd_session_discover_functions(Session), 0);
+  std::vector<std::pair<neverd::va_t, std::string>> Listed;
+  for (const auto &Function :
+       reinterpret_cast<neverd::sdk::Session *>(Session)->Functions)
+    Listed.emplace_back(Function.Entry, Function.Name);
+  EXPECT_EQ(functionsOfImage(Path), Listed);
+  return Listed;
+}
+
+TEST_F(SessionFunctionDiscovery, ImageAloneListsWhatASessionLists) {
+  for (const char *Name :
+       {"types/fixtures/linux_libc_calls_x64",
+        "types/fixtures/linux_libc_calls_x86",
+        "types/fixtures/linux_libc_calls_arm",
+        "types/fixtures/linux_libc_calls_arm64",
+        "types/fixtures/musl_libc_calls_x64",
+        "types/fixtures/dwarf_types.clang.o",
+        // Its functions are named by a PDB, and by exports.
+        "types/fixtures/local_types.exe", "types/fixtures/renames.exe",
+        "types/fixtures/user_imports_x86.exe",
+        "types/fixtures/uefi_calls_arm64.efi",
+        "types/fixtures/darwin_libc_calls_x64",
+        "types/fixtures/darwin_libc_calls_arm64",
+        "safety/fixtures/elf-profiles/binaries/mips64",
+        "safety/fixtures/elf-profiles/binaries/riscv64"}) {
+    SCOPED_TRACE(Name);
+    EXPECT_FALSE(expectSessionListsImage(
+                     Session, std::string(NEVERD_TEST_SOURCE_DIR) + "/" + Name)
+                     .empty());
+  }
+}
+
+TEST_F(SessionFunctionDiscovery, ImageAloneNamesTheProgramMain) {
+  // Without its symbol table the program states no name for the function
+  // that _start hands its C library's start routine.
+  using ELF = llvm::object::ELF64LE;
+  auto File =
+      llvm::MemoryBuffer::getFile(std::string(NEVERD_TEST_SOURCE_DIR) +
+                                  "/types/fixtures/linux_libc_calls_x64");
+  ASSERT_TRUE(static_cast<bool>(File));
+  std::string Bytes = (*File)->getBuffer().str();
+  ELF::Ehdr Header;
+  std::memcpy(&Header, Bytes.data(), sizeof(Header));
+  unsigned Removed = 0;
+  for (unsigned I = 0; I != Header.e_shnum; ++I) {
+    char *At = Bytes.data() + Header.e_shoff + I * sizeof(ELF::Shdr);
+    ELF::Shdr Section;
+    std::memcpy(&Section, At, sizeof(Section));
+    if (Section.sh_type != llvm::ELF::SHT_SYMTAB)
+      continue;
+    Section.sh_type = llvm::ELF::SHT_NULL;
+    std::memcpy(At, &Section, sizeof(Section));
+    ++Removed;
+  }
+  ASSERT_EQ(Removed, 1u);
+  const auto Listed =
+      expectSessionListsImage(Session, write("stripped", Bytes));
+  EXPECT_NE(llvm::find(Listed, std::make_pair(neverd::va_t{0x1860},
+                                              std::string("main"))),
+            Listed.end());
+}
 
 TEST_F(SessionFunctionDiscovery, LinearListingUsesFirstExactExtentAfterEdits) {
   const auto Path =

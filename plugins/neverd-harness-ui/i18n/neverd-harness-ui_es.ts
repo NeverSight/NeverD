@@ -514,8 +514,8 @@
         <translation>Nuevo chat desde un mensaje…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Pulsa %1 para preguntar por esta función. Arrastra el botón o la barra de título para moverlos. En Más (⋯), puedes abrir el chat en otra ventana o restablecer su posición.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Pulsa %1 para preguntar por este código. Arrastra el botón o la barra de título para moverlos. En Más (⋯), puedes abrir el chat en otra ventana o restablecer su posición.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -909,6 +909,10 @@
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Enter while a task is running</source>
+        <translation>Intro durante una tarea</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
@@ -1201,6 +1205,106 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>No se guardó texto para esta evidencia.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Componentes</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Copiar vista previa</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Copiar selección</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Funciones</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Coincidencias en instrucciones</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Coincidencias en el código fuente</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Fila de VM %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Cerrar búsqueda</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Buscar en la vista previa</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>Añadir imágenes…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Imágenes (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Adjunta hasta %1 imágenes por mensaje.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Volver a adjuntar</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Ajustar</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Quitar imagen</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>No disponible</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Ver imagen</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Elige imágenes locales PNG, JPEG, WebP, GIF o BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Captura de pantalla</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Imagen ilegible o demasiado grande.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>No se pudo codificar la imagen.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Imagen no compatible, animada o demasiado grande: %1</translation>
     </message>
 </context>
 </TS>

@@ -5,5 +5,6 @@
 // iOS API has the same two-double coordinate and object argument. Apple Clang
 // confirms the same encoding and HFA carrier on an arm64 iOS simulator target.
 // No x86_64 ABI is inferred. Exact system MapKit linkage is required.
-{"MapKit", "/System/Library/Frameworks/MapKit.framework/MapKit|/System/Library/Frameworks/MapKit.framework/Versions/A/MapKit", "initWithCoordinate:addressDictionary:", "@40@0:8{CLLocationCoordinate2D=dd}16@32", nullptr},
+OBJC_FRAMEWORK("MapKit", "/System/Library/Frameworks/MapKit.framework/MapKit|/System/Library/Frameworks/MapKit.framework/Versions/A/MapKit")
+OBJC_DECLARATION("initWithCoordinate:addressDictionary:", "@40@0:8{CLLocationCoordinate2D=dd}16@32", OBJC_NO_DECLARATION)
 // clang-format on

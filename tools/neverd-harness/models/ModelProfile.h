@@ -11,6 +11,8 @@
 #ifndef NEVERD_TOOLS_HARNESS_MODELS_MODELPROFILE_H
 #define NEVERD_TOOLS_HARNESS_MODELS_MODELPROFILE_H
 
+#include "Subscription.h"
+
 #include <QJsonObject>
 #include <QString>
 #include <QUrl>
@@ -24,6 +26,19 @@ struct ModelProfile {
   QString BaseUrl = "https://api.openai.com/v1";
   QString Model;
   QString CredentialId;
+  // A subscription is never an API key, even at the same endpoint.
+  Subscription Plan = Subscription::None;
+  // Runtime-only credential lookup for subscriptions and previews of
+  // the inactive API connection. Never deserialize a storage location.
+  QString CredentialHome;
+  // Only sent to OpenCode Go. Never derived from a prompt or a file path.
+  QString OpenCodeSession;
+  void bindConversation(const QString &project, const QString &session);
+  bool subscribed() const { return Plan != Subscription::None; }
+  static ModelProfile subscriptionDefaults(Subscription provider);
+  // OpenCode Go exposes a different wire protocol for each chat model.
+  void applySubscriptionRoute();
+  bool isSubscriptionEndpoint() const;
   // Independent opt-ins for consultation and tool-free difficulty checks.
   QString AdvisorModel;
   bool AutomaticAdvisor = false;
@@ -31,10 +46,15 @@ struct ModelProfile {
   void useAdvisorModel(const QString &model);
   QString AnthropicVersion = "2026-10-21";
   QString CompletionTokenField = "auto";
+  // A server-directed correction lives on the run copy, never in settings.
+  QString ChatTokenTrial;
+  bool ShareChatTokenField = true;
   QString ReasoningEffort;
   // Model-scoped, advisory values. The user's output allowance is preserved
   // even when a provider advertises a smaller per-response ceiling.
   QJsonObject Capabilities;
+  QString ImageInput = "auto";
+  bool allowsImages() const;
   static QJsonObject capabilities(const QJsonObject &entry);
   // Local history and queue policies include gateway aliases. Only
   // deepSeekChat() selects DeepSeek-specific Chat request fields.
@@ -43,6 +63,7 @@ struct ModelProfile {
   QString deepSeekEffort() const;
   bool deepSeekChat() const;
   QString chatTokenField() const;
+  void confirmChatTokenField() const;
   int chatOutputLimit() const;
   // Resolve the empty (Auto) setting only on a copy for one model request.
   enum class EffortTask { Quick, Conversation, Analysis, Deep };
@@ -125,6 +146,18 @@ inline constexpr int kMaxTextFollowups = 3;
 // Ask for a small exact overlap on a word boundary, not a full replay.
 inline constexpr int kContinuationTailCharacters = 24;
 inline constexpr qint64 kMaxCredentialBytes = 16 * 1024;
+// RFC 8628 §3.5 and the providers' device authorization contracts.
+inline constexpr int kDevicePollSeconds = 5;
+inline constexpr int kDeviceSlowDownSeconds = 5;
+inline constexpr int kDeviceSeconds = 300;
+inline constexpr int kSubscriptionAuthTimeoutMs = 30000;
+inline constexpr int kRevokeTimeoutMs = 5000;
+inline constexpr int kRefreshAheadSeconds = 60;
+inline constexpr int kAccessSeconds = 3600;
+inline constexpr auto kGrokApi = "https://api.x.ai/v1";
+inline constexpr auto kGrokModel = "grok-4.7";
+inline constexpr auto kOpenCodeApi = "https://opencode.ai/inference/go";
+inline constexpr auto kOpenCodeModel = "kimi-k3";
 inline constexpr int kConnectionTestOutputTokens = 1024;
 inline constexpr int kContextLookupTimeoutMs = 8000;
 inline constexpr int kStartupContextReuseMs = 15000;

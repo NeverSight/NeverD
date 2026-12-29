@@ -82,6 +82,12 @@ def sources(client, root):
        {"path": str(path), "sha256": hashlib.sha256(data).hexdigest()})
     page = json.loads(tool(client, "list_script_code"))
     assert page["language"] == "web" and page["rows"][0][0] == 0
+    filtered = json.loads(tool(client, "list_script_code", {"filter": "oUTer"}))
+    assert filtered["rows"] == (page["rows"][1:2] if parsed else [])
+    # Each physical line occurs once, not again for each indexed excerpt.
+    hits = json.loads(tool(client, "list_script_code", {
+        "part": "matches", "view": "source", "filter": "InNeR"}))
+    assert hits["total"] == 1 and hits["rows"] == [[0, "JavaScript", 1, body]]
     for index, expected in enumerate([data, body.encode()] if parsed else [data]):
         text = tool(client, "read_script_code", {"function": index, "view": "source"})
         header, source = text.split("\n", 1)
@@ -95,7 +101,8 @@ def sources(client, root):
 def source_offsets(client, root):
     # Keep exact terminators in the payload, but count rows the same as Qt.
     path = root / "newlines.js"
-    lines = ["// one\r", "// two\u2028", "// three\u2029", "// four\r\n", "let n = 5;\n"]
+    lines = ["// one\r", "// two\u2028", "// three\u2029", "// four\r\n", "let n = 5;\n",
+             "// " + "K" * 400 + " ПрИвЕт " + "字" * 400]
     content = "".join(lines).encode()
     path.write_bytes(content)
     ok(client, "analysis_tools_open", {
@@ -103,6 +110,20 @@ def source_offsets(client, root):
     })
     listing = json.loads(tool(client, "list_script_code"))
     assert listing["rows"][0][3] == len(lines), listing
+    search = dict(part="matches", view="source", filter="//")
+    for start in (0, 2, 4):
+        page = json.loads(tool(client, "list_script_code", dict(search, offset=start, limit=2)))
+        assert page["total"] == 5 and page["offset"] == start
+        assert page["next_offset"] == (start + 2 if start < 4 else None)
+        for _, _, index, excerpt in page["rows"]:
+            if index < 4:
+                assert excerpt == lines[index].rstrip()
+    # Simple folding changes byte offsets (K → k). A long line preview
+    # should still contain the original substring without damaged UTF-8.
+    hit = json.loads(tool(client, "list_script_code", dict(search, filter="привет")))
+    assert hit["total"] == 1 and hit["rows"][0][2] == 5
+    preview = hit["rows"][0][3]
+    assert "ПрИвЕт" in preview and len(preview) < 300 and "\ufffd" not in preview
     for index, line in enumerate(lines):
         result = json.loads(tool(client, "read_script_code",
                                  {"offset": index, "limit": 1, "format": "json"}))
@@ -138,6 +159,34 @@ def refusals(client, root):
         reject(hardlink, "invalid_path")
 
 
+def wide_results(client, root):
+    # A caller can ask for more rows than fit in a single evidence preview.
+    # Split between hits, not in the middle of a UTF-8 excerpt or JSON table.
+    path = root / "wide.css"
+    term = "🧭" * 256
+    count = 320
+    data = "\n".join(f"/* {term} {i} */" for i in range(count)).encode()
+    path.write_bytes(data)
+    ok(client, "analysis_tools_open", {
+        "path": str(path), "sha256": hashlib.sha256(data).hexdigest(),
+    })
+    offset = 0
+    while offset < count:
+        raw = tool(client, "list_script_code", {
+            "part": "matches", "view": "source", "filter": term,
+            "offset": offset, "limit": 512,
+        })
+        assert len(raw.encode()) <= 256 * 1024, len(raw.encode())
+        page = json.loads(raw)
+        assert page["offset"] == offset and page["total"] == count and page["rows"]
+        for function, _, row, excerpt in page["rows"]:
+            assert function == 0 and row == offset and term in excerpt
+            offset += 1
+        assert page["next_offset"] == (offset if offset < count else None)
+        assert page["complete"] == (offset == count)
+    assert offset == count
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="neverd-web-document-") as folder:
         with Client(sys.argv[1]) as worker:
@@ -146,3 +195,5 @@ if __name__ == "__main__":
             refusals(worker, Path(folder))
         with Client(sys.argv[1]) as worker:
             source_offsets(worker, Path(folder))
+        with Client(sys.argv[1]) as worker:
+            wide_results(worker, Path(folder))

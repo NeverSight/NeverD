@@ -428,7 +428,7 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
     if (remaining <= 0)
       break;
   }
-  const auto input = withInvestigation(history(Checkpoint, groups, Current));
+  const auto input = investigationHistory(Checkpoint, groups, Current);
   const auto request =
       ProviderCodec::request(turn.Request, instructions, input, {});
   auto measured = Usage;
@@ -612,9 +612,8 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   CompactOffset = CompactEnd = 0;
   RetainedGroups = {};
   RetainedExchangeStarts.clear();
-  RetainedCurrent = CompactOnly
-                        ? QJsonArray{}
-                        : QJsonArray{ProviderCodec::message("user", Prompt)};
+  RetainedCurrent =
+      CompactOnly ? QJsonArray{} : QJsonArray{currentUserMessage()};
   // A manual request or provider rejection may arrive long before our
   // estimated threshold. Aim to halve this history, not the entire window.
   const bool shrink = CompactOnly || RecoveringOverflow;
@@ -641,7 +640,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
                                 const QString &summary = {}) {
     return ContextUsage::estimate(ProviderCodec::request(
         turnProfile, requestInstructions(),
-        withInvestigation(history(summary, groups, current)), VisibleTools));
+        investigationHistory(summary, groups, current), VisibleTools));
   };
   // A cached system prompt alone says nothing about reuse of the transcript.
   // Only fork a live history when most of the last input was a cache hit.
@@ -660,7 +659,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   // No compaction runs between tool calls, including delegated subtasks.
   qsizetype currentFrom = Current.size(), groupsFrom = PastGroups.size();
   for (auto it = ExchangeStarts.crbegin(); it != ExchangeStarts.crend(); ++it) {
-    QJsonArray recent{ProviderCodec::message("user", Prompt)};
+    QJsonArray recent{currentUserMessage()};
     for (const auto &item : range(Current, *it, Current.size()))
       recent.append(item);
     if (retainedCost({}, recent) >
@@ -1073,7 +1072,7 @@ void HarnessLoop::compactNext() {
     const auto requestProfile = profileForTurn().Request;
     const auto nextRequest = [&](const QString &summary) {
       const auto candidate =
-          withInvestigation(history(summary, RetainedGroups, RetainedCurrent));
+          investigationHistory(summary, RetainedGroups, RetainedCurrent);
       return ProviderCodec::request(requestProfile, requestInstructions(),
                                     candidate, VisibleTools);
     };

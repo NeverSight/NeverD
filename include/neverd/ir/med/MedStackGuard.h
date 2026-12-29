@@ -5,14 +5,14 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Which values of a function belong to its stack protector.  A protected
-/// function copies the thread's stack guard into its frame at entry and
-/// compares the two before it returns, leaving for __stack_chk_fail where
-/// they differ.  GCC makes the comparison in the return register where that
-/// holds no result (`mov rax, [rbp-8]; sub rax, fs:0x28; jne`), and Clang
-/// loads the guard there to compare it.  Neither the guard nor anything the
-/// check computes from it is a value of the program: no function returns
-/// one.
+/// Which values of a function, and which words of its frame, belong to its
+/// stack protector.  A protected function copies the thread's stack guard
+/// into its frame at entry and compares the two before it returns, leaving
+/// for __stack_chk_fail where they differ.  GCC makes the comparison in the
+/// return register where that holds no result
+/// (`mov rax, [rbp-8]; sub rax, fs:0x28; jne`), and Clang loads the guard
+/// there to compare it.  Neither the guard nor anything the check computes
+/// from it is a value of the program: no function returns one.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -22,6 +22,12 @@
 #include "neverd/Common.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIR.h"
+
+#include "llvm/ADT/STLFunctionalExtras.h"
+
+#include <cstdint>
+#include <optional>
+#include <set>
 
 namespace neverd {
 
@@ -52,6 +58,16 @@ public:
 private:
   MedValueMap<char> Values;
 };
+
+/// The words of \p Func's frame that hold a copy of the guard, as the
+/// displacements \p PlaceOf gives the addresses they are read through: each
+/// one a branch compares before it leaves for the C library's report of a
+/// smashed stack.  Where no name tells that routine, a word is one that takes
+/// the thread's guard, on x86, and is compared with it again, if the function
+/// ever leaves.
+std::set<int64_t> stackGuardWords(
+    const MedFunc &Func, const BinaryImage &Image,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> PlaceOf);
 
 } // namespace neverd
 

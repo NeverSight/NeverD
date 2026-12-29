@@ -514,8 +514,8 @@
         <translation>Новый чат с сообщения…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Нажмите %1, чтобы спросить об этой функции. Кнопку и заголовок окна можно перетаскивать. В меню «Ещё» (⋯) можно открыть чат в отдельном окне или сбросить его положение.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Нажмите %1, чтобы спросить об этом коде. Кнопку и заголовок окна можно перетаскивать. В меню «Ещё» (⋯) можно открыть чат в отдельном окне или сбросить его положение.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -909,6 +909,10 @@
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Enter while a task is running</source>
+        <translation>Клавиша Enter во время задачи</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Отмена</translation>
     </message>
@@ -1201,6 +1205,106 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>Для этого источника не сохранён текст.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Компоненты</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Копировать предпросмотр</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Копировать выделенное</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Функции</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Совпадения в инструкциях</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Совпадения в исходном коде</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Строка ВМ %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Закрыть поиск</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Найти в предпросмотре</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>Добавить изображения…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Изображения (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Можно прикрепить до %1 изображений к сообщению.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Прикрепить снова</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Вписать</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Удалить изображение</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Недоступно</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Открыть изображение</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Выберите локальные файлы PNG, JPEG, WebP, GIF или BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Снимок экрана</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Не удалось прочитать изображение или оно слишком большое.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>Не удалось закодировать изображение.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Изображение не поддерживается, анимировано или слишком велико: %1</translation>
     </message>
 </context>
 </TS>

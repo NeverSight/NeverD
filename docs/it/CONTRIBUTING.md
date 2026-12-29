@@ -1,6 +1,6 @@
 **Lingue**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # Contribuire a NeverD
 
@@ -98,13 +98,17 @@ richiede i simboli.
 ### Allocatore del processo
 
 Le build Linux, macOS e Windows MSVC/clang-cl abilitano `NEVERD_ENABLE_MIMALLOC` per
-impostazione predefinita. Strumenti, worker di analisi e test creati dall’helper CMake comune
-usano il ramo predefinito del fork mimalloc NeverSight, seguendo il modello host di NeverC.
+impostazione predefinita. Tutte le applicazioni NeverD, compresi il worker compilato a parte, i
+server MCP, l’host dei plugin e i client desktop e da terminale, e i test creati dall’helper
+CMake comune usano il ramo predefinito del fork mimalloc NeverSight, seguendo il modello host
+di NeverC.
 Unix lo incorpora una volta per eseguibile. Windows usa una DLL mimalloc e la corrispondente
 `mimalloc-redirect*.dll` della stessa architettura per il CRT dinamico, inclusi libneverd e
 plugin nativi. Entrambe affiancano gli eseguibili e sono installate in `bin`: distribuirle
-insieme. Windows richiede `/MD` o `/MDd`; disabilitare mimalloc con CRT statico. L’SDK non
-impone un allocatore all’applicazione ospitante. Su Windows ARM64 usare build ARM64 native:
+insieme. Windows richiede `/MD` o `/MDd`; disabilitare mimalloc con CRT statico. Le librerie
+dinamiche e i plugin usano l’allocatore del processo host. Non incorporare un’altra sostituzione
+in un archivio dell’SDK, di un plugin o di un componente. Un’applicazione esterna a NeverD che
+incorpora l’SDK mantiene la propria politica di allocazione. Su Windows ARM64 usare build ARM64 native:
 una DLL x64 non può reindirizzare il CRT ARM64EC dell’emulazione x64. MinGW conserva
 l’allocatore di sistema. Vedere i [requisiti Windows upstream](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).
 

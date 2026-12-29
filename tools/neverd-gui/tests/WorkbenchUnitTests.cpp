@@ -1519,14 +1519,16 @@ private slots:
 #define NEVERD_PATCH_ITEM(Id, Key, Kind)                                       \
   reachable.insert(registry.action(ActionId::Id));
 #include "PatchMenu.def"
-    // The workbench opens bytecode directly. Manual recovery profiles
-    // belong only in the command palette (also exercised by BytecodeTests).
-    const QSet<QAction *> paletteOnly{
+    // The menu opens Object Inspector once. Standalone file and folder
+    // commands and manual recovery profiles remain in the palette only.
+    const QSet<QAction *> outsideMenus{
+        registry.action(ActionId::FileObjectInspector),
+        registry.action(ActionId::FileObjectInspectorDirectory),
         registry.action(ActionId::FileLuaRecovery),
         registry.action(ActionId::FileJVMRecovery),
         registry.action(ActionId::FilePythonRecovery)};
     for (auto *action : registry.allActions())
-      QVERIFY2(reachable.contains(action) != paletteOnly.contains(action),
+      QVERIFY2(reachable.contains(action) != outsideMenus.contains(action),
                qPrintable(action->objectName()));
   }
 

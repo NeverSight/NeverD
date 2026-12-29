@@ -98,6 +98,22 @@ private:
   std::map<ValueId, bool> Mapped[2];
 };
 
+/// Runs of a frame's bytes, each from its first to past its last, as
+/// displacements.
+using FrameByteRuns = std::vector<std::pair<int64_t, int64_t>>;
+
+/// What each filter and termination handler among \p Funcs reads of its
+/// parent's frame, by its entry, from the frame address it is given.  One that
+/// passes that address on or indexes the frame is not in it.
+std::map<va_t, FrameByteRuns> callbackFrameReads(std::vector<MedFunc> &Funcs,
+                                                 const BinaryImage &Image);
+
+/// The bytes of \p Func's frame its filters and handlers read, from the stack
+/// pointer at its entry, or no answer.
+std::optional<FrameByteRuns>
+frameReadsByCallbacks(const MedFunc &Func,
+                      const std::map<va_t, FrameByteRuns> &CallbackReads);
+
 /// Set SourceObserved on each load of \p Funcs that may fault (ProbingLoads)
 /// and whose value nothing reads, and on the store of a touch, which writes
 /// back to its place just what is there: it asks whether the page can be

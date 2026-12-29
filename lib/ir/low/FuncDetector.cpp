@@ -53,6 +53,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -159,6 +160,7 @@ bool hasBoundedSemanticTerminator(
   const Segment *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
+  const auto Ownership = func_detect_detail::codeIntervalAround(Img, Addr);
   const bool FixedAArch64Mode = Img.Arch == Arch::AArch64;
   if (FixedAArch64Mode && !Dec.selectMode(Img, Addr))
     return false;
@@ -186,7 +188,8 @@ bool hasBoundedSemanticTerminator(
       const DecodedInsn &DI = Unit.Head;
       if (Sz <= 0 || !DI.Raw)
         return false;
-      if (!Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
+      if (!Ownership.contains(Cur, Sz) &&
+          !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
         return false;
       if (!mips::codeModeRangeMatches(Img, Cur, Sz, Dec.currentMode()) ||
           (Img.Arch == Arch::ARM &&
@@ -226,6 +229,37 @@ bool hasBoundedSemanticTerminator(
   return Found;
 }
 
+/// Whether the x86 instruction that starts \p Code can be a direct jump taken
+/// on every path: its first byte past the prefixes is the opcode of `jmp rel`,
+/// of the far `jmp ptr16:32`, or the prefix `jmpabs` has.
+bool mayJumpDirectly(llvm::ArrayRef<uint8_t> Code, bool Is64Bit) {
+  for (const uint8_t Byte : Code.take_front(x86::kMaxInstructionLen))
+    switch (Byte) {
+    case 0x26:
+    case 0x2e:
+    case 0x36:
+    case 0x3e:
+    case 0x64:
+    case 0x65:
+    case 0x66:
+    case 0x67:
+    case 0xf0:
+    case 0xf2:
+    case 0xf3:
+      continue;
+    case 0xd5:
+    case 0xe9:
+    case 0xea:
+    case 0xeb:
+      return true;
+    default:
+      if (Is64Bit && (Byte & 0xf0) == 0x40)
+        continue;
+      return false;
+    }
+  return false;
+}
+
 /// The target of the direct unconditional jump that is the whole body of the
 /// x86 function at \p Entry, after an optional indirect-branch-tracking
 /// marker, or InvalidVA when its first transfer is anything else.
@@ -239,6 +273,8 @@ va_t forwardingJumpTarget(const BinaryImage &Img, Decoder &Dec, va_t Entry) {
   const uint8_t *Bytes = Seg->Data.data() + Off;
   const size_t Size = Seg->Data.size() - Off;
   const size_t Marker = x86BranchTargetMarkerLength(Bytes, Size);
+  if (!mayJumpDirectly({Bytes + Marker, Size - Marker}, Img.is64Bit()))
+    return InvalidVA;
   const va_t Jump = Entry + static_cast<va_t>(Marker);
   if (!Img.hasExecutableCodeOwnerAt(Jump) ||
       !Dec.selectMode(Img, Jump, Img.instructionModeAt(Jump)))
@@ -1478,9 +1514,7 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
   const auto *Seg = Img.getSegmentFor(Addr);
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Addr))
     return false;
-  const auto Ownership = FixedAArch64Mode
-                             ? func_detect_detail::codeIntervalAround(Img, Addr)
-                             : func_detect_detail::CodeInterval{};
+  const auto Ownership = func_detect_detail::codeIntervalAround(Img, Addr);
   // No AArch64 function begins with UDF: a word that reads as one is a zero
   // or small constant, or padding.
   if (FixedAArch64Mode) {
@@ -1874,6 +1908,9 @@ void FuncDetector::scanCallTargets(
   // order, the sweep of each continues from where the previous one left off,
   // and one piece's steps are taken as soon as that sweep reaches an address
   // the piece also reached: from there on, the two are the same sweep.
+  //
+  // A section is swept so even where it is one piece. The marks tell which of
+  // the ranges inside it, those of its functions first, the same sweep covers.
   struct PieceJob {
     size_t Range;
     va_t Start;
@@ -1890,6 +1927,10 @@ void FuncDetector::scanCallTargets(
     // One bit per byte, relative to this range. A byte that fails to
     // decode also starts a step. The end of the range is implicit.
     std::vector<uint64_t> Starts;
+
+    bool contains(const Segment *OtherSeg, va_t From, va_t To) const {
+      return Seg == OtherSeg && Start <= From && To <= End;
+    }
 
     bool startsAt(va_t Address) const {
       const size_t Offset = Address - Start;
@@ -1912,9 +1953,10 @@ void FuncDetector::scanCallTargets(
 
   const unsigned ThreadsN = workerThreadCount();
   constexpr size_t MinChunk = limits::kMinFuncScanChunk;
-  size_t BytesUntilParallel = MinChunk;
 
-  auto AddRange = [&](const Segment *Seg, va_t Start, uint64_t RequestedLen) {
+  // Holds says that other ranges, which come after it, lie inside this one.
+  auto AddRange = [&](const Segment *Seg, va_t Start, uint64_t RequestedLen,
+                      bool Holds = false) {
     if (!Seg || !Seg->isExecutable() || Seg->Data.empty() || Start < Seg->VA)
       return;
     const uint64_t StartOff = Start - Seg->VA;
@@ -1924,15 +1966,18 @@ void FuncDetector::scanCallTargets(
         RequestedLen, Seg->Data.size() - static_cast<size_t>(StartOff)));
     if (ScanLen == 0)
       return;
-    BytesUntilParallel -= std::min(BytesUntilParallel, ScanLen);
     if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
       // A long range is swept in pieces on the worker threads and the pieces
       // joined afterwards exactly as one sweep would have gone; see below.
-      const size_t Pieces =
-          std::min<size_t>(ThreadsN * limits::kFuncScanPiecesPerWorker,
-                           ScanLen / limits::kMinFuncScanPiece);
-      if (Pieces < 2) {
-        Chunks.push_back({Seg, Start, Start + ScanLen});
+      const va_t End = Start + ScanLen;
+      const size_t Pieces = std::max<size_t>(
+          1, std::min<size_t>(ThreadsN * limits::kFuncScanPiecesPerWorker,
+                              ScanLen / limits::kMinFuncScanPiece));
+      const auto Within = [&](const SplitRange &R) {
+        return R.contains(Seg, Start, End);
+      };
+      if (!Holds && (Pieces < 2 || llvm::any_of(SplitRanges, Within))) {
+        Chunks.push_back({Seg, Start, End});
         return;
       }
       const size_t Index = SplitRanges.size();
@@ -1977,7 +2022,21 @@ void FuncDetector::scanCallTargets(
   // fallback, independently for each segment.
   for (const Section &Sec : Img.Sections)
     if (Sec.Size != 0 && Sec.isReadable() && Img.isCodeAddress(Sec.VA))
-      AddRange(Img.getSegmentFor(Sec.VA), Sec.VA, Sec.Size);
+      AddRange(Img.getSegmentFor(Sec.VA), Sec.VA, Sec.Size, /*Holds=*/true);
+  // A sectionless mapping can start with what is no code, as an executable
+  // ELF's one PT_LOAD maps its headers: a sweep through them may come out of
+  // step and decode across the first instructions.  The entry point is an
+  // instruction, so the sweep starts again there.
+  for (const Segment &Seg : Img.Segments)
+    if (!Img.segmentHasReadableSectionMetadata(Seg)) {
+      const va_t End = Seg.VA + Seg.Data.size();
+      const va_t Entry = normalizeCodeAddress(Img.Entry, Img.Arch, Img.Mode);
+      if (Img.Entry != 0 && Entry > Seg.VA && Entry < End) {
+        AddRange(&Seg, Seg.VA, Entry - Seg.VA, /*Holds=*/true);
+        AddRange(&Seg, Entry, End - Entry, /*Holds=*/true);
+      } else
+        AddRange(&Seg, Seg.VA, Seg.Data.size(), /*Holds=*/true);
+    }
   for (const auto &[Start, End] : Img.KnownCodeRanges)
     if (End > Start)
       AddRange(Img.getSegmentFor(Start), Start, End - Start);
@@ -1989,20 +2048,6 @@ void FuncDetector::scanCallTargets(
   for (const auto &[Start, End] : Img.ImportStubRanges)
     if (End > Start)
       AddRange(Img.getSegmentFor(Start), Start, End - Start);
-  // A sectionless mapping can start with what is no code, as an executable
-  // ELF's one PT_LOAD maps its headers: a sweep through them may come out of
-  // step and decode across the first instructions.  The entry point is an
-  // instruction, so the sweep starts again there.
-  for (const Segment &Seg : Img.Segments)
-    if (!Img.segmentHasReadableSectionMetadata(Seg)) {
-      const va_t End = Seg.VA + Seg.Data.size();
-      const va_t Entry = normalizeCodeAddress(Img.Entry, Img.Arch, Img.Mode);
-      if (Img.Entry != 0 && Entry > Seg.VA && Entry < End) {
-        AddRange(&Seg, Seg.VA, Entry - Seg.VA);
-        AddRange(&Seg, Entry, End - Entry);
-      } else
-        AddRange(&Seg, Seg.VA, Seg.Data.size());
-    }
 
   // Sections, unwind records and sized symbols often cover the same words.
   // Each AArch64 word yields the same evidence wherever the scan starts.
@@ -2050,31 +2095,39 @@ void FuncDetector::scanCallTargets(
     return;
   }
 
-  // A range inside a split one -- a sized function symbol inside `.text`,
-  // say -- is swept again only where its own sweep can differ: from its
-  // start when the long sweep does not pass through it, and otherwise only
-  // across the instruction the long sweep decodes over its end.  Everything
-  // before that the long sweep has already done, and found.
+  // A range inside a marked one -- a function of `.text`, say -- is swept
+  // again only where its own sweep can differ: from its start when the long
+  // sweep does not pass through it, and otherwise only across the instruction
+  // the long sweep decodes over its end.  Everything before that the long
+  // sweep has already done, and found.
   struct Deferred {
     size_t Range;
     ScanChunk Chunk;
   };
   std::vector<Deferred> DeferredChunks;
-  if (!SplitRanges.empty()) {
+  if (!SplitRanges.empty() && !Chunks.empty()) {
+    // Marked ranges hardly ever overlap, so that only the last one to start
+    // at or before a chunk is asked. One that another holds is swept whole.
+    std::vector<size_t> ByStart(SplitRanges.size());
+    std::iota(ByStart.begin(), ByStart.end(), size_t{0});
+    llvm::stable_sort(ByStart, [&](size_t A, size_t B) {
+      return SplitRanges[A].Start < SplitRanges[B].Start;
+    });
     std::vector<ScanChunk> Kept;
-    Kept.reserve(Chunks.size());
     for (const ScanChunk &Chunk : Chunks) {
       func_detect_detail::checkCancellation(Cancellation);
-      const auto Range = std::find_if(
-          SplitRanges.begin(), SplitRanges.end(), [&](const SplitRange &R) {
-            return R.Seg == Chunk.Seg && R.Start <= Chunk.Start &&
-                   Chunk.End <= R.End;
-          });
-      if (Range == SplitRanges.end())
+      const auto After = std::upper_bound(
+          ByStart.begin(), ByStart.end(), Chunk.Start,
+          [&](va_t Start, size_t R) { return Start < SplitRanges[R].Start; });
+      if (After == ByStart.begin()) {
         Kept.push_back(Chunk);
+        continue;
+      }
+      const size_t Before = *std::prev(After);
+      if (SplitRanges[Before].contains(Chunk.Seg, Chunk.Start, Chunk.End))
+        DeferredChunks.push_back({Before, Chunk});
       else
-        DeferredChunks.push_back(
-            {static_cast<size_t>(Range - SplitRanges.begin()), Chunk});
+        Kept.push_back(Chunk);
     }
     Chunks = std::move(Kept);
   }
@@ -2089,14 +2142,7 @@ void FuncDetector::scanCallTargets(
   };
   std::vector<PieceScan> PieceSteps(PieceJobs.size());
 
-  auto Worker = [&]() {
-    Decoder LocalDec;
-    if (!LocalDec.init(Img))
-      return;
-    if (SweepWithoutDetail) {
-      LocalDec.setDetail(false);
-      LocalDec.setText(false);
-    }
+  const auto Sweep = [&](Decoder &LocalDec) {
     func_detect_detail::AArch64EntryScan LocalA64;
     std::set<va_t> LocalEntries;
     std::vector<std::pair<va_t, va_t>> LocalCodeAddresses;
@@ -2150,20 +2196,52 @@ void FuncDetector::scanCallTargets(
                          LocalCodeAddresses.end());
   };
 
-  // Short symbol and section ranges do not need a new thread. Use the same
-  // private decoder so their targets do not depend on the caller's settings.
-  if (PieceJobs.empty() && BytesUntilParallel != 0) {
-    Worker();
+  // The targets do not depend on the settings the caller's decoder has.
+  const auto Worker = [&] {
+    Decoder LocalDec;
+    if (!LocalDec.init(Img))
+      return;
+    if (SweepWithoutDetail) {
+      LocalDec.setDetail(false);
+      LocalDec.setText(false);
+    }
+    Sweep(LocalDec);
+  };
+
+  // Short ranges do not need a new thread, nor, where the caller's decoder has
+  // been set as a worker's is, a second decoder: the tables of its handle take
+  // longer to fill than so little code to read. This thread takes its share of
+  // longer ones, and no more join it than have a piece's worth to do.
+  const auto SweepHere = [&] {
+    if (SweepWithoutDetail)
+      Sweep(Dec);
+    else
+      Worker();
+  };
+  size_t Bytes = 0;
+  for (const PieceJob &Piece : PieceJobs)
+    Bytes += Piece.End - Piece.Start;
+  for (const ScanChunk &Chunk : Chunks)
+    Bytes += Chunk.End - Chunk.Start;
+  const size_t Workers =
+      PieceJobs.size() == SplitRanges.size() && Bytes < MinChunk
+          ? 1
+          : std::min({size_t{ThreadsN}, PieceJobs.size() + Chunks.size(),
+                      Bytes / limits::kMinFuncScanPiece});
+  if (Workers < 2) {
+    SweepHere();
   } else {
+    const auto Uncancelled = [](const auto &Body) {
+      try {
+        Body();
+      } catch (const func_detect_detail::DiscoveryCancelled &) {
+      }
+    };
     std::vector<std::thread> Ts;
-    Ts.reserve(ThreadsN);
-    for (unsigned T = 0; T < ThreadsN; ++T)
-      Ts.emplace_back([&] {
-        try {
-          Worker();
-        } catch (const func_detect_detail::DiscoveryCancelled &) {
-        }
-      });
+    Ts.reserve(Workers - 1);
+    for (size_t T = 1; T < Workers; ++T)
+      Ts.emplace_back([&] { Uncancelled(Worker); });
+    Uncancelled(SweepHere);
     for (auto &T : Ts)
       T.join();
   }
@@ -2174,8 +2252,7 @@ void FuncDetector::scanCallTargets(
   for (SplitRange &Range : SplitRanges) {
     func_detect_detail::checkCancellation(Cancellation);
     va_t Pos = Range.Start;
-    func_detect_detail::X86CallScan Repair(Img, Dec, *Range.Seg, Pos,
-                                           Range.End);
+    std::optional<func_detect_detail::X86CallScan> Repair;
     for (size_t Piece = Range.FirstPiece;
          Piece < Range.FirstPiece + Range.Pieces; ++Piece) {
       func_detect_detail::checkCancellation(Cancellation);
@@ -2186,7 +2263,9 @@ void FuncDetector::scanCallTargets(
       Range.clearStarts(Job.Start, std::min(Pos, Job.End));
       while (Pos < Job.End && !Range.startsAt(Pos)) {
         func_detect_detail::checkCancellation(Cancellation);
-        const auto Step = Repair.step(Pos);
+        if (!Repair)
+          Repair.emplace(Img, Dec, *Range.Seg, Pos, Range.End);
+        const auto Step = Repair->step(Pos);
         if (!Step) {
           Pos = Range.End;
           break;

@@ -13,6 +13,7 @@
 #include "app/HarnessController.h"
 #include "app/HarnessWorkbenchController.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QList>
 #include <QUuid>
@@ -47,13 +48,23 @@ private:
   bool changeQueue(const QJsonArray &args);
   bool submit(const QString &text, const QJsonObject &context,
               const QString &mode,
-              const QJsonValue &effort = QJsonValue::Undefined);
+              const QJsonValue &effort = QJsonValue::Undefined,
+              const QJsonArray &uploads = {});
   void publishState();
 
   HarnessController Controller;
   std::function<void(const QJsonObject &)> Publish;
   QJsonObject Binding, PublishedState;
   QJsonArray Published;
+  QString ImageDirectory;
+  QHash<QString, QPair<qsizetype, QJsonObject>> ImageKeys;
+  // Only one consecutive batch is staged. Never write partial uploads to a
+  // draft or accept a reference to an arbitrary file from the plugin.
+  struct ImageBatch {
+    QString Id, Session;
+    QJsonArray Uploads;
+  };
+  ImageBatch Batch;
   // Private IDs are resolved here, never sent to the plugin.
   // Parallel to Published: a changed suffix invalidates just its edit keys.
   QList<QUuid> EditKeys;

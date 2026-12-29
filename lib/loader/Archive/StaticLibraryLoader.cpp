@@ -137,13 +137,16 @@ StaticLibraryLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   Object->restrictFunctions(RestrictFunctionEntries);
   Object->setARMFunctionModes(ARMFunctionModes);
   Object->setReadsStaticSymbols(ReadsStaticSymbols);
+  // The library's digest takes the place of the member's.
+  Object->setDigestsInput(false);
   auto Image = Object->loadBufferWithProgress(Bytes, Progress);
   if (!Image)
     return Image.takeError();
   // The input is the library, whose bytes the image's digest names; its
   // member says which of the library's objects the image is.
-  Image->InputFileSHA256 =
-      sha256(llvm::arrayRefFromStringRef(Buffer.getBuffer()), Progress);
+  if (DigestsInput)
+    Image->InputFileSHA256 =
+        sha256(llvm::arrayRefFromStringRef(Buffer.getBuffer()), Progress);
   Image->ArchiveMember = M.Key;
   Image->ArchiveMemberOffset = M.DataOffset;
   return Image;

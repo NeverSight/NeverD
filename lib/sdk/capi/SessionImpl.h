@@ -20,6 +20,7 @@
 #include "../../pipeline/PipelineSourceStackAccesses.h"
 #include "../plugin/PluginManager.h"
 #include "FunctionAuditReason.h"
+#include "ImageFunctions.h"
 #include "ImageStrings.h"
 #include "InstructionFlow.h"
 #include "LoadOptions.h"
@@ -649,6 +650,11 @@ struct Session {
   HighCEmitter CEmitter;
   const Symbol *CEmitterSymbols = nullptr;
   size_t CEmitterSymbolCount = 0;
+  /// The image's linked data objects (linkedObjects()), with the symbol
+  /// table they were read from; clearPipeline() drops them.
+  std::optional<std::map<va_t, LinkedDataObject>> LinkedObjects;
+  const Symbol *LinkedObjectSymbols = nullptr;
+  size_t LinkedObjectSymbolCount = 0;
 
   PatchResult LastPatch;
   std::string LastSourcePatchReport;
@@ -969,54 +975,30 @@ struct Session {
       return;
     const auto Symbols = Img.getFunctionSymbols();
     Functions.reserve(Symbols.size());
-    // Loader boundary guesses are provisional, as the image keeps them
-    // (BinaryImage::boundaryGuessFunctionStarts). A completed detector run can
-    // refute one, but cannot withdraw a stated symbol, a guess that debug
-    // information names, or a user's identity. Keep this gate in rebuilding
-    // the list so lazy analysis cannot resurrect a rejected guess after
-    // discovery has reconciled the catalog.
+    // Keep this gate in rebuilding the list so lazy analysis cannot resurrect
+    // a rejected guess after discovery has reconciled the catalog. A user's
+    // identity keeps a guess that the detector refutes.
     std::set<va_t> Refuted;
-    if (DiscoveredFunctions) {
-      Refuted = Img.boundaryGuessFunctionStarts();
-      for (const auto &[Entry, Name] : *DiscoveredFunctions)
-        Refuted.erase(Entry);
-    }
-    // The export each address names first, as findExportAt finds it, for
-    // every symbol at once: an image can hold thousands of both.
-    std::unordered_map<va_t, const Export *> ExportAt;
-    ExportAt.reserve(Img.Exports.size());
-    for (const Export &Exp : Img.Exports)
-      ExportAt.try_emplace(Exp.Addr, &Exp);
+    if (DiscoveredFunctions)
+      Refuted = refutedBoundaryGuesses(Img, *DiscoveredFunctions);
+    const FunctionSymbolNames NameOf(Img);
     for (const Symbol *Symbol : Symbols) {
       if (Refuted.count(Symbol->Addr) && !Renames.count(Symbol->Addr) &&
           !FunctionEdits.count(Symbol->Addr))
         continue;
-      // A name that states nothing gives way to the export there, as the
-      // analysis names the function (getFunctionNameAt): a PE names its
-      // functions by exports, and one entry several times where its linker
-      // folded identical functions (ObDereferenceObject, ObfDereferenceObject).
-      // A name functions at lower addresses take is numbered, as the analysis
-      // numbers it (`helper_0`).
-      std::string Linkage = Img.functionListName(Symbol->Addr, Symbol->Name);
-      NameOrigin LinkageOrigin = Symbol->Origin;
-      if (LinkageOrigin < NameOrigin::Stated)
-        if (const auto Found = ExportAt.find(Symbol->Addr);
-            Found != ExportAt.end() && !Found->second->Name.empty()) {
-          Linkage = Found->second->Name;
-          LinkageOrigin = NameOrigin::Stated;
-        }
+      ListedFunctionName Linkage = NameOf(*Symbol);
       if (isDeletedFunction(Symbol->Addr)) {
         // refreshFunctionNames records the originals for listed functions.
         // A deleted function still keeps its original name for edit queries.
-        OriginalNames[Symbol->Addr] = std::move(Linkage);
+        OriginalNames[Symbol->Addr] = std::move(Linkage.Name);
         continue;
       }
       const auto Rename = Renames.find(Symbol->Addr);
       const bool Renamed = Rename != Renames.end();
       Functions.push_back({Symbol->Addr, Symbol->Size,
-                           Renamed ? Rename->second : Linkage,
-                           Renamed ? NameOrigin::User : LinkageOrigin,
-                           std::move(Linkage), LinkageOrigin});
+                           Renamed ? Rename->second : Linkage.Name,
+                           Renamed ? NameOrigin::User : Linkage.Origin,
+                           std::move(Linkage.Name), Linkage.Origin});
     }
     appendDiscoveredFunctions();
     appendCreatedFunctions();
@@ -1085,17 +1067,14 @@ struct Session {
   bool appendDiscoveredFunctions() {
     if (!DiscoveredFunctions)
       return false;
-    // The detector and getFunctionSymbols both return address order, so
-    // collect only the new names in a single walk of the two inventories.
-    auto Listed = Functions.begin();
     std::map<va_t, llvm::StringRef> NewNames;
-    for (const auto &[Entry, Name] : *DiscoveredFunctions) {
-      while (Listed != Functions.end() && Listed->Entry < Entry)
-        ++Listed;
-      if ((Listed == Functions.end() || Listed->Entry != Entry) &&
-          !isDeletedFunction(Entry))
-        NewNames.try_emplace(Entry, Name);
-    }
+    forEachUnlistedFunction(
+        Functions, *DiscoveredFunctions,
+        [](const FuncInfo &Function) { return Function.Entry; },
+        [&](const std::pair<va_t, std::string> &Function) {
+          if (!isDeletedFunction(Function.first))
+            NewNames.try_emplace(Function.first, Function.second);
+        });
     if (NewNames.empty())
       return false;
     const auto Origins = recoveredFunctionNameOrigins(Img, NewNames);
@@ -1223,6 +1202,7 @@ struct Session {
     RecoveredSizes.clear();
     CEmitterSymbols = nullptr;
     CEmitterSymbolCount = 0;
+    LinkedObjects.reset();
   }
 
   /// The emitter of this session's C.  It reads the image's function names
@@ -1236,6 +1216,19 @@ struct Session {
       CEmitterSymbolCount = Img.Symbols.size();
     }
     return CEmitter;
+  }
+
+  /// The objects one function's C names by their symbols
+  /// (collectLinkedDataObjects), kept from one view to the next as the
+  /// emitter keeps the function names.
+  const std::map<va_t, LinkedDataObject> &linkedObjects() {
+    if (!LinkedObjects || LinkedObjectSymbols != Img.Symbols.data() ||
+        LinkedObjectSymbolCount != Img.Symbols.size()) {
+      LinkedObjects.emplace(collectLinkedDataObjects(Img));
+      LinkedObjectSymbols = Img.Symbols.data();
+      LinkedObjectSymbolCount = Img.Symbols.size();
+    }
+    return *LinkedObjects;
   }
 
   /// Only navigation may keep immutable image facts. Edits, reloads and
@@ -1429,7 +1422,7 @@ struct Session {
       Recovery.CalleeSignatureMemo = PipeResult.CalleeSignatureMemo;
       recoverModuleCallAbi(Img, Recovery, FuncNames,
                            /*SourceDeclarations=*/true,
-                           /*SourceParameterReads=*/true);
+                           /*SourceParameterReads=*/true, decompileDebug());
       // Recovery rebuilds CallInfos. Reapply the same source observation
       // proof as module emission before caching these single-function views.
       prepareRecoveredSourceStackAccesses(Img, Recovery, PipeResult.LowFuncs);

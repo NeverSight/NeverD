@@ -82,6 +82,8 @@ class NoReturnCalleeProver;
 /// read, so a restricted run takes it as read where those summaries read the
 /// same under the keys the conversion read them under.
 struct OmittedCalleeMemo {
+  explicit OmittedCalleeMemo(size_t Limit = SIZE_MAX) : Limit(Limit) {}
+
   /// The call summaries of a run under one key.
   struct SummaryRead {
     va_t Key = 0;
@@ -329,7 +331,8 @@ struct OmittedCalleeMemo {
   /// read-ahead fills three quarters of it, the more the larger it is: a
   /// share of the host's physical memory, between
   /// kPipelineCallAbiDetailMaxBytes and kPipelineCallAbiDetailMaxBytesCeiling.
-  static size_t maxBytes();
+  /// A session can opt into a smaller cache without changing other sessions.
+  size_t maxBytes() const;
   /// Read of \p Img with \p Result's function-pointer variables; starts
   /// again when this was read of another image or with other variables.
   void adopt(const BinaryImage &Img, const PipelineResult &Result);
@@ -441,6 +444,7 @@ private:
   std::optional<std::vector<va_t>> CodePointerTargets;
   // 注：NoReturnTargets 成员已在上方声明；此处仅保留 fork 的 prover 成员。
   std::shared_ptr<const NoReturnCalleeProver> NoReturnCallees;
+  size_t Limit;
   size_t Bytes = 0;
   uint64_t Clock = 0;
 };
@@ -475,11 +479,14 @@ void refineSourcePointerParameters(const BinaryImage &Image,
 /// width, its hidden indirect-result pointer, and whether it is variadic or
 /// consumes a va_list.  A forwarder's signature grows from its callee's to a
 /// fixed point first, so the order of the functions does not matter.  Reads
-/// the types the functions have already been given (inferMedTypes).
+/// the types the functions have already been given (inferMedTypes).  Where
+/// \p SourceParameterReads holds, a callee known to return one of its
+/// arguments, as \p Dbg may state, gives its callers that argument's value.
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations = false,
-                          bool SourceParameterReads = false);
+                          bool SourceParameterReads = false,
+                          const DebugContext *Dbg = nullptr);
 
 /// The bodies of the callees a run of some functions leaves out, read for
 /// their signatures as recoverModuleCallAbi reads them

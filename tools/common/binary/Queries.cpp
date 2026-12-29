@@ -70,6 +70,27 @@ Json navigationAddress(Backend &Session, const std::string &Operation,
   return {};
 }
 
+// A complete first page already contains the page starting at the definition.
+// Use the worker's line offsets (after LF, not a character count). Only the
+// local tool's text and header are consumed; resources keep the full page.
+bool takeDefinition(Json &Page, const Json &Lines) {
+  if (member(Page, "offset") != 0 || member(Page, "complete") != true ||
+      !Lines.is_number_integer() || Lines <= 0 ||
+      !member(Page, "text").is_string())
+    return false;
+  auto &Text = Page.at("text").get_ref<std::string &>();
+  std::size_t Start = 0;
+  for (auto Left = Lines.get<std::size_t>(); Left; --Left) {
+    const auto Newline = Text.find('\n', Start);
+    if (Newline == std::string::npos)
+      return false;
+    Start = Newline + 1;
+  }
+  Text.erase(0, Start);
+  Page["offset"] = Lines;
+  return true;
+}
+
 std::string encode(const Json &Value) {
   return Value.dump(-1, ' ', false, Json::error_handler_t::replace);
 }
@@ -401,7 +422,9 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
     else if (Operation == "local_type" && Arguments.contains("address"))
       Response = recordAt(Arguments, Revision);
     else
-      Response = Session.query(Operation, Arguments, Revision);
+      Response = Operation == "decompile"
+                     ? Session.decompileText(Arguments, Revision)
+                     : Session.query(Operation, Arguments, Revision);
     if (!succeeded(Response))
       arm_modes::rewordUnknownMode(
           Response,
@@ -441,13 +464,16 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
         !truthy(member(Arguments, "offset"))) {
       // A source page starts at the definition: the lines before it make
       // the file compile and are read on request.
-      Json Definition = Arguments;
-      Definition["offset"] = Lines;
-      const auto &Taken = member(Response, "revision");
-      Response = Session.query(Operation, Definition,
-                               Taken.is_string()
-                                   ? std::optional(Taken.get<std::string>())
-                                   : std::nullopt);
+      if (Session.attached() || !succeeded(Response) ||
+          !takeDefinition(Response.at("payload"), Lines)) {
+        Json Definition = Arguments;
+        Definition["offset"] = Lines;
+        const auto &Taken = member(Response, "revision");
+        Response = Session.decompileText(
+            Definition, Taken.is_string()
+                            ? std::optional(Taken.get<std::string>())
+                            : std::nullopt);
+      }
       if (member(Response, "payload").is_object())
         Response["payload"]["prelude_lines"] = Lines;
     }
@@ -553,9 +579,15 @@ Json Queries::overview(const Json &Arguments,
   }
   Json Sections = Session.query(
       "binary_layout", {{"view", "sections"}, {"limit", Limit}}, Revision);
-  Json Functions = Session.query(
-      "functions", {{"sort", "size"}, {"descending", true}, {"limit", Limit}},
-      Revision);
+  Json Functions = Session.sampleFunctions(
+      {{"sort", "size"}, {"descending", true}, {"limit", Limit}}, Revision);
+  // A peer can discover functions or the shared host can retire between
+  // reads without editing the project revision. Use one inventory snapshot.
+  const auto &Sample = member(Functions, "payload");
+  if (succeeded(Functions) && Sample.contains("function_inventory")) {
+    Metadata["function_inventory"] = Sample.at("function_inventory");
+    Metadata["function_count"] = Sample.at("total");
+  }
   Json Imports = Session.query("imports", {{"limit", Limit}}, Revision);
   Response["payload"] = {
       {"metadata",
@@ -629,7 +661,7 @@ std::optional<std::string> Queries::wholeFunction(const Json &Arguments,
   std::string Whole;
   try {
     for (unsigned Page = 0; Page < MaxDecompilationPages; ++Page) {
-      const auto Reply = Session.query("decompile", Request, Revision);
+      const auto Reply = Session.decompileText(Request, Revision);
       const auto &Part = member(Reply, "payload");
       const auto &Lines = member(Part, "text");
       if (!succeeded(Reply) || !Lines.is_string() ||

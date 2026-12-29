@@ -47,8 +47,12 @@ ThemedMenu {
         text: qsTr("Paste")
         keyHint: menu.modifier + "V"
         visible: menu.writable
-        enabled: menu.editor.canPaste
-        onTriggered: menu.editor.paste()
+        enabled: menu.editor.canPaste || (menu.visible && typeof menu.editor.pasteImage === "function"
+                                         && typeof imageInput !== "undefined" && imageInput.canPaste())
+        onTriggered: {
+            if (typeof menu.editor.pasteImage !== "function" || !menu.editor.pasteImage())
+                menu.editor.paste()
+        }
     }
     ThemedSeparator {}
     ThemedMenuItem {

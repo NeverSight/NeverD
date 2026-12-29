@@ -1,0 +1,44 @@
+//===- MedFrameRegions.h - Frame bytes that hold objects --------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// A machine frame holds more than the function's objects: the arguments a
+/// call passes on the stack and the home slots it leaves its callee, the
+/// registers the function saves, and the return address.  C allocates its own
+/// of each, so storage that spans the original's as well doubles them.  Both C
+/// views lay their frame storage out by the regions found here.
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_IR_MED_MEDFRAMEREGIONS_H
+#define NEVERD_IR_MED_MEDFRAMEREGIONS_H
+
+#include "neverd/Common.h"
+#include "neverd/ir/FrameRegion.h"
+#include "neverd/ir/med/MedProbingLoads.h"
+
+#include "llvm/ADT/ArrayRef.h"
+
+#include <map>
+
+namespace neverd {
+
+struct BinaryImage;
+struct LowBlock;
+struct MedFunc;
+
+/// Leaves out the stores that put an argument on the stack for a call that
+/// passes it, where nothing else reads the word (MedOp::PrologueSave), and
+/// finds the regions of \p Func's frame. \p Original is its code as lifted, if
+/// known: an optimized body no longer shows all its prologue does.
+/// \p CallbackReads tells what the image's filters and handlers read of their
+/// parents' (callbackFrameReads).
+FrameRegions
+settleFrameRegions(MedFunc &Func, llvm::ArrayRef<LowBlock> Original,
+                   const BinaryImage &Image,
+                   const std::map<va_t, FrameByteRuns> &CallbackReads);
+
+} // namespace neverd
+
+#endif // NEVERD_IR_MED_MEDFRAMEREGIONS_H

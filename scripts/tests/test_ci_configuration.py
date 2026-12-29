@@ -627,6 +627,18 @@ find() { return 0; }
         self.assertIn("-s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py", gui)
         self.assertNotIn("test_startup_bench", WORKFLOW.read_text(encoding="utf-8"))
 
+    def test_fixture_workbench_uses_llvm_from_the_pinned_source(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        # The fixture supplies the engine's C ABI, not the updater's LLVM libraries.
+        step = self.workflow_step_containing(gui, "Build workbench with fixture SDK")
+        checkout = gui.split("\n  desktop:\n", 1)[1].split(step, 1)[0]
+        self.assertRegex(checkout, r"git submodule update --init [^\n]*third_party/llvm-project\b")
+        bootstrap, configure = step.split("cmake -S tools/neverd-gui -B build-gui ", 1)
+        self.assertIn("cmake -S third_party/llvm-project/llvm -B build-gui-llvm ", bootstrap)
+        self.assertRegex(bootstrap, r"scripts/build\.py build-gui-llvm .*--target LLVMSupport LLVMTargetParser\b")
+        self.assertIn('-DLLVM_DIR="$GITHUB_WORKSPACE/build-gui-llvm/lib/cmake/llvm"', configure)
+        self.assertIn("-DNEVERD_ENGINE_LIBRARY=", configure)
+
     def test_native_desktop_input_precedes_offscreen_contracts(self):
         # A macOS permission sheet from a Python test can intercept real
         # pointer events even when the next process owns the active window.
@@ -827,7 +839,9 @@ find() { return 0; }
             self.assertIn("runner: " + runner, source)
         for needle in ("fail-fast: false", "persist-credentials: false",
                        "contents: read", "scripts/build.py", "--no-tests=error",
-                       "ChatAutomatic", "ChatMemory", "ChatEffort",
+                       "ChatAutomatic", "ChatMemory", "ChatEffort", "ChatEffort.preflight",
+                       "ChatEffort.evidence", "ChatEffort.judge", 'check_cases(4, "ChatEffort",',
+                       "ChatBudgetTests", "ChatRelease", "ChatResumeTests", "ChatLongPanelTests",
                        "ChatCompactionQuality", "ChatQuality",
                        "ChatDiagnostics", "ChatSideDiagnostics",
                        "ChatArena", "ChatStudies", "--output-junit",

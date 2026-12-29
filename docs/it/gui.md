@@ -51,6 +51,10 @@ Per i file Web locali UTF-8 (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.j
 
 Se la sintassi di un file `.js` non è valida per uno script classico, il lettore prova la sintassi dei moduli ES. A destra appare la prima sezione disponibile con i numeri di riga originali. Seleziona il nome del file per leggerlo per intero.
 
+Premi `G` in uno dei due riquadri e inserisci un numero del margine. Per il sorgente indica la riga visualizzata, che per una sezione Web è quella del file originale. Per le istruzioni della VM inserisci il PC decimale esatto di un’istruzione della funzione corrente. Filtra le funzioni con `Ctrl+P`, scorri i risultati con le frecce e premi Invio per aprire la selezione. Con `Ctrl+F` puoi filtrare i nomi nell’elenco delle funzioni o cercare testo nel riquadro del codice attivo. Indietro e Avanti ripristinano entrambi i cursori anche passando da una voce all’altra nello stesso JAR o pacchetto Python. Se non è possibile verificare la voce di destinazione, la vista e la cronologia restano invariate.
+
+Aprendo un riferimento al codice, solo la scheda o il riquadro mobile di destinazione passa in primo piano. Se sono disponibili solo i sorgenti o solo le istruzioni, la chat dell’area di lavoro usa la posizione nel riquadro che contiene il codice.
+
 In **Avvio rapido**, l’icona indica il formato del file. Tranne che per i progetti, il formato viene riconosciuto dall’intestazione. Se è sconosciuto, compare `BIN`. Nel menu **File** e nella finestra di selezione dei file, le icone si basano solo sull’estensione.
 
 Fare clic con il pulsante destro su un file recente e scegliere **Cancella cronologia**. Dopo la conferma vengono rimossi solo i percorsi e le date di apertura, non i file.
@@ -88,11 +92,17 @@ Le attività dei plugin si aprono in una scheda dello stesso gruppo. I risultati
 
 ## Viste
 
-Apri l’[ispettore oggetti](object-inspector.md) da **File → Ispeziona file oggetto…** o **Visualizza → Apri sottoviste**. Gli intervalli di file, membri e indirizzi virtuali sono disponibili prima dell’analisi. Il menu del piano di modifica consente di vedere l’anteprima ed esportare una copia.
+L’[Ispettore oggetti](object-inspector.md) mostra il programma principale o lo script aperto nell’ambiente di lavoro. Al ripristino della disposizione compare il file corrente. La vista si aggiorna quando cambi file e si svuota alla chiusura del progetto. Gli intervalli di file, membri e indirizzi virtuali sono disponibili prima dell’analisi.
+
+Se non ci sono progetti aperti, trascina sulla scheda un singolo file oggetto o una cartella. Puoi anche scegliere **Ispeziona file oggetto…** o **Ispeziona cartella di artefatti…** dalla palette dei comandi. La scheda non contiene pulsanti per scegliere file o cartelle.
+
+Fai clic con il pulsante destro sulla riga da modificare e scegli **Modifica valore**. Puoi anche fare doppio clic sulla riga o selezionarla e premere F2 o Invio. Premi Invio per confermare o Esc per annullare. **Salva con nome…** salva una copia verificata in un nuovo file senza modificare l’originale.
 
 **Disassemblato** è l’intera immagine come un unico listato ordinato per indirizzo nel formato classico: intestazioni dei segmenti, intestazioni delle funzioni con i loro attributi e le variabili dello stack, `proc`/`endp`, etichette `loc_`, elementi di dati, allineamento e commenti dei riferimenti incrociati, e la grafia classica delle istruzioni (`retn`, `[rbp+var_30]`). La barra delle frecce disegna i salti, un clic su un identificatore evidenzia ogni occorrenza e **Cerca → Blocca evidenziazione** mantiene evidenziate fino a otto parole, ciascuna con il proprio colore. Premere **Shift+V** su un’istruzione per aprire l’ispettore di istruzioni: spiega cosa fa l’istruzione e, per un’istruzione nativa, mostra i suoi byte, le sue operazioni LowIR ordinate e le operazioni MedIR che ne derivano (vedere la [guida alla navigazione per istruzioni](../gui-instruction-navigation.md#inspect-one-instruction)). La **vista a grafo** (Space) dispone la funzione corrente a livelli, con archi condizionali verdi e rossi e una panoramica del grafo.
 
 L’apertura di un file avvia solo il disassemblato. **F5** apre una finestra di pseudocodice indipendente per la funzione corrente e **Tab** passa all’ultima finestra di codice; all’interno di una finestra del sorgente, F5 ricostruisce l’analisi di quella funzione. I cursori si seguono a vicenda, come in Hex-Rays: uno spostamento in una delle viste seleziona le righe corrispondenti nell’altra senza aggiungere cronologia, e **Sincronizza con il disassemblato** nel menu della finestra di codice lo disattiva. Cambiare scheda lascia che una decompilazione avviata finisca in background, e **Annulla richieste in sospeso** ferma esplicitamente il lavoro.
+
+Nella vista F5 normale, HighC e LLVM C mostrano direttamente le variabili locali e nascondono la struttura di memorizzazione generata e il riempimento senza riferimenti. Attivare **Layout dello stack** per vedere il layout originale nelle finestre della sessione senza ripetere l’analisi. La copia del testo completo e l’esportazione conservano il layout originale.
 
 Lo pseudocodice si legge nel linguaggio in cui è stata scritta la funzione, C++, Rust o Go quando il suo simbolo lo indica e C altrimenti, e **C** nel menu della finestra legge ogni funzione come C. `neverd decompile --language=rust`, `go` o `source` stampa le stesse viste dalla CLI. L’interruttore **Veloce** mostra il testo del percorso di decompilazione rapido per una lettura veloce; è meno esatto, e Ctrl+F5 scrive comunque la decompilazione completa. I numeri sono stampati in esadecimale a meno che il decimale sia la loro lettura naturale; un clic destro su un numero ne offre le basi e **H** alterna esadecimale e decimale. I blocchi tra parentesi graffe si comprimono con la freccia accanto al numero di riga o con Ctrl+Shift+[ e Ctrl+Shift+], e la copia include sempre il codice nascosto.
 

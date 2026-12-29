@@ -168,6 +168,8 @@ private:
   using Dock = KDDockWidgets::QtWidgets::DockWidget;
   static KDDockWidgets::Core::DockWidget *createDock(const QString &name);
   Dock *dockNamed(const QString &name);
+  bool canInspectOtherFiles() const;
+  void updateObjectInspector(bool reload = false);
   void retranslateUi();
   bool isToolPane(const QWidget *view) const;
   Dock *subviewAnchor() const;

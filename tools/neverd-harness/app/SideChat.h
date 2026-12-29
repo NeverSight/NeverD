@@ -94,7 +94,7 @@ signals:
   void finished();
   void nextInputRequested();
   void artifactsChanged();
-  void memorySource(const QJsonObject &source);
+  void memorySource(const QJsonObject &source, const QJsonObject &reads);
 
 private:
   bool commitDraft(const QJsonObject &updated, QString &error);

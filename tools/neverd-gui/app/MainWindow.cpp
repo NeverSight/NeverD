@@ -144,6 +144,7 @@
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
@@ -201,6 +202,14 @@ ActionId lockColorAction(int slot) {
 
 constexpr char LayoutFileName[] = "desktop.json";
 enum class DesktopFrame { Keep, Restore };
+
+QWidget *raiseWorkbenchWindow(QWidget *owner) {
+  if (owner->isMinimized())
+    owner->setWindowState(owner->windowState() & ~Qt::WindowMinimized);
+  owner->raise();
+  owner->activateWindow();
+  return owner;
+}
 
 QJsonObject layoutRect(const QRect &rect) {
   return {{"x", rect.x()},
@@ -1148,9 +1157,19 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
       const auto path = urls.size() == 1 && urls.first().isLocalFile()
                             ? urls.first().toLocalFile()
                             : QString();
+      auto *hit = widget->childAt(drop->position().toPoint());
+      if (!hit)
+        hit = widget;
+      const bool inspector =
+          objectInspector_ && objectInspector_->isVisible() &&
+          hit->window() == objectInspector_->window() &&
+          (hit == objectInspector_ || objectInspector_->isAncestorOf(hit));
       // One session holds one file. Opening must never tell the source to
       // move/delete it, including when Shift proposes a move operation.
-      if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile() ||
+      const QFileInfo file(path);
+      if (!file.isAbsolute() ||
+          (!file.isFile() && !(inspector && file.isDir())) ||
+          (inspector && !canInspectOtherFiles()) ||
           !(drop->possibleActions() & (Qt::CopyAction | Qt::LinkAction))) {
         drop->ignore();
         return true;
@@ -1170,8 +1189,11 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
         const QPointer<QuickStartDialog> start =
             quickStart ? qobject_cast<QuickStartDialog *>(quickStart_.data())
                        : nullptr;
-        QTimer::singleShot(0, this, [this, path, start] {
-          if (start)
+        QTimer::singleShot(0, this, [this, path, start, inspector] {
+          if (inspector) {
+            if (canInspectOtherFiles())
+              objectInspector_->setInput(path);
+          } else if (start)
             start->startNew(path);
           else if (!openElsewhere(path, true))
             chooseLoader(path);
@@ -1432,6 +1454,22 @@ KDDockWidgets::Core::DockWidget *MainWindow::createDock(const QString &name) {
   return dock ? dock->dockWidget() : nullptr;
 }
 
+bool MainWindow::canInspectOtherFiles() const {
+  return !session_.loaded() && !session_.opening() && !hasBytecode();
+}
+
+void MainWindow::updateObjectInspector(bool reload) {
+  if (!objectInspector_)
+    return;
+  // A native input can be a database's working copy. A document has
+  // bytes to inspect but no native disassembly to navigate.
+  const auto native = session_.loaded() ? session_.filePath() : QString();
+  objectInspector_->setDisassemblyInput(native);
+  const auto target =
+      native.isEmpty() && hasBytecode() ? bytecode_->path() : native;
+  objectInspector_->followTarget(target, reload);
+}
+
 MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
   if (auto *existing = docks_.value(name))
     return existing;
@@ -1467,17 +1505,29 @@ MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
                     QStringLiteral("type_libraries"), typeLibraries_);
   }
   if (name == QLatin1String(ObjectInspectorDock)) {
-    objectInspector_ = new ObjectInspectorView(session_.workerPath());
-    objectInspector_->setDisassemblyInput(session_.filePath());
-    const auto updateInput = [this] {
-      objectInspector_->setDisassemblyInput(session_.filePath());
-    };
-    connect(&session_, &Session::opened, objectInspector_, updateInput);
-    connect(&session_, &Session::unloaded, objectInspector_, updateInput);
+    objectInspector_ =
+        new ObjectInspectorView(session_.workerPath(), this, &actions_);
+    // A saved project layout can create this dock during Session::opened.
+    // The application layout can also create it before any target exists.
+    updateObjectInspector();
     connect(objectInspector_, &ObjectInspectorView::disassemblyRequested, this,
             [this](Address address) { navigate(address); });
+    connect(
+        objectInspector_, &ObjectInspectorView::workbenchCloseReady, this,
+        [this] {
+          if (isVisible())
+            close();
+        },
+        Qt::QueuedConnection);
+    auto *viewport = new QScrollArea;
+    viewport->setFrameShape(QFrame::NoFrame);
+    viewport->setBackgroundRole(QPalette::Window);
+    viewport->setWidgetResizable(true);
+    viewport->setWidget(objectInspector_);
+    viewport->setFocusProxy(objectInspector_);
+    viewport->setAcceptDrops(true);
     return makeDock(name, QT_TR_NOOP("Object Inspector"),
-                    QStringLiteral("view_details"), objectInspector_);
+                    QStringLiteral("view_details"), viewport);
   }
   if (name == QLatin1String(PathfinderDock)) {
     pathfinder_ = new PathfinderView(session_, space_);
@@ -2113,6 +2163,7 @@ void MainWindow::connectSession() {
 
   connect(&session_, &Session::bytecodeOpened, this, &MainWindow::showBytecode);
   connect(&session_, &Session::opened, this, [this] {
+    updateObjectInspector(true);
     closeBytecode();
     pseudocodeAfterJump_.reset();
     disassembly_ = primaryDisassembly_;
@@ -2146,12 +2197,14 @@ void MainWindow::connectSession() {
   // What waited for a file that did not open is not for the next one. A link
   // waiting with a program open waits for that program's addresses.
   connect(&session_, &Session::openFailed, this, [this] {
+    updateObjectInspector();
     pendingCommands_.clear();
     if (!session_.loaded())
       pendingLink_.reset();
   });
   session_.setStateProvider([this] { return projectState(); });
   connect(&session_, &Session::unloaded, this, [this] {
+    updateObjectInspector();
     pseudocodeAfterJump_.reset();
     closeTransientDocks();
     ++searchSerial_;
@@ -2809,6 +2862,10 @@ void MainWindow::navigateExpression(const QString &text) {
 }
 
 void MainWindow::navigateHistory(bool forward, std::size_t steps) {
+  if (hasBytecode()) {
+    bytecode_->navigateHistory(forward, steps);
+    return;
+  }
   const auto serial = ++codeNavigationSerial_;
   hexFollower_.clear();
   if (forward ? !disassembly_->canGoForward() : !disassembly_->canGoBack())
@@ -2868,6 +2925,28 @@ void MainWindow::addHistoryLists(QToolBar &toolbar) {
 
 void MainWindow::showHistoryList(QMenu &menu, bool forward) {
   menu.clear();
+  if (hasBytecode()) {
+    const auto version = bytecode_->code()->text()->documentVersion();
+    std::size_t steps = 0;
+    for (auto title : bytecode_->stops(forward)) {
+      // Keep a long member's line or PC visible. A tab in its name
+      // isn't a menu shortcut.
+      title.replace(u'\t', u' ');
+      auto label = menu.fontMetrics().elidedText(
+          title, Qt::ElideMiddle,
+          ::neverd::limits::gui_config::kMenuLabelWidth);
+      auto *item = menu.addAction(label.replace(u'&', QStringLiteral("&&")));
+      item->setToolTip(Qt::convertFromPlainText(title));
+      item->setStatusTip(title);
+      connect(item, &QAction::triggered, this,
+              [this, forward, steps = ++steps, version] {
+                if (hasBytecode() && !session_.opening() &&
+                    bytecode_->code()->text()->documentVersion() == version)
+                  bytecode_->navigateHistory(forward, steps);
+              });
+    }
+    return;
+  }
   const auto stops = disassembly_->stops(forward);
   const int digits = session_.bitness() == 64 ? 16 : 8;
   // The code in focus goes back along: a stop it left names the line it
@@ -2966,8 +3045,11 @@ void MainWindow::connectActions() {
   });
   on(ActionId::FileOpen, [this] { openDialog(); });
   const auto openObjectInspector = [this](const QString &Path) {
+    if (!Path.isEmpty() && !canInspectOtherFiles())
+      return;
     auto *dock = dockNamed(QString::fromLatin1(ObjectInspectorDock));
-    objectInspector_->setInput(Path);
+    if (!Path.isEmpty())
+      objectInspector_->setInput(Path);
     openDock(dock);
   };
   on(ActionId::FileObjectInspector, [this, openObjectInspector] {
@@ -2983,7 +3065,7 @@ void MainWindow::connectActions() {
       openObjectInspector(Path);
   });
   on(ActionId::ViewObjectInspector,
-     [this, openObjectInspector] { openObjectInspector(session_.filePath()); });
+     [this, openObjectInspector] { openObjectInspector({}); });
   on(ActionId::FileLineage, [this] {
     if (!lineage_)
       lineage_ = new LineageDialog(session_.workerPath(), this);
@@ -3067,11 +3149,16 @@ void MainWindow::connectActions() {
   on(ActionId::FileSave, [this] { session_.save(); });
   on(ActionId::FilePackDatabase, [this] { packDatabase(); });
   on(ActionId::FileClose, [this] {
+    if (objectInspector_ &&
+        !objectInspector_->requestTargetChange(
+            this, [this] { actions_.action(ActionId::FileClose)->trigger(); }))
+      return;
     if (!hasBytecode()) {
       session_.closeFile();
       return;
     }
     closeBytecode();
+    updateObjectInspector();
     updateTitle();
     updateStatusBar();
     updateActions();
@@ -3234,6 +3321,11 @@ void MainWindow::connectActions() {
   on(ActionId::JumpByName,
      [this] { chooseLocation(ChooserKind::Names, ActionId::JumpByName); });
   on(ActionId::JumpFunction, [this] {
+    if (hasBytecode()) {
+      openDock(docks_.value(FunctionsDock), KDDockWidgets::Location_OnLeft);
+      bytecode_->focusFilter();
+      return;
+    }
     chooseLocation(ChooserKind::Functions, ActionId::JumpFunction);
   });
   on(ActionId::JumpSegment,
@@ -3310,7 +3402,12 @@ void MainWindow::connectActions() {
     auto *source = browserView();
     if (!FindDialog)
       FindDialog = new FindInViewDialog(source);
-    FindDialog->search(code ? code->text() : nullptr, disassembly_->listing());
+    using Content = FindInViewDialog::Content;
+    const auto kind = !hasBytecode()             ? Content::Native
+                      : bytecode_->webDocument() ? Content::Web
+                                                 : Content::Bytecode;
+    FindDialog->search(code ? code->text() : nullptr, disassembly_->listing(),
+                       kind);
     showModelessDialog(FindDialog, source, &session_);
   });
 
@@ -3722,13 +3819,12 @@ void MainWindow::updateActions() {
                         name.startsWith(QStringLiteral("Help")) ||
                         name == QLatin1String("FileNewInstance") ||
                         name == QLatin1String("FileOpen") ||
-                        name == QLatin1String("FileObjectInspector") ||
-                        name == QLatin1String("FileObjectInspectorDirectory") ||
                         name == QLatin1String("FilePackageReview") ||
                         name == QLatin1String("FileLuaRecovery") ||
                         name == QLatin1String("FileJVMRecovery") ||
                         name == QLatin1String("FilePythonRecovery") ||
                         name == QLatin1String("FileCompare") ||
+                        name == QLatin1String("ViewObjectInspector") ||
                         name == QLatin1String("FileExit") ||
                         name == QLatin1String("FileQuickStart") ||
                         name.startsWith(QStringLiteral("ViewZoom")) ||
@@ -3738,6 +3834,11 @@ void MainWindow::updateActions() {
                         name == QLatin1String("ViewConnections");
     states[index] = always || loaded;
   }
+  // Keep the standalone commands and any assigned shortcuts, but never
+  // let them replace the target of the workbench's inspector.
+  const bool standalone = canInspectOtherFiles();
+  enable(ActionId::FileObjectInspector, standalone);
+  enable(ActionId::FileObjectInspectorDirectory, standalone);
   enable(ActionId::WindowsLayoutTypes, loaded);
   enable(ActionId::WindowsLayoutCompare, loaded);
   enable(ActionId::WindowsLayoutPrevious, !previousWorkspace_.panes.isEmpty());
@@ -3750,8 +3851,13 @@ void MainWindow::updateActions() {
                          : !disassembly_->graphMode() && location));
   enable(ActionId::JumpBack, loaded && disassembly_->canGoBack());
   enable(ActionId::JumpForward, loaded && disassembly_->canGoForward());
-  enable(ActionId::EditUndo, loaded && session_.canUndo());
-  enable(ActionId::EditRedo, loaded && session_.canRedo());
+  // The inspector owns its own history, even when no change has been made.
+  auto *focus = commandFocusWidget();
+  const bool nativeHistory =
+      loaded && !(objectInspector_ && (focus == objectInspector_ ||
+                                       objectInspector_->isAncestorOf(focus)));
+  enable(ActionId::EditUndo, nativeHistory && session_.canUndo());
+  enable(ActionId::EditRedo, nativeHistory && session_.canRedo());
   // Edits other than comments, and the debug files chosen, are kept as they
   // are made; a database the user opened is written back by Save.
   enable(ActionId::FileSave, loaded && session_.dirty());
@@ -3907,7 +4013,11 @@ void MainWindow::updateActions() {
   for (const auto id :
        {ActionId::PathfinderNewPath, ActionId::PathfinderAddWaypoint})
     enable(id, callPaths && pathfinderTarget().has_value());
-  if (hasBytecode() && !session_.opening())
+  if (hasBytecode() && !session_.opening()) {
+    enable(ActionId::JumpAnywhere, bytecode_->canJump());
+    enable(ActionId::JumpFunction, bytecode_->hasFunctions());
+    enable(ActionId::JumpBack, bytecode_->canGoBack());
+    enable(ActionId::JumpForward, bytecode_->canGoForward());
     for (const auto id :
          {ActionId::FileReload, ActionId::FileClose, ActionId::EditCopy,
           ActionId::SearchInView, ActionId::JumpPseudocode,
@@ -3915,6 +4025,7 @@ void MainWindow::updateActions() {
           ActionId::ViewDisassembly, ActionId::ViewPseudocode,
           ActionId::ViewFunctions})
       enable(id, true);
+  }
   for (size_t index = 0; index < states.size(); ++index)
     if (states[index])
       actions_.action(static_cast<ActionId>(index))->setEnabled(*states[index]);
@@ -4030,12 +4141,17 @@ bool MainWindow::hasBytecode() const {
 }
 
 void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
+  // Replacing one document with another reuses the panes without unloading
+  // a native session. Retire the old query before showing the new text.
+  if (hasBytecode() && FindDialog)
+    FindDialog->reject();
   pendingCommands_.clear();
   pendingLink_.reset();
   pseudocodeAfterJump_.reset();
   disassembly_ = primaryDisassembly_;
   const bool first = !hasBytecode();
   if (first) {
+    actions_.setDocumentNavigation(true);
     closeTransientDocks();
     bandWasVisible_ = !navigationToolbar_->isHidden();
     navigationToolbar_->hide();
@@ -4045,18 +4161,43 @@ void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
   if (!bytecode_) {
     auto *view = codeView(CodeView::pseudocodeRepresentation());
     bytecode_ = new BytecodeView(session_, *functions_, *disassembly_, *view);
+    bytecode_->addAction(actions_.action(ActionId::SearchInView));
     bytecode_->setSynchronized(synchronizeCode_);
     connect(bytecode_, &BytecodeView::notice, output_, &OutputWindow::append);
     connect(bytecode_, &BytecodeView::positionChanged,
             &session_.pluginServices(), &PluginServices::contextChanged);
+    connect(
+        bytecode_, &BytecodeView::paneRequested, this, [this](bool listing) {
+          // A jump should not move a reader into the other reader's
+          // floating window. Reopen only a genuinely closed pane.
+          auto *dock = docks_.value(listing ? DisassemblyDock : PseudocodeDock);
+          if (dock->isOpen())
+            dock->setAsCurrentTab();
+          else if (listing)
+            openDock(dock);
+          else
+            openCodeDock(dock);
+          auto *target =
+              listing ? static_cast<QWidget *>(disassembly_->listing())
+                      : static_cast<QWidget *>(bytecode_->code()->text());
+          // A fast Return can close the jump dialog before its queued
+          // activation arrives. Make this reader the last requested owner
+          // even when Qt still reports it as the active window.
+          raiseWorkbenchWindow(target->window());
+          target->setFocus();
+        });
+    connect(bytecode_, &BytecodeView::historyChanged, this,
+            &MainWindow::updateActions);
     connect(bytecode_, &BytecodeView::functionChanged, this, [this] {
       docks_.value(DisassemblyDock)->setTitle(bytecode_->listingTitle());
+      updateActions();
       updateStatusBar();
       emit session_.pluginServices().contextChanged();
       emit codeDocumentOpened(bytecode_->code());
     });
   }
   bytecode_->showDocument(path, report);
+  updateObjectInspector(true);
   session_.pluginServices().setDocumentProvider(
       [this] { return bytecode_->context(); });
   showBytecodePanes();
@@ -4068,16 +4209,9 @@ void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
 QFuture<bool> MainWindow::locateDocument(const QJsonObject &position) {
   if (!hasBytecode() || session_.opening())
     return QtFuture::makeReadyValueFuture(false);
-  const bool source = position["view"] == "source";
-  return bytecode_->locate(position).then(this, [this, source](bool shown) {
-    if (!shown)
-      return false;
-    showBytecodePanes();
-    auto *target = source ? static_cast<QWidget *>(bytecode_->code()->text())
-                          : static_cast<QWidget *>(disassembly_->listing());
-    target->setFocus();
-    return true;
-  });
+  // A verified jump activates just its own tab or floating window. Reusing
+  // the opening layout here would reopen Functions and raise source last.
+  return bytecode_->locate(position);
 }
 
 void MainWindow::showBytecodePanes() {
@@ -4118,6 +4252,7 @@ void MainWindow::closeBytecode() {
     return;
   session_.pluginServices().setDocumentProvider({});
   bytecode_->closeDocument();
+  actions_.setDocumentNavigation(false);
   resetWorkspaceHistory();
   primaryDisassembly_->addressSpaceChanged();
   docks_.value(DisassemblyDock)->setTitle(tr("NeverD View-A"));
@@ -4135,6 +4270,10 @@ void MainWindow::setAsksForDebugInfo(bool asks) {
 }
 
 void MainWindow::openNow(const QString &path, const LoadOptions &options) {
+  if (objectInspector_ &&
+      !objectInspector_->requestTargetChange(
+          this, [this, path, options] { openNow(path, options); }))
+    return;
   // A cached project restores its debug choices. Missing symbols in an old
   // project are loaded explicitly through File -> Load file, not offered again.
   microsoftSymbols_->setOffers(asksForDebugInfo_ &&
@@ -4828,6 +4967,10 @@ void MainWindow::comment() {
 }
 
 void MainWindow::jumpAnywhere() {
+  if (hasBytecode()) {
+    bytecode_->jumpAnywhere(browserView());
+    return;
+  }
   if (!session_.loaded())
     return;
   const auto epoch = session_.epoch();
@@ -5959,12 +6102,7 @@ QWidget *MainWindow::browserView() const {
 QWidget *MainWindow::raiseWorkspace() {
   // External requests have no focused command widget. In focus mode the
   // workbench surface is the workspace that covers the original window.
-  auto *owner = focusSidebar_ ? focusSidebar_->window() : this;
-  if (owner->isMinimized())
-    owner->setWindowState(owner->windowState() & ~Qt::WindowMinimized);
-  owner->raise();
-  owner->activateWindow();
-  return owner;
+  return raiseWorkbenchWindow(focusSidebar_ ? focusSidebar_->window() : this);
 }
 
 QWidget *MainWindow::commandWindow() const {
@@ -6627,6 +6765,8 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
     menu.addAction(actions_.action(ActionId::EditCopy));
     menu.addAction(actions_.action(ActionId::SearchInView));
     menu.addSeparator();
+    menu.addAction(actions_.action(ActionId::JumpAnywhere));
+    menu.addAction(actions_.action(ActionId::JumpFunction));
     menu.addAction(actions_.action(ActionId::JumpPseudocode));
     addSynchronization(&menu);
     menu.exec(globalPosition);
@@ -8341,6 +8481,8 @@ void MainWindow::changeEvent(QEvent *event) {
 
 void MainWindow::retranslateUi() {
   actions_.retranslate();
+  if (hasBytecode())
+    actions_.setDocumentNavigation(true);
   if (bytecode_)
     bytecode_->retranslate();
   for (auto it = docks_.cbegin(); it != docks_.cend(); ++it) {
@@ -8370,7 +8512,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     event->ignore();
     return;
   }
-  if (!quitting_ && !session_.requestQuit()) {
+  if (!quitting_ &&
+      ((objectInspector_ && !objectInspector_->requestWorkbenchClose(this)) ||
+       !session_.requestQuit())) {
     event->ignore();
     return;
   }

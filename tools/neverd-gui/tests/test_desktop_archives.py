@@ -48,6 +48,9 @@ foreach(name neverd-gui neverd-worker neverd-mcp neverd-harness-gui neverd-harne
 endforeach()
 if(NOT OMIT_CLI)
   install(PROGRAMS program DESTINATION bin RENAME "neverd${CMAKE_EXECUTABLE_SUFFIX}")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT OMIT_WHOLE_CLI)
+    install(PROGRAMS program DESTINATION bin RENAME neverd-cli)
+  endif()
 endif()
 if(WIN32)
   install(FILES program DESTINATION bin RENAME neverd.dll)
@@ -131,7 +134,8 @@ include("@MODULE@")
         path, = self.dist.glob("*.tar.xz")
         prefix = path.name.removesuffix(".tar.xz")
         with tarfile.open(path) as archive:
-            for name in ("neverd", "neverd-gui", "neverd-harness", "neverd-harness-gui", "neverd-worker"):
+            for name in ("neverd", "neverd-cli", "neverd-gui", "neverd-harness", "neverd-harness-gui",
+                         "neverd-worker"):
                 self.assertTrue(archive.getmember(f"{prefix}/bin/{name}").mode & 0o111)
             for alias, command in ALIASES.items():
                 link = archive.getmember(f"{prefix}/bin/{alias}")
@@ -208,6 +212,13 @@ include("@MODULE@")
         result = self.package(check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("NEVERD_DESKTOP_CLI", result.stdout)
+        self.assertFalse(list(self.dist.glob("*.tar.xz")))
+
+    def test_linux_cli_needs_both_programs(self):
+        self.configure("Linux", "-DOMIT_WHOLE_CLI=ON")
+        result = self.package(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing bin/neverd-cli", result.stdout)
         self.assertFalse(list(self.dist.glob("*.tar.xz")))
 
     def test_build_paths_stop_publication(self):

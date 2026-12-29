@@ -33,6 +33,7 @@ wanted this style unchanged, so refine within it ("Visual direction",
 Roles in `ChromeColors.def`. The high contrast themes have columns of their
 own there and outline what these two themes fill ("Lists, fields, and
 states").
+For the standalone app, also see [Standalone Harness backgrounds](#standalone-harness-backgrounds).
 
 | Role | Dark+ | Light+ | Used for |
 | --- | --- | --- | --- |
@@ -225,6 +226,29 @@ Build refinement through proportion, alignment, typography, and coherent states.
   focus outline is appropriate; a persistent bright blue frame is too dominant
   for these small action glyphs. Keep focus reachable and perceivable.
 
+### Standalone Harness backgrounds
+
+In `tools/neverd-harness-gui/ui/Theme.qml`, keep the project sidebar slightly
+darker than the main conversation. Apply these two opaque fills only when
+`graphite` is true (dark mode with high contrast off, including a dark
+system theme).
+
+| Surface | QML color role | Dark | Light and high contrast |
+| --- | --- | --- | --- |
+| Project sidebar in `ProjectSidebar.qml` | `Theme.projectBackground` | `#151616` | `Theme.navigationSurface` |
+| Main conversation and its header in `Conversation.qml` and `Main.qml` | `Theme.conversationBackground` | `#171818` | `Theme.content` |
+
+Keep these fills separate from the shared palette. Changing `Theme.content`,
+`Theme.navigationSurface` or `readingPalette()` also changes derived colors.
+Leave the settings and details panes, workbench and floating chat on their
+existing roles.
+
+For a background-only change, compare the same populated conversation at
+the same size and scale. Check the fills in clear areas, then compare text,
+line breaks, spacing, colored icons, selection, message bubbles and the
+composer against the original. Preserve the system caret blink in both
+empty and populated drafts.
+
 ## Workbench chrome
 
 - Open recognized VM files in the existing workbench. Keep the function
@@ -239,6 +263,111 @@ Build refinement through proportion, alignment, typography, and coherent states.
   viewer. Compare an inline script with its original lines and a managed
   method with its actual instructions. Keep source language distinct from
   the language of a recovered body. Don't fabricate a mapping for a brace.
+- Test **G** from each pane. The value must match its gutter: the original
+  Web line even in a section, or an actual instruction PC, never a row
+  index disguised as a PC. Try a gap, then jump and go back with pane
+  synchronization off. Browsing filter candidates should not move the code.
+  Follow a citation into another archive member, then go back. Verify the
+  member before moving either cursor or consuming history. Try a tabbed
+  reader and a floating one; don't reopen unrelated panels. If one side
+  has no content, the chat chip should follow the side that does.
+  Repeat Return and Escape without taking a screenshot in between. The
+  extra event loop used for a capture can mask a lost-focus race. Start
+  typing a new filter while a different member is still being read.
+- Give the component and function pickers a temporary selection of their
+  own. Type a filter, move past the current choice and cancel: neither the
+  code nor its navigation history should change. Make identical names
+  distinguishable by their actual location. Check the full name with
+  keyboard focus and with an input method. Search across functions in one
+  member, then back to the first result. An inline Web excerpt is not a
+  second occurrence. Keep Find in this pane distinct from document search.
+- Keep long-lived tools beside the document, with a single tab title and
+  one set of window controls. Quick Start and View should share actions.
+  Shrink the dock first, then its host. Wrap the input row before clipping
+  a verb, leave space for the results and avoid nested vertical scrollbars.
+  Prefer a quiet glyph and one line of guidance over a second header.
+  With an input selected, keep the pickers reachable beside its name.
+  Check the empty, busy, populated and stopped states in every theme.
+- Let a comparison use the width of the document. Fold setup after
+  success, not while the worker might still reject it. Give each side a
+  short, unambiguous name. Keep the same row across the two listings,
+  including gaps. A selected row still needs to say what changed. Use a
+  quiet mark rather than replacing the selection color. Try two lines
+  that differ by one digit: mark the difference without changing what
+  the user copies. In a narrow dock, stack the inventory and reader
+  before squeezing the two listings.
+  Test the real scroll-area host at a short height. A table with its own
+  scrollbar should not set the height of the entire window to its preferred
+  row count. Retain the minimum height of wrapped controls. Open a review,
+  then another page from it. Use Back twice and check the origin of focus,
+  the draft and the selected pair. Open the pairing page, use Find,
+  press Return in the search field and back out without changing the pair.
+  Open it again from another row. Keep the draft, not a stale chooser.
+  Click a visible candidate in both directions; a row number alone does
+  not prove a click reaches the function in a mirrored viewport.
+  At short heights check the last button as well as the first row.
+  File pickers can still be dialogs.
+- In a saved version graph, compare the two ends of the selected report,
+  not the first two snapshots in the project. Switch source pages, then
+  come back from a detail tab. An empty report should clear both sides.
+- Translate known structure titles, not the names that came from the
+  inspected file. Search by the displayed name, the original title and
+  the table ID. All three should reach the same table.
+- A restored Object Inspector is a view of the workbench's current target.
+  Exercise both orders: restore the dock before the file loads, and create
+  the dock when the project layout is restored. Verify actual rows, not just
+  the title. Close the target and check for one quiet message, not a second
+  file picker. Switch files with the tab hidden and reopen it.
+- Check the inline confirmation mark on both light and dark fields. Use
+  the theme-colored edit tick, not the white tick of a filled checkbox.
+  Test a click as well as Return; neither should reopen the editor.
+- In a field table, right-click a row other than the selection. Edit the
+  value in that row, not in a separate dialog or workflow. Test Enter,
+  Escape, a rejected value, Undo and Save As. Keep read-only rows legible.
+  Mark original and changed bytes with minus and plus as well as comparison
+  colors. Switch themes with a byte run selected. Check that switching
+  targets cannot carry over changes or lose an unsaved value silently.
+- After a package assessment, leave a short list beside the selected
+  finding. Keep the full JSON one tab away, not as the introduction.
+  Give the distinguishing columns the spare space, not the status.
+  Check the trailing column once the vertical scrollbar appears, then
+  drag a text column and verify that resizing respects the new width.
+- Test a folder, one object file, two ordered inputs and a saved report.
+  Dropping two versions stages a comparison, not permission to run one.
+  Dropping on a specific input should change only that field. Show what
+  will happen before accepting a drop; never ask the source to move it.
+  Hide, float, redock and reopen a page. Check that its selection survives
+  and that Find, Save, Return and Escape still belong to the focused view.
+  Quit with an edited tab hidden; cancel the prompt and verify the edits.
+  Then quit with the clean tab visible. A dock may forward Close to its
+  guest: a dialog that ignores Escape must not veto the host's close.
+  Verify a plain folder and a recognized bundle separately. Return from
+  a child to the filtered row. A preview should show the next action,
+  not a page of disabled controls for evidence that has not been captured.
+  Keep a file's name, the preview counts and its confirmation together.
+  Maximize the host and check the spacing between the painted lines.
+  A label can fill all the spare height with its text stranded in the middle.
+  Put stretch outside the group, not between the title and the action.
+  Repeat with another file over an existing report; identify which file
+  each region describes. Check the bundled launcher over Stop, Export
+  and Copy at both ends of the width range. Reflow a default launcher
+  rather than shrinking the conversation or moving a user's custom position.
+- Find a name, a source line and an instruction in a narrow Harness rail.
+  Test a second page: an excerpt is not a verified location. Read the hit,
+  return to the same result and check that switching objects clears its
+  context. In compact chat, preview and copy without losing the draft.
+  Find text in the preview with a chat search already open. Esc should
+  dismiss one layer at a time and leave the transcript match intact.
+  Check a long member name, wrapped code, keyboard focus, RTL and all themes.
+  Check the first visible title against its actual contents rectangle,
+  not just its accessible text. Assert the requested test width after the
+  host has laid out the panel. Show one range across local and saved pages.
+  Scroll the focused field out of sight, then repeat Find. Try a minified
+  line longer than one preview page: copy and compare the original text
+  across the page boundary, including non-ASCII characters.
+  Try a hit on a later page, including a CRLF boundary. Keep line labels
+  out of the copied text. Highlight only the actual hit, not a matching
+  name in a different member or a stale result from another project.
 - Give paired copy and save glyphs the same quiet toolbar ink. Reserve a
   success check for the button that just copied. Keep its width and its
   neighbors fixed. Repeat the copy, wait for its tooltip and icon to reset,
@@ -3914,15 +4043,13 @@ desktop application, in NeverD's colors. The workbench's shapes belong to a
 dense tool window; a window that holds a conversation takes these instead
 (`tools/neverd-harness-gui/ui/Theme.qml`).
 
-- Take geometry, type and spacing from the reference and every color from a
-  role of `ChromeColors.def` or `ThemeColors.def`. Codex's desktop stylesheet (version 26.928, the
-  rules for its Electron window) gave: a side list 275 wide (240 to 520), rows
+- The original Codex desktop reference (version 26.928) used a side list
+  275 wide (240 to 520), rows
   30 high with 8 of padding at the sides and corners of 10, a title strip of
   44, a reading column of 768, a composer and message bubbles with corners of
   22, dialogs 12 and menus 16, composer buttons of 28, panel padding of 20,
   text at 12, 13 and 14 pixels with a 28-pixel line on the start page, and
-  weights of 400, 500 and 600. None of its colors, glyphs, fonts or text is in
-  NeverD.
+  weights of 400, 500 and 600. Keep the existing Harness glyphs and fonts.
 - Use the actual Harness measurements in Theme.qml: a 268 px sidebar
   (232 when narrow), 30 px minimum navigation rows, a 36 px minimum title
   strip and one centered reading column up to 736 logical pixels. Align
@@ -3939,10 +4066,10 @@ dense tool window; a window that holds a conversation takes these instead
   Inset leaf highlights, not the project row. Treat a row's icon and title
   as one hit target; the chevron still folds. Scroll the last draft or
   running glyph out past Settings at 1× and 2× in software rendering.
-- Match the **classic** VS Code Dark+ and Light+ workbench, not Dark
-  Modern. Use `Base` for the reading canvas, `Window` for both rails and
-  `Text` for chrome. Read prose in `CodeDefault`. Use `ChatInput` for
-  fields. Check the actual four-theme roles in the settings sample and a
+- Follow [Standalone Harness backgrounds](#standalone-harness-backgrounds)
+  for the project rail and main conversation. Keep the workbench's
+  `Base`, `Window`, `Text`, `CodeDefault` and `ChatInput` as palette inputs.
+  Check the actual four-theme roles in the settings sample and a
   conversation with both sidebars open. A small blue admixture over every
   surface looks like a different theme. Keep the bubble, table header,
   idle fields, inline code background and current row neutral. The sheet

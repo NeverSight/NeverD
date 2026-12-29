@@ -4151,6 +4151,49 @@ std::unique_ptr<llvm::Module> emitSourceView(const std::vector<MedFunc> &Unit,
                       BinaryFormat::COFF);
 }
 
+// __GSHandlerCheck tests the stack cookie while an exception passes a function
+// by, and handles nothing. A source view optimizes such a function like one
+// without exception data. A rewritten image needs the test, and a function that
+// also has scopes needs them in either.
+TEST(COFFExceptionIR, SourceViewOptimizesAFunctionThatOnlyTestsItsCookie) {
+  constexpr va_t Entry = 0x140001000;
+  MedFunc Func;
+  Func.Entry = Entry;
+  Func.Name = "guarded";
+  Func.ReturnType = NdType::makeVoid();
+  MedBlock Body;
+  Body.StartAddr = Entry;
+  Body.EndAddr = Entry + 0x10;
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = Entry;
+  Body.Ops.push_back(std::move(Return));
+  Func.Blocks.push_back(std::move(Body));
+
+  ExceptionFunction EH;
+  EH.CodeRange = {Entry, Entry + 0x10};
+  EH.Encoding = ExceptionEncoding::X64UnwindV1;
+  EH.ParseStatus = ExceptionParseStatus::Complete;
+  EH.Personality = ExceptionPersonality::GSHandlerCheck;
+  EH.PersonalityVA = 0x140004000;
+  EH.GSCookie.emplace();
+  EH.GSCookie->ParseStatus = ExceptionParseStatus::Complete;
+  EH.GSCookie->CookieOffset = 48;
+  const auto IsOptimized = [&](bool Source) {
+    Func.ExceptionMetadata = EH;
+    llvm::LLVMContext Context;
+    const auto Module = emitSourceView({Func}, Context, Arch::X64, Source);
+    EXPECT_NE(Module, nullptr);
+    return Module &&
+           exception_rewrite::functionsBlockingRewrite(*Module).empty();
+  };
+  EXPECT_TRUE(IsOptimized(true));
+  EXPECT_FALSE(IsOptimized(false));
+  EH.Personality = ExceptionPersonality::GSHandlerCheckSEH;
+  EH.SEH.emplace();
+  EXPECT_FALSE(IsOptimized(true));
+}
+
 // Printed C runs an AArch64 callback by calling it, as x64's runtime does:
 // the callback reads its parent only through the two arguments it is given.
 TEST(COFFExceptionIR, SourceViewCallsAnAArch64CallbackOfItsArguments) {

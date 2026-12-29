@@ -60,6 +60,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
@@ -4239,6 +4240,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::CallArgumentTransfers) ArgumentTransfers;
   decltype(PipelineResult::CallEntryReadGPRs) EntryReads;
   decltype(PipelineResult::CallUnreadGPRs) Unread;
+  decltype(PipelineResult::CallUnreadStackWords) UnreadStackWords;
   decltype(PipelineResult::UnreadHomeSpills) UnreadHomeSpills;
   decltype(PipelineResult::CallEntryStackArgs) EntryStackArgs;
   decltype(PipelineResult::CallVariadicFrom) VariadicFrom;
@@ -4270,6 +4272,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.ArgumentTransfers = std::move(Solved.CallArgumentTransfers);
   Image.EntryReads = std::move(Solved.CallEntryReadGPRs);
   Image.Unread = std::move(Solved.CallUnreadGPRs);
+  Image.UnreadStackWords = std::move(Solved.CallUnreadStackWords);
   Image.UnreadHomeSpills = std::move(Solved.UnreadHomeSpills);
   Image.EntryStackArgs = std::move(Solved.CallEntryStackArgs);
   Image.VariadicFrom = std::move(Solved.CallVariadicFrom);
@@ -4302,6 +4305,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallArgumentTransfers = Image.ArgumentTransfers;
   Result.CallEntryReadGPRs = Image.EntryReads;
   Result.CallUnreadGPRs = Image.Unread;
+  Result.CallUnreadStackWords = Image.UnreadStackWords;
   Result.UnreadHomeSpills = Image.UnreadHomeSpills;
   Result.CallEntryStackArgs = Image.EntryStackArgs;
   Result.CallEntryStackArgImports = Image.StackArgImports;
@@ -4420,6 +4424,35 @@ declaredCallArguments(const FunctionSym &Function, const BinaryImage &Image,
   return std::nullopt;
 }
 
+/// The registers a function returns \p Result in, and how many bytes of
+/// each.  One too wide for a register, which compilers return in different
+/// ones, has all of them, and so has a record, whose members decide.
+GPRReadWidths resultRegisterBytes(const NdType &Result,
+                                  const BinaryImage &Image) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Image.Arch);
+  GPRReadWidths Bytes{};
+  const auto Holds = [&](uint64_t Register, uint16_t Size) {
+    if (const auto Family = registerFamilyOf(Image.Arch, Register);
+        Family && Family->first < Bytes.size())
+      Bytes[Family->first] = static_cast<uint8_t>(Size);
+  };
+  if (Result.Kind == NdTypeKind::Void)
+    return Bytes;
+  const bool Word = Result.Size <= TRI.PointerSize;
+  if (Word && Result.Kind == NdTypeKind::Float) {
+    Holds(TRI.FPReturnReg, static_cast<uint16_t>(Result.Size));
+  } else if (Word && (Result.Kind == NdTypeKind::Int ||
+                      Result.Kind == NdTypeKind::Ptr || Result.IsEnum)) {
+    Holds(TRI.IntReturnReg, TRI.PointerSize);
+  } else {
+    for (const uint64_t Register : {TRI.IntReturnReg, TRI.IntReturnReg2})
+      Holds(Register, TRI.PointerSize);
+    for (const uint64_t Register : TRI.FPReturnRegs)
+      Holds(Register, kX64VectorFamilyBytes);
+  }
+  return Bytes;
+}
+
 /// The arguments of the libc imports that \p Funcs and the callees
 /// \p Effects summarizes call: the registers each reads, and with \p
 /// StackArguments the argument positions its stack arguments imply.
@@ -4436,6 +4469,9 @@ struct ImportPrototypeArguments {
   /// join what each body reads itself.
   std::map<va_t, GPRReadWidths> DeclaredReads;
   std::map<va_t, int> DeclaredStackArgs;
+  /// What debug information or the user states of the functions \p Effects
+  /// summarizes, as solveCallRegisterEffects takes it.
+  std::map<va_t, StatedCallRegisters> Stated;
   /// Where every argument is on the stack (i386), the StackArgs a typed
   /// prototype counts slot by slot, unlike the arity tables, which count a
   /// LONGLONG as one argument.
@@ -4709,6 +4745,29 @@ ImportPrototypeArguments importPrototypeArguments(
               stdcallArgumentBytes(Sym.Name, Img.abiFormat(), Img.Arch);
           Bytes && *Bytes % TRI.PointerSize == 0)
         DecoratedBytes.try_emplace(Sym.Addr, *Bytes);
+  // What the declaration of a variadic function of this image states: its
+  // calls pass the arguments before the variable ones as it declares them, and
+  // each what it sets past them.
+  auto StatedVariadic =
+      [&](const FunctionSym &Function) -> std::optional<StatedCallRegisters> {
+    if (!Convention || !Convention->VariadicFromSummary)
+      return std::nullopt;
+    const auto Named =
+        libc::variadicCallArguments(Function, Img.Arch, Img.abiFormat());
+    if (!Named)
+      return std::nullopt;
+    StatedCallRegisters Known;
+    Known.Results = resultRegisterBytes(*Function.ReturnType, Img);
+    Known.VariadicFrom = static_cast<int>(Named->size());
+    for (size_t K = 0; K < Registers.size(); ++K)
+      if (const auto Family = gprFamilyOf(Img.Arch, Registers[K])) {
+        if (K < Named->size())
+          Known.Parameters[*Family] = static_cast<uint8_t>((*Named)[K]);
+        else
+          Known.Variable |= GPRFamilyMask(1) << *Family;
+      }
+    return Known;
+  };
   auto DecoratedArguments = [&](va_t Addr) -> std::optional<Arguments> {
     const auto It = DecoratedBytes.find(Addr);
     if (It == DecoratedBytes.end())
@@ -4782,6 +4841,9 @@ ImportPrototypeArguments importPrototypeArguments(
     std::optional<Arguments> Routine;
     // The summary of an exported routine's own body joins its prototype.
     bool Joins = false;
+    // The result registers of one whose calls debug information or the user
+    // states.
+    std::optional<GPRReadWidths> StatedResults;
     bool PrototypeOwnsArguments = false;
     bool UserDeclared = false;
     if (!Name.empty()) {
@@ -4910,15 +4972,31 @@ ImportPrototypeArguments importPrototypeArguments(
       // declaration explicitly bound to this address.
       if (!Dbg)
         return;
-      const bool IsExported = Exported(Addr);
-      const auto BoundEntries = Dbg->boundFunctionEntries();
-      if (!IsExported && !Dbg->hasAuthenticatedFunctionSignatures() &&
-          !std::binary_search(BoundEntries.begin(), BoundEntries.end(), Addr))
-        return;
-      const auto Function = Dbg->resolveFunction(Addr);
+      const auto DeclaredAt = [&](va_t Entry) -> std::optional<FunctionSym> {
+        if (auto Stated = Dbg->resolveCallSignature(Entry))
+          return Stated;
+        const auto BoundEntries = Dbg->boundFunctionEntries();
+        if (!Exported(Entry) && !Dbg->hasAuthenticatedFunctionSignatures() &&
+            !std::binary_search(BoundEntries.begin(), BoundEntries.end(),
+                                Entry))
+          return std::nullopt;
+        return Dbg->resolveFunction(Entry);
+      };
+      // One that only jumps on, as an incremental linker's thunk does, is
+      // called as the function it reaches.
+      va_t Callee = Addr;
+      std::optional<FunctionSym> Function = DeclaredAt(Callee);
+      if (!Function)
+        if (Callee = forwardedEntry(Img, Addr); Callee != Addr)
+          Function = DeclaredAt(Callee);
       if (!Function)
         return;
-      if (Function->Addr == Addr && Convention &&
+      if (Function->Addr == Callee && Effects.count(Addr))
+        if (const auto Known = StatedVariadic(*Function)) {
+          Result.Stated[Addr] = *Known;
+          return;
+        }
+      if (Function->Addr == Callee && Convention &&
           Convention->ImportArgumentsFromPrototype) {
         if (auto Arguments = declaredCallArguments(*Function, Img, Dbg)) {
           if (auto *Integer =
@@ -4942,10 +5020,12 @@ ImportPrototypeArguments importPrototypeArguments(
           // its physical stack-slot count and stdcall cleanup.
           Routine = SignatureArguments(*Function);
           Joins = RegisterArguments && Effects.count(Addr) != 0;
+          if (Function->ReturnType)
+            StatedResults = resultRegisterBytes(*Function->ReturnType, Img);
         }
       }
       if (!PrototypeOwnsArguments) {
-        if (!RegisterArguments || !IsExported ||
+        if (!RegisterArguments || !Exported(Callee) ||
             Function->PrototypeLibrary.empty())
           return;
         Routine = SignatureArguments(*Function);
@@ -4998,7 +5078,10 @@ ImportPrototypeArguments importPrototypeArguments(
     if (!SlotVectors)
       for (size_t K = 0; K < Routine->Floats.size(); ++K)
         Widths[kX64VectorFamilyBase + K] = Routine->Floats[K];
-    (Joins ? Result.DeclaredReads : Result.Reads)[Addr] = Widths;
+    if (Joins && StatedResults)
+      Result.Stated[Addr] = {Widths, *StatedResults};
+    else
+      (Joins ? Result.DeclaredReads : Result.Reads)[Addr] = Widths;
     // Counted as positions, the registers' included, as the stack summary
     // counts them (LocalRegisterEffect::StackArgs); 0 for none on the stack.
     if (StackArguments)
@@ -5514,6 +5597,7 @@ bool computeCallRegisterEffects(
     CFGBuilder ExtraCFG;
     ExtraCFG.setKnownFuncEntries(&FuncEntries);
     ExtraCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    ExtraCFG.setStackProbeIndex(&StackProbes);
     ExtraCFG.setNoReturnCalleeProver(&NoReturnCallees);
     ExtraCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
     ExtraCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
@@ -5999,7 +6083,7 @@ bool computeCallRegisterEffects(
     // MSVC homes an argument register first where a local takes over its slot.
     // That is an argument only where a routine handed the slot's address reads
     // the register there.
-    X64ArgumentReads Reads(Img, VisitBody);
+    X64ArgumentReads Reads(Img, VisitBody, &StackProbes);
     for (auto &[Entry, Effect] : settleX64HomeSpills(Effects, Reads)) {
       auto Settled =
           std::make_shared<const LocalRegisterEffect>(std::move(Effect));
@@ -6021,7 +6105,7 @@ bool computeCallRegisterEffects(
       if (!EH || !coff_loader::callbacksReceiveFrame(*EH))
         continue;
       std::optional<X64HandlerArguments> Used =
-          x64HandlerArguments(Img, *EH, VisitBody);
+          x64HandlerArguments(Img, *EH, VisitBody, &StackProbes);
       if (!Used)
         continue;
       int64_t Last = Arguments.EntryStackBase - Arguments.SlotBytes;
@@ -6131,6 +6215,7 @@ bool computeCallRegisterEffects(
   std::map<va_t, int> FixedEntryStackArgs;
   // Imports whose FixedEntryStackArgs count only a variadic prefix.
   std::set<va_t> VariadicStackArgs;
+  std::map<va_t, StatedCallRegisters> Stated;
   std::map<va_t, FixedIntegerCallArguments> FixedEntryIntegerArguments;
   if (Win64) {
     DispatchThunks = GuardForwarders;
@@ -6253,6 +6338,7 @@ bool computeCallRegisterEffects(
       Kept.push_back(Changed);
       return Changed.get();
     };
+    Stated = std::move(Prototyped.Stated);
     // An exported routine's body reads its declared parameters at entry, as
     // its callers pass them, whatever else it reads.
     for (const auto &[Addr, Widths] : Prototyped.DeclaredReads)
@@ -6323,7 +6409,7 @@ bool computeCallRegisterEffects(
   }
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
-      FixedEntryStackArgs, VariadicStackArgs);
+      FixedEntryStackArgs, VariadicStackArgs, Stated);
   Result.CallDispatchThunks = std::move(DispatchThunks);
   Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);
   Result.CallBodyMayWriteGPRs = std::move(Summaries.BodyMayWrite);
@@ -6353,6 +6439,43 @@ bool computeCallRegisterEffects(
   Result.CallUnreadGPRs = std::move(Summaries.Unread);
   Result.CallEntryStackArgs = std::move(Summaries.EntryStackArgs);
   Result.CallVariadicFrom = std::move(Summaries.VariadicFrom);
+  const IntegerArgumentLayout StackLayout =
+      getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
+  // The exception handlers of a function read its stack arguments too.
+  const auto HandlerReads = [&](va_t Entry) -> StackWordMask {
+    const ExceptionFunction *EH =
+        Img.ExceptionMetadata.findFunctionEntry(Entry);
+    if (!EH || !coff_loader::callbacksReceiveFrame(*EH))
+      return 0;
+    const auto Used = Result.HandlerArguments.find(Entry);
+    if (Used == Result.HandlerArguments.end())
+      return ~StackWordMask{0};
+    StackWordMask Words = 0;
+    for (const std::set<int64_t> *Offsets :
+         {&Used->second.Read, &Used->second.Written})
+      for (int64_t Offset : *Offsets)
+        Words |= stackArgumentWords(StackLayout, Offset, Offset);
+    return Words;
+  };
+  std::map<va_t, StackWordMask> UnreadWords;
+  const auto NoteUnreadWords = [&](va_t Entry, const auto &Parameters) {
+    StackWordMask Declared = 0;
+    for (const auto &Parameter : Parameters)
+      if (Parameter.Kind == SourceABICarrierKind::Stack)
+        Declared |= stackArgumentWords(
+            StackLayout, Parameter.StackOffset,
+            Parameter.StackOffset + std::max<int64_t>(Parameter.Bytes, 1) - 1);
+    if (!Declared)
+      return;
+    if (const StackWordMask Unread =
+            Declared & unreadStackWords(Effects, Entry, HandlerReads))
+      UnreadWords.emplace(Entry, Unread);
+  };
+  for (const auto &[Entry, Arguments] : Result.CallEntryIntegerArguments.get())
+    NoteUnreadWords(Entry, Arguments.Parameters);
+  for (const auto &[Entry, Arguments] : Result.CallEntryFloatingArguments.get())
+    NoteUnreadWords(Entry, Arguments.Scalars);
+  Result.CallUnreadStackWords = std::move(UnreadWords);
   return true;
 }
 } // namespace
@@ -6491,22 +6614,24 @@ struct PipelineAnalysisCache::Impl {
 
   /// Entries are the inventory's starts when \p SymbolEntries is true.
   Impl(std::shared_ptr<ImageInputs> Inputs, std::set<va_t> Entries,
-       bool RetainBodies, bool SymbolEntries)
+       bool RetainBodies, bool SymbolEntries, size_t RetentionLimit)
       : Inputs(std::move(Inputs)),
         BuiltFrom(SymbolEntries ? this->Inputs->Inventory : nullptr),
         Entries(std::move(Entries)),
         Callees(*this->Inputs->Image, &this->Entries, &this->Inputs->Targets,
                 &this->Inputs->Roots, &this->Inputs->Owners),
-        Graphs(createGraphCache(RetainBodies)) {}
+        Graphs(createGraphCache(RetainBodies, RetentionLimit)) {}
 
   /// A cache of x87 call graphs for builders that borrow these facts: Graphs,
   /// and the one a run's jump-table rebuilds keep (buildLowIR).
-  std::shared_ptr<X87CallGraphCache> createGraphCache(bool RetainBodies) const {
-    return createX87CallGraphCache(&Callees, &Inputs->Targets, RetainBodies,
-                                   {limits::kMaxPipelineCallGraphEntries,
-                                    limits::kMaxPipelineCallGraphBytes,
-                                    limits::kMaxPipelineCallBodyBytes},
-                                   &Entries, Inputs->X87FloatingImports);
+  std::shared_ptr<X87CallGraphCache>
+  createGraphCache(bool RetainBodies, size_t Limit = SIZE_MAX) const {
+    return createX87CallGraphCache(
+        &Callees, &Inputs->Targets, RetainBodies,
+        {limits::kMaxPipelineCallGraphEntries,
+         std::min(limits::kMaxPipelineCallGraphBytes, Limit),
+         std::min(limits::kMaxPipelineCallBodyBytes, Limit)},
+        &Entries, Inputs->X87FloatingImports);
   }
 
   /// The facts a selected-function run of a symbol start keeps (buildLowIR),
@@ -6526,7 +6651,7 @@ struct PipelineAnalysisCache::Impl {
       Cache.Facts = std::make_shared<Impl>(
           imageInputs(Img, Dbg, Inventory, Cache.Facts, Cache.SelectionFacts),
           std::set<va_t>(CandidateEntries.begin(), CandidateEntries.end()),
-          /*RetainBodies=*/true, /*SymbolEntries=*/true);
+          /*RetainBodies=*/true, /*SymbolEntries=*/true, Cache.RetentionLimit);
     else
       Cache.Facts->Callees.trimMemoizedProofs(
           limits::kMaxRetainedNoReturnAnswers);
@@ -6753,6 +6878,7 @@ void warmCalleeFacts(
         CFGBuilder Builder;
         Builder.setKnownFuncEntries(&Entries);
         Builder.setNoReturnTargetIndex(&Targets);
+        Builder.setStackProbeIndex(&StackProbes);
         Builder.setNoReturnCalleeProver(&Callees);
         Builder.setAbsoluteRelocationRootIndex(&Roots);
         Builder.setExecutableCodeOwnerIndex(&Owners);
@@ -6836,9 +6962,7 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
     setOmittedImportArguments(Img, Dbg, PointerCallees,
                               /*ExportStarts=*/nullptr, &Cache.ImportCounts,
                               Summaries);
-    if (!Cache.CalleeSignatures)
-      Cache.CalleeSignatures = std::make_shared<OmittedCalleeMemo>();
-    Summaries.CalleeSignatureMemo = Cache.CalleeSignatures;
+    Summaries.CalleeSignatureMemo = Cache.calleeSignatures();
     return warmOmittedCallees(Img, Summaries, Functions);
   }
   // The entries a selected-function run of a symbol start knows (buildLowIR
@@ -6944,9 +7068,7 @@ std::optional<AnalysisCacheWarmup> Pipeline::prefillCalleeSignatures(
                             &Facts.Inputs->Inventory->ExportStarts,
                             &Cache.ImportCounts, Summaries);
   pipeline_detail::applyImageCallSummaries(*Facts.CallSummaries, Summaries);
-  if (!Cache.CalleeSignatures)
-    Cache.CalleeSignatures = std::make_shared<OmittedCalleeMemo>();
-  Summaries.CalleeSignatureMemo = Cache.CalleeSignatures;
+  Summaries.CalleeSignatureMemo = Cache.calleeSignatures();
   const std::vector<va_t> &Order = Facts.CallSummaries->CalleesByCallers;
   // Past the order the cursor steps the image-wide solve of the bodies read
   // (stepGlobalCalleeSignatures) until it completes.
@@ -7034,7 +7156,7 @@ void Pipeline::buildLowIR(
         PipelineAnalysisCache::Impl::imageInputs(
             Img, Dbg, Inventory, Cache.Facts, Cache.SelectionFacts),
         std::set<va_t>(CandidateEntries.begin(), CandidateEntries.end()),
-        Restricted, /*SymbolEntries=*/!AddsEntries);
+        Restricted, /*SymbolEntries=*/!AddsEntries, Cache.RetentionLimit);
   else {
     // Earlier runs' no-return answers hold for the same facts, and replaying
     // a retained body asks them again; the screening data behind them does
@@ -7108,6 +7230,7 @@ void Pipeline::buildLowIR(
     LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
     LocalCFG.setKnownFuncEntries(&FuncEntries);
     LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
     LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
     LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
     LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
@@ -7323,6 +7446,7 @@ void Pipeline::buildLowIR(
       LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
       LocalCFG.setKnownFuncEntries(&FuncEntries);
       LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+      LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
       LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
       LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
       LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);

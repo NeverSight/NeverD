@@ -188,7 +188,8 @@ struct Channel {
 };
 } // namespace
 
-int serve(Server &Service, Backend &Session, Source Read, Sink Write) {
+int serve(Server &Service, Backend &Session, Source Read, Sink Write,
+          void (*IdlePurge)()) {
   auto Shared = std::make_shared<Channel>();
   Shared->Read = std::move(Read);
   Shared->Write = std::move(Write);
@@ -214,6 +215,16 @@ int serve(Server &Service, Backend &Session, Source Read, Sink Write) {
               std::chrono::milliseconds(
                   ::neverd::limits::mcp::kStdioServeMilliseconds),
               Waiting);
+      }
+      if (IdlePurge && !Waiting() &&
+          !State.Changed.wait_for(
+              Guard,
+              std::chrono::milliseconds(
+                  ::neverd::limits::mcp::kStdioIdlePurgeMilliseconds),
+              Waiting)) {
+        Guard.unlock();
+        IdlePurge();
+        Guard.lock();
       }
       State.Changed.wait(Guard, Waiting);
       if (State.Queue.empty())

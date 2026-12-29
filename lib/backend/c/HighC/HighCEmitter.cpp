@@ -18,7 +18,9 @@
 #include "../../../loader/Swift/SwiftErrorRuntime.h"
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../../AArch64LinuxAddress.h"
+#include "../CFloatConstant.h"
 #include "../LibraryPrototype.h"
+#include "../LinkedObjects.h"
 #include "../NativeIntegerTypes.h"
 #include "../OriginalImageSlotNotes.h"
 #include "../UnalignedMemory.h"
@@ -96,7 +98,6 @@
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/Parallel.h"
 
-#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -110,7 +111,6 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
-#include <charconv>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -712,6 +712,15 @@ std::string HighCWriter::memoryTypeName(const TypeRef &Ty) const {
   return Name == "void" ? "uint32_t" : Name;
 }
 
+std::string HighCWriter::accessTypeName(const TypeRef &Ty) const {
+  std::string Name = memoryTypeName(Ty);
+  if (UnalignedTypesWritten)
+    if (std::string Alias = c_memory::alias(Name, Opts.ScalarPointers);
+        !Alias.empty())
+      return Alias;
+  return Name;
+}
+
 std::optional<c_float::Conversion>
 HighCWriter::floatToIntegerConversion(const HighExpr &E) const {
   if (E.Kind != ExprKind::UnaryOp ||
@@ -748,7 +757,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   AtomicStoreTypes.clear();
   HasSegmentedMemory = false;
   WritesMISA = false;
-  NeedsUnalignedTypes = false;
+  AccessedScalars = {};
   Has256BitInteger = false;
   Has512BitInteger = false;
   Int128AsBitInt = false;
@@ -933,8 +942,8 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       const bool OrdinaryMemory =
           E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
           E.MemoryOrdering == NdMemoryOrdering::None;
-      NeedsUnalignedTypes |=
-          OrdinaryMemory && !c_memory::alias(Type, Opts.ScalarPointers).empty();
+      if (OrdinaryMemory)
+        AccessedScalars.note(Type, Opts.ScalarPointers);
       const TypeRef AddressType =
           !E.Operands.empty() && E.Operands[0] ? E.Operands[0]->Type : nullptr;
       const bool DirectTypedLoad =
@@ -960,10 +969,9 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       std::string Type = memoryTypeName(E.Operands[1]->Type);
       validateMemoryAddressSpaceForC(E.MemoryAddressSpace, Opts.TheArch);
       Names.insert(Type);
-      NeedsUnalignedTypes |=
-          E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-          E.MemoryOrdering == NdMemoryOrdering::None &&
-          !c_memory::alias(Type, Opts.ScalarPointers).empty();
+      if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          E.MemoryOrdering == NdMemoryOrdering::None)
+        AccessedScalars.note(Type, Opts.ScalarPointers);
       if (E.MemoryAddressSpace != NdMemoryAddressSpace::Default)
         SegmentedMemoryTypes.insert({Type, E.MemoryAddressSpace});
       if (E.MemoryOrdering != NdMemoryOrdering::None)
@@ -1014,10 +1022,9 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         std::string Type = memoryTypeName(Stmt.StoreVal->Type);
         validateMemoryAddressSpaceForC(Stmt.MemoryAddressSpace, Opts.TheArch);
         Names.insert(Type);
-        NeedsUnalignedTypes |=
-            Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            Stmt.MemoryOrdering == NdMemoryOrdering::None &&
-            !c_memory::alias(Type, Opts.ScalarPointers).empty();
+        if (Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Stmt.MemoryOrdering == NdMemoryOrdering::None)
+          AccessedScalars.note(Type, Opts.ScalarPointers);
         if (Stmt.MemoryAddressSpace != NdMemoryAddressSpace::Default)
           SegmentedMemoryTypes.insert({Type, Stmt.MemoryAddressSpace});
         if (Stmt.MemoryOrdering != NdMemoryOrdering::None)
@@ -1030,10 +1037,9 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         validateMemoryAddressSpaceForC(Stmt.Dst->MemoryAddressSpace,
                                        Opts.TheArch);
         Names.insert(Type);
-        NeedsUnalignedTypes |=
-            Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None &&
-            !c_memory::alias(Type, Opts.ScalarPointers).empty();
+        if (Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None)
+          AccessedScalars.note(Type, Opts.ScalarPointers);
         if (Stmt.Dst->MemoryAddressSpace != NdMemoryAddressSpace::Default)
           SegmentedMemoryTypes.insert({Type, Stmt.Dst->MemoryAddressSpace});
         if (Stmt.Dst->MemoryOrdering != NdMemoryOrdering::None)
@@ -1112,9 +1118,9 @@ void HighCWriter::writeMemoryHelpers() {
   writeMIPSScalarHelpers(OS, Opts.TheArch, MIPSScalarHelpers, Opts.Image);
   // The accesses' types or assumptions are written only when an access can
   // name a type; otherwise every access keeps its portable byte copy.
-  UnalignedTypesWritten = Opts.UseUnalignedPointers && NeedsUnalignedTypes;
+  UnalignedTypesWritten = Opts.UseUnalignedPointers && AccessedScalars.any();
   if (UnalignedTypesWritten)
-    c_memory::writeTypes(OS, Opts.ScalarPointers);
+    c_memory::writeTypes(OS, Opts.ScalarPointers, AccessedScalars);
   if (HasSegmentedMemory)
     OS << "#if !defined(__clang__)\n"
           "#error \"segmented-memory output requires Clang target address "
@@ -2424,8 +2430,10 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   std::map<std::string, TypeRef> RegisterRecordResults;
   std::map<std::string, FloatingCallArguments> RegisterRecordSignatures;
   std::set<std::string> PairIntegerResults;
-  std::map<std::string, std::vector<uint16_t>> FloatingParameters;
-  std::set<std::string> ConflictingFloatingParameters;
+  // The scalar signature every call of a callee is bound to, and the callees
+  // some call of which is bound to another or to none.
+  std::map<std::string, FloatingCallArguments> BoundSignatures;
+  std::set<std::string> ConflictingBoundSignatures;
   std::map<std::string, InstructionMode> MIPSCallModes;
   const bool HasMIPSCallModes = Opts.Image && isMIPS(Opts.TheArch) &&
                                 hasCompressedMIPSCode(Opts.Image->Mode);
@@ -2589,26 +2597,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
               Disagree("HighC external calls disagree on floating return "
                        "width: " +
                        Name);
-            std::vector<uint16_t> Parameters;
-            for (const auto &Argument : E.Operands)
-              if (Argument && Argument->Type &&
-                  Argument->Type->Kind == NdTypeKind::Float &&
-                  (Argument->Type->Size == sizeof(float) ||
-                   Argument->Type->Size == sizeof(double)))
-                Parameters.push_back(Argument->Type->Size);
-            if (!E.FloatingCallSignature ||
-                E.FloatingCallSignature->ReturnBytes != E.Type->Size ||
-                Parameters.size() != E.Operands.size() ||
-                E.FloatingCallSignature->ParameterBytes != Parameters)
-              ConflictingFloatingParameters.insert(Name);
-            else {
-              const auto [Position, New] =
-                  FloatingParameters.emplace(Name, Parameters);
-              if (!New && Position->second != Parameters)
-                ConflictingFloatingParameters.insert(Name);
-            }
-          } else
-            ConflictingFloatingParameters.insert(Name);
+          }
+          if (!boundCallTypes(E))
+            ConflictingBoundSignatures.insert(Name);
+          else if (const auto [Bound, New] =
+                       BoundSignatures.emplace(Name, *E.FloatingCallSignature);
+                   !New && Bound->second != *E.FloatingCallSignature)
+            ConflictingBoundSignatures.insert(Name);
           if (&E != Top)
             Bytes = std::max<uint16_t>(Bytes,
                                        E.Type ? E.Type->Size : RegisterBytes);
@@ -2939,6 +2934,16 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     ExternFuncs.insert(Name);
   }
 
+  // The types of the signature all calls of a callee are bound to.
+  const auto BoundTypes =
+      [&](const std::string &Name) -> std::optional<FloatingCallTypes> {
+    const auto Bound = BoundSignatures.find(Name);
+    if (Bound == BoundSignatures.end() ||
+        ConflictingBoundSignatures.count(Name))
+      return std::nullopt;
+    return floatingCallTypes(Opts.TheArch, Opts.Format, Bound->second);
+  };
+
   // A synthetic C++ special-member prototype names its class record. Declare
   // that record as an incomplete type so the prototype and casts to it are
   // valid C, unless the name is already an ordinary identifier.
@@ -3232,7 +3237,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         OS << " __attribute__((noreturn))";
       OS << ";" << LinkComment << "\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name) &&
-               msvcMember(Identifier)) {
+               msvcMember(Identifier) &&
+               !boundCallDeclares(Identifier, BoundTypes(Name))) {
       DeclareSyntheticThis(Identifier);
       OS << debugExternPrototype(FunctionSym{}, Identifier) << LinkLabel << ";"
          << LinkComment << "\n";
@@ -3275,6 +3281,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                                    Read->second.ResultBytes > sizeof(int32_t);
         const auto Floating = FloatingResults.find(Name);
         const auto Record = RegisterRecordResults.find(Name);
+        const auto Bound = BoundTypes(Name);
         // A compiler runtime routine that returns a double word returns it
         // in the register pair (CompilerRuntimeDoubleWord.def): `__udivti3`'s
         // calls read RDX as its high half.
@@ -3306,6 +3313,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             Pair                                    ? RegisterPair
             : Record != RegisterRecordResults.end() ? typeToC(Record->second)
             : Floating != FloatingResults.end()     ? typeToC(Floating->second)
+            : Bound                                 ? typeToC(Bound->Result)
             : DoubleWord                            ? RegisterPair
             : WholeRegister                         ? Register
                                                     : "int";
@@ -3349,16 +3357,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
               OS << ", ";
             OS << typeToC(Types->Parameters[I]);
           }
-        } else if (Floating != FloatingResults.end() &&
-                   FloatingParameters.count(Name) &&
-                   !ConflictingFloatingParameters.count(Name)) {
-          const auto &Parameters = FloatingParameters.at(Name);
-          if (Parameters.empty())
+        } else if (Bound) {
+          if (Bound->Parameters.empty())
             OS << "void";
-          for (size_t I = 0; I < Parameters.size(); ++I) {
+          for (size_t I = 0; I < Bound->Parameters.size(); ++I) {
             if (I)
               OS << ", ";
-            OS << typeToC(NdType::makeFloat(Parameters[I]));
+            OS << typeToC(Bound->Parameters[I]);
           }
         } else if (auto Arity = Known;
                    Arity && Arity->FpArgs == 0 && Arity->IntArgs >= 0) {
@@ -6459,27 +6464,11 @@ HighCWriter::floatConstantText(uint64_t Value, const TypeRef &Type) const {
   if (!Type || Type->Kind != NdTypeKind::Float ||
       (Type->Size != 4 && Type->Size != 8))
     return std::nullopt;
-  const llvm::APFloat Float(Type->Size == 4 ? llvm::APFloat::IEEEsingle()
-                                            : llvm::APFloat::IEEEdouble(),
-                            llvm::APInt(Type->Size * 8, Value));
-  // C has no constant for infinities and NaNs, which take their bits.
-  if (!Float.isFinite())
-    return "__builtin_bit_cast(" + typeToC(Type) + ", 0x" +
-           llvm::utohexstr(Value) + (Type->Size == 4 ? "u" : "ull") + ")";
-  // The shortest decimal that reads back as the same bits: exact, the way
-  // the source spelled it, and in no locale's notation.
-  const bool Single = Type->Size == sizeof(float);
-  char Buffer[64];
-  const std::to_chars_result Written =
-      Single ? std::to_chars(Buffer, Buffer + sizeof(Buffer),
-                             Float.convertToFloat())
-             : std::to_chars(Buffer, Buffer + sizeof(Buffer),
-                             Float.convertToDouble());
-  std::string Text(Buffer, Written.ptr);
-  // `1` alone would be an integer constant.
-  if (Text.find_first_of(".e") == std::string::npos)
-    Text += ".0";
-  return Text + (Single ? "f" : "");
+  if (auto Number = cFloatConstant(Value, Type->Size))
+    return Number;
+  // Infinities and NaNs take their bits.
+  return "__builtin_bit_cast(" + typeToC(Type) + ", 0x" +
+         llvm::utohexstr(Value) + (Type->Size == 4 ? "u" : "ull") + ")";
 }
 
 void HighCWriter::writeX64SyscallHelper() {
@@ -6628,7 +6617,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     return recordTypeName(Name);
   };
   CRecordNameSpelling Names(TypeName);
-  c_memory::applyMIPSVectorAlignment(Opts, Opts.Image);
+  c_memory::applyTargetAlignment(Opts, Opts.Image);
   // The unit spells the records it declares no typedef of, as a function or
   // an object has the name, by their tags.
   const auto TagKeyword = [this](llvm::StringRef Name) {
@@ -6846,6 +6835,11 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
   PrintedIntegerTypes.clear();
   UnsignedCarrierTexts.clear();
   WiderMemberTexts.clear();
+  DeclaredResultTexts.clear();
+  // The caller keeps the image's linked objects without a lock, collected on
+  // the first question: ask it before the threads do.
+  if (Opts.Image && !Opts.WholeProgram)
+    (void)linkedObjects(*Opts.Image, Opts, OwnLinkedObjects);
   parallelForEachWeighted(Weight, [&](auto Claim, size_t Total) {
     // The unit's declarations are written: each definition reads only what
     // they prepared and resets the rest, so a copy of this writer prints it

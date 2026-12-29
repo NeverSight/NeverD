@@ -10,7 +10,8 @@
 /// direct jump, and the long-branch and interworking thunks lld and GNU ld
 /// write for 32-bit ARM and A64 (neverd/support/BranchEncoding.def lists their
 /// encodings).  Signature matching follows a reference through one; function
-/// discovery pairs one that jumps to an import's stub with that import.
+/// discovery pairs one that jumps to an import's stub with that import; a call
+/// of one is a call of the function it reaches.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -52,6 +53,14 @@ linkerThunkAt(const BinaryImage &Img, uint64_t Address, InstructionMode Mode);
 std::optional<LinkerThunk> linkerLongBranchThunkAt(const BinaryImage &Img,
                                                    uint64_t Address,
                                                    InstructionMode Mode);
+
+/// The bytes of the marker an indirect branch may land on that begins the
+/// function at \p Entry: x86's endbr, A64's `bti c` or `bti jc`.
+size_t branchTargetMarkerBytes(const BinaryImage &Img, uint64_t Entry);
+
+/// The function a call of the one at \p Entry reaches where all that one does
+/// is jump on, as a linker's thunk does, and \p Entry itself otherwise.
+uint64_t forwardedEntry(const BinaryImage &Img, uint64_t Entry);
 
 /// Each import thunk of an x86 or x86-64 image among the \p Size bytes
 /// \p Bytes holds, which the image maps at \p VA: an indirect jump through a

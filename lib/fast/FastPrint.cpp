@@ -31,6 +31,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -66,20 +67,27 @@ const char *floatSuffix(unsigned Bytes) {
 namespace {
 
 /// Calls \p Visit with the index of every byte of \p Flags that is set, lowest
-/// first. Few are, of the many cells a machine has: eight are asked at once.
+/// first. Few are, of the many cells a machine has, and every function asks:
+/// thirty-two are passed over at once.
 template <typename Fn>
 void forEachSet(llvm::ArrayRef<uint8_t> Flags, Fn Visit) {
-  constexpr size_t Together = sizeof(uint64_t);
+  using Words = std::array<uint64_t, 4>;
   const size_t Count = Flags.size();
-  for (size_t First = 0; First < Count; First += Together) {
-    uint64_t Any = 1;
-    if (Count - First >= Together)
-      std::memcpy(&Any, Flags.data() + First, Together);
-    if (Any)
-      for (size_t K = First; K != std::min(Count, First + Together); ++K)
-        if (Flags[K])
-          Visit(static_cast<uint32_t>(K));
+  size_t First = 0;
+  const auto Each = [&](size_t End) {
+    for (; First != End; ++First)
+      if (Flags[First])
+        Visit(static_cast<uint32_t>(First));
+  };
+  while (Count - First >= sizeof(Words)) {
+    Words Together;
+    std::memcpy(&Together, Flags.data() + First, sizeof(Words));
+    if (Together[0] | Together[1] | Together[2] | Together[3])
+      Each(First + sizeof(Words));
+    else
+      First += sizeof(Words);
   }
+  Each(Count);
 }
 
 /// Needs bits. Settled is set where a block has counted how deep the value
@@ -158,9 +166,7 @@ FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
                                  const ValueGraph &Values,
                                  const ImageNames &Names)
     : ParameterReader(Image, Registers, Values), Image(Image),
-      Registers(Registers), Values(Values), Names(Names) {
-  CellNames.resize(Registers.CellCount);
-}
+      Registers(Registers), Values(Values), Names(Names) {}
 
 std::string FunctionPrinter::spellRegister(uint32_t Cell) const {
   for (const auto &[Named, Name] : Registers.CellNames)
@@ -194,13 +200,19 @@ std::string FunctionPrinter::spellRegister(uint32_t Cell) const {
 }
 
 const std::string &FunctionPrinter::registerName(uint32_t Cell) {
-  std::string &Name = CellNames[Cell];
+  uint32_t &At = CellNameAt[Cell];
+  if (!At) {
+    CellNames.emplace_back();
+    At = static_cast<uint32_t>(CellNames.size());
+  }
+  std::string &Name = CellNames[At - 1];
   if (Name.empty())
     Name = spellRegister(Cell);
   return Name;
 }
 
 void FunctionPrinter::nameVectors() {
+  CellNameAt.resize(Registers.CellCount);
   const VectorFile &File = Registers.Vectors;
   for (VectorView Changes = Registers.heldVectors() ^ NamedVectors; Changes;) {
     const unsigned R = llvm::countr_zero(Changes) / 2;
@@ -208,8 +220,8 @@ void FunctionPrinter::nameVectors() {
     const uint64_t Offset = File.Begin + uint64_t(R) * File.Stride;
     uint32_t Cell = 0;
     unsigned Within = 0;
-    if (Registers.locate(Offset, Cell, Within))
-      CellNames[Cell].clear();
+    if (Registers.locate(Offset, Cell, Within) && CellNameAt[Cell])
+      CellNames[CellNameAt[Cell] - 1].clear();
   }
   NamedVectors = Registers.heldVectors();
 }
@@ -8032,8 +8044,8 @@ void FunctionPrinter::findGivenPointers(
     if (Sum.Kind != ValueKind::Operation || Sum.Opcode != NdOp::INT_ADD ||
         Sum.B == NoValue)
       return std::nullopt;
-    for (const auto &[Base, Beside] :
-         {std::pair(Sum.A, Sum.B), std::pair(Sum.B, Sum.A)}) {
+    const std::pair<Value, Value> Orders[] = {{Sum.A, Sum.B}, {Sum.B, Sum.A}};
+    for (const auto &[Base, Beside] : Orders) {
       if (Known(Beside, In) != Pointee::None)
         continue;
       const ValueNode &N = Values.node(Base);

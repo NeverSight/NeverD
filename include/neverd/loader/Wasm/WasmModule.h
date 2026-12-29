@@ -106,7 +106,7 @@ struct Import {
   std::string Module;
   std::string Name;
   ExternalKind Kind = ExternalKind::Function;
-  /// A function's type.
+  /// A function's or exception tag's type.
   uint32_t TypeIndex = 0;
   TableType Table;
   Limits Memory;
@@ -179,6 +179,8 @@ struct Module {
   std::vector<Function> Functions;
   std::vector<TableType> Tables;
   std::vector<Limits> Memories;
+  /// Signature indices in tag index order, including imports first.
+  std::vector<uint32_t> TagTypes;
   std::vector<Global> Globals;
   std::vector<Export> Exports;
   std::optional<uint32_t> Start;
@@ -196,6 +198,7 @@ struct Module {
   uint32_t ImportedTables = 0;
   uint32_t ImportedMemories = 0;
   uint32_t ImportedGlobals = 0;
+  uint32_t ImportedTags = 0;
 
   uint32_t functionCount() const {
     return ImportedFunctions + uint32_t(Functions.size());
@@ -216,6 +219,22 @@ struct Module {
   /// defined, or null.
   const TableType *table(uint32_t Index) const;
 };
+
+/// One imported i32 global whose value is known to the caller.
+struct GlobalBinding {
+  uint32_t Index;
+  uint32_t Value;
+};
+
+/// The initial position of an active segment, if statically known.
+std::optional<uint32_t> elementBase(const ConstantExpr &Offset,
+                                    std::optional<GlobalBinding> Binding);
+
+/// Resolve an initial table slot. A later segment takes precedence; a dynamic
+/// write that may cover the slot makes it unknown, never a nearby function.
+llvm::Expected<uint32_t>
+initialTableFunction(const Module &M, uint32_t Table, uint32_t Slot,
+                     std::optional<GlobalBinding> Binding = std::nullopt);
 
 /// The module \p Bytes hold. Fails clearly for any other file, another
 /// version, a malformed section or a proposal the reader does not read

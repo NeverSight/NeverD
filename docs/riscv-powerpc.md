@@ -73,6 +73,10 @@ them, and reads them in the loader and in the fast route;
 through the C and LLVM pipelines. `ELFSectionTableTests.cpp` beside the first
 holds the ELF loader to its own rules for ordinary ELF files.
 
+Support for these modules began with
+[pull request #3262](https://github.com/NeverSight/NeverD/pull/3262) by
+[eyork](https://github.com/eyork).
+
 ## Experimental ELF profiles
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |

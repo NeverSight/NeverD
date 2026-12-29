@@ -80,6 +80,11 @@ std::vector<std::optional<uint64_t>> highSourceUnsignedUpperBounds(
 /// Terminal Itanium handlers permit liveness only; all locals their bodies or
 /// out-of-line landing-pad paths observe remain protected from copy removal.
 bool eliminateHighDeadPhiCopies(HighFunc &Function);
+/// The same, once a caller has dropped the reads of a result.  A call whose
+/// value then reaches no read stands as a statement of its own: the local its
+/// value would go to may hold other values elsewhere, and a callee that returns
+/// nothing has no value to give it.
+bool eliminateHighDeadResults(HighFunc &Function);
 /// Give the locals that same-register PHI copies join one name when their
 /// live ranges never overlap, and drop the copies that become self-copies.
 /// Address-taken locals, locals that may hold frame addresses, ones written

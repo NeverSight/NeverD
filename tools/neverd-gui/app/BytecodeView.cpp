@@ -15,12 +15,17 @@
 #include "BytecodeReader.h"
 #include "ChooserView.h"
 #include "CodeView.h"
+#include "CommandInput.h"
 #include "DisassemblyView.h"
 #include "ElidedLabel.h"
 #include "EmptyState.h"
 #include "IconLabel.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
+#include "JumpDialog.h"
+#include "KeepTranslated.h"
 #include "ListingView.h"
+#include "ModelessDialog.h"
 #include "ProjectDatabase.h"
 #include "Session.h"
 #include "ShrinkableRow.h"
@@ -30,26 +35,51 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPromise>
+#include <QPushButton>
 #include <QScopedValueRollback>
+#include <QScrollBar>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
 #include <QStackedLayout>
 #include <QStandardItemModel>
+#include <QStyle>
 #include <QTextDocument>
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <memory>
+#include <utility>
 
 namespace neverd::gui {
 namespace {
+class DocumentJump final : public QInputDialog {
+public:
+  using QInputDialog::QInputDialog;
+
+  void done(int result) override {
+    // By the time rejected() is emitted, the dialog is already hidden.
+    // Restore the reader's own window only for an active cancellation.
+    // Accepting instead raises the destination, which may be floating.
+    const QPointer<QWidget> reader =
+        result == Rejected && isActiveWindow() ? parentWidget() : nullptr;
+    QInputDialog::done(result);
+    if (reader && reader->isVisible())
+      reader->window()->activateWindow();
+  }
+};
+
 QToolButton *command(QWidget *parent, const QString &name) {
   auto *button = makeRowTool(parent, icon(name));
   button->setIconSize(QSize(16, 16));
@@ -85,6 +115,13 @@ bool mapsTo(const QJsonObject &instruction, int line) {
   return false;
 }
 
+int functionIndex(const QJsonArray &rows, int id) {
+  for (int i = 0; i < rows.size(); ++i)
+    if (rows.at(i).toObject()["id"].toInt(-1) == id)
+      return i;
+  return -1;
+}
+
 QHBoxLayout *headerLayout(QWidget *header) {
   auto *row = new QHBoxLayout(header);
   row->setContentsMargins(6, 3, 6, 3);
@@ -105,10 +142,8 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
   layout->setSpacing(0);
   auto *filterBar = new QWidget(this);
   auto *search = headerLayout(filterBar);
-  filter_ = new QLineEdit(this);
+  filter_ = makeFilterEdit(filterBar);
   filter_->setObjectName(QStringLiteral("bytecodeFilter"));
-  filter_->setClearButtonEnabled(true);
-  filter_->addAction(icon("filter"), QLineEdit::LeadingPosition);
   search->addWidget(filter_);
   layout->addWidget(filterBar);
   model_ = new QStandardItemModel(this);
@@ -195,33 +230,75 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
   connect(save_, &QToolButton::clicked, this, &BytecodeView::saveSource);
   connect(component_, &QComboBox::currentIndexChanged, this,
           &BytecodeView::selectComponent);
-  connect(method_, &QComboBox::currentIndexChanged, this,
-          &BytecodeView::showFunction);
+  connect(method_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    const auto from = place();
+    showFunction(index);
+    if (!following_)
+      remember(from);
+  });
+  // An explicit choice in this member takes precedence over a pending
+  // history or citation jump. A manually selected member, on the other
+  // hand, is exactly the one whose functions the user is filtering.
+  const auto keepMember = [this] {
+    if (memberRead_ == MemberRead::Idle && session_.queries().hasPending())
+      session_.queries().unsubscribeOwner(this);
+  };
+  connect(filter_, &QLineEdit::textEdited, this, keepMember);
+  const auto choose = [this, keepMember](const QModelIndex &current) {
+    if (current.isValid()) {
+      keepMember();
+      method_->setCurrentIndex(proxy_->mapToSource(current).row());
+    }
+  };
+  // While typing, the arrows browse candidates, not history. Return commits
+  // the chosen row. In the list itself a selection opens the body directly.
+  navigateFromFilter(*filter_, *tree_);
   connect(tree_->selectionModel(), &QItemSelectionModel::currentChanged, this,
-          [this](const QModelIndex &current) {
-            if (current.isValid())
-              method_->setCurrentIndex(proxy_->mapToSource(current).row());
+          [this, choose, keepMember](const QModelIndex &current) {
+            if (filter_->hasFocus())
+              keepMember();
+            else
+              choose(current);
           });
+  connect(tree_, &QTreeView::clicked, this, choose);
   connect(filter_, &QLineEdit::textChanged, this, [this](const QString &text) {
     const QSignalBlocker block(tree_->selectionModel());
     proxy_->setFilterFixedString(text.trimmed());
     selectRow();
   });
-  connect(filter_, &QLineEdit::returnPressed, this, [this] {
-    if (proxy_->rowCount()) {
-      tree_->setCurrentIndex(proxy_->index(0, 0));
-      tree_->setFocus();
-    }
+  activateOnReturn(*tree_);
+  const auto jump = [this, choose](const QModelIndex &index) {
+    choose(index);
+    emit paneRequested(place().left);
+  };
+  connect(tree_, &QTreeView::activated, this, jump);
+  connect(filter_, &QLineEdit::returnPressed, this, [this, jump] {
+    if (!proxy_->rowCount())
+      return;
+    const auto current = tree_->currentIndex();
+    jump(current.isValid() ? current : proxy_->index(0, 0));
+  });
+  auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), filter_);
+  escape->setContext(Qt::WidgetShortcut);
+  connect(escape, &QShortcut::activated, this, [this] {
+    if (filter_->text().isEmpty())
+      emit paneRequested(place().left);
+    else
+      filter_->clear();
   });
   connect(qApp, &QApplication::focusChanged, this,
-          [this](QWidget *, QWidget *current) {
+          [this, keepMember](QWidget *previous, QWidget *current) {
             if (!active() || !current)
               return;
+            if (current == filter_)
+              keepMember();
+            if (previous == filter_ && current != tree_)
+              selectRow();
             const bool left =
                 current == &listing_ || listing_.isAncestorOf(current);
             if (!left && current != code_.text() &&
-                !code_.isAncestorOf(current) && !isAncestorOf(current))
-              return; // A chat or menu took focus. Keep the last pane.
+                !code_.isAncestorOf(current))
+              return; // Keep the last pane while filtering or using a menu.
             if (listingActive_ != left) {
               listingActive_ = left;
               emit positionChanged();
@@ -305,6 +382,9 @@ void BytecodeView::closeDocument() {
   components_.clear();
   initialMembers_.clear();
   methods_ = {};
+  displayedMethod_ = -1;
+  back_.clear();
+  forward_.clear();
   firstInstruction_.clear();
   source_.clear();
   original_.clear();
@@ -391,9 +471,10 @@ QJsonObject BytecodeView::context() const {
   const int i = method_->currentIndex();
   if (i < 0)
     return result;
-  const bool wholeFile = listingActive_ && webDocument();
+  const bool listing = usesListing();
+  const bool wholeFile = listing && webDocument();
   const auto body = methods_.at(wholeFile ? 0 : i).toObject();
-  const bool instructions = listingActive_ && !webDocument();
+  const bool instructions = listing && !webDocument();
   QJsonObject position{{"function", body["id"]},
                        {"name", wholeFile ? QFileInfo(path_).fileName()
                                           : method_->currentText()}};
@@ -420,7 +501,7 @@ QJsonObject BytecodeView::context() const {
   }
   result["document_selection"] = position;
   const auto selection =
-      listingActive_ ? listing_.selectedText() : code_.text()->selectedText();
+      listing ? listing_.selectedText() : code_.text()->selectedText();
   if (!selection.isEmpty())
     result["selection_text"] =
         selection.left(::neverd::limits::gui::plugin::kMaxSelectionCharacters);
@@ -434,18 +515,26 @@ QFuture<bool> BytecodeView::locate(const QJsonObject &position) {
       position["function"].toInt(-1) < 0 || position["offset"].toInt(-1) < 0 ||
       (position.contains("component") && position["component"].toInt(-1) < 0))
     return QtFuture::makeReadyValueFuture(false);
-  const int id = position["component"].toInt(-1);
-  const int member = component_->findData(id);
+  const int member = component_->findData(position["component"].toInt(-1));
   if (member < 0)
     return QtFuture::makeReadyValueFuture(false);
+  return visitMember(
+      member, [this, position, member](const QJsonArray &rows, int root) {
+        return reveal(position, member, rows, root);
+      });
+}
+
+QFuture<bool>
+BytecodeView::visitMember(int member,
+                          std::function<bool(const QJsonArray &, int)> visit) {
   // A new, even immediately resolvable, destination supersedes a pending one.
   session_.queries().unsubscribeOwner(this);
   if (member == component_->currentIndex())
-    return QtFuture::makeReadyValueFuture(
-        reveal(position, member, methods_, currentRoot_));
+    return QtFuture::makeReadyValueFuture(visit(methods_, currentRoot_));
+  const int id = component_->itemData(member).toInt();
   if (initialMembers_.contains(id))
     return QtFuture::makeReadyValueFuture(
-        reveal(position, member, initialMembers_.value(id), initialRoot_));
+        visit(initialMembers_.value(id), initialRoot_));
 
   // Don't change the visible member until its digest and the requested row
   // have been verified. A later member choice or close cancels this read.
@@ -458,15 +547,17 @@ QFuture<bool> BytecodeView::locate(const QJsonObject &position) {
   auto outcome = pending->future().onCanceled([] { return false; });
   BytecodeReader{path_, kind, id, digest_}.read(
       session_.queries(), this,
-      [this, pending, version, position, member](const QJsonObject &report,
-                                                 const QString &error) {
+      [this, pending, version, id, visit = std::move(visit)](
+          const QJsonObject &report, const QString &error) {
         if (!active() || code_.text()->documentVersion() != version ||
             session_.opening())
           return;
-        const bool shown =
-            error.isEmpty() &&
-            reveal(position, member, report["functions"].toArray(),
-                   report["root"].toInt(-1));
+        bool shown = false;
+        if (error.isEmpty()) {
+          updateComponent(id, report);
+          shown =
+              visit(report["functions"].toArray(), report["root"].toInt(-1));
+        }
         if (!shown)
           emit notice(
               error.isEmpty() ? tr("No readable code was found.") : error, 1);
@@ -480,11 +571,8 @@ bool BytecodeView::reveal(const QJsonObject &position, int member,
                           const QJsonArray &rows, int root) {
   const int offset = position["offset"].toInt();
   const bool source = position["view"] == "source";
-  int index = 0;
-  for (; index < rows.size(); ++index)
-    if (rows.at(index).toObject()["id"] == position["function"])
-      break;
-  if (index == rows.size())
+  const int index = functionIndex(rows, position["function"].toInt());
+  if (index < 0)
     return false;
   const auto function = rows.at(index).toObject();
   if (source) {
@@ -502,25 +590,271 @@ bool BytecodeView::reveal(const QJsonObject &position, int member,
   } else if (offset >= function["instructions"].toArray().size()) {
     return false;
   }
-  if (member != component_->currentIndex()) {
-    const QSignalBlocker guard(component_);
-    component_->setCurrentIndex(member);
-    component_->setToolTip(Qt::convertFromPlainText(component_->currentText()));
-    showFunctions(rows, root);
-  }
-  filter_->clear();
-  method_->setCurrentIndex(index);
-  if (source) {
-    code_.text()->setFocus();
-    code_.text()->setCursorLine(offset);
-  } else {
-    listing_.setFocus();
-    listing_.selectBytecodeRow(offset);
-  }
+  const auto from = place();
+  selectDestination(member, rows, root, index);
+  jumpTo(!source, offset);
+  remember(from);
   return true;
 }
 
+void BytecodeView::selectDestination(int member, const QJsonArray &rows,
+                                     int root, int index) {
+  // Neither a verified link nor history should visit a temporary root
+  // function before arriving at the requested body.
+  const QScopedValueRollback silent(following_, true);
+  if (member != component_->currentIndex()) {
+    const QSignalBlocker guard(component_);
+    filter_->clear();
+    component_->setCurrentIndex(member);
+    component_->setToolTip(Qt::convertFromPlainText(component_->currentText()));
+    showFunctions(rows, root, index);
+  } else {
+    if (!proxy_->mapFromSource(model_->index(index, 0)).isValid())
+      filter_->clear();
+    method_->setCurrentIndex(index);
+  }
+}
+
+void BytecodeView::jumpTo(bool listing, int offset) {
+  emit paneRequested(listing);
+  if (listing) {
+    listing_.setBytecodeCursor(offset, 0);
+  } else {
+    code_.text()->setCursorLine(offset);
+  }
+}
+
+// Changing a function or archive member can leave the last focused pane
+// empty. Use the same surviving pane for navigation and the chat selection.
+bool BytecodeView::usesListing() const {
+  return listing_.cursorLine() &&
+         (listingActive_ || !code_.text()->lineCount());
+}
+
+BytecodeView::Place BytecodeView::place() const {
+  if (displayedMethod_ < 0)
+    return {-1, -1, {}, {}, false, {}, 0};
+  // A combo box already has its *new* index in currentIndexChanged.
+  // Read the IDs and caption of the body still on screen.
+  const auto body = methods_.at(displayedMethod_).toObject();
+  auto *code = code_.text();
+  const int line = code->lineCount() ? code->cursorLine() : -1;
+  const int row = listing_.cursorLine() ? listing_.bytecodeRow() : -1;
+  const bool left = usesListing();
+  const auto number =
+      left
+          ? (webDocument() ? row + 1
+                           : listing_.cursorLine()->row.value("pc").toInteger())
+          : line + 1 + (webDocument() ? sectionStart_ : 0);
+  return {
+      body["component"].toInt(-1),
+      body["id"].toInt(),
+      {line, code->cursorColumn(), code->verticalScrollBar()->value()},
+      {row, listing_.bytecodeColumn(), listing_.verticalScrollBar()->value()},
+      left,
+      method_->itemText(left && webDocument() ? 0 : displayedMethod_),
+      number};
+}
+
+bool BytecodeView::canJump() const {
+  return displayedMethod_ >= 0 &&
+         (code_.text()->lineCount() || listing_.cursorLine());
+}
+
+void BytecodeView::jumpAnywhere(QWidget *owner) {
+  if (!canJump())
+    return;
+  const auto here = place();
+  const bool listing = here.left;
+  const bool pc = listing && !webDocument();
+  const int first = webDocument() && !listing ? sectionStart_ + 1 : 1;
+  const int count =
+      listing ? listing_.bytecodeRowCount() : code_.text()->lineCount();
+  const auto version = code_.text()->documentVersion();
+  auto *dialog = new DocumentJump(owner);
+  dialog->setObjectName(QStringLiteral("documentJump"));
+  dialog->setWindowIcon(icon(QStringLiteral("jump")));
+  dialog->setTextValue(pc ? listing_.cursorLine()->prefix
+                          : QString::number(first + (listing ? here.listing.row
+                                                             : here.code.row)));
+  auto *field = dialog->findChild<QLineEdit *>();
+  field->setObjectName(QStringLiteral("commandInputField"));
+  field->setClearButtonEnabled(true);
+  field->setLayoutDirection(Qt::LeftToRight);
+  dialog->setOkButtonText(JumpDialog::tr("Jump"));
+  auto *jump =
+      dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+  const auto caption = [pc, listing] {
+    return pc        ? tr("Instruction PC:")
+           : listing ? tr("Original line:")
+                     : tr("Source line:");
+  };
+  auto *heading = inputHeading(*dialog, caption(),
+                               pc        ? QStringLiteral("text_view")
+                               : listing ? QStringLiteral("file")
+                                         : QStringLiteral("pseudocode"));
+  auto *hint = new ElidedLabel(dialog);
+  hint->setProperty("statusLine", true);
+  if (heading)
+    heading->addWidget(hint, 1);
+  else
+    hint->hide();
+
+  // Resolve against the displayed rows, not the length of the original
+  // string, a debug line table or a native address expression.
+  const auto destination = [this, field, first, count, pc] {
+    const auto text = field->text().trimmed();
+    bool valid = false;
+    const auto value = text.toLongLong(&valid, 10);
+    if (!valid || !text.front().isDigit())
+      return -1;
+    if (pc)
+      return listing_.bytecodeRowForPC(value);
+    return value >= first && value - first < count ? int(value - first) : -1;
+  };
+  const auto update = [this, field, jump, hint, destination, pc, first, count] {
+    const int row = destination();
+    jump->setEnabled(row >= 0);
+    const bool error = row < 0 && !field->text().trimmed().isEmpty();
+    QString message;
+    if (!pc) {
+      const auto start = QString::number(first);
+      const auto end = QString::number(first + count - 1);
+      message = error ? tr("Enter a line from %1 to %2")
+                            .arg(leftToRight(start), leftToRight(end))
+                      : leftToRight(start + u'–' + end);
+    } else if (error)
+      message = tr("No instruction at this PC");
+    else if (row >= 0)
+      message = leftToRight(methods_.at(displayedMethod_)
+                                .toObject()["instructions"]
+                                .toArray()
+                                .at(row)
+                                .toObject()["opcode"]
+                                .toString());
+    hint->setFullText(message);
+    setStatusTone(*hint, error ? QStringLiteral("error") : QString());
+    field->setAccessibleDescription(message);
+  };
+  keepTranslated(*dialog, [dialog, field, hint, caption, update] {
+    dialog->setWindowTitle(JumpDialog::tr("Jump"));
+    dialog->setOkButtonText(JumpDialog::tr("Jump"));
+    dialog->setLabelText(caption());
+    field->setAccessibleName(caption());
+    hint->setAlignment(QStyle::visualAlignment(
+        dialog->layoutDirection(), Qt::AlignTrailing | Qt::AlignVCenter));
+    update();
+  });
+  connect(field, &QLineEdit::textChanged, dialog, update);
+  connect(
+      code_.text(), &CodeText::statusChanged, dialog, [this, dialog, version] {
+        if (dialog->isVisible() && code_.text()->documentVersion() != version)
+          dialog->reject();
+      });
+  connect(dialog, &QDialog::accepted, this,
+          [this, version, listing, destination] {
+            if (!active() || session_.opening() ||
+                code_.text()->documentVersion() != version)
+              return;
+            const int offset = destination();
+            if (offset < 0)
+              return;
+            // A pending evidence jump to another member must not overtake
+            // this newer local jump, even within the same displayed body.
+            session_.queries().unsubscribeOwner(this);
+            const auto from = place();
+            jumpTo(listing, offset);
+            remember(from);
+          });
+  field->setFocus();
+  field->selectAll();
+  showModelessDialog(dialog, owner, &session_);
+}
+
+void BytecodeView::remember(Place from) {
+  if (opening_ || from.function < 0)
+    return;
+  const auto to = place();
+  if (from.component == to.component && from.function == to.function &&
+      from.left == to.left && from.code.row == to.code.row &&
+      from.listing.row == to.listing.row)
+    return;
+  forward_.clear();
+  if (back_.size() == ::neverd::limits::gui::kDisassemblyViewMaxHistory)
+    back_.erase(back_.begin());
+  back_.push_back(std::move(from));
+  emit historyChanged();
+}
+
+void BytecodeView::navigateHistory(bool forward, std::size_t steps) {
+  const auto &places = forward ? forward_ : back_;
+  if (memberRead_ != MemberRead::Idle || !steps || steps > places.size())
+    return;
+  const auto &stop = places[places.size() - steps];
+  const int member = component_->findData(stop.component);
+  if (member < 0)
+    return;
+  visitMember(member, [this, member, forward, steps](const QJsonArray &rows,
+                                                     int root) {
+    auto &past = forward ? forward_ : back_;
+    auto &future = forward ? back_ : forward_;
+    // The original digest and member must match before moving either
+    // stack. A failed read leaves the current document and retry intact.
+    const int index = functionIndex(rows, past[past.size() - steps].function);
+    if (index < 0)
+      return false;
+    auto target = place();
+    for (auto n = steps; n > 0; --n) {
+      if (target.function >= 0)
+        future.push_back(std::move(target));
+      target = std::move(past.back());
+      past.pop_back();
+    }
+    selectDestination(member, rows, root, index);
+    {
+      // Neither cursor is a substitute for the other when synchronization
+      // was disabled or one side had no mapping.
+      const QScopedValueRollback guard(following_, true);
+      if (target.code.row >= 0) {
+        code_.text()->verticalScrollBar()->setValue(target.code.top);
+        code_.text()->setCursorLine(target.code.row, target.code.column);
+      }
+      if (target.listing.row >= 0) {
+        listing_.verticalScrollBar()->setValue(target.listing.top);
+        listing_.setBytecodeCursor(target.listing.row, target.listing.column);
+      }
+    }
+    emit paneRequested(target.left);
+    emit positionChanged();
+    emit historyChanged();
+    return true;
+  });
+}
+
+QStringList BytecodeView::stops(bool forward) const {
+  const auto &places = forward ? forward_ : back_;
+  QStringList result;
+  for (auto it = places.crbegin(); it != places.crend(); ++it) {
+    auto text = it->name;
+    if (component_->count() > 1) {
+      const auto member = singleLineDisplayText(
+          components_.value(it->component)["name"].toString());
+      if (!member.isEmpty() && member != text)
+        text.prepend(member + QStringLiteral(" · "));
+    }
+    if (it->left && !webDocument())
+      text += QStringLiteral(" · PC %1").arg(it->number);
+    else if (it->left || it->code.row >= 0)
+      text += QStringLiteral(":%1").arg(it->number);
+    result.append(leftToRight(text));
+    if (result.size() == ::neverd::limits::gui::kMainWindowHistoryListStops)
+      break;
+  }
+  return result;
+}
+
 void BytecodeView::focusFilter() {
+  window()->activateWindow();
   filter_->setFocus(Qt::ShortcutFocusReason);
   filter_->selectAll();
 }
@@ -530,7 +864,7 @@ void BytecodeView::stepFunction(bool forward) {
   const auto next =
       forward ? row + 1 : (row < 0 ? proxy_->rowCount() : row) - 1;
   if (const auto index = proxy_->index(next, 0); index.isValid())
-    tree_->setCurrentIndex(index);
+    method_->setCurrentIndex(proxy_->mapToSource(index).row());
 }
 
 QString BytecodeView::listingTitle() const {
@@ -550,6 +884,7 @@ QString BytecodeView::dialect() const {
 }
 
 void BytecodeView::selectComponent() {
+  const auto from = place();
   session_.queries().unsubscribeOwner(this);
   const int id = component_->currentData().toInt();
   component_->setToolTip(Qt::convertFromPlainText(component_->currentText()));
@@ -557,8 +892,21 @@ void BytecodeView::selectComponent() {
   // report the reader visits in a large archive.
   memberRead_ =
       initialMembers_.contains(id) ? MemberRead::Idle : MemberRead::Waiting;
+  // Clear the old filter once, not again when this member's rows arrive.
+  filter_->clear();
   showFunctions(initialMembers_.value(id), initialRoot_);
+  remember(from);
   readMemberWhenReady();
+}
+
+void BytecodeView::updateComponent(int id, const QJsonObject &report) {
+  for (const auto &entry : report["components"].toArray()) {
+    const auto component = entry.toObject();
+    if (component["id"].toInt() == id) {
+      components_[id] = component;
+      break;
+    }
+  }
 }
 
 void BytecodeView::readMemberWhenReady() {
@@ -578,13 +926,7 @@ void BytecodeView::readMemberWhenReady() {
           return;
         }
         memberRead_ = MemberRead::Idle;
-        for (const auto &entry : report["components"].toArray()) {
-          const auto component = entry.toObject();
-          if (component["id"].toInt() == id) {
-            components_[id] = component;
-            break;
-          }
-        }
+        updateComponent(id, report);
         showFunctions(report["functions"].toArray(), report["root"].toInt(-1));
       });
 }
@@ -593,22 +935,23 @@ void BytecodeView::componentFailed(const QString &reason) {
   memberRead_ = MemberRead::Idle;
   noSource_->setText(reason);
   updateFunctionLabels();
+  emit historyChanged();
   emit notice(reason, 1);
 }
 
-void BytecodeView::showFunctions(const QJsonArray &rows, int rootId) {
+void BytecodeView::showFunctions(const QJsonArray &rows, int rootId,
+                                 int index) {
   methods_ = rows;
   currentRoot_ = rootId;
   const QSignalBlocker block(method_);
   const QSignalBlocker selection(tree_->selectionModel());
-  filter_->clear();
   model_->clear();
-  int current = 0;
+  int current = index >= 0 ? index : 0;
   for (const auto &entry : rows) {
     const auto function = entry.toObject();
     const auto itemId = function["id"].toInt();
     const bool root = currentRoot_ == itemId;
-    if (root)
+    if (root && index < 0)
       current = model_->rowCount();
     auto title = function["name"].toString();
     if (function["status"] == "extracted_source" && (!webDocument() || root))
@@ -644,6 +987,7 @@ void BytecodeView::selectRow() {
 void BytecodeView::showFunction(int index) {
   if (!active())
     return;
+  displayedMethod_ = index;
   resetCopy();
   const QScopedValueRollback guard(following_, true);
   selectRow();
@@ -742,7 +1086,7 @@ void BytecodeView::updateFunctionLabels() {
 }
 
 void BytecodeView::followInstruction() {
-  if (active() && !following_ && listingActive_)
+  if (active() && !following_ && usesListing())
     emit positionChanged();
   if (!active() || !synchronized_ || following_ || source_.isNull())
     return;
@@ -763,7 +1107,7 @@ void BytecodeView::followInstruction() {
 }
 
 void BytecodeView::followSource() {
-  if (active() && !following_ && !listingActive_)
+  if (active() && !following_ && !usesListing())
     emit positionChanged();
   if (!active() || !synchronized_ || following_)
     return;

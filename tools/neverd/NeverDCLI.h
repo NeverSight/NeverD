@@ -386,7 +386,6 @@ extern llvm::cl::opt<std::string> UpdateChannel;
 extern llvm::cl::opt<bool> UpdateYes;
 extern llvm::cl::opt<bool> UpdateApply;
 int runUpdate(bool CheckOnly);
-void maybeShowUpdatedSkill();
 extern llvm::cl::list<std::string> WebArguments;
 int runWeb();
 int runWebRewrite();

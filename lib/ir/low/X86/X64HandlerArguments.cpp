@@ -33,10 +33,12 @@ class HandlerWalk final : public AddressWalk {
 public:
   /// \p EntryAbove is how far above the frame the stack pointer the function
   /// is entered with lies.
-  HandlerWalk(CallRegisterBodyView F, const IntegerArgumentLayout &Layout,
-              int64_t EntryAbove, X64HandlerArguments &Found)
-      : AddressWalk(F, Layout, std::nullopt), EntryAbove(EntryAbove),
-        Found(Found) {}
+  HandlerWalk(const BinaryImage &Img, CallRegisterBodyView F,
+              const IntegerArgumentLayout &Layout,
+              const libc::StackProbeIndex *StackProbes, int64_t EntryAbove,
+              X64HandlerArguments &Found)
+      : AddressWalk(Img, F, Layout, std::nullopt, StackProbes),
+        EntryAbove(EntryAbove), Found(Found) {}
 
 private:
   /// Whether the \p Bytes at \p Address lie below the stack arguments, or are
@@ -103,7 +105,8 @@ std::optional<X64HandlerArguments> x64HandlerArguments(
     const BinaryImage &Img, const ExceptionFunction &EH,
     llvm::function_ref<void(va_t,
                             llvm::function_ref<void(CallRegisterBodyView)>)>
-        VisitBody) {
+        VisitBody,
+    const libc::StackProbeIndex *StackProbes) {
   const auto Layout = homeSlotLayout(Img);
   if (!Layout)
     return std::nullopt;
@@ -164,7 +167,7 @@ std::optional<X64HandlerArguments> x64HandlerArguments(
     VisitBody(Handler, [&](CallRegisterBodyView F) {
       if (!walkable(F))
         return;
-      HandlerWalk Walk(F, *Layout, EntryAbove, Found);
+      HandlerWalk Walk(Img, F, *Layout, StackProbes, EntryAbove, Found);
       size_t Work = 0;
       Seen = walk(F,
                   argumentEntry(Layout->Registers[kFrameArgument],

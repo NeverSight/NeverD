@@ -45,7 +45,8 @@ class RegistrationCallCalleeIndex;
 
 namespace libc {
 class NoReturnTargetIndex;
-}
+class StackProbeIndex;
+} // namespace libc
 
 /// Decides whether an internal function never returns, for a direct call the
 /// name list does not settle (InternalNoReturn.h implements the proof).
@@ -883,6 +884,10 @@ public:
   /// image. The index must outlive all builds; null retains the live lookup.
   void setNoReturnTargetIndex(const libc::NoReturnTargetIndex *Index) {
     NoReturnTargets = Index;
+  }
+  /// Share the image's stack-probe helpers in the same way.
+  void setStackProbeIndex(const libc::StackProbeIndex *Index) {
+    StackProbes = Index;
   }
   /// Share bounded registration callee proofs during nested CFG construction
   /// for one unchanged image. In-progress callees provide no stack fact. The
@@ -1881,6 +1886,18 @@ private:
     ConstantNumber,
   };
 
+  /// What the edges of a resolved jump say of the index it dispatched on:
+  /// control reaches a target only where the index is the number of an entry
+  /// that names the target.
+  struct JumpTableEdgeFact {
+    va_t Branch = InvalidVA;
+    JumpTableValueOccurrence Index;
+    /// Every target with the number of an entry that names it, in order.
+    std::vector<std::pair<va_t, uint32_t>> Entries;
+
+    bool operator==(const JumpTableEdgeFact &Other) const = default;
+  };
+
   struct JumpTableValueQuery {
     NdVar Candidate = {};
     va_t UseAddr = InvalidVA;
@@ -1929,6 +1946,9 @@ private:
     /// Fold pure, exactly sized scalar AND/OR/SHL nodes while proving a
     /// constant at this use. Other relations retain producer identity.
     bool FoldScalarConstantOps = false;
+    /// Other jumps, ordered by address, whose edges constrain the values of a
+    /// JoinedUnsignedFeasibleSet query like a check does.
+    std::vector<JumpTableEdgeFact> TableEdges;
 
     bool operator==(const JumpTableValueQuery &) const = default;
   };
@@ -2916,6 +2936,11 @@ private:
       ResolverQueryScope *ReadOnlyScope = nullptr,
       const std::map<va_t, std::vector<va_t>> *CertifiedEdgeOverrides = nullptr,
       bool UseGroupContext = true) const;
+  /// What the edges of every resolved jump but \p Except say of its index.  A
+  /// table whose entry numbers are not the values of one index says nothing.
+  /// The result is empty where \p Budget runs out.
+  std::optional<std::vector<JumpTableEdgeFact>>
+  resolvedTableEdges(va_t Except, size_t &Budget) const;
   /// UseGroupContext=false only for final joint-domain replay on one frozen
   /// owner graph with every member's exact certified edge set.
   std::vector<bool> tableValuesMatchAtUses(
@@ -3003,6 +3028,10 @@ private:
                      bool AllowDecodedContinuation = false) const;
   bool sanityCheckTargets(const BinaryImage &Img,
                           std::vector<va_t> &Targets) const;
+  /// Work that reading one table entry and one check of its target may take:
+  /// every list of the image they ask, through the index of code owners where
+  /// it belongs to this image. No value means that the work has no bound.
+  std::optional<size_t> targetCheckWork(const BinaryImage &Img) const;
 
   /// Architecture-aware instruction alignment.  Returns the minimum
   /// alignment in bytes for the current target (e.g. 4 for AArch64).
@@ -3507,6 +3536,7 @@ private:
   /// landing pads, as disjoint [Begin, End) pairs sorted by Begin.
   std::vector<std::pair<va_t, va_t>> CurrentLandingPadRanges;
   const libc::NoReturnTargetIndex *NoReturnTargets = nullptr;
+  const libc::StackProbeIndex *StackProbes = nullptr;
   const NoReturnCalleeProver *NoReturnCallees = nullptr;
   unsigned NoReturnCalleeDepth = 0;
   const detail::AbsoluteRelocationRootIndex *AbsoluteRelocationRoots = nullptr;

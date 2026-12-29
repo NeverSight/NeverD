@@ -514,8 +514,8 @@
         <translation>بدء محادثة من رسالة…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>اضغط على %1 للسؤال عن هذه الدالة. يمكنك سحب الزر أو شريط العنوان لتحريكه. من «المزيد» (⋯) يمكنك فتح المحادثة في نافذة مستقلة أو إعادة ضبط موضعها.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>اضغط على %1 للسؤال عن هذا الرمز البرمجي. يمكنك سحب الزر أو شريط العنوان لتحريكه. من «المزيد» (⋯) يمكنك فتح المحادثة في نافذة مستقلة أو إعادة ضبط موضعها.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -909,6 +909,10 @@
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Enter while a task is running</source>
+        <translation>مفتاح Enter أثناء تنفيذ مهمة</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>إلغاء</translation>
     </message>
@@ -1201,6 +1205,106 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>لم يُحفظ أي نص لهذا الدليل.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>المكوّنات</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>نسخ المعاينة</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>نسخ التحديد</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>الدوال</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>نتائج البحث في التعليمات</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>نتائج البحث في الشيفرة المصدرية</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>صف تعليمات الآلة الافتراضية %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>إغلاق البحث</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>البحث في المعاينة</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>إضافة صور…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>الصور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>يمكن إرفاق %1 صور كحد أقصى في كل رسالة.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>إرفاق مجددًا</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>ملاءمة</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>إزالة الصورة</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>غير متاح</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>عرض الصورة</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>اختر صور PNG أو JPEG أو WebP أو GIF أو BMP محلية.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>لقطة شاشة</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>تعذّرت قراءة الصورة أو أنها كبيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>تعذّر ترميز الصورة.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>صورة غير مدعومة أو متحركة أو كبيرة جدًا: %1</translation>
     </message>
 </context>
 </TS>

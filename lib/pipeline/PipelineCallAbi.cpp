@@ -91,6 +91,7 @@ void copyCallSignatureFacts(const PipelineResult &Source,
   COPY_SIGNATURE_FACT(CallExitConstants);
   COPY_SIGNATURE_FACT(CallEntryReadGPRs);
   COPY_SIGNATURE_FACT(CallUnreadGPRs);
+  COPY_SIGNATURE_FACT(CallUnreadStackWords);
   COPY_SIGNATURE_FACT(CallEntryStackArgs);
   COPY_SIGNATURE_FACT(CallEntryStackArgImports);
   COPY_SIGNATURE_FACT(CallEntryStackSlots);
@@ -429,7 +430,7 @@ OmittedCalleeMemo::Callee *OmittedCalleeMemo::find(va_t Entry) {
   return &Found;
 }
 
-size_t OmittedCalleeMemo::maxBytes() {
+size_t OmittedCalleeMemo::maxBytes() const {
   namespace L = ::neverd::limits::pipeline;
   static const size_t Bound = [] {
     const auto Host = hostPhysicalMemoryBytes();
@@ -440,7 +441,7 @@ size_t OmittedCalleeMemo::maxBytes() {
                              L::kPipelineCallAbiDetailMaxBytesCeiling),
         std::numeric_limits<size_t>::max()));
   }();
-  return Bound;
+  return std::min(Bound, Limit);
 }
 
 const OmittedCalleeMemo::Conversion &
@@ -2728,7 +2729,7 @@ AnalysisCacheWarmup warmOmittedCallees(const BinaryImage &Img,
     return Warmup;
   // Warming fills three quarters of the memo, and leaves the rest to the
   // callees selections read: bodies past it would only push those out.
-  const size_t WarmedBytes = OmittedCalleeMemo::maxBytes() / 4 * 3;
+  const size_t WarmedBytes = Memo->maxBytes() / 4 * 3;
   // Optional warming converts small bodies. A selected caller can demand a
   // larger signature under the ordinary function-work bound (conversion).
   constexpr size_t MaxWarmedOperations =
@@ -2766,7 +2767,7 @@ AnalysisCacheWarmup prefillOmittedCallees(const BinaryImage &Img,
     return Warmup;
   // As warming: three quarters of the memo, the rest left to the callees
   // runs read.
-  const size_t WarmedBytes = OmittedCalleeMemo::maxBytes() / 4 * 3;
+  const size_t WarmedBytes = Memo->maxBytes() / 4 * 3;
   std::vector<va_t> Next;
   for (size_t At = 0; At < Functions.size();) {
     if (Memo->bytes() >= WarmedBytes) {
@@ -3096,7 +3097,8 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
 
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
-                          bool SourceDeclarations, bool SourceParameterReads) {
+                          bool SourceDeclarations, bool SourceParameterReads,
+                          const DebugContext *Dbg) {
   Result.OmittedCalleeDeclarations.clear();
   const CallArgumentConvention *Convention =
       callArgumentConvention(Img.Arch, Img.abiFormat());
@@ -3948,6 +3950,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
 
   if (!SourceParameterReads)
     return;
+  readReturnedArguments(Img, Result, AllFuncNames,
+                        Memo ? &Memo->functionNames() : nullptr, Dbg);
   if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
       isLinuxKernelTypeImage(Img))
     for (auto &F : Result.MedFuncs)

@@ -199,15 +199,16 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
       ReadingHybridView = false;
       if (!Img)
         return Img.takeError();
-      Img->InputFileSHA256 =
-          sha256(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
+      if (DigestsInput)
+        Img->InputFileSHA256 =
+            sha256(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
       return Img;
     }
   BinaryImage Img;
   const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
   const bool CopyRaw = RestrictFunctionEntries.empty();
   std::future<decltype(sha256(Bytes))> PendingDigest;
-  if (!Progress.Stop &&
+  if (DigestsInput && !Progress.Stop &&
       Bytes.size() > limits::support::kLoadByteCheckpointBytes &&
       workerThreadCount() > 1 &&
       llvm::identify_magic(Buffer.getBuffer()) ==

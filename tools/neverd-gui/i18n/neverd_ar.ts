@@ -1487,12 +1487,16 @@
         <translation>فحص ملف كائن…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>فحص نسخة الملف المفتوح على القرص</translation>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>فحص ملف كائن أو مجلد مخرجات</translation>
     </message>
     <message>
         <source>Object Inspector</source>
         <translation>فاحص الكائنات</translation>
+    </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>الانتقال إلى سطر أو إلى عدّاد التعليمة (PC)</translation>
     </message>
 </context>
 <context>
@@ -1921,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>تعديل</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>أدوات المراجعة</translation>
     </message>
 </context>
 <context>
@@ -5551,6 +5559,14 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>تخطيط المكدس</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>إظهار مساحة التخزين والحشو في المكدس. يحتفظ النسخ والتصدير بالشيفرة الكاملة.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>طيّ شيفرة المكتبة</translation>
     </message>
@@ -7249,12 +7265,6 @@ Byte order: %1</source>
     </message>
     <message>
         <source>
-Field %1</source>
-        <translation>
-الحقل %1</translation>
-    </message>
-    <message>
-        <source>
 Field ID: %1</source>
         <translation>
 معرّف الحقل: %1</translation>
@@ -7264,12 +7274,6 @@ Field ID: %1</source>
 Raw bytes: %1</source>
         <translation>
 البايتات الخام: %1</translation>
-    </message>
-    <message>
-        <source>
-Target %1</source>
-        <translation>
-الهدف %1</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7292,14 +7296,6 @@ Target %1</source>
         <translation>أُلغي</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>اختر ملفًا لفحصه من قائمة «ملف».</translation>
-    </message>
-    <message>
-        <source>Clear staged plan</source>
-        <translation>مسح الخطة المُعَدّة</translation>
-    </message>
-    <message>
         <source>Copy original bytes</source>
         <translation>نسخ البايتات الأصلية</translation>
     </message>
@@ -7320,18 +7316,6 @@ Target %1</source>
         <translation>التفرّع الصلب لـ EVM</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>خطة التعديل</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>معاينة التعديل</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>خطة التعديل جاهزة.</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>قابل للتعديل</translation>
     </message>
@@ -7344,28 +7328,12 @@ Target %1</source>
         <translation>السجل %1</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>كان المتوقع خطة تعديل كائن بالإصدار 1.</translation>
-    </message>
-    <message>
         <source>Export Artifacts to a New Directory</source>
         <translation>تصدير مخرجات البناء إلى دليل جديد</translation>
     </message>
     <message>
         <source>Export Artifacts…</source>
         <translation>تصدير مخرجات البناء…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>تصدير النسخة المعدّلة</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>تصدير نسخة…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>صُدّرت نسخة متحقَّق منها.</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7412,18 +7380,6 @@ Target %1</source>
         <translation>تصفية الجداول</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>استيراد خطة تعديل كائن</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>استيراد خطة…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>المدخل: %1 بايت · المخرج: %2 بايت</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>نوع المدخل</translation>
     </message>
@@ -7432,16 +7388,8 @@ Target %1</source>
         <translation>خيارات المدخل…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>نطاق المدخل %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>توقفت عملية الفحص.</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>ملفات JSON (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7452,32 +7400,12 @@ Target %1</source>
         <translation>عضو أو حزمة</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>خطة تعديل GGUF جديدة</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>خطة تعديل ويب جديدة</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>خطة تعديل جديدة…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>بايتات سداسية عشرية جديدة لـ %1</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>النص الجديد للقالب</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>التالي</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>لم يتغير أي بايت.</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7510,22 +7438,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>العملية</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>نطاق المخرج %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>حشو المخرج بأصفار</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>معاينة الخطة</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>المعاينة جاهزة.</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7564,10 +7476,6 @@ Target %1</source>
         <translation>إعادة البناء مع إبقاء القوالب</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>إعادة التعديل المُعَدّ</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>إزالة قالب المحادثة</translation>
     </message>
@@ -7580,18 +7488,6 @@ Target %1</source>
         <translation>تمريرة إعادة الكتابة</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>حفظ خطة تعديل الكائن</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>حفظ الخطة…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>حُفظت خطة التعديل.</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>عرض البايتات التي ترمّز الحقل في الملف</translation>
     </message>
@@ -7600,28 +7496,12 @@ Target %1</source>
         <translation>عرض البايتات الفعلية التي يشير إليها الحقل</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>الأثر على التوقيع %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>التوقيع موجود ولم يُتحقّق منه</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>الشريحة %1 (%2)</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>إعداد تعديل الحقل</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>إعداد تعديل الحقل…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>عدد تعديلات الحقول المُعَدّة: %1.</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7644,32 +7524,200 @@ Target %1</source>
         <translation>العنوان الافتراضي لمهيّئ Tauri</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>تشير الخطة إلى شريحة مفقودة.</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>يتجاوز هذا الحقل حد البايتات الذي يدعمه محرر البنية.</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>لا يقابل هذا الحقل أي موضع لتعليمة</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>التراجع عن التعديل المُعَدّ</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>نطاقات المدخل غير المُشار إليها التي جرى تجاوزها عند إعادة البناء</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>القيمة</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>عدد حمولات الموترات المتحقَّق منها: %1</translation>
+        <source>Back to folder</source>
+        <translation>العودة إلى المجلد</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>انقر مرتين أو اضغط على Enter للفتح</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>تصفية الملفات والمجلدات</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>المجلد غير متاح</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>تاريخ التعديل</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>الاسم</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>لا توجد ملفات أو مجلدات</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>لا توجد ملفات أو مجلدات مطابقة</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>الحجم</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>البحث عن حقل قابل للتحرير</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>لا توجد حقول قابلة للتحرير في الصفحات التي تم فحصها.</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>البحث في هذه الصفحة والصفحة الأولى من كل جدول ظاهر.</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+الحقل: %1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+الهدف: %1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>تالف</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>إزاحة البيانات بعد فك الترميز</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>مجلد</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>خارجي</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>إزاحة الملف</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>رابط</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>إزاحة العضو</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>إزاحة الشريحة</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>البايت الأكثر أهمية أولًا</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>البايت الأقل أهمية أولًا</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>تطبيق القيمة</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>اختر اسم ملف جديدًا. لن تُستبدل الملفات الموجودة.</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>نسخ القيمة</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>تعديل بالنظام السداسي عشري</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>تعديل القيمة</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>معدّل</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>أدخل %1 من محارف ASCII القابلة للطباعة.</translation>
+    </message>
+    <message>
+        <source>Enter a number from 0 to 65535.</source>
+        <translation>أدخل عددًا من 0 إلى 65535.</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>الحقول المعدّلة: %1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>فاحص الكائنات</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>افتح ملفًا في مساحة العمل لعرض بنيته.</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>استُعيدت القيم الأصلية.</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>إعادة</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>استعادة القيمة الأصلية</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>حفظ باسم…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>حفظ ملف جديد دون تغيير الملف الأصلي</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>هل تريد حفظ التغييرات على %1 في ملف جديد؟</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>حُفظت نسخة متحقَّق منها: %1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>جارٍ الحفظ…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>تراجع</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>أدخل أربعة أعداد من 0 إلى 65535، مثل 1.0.0.0.</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>استخدم محارف ASCII القابلة للطباعة دون علامات اقتباس أو شرطات مائلة عكسية.</translation>
     </message>
 </context>
 <context>
@@ -8645,6 +8693,18 @@ Target %1</source>
             <numerusform>%n تطابقًا</numerusform>
             <numerusform>%n تطابق</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>الشيفرة البايتية: الدالة الحالية مع قيم PC الظاهرة</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>المصدر الأصلي مع أرقام الأسطر الظاهرة</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>المصدر: النص المعروض</translation>
     </message>
 </context>
 <context>
@@ -16833,6 +16893,26 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
         <source>Instructions: %1</source>
         <translation>التعليمات: %1</translation>
     </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>أدخل رقم سطر بين %1 و%2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>عدّاد التعليمة (PC):</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>لا توجد تعليمة عند قيمة PC هذه</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>السطر الأصلي:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>سطر الشيفرة المصدرية:</translation>
+    </message>
 </context>
 <context>
     <name>BytecodeReader</name>
@@ -16843,6 +16923,257 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>تغيّر الملف. أعد تحميله قبل اختيار مكوّن آخر.</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>مفاتيح الاختصار</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>قنوات الصوت</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>مناطق تخزين الحزمة</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>مناطق الشيفرة البايتية</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>تعيينات ذاكرة التخزين المؤقت</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>الصور المخزنة مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>الأصناف</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>نطاقات الشيفرة</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>المكوّنات</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>أدلة البيانات</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>التعيين المصرّح به</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>مربعات الحوار</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>المدخلات الديناميكية</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>المكتبات الديناميكية</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>المدخلات</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>الصادرات</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>البيانات الملحقة بالملف</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>صور مجموعة الملفات</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>الملفات</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>النتائج</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>الترويسات</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>الشيفرة الهجينة</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>الواردات</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>التعليمات</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>حزم المفاتيح</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>أوامر التحميل</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>التعليقات المحلية</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>النتاجات المحلية</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>ملف البيان</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>ملفات البيان</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>الأعضاء</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>القوائم</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>جداول الرسائل</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>البيانات الوصفية</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>تذييلات البيانات الوصفية</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>ملاحظات</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>مخططات ONNX</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>الحزم</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>المعاملات</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>الحمولة</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>الصور</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>وسائط PlayStation</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>ترويسات البرنامج</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>إعادات التموضع</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>الموارد</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>معلومات الاستعادة</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>تعليمات SBF</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>إعادات تموضع محمّل SBF</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>مناطق آلة SBF الافتراضية</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>ترويسات الأقسام</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>الأقسام</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>المقاطع</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>أقسام الصورة المحددة</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>مقاطع الصورة المحددة</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>الأصوات</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>جداول السلاسل النصية</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>سجلات البنية</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>الرموز</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>الموترات</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>شرائح الملف الشامل</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>بيانات المستخدم الوصفية</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>معلومات الإصدار</translation>
     </message>
 </context>
 </TS>

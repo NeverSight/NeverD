@@ -133,6 +133,8 @@ public:
   /// prototype of the routine imported, under its name; at the image's
   /// entry point, the type its kind's specification gives it.
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
+  /// The inner context's, but where a declaration is bound to the entry.
+  std::optional<FunctionSym> resolveCallSignature(va_t Entry) const override;
 
   std::optional<std::string> functionName(va_t Addr) const override {
     return Inner.functionName(Addr);
@@ -194,6 +196,10 @@ public:
   resolveStackPointerVariableAt(va_t FuncAddr, va_t UsePC,
                                 int64_t Offset) const override {
     return Inner.resolveStackPointerVariableAt(FuncAddr, UsePC, Offset);
+  }
+  std::optional<VariableSym>
+  resolveFrameVariable(va_t Entry, int64_t Offset) const override {
+    return Inner.resolveFrameVariable(Entry, Offset);
   }
   VariableExtentLookup
   resolveFramePointerVariableAt(va_t FuncAddr, va_t UsePC,

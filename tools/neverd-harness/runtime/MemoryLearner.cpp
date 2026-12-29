@@ -17,6 +17,11 @@
 
 namespace neverd::harness {
 namespace {
+QString prefix(const QString &text, qsizetype length) {
+  if (length > 0 && length < text.size() && text[length - 1].isHighSurrogate())
+    --length;
+  return text.left(length);
+}
 bool identity(const QJsonValue &value) {
   const auto id = value.toString();
   return !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces) == id;
@@ -84,12 +89,12 @@ MemoryLearner::MemoryLearner(QObject *parent) : QObject(parent), Client(this) {
 bool MemoryLearner::enqueue(const Project &project, QJsonObject source,
                             const QString &credential, QString &error) {
   // Neither provider credentials nor signed model reasoning enter memory.
-  source["request"] =
-      MemoryStore::redact(source["request"].toString(), credential)
-          .left(kMemorySourceCharacters);
-  source["answer"] =
-      MemoryStore::redact(source["answer"].toString(), credential)
-          .left(kMemorySourceCharacters);
+  for (const auto *field : {"request", "answer"}) {
+    const auto text = MemoryStore::redact(source[field].toString(), credential);
+    if (text.size() > kMemorySourceCharacters)
+      source["input_truncated"] = true;
+    source[field] = prefix(text, kMemorySourceCharacters);
+  }
   source["status"] = "pending";
   if (!validSource(project, source, error))
     return false;
@@ -153,7 +158,7 @@ bool MemoryLearner::start(const Project &project, const QJsonObject &source,
   Credential = key;
   QJsonArray existing;
   if (!MemoryStore::read(project, source["objectId"].toString(), existing,
-                         error, true))
+                         error))
     return false;
   const QString system =
       "Extract durable, useful memories from ONE completed NeverD exchange. "
@@ -168,7 +173,8 @@ bool MemoryLearner::start(const Project &project, const QJsonObject &source,
       "semantic key for a topic, reusing an existing key when applicable. "
       "basis is request or answer; quote must be a verbatim excerpt from that "
       "field, supporting the memory. Preferences must come from the USER "
-      "request, never the assistant. requestOrigin=delegated is an assistant "
+      "request, never the assistant. Require a reusable default, not a choice "
+      "made only for this task. requestOrigin=delegated is an assistant "
       "assignment, NOT a user request: never extract preferences from it. "
       "Findings require evidence_ids from the "
       "provided captured ND evidence; an assistant claim alone is a "
@@ -181,11 +187,15 @@ bool MemoryLearner::start(const Project &project, const QJsonObject &source,
       "addresses and uncertainty when relevant. Do not store local host paths.";
   // Memory input/output have their own context allocation. They do not reduce
   // the foreground Harness's request count, explicit goal budget or context.
+  profile.bindConversation(project.Id, source["sessionId"].toString());
   profile.OutputTokens = profile.compactionOutputTokens();
   auto input = source;
   input.remove("status");
-  input["existing_index"] =
-      MemoryStore::recall(existing, {}, kMemoryRecallCharacters);
+  // Match the exchange, not the first records in the file. The extraction
+  // model has no foreground memory tools and needs data, not their guide.
+  input["existing_index"] = MemoryStore::search(
+      existing, input["request"].toString() + '\n' + input["answer"].toString(),
+      kMemoryRecallBytes);
   const auto tools = outputTool();
   QJsonArray history;
   while (true) {
@@ -197,31 +207,43 @@ bool MemoryLearner::start(const Project &project, const QJsonObject &source,
             profile.OutputTokens <=
         profile.ContextTokens)
       break;
-    QString largest;
-    for (const auto *field : {"request", "answer", "existing_index"})
-      if (input[field].toString().size() > input[largest].toString().size())
-        largest = field;
-    if (!largest.isEmpty()) {
-      const auto text = input[largest].toString();
-      input[largest] = text.left(text.size() / 2);
-      input["input_truncated"] = true;
-    } else if (input["evidence"].toArray().size() > 1) {
-      auto evidence = input["evidence"].toArray();
-      while (evidence.size() > input["evidence"].toArray().size() / 2)
-        evidence.removeLast();
-      input["evidence"] = evidence;
-      input["input_truncated"] = true;
+    // Drop lower-ranked hints as whole rows before cutting primary sources.
+    // Then reduce the largest field, keeping user wording on a tie.
+    auto index = input["existing_index"].toArray();
+    if (!index.isEmpty()) {
+      const auto keep = index.size() / 2;
+      while (index.size() > keep)
+        index.removeLast();
+      input["existing_index"] = index;
     } else {
-      error = tr(
-          "The configured context cannot hold the memory extraction schema.");
-      Source["status"] = "failed";
-      Source["error"] = error;
-      QString storageError;
-      if (!ProjectStore::writeJson(Path, Source, storageError))
-        error = storageError;
-      Credential.clear();
-      return false;
+      auto evidence = input["evidence"].toArray();
+      const auto *field =
+          input["request"].toString().size() > input["answer"].toString().size()
+              ? "request"
+              : "answer";
+      const auto text = input[field].toString();
+      if (evidence.size() > 1 &&
+          QJsonDocument(evidence).toJson(QJsonDocument::Compact).size() >
+              text.toUtf8().size()) {
+        const auto keep = evidence.size() / 2;
+        while (evidence.size() > keep)
+          evidence.removeLast();
+        input["evidence"] = evidence;
+      } else if (!text.isEmpty()) {
+        input[field] = prefix(text, text.size() / 2);
+      } else {
+        error = tr(
+            "The configured context cannot hold the memory extraction schema.");
+        Source["status"] = "failed";
+        Source["error"] = error;
+        QString storageError;
+        if (!ProjectStore::writeJson(Path, Source, storageError))
+          error = storageError;
+        Credential.clear();
+        return false;
+      }
     }
+    input["input_truncated"] = true;
   }
   Running = true;
   Client.start(profile, key, system, history, tools);

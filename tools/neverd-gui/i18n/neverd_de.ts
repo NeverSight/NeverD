@@ -1487,12 +1487,16 @@
         <translation>Objektdatei untersuchen…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>Geöffnete Datei auf dem Datenträger untersuchen</translation>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>Objektdatei oder Artefaktordner untersuchen</translation>
     </message>
     <message>
         <source>Object Inspector</source>
         <translation>Objektinspektor</translation>
+    </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Zu einer Zeile oder einem Befehls-PC springen</translation>
     </message>
 </context>
 <context>
@@ -1921,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>Patch</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>Prüfwerkzeuge</translation>
     </message>
 </context>
 <context>
@@ -5531,6 +5539,14 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
 <context>
     <name>neverd::gui::CodeView</name>
     <message>
+        <source>Stack layout</source>
+        <translation>Stacklayout</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Stackspeicher und Füllbytes anzeigen. Beim Kopieren und Exportieren bleibt der vollständige Code erhalten.</translation>
+    </message>
+    <message>
         <source>Fold library code</source>
         <translation>Bibliothekscode einklappen</translation>
     </message>
@@ -7225,12 +7241,6 @@ Byte-Reihenfolge: %1</translation>
     </message>
     <message>
         <source>
-Field %1</source>
-        <translation>
-Feld %1</translation>
-    </message>
-    <message>
-        <source>
 Field ID: %1</source>
         <translation>
 Feld-ID: %1</translation>
@@ -7240,12 +7250,6 @@ Feld-ID: %1</translation>
 Raw bytes: %1</source>
         <translation>
 Rohbytes: %1</translation>
-    </message>
-    <message>
-        <source>
-Target %1</source>
-        <translation>
-Ziel %1</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7268,14 +7272,6 @@ Ziel %1</translation>
         <translation>Abgebrochen</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>Wählen Sie im Menü „Datei“ eine Datei zur Untersuchung aus.</translation>
-    </message>
-    <message>
-        <source>Clear staged plan</source>
-        <translation>Vorgemerkten Plan leeren</translation>
-    </message>
-    <message>
         <source>Copy original bytes</source>
         <translation>Originalbytes kopieren</translation>
     </message>
@@ -7296,18 +7292,6 @@ Ziel %1</translation>
         <translation>EVM-Hardfork</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>Änderungsplan</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>Änderungsvorschau</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>Änderungsplan bereit.</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>Bearbeitbar</translation>
     </message>
@@ -7320,28 +7304,12 @@ Ziel %1</translation>
         <translation>Eintrag %1</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>Ein Objektänderungsplan der Version 1 wurde erwartet.</translation>
-    </message>
-    <message>
         <source>Export Artifacts to a New Directory</source>
         <translation>Artefakte in ein neues Verzeichnis exportieren</translation>
     </message>
     <message>
         <source>Export Artifacts…</source>
         <translation>Artefakte exportieren…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>Bearbeitete Kopie exportieren</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>Kopie exportieren…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>Validierte Kopie exportiert.</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7388,18 +7356,6 @@ Ziel %1</translation>
         <translation>Tabellen filtern</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>Objektänderungsplan importieren</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>Plan importieren…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>Eingabe: %1 Bytes · Ausgabe: %2 Bytes</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>Eingabetyp</translation>
     </message>
@@ -7408,16 +7364,8 @@ Ziel %1</translation>
         <translation>Eingabeoptionen…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>Eingabebereich %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>Der Inspektor-Worker wurde beendet.</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>JSON-Dateien (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7428,32 +7376,12 @@ Ziel %1</translation>
         <translation>Element oder Paket</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>Neuer GGUF-Änderungsplan</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>Neuer Web-Änderungsplan</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>Neuer Änderungsplan…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>Neue hexadezimale Bytes für %1</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>Neuer Vorlagentext</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>Weiter</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>Keine Bytes werden geändert.</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7486,22 +7414,6 @@ Ziel %1</translation>
     <message>
         <source>Operation</source>
         <translation>Operation</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>Ausgabebereich %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>Nullauffüllung der Ausgabe</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>Planvorschau anzeigen</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>Vorschau bereit.</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7540,10 +7452,6 @@ Ziel %1</translation>
         <translation>Rekonstruieren und Vorlagen beibehalten</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>Vorgemerkte Änderung wiederholen</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>Chat-Vorlage entfernen</translation>
     </message>
@@ -7556,18 +7464,6 @@ Ziel %1</translation>
         <translation>Neuschreibdurchlauf</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>Objektänderungsplan speichern</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>Plan speichern…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>Änderungsplan gespeichert.</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>Bytes anzeigen, die das Feld in der Datei kodieren</translation>
     </message>
@@ -7576,28 +7472,12 @@ Ziel %1</translation>
         <translation>Physische Bytes anzeigen, auf die das Feld verweist</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>Auswirkung auf die Signatur %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>Signatur vorhanden, nicht verifiziert</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>Slice %1 (%2)</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>Feldänderung vormerken</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>Feldänderung vormerken…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>Vorgemerkte Feldänderungen: %1.</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7620,32 +7500,200 @@ Ziel %1</translation>
         <translation>Virtuelle Adresse des Tauri-Initialisierers</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>Der Plan verweist auf einen fehlenden Slice.</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>Dieses Feld überschreitet die Bytegrenze des strukturierten Editors.</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>Diesem Feld ist keine Anweisungsadresse zugeordnet</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>Vorgemerkte Änderung rückgängig machen</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>Bei der Rekonstruktion ausgelassene, nicht referenzierte Eingabebereiche</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>Wert</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>Verifizierte Tensor-Nutzdaten: %1</translation>
+        <source>Back to folder</source>
+        <translation>Zurück zum Ordner</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>Zum Öffnen doppelklicken oder Eingabetaste drücken</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>Dateien und Ordner filtern</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>Ordner nicht verfügbar</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Geändert</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>Keine Dateien oder Ordner</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>Keine passenden Dateien oder Ordner</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Größe</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>Bearbeitbares Feld suchen</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>Keine bearbeitbaren Felder auf den geprüften Seiten.</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>Diese Seite und die erste Seite jeder sichtbaren Tabelle durchsuchen.</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+Feld: %1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+Ziel: %1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>Beschädigt</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>Offset nach Dekodierung</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>Ordner</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>Extern</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>Dateioffset</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>Verknüpfung</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>Offset im Archiveintrag</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>Offset im Slice</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>Big-Endian</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>Little-Endian</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>Wert übernehmen</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>Wählen Sie einen neuen Dateinamen. Vorhandene Dateien werden nicht überschrieben.</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>Wert kopieren</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>Als Hex bearbeiten</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>Wert bearbeiten</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Bearbeitet</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>Geben Sie %1 druckbare ASCII-Zeichen ein.</translation>
+    </message>
+    <message>
+        <source>Enter a number from 0 to 65535.</source>
+        <translation>Geben Sie eine Zahl von 0 bis 65535 ein.</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>Geänderte Felder: %1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Objektinspektor</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>Öffnen Sie eine Datei im Arbeitsbereich, um ihre Struktur anzuzeigen.</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>Ursprüngliche Werte wiederhergestellt.</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>Wiederholen</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>Ursprungswert wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>Speichern unter…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>Als neue Datei speichern, ohne das Original zu ändern</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>Änderungen an %1 in einer neuen Datei speichern?</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>Geprüfte Kopie gespeichert: %1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>Speichervorgang läuft…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Rückgängig</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>Geben Sie vier Zahlen von 0 bis 65535 ein, z. B. 1.0.0.0.</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>Nur druckbare ASCII-Zeichen ohne Anführungszeichen oder Backslashes.</translation>
     </message>
 </context>
 <context>
@@ -8613,6 +8661,18 @@ Ziel %1</translation>
             <numerusform>%n Treffer</numerusform>
             <numerusform>%n Treffer</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Bytecode: aktuelle Funktion mit sichtbaren PCs</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Originaltext mit sichtbaren Zeilennummern</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Quelltext: angezeigter Text</translation>
     </message>
 </context>
 <context>
@@ -16685,6 +16745,26 @@ Installieren mit: %2</translation></message></context>
         <source>Instructions: %1</source>
         <translation>Befehle: %1</translation>
     </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Zeilennummer zwischen %1 und %2 eingeben</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>Befehls-PC:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>Kein Befehl an diesem PC</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Zeile im Original:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Quelltextzeile:</translation>
+    </message>
 </context>
 <context>
     <name>BytecodeReader</name>
@@ -16695,6 +16775,257 @@ Installieren mit: %2</translation></message></context>
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>Die Datei wurde geändert. Laden Sie sie neu, bevor Sie eine andere Komponente auswählen.</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>Tastenkürzel</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>Audiokanäle</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>Bundle-Speicherbereiche</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>Bytecode-Bereiche</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>Cache-Zuordnungen</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>Zwischengespeicherte Abbilder</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>Klassen</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>Codebereiche</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Komponenten</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>Datenverzeichnisse</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>Deklarierte Zuordnung</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>Dialoge</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>Dynamische Einträge</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>Dynamische Bibliotheken</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>Einträge</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>Exporte</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>Dateianhang (Overlay)</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>Abbilder im Dateisatz</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Dateien</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>Befunde</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>Kopfdaten</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>Hybridcode</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>Importe</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>Anweisungen</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>Schlüsselbündel</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>Ladebefehle</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>Lokale Anmerkungen</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>Lokale Artefakte</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>Manifest</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>Manifeste</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>Felder</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>Menüs</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>Meldungstabellen</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>Metadaten</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>Metadaten am Ende</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>Hinweise</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>ONNX-Graphen</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>Pakete</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>Parameter</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>Nutzdaten</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Bilder</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>PlayStation-Medien</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>Programmköpfe</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>Relokationen</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>Ressourcen</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>Wiederherstellungsinfos</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>SBF-Anweisungen</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>SBF-Laderelokationen</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>SBF-VM-Bereiche</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>Sektionsköpfe</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>Sektionen</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>Segmente</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>Sektionen des gewählten Abbilds</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>Segmente des gewählten Abbilds</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>Klänge</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>Zeichenfolgentabellen</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>Struktureinträge</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>Symbole</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>Tensoren</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>Architekturvarianten</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>Benutzer-Metadaten</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>Versionsinformationen</translation>
     </message>
 </context>
 </TS>

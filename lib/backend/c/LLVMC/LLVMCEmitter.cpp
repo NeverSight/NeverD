@@ -650,7 +650,7 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
     return Opts.RecordTypeName ? Opts.RecordTypeName(Name) : std::string();
   };
   CRecordNameSpelling Names(TypeName);
-  c_memory::applyMIPSVectorAlignment(Opts, Img ? Img : Opts.Image);
+  c_memory::applyTargetAlignment(Opts, Img ? Img : Opts.Image);
   CurMod = &Mod;
   OnlyFunction = Only;
   SelectedFunctions = llvmc::SourceFunctions(Only);
@@ -1378,7 +1378,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   // Portable C declarations can retain the source spelling of _Bool.
   Headers.insert("stdbool.h");
   Headers.insert("stdint.h");
-  NeedsUnalignedTypes = false;
+  AccessedScalars = {};
   bool NeedsInlineFrameFill = false;
   std::map<std::string, std::pair<llvm::IntegerType *, bool>> FunnelShifts;
   std::map<std::string, ScalarIntegerMinMax> IntegerMinMax;
@@ -1528,17 +1528,14 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
             if (Opts.Format == BinaryFormat::COFF)
               Headers.insert("intrin.h");
           }
-          NeedsUnalignedTypes |=
-              LI->isSimple() && LI->getPointerAddressSpace() == 0 &&
-              !c_memory::alias(typeToCLLVM(LI->getType()), Opts.ScalarPointers)
-                   .empty();
+          if (LI->isSimple() && LI->getPointerAddressSpace() == 0)
+            AccessedScalars.note(typeToCLLVM(LI->getType()),
+                                 Opts.ScalarPointers);
         }
-        if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst))
-          NeedsUnalignedTypes |=
-              SI->isSimple() && SI->getPointerAddressSpace() == 0 &&
-              !c_memory::alias(typeToCLLVM(SI->getValueOperand()->getType()),
-                               Opts.ScalarPointers)
-                   .empty();
+        if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
+            SI && SI->isSimple() && SI->getPointerAddressSpace() == 0)
+          AccessedScalars.note(typeToCLLVM(SI->getValueOperand()->getType()),
+                               Opts.ScalarPointers);
         if (auto *CI = llvm::dyn_cast<llvm::CallInst>(&Inst)) {
           if (x86BoundCallPlan(Opts.TheArch, *CI)) {
             NeedsX86BoundDispatch = true;
@@ -1927,9 +1924,9 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     OS << kAArch64ResultStorageCHeader;
   // The accesses' types or assumptions are written only when an access can
   // name a type; otherwise every access keeps its portable byte copy.
-  UnalignedTypesWritten = Opts.UseUnalignedPointers && NeedsUnalignedTypes;
+  UnalignedTypesWritten = Opts.UseUnalignedPointers && AccessedScalars.any();
   if (UnalignedTypesWritten)
-    c_memory::writeTypes(OS, Opts.ScalarPointers);
+    c_memory::writeTypes(OS, Opts.ScalarPointers, AccessedScalars);
   for (const auto &[Name, Shape] : ScalarUnaries) {
     if (Shape.Kind == llvm::Intrinsic::roundeven) {
       c_float::writeRoundEven(OS.stream(), Name, Shape.FloatBits);
@@ -3757,11 +3754,16 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
           !EmittedGlobalNames.count(Record) &&
           SyntheticRecords.insert(Record).second)
         OS << "typedef struct " << Record << " " << Record << ";\n";
-      OS << msvcSyntheticPrototype(Name, *Msvc,
-                                   Opts.TheArch == Arch::X64 && Msvc->FastCall);
-      const auto [Label, Comment] = LinkLabel(Fn, Name);
-      OS << Label << ";" << Comment << "\n";
-      continue;
+      // C passes no float where a prototype says `...`, but a double.
+      if (llvm::none_of(Fn.getFunctionType()->params(), [](llvm::Type *Type) {
+            return Type->isFloatingPointTy() || Type->isVectorTy();
+          })) {
+        OS << msvcSyntheticPrototype(
+            Name, *Msvc, Opts.TheArch == Arch::X64 && Msvc->FastCall);
+        const auto [Label, Comment] = LinkLabel(Fn, Name);
+        OS << Label << ";" << Comment << "\n";
+        continue;
+      }
     }
 
     // Calls the callee's prototype decides pass as many arguments as it
@@ -4613,7 +4615,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // that object only where its provider is the image itself.
   if (ProjectionOnly)
     if (const BinaryImage *Image = Img ? Img : Opts.Image)
-      llvmc::nameLinkedImageObjects(*Projection, *Image);
+      llvmc::nameLinkedImageObjects(*Projection, *Image, Opts);
   if (HasVectors) {
     lowerCByteShuffles(*Projection);
     lowerCIntegerReductions(*Projection);

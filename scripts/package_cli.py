@@ -38,6 +38,8 @@ HARNESS_NAMES = {"neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe", "ndh.
 CLI_NAMES = {
     "neverd",
     "neverd.exe",
+    # The whole command line, which the light entry neverd becomes on Linux.
+    "neverd-cli",
     "neverd-mcp",
     "neverd-mcp.exe",
     "neverd-worker",
@@ -789,14 +791,25 @@ def sign_macos(path: Path) -> None:
 def rewrite_linux(binary: Path) -> None:
     if not is_elf(binary) or not shutil.which("patchelf"):
         return
+    # What names the system's libraries alone, as the light entry does, needs
+    # no search path. Adding one gives its start a segment more, and a static
+    # program, which names no library, no longer runs with it.
+    needed = run_text(["patchelf", "--print-needed", str(binary)]).split()
+    if all(is_system_library(name) for name in needed):
+        return
     subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(binary)],
                    check=False, capture_output=True)
 
 
 def verify_standalone(payload: Path, platform_id: str) -> None:
     binary = payload / "bin" / ("neverd.exe" if platform_id.startswith("windows-") else "neverd")
-    if not binary.is_file():
-        raise SystemExit(f"packaged CLI is missing {binary}")
+    programs = [binary]
+    if platform_id.startswith("linux-"):
+        # The program that neverd becomes for most commands.
+        programs.append(payload / "bin" / "neverd-cli")
+    for program in programs:
+        if not program.is_file():
+            raise SystemExit(f"packaged CLI is missing {program}")
     if (payload / "signature").exists() or (payload / "bin" / "signature").exists():
         raise SystemExit("CLI package must not include signature/")
     banned_names = HARNESS_NAMES | {"neverd-gui", "neverd-gui.exe",

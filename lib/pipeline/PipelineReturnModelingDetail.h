@@ -206,6 +206,19 @@ void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
 void keepCallersValueInReturnRegister(const BinaryImage &Img,
                                       PipelineResult &Result);
 
+/// A Microsoft C++ constructor returns the object it was called on, which its
+/// callers go on with, and C declares it without a result; a function given
+/// room for its result returns that room's address.  Once call recovery has
+/// bound the arguments, read the argument for the result: a value of the
+/// caller's own, whatever the memory it came from holds after the call.
+/// \p Names gives the link names of the run's functions and imports,
+/// \p ImageNames those of the image's other functions where they are known;
+/// \p Dbg states what other functions return (FunctionSym::ReturnedParameter).
+void readReturnedArguments(const BinaryImage &Img, PipelineResult &Result,
+                           const std::map<va_t, std::string> &Names,
+                           const std::map<va_t, std::string> *ImageNames,
+                           const DebugContext *Dbg);
+
 /// Settle which functions return no value a caller could rely on
 /// (MedFunc::ReturnsNoValue), once for both C backends.
 /// On the source route, also retain any full-width incoming integer
@@ -231,6 +244,12 @@ bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
 /// \p CallersComplete.
 void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
                                   PipelineResult &Result, bool CallersComplete);
+
+/// Passes zero for each argument a declaration gives a direct call that its
+/// callee never reads, in a register (PipelineResult::CallUnreadGPRs) or on
+/// the stack (PipelineResult::CallUnreadStackWords), where some way into the
+/// call brings in no value the caller computed or was given.
+void passUnreadArguments(const BinaryImage &Img, PipelineResult &Result);
 
 /// Remodel struct-return tail-call forwarders after call-ABI recovery so the
 /// forwarding call produces every field register the RETURN reassembles.

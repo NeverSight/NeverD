@@ -129,12 +129,23 @@ namespace neverd::sdk {
 namespace {
 namespace json = llvm::json;
 
+std::string memoryArgument(const wasm::Instruction &I) {
+  return (I.Index ? "memory=" + std::to_string(I.Index) + " " : "") +
+         "offset=" + std::to_string(I.Constant) +
+         " align=" + std::to_string(uint64_t(1) << I.Align);
+}
+
 json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
   json::Object Row{{"pc", I.Offset - Start},
                    {"offset", I.Offset},
                    {"opcode", wasm::opcodeName(I.Code)},
                    {"size", I.Size}};
+  if (I.Atomic != wasm::AtomicOp::None) {
+    Row["access_bytes"] = uint64_t(1) << I.Align;
+    Row["memory_order"] = "seq_cst";
+  }
   switch (I.Code) {
+  case 0x06:   // legacy try
   case 0x02:   // block
   case 0x03:   // loop
   case 0x04: { // if
@@ -164,6 +175,10 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
   case 0x22:
     Row["local"] = I.Index;
     break;
+  case 0x07: // catch tag
+  case 0x08: // throw tag
+  case 0x09: // rethrow depth
+  case 0x18: // delegate depth
   case 0x0c: // label depth, not a byte offset
   case 0x0d:
   case 0x10: // call
@@ -188,6 +203,31 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
     Row["argument"] = "(type " + std::to_string(I.Index) + ") (table " +
                       std::to_string(I.Table) + ")";
     break;
+  case 0xfd56: // v128.load32_lane
+  case 0xfd5a: // v128.store32_lane
+  case 0xfd5b: // v128.store64_lane
+    Row["argument"] = memoryArgument(I) + " lane=" + std::to_string(I.Lane);
+    break;
+  case 0xfd0c: // v128.const
+    Row["argument"] = "0x" + llvm::utohexstr(I.ConstantHigh, true, 16) +
+                      llvm::utohexstr(I.Constant, true, 16);
+    break;
+  case 0xfd0d: { // i8x16.shuffle
+    std::string Lanes;
+    for (unsigned K = 0; K < 16; ++K) {
+      if (K)
+        Lanes += ' ';
+      Lanes += std::to_string((I.vectorWord(K / 4) >> (8 * (K % 4))) & 255);
+    }
+    Row["argument"] = std::move(Lanes);
+    break;
+  }
+  case 0xfd1b:
+  case 0xfd1c:
+  case 0xfd1f:
+  case 0xfd20:
+    Row["operand"] = I.Lane;
+    break;
   case 0x41:
     Row["operand"] = int32_t(I.Constant);
     break;
@@ -198,13 +238,11 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
   case 0x44:
     Row["argument"] = "0x" + llvm::utohexstr(I.Constant, true);
     break;
+#define NEVERD_WASM_ATOMIC(C, Name, T, N, Op) case C:
 #define NEVERD_WASM_LOAD(C, Name, Result, N) case C:
 #define NEVERD_WASM_STORE(C, Name, Operand, N) case C:
 #include "neverd/loader/Wasm/WasmOpcodes.def"
-    Row["argument"] =
-        (I.Index ? "memory=" + std::to_string(I.Index) + " " : "") +
-        "offset=" + std::to_string(I.Constant) +
-        " align=" + std::to_string(uint64_t(1) << I.Align);
+    Row["argument"] = memoryArgument(I);
     break;
   }
   return Row;
@@ -444,9 +482,10 @@ std::string vmDocument(llvm::StringRef Path, llvm::StringRef Format,
       llvm::SmallVector<uint32_t> Blocks{0};
       for (size_t K = 0; K < Body.size(); ++K) {
         const auto &I = Body[K];
-        if (I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04) {
+        if (I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04 ||
+            I.Code == 0x06) {
           Blocks.push_back(uint32_t(K + 1));
-        } else if (I.Code == 0x0b) {
+        } else if (I.Code == 0x0b || I.Code == 0x18) {
           Blocks.pop_back();
         } else if (I.Code == 0x0e) {
           std::string Labels;

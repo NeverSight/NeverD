@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>要約モデルに送信：%1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>画像は約 %1 トークン</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1554,10 +1558,6 @@
         <translation>送信 · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>送信オプション</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>現在のタスクに追加</translation>
     </message>
@@ -1580,6 +1580,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>Enter で送信 · Shift+Enter で改行</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>画像対応モデルを選ぶか、画像を削除してください。</translation>
     </message>
 </context>
 <context>
@@ -1767,6 +1771,101 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Propose rename</source>
         <translation>名前の変更を提案</translation>
+    </message>
+    <message>
+        <source>L%1</source>
+        <translation>%1 行目</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 命令の %1 行目</translation>
+    </message>
+</context>
+<context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>%1 で同じバッチが実行中です。チャット間の連携を確認してください。</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>バッチ · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>チャット間の連携</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>あなたの結果を検証中</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>共同作業</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>共有を変更するには、進行中の作業を終え、メッセージのキューを空にしてください。</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>個別に作業 · 共有しない</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>ほかに共有された作業はありません。別のメインチャットで連携を有効にすると、ここに表示されます。</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>チャットを開く</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>部分的な結果</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>あなたの結果を再利用する予定</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>進捗の更新をリクエスト</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>同じファイルバージョン</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>根拠を共有済み</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>共有ラベル（任意）· 関連する作業には同じラベルを使用</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>共有作業 · あなたは %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>このチャット</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>レポートが変更されたか、共有が終了しました。</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Harness を閉じるまで、このプロジェクトで連携中のメインチャットはラベル、状態、解析対象、結果への参照を各モデルと共有します。会話の本文や下書きは共有されず、ツールの権限も変わりません。</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>既存の結果を検証</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>レポートを表示</translation>
     </message>
 </context>
 <context>
@@ -2130,6 +2229,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Pause queue</source>
         <translation>キューを一時停止</translation>
+    </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>画像（%1）</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>予約</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>すぐに追加</translation>
     </message>
 </context>
 <context>
@@ -2502,6 +2613,10 @@ Analysis revision %3 · %4</source>
         <source>Edit system prompt…</source>
         <translation>システムプロンプトを編集…</translation>
     </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>ドロップして会話に画像を添付</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2685,6 +2800,89 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Follow global</source>
         <translation>全体設定に従う</translation>
+    </message>
+</context>
+<context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1 サブスクリプション · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go を契約しているワークスペースを選択してください。「Use balance」がオンの場合、超過分が残高から引き落とされることがあります。</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>%1 でこのコードを確認してください。他の人には教えないでください。</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>確認コード</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>コードをコピー</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>ブラウザーを開く</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>%1 にコードを要求しています…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>保存すると %1 が使用されます。</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>ログイン</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>再ログイン</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>%1 でログイン</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>ログアウト</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>%1 からログアウトしますか？</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>ログアウト…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>カスタム API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API またはサブスクリプションでログイン</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>切り替え</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>保存したログイン情報を削除し、以前の API 設定に戻します。</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>再試行</translation>
     </message>
 </context>
 <context>
@@ -2896,6 +3094,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>オフ</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>自動（モデルの機能）</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>無効</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>有効</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>画像入力</translation>
     </message>
 </context>
 <context>
@@ -3272,28 +3486,16 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>Enter で次のラウンドに回す · Shift+Enter で改行</translation>
     </message>
     <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Enter で送信 · Shift+Enter で改行</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>送信オプション</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>現在のタスクに追加</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>次のラウンドに回す</translation>
-    </message>
-    <message>
         <source>Inherited messages: %1</source>
         <translation>引き継いだメッセージ: %1 件</translation>
     </message>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>引き継いだコンテキストを使ってここで質問できます。</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>画像対応モデルを選ぶか、画像を削除してください。</translation>
     </message>
 </context>
 <context>
@@ -3515,6 +3717,45 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not save appearance settings: %1</source>
         <translation>外観の設定を保存できませんでした：%1</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>サブスクリプション提供元に接続できません。接続を確認して再試行してください。</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>ログイン情報を読み取れません。システムの資格情報ストアのロックを解除するか、再度ログインしてください。</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>更新されたログイン情報を保存できません。システムの資格情報ストアのロックを解除し、再度ログインしてください。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>サブスクリプションの認証に失敗しました（HTTP %1）。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>サブスクリプションの認証中です。再試行してください。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>サブスクリプションの認証を利用できません。再度ログインしてください。</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>サブスクリプションへのログインが拒否されました。</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>サブスクリプション提供元からのログイン応答が無効です。</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>このコードは期限切れです。再ログインして新しいコードを取得してください。</translation>
     </message>
 </context>
 <context>
@@ -4081,6 +4322,34 @@ Notes, scripts and reports appear here.</source>
         <source>Fork · %1</source>
         <translation>分岐 · %1</translation>
     </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>このドキュメントのページはプレビューできません。</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>検索語は %1 文字以内で入力してください。</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>メッセージごとに最大 %1 枚の画像を添付できます。</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>画像は次のターンのキューに追加してください。</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>会話が切り替わりました。画像を再度添付してください。</translation>
+    </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>サブスクリプションのログイン情報を保存できません。システムの資格情報ストアのロックを解除して再試行してください。</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>API 接続を変更するには「カスタム API」を選択してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4355,8 +4624,8 @@ Notes, scripts and reports appear here.</source>
         <translation>NeverD Harness ヘッドレスランタイム</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio または run、tools --help、gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio または run、tools --help、gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4473,6 +4742,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>このリリース ID が現行の場合のみ、前のバッチリリースに戻します。</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>カスタム API 設定に切り替えました。</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1 サブスクリプション：設定済み</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1 サブスクリプション：未接続</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1 サブスクリプション：保存済み、未使用</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go を契約しているワークスペースを選択してください。「Use balance」がオンの場合、超過分が残高から引き落とされることがあります。</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>実行中の Harness を終了するか、別のデータディレクトリを選択してください。</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>%1 を開き、コード %2 を確認してください。コードは他の人に教えないでください。</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>%1 からログアウトしました。</translation>
     </message>
 </context>
 <context>
@@ -4719,6 +5020,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>サーバーに接続しましたが、%1 秒以内に応答が始まりませんでした。</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 がこのモデルへのアクセスを拒否しました（HTTP %2）。サブスクリプションとモデルのアクセス権を確認してください。</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>モデル認証がタイムアウトしました。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4788,6 +5097,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>モデル設定の数と上限は有効な整数である必要があります。</translation>
+    </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>画像入力設定が無効です。</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>不明なサブスクリプションプロバイダーです。</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>サブスクリプション提供元の API エンドポイントを使用してください。</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>OpenCode Go のモデル一覧から、対応するチャットモデルを選択してください。</translation>
     </message>
 </context>
 <context>
@@ -5115,6 +5440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>新しいチャット</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>画像は次のターンのキューに追加してください。</translation>
     </message>
 </context>
 <context>
@@ -6193,6 +6522,10 @@ Notes, scripts and reports appear here.</source>
         <source>Unsaved prompts: %1</source>
         <translation>未保存のプロンプト：%1 件</translation>
     </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>タスク実行中に Enter を押したとき</translation>
+    </message>
 </context>
 <context>
     <name>FunctionModesEditor</name>
@@ -6529,6 +6862,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>取得済みのコンテキスト参照が変更または削除された解析対象を指しています。</translation>
+    </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>無効な添付画像です。</translation>
     </message>
 </context>
 <context>
@@ -7612,6 +7949,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>最新の状態です。</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>コンテキストを追加…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>画像を追加</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>画像またはコンテキストを追加</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>画像を追加…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>画像 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>添付画像が見つからないか変更されました。削除して再度添付してください。</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>メッセージごとに最大 %1 枚の画像を添付できます。</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>このプロジェクトに画像を保存できませんでした。</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>無効な PNG 画像です。</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>画像サイズが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>保存した画像の参照が無効です。</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>画像が大きすぎます。</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>このモデルは画像入力に対応していません。モデルを切り替えるか画像を削除してください。</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>画像が多すぎます。コンテキストを圧縮するか、新しい会話を開始してください。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>再添付</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>全体表示</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>画像を削除</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>利用不可</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>画像を表示</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>ローカルの PNG、JPEG、WebP、GIF、BMP 画像を選んでください。</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>スクリーンショット</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>画像を読み取れないか、大きすぎます。</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>画像をエンコードできません。</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>未対応の形式、アニメーション、または画像サイズ超過：%1</translation>
     </message>
 </context>
 </TS>

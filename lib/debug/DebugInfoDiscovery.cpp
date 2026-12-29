@@ -189,18 +189,32 @@ struct CompanionIdentity {
   std::optional<DebugLink> Link;
 };
 
+CompanionIdentity companionIdentity(const llvm::object::ObjectFile &Object) {
+  return {recordedBuildIdentity(Object), elfDebugLink(Object)};
+}
+
 CompanionIdentity companionIdentity(const std::filesystem::path &BinaryPath) {
-  CompanionIdentity Identity;
   auto Opened = openObjectFile(BinaryPath);
   if (!Opened) {
     llvm::consumeError(Opened.takeError());
-    return Identity;
+    return {};
   }
-  if (!Opened->Object)
-    return Identity;
-  Identity.BuildID = recordedBuildIdentity(*Opened->Object);
-  Identity.Link = elfDebugLink(*Opened->Object);
-  return Identity;
+  return Opened->Object ? companionIdentity(*Opened->Object)
+                        : CompanionIdentity();
+}
+
+/// The ELF object that the bytes \p Img was read from hold; null where it no
+/// longer keeps them, or they are of another format.
+std::unique_ptr<llvm::object::ObjectFile> loadedELF(const BinaryImage &Img) {
+  if (Img.Format != BinaryFormat::ELF || Img.Raw.empty())
+    return nullptr;
+  auto Object = llvm::object::ObjectFile::createObjectFile(
+      llvm::MemoryBufferRef(llvm::toStringRef(Img.Raw), "image"));
+  if (!Object) {
+    llvm::consumeError(Object.takeError());
+    return nullptr;
+  }
+  return (*Object)->isELF() ? std::move(*Object) : nullptr;
 }
 
 /// The companion files of the ELF image at \p BinaryPath in the order GDB
@@ -220,10 +234,11 @@ companionCandidates(const std::filesystem::path &BinaryPath,
   const std::vector<std::filesystem::path> Directories = debugFileDirectories();
   if (Identity.BuildID.size() >= 2) {
     const std::string Hex = buildIdentityHex(Identity.BuildID);
+    // Joined once: a path takes itself apart each time a part is added.
+    const std::string File =
+        ".build-id/" + Hex.substr(0, 2) + "/" + Hex.substr(2) + ".debug";
     for (const std::filesystem::path &Directory : Directories)
-      add(Directory / ".build-id" / Hex.substr(0, 2) /
-              (Hex.substr(2) + ".debug"),
-          DWARFLocation::BuildID);
+      add((Directory / File).make_preferred(), DWARFLocation::BuildID);
   }
   if (Identity.Link) {
     const std::filesystem::path Name =
@@ -266,11 +281,11 @@ bool companionMatches(const DWARFCandidate &Candidate,
   return true;
 }
 
-/// The companion files of the ELF image at \p BinaryPath that may hold its
-/// DWARF, in the order they are tried.
+/// The companion files of the ELF image at \p BinaryPath, which \p Identity
+/// describes, that may hold its DWARF, in the order they are tried.
 std::vector<DWARFCandidate>
-matchingCompanions(const std::filesystem::path &BinaryPath) {
-  const CompanionIdentity Identity = companionIdentity(BinaryPath);
+matchingCompanions(const std::filesystem::path &BinaryPath,
+                   const CompanionIdentity &Identity) {
   std::vector<DWARFCandidate> Out;
   for (DWARFCandidate &Candidate : companionCandidates(BinaryPath, Identity)) {
     if (companionMatches(Candidate, Identity)) {
@@ -286,8 +301,6 @@ matchingCompanions(const std::filesystem::path &BinaryPath) {
 std::vector<std::filesystem::path>
 mapCandidates(const std::filesystem::path &BinaryPath) {
   std::vector<std::filesystem::path> Out;
-  const std::filesystem::path Dir = BinaryPath.parent_path();
-
   auto Companion = BinaryPath;
   Companion.replace_extension(".map");
   addCandidate(Out, std::move(Companion));
@@ -320,14 +333,16 @@ DebugInfoResult loadPDB(const std::filesystem::path &P, const BinaryImage &Img,
 }
 
 DebugInfoResult
-loadDWARF(const std::filesystem::path &P, BinaryFormat Format,
-          DWARFLoadTrust Trust,
+loadDWARF(const std::filesystem::path &P, const BinaryImage &Img,
+          const DebugInfoRequest &Req, DWARFLoadTrust Trust,
           std::span<const uint8_t> ExpectedImageBytes = {},
           std::optional<llvm::Triple::ArchType> RequiredArch = std::nullopt) {
   DebugInfoResult R;
-  auto Ctx = DWARFDebugContext::load(P, Format, Trust, ExpectedImageBytes,
+  auto Ctx = DWARFDebugContext::load(P, Img.Format, Trust, ExpectedImageBytes,
                                      RequiredArch);
   if (Ctx && Ctx->hasInfo()) {
+    if (Req.FrameVariables)
+      Ctx->readFrameRegisters(Img);
     R.Context = std::move(Ctx);
     R.Kind = DebugInfoKind::DWARF;
     R.Path = P;
@@ -360,11 +375,12 @@ void adoptMap(MapRead Map, const std::filesystem::path &P,
   Result.Path = P;
 }
 
-/// Load the DWARF file \p Named the caller chose for \p Img: a companion
+/// Load the DWARF file the caller chose for \p Img in \p Req: a companion
 /// file, an unstripped copy of the image, or a .dSYM bundle.
-DebugInfoResult loadNamedDWARF(const std::filesystem::path &Named,
+DebugInfoResult loadNamedDWARF(const DebugInfoRequest &Req,
                                const std::filesystem::path &BinaryPath,
                                const BinaryImage &Img) {
+  const std::filesystem::path &Named = Req.DWARFPath;
   DebugInfoResult R;
   const std::string Shown = pathToUTF8(Named);
   if (Img.Format != BinaryFormat::ELF && Img.Format != BinaryFormat::MachO) {
@@ -417,7 +433,7 @@ DebugInfoResult loadNamedDWARF(const std::filesystem::path &Named,
               buildIdentityHex(Expected);
     return R;
   }
-  R = loadDWARF(File, Img.Format, DWARFLoadTrust::UnauthenticatedCompanion, {},
+  R = loadDWARF(File, Img, Req, DWARFLoadTrust::UnauthenticatedCompanion, {},
                 Companion->Object->getArch());
   if (!R)
     R.Error = "no DWARF debug information in " + pathToUTF8(File);
@@ -449,27 +465,35 @@ DebugInfoResult discoverNativeDebugInfo(const std::filesystem::path &BinaryPath,
     break;
 
   case BinaryFormat::ELF:
-  case BinaryFormat::MachO:
+  case BinaryFormat::MachO: {
     if (!Req.SearchDWARF)
       break;
+    // The bytes of an ELF image say whether it holds DWARF and what it
+    // records of its companion: its file is not read again for either.
+    const auto Loaded = loadedELF(Img);
     // Covers in-image .debug_info and, for Mach-O, an adjacent .dSYM bundle,
     // in the order findDWARF reports.
-    Result =
-        loadDWARF(BinaryPath, Img.Format, DWARFLoadTrust::InImage, Img.Raw);
-    if (Result)
-      return Result;
-    for (const DWARFCandidate &C : matchingCompanions(BinaryPath)) {
+    if (!Loaded || hasDWARFUnitSection(*Loaded)) {
+      Result =
+          loadDWARF(BinaryPath, Img, Req, DWARFLoadTrust::InImage, Img.Raw);
+      if (Result)
+        return Result;
+    }
+    for (const DWARFCandidate &C : matchingCompanions(
+             BinaryPath, Loaded ? companionIdentity(*Loaded)
+                                : companionIdentity(BinaryPath))) {
       // Split ELF/Mach-O candidates remain useful for names and lines, but
       // cannot publish object extents: a build ID or CRC that matches says
       // which build they are of, not that their extents are this image's.
       // dSYM discovery from the primary Mach-O is handled by DWARFDebugContext
       // and separately verifies LC_UUID.
-      Result = loadDWARF(C.Path, Img.Format,
-                         DWARFLoadTrust::UnauthenticatedCompanion);
+      Result =
+          loadDWARF(C.Path, Img, Req, DWARFLoadTrust::UnauthenticatedCompanion);
       if (Result)
         return Result;
     }
     break;
+  }
 
   default:
     break;
@@ -518,7 +542,8 @@ std::optional<DWARFSource> findDWARF(const std::filesystem::path &BinaryPath,
     if (auto Bundle = findDSYMFile(BinaryPath);
         !Bundle.empty() && hasDWARFUnits(Bundle))
       return DWARFSource{std::move(Bundle), DWARFLocation::DSYM};
-  for (DWARFCandidate &C : matchingCompanions(BinaryPath))
+  for (DWARFCandidate &C :
+       matchingCompanions(BinaryPath, companionIdentity(BinaryPath)))
     if (hasDWARFUnits(C.Path))
       return DWARFSource{std::move(C.Path), C.Location};
   return std::nullopt;
@@ -584,7 +609,7 @@ loadDebugInfoImpl(const std::filesystem::path &BinaryPath,
       return Result;
     }
   } else if (!Req.DWARFPath.empty()) {
-    Result = loadNamedDWARF(Req.DWARFPath, BinaryPath, Img);
+    Result = loadNamedDWARF(Req, BinaryPath, Img);
     if (!Result.Error.empty())
       return Result;
   } else if (Searches) {

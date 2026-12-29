@@ -1271,37 +1271,23 @@ public:
       if (Order[Index] < 0)
         continue;
       MedBlock &Block = Func.Blocks[Index];
-      llvm::SmallVector<const Fact *, 8> Known;
-      for (int Up = static_cast<int>(Index);;) {
-        if (const auto Found = Facts.find(Up); Found != Facts.end())
-          for (const Fact &F : Found->second)
-            Known.push_back(&F);
-        if (Idom[Up] == Up)
-          break;
-        Up = Idom[Up];
-      }
+      const llvm::SmallVector<const Fact *, 8> Known = factsAt(Index);
       if (Known.empty() && Predecessors[Index].size() < 2)
         continue;
       const auto Selected = [&](const MedOp &Op) -> const MedVar * {
-        if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
-            Op.Inputs[0].isConst())
-          return nullptr;
-        const Condition Selects = canonical(Op.Inputs[0]);
         // A test the dominating edges decide, or, in an x86 loop, the nonzero
         // word every edge into this block leaves in the frame.
-        const auto KnownTest = llvm::find_if(
-            Known, [&](const Fact *F) { return Selects.sameTest(F->Cond); });
-        if (KnownTest != Known.end()) {
-          const auto &F = **KnownTest;
-          const bool Holds = F.Value != (Selects.Negated != F.Cond.Negated);
-          return &Op.Inputs[Holds ? 1 : 2];
-        }
-        if ((Op.Output.TheArch == Arch::X86 ||
-             Op.Output.TheArch == Arch::X64) &&
-            Op.Output.Kind == MedVar::Reg && Op.Output.Size == 4 &&
-            nonzeroFrameWord(Index, Selects, Op.Output.TheArch))
-          return &Op.Inputs[Selects.Negated ? 1 : 2];
-        return nullptr;
+        if (const MedVar *Taken = decidedArm(Op, Known))
+          return Taken;
+        if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
+            Op.Inputs[0].isConst() || Op.Output.Kind != MedVar::Reg ||
+            Op.Output.Size != 4 ||
+            (Op.Output.TheArch != Arch::X86 && Op.Output.TheArch != Arch::X64))
+          return nullptr;
+        const Condition Selects = canonical(Op.Inputs[0]);
+        return nonzeroFrameWord(Index, Selects, Op.Output.TheArch)
+                   ? &Op.Inputs[Selects.Negated ? 1 : 2]
+                   : nullptr;
       };
       for (MedOp &Op : Block.Ops) {
         // A predicated epilogue can update SP *before* branching on the
@@ -1335,6 +1321,50 @@ public:
     return Changed;
   }
 
+  /// Replace each read of a value \p Wanted names that a selection made by
+  /// the arm it took, where the branches above the read decide the test. A
+  /// PHI reads its arm on the edge.
+  bool readDecided(llvm::function_ref<bool(const MedVar &)> Wanted) {
+    if (!buildDominators())
+      return false;
+    collectFacts();
+    bool Changed = false;
+    const auto Read = [&](MedVar &In, llvm::ArrayRef<const Fact *> Known) {
+      while (Wanted(In)) {
+        const MedOp *Def = definition(In);
+        const MedVar *Taken = Def ? decidedArm(*Def, Known) : nullptr;
+        if (!Taken)
+          return;
+        In = *Taken;
+        Changed = true;
+      }
+    };
+    for (size_t Index = 0; Index < Func.Blocks.size(); ++Index) {
+      if (Order[Index] < 0)
+        continue;
+      MedBlock &Block = Func.Blocks[Index];
+      for (PhiNode &Phi : Block.Phis)
+        for (auto &[Pred, Arm] : Phi.Args) {
+          const auto From = IndexOfId.find(Pred);
+          if (!Wanted(Arm) || From == IndexOfId.end() ||
+              Order[From->second] < 0)
+            continue;
+          llvm::SmallVector<const Fact *, 8> Known = factsAt(From->second);
+          const std::optional<Fact> Edge = edgeFact(From->second, Index);
+          if (Edge)
+            Known.push_back(&*Edge);
+          Read(Arm, Known);
+        }
+      const llvm::SmallVector<const Fact *, 8> Known = factsAt(Index);
+      if (Known.empty())
+        continue;
+      for (MedOp &Op : Block.Ops)
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          Read(Op.Inputs[I], Known);
+    }
+    return Changed;
+  }
+
 private:
   MedFunc &Func;
   std::optional<EntryStackOffsetProof> Stack;
@@ -1361,6 +1391,33 @@ private:
       return nullptr;
     const auto Found = Defs.find({V.Id, V.SSAVer});
     return Found == Defs.end() ? nullptr : Found->second;
+  }
+
+  /// What the branches above the block at \p Index and into it say.
+  llvm::SmallVector<const Fact *, 8> factsAt(size_t Index) const {
+    llvm::SmallVector<const Fact *, 8> Known;
+    for (int Up = static_cast<int>(Index);; Up = Idom[Up]) {
+      if (const auto Found = Facts.find(Up); Found != Facts.end())
+        for (const Fact &F : Found->second)
+          Known.push_back(&F);
+      if (Idom[Up] == Up)
+        return Known;
+    }
+  }
+
+  /// The arm the selection \p Op takes where \p Known holds, or null.
+  const MedVar *decidedArm(const MedOp &Op,
+                           llvm::ArrayRef<const Fact *> Known) const {
+    if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
+        Op.Inputs[0].isConst())
+      return nullptr;
+    const Condition Selects = canonical(Op.Inputs[0]);
+    for (const Fact *F : Known)
+      if (Selects.sameTest(F->Cond)) {
+        const bool Holds = F->Value != (Selects.Negated != F->Cond.Negated);
+        return &Op.Inputs[Holds ? 1 : 2];
+      }
+    return nullptr;
   }
 
   /// The constant \p V holds: itself, or a copy of one.
@@ -1429,7 +1486,7 @@ private:
 
   /// \p V past the copies and the idempotent operations that only pass it
   /// on (`test rdx, rdx` compares `rdx & rdx`).
-  Operand operand(MedVar V) const {
+  MedVar source(MedVar V) const {
     for (unsigned Depth = 0; Depth < 8 && !V.isConst(); ++Depth) {
       const MedOp *Def = definition(V);
       if (!Def)
@@ -1456,6 +1513,11 @@ private:
       }
       break;
     }
+    return V;
+  }
+
+  Operand operand(const MedVar &Of) const {
+    const MedVar V = source(Of);
     Operand Result;
     Result.Size = V.Size;
     if (V.isConst()) {
@@ -1495,8 +1557,22 @@ private:
     case NdOp::INT_SLESSEQUAL:
       if (Def->NumInputs == 2) {
         Result.Opcode = Def->Opcode;
-        Result.Left = operand(Def->Inputs[0]);
-        Result.Right = operand(Def->Inputs[1]);
+        MedVar Left = source(Def->Inputs[0]);
+        MedVar Right = source(Def->Inputs[1]);
+        // The zero flag of a comparison: a - b is zero where a equals b.
+        if ((Def->Opcode == NdOp::INT_EQUAL ||
+             Def->Opcode == NdOp::INT_NOTEQUAL) &&
+            Right.isConst() && Right.ConstVal == 0)
+          if (const MedOp *Made = definition(Left);
+              Made && Made->Opcode == NdOp::INT_SUB && Made->NumInputs == 2 &&
+              Made->Output.Size == Left.Size &&
+              Made->Inputs[0].Size == Left.Size &&
+              Made->Inputs[1].Size == Left.Size) {
+            Left = Made->Inputs[0];
+            Right = Made->Inputs[1];
+          }
+        Result.Left = operand(Left);
+        Result.Right = operand(Right);
         // Equality is one test whichever way round, and inequality its
         // negation.
         if (Result.Opcode == NdOp::INT_NOTEQUAL) {
@@ -1754,6 +1830,23 @@ bool foldDominatedSelects(MedFunc &Func) {
   if (HasARMRegisterSelect)
     Changed |= Fold.foldPredicatedInputs();
   return Changed;
+}
+
+bool readDecidedStackPointers(MedFunc &Func, Arch Architecture) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
+  const auto IsStackPointer = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && TRI.isStackPointer(V.RegOff) &&
+           V.Size == TRI.PointerSize;
+  };
+  return !Func.SkippedSSA &&
+         llvm::any_of(Func.Blocks,
+                      [&](const MedBlock &Block) {
+                        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+                          return Op.Opcode == NdOp::SELECT &&
+                                 IsStackPointer(Op.Output);
+                        });
+                      }) &&
+         Folder(Func).readDecided(IsStackPointer);
 }
 
 bool foldUnobservedPhiArms(MedFunc &Func) {

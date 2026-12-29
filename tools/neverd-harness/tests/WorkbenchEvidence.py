@@ -11,7 +11,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatReplay import Handler, Workspace, response_item
+from ChatReplay import Handler, Workspace, chat, response_item
 
 
 @contextmanager
@@ -104,11 +104,12 @@ def document(cli, root, server, context, attachment):
     """Read the selected file, not arbitrary paths or a native session."""
     server.requests, server.times = [], []
     reads = [
-        dict(type="function_call", call_id=tool, name=tool, arguments=json.dumps(arguments))
-        for tool, arguments in (
-            ("inspect_binary_overview", {}),
-            ("list_script_code", {}),
-            ("read_script_code", dict(function=0, view="source", offset=1, limit=1)),
+        dict(type="function_call", call_id=key, name=tool, arguments=json.dumps(arguments))
+        for key, tool, arguments in (
+            ("overview", "inspect_binary_overview", {}),
+            ("names", "list_script_code", {}),
+            ("lines", "list_script_code", dict(part="matches", filter="N + n", view="source")),
+            ("read", "read_script_code", dict(function=0, view="source", offset=1, limit=1)),
         )
     ]
     server.plan = [dict(status="completed", output=[item])
@@ -129,7 +130,7 @@ def document(cli, root, server, context, attachment):
             context, document_selection=chosen, selection_text="selected_span_marker"))
         while until("state")["running"]:
             pass
-        assert len(server.requests) >= 4, len(server.requests)
+        assert len(server.requests) >= 5, len(server.requests)
         request = json.dumps(server.requests[0], ensure_ascii=False)
         assert "position" in request and "offset" in request and "selected_span_marker" in request
         for hidden in (context["input_path"], "local_only_probe", "private_native_address"):
@@ -140,7 +141,8 @@ def document(cli, root, server, context, attachment):
         records = {}
         for path in (home / "workbench").glob("*/.nd-harness/evidence/*/evidence.json"):
             record = json.loads(path.read_text(encoding="utf-8"))
-            records[record["tool"]] = path, record
+            key = "lines" if record.get("arguments", {}).get("part") == "matches" else record["tool"]
+            records[key] = path, record
         assert "read_script_code" in records, list(records)
         path, record = records["read_script_code"]
         assert record["successful"] and record["complete"] and record["attachedSession"]
@@ -159,6 +161,9 @@ def document(cli, root, server, context, attachment):
             changed["attachedLocation"] = dict(record["attachedLocation"], offset=0)
             path.write_text(json.dumps(changed), encoding="utf-8")
             assert "error" in inspect(invoke, until, record["id"], open_here=True)
+            unmatched = inspect(invoke, until, record["id"])
+            assert unmatched["text"] == page["text"] and unmatched["hint"]
+            assert not any(key.startswith("document") for key in unmatched)
         finally:
             path.write_bytes(saved)
         listing = inspect(invoke, until, records["list_script_code"][1]["id"])
@@ -166,11 +171,33 @@ def document(cli, root, server, context, attachment):
         assert page["documentLabel"] == page["documentDialect"] == "JavaScript"
         assert listing["text"].splitlines()[0] == "0  ·  JavaScript", listing
         assert "rows" not in listing["text"] and "columns" not in listing["text"]
+        # An index hit may be previewed, but only the subsequent read
+        # carries a location verified against the active attachment.
+        hit_record, hits = records["lines"]
+        assert not hits.get("attachedLocation") and not hits.get("documentLocation")
+        preview = inspect(invoke, until, hits["id"])
+        assert "L2" in preview["text"] and "return n + n;" in preview["text"], preview
+        assert not preview.get("documentLocation") and "N + n" not in str(preview)
+        assert "error" in inspect(invoke, until, hits["id"], open_here=True)
+        # A bad column name must not leak a raw transport row into the
+        # preview, even when the saved byte count and revision still match.
+        content = hit_record.with_name("content.txt")
+        saved = content.read_bytes()
+        malformed = saved.replace(b'"offset","text"', b'"offset","junk"')
+        assert malformed != saved and len(malformed) == len(saved)
+        try:
+            content.write_bytes(malformed)
+            refused = inspect(invoke, until, hits["id"])
+            assert "error" in refused and "text" not in refused
+        finally:
+            content.write_bytes(saved)
+        assert inspect(invoke, until, hits["id"]) == preview
 
         # With the context chip off, even a stray selection cannot export
         # text, a position, or metadata from a previous task.
         invoke("newChat", "")
-        assert until("chats")["active"]
+        second = until("chats")["active"]
+        assert second
         before = len(server.requests)
         server.plan = [dict(status="completed", output=[response_item("Ready.")])]
         invoke("send", "Check the document type.", dict(binding, selection_text="not_attached_marker"))
@@ -180,6 +207,73 @@ def document(cli, root, server, context, attachment):
         clean = json.dumps(server.requests[before], ensure_ascii=False)
         assert "not_attached_marker" not in clean and "selected_span_marker" not in clean
         assert context["input_path"] not in clean
+        invoke("switchChat", second, "")
+        assert until("chats")["active"] == ""
+
+    # Reopening a saved citation keeps the verified display label, line
+    # and syntax without an attachment, a navigation target or a model turn.
+    before = len(server.requests)
+    with conversation(cli, home, binding) as (invoke, until, ready):
+        assert ready["session"] == "" and "options" not in ready
+        saved = inspect(invoke, until, record["id"])
+        assert "Historical evidence only" in saved["hint"]
+        assert saved == dict(text=page["text"], tool="read_script_code", hasMore=False,
+                             documentLabel="JavaScript", documentDialect="JavaScript",
+                             documentLanguage="web", documentView="source", documentFunction=0,
+                             documentRow=2, originalLine=2, hint=saved["hint"]), saved
+        assert set(inspect(invoke, until, record["id"], open_here=True)) == {"error"}
+        # Minified JSON-formatted source can exceed the first 256 KiB.
+        # Check the historical viewer without changing the original fixture.
+        content = path.with_name("content.txt")
+        original, descriptor = content.read_bytes(), path.read_bytes()
+        header = json.loads(original.split(b"\n", 1)[0])
+        code = 'const sample = "' + '例🧭' * 48000 + '";'
+        packed = json.dumps(dict(header, text=code), ensure_ascii=False).encode()
+        try:
+            changed = dict(record, arguments=dict(record["arguments"], format="json"), bytes=len(packed))
+            path.write_text(json.dumps(changed), encoding="utf-8")
+            content.write_bytes(packed)
+            large = inspect(invoke, until, record["id"])
+            assert large.get("hasMore") and 0 < len(large["text"]) < len(code)
+            assert code.startswith(large["text"]) and large["originalLine"] == 2
+            assert large["hint"] and not large.get("documentLocation")
+            assert "error" in inspect(invoke, until, record["id"], open_here=True)
+            # Same length, invalid final byte: don't trust even a complete-looking prefix.
+            content.write_bytes(packed[:-1] + b"!")
+            assert "error" in inspect(invoke, until, record["id"])
+        finally:
+            content.write_bytes(original)
+            path.write_bytes(descriptor)
+    assert len(server.requests) == before
+
+    # The floating workbench chat uses its own runtime process. Check that
+    # a field rejected by a gateway is corrected here as well, including
+    # subsequent questions, without modifying the shared profile.
+    server.requests, server.times = [], []
+    server.plan = [(400, dict(code="unsupported_parameter", param="max_tokens")),
+                   chat("OK"), chat("Ready")]
+    probe = root / "chat"
+    probe.mkdir()
+    workspace = Workspace(cli, server, probe)
+    workspace.create(dict(model="notes", completionTokenField="max_tokens",
+                          reasoningEffort="xhigh", timeoutSeconds=30))
+    workspace.close()
+    home = probe / "home"
+    saved = (home / "config.json").read_bytes()
+    with conversation(cli, home, binding) as (invoke, until, ready):
+        invoke("prepare", attachment)
+        until("analysis_ready")
+        for question in ("mock下试试", "Ready?"):
+            invoke("send", question, context)
+            while until("state")["running"]:
+                pass
+        first, retry, followup = server.requests
+        assert first["max_tokens"] == retry["max_completion_tokens"]
+        assert "max_tokens" not in retry and "max_tokens" not in followup
+        assert retry["messages"] == first["messages"]
+        assert retry["reasoning_effort"] == "xhigh"
+        assert "OK" in str(followup["messages"])
+        assert (home / "config.json").read_bytes() == saved
 
 
 def run(cli, root, server, context, attachment):

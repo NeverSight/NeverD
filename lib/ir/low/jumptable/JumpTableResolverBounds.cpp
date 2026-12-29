@@ -1277,17 +1277,8 @@ uint32_t CFGBuilder::inferBoundsFromMaskWithAbsoluteProof(
     size_t SearchPasses = 0;
     for (uint32_t Width = Upper - Lower + 1; Width != 0; Width >>= 1)
       ++SearchPasses;
-    const size_t KnownEntryLookup =
-        orderedEvidenceLookupWork(knownFunctionEntryCount());
-    const size_t RuntimeEntryLookup =
-        orderedEvidenceLookupWork(CurrentImg->RuntimeFunctionAddrs.size());
-    const size_t VerifiedEntryLookup =
-        orderedEvidenceLookupWork(CurrentImg->VerifiedFunctionEntries.size());
-    const size_t ImportStubLookup =
-        orderedEvidenceLookupWork(CurrentImg->ImportStubIndices.size());
-    const auto FragmentWork =
-        explicitFunctionFragmentLookupWork(*CurrentImg, ExecutableCodeOwners);
-    if (!FragmentWork) {
+    const auto TargetWork = targetCheckWork(*CurrentImg);
+    if (!TargetWork) {
       consumeBudget(*EvidenceBudget, std::numeric_limits<size_t>::max());
       return 0;
     }
@@ -1297,33 +1288,7 @@ uint32_t CFGBuilder::inferBoundsFromMaskWithAbsoluteProof(
       return 0;
     }
     const size_t TargetReadUpperBound = size_t(Upper) * SearchPasses;
-    if (!consumeBudgetProducts({{TargetReadUpperBound, 16}}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, CurrentImg->Symbols.size(), 4}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, CurrentImg->Segments.size(), 16}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, CurrentImg->Sections.size(), 8}) ||
-        !consumeBudgetFactorProduct({TargetReadUpperBound, *FragmentWork}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, CurrentImg->ImportStubRanges.size(), 3}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, CurrentImg->Imports.size(), 2}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, CurrentImg->KnownCodeRanges.size(), 2}) ||
-        !consumeBudgetFactorProduct({TargetReadUpperBound,
-                                     CurrentImg->Imports.size(),
-                                     CurrentImg->Segments.size(), 4}) ||
-        !consumeBudgetFactorProduct({TargetReadUpperBound,
-                                     CurrentImg->Imports.size(),
-                                     CurrentImg->Sections.size(), 4}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, RuntimeEntryLookup, 2}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, VerifiedEntryLookup, 2}) ||
-        !consumeBudgetFactorProduct(
-            {TargetReadUpperBound, ImportStubLookup, 2}) ||
-        !consumeBudgetFactorProduct({TargetReadUpperBound, KnownEntryLookup}))
+    if (!consumeBudgetFactorProduct({TargetReadUpperBound, *TargetWork}))
       return 0;
     while (Lower <= Upper) {
       const uint32_t Count = Lower + (Upper - Lower) / 2;
@@ -5395,17 +5360,8 @@ bool CFGBuilder::inferBoundsFromModulo(
       size_t SearchPasses = 0;
       for (uint32_t Width = Upper - Lower + 1; Width != 0; Width >>= 1)
         ++SearchPasses;
-      const size_t KnownEntryLookup =
-          orderedEvidenceLookupWork(knownFunctionEntryCount());
-      const size_t RuntimeEntryLookup =
-          orderedEvidenceLookupWork(CurrentImg->RuntimeFunctionAddrs.size());
-      const size_t VerifiedEntryLookup =
-          orderedEvidenceLookupWork(CurrentImg->VerifiedFunctionEntries.size());
-      const size_t ImportStubLookup =
-          orderedEvidenceLookupWork(CurrentImg->ImportStubIndices.size());
-      const auto FragmentWork =
-          explicitFunctionFragmentLookupWork(*CurrentImg, ExecutableCodeOwners);
-      if (!FragmentWork) {
+      const auto TargetWork = targetCheckWork(*CurrentImg);
+      if (!TargetWork) {
         consumeFixedPointEvidence(std::numeric_limits<size_t>::max());
         return false;
       }
@@ -5415,35 +5371,7 @@ bool CFGBuilder::inferBoundsFromModulo(
         return false;
       }
       const size_t TargetReadUpperBound = size_t(Upper) * SearchPasses;
-      if (!consumeFixedPointProducts({{TargetReadUpperBound, 16}}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, CurrentImg->Symbols.size(), 4}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, CurrentImg->Segments.size(), 16}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, CurrentImg->Sections.size(), 8}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, *FragmentWork}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, CurrentImg->ImportStubRanges.size(), 3}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, CurrentImg->Imports.size(), 2}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, CurrentImg->KnownCodeRanges.size(), 2}) ||
-          !consumeFixedPointFactorProduct({TargetReadUpperBound,
-                                           CurrentImg->Imports.size(),
-                                           CurrentImg->Segments.size(), 4}) ||
-          !consumeFixedPointFactorProduct({TargetReadUpperBound,
-                                           CurrentImg->Imports.size(),
-                                           CurrentImg->Sections.size(), 4}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, RuntimeEntryLookup, 2}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, VerifiedEntryLookup, 2}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, ImportStubLookup, 2}) ||
-          !consumeFixedPointFactorProduct(
-              {TargetReadUpperBound, KnownEntryLookup}))
+      if (!consumeFixedPointFactorProduct({TargetReadUpperBound, *TargetWork}))
         return false;
       while (Lower <= Upper) {
         const uint32_t Count = Lower + (Upper - Lower) / 2;

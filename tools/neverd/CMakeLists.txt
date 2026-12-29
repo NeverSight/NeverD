@@ -46,7 +46,17 @@ if(NOT APPLE)
   target_link_libraries(NeverDMobile PUBLIC NeverDLoader NeverDSupport)
 endif()
 
-add_neverd_tool(neverd
+# Where programs are ELF files, `neverd` is a light entry: it reads a plain
+# input for `fast-decompile` by itself and becomes the whole command line,
+# `neverd-cli` beside it, for everything else (entry/NeverDEntry.cpp).
+# Elsewhere `neverd` is the whole command line.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(_neverd_cli neverd-cli)
+else()
+  set(_neverd_cli neverd)
+endif()
+
+add_neverd_tool(${_neverd_cli}
   neverd.cpp
   NeverDCLIOptions.cpp
   NeverDCLIOutput.cpp
@@ -54,6 +64,8 @@ add_neverd_tool(neverd
   NeverDSymbolDownload.cpp
   NeverDSignatureFetch.cpp
   NeverDUpdateCLI.cpp
+  NeverDRunText.cpp
+  NeverDSkillHint.cpp
   # The macOS CLI resolves C++ helpers through libneverd, which does not
   # export NeverDSigs internals. Compile the installer into the tool as well.
   ${CMAKE_SOURCE_DIR}/lib/sigs/SignatureInstall.cpp
@@ -138,40 +150,38 @@ add_neverd_tool(neverd
   NeverDUpdate
   nlohmann_json::nlohmann_json
 )
-neverd_stage_json_notice(neverd)
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCliSkill.cmake")
-neverd_stage_cli_skill(neverd "$<TARGET_FILE_DIR:neverd>")
+neverd_stage_json_notice(${_neverd_cli})
 
 if(APPLE)
-  target_link_libraries(neverd PRIVATE "-framework Security" "-framework CoreFoundation")
+  target_link_libraries(${_neverd_cli} PRIVATE "-framework Security" "-framework CoreFoundation")
   # Extract only the archive members missing from the SDK (e.g. NE code
   # listings and signature generation). Transitive LLVM libraries would
   # register a second copy of the command-line options.
   foreach(_component IN ITEMS NeverDLoader NeverDSigs NeverDBytecodeAnalysis NeverDSymbolic NeverDSolver)
-    target_link_libraries(neverd PRIVATE "$<TARGET_FILE:${_component}>")
-    add_dependencies(neverd ${_component})
+    target_link_libraries(${_neverd_cli} PRIVATE "$<TARGET_FILE:${_component}>")
+    add_dependencies(${_neverd_cli} ${_component})
   endforeach()
 else()
-  target_link_libraries(neverd PRIVATE NeverDSigs NeverDBytecodeAnalysis
+  target_link_libraries(${_neverd_cli} PRIVATE NeverDSigs NeverDBytecodeAnalysis
     NeverDSymbolic NeverDSolver)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   # The CLI and SDK ship together in bin. A relocated CLI should load its
   # sibling before searching CMake's original build directories.
-  set_property(TARGET neverd APPEND PROPERTY BUILD_RPATH "@loader_path")
-  set_property(TARGET neverd APPEND PROPERTY INSTALL_RPATH "@loader_path")
-  set_property(TARGET neverd PROPERTY BUILD_WITH_INSTALL_RPATH TRUE)
+  set_property(TARGET ${_neverd_cli} APPEND PROPERTY BUILD_RPATH "@loader_path")
+  set_property(TARGET ${_neverd_cli} APPEND PROPERTY INSTALL_RPATH "@loader_path")
+  set_property(TARGET ${_neverd_cli} PROPERTY BUILD_WITH_INSTALL_RPATH TRUE)
 endif()
 
 # Symbol downloads go through the system's HTTP client: WinHTTP on Windows,
 # and elsewhere libcurl, loaded only when a download is asked for.
 if(WIN32)
-  target_sources(neverd PRIVATE NeverDSymbolTransportWinHTTP.cpp)
-  target_link_libraries(neverd PRIVATE winhttp)
+  target_sources(${_neverd_cli} PRIVATE NeverDSymbolTransportWinHTTP.cpp)
+  target_link_libraries(${_neverd_cli} PRIVATE winhttp)
 else()
-  target_sources(neverd PRIVATE NeverDSymbolTransportCurl.cpp)
-  target_link_libraries(neverd PRIVATE ${CMAKE_DL_LIBS})
+  target_sources(${_neverd_cli} PRIVATE NeverDSymbolTransportCurl.cpp)
+  target_link_libraries(${_neverd_cli} PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 # Keep the fork's LLVM and Swift notices with redistributable binaries.
@@ -186,18 +196,15 @@ foreach(_notice IN LISTS _neverd_swift_license_files _neverd_llvm_license)
     message(FATAL_ERROR "The selected LLVM is missing a required notice: ${_notice}")
   endif()
 endforeach()
-add_custom_command(TARGET neverd POST_BUILD
+add_custom_command(TARGET ${_neverd_cli} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory
-    "$<TARGET_FILE_DIR:neverd>/licenses/swift-demangling"
+    "$<TARGET_FILE_DIR:${_neverd_cli}>/licenses/swift-demangling"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${_neverd_swift_license_files}
-    "$<TARGET_FILE_DIR:neverd>/licenses/swift-demangling"
+    "$<TARGET_FILE_DIR:${_neverd_cli}>/licenses/swift-demangling"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${_neverd_llvm_license}" "$<TARGET_FILE_DIR:neverd>/licenses/LLVM-LICENSE.TXT"
+    "${_neverd_llvm_license}" "$<TARGET_FILE_DIR:${_neverd_cli}>/licenses/LLVM-LICENSE.TXT"
   VERBATIM)
-
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCommandAliases.cmake")
-neverd_build_alias(neverd nd)
 
 # The CLI uses internal support helpers that are not part of libneverd's C ABI.
 # ELF shared-library links only retain archive objects needed by the library
@@ -205,15 +212,71 @@ neverd_build_alias(neverd nd)
 # the CLI on both platforms.  macOS instead resolves support helpers through
 # the dylib to preserve its single LLVM command-line registry.
 if(NOT APPLE)
-  target_link_libraries(neverd PRIVATE NeverDSupport)
+  target_link_libraries(${_neverd_cli} PRIVATE NeverDSupport)
 endif()
 if(WIN32)
-  target_link_libraries(neverd PRIVATE ws2_32)
+  target_link_libraries(${_neverd_cli} PRIVATE ws2_32)
 endif()
 
 if(COMMAND neverd_sign_hypervisor)
-  neverd_sign_hypervisor(neverd)
+  neverd_sign_hypervisor(${_neverd_cli})
 endif()
+
+if(NOT _neverd_cli STREQUAL "neverd")
+  # The linker places the components in this order, those a plain input runs
+  # first. Where the program is not in memory yet, it waits for a disk at every
+  # large page that something it runs lies in.
+  add_neverd_tool(neverd
+    entry/NeverDEntry.cpp
+    entry/PlainFast.cpp
+    NeverDRunText.cpp
+    NeverDSkillHint.cpp
+
+    LINK_COMPONENTS ImageFunctions Fast DebugInfo Loader Decode
+      Lift LibC TargetRegisters IRLowValidation IRIntrinsics X64UnwindFrame IR
+      Support Compression
+    LINK_LIBS NeverDUpdate)
+  target_compile_definitions(neverd PRIVATE
+    NEVERD_WHOLE_CLI="$<TARGET_FILE_NAME:${_neverd_cli}>")
+  target_compile_definitions(${_neverd_cli} PRIVATE
+    NEVERD_CLI_ENTRY="$<TARGET_FILE_NAME:neverd>")
+  add_dependencies(neverd ${_neverd_cli})
+  # The component archives refer to each other, as in libneverd. The one that
+  # takes its cryptography from a shared library is not among those the entry
+  # runs, which can then be linked without any.
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDStaticEntry.cmake")
+  get_property(_neverd_component_libs GLOBAL PROPERTY NEVERD_COMPONENT_LIBS)
+  neverd_components_without_shared_libraries(_neverd_component_libs
+    ${_neverd_component_libs})
+  target_link_libraries(neverd PRIVATE
+    "-Wl,--start-group" ${_neverd_component_libs} "-Wl,--end-group")
+  # Of those archives the entry keeps what it runs.
+  target_link_options(neverd PRIVATE "LINKER:--gc-sections")
+  neverd_link_static_entry(neverd _neverd_static_entry)
+  # A dynamic one has the C++ runtime inside it all the same, so that the
+  # dynamic linker looks up no name but the C library's.
+  if(NOT _neverd_static_entry AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_LINK_OPTIONS -static-libstdc++ -static-libgcc)
+    check_cxx_source_compiles("
+        #include <stdexcept>
+        int main(int argc, char **) {
+          try { if (argc) throw std::runtime_error(\"\"); }
+          catch (const std::exception &) {}
+          return 0;
+        }"
+      NEVERD_LINKS_CXX_RUNTIME_STATICALLY)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(NEVERD_LINKS_CXX_RUNTIME_STATICALLY)
+      target_link_options(neverd PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+  endif()
+endif()
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCliSkill.cmake")
+neverd_stage_cli_skill(neverd "$<TARGET_FILE_DIR:neverd>")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCommandAliases.cmake")
+neverd_build_alias(neverd nd)
 
 if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
   find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -222,6 +285,12 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_cli_test.py"
               "$<TARGET_FILE:neverd>")
     set_tests_properties(NeverDUnifiedCLI PROPERTIES TIMEOUT 180 LABELS "CLI;NeverDUnifiedCLI")
+    if(NOT _neverd_cli STREQUAL "neverd")
+      add_test(NAME NeverDLightEntryCLI
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/light_entry_test.py"
+                "$<TARGET_FILE:neverd>")
+      set_tests_properties(NeverDLightEntryCLI PROPERTIES TIMEOUT 180 LABELS "CLI;FastDecompile")
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SKIP_RPATH AND NOT CMAKE_SKIP_BUILD_RPATH)
       add_test(NAME NeverDRelocatedScanCLI
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_relocated_scan.py"

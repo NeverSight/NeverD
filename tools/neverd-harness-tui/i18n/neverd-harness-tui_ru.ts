@@ -146,9 +146,9 @@ Esc      Назад</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    В чате — отправить или поставить в очередь, в списке — выбрать
+      <translation>Enter    Отправить (во время задачи: %1); выбрать в списке
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      Назад</translation>
       <translation>Ctrl-P Команды</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Отправить/В очередь</translation>
+      <source>Send</source>
+      <translation>Отправить</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      Выход
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Отправить сообщение или поставить в очередь</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Отправить/В очередь</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +824,22 @@ F10      Выход
     <message>
       <source>Set start</source>
       <translation>Задать начало</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>Добавить несколько файлов…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>По одному абсолютному пути к файлу на строку</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Вставить изображение</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>Изображение в буфере обмена недоступно. Нажмите F3 для выбора файла.</translation>
     </message>
   </context>
   <context>

@@ -562,6 +562,100 @@ TEST_F(ObjectInspector, NotePlanReparsesAndPreservesTheRestOfTheFile) {
   EXPECT_EQ(code(query("note.o", Options)), "stale_plan");
 }
 
+TEST_F(ObjectInspector,
+       ImageVersionEditsUseTheFieldWidthAndRefreshTheChecksum) {
+  auto Original = web::test::nativePE();
+  constexpr uint64_t Optional = 0x98;
+  test::nativePut(Original, Optional + 64, 1, 4);
+  write("version.exe", Original);
+  write("signed.exe", test::certificatePE());
+  auto Prepared = query("version.exe", json::Object{{"action", "prepare"}});
+  ASSERT_TRUE(Prepared.getObject("plan"));
+  auto Plan = *Prepared.getObject("plan");
+  const auto Field = [this](StringRef File, StringRef ID) {
+    return query(File, json::Object{{"table", "headers"}, {"field", ID}});
+  };
+  for (const auto ID :
+       {"pe.optional.MajorImageVersion", "pe.optional.MinorImageVersion"}) {
+    const auto Report = Field("version.exe", ID);
+    ASSERT_EQ(Report.getInteger("total"), 1);
+    const auto &Version = row(Report);
+    ASSERT_EQ(Version.getBoolean("editable"), true) << ID;
+    EXPECT_EQ(Version.getString("bytes"), "0000");
+    EXPECT_EQ(Version.getString("byte_order"), "little");
+    const auto Signed = Field("signed.exe", ID);
+    ASSERT_EQ(Signed.getInteger("total"), 1);
+    EXPECT_EQ(row(Signed).getBoolean("editable"), false);
+    Plan.getArray("operations")
+        ->push_back(json::Object{
+            {"field", ID},
+            {"old_bytes", "0000"},
+            {"new_bytes", StringRef(ID).contains("Major") ? "2a00" : "3401"}});
+  }
+  for (const auto ID : {"pe.optional.Magic", "pe.optional.CheckSum",
+                        "pe.optional.MajorOperatingSystemVersion"}) {
+    const auto Report = Field("version.exe", ID);
+    ASSERT_EQ(Report.getInteger("total"), 1);
+    EXPECT_EQ(row(Report).getBoolean("editable"), false);
+  }
+  const auto Result =
+      query("version.exe", json::Object{{"action", "apply"},
+                                        {"plan", json::Object(Plan)},
+                                        {"output", path("copy.exe")}});
+  ASSERT_EQ(Result.getBoolean("published"), true) << code(Result).str();
+  auto Expected = Original;
+  test::nativePut(Expected, Optional + 44, 42, 2);
+  test::nativePut(Expected, Optional + 46, 0x134, 2);
+  const auto Check =
+      computePEChecksum(arrayRefFromStringRef(Expected), Optional + 64);
+  ASSERT_TRUE(Check);
+  test::nativePut(Expected, Optional + 64, *Check, 4);
+  auto Copy = MemoryBuffer::getFile(path("copy.exe"));
+  auto Input = MemoryBuffer::getFile(path("version.exe"));
+  ASSERT_TRUE(Copy && Input);
+  EXPECT_EQ((*Copy)->getBuffer(), Expected);
+  EXPECT_EQ((*Input)->getBuffer(), Original);
+  auto &Op = *Plan.getArray("operations")->front().getAsObject();
+  Op["field"] = "pe.optional.Magic";
+  EXPECT_EQ(
+      code(query("version.exe", json::Object{{"action", "preview"},
+                                             {"plan", json::Object(Plan)}})),
+      "read_only");
+}
+
+TEST_F(ObjectInspector, OnlyTheFixedPEVersionValuesChange) {
+  if (tool("llvm-rc").empty() || tool("lld-link").empty())
+    GTEST_SKIP() << "llvm-rc or lld-link is unavailable";
+  write("ver.rc", "1 VERSIONINFO\nFILEVERSION 1,2,3,4\n"
+                  "PRODUCTVERSION 5,6,7,8\nBEGIN\nEND\n");
+  ASSERT_TRUE(resourceDLL("ver.rc", "ver.dll"));
+  const auto Versions = query("ver.dll", json::Object{{"table", "version"}});
+  ASSERT_EQ(Versions.getString("status"), "ok");
+  ASSERT_GE(Versions.getInteger("total").value_or(0), 3);
+  const auto &File = row(Versions);
+  const auto &Product = row(Versions, 1);
+  ASSERT_EQ(File.getBoolean("editable"), true);
+  ASSERT_EQ(Product.getBoolean("editable"), true);
+  EXPECT_EQ(row(Versions, 2).getBoolean("editable"), false);
+  EXPECT_EQ(File.getString("bytes"), "0200010004000300");
+  EXPECT_EQ(Product.getString("bytes"), "0600050008000700");
+  auto Prepared = query("ver.dll", json::Object{{"action", "prepare"}});
+  auto &Plan = *Prepared.getObject("plan");
+  Plan.getArray("operations")
+      ->push_back(json::Object{{"field", *Product.get("id")},
+                               {"old_bytes", *Product.get("bytes")},
+                               {"new_bytes", "0a0009000c000b00"}});
+  const auto Saved =
+      query("ver.dll", json::Object{{"action", "apply"},
+                                    {"plan", std::move(Plan)},
+                                    {"output", path("copy.dll")}});
+  ASSERT_EQ(Saved.getBoolean("published"), true) << code(Saved).str();
+  const auto Copy = query("copy.dll", json::Object{{"table", "version"}});
+  ASSERT_EQ(Copy.getString("status"), "ok");
+  EXPECT_EQ(row(Copy).getString("value"), "1.2.3.4");
+  EXPECT_EQ(row(Copy, 1).getString("value"), "9.10.11.12");
+}
+
 TEST_F(ObjectInspector, NativeWritersUseOnlyDeclaredUserFields) {
   struct Fixture {
     StringRef Name;

@@ -1447,6 +1447,11 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   // register is what it restored there for the code it interrupted.
   if (Func.PreservesAllRegisters)
     return NdType::makeVoid();
+  // The declaration says which register holds the result, over anything the
+  // body shows: a float kept in a saved register while a call returns an
+  // integer looked like a function that returns the integer.
+  if (Func.DeclaredFloatReturnBytes)
+    return NdType::makeFloat(Func.DeclaredFloatReturnBytes);
   // Every explicit RETURN already carries the ECX value. Inferring a
   // width from the unmodified data in AX could replace that value with
   // the first parameter, even after constant propagation proved an error.

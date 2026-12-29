@@ -10,6 +10,7 @@ import ChatArena as arena
 import ChatHoldout as holdout
 import ChatLive as live
 import ChatReplay as replay
+import PeerWork
 from ChatRetention import LONG
 import ChatScore as score
 import ChatStudies as studies
@@ -346,6 +347,7 @@ def panel(cli, model, server):
 def run(args, model, server=None, output=None):
     assert server is not None
     replay.args, replay.server, replay.passed = args, server, set()
+    PeerWork.check()
     cold_prose()
     cold_sources()
     protections()

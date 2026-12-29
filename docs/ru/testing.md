@@ -490,7 +490,9 @@ Fixture проверяют гостевую инициализацию, успе
 
 ## Структура тестов
 
-[Тесты инспектора объектов](object-inspector.md#qualification) проверяют координаты на диске, экспорт планов и совпадение результатов CLI, C API, рабочего процесса и Qt.
+[Тесты инспектора объектов](object-inspector.md#qualification) проверяют координаты на диске, экспорт проверенных копий и совпадение результатов CLI, C API, рабочего процесса и Qt.
+
+`findAndEditInWorkbench` проверяет поиск поля, редактирование в строке и отмену ввода. `rightClickEditsThePointedRow` проверяет, что изменяется именно та строка, по которой щёлкнули правой кнопкой мыши. `objectInspectorRestoresTheCurrentProject` проверяет восстановление инспектора до и во время открытия файла. `objectInspectorFollowsScriptReplacement` проверяет обновление содержимого при смене скрипта и очистку при его закрытии.
 
 `add_neverd_unittest` создаёт один исполняемый GoogleTest и назначает каждому
 обнаруженному случаю метку CTest с именем этой исполняемой цели.
@@ -2255,6 +2257,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 ## Проверка интерфейса в Windows, Linux и macOS
 
 `NeverDGuiBytecode` проверяет перетаскивание и позиции, `NeverDWorkerScriptSession` и `NeverDWorkerWebDocument` — чтение. В `NeverDGuiNativeUi` тест `documentChatPreviewsAndRevealsTheSelectedLine` с локальной имитацией модели нажимает на ссылку и кнопку перехода для шести форматов. `NeverDHarness.Handoff` проверяет отказ после замены файла.
+
+`NeverDGuiBytecode` также проверяет переходы к строкам и точным значениям PC, отказ при попадании между командами и историю переходов. Тесты рабочего процесса проверяют страницы после фильтрации, фрагменты Unicode и повторное чтение найденной строки. В `NeverDHarness.Appearance` тест `scriptSearchReadsTheExactSavedHit` проверяет управление с клавиатуры, переключение вкладок и возврат к сохранённому результату.
 
 Выполните `gh workflow run gui.yml --ref BRANCH`, указав проверяемую ветку. Если обе опции
 выключены, выполняется полный набор тестов интерфейса с тестовым SDK. Действия мыши в оконной

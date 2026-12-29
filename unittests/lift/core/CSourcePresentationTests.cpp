@@ -614,6 +614,127 @@ TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
         {"(int32_t)", "(int32_t)"});
 }
 
+TEST(CSourcePresentation, APairOfRegistersPromisesNoAlignment) {
+  // Compilers of 32-bit targets move eight bytes in halves, and take the first
+  // half of one access for apart from the second of another where both types
+  // promise eight aligned bytes. Here they are the same four bytes.
+  enum class Unit { Words, Halves };
+  const auto Printed = [](Arch TheArch, BinaryFormat Format, bool LLVM,
+                          Unit Has, bool Classic = false) {
+    CEmitterOptions Options;
+    Options.TheArch = TheArch;
+    Options.Format = Format;
+    if (Classic)
+      Options.ScalarPointers =
+          CEmitterOptions::ScalarPointerSpelling::AliasTypes;
+    const uint16_t PointerBytes = getTargetRegInfo(TheArch).PointerSize;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (LLVM) {
+      const std::string Bits = std::to_string(8 * PointerBytes);
+      const std::string Word = Has == Unit::Words ? "i64" : "i32";
+      llvm::LLVMContext Context;
+      llvm::SMDiagnostic Diagnostic;
+      auto Module = llvm::parseAssemblyString(
+          "target datalayout = \"e-p:" + Bits + ":" + Bits + R"("
+        define void @move(ptr %to) {
+          %from = getelementptr i8, ptr %to, i32 4
+          %small = getelementptr i8, ptr %to, i32 16
+          %first = load )" +
+              Word + ", ptr %from, align 4\n  store " + Word +
+              R"( %first, ptr %to, align 4
+          %count = load i32, ptr %small, align 4
+          %more = xor i32 %count, 3
+          store i32 %more, ptr %small, align 4
+          ret void
+        })",
+          Diagnostic, Context);
+      EXPECT_TRUE(Module) << Diagnostic.getMessage().str();
+      EXPECT_TRUE(Module && LLVMCEmitter().emit(*Module, Out, Options));
+      return Source;
+    }
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "move";
+    Function.ReturnType = NdType::makeVoid();
+    const TypeRef Word = NdType::makeInt(Has == Unit::Words ? 8 : 4, false);
+    const TypeRef Half = NdType::makeInt(4, false);
+    const TypeRef Address = NdType::makeInt(PointerBytes, false);
+    Function.Params = {{"to", Address}};
+    MedVar To;
+    To.Kind = MedVar::Param;
+    To.Id = 0;
+    To.Size = PointerBytes;
+    To.TheArch = TheArch;
+    const auto At = [&](uint64_t Offset) {
+      const auto Base = HighExpr::makeVar(To, Address);
+      if (!Offset)
+        return Base;
+      auto Sum = HighExpr::makeBinop(NdOp::INT_ADD, Base,
+                                     HighExpr::makeConst(Offset, PointerBytes));
+      Sum->Type = Address;
+      return Sum;
+    };
+    const auto Store = [&](uint64_t Offset, std::shared_ptr<HighExpr> Value) {
+      HighStmt Statement;
+      Statement.Kind = StmtKind::Store;
+      Statement.StoreAddr = At(Offset);
+      Statement.StoreVal = std::move(Value);
+      Function.Body.push_back(std::move(Statement));
+    };
+    Store(0, HighExpr::makeLoad(At(4), Word));
+    auto More =
+        HighExpr::makeBinop(NdOp::INT_XOR, HighExpr::makeLoad(At(16), Half),
+                            HighExpr::makeConst(3, 4));
+    More->Type = Half;
+    Store(16, std::move(More));
+    // An address that has a type, and an update in place.
+    const auto Typed = At(8);
+    Typed->Type = NdType::makePtr(Word);
+    Store(24, HighExpr::makeLoad(Typed, Word));
+    auto Sum =
+        HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeLoad(At(32), Word),
+                            HighExpr::makeConst(5, Word->Size));
+    Sum->Type = Word;
+    Store(32, std::move(Sum));
+    EXPECT_TRUE(HighCEmitter().emit({Function}, Out, Options));
+    return Source;
+  };
+  const std::pair<std::pair<Arch, BinaryFormat>, bool> Targets[] = {
+      {{Arch::ARM, BinaryFormat::ELF}, true},
+      {{Arch::ARM, BinaryFormat::COFF}, true},
+      // Apple's 32-bit ARM and the i386 System V ABI align them to four.
+      {{Arch::ARM, BinaryFormat::MachO}, false},
+      {{Arch::X86, BinaryFormat::COFF}, true},
+      {{Arch::X86, BinaryFormat::ELF}, false},
+      {{Arch::PPC32, BinaryFormat::ELF}, true},
+      {{Arch::RISCV32, BinaryFormat::ELF}, true},
+      {{Arch::X64, BinaryFormat::COFF}, false},
+      {{Arch::AArch64, BinaryFormat::ELF}, false},
+  };
+  for (const auto &[Target, Pairs] : Targets)
+    for (const bool LLVM : {false, true}) {
+      const auto [TheArch, Format] = Target;
+      SCOPED_TRACE(static_cast<int>(TheArch));
+      SCOPED_TRACE(static_cast<int>(Format));
+      const std::string Words = Printed(TheArch, Format, LLVM, Unit::Words);
+      const auto Has = [&](llvm::StringRef Text) {
+        return llvm::StringRef(Words).contains(Text);
+      };
+      EXPECT_EQ(Has("typedef uint64_t _QWORD "), Pairs) << Words;
+      EXPECT_EQ(Has("*(_QWORD *)"), Pairs) << Words;
+      EXPECT_EQ(Has("*(uint64_t *)"), !Pairs) << Words;
+      EXPECT_TRUE(Has("*(uint32_t *)")) << Words;
+      EXPECT_FALSE(llvm::StringRef(Printed(TheArch, Format, LLVM, Unit::Halves))
+                       .contains("_QWORD"));
+      // Who asked for those types of every size has them.
+      const std::string Classic =
+          Printed(TheArch, Format, LLVM, Unit::Words, /*Classic=*/true);
+      EXPECT_TRUE(llvm::StringRef(Classic).contains("*(_QWORD *)")) << Classic;
+      EXPECT_TRUE(llvm::StringRef(Classic).contains("*(_DWORD *)")) << Classic;
+    }
+}
+
 TEST(CSourcePresentation, WindowsPrintfTypesAnExactWidthLoadAtItsRead) {
   auto Check = [](std::u16string_view Format, unsigned Bytes,
                   llvm::StringRef Expected, bool Alias, bool Shared) {

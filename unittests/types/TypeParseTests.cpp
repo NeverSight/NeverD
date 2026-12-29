@@ -779,6 +779,40 @@ TEST(TypeParse, TemplateIndexObservesReplacementRemovalTrialsAndCopies) {
   EXPECT_TRUE(parseFunctionDeclaration(Text, Library).ok()) << Text;
 }
 
+TEST(TypeParse, TemplateIndexReadsWhatIsDefinedLater) {
+  auto Library = parsed("struct Layout { unsigned long long value; };");
+  const auto Define = [&](std::string Name) {
+    LocalType Type = *Library.find("Layout");
+    Type.Name = std::move(Name);
+    Library.define(std::move(Type));
+  };
+  const auto Found = [&](llvm::StringRef Spelling) -> std::string {
+    const LocalType *Type = Library.findCxxType(Spelling);
+    return Type ? Type->Name : "none";
+  };
+  // One goes before any such name is asked for.
+  Define("sample::Gone");
+  Library.remove("sample::Gone");
+  Define("sample::First<int>");
+  EXPECT_EQ(Found("sample :: First< int >"), "sample::First<int>");
+  EXPECT_EQ(Found("sample :: Gone"), "none");
+  Define("sample::Second");
+  EXPECT_EQ(Found("sample :: Second"), "sample::Second");
+  {
+    TypeLibrary::Trial Trial(Library);
+    Define("sample::Tried");
+    EXPECT_EQ(Found("sample :: Tried"), "sample::Tried");
+    Library.remove("sample::Second");
+    EXPECT_EQ(Found("sample :: Second"), "none");
+  }
+  EXPECT_EQ(Found("sample :: Tried"), "none");
+  EXPECT_EQ(Found("sample :: Second"), "sample::Second");
+  // This one has the ordinal the tried one had.
+  Define("sample::Later");
+  EXPECT_EQ(Found("sample :: Later"), "sample::Later");
+  EXPECT_EQ(Found("sample :: Tried"), "none");
+}
+
 TEST(TypeParse, PunctuationKeepsOperatorsDeclaratorsAndErrorPositions) {
   for (const auto Model :
        {DataModel::ILP32, DataModel::LP64, DataModel::LLP64}) {

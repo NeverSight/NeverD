@@ -191,6 +191,27 @@ def catalog_rows(profiles):
             yield selector, arm[min(index, len(arm) - 1)], x64[min(index, len(x64) - 1)]
 
 
+# The loader reads the rows as text (ObjCSourceDeclarations.cpp), and compilers
+# bound the length of one string literal.
+ROWS_PER_TEXT = 128
+
+
+def declaration_lines(rows):
+    """One line for each (framework, modules, selector, arm64, x86_64), with one
+    ahead of the first row of each framework. A catalog of one framework has
+    None in both of the first columns."""
+    owner = (None, None)
+    for index, (framework, modules, *row) in enumerate(rows):
+        if index and index % ROWS_PER_TEXT == 0:
+            yield "OBJC_NEXT_TEXT"
+        if (framework, modules) != owner:
+            owner = (framework, modules)
+            yield f"OBJC_FRAMEWORK({json.dumps(framework)}, {json.dumps(modules)})"
+        yield "OBJC_DECLARATION(" + ", ".join(
+            "OBJC_NO_DECLARATION" if value is None else json.dumps(value)
+            for value in row) + ")"
+
+
 def render(profiles, version, compiler):
     lines = [
         "// clang-format off",
@@ -199,13 +220,11 @@ def render(profiles, version, compiler):
         f"// {compiler}",
         "// Target profiles: " + ", ".join(TARGETS),
         "// No framework source implementation is included.",
-        "// Empty encodings are negative evidence; nullptr means no declaration.",
+        "// Empty encodings are negative evidence; OBJC_NO_DECLARATION means none.",
     ]
-    for row in catalog_rows(profiles):
-        lines.append("{" + ", ".join(
-            "nullptr" if value is None else json.dumps(value) for value in row
-        ) + "},")
-    lines.append("    // clang-format on")
+    lines.extend(declaration_lines(
+        (None, None, *row) for row in catalog_rows(profiles)))
+    lines.append("// clang-format on")
     return "\n".join(lines) + "\n"
 
 

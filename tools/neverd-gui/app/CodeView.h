@@ -19,6 +19,7 @@
 #include <QVarLengthArray>
 #include <QVector>
 #include <QWidget>
+#include <functional>
 #include <optional>
 #include <tuple>
 
@@ -49,6 +50,9 @@ public:
   /// workbench closes.
   bool fast() const { return fast_; }
   void setFast(bool enabled);
+  /// A reading preference for this workbench, never an emitter option.
+  bool stackLayout() const { return stackLayout_; }
+  void setStackLayout(bool visible);
   /// Whether each start of the workbench begins with fast pseudocode: no
   /// unless Options > General turned it on, since the fast text is less
   /// exact than the full decompilation.
@@ -64,11 +68,13 @@ public:
 signals:
   void changed();
   void fastChanged();
+  void stackLayoutChanged(bool visible);
   void assemblyChanged();
 
 private:
   SourceDefaults();
   bool fast_;
+  bool stackLayout_ = false;
 };
 
 /// Text of one function in a code representation: C pseudocode (native or
@@ -225,7 +231,9 @@ public:
   void setSearchHighlight(const ViewSearchQuery &query);
   QString searchSeed() const;
   /// Move the cursor to \p line and reveal it.
-  void setCursorLine(int line) { moveCursor(line, 0, false); }
+  void setCursorLine(int line, int column = 0) {
+    moveCursor(line, column, false);
+  }
   /// Select the whole text, as Ctrl+A does, without moving the view.
   void selectAll();
   /// The displayed line the cursor is on.
@@ -246,6 +254,8 @@ public:
   bool anyFolded() const { return library_.anyFolded(); }
   /// Some recognized library operation shows as its summary.
   bool libraryFolded() const { return library_.libraryFolded(); }
+  bool offersStackLayout() const;
+  bool stackLayoutVisible() const;
   /// Code with the declarations before its definition: C's includes and
   /// declarations, or what an LLVM IR function refers to.
   bool hasPrelude() const;
@@ -396,10 +406,14 @@ private:
   void rebuildLines(bool append = false);
   /// Position in the displayed text of a line and column.
   int displayPosition(int line, int column) const;
+  /// Cursor and optional selection anchor, in the worker's original text.
+  std::pair<int, std::optional<int>> sourcePoints() const;
   QString regionAt(const QPoint &position) const;
   QString blockAt(const QPoint &position) const;
   void updateMouseCursor(const QPoint &position);
   void setRegionFolded(const QString &id, bool folded);
+  void changeProjection(const std::function<void()> &change);
+  bool revealStackRange(int begin, int end);
   void highlightLine(Line &line, bool &inComment) const;
   void updateMetrics();
   void updateRange();
@@ -780,7 +794,7 @@ private:
   Session &session_;
   QComboBox *selector_;
   QWidget *documentBar_ = nullptr;
-  QToolButton *fast_, *fold_, *lock_, *optimize_;
+  QToolButton *fast_, *stackLayout_, *fold_, *lock_, *optimize_;
   QLabel *status_;
   CodeText *text_;
   /// Whether the fast route reads the loaded program; until a page says it

@@ -662,7 +662,7 @@ NEVERD_ACTION(ViewCrossReferences,
 NEVERD_ACTION(ViewObjectInspector,
               QT_TRANSLATE_NOOP("Actions", "Object Inspector"), "",
               "view_details",
-              QT_TRANSLATE_NOOP("Actions", "Inspect the open file on disk"))
+              QT_TRANSLATE_NOOP("Actions", "Inspect an object file or artifact folder"))
 NEVERD_ACTION(ViewPathfinder, QT_TRANSLATE_NOOP("Actions", "Pathfinder"), "",
               "pathfinder",
               QT_TRANSLATE_NOOP("Actions",

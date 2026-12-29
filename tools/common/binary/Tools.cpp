@@ -108,8 +108,9 @@ std::vector<Tool> catalog() {
            "Read metadata for the explicitly opened NeverD input."),
       tool("inspect_binary_overview", "binary_overview",
            "Identify an object and discover its document readers. A native "
-           "image also has entry points, a section sample, function count "
-           "and top function/import rows.",
+           "image also has entry points, a section sample, currently known "
+           "function count and top function/import rows. Use list_functions "
+           "for discovery.",
            {{"limit", integer(1, DefaultOverviewRows)}}),
       tool("inspect_binary", "binary_layout",
            "Read the engine's headers, sections, segments, exports or "
@@ -159,14 +160,21 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
-      tool("list_script_code", ScriptListOperation,
-           "List functions in a source or bytecode document (default), or "
-           "its archive members (part components). Pass a numeric component "
-           "id for that member's functions; omit it for the default member. "
-           "IDs are local to this object, not addresses. Page at next_offset.",
-           page({{"part",
-                  {{"type", "string"}, {"enum", {"components", "functions"}}}},
-                 {"component", integer(0, std::numeric_limits<int>::max())}})),
+      tool(
+          "list_script_code", ScriptListOperation,
+          "List functions (default) or archive components, optionally by "
+          "name filter. For matching lines use part=matches, view=source "
+          "or instructions and a nonempty literal filter. Matches ignore "
+          "case. Read a hit with read_script_code using its id as function, "
+          "its row offset, view and component (default member if omitted). "
+          "IDs are not addresses. Continue this list at next_offset.",
+          page({{"part",
+                 {{"type", "string"},
+                  {"enum", {"components", "functions", "matches"}}}},
+                {"component", integer(0, std::numeric_limits<int>::max())},
+                {"filter", Filter},
+                {"view",
+                 {{"type", "string"}, {"enum", {"source", "instructions"}}}}})),
       tool("read_script_code", ScriptCodeOperation,
            "Read one function from list_script_code by numeric component "
            "and function id. Defaults to the document root. Request source "
@@ -269,8 +277,11 @@ std::vector<Tool> catalog() {
            {"address"}),
       tool(
           "list_xrefs", "xrefs",
-          "Read references associated with a virtual address.",
+          "Read references at a virtual address. source=index uses the "
+          "reference index at that exact address without preparing a new CFG. "
+          "It can miss targets requiring further recovery.",
           page({{"address", address()},
+                {"source", {{"type", "string"}, {"enum", {"direct", "index"}}}},
                 {"direction", {{"type", "string"}, {"enum", {"to", "from"}}}}}),
           {"address"}),
       tool("list_strings", "strings",
@@ -574,6 +585,23 @@ void copy(const Json &Payload, Ordered &Out,
       Out[Key] = Ordered(Payload[Key]);
 }
 
+// A JSON list split across file pages is no longer a usable table. For
+// wide pages shorten the result at a row boundary and let the caller follow
+// next_offset. Never split a name, change the total or drop a single row.
+std::string documentTable(Ordered Page) {
+  auto Text = encode(Page);
+  while (Text.size() > limits::binary_tools::kDocumentTableBytes) {
+    auto &Rows = Page.at("rows");
+    if (Rows.size() < 2)
+      break;
+    Rows.erase(Rows.begin() + Rows.size() / 2, Rows.end());
+    Page["next_offset"] = Page.at("offset").get<std::size_t>() + Rows.size();
+    Page["complete"] = false;
+    Text = encode(Page);
+  }
+  return Text;
+}
+
 std::string code(Ordered Header, const std::string &Text, bool AsJSON = false) {
   if (AsJSON) {
     Header["text"] = Text;
@@ -729,6 +757,8 @@ Ordered strings(const Json &Payload, Ordered Out) {
 }
 
 Ordered xrefs(const Json &Payload, Ordered Out, const std::string &Direction) {
+  if (member(Payload, "source") == "index")
+    copy(Payload, Out, {"source", "virtual_reference_coverage"});
   const char *Other = Direction == "from" ? "to" : "from";
   return table(Payload, std::move(Out), {Other, "kind", "location"},
                [&](const Json &Item) {
@@ -1178,10 +1208,13 @@ compactResult(const std::string &Operation, const Json &Arguments,
     Out["error"] = Ordered(member(Response, "error"));
     return {encode(pruned(Out)), true};
   }
-  Json Payload = member(Response, "payload");
-  if (!Payload.is_object())
-    Payload = Payload.is_null() ? Json::object()
-                                : Json{{"value", std::move(Payload)}};
+  // The formatters borrow their input. Don't deep-copy the worker's rows,
+  // references and name tables just to read a code page's header and text.
+  const auto &Value = member(Response, "payload");
+  Json Wrapped;
+  if (!Value.is_object())
+    Wrapped = Value.is_null() ? Json::object() : Json{{"value", Value}};
+  const auto &Payload = Value.is_object() ? Value : Wrapped;
   if (Operation == "metadata")
     return {encode(metadata(Payload, std::move(Out))), false};
   if (Operation == "functions")
@@ -1197,6 +1230,9 @@ compactResult(const std::string &Operation, const Json &Arguments,
   if (Operation == "classes")
     return {encode(classes(Payload, std::move(Out))), false};
   if (Operation == "xrefs") {
+    if (member(Arguments, "source") == "index" &&
+        member(Payload, "source") != "index")
+      return {"This backend did not return indexed references", true};
     const auto &Direction = member(Arguments, "direction");
     return {encode(xrefs(Payload, std::move(Out),
                          Direction.is_string() ? Direction.get<std::string>()
@@ -1219,8 +1255,8 @@ compactResult(const std::string &Operation, const Json &Arguments,
          {"language", "dialect", "component", "component_name", "offset",
           "next_offset", "complete"});
     if (Operation == ScriptListOperation) {
-      copy(Payload, Out, {"part", "total", "columns", "rows"});
-      return {encode(Out), false};
+      copy(Payload, Out, {"part", "view", "total", "columns", "rows"});
+      return {documentTable(std::move(Out)), false};
     }
     copy(Payload, Out,
          {"function", "name", "view", "status", "total_lines", "original_line",

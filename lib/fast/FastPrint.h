@@ -35,6 +35,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <utility>
@@ -762,9 +763,12 @@ private:
   const RegisterModel &Registers;
   const ValueGraph &Values;
   const ImageNames &Names;
-  /// The names registerName() has made, by cell. A pass over a small program
-  /// makes several printers, of which most print nothing.
-  std::vector<std::string> CellNames;
+  /// The names registerName() has made, and by cell the place of its name
+  /// among them, counted from one, or zero before it is asked for. A function
+  /// names few of the many cells a machine has, and most of the printers a
+  /// small program's passes make print nothing.
+  std::deque<std::string> CellNames;
+  std::vector<uint32_t> CellNameAt;
   const std::string &registerName(uint32_t Cell);
   std::string spellRegister(uint32_t Cell) const;
   /// Drops the names of the vector registers that the function being printed

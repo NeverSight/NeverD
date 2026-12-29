@@ -146,9 +146,9 @@ Esc      返回</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    在對話中傳送或排隊，在清單中選取
+      <translation>Enter    傳送（工作執行時：%1），在清單中選取
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      返回</translation>
       <translation>Ctrl-P 命令</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 傳送/排隊</translation>
+      <source>Send</source>
+      <translation>傳送</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      結束
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   傳送訊息或排隊</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 傳送/排隊</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +824,22 @@ F10      結束
     <message>
       <source>Set start</source>
       <translation>設為起點</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>一次新增多個檔案…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>每行輸入一個檔案的絕對路徑</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>貼上圖片</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>無法讀取剪貼簿圖片。按 F3 選擇本機檔案。</translation>
     </message>
   </context>
   <context>

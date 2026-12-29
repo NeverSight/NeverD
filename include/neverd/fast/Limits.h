@@ -45,12 +45,17 @@ inline constexpr size_t kRetainedWalkChunks = 1;
 /// a smaller table. Adjacent slots let recurring forms with the same
 /// index share the bucket even when their full encodings differ.
 inline constexpr unsigned kX86TemplateIndexBits = 9;
+inline constexpr unsigned kMinX64TemplateIndexBits = 6;
 inline constexpr unsigned kX64TemplateIndexBits = 13;
 inline constexpr size_t kX64TemplateWays = 4;
 
 /// Bytes of an image's code for each slot of its table of 64-bit lifts,
-/// which has at least the 32-bit table's index and at most its own.
+/// whose index has no fewer and no more bits than the limits above.
 inline constexpr size_t kX64TemplateCodeBytes = 4;
+
+/// One part in this many of a table with fewer slots than that takes a
+/// lift the first time it is seen. The others wait for one that recurs.
+inline constexpr size_t kX64TemplateOpenShare = 4;
 
 /// Include integer shifts with their flag writes.
 /// Longer sequences still lift normally without occupying a slot.
@@ -135,7 +140,7 @@ inline constexpr size_t kRetainedValueNodes = 4096;
 
 /// Bytes of a register file found by table: the cell of each byte below
 /// this is looked up directly, and a byte above it among the cells' ranges.
-inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
+inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 12;
 
 /// The vector registers of a machine that a function may have in one cell
 /// each, and the bytes of the widest of them.

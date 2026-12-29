@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>已傳送給摘要模型：%1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>圖片約佔 %1 個詞元</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1554,10 +1558,6 @@
         <translation>傳送 · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>傳送選項</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>補充到目前工作</translation>
     </message>
@@ -1580,6 +1580,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>按 Enter 傳送 · Shift+Enter 換行</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>請選擇支援圖片的模型，或移除圖片。</translation>
     </message>
 </context>
 <context>
@@ -1767,6 +1771,101 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Propose rename</source>
         <translation>提議重新命名</translation>
+    </message>
+    <message>
+        <source>L%1</source>
+        <translation>第 %1 行</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>指令第 %1 行</translation>
+    </message>
+</context>
+<context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>%1 已在執行這個批次。請查看對話協作。</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>批次 · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>對話協作</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>正在查核你的結果</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>參與協作</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>變更共享設定前，請先結束進行中的工作並清空訊息佇列。</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>獨立處理 · 不共享</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>目前沒有其他共享工作。在另一個主對話啟用協作，即可在此查看進度。</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>開啟對話</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>部分完成</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>計畫沿用你的結果</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>要求更新進度</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>相同的檔案版本</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>已共享證據</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>共享標籤（選填）· 相關工作請使用相同標籤</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>共享工作 · 你是 %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>目前的對話</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>這份報告已變更或不再共享。</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>關閉 Harness 前，這個專案中參與協作的主對話會向各自的模型共享標籤、狀態、分析物件和結果參照。不會共享對話內文或草稿，也不會變更工具權限。</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>查核既有結果</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>檢視報告</translation>
     </message>
 </context>
 <context>
@@ -2130,6 +2229,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Pause queue</source>
         <translation>暫停佇列</translation>
+    </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>圖片（%1）</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>排隊</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>立即補充</translation>
     </message>
 </context>
 <context>
@@ -2502,6 +2613,10 @@ Analysis revision %3 · %4</source>
         <source>Edit system prompt…</source>
         <translation>編輯系統提示詞…</translation>
     </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>放開以將圖片加入此對話</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2685,6 +2800,89 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Follow global</source>
         <translation>沿用全域設定</translation>
+    </message>
+</context>
+<context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1 訂閱 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>請選擇已訂閱 Go 的工作區。若啟用「Use balance」，超出額度的用量可能會從餘額扣款。</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>請在 %1 確認此驗證碼，切勿分享給他人。</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>驗證碼</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>複製驗證碼</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>開啟瀏覽器</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>正在向 %1 要求驗證碼…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>儲存後將使用 %1。</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>登入</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>重新登入</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>使用 %1 登入</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>登出</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>要登出 %1 嗎？</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>登出…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>自訂 API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API 或訂閱登入</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>切換</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>這會移除已儲存的登入認證，並還原先前的 API 設定。</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>重試</translation>
     </message>
 </context>
 <context>
@@ -2896,6 +3094,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>自動（依模型能力）</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>停用</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>啟用</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>圖片輸入</translation>
     </message>
 </context>
 <context>
@@ -3272,28 +3486,16 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>按 Enter 排入下一輪 · Shift+Enter 換行</translation>
     </message>
     <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>按 Enter 傳送 · Shift+Enter 換行</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>傳送選項</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>補充到目前工作</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>排入下一輪</translation>
-    </message>
-    <message>
         <source>Inherited messages: %1</source>
         <translation>已繼承 %1 則訊息</translation>
     </message>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>在這裡依據繼承的上下文提問。</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>請選擇支援圖片的模型，或移除圖片。</translation>
     </message>
 </context>
 <context>
@@ -3515,6 +3717,45 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not save appearance settings: %1</source>
         <translation>無法儲存外觀設定：%1</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>無法連線至訂閱服務。請檢查網路後重試。</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>無法讀取訂閱登入憑證。請解鎖系統憑證儲存區或重新登入。</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>無法儲存更新的訂閱憑證。請解鎖系統憑證儲存區並重新登入。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>訂閱授權失敗（HTTP %1）。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>正在處理其他訂閱授權，請重試。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>訂閱授權無法使用。請重新登入。</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>訂閱登入要求遭拒。</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>訂閱服務傳回無效的登入回應。</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>驗證碼已過期。請重新登入以取得新驗證碼。</translation>
     </message>
 </context>
 <context>
@@ -4081,6 +4322,34 @@ Notes, scripts and reports appear here.</source>
         <source>Fork · %1</source>
         <translation>分支 · %1</translation>
     </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>無法預覽此文件頁面。</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>搜尋內容不能超過 %1 個字元。</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>每則訊息最多可加入 %1 張圖片。</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>請將圖片排入下一輪訊息。</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>目標對話已切換，請重新加入圖片。</translation>
+    </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>無法儲存訂閱登入憑證。請解鎖系統憑證儲存區後重試。</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>請先選擇「自訂 API」，再修改 API 連線。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4355,8 +4624,8 @@ Notes, scripts and reports appear here.</source>
         <translation>NeverD Harness 無介面執行環境</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio 或 run；tools --help；gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio 或 run；tools --help；gateway --stdio；grok|opencode-go login|use|status|logout；api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4473,6 +4742,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>僅當此版本 ID 仍在使用時，復原上一個批次版本。</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>已啟用自訂 API 設定。</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1 訂閱：已設定</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1 訂閱：未連線</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1 訂閱：已儲存，未啟用</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>請選擇已訂閱 Go 的工作區。若啟用「Use balance」，超出額度的用量可能會從餘額扣款。</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>請關閉執行中的 Harness，或選擇其他資料目錄。</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>請開啟 %1 並確認驗證碼 %2。請勿將驗證碼分享給他人。</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>已登出 %1。</translation>
     </message>
 </context>
 <context>
@@ -4719,6 +5020,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>已連線至伺服器，但在 %1 秒內未收到回覆內容。</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 拒絕使用此模型（HTTP %2）。請檢查訂閱和模型存取權限。</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>模型身分驗證逾時。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4788,6 +5097,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>模型設定中的數量與上限必須是有效的整數。</translation>
+    </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>圖片輸入設定無效。</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>未知的訂閱服務。</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>請使用訂閱服務指定的 API 端點。</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>請從 OpenCode Go 模型清單中選擇支援的對話模型。</translation>
     </message>
 </context>
 <context>
@@ -5115,6 +5440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>新聊天</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>請將圖片排入下一輪訊息。</translation>
     </message>
 </context>
 <context>
@@ -6193,6 +6522,10 @@ Notes, scripts and reports appear here.</source>
         <source>Unsaved prompts: %1</source>
         <translation>%1 處提示詞尚未儲存</translation>
     </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>工作執行時按 Enter</translation>
+    </message>
 </context>
 <context>
     <name>FunctionModesEditor</name>
@@ -6529,6 +6862,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>已擷取的上下文引用指向已變更或移除的分析物件。</translation>
+    </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>附加的圖片無效。</translation>
     </message>
 </context>
 <context>
@@ -7612,6 +7949,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>已是最新版本。</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>加入上下文…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>加入圖片</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>加入圖片或上下文</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>加入圖片…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>圖片 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>附加的圖片遺失或已變更，請移除後重新加入。</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>每則訊息最多可加入 %1 張圖片。</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>無法將圖片儲存至此專案。</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>PNG 圖片無效。</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>圖片尺寸無效。</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>已儲存的圖片參照無效。</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>圖片過大。</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>此模型不支援圖片輸入，請改用支援圖片的模型或移除圖片。</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>上下文中圖片過多，請壓縮上下文或開啟新對話。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>再次加入</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>符合視窗</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>移除圖片</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>無法使用</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>檢視圖片</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>請選擇本機的 PNG、JPEG、WebP、GIF 或 BMP 圖片。</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>螢幕截圖</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>無法讀取圖片或圖片過大。</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>無法編碼圖片。</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>不支援此格式、動圖或過大圖片：%1</translation>
     </message>
 </context>
 </TS>

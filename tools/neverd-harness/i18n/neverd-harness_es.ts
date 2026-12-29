@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>Enviado para resumir: %1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>Imágenes · Unos %1 tokens</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1554,10 +1558,6 @@
         <translation>Enviar · Intro</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Opciones de envío</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Añadir a la tarea actual</translation>
     </message>
@@ -1580,6 +1580,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>Intro para enviar · Mayús+Intro para nueva línea</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>Elige un modelo compatible con imágenes o elimínalas.</translation>
     </message>
 </context>
 <context>
@@ -1767,6 +1771,101 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Propose rename</source>
         <translation>Proponer cambio de nombre</translation>
+    </message>
+    <message>
+        <source>L%1</source>
+        <translation>L%1</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Fila de VM %1</translation>
+    </message>
+</context>
+<context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>Ya se está ejecutando este lote en %1. Consulta la coordinación de chats.</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>Lote · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>Coordinación de chats</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>Verifica tu resultado</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>Colaborar</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>Termina las tareas activas y vacía la cola de mensajes antes de cambiar el uso compartido.</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>Independiente · sin compartir</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>Aún no hay otras tareas compartidas. Activa la coordinación en otro chat principal para verlas aquí.</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>Abrir chat</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>Resultado parcial</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>Prevé reutilizar tu resultado</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>Solicita una actualización</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>Misma versión del archivo</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>Evidencia compartida</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>Etiqueta compartida (opcional) · usa la misma para tareas relacionadas</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>Trabajo compartido · eres %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>Este chat</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>El informe ha cambiado o ya no se comparte.</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Hasta que cierres Harness, los chats principales que participen en este proyecto compartirán con sus modelos la etiqueta, el estado, el objeto y las referencias a resultados. No se comparten conversaciones ni borradores y no cambia el acceso a las herramientas.</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>Verificar el trabajo existente</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>Ver informe</translation>
     </message>
 </context>
 <context>
@@ -2130,6 +2229,18 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Pause queue</source>
         <translation>Pausar cola</translation>
+    </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>Imágenes (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>Encolar</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Añadir</translation>
     </message>
 </context>
 <context>
@@ -2502,6 +2613,10 @@ Revisión del análisis %3 · %4</translation>
         <source>Edit system prompt…</source>
         <translation>Editar prompt del sistema…</translation>
     </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>Suelta imágenes en esta conversación</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2685,6 +2800,89 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Follow global</source>
         <translation>Ajuste global</translation>
+    </message>
+</context>
+<context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>Suscripción a %1 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Elige un espacio de trabajo con Go. Si «Use balance» está activado, el exceso de uso puede descontarse del saldo.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>Confirma este código en %1. No lo compartas.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>Código de confirmación</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Copiar código</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>Abrir navegador</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>Solicitando un código a %1…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>Guarda para usar %1.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>Iniciar sesión</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>Volver a iniciar sesión</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>Iniciar sesión con %1</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>Cerrar sesión</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>¿Cerrar sesión en %1?</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>Cerrar sesión…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>API personalizada</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API o acceso con suscripción</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Cambiar</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>Se eliminará la sesión guardada y se restaurará la configuración anterior de la API.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Reintentar</translation>
     </message>
 </context>
 <context>
@@ -2896,6 +3094,22 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Off</source>
         <translation>Desactivado</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>Automático (según el modelo)</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>Desactivada</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Activada</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>Entrada de imágenes</translation>
     </message>
 </context>
 <context>
@@ -3272,28 +3486,16 @@ Durante el análisis puede pedir cambios de nombre, comentarios o tipos más pre
         <translation>Intro para poner en cola para la siguiente ronda · Mayús+Intro para nueva línea</translation>
     </message>
     <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Intro para enviar · Mayús+Intro para nueva línea</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Opciones de envío</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Añadir a la tarea actual</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>Poner en cola para la siguiente ronda</translation>
-    </message>
-    <message>
         <source>Inherited messages: %1</source>
         <translation>Mensajes heredados: %1</translation>
     </message>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>Pregunta aquí usando el contexto heredado.</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>Elige un modelo compatible con imágenes o elimínalas.</translation>
     </message>
 </context>
 <context>
@@ -3515,6 +3717,45 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Could not save appearance settings: %1</source>
         <translation>No se pudieron guardar los ajustes de apariencia. %1</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>No se pudo contactar con el proveedor de la suscripción. Comprueba tu conexión e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>No se pudo leer el acceso a la suscripción. Desbloquea el almacén de credenciales del sistema o vuelve a iniciar sesión.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>No se pudo guardar el acceso renovado. Desbloquea el almacén de credenciales del sistema y vuelve a iniciar sesión.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>No se pudo autorizar la suscripción (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>Se está autorizando la suscripción. Inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>La autorización de la suscripción no está disponible. Vuelve a iniciar sesión.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>Se denegó el inicio de sesión de la suscripción.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>El proveedor de la suscripción devolvió una respuesta de acceso no válida.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>El código ha caducado. Vuelve a iniciar sesión para obtener otro.</translation>
     </message>
 </context>
 <context>
@@ -4081,6 +4322,34 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Fork · %1</source>
         <translation>Rama · %1</translation>
     </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>No se puede previsualizar esta página del documento.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>Usa como máximo %1 caracteres en esta búsqueda.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Adjunta hasta %1 imágenes por mensaje.</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>Pon las imágenes en cola para el siguiente turno.</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>La conversación cambió. Vuelve a adjuntar la imagen.</translation>
+    </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>No se pudo guardar el acceso a la suscripción. Desbloquea el almacén de credenciales del sistema e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>Elige «API personalizada» para cambiar la conexión a la API.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4355,8 +4624,8 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Entorno de ejecución de NeverD Harness sin interfaz gráfica</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio o run; tools --help; gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio o run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4473,6 +4742,38 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>Restaurar la versión anterior del lote solo si este ID de versión sigue activo.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>Se usa la configuración de API personalizada.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>Suscripción a %1: configurada</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>Suscripción a %1: sin conectar</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>Suscripción a %1: guardada, inactiva</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Elige un espacio de trabajo con Go. Si «Use balance» está activado, el exceso de uso puede descontarse del saldo.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>Cierra el Harness en ejecución o elige otro directorio de datos.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>Abre %1 y confirma el código %2. No lo compartas.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>Se ha cerrado la sesión en %1.</translation>
     </message>
 </context>
 <context>
@@ -4719,6 +5020,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>El servidor se conectó, pero no empezó a responder en %1 segundos.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 denegó el acceso a este modelo (HTTP %2). Comprueba la suscripción y el acceso al modelo.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>Se agotó el tiempo de autenticación del modelo.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4788,6 +5097,22 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>Los recuentos y límites de la configuración del modelo deben ser enteros válidos.</translation>
+    </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>Configuración de imágenes no válida.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>Proveedor de suscripción desconocido.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>Usa el punto de conexión de API del proveedor de la suscripción.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>Elige un modelo de chat compatible en la lista de modelos de OpenCode Go.</translation>
     </message>
 </context>
 <context>
@@ -5115,6 +5440,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>New chat</source>
         <translation>Nuevo chat</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>Pon las imágenes en cola para el siguiente turno.</translation>
     </message>
 </context>
 <context>
@@ -6193,6 +6522,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Unsaved prompts: %1</source>
         <translation>Instrucciones sin guardar: %1</translation>
     </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Intro durante una tarea</translation>
+    </message>
 </context>
 <context>
     <name>FunctionModesEditor</name>
@@ -6529,6 +6862,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>Una referencia de contexto capturada corresponde a un objeto de análisis modificado o eliminado.</translation>
+    </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>Imagen adjunta no válida.</translation>
     </message>
 </context>
 <context>
@@ -7612,6 +7949,118 @@ Instalar con: %2</translation>
     <message>
         <source>You are up to date.</source>
         <translation>Está actualizado.</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>Añadir contexto…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>Añadir imágenes</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>Añadir imágenes o contexto</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>Añadir imágenes…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Imágenes (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>Falta una imagen o ha cambiado. Elimínala y vuelve a adjuntarla.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Adjunta hasta %1 imágenes por mensaje.</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>No se pudo guardar la imagen en el proyecto.</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>Imagen PNG no válida.</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>Dimensiones no válidas.</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>Referencias de imagen no válidas.</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>La imagen es demasiado grande.</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>Este modelo no admite imágenes. Cambia de modelo o elimínalas.</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>Demasiadas imágenes. Compacta el contexto o inicia una conversación.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Volver a adjuntar</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Cerrar</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Ajustar</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Quitar imagen</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>No disponible</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Ver imagen</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Elige imágenes locales PNG, JPEG, WebP, GIF o BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Captura de pantalla</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Imagen ilegible o demasiado grande.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>No se pudo codificar la imagen.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Imagen no compatible, animada o demasiado grande: %1</translation>
     </message>
 </context>
 </TS>

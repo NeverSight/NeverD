@@ -2,9 +2,8 @@ pragma Singleton
 import QtQuick
 import "Seti.js" as Seti
 
-// The look of NeverD Harness. Its colors are the workbench's: every color here
-// names a role of ChromeColors.def (Visual Studio Code Dark+ and Light+ and
-// the high contrast themes). Its shapes are a conversation's, not a tool
+// The look of NeverD Harness. The workbench palette supplies the controls,
+// text and syntax colors. Its shapes are a conversation's, not a tool
 // window's: soft corners, roomy rows, a type scale and one reading column, on
 // a grid of 4 pixels.
 QtObject {
@@ -92,6 +91,10 @@ QtObject {
     readonly property color navigationSurface: graphite ? ink(0.022) : background
     readonly property var reading: readingPalette(mode, light, highContrast)
     readonly property color content: reading.content
+    // Only paint the two dark workspace backgrounds. Keep the original
+    // palette inputs for text, selection, bubbles and the composer.
+    readonly property color projectBackground: graphite ? "#151616" : navigationSurface
+    readonly property color conversationBackground: graphite ? "#171818" : content
     readonly property color emphasis: chrome("TabActiveText")
     // Give state to the workbench's icon inks, not to full-width fills.
     readonly property color filterMatch: chrome("FilterMatch")

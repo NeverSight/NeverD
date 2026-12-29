@@ -9,7 +9,7 @@ import "ConversationTitles.js" as Titles
 // settings at its foot.
 Surface {
     id: sidebar
-    color: Theme.navigationSurface
+    color: Theme.projectBackground
     radius: Theme.workspaceRadius
     required property var backend
     property bool windowActive: true

@@ -6,7 +6,9 @@
 #include "EvidenceStore.h"
 
 #include "Config.h"
+#include "ImageStore.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -28,6 +30,36 @@ bool identity(const QString &id) {
 }
 QString directory(const Project &project, const QString &id) {
   return QDir(ProjectStore::stateDirectory(project)).filePath("evidence/" + id);
+}
+
+bool readPage(QIODevice &source, qint64 offset, QJsonObject &evidence,
+              QString &error) {
+  if (offset > source.size() || !source.seek(offset)) {
+    error = Text::tr("Cannot read the requested evidence page.");
+    return false;
+  }
+  auto bytes = source.read(kMaxPreviewBytes);
+  if (!source.atEnd()) {
+    // Extend only to the end of a UTF-8 code point; page offsets are bytes.
+    for (int i = 0; i < 3 && source.peek(1).size() &&
+                    (quint8(source.peek(1)[0]) & 0xc0) == 0x80;
+         ++i)
+      bytes += source.read(1);
+  }
+  // save() writes literal UTF-8, without a signature. A U+FEFF at a page
+  // boundary belongs to the text. There is no later chunk for this decoder.
+  QStringDecoder decoder(QStringDecoder::Utf8,
+                         QStringDecoder::Flag::ConvertInitialBom |
+                             QStringDecoder::Flag::Stateless);
+  const QString text = decoder(bytes);
+  if (decoder.hasError()) {
+    error = Text::tr("Invalid UTF-8 evidence content.");
+    return false;
+  }
+  evidence["text"] = text;
+  evidence["offset"] = offset;
+  evidence["nextOffset"] = source.atEnd() ? qint64(-1) : source.pos();
+  return true;
 }
 } // namespace
 QString EvidenceStore::resultText(const QJsonObject &result) {
@@ -97,7 +129,8 @@ QString EvidenceStore::idFromReference(const QString &reference) {
                                       : reference;
 }
 bool EvidenceStore::read(const Project &project, const QString &referenceText,
-                         QJsonObject &evidence, QString &error, qint64 offset) {
+                         QJsonObject &evidence, QString &error, qint64 offset,
+                         View view) {
   const auto id = idFromReference(referenceText);
   if (!identity(id) || offset < 0) {
     error = Text::tr("Invalid evidence identity or page.");
@@ -136,8 +169,7 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
     return false;
   }
   QFile file(QDir(root).filePath("content.txt"));
-  if (!file.open(QIODevice::ReadOnly) || offset > file.size() ||
-      !file.seek(offset)) {
+  if (!file.open(QIODevice::ReadOnly)) {
     error = Text::tr("Cannot read the requested evidence page.");
     return false;
   }
@@ -149,24 +181,32 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
         Text::tr("The saved text length does not match the evidence record. "
                  "This text is for reference only.");
   }
-  auto bytes = file.read(kMaxPreviewBytes);
-  if (!file.atEnd()) {
-    // Extend only to the end of a UTF-8 code point; page offsets are bytes.
-    for (int i = 0; i < 3 && file.peek(1).size() &&
-                    (quint8(file.peek(1)[0]) & 0xc0) == 0x80;
-         ++i)
-      bytes += file.read(1);
+  // A single minified line can exceed a display page. Decode its JSON
+  // envelope before paging; byte offsets in an escaped string are not
+  // positions in source. Leave the snapshot used by the model intact.
+  if (view == View::Reader && evidence["tool"] == "read_script_code" &&
+      evidence["arguments"].toObject()["format"] == "json" &&
+      evidence["complete"].toBool() && evidence["successful"].toBool() &&
+      file.size() > kMaxPreviewBytes) {
+    const auto size = evidence["bytes"].toInteger();
+    if (size > kMaxStateBytes) {
+      error = Text::tr("Cannot read the requested evidence page.");
+      return false;
+    }
+    const auto stored = file.read(size);
+    auto header = QJsonDocument::fromJson(stored).object();
+    const auto body = header.take("text");
+    if (stored.size() != size || !body.isString()) {
+      error = Text::tr("Invalid saved evidence.");
+      return false;
+    }
+    QBuffer document;
+    document.setData(QJsonDocument(header).toJson(QJsonDocument::Compact) +
+                     '\n' + body.toString().toUtf8());
+    document.open(QIODevice::ReadOnly);
+    return readPage(document, offset, evidence, error);
   }
-  QStringDecoder decoder(QStringDecoder::Utf8);
-  const QString text = decoder(bytes);
-  if (decoder.hasError()) {
-    error = Text::tr("Invalid UTF-8 evidence content.");
-    return false;
-  }
-  evidence["text"] = text;
-  evidence["offset"] = offset;
-  evidence["nextOffset"] = file.atEnd() ? qint64(-1) : file.pos();
-  return true;
+  return readPage(file, offset, evidence, error);
 }
 QJsonObject EvidenceStore::reference(const QJsonObject &evidence) {
   return {{"kind", "evidence"},
@@ -182,6 +222,12 @@ QJsonObject EvidenceStore::reference(const QJsonObject &evidence) {
 bool EvidenceStore::validateReference(const QJsonObject &value,
                                       QString &error) {
   const auto kind = value["kind"].toString();
+  if (kind == "image") {
+    if (images::valid(value))
+      return true;
+    error = Text::tr("Invalid attached image.");
+    return false;
+  }
   if (!QStringList{"object", "address", "selection", "file", "evidence"}
            .contains(kind) ||
       !value["title"].isString() || !value["text"].isString()) {

@@ -28,6 +28,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QEventLoop>
 #include <QJsonDocument>
 #include <QTextStream>
 #include <QTimer>
@@ -202,7 +203,8 @@ void configureOptions(QCommandLineParser &parser) {
   parser.addVersionOption();
   parser.addPositionalArgument(
       "command",
-      HarnessServer::tr("serve --stdio or run; tools --help; gateway --stdio"));
+      HarnessServer::tr("serve --stdio or run; tools --help; gateway --stdio; "
+                        "grok|opencode-go login|use|status|logout; api use"));
   parser.addOption(
       {"stdio",
        HarnessServer::tr("Serve the Harness protocol on standard streams.")});
@@ -291,6 +293,106 @@ void configureOptions(QCommandLineParser &parser) {
        HarnessServer::tr(
            "Validate the run's final JSON against a local draft-7 schema."),
        "file"});
+}
+
+int connection(const QString &home, const QString &id, const QString &action) {
+  QLockFile lock(QDir(home).filePath("agent.lock"));
+  lock.setStaleLockTime(0);
+  if (action != "status" && (!QDir().mkpath(home) || !lock.tryLock())) {
+    qCritical().noquote() << HarnessServer::tr(
+        "Close the running Harness or choose another data directory.");
+    return 1;
+  }
+  HarnessController controller(home);
+  QString error;
+  if (!controller.initializeModelOnly(error)) {
+    qCritical().noquote() << error;
+    return 1;
+  }
+  const bool api = id == "api";
+  const auto name = subscriptionName(subscriptionFor(id));
+  const auto current =
+      controller.modelSettings().value("subscription").toString();
+  const bool active = api ? current.isEmpty() : current == id;
+  const auto other = api ? controller.savedApiSettings()
+                         : controller.savedSubscriptions().value(id).toMap();
+  const bool configured = active || !other.isEmpty();
+  QTextStream out(stdout);
+  if (!api && (action == "status" || (action == "logout" && !configured) ||
+               (action == "use" && (active || !configured)))) {
+    out << (active ? HarnessServer::tr("%1 subscription: configured")
+            : configured
+                ? HarnessServer::tr("%1 subscription: saved, not active")
+                : HarnessServer::tr("%1 subscription: not connected"))
+               .arg(name)
+        << Qt::endl;
+    return action == "use" && !configured ? 1 : 0;
+  }
+
+  QEventLoop loop;
+  bool saved = false;
+  QObject::connect(&controller, &HarnessController::operationError, &loop,
+                   [&](const QString &message) {
+                     error = message;
+                     loop.quit();
+                   });
+  QObject::connect(&controller, &HarnessController::modelSettingsSaved, &loop,
+                   [&] {
+                     saved = true;
+                     loop.quit();
+                   });
+  QObject::connect(
+      &controller, &HarnessController::subscriptionLoginChanged, &loop, [&] {
+        const auto login = controller.subscriptionLogin();
+        const auto state = login.value("status").toString();
+        if (state == "waiting") {
+          out << HarnessServer::tr(
+                     "Open %1 and confirm code %2. Do not share it.")
+                     .arg(login.value("url").toString(),
+                          login.value("code").toString())
+              << Qt::endl;
+        } else if (state == "failed") {
+          error = login.value("message").toString();
+          loop.quit();
+        } else if (state == "approved") {
+          controller.updateModelSettings(login.value("settings").toMap(), {},
+                                         false, controller.mcpPath());
+        }
+      });
+  if (action == "logout")
+    controller.signOutSubscription(id);
+  else if (action == "use") {
+    if (active && controller.modelConfigured())
+      saved = true;
+    else
+      controller.updateModelSettings(active ? controller.modelSettings()
+                                            : other,
+                                     {}, false, controller.mcpPath());
+  } else {
+    if (id == "opencode-go")
+      out << HarnessServer::tr(
+                 "Choose a workspace with Go. If Use balance is on, excess "
+                 "usage may be charged to your balance.")
+          << Qt::endl;
+    controller.beginSubscriptionLogin(id);
+  }
+  if (!saved && error.isEmpty())
+    loop.exec();
+  // Deletion/revocation of a replaced login may still be in flight.
+  QObject::connect(&controller, &HarnessController::credentialChanged, &loop,
+                   &QEventLoop::quit);
+  while (controller.credentialBusy())
+    loop.exec();
+  if (!error.isEmpty()) {
+    qCritical().noquote() << error;
+    return 1;
+  }
+  out << (api ? HarnessServer::tr("Using custom API settings.")
+          : action == "logout"
+              ? HarnessServer::tr("Signed out of %1.").arg(name)
+              : HarnessServer::tr("%1 subscription: configured").arg(name))
+      << Qt::endl;
+  return 0;
 }
 
 int run(const QString &home, QCommandLineParser &parser) {
@@ -511,6 +613,20 @@ int main(int argc, char **argv) {
   neverd::harness::configureOptions(parser);
   parser.process(app);
   const auto commands = parser.positionalArguments();
+  if (commands.value(0) == "api" ||
+      neverd::harness::subscriptionFor(commands.value(0)) !=
+          neverd::harness::Subscription::None) {
+    if (commands.size() != 2 ||
+        (commands[0] == "api" && commands[1] != "use") ||
+        !QStringList{"login", "use", "status", "logout"}.contains(commands[1]))
+      parser.showHelp(2);
+    for (const auto &option : parser.optionNames())
+      if (option != "language" && option != "data-dir")
+        parser.showHelp(2);
+    return neverd::harness::connection(
+        neverd::harness::harnessHome(parser.value("data-dir")), commands[0],
+        commands[1]);
+  }
   const bool direct = parser.isSet("expert");
   const bool batch = parser.isSet("batch");
   if ((parser.isSet("resume-series") || parser.isSet("pause-before-repair")) &&

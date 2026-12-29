@@ -14,6 +14,8 @@
 LLVM_FRAME_VALUE(kMaxFrameAddressSteps, 1024)
 LLVM_FRAME_VALUE(kMaxReturnVisited, 512)
 LLVM_FRAME_VALUE(kMaxReturnWork, 512)
+// The uses one function's frame split follows.
+LLVM_FRAME_VALUE(kMaxFrameUses, 262144)
 LLVM_FRAME_NAME(kFrameObject, "frame")
 LLVM_FRAME_NAME(kFrameEnd, "frame_end")
 LLVM_FRAME_NAME(kFrameSlot, "frame_slot")

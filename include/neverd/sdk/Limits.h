@@ -146,6 +146,7 @@ inline constexpr unsigned kMaxSourcePatchEntryPadding = 1024;
 
 // Retained views and diagnostic output.
 
+inline constexpr size_t kMinAnalysisCacheLimit = 1u << 20;
 inline constexpr size_t kMaxFunctionLlvmModules = 8;
 inline constexpr size_t kMaxFunctionSources = 8;
 /// EVM and SBF emit an entire program for a single C view.

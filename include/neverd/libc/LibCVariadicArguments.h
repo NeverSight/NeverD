@@ -15,9 +15,9 @@
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
 #include "neverd/debug/DebugContext.h"
-#include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/libc/LibCCallDeclaration.h"
 #include "neverd/libc/LibCNames.h"
 
 #include <cstddef>
@@ -78,9 +78,7 @@ runtimeVariadicPrototype(std::string_view Name, Arch A, BinaryFormat F) {
 /// convention. All consumers use the same admission before typing a call.
 inline std::optional<std::vector<uint16_t>>
 variadicCallArguments(const FunctionSym &Function, Arch A, BinaryFormat F) {
-  if (!Function.IsVariadic ||
-      (!Function.PrototypeFromHeader && !Function.PrototypeFromCLibrary &&
-       !isUserFunctionDeclaration(Function)) ||
+  if (!Function.IsVariadic || !hasPlatformCallDeclaration(Function) ||
       !Function.takesParamsInOrder() ||
       (Function.CallConv != DebugCallConv::Unknown &&
        Function.CallConv != DebugCallConv::Cdecl) ||

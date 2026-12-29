@@ -265,6 +265,112 @@ TEST(MedDominatedSelects, SkippedStackUpdatesDoNotReachTheNextLoad) {
       EXPECT_EQ(First[2].Opcode, NdOp::SELECT);
     }
 }
+
+TEST(MedDominatedSelects, TheZeroFlagOfAComparisonIsTheComparison) {
+  // `cmp x, y` tests x - y with zero, and the branch below x with y.
+  const MedVar Zero = MedVar::makeConst(0, 8);
+  struct Case {
+    const char *What;
+    NdOp Difference;
+    MedVar Compared;
+    uint16_t Size;
+    bool Folds;
+    NdOp Above = NdOp::INT_NOTEQUAL;
+    NdOp Below = NdOp::INT_EQUAL;
+  };
+  for (const Case &C :
+       {Case{"flag", NdOp::INT_SUB, Zero, 8, true},
+        Case{"sum", NdOp::INT_ADD, Zero, 8, false},
+        Case{"other number", NdOp::INT_SUB, MedVar::makeConst(1, 8), 8, false},
+        Case{"low half", NdOp::INT_SUB, MedVar::makeConst(0, 4), 4, false},
+        // The sign of a difference that overflows is wrong.
+        Case{"sign flag", NdOp::INT_SUB, Zero, 8, false, NdOp::INT_SLESS,
+             NdOp::INT_SLESS}}) {
+    SCOPED_TRACE(C.What);
+    Shape F(NdOp::INT_EQUAL, /*Join=*/false);
+    const MedVar Difference = value(20, C.Size);
+    F.Func.Blocks[0].Ops[0] = operation(C.Above, F.Z, {F.X, F.Y});
+    auto &Ops = F.Func.Blocks[2].Ops;
+    Ops[0] = operation(C.Below, F.S, {Difference, C.Compared});
+    Ops.insert(Ops.begin(), operation(C.Difference, Difference, {F.X, F.Y}));
+    EXPECT_EQ(foldDominatedSelects(F.Func), C.Folds);
+    ASSERT_EQ(Ops[3].Opcode, C.Folds ? NdOp::COPY : NdOp::SELECT);
+    if (C.Folds)
+      EXPECT_EQ(Ops[3].Inputs[0], F.Old);
+  }
+}
+
+TEST(MedDominatedSelects, AStackPointerIsTheArmItsBranchTook) {
+  // `addeq sp, sp, #16; popeq {r11, pc}`: the return below the test reads
+  // the restored stack pointer, and the code it skips to the one before.
+  for (bool IsStackPointer : {true, false}) {
+    SCOPED_TRACE(IsStackPointer);
+    Shape F(NdOp::INT_EQUAL, /*Join=*/false);
+    MedVar SP = entry(6);
+    SP.RegOff = IsStackPointer ? armreg::SP : armreg::R4;
+    SP.Size = 4;
+    SP.TheArch = Arch::ARM;
+    MedVar Next = SP, Joined = SP;
+    Next.SSAVer = 1;
+    Joined.SSAVer = 2;
+    const MedVar Restored = value(16, 4);
+    MedBlock &Test = F.Func.Blocks[0], &Goes = F.Func.Blocks[1],
+             &Join = F.Func.Blocks[2], &Other = F.Func.Blocks[3],
+             &Returns = F.Func.Blocks[4];
+    Test.Ops.pop_back();
+    Test.Ops.push_back(
+        operation(NdOp::INT_ADD, Restored, {SP, MedVar::makeConst(16, 4)}));
+    Test.Ops.push_back(operation(NdOp::SELECT, Next, {F.Z, Restored, SP}));
+    // The branch comes after a read that either arm can reach.
+    Test.Ops.push_back(operation(NdOp::LOAD, value(17, 4), {Next}));
+    Test.Ops.push_back(branch(0x1040, F.Z));
+    Goes.Ops.insert(Goes.Ops.begin(),
+                    operation(NdOp::LOAD, value(18, 4), {Next}));
+    Returns.Ops.insert(Returns.Ops.begin(),
+                       operation(NdOp::LOAD, value(19, 4), {Next}));
+    // Block 2 joins the skipped side with an edge of the test itself.
+    Join.Preds = {1, 0, 4};
+    Join.Phis.push_back({Joined, {{1, Next}, {0, Next}, {4, Next}}});
+    Test.Succs = {1, 2};
+    Test.Ops.back() = branch(0x1020, F.Z);
+    Returns.Preds.clear();
+    Returns.Succs = {2};
+    // Nothing enters block 4 any more, and nothing is known there.
+    ASSERT_EQ(Other.Preds.size(), 1u);
+    MedFunc Skipped = F.Func;
+    Skipped.SkippedSSA = true;
+    EXPECT_FALSE(readDecidedStackPointers(Skipped, Arch::ARM));
+    EXPECT_EQ(readDecidedStackPointers(F.Func, Arch::ARM), IsStackPointer);
+    EXPECT_EQ(Test.Ops[2].Opcode, NdOp::SELECT);
+    EXPECT_EQ(Test.Ops[2].Output, Next);
+    EXPECT_EQ(Test.Ops[3].Inputs[0], Next);
+    EXPECT_EQ(Goes.Ops.front().Inputs[0], IsStackPointer ? SP : Next);
+    EXPECT_EQ(Join.Phis.front().Args[0].second, IsStackPointer ? SP : Next);
+    EXPECT_EQ(Join.Phis.front().Args[1].second,
+              IsStackPointer ? Restored : Next);
+    EXPECT_EQ(Join.Phis.front().Args[2].second, Next);
+    EXPECT_EQ(Returns.Ops.front().Inputs[0], Next);
+  }
+}
+
+TEST(MedDominatedSelects, AStackPointerBelowAJoinStaysChosen) {
+  // Both edges of the test reach the read.
+  Shape F(NdOp::INT_EQUAL, /*Join=*/true);
+  MedVar SP = entry(6);
+  SP.RegOff = armreg::SP;
+  SP.Size = 4;
+  SP.TheArch = Arch::ARM;
+  MedVar Next = SP;
+  Next.SSAVer = 1;
+  auto &Test = F.Func.Blocks[0].Ops;
+  Test.insert(Test.begin() + 1,
+              operation(NdOp::SELECT, Next, {F.Z, value(16, 4), SP}));
+  auto &Ops = F.Func.Blocks[2].Ops;
+  Ops.insert(Ops.begin(), operation(NdOp::LOAD, value(18, 4), {Next}));
+  EXPECT_FALSE(readDecidedStackPointers(F.Func, Arch::ARM));
+  EXPECT_EQ(Ops.front().Inputs[0], Next);
+}
+
 TEST(MedDominatedSelects, PredicatedShiftDoesNotReadIPOnTheSkippedEdge) {
   for (bool Observed : {false, true}) {
     MedFunc F;

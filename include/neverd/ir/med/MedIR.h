@@ -17,6 +17,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/CallRegisterContract.h"
 #include "neverd/ir/FloatingCallArguments.h"
+#include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/SourceCallTypeHint.h"
@@ -554,6 +555,11 @@ struct MedCallInfo {
   /// append scratch registers or rescan it as an unknown indirect call.
   /// This describes argument recovery, not the callee's memory effects.
   bool ArgumentsFromPrototype = false;
+  /// The callee's own body, a declaration or a protocol says how many words
+  /// this call passes on the stack: each stack argument in Args is one.
+  /// Elsewhere they are what the caller stored where a callee would look for
+  /// arguments, and such a word may be a local's.
+  bool StackArgumentsCounted = false;
   /// The bytes the callee reads of each argument, by position, where it reads
   /// only the scalar in the low lane of a floating-point argument register
   /// (MedFunc::FPParamScalarBytes); 0, or no entry, for a whole argument.
@@ -698,6 +704,9 @@ struct MedFunc {
   /// Bytes reserved below and above the synthetic entry stack pointer.
   int64_t FrameSize = 0;
   int64_t FrameHeadroom = 0;
+  /// Which of them hold objects, for a source view, which needs no others
+  /// (settleFrameRegions).
+  FrameRegions ObjectRegions;
 
   TypeRef ReturnType;
   /// The MIPS scalar entry declaration supplies the integer return width and
@@ -793,6 +802,10 @@ struct MedFunc {
   /// (bindFloatCallResults): the function returns none either, whatever
   /// another of its returns holds.
   bool ReturnHoldsNoFloat = false;
+  /// The width of the scalar float the function's declaration gives as its
+  /// result (settleFloatReturnsByDeclarations), or 0: the floating-point
+  /// return register holds the result, whatever the integer one does.
+  uint16_t DeclaredFloatReturnBytes = 0;
 
   std::vector<MedTypedParam> TypedParams;
   /// The width (4 or 8 bytes) of the scalar each floating-point argument

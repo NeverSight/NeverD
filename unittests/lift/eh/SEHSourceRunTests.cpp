@@ -342,4 +342,15 @@ TEST(SEHSourceRuns, X87CodeKeepsTheFrameItsHandlersRead) {
   expectExportsRunAsOriginal({{"seh_x87.c", "seh_x87.s"}, "9: 200 144"});
 }
 
+/// Objects of a frame whose callees go on from the byte they get the address
+/// of: past a member, back to the start of its record, along an array, and to
+/// what only they touch. An export holds the objects apart, and without what
+/// else the original's frame had.
+TEST(SEHSourceRuns, CalleesFindTheObjectsOfAFrame) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"frame_objects.c"}, "many 60 549", Level});
+  }
+}
+
 } // namespace

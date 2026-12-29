@@ -25,6 +25,7 @@
 #include "llvm/ADT/Twine.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -34,7 +35,8 @@ namespace neverd::wasm {
 namespace {
 
 constexpr ValueType I32 = ValueType::I32, I64 = ValueType::I64,
-                    F32 = ValueType::F32, F64 = ValueType::F64;
+                    F32 = ValueType::F32, F64 = ValueType::F64,
+                    V128 = ValueType::V128;
 
 uint16_t bytesOf(ValueType T) { return uint16_t(numberTypeBytes(T)); }
 bool isFloat(ValueType T) { return T == F32 || T == F64; }
@@ -44,19 +46,25 @@ llvm::Error fail(const llvm::Twine &Why) {
                                  "WebAssembly lowering: " + Why);
 }
 
-/// An error unless each of \p Types is a number type: a v128 or reference
-/// value, which no instruction the lowering reads makes but a local, global
-/// or block type can still hold, has no carrier yet.
-llvm::Error numbers(llvm::ArrayRef<ValueType> Types, llvm::StringRef What) {
+/// Local variables and block types have vector slots. Globals are scalar.
+llvm::Error numbers(llvm::ArrayRef<ValueType> Types, llvm::StringRef What,
+                    bool AllowVectors = false) {
   for (ValueType T : Types)
-    if (!isNumberType(T))
+    if (!isNumberType(T) && !(AllowVectors && T == V128))
       return fail(valueTypeWithArticle(T) + " " + What + " is not lowered yet");
   return llvm::Error::success();
 }
 
 /// Where each parameter or result of a signature lives on the carrier.
 struct Carrier {
-  std::vector<SourceABIValueLocation> Params;
+  // A v128 argument is passed as four i32 words, low word first. Keep
+  // the original parameter index for the operand stack and local slots.
+  struct Part {
+    size_t Index;
+    unsigned Word;
+    SourceABIValueLocation Location;
+  };
+  std::vector<Part> Params;
   std::optional<SourceABIValueLocation> Result;
 };
 
@@ -64,9 +72,7 @@ llvm::Expected<Carrier> carrierOf(const FunctionType &Type) {
   Carrier C;
   unsigned Integers = 0, Floats = 0;
   int64_t Stack = 0;
-  for (ValueType T : Type.Params) {
-    if (!isNumberType(T))
-      return fail(valueTypeWithArticle(T) + " parameter has no carrier yet");
+  auto assign = [&](size_t Index, unsigned Word, ValueType T) {
     SourceABIValueLocation L;
     L.ValueBytes = bytesOf(T);
     if (!isFloat(T) && Integers < 8) {
@@ -80,7 +86,18 @@ llvm::Expected<Carrier> carrierOf(const FunctionType &Type) {
       L.EntryStackOffset = Stack;
       Stack += 8;
     }
-    C.Params.push_back(L);
+    C.Params.push_back({Index, Word, L});
+  };
+  for (size_t K = 0; K < Type.Params.size(); ++K) {
+    const ValueType T = Type.Params[K];
+    if (T == V128) {
+      for (unsigned W = 0; W < 4; ++W)
+        assign(K, W, I32);
+    } else if (isNumberType(T)) {
+      assign(K, 0, T);
+    } else {
+      return fail(valueTypeWithArticle(T) + " parameter has no carrier yet");
+    }
   }
   if (Type.Results.size() > 1)
     return fail("a function of " + llvm::Twine(Type.Results.size()) +
@@ -129,6 +146,8 @@ struct Label {
   std::vector<ValueType> Results;
   /// An if's arm for false, until its else or end places it.
   int ElseArm = -1;
+  /// Shared by the protected region's exceptional predecessors.
+  int Dispatch = -1;
   Opcode Code = 0;
   /// The instruction that opened it (0 for the function's own block).
   uint32_t Opened = 0;
@@ -154,6 +173,13 @@ private:
   uint64_t Frame = 0;
   std::vector<ValueType> Stack;
   std::vector<Label> Labels;
+  std::map<uint32_t, int> Handlers;
+  // Pending is consumed on entry to a handler. A rethrow names the
+  // particular catch, even if an intervening call raised another token.
+  std::optional<NdVar> Pending;
+  std::map<uint32_t, std::optional<NdVar>> Caught;
+  int Resume = -1;
+  unsigned Protected = 0;
   va_t PC = 0;
   /// The next temporary: past the locals' and the stack slots' ranges,
   /// which run() sets.
@@ -223,9 +249,11 @@ private:
     return L.Target;
   }
 
-  void emit(NdOp Opcode, NdVar Output, std::initializer_list<NdVar> Inputs) {
+  void emit(NdOp Opcode, NdVar Output, std::initializer_list<NdVar> Inputs,
+            NdMemoryOrdering Ordering = NdMemoryOrdering::None) {
     LowOp O;
     O.Opcode = Opcode;
+    O.MemoryOrdering = Ordering;
     // Every operation lies inside its block, as a native instruction does.
     O.Addr = std::max(PC, F.Blocks[Current].StartAddr);
     O.Output = Output;
@@ -307,21 +335,39 @@ private:
   }
   /// Leave the current block for \p Taken when \p Condition holds, else for
   /// a new block that becomes current.
-  void branchIf(NdVar Condition, int Taken) {
+  /// With no existing target, place it after the fall-through block.
+  int branchIf(NdVar Condition, int Taken = -1) {
+    const int Next = syntheticBlock();
+    if (Taken < 0)
+      Taken = syntheticBlock();
     spill();
     emit(NdOp::COND_BR, {},
          {NdVar::cst(F.Blocks[Taken].StartAddr, 8), Condition});
     const int From = Current;
-    const int Next = syntheticBlock();
     edge(From, Taken);
     edge(From, Next);
     enter(Next);
+    return Taken;
   }
   /// The carrier's trap, after which nothing in the block runs.
   void trap() {
     emit(NdOp::INTRINSIC, {}, {NdVar::cst(uint64_t(Intrinsic::Udf_A64), 2)});
     Reachable = false;
   }
+  // Both the wasm32 address and the memarg offset have been widened. The
+  // exclusive end must fit even when the memory contains all 65536 pages.
+  NdVar outsideMemory(NdVar Address, uint16_t Bytes) {
+    const NdVar Pages = temp(4), WidePages = temp(8);
+    const NdVar Limit = temp(8), End = temp(8), Outside = temp(1);
+    emit(NdOp::LOAD, Pages,
+         {NdVar::address(WasmLayout::memoryPagesAddress(0), 8)});
+    emit(NdOp::INT_ZEXT, WidePages, {Pages});
+    emit(NdOp::INT_MULT, Limit, {WidePages, NdVar::scalar(65536, 8)});
+    emit(NdOp::INT_ADD, End, {Address, NdVar::scalar(Bytes, 8)});
+    emit(NdOp::INT_LESS, Outside, {Limit, End});
+    return Outside;
+  }
+
   /// A block that traps, which a branch enters when \p Condition holds.
   void trapIf(NdVar Condition) {
     const int Trap = sideBlock();
@@ -345,10 +391,18 @@ private:
     const uint32_t N = uint32_t(Carried.size());
     const uint32_t From = uint32_t(Stack.size()) - N;
     std::vector<std::optional<Live>> Moving;
-    for (uint32_t K = 0; K < N; ++K)
-      Moving.push_back(
-          From == Height ? Values[From + K]
-                         : std::optional<Live>(Live{operand(N - 1 - K), true}));
+    for (uint32_t K = 0; K < N; ++K) {
+      if (From == Height) {
+        Moving.push_back(Values[From + K]);
+      } else if (Carried[K] == V128) {
+        const auto Src = vectorSlot(From + K), Dst = vectorSlot(Height + K);
+        for (unsigned L = 0; L < 4; ++L)
+          emit(NdOp::COPY, Dst[L], {Src[L]});
+        Moving.push_back(std::nullopt);
+      } else {
+        Moving.push_back(Live{operand(N - 1 - K), true});
+      }
+    }
     Stack.resize(Height);
     Values.resize(Height);
     for (uint32_t K = 0; K < N; ++K) {
@@ -387,11 +441,108 @@ private:
     push(I32, V);
   }
 
+  llvm::Error vectorTransfer(const Instruction &Source,
+                             const Instruction &Store);
+  using Words = std::array<NdVar, 4>;
+  std::map<uint32_t, uint64_t> VectorSlots;
+  static Words wordsAt(uint64_t Base) {
+    return {NdVar::tmp(Base, 4), NdVar::tmp(Base + 4, 4),
+            NdVar::tmp(Base + 8, 4), NdVar::tmp(Base + 12, 4)};
+  }
+  Words vectorSlot(uint32_t Height);
+  Words vectorOperand(unsigned Depth) {
+    return vectorSlot(uint32_t(Stack.size()) - 1 - Depth);
+  }
+  void pushVector(const Words &Result, unsigned Inputs);
+  llvm::Error vectorMemory(const Instruction &I);
+  llvm::Error vectorOp(const Instruction &I);
   llvm::Error numeric(const Instruction &I);
   llvm::Error convert(const Instruction &I);
+  NdVar exceptionSlot();
+  int handlerBlock(uint32_t Index);
+  int exceptionDestination();
+  NdVar exceptionValue(WasmLayout::Helper H, uint32_t Index, ValueType T);
+  llvm::Error dispatchException(const Label &L);
+  llvm::Error localThrow(const Instruction &I);
   llvm::Error instruction(const Instruction &I, uint32_t Index);
+  void atomicAccess(const Instruction &I);
   void prune();
 };
+
+/// A validated atomic access has exactly its natural alignment. Keep the
+/// effective address wide even for wasm32: adding the immediate cannot wrap.
+void Lowering::atomicAccess(const Instruction &I) {
+  const unsigned Depth = I.Atomic == AtomicOp::Load              ? 0
+                         : I.Atomic == AtomicOp::CompareExchange ? 2
+                                                                 : 1;
+  const uint16_t Bytes = uint16_t(1u << I.Align);
+  auto address = [&] {
+    const NdVar Wide = temp(8), Address = temp(8);
+    emit(NdOp::INT_ZEXT, Wide, {operand(Depth)});
+    emit(NdOp::INT_ADD, Address, {Wide, NdVar::scalar(I.Constant, 8)});
+    return Address;
+  };
+
+  const NdVar A = address();
+  NdVar Invalid = outsideMemory(A, Bytes);
+  if (Bytes > 1) {
+    const NdVar Low = temp(8), Misaligned = temp(1), Both = temp(1);
+    emit(NdOp::INT_AND, Low, {A, NdVar::scalar(Bytes - 1, 8)});
+    emit(NdOp::INT_NOTEQUAL, Misaligned, {Low, NdVar::scalar(0, 8)});
+    emit(NdOp::BOOL_OR, Both, {Invalid, Misaligned});
+    Invalid = Both;
+  }
+  trapIf(Invalid);
+
+  // trapIf spilled the stack. Re-read the arguments in the success block.
+  auto narrow = [&](unsigned N) {
+    const NdVar V = operand(N);
+    if (V.Size == Bytes)
+      return V;
+    const NdVar Low = temp(Bytes);
+    emit(NdOp::SUBBYTES, Low, {V, NdVar::scalar(0, 4)});
+    return Low;
+  };
+  constexpr auto Order = NdMemoryOrdering::SequentiallyConsistent;
+  const NdVar Address = address(), Old = temp(Bytes);
+  switch (I.Atomic) {
+  case AtomicOp::Load:
+    emit(NdOp::LOAD, Old, {Address}, Order);
+    break;
+  case AtomicOp::Store:
+    emit(NdOp::STORE, {}, {Address, narrow(0)}, Order);
+    pop(2);
+    return;
+  case AtomicOp::Add:
+  case AtomicOp::Sub: {
+    NdVar Delta = narrow(0);
+    if (I.Atomic == AtomicOp::Sub) {
+      // Modular subtraction is addition of the width-limited inverse.
+      const NdVar Negated = temp(Bytes);
+      emit(NdOp::INT_NEG2, Negated, {Delta});
+      Delta = Negated;
+    }
+    emit(NdOp::ATOMIC_ADD, Old, {Address, Delta}, Order);
+    break;
+  }
+  case AtomicOp::Exchange:
+    emit(NdOp::ATOMIC_XCHG, Old, {Address, narrow(0)}, Order);
+    break;
+  case AtomicOp::CompareExchange:
+    emit(NdOp::ATOMIC_CMPXCHG, Old, {Address, narrow(1), narrow(0)}, Order);
+    break;
+  case AtomicOp::None:
+    llvm_unreachable("expected an atomic memory access");
+  }
+  pop(Depth + 1);
+  if (Bytes < bytesOf(I.Operand)) {
+    const NdVar Wide = temp(bytesOf(I.Operand));
+    emit(NdOp::INT_ZEXT, Wide, {Old});
+    push(I.Operand, Wide);
+  } else {
+    push(I.Operand, Old);
+  }
+}
 
 llvm::Error Lowering::numeric(const Instruction &I) {
   const Opcode C = I.Code;
@@ -537,6 +688,159 @@ llvm::Error Lowering::numeric(const Instruction &I) {
   }
   push(T, R);
   return llvm::Error::success();
+}
+
+llvm::Error exceptionFailure(const Instruction &I, llvm::StringRef Why) {
+  return fail("exception handling (" + opcodeName(I.Code) +
+              ") at file offset 0x" + llvm::utohexstr(I.Offset, true) + ": " +
+              Why);
+}
+
+// All exceptional exits of the same protected region share a dispatcher.
+// A trap never sets a token. For a catchable exception the host supplies a
+// nonzero opaque identity, distinct from the tag and from its payload.
+using Helper = WasmLayout::Helper;
+
+NdVar Lowering::exceptionSlot() {
+  const NdVar Slot = temp(8);
+  F.FunctionTemporaries.push_back({Slot.Offset, 8});
+  return Slot;
+}
+
+int Lowering::handlerBlock(uint32_t Index) {
+  auto [It, New] = Handlers.try_emplace(Index, -1);
+  if (New)
+    It->second = blockAt(at(Code.Instructions[Index].Offset));
+  return It->second;
+}
+
+// A delegate counts all outer labels, even ordinary blocks and handlers.
+// A catch itself can throw only into a still enclosing protected region.
+int Lowering::exceptionDestination() {
+  if (!Pending)
+    Pending = exceptionSlot();
+  for (size_t K = Labels.size(); K;) {
+    Label &L = Labels[--K];
+    if (L.Code != 0x06)
+      continue;
+    const auto &Try = Code.Instructions[L.Opened];
+    const auto &End = Code.Instructions[Try.End];
+    if (End.Code == 0x18) {
+      K -= End.Index;
+      continue;
+    }
+    if (Try.Targets.empty())
+      continue;
+    if (L.Dispatch < 0)
+      L.Dispatch = blockAt(at(Code.Instructions[Try.Targets.front()].Offset));
+    return L.Dispatch;
+  }
+  if (Resume < 0) {
+    const int Saved = Current;
+    Current = Resume = sideBlock();
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+    const va_t Target = WasmLayout::helperAddress(Helper::Resume);
+    emit(NdOp::CALL, {}, {NdVar::cst(Target, 8)});
+    auto &B = F.Blocks[Current];
+    LowInstructionBoundary Boundary;
+    Boundary.Address = B.Ops.back().Addr;
+    Boundary.Size = 1;
+    Boundary.FirstOp = B.Ops.size() - 1;
+    Boundary.OpCount = 1;
+    Boundary.Control = LowInstructionControl::Call;
+    Boundary.ControlFlags =
+        LowInstructionControlFlag::Call | LowInstructionControlFlag::NoReturn;
+    Boundary.Immediate = Target;
+    B.InstructionBoundaries.push_back(std::move(Boundary));
+    Current = Saved;
+  }
+  return Resume;
+}
+
+// Read an attribute of the caught exception. The second argument is the
+// module-local tag index for an identity test or the payload ordinal.
+NdVar Lowering::exceptionValue(Helper H, uint32_t Index, ValueType T) {
+  emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+  emit(NdOp::COPY, NdVar::reg(a64reg::X0 + 8, 4), {NdVar::scalar(Index, 4)});
+  emit(NdOp::CALL, {}, {NdVar::cst(WasmLayout::helperAddress(H), 8)});
+  const NdVar V = temp(bytesOf(T));
+  emit(NdOp::COPY, V,
+       {NdVar::reg(isFloat(T) ? a64reg::V(0) : a64reg::X0, bytesOf(T))});
+  return V;
+}
+
+llvm::Error Lowering::dispatchException(const Label &L) {
+  // At the first catch all throwing sites are known and the incoming
+  // stack prefix is in its slots. Test tags in source order: imported
+  // names can identify the same tag. Extract values only on a match.
+  enter(L.Dispatch);
+  for (uint32_t H : Code.Instructions[L.Opened].Targets) {
+    const auto &Catch = Code.Instructions[H];
+    if (Catch.Code == 0x19) {
+      branchTo(handlerBlock(H));
+      return llvm::Error::success();
+    }
+    const auto &Args = M.Types[M.TagTypes[Catch.Index]].Params;
+    if (auto E = numbers(Args, "exception payload"))
+      return E;
+    const NdVar Matched = exceptionValue(Helper::Matches, Catch.Index, I32);
+    const NdVar Miss = temp(1);
+    emit(NdOp::INT_EQUAL, Miss, {Matched, NdVar::scalar(0, 4)});
+    const int Next = branchIf(Miss);
+    for (uint32_t K = 0; K < Args.size(); ++K) {
+      const ValueType T = Args[K];
+      const Helper Read = T == I32   ? Helper::PayloadI32
+                          : T == I64 ? Helper::PayloadI64
+                          : T == F32 ? Helper::PayloadF32
+                                     : Helper::PayloadF64;
+      const NdVar Value = exceptionValue(Read, K, T);
+      emit(NdOp::COPY, stackVar(L.Height + K, T), {Value});
+    }
+    branchTo(handlerBlock(H));
+    enter(Next);
+  }
+  branchTo(exceptionDestination());
+  return llvm::Error::success();
+}
+
+llvm::Error Lowering::localThrow(const Instruction &I) {
+  const auto &Args = M.Types[M.TagTypes[I.Index]].Params;
+  if (auto E = numbers(Args, "exception payload"))
+    return E;
+  for (size_t K = Labels.size(); K;) {
+    const Label &L = Labels[--K];
+    if (L.Code != 0x06)
+      continue;
+    const auto &Try = Code.Instructions[L.Opened];
+    const auto &End = Code.Instructions[Try.End];
+    if (End.Code == 0x18) {
+      K -= End.Index; // The closing try has already been skipped.
+      continue;
+    }
+    for (uint32_t H : Try.Targets) {
+      const auto &Catch = Code.Instructions[H];
+      if (Catch.Code == 0x07 && Catch.Index != I.Index) {
+        if (Catch.Index < M.ImportedTags && I.Index < M.ImportedTags &&
+            M.TypeIdentities[M.TagTypes[Catch.Index]] ==
+                M.TypeIdentities[M.TagTypes[I.Index]])
+          return exceptionFailure(I, "distinct imported tags may alias");
+        continue;
+      }
+      // A direct local throw transferred only the values, not an opaque
+      // identity. Never reuse a token from another predecessor on rethrow.
+      Caught.emplace(H, std::nullopt);
+      const auto Kept = Stack;
+      if (Catch.Code == 0x07)
+        moveCarried(Args, L.Height);
+      else
+        pop(unsigned(Stack.size() - L.Height));
+      branchTo(handlerBlock(H));
+      Stack = Kept;
+      Values.assign(Stack.size(), std::nullopt);
+      return llvm::Error::success();
+    }
+  }
+  return exceptionFailure(I, "exception escapes this function");
 }
 
 llvm::Error Lowering::convert(const Instruction &I) {
@@ -709,6 +1013,302 @@ llvm::Error Lowering::convert(const Instruction &I) {
   return llvm::Error::success();
 }
 
+/// A load immediately consumed by a store is a snapshot even if the two
+/// regions overlap. Use the same memmove as memory.copy. Compute addresses
+/// again after each trap edge, since it spills the operand stack.
+llvm::Error Lowering::vectorTransfer(const Instruction &Source,
+                                     const Instruction &Store) {
+  const bool Copy = Source.Code == 0xFD00;
+  const Limits *Memory = M.memory(0);
+  if (Store.Index != 0 || (Copy && Source.Index != 0) || !Memory ||
+      Memory->Is64 || Memory->Shared)
+    return fail("v128 transport requires unshared wasm32 memory 0 at 0x" +
+                llvm::utohexstr(Source.Offset));
+  auto address = [&](unsigned Depth, const Instruction &I) {
+    const NdVar Wide = temp(8), Address = temp(8);
+    emit(NdOp::INT_ZEXT, Wide, {operand(Depth)});
+    emit(NdOp::INT_ADD, Address, {Wide, NdVar::scalar(I.Constant, 8)});
+    return Address;
+  };
+  if (Copy)
+    trapIf(outsideMemory(address(0, Source), 16));
+  PC = at(Store.Offset);
+  trapIf(outsideMemory(address(Copy ? 1 : 0, Store), 16));
+  const NdVar Destination = address(Copy ? 1 : 0, Store);
+  if (Copy) {
+    const NdVar Input = address(0, Source);
+    pop(2);
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {Destination});
+    emit(NdOp::COPY, NdVar::reg(a64reg::X1, 8), {Input});
+    emit(NdOp::COPY, NdVar::reg(a64reg::X2, 8), {NdVar::scalar(16, 8)});
+    emit(NdOp::CALL, {},
+         {NdVar::cst(WasmLayout::helperAddress(WasmLayout::Helper::MemoryCopy),
+                     8)});
+  } else {
+    pop(1);
+    const NdVar High = temp(8);
+    emit(NdOp::INT_ADD, High, {Destination, NdVar::scalar(8, 8)});
+    emit(NdOp::STORE, {}, {Destination, NdVar::scalar(Source.Constant, 8)});
+    emit(NdOp::STORE, {}, {High, NdVar::scalar(Source.ConstantHigh, 8)});
+  }
+  return llvm::Error::success();
+}
+
+/// Vector stack entries live in four independent 32-bit function temporaries.
+/// Unlike scalar Live entries, their slots are always current, including at
+/// trap edges. Branches move them in increasing order, just like scalars.
+Lowering::Words Lowering::vectorSlot(uint32_t Height) {
+  uint64_t &Base = VectorSlots[Height];
+  if (!Base) {
+    Base = NextTemp;
+    NextTemp += 16;
+    F.FunctionTemporaries.push_back({Base, 16});
+  }
+  return wordsAt(Base);
+}
+
+void Lowering::pushVector(const Words &Result, unsigned Inputs) {
+  pop(Inputs);
+  const auto Slot = vectorSlot(uint32_t(Stack.size()));
+  Stack.push_back(V128);
+  Values.push_back(std::nullopt);
+  for (unsigned L = 0; L < 4; ++L)
+    emit(NdOp::COPY, Slot[L], {Result[L]});
+}
+
+llvm::Error Lowering::vectorMemory(const Instruction &I) {
+  const Limits *Memory = M.memory(0);
+  if (I.Index != 0 || !Memory || Memory->Is64 || Memory->Shared)
+    return fail(opcodeName(I.Code) +
+                " requires unshared wasm32 memory 0 at 0x" +
+                llvm::utohexstr(I.Offset));
+  const bool ZeroLoad = I.Code == 0xFD5C || I.Code == 0xFD5D;
+  const unsigned Depth = I.Code == 0xFD00 || ZeroLoad ? 0 : 1;
+  const unsigned Bytes = I.AccessBytes;
+  auto address = [&] {
+    const NdVar Wide = temp(8), A = temp(8);
+    emit(NdOp::INT_ZEXT, Wide, {operand(Depth)});
+    emit(NdOp::INT_ADD, A, {Wide, NdVar::scalar(I.Constant, 8)});
+    return A;
+  };
+  trapIf(outsideMemory(address(), Bytes));
+  const NdVar Base = address();
+  const bool Load = !Depth || I.Code == 0xFD56;
+  Words V{};
+  if (Depth)
+    V = vectorOperand(0);
+  else if (ZeroLoad)
+    V.fill(NdVar::scalar(0, 4));
+  for (unsigned K = 0; K < Bytes / 4; ++K) {
+    NdVar A = Base;
+    if (K) {
+      A = temp(8);
+      emit(NdOp::INT_ADD, A, {Base, NdVar::scalar(4 * K, 8)});
+    }
+    NdVar &Word = V[I.Lane * (Bytes / 4) + K];
+    if (Load) {
+      Word = temp(4);
+      emit(NdOp::LOAD, Word, {A});
+    } else
+      emit(NdOp::STORE, {}, {A, Word});
+  }
+  if (Load)
+    pushVector(V, Depth + 1);
+  else
+    pop(2);
+  return llvm::Error::success();
+}
+
+llvm::Error Lowering::vectorOp(const Instruction &I) {
+  const Opcode C = I.Code;
+  Words R{};
+  auto binary = [&](NdOp Op, NdVar A, NdVar B) {
+    const NdVar V = temp(4);
+    emit(Op, V, {A, B});
+    return V;
+  };
+  unsigned Inputs = 1;
+  switch (C) {
+  case 0x20: // local.get
+    R = wordsAt(LocalBase + 16 * uint64_t(I.Index));
+    Inputs = 0;
+    break;
+  case 0x21:
+  case 0x22: {
+    const auto Local = wordsAt(LocalBase + 16 * uint64_t(I.Index));
+    const auto V = vectorOperand(0);
+    for (unsigned L = 0; L < 4; ++L)
+      emit(NdOp::COPY, Local[L], {V[L]});
+    if (C == 0x21)
+      pop(1);
+    return llvm::Error::success();
+  }
+  case 0x1B:
+  case 0x1C: {
+    const NdVar Truth = temp(1);
+    emit(NdOp::INT_NOTEQUAL, Truth, {operand(0), NdVar::scalar(0, 4)});
+    const auto A = vectorOperand(2), B = vectorOperand(1);
+    Inputs = 3;
+    for (unsigned L = 0; L < 4; ++L) {
+      R[L] = temp(4);
+      emit(NdOp::SELECT, R[L], {Truth, A[L], B[L]});
+    }
+    break;
+  }
+  case 0xFD00:
+  case 0xFD0B:
+  case 0xFD56:
+  case 0xFD5A:
+  case 0xFD5B:
+  case 0xFD5C:
+  case 0xFD5D:
+    return vectorMemory(I);
+  case 0xFD0C:
+    Inputs = 0;
+    for (unsigned L = 0; L < 4; ++L)
+      R[L] = NdVar::scalar(I.vectorWord(L), 4);
+    break;
+  case 0xFD11:
+  case 0xFD13:
+    R.fill(operand(0));
+    break;
+  case 0xFD1B:
+  case 0xFD1F: {
+    // Snapshot the scalar before a following vector reuses the same height.
+    const NdVar V = temp(4);
+    emit(NdOp::COPY, V, {vectorOperand(0)[I.Lane]});
+    pop(1);
+    push(I.Operand, V);
+    return llvm::Error::success();
+  }
+  case 0xFD1C:
+  case 0xFD20:
+    Inputs = 2;
+    R = vectorOperand(1);
+    R[I.Lane] = operand(0);
+    break;
+  case 0xFD0D: {
+    Inputs = 2;
+    const auto A = vectorOperand(1), B = vectorOperand(0);
+    // A shuffle may select bytes from either input in any order. Gather
+    // all words before writing any slot, even for a whole-word permutation.
+    for (unsigned L = 0; L < 4; ++L) {
+      const uint32_t Mask = I.vectorWord(L);
+      for (unsigned J = 0; J < 4; ++J) {
+        const unsigned N = (Mask >> (8 * J)) & 255;
+        NdVar V = (N < 16 ? A : B)[(N / 4) % 4];
+        if (J == 0 && N % 4 == 0 && Mask == 0x03020100u + N * 0x01010101u) {
+          R[L] = temp(4);
+          emit(NdOp::COPY, R[L], {V});
+          break;
+        }
+        if (N % 4)
+          V = binary(NdOp::INT_RIGHT, V, NdVar::scalar(8 * (N % 4), 4));
+        V = binary(NdOp::INT_AND, V, NdVar::scalar(255, 4));
+        if (J)
+          V = binary(NdOp::INT_LEFT, V, NdVar::scalar(8 * J, 4));
+        R[L] = J ? binary(NdOp::INT_OR, R[L], V) : V;
+      }
+    }
+    break;
+  }
+  case 0xFD52: {
+    Inputs = 3;
+    const auto A = vectorOperand(2), B = vectorOperand(1),
+               Mask = vectorOperand(0);
+    for (unsigned L = 0; L < 4; ++L) {
+      const NdVar Difference = binary(NdOp::INT_XOR, A[L], B[L]);
+      R[L] = binary(NdOp::INT_XOR, B[L],
+                    binary(NdOp::INT_AND, Mask[L], Difference));
+    }
+    break;
+  }
+  case 0xFDAB:
+  case 0xFDAC:
+  case 0xFDAD: {
+    Inputs = 2;
+    const auto V = vectorOperand(1);
+    const NdVar Shift = binary(NdOp::INT_AND, operand(0), NdVar::scalar(31, 4));
+    const auto Op = C == 0xFDAB   ? NdOp::INT_LEFT
+                    : C == 0xFDAC ? NdOp::INT_ASHR
+                                  : NdOp::INT_RIGHT;
+    for (unsigned L = 0; L < 4; ++L)
+      R[L] = binary(Op, V[L], Shift);
+    break;
+  }
+  case 0xFDE0:
+  case 0xFDFA:
+  case 0xFDFB: {
+    const auto V = vectorOperand(0);
+    const auto Op = C == 0xFDE0   ? NdOp::FLOAT_ABS
+                    : C == 0xFDFA ? NdOp::FLOAT_INT2FLOAT
+                                  : NdOp::FLOAT_UINT2FLOAT;
+    for (unsigned L = 0; L < 4; ++L) {
+      R[L] = temp(4);
+      emit(Op, R[L], {V[L]});
+    }
+    break;
+  }
+  case 0xFD37: {
+    Inputs = 2;
+    const auto A = vectorOperand(1), B = vectorOperand(0);
+    for (unsigned L = 0; L < 4; ++L) {
+      const NdVar Truth = temp(1);
+      emit(NdOp::INT_EQUAL, Truth, {A[L], B[L]});
+      R[L] = temp(4);
+      emit(NdOp::SELECT, R[L],
+           {Truth, NdVar::scalar(0xFFFFFFFF, 4), NdVar::scalar(0, 4)});
+    }
+    break;
+  }
+  default: {
+    NdOp Op;
+    switch (C) {
+    case 0xFD4E:
+      Op = NdOp::INT_AND;
+      break;
+    case 0xFD50:
+      Op = NdOp::INT_OR;
+      break;
+    case 0xFD51:
+      Op = NdOp::INT_XOR;
+      break;
+    case 0xFDAE:
+      Op = NdOp::INT_ADD;
+      break;
+    case 0xFDB1:
+      Op = NdOp::INT_SUB;
+      break;
+    case 0xFDB5:
+      Op = NdOp::INT_MULT;
+      break;
+    case 0xFDE4:
+      Op = NdOp::FLOAT_ADD;
+      break;
+    case 0xFDE5:
+      Op = NdOp::FLOAT_SUB;
+      break;
+    case 0xFDE6:
+      Op = NdOp::FLOAT_MULT;
+      break;
+    case 0xFDE7:
+      Op = NdOp::FLOAT_DIV;
+      break;
+    default:
+      return fail(opcodeName(C) + " is not lowered at 0x" +
+                  llvm::utohexstr(I.Offset));
+    }
+    Inputs = 2;
+    const auto A = vectorOperand(1), B = vectorOperand(0);
+    for (unsigned L = 0; L < 4; ++L)
+      R[L] = binary(Op, A[L], B[L]);
+    break;
+  }
+  }
+  pushVector(R, Inputs);
+  return llvm::Error::success();
+}
+
 llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
   const Opcode C = I.Code;
   PC = at(I.Offset);
@@ -718,12 +1318,15 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     return llvm::Error::success();
   case 0x01: // nop
     return llvm::Error::success();
+  case 0x06: // try
+    ++Protected;
+    [[fallthrough]];
   case 0x02:   // block
   case 0x03:   // loop
   case 0x04: { // if
-    if (auto E = numbers(I.Type.Params, "block parameter"))
+    if (auto E = numbers(I.Type.Params, "block parameter", true))
       return E;
-    if (auto E = numbers(I.Type.Results, "block result"))
+    if (auto E = numbers(I.Type.Results, "block result", true))
       return E;
     Label L;
     L.Code = C;
@@ -767,8 +1370,51 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     L.ElseArm = -1;
     return llvm::Error::success();
   }
+  case 0x08: // throw
+    return localThrow(I);
+  case 0x09: { // rethrow
+    const auto It = Caught.find(I.Targets.front());
+    if (It == Caught.end() || !It->second)
+      return exceptionFailure(I, "requires the original exception");
+    emit(NdOp::COPY, *Pending, {*It->second});
+    branchTo(exceptionDestination());
+    return llvm::Error::success();
+  }
+  case 0x07:   // catch
+  case 0x19: { // catch_all
+    Label &L = Labels.back();
+    const bool First = L.Code == 0x06;
+    if (First)
+      --Protected;
+    L.Code = C; // A handler is not protected by its own try.
+    if (Reachable) {
+      endOf(L);
+      moveCarried(L.Results, L.Height);
+      branchTo(L.Target);
+    }
+    if (First && L.Dispatch >= 0)
+      if (auto E = dispatchException(L))
+        return E;
+    if (auto H = Handlers.find(Index); H != Handlers.end()) {
+      Stack.resize(L.Height);
+      if (C == 0x07) {
+        const auto &Args = M.Types[M.TagTypes[I.Index]].Params;
+        Stack.insert(Stack.end(), Args.begin(), Args.end());
+      }
+      enter(H->second);
+      if (L.Dispatch >= 0 && !Caught.count(Index)) {
+        const NdVar Token = exceptionSlot();
+        emit(NdOp::COPY, Token, {*Pending});
+        Caught.emplace(Index, Token);
+      }
+    }
+    return llvm::Error::success();
+  }
+  case 0x18:   // delegate closes its try on the normal path
   case 0x0B: { // end
     Label L = std::move(Labels.back());
+    if (L.Code == 0x06)
+      --Protected;
     Labels.pop_back();
     if (Labels.empty()) {
       // The function's own block: return what it leaves.
@@ -876,9 +1522,10 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
       pop(1);
     }
     const size_t N = Callee->Params.size();
-    for (size_t K = 0; K < N; ++K) {
-      const NdVar V = operand(unsigned(N - 1 - K));
-      const SourceABIValueLocation &L = Carried->Params[K];
+    for (const auto &[K, Word, L] : Carried->Params) {
+      const unsigned Depth = unsigned(N - 1 - K);
+      const NdVar V = Callee->Params[K] == V128 ? vectorOperand(Depth)[Word]
+                                                : operand(Depth);
       if (L.Kind == SourceABICarrierKind::Stack) {
         // The callee's entry stack pointer is this frame's bottom.
         store(L.EntryStackOffset, V);
@@ -896,6 +1543,18 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
       const NdVar R = temp(Carried->Result->ValueBytes);
       emit(NdOp::COPY, R, {location(*Carried->Result)});
       push(Callee->Results.front(), R);
+    }
+    if (Protected) {
+      // Preserve the ordinary result before the carrier reads the other
+      // exit. The handler sees only the prefix below try and its payload.
+      spill();
+      const int Unwind = exceptionDestination();
+      emit(NdOp::CALL, {},
+           {NdVar::cst(WasmLayout::helperAddress(Helper::TakeException), 8)});
+      emit(NdOp::COPY, *Pending, {NdVar::reg(a64reg::X0, 8)});
+      const NdVar Raised = temp(1);
+      emit(NdOp::INT_NOTEQUAL, Raised, {*Pending, NdVar::scalar(0, 8)});
+      branchIf(Raised, Unwind);
     }
     return llvm::Error::success();
   }
@@ -962,6 +1621,32 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     if (I.Index != 0 || I.Table != 0 || !Memory || Memory->Is64)
       return fail(opcodeName(C) + " of memory " + llvm::Twine(I.Index) +
                   " is not lowered yet");
+    // Extend before adding so a wrapping i32 range cannot pass. Even
+    // zero-length operations must validate both endpoints. Avoid passing
+    // a null pointer to a C library function for an empty range.
+    const auto Wide = [&](unsigned Depth) {
+      const NdVar V = temp(8);
+      emit(NdOp::INT_ZEXT, V, {operand(Depth)});
+      return V;
+    };
+    const auto checkRange = [&](NdVar Address, NdVar Bytes) {
+      const NdVar Pages = temp(4), WidePages = temp(8);
+      const NdVar Limit = temp(8), End = temp(8), Outside = temp(1);
+      emit(NdOp::LOAD, Pages,
+           {NdVar::address(WasmLayout::memoryPagesAddress(0), 8)});
+      emit(NdOp::INT_ZEXT, WidePages, {Pages});
+      // A WebAssembly page contains 64 KiB, including at the 4 GiB limit.
+      emit(NdOp::INT_MULT, Limit, {WidePages, NdVar::scalar(65536, 8)});
+      emit(NdOp::INT_ADD, End, {Address, Bytes});
+      emit(NdOp::INT_LESS, Outside, {Limit, End});
+      trapIf(Outside);
+    };
+    checkRange(Wide(2), Wide(0));
+    if (C == 0xFC0A)
+      checkRange(Wide(1), Wide(0));
+    const NdVar Empty = temp(1);
+    emit(NdOp::INT_EQUAL, Empty, {operand(0), NdVar::scalar(0, 4)});
+    const int Done = branchIf(Empty);
     // The C library routine's arguments: the destination's and the source's
     // addresses (memory 0 at address 0), or the byte, and the size.
     const NdVar Destination = operand(2), Middle = operand(1),
@@ -969,14 +1654,16 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     pop(3);
     const NdVar Arguments[] = {Destination, Middle, Size};
     for (unsigned K = 0; K < 3; ++K) {
-      const NdVar Wide = NdVar::reg(a64reg::X0 + 8 * K, 8);
-      emit(NdOp::INT_ZEXT, Wide, {Arguments[K]});
+      const NdVar Arg = NdVar::reg(a64reg::X0 + 8 * K, 8);
+      emit(NdOp::INT_ZEXT, Arg, {Arguments[K]});
     }
     emit(NdOp::CALL, {},
          {NdVar::cst(WasmLayout::helperAddress(
                          C == 0xFC0A ? WasmLayout::Helper::MemoryCopy
                                      : WasmLayout::Helper::MemoryFill),
                      8)});
+    branchTo(Done);
+    enter(Done);
     return llvm::Error::success();
   }
   if (C == 0x3F || C == 0x40) { // memory.size, memory.grow
@@ -1011,7 +1698,7 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
   }
   // Loads and stores: memory 0 at address 0; the effective address is the
   // 32-bit address plus the offset, which cannot wrap.
-  if (C >= 0x28 && C <= 0x3E) {
+  if ((C >= 0x28 && C <= 0x3E) || I.Atomic != AtomicOp::None) {
     if (I.Index != 0)
       return fail("an access to memory " + llvm::Twine(I.Index) +
                   " is not lowered yet");
@@ -1019,6 +1706,10 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
     // an access can overflow, and WebAssembly traps then.
     if (const Limits *Memory = M.memory(0); !Memory || Memory->Is64)
       return fail("an access to a 64-bit memory is not lowered yet");
+    if (I.Atomic != AtomicOp::None) {
+      atomicAccess(I);
+      return llvm::Error::success();
+    }
     static const uint16_t Sizes[] = {4, 8, 4, 8, 1, 1, 2, 2, 1, 1, 2, 2,
                                      4, 4, 4, 8, 4, 8, 1, 2, 1, 2, 4};
     const uint16_t Size = Sizes[C - 0x28];
@@ -1159,9 +1850,10 @@ llvm::Expected<LowFunc> Lowering::run() {
       llvm::consumeError(Carried.takeError());
       continue;
     }
-    for (const SourceABIValueLocation &L : Carried->Params)
-      if (L.Kind == SourceABICarrierKind::Stack)
-        Outgoing = std::max<uint64_t>(Outgoing, L.EntryStackOffset + 8);
+    for (const auto &Part : Carried->Params)
+      if (Part.Location.Kind == SourceABICarrierKind::Stack)
+        Outgoing =
+            std::max<uint64_t>(Outgoing, Part.Location.EntryStackOffset + 8);
   }
   Frame = std::max<uint64_t>(16, (Outgoing + 15) & ~uint64_t(15));
   SideBase = at(Code.Instructions.back().Offset) + 0x8000;
@@ -1169,20 +1861,25 @@ llvm::Expected<LowFunc> Lowering::run() {
   PC = F.Entry;
   // The frame, each parameter in its local, and the declared locals zero.
   emit(NdOp::INT_SUB, SP, {SP, NdVar::scalar(Frame, 8)});
-  for (size_t K = 0; K < Code.Locals.size(); ++K) {
-    const uint16_t Bytes = bytesOf(Code.Locals[K]);
-    const NdVar Local = localVar(uint32_t(K));
-    if (K < Type.Params.size()) {
-      const SourceABIValueLocation &L = Signature.Params[K];
-      if (L.Kind == SourceABICarrierKind::Stack) {
-        // Above the frame, where the caller left it.
-        emit(NdOp::COPY, Local,
-             {load(int64_t(Frame) + L.EntryStackOffset, Bytes)});
-        continue;
-      }
-      emit(NdOp::COPY, Local, {location(L)});
+  for (const auto &[K, Word, L] : Signature.Params) {
+    const NdVar Local = Type.Params[K] == V128
+                            ? wordsAt(LocalBase + 16 * K)[Word]
+                            : localVar(uint32_t(K));
+    // Stack arguments live above the frame, where the caller left them.
+    const NdVar Input =
+        L.Kind == SourceABICarrierKind::Stack
+            ? load(int64_t(Frame) + L.EntryStackOffset, L.ValueBytes)
+            : location(L);
+    emit(NdOp::COPY, Local, {Input});
+  }
+  for (size_t K = Type.Params.size(); K < Code.Locals.size(); ++K) {
+    if (Code.Locals[K] == V128) {
+      for (NdVar Word : wordsAt(LocalBase + 16 * K))
+        emit(NdOp::COPY, Word, {NdVar::scalar(0, 4)});
       continue;
     }
+    const uint16_t Bytes = bytesOf(Code.Locals[K]);
+    const NdVar Local = localVar(uint32_t(K));
     emit(NdOp::COPY, Local, {NdVar::scalar(0, Bytes)});
   }
   // The locals and the stack slots are variables of the whole function, a
@@ -1202,12 +1899,15 @@ llvm::Expected<LowFunc> Lowering::run() {
   Labels.push_back(Body);
   for (uint32_t Index = 1; Index < Code.Instructions.size(); ++Index) {
     const Instruction &I = Code.Instructions[Index];
-    const bool Structure = I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04 ||
-                           I.Code == 0x05 || I.Code == 0x0B;
+    const bool Opens =
+        I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04 || I.Code == 0x06;
+    const bool Arm = I.Code == 0x05 || I.Code == 0x07 || I.Code == 0x19;
+    const bool Closes = I.Code == 0x0B || I.Code == 0x18;
+    const bool Structure = Opens || Arm || Closes;
     // Unreachable code lowers to nothing but the frames it opens and closes.
     if (!Reachable && !Structure)
       continue;
-    if (!Reachable && (I.Code == 0x02 || I.Code == 0x03 || I.Code == 0x04)) {
+    if (!Reachable && Opens) {
       Label L;
       L.Code = I.Code;
       L.Opened = Index;
@@ -1218,9 +1918,9 @@ llvm::Expected<LowFunc> Lowering::run() {
       Labels.push_back(std::move(L));
       continue;
     }
-    if (!Reachable && I.Code == 0x05 && Labels.back().Dead)
+    if (!Reachable && Arm && Labels.back().Dead)
       continue;
-    if (!Reachable && I.Code == 0x0B && Labels.back().Dead) {
+    if (!Reachable && Closes && Labels.back().Dead) {
       Label L = std::move(Labels.back());
       Labels.pop_back();
       Stack.resize(std::min<size_t>(Stack.size(), L.Height));
@@ -1229,6 +1929,22 @@ llvm::Expected<LowFunc> Lowering::run() {
       continue;
     }
     PC = at(I.Offset);
+    if ((I.Code == 0xFD00 || I.Code == 0xFD0C) &&
+        Index + 1 < Code.Instructions.size() &&
+        Code.Instructions[Index + 1].Code == 0xFD0B) {
+      if (auto E = vectorTransfer(I, Code.Instructions[++Index]))
+        return std::move(E);
+      continue;
+    }
+    const bool VectorLocal =
+        I.Code >= 0x20 && I.Code <= 0x22 && Code.Locals[I.Index] == V128;
+    const bool VectorSelect =
+        (I.Code == 0x1B || I.Code == 0x1C) && I.Operand == V128;
+    if ((I.Code >> 8) == 0xFD || VectorLocal || VectorSelect) {
+      if (auto E = vectorOp(I))
+        return std::move(E);
+      continue;
+    }
     if (auto E = instruction(I, Index))
       return std::move(E);
   }
@@ -1308,11 +2024,13 @@ carrierSignature(const FunctionType &Type) {
                                         : sourceType(Type.Results.front());
   if (Carried->Result)
     ABI.ReturnLocation = *Carried->Result;
-  for (size_t K = 0; K < Type.Params.size(); ++K) {
+  for (const auto &[K, Word, L] : Carried->Params) {
     SourceParameterTypeHint P;
     P.Name = "a" + std::to_string(K);
-    P.Type = sourceType(Type.Params[K]);
-    P.Location = Carried->Params[K];
+    if (Type.Params[K] == V128)
+      P.Name += "_w" + std::to_string(Word);
+    P.Type = sourceType(Type.Params[K] == V128 ? I32 : Type.Params[K]);
+    P.Location = L;
     ABI.Parameters.push_back(std::move(P));
   }
   return ABI;
@@ -1326,7 +2044,7 @@ llvm::Expected<LowFunc> lowerFunction(const Module &M,
   auto Carried = carrierOf(*Type);
   if (!Carried)
     return Carried.takeError();
-  if (auto E = numbers(Code.Locals, "local"))
+  if (auto E = numbers(Code.Locals, "local", true))
     return std::move(E);
   Lowering L(M, Code, *Type, std::move(*Carried));
   return L.run();

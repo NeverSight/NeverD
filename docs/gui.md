@@ -116,6 +116,20 @@ usable parse the full file stays readable. Supported suffixes:
 `.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx` and `.tsx`. The
 reader does not fetch scripts, open URLs or run the page.
 
+Press `G` in either pane to jump to a number in its gutter. Enter a displayed
+line number for source, including the original line number in a Web section.
+For VM instructions, enter an exact decimal PC in the current function. A
+gap between instructions is not a destination. Use `Ctrl+P` to filter
+functions, browse with the arrow keys and press Enter to open the selection.
+Use `Ctrl+F` in the function list to filter names, or in a code pane to
+search its text. Back and Forward restore both cursors, even across
+members of the same JAR or Python package. If a member can no longer
+be verified, the current view and history stay in place.
+
+Opening a code citation raises just the target tab or floating pane.
+If only source or only instructions are available, the workbench chat
+uses the position in that pane.
+
 With the workbench chat plugin enabled, review the current member, function
 and line in the input chip. Remove the chip to omit that selection. Select a
 citation to preview it without leaving chat, then **Open in workbench** to
@@ -252,12 +266,12 @@ returns to the goto. Pseudocode and C name a label after its block's address,
 so the label's row maps to that block: clicking it, or Tab, goes there too.
 Cross references to a goto label use that same block address, from either
 the goto or its definition, without looking up the label as an image symbol.
-LLVM C numbers its labels, which name no address. The record pseudocode
-declares for a function's stack is named after the function
-(`struct frame_140003FE0 { ... } stack_storage;`): double-clicking it,
-`stack_storage` or `frame_base` takes the disassembly to where the function
-begins, and double-clicking a member (`var_m32`) to the instruction of the
-first statement that reads or writes it, while the code stays.
+LLVM C numbers its labels, which name no address. In both HighC and LLVM C,
+double-click a stack member such as `var_m32` to go to the instruction using
+it, or its first mapped use from the declaration. The code stays in place.
+With **Stack layout** on, double-click the HighC record (`frame_140003FE0`),
+`stack_storage`, `frame_base` or the LLVM C storage name (`frame0`) to go to
+the function entry.
 
 The worker can also be built without Qt, either with `NEVERD_BUILD_WORKER=ON` in
 the root build or by configuring `tools/neverd-worker` standalone. The shipped
@@ -535,7 +549,16 @@ These commands leave named layouts alone.
 
 ## Views
 
-Open [Object Inspector](object-inspector.md) from **File → Inspect object file…** or **View → Open subviews**. Its tables use physical, member, and virtual ranges and work before analysis starts. Use its Edit Plan menu to preview and export a copy.
+Open [Object Inspector](object-inspector.md) from **View → Review tools**.
+The tab follows the current program or script, including when the workbench
+restores its layout before the file has finished loading. Closing the file
+clears the inspector. Without a project you can drop a file or folder on the
+empty tab or use **Inspect object file…** or **Inspect artifact folder…**
+in the command palette. The page has no file picker buttons.
+
+Right-click a writable row and choose **Edit value**, double-click it, or
+press **F2**. Enter accepts the value in the table; Escape cancels. **Save
+As…** writes a validated copy to a new path, never over the source.
 
 In a narrow inspector, commands move below the filter and the page range
 stays beside **Previous** and **Next**. Scroll the field table horizontally
@@ -1043,16 +1066,28 @@ and text search expand every fold hiding the target. Refreshing the same functio
 preserves block folds while its brace structure is unchanged. Braces in comments
 and quoted strings do not define folding ranges; incomplete source stays expanded.
 
-New source windows also collapse the generated `frame_*` layout, complete
-exception metadata with no fallback regions and long lists of local declarations
-at the start of a function. For 12 or more plain C locals, the first declaration
-and a count of the others stay visible. The list can include zero-initialized
-availability flags, but stops before calls, other initializers, labels and
-diagnostics. The stack layout expands separately. All headers remain visible;
-the same arrows, keyboard controls, search and navigation reveal every hidden
-line. Exception warnings and fallback details stay expanded. Refresh preserves
-the user's expanded or collapsed choice. These folds only change presentation:
-copying and exporting still include the exact layout and exception records.
+Normal F5 in HighC and LLVM C hides unnecessary record wrappers and padding.
+For example, `stack_storage.var_m30 = 2;` reads as `var_m30 = 2;`. A read
+or write inside a known member can use its address plus a byte offset.
+When a pointer can expose adjacent bytes, the view shows a buffer of the
+full size or keeps the fields together in a C `struct` with `frame.member`
+accesses. Necessary padding can share the preceding field's line. Ambiguous
+layouts stay intact.
+
+Turn on **Stack layout** beside the selector to inspect the original storage,
+padding and qualified accesses. The choice applies to all full C pseudocode
+windows until the workbench closes. A search for a hidden name reveals it
+in just that pane. Neither action reruns analysis. Full-text copy and export
+include the original layout either way. Fast pseudocode and IR are unchanged.
+
+New source windows collapse long lists of local declarations and complete
+exception metadata with no fallback regions. For 12 or more plain C locals
+the first declaration and a count of the others stay visible. The list may
+follow a stack record and include zero-initialized availability flags, but
+stops before calls, other initializers, labels or diagnostics. **Stack layout**
+does not expand or collapse the list. Use the same arrows, keyboard controls,
+search and navigation to reveal hidden lines. Exception warnings and fallback
+details stay expanded. Refresh preserves the user's block folds.
 
 In an arm64 Linux Image, the EFI stub can place read-only data inside
 executable `.text`. **Strings** (Shift+F12) includes that data when the
@@ -1324,6 +1359,8 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 With the optional [Harness plugin](../tools/neverd-harness/README.md#chat-in-neverd-gui),
 click **Ask Agent** at the bottom right to open NeverD Harness.
 **Ctrl+Alt+I** (**⌘⌥I** on macOS) opens the chat or returns focus to it.
+Paste a screenshot into the prompt, drop image files on the composer or use
+**Add images…**. Select a thumbnail to preview it before sending.
 While chat has focus,
 **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists shortcuts,
 **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
@@ -1355,10 +1392,15 @@ effort beside the ID and click **✓** to apply both to this chat only.
 **Esc** closes the list first, then cancels the edit. Type `/effort`
 and a space to see the available levels without opening the editor.
 
-During a reply, **Alt+Enter** sends a live update. You see the message
-immediately. The model interprets it in context; receipt is not a reply.
+During a reply, **Enter** uses the action marked **↵** above the draft.
+It queues the message by default. Change this in **⋯ → Enter while a task
+is running**. Click either action for one message, or press **Alt+Enter**
+to guide the current task and **Ctrl+Shift+Enter** to queue. Images wait
+for the next turn. **Shift+Enter** inserts a new line.
+
+A live update appears immediately. The model interprets it in context;
+receipt is not a reply.
 Use **Stop** or `/stop` to cancel directly and pause queued questions.
-**Ctrl+Shift+Enter** queues text for later instead.
 
 Use **⋯ → Drafts → Save draft locally…** to keep a text-only copy for
 this chat after closing the workbench. **Ctrl+S** only swaps in memory.

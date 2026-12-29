@@ -24,12 +24,16 @@ class ChatQueue final : public QWidget {
 public:
   explicit ChatQueue(const AppearanceContext *appearance, QWidget *parent);
   void replace(const QJsonArray &entries, bool paused);
-  void display(bool running, bool canCompose, bool enabled);
+  void display(bool running, bool canCompose, bool enabled, bool canSteer,
+               bool preferSteer);
+  void submitDefault();
+  bool enterSteers() const { return EnterAction == Steer; }
   void setTurn(const QString &run, bool legacy);
   QString turn() const { return Run; }
   void retranslate();
   bool empty() const { return Entries.isEmpty(); }
   bool paused() const { return Paused; }
+  bool contains(const QString &key) const;
   QString message(const QString &key) const;
   void openMenu();
 
@@ -47,6 +51,7 @@ private:
   QToolButton *Pause;
   QToolButton *Enqueue;
   QToolButton *Steer;
+  QToolButton *EnterAction;
   QMenu *Menu;
   QJsonArray Entries;
   bool Paused = false;

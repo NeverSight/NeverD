@@ -169,36 +169,41 @@ TEST_P(LinuxPoll, QuietDurationStartsAtConnectAndIsSharedByAliases) {
   auto &Connections = Options.LinuxNetwork->Connections;
   Connections[0].Receive.clear();
   Connections[0].ReceiveEOF = false;
-  Connections[0].ReceiveQuietAfterConnectNS = 2000000;
+  Connections[0].ReceiveQuietAfterConnectNS = 6'000'000'000ULL;
   Connections.resize(2, Connections.front());
   ASSERT_TRUE(Kernel->clock().advanceTo(71, Report));
   ASSERT_EQ(socket(), 3u);
   ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
   ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
   entry(0, 4, 1);
-  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 1), 0u);
+  // Split the interval across two non-integral seconds. Both the seconds
+  // and the remaining milliseconds must contribute to the deadline.
+  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 2999), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 2'999'000'071ULL);
   EXPECT_EQ(call(ServiceKind::ReceiveFrom, 4, Base + 128, 1, 0x40),
             uint64_t(-11)); // MSG_DONTWAIT observes the same quiet interval.
-  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 1), 0u);
-  EXPECT_EQ(Kernel->clock().elapsed(), 2000071u);
+  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 3001), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 6'000'000'071ULL);
   EXPECT_EQ(events(0), 0u);
   entry(0, 4, 1);
   EXPECT_FALSE(call(ServiceKind::Poll, Base + 256, 1, 1));
-  EXPECT_EQ(Kernel->clock().elapsed(), 2000072u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 6'000'000'072ULL);
   EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
                                "(TCP connection index 0, read readiness), "
-                               "receive quiet through 2000071 ns elapsed");
+                               "receive quiet through 6000000071 ns elapsed");
   EXPECT_EQ(events(0), 0xa5a5u);
   EXPECT_FALSE(call(ServiceKind::ReceiveFrom, 4, Base + 128, 1, 0x40));
   ASSERT_EQ(call(ServiceKind::Close, 4), 0u);
   ASSERT_EQ(socket(), 3u);
   entry(0, 3, 1);
-  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 2), 0u);
-  EXPECT_EQ(Kernel->clock().elapsed(), 4000072u);
+  // The recycled FD gets its own six seconds, beyond 32-bit nanoseconds.
+  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 6000), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 12'000'000'072ULL);
+  EXPECT_EQ(events(0), 0u);
   EXPECT_FALSE(call(ServiceKind::Poll, Base + 256, 1, 1));
   EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
                                "(TCP connection index 1, read readiness), "
-                               "receive quiet through 4000072 ns elapsed");
+                               "receive quiet through 12000000072 ns elapsed");
 }
 TEST_P(LinuxPoll, PendingPollStopsAtFirstUncoveredDescriptor) {
   auto &Connections = Options.LinuxNetwork->Connections;

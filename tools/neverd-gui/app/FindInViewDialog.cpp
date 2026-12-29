@@ -205,8 +205,10 @@ void FindInViewDialog::releaseTarget() {
   Ready = Pending = false;
 }
 
-void FindInViewDialog::search(CodeText *code, ListingView *listing) {
+void FindInViewDialog::search(CodeText *code, ListingView *listing,
+                              Content content) {
   releaseTarget();
+  Kind = content;
   Code = code;
   Listing = code ? nullptr : listing;
   if (!target())
@@ -250,12 +252,29 @@ void FindInViewDialog::search(CodeText *code, ListingView *listing) {
 void FindInViewDialog::updateScope() {
   if (!target())
     return;
-  ScopeIcon->setIcon(icon(Code ? CodeView::iconNameOf(Code->representation())
-                               : QStringLiteral("text_view")));
-  Scope->setText(
-      Code ? tr("%1: current function, including folded code")
-                 .arg(CodeView::titleOf(Code->representation()))
-           : tr("Disassembly: loaded lines, including visible addresses"));
+  if (Code) {
+    ScopeIcon->setIcon(icon(CodeView::iconNameOf(Code->representation())));
+    Scope->setText(Kind == Content::Native
+                       ? tr("%1: current function, including folded code")
+                             .arg(CodeView::titleOf(Code->representation()))
+                       : tr("Source: displayed text"));
+    return;
+  }
+  ScopeIcon->setIcon(icon(Kind == Content::Bytecode
+                              ? QStringLiteral("bytes")
+                              : QStringLiteral("text_view")));
+  switch (Kind) {
+  case Content::Bytecode:
+    Scope->setText(tr("Bytecode: current function, including visible PCs"));
+    break;
+  case Content::Web:
+    Scope->setText(tr("Original source: including visible line numbers"));
+    break;
+  case Content::Native:
+    Scope->setText(
+        tr("Disassembly: loaded lines, including visible addresses"));
+    break;
+  }
 }
 
 void FindInViewDialog::refreshDocument() {
@@ -263,6 +282,9 @@ void FindInViewDialog::refreshDocument() {
   Ready = Code ? Code->complete() : Listing && Listing->searchReady();
   Document =
       Ready ? (Code ? Code->allText() : Listing->searchText()) : QString();
+  // A source-only file still has a listing pane, but no instructions.
+  if (Kind != Content::Native && Document.isEmpty())
+    Ready = false;
   rebuildMatches(Pending);
 }
 
@@ -404,10 +426,15 @@ bool FindInViewDialog::eventFilter(QObject *object, QEvent *event) {
 
 void FindInViewDialog::done(int result) {
   const QPointer<QWidget> view = target();
+  const bool returnFocus = isActiveWindow();
   releaseTarget();
   QDialog::done(result);
-  if (view && view->isVisible())
+  if (returnFocus && view && view->isVisible()) {
+    // A modeless search may belong to a floating reader. setFocus alone
+    // only records which widget should receive input on future activation.
+    view->window()->activateWindow();
     view->setFocus();
+  }
 }
 
 } // namespace neverd::gui

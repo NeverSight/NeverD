@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -22,7 +23,7 @@ ColumnLayout {
     }
     readonly property bool scriptRecord: record.representation === "script-list" || record.representation === "script-read"
     readonly property bool nativeLocation: !scriptRecord && !scriptMode && !!record.hasWorkbenchLocation
-    readonly property bool documentLocation: scriptRecord && !!scriptPage && !!record.hasDocumentLocation
+    readonly property bool documentLocation: record.representation === "script-read" && !!scriptPage && !!record.hasDocumentLocation
     readonly property bool choosing: (!scriptRecord || documentLocation) && !!record.workbenches?.length
     // The reply can insert choices below the fold. Only reveal them
     // when they arrive, not on later edits or switches between tabs.
@@ -40,6 +41,15 @@ ColumnLayout {
                                          source: qsTr("Source"), instructions: qsTr("Instructions")})
     function validId(value) {
         return Number.isInteger(value) && value >= 0 && value <= 2147483647
+    }
+    function rowLabel(mode, offset) {
+        return mode === "instructions" ? qsTr("VM row %1").arg(offset + 1) : qsTr("L%1").arg(offset + 1)
+    }
+    function findInDocument() {
+        scriptFilter.forceActiveFocus(Qt.ShortcutFocusReason)
+        scriptFilter.selectAll()
+        // Wheel scrolling may have hidden the already focused field.
+        page.revealItem(searchTools)
     }
     // A long source line can cross local snapshot pages. Keep only the
     // complete first-line header, never parse a continuation as an action.
@@ -74,7 +84,8 @@ ColumnLayout {
                 || typeof result.complete !== "boolean"
                 || (!result.complete && (!validId(result.next_offset) || result.next_offset <= result.offset)))
             return null
-        const mode = list ? (request.part ?? "functions") : result.view
+        const matches = list && request.part === "matches"
+        const mode = list && !matches ? (request.part ?? "functions") : result.view
         if (!scriptActions.includes(mode)) return null
         const member = result.component
         if (mode !== "components" && (!hasComponents ? member != null : !validId(member)))
@@ -91,35 +102,61 @@ ColumnLayout {
             // JSON page instead; neither form is a native address.
             const body = continuation ? text : end < 0 ? result.text : text.slice(end + 1)
             if (typeof body !== "string") return null
-            const name = scriptLanguage === "web" && validId(result.original_line) && result.original_line > 0
-                ? [result.name, "L" + result.original_line].join(" · ") : result.name
+            const first = scriptLanguage === "web" && validId(result.original_line) && result.original_line > 0
+                ? result.original_line - 1 : result.offset
+            const name = [result.name || result.function, rowLabel(mode, first)].join(" · ")
             return {mode, member, fn: result.function, name, next, text: body,
                     dialect: typeof result.dialect === "string" ? result.dialect : ""}
         }
         const rows = result.rows
         const columns = result.columns
-        if (!["components", "functions"].includes(mode)
-                || (result.part !== undefined && result.part !== mode)
-                || !Array.isArray(columns) || columns[0] !== "id" || columns[1] !== "name"
+        const filter = request.filter ?? ""
+        if (typeof filter !== "string" || !Array.isArray(columns) || columns[0] !== "id" || columns[1] !== "name"
                 || !Array.isArray(rows) || !validId(result.total) || result.offset + rows.length > result.total
                 || result.complete !== (result.offset + rows.length === result.total)
                 || (!result.complete && next !== result.offset + rows.length)
                 || !rows.every(row => Array.isArray(row) && row.length === columns.length
                                       && validId(row[0]) && typeof row[1] === "string"))
             return null
-        return {mode, member: mode === "components" ? null : member, next, rows, columns, total: result.total}
+        if (matches) {
+            if (!filter || result.part !== "matches" || !["source", "instructions"].includes(mode)
+                    || request.view !== mode || columns.length !== 4 || columns[2] !== "offset" || columns[3] !== "text"
+                    || !rows.every(row => validId(row[2]) && typeof row[3] === "string"
+                                          && (scriptLanguage !== "web" || row[0] === 0)))
+                return null
+        } else if (!["components", "functions"].includes(mode)
+                   || (result.part !== undefined && result.part !== mode) || request.view !== undefined
+                   || columns[2] === "offset") {
+            return null
+        }
+        return {mode, matches, filter, member: mode === "components" ? null : member,
+                next, rows, columns, offset: result.offset, total: result.total}
     }
     // Never replay arbitrary arguments or treat a display name as a location.
-    function inspectScript(mode, member, fn, offset) {
-        const list = mode === "components" || mode === "functions"
-        const request = list ? {part: mode} : {view: mode}
+    property var openingResult: null
+    property var returnList: null
+    function inspectScript(mode, member, fn, offset, filter = "") {
+        const names = mode === "components" || mode === "functions"
+        const list = names || !!filter
+        const request = names ? {part: mode} : {view: mode}
+        if (filter) {
+            if (!names) request.part = "matches"
+            request.filter = filter
+        }
         if (hasComponents && mode !== "components" && member != null) request.component = member
         if (!list && fn != null) request.function = fn
-        if (offset) request.offset = offset
+        if (offset != null) request.offset = offset
+        // Only a new read of this result can inherit its way back. A
+        // citation, or an inventory on another object, has its own context.
+        const origin = scriptPage?.filter
+            ? {id: record.id, scope: scriptPage.mode, filter: scriptPage.filter} : returnList
+        openingResult = !list && origin
+            ? {objectId: objects.currentValue, request, origin, tabbed: !!activeTab} : null
         backend.inspectObject(objects.currentValue, JSON.stringify(request), list ? "script-list" : "script-read")
     }
     readonly property string targetLabel: scriptPage
-        ? [scriptLabels[scriptPage.mode], scriptPage.name || scriptPage.fn].filter(item => item != null).join(" · ")
+        ? [scriptPage.matches ? qsTranslate("CodeEditor", "Find") : null, scriptLabels[scriptPage.mode],
+           scriptPage.name || scriptPage.fn].filter(item => item != null).join(" · ")
         : record.address || record.tool || ""
     readonly property string displayText: {
         const text = record.text || ""
@@ -162,7 +199,7 @@ ColumnLayout {
     property bool rawReferences: false
     Keys.onPressed: event => {
         if (event.key !== Qt.Key_X || event.modifiers !== Qt.NoModifier || event.isAutoRepeat
-                || query.activeFocus || rename.activeFocus || choosing || record.representation !== "xrefs"
+                || query.activeFocus || scriptFilter.activeFocus || rename.activeFocus || choosing || record.representation !== "xrefs"
                 || !openInWorkbench.visible || !openInWorkbench.enabled)
             return
         event.accepted = true
@@ -213,17 +250,27 @@ ColumnLayout {
                     id: input
                     Layout.minimumWidth: 0; Layout.fillWidth: true; Layout.preferredWidth: preferred
                     readonly property TextMetrics prompt: TextMetrics { font: input.font; text: input.placeholderText }
-                    readonly property int preferred: Math.ceil(prompt.advanceWidth) + 2 * leftPadding
+                    readonly property int inset: 10
+                    readonly property int preferred: Math.ceil(prompt.advanceWidth) + 2 * inset
+                    implicitWidth: preferred
                     // Once filled, keep the kind of ID visible without
                     // making the field wider or moving the typed digits.
-                    rightPadding: leftPadding + (kind.visible ? kind.implicitWidth + Theme.spaceSmall : 0)
+                    // Measure the digits independently of the padding that
+                    // reserves room for the label. Using contentWidth here
+                    // feeds the padding change back into the visibility test.
+                    readonly property TextMetrics digits: TextMetrics { font: input.font; text: input.text }
+                    readonly property bool showKind: text.length > 0 &&
+                        Math.ceil(digits.advanceWidth) + kind.implicitWidth + Theme.spaceSmall + 2 * inset <= width
+                    readonly property real extra: showKind ? kind.implicitWidth + Theme.spaceSmall : 0
+                    leftPadding: inset + (LayoutMirroring.enabled ? extra : 0)
+                    rightPadding: inset + (LayoutMirroring.enabled ? 0 : extra)
+                    horizontalAlignment: TextInput.AlignLeft
                     Label {
                         id: kind
                         anchors.right: parent.right
-                        anchors.rightMargin: input.leftPadding
+                        anchors.rightMargin: input.inset
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: input.text.length > 0 &&
-                                 input.contentWidth + width + Theme.spaceSmall + 2 * input.leftPadding <= input.width
+                        visible: input.showKind
                         textFormat: Text.PlainText
                         text: input.placeholderText
                         color: Theme.quiet
@@ -252,6 +299,9 @@ ColumnLayout {
                     if (objects.restoring) return
                     memberField.clear()
                     functionField.clear()
+                    scriptFilter.clear()
+                    scriptScope.currentIndex = 0
+                    view.returnList = null
                 }
             }
             Field { id: query; objectName: "evidenceQuery"; visible: !view.scriptMode; Layout.fillWidth: true; placeholderText: qsTr("Function name or address, e.g. 0x140001000") }
@@ -278,12 +328,81 @@ ColumnLayout {
                                     : modelData === "components" ? Theme.folderRowInk
                                     : modelData === "source" ? Theme.workbenchInk : Theme.chatRowInk
                         text: view.scriptLabels[modelData]
-                        checked: view.scriptPage?.mode === modelData
+                        checked: view.scriptPage?.mode === modelData && !view.scriptPage.matches
                         enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && !!objects.currentValue
                                  && (modelData === "components" || memberField.number == null || view.validId(memberField.number))
                                  && (modelData === "components" || modelData === "functions"
                                      || functionField.number == null || view.validId(functionField.number))
-                        onClicked: view.inspectScript(modelData, memberField.number, functionField.number, 0)
+                        onClicked: view.inspectScript(modelData, memberField.number, functionField.number)
+                    }
+                }
+            }
+            // One explicit search, not a saved snapshot per keystroke.
+            // Keep the scope and submit action on the field, separate from
+            // the direct ID reads above it.
+            InputSurface {
+                visible: view.scriptMode
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                implicitHeight: searchTools.implicitHeight
+                focused: scriptFilter.activeFocus
+                hovered: scriptFilter.hovered
+                GridLayout {
+                    id: searchTools
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.spaceTiny; anchors.rightMargin: Theme.spaceTiny
+                    columnSpacing: Theme.spaceTiny; rowSpacing: 0
+                    columns: width >= scriptScope.fittingWidth + searchButton.implicitWidth
+                                      + 3 * columnSpacing + 1 + 4 * Theme.iconFaceSize ? 4 : 2
+                    QueryField {
+                        id: scriptFilter; objectName: "scriptFilter"
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        background: null; inset: Theme.spaceSmall; glyph: ""
+                        placeholderText: qsTranslate("CodeEditor", "Find")
+                        horizontalAlignment: TextInput.AlignLeft
+                        Accessible.description: scriptScope.currentText
+                        onAccepted: if (searchButton.enabled) searchButton.click()
+                        Keys.onEscapePressed: event => {
+                            if (length && !inputMethodComposing) clear()
+                            else event.accepted = false
+                        }
+                        Keys.onDownPressed: event => {
+                            event.accepted = !inputMethodComposing && table.focusResult(0)
+                        }
+                    }
+                    ActionButton {
+                        id: searchButton; objectName: "scriptSearch"
+                        glyph: "search"; glyphColor: Theme.activityInk
+                        hint: scriptFilter.placeholderText + " · " + scriptScope.currentText
+                        enabled: !view.backend.evidenceBusy && !view.backend.reviewBusy && !!objects.currentValue
+                                 && scriptFilter.length > 0 && !scriptFilter.inputMethodComposing
+                                 && (scriptScope.currentValue === "components" || memberField.number == null
+                                     || view.validId(memberField.number))
+                        onClicked: view.inspectScript(scriptScope.currentValue, memberField.number, null,
+                                                      null, scriptFilter.text)
+                    }
+                    Rectangle {
+                        visible: searchTools.columns === 4
+                        implicitWidth: 1; implicitHeight: Theme.iconSize
+                        color: Theme.highContrast ? Theme.border : Theme.inputLine
+                    }
+                    ChoiceField {
+                        id: scriptScope; objectName: "scriptScope"
+                        Layout.columnSpan: searchTools.columns === 4 ? 1 : 2
+                        Layout.fillWidth: searchTools.columns === 2
+                        Layout.minimumWidth: 0; Layout.preferredWidth: fittingWidth
+                        quiet: true
+                        font.pointSize: Theme.smallPointSize
+                        textRole: "title"; valueRole: "id"
+                        readonly property var choices: view.scriptActions.map(id => ({id, title: view.scriptLabels[id]}))
+                        onChoicesChanged: {
+                            const before = currentValue
+                            model = choices
+                            choose(before)
+                        }
+                        function choose(scope) { currentIndex = Math.max(0, view.scriptActions.indexOf(scope)) }
+                        popup.x: mirrored ? 0 : width - popup.width
+                        Accessible.name: qsTranslate("GitHistoryDialog", "Search by")
+                        onActivated: scriptFilter.forceActiveFocus(Qt.ShortcutFocusReason)
                     }
                 }
             }
@@ -404,12 +523,55 @@ ColumnLayout {
                 // Bound delegate count, even for a full evidence page.
                 readonly property int pageSize: 24
                 property int first: 0
+                property int picked: -1
                 readonly property bool scriptList: !!view.scriptPage?.rows
                 readonly property var rows: view.references?.rows || view.scriptPage?.rows || []
                 readonly property int total: view.references?.total ?? view.scriptPage?.total ?? 0
-                readonly property var pageRows: view.rawReferences ? [] : rows.slice(first, first + pageSize)
-                onRowsChanged: first = 0
+                // Slice each kind from its own page. A match's third cell
+                // is a row number, not an inventory status or a reference.
+                function windowOf(items) {
+                    return view.rawReferences || !items ? [] : items.slice(first, first + pageSize)
+                }
+                function resultAt(index) {
+                    return matchRows.itemAt(index) || scriptRows.itemAt(index)?.nameButton
+                }
+                function focusResult(index) {
+                    const target = index < 0 ? scriptFilter : resultAt(index)
+                    if (!target?.enabled) return false
+                    target.forceActiveFocus(Qt.TabFocusReason)
+                    return true
+                }
+                function stepResult(index) {
+                    // Arrow keys can browse the whole saved snapshot, never
+                    // request a new page of evidence on the user's behalf.
+                    const previous = index < 0 && first > 0
+                    if (previous || (index === pageSize && first + pageSize < rows.length)) {
+                        picked = -1
+                        first += previous ? -pageSize : pageSize
+                        fields.ensurePolished()
+                        index = previous ? pageSize - 1 : 0
+                    }
+                    focusResult(index)
+                }
+                function revealResult() {
+                    const result = resultAt(picked)
+                    if (!result) return
+                    fields.ensurePolished()
+                    page.revealItem(result)
+                }
+                component ResultButton: ActionButton {
+                    required property int rowIndex
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    quiet: true; wrapLabel: true
+                    Keys.onUpPressed: table.stepResult(rowIndex - 1)
+                    Keys.onDownPressed: table.stepResult(rowIndex + 1)
+                    Keys.onEscapePressed: table.focusResult(-1)
+                    Keys.onReturnPressed: click()
+                    Keys.onEnterPressed: click()
+                }
+                onRowsChanged: if (view.references) first = 0
                 function turn(by, keyboard) {
+                    picked = -1
                     first += by * pageSize
                     if (keyboard && (!backPage.enabled || !nextPage.enabled))
                         (backPage.enabled ? backPage : nextPage).forceActiveFocus(Qt.TabFocusReason)
@@ -428,15 +590,24 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         objectName: "referenceHeading"
                         Layout.fillWidth: true; Layout.minimumWidth: 0
-                        text: table.scriptList ? view.scriptLabels[view.scriptPage.mode]
+                        text: view.scriptPage?.rows ? [view.scriptLabels[view.scriptPage.mode], view.scriptPage.filter]
+                                                        .filter(Boolean).join(" · ")
                               : view.references?.incoming ? qsTr("Incoming references") : qsTr("Outgoing references")
-                        wrapMode: Text.Wrap; color: Theme.text; font.weight: Font.DemiBold
+                        wrapMode: table.scriptList ? Text.NoWrap : Text.Wrap
+                        elide: table.scriptList ? Text.ElideMiddle : Text.ElideNone
+                        color: Theme.text; font.weight: Font.DemiBold
+                        HoverHandler { id: titleHover }
+                        ThemedToolTip { visible: titleHover.hovered && parent.truncated; text: parent.text }
                     }
                     Label {
+                        objectName: "referenceCount"
                         textFormat: Text.PlainText
                         color: Theme.secondary; font.pointSize: Theme.smallPointSize
-                        visible: !pager.visible || table.rows.length < table.total
-                        text: table.rows.length < table.total
+                        visible: !pager.visible || (!table.scriptList && table.rows.length < table.total)
+                        text: view.scriptPage?.rows && table.rows.length && table.rows.length < table.total
+                              ? (view.scriptPage.offset + 1) + "–" + (view.scriptPage.offset + table.rows.length)
+                                + " / " + table.total
+                              : table.rows.length < table.total
                               ? table.rows.length + " / " + table.total : table.rows.length
                     }
                     ActionButton {
@@ -459,11 +630,92 @@ ColumnLayout {
                     color: Theme.tableRule
                 }
                 Repeater {
-                    model: table.scriptList ? table.pageRows : []
+                    id: matchRows
+                    model: view.scriptPage?.matches ? table.windowOf(view.scriptPage.rows) : []
+                    ResultButton {
+                        id: hit
+                        required property var modelData
+                        required property int index
+                        objectName: "scriptMatch" + index
+                        rowIndex: index
+                        enabled: !!view.scriptPage?.matches && !view.backend.evidenceBusy && !view.backend.reviewBusy
+                        checked: table.picked === index
+                        readonly property string location: view.rowLabel(view.scriptPage?.mode, modelData[2])
+                        readonly property string title: modelData[1] + (view.scriptLanguage === "web" ? "" : " · " + modelData[0])
+                        text: title + " · " + location + "\n" + modelData[3]
+                        hint: ""
+                        Accessible.name: text
+                        contentItem: GridLayout {
+                            id: metadata
+                            // Give a long translated position its own line,
+                            // without squeezing out the function name.
+                            readonly property bool stacked: width < position.implicitWidth + arrow.implicitWidth
+                                + 2 * columnSpacing + Math.min(name.implicitWidth, 3 * Theme.baseMetrics.height)
+                            columns: stacked ? 2 : 3
+                            columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
+                            Label {
+                                id: name
+                                objectName: "scriptMatchTitle" + hit.index
+                                Layout.row: 0; Layout.column: 0
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                text: hit.title
+                                textFormat: Text.PlainText; elide: Text.ElideMiddle
+                                horizontalAlignment: Text.AlignLeft
+                                color: hit.enabled ? Theme.secondary : Theme.disabledText
+                                font.pointSize: Theme.smallPointSize
+                            }
+                            Label {
+                                id: position
+                                Layout.row: metadata.stacked ? 1 : 0
+                                Layout.column: metadata.stacked ? 0 : 1
+                                Layout.columnSpan: metadata.stacked ? 2 : 1
+                                Layout.fillWidth: metadata.stacked; Layout.minimumWidth: 0
+                                text: hit.location
+                                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                                horizontalAlignment: Text.AlignLeft
+                                color: hit.enabled ? Theme.activityInk : Theme.disabledText
+                                font.pointSize: Theme.smallPointSize
+                                font.features: ({ "tnum": 1 })
+                            }
+                            PickerLabel {
+                                id: excerpt
+                                Layout.row: metadata.stacked ? 2 : 1
+                                Layout.column: 0; Layout.columnSpan: 2
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                fullText: hit.modelData[3]
+                                words: [view.scriptPage?.filter || ""]
+                                highlighted: hit.checked
+                                font.family: "JetBrains Mono NL"
+                                color: hit.foreground
+                            }
+                            Icon {
+                                id: arrow
+                                Layout.row: 0; Layout.column: metadata.columns - 1
+                                Layout.rowSpan: metadata.stacked ? 1 : 2
+                                name: "chevron_right"
+                                color: hit.hovered || hit.visualFocus ? hit.foreground : Theme.quiet
+                            }
+                        }
+                        ThemedToolTip {
+                            visible: (hit.hovered || hit.visualFocus) && (name.truncated || excerpt.clipped)
+                            text: hit.text
+                        }
+                        onClicked: {
+                            const item = view.scriptPage
+                            if (!item?.matches) return
+                            table.picked = index
+                            view.inspectScript(item.mode, item.member, modelData[0], modelData[2])
+                        }
+                    }
+                }
+                Repeater {
+                    id: scriptRows
+                    model: view.scriptPage?.matches ? [] : table.windowOf(view.scriptPage?.rows)
                     RowLayout {
                         id: item
                         required property var modelData
                         required property int index
+                        property alias nameButton: rowName
                         Layout.fillWidth: true; Layout.minimumWidth: 0
                         spacing: Theme.spaceTiny
                         enabled: !!view.scriptPage && !view.backend.evidenceBusy && !view.backend.reviewBusy
@@ -482,11 +734,11 @@ ColumnLayout {
                         }
                         // Selecting the name only fills the form. The separate
                         // arrow opens the member or the best available body.
-                        ActionButton {
+                        ResultButton {
+                            id: rowName
                             objectName: "scriptRow" + item.index
-                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            rowIndex: item.index
                             glyph: item.member ? "file" : "code"; glyphColor: Theme.activityInk
-                            quiet: true; wrapLabel: true
                             text: item.modelData[1] + "  ·  " + item.key
                             checked: item.member ? item.key === memberField.number
                                      : item.key === functionField.number && (view.scriptPage?.member ?? null) === memberField.number
@@ -507,6 +759,7 @@ ColumnLayout {
                             hint: (view.scriptLabels[item.nextView] || "") + " · " + item.modelData[1]
                             onClicked: {
                                 if (!view.scriptPage?.rows || !item.nextView) return
+                                table.picked = item.index
                                 view.inspectScript(item.nextView, item.member ? item.key : view.scriptPage.member,
                                                    item.member ? null : item.key)
                             }
@@ -514,7 +767,7 @@ ColumnLayout {
                     }
                 }
                 Repeater {
-                    model: view.references ? table.pageRows : []
+                    model: table.windowOf(view.references?.rows)
                     Rectangle {
                         id: entry
                         required property var modelData
@@ -596,7 +849,7 @@ ColumnLayout {
                 onClicked: {
                     const item = view.scriptPage
                     if (item?.next != null)
-                        view.inspectScript(item.mode, item.member, item.fn, item.next)
+                        view.inspectScript(item.mode, item.member, item.fn, item.next, item.filter)
                 }
             }
         }
@@ -614,12 +867,24 @@ ColumnLayout {
         columns: width >= status.implicitWidth + actionsWidth + columnSpacing ? 2 : 1
         columnSpacing: Theme.spaceSmall
         rowSpacing: Theme.spaceTiny
-        Label {
+        RowLayout {
             id: status
-            textFormat: Text.PlainText
-            text: view.record.complete === false ? qsTr("Partially saved") : qsTr("Saved to the current project")
-            color: Theme.quiet; font.pointSize: Theme.smallPointSize
-            wrapMode: Text.Wrap; Layout.fillWidth: true
+            Layout.fillWidth: true; Layout.minimumWidth: 0
+            spacing: Theme.spaceTiny
+            ActionButton {
+                objectName: "scriptBack"
+                visible: !!view.returnList && view.scriptPage?.fn != null
+                enabled: !view.backend.evidenceBusy
+                glyph: "back"; glyphColor: Theme.activityInk
+                hint: qsTranslate("PathDialog", "Back") + " · " + (view.returnList?.filter || "")
+                onClicked: view.backend.openEvidence(view.returnList.id, 0)
+            }
+            Label {
+                textFormat: Text.PlainText
+                text: view.record.complete === false ? qsTr("Partially saved") : qsTr("Saved to the current project")
+                color: Theme.quiet; font.pointSize: Theme.smallPointSize
+                wrapMode: Text.Wrap; Layout.fillWidth: true
+            }
         }
         // Paging within a saved table is local. Keep its range and controls
         // in reach at both ends, apart from requests for another snapshot.
@@ -627,6 +892,11 @@ ColumnLayout {
             id: pager
             visible: table.visible && !view.rawReferences && table.rows.length > table.pageSize
             Layout.alignment: Qt.AlignRight; spacing: Theme.spaceTiny
+            // A worker snapshot is a window of the document results. The
+            // arrows only page locally, but the visible numbers stay global.
+            readonly property int startRow: view.scriptPage?.offset ?? 0
+            readonly property int endRow: startRow + table.rows.length
+            readonly property int count: table.scriptList ? table.total : table.rows.length
             ActionButton {
                 id: backPage; objectName: "previousReferences"
                 glyph: "back"; glyphColor: Theme.activityInk; hint: qsTr("Previous page")
@@ -641,13 +911,13 @@ ColumnLayout {
                 // Give the shorter first range the same space as the last.
                 // Paging should not move the buttons under the pointer.
                 readonly property TextMetrics widest: TextMetrics {
-                    text: table.rows.length + "–" + table.rows.length + " / " + table.rows.length
+                    text: pager.endRow + "–" + pager.endRow + " / " + pager.count
                     font: rangeLabel.font
                 }
                 Layout.preferredWidth: Math.ceil(widest.advanceWidth) + 2 * Theme.spaceTiny
                 horizontalAlignment: Text.AlignHCenter
-                text: (table.first + 1) + "–" + Math.min(table.first + table.pageSize, table.rows.length)
-                      + " / " + table.rows.length
+                text: (pager.startRow + table.first + 1) + "–"
+                      + Math.min(pager.startRow + table.first + table.pageSize, pager.endRow) + " / " + pager.count
             }
             ActionButton {
                 id: nextPage; objectName: "nextReferences"
@@ -707,9 +977,12 @@ ColumnLayout {
     function resolveTarget() {
         if (!pendingTarget || !scriptPage || shownId !== record.id) return
         pendingTarget = false
+        scriptFilter.text = scriptPage.filter ?? returnList?.filter ?? ""
+        scriptScope.choose(returnList?.scope ?? scriptPage.mode)
         if (scriptPage.mode === "components") return
         memberField.text = String(scriptPage.member ?? "")
         if (scriptPage.fn != null) functionField.text = String(scriptPage.fn)
+        if (returnList) Qt.callLater(showText)
     }
     onScriptPageChanged: if (pendingTarget) Qt.callLater(resolveTarget)
     function activateTab(tab) {
@@ -718,7 +991,8 @@ ColumnLayout {
         // conversation discards them, without storing them in the project.
         if (activeTab && objects.currentValue)
             activeTab.draft = {objectId: objects.currentValue, query: query.text, rename: rename.text,
-                               member: memberField.text, fn: functionField.text}
+                               member: memberField.text, fn: functionField.text, filter: scriptFilter.text,
+                               scope: scriptScope.currentValue, first: table.first, picked: table.picked, returnList}
         activeTab = tab
         if (tab) syncRecord(true)
     }
@@ -748,12 +1022,30 @@ ColumnLayout {
         rename.text = draft?.rename || ""
         memberField.text = draft?.member || ""
         functionField.text = draft?.fn || ""
+        scriptFilter.text = draft?.filter || ""
+        scriptScope.choose(draft?.scope)
+        table.first = draft?.first ?? 0
+        table.picked = draft?.picked ?? -1
+        if (table.picked >= 0) Qt.callLater(table.revealResult)
+        returnList = draft?.returnList ?? null
+        // A saved tab can open while the worker is still reading. From
+        // Files or chat the reply arrives before its tab is active. Neither
+        // transition consumes the result's way back to the search.
+        if (openingResult && record.id && !backend.evidenceBusy && (!openingResult.tabbed || activeTab)) {
+            const target = openingResult.request
+            const read = record.arguments
+            if (!draft && record.objectId === openingResult.objectId && record.representation === "script-read"
+                    && read?.view === target.view && read.function === target.function
+                    && read.component === target.component && read.offset === target.offset)
+                returnList = openingResult.origin
+            openingResult = null
+        }
         pendingTarget = !draft && scriptRecord
         resolveTarget()
     }
     function showText() {
         page.scrollToStart()
-        if (!shownOffset) return
+        if (!shownOffset && !returnList) return
         const viewport = page.contentItem
         const top = article.mapToItem(viewport, 0, 0).y
         viewport.contentY = viewport.originY + Math.min(top, Math.max(0, viewport.contentHeight - viewport.height))

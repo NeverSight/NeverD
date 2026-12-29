@@ -68,6 +68,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/loader/MachO/EmbeddedRead.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/symbolic/SymDispatch.h"
 
 #include "llvm/Support/Debug.h"
@@ -2599,54 +2600,13 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   // conservative envelope.  The opaque identity classifier needs one.
   auto PrepayPhysicalTargetInventory = [&](size_t ExpectedTargets,
                                            size_t ValidationPasses) {
-    const size_t KnownEntryLookup =
-        orderedLookupWork(knownFunctionEntryCount());
-    const size_t RuntimeEntryLookup =
-        orderedLookupWork(Img.RuntimeFunctionAddrs.size());
-    const size_t VerifiedEntryLookup =
-        orderedLookupWork(Img.VerifiedFunctionEntries.size());
-    const size_t ImportStubLookup =
-        orderedLookupWork(Img.ImportStubIndices.size());
-    const size_t InsnLookup = orderedLookupWork(Insns.size());
-    const auto FragmentWork =
-        explicitFunctionFragmentLookupWork(Img, ExecutableCodeOwners);
-    if (!FragmentWork) {
+    const auto TargetWork = targetCheckWork(Img);
+    if (!TargetWork) {
       consumeCandidateEvidence(std::numeric_limits<size_t>::max());
       return false;
     }
     return consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, 16}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          orderedLookupWork(Img.Symbols.size()),
-                                          4}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, Img.Segments.size(), 16}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, Img.Sections.size(), 8}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, *FragmentWork}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.ImportStubRanges.size(), 3}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, Img.Imports.size(), 2}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.KnownCodeRanges.size(), 2}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.Imports.size(),
-                                          Img.Segments.size(), 4}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.Imports.size(),
-                                          Img.Sections.size(), 4}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, RuntimeEntryLookup, 2}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, VerifiedEntryLookup, 2}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, ImportStubLookup, 2}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, InsnLookup}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, KnownEntryLookup, 2});
+        {ExpectedTargets, ValidationPasses, *TargetWork});
   };
 
   // An incomplete module-arbitration fallback may preserve an unresolved
@@ -2793,7 +2753,8 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
         return std::nullopt;
       const size_t Offset = static_cast<size_t>(Target - Segment->VA);
       if (!rangeInBounds(Offset, Align, Segment->Data.size()) ||
-          !Img.hasExecutableCodeOwnerRange(Target, Align))
+          !hasExecutableCodeOwnerRange(Img, Target, Align,
+                                       ExecutableCodeOwners))
         return std::nullopt;
       const bool InAuthoritativeBody =
           AuthoritativeCurrentFuncRange &&
@@ -3915,40 +3876,25 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
         Info.MaxEntries < limits::kMinJumpTableEntries ||
         Info.MaxEntries > limits::kMaxJumpTableEntries)
       return {};
-    if (!consumeCandidateFactorProduct({Info.MaxEntries, 25}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, Img.Segments.size(), 12}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.CodePtrRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.DataPtrRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.RelDataPtrRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.RelCodeRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.ImportStorageSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, orderedLookupWork(Img.ImportPtrSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, orderedLookupWork(Img.DyldBindSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, Img.BaseRelocations.size()}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, Img.Relocations.size()}))
+    const uint64_t TableBytes = uint64_t{Info.MaxEntries} * Info.EntrySize;
+    if (TableBytes > InvalidVA - Info.BaseAddr)
       return {};
-    for (uint32_t Slot = 0; Slot < Info.MaxEntries; ++Slot) {
-      if (Slot > (InvalidVA - Info.BaseAddr) / Info.EntrySize)
-        return {};
-      const va_t SlotVA = Info.BaseAddr + uint64_t{Slot} * Info.EntrySize;
-      if (Img.hasRelocationProvenanceAt(SlotVA))
-        return {};
-    }
+    if (!consumeCandidateFactorProduct({Img.ImportStorageSlots.size() +
+                                            Img.ImportPtrSlots.size() +
+                                            Img.DyldBindSlots.size() + 1,
+                                        Img.Segments.size() + 1, 12}) ||
+        !consumeCandidateProducts(
+            {{Info.MaxEntries, 1},
+             {orderedLookupWork(Img.CodePtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.DataPtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.RelDataPtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.RelCodeRelocSlots.size()), 1},
+             {Img.BaseRelocations.size(), 2},
+             {Img.Relocations.size(), 2}}))
+      return {};
+    if (hasRelocationProvenanceIn(Img, Info.BaseAddr,
+                                  Info.BaseAddr + TableBytes))
+      return {};
   }
 
   // Record a PIC relative relocation run as physical capacity.  It proves that

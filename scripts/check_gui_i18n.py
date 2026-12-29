@@ -73,6 +73,14 @@ def messages(path):
     return root, entries
 
 
+def extract_messages(command, catalog, timeout):
+    """Extract source keys or report a failed Qt tool invocation."""
+    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise ValueError("lupdate failed: " + result.stderr)
+    return messages(catalog)
+
+
 def validate_entries(path, entries, locale, errors, *, english_plurals=True):
     """Validate translations using shared diagnostics and preserve each catalog policy."""
     for key, translation in entries.items():
@@ -89,7 +97,9 @@ def validate_entries(path, entries, locale, errors, *, english_plurals=True):
                 errors.append(f"{path.name}: empty translation {key[:2]!r}")
             if value == source:
                 continue
-            if sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source)):
+            # Every Qt placeholder starts with %, including localized forms.
+            if (("%" in value or "%" in source) and
+                    sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source))):
                 errors.append(f"{path.name}: placeholder mismatch {key[:2]!r}")
             if value.count("\n") != source.count("\n"):
                 errors.append(f"{path.name}: multiline layout mismatch {key[:2]!r}")
@@ -149,12 +159,13 @@ def main():
             with tempfile.TemporaryDirectory(prefix="neverd-i18n-") as temporary:
                 catalog = Path(temporary) / "sources.ts"
                 sources = gui_sources()
-                result = subprocess.run([executable, *sources, "-no-obsolete", "-source-language", "en", "-ts", str(catalog)],
-                                        capture_output=True, text=True, timeout=60)
-                if result.returncode:
-                    errors.append("lupdate failed: " + result.stderr)
+                try:
+                    _, source_entries = extract_messages(
+                        [executable, *sources, "-no-obsolete", "-source-language", "en", "-ts", str(catalog)],
+                        catalog, 60)
+                except (OSError, ET.ParseError, ValueError, subprocess.TimeoutExpired) as error:
+                    errors.append(str(error))
                 else:
-                    _, source_entries = messages(catalog)
                     if set(source_entries) != set(reference):
                         errors.append(f"English catalog is stale: missing {sorted(set(source_entries) - set(reference))!r}; obsolete {sorted(set(reference) - set(source_entries))!r}")
     if errors:

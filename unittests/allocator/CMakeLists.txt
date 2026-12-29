@@ -26,7 +26,12 @@ add_executable(NeverDAllocatorTests AllocatorTests.cpp)
 target_compile_features(NeverDAllocatorTests PRIVATE cxx_std_20)
 find_package(Threads REQUIRED)
 target_link_libraries(NeverDAllocatorTests PRIVATE neverd-allocator-probe Threads::Threads)
-neverd_link_mimalloc(NeverDAllocatorTests)
+if(WIN32 AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  # Exercise the same component-only runtime install as standalone MCP.
+  neverd_link_mimalloc(NeverDAllocatorTests COMPONENT NeverDDesktop)
+else()
+  neverd_link_mimalloc(NeverDAllocatorTests)
+endif()
 if(NEVERD_MIMALLOC_ENABLED)
   target_compile_definitions(NeverDAllocatorTests PRIVATE NEVERD_TEST_MIMALLOC=1)
   if(WIN32)
@@ -62,16 +67,17 @@ find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 add_test(NAME NeverDMimallocConfigure
   COMMAND "${Python3_EXECUTABLE}" -u
     "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/tests/test_mimalloc_configure.py" -v)
-# Keep nested policy fixtures on the selected generator. Otherwise Windows
-# repeats platform-default generator discovery for every configure-only case.
+# Reuse the toolchain that built the allocator. In a clang-cl job, searching
+# PATH again can select clang's GNU driver instead of the MSVC frontend.
 set_tests_properties(NeverDMimallocConfigure PROPERTIES
   LABELS NeverDAllocatorTests TIMEOUT 120
-  ENVIRONMENT "CMAKE_GENERATOR=${CMAKE_GENERATOR}")
+  ENVIRONMENT "CMAKE_GENERATOR=${CMAKE_GENERATOR};CC=${CMAKE_C_COMPILER};CXX=${CMAKE_CXX_COMPILER}")
 
 if(WIN32 AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   # The standalone fixture also checks relocation of the installed runtime.
   install(TARGETS NeverDAllocatorTests neverd-allocator-probe neverd-allocator-plugin
-    RUNTIME DESTINATION bin LIBRARY DESTINATION bin)
+    RUNTIME DESTINATION bin COMPONENT NeverDDesktop
+    LIBRARY DESTINATION bin COMPONENT NeverDDesktop)
   add_test(NAME NeverDAllocatorInstalled
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/tests/test_mimalloc_install.py"

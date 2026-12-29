@@ -226,11 +226,22 @@ bool AddressWalk::save(const LowOp &Store, WalkState &S) const {
   return true;
 }
 
+bool AddressWalk::changes(const LowOp &Op, uint64_t Register) const {
+  if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+    return !Flow.probesStack(Op);
+  return Op.Output.isReg() &&
+         Op.Output.Offset / kPointerBytes == Register / kPointerBytes;
+}
+
 bool AddressWalk::step(const LowBlock &Block, size_t I, WalkState &S) {
   const LowOp &Op = Block.Ops[I];
   // A guard tests the address, not the bytes at it.
   if (isDefaultAddressAlignmentGuard(Op))
     return true;
+  if (Flow.guard(Block, I, S.Values)) {
+    trackSure(Op, S.Sure);
+    return true;
+  }
   const auto In = [&](unsigned K) {
     return K < Op.NumInputs ? stackValueOf(S.Values, Op.Inputs[K])
                             : StackValue{};

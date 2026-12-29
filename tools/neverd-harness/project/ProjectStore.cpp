@@ -115,6 +115,15 @@ QString ProjectStore::reportPath(const QString &runId,
   return "reports/" + runId + "-" + reportId + ".md";
 }
 
+QJsonObject ProjectStore::reportReceipt(const QString &id,
+                                        const QByteArray &bytes) {
+  return {{"id", id},
+          {"bytes", bytes.size()},
+          {"sha256", QString::fromLatin1(QCryptographicHash::hash(
+                                             bytes, QCryptographicHash::Sha256)
+                                             .toHex())}};
+}
+
 bool ProjectStore::verifyReport(const QString &directory, const QString &runId,
                                 const QJsonObject &pending,
                                 QString &verifiedPath, QString &error) {

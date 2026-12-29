@@ -8,11 +8,13 @@
 //===----------------------------------------------------------------------===//
 
 #include "Config.h"
+#include "app/ComposerImages.h"
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
 #include "app/ProjectGit.h"
 #include "app/QuickMarkdownDocument.h"
 #include "app/SourceSyntax.h"
+#include "client/ImageInput.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppearanceSettings.h"
 #include "platform/HarnessAppearance.h"
@@ -49,6 +51,7 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -209,6 +212,8 @@ private slots:
     QVERIFY(!theme.isEmpty());
     qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
                              "Theme");
+    qmlRegisterType<AttachmentPreview>("NeverD.Harness", 1, 0,
+                                       "AttachmentPreview");
     qmlRegisterType<ProjectGit>("NeverD.Harness", 1, 0, "ProjectGit");
     qmlRegisterType<ProjectDocument>("NeverD.Harness", 1, 0, "ProjectDocument");
     qmlRegisterType<PathDirectory>("NeverD.Harness", 1, 0, "PathDirectory");
@@ -2388,6 +2393,9 @@ ChatComposer {
   void editPromptsWithoutSwitchingChats() {
     checkMainWindow(WindowCheck::PromptTargets);
   }
+  void coordinationStaysWithTheParticipatingMainChats() {
+    checkMainWindow(WindowCheck::Coordination);
+  }
   void switchChatsAcrossProjects() {
     checkMainWindow(WindowCheck::SwitchChats);
   }
@@ -3798,7 +3806,16 @@ ChatComposer {
   void editInWorkspace() { checkMainWindow(WindowCheck::Editor); }
   void reviewUnsavedFiles() { checkMainWindow(WindowCheck::UnsavedFiles); }
   void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
-  void dropAnalysisObjects() { checkMainWindow(WindowCheck::ObjectDrop); }
+  void dropAnalysisObjects() {
+    QTest::failOnWarning(
+        QRegularExpression("EvidenceView[.]qml:.*Binding loop"));
+    checkMainWindow(WindowCheck::ObjectDrop);
+  }
+  void pasteAndDropImages() {
+    if (QGuiApplication::platformName() != "offscreen")
+      QSKIP("Do not replace the desktop clipboard");
+    checkMainWindow(WindowCheck::Images);
+  }
   void archivedChatConfirmationStaysAboveSettings() {
     checkMainWindow(WindowCheck::ArchivedChat);
   }
@@ -3818,6 +3835,7 @@ ChatComposer {
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void memoryEditorStartsInTheNote() { checkMainWindow(WindowCheck::Memory); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
+  void queueFromBothComposers() { checkMainWindow(WindowCheck::Queue); }
   void steerFromBothComposers() { checkMainWindow(WindowCheck::Steering); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
   void exportCommandsUseTheFocusedConversation() {
@@ -3844,6 +3862,7 @@ private:
     CycleChats,
     SwitchChats,
     PromptTargets,
+    Coordination,
     Names,
     AdvisorAndRewind,
     Commands,
@@ -3857,6 +3876,7 @@ private:
     Files,
     Paths,
     ObjectDrop,
+    Images,
     ArchivedChat,
     RemoveLocation,
     Editor,
@@ -3866,6 +3886,7 @@ private:
     NestedRepository,
     Source,
     Selection,
+    Queue,
     Steering,
     Repeat
   };
@@ -4021,18 +4042,30 @@ private:
     QTRY_VERIFY(find("scriptFunction") && find("inspect_source") &&
                 !find("evidenceQuery"));
     QVERIFY(find("scriptFunction")->setProperty("text", "2"));
+    QVERIFY(find("scriptFilter") && find("scriptScope"));
+    QVERIFY(find("scriptScope")->setProperty("currentIndex", 1));
+    QVERIFY(find("scriptFilter")->setProperty("text", "square"));
     const auto scriptTab = window->property("sideIndex");
     QVERIFY(scriptTab != nativeTab);
     QVERIFY(QMetaObject::invokeMethod(window, "selectSide",
                                       Q_ARG(QVariant, nativeTab)));
     QTRY_COMPARE(picker->property("currentValue").toString(), binary);
-    QTRY_VERIFY(find("evidenceQuery") && !find("inspect_source"));
+    QTRY_VERIFY(find("evidenceQuery") && !find("inspect_source") &&
+                !find("scriptFilter"));
     QCOMPARE(find("evidenceQuery")->property("text").toString(), "main");
     QVERIFY(QMetaObject::invokeMethod(window, "selectSide",
                                       Q_ARG(QVariant, scriptTab)));
     QTRY_COMPARE(picker->property("currentValue").toString(), selected);
     QTRY_VERIFY(find("inspect_source") && find("scriptFunction"));
     QCOMPARE(find("scriptFunction")->property("text").toString(), "2");
+    QCOMPARE(find("scriptFilter")->property("text").toString(), "square");
+    QCOMPARE(find("scriptScope")->property("currentValue").toString(),
+             "source");
+    find("scriptFunction")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(find("scriptFilter")->hasActiveFocus());
+    QCOMPARE(find("scriptFilter")->property("selectedText").toString(),
+             "square");
     QCOMPARE(workspace.draft(), draft);
     QVERIFY(!workspace.running() && workspace.messages().isEmpty());
 
@@ -5422,6 +5455,8 @@ private:
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    const bool liveChat =
+        check == WindowCheck::Steering || check == WindowCheck::Queue;
     if (check == WindowCheck::Source) {
       QFETCH(QString, language);
       QFETCH(QString, theme);
@@ -5429,7 +5464,7 @@ private:
       preferences["language"] = language;
       preferences["theme"] = theme;
       QCOMPARE(appearance.save(preferences), QString{});
-    } else if (check == WindowCheck::Steering) {
+    } else if (liveChat) {
       auto preferences = appearance.preferences();
       preferences["language"] = "zh-CN";
       QCOMPARE(appearance.save(preferences), QString{});
@@ -5440,14 +5475,13 @@ private:
     QString error;
     QVERIFY2(workspace.initialize({}, error), qPrintable(error));
     QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
-    workspace.setDraft(check == WindowCheck::Steering ? "每周例会"
-                                                      : "Before the fork");
+    workspace.setDraft(liveChat ? "每周例会" : "Before the fork");
     QVERIFY(workspace.saveRequest(""));
     if (check != WindowCheck::SideChat)
       QVERIFY(workspace.createSideChat());
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
-    if (check == WindowCheck::Steering)
+    if (liveChat)
       QCoreApplication::processEvents(); // Flush setup notices before showing
                                          // the chat.
     if (check == WindowCheck::ModelForm || check == WindowCheck::Caption ||
@@ -5464,6 +5498,8 @@ private:
     auto *context = engine.rootContext();
     context->setContextProperty("appearance", &appearance);
     context->setContextProperty("controller", &workspace);
+    neverd::harness::ComposerImages images(workspace);
+    context->setContextProperty("imageInput", &images);
     context->setContextProperty(
         "windowFrame", QVariantMap{{"shadowMargin", 0}, {"maximized", false}});
     context->setContextProperty("startupError", QString{});
@@ -5555,7 +5591,7 @@ private:
       QTRY_VERIFY(!sheet->property("visible").toBool());
       return;
     }
-    if (check == WindowCheck::Steering) {
+    if (liveChat) {
       // Hold each request open on loopback while the actual workspace CLI
       // processes the two ways to steer. No credentials or model needed.
       test::ModelServer model;
@@ -5569,6 +5605,149 @@ private:
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
       };
+      if (check == WindowCheck::Queue) {
+        for (const bool side : {false, true}) {
+          auto *chat = side ? workspace.sideChat() : nullptr;
+          auto *editor = find(side ? "sideChatComposer" : "requestComposer");
+          const auto send = [&] {
+            return find(side ? "sideSend" : "requestSend");
+          };
+          const auto steer = [&] {
+            return find(side ? "sideSteer" : "requestSteer");
+          };
+          const auto queue = [&] {
+            return find(side ? "sideQueue" : "requestQueue");
+          };
+          const auto stop = [&] {
+            return find(side ? "sideStop" : "requestStop");
+          };
+          const auto pending = [&] {
+            return chat ? chat->pendingInputs() : workspace.pendingInputs();
+          };
+          const auto click = [&](QQuickItem *item) {
+            QVERIFY(waitForFrame(*window));
+            QVERIFY(item && item->isEnabled());
+            QTest::mouseClick(
+                window, Qt::LeftButton, {},
+                item->mapToScene(item->boundingRect().center()).toPoint());
+          };
+          QVERIFY(editor && send() && !queue() && !steer() && !stop());
+          const auto before = model.Requests.size();
+          editor->forceActiveFocus();
+          editor->setProperty("text", "整理这周的工作笔记。");
+          QTest::keyClick(window, Qt::Key_Return);
+          QTRY_COMPARE(model.Requests.size(), before + 1);
+          QTRY_VERIFY(editor->property("canSteer").toBool() &&
+                      !editor->property("sending").toBool());
+          const auto run = editor->property("runId").toString();
+          const QString later = "再写一份下周的会议邀请。";
+          const QString correction = "按日期排序。";
+          const QString draft = "每条只写一句。";
+          editor->setProperty("text", "第一行");
+          QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+          QTRY_COMPARE(editor->property("lineCount").toInt(), 2);
+          QVERIFY(pending().isEmpty() && !editor->property("sending").toBool());
+          editor->setProperty("text", later);
+          captureSheet(*window, engine, appearance,
+                       side ? "side-send" : "main-send");
+          QVERIFY(queue() && steer() && stop() && !send());
+          QVERIFY(stop()->property("primary").toBool());
+          QCOMPARE(queue()->property("text").toString(), "排到下一轮");
+          QCOMPARE(steer()->property("text").toString(), "补充当前任务");
+          QVERIFY(queue()->property("enterAction").toBool());
+          QVERIFY(!steer()->property("enterAction").toBool());
+          auto *box = editor->property("commandAnchor").value<QQuickItem *>();
+          QVERIFY(box);
+          QVERIFY(waitForFrame(*window));
+          const auto left =
+              steer()->mapRectToItem(box, steer()->boundingRect());
+          const auto right =
+              queue()->mapRectToItem(box, queue()->boundingRect());
+          QCOMPARE(left.center().y(), right.center().y());
+          QVERIFY(left.left() >= 0 && left.right() <= right.left());
+          QVERIFY(right.bottom() < 0 && right.right() <= box->width());
+          QCOMPARE(right.right(), box->width());
+          if (side) {
+            // Keep both verbs usable in the smallest rail with a large
+            // interface font, even for substantially longer translations.
+            const auto original = appearance.preferences();
+            auto compact = original;
+            compact["interfacePx"] = 20;
+            compact["detailsWidth"] = 312;
+            compact["language"] = "de";
+            compact["theme"] = "light";
+            QCOMPARE(appearance.save(compact), QString{});
+            engine.retranslate();
+            QVERIFY(waitForFrame(*window));
+            QVERIFY(waitForFrame(*window));
+            for (auto *button : {queue(), steer()}) {
+              QVERIFY(button && !button->property("text").toString().isEmpty());
+              const auto rect =
+                  button->mapRectToItem(box, button->boundingRect());
+              QVERIFY(rect.left() >= 0 && rect.right() <= box->width());
+            }
+            const auto path =
+                qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+            if (!path.isEmpty())
+              QVERIFY(window->grabWindow().save(path + "/side-narrow-de.png"));
+            QCOMPARE(appearance.save(original), QString{});
+            engine.retranslate();
+            QVERIFY(waitForFrame(*window));
+          }
+          if (side)
+            click(queue());
+          else
+            QTest::keyClick(window, Qt::Key_Return);
+          QTRY_COMPARE(pending().size(), 1);
+          QTRY_VERIFY(!editor->property("sending").toBool());
+          QCOMPARE(editor->property("text").toString(), QString{});
+          QVERIFY(editor->hasActiveFocus());
+          QVERIFY(!queue() && !steer() && stop());
+          QCOMPARE(pending().first().toMap()["text"], later);
+          editor->setProperty("text", correction);
+          QTest::keyClick(window, Qt::Key_Return);
+          QTRY_COMPARE(pending().size(), 2);
+          QTRY_VERIFY(!editor->property("sending").toBool());
+          QCOMPARE(model.Requests.size(), before + 1);
+          editor->setProperty("text", draft);
+          QTRY_VERIFY(queue() && queue()->property("enterAction").toBool());
+          captureSheet(*window, engine, appearance,
+                       side ? "side-queue" : "main-queue");
+          QTRY_VERIFY(find("steerQueuedInput-1"));
+          click(find("steerQueuedInput-1"));
+          QTRY_COMPARE(model.Requests.size(), before + 2);
+          QCOMPARE(editor->property("runId").toString(), run);
+          QCOMPARE(editor->property("text"), draft);
+          QCOMPARE(pending().size(), 1);
+          const auto active = QJsonDocument(model.Requests.last()).toJson();
+          QVERIFY(active.contains(correction.toUtf8()));
+          QVERIFY(!active.contains(later.toUtf8()));
+          QVERIFY(!active.contains(draft.toUtf8()));
+          model.respond(before + 1, test::answer("已按日期整理。"));
+          QTRY_COMPARE(model.Requests.size(), before + 3);
+          QTRY_VERIFY(editor->property("runId").toString() != run);
+          QVERIFY(QJsonDocument(model.Requests.last())
+                      .toJson()
+                      .contains(later.toUtf8()));
+          model.respond(before + 2, test::answer("会议邀请已写好。"));
+          QTRY_VERIFY(!editor->property("chatRunning").toBool());
+          QVERIFY(pending().isEmpty() && !queue() && !steer() && send() &&
+                  !stop());
+          QCOMPARE(editor->property("text"), draft);
+        }
+        if (!qEnvironmentVariableIsEmpty("NEVERD_HARNESS_UI_CAPTURES")) {
+          auto *editor = find("requestComposer");
+          editor->forceActiveFocus();
+          editor->setProperty("text", "/settings");
+          QTest::keyClick(window, Qt::Key_Return);
+          QTRY_VERIFY(find("settingsFollowUp"));
+          captureSheet(*window, engine, appearance, "enter-settings");
+        }
+        return;
+      }
+      auto prefs = appearance.preferences();
+      prefs["followUp"] = "steer";
+      QCOMPARE(appearance.save(prefs), QString{});
       for (const bool side : {false, true}) {
         auto *chat = side ? workspace.sideChat() : nullptr;
         auto *editor = find(side ? "sideChatComposer" : "requestComposer");
@@ -5611,9 +5790,12 @@ private:
         QCOMPARE(messages().size(), count + 2);
         QCOMPARE(messages().last().toMap()["inputKind"], "steer");
         QVERIFY(waitForFrame(*window));
-        auto *primary = find(side ? "sideSend" : "requestSend");
+        auto *primary = find(side ? "sideSteer" : "requestSteer");
         QVERIFY(primary);
-        QCOMPARE(primary->property("glyph"), "send");
+        QCOMPARE(primary->property("glyph"), "comment");
+        QVERIFY(primary->property("enterAction").toBool());
+        if (!side)
+          captureSheet(*window, engine, appearance, "enter-steer");
         QTest::mouseClick(
             window, Qt::LeftButton, {},
             primary->mapToScene(primary->boundingRect().center()).toPoint());
@@ -5626,6 +5808,9 @@ private:
       // request can answer it. Keep the neighbouring conversation busy.
       const QString change = "别查了";
       const QString reply = "好的，已停止。";
+      // Explicit overrides must not become the next Enter action.
+      prefs["followUp"] = "queue";
+      QCOMPARE(appearance.save(prefs), QString{});
       for (const bool mouse : {false, true}) {
         if (mouse) {
           for (auto *name : {"requestComposer", "sideChatComposer"}) {
@@ -5662,15 +5847,16 @@ private:
           timer.start();
           if (mouse) {
             QVERIFY(waitForFrame(*window));
-            auto *button = find(side ? "sideSend" : "requestSend");
+            auto *button = find(side ? "sideSteer" : "requestSteer");
             QVERIFY(button && button->isEnabled());
-            QCOMPARE(button->property("glyph"), "send");
+            QCOMPARE(button->property("glyph"), "comment");
+            QVERIFY(!button->property("enterAction").toBool());
             timer.restart();
             QTest::mouseClick(
                 window, Qt::LeftButton, {},
                 button->mapToScene(button->boundingRect().center()).toPoint());
           } else {
-            QTest::keyClick(window, Qt::Key_Return);
+            QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
           }
           QCOMPARE(editor->property("text").toString(), QString{});
           const auto list = engine.newQObject(transcript);
@@ -5724,6 +5910,13 @@ private:
       }
       captureSheet(*window, engine, appearance, "stopped-composers");
 
+      // Images must wait for a new turn even when the saved action is Steer.
+      prefs["followUp"] = "steer";
+      QCOMPARE(appearance.save(prefs), QString{});
+      QImage image(8, 8, QImage::Format_RGB32);
+      image.fill(Qt::blue);
+      const auto file = directory.filePath("draft.png");
+      QVERIFY(image.save(file));
       // A command is a real interrupt. It must not be delivered to the
       // model as another update, even while a response is held open.
       for (const bool side : {false, true}) {
@@ -5737,7 +5930,32 @@ private:
         QTRY_COMPARE(model.Requests.size(), before + 1);
         QTRY_VERIFY(editor->property("canSteer").toBool() &&
                     !editor->property("sending").toBool());
+        QVERIFY(images.files({QUrl::fromLocalFile(file)}, side));
+        // The CLI updates the draft before the deferred QML notification.
+        QTRY_VERIFY(editor->property("hasImages").toBool());
+        auto *queue = find(side ? "sideQueue" : "requestQueue");
+        QVERIFY(queue && queue->isEnabled() &&
+                queue->property("enterAction").toBool());
+        QVERIFY(!find(side ? "sideSteer" : "requestSteer"));
+        QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
+        QVERIFY(!editor->property("sending").toBool());
+        QVERIFY(editor->property("hasImages").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        const auto pending = [&] {
+          return chat ? chat->pendingInputs() : workspace.pendingInputs();
+        };
+        QTRY_COMPARE(pending().size(), 1);
+        QTRY_VERIFY(!editor->property("sending").toBool());
+        QVERIFY(!find("steerQueuedInput-0"));
+        QCOMPARE(model.Requests.size(), before + 1);
+        const auto id = pending().first().toMap()["id"].toString();
+        if (chat)
+          chat->discardQueuedInput(id);
+        else
+          workspace.discardQueuedInput(id);
+        QTRY_VERIFY(pending().isEmpty());
         editor->setProperty("text", "/stop");
+        QVERIFY(!find(side ? "sideQueue" : "requestQueue"));
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!editor->property("chatRunning").toBool());
         const auto items = chat ? chat->messages() : workspace.messages();
@@ -7142,6 +7360,140 @@ private:
       QTRY_VERIFY(!visibleItem(rootItem, "removeLocation"));
       return;
     }
+    if (check == WindowCheck::Images) {
+      auto *main = visibleItem(window->contentItem(), "requestComposer");
+      auto *side = visibleItem(window->contentItem(), "sideChatComposer");
+      QVERIFY(main && side);
+      QImage image(640, 320, QImage::Format_ARGB32);
+      image.fill(Qt::red);
+      QGuiApplication::clipboard()->setImage(image);
+      const auto paste = [&](QQuickItem *editor) {
+        editor->forceActiveFocus();
+        QTest::keySequence(window, QKeySequence::Paste);
+      };
+      paste(main);
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      QVERIFY(workspace.draft().isEmpty());
+      QTRY_VERIFY(main->property("canSubmit").toBool());
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      // An async decode can finish before the ListView has laid out its
+      // delegate. Check the rendered fixture at the actual click position.
+      const auto showsRedImage = [&](const char *name) {
+        const auto frame = window->grabWindow();
+        const auto *item = find(name);
+        if (!item || item->width() <= 0 || item->height() <= 0)
+          return false;
+        const auto point = item->mapToScene(item->boundingRect().center());
+        const auto pixel = (point * window->devicePixelRatio()).toPoint();
+        return frame.valid(pixel) && frame.pixelColor(pixel) == QColor(Qt::red);
+      };
+      const auto clickImageControl = [&](const char *name) {
+        QTRY_VERIFY(find(name) && find(name)->isEnabled());
+        QVERIFY(waitForFrame(*window));
+        auto *control = find(name);
+        QVERIFY(control && control->isEnabled());
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            control->mapToScene(control->boundingRect().center()).toPoint());
+      };
+      QTRY_VERIFY(showsRedImage("imagePreview:0"));
+      clickImageControl("imagePreview:0");
+      QTRY_VERIFY(find("imageViewer"));
+      QTRY_VERIFY(find("attachmentViewerImage") &&
+                  find("attachmentViewerImage")->property("ready").toBool());
+      QTRY_VERIFY(showsRedImage("attachmentViewerImage"));
+      const auto *viewport = find("imageViewer");
+      const auto center =
+          viewport->mapToScene(viewport->boundingRect().center()).toPoint();
+      QWheelEvent zoom(center, window->mapToGlobal(center), {}, {0, 120},
+                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+      QCoreApplication::sendEvent(window, &zoom);
+      QTRY_VERIFY(viewport->property("contentWidth").toReal() >
+                  viewport->width());
+      QVERIFY(waitForFrame(*window));
+      QVERIFY(showsRedImage("imageViewer"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("imageViewer"));
+      const auto imageRoot =
+          workspace.activeProject().value("imageRoot").toString();
+      const auto ref = workspace.draftContext().first().toMap();
+      const auto bytes = storedImagePng(imageRoot, ref);
+      QVERIFY(!bytes.isEmpty());
+      // A map with the right values is not a request issued by the composer.
+      AttachmentPreview preview;
+      QVERIFY(preview.setProperty("request", QVariantMap{{"root", imageRoot},
+                                                         {"reference", ref},
+                                                         {"thumbnail", true}}));
+      QVERIFY(!preview.loading() && !preview.ready());
+      QVERIFY(!images.preview(imageRoot + "/other", ref, true).isValid());
+      auto changed = ref;
+      changed["width"] = image.width() + 1;
+      QVERIFY(storedImagePng(imageRoot, changed).isEmpty());
+      changed = ref;
+      changed["sha256"] = "../" + ref.value("sha256").toString();
+      QVERIFY(storedImagePng(imageRoot, changed).isEmpty());
+      // A replaced file can have the same size and PNG dimensions. Neither
+      // the full viewer nor Attach again can rely on the thumbnail's check.
+      QFile stored(QDir(imageRoot).filePath(
+          "attachments/images/" + ref.value("sha256").toString() + ".png"));
+      QVERIFY(stored.open(QIODevice::ReadWrite));
+      QVERIFY(stored.seek(bytes.size() - 1));
+      QVERIFY(stored.putChar(char(bytes.back() ^ 1)));
+      stored.close();
+      QVERIFY(storedImagePng(imageRoot, ref).isEmpty());
+      {
+        // Keep the workspace error dialog out of the remaining input checks.
+        const QSignalBlocker blockError(&workspace);
+        QVERIFY(!images.reuse(imageRoot, ref, false));
+      }
+      QCOMPARE(workspace.draftContext().size(), 1);
+      // Reopen with a valid but different PNG while the original thumbnail
+      // is still visible. The viewer must verify the saved bytes again.
+      QImage replacement(image.size(), image.format());
+      replacement.fill(Qt::blue);
+      QVERIFY(replacement.save(stored.fileName()));
+      clickImageControl("imagePreview:0");
+      QTRY_VERIFY(find("imagePreviewUnavailable"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("imageViewer"));
+      QVERIFY(stored.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      QCOMPARE(stored.write(bytes), bytes.size());
+      stored.close();
+      QCOMPARE(storedImagePng(imageRoot, ref), bytes);
+      clickImageControl("removeImage:0");
+      QTRY_VERIFY(workspace.draftContext().isEmpty());
+      paste(main);
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      paste(side);
+      QTRY_COMPARE(workspace.sideChat()->draftContext().size(), 1);
+      QVERIFY(side->property("canSubmit").toBool());
+      QCOMPARE(workspace.draftContext().size(), 1);
+      workspace.removeContext(0);
+      QTRY_VERIFY(!main->property("canSubmit").toBool());
+      const auto file = directory.filePath("second.png");
+      image.fill(Qt::blue);
+      QVERIFY(image.save(file));
+      const auto at = main->mapToScene(main->boundingRect().center()).toPoint();
+      QMimeData mime;
+      mime.setUrls({QUrl::fromLocalFile(file)});
+      QDragEnterEvent enter(QPointF(at), Qt::CopyAction, &mime, Qt::LeftButton,
+                            {});
+      QCoreApplication::sendEvent(window, &enter);
+      QVERIFY(enter.isAccepted());
+      QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, {});
+      QCoreApplication::sendEvent(window, &drop);
+      QVERIFY(drop.isAccepted());
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      QVERIFY(workspace.activeProject()["objects"].toList().isEmpty());
+      QVERIFY(workspace.draftContext().first() !=
+              workspace.sideChat()->draftContext().first());
+      QGuiApplication::clipboard()->setText("plain");
+      paste(main);
+      QTRY_COMPARE(workspace.draft(), QString("plain"));
+      return;
+    }
     if (check == WindowCheck::ObjectDrop)
       return checkObjectDrop(window, workspace, engine, appearance,
                              QDir(directory.path()));
@@ -7677,6 +8029,11 @@ private:
       auto *heading = find("modelSettingsHeading");
       auto *model = find("modelName");
       QVERIFY(heading && model);
+      QVERIFY(find("subscriptionSelector") && find("modelApiUrl") &&
+              find("modelApiKey") && find("modelProtocol"));
+      QVERIFY(!find("subscriptionSignIn"));
+      QCOMPARE(workspace.subscriptionLogin().value("status").toString(),
+               "idle");
       const auto topLeft = [heading] {
         return heading->mapToScene(QPointF()).toPoint();
       };
@@ -8147,6 +8504,83 @@ private:
       QTRY_COMPARE(main->property("text").toString(), "Keep this draft");
       QCOMPARE(mainSends.count(), 0);
       QCOMPARE(sideSends.count(), 0);
+      return;
+    }
+    if (check == WindowCheck::Coordination) {
+      // Capturing each theme can outlast the independent memory idle timer.
+      QVERIFY(workspace.updateMemorySettings(true, false));
+      test::ModelServer model;
+      QVERIFY(model.Tcp.listen(QHostAddress::LocalHost));
+      auto config = workspace.modelSettings();
+      config["model"] = "local";
+      config["protocol"] = "responses";
+      config["url"] =
+          QString("http://127.0.0.1:%1/responses").arg(model.Tcp.serverPort());
+      QVERIFY(workspace.updateModelSettings(config, {}, false, {}));
+      const auto project = workspace.activeId();
+      const auto find = [&](const QString &name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      const auto work = [&] {
+        return workspace.activeProject()["coordination"].toMap();
+      };
+      const auto press = [&](const QString &name) {
+        QTRY_VERIFY2(find(name), qPrintable(name));
+        QVERIFY(waitForFrame(*window));
+        auto *item = find(name);
+        QVERIFY(item && item->isEnabled());
+        item->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(item->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Space);
+      };
+      const auto join = [&](int mode) {
+        press("coordinationButton");
+        QTRY_VERIFY(find("coordinationMode"));
+        QCOMPARE(find("coordinationMode")->property("currentIndex").toInt(), 0);
+        QVERIFY(find("coordinationMode")->setProperty("currentIndex", mode));
+        QTRY_VERIFY(find("coordinationTopic"));
+        find("coordinationTopic")->setProperty("text", "CSV check");
+        press("saveCoordination");
+        QTRY_VERIFY(!find("coordinationMode"));
+      };
+      join(1);
+      QTRY_COMPARE(work()["mode"].toString(), "collaborate");
+      const auto peer = work()["peer"].toString();
+      workspace.setDraft("Do not share this question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(model.Requests.size(), 1);
+      QVERIFY(workspace.createSession(project));
+      QCOMPARE(work()["mode"].toString(), "off");
+      QVERIFY(work()["peers"].toList().isEmpty());
+      // Wait for the new chat to take focus before sending the next key.
+      QTRY_VERIFY(find("coordinationButton") &&
+                  !find("coordinationButton")->property("checked").toBool());
+      join(2);
+      QTRY_COMPARE(work()["mode"].toString(), "verify");
+      QTRY_VERIFY(find("coordinationButton") &&
+                  find("coordinationButton")->property("hasUpdate").toBool());
+      press("coordinationButton");
+      const auto row = "workCard:" + peer;
+      QTRY_VERIFY(find(row));
+      QVERIFY(find(row)->property("text").toString().contains("CSV check"));
+      QVERIFY(!find(row)->property("text").toString().contains("question"));
+      model.respond(0, test::answer("Done"));
+      QTRY_VERIFY(find(row) &&
+                  find(row)->property("text").toString().contains("Completed"));
+      auto preferences = appearance.preferences();
+      preferences["language"] = "zh-CN";
+      QCOMPARE(appearance.save(preferences), QString{});
+      engine.retranslate();
+      QTRY_VERIFY(find("coordinationMode"));
+      QCOMPARE(find("coordinationMode")->property("currentIndex").toInt(), 2);
+      QCOMPARE(find("coordinationTopic")->property("text").toString(),
+               "CSV check");
+      captureSheet(*window, engine, appearance, "coordination");
+      press("openPeer:" + peer);
+      QTRY_COMPARE(work()["peer"].toString(), peer);
+      QTRY_VERIFY(!find("coordinationMode"));
+      QVERIFY(workspace.activeProject()["sessionId"].toString().isEmpty());
+      QCOMPARE(model.Requests.size(), 1);
       return;
     }
     if (check == WindowCheck::PromptTargets) {
@@ -9721,7 +10155,9 @@ Icon {
       QVERIFY(appearance.save(prefs).isEmpty());
       const int mode = appearance.themeMode();
       if (!appearance.light() && !appearance.highContrast()) {
-        // A readable dark page, raised rail, then the selected chat.
+        QCOMPARE(color("projectBackground"), QColor("#151616"));
+        QCOMPARE(color("conversationBackground"), QColor("#171818"));
+        // Original palette inputs still determine control and selection ink.
         const auto page = color("content");
         const auto rail = color("navigationSurface");
         QVERIFY(page.red() < appearance.chromeColor("Base", mode).red());
@@ -9735,6 +10171,8 @@ Icon {
         QCOMPARE(rail.red(), rail.blue());
       } else {
         QCOMPARE(color("content"), appearance.chromeColor("Base", mode));
+        QCOMPARE(color("projectBackground"), color("navigationSurface"));
+        QCOMPARE(color("conversationBackground"), color("content"));
         QCOMPARE(color("navigationSurface"),
                  appearance.chromeColor("Window", mode));
         QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
@@ -12297,7 +12735,38 @@ ComposerSurface {
     QTest::mouseClick(&window, Qt::LeftButton, {}, {35, 105});
     QCOMPARE(clicked.size(), 1);
     panel->forceActiveFocus();
-    QVERIFY(!input->findChild<QQuickItem *>("composerCaret")->isVisible());
+    auto *caret = input->findChild<QQuickItem *>("composerCaret");
+    QVERIFY(caret && !caret->isVisible());
+
+    auto *hints = QGuiApplication::styleHints();
+    const auto original = hints->cursorFlashTime();
+    const auto restore =
+        qScopeGuard([&] { hints->setCursorFlashTime(original); });
+    hints->setCursorFlashTime(500);
+    input->forceActiveFocus();
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    const auto capture = [&](const QString &name) {
+      if (!captures.isEmpty())
+        QVERIFY(window.grabWindow().save(captures + "/caret-" + name + ".png"));
+    };
+    QTRY_VERIFY(caret->isVisible() && caret->opacity() == 1);
+    capture("on");
+    QTRY_COMPARE(caret->opacity(), 0);
+    capture("off");
+    QTRY_COMPARE(caret->opacity(), 1);
+    QTest::keyClick(&window, Qt::Key_A);
+    QTRY_COMPARE(caret->opacity(), 0);
+    QTest::keyClick(&window, Qt::Key_Backspace);
+    QCOMPARE(input->property("text").toString(), "");
+    QTRY_COMPARE(caret->opacity(), 1);
+    QTRY_COMPARE(caret->opacity(), 0);
+    hints->setCursorFlashTime(0);
+    QTRY_COMPARE(caret->opacity(), 1);
+    QSignalSpy changes(caret, &QQuickItem::opacityChanged);
+    QVERIFY(!changes.wait(350));
+    panel->forceActiveFocus();
+    QVERIFY(!caret->isVisible());
+    capture("blurred");
   }
 
   void backupKeysBindConfirmationToPreview() {
@@ -13489,6 +13958,32 @@ ApplicationWindow {
       QCoreApplication::processEvents();
     };
     QTRY_VERIFY(find("settingsSearch"));
+    auto *followUp = find("settingsFollowUp");
+    QVERIFY(followUp);
+    QCOMPARE(followUp->property("currentIndex").toInt(), 0);
+    QCOMPARE(appearance.preferences()["followUp"], "queue");
+    QVERIFY(followUp->setProperty("currentIndex", 1));
+    QVERIFY(find("saveWorkspaceSettings")->isEnabled());
+    click("cancelWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    QCOMPARE(appearance.preferences()["followUp"], "queue");
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+    QTRY_COMPARE(followUp->property("currentIndex").toInt(), 0);
+    // The popup can already be visible while the choices still have zero width.
+    QVERIFY(waitForFrame(*view));
+    QVERIFY(followUp->width() > 0);
+    click("settingsFollowUp");
+    QTest::keyClick(view, Qt::Key_End);
+    QTRY_COMPARE(followUp->property("highlightedIndex").toInt(), 1);
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_COMPARE(followUp->property("currentIndex").toInt(), 1);
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    HarnessAppearance reopened(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(reopened.preferences()["followUp"], "steer");
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+    QTRY_VERIFY(find("settingsSearch"));
+    QCOMPARE(followUp->property("currentIndex").toInt(), 1);
     auto *access = find("toolAccessButton");
     auto *backend = window->findChild<QObject *>("generalBackend");
     QVERIFY(access && backend);
@@ -13913,6 +14408,8 @@ ApplicationWindow {
   }
 
   void scriptEvidenceStaysObjectBound() {
+    QTest::failOnWarning(
+        QRegularExpression("EvidenceView[.]qml:.*Binding loop"));
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QCOMPARE(useEnglish(appearance), QString{});
@@ -14080,10 +14577,16 @@ EvidenceView {
     QVERIFY(!find("evidenceQuery") && !find("inspect_instructions") &&
             !find("scriptComponent"));
     QVERIFY(function->setProperty("text", "37"));
+    QVERIFY(find("scriptFilter") && find("scriptScope"));
+    QVERIFY(find("scriptFilter")->setProperty("text", "view"));
+    QVERIFY(find("scriptScope")->setProperty("currentIndex", 1));
     rail->setProperty("moveWeb", true);
     QVERIFY(waitForFrame(window));
     QCOMPARE(objects->property("currentValue").toString(), "web");
     QCOMPARE(function->property("text").toString(), "37");
+    QCOMPARE(find("scriptFilter")->property("text").toString(), "view");
+    QCOMPARE(find("scriptScope")->property("currentValue").toString(),
+             "source");
     QVERIFY(QMetaObject::invokeMethod(find("inspect_source"), "click"));
     QCOMPARE(rail->property("target").toString(), "web");
     QCOMPARE(request(), (QJsonObject{{"function", 37}, {"view", "source"}}));
@@ -14151,6 +14654,349 @@ EvidenceView {
     rail->setProperty("verified", false);
     QTRY_VERIFY(!find("openEvidenceInGui"));
     QCOMPARE(function->property("text").toString(), "9");
+  }
+
+  void scriptSearchReadsTheExactSavedHit() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+EvidenceView {
+    id: rail
+    width: 312; height: 680
+    LayoutMirroring.enabled: appearance.rightToLeft
+    LayoutMirroring.childrenInherit: true
+    property string request
+    property string kind
+    property string object
+    property var tabs: ({})
+    property var saved: ({})
+    function switchDuringRead(id) {
+        backend.evidenceBusy = true
+        activateTab(tabs[id] || null)
+        if (tabs[id]) backend.evidence = saved[id]
+    }
+    // As in Main, publish the record before activating its tab.
+    function publish(snapshot) {
+        backend.evidenceBusy = false
+        saved[snapshot.id] = snapshot
+        tabs[snapshot.id] = {key: snapshot.id, objectId: snapshot.objectId, evidenceId: snapshot.id}
+        backend.openEvidence(snapshot.id, 0)
+    }
+    backend: QtObject {
+        property bool evidenceBusy: false
+        property bool reviewBusy: false
+        property var evidence: ({})
+        property var activeProject: ({objects: [
+            {id:"one", name:"Gallery.jar", scriptLanguage:"java"},
+            {id:"web", name:"Gallery.js", scriptLanguage:"web"}]})
+        function inspectObject(id, query, representation) {
+            rail.request = query; rail.kind = representation; rail.object = id
+        }
+        function openEvidence(id, offset) {
+            evidence = rail.saved[id]
+            rail.activateTab(rail.tabs[id])
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/EvidenceView.qml"))
+            .resolved(QUrl("ScriptSearchTest.qml")));
+    QQuickWindow window;
+    window.resize(312, 680);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *rail = qobject_cast<QQuickItem *>(root.get());
+    rail->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(waitForFrame(window));
+    const auto find = [&](const QString &name) {
+      return visibleItem(rail, name);
+    };
+    const auto click = [&](const QString &name) {
+      auto *item = find(name);
+      return item && item->isEnabled() &&
+             QMetaObject::invokeMethod(item, "click");
+    };
+    const auto request = [&] {
+      return QJsonDocument::fromJson(rail->property("request").toByteArray())
+          .object();
+    };
+    const auto publish = [&](const QString &id, QJsonObject arguments,
+                             QJsonObject body) {
+      const bool web = rail->property("object").toString() == "web";
+      body["language"] = web ? "web" : "java";
+      body["revision"] = "7";
+      if (!web)
+        body["component"] = 4;
+      const QJsonObject record{
+          {"id", id},
+          {"objectId", web ? "web" : "one"},
+          {"objectName", web ? "Gallery.js" : "Gallery.jar"},
+          {"createdAt", "2026-01-30T12:00:00Z"},
+          {"revision", "7"},
+          {"offset", 0},
+          {"nextOffset", -1},
+          {"complete", true},
+          {"successful", true},
+          {"representation",
+           arguments.contains("part") ? "script-list" : "script-read"},
+          {"arguments", arguments},
+          {"hasWorkbenchLocation", true},
+          {"hasDocumentLocation", true},
+          {"text", QString::fromUtf8(
+                       QJsonDocument(body).toJson(QJsonDocument::Compact))}};
+      QVERIFY(QMetaObject::invokeMethod(
+          rail, "publish", Q_ARG(QVariant, record.toVariantMap())));
+    };
+    auto *field = find("scriptFilter");
+    auto *scope = find("scriptScope");
+    auto *member = find("scriptComponent");
+    QVERIFY(field && scope && member && find("scriptSearch") &&
+            find("scriptFunction"));
+    QVERIFY(!find("scriptSearch")->isEnabled());
+    QCOMPARE(scope->property("count").toInt(), 4);
+    QVERIFY(member->setProperty("text", "4"));
+    QVERIFY(find("scriptFunction")->setProperty("text", "44"));
+    field->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(field->setProperty("text", "Paint"));
+    QVERIFY(rail->property("request").toString().isEmpty());
+    QTest::keyClick(&window, Qt::Key_Return);
+    QCOMPARE(request(),
+             (QJsonObject{{"part", "components"}, {"filter", "Paint"}}));
+    QVERIFY(scope->setProperty("currentIndex", 1));
+    QVERIFY(click("scriptSearch"));
+    QCOMPARE(request(), (QJsonObject{{"part", "functions"},
+                                     {"filter", "Paint"},
+                                     {"component", 4}}));
+    auto names = request();
+    publish(
+        "names", names,
+        {{"part", "functions"},
+         {"offset", 0},
+         {"next_offset", 1},
+         {"complete", false},
+         {"total", 2},
+         {"columns",
+          QJsonArray{"id", "name", "status", "source_lines", "instructions"}},
+         {"rows", QJsonArray{QJsonValue(QJsonArray{7, "paint", "ok", 3, 8})}}});
+    QTRY_VERIFY(find("scriptRow0") && !find("scriptMatch0"));
+    QVERIFY(click("scriptNext"));
+    names["offset"] = 1;
+    QCOMPARE(request(), names);
+    QVERIFY(scope->setProperty("currentIndex", 3));
+    QVERIFY(click("scriptSearch"));
+    const QJsonObject search{{"part", "matches"},
+                             {"view", "instructions"},
+                             {"filter", "Paint"},
+                             {"component", 4}};
+    QCOMPARE(request(), search);
+    QCOMPARE(rail->property("kind").toString(), "script-list");
+    QCOMPARE(rail->property("object").toString(), "one");
+
+    QJsonArray rows;
+    for (int i = 0; i < 26; ++i)
+      rows.append(QJsonArray{
+          7, "gallery.Brush.draw()", i + 42,
+          QString("%1  invokevirtual  gallery.Surface.paint<T>()").arg(i * 5)});
+    QJsonObject page{{"part", "matches"},
+                     {"view", "instructions"},
+                     {"offset", 0},
+                     {"next_offset", 26},
+                     {"complete", false},
+                     {"total", 31},
+                     {"columns", QJsonArray{"id", "name", "offset", "text"}},
+                     {"rows", rows}};
+    publish("matches", search, page);
+    QTRY_VERIFY(find("scriptMatch0") && find("nextReferences"));
+    auto *range = find("referenceRange");
+    QVERIFY(range && !find("referenceCount"));
+    QCOMPARE(range->property("text").toString(), "1–24 / 31");
+    QVERIFY(!find("scriptRow0") && !find("scriptNext") &&
+            !find("openEvidenceInGui"));
+    QCOMPARE(field->property("text").toString(), "Paint");
+    QCOMPARE(scope->property("currentValue").toString(), "instructions");
+    QVERIFY(find("scriptMatch0")
+                ->property("text")
+                .toString()
+                .contains("VM row 43"));
+    auto *excerpt = visibleItem(find("scriptMatch0"), "pickerTitle");
+    QVERIFY(excerpt);
+    QTRY_VERIFY(excerpt->property("text").toString().contains("paint"));
+    field->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_VERIFY(find("scriptMatch0")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_VERIFY(find("scriptMatch1")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(field->hasActiveFocus());
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    const auto prefs = appearance.preferences();
+    if (!captures.isEmpty()) {
+      for (const auto *theme :
+           {"dark", "light", "hc-dark", "hc-light", "system"}) {
+        auto values = prefs;
+        values["theme"] = theme;
+        QCOMPARE(appearance.save(values), QString{});
+        window.setColor(
+            appearance.chromeColor("Window", appearance.themeMode()));
+        QVERIFY(waitForFrame(window));
+        QVERIFY(window.grabWindow().save(captures + "/script-search-" + theme +
+                                         ".png"));
+      }
+    }
+    auto large = prefs;
+    large["language"] = "ar";
+    large["interfacePx"] = 22;
+    QCOMPARE(appearance.save(large), QString{});
+    engine.retranslate();
+    window.resize(280, 680);
+    rail->setWidth(280);
+    QVERIFY(waitForFrame(window));
+    QVERIFY(scope->mapToItem(field, QPointF()).y() >= field->height());
+    QVERIFY(field->mapToItem(rail, QPointF()).x() >
+            find("scriptSearch")->mapToItem(rail, QPointF()).x());
+    QCOMPARE(scope->property("currentValue").toString(), "instructions");
+    auto *title = find("scriptMatchTitle0");
+    QVERIFY(title && title->width() > rail->width() / 2);
+    if (!captures.isEmpty()) {
+      window.setColor(appearance.chromeColor("Window", appearance.themeMode()));
+      QVERIFY(waitForFrame(window));
+      QVERIFY(window.grabWindow().save(captures + "/script-search-rtl.png"));
+    }
+    QCOMPARE(appearance.save(prefs), QString{});
+    engine.retranslate();
+    window.resize(312, 680);
+    rail->setWidth(312);
+    QVERIFY(waitForFrame(window));
+
+    // Wheel scrolling can hide the query without moving focus. Another
+    // Find command must bring the edit and its scope back into view.
+    auto *form = find("evidencePage");
+    QVERIFY(form);
+    auto *viewport = form->property("contentItem").value<QQuickItem *>();
+    QVERIFY(viewport);
+    QVERIFY(QMetaObject::invokeMethod(rail, "findInDocument"));
+    QTRY_VERIFY(field->hasActiveFocus());
+    QVERIFY(waitForFrame(window));
+    viewport->setProperty("contentY",
+                          viewport->property("contentHeight").toReal() -
+                              viewport->height());
+    QVERIFY(field->mapToItem(form, QPointF()).y() < 0);
+    QVERIFY(field->hasActiveFocus());
+    QVERIFY(QMetaObject::invokeMethod(rail, "findInDocument"));
+    QTRY_VERIFY(field->mapToItem(form, QPointF()).y() >= 0);
+    QCOMPARE(field->property("selectedText").toString(), "Paint");
+
+    // A draft changes neither saved paging nor the read target. Returning
+    // from the body restores both the local page and that unfinished draft.
+    QVERIFY(click("nextReferences"));
+    QTRY_VERIFY(find("scriptNext") && find("scriptMatch0"));
+    QCOMPARE(range->property("text").toString(), "25–26 / 31");
+    // Moving through already saved rows crosses the local page boundary
+    // without submitting a new search or reading the next worker page.
+    find("scriptMatch0")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Up);
+    QTRY_VERIFY(find("scriptMatch23") &&
+                find("scriptMatch23")->hasActiveFocus());
+    QVERIFY(!find("scriptNext"));
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_VERIFY(find("scriptNext") && find("scriptMatch0") &&
+                find("scriptMatch0")->hasActiveFocus());
+    QCOMPARE(request(), search);
+    QVERIFY(member->setProperty("text", "9"));
+    QVERIFY(field->setProperty("text", "unfinished"));
+    QVERIFY(scope->setProperty("currentIndex", 0));
+    QVERIFY(click("scriptNext"));
+    auto next = search;
+    next["offset"] = 26;
+    QCOMPARE(request(), next);
+    const QJsonObject read{{"view", "instructions"},
+                           {"component", 4},
+                           {"function", 7},
+                           {"offset", 66}};
+    // Stay here, visit a different saved record, or leave evidence for
+    // Files while the same worker request is in flight.
+    for (const auto &other : QStringList{"", "names", "files"}) {
+      find("scriptMatch0")->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(&window, Qt::Key_Return);
+      QCOMPARE(request(), read);
+      QCOMPARE(rail->property("kind").toString(), "script-read");
+      if (!other.isEmpty())
+        QVERIFY(QMetaObject::invokeMethod(rail, "switchDuringRead",
+                                          Q_ARG(QVariant, other)));
+      publish("body" + other, read,
+              {{"view", "instructions"},
+               {"function", 7},
+               {"offset", 66},
+               {"name", "draw"},
+               {"text", "120 invokevirtual paint"},
+               {"complete", true}});
+      QTRY_VERIFY(find("scriptBack") && find("openEvidenceInGui"));
+      QVERIFY(!find("proposeRename") && !find("scriptMatch0"));
+      QCOMPARE(field->property("text").toString(), "Paint");
+      QCOMPARE(member->property("text").toString(), "4");
+      QCOMPARE(find("scriptFunction")->property("text").toString(), "7");
+      QVERIFY(click("scriptBack"));
+      QTRY_VERIFY(find("scriptMatch0") && find("scriptNext"));
+      QVERIFY(find("scriptMatch0")
+                  ->property("text")
+                  .toString()
+                  .contains("VM row 67"));
+      QCOMPARE(field->property("text").toString(), "unfinished");
+      QCOMPARE(scope->property("currentValue").toString(), "components");
+      QCOMPARE(member->property("text").toString(), "9");
+    }
+
+    // Reopening a saved worker window counts from its own nonzero offset.
+    auto tail = search;
+    tail["offset"] = 5;
+    page["offset"] = 5;
+    page["complete"] = true;
+    page.remove("next_offset");
+    publish("tail", tail, page);
+    QTRY_COMPARE(range->property("text").toString(), "6–29 / 31");
+    QVERIFY(click("nextReferences"));
+    QTRY_COMPARE(range->property("text").toString(), "30–31 / 31");
+    QVERIFY(!find("scriptNext"));
+
+    QVERIFY(find("evidenceObjects")->setProperty("currentIndex", 1));
+    QTRY_VERIFY(!find("scriptComponent") && !find("scriptMatch0"));
+    QCOMPARE(scope->property("count").toInt(), 2);
+    QCOMPARE(field->property("text").toString(), QString{});
+    QVERIFY(scope->setProperty("currentIndex", 1));
+    QVERIFY(field->setProperty("text", "paint"));
+    QVERIFY(click("scriptSearch"));
+    const QJsonObject web{
+        {"part", "matches"}, {"view", "source"}, {"filter", "paint"}};
+    QCOMPARE(request(), web);
+    QCOMPARE(rail->property("object").toString(), "web");
+    page["offset"] = 0;
+    page["total"] = 1;
+    const QJsonArray webRows{
+        QJsonValue(QJsonArray{0, "Gallery", 0, "paint()"})};
+    page["rows"] = webRows;
+    publish("wrongView", web, page);
+    QTRY_VERIFY(find("evidenceText") && !find("scriptMatch0"));
+    page["view"] = "source";
+    page["rows"] =
+        QJsonArray{QJsonValue(QJsonArray{0, "Gallery", -1, "paint()"})};
+    publish("badOffset", web, page);
+    QTRY_VERIFY(find("evidenceText") && !find("scriptMatch0"));
+    page["rows"] = webRows;
+    publish("source", web, page);
+    QTRY_VERIFY(find("scriptMatch0"));
+    QVERIFY(!find("openEvidenceInGui"));
+    QVERIFY(click("scriptMatch0"));
+    QCOMPARE(rail->property("kind").toString(), "script-read");
+    QCOMPARE(request(),
+             (QJsonObject{{"view", "source"}, {"function", 0}, {"offset", 0}}));
   }
 
   void evidenceFitsACompactRail() {
@@ -14296,6 +15142,7 @@ EvidenceView {
   }
 
   void evidenceShowsReferenceRows() {
+    QTest::failOnWarning(QRegularExpression("Binding loop"));
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QCOMPARE(useEnglish(appearance), QString{});
@@ -14325,12 +15172,17 @@ EvidenceView {
         property bool reviewBusy: false
         property var activeProject: ({objects: [{id: "one", name: "Gallery"}]})
         function openEvidenceInGui(id) { if (id === "snapshot") rail.opens++ }
-        property var evidence: ({
+        property var evidence: ({})
+    }
+    // Publish a complete snapshot like WorkspaceClient. The view reads it
+    // synchronously from evidenceChanged, including on page changes.
+    function publish() {
+        backend.evidence = {
             id: "snapshot", objectId: "one", objectName: "Gallery", address: "0x120",
             createdAt: "2026-01-30T12:00:00Z", revision: "1", representation: "xrefs",
             text: rail.body, issue: rail.issue, hasWorkbenchLocation: !rail.issue,
             offset: 0, nextOffset: rail.next
-        })
+        }
     }
 }
 )",
@@ -14342,7 +15194,12 @@ EvidenceView {
     std::unique_ptr<QObject> root(component.create());
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *rail = qobject_cast<QQuickItem *>(root.get());
+    const auto publish = [rail](const char *name, const QVariant &value) {
+      return rail->setProperty(name, value) &&
+             QMetaObject::invokeMethod(rail, "publish");
+    };
     rail->setParentItem(window.contentItem());
+    QVERIFY(QMetaObject::invokeMethod(rail, "publish"));
     window.show();
     QVERIFY(QTest::qWaitForWindowActive(&window));
     QVERIFY(waitForFrame(window));
@@ -14381,34 +15238,34 @@ EvidenceView {
              rail->property("body").toString());
     QVERIFY(!find("referenceAddress0"));
     QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
-    rail->setProperty("incoming", false);
+    QVERIFY(publish("incoming", false));
     QTRY_COMPARE(find("referenceHeading")->property("text").toString(),
                  "Outgoing references");
-    rail->setProperty("issue", "Historical");
+    QVERIFY(publish("issue", "Historical"));
     QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
-    rail->setProperty("issue", "");
-    rail->setProperty("next", 420);
+    QVERIFY(publish("issue", ""));
+    QVERIFY(publish("next", 420));
     QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
-    rail->setProperty("next", -1);
+    QVERIFY(publish("next", -1));
     QTRY_VERIFY(find("toggleRawReferences"));
     for (const auto malformed :
          {R"({"columns":["from","kind","location"],"rows":[[]]})",
           R"({"columns":["from","kind","location"],"rows":[],"revision":"2"})",
           R"({"columns":["from","kind","location"],"rows":[)"}) {
-      rail->setProperty("body", QString::fromLatin1(malformed));
+      QVERIFY(publish("body", QString::fromLatin1(malformed)));
       QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
     }
-    rail->setProperty(
+    QVERIFY(publish(
         "body",
         QStringLiteral(
-            R"({"columns":["kind","from","location"],"rows":[],"total":0})"));
+            R"({"columns":["kind","from","location"],"rows":[],"total":0})")));
     QTRY_VERIFY(find("referenceEmpty") && !find("referenceAddress0"));
     QJsonArray rows;
     for (int i = 0; i < 30; ++i)
       rows.append(QJsonArray{"call", QString::number(i), "frame"});
     const QJsonObject batch{{"columns", QJsonArray{"kind", "from", "location"}},
                             {"rows", rows}};
-    rail->setProperty("body", QString::fromUtf8(QJsonDocument(batch).toJson()));
+    QVERIFY(publish("body", QString::fromUtf8(QJsonDocument(batch).toJson())));
     QTRY_VERIFY(find("nextReferences") && find("referenceAddress0"));
     QVERIFY(!find("referenceAddress29"));
     // Neither end of a saved page should take a scroll to reach. A local
@@ -15121,6 +15978,216 @@ ApplicationWindow {
     QCOMPARE(selected.front().front().toString(), id);
   }
 
+  void subscriptionSignInNeedsApprovalAndSave() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    WorkspaceClient catalog(directory.path());
+    engine.rootContext()->setContextProperty("catalog", &catalog);
+    // Drive the production settings sheet. This double cannot open an actual
+    // browser, contact a model or access the user's credential store.
+    QQmlComponent mock(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("SubscriptionBackend.qml")));
+    std::unique_ptr<QObject> backend(mock.create());
+    QVERIFY2(backend, qPrintable(mock.errorString()));
+    QQuickWindow window;
+    window.resize(760, 640);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ModelSettings.qml")));
+    std::unique_ptr<QObject> page(component.createWithInitialProperties(
+        {{"backend", QVariant::fromValue(backend.get())},
+         {"parent", QVariant::fromValue(window.contentItem())}}));
+    QVERIFY2(page, qPrintable(component.errorString()));
+    const auto value = [&](const QString &expression) {
+      return QQmlExpression(qmlContext(page.get()), page.get(), expression)
+          .evaluate();
+    };
+    const auto find = [&](const char *name) {
+      return visibleItem(window.contentItem(), name);
+    };
+    const auto click = [&](const char *name) {
+      // The sheet relays out when a staged connection is dismissed. Do not
+      // hit-test a stale position while the reopened sheet is polishing.
+      QVERIFY(waitForFrame(window));
+      QTRY_VERIFY(find(name) && find(name)->width() > 0 &&
+                  find(name)->isEnabled());
+      auto *item = find(name);
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("modelApiUrl") && find("modelApiKey") &&
+                find("modelProtocol") && !find("subscriptionSignIn"));
+    QTRY_VERIFY(find("subscriptionPlan") &&
+                find("subscriptionPlan")->property("lineCount").toInt() == 1);
+    QTRY_VERIFY(find("subscriptionSelector"));
+    QCOMPARE(find("subscriptionSelector")->property("count").toInt(), 3);
+    QCOMPARE(find("subscriptionSelector")->property("currentIndex").toInt(), 0);
+    QCOMPARE(find("modelApiUrl")->property("text").toString(),
+             "https://example.invalid/v1");
+    QCOMPARE(value("values().imageInput").toString(), "disabled");
+    captureSheet(window, engine, appearance, "subscription-settings");
+    click("modelProtocol");
+    QTRY_VERIFY(find("modelProtocol")->property("down").toBool());
+    QCOMPARE(find("modelProtocol")->property("count").toInt(), 3);
+    captureSheet(window, engine, appearance, "custom-api-protocols");
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(!find("modelProtocol")->property("down").toBool());
+    QCOMPARE(value("values().protocol").toString(), "responses");
+    const auto step = [&](Qt::Key key) {
+      QTRY_VERIFY(page->property("opened").toBool());
+      click("subscriptionSelector");
+      QVERIFY(waitForFrame(window));
+      QTRY_VERIFY(find("subscriptionSelector")->property("down").toBool());
+      QTest::keyClick(&window, key);
+      QTest::keyClick(&window, Qt::Key_Return);
+    };
+    find("modelApiKey")->setProperty("text", "unsaved-api-key");
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(),
+                 "requesting");
+    QCOMPARE(backend->property("provider").toString(), "grok");
+    value("backend.waiting()");
+    QTRY_COMPARE(backend->property("opened").toInt(), 1);
+    QTRY_VERIFY(find("subscriptionUserCode"));
+    QCOMPARE(find("subscriptionUserCode")->property("text").toString(),
+             "ABCD-EFGH");
+    QVERIFY(find("subscriptionUserCode")->property("readOnly").toBool());
+    captureSheet(window, engine, appearance, "grok-approval");
+    click("subscriptionProceed");
+    QTRY_COMPARE(backend->property("opened").toInt(), 2);
+    click("subscriptionCancel");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(), "idle");
+    QCOMPARE(find("modelApiKey")->property("text").toString(),
+             "unsaved-api-key");
+    click("subscriptionSignIn");
+    value("backend.subscriptionLogin = {status:'failed',message:'denied'}");
+    QTRY_VERIFY(find("subscriptionStatus"));
+    QCOMPARE(find("subscriptionStatus")->property("text").toString(), "denied");
+    click("subscriptionProceed");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(),
+                 "requesting");
+    value("backend.approve()");
+    QTRY_VERIFY(!find("subscriptionStatus") && !find("modelApiKey") &&
+                !find("modelProtocol"));
+    QCOMPARE(value("values().url").toString(), "https://api.x.ai/v1");
+    QCOMPARE(value("values().model").toString(), "grok-4.7");
+    QCOMPARE(value("values().imageInput").toString(), "auto");
+    QVERIFY(value("values().subscriptionDraft").toBool());
+    QCOMPARE(value("backend.modelSettings.model").toString(), "local");
+    captureSheet(window, engine, appearance, "grok-authorized");
+    click("fetchModels");
+    QTRY_COMPARE(value("listError").toString(), "Catalog unavailable");
+    QVERIFY(value("backend.listed.settings.subscriptionDraft && "
+                  "backend.listed.settings.subscription && "
+                  "backend.listed.key === '' && !backend.listed.clear")
+                .toBool());
+    click("testModelConnection");
+    QTRY_COMPARE(value("backend.sent.settings.subscription").toString(),
+                 "grok");
+    QVERIFY(value("backend.sent.key === '' && !backend.sent.clear").toBool());
+    // Dismissing an approved draft must not switch the saved provider.
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(), "idle");
+    QCOMPARE(backend->property("saves").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    value("backend.approve()");
+    QTRY_VERIFY(value("values().subscriptionDraft").toBool());
+    click("saveModelSettings");
+    QTRY_COMPARE(backend->property("saves").toInt(), 1);
+    QCOMPARE(value("backend.sent.mcp").toString(), "my-mcp");
+    QVERIFY(value("backend.sent.key === '' && !backend.sent.clear").toBool());
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("subscriptionSignOut"));
+    QVERIFY(!value("values().subscriptionDraft").toBool());
+    QVERIFY(!find("modelApiKey") && !find("modelProtocol"));
+    captureSheet(window, engine, appearance, "grok-connected");
+    click("subscriptionSignOut");
+    click("subscriptionCancel");
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    // Use the real dropdown, not a provider flag set by the test.
+    click("subscriptionSelector");
+    QVERIFY(waitForFrame(window));
+    QTRY_VERIFY(find("subscriptionSelector")->property("down").toBool());
+    captureSheet(window, engine, appearance, "subscription-choices");
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(
+        find("subscriptionSelector")->property("currentText").toString(),
+        "OpenCode Go");
+    QCOMPARE(value("values().subscription").toString(), "grok");
+    click("subscriptionSignIn");
+    QTRY_COMPARE(backend->property("provider").toString(), "opencode-go");
+    value("backend.waiting()");
+    QTRY_VERIFY(find("openCodePlanNotice"));
+    captureSheet(window, engine, appearance, "opencode-approval");
+    value("backend.approve()");
+    QTRY_COMPARE(value("values().model").toString(), "kimi-k3");
+    QCOMPARE(value("values().protocol").toString(), "chat-completions");
+    QCOMPARE(value("values().url").toString(),
+             "https://opencode.ai/inference/go");
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("subscriptionSelector"));
+    QCOMPARE(find("subscriptionSelector")->property("currentIndex").toInt(), 2);
+    captureSheet(window, engine, appearance, "opencode-connected");
+    step(Qt::Key_Up);
+    QTRY_COMPARE(find("subscriptionSelector")->property("currentIndex").toInt(),
+                 1);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("values().model").toString(), "grok-4.7");
+    QVERIFY(!value("values().subscriptionDraft").toBool());
+    QCOMPARE(backend->property("provider").toString(), "opencode-go");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    // Switching to the saved API must be reversible without signing out.
+    step(Qt::Key_Up);
+    click("subscriptionSignIn");
+    QTRY_VERIFY(find("modelApiUrl") && find("modelApiKey") &&
+                find("modelProtocol"));
+    QCOMPARE(value("values().url").toString(), "https://example.invalid/v1");
+    QCOMPARE(value("values().model").toString(), "local");
+    QCOMPARE(value("values().imageInput").toString(), "disabled");
+    QVERIFY(value("hasSavedKey && !values().subscription").toBool());
+    QVERIFY(find("modelApiKey")->property("text").toString().isEmpty());
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    captureSheet(window, engine, appearance, "custom-api-restored");
+    find("modelApiKey")->setProperty("text", "new-api-key");
+    click("testModelConnection");
+    QTRY_COMPARE(value("backend.sent.key").toString(), "new-api-key");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QCOMPARE(value("backend.modelSettings.model").toString(), "local");
+    QVERIFY(value("backend.savedSubscriptions.grok && "
+                  "!!backend.savedSubscriptions['opencode-go']")
+                .toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("values().subscription").toString(), "grok");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    click("subscriptionSignOut");
+    click("subscriptionProceed");
+    QTRY_COMPARE(value("backend.modelSettings.model").toString(), "local");
+  }
+
   void modelLimitFollowsOnlyTheCurrentSelection() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -15142,6 +16209,7 @@ ApplicationWindow {
         "\"https://example.invalid/v1\",\n"
         "model: \"sample\", contextTokens: 128000, outputTokens: 8192, "
         "followModelContext: true, anthropicVersion: \"2026-10-21\"})\n"
+        "property var subscriptionLogin: ({status: \"idle\"})\n"
         "property bool credentialBusy: false\n"
         "property bool testingConnection: false\n"
         "property string credentialStatus: \"\"\n"
@@ -15618,6 +16686,11 @@ ApplicationWindow {
       const auto label =
           QCoreApplication::translate("WorkspaceSettings", "Appearance");
       QCOMPARE(label == "Appearance", code == "en");
+      for (const auto *text : {"API or subscription sign-in", "Custom API"}) {
+        const auto label =
+            QCoreApplication::translate("SubscriptionConnection", text);
+        QCOMPARE(label == text, code == "en");
+      }
       const auto approval =
           QCoreApplication::translate("neverd::harness::HarnessController",
                                       "Unknown object approval state.");
@@ -15685,6 +16758,9 @@ ApplicationWindow {
     appearance.refresh();
     const auto valid = appearance.preferences();
     auto values = valid;
+    values["followUp"] = "unknown";
+    QVERIFY(!appearance.save(values).isEmpty());
+    values = valid;
     values["language"] = "unsupported";
     QVERIFY(!appearance.save(values).isEmpty());
     values["language"] = "de";

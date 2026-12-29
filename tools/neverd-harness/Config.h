@@ -25,6 +25,9 @@ inline constexpr int kPublicToolNameCharacters = 64;
 inline constexpr int kSubagentNameCharacters = 64;
 inline constexpr int kSubagentBriefCharacters = 512;
 inline constexpr int kSubagentListPage = 40;
+// Explicitly shared labels and live cards, never excerpts from a chat.
+inline constexpr int kWorkTopicCharacters = 96;
+inline constexpr qsizetype kWorkCardLimit = 3;
 // Only the latest delivery per expert goes in the chat's compact inbox.
 // The run audit and named transcript retain the full result.
 inline constexpr int kExpertNoteCharacters = 4096;
@@ -38,6 +41,13 @@ inline constexpr int kClientStatusPollMs = 250;
 // Presentation only. Silence is not a timeout or a reason to retry.
 inline constexpr int kQuietRunMs = 15000;
 inline constexpr int kStorageVersion = 1;
+// Normalize screenshots in the GUI before they cross the CLI frame boundary.
+inline constexpr int kImagesPerInput = 8;
+inline constexpr int kImageMaxSide = 4096;
+inline constexpr qint64 kImageInputPixels = 40'000'000;
+inline constexpr qint64 kImageSourceBytes = 32 * 1024 * 1024;
+inline constexpr qint64 kImageStoredBytes = 4 * 1024 * 1024;
+inline constexpr qint64 kImagesPerRequestBytes = 32 * 1024 * 1024;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 // Base64 client file plus restore metadata, optionally sealed and Base64
 // encoded once more for the text-only private storage boundary.
@@ -158,9 +168,12 @@ inline constexpr int kGoalStallRounds = 3;
 inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;
 // Memory maintenance waits for an idle interaction, outside foreground work.
 inline constexpr int kMemoryIdleDelayMs = 15000;
-// Retrieval is a compact index. Complete records are fetched with read_memory.
-inline constexpr int kMemoryRecallCharacters = 6000;
+// UTF-8 byte cap on the initial memory block and on a compact search index.
+// Only read_memory expands individual records with their source attribution.
+inline constexpr int kMemoryRecallBytes = 6000;
 inline constexpr int kMemoryIndexExcerptCharacters = 240;
+// One hit in a topic key/title outweighs a few incidental body matches.
+inline constexpr int kMemoryTitleMatchWeight = 4;
 // Bound the extraction input to one completed exchange, never a full session.
 inline constexpr int kMemorySourceCharacters = 24000;
 // Memory text replaces the configured API key only when it is at least this

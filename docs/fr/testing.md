@@ -503,7 +503,9 @@ Les tests d’annulation couvrent les échéances virtuelles réservées aux tra
 
 ## Organisation des tests
 
-Les [tests de l’inspecteur d’objets](object-inspector.md#qualification) vérifient les coordonnées sur disque, l’exportation des plans et la concordance entre la CLI, l’API C, le processus de travail et Qt.
+Les [tests de l’inspecteur d’objets](object-inspector.md#qualification) vérifient les coordonnées sur disque, l’exportation de copies vérifiées et la concordance entre la CLI, l’API C, le processus de travail et Qt.
+
+`findAndEditInWorkbench` vérifie la recherche d’un champ, sa modification sur place et l’annulation de la saisie. `rightClickEditsThePointedRow` vérifie que la modification porte sur la ligne visée par le clic droit. `objectInspectorRestoresTheCurrentProject` vérifie la restauration de l’inspecteur avant et pendant l’ouverture d’un fichier. `objectInspectorFollowsScriptReplacement` vérifie que la vue s’actualise au changement de script et se vide à sa fermeture.
 
 `add_neverd_unittest` crée un exécutable GoogleTest et attribue à chaque cas
 découvert un label CTest identique au nom de cette cible.
@@ -2302,6 +2304,8 @@ L’analyse du type de retour suit les copies des adresses d’importation et de
 ## Vérification du bureau sous Windows, Linux et macOS
 
 `NeverDGuiBytecode` vérifie le dépôt et les positions. `NeverDWorkerScriptSession` et `NeverDWorkerWebDocument` testent la lecture. Dans `NeverDGuiNativeUi`, `documentChatPreviewsAndRevealsTheSelectedLine` simule le modèle localement et clique sur la référence puis le bouton d’ouverture pour les six formats. `NeverDHarness.Handoff` vérifie le refus après remplacement du fichier.
+
+`NeverDGuiBytecode` vérifie aussi les sauts vers les numéros de ligne affichés et les PC exacts, les intervalles entre instructions et l’historique. Les tests du processus de travail couvrent les pages filtrées, les extraits Unicode et la relecture d’un résultat. Dans `NeverDHarness.Appearance`, `scriptSearchReadsTheExactSavedHit` vérifie la navigation au clavier, le changement d’onglet et le retour au résultat enregistré.
 
 Lancez `gh workflow run gui.yml --ref BRANCH` en indiquant la branche à vérifier. Laissez les
 deux options désactivées pour exécuter toute la suite avec le SDK de test. Les gestes natifs

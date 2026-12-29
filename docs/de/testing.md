@@ -501,7 +501,9 @@ Abbruchtests prüfen virtuelle Fristen ausschließlich für Transfers, Berichtsf
 
 ## Testaufteilung
 
-Die [Tests für den Objektinspektor](object-inspector.md#qualification) prüfen Dateikoordinaten, den Export von Bearbeitungsplänen und die Übereinstimmung von CLI, C-API, Worker und Qt.
+Die [Tests für den Objektinspektor](object-inspector.md#qualification) prüfen Dateikoordinaten, den Export geprüfter Kopien und die Übereinstimmung von CLI, C-API, Worker und Qt.
+
+`findAndEditInWorkbench` prüft die Feldsuche, die Bearbeitung in der Zelle und das Abbrechen der Eingabe. `rightClickEditsThePointedRow` prüft, ob sich die Änderung auf die mit der rechten Maustaste angeklickte Zeile bezieht. `objectInspectorRestoresTheCurrentProject` prüft die Wiederherstellung des Inspektors vor und während des Öffnens einer Datei. `objectInspectorFollowsScriptReplacement` prüft, ob sich die Ansicht beim Skriptwechsel aktualisiert und beim Schließen des Skripts leert.
 
 `add_neverd_unittest` erzeugt ein GoogleTest-Programm und weist jedem
 gefundenen Fall ein CTest-Label mit dem Namen dieses Executable-Targets zu.
@@ -2303,6 +2305,8 @@ Die Rückgabetypanalyse verfolgt kopierte Importadressen und geladene Aufrufziel
 ## Desktop-Tests unter Windows, Linux und macOS
 
 `NeverDGuiBytecode` prüft das Ablegen und die Positionen, `NeverDWorkerScriptSession` und `NeverDWorkerWebDocument` die Leser. `documentChatPreviewsAndRevealsTheSelectedLine` in `NeverDGuiNativeUi` klickt mit einer lokalen Modellattrappe in allen sechs Formaten auf Beleg und Öffnen. `NeverDHarness.Handoff` prüft die Ablehnung nach einem Dateiaustausch.
+
+`NeverDGuiBytecode` prüft auch Sprünge zu angezeigten Zeilen und gültigen PCs, Lücken und den Navigationsverlauf. Die Worker-Tests prüfen gefilterte Seiten, Unicode-Auszüge und das erneute Lesen eines Treffers. `scriptSearchReadsTheExactSavedHit` in `NeverDHarness.Appearance` prüft Tastaturbedienung, Tabwechsel und die Rückkehr zum gespeicherten Treffer.
 
 Ersetzen Sie `BRANCH` in `gh workflow run gui.yml --ref BRANCH` durch den zu prüfenden
 Branch. Wenn beide Optionen deaktiviert sind, läuft die gesamte Desktop-Testsuite mit dem

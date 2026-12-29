@@ -92,6 +92,9 @@ public:
   calleeSignatures(const PipelineAnalysisCache &Cache) {
     return Cache.CalleeSignatures.get();
   }
+  static size_t retentionLimit(const PipelineAnalysisCache &Cache) {
+    return Cache.RetentionLimit;
+  }
 };
 } // namespace neverd
 
@@ -5836,6 +5839,35 @@ TEST_F(SessionCAPITest, DataAccessWidthsWaitForAnImageDataConsumer) {
               nullptr);
     EXPECT_EQ(Emit(Eager.get(), DataELFEntry), Data);
     EXPECT_EQ(Emit(Eager.get(), DataELFEntry + 0x20), Scalar);
+  }
+}
+
+TEST_F(SessionCAPITest, AnalysisCacheLimitSurvivesLoadsAndIsSessionLocal) {
+  const auto Input = write("cache.elf", accessWidthCacheELF());
+  std::unique_ptr<void, decltype(&neverd_session_destroy)> Plain(
+      neverd_session_create(), neverd_session_destroy);
+  const auto Limit = [](neverd_session_t S) {
+    return neverd::PipelineTestPeer::retentionLimit(
+        neverd::sdk::toSession(S)->AnalysisCache);
+  };
+  constexpr size_t Budget = 1u << 20;
+  const auto Default = Limit(Plain.get());
+  EXPECT_EQ(neverd_session_set_analysis_cache_limit(Session, 1), 0);
+  ASSERT_EQ(neverd_session_set_analysis_cache_limit(Session, Budget), 1);
+  ASSERT_EQ(neverd_session_set_analysis_cache_limit(Session, 0), 1);
+  EXPECT_EQ(Limit(Session), Default);
+  ASSERT_EQ(neverd_session_set_analysis_cache_limit(Session, Budget), 1);
+  ASSERT_EQ(neverd_session_load(Plain.get(), Input.c_str()), 1);
+  seedAccessWidthFunctions(Plain.get());
+  const auto Expected = takeString(neverd_decompile(Plain.get(), DataELFEntry));
+  ASSERT_FALSE(Expected.empty());
+  for (int I = 0; I < 2; ++I) {
+    ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+    seedAccessWidthFunctions(Session);
+    EXPECT_EQ(neverd_session_set_analysis_cache_limit(Session, 0), 0);
+    EXPECT_EQ(takeString(neverd_decompile(Session, DataELFEntry)), Expected);
+    EXPECT_EQ(Limit(Session), Budget);
+    EXPECT_EQ(Limit(Plain.get()), Default);
   }
 }
 
@@ -11771,6 +11803,29 @@ TEST_F(SessionCAPITest, CachedAnalysisFailuresRetainTheirDiagnostic) {
       << takeString(neverd_last_error(Session));
   EXPECT_FALSE(takeString(neverd_ir_low(Session, 0)).empty());
   EXPECT_TRUE(takeString(neverd_last_error(Session)).empty());
+}
+
+TEST_F(SessionCAPITest, ASettingThatStaysKeepsTheAnalysis) {
+  const std::string Path = write("store.evm", "6001600055");
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "london"), 1);
+  neverd_evm_set_strict(Session, 1);
+  ASSERT_EQ(neverd_session_analyze(Session), 1)
+      << takeString(neverd_last_error(Session));
+  const auto &State = *neverd::sdk::toSession(Session);
+  ASSERT_TRUE(State.PipeRan);
+
+  // As the command line does, which states every setting.
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "london"), 1);
+  neverd_evm_set_strict(Session, 1);
+  EXPECT_TRUE(State.PipeRan);
+
+  neverd_evm_set_strict(Session, 0);
+  EXPECT_FALSE(State.PipeRan);
+  ASSERT_EQ(neverd_session_analyze(Session), 1)
+      << takeString(neverd_last_error(Session));
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "shanghai"), 1);
+  EXPECT_FALSE(State.PipeRan);
 }
 
 TEST_F(SessionCAPITest, FailedFirstLoadLeavesSessionUnloadedAndRetryable) {

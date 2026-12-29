@@ -744,7 +744,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   }
   BoundaryCursor.clear();
   VerifyFieldSuffix = false;
-  QJsonArray input{ProviderCodec::message("user", Prompt)};
+  QJsonArray input{currentUserMessage()};
   // A one-word answer at a length stop is indistinguishable from an
   // echo if we include it as an anchor. Re-ask the original question
   // without showing the draft, within the same tool-free follow-up.

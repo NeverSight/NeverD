@@ -146,9 +146,9 @@ Esc      戻る</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    会話では送信またはキューに追加、一覧では選択
+      <translation>Enter    送信（タスク実行中：%1）、一覧では選択
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      戻る</translation>
       <translation>Ctrl-P コマンド</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 送信/待機</translation>
+      <source>Send</source>
+      <translation>送信</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      終了
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   メッセージを送信またはキューに追加</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 送信/待機</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +824,22 @@ F10      終了
     <message>
       <source>Set start</source>
       <translation>始点を設定</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>複数のファイルを追加…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>ファイルの絶対パスを 1 行に 1 つ入力</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>画像を貼り付け</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>クリップボードの画像を取得できません。F3 でファイルを選択してください。</translation>
     </message>
   </context>
   <context>

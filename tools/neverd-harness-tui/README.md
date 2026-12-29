@@ -30,6 +30,15 @@ If the API URL or model needs attention, press **F9** on the welcome screen
 or in a conversation. You can still read saved messages and evidence before
 configuring a provider.
 
+For [subscription sign-in](../neverd-harness/README.md#subscription-sign-in),
+press **F6** in the provider form and choose **Sign in with Grok** or
+**Sign in with OpenCode Go**. Confirm the code on the provider's page.
+For Go, choose a subscribed workspace and check **Use balance**: enabling
+it can charge overages to your balance. Press **F5** to save. The provider
+form now edits only the model ID. Use **F6 → Switch** and **F5** for another
+saved subscription. **F6 → Sign out…** restores the previous API settings.
+For API providers:
+
 1. Type or paste an API URL over the selected suggestion, or press Tab to
    accept it. Use Up/Down to move between fields, Left/Right on the protocol
    to switch it, and Ctrl-U to clear a field.
@@ -64,7 +73,46 @@ Existing installations use their saved model and tool access settings.
    composing there, Esc returns to the main chat. Each has its own draft,
    queue, attachments and model overrides.
 
+## Review an image before sending
+
+1. Open `/image` or choose **Add images** in the **@** menu. With an existing
+   draft, press **Ctrl-P** first. For a single file you can use
+   `/image /absolute/path/to/screenshot.png` directly.
+2. Use **F3** to browse, or enter one absolute local path per line and press
+   **F5** to preview. Quoted paths, local `file:` URLs and spaces escaped by
+   macOS or Linux terminals work too. In an empty image field, **F6** reads
+   a screenshot from the clipboard of the machine running the TUI. This
+   requires a graphical session.
+3. Use **N** and **P** to switch images, **+** and **−** to zoom, the arrows
+   to pan and **0** to fit. With `--mouse` you can scroll to zoom and drag
+   the enlarged image. **Esc** returns to the path list, even while an
+   image is loading. **Y** adds the reviewed batch to the draft.
+4. Check `/attachments` to preview a draft image or remove it with **D**.
+   Back in the conversation, **F5** submits the draft, even with no text.
+   To use a previous image in a follow-up, open `/messages`, select the
+   original question, choose **View image** and press **A**.
+
+The viewer draws into ordinary terminal cells and uses a brightness ramp
+with `NO_COLOR`. The runtime saves a normalized PNG in the project. Original
+paths and camera metadata stay out of the model request. Each message can
+include up to eight still images, subject to the desktop decoder's format
+and size limits. A model that lacks image support leaves the draft intact.
+Check **Advanced run settings → Image input** in `/advanced` or remove
+the images. Older runtimes without image storage omit the attachment action.
+
 ## Keyboard shortcuts
+
+While a task runs, **F5** queues the next request without changing the
+current task. **F6** adds a correction now. The shortcut bar marks the
+Enter action when the terminal supports it. To change the default, open
+**/settings → General → Enter while a task is running**, choose an action
+and press **F5** to save. The GUI and TUI use the same preference in the
+same Harness home. F5 and F6 in chat work independently of that choice.
+
+To use an already queued message as a correction, open **/queue** (or
+**F3**, then **Enter**), select the message and press **F6**. This sends
+the selected message and its saved context, not the draft in the editor.
+Other messages keep their order. Stopping a task pauses the queue.
 
 | Key | Action |
 | --- | --- |
@@ -75,7 +123,7 @@ Existing installations use their saved model and tool access settings.
 | Ctrl-S | Stash or swap a chat draft. In the file editor, save to disk. |
 | Up / Down | Move between visible rows of a draft or multiline field. Up with an empty draft opens earlier questions. |
 | F2 | Find a conversation, switch projects or objects, or configure a provider. You can filter the list while a send is pending. Press Enter to switch once Harness acknowledges the input. |
-| Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
+| Enter | With confirmed bracketed paste, send when idle or use the selected follow-up action (queue by default) during a task. On other terminals, insert a newline. In a picker, select the highlighted row. |
 | Ctrl-F | Search the current conversation, including long replies. Choose an occurrence and press Enter. Ctrl-G and Alt-G move between matches. F4 opens that turn’s evidence. Esc returns to the latest message. |
 | Ctrl-L | Choose the interface language for this session. |
 | Ctrl-N | Insert a newline in the draft. |
@@ -127,7 +175,7 @@ project path and the time of the last message in your local time zone.
 | Replies | `/find`, `/messages`, `/links`, `/outline`, `/copy`, `/edit` | Revisit a passage, open a file location, copy an answer or code block and inspect timing and recovery options. `/copy 2` selects the second most recent completed reply. |
 | Alternatives | `/branch`, `/fork`, `/rewind`, `/transfer` | Continue from a message, rewind to a question or review what will be quoted in a new chat. |
 | In progress | `/stash`, `/queue`, `/progress`, `/stop`, `/execution` | Swap drafts, edit queued questions, inspect active tools and review a turn’s execution. |
-| Context | `/context`, `/attachments`, `/detach`, `/preview`, `/compact`, `/usage` | Add an excerpt, check what the next request will include, manage summaries and set usage alerts. Type **@** at the start of a word at the end of the draft to add context. |
+| Context | `/context`, `/image`, `/attachments`, `/detach`, `/preview`, `/compact`, `/usage` | Add an excerpt or image, check what the next request will include, manage summaries and set usage alerts. Type **@** at the start of a word at the end of the draft to add context. |
 | Objects | `/objects`, `/inspect`, `/evidence`, `/approvals`, `/review` | Select an object, inspect a function, revisit saved evidence, answer approval requests and review proposed changes. |
 | Project | `/project`, `/files`, `/open`, `/create`, `/tabs`, `/git` | Manage the project, preview and edit local files, and review changes in Git. |
 | Research | `/research`, `/goal`, `/memory`, `/experts`, `/batch` | Review the research log, manage a persistent goal, edit scoped notes, configure experts and preview batch work. |
@@ -162,6 +210,11 @@ Markdown markers stay visible in a quieter color so that selection, copying
 and quoting all use the same source text.
 
 ### Select part of a reply, file or evidence record
+
+On an evidence page, **Ctrl-Y** with no selection previews a copy of the
+current page. Formatted source omits the record header. Use **R** first
+to copy the raw page. Confirm with **Y**, or press **Esc** to return
+without writing to the clipboard.
 
 Open **Details** on a message or code block, preview a file, or read a saved
 record with **F4**. For a formatted cross-reference table, press **R** first
@@ -202,6 +255,13 @@ Review it before sending.
 
 ## Browse a local path
 
+To add a group of analysis objects, open `/objects` and choose **Add multiple
+files…**. Paste one absolute local path or `file:///` URL per line. Quotes
+around a path are optional. Press **F5** to review the project and files,
+then **Y** to add them. **Esc** returns to the list you entered. A directory,
+an unreadable file or a remote path blocks the whole selection before import.
+Adding files preserves the draft and does not start analysis or send a turn.
+
 Choose **Copy · Project folder** in `/project` to review and copy the full
 directory. File locations use paths relative to this directory. In the
 editor, **Ctrl-O → Copy file location** includes both line and column.
@@ -236,7 +296,8 @@ The preview keeps line numbers visible as you scroll. Press **Alt-Z** to
 turn wrapping off and use Left and Right to pan across long lines. **Ctrl-F**
 brings a match into view. **Ctrl-Y** offers to copy the file location. With
 text selected, it offers to copy the text instead. Quoting part of a file
-includes the relative path and line range in the attachment title.
+includes the relative path and line range in the attachment title. To copy
+the file preview, press **Enter** and choose **Copy original text**.
 
 In a trusted Git project, the two marks beside a changed file show staged and
 working-tree status. **F6** opens file actions, including either diff when available.
@@ -345,6 +406,35 @@ records whose metadata matches the object address and revision. Press **R**
 to check the original text, including the metadata line. An unexpected header,
 partial page or mismatch leaves the source text visible in its original form.
 
+For Lua, Java, Python, Web, Wasm and .NET documents, choose the file in
+`/inspect`. Document menus need a CLI and worker with document support.
+If an older CLI asks for an address, update the CLI and worker together.
+Java and Python also offer **Components**. Press **Enter** in a list to
+filter by name or ID. Press **Enter** again to open the member or function
+by its saved ID. You can also set **Component ID** or **Function ID**
+directly. Clearing a field restores the worker default.
+
+Choose **Find** in that menu or press **F** while reading a document.
+Choose the scope, type a literal search of up to 256 characters and press
+**Enter**. Searches ignore case and preserve spaces. Press **Ctrl-U** to
+clear a previous query. You can search member names, function names,
+source text and VM instructions where available. For
+archives, select the member before searching its contents. **Ctrl-F**
+still searches just the open page.
+
+Use **N** to see more matches. Press **Enter** to pick a result by its
+line label, text or function ID. A source line and a VM row both count
+from one. A VM row can differ from the instruction address. **P** returns
+to the saved results and remembers the chosen row. Searching a document
+does not submit a prompt or change the draft.
+
+**Source** shows the text or recovered body. On a VM document, use **Enter**
+to switch between source and **Instructions**. **N** finishes the current
+saved record before requesting the next set of lines. **P** returns to the
+previous saved page or list without repeating the read. Press **A** to attach
+the page to your draft. A partial or mismatched record stays readable as raw
+text. Only a verified document location offers a workbench jump.
+
 The **Cross references** view shows the direction, count, addresses and
 locations of a complete table. Use **N** and **P** to jump by groups of 24
 or scroll one row at a time. **Ctrl-F** searches across all groups. Resizing the terminal keeps
@@ -368,8 +458,10 @@ Harness-enabled repository builds and desktop builds include the target.
 All three build paths compile the [NeverSight FTXUI fork](https://github.com/NeverSight/FTXUI)
 directly from `third_party/FTXUI`. Initialize the recorded revision from the
 NeverD repository root before configuring. The standalone terminal needs Qt
-6.12 Core, Concurrent and LinguistTools, CMake 3.24 or later and a C++20
-compiler. Make the matching Harness CLI and its runtime helpers available
+6.12 Core, Gui, Concurrent and LinguistTools, CMake 3.24 or later and a C++20
+compiler. Include Qt's image format plugins for formats such as JPEG and
+WebP. Browsing local files and previewing images work without a display
+server. Make the matching Harness CLI and its runtime helpers available
 from the installation or on `PATH`.
 
 ```sh
@@ -400,7 +492,9 @@ keeps the draft without sending it.
 
 Use a CLI built from the same revision for the complete suite. The side chat
 test checks that a quoted answer reaches the main composer before another
-keystroke can save the old draft. The file tests cover concurrent edits,
+keystroke can save the old draft. The image test reopens a draft after the
+source files are removed, checks the normalized PNG in a follow-up and
+sends an image without text in a separate side chat. The file tests cover concurrent edits,
 Unicode, line ranges and a 60,000-line document. The syntax fixture checks
 language selection, a multiline comment spanning hundreds of lines and an
 unchanged save after undo. The tool fixture registers a temporary profile,
@@ -430,6 +524,16 @@ Builds with FriBidi additionally check Arabic display and search.
 Windows ConPTY and the macOS and Linux PTYs share the history, transcript
 search, evidence paging, queue and model catalog tests. The backend suspension
 and raw input mode tests use POSIX signals and termios on macOS and Linux.
+The POSIX inspection test also delivers the CLI reply and the evidence
+notification together, which can happen when a local read finishes quickly.
+
+The full project build with `NEVERD_WORKER_REAL_ENGINE_TESTS=ON` adds
+`NeverDHarness.TerminalScriptDocuments`. It reads a JavaScript file across
+pages, opens a .NET method by its recorded ID, switches views and reopens
+the attached source. It checks name, source and instruction searches,
+including a later results page, a resized pane and a return to the picked
+row. Neither input is executed. A mismatched saved header or search result
+must leave the stored text readable with navigation disabled.
 
 The session test restores a temporary project in each terminal. It checks that
 the first question includes the old conversation and **F4** displays the real

@@ -116,20 +116,21 @@ ChatTranscript::Query ChatFind::query() const {
           Exact->isChecked() ? Qt::CaseSensitive : Qt::CaseInsensitive};
 }
 
-void ChatFind::display(qsizetype current, qsizetype count) {
+void ChatFind::display(QLineEdit *field, QLabel *label, qsizetype current,
+                       qsizetype count) {
   const auto numbers =
       QString::number(current) + " / " + QString::number(count);
   const auto feedback =
-      Field->text().isEmpty() ? QString{}
+      field->text().isEmpty() ? QString{}
       : count                 ? numbers
               : QCoreApplication::translate("WorkspaceSettings", "No matches");
   // The query has priority over a long translation in narrow panels.
-  Count->setText(!count && Count->fontMetrics().horizontalAdvance(feedback) >
-                               width() / 3
+  label->setText(!count && label->fontMetrics().horizontalAdvance(feedback) >
+                               field->parentWidget()->width() / 3
                      ? numbers
                      : feedback);
-  Count->setVisible(!feedback.isEmpty());
-  Field->setAccessibleDescription(feedback);
-  Field->setToolTip(feedback);
+  label->setVisible(!feedback.isEmpty());
+  field->setAccessibleDescription(feedback);
+  field->setToolTip(feedback);
 }
 } // namespace neverd::gui::pluginui

@@ -168,6 +168,84 @@ class MimallocConfigureTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertEqual(observed.read_text(encoding="utf-8"), expected)
 
+    def test_file_engine_and_siblings_share_the_worker_dependency(self):
+        # Use the real executable definitions, but no SDK, Qt or network. The
+        # worker initializes the process policy in a child directory first.
+        with tempfile.TemporaryDirectory(prefix="neverd-process-policy-") as tmp:
+            source = pathlib.Path(tmp)
+            fork = source / "allocator"
+            fork.mkdir()
+            fork.joinpath("CMakeLists.txt").write_text(
+                """if(WIN32)
+  add_library(mimalloc SHARED IMPORTED GLOBAL)
+  set_target_properties(mimalloc PROPERTIES
+    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/mimalloc.dll"
+    IMPORTED_IMPLIB "${CMAKE_CURRENT_SOURCE_DIR}/mimalloc.lib")
+  file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/bin/mimalloc-redirect.dll" "")
+else()
+  add_library(mimalloc-obj INTERFACE)
+endif()
+""", encoding="utf-8"
+            )
+            source.joinpath("CMakeLists.txt").write_text(
+                """cmake_minimum_required(VERSION 3.24)
+project(ProcessPolicy LANGUAGES C CXX)
+# Keep native thread detection and the host's real link model. Only the
+# macOS fork-source check needs a full checkout, not this target fixture.
+set(APPLE OFF)
+if(WIN32)
+  set(allocator mimalloc)
+else()
+  set(allocator mimalloc-obj)
+endif()
+foreach(dep neverd_shared neverd_tool_web neverd_tool_json neverd_binary_queries
+            neverd_source_reading neverd_plugin_protocol neverd_tools)
+  add_library(${dep} INTERFACE)
+endforeach()
+function(neverd_stage_json_notice target)
+endfunction()
+add_subdirectory("${root}/tools/neverd-mcp" mcp)
+add_subdirectory("${root}/tools/neverd-web-mcp" web)
+add_subdirectory("${root}/tools/neverd-plugin-host" plugin)
+foreach(exe neverd-worker neverd-mcp neverd-web-mcp neverd-plugin-host)
+  get_target_property(links ${exe} LINK_LIBRARIES)
+  list(FILTER links INCLUDE REGEX "^${allocator}$")
+  list(LENGTH links count)
+  if(NOT expected OR (exe STREQUAL "neverd-worker" AND NOT NEVERD_WORKER_MIMALLOC))
+    set(want 0)
+  else()
+    set(want 1)
+  endif()
+  if(NOT count EQUAL want)
+    message(FATAL_ERROR "${exe}: expected ${want} allocator objects, got ${count}")
+  endif()
+  get_target_property(defs ${exe} COMPILE_DEFINITIONS)
+  if(want AND NOT "NEVERD_HAS_MIMALLOC=1" IN_LIST defs)
+    message(FATAL_ERROR "${exe}: linked without the host allocator definition")
+  elseif(NOT want AND "NEVERD_HAS_MIMALLOC=1" IN_LIST defs)
+    message(FATAL_ERROR "${exe}: system allocator must not call mimalloc")
+  endif()
+endforeach()
+""", encoding="utf-8")
+            command = ["cmake", "-S", tmp, "-B", str(source / "build"),
+                       f"-Droot={ROOT.as_posix()}",
+                       f"-DFETCHCONTENT_SOURCE_DIR_NEVERD_MIMALLOC={fork}"]
+            # Reconfigure the same tree; neither the effective decision nor
+            # a sanitizer suppression may survive a change of inputs.
+            for enabled, worker, sanitizer, expected in (
+                ("ON", "ON", "", "ON"), ("ON", "OFF", "", "ON"),
+                ("OFF", "ON", "", "OFF"), ("ON", "ON", "Address", "OFF"),
+                ("ON", "ON", "", "ON"),
+            ):
+                with self.subTest(enabled=enabled, worker=worker, sanitizer=sanitizer):
+                    result = subprocess.run(
+                        [*command, f"-DNEVERD_ENABLE_MIMALLOC={enabled}",
+                         f"-DNEVERD_WORKER_MIMALLOC={worker}",
+                         f"-DLLVM_USE_SANITIZER={sanitizer}", f"-Dexpected={expected}"],
+                        capture_output=True, text=True, timeout=60,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_worker_reuses_process_policy_and_preserves_legacy_opt_out(self):
         # A pre-existing process allocator must prevent the worker wrapper
         # from fetching another version or rejecting non-Linux platforms.

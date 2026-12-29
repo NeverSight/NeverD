@@ -514,8 +514,8 @@
         <translation>메시지에서 새 채팅 시작…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>%1 키를 눌러 이 함수에 대해 질문하세요. 버튼이나 제목 표시줄을 끌어 이동할 수 있습니다. 더 보기(⋯)에서 채팅을 별도 창으로 열거나 위치를 초기화하세요.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>%1 키를 눌러 이 코드에 대해 질문하세요. 버튼이나 제목 표시줄을 끌어 이동할 수 있습니다. 더 보기(⋯)에서 채팅을 별도 창으로 열거나 위치를 초기화하세요.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -909,6 +909,10 @@
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Enter while a task is running</source>
+        <translation>작업 실행 중 Enter 키 동작</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>취소</translation>
     </message>
@@ -1201,6 +1205,106 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>이 근거에 저장된 텍스트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>구성 요소</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>미리 보기 복사</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>선택 영역 복사</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>함수</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>명령어 검색 결과</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>소스 검색 결과</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 명령어 %1행</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>검색 닫기</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>미리 보기에서 찾기</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>이미지 추가…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>이미지 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>메시지당 이미지를 최대 %1개까지 첨부할 수 있습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>다시 첨부</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>맞춤</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>이미지 제거</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>사용 불가</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>이미지 보기</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>로컬 PNG, JPEG, WebP, GIF 또는 BMP 이미지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>스크린샷</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>이미지를 읽을 수 없거나 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>이미지를 인코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>지원되지 않거나 움직이거나 너무 큰 이미지: %1</translation>
     </message>
 </context>
 </TS>

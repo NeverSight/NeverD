@@ -501,7 +501,9 @@ I test di annullamento coprono scadenze virtuali riservate ai trasferimenti e ca
 
 ## Organizzazione dei test
 
-I [test dell’ispettore oggetti](object-inspector.md#qualification) verificano le coordinate su disco, l’esportazione dei piani e la corrispondenza fra CLI, API C, processo di lavoro e Qt.
+I [test dell’ispettore oggetti](object-inspector.md#qualification) verificano le coordinate su disco, l’esportazione di copie verificate e la corrispondenza fra CLI, API C, processo di lavoro e Qt.
+
+`findAndEditInWorkbench` verifica la ricerca dei campi, la modifica nella tabella e l’annullamento. `rightClickEditsThePointedRow` verifica che venga modificata la riga su cui si è fatto clic con il pulsante destro. `objectInspectorRestoresTheCurrentProject` verifica il ripristino dell’ispettore prima e durante l’apertura di un file. `objectInspectorFollowsScriptReplacement` verifica che la vista si aggiorni quando si cambia script e si svuoti alla chiusura dello script.
 
 `add_neverd_unittest` crea un eseguibile GoogleTest e assegna a ogni caso
 scoperto una label CTest uguale al nome del target eseguibile.
@@ -2283,6 +2285,8 @@ L’analisi del tipo restituito segue le copie degli indirizzi di importazione e
 ## Verifica del desktop su Windows, Linux e macOS
 
 `NeverDGuiBytecode` verifica il trascinamento e le posizioni, `NeverDWorkerScriptSession` e `NeverDWorkerWebDocument` i lettori. In `NeverDGuiNativeUi`, `documentChatPreviewsAndRevealsTheSelectedLine` usa un modello simulato in locale per fare clic sulle citazioni e sul pulsante di apertura per i sei formati. `NeverDHarness.Handoff` controlla il rifiuto dopo la sostituzione del file.
+
+`NeverDGuiBytecode` controlla anche i salti alle righe visualizzate e ai PC esatti, gli intervalli fra istruzioni e la cronologia. I test del processo di lavoro coprono le pagine filtrate, gli estratti Unicode e la rilettura di un risultato. In `NeverDHarness.Appearance`, `scriptSearchReadsTheExactSavedHit` verifica la navigazione da tastiera, il cambio di scheda e il ritorno al risultato salvato.
 
 Eseguire `gh workflow run gui.yml --ref BRANCH` indicando il ramo da verificare. Lasciare
 entrambe le opzioni disattivate per eseguire tutti i test desktop con l’SDK di prova. I gesti

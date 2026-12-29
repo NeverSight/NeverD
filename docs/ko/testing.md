@@ -482,7 +482,9 @@ V9 schema 테스트는 여덟 부 기능 이름의 왕복과 공유 최종 상�
 
 ## 테스트 배치
 
-[오브젝트 검사기 테스트](object-inspector.md#qualification)는 디스크 좌표, 계획 내보내기, CLI·C API·워커·Qt의 결과 일치를 검증합니다.
+[오브젝트 검사기 테스트](object-inspector.md#qualification)는 디스크 좌표, 검증된 사본 내보내기, CLI·C API·워커·Qt의 결과 일치를 검증합니다.
+
+`findAndEditInWorkbench`는 필드 찾기, 인라인 편집, 입력 취소를 확인하고, `rightClickEditsThePointedRow`는 마우스 오른쪽 버튼으로 클릭한 행이 편집되는지 확인합니다. `objectInspectorRestoresTheCurrentProject`는 파일을 열기 전이나 여는 도중에 레이아웃을 복원해도 현재 프로젝트가 표시되는지 확인합니다. `objectInspectorFollowsScriptReplacement`는 스크립트를 전환하면 표시 내용이 갱신되고 닫으면 지워지는지 확인합니다.
 
 `add_neverd_unittest`는 GoogleTest 실행 파일 하나를 만들고 발견한 각 사례에 실행
 target 이름과 같은 CTest label을 지정합니다.
@@ -2177,6 +2179,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 ## Windows, Linux, macOS 데스크톱 검증
 
 `NeverDGuiBytecode`는 드롭과 명령어 위치를, `NeverDWorkerScriptSession`과 `NeverDWorkerWebDocument`는 읽기를 검사합니다. `NeverDGuiNativeUi`의 `documentChatPreviewsAndRevealsTheSelectedLine`은 로컬 모의 응답으로 여섯 형식의 근거와 이동 버튼을 클릭합니다. `NeverDHarness.Handoff`는 파일 교체 후 이동 거부를 확인합니다.
+
+`NeverDGuiBytecode`는 표시된 줄과 정확한 PC로의 이동, 명령어 사이의 빈 위치 거부, 탐색 기록도 확인합니다. 작업자 테스트는 필터링된 페이지, 유니코드 발췌문과 검색된 줄의 재확인을 다룹니다. `NeverDHarness.Appearance`의 `scriptSearchReadsTheExactSavedHit`는 키보드 탐색, 탭 전환, 저장된 결과로 돌아가기를 확인합니다.
 
 검토할 브랜치로 `BRANCH`를 바꾸고 `gh workflow run gui.yml --ref BRANCH`를 실행합니다. 두 옵션을 모두 끄면 테스트용 SDK로 전체 데스크톱 테스트를 실행합니다. 백그라운드 테스트가 띄운 시스템 대화 상자가 부동 창의 클릭을 가로채지 않도록 오프스크린 CTest 전에 네이티브 마우스 동작을 검증합니다. CTest 결과와 네이티브 도킹 로그를 모두 확인하세요. 창을 최대화해도 스크롤 막대의 트랙은 클릭에 반응하므로 크기를 조절하려면 같은 가장자리의 노출된 부분을 드래그합니다. `handoff_only`만 켜면 Windows, Linux, macOS에서 실제 엔진으로 인계 과정을 검증합니다.
 

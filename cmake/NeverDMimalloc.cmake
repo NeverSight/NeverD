@@ -25,6 +25,9 @@ function(neverd_link_mimalloc target)
   if(NOT _type STREQUAL "EXECUTABLE")
     message(FATAL_ERROR "mimalloc must only be linked into NeverD executables")
   endif()
+  # Let a host collect its own unused pages only when it actually owns the
+  # override. The worker's legacy opt-out is independent of other hosts.
+  target_compile_definitions(${target} PRIVATE NEVERD_HAS_MIMALLOC=1)
   if(WIN32)
     get_target_property(_runtime ${target} MSVC_RUNTIME_LIBRARY)
     if(_runtime)
@@ -43,18 +46,17 @@ function(neverd_link_mimalloc target)
     else()
       target_link_options(${target} PRIVATE /INCLUDE:mi_version)
     endif()
+    set(_runtime_files "$<TARGET_FILE:mimalloc>"
+      "$<TARGET_PROPERTY:mimalloc,NEVERD_REDIRECT_DLL>")
     add_custom_command(TARGET ${target} POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:mimalloc>"
-        "$<TARGET_PROPERTY:mimalloc,NEVERD_REDIRECT_DLL>"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_runtime_files}
         "$<TARGET_FILE_DIR:${target}>"
       VERBATIM)
     get_property(_installed GLOBAL PROPERTY NEVERD_MIMALLOC_RUNTIME_INSTALL)
     if(NOT _installed)
       # Register only when an owned executable uses the allocator. SDK-only
       # builds must not try to install an unbuilt, excluded mimalloc target.
-      install(FILES "$<TARGET_FILE:mimalloc>"
-        "$<TARGET_PROPERTY:mimalloc,NEVERD_REDIRECT_DLL>" DESTINATION bin)
+      install(FILES ${_runtime_files} DESTINATION bin)
       set_property(GLOBAL PROPERTY NEVERD_MIMALLOC_RUNTIME_INSTALL ON)
     endif()
   else()
@@ -63,6 +65,22 @@ function(neverd_link_mimalloc target)
     target_link_libraries(${target} PRIVATE mimalloc-obj)
   endif()
   get_property(_notices GLOBAL PROPERTY NEVERD_FORK_NOTICES_neverd_mimalloc)
+  # A component-only install skips the default install rules. Register the
+  # runtime once with the hosts, even when no GUI packaging module is loaded.
+  cmake_parse_arguments(ARG "" "COMPONENT" "" ${ARGN})
+  if(ARG_COMPONENT)
+    set(_key "NEVERD_MIMALLOC_INSTALL_${ARG_COMPONENT}")
+    get_property(_registered GLOBAL PROPERTY "${_key}")
+    if(NOT _registered)
+      install(DIRECTORY "${_notices}/" DESTINATION share/neverd/licenses/mimalloc
+        COMPONENT ${ARG_COMPONENT} EXCLUDE_FROM_ALL)
+      if(WIN32)
+        install(FILES ${_runtime_files} DESTINATION bin
+          COMPONENT ${ARG_COMPONENT} EXCLUDE_FROM_ALL)
+      endif()
+      set_property(GLOBAL PROPERTY "${_key}" ON)
+    endif()
+  endif()
   # Executables in the shared runtime directory take the notices from one
   # target: a copy after each link raced with the others' copies into the
   # same directory when they linked in parallel ("Error copying directory").
@@ -103,7 +121,10 @@ endif()
 option(NEVERD_ENABLE_MIMALLOC
   "Use mimalloc in NeverD executables (Linux, macOS and Windows MSVC ABI)"
   ${_neverd_mimalloc_default})
-set(NEVERD_MIMALLOC_ENABLED OFF)
+# include_guard(GLOBAL) lets a nested worker initialize this module first.
+# The helper is visible to its parent and siblings, so its effective decision
+# must be too. Recompute it before every early return on each configure.
+set(NEVERD_MIMALLOC_ENABLED OFF CACHE INTERNAL "Effective process allocator override")
 if(NOT NEVERD_ENABLE_MIMALLOC)
   message(STATUS "NeverD allocator: system")
   return()
@@ -192,12 +213,17 @@ function(neverd_fetch_mimalloc)
   # it reserves it; where transparent huge pages back the chunk, the
   # kernel's madvise defrag compacts and zeroes whole 2 MiB pages a run
   # never touches: several times the system CPU and about twice the peak
-  # RSS of a threaded run (docs/testing.md). Committing on demand takes none
-  # of that and leaves the THP policy, which acts on the whole process and
-  # the processes it starts, as it is; MIMALLOC_ARENA_EAGER_COMMIT still
-  # overrides it.
+  # RSS of a threaded run (docs/testing.md). Setting 3 commits the chunk
+  # whole and asks for no huge pages: it takes none of that, saves the calls
+  # that committing on demand makes, and leaves the THP policy, which acts on
+  # the whole process and the processes it starts, as it is;
+  # MIMALLOC_ARENA_EAGER_COMMIT still overrides it. The first arena is
+  # 256 MiB (in KiB below) rather than 1 GiB: making it writes to bookkeeping
+  # in proportion to its size, which the smallest runs notice, and later
+  # arenas grow by themselves.
   if(CMAKE_SYSTEM_NAME MATCHES "Linux")
-    list(APPEND MI_EXTRA_CPPDEFS "MI_DEFAULT_ARENA_EAGER_COMMIT=0")
+    list(APPEND MI_EXTRA_CPPDEFS "MI_DEFAULT_ARENA_EAGER_COMMIT=3"
+      "MI_DEFAULT_ARENA_RESERVE=262144")
   endif()
   # EXCLUDE_FROM_ALL also excludes upstream install rules, without replacing
   # CMake's install() command or breaking the parent installation.
@@ -227,7 +253,7 @@ function(neverd_fetch_mimalloc)
 endfunction()
 
 neverd_fetch_mimalloc()
-set(NEVERD_MIMALLOC_ENABLED ON)
+set(NEVERD_MIMALLOC_ENABLED ON CACHE INTERNAL "Effective process allocator override")
 message(STATUS "NeverD allocator: mimalloc from NeverSight default branch (executables only)")
 get_property(_neverd_mimalloc_notices GLOBAL PROPERTY NEVERD_FORK_NOTICES_neverd_mimalloc)
 install(DIRECTORY "${_neverd_mimalloc_notices}/"

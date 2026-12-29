@@ -18,6 +18,7 @@
 #include "../../tools/neverd-gui/Config.h"
 #include "ChatEvidence.h"
 #include "ChatFind.h"
+#include "ChatImages.h"
 #include "ChatModelField.h"
 #include "ChatPicker.h"
 #include "ChatPrompts.h"
@@ -41,6 +42,7 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QDialog>
+#include <QDropEvent>
 #include <QEnterEvent>
 #include <QEvent>
 #include <QFile>
@@ -61,6 +63,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QMoveEvent>
 #include <QPainter>
@@ -85,6 +88,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTranslator>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QVariantAnimation>
@@ -144,6 +148,7 @@ constexpr auto LauncherDockedKey =
 constexpr auto ChatPlaceKey = "guiPlugins/neverd.harness-ui/chatPlace";
 constexpr auto ChatSizeKey = "guiPlugins/neverd.harness-ui/chatSize";
 constexpr auto ChatWindowKey = "guiPlugins/neverd.harness-ui/chatWindow";
+constexpr auto FollowUpKey = "guiPlugins/neverd.harness-ui/followUp";
 constexpr auto TeachingKey = "guiPlugins/neverd.harness-ui/teachingShown";
 constexpr auto OpenShortcut = "Ctrl+Alt+I";
 
@@ -360,11 +365,11 @@ QWidget#NeverDHarnessFollowUps QToolButton {
   padding: 4px 5px; border-radius: 7px; min-height: 17px; min-width: 17px;
   border: 1px solid %9; background: transparent; color: %4;
 }
-QWidget#NeverDHarnessFollowUps QToolButton#NeverDHarnessEnqueue {
+QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"] {
   background: %5; color: %13;
 }
 QWidget#NeverDHarnessFollowUps QToolButton:hover,
-QWidget#NeverDHarnessFollowUps QToolButton#NeverDHarnessEnqueue:hover {
+QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"]:hover {
   background: %14; color: %17;
 }
 QWidget#NeverDHarnessFollowUps QToolButton:focus { border-color: %15; }
@@ -679,6 +684,7 @@ public:
     Settings,
     Effort,
     Transfer,
+    Image,
     More,
     Add,
     Chats,
@@ -876,6 +882,12 @@ protected:
     case Glyph::Close:
       painter.drawLine(QPointF(-4, -4), QPointF(4, 4));
       painter.drawLine(QPointF(4, -4), QPointF(-4, 4));
+      break;
+    case Glyph::Image:
+      painter.drawRoundedRect(QRectF(-6, -5, 12, 10), 1.5, 1.5);
+      painter.drawEllipse(QPointF(-2.5, -1.8), 0.9, 0.9);
+      painter.drawPolyline(
+          QPolygonF{{-5.5, 3.5}, {-2, 0.5}, {0, 2}, {3, -1}, {5.5, 2}});
       break;
     case Glyph::Transfer:
       if (layoutDirection() == Qt::RightToLeft)
@@ -1125,7 +1137,22 @@ public:
     fit();
   }
 
+  std::function<void(const QMimeData *)> InsertImages;
+  bool ImagesEnabled = false;
+
 protected:
+  bool canInsertFromMimeData(const QMimeData *mime) const override {
+    if (ChatImages::accepts(mime))
+      return ImagesEnabled;
+    return ComposerField::canInsertFromMimeData(mime);
+  }
+  void insertFromMimeData(const QMimeData *mime) override {
+    if (!ChatImages::accepts(mime))
+      return ComposerField::insertFromMimeData(mime);
+    if (ImagesEnabled)
+      InsertImages(mime);
+  }
+
   void resizeEvent(QResizeEvent *event) override {
     QPlainTextEdit::resizeEvent(event);
     if (event->size().width() != event->oldSize().width())
@@ -1947,6 +1974,20 @@ private:
         [this](ChatTranscript::Tool action, const QString &id,
                const QString &text) { messageCommand(action, id, text); },
         Body);
+    History->ReadPicture = [this](const QString &key, ReceiveImage receive) {
+      if (Ready && ImageInputs && invoke("readImage", {key}))
+        ImageReaders.insert(RequestId, std::move(receive));
+      else
+        receive({});
+    };
+    History->AttachPicture = [this](const ChatImage &image) {
+      if (!Prompt->ImagesEnabled)
+        return;
+      QString error;
+      if (!Images->add(image, error))
+        setStatus(error);
+      Prompt->setFocus();
+    };
     // At the smallest size the transcript can scroll in two lines. A
     // scroll area's default minimum would squash the Stop button instead.
     History->setMinimumHeight(2 * History->fontMetrics().height());
@@ -2022,6 +2063,31 @@ private:
         requestChat("restoreChatDraft", {ActiveChat});
     });
     attachments->addWidget(RestoreDraft);
+    AddImages =
+        new GlyphButton(GlyphButton::Glyph::Image, Appearance, composer);
+    AddImages->setObjectName("NeverDHarnessAddImages");
+    attachments->addWidget(AddImages);
+    connect(AddImages, &QToolButton::clicked, this, [this] {
+      auto *picker = new QFileDialog(
+          Panel, AddImages->accessibleName(), {},
+          QCoreApplication::translate(
+              "AttachmentButton",
+              "Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)"));
+      picker->setAttribute(Qt::WA_DeleteOnClose);
+      picker->setFileMode(QFileDialog::ExistingFiles);
+      connect(picker, &QFileDialog::filesSelected, this,
+              [this, chat = ActiveChat](const QStringList &paths) {
+                if (chat != ActiveChat || !Prompt->ImagesEnabled)
+                  return;
+                QList<QUrl> urls;
+                for (const auto &path : paths)
+                  urls.append(QUrl::fromLocalFile(path));
+                QMimeData data;
+                data.setUrls(urls);
+                Prompt->InsertImages(&data);
+              });
+      picker->open();
+    });
     if (auto *investigation = dynamic_cast<InvestigationContext *>(&Host)) {
       Transfer =
           new GlyphButton(GlyphButton::Glyph::Transfer, Appearance, composer);
@@ -2033,7 +2099,24 @@ private:
     }
     compose->addLayout(attachments);
 
+    Images = new ChatImages(composer);
+    Images->setObjectName("NeverDHarnessImages");
+    compose->addWidget(Images);
+    Images->Changed = [this] {
+      if (!Images->empty() && ModelState == Options::Deferred)
+        requestOptions();
+      updateControls();
+    };
     Prompt = new PromptEdit(composer);
+    Prompt->InsertImages = [this](const QMimeData *mime) {
+      QString error;
+      if (!Images->insert(mime, error))
+        setStatus(error);
+      Prompt->setFocus();
+    };
+    composer->setAcceptDrops(true);
+    composer->installEventFilter(this);
+    Prompt->viewport()->installEventFilter(this);
     Picker = new ChatPicker(Appearance, Prompt, composer, Body);
     Picker->installEventFilter(this);
     connect(Prompt, &QPlainTextEdit::textChanged, this, [this] {
@@ -2116,6 +2199,10 @@ private:
     };
     keys->bind(Preferences, QKeySequence::Save,
                [this] { Preferences->save(); });
+    keys->bind(Evidence, QKeySequence::Copy,
+               [this] { Evidence->copyShortcut(); });
+    // Register before the broader Ctrl+F binding in the chat picker.
+    keys->bind(Evidence, QKeySequence::Find, [this] { Evidence->showFind(); });
     keys->bind(Find, QKeySequence("Alt+Down"),
                [this] { Search->showOptions(); });
     ModelId->bind(*Picker, *keys);
@@ -2125,11 +2212,11 @@ private:
     shortcut(QKeySequence("Ctrl+Shift+P"), [this] { CommandsButton->click(); });
     shortcut(QKeySequence("Ctrl+="), [this] { History->zoom(1); });
     shortcut(QKeySequence("Ctrl+G"), [this] {
-      if (Find->isVisible())
+      if (!Evidence->stepFind(1) && Find->isVisible())
         findMatch(1);
     });
     shortcut(QKeySequence("Ctrl+Shift+G"), [this] {
-      if (Find->isVisible())
+      if (!Evidence->stepFind(-1) && Find->isVisible())
         findMatch(-1);
     });
     keys->bind(panel, QKeySequence(Qt::Key_Escape), [this] {
@@ -2137,9 +2224,10 @@ private:
         closePreferences();
       else if (Picker->isVisible())
         Picker->dismiss();
-      else if (!EvidenceId.isEmpty())
-        closeEvidence();
-      else if (!CommandBar->isHidden())
+      else if (!EvidenceId.isEmpty()) {
+        if (!Evidence->closeFind())
+          closeEvidence();
+      } else if (!CommandBar->isHidden())
         closeCommand();
       else if (!EditingKey.isEmpty())
         endEdit();
@@ -2336,12 +2424,14 @@ private:
     int Position = 0;
     bool Attach = true;
     std::optional<QString> Effort;
+    ChatPictures Pictures;
+    bool empty() const { return Text.isEmpty() && Pictures.isEmpty(); }
   };
 
   Draft draft() const {
     const auto cursor = Prompt->textCursor();
-    return {Prompt->toPlainText(), cursor.anchor(), cursor.position(),
-            IncludeContext->isChecked(), SelectedEffort};
+    return {Prompt->toPlainText(),       cursor.anchor(), cursor.position(),
+            IncludeContext->isChecked(), SelectedEffort,  Images->pictures()};
   }
 
   void restoreDraft(const Draft &saved) {
@@ -2350,6 +2440,7 @@ private:
     SelectedEffort = saved.Effort;
     updateModelLabels();
     IncludeContext->setChecked(saved.Attach);
+    Images->setPictures(saved.Pictures);
     Prompt->setPlainText(saved.Text);
     auto cursor = Prompt->textCursor();
     cursor.setPosition(saved.Anchor);
@@ -2367,12 +2458,6 @@ private:
     Prompt->setHint(!EditingKey.isEmpty() ? tr("Edit message")
                     : Document            ? tr("Ask about this code…")
                                           : tr("Ask about this function…"));
-    Prompt->setToolTip(
-        !EditingKey.isEmpty() ? tr("Enter to save · Esc to cancel")
-        : canFollowUp() ? tr("%1 to queue · Shift+Enter for a new line")
-                              .arg(QKeySequence("Ctrl+Shift+Return")
-                                       .toString(QKeySequence::NativeText))
-                        : tr("Enter to send · Shift+Enter for a new line"));
   }
 
   void messageCommand(Tool action, const QString &id, const QString &source) {
@@ -2394,6 +2479,7 @@ private:
       if (!ChatControls || id.isEmpty())
         return;
       BeforeEdit = draft();
+      Images->setPictures({});
       EditingKey = id;
       updatePromptHint();
       Prompt->setPlainText(source);
@@ -2463,6 +2549,8 @@ private:
     if (LauncherAction)
       LauncherAction->setText(tr("Show Ask Agent button"));
     updateTitle();
+    hint(AddImages,
+         QCoreApplication::translate("AttachmentButton", "Add images…"));
     hint(NewButton, tr("New chat"));
     NewButton->setToolTip(
         NewButton->accessibleName() + "  ·  " +
@@ -2505,8 +2593,7 @@ private:
         ->setToolTip(tr("Drag to move · Double-click to put it back"));
     updatePromptHint();
     NoBinary->setText(tr("Open a file to ask about its analysis."));
-    IncludeContext->setToolTip(tr("Attach current selection"));
-    IncludeContext->setAccessibleName(IncludeContext->toolTip());
+    IncludeContext->setAccessibleName(tr("Attach current selection"));
     WelcomeTitle->setText(tr("Ask about the code you are reading"));
     WelcomeText->setText(tr(
         "NeverD Harness reads this analysis through the workbench and answers "
@@ -2515,7 +2602,7 @@ private:
     updateSuggestions();
     TeachingTitle->setText(Launcher::askLabel());
     TeachingText->setText(
-        tr("Press %1 to ask about this function. Drag the button or title bar "
+        tr("Press %1 to ask about this code. Drag the button or title bar "
            "to move it. Use More (⋯) to detach or reset the chat.")
             .arg(shortcut));
     TeachingDone->setText(tr("Got it"));
@@ -2545,6 +2632,22 @@ private:
   }
 
   bool eventFilter(QObject *object, QEvent *event) override {
+    if ((event->type() == QEvent::DragEnter ||
+         event->type() == QEvent::DragMove || event->type() == QEvent::Drop) &&
+        (object == Prompt->parentWidget() || object == Prompt->viewport())) {
+      auto *drop = static_cast<QDropEvent *>(event);
+      if (ChatImages::accepts(drop->mimeData())) {
+        if (!Prompt->ImagesEnabled)
+          drop->ignore();
+        else {
+          drop->setDropAction(Qt::CopyAction);
+          drop->accept();
+          if (event->type() == QEvent::Drop)
+            Prompt->InsertImages(drop->mimeData());
+        }
+        return true;
+      }
+    }
     if (object == Picker &&
         (event->type() == QEvent::Show || event->type() == QEvent::Hide)) {
       // A half-covered introduction or suggestion can look like a command
@@ -2663,7 +2766,7 @@ private:
         if (key->key() != Qt::Key_Return && key->key() != Qt::Key_Enter)
           break;
         // Keep the original workbench chord as an alias for the shared
-        // next-turn shortcut. Plain Return must not interrupt a reply.
+        // next-turn shortcut. Return must never activate the Stop button.
         const bool enqueue =
             modifiers == Qt::ControlModifier ||
             (canFollowUp() &&
@@ -2676,6 +2779,8 @@ private:
           return true;
         if (modifiers != Qt::NoModifier)
           followUp(enqueue ? "queue" : "steer");
+        else if (EditingKey.isEmpty() && canFollowUp())
+          Queue->submitDefault();
         else if (!Running || EditingQueue)
           sendOrStop();
         return true;
@@ -3169,7 +3274,7 @@ private:
                           // the current workbench selection or send anything on
                           // behalf of the user.
                           const auto cursor = int(source.size());
-                          restoreDraft({source, cursor, cursor, false, {}});
+                          restoreDraft({source, cursor, cursor, false, {}, {}});
                         });
           }
         },
@@ -3369,7 +3474,7 @@ private:
           [this](const QString &) { saveLocalDraft(); });
       if (HasSavedDraft) {
         add("loaddraft",
-            consumesInput || Prompt->document()->isEmpty()
+            consumesInput || (Prompt->document()->isEmpty() && Images->empty())
                 ? tr("Load local draft")
                 : tr("Append local draft"),
             "file_load", "RowIconTransform", {}, available,
@@ -3606,7 +3711,7 @@ private:
   QString draftLabel(bool consumesInput = false) const {
     if (!Stashed.contains(ActiveChat))
       return QCoreApplication::translate("ChatComposer", "Stash draft");
-    if (consumesInput || Prompt->document()->isEmpty())
+    if (consumesInput || (Prompt->document()->isEmpty() && Images->empty()))
       return QCoreApplication::translate("ChatComposer", "Restore draft");
     return QCoreApplication::translate("ChatComposer", "Swap drafts");
   }
@@ -3616,11 +3721,12 @@ private:
       return;
     const auto current = draft();
     const auto saved = Stashed.take(ActiveChat);
-    if (!current.Text.isEmpty())
+    if (!current.empty())
       Stashed.insert(ActiveChat, current);
-    if (!saved.Text.isEmpty()) {
+    if (!saved.empty()) {
       restoreDraft(saved);
-    } else if (!current.Text.isEmpty()) {
+    } else if (!current.empty()) {
+      Images->setPictures({});
       Prompt->clear();
       Prompt->setFocus(Qt::ShortcutFocusReason);
     }
@@ -3655,9 +3761,9 @@ private:
     if (action != "restoreChatDraft")
       return;
     const auto text = message["text"].toString();
-    if (Prompt->document()->isEmpty()) {
+    if (Prompt->document()->isEmpty() && Images->empty()) {
       const int cursor = message["cursor"].toInt();
-      restoreDraft({text, cursor, cursor, false, SelectedEffort});
+      restoreDraft({text, cursor, cursor, false, SelectedEffort, {}});
     } else {
       // One undo step; never replace an unrelated question or selection.
       messageCommand(Tool::Reuse, {}, text);
@@ -3814,9 +3920,9 @@ private:
         action("usage");
       action("export");
     }
-    const bool showDraft =
-        EditingKey.isEmpty() &&
-        (!Prompt->document()->isEmpty() || Stashed.contains(ActiveChat));
+    const bool showDraft = EditingKey.isEmpty() &&
+                           (!Prompt->document()->isEmpty() ||
+                            !Images->empty() || Stashed.contains(ActiveChat));
     const bool local =
         DraftControls && EditingKey.isEmpty() && (showDraft || HasSavedDraft);
     if (local) {
@@ -3841,6 +3947,28 @@ private:
     action("larger", sizes);
     action("smaller", sizes);
     action("resetzoom", sizes);
+    if (QueueControls) {
+      auto *enter = MoreMenu->addMenu(
+          chatIcon("keyboard", color("SecondaryText")),
+          QCoreApplication::translate("WorkspaceSettings",
+                                      "Enter while a task is running"));
+      enter->setObjectName("NeverDHarnessEnterMenu");
+      const auto choice = [this, enter](const QString &mode,
+                                        const QString &title) {
+        auto *item = enter->addAction(title, this, [this, mode] {
+          QSettings().setValue(FollowUpKey, mode);
+          SteerOnEnter = mode == "steer";
+          updateControls();
+        });
+        item->setObjectName("NeverDHarnessEnter:" + mode);
+        item->setCheckable(true);
+        item->setChecked(SteerOnEnter == (mode == "steer"));
+      };
+      choice("queue", QCoreApplication::translate("Conversation",
+                                                  "Queue for the next round"));
+      choice("steer", QCoreApplication::translate("Conversation",
+                                                  "Add to the current task"));
+    }
     action("help");
     if (PromptControls)
       action("prompt");
@@ -4073,12 +4201,15 @@ private:
       const auto name = position["name"].toString();
       if (!name.isEmpty() && name != caption)
         caption += QStringLiteral(" · ") + name;
+      if (position.contains("offset")) {
+        const auto row = position["original_line"].toInteger(
+            position["offset"].toInteger() + 1);
+        caption +=
+            QStringLiteral(" · ") +
+            ChatEvidence::documentRow(position["view"] == "instructions", row);
+      }
       if (position.contains("pc"))
         caption += QStringLiteral(" · PC %1").arg(position["pc"].toInteger());
-      else if (position.contains("offset"))
-        caption +=
-            QStringLiteral(" · L%1").arg(position["original_line"].toInteger(
-                position["offset"].toInteger() + 1));
     } else {
       subject = !function.isEmpty() ? function : address;
       caption = !function.isEmpty()  ? tr("Current function · %1").arg(function)
@@ -4087,6 +4218,10 @@ private:
     }
     IncludeContext->setText(caption);
     IncludeContext->setAccessibleDescription(caption);
+    IncludeContext->setToolTip(
+        Document ? Qt::convertFromPlainText(IncludeContext->accessibleName() +
+                                            u'\n' + caption)
+                 : IncludeContext->accessibleName());
     Ball->setSubject(HasProject ? subject : QString());
     updateControls();
     if (wasLoaded != HasProject)
@@ -4375,6 +4510,11 @@ private:
                                .isEmpty());
     History->setCommandsEnabled(idle);
     Prompt->setReadOnly(pending);
+    const bool supportsImages = HasProject && Ready && ImageInputs && !editing;
+    AddImages->setVisible(supportsImages);
+    Prompt->ImagesEnabled = supportsImages && !pending && !renaming;
+    AddImages->setEnabled(Prompt->ImagesEnabled);
+    Images->setEnabled(!pending && !renaming);
     IncludeContext->setVisible(!editing && HasProject);
     NoBinary->setVisible(!editing && !HasProject);
     EditingLabel->setVisible(editing);
@@ -4382,7 +4522,7 @@ private:
     CancelEdit->setEnabled(!pending);
     const bool saved = !editing && Stashed.contains(ActiveChat);
     const bool local = !saved && !editing && DraftControls && HasSavedDraft &&
-                       Prompt->document()->isEmpty();
+                       Prompt->document()->isEmpty() && Images->empty();
     if (saved || local) {
       RestoreDraft->setEnabled(saved ? !pending && !renaming : idle);
       const auto label = local ? tr("Load local draft") : draftLabel();
@@ -4403,10 +4543,18 @@ private:
       EffortMenu->close();
     const auto text = Prompt->toPlainText().trimmed();
     const bool stop = Running && !editing;
-    Queue->display(Running && canFollowUp(),
-                   canFollowUp() && !editing && !text.isEmpty() &&
-                       !ChatPicker::isCommand(text),
-                   !pending && !editing && !renaming);
+    const bool hasInput = Images->empty() ? !text.isEmpty() : supportsImages;
+    const bool followUp = canFollowUp();
+    Queue->display(
+        Running && followUp,
+        followUp && !editing && hasInput && !ChatPicker::isCommand(text),
+        !pending && !editing && !renaming, Images->empty(), SteerOnEnter);
+    Prompt->setToolTip(editing ? tr("Enter to save · Esc to cancel")
+                       : followUp && !Queue->enterSteers()
+                           ? tr("%1 to queue · Shift+Enter for a new line")
+                                 .arg(QKeySequence("Return").toString(
+                                     QKeySequence::NativeText))
+                           : tr("Enter to send · Shift+Enter for a new line"));
     Send->setAction(stop, editing);
     Send->setText(stop ? tr("Stop") : editing ? tr("Save") : tr("Send"));
     Send->setToolTip(stop ? tr("Stop the current response")
@@ -4414,7 +4562,7 @@ private:
     Send->setEnabled(stop ||
                      (!pending && !renaming && HasProject &&
                       (editing ? ChatControls && Ready : Queue->empty()) &&
-                      !text.isEmpty()));
+                      hasInput));
     Ball->setBusy(Running);
   }
 
@@ -4459,15 +4607,44 @@ private:
            (Running || Queue->paused());
   }
 
+  bool sendPictures(const ChatPictures &pictures, const QString &mode,
+                    const QString &text, const QJsonObject &context,
+                    const std::optional<QString> &effort = {}) {
+    if (!ImageInputs)
+      return false;
+    const auto batch = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    for (qsizetype i = 0; i < pictures.size(); ++i) {
+      const auto &picture = pictures.at(i);
+      if (!invoke("stageImage", {ActiveChat, batch, i, picture.Title,
+                                 QString::fromLatin1(picture.Png.toBase64())}))
+        return false;
+    }
+    return invoke("sendImages",
+                  {ActiveChat, batch, pictures.size(), mode, text, context,
+                   effort ? QJsonValue(*effort) : QJsonValue{}});
+  }
+
   void followUp(const QString &mode) {
     const auto text = Prompt->toPlainText().trimmed();
     if (!canFollowUp() || QueueRequest || Prompt->isReadOnly() ||
-        Prompt->composing() || !EditingKey.isEmpty() || text.isEmpty() ||
-        ChatPicker::isCommand(text) || (mode == "steer" && !Running))
+        Prompt->composing() || !EditingKey.isEmpty() ||
+        (text.isEmpty() && Images->empty()) ||
+        (!Images->empty() && mode != "queue") || ChatPicker::isCommand(text) ||
+        (mode == "steer" && !Running))
       return;
     const auto context = questionContext();
     if (!context.value("loaded").toBool())
       return;
+    if (!Images->empty()) {
+      if (!sendPictures(Images->pictures(), mode, text, context)) {
+        disconnected(tr("The question could not be delivered."), true);
+        return;
+      }
+      QueueRequest = RequestId;
+      QueueOperation = mode;
+      updateControls();
+      return;
+    }
     QJsonArray args{ActiveChat, mode, text, context};
     if (mode == "steer" && SteeringControls) {
       if (Queue->turn().isEmpty())
@@ -4482,6 +4659,7 @@ private:
     if (text.isEmpty() || !Queue->paused())
       return;
     BeforeEdit = draft();
+    Images->setPictures({});
     EditingQueue = true;
     EditingKey = key;
     updatePromptHint();
@@ -4493,7 +4671,7 @@ private:
 
   void changeQueue(const QString &key, QString operation,
                    const QString &text = {}) {
-    if (QueueRequest || Queue->message(key).isEmpty())
+    if (QueueRequest || !Queue->contains(key))
       return;
     if (operation == "edit" && !EditingQueue) {
       if (Queue->paused())
@@ -4507,7 +4685,8 @@ private:
 
   void stageInput(const QString &text, bool steering) {
     OutgoingDraft = draft();
-    History->stageInput(text, steering);
+    History->stageInput(text, steering, OutgoingDraft.Pictures);
+    Images->setPictures({});
     showConversation(true);
     Prompt->clear();
   }
@@ -4542,12 +4721,15 @@ private:
     const auto key = std::exchange(PausingToEdit, {});
     // An initial send has a void receipt: only a confirmed transcript
     // row consumes its draft. A follow-up can also land in the queue.
+    if (action == "send" && message["result"] == false)
+      Running = false;
     if (action == "send" || action == "steer")
       finishInput(message["result"].toBool());
     if (message["result"].toBool()) {
-      if (action == "queue")
+      if (action == "queue") {
+        Images->setPictures({});
         Prompt->clear();
-      else if (action == "edit")
+      } else if (action == "edit")
         endEdit();
       else if (!key.isEmpty())
         editQueued(key);
@@ -4586,7 +4768,8 @@ private:
     }
     const auto context = questionContext();
     const auto text = Prompt->toPlainText().trimmed();
-    if (!context.value("loaded").toBool() || text.isEmpty())
+    if (!context.value("loaded").toBool() ||
+        (text.isEmpty() && Images->empty()))
       return;
     if (AwaitingSettings)
       settingsReturned();
@@ -4665,7 +4848,11 @@ private:
       }
       arguments.append(*SelectedEffort);
     }
-    if (!invoke("send", arguments)) {
+    if (!(OutgoingDraft.Pictures.isEmpty()
+              ? invoke("send", arguments)
+              : sendPictures(OutgoingDraft.Pictures, "send",
+                             arguments.at(0).toString(),
+                             arguments.at(1).toObject(), SelectedEffort))) {
       disconnected(tr("The question could not be delivered."), true);
       return;
     }
@@ -4684,6 +4871,7 @@ private:
       }
       Ready = true;
       ChatControls = message.value("chatControls").toBool();
+      ImageInputs = message.value("imageInputs").toBool();
       ArchiveControls = message.value("archiveControls").toBool();
       UsageControls = message.value("usageControls").toBool();
       EvidencePreview = message.value("evidencePreview").toBool();
@@ -4734,6 +4922,13 @@ private:
                 (LocateRequest &&
                  message["id"].toInteger() == LocateRequest))) {
       receiveEvidence(message["result"].toObject());
+    } else if (type == "response" &&
+               ImageReaders.contains(message["id"].toInteger())) {
+      const auto receive = ImageReaders.take(message["id"].toInteger());
+      const auto result = message["result"].toObject();
+      if (!result["error"].toString().isEmpty())
+        setStatus(result["error"].toString());
+      receive(QByteArray::fromBase64(result["png"].toString().toLatin1()));
     } else if (type == "response" && UsageRequest &&
                message["id"].toInteger() == UsageRequest) {
       UsageRequest = 0;
@@ -4911,16 +5106,19 @@ private:
             if (!Body->isVisible() || id != EvidenceId || chat != ActiveChat ||
                 position != EvidenceDocument)
               return;
-            finishEvidenceNavigation(shown);
+            // The reader already activated its destination, which may be
+            // a floating pane separate from the window holding the button.
+            finishEvidenceNavigation(shown, nullptr);
           });
       return;
     }
     finishEvidenceNavigation(
         !binding["revision"].toString().isEmpty() &&
-        Host.navigate(target["address"].toString(), binding));
+            Host.navigate(target["address"].toString(), binding),
+        Ball->window());
   }
 
-  void finishEvidenceNavigation(bool shown) {
+  void finishEvidenceNavigation(bool shown, QWidget *window) {
     if (!shown) {
       if (EvidencePreview)
         return staleEvidence();
@@ -4933,7 +5131,8 @@ private:
     Panel->hide();
     Ball->setReturning(true);
     Ball->show();
-    auto *window = Ball->window();
+    if (!window)
+      return;
     if (window->isMinimized())
       window->showNormal();
     window->raise();
@@ -4946,6 +5145,8 @@ private:
     EvidencePreview = false;
     const bool wasRunning = Running;
     Running = Ready = AnalysisReady = false;
+    ImageInputs = false;
+    ImageReaders.clear();
     ChatControls = HistoryControls = SessionModelControls = ChatModelList =
         false;
     DraftControls = HasSavedDraft = false;
@@ -5058,6 +5259,7 @@ private:
   ChatQueue *Queue = nullptr;
   bool QueueControls = false;
   bool SteeringControls = false;
+  bool SteerOnEnter = QSettings().value(FollowUpKey).toString() == "steer";
   qint64 QueueRequest = 0;
   QString QueueOperation, PausingToEdit;
   bool EditingQueue = false;
@@ -5071,6 +5273,10 @@ private:
   GlyphButton *CommandsButton = nullptr;
   bool Restoring = false;
   PromptEdit *Prompt = nullptr;
+  GlyphButton *AddImages = nullptr;
+  ChatImages *Images = nullptr;
+  QHash<qint64, ReceiveImage> ImageReaders;
+  bool ImageInputs = false;
   ContextChip *IncludeContext = nullptr;
   QLabel *NoBinary = nullptr;
   QLabel *EditingLabel = nullptr;

@@ -7,6 +7,7 @@
 #include "HarnessController.h"
 #include "models/ProviderCodec.h"
 #include "project/EvidenceStore.h"
+#include "project/ImageStore.h"
 
 #include <QDir>
 
@@ -25,6 +26,7 @@ bool steerQueued(const Project &project, ResearchRuntime &runtime,
     const auto input = ConversationInput::fromJson(entry, error);
     // A recovery request must run as a separate text-only turn.
     if (!input || input->TextRecovery ||
+        !images::references(input->Context).isEmpty() ||
         input->ObjectId != runtime.selectedObjectId() ||
         !EvidenceStore::validateBindings(project, input->Context, error))
       return false;
@@ -142,6 +144,12 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     QJsonArray items{ProviderCodec::message(
         "user",
         requestOnly ? HarnessLoop::historicalRequest(prompt, true) : prompt)};
+    const auto photos = images::references(question["context"].toArray());
+    if (!requestOnly && !photos.isEmpty()) {
+      auto item = items.first().toObject();
+      item["ndImages"] = photos;
+      items[0] = item;
+    }
     if (!requestOnly)
       items.append(ProviderCodec::message("assistant", answer));
     group["items"] = items;
@@ -724,7 +732,10 @@ bool HarnessController::commitConversation(const SessionKey &session,
 bool HarnessController::submitRequest(const QString &objectId,
                                       const QString &mode, bool verbatim) {
   const auto *project = findProject(ActiveId);
-  if (!project || draft().trimmed().isEmpty() ||
+  if (!project ||
+      (draft().trimmed().isEmpty() &&
+       images::references(activeConversation()["context"].toArray())
+           .isEmpty()) ||
       (!objectId.isEmpty() && !findObject(*project, objectId)))
     return false;
   return submitCapturedInput(
@@ -736,6 +747,19 @@ bool HarnessController::submitRequest(const QString &objectId,
 
 bool HarnessController::submitCapturedInput(const ConversationInput &input,
                                             const QString &mode) {
+  if (!images::references(input.Context).isEmpty()) {
+    const auto *project = findProject(ActiveId);
+    QString error;
+    if (!project || !images::ready(*project, effectiveModel(activeSession()),
+                                   input.Context, error)) {
+      emit operationError(error);
+      return false;
+    }
+    if (mode == "steer" && running()) {
+      emit operationError(tr("Queue images for the next turn."));
+      return false;
+    }
+  }
   if (mode != "queue" && mode != "steer") {
     emit operationError(tr("Unknown message send mode."));
     return false;
@@ -885,9 +909,12 @@ void HarnessController::discardQueuedInput(const QString &id) {
   auto pending = value["pendingInputs"].toArray();
   for (qsizetype i = 0; i < pending.size(); ++i)
     if (pending[i].toObject()["id"] == id) {
-      pending.removeAt(i);
+      const auto removed = pending.takeAt(i).toObject();
       value["pendingInputs"] = pending;
-      commitConversation(activeSession(), value);
+      if (commitConversation(activeSession(), value) &&
+          !images::references(removed["context"].toArray()).isEmpty())
+        if (const auto *project = findProject(ActiveId))
+          images::collectUnused(*project);
       return;
     }
 }

@@ -28,6 +28,7 @@
 #include "neverd/ir/low/CallRegisterBody.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <array>
 #include <cstdint>
@@ -47,6 +48,7 @@ class StackProbeIndex;
 } // namespace libc
 
 struct BinaryImage;
+struct IntegerArgumentLayout;
 
 /// A straight-line Win64 wrapper's integer register transfers at its only
 /// call. This does not say which registers the callee consumes, or change
@@ -68,6 +70,10 @@ struct Win64ArgumentTransfer {
 /// sets the whole family. Bits 16 through 23 name the x86-64 vector argument
 /// registers XMM0 through XMM7.
 using GPRFamilyMask = uint32_t;
+
+/// Bit I names the word of the incoming stack arguments I words from the
+/// first, and the last bit that word and all after it (stackArgumentWords).
+using StackWordMask = uint64_t;
 
 /// The family of XMM0, the first of the eight vector argument registers.
 constexpr unsigned kX64VectorFamilyBase = 16;
@@ -337,6 +343,9 @@ struct LocalRegisterEffect {
   /// UnknownStackReads too, where StackArgs also counts a slot some address
   /// of a range may reach.
   int ExactStackArgs = 0;
+  /// The words of the incoming stack arguments the body may read.
+  /// Meaningful only without UnknownStackReads.
+  StackWordMask StackWordsRead = 0;
   /// The body may read incoming stack arguments that this summary cannot
   /// bound: the stack pointer is lost, a pointer into the incoming arguments
   /// escapes, or control leaves for code no summary describes.
@@ -416,6 +425,8 @@ struct CallRegisterSummaries {
   /// Unlike argument inference, this proof treats opaque calls as reading every
   /// register and
   /// never uses a nested call's may-write mask as a definite overwrite.
+  /// provesUnread() reads a mask: the bit of a vector family covers the first
+  /// four bytes, and one after all families the next four.
   std::map<va_t, GPRFamilyMask> Unread;
   /// Positional arguments implied by the incoming stack slots a function
   /// reads, including through tail calls (0 when none), for functions whose
@@ -426,6 +437,35 @@ struct CallRegisterSummaries {
   /// variadic arguments they set, and its definition takes the registers it
   /// spills.
   std::map<va_t, int> VariadicFrom;
+};
+
+/// Whether \p Unread, a mask of CallRegisterSummaries::Unread, covers the first
+/// \p Bytes of \p Family's register: any of a general register, and of a
+/// vector one those of a float or a double.
+constexpr bool provesUnread(GPRFamilyMask Unread, unsigned Family,
+                            unsigned Bytes) {
+  GPRFamilyMask Needed = GPRFamilyMask(1) << Family;
+  if (Family >= kX64VectorFamilyBase) {
+    if (Bytes > sizeof(double))
+      return false;
+    if (Bytes > sizeof(float))
+      Needed |= Needed << kX64VectorArgumentFamilies;
+  }
+  return (Unread & Needed) == Needed;
+}
+
+/// What debug information or the user states of the registers a call of a
+/// function uses: the bytes each parameter takes of its register and the
+/// result of the ones it comes back in.
+struct StatedCallRegisters {
+  GPRReadWidths Parameters{};
+  GPRReadWidths Results{};
+  /// How many arguments the function takes before the variable ones
+  /// (LocalRegisterEffect::VariadicFrom, which this decides over), else -1.
+  int VariadicFrom = -1;
+  /// The registers that hold a variable argument where a caller passes one,
+  /// which none of the function's reads asks for.
+  GPRFamilyMask Variable = 0;
 };
 
 /// Solve may-write and entry-read GPR sets over \p Funcs (entry -> local
@@ -491,11 +531,28 @@ std::map<va_t, GPRReadWidths> forwarderEntryReads(
     llvm::ArrayRef<uint64_t> ArgumentRegisters, GPRFamilyMask VolatileFamilies,
     const std::set<va_t> &DispatchThunks = {}, bool PositionalSlots = false);
 
-/// Prove unobserved incoming GPR families from the same register-flow bodies.
-/// Opaque effects, partial writes and exhausted work retain the input. Argument
-/// counts and pointer-variable initializer hints cannot establish this fact.
-std::map<va_t, GPRFamilyMask>
-proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs);
+/// Prove unobserved incoming register families from the same register-flow
+/// bodies (CallRegisterSummaries::Unread). Opaque effects, partial writes and
+/// exhausted work retain the input. Argument counts and pointer-variable
+/// initializer hints cannot establish this fact. What reaches the return of a
+/// function of \p Stated in a register its result is not in is unobserved.
+std::map<va_t, GPRFamilyMask> proveUnreadCallRegisters(
+    const LocalRegisterEffectRefs &Funcs,
+    const std::map<va_t, StatedCallRegisters> &Stated = {});
+
+/// The stack arguments, as \p Layout places them, that hold a byte from
+/// \p First to \p Last.  Both are offsets from the stack pointer the function
+/// is entered with.
+StackWordMask stackArgumentWords(const IntegerArgumentLayout &Layout,
+                                 int64_t First, int64_t Last);
+
+/// The stack arguments that neither the function at \p Entry nor code it
+/// leaves for with its caller's arguments reads; none where \p Funcs cannot
+/// say.  \p HandlerReads gives those the exception handlers of a function may
+/// read.
+StackWordMask
+unreadStackWords(const LocalRegisterEffectRefs &Funcs, va_t Entry,
+                 llvm::function_ref<StackWordMask(va_t)> HandlerReads);
 
 /// Direct calls whose i386 high result in EDX is completely overwritten
 /// on every path before a read, return or further call.
@@ -506,13 +563,19 @@ std::set<va_t> i386UnreadHighResultSites(const LowFunc &F);
 GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
                                          const LowFunc &Body);
 
-/// As above, over effects \p Funcs points at.
+/// As above, over effects \p Funcs points at.  \p Stated holds what is stated
+/// of functions with a body, each of which takes its parameters whatever that
+/// body reads.  Their calls pass them by the same statement, but a compiler
+/// that saw the body leaves out the setup of one it never reads
+/// (CallRegisterSummaries::Unread): a caller that sets no such argument is not
+/// taken to read a parameter of its own for it.
 CallRegisterSummaries solveCallRegisterEffects(
     const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,
     GPRFamilyMask ArgumentFamilies, const std::set<va_t> &DispatchThunks = {},
     const std::map<va_t, GPRReadWidths> &FixedEntryReads = {},
     const std::map<va_t, int> &FixedEntryStackArgs = {},
-    const std::set<va_t> &VariadicImports = {});
+    const std::set<va_t> &VariadicImports = {},
+    const std::map<va_t, StatedCallRegisters> &Stated = {});
 
 } // namespace neverd
 

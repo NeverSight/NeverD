@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
+<!-- i18n-source: 48aba4ec84ff5704614054ffc897543481e5f50c81cfd8d4c0f2e68d2bd111cc -->
 
 <div align="center">
 
@@ -213,6 +213,8 @@ cmake --build build --target check-neverd
 <!-- i18n-section: cli -->
 
 ## CLI
+
+`neverd --version`은 NeverD 버전과 빌드에 사용한 LLVM 버전을 표시합니다.
 
 [오브젝트 검사기](object-inspector.md)의 `neverd objdump`로 디스크 필드를 확인하고 `neverd objedit`로 변경을 미리 본 뒤 복사본을 내보낼 수 있습니다.
 

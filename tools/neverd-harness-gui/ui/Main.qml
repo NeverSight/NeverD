@@ -384,7 +384,7 @@ ApplicationWindow {
         sequence: "Ctrl+F"
         enabled: !window.editingFiles && !settingsDialog.visible && !filePicker.visible && !chatSwitcher.visible
         onActivated: {
-            if (!details.findInFocusedChat()) mainChat.findInChat()
+            if (!details.findInFocusedView()) mainChat.findInChat()
         }
     }
     Shortcut {
@@ -521,15 +521,17 @@ ApplicationWindow {
                 panelOnLeft: projectSidebar.x < splitter.x
                 automaticWidth: window.compactColumns ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
                 minimum: Theme.sidebarMinimumWidth
+                // The title tools span the chat and dock. Keep the whole strip
+                // out of the projects column, including at large text sizes.
                 maximum: Math.min(Theme.sidebarMaximumWidth,
-                    shell.width - splitter.width - Theme.conversationMinimumWidth
-                    - (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0))
+                    shell.width - splitter.width - Math.max(titleActions.implicitWidth,
+                        Theme.conversationMinimumWidth + (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0)))
             }
         }
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: Theme.content
+            color: Theme.conversationBackground
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
@@ -665,6 +667,27 @@ ApplicationWindow {
                                                        : qsTranslate("ChatFindBar", "Find in chat")
                             focusPolicy: Qt.TabFocus
                             onClicked: mainChat.findInChat()
+                        }
+                        TitleAction {
+                            id: coordinationButton
+                            objectName: "coordinationButton"
+                            readonly property var work: window.backend.activeProject.coordination
+                            readonly property bool hasUpdate: !!work?.peers.some(peer =>
+                                !!peer.signal || (peer.related && (peer.phase === "running"
+                                                    || peer.batch?.status === "running")))
+                            visible: titleActions.inProject && !!work
+                            glyph: "chats"
+                            hint: qsTranslate("CoordinationDialog", "Chat coordination")
+                            Accessible.name: hint
+                            checked: !!work && work.mode !== "off"
+                            focusPolicy: Qt.TabFocus
+                            onClicked: coordinationDialog.showForChat()
+                            Rectangle {
+                                visible: coordinationButton.hasUpdate
+                                anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 5
+                                width: 6; height: 6; radius: 3; color: Theme.accent
+                            }
                         }
                         TitleAction {
                             objectName: "goalButton"
@@ -828,12 +851,17 @@ ApplicationWindow {
     function addAnalysisObjects(files) {
         for (const file of files) backend.addObject(file.toString())
     }
-    // A file drop is the same explicit import as the picker, never an
-    // attachment, a project switch or a request to start analysis.
+    // Only a drop on an input attaches images. Elsewhere keep the project's
+    // explicit object import and its existing confirmation behavior.
     DropArea {
         id: objectDrop
         anchors.fill: shell
         property string projectId: ""
+        property int imageChat: 0
+        function imageTarget(event) {
+            return typeof imageInput === "undefined" ? 0
+                 : imageInput.dropTarget(objectDrop, event.x, event.y, event.urls)
+        }
         // Popup items, including the editor, live on the overlay. The
         // floating side pane is part of this same project, not a dialog.
         readonly property bool blocked: !!startupError || window.editingFiles
@@ -859,9 +887,11 @@ ApplicationWindow {
                 return
             }
             projectId = backend.activeId
+            imageChat = imageTarget(drag)
             drag.accept(action)
         }
         onPositionChanged: drag => {
+            imageChat = imageTarget(drag)
             const action = actionFor(drag)
             if (stillTargeted() && action) drag.accept(action)
             else drag.accepted = false
@@ -871,7 +901,9 @@ ApplicationWindow {
             const action = actionFor(drop)
             if (!stillTargeted() || !action || !drop.hasUrls || !droppedFiles.canDropFiles(drop.urls)) return
             drop.accept(action)
-            window.addAnalysisObjects(drop.urls)
+            const chat = imageTarget(drop)
+            if (chat) imageInput.files(drop.urls, chat === 2)
+            else window.addAnalysisObjects(drop.urls)
         }
         Surface {
             visible: objectDrop.containsDrag && objectDrop.stillTargeted()
@@ -899,7 +931,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         textFormat: Text.PlainText
-                        text: qsTr("Drop files to add analysis objects")
+                        text: objectDrop.imageChat ? qsTr("Drop images into this conversation")
+                                                   : qsTr("Drop files to add analysis objects")
                         color: Theme.emphasis
                         font.weight: Font.Medium
                         wrapMode: Text.Wrap
@@ -1653,6 +1686,11 @@ ApplicationWindow {
     }
     ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
+    CoordinationDialog {
+        id: coordinationDialog
+        backend: window.backend
+        parent: Overlay.overlay
+    }
     SessionModelDialog {
         id: sessionModelDialog
         backend: controller

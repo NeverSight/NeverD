@@ -6072,7 +6072,14 @@ python scripts/build.py build-release --target NeverDAllocatorTests
 ctest --test-dir build-release/unittests/allocator --output-on-failure
 ```
 
-`NeverDMimallocConfigure` checks explicit opt-out and suppression for combined,
+`NeverDMimallocConfigure` checks the real standalone MCP, nested worker,
+web MCP and plugin host link lists, including reconfiguration and the worker-only
+opt-out. Each enabled executable must link the override exactly once. Inspect the
+final link in desktop builds too; an enabled cache option is not proof of linkage.
+`NeverDWorkerAllocator` checks actual SDK session allocations against the
+executable's mimalloc heap. Do not link another allocator into the shared library.
+
+The configuration test also checks explicit opt-out and suppression for combined,
 configuration-specific and LLVM sanitizer settings, plus Windows CRT/toolchain
 rejections, without fetching dependencies. It also checks that upstream THP
 defaults and explicit `MI_ALLOW_THP` selections (`OFF`, `ON`, `FULL` and
@@ -6129,16 +6136,27 @@ kernel settings or mix instrumented and uninstrumented timings. Setting
 reduce memory and allocation stalls, but can also slow hot decompilation, and
 it acts on the whole process and the processes it starts. Qualify both cold
 and warm workloads before selecting it; NeverD retains the upstream default
-and preserves explicit choices. NeverD does build mimalloc to commit arena
-memory on demand on Linux (`MI_DEFAULT_ARENA_EAGER_COMMIT=0`). With the
-kernel's THP and defrag both at `madvise`, upstream's eager commit cost
-threaded fast-route reads of whole images and whole-image default-route
-decompiles several times the system CPU, up to twice the peak RSS and a
-quarter to a half more wall time, and gave back no user CPU; committing on
-demand removes what turning THP off removes, without the process flag. A
-sandbox that hides `/sys` from mimalloc uses no THP whatever the build
-says; compare allocator settings outside it, with each setting named on
-both sides.
+and preserves explicit choices. NeverD does build mimalloc to commit whole
+arenas in small pages on Linux (`MI_DEFAULT_ARENA_EAGER_COMMIT=3`, a setting
+of NeverD's fork). With the kernel's THP and defrag both at `madvise`,
+upstream's eager commit, which asks for huge pages, cost threaded fast-route
+reads of whole images and whole-image default-route decompiles several times
+the system CPU, up to twice the peak RSS and a quarter to a half more wall
+time, and gave back no user CPU. Asking for none removes what turning THP off
+removes, without the process flag; committing on demand (`0`) does so too, but
+calls the kernel again for every 64 KiB. A sandbox that hides `/sys` from
+mimalloc uses no THP whatever the build says; compare allocator settings
+outside it, with each setting named on both sides. The first arena reserves
+256 MiB instead of 1 GiB there (`MI_DEFAULT_ARENA_RESERVE`), because every run
+writes the bookkeeping of the whole arena. Such a difference shows only in
+runs of a few milliseconds; time those by turns, hundreds of times, on one
+core, and count minor faults.
+
+How the page cache holds a program's file decides what its start costs. A file
+just linked or copied lies there in small pieces, one read through in larger
+ones, and the light entry's in 2 MiB pages where its own first run read it.
+Bring all compared programs into the same state first: drop their clean pages
+(`posix_fadvise` with `POSIX_FADV_DONTNEED`), then run each once.
 
 The mimalloc worker collects free pages after a request-free interval matching
 its configured purge delay. Check full source output after idle collection,
@@ -6560,7 +6578,9 @@ them, and build again with `NEVERD_PROFILE_USE`:
 cmake -S . -B build-profile -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_PROFILE_GENERATE=ON
 cmake --build build-profile --target neverd neverd-worker
-LLVM_PROFILE_FILE="$PWD/profiles/%p-%m.profraw" build-profile/bin/neverd decompile <input> -o /dev/null
+export LLVM_PROFILE_FILE="$PWD/profiles/%p-%m.profraw"
+build-profile/bin/neverd decompile <input> -o /dev/null
+build-profile/bin/neverd fast-decompile <input> -o /dev/null
 llvm-profdata merge -output=neverd.profdata profiles/*.profraw
 cmake -S . -B build-optimized -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_PROFILE_USE="$PWD/neverd.profdata"
@@ -7769,6 +7789,15 @@ double to click a citation and its reveal button for all six readers.
 `NeverDHarness.Handoff` tests the standalone return path, including
 refusal when the input has been replaced.
 
+`NeverDGuiBytecode` also checks jumps to displayed lines and exact PCs,
+gaps and navigation history. The worker tests cover filtered pages,
+Unicode excerpts and rereading a hit. In `NeverDHarness.Appearance`,
+`scriptSearchReadsTheExactSavedHit` checks keyboard navigation, switching
+tabs and returning to the saved result. In `NeverDGuiNativeUi`, run
+`documentChatPreviewsAndRevealsTheSelectedLine` for compact chat. In
+`NeverDHarness.Interactions`, `longDocumentJsonPagesKeepTheStoredBytes`
+compares a multi-page preview and the original stored result separately.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.
@@ -8421,13 +8450,43 @@ pointer-event checks. Keys enter
 through `QWindow` so forwarding to the focused widget cannot
 silently reset the sequence.
 
-`LibraryCodeViewTests` checks that long local lists, generated frames and
-complete exception-detail folds preserve full-text copy and exact source-row
-navigation. Short lists, calls, labels, general initializers, cleanup statements
-and warnings stay visible. The workbench frame-record
-test exercises default folding, search expansion, refresh state and member
-navigation in both themes. Run it on Cocoa and offscreen; optional captures
-use `NEVERD_SHORTCUT_CAPTURES` with the existing fractional-scale runs.
+The long-list tests in `LibraryCodeViewTests` check full-text copy and
+source-row navigation with and without a leading stack record in both
+backends. Switching **Stack layout** preserves the local fold and revealing
+a local leaves the layout alone. Short lists, calls, labels, general
+initializers, cleanup statements and warnings stay visible.
+
+`LibraryCodeViewTests` checks that compact HighC and LLVM C keep declarations,
+raw offsets, full-text copy and source coordinates, including under exception
+folds. `sharedStackKeepsACDeclarationAndQualifiedUses` compiles the projected
+text with the configured C or C++ compiler, before copy or export can restore
+the original. `containedByteAccessUsesItsActualMember` checks a contained
+load and store and rejects a crossing range or escaping frame base.
+`memberAddressKeepsBackingBytes`, `memberPointerCanReachItsNeighbours`
+and `sharedBuffersRetainTheirOffsets` cover a copy larger than the first
+field, escaped member addresses, array decay and natural member alignment.
+`aNamedReachableTailIsNotPadding` keeps every named byte run from the
+frame-region writers, even where the only pointer is to its neighbour.
+`explicitAlignmentMayStandForUnusedPadding` verifies the exact boundary
+and refuses the substitution for a live gap, a different distance, an
+unknown prefix or `sizeof` of the record. Check member widths, offsets and
+object alignment; only unobserved tail padding may grow in that case.
+For real samples, compare the compiler's record layouts (e.g. Clang
+`-Xclang -fdump-record-layouts`) and the extents of any standalone buffers.
+`stackLayoutSwitchKeepsBothSourcesAndCursor` switches both workbench
+panes without replacing the documents. `frameRecordsGoToTheirFunctionAndMembersToTheirUses`
+checks navigation, manual folds, search and refresh in both themes. Run on
+Cocoa and offscreen; optional captures use `NEVERD_SHORTCUT_CAPTURES` with
+the existing fractional-scale runs.
+
+For an offline native check, run `neverd-gui-tests stackLayoutOnOptionalNativeInput`
+with `NEVERD_STACK_WORKER` set to the real worker, `NEVERD_STACK_INPUT` to
+a local binary and `NEVERD_STACK_ENTRIES` to comma-separated hexadecimal
+function addresses. Include a function with shared stack storage and one
+without. The test opens a temporary copy, compares both views through an
+off/on/off round trip and checks that full copy and document versions are
+unchanged. Keep any captures of private inputs outside version control.
+
 `askHarnessFollowsFocusMode` opens chat while a jump is pending, waits for
 the automatic pseudocode preview, then checks the keyboard focus in the
 workspace and the detached chat. It compares the launcher and the chat with
@@ -13115,8 +13174,19 @@ runs the worker's engine in process. `ctest -L '^mcp$'` runs `NeverDMCP`, the
 protocol, tool, result-shape, reading-view and workbench-attachment cases
 against a recording backend and a stand-in workbench socket, and
 `NeverDMCPProcess`, which launches the executable on the test's own binary with
-the real engine and skips on Windows. Changes to the worker engine or its
-operations also run `NeverDMCPProcess`.
+the real engine and skips on Windows. `NeverDMCPSharedFile` runs 22 stdio
+sessions, checks their shared file engine, inventory snapshots, direct entry
+references before and after decoding, indexed references, idle recovery and
+file replacement, and on POSIX counts simultaneous
+reads. When measuring memory, sum the PSS of the engine PID and all frontends
+on Linux. `NeverDMCP` checks cgroup v2 limits on Linux and cache ceilings on
+all platforms. With a real engine, `NeverDMCP`
+also opens the `entry_notype_elf_x64` fixture to check idle quiescence,
+immediate function discovery and on-demand source and reference reads.
+`SessionCAPITest.AnalysisCacheLimitSurvivesLoadsAndIsSessionLocal` and
+`CalleeSignatureMemo.ASessionLimitOnlyEvictsItsOwnOldBodies` check the
+per-session cache policy below the adapter. Changes to the worker engine
+or its operations also run `NeverDMCPProcess`.
 
 `WebNexe.*` covers pinned EOF framing, strict first-shim JSON, malformed binary64
 lengths, first-sentinel window boundaries, private paths, overlap/alias coverage
@@ -17518,6 +17588,15 @@ For a named ARM64 PE export, the FAST CLI can preselect the entry from the
 original export table. `NeverDPEProgramExportsTests` covers exact spellings,
 aliases, non-code targets and malformed tables. Compare named and address
 exports on the same file when checking CLI load performance.
+On Linux `NeverDLightEntryCLI` runs `neverd` and `neverd-cli` with the same
+arguments under one name: images of each format and several processors, other
+commands and options, a response file, inputs that are damaged or cannot be
+read, one with a project, a run without a home directory, and output that
+cannot be written. Both must give
+the same text, messages and exit status. A copy of the entry without the
+other program shows which runs it takes by itself.
+`SessionFunctionDiscovery.ImageAlone*` compares the function list a program
+without a session makes with a session's, on every platform.
 The `FastDecompile.PartialListing*` tests cover the skipped instruction's
 assembly, invalidated integer and flag values, exact successor, a sibling
 return beside an unknown transfer, and a truncated opcode with no invented
@@ -18268,7 +18347,13 @@ text, but the jump does not list it.
 
 ## Test layout
 
-The [Object Inspector suite](object-inspector.md#qualification) covers stored coordinates, plan export, and parity among the CLI, C API, worker, and Qt.
+The [Object Inspector suite](object-inspector.md#qualification) covers stored
+coordinates, validated copy export, and parity among the CLI, C API, worker,
+and Qt. `findAndEditInWorkbench` and `rightClickEditsThePointedRow` check
+direct editing and cancellation. `objectInspectorRestoresTheCurrentProject`
+restores the inspector both before and during a real file open.
+`objectInspectorFollowsScriptReplacement` checks switching and closing
+script targets.
 
 For KVM guest exit, compare `funcs`, `disasm` and all three C projections.
 Verify that both PC-relative exception records point to the same fixup after
@@ -27145,6 +27230,15 @@ backends are skips. `*LinuxNetwork*` checks x64/AArch64 shared descriptors,
 failed-admission atomicity, full byte streams and strict JSON. Tests never use
 host networking. Run the complete affected owners before review.
 
+`LinuxNetwork.ShortSendChecksOnlyTheAdmittedWindow` distinguishes an
+unmapped byte inside the `max_send` window from one just beyond it. A failed
+send must leave the stream intact; a successful retry advances both aliases
+by exactly the accepted count.
+`LinuxPoll.QuietDurationStartsAtConnectAndIsSharedByAliases` splits six
+seconds of silence into 2999 and 3001 ms, then waits the full 6000 ms on a
+recycled FD. It checks both parts of the millisecond conversion and a
+deadline beyond the range of 32-bit nanoseconds.
+
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,
 including an unmatched suffix beyond the current transfer window and retry
@@ -28264,10 +28358,14 @@ must stay pending with bytes supplied only to the other socket, then return
 the byte count once the selected stream has its own input.
 
 The short-send case follows `sendto` or `syscall` into `write` on a duplicate
-and `poll` on the original FD. It checks the exact accepted byte count and
-mismatch offset. A wrong byte or a quiet interval one nanosecond short must
-leave both call lists unchanged. At the deadline, silence yields a timeout
-while an arrival yields readable data that the duplicate can still receive.
+and `poll` on the original FD. The return-point check follows the initial
+connect before the `errno` seed, both two-byte transfers, the timeout or
+readiness result and any reconnect. It matches each return to its call in
+order on the main thread and checks `errno` even when the same `syscall`
+thunk serves both send and connect. Pending calls must have no return
+record. A wrong byte or a quiet interval one nanosecond short must leave
+both call lists unchanged. At the deadline, silence yields a
+timeout while an arrival yields readable data the duplicate can still receive.
 Both outcomes must advance the monotonic clock by exactly one millisecond,
 including when the wait crosses a second boundary.
 
@@ -28276,7 +28374,7 @@ peer on the recycled FD. An explicit failure must replace the caller's
 `errno`; success must preserve it. A zero-timeout `poll` on the new socket
 still needs its own readiness observation, even at the old quiet deadline.
 Select `--backend hvf` on Apple Silicon to repeat the check with the signed
-native probe.
+CLI.
 
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,

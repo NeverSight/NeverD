@@ -16,6 +16,27 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
+The terminal and both graphical clients share a Qt image decoder. The
+standalone composers upload normalized PNGs to their workspace drafts.
+The GUI and terminal verify the saved size, dimensions and digest under
+the active project's image root before displaying an attachment. The
+terminal draws the preview in character cells. An explicit clipboard paste
+starts a short-lived Qt GUI process so ordinary sessions work headlessly.
+The workbench keeps local
+drafts in memory and checks the CLI's `imageInputs` capability. On send it
+stages one PNG per frame and commits the ordered batch with the question,
+session and selection. The CLI rejects stale, interrupted or incomplete
+batches. It accepts uploads only for a new turn or a queued follow-up.
+The GUI session binding never carries image bytes.
+
+The runtime stores each PNG by content hash under the owning project.
+Durable queues, messages and native history hold references. The workbench
+receives temporary handles to the displayed images and fetches one PNG at a
+time for thumbnails or preview. The HTTP boundary verifies saved bytes before
+encoding Responses, Messages or Chat Completions image blocks.
+Read [image input and retention](../tools/neverd-harness/README.md)
+for limits and model settings.
+
 In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-access) is the default. The model can fetch URLs and run commands as your OS account without per-call confirmation, including outside the project. Output can reach the model provider. The workbench chat, subtasks and MCP gateway do not inherit these tools.
 
 Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
@@ -29,12 +50,33 @@ view and row, never a native address. The receiving workbench verifies
 the binding before navigating. Preview does not change the workbench.
 [Reader tools](../tools/neverd-harness/README.md#tool-discovery).
 
+In the evidence panel, filter member or function names, or find literal
+text in source or instructions. Matching ignores case. Opening a result
+reads the corresponding row in context. Back returns to the saved results.
+Only a verified read can navigate the workbench, not the list of hits.
+In workbench chat, copy a selection or the entire preview without changing
+the draft. Click the magnifying glass or press `Ctrl+F` in the preview to
+search the current page without changing the chat search. Use Enter and
+Shift+Enter to move between matches. Esc closes this search; press it
+again to dismiss the preview.
+
 The workbench can show saved model choices without contacting a provider.
 Opening the model list explicitly asks the runtime to read the saved
 connection and fetch its catalog. The plugin gets IDs, local family labels
 and supported effort choices, not credentials or raw responses. A catalog
 request does not prepare analysis or acquire a project writer. The editor
 stages both choices until the user applies them.
+
+In the standalone workspace, open `/model` and choose Grok or OpenCode Go
+from the [subscription selector](../tools/neverd-harness/README.md#subscription-sign-in).
+The equivalent shell commands are `neverd-harness grok login` and
+`neverd-harness opencode-go login`. The runtime owns device authorization,
+credential storage and token renewal. The workbench plugin receives no
+tokens. **Custom API** remains the default for entering a protocol, URL
+and key. Switch back to it in the same menu or run `neverd-harness api use`
+without signing out of either subscription. A failed subscription request
+never falls back to a saved API key. Signing out of the active subscription
+restores the previous API settings.
 
 The [workbench chat](../tools/neverd-harness/README.md#chat-in-neverd-gui)
 and standalone chat share a Qt text document for Markdown, not a QML
@@ -193,6 +235,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 **Lookups with shared IDs (off by default).** When the same ID occurs in both lookup columns, [`--role-read-study`](../tools/neverd-harness/README.md#separating-overlapping-lookup-roles) shows the columns in file order and identifies where to match the key and where to read the answer on the same row. The citation still runs from key to value. The model supplies the record number and value. A bad citation still fails strict scoring, and only a proven contradiction allows a recheck.
 
 **New tasks, 4 rounds (serial reads → column cues).** Over 256 turns: exact answers 106/128 → 115/128; strict passes 101/128 → 108/128; P90 12.311 → 11.209 s; 373,016 → 384,383 tokens across 126 comparable pairs. On shared IDs, strict passes 14/20 → 18/20. The experiment stays off: six paired strict losses and higher token use.
+
+**Step-specific file guidance (off by default).** [`--lean-read-study`](../tools/neverd-harness/README.md#step-specific-guidance-for-read-only-files) shortens the instructions for each read, not the evidence. It keeps discovery available for unknown paths. After the last verified read it reminds the model about filters, separators or the direction of a lookup. A correct answer cannot rescue an invalid citation. Only a proven conflict allows a recheck.
+
+**New tasks, 4 rounds (serial reads → step guidance).** In 256 turns: exact answers 107/128 → 120/128; strict passes 102/128 → 118/128 (21 gains, 5 losses); P90 11500 → 11629 ms; 362300 → 341452 tokens across 128 comparable pairs. Shared IDs: strict passes 16/20 → 17/20, P90 7247 → 7739 ms, 62032 → 60093 tokens. The adoption criteria were not met.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 

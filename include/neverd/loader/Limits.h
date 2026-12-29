@@ -35,6 +35,11 @@ namespace neverd::limits::loader {
 // include/neverd/loader/BinaryImageModel.h
 inline constexpr size_t kBinaryImageModelMaxDiagnostics = 64;
 
+// lib/loader/LinkerThunk.cpp
+/// Thunks followed one behind the other: an incremental linker's to a branch
+/// island's is two.
+inline constexpr unsigned kLinkerThunkMaxHops = 4;
+
 // include/neverd/loader/ExceptionUnwindOp.h
 /// Fit the common unwind encodings in one word, with growable storage
 /// for longer or opaque operands.

@@ -487,7 +487,9 @@ ctest --test-dir build-release -L '^NeverDDriverEmulation' --output-on-failure
 
 ## توزيع الاختبارات
 
-تتحقق [اختبارات فاحص الكائنات](object-inspector.md#qualification) من إحداثيات القرص وتصدير الخطط وتطابق نتائج CLI وواجهة C وعملية العمل وQt.
+تتحقق [اختبارات فاحص الكائنات](object-inspector.md#qualification) من إحداثيات القرص وتصدير نسخ تم التحقق منها وتطابق نتائج CLI وواجهة C وعملية العمل وQt.
+
+يتحقق `findAndEditInWorkbench` من البحث عن حقل وتحريره في موضعه وإلغاء الإدخال. ويتحقق `rightClickEditsThePointedRow` من أن التعديل يخص الصف الذي نُقر عليه بالزر الأيمن. ويتحقق `objectInspectorRestoresTheCurrentProject` من استعادة الفاحص قبل فتح الملف وأثناء فتحه. ويتحقق `objectInspectorFollowsScriptReplacement` من تحديث العرض عند تبديل النص البرمجي وإفراغه عند إغلاقه.
 
 ينشئ `add_neverd_unittest` ملف GoogleTest تنفيذيًا واحدًا، ويمنح كل حالة مكتشفة
 وسم CTest يساوي اسم ذلك الهدف التنفيذي.
@@ -2213,6 +2215,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 ## اختبار واجهة سطح المكتب على Windows وLinux وmacOS
 
 يتحقق `NeverDGuiBytecode` من الإسقاط والمواضع، ويختبر `NeverDWorkerScriptSession` و`NeverDWorkerWebDocument` القراءة. يستخدم `documentChatPreviewsAndRevealsTheSelectedLine` ضمن `NeverDGuiNativeUi` ردودًا محلية تجريبية للنقر على الدليل وزر الانتقال في الصيغ الست. يتحقق `NeverDHarness.Handoff` من رفض الانتقال بعد استبدال الملف.
+
+يتحقق `NeverDGuiBytecode` أيضاً من الانتقال إلى أرقام الأسطر الظاهرة وقيم PC الدقيقة ورفض المواضع بين التعليمات ومن سجل التنقل. تشمل اختبارات العملية العاملة تصفح النتائج المصفّاة ومقتطفات Unicode وإعادة قراءة السطر المطابق. يختبر `scriptSearchReadsTheExactSavedHit` ضمن `NeverDHarness.Appearance` التنقل بلوحة المفاتيح وتبديل علامات التبويب والعودة إلى النتيجة المحفوظة.
 
 شغّل `gh workflow run gui.yml --ref BRANCH` مع تحديد الفرع المراد مراجعته. اترك الخيارين
 معطّلين لتشغيل مجموعة اختبارات سطح المكتب كاملة باستخدام حزمة التطوير التجريبية. تُختبر حركات

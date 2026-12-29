@@ -188,11 +188,17 @@ neverd::parseStringLiteralName(llvm::StringRef Name) {
   // Whole-program optimization adds the hash of the literal's module.
   if (!Text.empty() && (!takeNumber(Text, MaxHashDigits) || !Text.empty()))
     return std::nullopt;
-  // The name spells no more than the bytes before the terminator, and wide
-  // characters whole, high byte first; Windows keeps them low byte first.
-  if (Literal.Leading.size() > Literal.Bytes - Least ||
-      Literal.Leading.size() % Least)
+  // The name spells no more than the literal's bytes, and wide characters
+  // whole, high byte first; Windows keeps them low byte first.
+  if (Literal.Leading.size() > Literal.Bytes || Literal.Leading.size() % Least)
     return std::nullopt;
+  // Clang, and MSVC before 2017, spell the terminator of a short literal too.
+  if (Literal.Leading.size() > Literal.Bytes - Least) {
+    if (llvm::any_of(llvm::ArrayRef<uint8_t>(Literal.Leading).take_back(Least),
+                     [](uint8_t Byte) { return Byte != 0; }))
+      return std::nullopt;
+    Literal.Leading.truncate(Literal.Leading.size() - Least);
+  }
   for (auto At = Literal.Leading.begin(); At != Literal.Leading.end();
        At += Least)
     std::reverse(At, At + Least);

@@ -209,7 +209,7 @@ std::optional<MedVar> armJoinedVariadicDoubleword(const AbiCallContext &C) {
       const auto Offset = C.CallStackOffset(Address);
       if (!Offset || *Offset >= 2 * Word || *Offset < 0)
         continue;
-      if (isIncomingRegisterSave(C.TRI, Value, &C.Func))
+      if (isIncomingRegisterSave(C.TRI, C.Format, Value, &C.Func))
         return false;
       if (*Offset == Word && Value.Size == Word && !Upper) {
         Upper = true;

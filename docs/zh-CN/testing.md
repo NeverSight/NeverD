@@ -483,7 +483,9 @@ V9 schema 测试往返验证八种次功能名称，并与生命周期完成共�
 
 ## 测试布局
 
-[对象检查器测试](object-inspector.md#qualification)覆盖磁盘坐标、编辑计划导出和 CLI、C API、工作进程及 Qt 的结果一致性。
+[对象检查器测试](object-inspector.md#qualification)核对磁盘坐标，校验导出的副本，并检查 CLI、C API、工作进程与 Qt 的结果是否一致。
+
+`findAndEditInWorkbench` 验证查找字段、就地编辑和取消输入，`rightClickEditsThePointedRow` 验证编辑的是右键点击的那一行。`objectInspectorRestoresTheCurrentProject` 验证在打开文件前或打开过程中恢复布局时，检查器都能显示当前项目。`objectInspectorFollowsScriptReplacement` 检查切换脚本后刷新、关闭后清空。
 
 `add_neverd_unittest` 创建一个 GoogleTest 可执行文件，并为每个发现的用例分配
 与该可执行目标同名的 CTest 标签。
@@ -2159,6 +2161,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 ## Windows、Linux 和 macOS 桌面验证
 
 `NeverDGuiBytecode` 验证拖入、成员切换和指令对应，`NeverDWorkerScriptSession`、`NeverDWorkerWebDocument` 验证文档读取。`NeverDGuiNativeUi` 的 `documentChatPreviewsAndRevealsTheSelectedLine` 用本地模拟回复实点六种格式的证据和定位按钮。`NeverDHarness.Handoff` 验证独立客户端跳转及文件被替换后的拒绝。
+
+`NeverDGuiBytecode` 还验证按显示行号和实际指令 PC 跳转、拒绝指令间的空位及前进后退。工作进程测试覆盖筛选分页、Unicode 摘录及命中行回读。`NeverDHarness.Appearance` 中的 `scriptSearchReadsTheExactSavedHit` 验证键盘操作、切换标签页及返回原搜索结果。
 
 将 `BRANCH` 换成待审分支，运行 `gh workflow run gui.yml --ref BRANCH`。两个选项都不勾选时，用测试 SDK 运行完整桌面套件。先验证原生鼠标操作，再运行离屏 CTest，以免后台测试触发的系统弹窗拦截对浮窗的点击。除 CTest 外，还要检查原生停靠日志。窗口最大化后，滚动条仍负责响应轨道上的点击；调整大小时应拖动同一边缘未被遮挡的部分。单独启用 `handoff_only` 即可在 Windows、Linux 和 macOS 上用真实引擎验证交接。
 

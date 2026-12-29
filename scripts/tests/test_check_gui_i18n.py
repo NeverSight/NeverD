@@ -91,6 +91,47 @@ class TranslationCatalogTests(unittest.TestCase):
             desktop.write_text("<broken", encoding="utf-8")
             self.assertTrue(check())
 
+    def test_source_extraction_failures_are_reported_without_traceback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalogs = root / "i18n"
+            catalogs.mkdir()
+            (catalogs / "neverd_en.ts").write_text(
+                '<TS language="en"><context><name>Context</name><message>'
+                '<source>Text</source><translation>Text</translation>'
+                '</message></context></TS>', encoding="utf-8")
+
+            def broken_output(command, **kwargs):
+                Path(command[command.index("-ts") + 1]).write_text("<broken", encoding="utf-8")
+                return gui.subprocess.CompletedProcess(command, 0)
+
+            def nonzero(command, **kwargs):
+                return gui.subprocess.CompletedProcess(command, 1, stderr="extraction failed")
+
+            cases = (
+                (nonzero, "lupdate failed: extraction failed"),
+                (FileNotFoundError("lupdate missing"), "lupdate missing"),
+                (gui.subprocess.TimeoutExpired(["lupdate"], 1), "timed out"),
+                (broken_output, "unclosed token"),
+            )
+            for failure, message in cases:
+                with self.subTest(validator="GUI", failure=message):
+                    stderr = io.StringIO()
+                    with (patch.object(gui, "GUI", root), patch.object(gui, "LOCALES", ()),
+                          patch.object(gui, "menu_entries", return_value={}),
+                          patch.object(sys, "argv", ["check_gui_i18n.py", "--lupdate", "lupdate"]),
+                          contextlib.redirect_stderr(stderr),
+                          patch.object(gui.subprocess, "run", side_effect=failure)):
+                        self.assertEqual(gui.main(), 1)
+                    self.assertIn(message, stderr.getvalue())
+                with self.subTest(validator="Harness", failure=message):
+                    errors = []
+                    with (patch.object(harness, "LOCALES", ()),
+                          patch.object(harness.subprocess, "run", side_effect=failure)):
+                        self.assertEqual(harness.check("Test", catalogs, "neverd",
+                                                       lambda: [], "lupdate", errors), 1)
+                    self.assertIn(message, "\n".join(errors))
+
     def test_valid_catalog_keeps_distinct_comment_and_plural_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "catalog.ts"
@@ -138,6 +179,26 @@ class TranslationCatalogTests(unittest.TestCase):
             self.assertEqual(reader.call_count, len(locales))
             self.assertEqual(stderr.getvalue().splitlines(), errors)
 
+
+    def test_placeholder_on_either_side_requires_matching_token(self):
+        path = Path("catalog.ts")
+        cases = (
+            ("%1", "Text", True),
+            ("Text", "%1", True),
+            ("Plain source", "Plain translation", False),
+            ("100%", "Percent", False),
+            ("Percent", "100%", False),
+        )
+        for source, value, mismatch in cases:
+            with self.subTest(source=source, value=value):
+                errors = []
+                gui.validate_entries(
+                    path, {("Context", source, "", "no"):
+                           ET.fromstring(f"<translation>{value}</translation>")},
+                    "de", errors)
+                self.assertEqual(errors, [
+                    f"catalog.ts: placeholder mismatch {('Context', source)!r}"
+                ] if mismatch else [])
 
     def test_shared_checks_keep_extra_keys_and_english_plural_policy(self):
         path = Path("catalog.ts")

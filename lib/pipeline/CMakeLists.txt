@@ -59,6 +59,7 @@ add_neverd_component_library(NeverDPipeline
   PipelineResultSources.cpp
   PipelineStructReturn.cpp
   PipelineStructReturnCallSites.cpp
+  PipelineUnreadArguments.cpp
   PipelineUnsetRecordFields.cpp
   PipelineReturnContracts.cpp
   PipelineDoubleWordShift.cpp

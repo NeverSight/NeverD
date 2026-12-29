@@ -336,6 +336,24 @@ llvm::Expected<uint32_t> typeIndex(Reader &R, const Parse &P,
   return *Index;
 }
 
+llvm::Error readTag(Reader &R, Parse &P) {
+  auto Attribute = R.byte("a tag");
+  if (!Attribute)
+    return Attribute.takeError();
+  if (*Attribute != 0)
+    return R.fail("a tag's attribute " + hex(*Attribute) +
+                  " is not an exception's");
+  auto Type = typeIndex(R, P, "a tag");
+  if (!Type)
+    return Type.takeError();
+  if (!P.M.Types[*Type].Results.empty())
+    return R.fail("an exception tag cannot have results");
+  if (P.M.TagTypes.size() >= kMaxWasmTags)
+    return R.fail("too many imported and defined exception tags");
+  P.M.TagTypes.push_back(*Type);
+  return llvm::Error::success();
+}
+
 llvm::Error importSection(Reader &R, Parse &P) {
   auto Count = R.count(kMaxWasmImports, "imports");
   if (!Count)
@@ -390,16 +408,10 @@ llvm::Error importSection(Reader &R, Parse &P) {
       break;
     }
     case uint8_t(ExternalKind::Tag): {
-      auto Attribute = R.byte("an imported tag");
-      if (!Attribute)
-        return Attribute.takeError();
-      if (*Attribute != 0)
-        return R.fail("an imported tag's attribute " + hex(*Attribute) +
-                      " is not an exception's");
-      auto Type = typeIndex(R, P, "an imported tag");
-      if (!Type)
-        return Type.takeError();
-      Imp.TypeIndex = *Type;
+      if (auto E = readTag(R, P))
+        return E;
+      ++P.M.ImportedTags;
+      Imp.TypeIndex = P.M.TagTypes.back();
       break;
     }
     default:
@@ -463,17 +475,9 @@ llvm::Error tagSection(Reader &R, Parse &P) {
   auto Count = R.count(kMaxWasmTags, "tags");
   if (!Count)
     return Count.takeError();
-  for (uint32_t I = 0; I < *Count; ++I) {
-    auto Attribute = R.byte("a tag");
-    if (!Attribute)
-      return Attribute.takeError();
-    if (*Attribute != 0)
-      return R.fail("a tag's attribute " + hex(*Attribute) +
-                    " is not an exception's");
-    auto Type = typeIndex(R, P, "a tag");
-    if (!Type)
-      return Type.takeError();
-  }
+  for (uint32_t I = 0; I < *Count; ++I)
+    if (auto E = readTag(R, P))
+      return E;
   return llvm::Error::success();
 }
 
@@ -531,7 +535,7 @@ llvm::Error exportSection(Reader &R, Parse &P) {
       Bound = P.M.globalCount();
       break;
     case ExternalKind::Tag:
-      Bound = UINT32_MAX;
+      Bound = P.M.TagTypes.size();
       break;
     }
     if (E.Index >= Bound)
@@ -896,6 +900,52 @@ const Import *Module::importedFunction(uint32_t Index) const {
     if (I.Kind == ExternalKind::Function && Seen++ == Index)
       return &I;
   return nullptr;
+}
+
+std::optional<uint32_t> elementBase(const ConstantExpr &Offset,
+                                    std::optional<GlobalBinding> Binding) {
+  if (Offset.What == ConstantExpr::Kind::Number)
+    return uint32_t(Offset.Value);
+  if (Offset.What == ConstantExpr::Kind::Global && Binding &&
+      Binding->Index == Offset.Value)
+    return Binding->Value + uint32_t(Offset.Addend);
+  return std::nullopt;
+}
+
+llvm::Expected<uint32_t>
+initialTableFunction(const Module &M, uint32_t Table, uint32_t Slot,
+                     std::optional<GlobalBinding> Binding) {
+  const auto *T = M.table(Table);
+  auto Fail = [&](const llvm::Twine &Message) {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "table " + llvm::Twine(Table) + " slot " +
+                                       llvm::Twine(Slot) + ": " + Message);
+  };
+  if (!T || T->Element != ValueType::FuncRef)
+    return Fail("no such function table");
+  const bool Imported = Table < M.ImportedTables;
+  const uint64_t Bound =
+      Imported ? T->Size.Max.value_or(uint64_t(1) << 32) : T->Size.Min;
+  if (Slot >= Bound)
+    return Fail("out of bounds");
+  for (auto It = M.Elements.rbegin(); It != M.Elements.rend(); ++It) {
+    if (It->Placement != ElementSegment::Mode::Active || It->Table != Table ||
+        It->Functions.empty())
+      continue;
+    auto Base = elementBase(It->Offset, Binding);
+    if (!Base)
+      return Fail("unresolved element offset (global " +
+                  llvm::Twine(It->Offset.Value) + ")");
+    if (*Base > Bound || It->Functions.size() > Bound - *Base)
+      return Fail("element segment out of bounds");
+    if (Slot < *Base || Slot - *Base >= It->Functions.size())
+      continue;
+    const auto &Target = It->Functions[Slot - *Base];
+    if (!Target)
+      return Fail("null reference");
+    return *Target;
+  }
+  return Fail(Imported ? "unknown imported slot" : "uninitialized slot");
 }
 
 bool isWasmModule(llvm::ArrayRef<uint8_t> Bytes) {

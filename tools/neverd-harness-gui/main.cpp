@@ -11,6 +11,7 @@
 
 #include "Config.h"
 #include "DesktopFonts.h"
+#include "app/ComposerImages.h"
 #include "app/HarnessUpdate.h"
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
@@ -212,6 +213,7 @@ int main(int argc, char **argv) {
   LogPath = QDir(directory).filePath("harness.log");
   qInstallMessageHandler(logMessage);
   neverd::harness::WorkspaceClient controller(directory);
+  neverd::harness::ComposerImages images(controller);
   neverd::harness::HarnessUpdate updater;
   controller.initialize(parser.value("project"), startupError,
                         /*automaticTitles=*/true);
@@ -223,6 +225,8 @@ int main(int argc, char **argv) {
     startupError = "--show-panel must be files, progress, memory, chat, "
                    "evidence, review or research.";
   neverd::harness::HarnessWindowFrame frame;
+  qmlRegisterType<neverd::harness::AttachmentPreview>("NeverD.Harness", 1, 0,
+                                                      "AttachmentPreview");
   qmlRegisterType<neverd::harness::ProjectGit>("NeverD.Harness", 1, 0,
                                                "ProjectGit");
   qmlRegisterType<neverd::harness::ProjectDocument>("NeverD.Harness", 1, 0,
@@ -236,6 +240,7 @@ int main(int argc, char **argv) {
   QQmlApplicationEngine engine;
   engine.setNetworkAccessManagerFactory(&offline);
   engine.rootContext()->setContextProperty("controller", &controller);
+  engine.rootContext()->setContextProperty("imageInput", &images);
   engine.rootContext()->setContextProperty("updater", &updater);
   engine.rootContext()->setContextProperty("windowFrame", &frame);
   engine.rootContext()->setContextProperty("appearance", &appearance);

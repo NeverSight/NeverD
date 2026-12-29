@@ -514,8 +514,8 @@
         <translation>Nuova chat da un messaggio…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Premi %1 per fare domande sulla funzione. Trascina il pulsante o la barra del titolo per spostarli. Dal menu Altro (⋯) puoi aprire la chat in una finestra separata o ripristinare la posizione.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Premi %1 per fare domande su questo codice. Trascina il pulsante o la barra del titolo per spostarli. Dal menu Altro (⋯) puoi aprire la chat in una finestra separata o ripristinare la posizione.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -909,6 +909,10 @@
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Enter while a task is running</source>
+        <translation>Invio durante un’attività</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Annulla</translation>
     </message>
@@ -1201,6 +1205,106 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>Nessun testo salvato per questa evidenza.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Componenti</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Copia anteprima</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Copia selezione</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Funzioni</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Risultati nelle istruzioni</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Risultati nel sorgente</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Riga VM %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Chiudi ricerca</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Cerca nell’anteprima</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>Aggiungi immagini…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Immagini (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Allega fino a %1 immagini per messaggio.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Allega di nuovo</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Adatta</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Rimuovi immagine</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Non disponibile</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Mostra immagine</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Scegli immagini locali PNG, JPEG, WebP, GIF o BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Schermata</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Immagine illeggibile o troppo grande.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>Impossibile codificare l’immagine.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Immagine non supportata, animata o troppo grande: %1</translation>
     </message>
 </context>
 </TS>

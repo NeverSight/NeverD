@@ -2503,7 +2503,8 @@ TEST(WindowsEHModesCorpus, Win32OnexitInitializationSkipsResumedInputs) {
 
 // Every print of a count sets RCX and EDX alone. The local in the first stack
 // slot, which follows R9's, is no argument of theirs whatever the format reads,
-// and test43's is not even stored on the way that its handler resumes.
+// and test43's is not even stored on the way that its handler resumes.  R8 and
+// R9 pass zero unless the format converts them, as nothing sets them.
 TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2026/x86_64/fh3/gs/o2/"
@@ -2537,12 +2538,19 @@ TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
               .second.split('\n')
               .first;
       ASSERT_FALSE(Print.empty());
-      EXPECT_TRUE(Print.contains(", 0, 0);")) << Print.str();
-      EXPECT_FALSE(Print.contains("no recovered")) << Print.str();
+      EXPECT_EQ(Print.contains(", 0, 0);"), !Extra) << Print.str();
+      EXPECT_EQ(Print.count("no recovered"), Extra ? 2u : 0u) << Print.str();
     }
   }
 }
 
+StringRef functionIn(StringRef Source, StringRef Address);
+
+// A program's own print homes its argument registers for the runtime, which
+// makes it a function of `...`: a call passes what the source names, and the
+// routine that prints two plain texts takes nothing itself.  What a call
+// leaves out is zero, except a word its literal format converts, for which no
+// value is known.
 TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {
   const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                     "corpus/windows-eh/clang-cl/x86_64/fh3/gs";
@@ -2553,19 +2561,24 @@ TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {
         ("nested_collided-clang-cl-x86_64-fh3-gs-" + Opt + ".exe");
     SCOPED_TRACE(Input.string());
     const StringRef Print = Optimized ? "sub_1400012B0(" : "sub_1400014B0(";
-    const StringRef Forward =
-        Optimized ? "sub_140001190(0," : "sub_1400011E0(0,";
+    const StringRef Routine = Optimized ? "sub_140001190" : "sub_1400011E0";
+    const std::string Called = (Routine + "()").str();
+    // The operands of the routine's two prints.
+    const auto Printed = [&](StringRef Source) {
+      const auto [First, Second] = functionIn(Source, Routine.drop_front(4))
+                                       .split(Print)
+                                       .second.split(Print);
+      return std::pair(First.split('\n').first.str(),
+                       Second.split('\n').first.str());
+    };
     for (bool LLVMC : {false, true}) {
       SCOPED_TRACE(LLVMC);
       auto Source = decompileToSource(Input, 120, {}, LLVMC);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
-      const StringRef Text(*Source);
-      const auto Second =
-          Text.split("Nested Exception test... ").second.split('\n').first;
-      EXPECT_TRUE(Second.contains(", 0, 0, 0)")) << Second.str();
-      const auto First = Text.split(Forward).second.split('\n').first;
-      EXPECT_TRUE(First.contains(", 0)")) << First.str();
-      EXPECT_FALSE(First.contains("no recovered")) << First.str();
+      const auto [First, Second] = Printed(*Source);
+      EXPECT_TRUE(StringRef(First).ends_with(", 0, 0, 0);")) << First;
+      EXPECT_TRUE(StringRef(Second).ends_with(", 0, 0, 0);")) << Second;
+      EXPECT_TRUE(StringRef(*Source).contains(Called));
       const std::array<StringRef, 1> Select{Optimized ? "--func=0x140001190"
                                                       : "--func=0x1400011e0"};
       auto Alone = decompileToSource(Input, 120, Select, LLVMC);
@@ -2576,13 +2589,12 @@ TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {
         const std::array<StringRef, 1> Caller{"--func=0x140001bec"};
         auto Tail = decompileToSource(Input, 120, Caller, LLVMC);
         ASSERT_TRUE(static_cast<bool>(Tail)) << toString(Tail.takeError());
-        EXPECT_TRUE(StringRef(*Tail).contains(
-            LLVMC ? "sub_1400011E0(0," : "sub_1400011E0((uint64_t)0,"));
+        EXPECT_TRUE(StringRef(*Tail).contains(Called));
         EXPECT_FALSE(StringRef(*Tail).contains("no recovered"));
       }
     }
-    // Either format may consume an argument. Changing the va_list home or
-    // import must also invalidate the proof. Only decompile these copies.
+    // Only decompile these copies: one format or the other converts a word,
+    // the runtime's routine has another name, or the list starts a word later.
     const StringRef Home =
         Optimized ? "\x48\x8d\x7c\x24\x58" : "\x48\x8d\x44\x24\x68";
     auto File = MemoryBuffer::getFile(Input.string());
@@ -2592,10 +2604,11 @@ TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {
              "__stdio_common_vfprintf", Home}) {
       SCOPED_TRACE(Needle.str());
       const bool FirstFormat = Needle.starts_with("Collided");
+      const bool SecondFormat = Needle.starts_with("Nested");
       auto Bytes = (*File)->getBuffer().str();
       size_t At = StringRef(Bytes).find(Needle);
       ASSERT_NE(At, StringRef::npos);
-      if (Needle.starts_with("Nested") || FirstFormat)
+      if (FirstFormat || SecondFormat)
         Bytes.replace(At, 2, "%d");
       else if (Needle == Home)
         Bytes[At + Home.size() - 1] += 8;
@@ -2610,17 +2623,22 @@ TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {
       OS << Bytes;
       OS.close();
       ASSERT_FALSE(OS.has_error());
-      auto Source = decompileToSource(Path.str().str(), 120, {}, true);
-      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
-      const auto Second = StringRef(*Source)
-                              .split("sted Exception test... ")
-                              .second.split('\n')
-                              .first;
-      EXPECT_EQ(Second.contains("no recovered"), !FirstFormat) << Second.str();
-      const auto First =
-          StringRef(*Source).split(Forward).second.split('\n').first;
-      EXPECT_EQ(First.contains("no recovered"), !Needle.starts_with("Nested"))
-          << First.str();
+      for (bool LLVMC : {false, true}) {
+        SCOPED_TRACE(LLVMC);
+        auto Source = decompileToSource(Path.str().str(), 120, {}, LLVMC);
+        ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+        const auto [First, Second] = Printed(*Source);
+        EXPECT_EQ(StringRef(First).count("no recovered"), FirstFormat ? 1u : 0u)
+            << First;
+        // The register before a later list is a parameter with a name.  The
+        // second print sets none, and only the readable route sees that the
+        // callee does not read it.
+        EXPECT_EQ(StringRef(Second).count("no recovered"),
+                  SecondFormat || (LLVMC && Needle == Home) ? 1u : 0u)
+            << Second;
+        EXPECT_TRUE(StringRef(First).ends_with(", 0, 0);")) << First;
+        EXPECT_TRUE(StringRef(Second).ends_with(", 0, 0);")) << Second;
+      }
     }
   }
 }

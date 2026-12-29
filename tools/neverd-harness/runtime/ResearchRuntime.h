@@ -27,6 +27,7 @@
 namespace neverd::harness {
 class ExpertCheck;
 class ExpertBatch;
+class ProjectWork;
 class SeriesChannel;
 struct ObjectImportHost {
   QPointer<HarnessLoop> Loop;
@@ -64,9 +65,11 @@ struct ResearchRunOptions {
   QString WorkerPath;
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
+  QJsonArray Images;
   PromptInstructions Instructions;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
+  ProjectWork *Work = nullptr;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool UseAnalysisRole = true;
   ToolAccess Access = ToolAccess::Full;
@@ -112,7 +115,8 @@ public:
   bool hasExperts() const { return ActiveBatch || !Experts.isEmpty(); }
   bool startBatch(const Project &project, const ModelProfile &profile,
                   const QString &key, const QJsonObject &settings,
-                  QString &error, SeriesChannel *channel = nullptr);
+                  QString &error, SeriesChannel *channel = nullptr,
+                  ProjectWork *work = nullptr);
   QVariantMap expertBatch() const { return LastBatch.toVariantMap(); }
   bool acceptsExpert() const {
     return AsyncAllowed && !Cancelling && !compactOnly() && !reviewPending();
@@ -170,7 +174,8 @@ signals:
   void textDelta(const QString &text);
   void steeringApplied(const QString &inputId);
   void artifactsChanged();
-  void memorySource(const QJsonObject &source);
+  // Local read feedback is not part of the replayable extraction source.
+  void memorySource(const QJsonObject &source, const QJsonObject &reads);
   void finished(const QString &text, const QString &error, bool cancelled);
 
 private:
@@ -186,7 +191,8 @@ private:
     QByteArray
         ExpectedContext; // Bound once, when the resumed job gets its slot.
   };
-  HarnessLoop *node(const Task &task, SessionUsage *account = nullptr);
+  HarnessLoop *node(const Task &task, SessionUsage *account = nullptr,
+                    ProjectWork *work = nullptr);
   bool openRun(QString &error);
   QString validateMember(Task &task, bool autoResume = false,
                          bool batch = false) const;
@@ -283,6 +289,7 @@ private:
   void reviewGoal(const QString &answer, std::function<void()> finish);
   QJsonArray SharedMemory;
   QJsonArray MemoryEvidence;
+  QJsonObject MemoryReads;
   bool UseMemory = true, GenerateMemory = false;
   bool UseAnalysisRole = true;
   ToolAccess Access = ToolAccess::Full;

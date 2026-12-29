@@ -12,10 +12,13 @@
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/ModuleUtils.h"
 
@@ -69,6 +72,52 @@ TEST(PipelineOptNone, PromotionPreservesRuntimeRootStores) {
   EXPECT_EQ(body(*M.getFunction("callback")), Before);
   EXPECT_FALSE(hasAlloca(*M.getFunction("ordinary")));
   EXPECT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+}
+
+// LLVM unrolls a loop of a few rounds over a small allocation. In C that is the
+// same statements several times.
+TEST(PipelineSourceView, ShowsALoopOnce) {
+  const auto LoadsWith = [](bool SourceView) {
+    llvm::LLVMContext C;
+    llvm::SMDiagnostic Error;
+    auto M = llvm::parseAssemblyString(R"(
+      target datalayout = "e-p:64:64-i64:64-n8:16:32:64-S128"
+      declare void @fill(ptr)
+      define i32 @sum() {
+      entry:
+        %array = alloca [6 x i32], align 16
+        call void @fill(ptr %array)
+        br label %loop
+      loop:
+        %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+        %sum = phi i32 [ 0, %entry ], [ %more, %loop ]
+        %at = getelementptr [6 x i32], ptr %array, i64 0, i64 %i
+        %value = load i32, ptr %at
+        %scaled = mul i32 %sum, 3
+        %more = add i32 %scaled, %value
+        %next = add i64 %i, 1
+        %done = icmp eq i64 %next, 6
+        br i1 %done, label %out, label %loop
+      out:
+        ret i32 %more
+      }
+    )",
+                                       Error, C);
+    EXPECT_TRUE(M) << Error.getMessage().str();
+    if (!M)
+      return size_t(0);
+    Pipeline::OptimizationOptions Options;
+    Options.KeepFunctionBoundaries = SourceView;
+    EXPECT_NE(Pipeline::optimizeModule(*M, Options).Stop,
+              OptimizationStopReason::VerificationFailed);
+    return static_cast<size_t>(
+        llvm::count_if(llvm::instructions(*M->getFunction("sum")),
+                       [](const llvm::Instruction &I) {
+                         return llvm::isa<llvm::LoadInst>(I);
+                       }));
+  };
+  EXPECT_EQ(LoadsWith(/*SourceView=*/true), 1u);
+  EXPECT_GT(LoadsWith(/*SourceView=*/false), 1u);
 }
 
 TEST(PipelineOptNone, OptimizationPreservesRuntimeRootStores) {

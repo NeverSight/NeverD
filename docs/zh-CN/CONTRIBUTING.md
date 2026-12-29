@@ -1,6 +1,6 @@
 **语言**: [English](../../CONTRIBUTING.md) | [简体中文](CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # 为 NeverD 做贡献
 
@@ -86,12 +86,14 @@ python scripts/build.py build-debug --parallel
 ### 进程分配器
 
 Linux、macOS 和 Windows MSVC/clang-cl 构建默认启用 `NEVERD_ENABLE_MIMALLOC`。
-通过公共 CMake 辅助函数创建的工具、分析 worker 和测试使用 NeverSight mimalloc fork
-的默认分支，遵循 NeverC 的宿主分配器方案。Unix 在每个可执行文件中嵌入一次分配器；
+所有 NeverD 应用（包括独立构建的 worker、MCP 服务器、插件宿主、桌面和终端客户端）以及通过公共
+CMake 辅助函数创建的测试，都使用 NeverSight mimalloc fork 的默认分支，遵循 NeverC 的宿主
+分配器方案。Unix 在每个可执行文件中嵌入一次分配器；
 Windows 使用一个 mimalloc DLL 和对应架构的 `mimalloc-redirect*.dll` 重定向动态 CRT
 分配，覆盖 libneverd 和原生插件。两个 DLL 都放在可执行文件旁并安装至 `bin`，发布时一并分发。
-Windows 要求 `/MD` 或 `/MDd`，静态 CRT 构建必须关闭 mimalloc。SDK 库本身不强制嵌入
-应用使用某个分配器。Windows ARM64 应使用原生 ARM64 构建；x64 分配器 DLL 无法重定向
+Windows 要求 `/MD` 或 `/MDd`，静态 CRT 构建必须关闭 mimalloc。动态库和插件使用宿主进程
+的分配器；不要在 SDK、插件或组件归档中再嵌入另一个替换。在 NeverD 之外嵌入 SDK 的应用保留自己的
+分配器策略。Windows ARM64 应使用原生 ARM64 构建；x64 分配器 DLL 无法重定向
 x64 仿真所用的 ARM64EC CRT。MinGW 保留系统分配器。参见
 [上游 Windows 要求](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md)。
 

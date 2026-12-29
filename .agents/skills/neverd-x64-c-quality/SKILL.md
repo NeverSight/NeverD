@@ -38,6 +38,62 @@ Yardstick (not a private guest binary):
 Do not start a full-image decompile. Do not spawn a second IDA analysis.
 Do not commit guest product or game strings.
 
+## Stack layout
+
+This rule applies to every target, not just x64. Normal F5 (HighC and LLVM C)
+shows the typed locals and their uses, not the generated `stack_storage` or
+`frame0` wrapper and unused `gap*` padding. **Stack layout** restores the
+original declaration and qualifications for inspection. It is a session
+display choice, not Fast mode, a source option or a new analysis.
+
+- Respect the engine's object boundaries. `settleFrameRegions`, HighC's
+  `splitFrameStorage` and LLVM C's `SplitPrivateFramePass` decide what is
+  separate. In `CFrameRecordMembers` a byte run named by its place (e.g.
+  `var_m30[24]`) is **not** padding even if no statement names it directly.
+  Do not merge it with a neighbour. The compiler can add implicit padding;
+  don't infer adjacency by counting lines in a declaration.
+- Optimize the reading view for meaning, not byte-for-byte reproduction.
+  Keep it valid C. Never invent syntax such as `frame { ... }`.
+  A fixed-width access wholly inside a proven scalar may use the member's
+  address plus the residual byte offset. Prove both ends from the emitted
+  declarations, not from `var_mNN` names or the nearest field.
+- Treat `&record.member` and array decay as possible exposure of **other
+  bytes**, not just the named member. A copy starting at an eight-byte
+  field can cover the next 24 bytes. Where the only use is a type-erased
+  address, an aligned byte buffer can show the proven 32-byte backing
+  extent if the tail is an unreferenced `gap`, not a named object.
+  Keep the original alignment, including within a larger record. Never
+  infer size from a call, variable name or guessed argument type.
+- An unused gap just before a fixed-width integer can be implicit if the
+  object's own explicit alignment on the member produces its **exact**
+  offset. Check the whole prefix first. Moving `_Alignas` / `alignas` can
+  round up the type's tail: keep the original layout for any whole-record
+  or type use, including `sizeof`. Never replace a named reachable run.
+- If addresses can observe neighbouring fields, preserve the C `struct`,
+  alignment, `frame.member` accesses and offsets. For an unresolved base
+  use, keep the original fields and all their bytes. Necessary padding may
+  share the previous declaration's line; it must still be valid C, not a
+  comment or an approximation. Never shrink a record under a live offset.
+- Compile the complete projected unit, with includes and normal folds
+  expanded, as well as the original C for both backends. Full copy restores
+  the source and therefore cannot test the projected spelling. A successful
+  compile does not by itself prove layout or alias equivalence. Compare
+  compiler record layouts and the byte ranges behind passed addresses.
+- Keep this reversible in `tools/neverd-gui/LibraryCodeView.cpp` and
+  `app/CodeView.cpp`. Work in original coordinates for mappings, names, edits,
+  search and copying. Preserve the addressed bytes. Do not strip
+  names by substring or rewrite strings, comments, user locals or other
+  records. Leave ambiguous layouts intact.
+- Never remove storage, change offsets or narrow an object in HighC, LLVMC,
+  IR or stack recovery to make F5 shorter. Escaped addresses, aliasing,
+  partial writes and live bytes still require proof on both routes. Inspect
+  the full layout and exported C when judging a semantic fix. Machine codegen
+  consumes LLVM IR, not the workbench text. The source replacement editor
+  starts with the engine's original C, not the reading projection.
+- Check `LibraryCodeViewTests` and `stackLayoutSwitchKeepsBothSourcesAndCursor`
+  plus a real function with a frame and one without. Verify navigation, full
+  copy/export and an off/on/off round trip. See the [GUI tests](../../../docs/testing.md).
+
 ## Settled C policy
 
 Put the decision in one emitter helper and keep HighC/LLVMC consistent.
@@ -86,7 +142,10 @@ Put the decision in one emitter helper and keep HighC/LLVMC consistent.
 - Compact unused HighC params only when unused count ≥ 4 (do not drop
   `identity(values, 0)`).
 - x86 `call dword ptr [IAT]` is an import, not `call eax`.
-- Integer wrapping casts stay; `HighCIntegerWidths` needs them.
+- Integer wrapping casts stay on values; `HighCIntegerWidths` needs them.
+  An ordinary call left as an `ExprStmt` after dropping its dead destination
+  is a statement, not a read of the return register. Use `callStatementText`;
+  `HighCResultNames.OnlyAReadWidensTheCallResult` checks both cases.
 
 ## How to change it
 

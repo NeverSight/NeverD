@@ -5,6 +5,10 @@ Support was built without Zstd. The selected CMake target is
 `zstd::libzstd_static`; the header and linked library version must both be
 1.5.7. NeverD does not invoke the `zstd` executable or fetch/install a decoder.
 
+LLVM Support, which reads compressed debug sections, contains the Zstandard of
+the system it is built on where that has an archive of it
+(`cmake/NeverDZstd.cmake`), under the same license.
+
 Upstream release: [facebook/zstd v1.5.7](https://github.com/facebook/zstd/tree/v1.5.7).
 The unmodified [BSD license](LICENSE) is preserved from that SDK. No Zstandard
 implementation source is copied into NeverD's source tree. Distributed static

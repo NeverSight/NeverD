@@ -1412,6 +1412,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>요약 모델에 전송됨: %1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>이미지 약 %1 토큰</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1554,10 +1558,6 @@
         <translation>보내기 · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>보내기 옵션</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>현재 작업에 추가</translation>
     </message>
@@ -1580,6 +1580,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>Enter 키로 보내기 · Shift+Enter 키로 줄 바꿈</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>이미지를 지원하는 모델을 선택하거나 이미지를 제거하세요.</translation>
     </message>
 </context>
 <context>
@@ -1767,6 +1771,101 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Propose rename</source>
         <translation>이름 변경 제안</translation>
+    </message>
+    <message>
+        <source>L%1</source>
+        <translation>%1행</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 명령어 %1행</translation>
+    </message>
+</context>
+<context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>%1에서 이 일괄 작업을 이미 실행 중입니다. 채팅 협업을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>일괄 작업 · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>채팅 협업</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>내 결과를 검증하는 중</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>함께 작업</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>공유 설정을 변경하려면 진행 중인 작업을 마치고 메시지 대기열을 비우세요.</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>독립 작업 · 공유 안 함</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>아직 공유된 다른 작업이 없습니다. 다른 기본 채팅에서 협업을 켜면 여기에 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>채팅 열기</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>부분 결과</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>내 결과를 재사용할 예정</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>진행 상황 업데이트 요청</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>같은 파일 버전</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>공유된 근거</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>공유 레이블(선택 사항) · 관련 작업에 같은 레이블 사용</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>공유 작업 · 내 ID: %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>현재 채팅</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>보고서가 변경되었거나 더 이상 공유되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Harness를 닫을 때까지 이 프로젝트에서 협업에 참여한 기본 채팅은 레이블, 상태, 분석 대상과 결과 참조를 각 모델에 공유합니다. 채팅 본문이나 초안은 공유하지 않으며 도구 권한도 변경하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>기존 결과 검증</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>보고서 보기</translation>
     </message>
 </context>
 <context>
@@ -2130,6 +2229,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Pause queue</source>
         <translation>대기열 일시 중지</translation>
+    </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>이미지 (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>대기열</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>바로 추가</translation>
     </message>
 </context>
 <context>
@@ -2502,6 +2613,10 @@ Analysis revision %3 · %4</source>
         <source>Edit system prompt…</source>
         <translation>시스템 프롬프트 편집…</translation>
     </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>여기에 이미지를 놓아 대화에 추가</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2685,6 +2800,89 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Follow global</source>
         <translation>전역 설정 사용</translation>
+    </message>
+</context>
+<context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1 구독 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go를 구독하는 작업 공간을 선택하세요. ‘Use balance’가 켜져 있으면 초과 사용료가 잔액에서 차감될 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>%1에서 이 코드를 확인하세요. 다른 사람과 공유하지 마세요.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>확인 코드</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>코드 복사</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>브라우저 열기</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>%1에 코드 요청 중…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>저장하면 %1 구독을 사용합니다.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>로그인</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>다시 로그인</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>%1 계정으로 로그인</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>로그아웃</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>%1에서 로그아웃할까요?</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>로그아웃…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>사용자 지정 API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API 또는 구독 로그인</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>전환</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>저장된 로그인 정보를 삭제하고 이전 API 설정을 복원합니다.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>다시 시도</translation>
     </message>
 </context>
 <context>
@@ -2896,6 +3094,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Off</source>
         <translation>끄기</translation>
+    </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>자동 (모델 기능에 따라)</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>비활성화</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>활성화</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>이미지 입력</translation>
     </message>
 </context>
 <context>
@@ -3272,28 +3486,16 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>Enter 키로 다음 라운드 대기열에 추가 · Shift+Enter 키로 줄 바꿈</translation>
     </message>
     <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Enter 키로 보내기 · Shift+Enter 키로 줄 바꿈</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>보내기 옵션</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>현재 작업에 추가</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>다음 라운드 대기열에 추가</translation>
-    </message>
-    <message>
         <source>Inherited messages: %1</source>
         <translation>이어받은 메시지: %1개</translation>
     </message>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>이어받은 문맥을 바탕으로 질문하세요.</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>이미지를 지원하는 모델을 선택하거나 이미지를 제거하세요.</translation>
     </message>
 </context>
 <context>
@@ -3515,6 +3717,45 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not save appearance settings: %1</source>
         <translation>모양 설정을 저장할 수 없습니다. %1</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>구독 제공업체에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>구독 로그인 정보를 읽을 수 없습니다. 시스템 자격 증명 저장소의 잠금을 해제하거나 다시 로그인하세요.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>갱신된 구독 로그인 정보를 저장할 수 없습니다. 시스템 자격 증명 저장소의 잠금을 해제하고 다시 로그인하세요.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>구독 인증에 실패했습니다(HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>구독 인증이 진행 중입니다. 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>구독 인증을 사용할 수 없습니다. 다시 로그인하세요.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>구독 로그인이 거부되었습니다.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>구독 제공업체가 잘못된 로그인 응답을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>코드가 만료되었습니다. 새 코드를 받으려면 다시 로그인하세요.</translation>
     </message>
 </context>
 <context>
@@ -4081,6 +4322,34 @@ Notes, scripts and reports appear here.</source>
         <source>Fork · %1</source>
         <translation>분기 · %1</translation>
     </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>이 문서 페이지를 미리 볼 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>검색어를 %1자 이내로 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>메시지당 이미지를 최대 %1개까지 첨부할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>다음 턴의 대기열에 이미지를 추가하세요.</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>대화가 변경되었습니다. 이미지를 다시 첨부하세요.</translation>
+    </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>구독 로그인 정보를 저장할 수 없습니다. 시스템 자격 증명 저장소의 잠금을 해제하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>API 연결을 변경하려면 ‘사용자 지정 API’를 선택하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4355,8 +4624,8 @@ Notes, scripts and reports appear here.</source>
         <translation>NeverD Harness 헤드리스 런타임</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio 또는 run; tools --help; gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio 또는 run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4473,6 +4742,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>이 릴리스 ID가 현재 버전인 경우에만 이전 일괄 릴리스를 복원합니다.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>사용자 지정 API 설정을 사용합니다.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1 구독: 구성됨</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1 구독: 연결되지 않음</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1 구독: 저장됨, 비활성</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go를 구독하는 작업 공간을 선택하세요. ‘Use balance’가 켜져 있으면 초과 사용료가 잔액에서 차감될 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>실행 중인 Harness를 닫거나 다른 데이터 디렉터리를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>%1을 열고 코드 %2을(를) 확인하세요. 코드를 다른 사람과 공유하지 마세요.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>%1에서 로그아웃했습니다.</translation>
     </message>
 </context>
 <context>
@@ -4719,6 +5020,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>서버에 연결했지만 %1초 이내에 응답이 시작되지 않았습니다.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1에서 이 모델에 대한 요청을 거부했습니다(HTTP %2). 구독과 모델 액세스 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>모델 인증 시간이 초과되었습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4788,6 +5097,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>모델 구성의 개수와 한도는 유효한 정수여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>잘못된 이미지 입력 설정입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>알 수 없는 구독 제공업체입니다.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>구독 제공업체의 API 엔드포인트를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>OpenCode Go 모델 목록에서 지원되는 채팅 모델을 선택하세요.</translation>
     </message>
 </context>
 <context>
@@ -5115,6 +5440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>New chat</source>
         <translation>새 채팅</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>다음 턴의 대기열에 이미지를 추가하세요.</translation>
     </message>
 </context>
 <context>
@@ -6193,6 +6522,10 @@ Notes, scripts and reports appear here.</source>
         <source>Unsaved prompts: %1</source>
         <translation>저장하지 않은 프롬프트: %1개</translation>
     </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>작업 실행 중 Enter 키 동작</translation>
+    </message>
 </context>
 <context>
     <name>FunctionModesEditor</name>
@@ -6529,6 +6862,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>수집한 컨텍스트 참조가 변경되거나 삭제된 분석 객체를 가리킵니다.</translation>
+    </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>유효하지 않은 첨부 이미지입니다.</translation>
     </message>
 </context>
 <context>
@@ -7612,6 +7949,118 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>최신 상태입니다.</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>컨텍스트 추가…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>이미지 추가</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>이미지 또는 컨텍스트 추가</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>이미지 추가…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>이미지 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>첨부 이미지가 없거나 변경되었습니다. 제거하고 다시 첨부하세요.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>메시지당 이미지를 최대 %1개까지 첨부할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>프로젝트에 이미지를 저장하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>유효하지 않은 PNG 이미지입니다.</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>이미지 크기가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>저장된 이미지 참조가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>이미지가 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>이 모델은 이미지 입력을 지원하지 않습니다. 모델을 변경하거나 이미지를 제거하세요.</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>이미지가 너무 많습니다. 컨텍스트를 압축하거나 새 대화를 시작하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>다시 첨부</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>맞춤</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>이미지 제거</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>사용 불가</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>이미지 보기</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>로컬 PNG, JPEG, WebP, GIF 또는 BMP 이미지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>스크린샷</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>이미지를 읽을 수 없거나 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>이미지를 인코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>지원되지 않거나 움직이거나 너무 큰 이미지: %1</translation>
     </message>
 </context>
 </TS>

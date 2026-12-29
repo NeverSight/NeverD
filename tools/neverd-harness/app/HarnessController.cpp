@@ -15,7 +15,9 @@
 #include "ToolCommands.h"
 #include "gateway/GatewayProbe.h"
 #include "platform/AppPaths.h"
+#include "project/ImageStore.h"
 #include "project/MemoryStore.h"
+#include "runtime/ProjectWork.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -185,8 +187,12 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
   return result;
 }
 
-HarnessController::HarnessController(QString directory, QObject *parent)
-    : QObject(parent), DataDirectory(std::move(directory)) {
+HarnessController::HarnessController(QString directory, QObject *parent,
+                                     QNetworkAccessManager *loginNetwork)
+    : QObject(parent), DataDirectory(std::move(directory)),
+      Login(nullptr, loginNetwork) {
+  connect(&Login, &SubscriptionLogin::changed, this,
+          &HarnessController::subscriptionLoginChanged);
   for (auto signal : {&HarnessController::workspaceChanged,
                       &HarnessController::sideChatChanged,
                       &HarnessController::settingsChanged})
@@ -267,7 +273,15 @@ HarnessController::readConfiguredModel(QJsonObject &config,
   }
   if (!config.contains("model"))
     return ModelProfile{};
-  return ModelProfile::fromJson(config["model"].toObject(), error);
+  auto profile = ModelProfile::fromJson(config["model"].toObject(), error);
+  if (profile && profile->subscribed()) {
+    if (profile->CredentialId.isEmpty()) {
+      error = SubscriptionLogin::unavailable();
+      return std::nullopt;
+    }
+    profile->CredentialHome = DataDirectory;
+  }
+  return profile;
 }
 
 bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
@@ -313,8 +327,40 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
     McpPath = config.value("mcpPath").toString();
     if (config.contains("model"))
       Profile = *profile;
+    if (config.contains("savedSubscriptions")) {
+      if (!config["savedSubscriptions"].isObject()) {
+        error = tr("The global configuration is invalid. Check %1.").arg(path);
+        return false;
+      }
+      const auto saved = config["savedSubscriptions"].toObject();
+      for (auto it = saved.begin(); it != saved.end(); ++it) {
+        auto other = ModelProfile::fromJson(it.value().toObject(), error);
+        if (!other || !other->subscribed() || other->Plan == Profile.Plan ||
+            subscriptionId(other->Plan) != it.key() ||
+            other->CredentialId.isEmpty() || !other->validate(error)) {
+          error =
+              tr("The global configuration is invalid. Check %1.").arg(path);
+          return false;
+        }
+        other->CredentialHome = DataDirectory;
+        SavedSubscriptions.insert(it.key(), *other);
+      }
+    }
+    if (Profile.subscribed() && config.contains("beforeSubscription")) {
+      BeforeSubscription = ModelProfile::fromJson(
+          config["beforeSubscription"].toObject(), error);
+      if (!BeforeSubscription || BeforeSubscription->subscribed()) {
+        error = tr("The global configuration is invalid. Check %1.").arg(path);
+        return false;
+      }
+    }
   }
   return true;
+}
+
+bool HarnessController::initializeModelOnly(QString &error) {
+  ModelOnly.emplace();
+  return loadConfiguration(*ModelOnly, error);
 }
 
 bool HarnessController::initialize(QString &error) {
@@ -410,6 +456,12 @@ bool HarnessController::bindProject(Project project, QString &error) {
   ProjectLocks.push_back(std::move(lock));
   Projects.append(std::move(project));
   const auto &bound = Projects.constLast();
+  if (!WorkbenchClient && WorkbenchAttachment.isEmpty()) {
+    auto *board = new ProjectWork(this);
+    WorkBoards.insert(bound.Id, board);
+    connect(board, &ProjectWork::changed, this,
+            &HarnessController::workspaceChanged);
+  }
   // Display hints are never stored on disk. Probe each registered
   // file once, off the UI thread; never consult workbench attachment paths.
   if (!WorkbenchClient && !bound.Objects.isEmpty()) {
@@ -553,7 +605,11 @@ QVariantMap HarnessController::activeProject() const {
   auto view = projectView(*project);
   const auto index = SessionIndexes.value(project->Id);
   view["sessionId"] = index.Active;
+  view["imageRoot"] = ProjectStore::stateDirectory(*project);
   view["sessionPinned"] = index.Pinned.contains(index.Active);
+  if (const auto *board = WorkBoards.value(project->Id);
+      board && Access == ToolAccess::Full)
+    view["coordination"] = board->view(index.Active);
   view["sessionTitle"] = conversationTitle(activeConversation());
   if (activeConversation().contains("branchOrigin"))
     view["branchOrigin"] =
@@ -602,6 +658,7 @@ bool HarnessController::flush(QString &error) {
 }
 
 ShutdownStatus HarnessController::prepareShutdown() {
+  cancelSubscriptionLogin();
   cancelAdvisor(AdvisorId);
   discardInactiveCompactions(true);
   cancelModelContext();
@@ -671,24 +728,39 @@ bool HarnessController::prepareClose() {
 bool HarnessController::saveSettings(QString &error) {
   if (WorkbenchClient)
     return true; // The workbench reads the desktop model settings as a client.
-  return ProjectStore::writeJson(
-      QDir(DataDirectory).filePath("config.json"),
-      {{"version", kStorageVersion},
-       {"projects", QJsonArray::fromStringList(KnownDirectories)},
-       {"activeProjectId", ActiveId},
-       {"sharing", Sharing},
-       {"useMemory", UseMemory},
-       {"generateMemory", GenerateMemory},
-       {"lightTheme", LightTheme},
-       {"toolAccess", toolAccess()},
-       {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
-       {"guiPath", GuiPath},
-       {"additionalInstructions", GlobalPrompt.Text},
-       {"replaceSystemPrompt", GlobalPrompt.Replace},
-       {"projectPrompts", ProjectPrompts},
-       {"mcpPath", McpPath},
-       {"model", Profile.toJson()}},
-      error);
+  QJsonObject config = {
+      {"version", kStorageVersion},
+      {"projects", QJsonArray::fromStringList(KnownDirectories)},
+      {"activeProjectId", ActiveId},
+      {"sharing", Sharing},
+      {"useMemory", UseMemory},
+      {"generateMemory", GenerateMemory},
+      {"lightTheme", LightTheme},
+      {"toolAccess", toolAccess()},
+      {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
+      {"guiPath", GuiPath},
+      {"additionalInstructions", GlobalPrompt.Text},
+      {"replaceSystemPrompt", GlobalPrompt.Replace},
+      {"projectPrompts", ProjectPrompts},
+      {"mcpPath", McpPath}};
+  if (ModelOnly && !ModelOnly->isEmpty())
+    config = *ModelOnly;
+  config["model"] = Profile.toJson();
+  if (SavedSubscriptions.isEmpty())
+    config.remove("savedSubscriptions");
+  else {
+    QJsonObject saved;
+    for (auto it = SavedSubscriptions.cbegin(); it != SavedSubscriptions.cend();
+         ++it)
+      saved.insert(it.key(), it.value().toJson());
+    config["savedSubscriptions"] = saved;
+  }
+  if (BeforeSubscription)
+    config["beforeSubscription"] = BeforeSubscription->toJson();
+  else
+    config.remove("beforeSubscription");
+  return ProjectStore::writeJson(QDir(DataDirectory).filePath("config.json"),
+                                 config, error);
 }
 
 bool HarnessController::writeCatalog(QString &error) {
@@ -752,6 +824,7 @@ void HarnessController::releaseProject(qsizetype index) {
   // finished stays pending in the folder.
   Learner.cancel();
   releaseSessions(id);
+  delete WorkBoards.take(id);
   for (const auto &key : Inspectors.keys())
     if (key.startsWith(id + '/'))
       delete Inspectors.take(key);
@@ -767,6 +840,8 @@ void HarnessController::releaseSessions(const QString &projectId) {
 }
 
 void HarnessController::releaseSession(const SessionKey &session) {
+  if (auto *board = WorkBoards.value(session.ProjectId))
+    board->leave(session.Id);
   delete Runtimes.take(session);
   SessionModels.remove(session);
   for (const auto &chat : SideChatIds.take(session)) {
@@ -1155,7 +1230,12 @@ bool HarnessController::commitSessionIndex(const Project &project,
     Conversations.insert(created, blank);
     Goals.insert(created, {});
   }
+  if (auto *board = WorkBoards.value(project.Id))
+    for (const auto &id : std::as_const(index.Archived))
+      board->leave(id);
   SessionIndexes[project.Id] = std::move(index);
+  if (!targets.isEmpty())
+    images::collectUnused(project);
   for (const auto &target : targets)
     forgetSessionModel(project, target);
   for (const auto &id : removed) {
@@ -1902,19 +1982,26 @@ void HarnessController::setDraft(const QString &text) {
 
 bool HarnessController::saveRequest(const QString &objectId) {
   const auto *project = findProject(ActiveId);
-  if (!project || draft().trimmed().isEmpty() ||
+  const auto context = activeConversation()["context"].toArray();
+  const bool withImages = !images::references(context).isEmpty();
+  if (!project || (draft().trimmed().isEmpty() && !withImages) ||
       (!objectId.isEmpty() && !findObject(*project, objectId)))
     return false;
   auto next = activeConversation();
   auto messages = next.value("messages").toArray();
-  messages.append(
-      QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                  {"role", "user"},
-                  {"text", draft().trimmed()},
-                  {"objectId", objectId},
-                  {"createdAt",
-                   QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-                  {"status", "saved"}});
+  if (withImages) {
+    messages.append(
+        ConversationInput::capture(draft(), objectId, context).message());
+    next["context"] = QJsonArray{};
+  } else
+    messages.append(QJsonObject{
+        {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"role", "user"},
+        {"text", draft().trimmed()},
+        {"objectId", objectId},
+        {"createdAt",
+         QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+        {"status", "saved"}});
   next["messages"] = messages;
   next["draft"] = "";
   next.remove("recoveryDraft");
@@ -2047,6 +2134,43 @@ QString HarnessController::toolAccess() const {
   return accessModes().key(Access);
 }
 
+ProjectWork *HarnessController::sharedWork(const SessionKey &session) const {
+  auto *board = WorkBoards.value(session.ProjectId);
+  return board && board->joined(session.Id) ? board : nullptr;
+}
+
+bool HarnessController::updateCoordination(const QString &projectId,
+                                           const QString &sessionId,
+                                           const QString &mode,
+                                           const QString &topic) {
+  const SessionKey target{projectId, sessionId};
+  auto *board = WorkBoards.value(projectId);
+  if (!board || WorkbenchClient || !WorkbenchAttachment.isEmpty() ||
+      Access != ToolAccess::Full || target != activeSession() ||
+      !SessionIndexes.value(projectId).visible(sessionId) ||
+      sessionBusy(target, true))
+    return false;
+  return board->configure(sessionId, mode, topic);
+}
+
+bool HarnessController::previewPeerReport(const QString &projectId,
+                                          const QString &sessionId,
+                                          const QString &peer,
+                                          const QString &report) {
+  const auto *project = findProject(projectId);
+  const SessionKey target{projectId, sessionId};
+  const auto *work = sharedWork(target);
+  if (!project || !work || target != activeSession())
+    return false;
+  const auto path =
+      work->verifiedReport(sessionId, peer, report, project->Directory);
+  if (path.isEmpty())
+    return false;
+  const auto file = QDir(project->Directory).absoluteFilePath(path);
+  previewFile(file);
+  return PreviewPath == file;
+}
+
 bool HarnessController::updateToolAccess(const QString &mode) {
   const auto next = accessModes().constFind(mode);
   if (next == accessModes().cend() || !WorkbenchAttachment.isEmpty())
@@ -2069,6 +2193,9 @@ bool HarnessController::updateToolAccess(const QString &mode) {
     emit operationError(error);
     return false;
   }
+  for (auto *board : std::as_const(WorkBoards))
+    board->clear();
+  emit workspaceChanged();
   for (auto *runtime : std::as_const(Runtimes))
     runtime->clearExpertChecks();
   for (auto *chat : std::as_const(SideChats))
@@ -2158,40 +2285,35 @@ void HarnessController::readMemoryViews() {
   ProjectMemory = records.toVariantList();
   if (!object)
     return;
-  if (!ProjectStore::readMemory(*project, *object, records, error)) {
+  // Read source projects, never trust a cached index as the memory contents.
+  QJsonArray shared;
+  if (Sharing) {
+    for (const auto &other : Projects) {
+      if (other.Id == project->Id)
+        continue;
+      for (const auto &candidate : other.Objects) {
+        if (candidate.Sha256 != object->Sha256)
+          continue;
+        QJsonArray notes;
+        if (!MemoryStore::read(other, candidate.Id, notes, error)) {
+          emit operationError(error);
+          continue;
+        }
+        for (const auto &entry : std::as_const(notes)) {
+          auto view = entry.toObject();
+          view["sourceProject"] = other.Name;
+          view["sha256"] = candidate.Sha256;
+          shared.append(view);
+        }
+      }
+    }
+  }
+  if (!MemoryStore::read(*project, object->Id, records, error, true, &shared)) {
     emit operationError(error);
     return;
   }
   Memory = records.toVariantList();
-  if (!Sharing)
-    return;
-  // Read source projects, never trust a cached index as the memory contents.
-  QSet<QString> seen;
-  for (const auto &entry : records)
-    seen.insert(entry.toObject().value("id").toString());
-  for (const auto &other : Projects) {
-    if (other.Id == project->Id)
-      continue;
-    for (const auto &candidate : other.Objects) {
-      if (candidate.Sha256 != object->Sha256)
-        continue;
-      QJsonArray shared;
-      if (!MemoryStore::read(other, candidate.Id, shared, error)) {
-        emit operationError(error);
-        continue;
-      }
-      for (const auto &entry : shared) {
-        const auto record = entry.toObject();
-        const QString id = record.value("id").toString();
-        if (seen.contains(id))
-          continue;
-        auto view = record.toVariantMap();
-        view["sourceProject"] = other.Name;
-        SharedMemory.append(view);
-        seen.insert(id);
-      }
-    }
-  }
+  SharedMemory = shared.toVariantList();
 }
 
 void HarnessController::refreshMemory() {

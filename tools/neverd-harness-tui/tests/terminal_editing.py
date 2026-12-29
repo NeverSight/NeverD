@@ -27,7 +27,7 @@ def exercise(tui, cli, root, server):
         view.expect("中文草稿")
         assert not termios.tcgetattr(view.master)[0] & (termios.ICRNL | termios.INLCR | termios.IGNCR)
         view.write(b"\x1b[?2004;1$y")
-        view.expect("Enter Send/Queue")
+        assert "Send/Queue" not in view.expect("Enter Send")
         # The saved cursor starts at the end of the UTF-8 draft.
         view.write(b"\x1b[D\x7f" + "案".encode() + b"\x1b[F\x0e")
         paste(view, "甲\r\n乙\r\r丙\n\n丁\t戊\t己".encode() + F5 + F10 + b"\x03")

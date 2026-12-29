@@ -6,7 +6,7 @@
 
 > Esta guía cubre la inspección y la edición controlada. La matriz detallada, las especificaciones y las mediciones completas se encuentran en la [guía en inglés](../object-inspector.md).
 
-El inspector de objetos lee la estructura almacenada de un artefacto local antes del análisis del programa. La CLI, la API C versión 1 y el entorno Qt comparten las consultas, los identificadores de campo, las coordenadas, los diagnósticos y los planes de edición. (`neverd_object_inspector_json_v1`)
+El inspector de objetos lee la estructura almacenada de un artefacto local antes del análisis del programa. La CLI, la API C versión 1 y el entorno Qt comparten las consultas, los identificadores de campo, las coordenadas, los diagnósticos y las reglas de validación. (`neverd_object_inspector_json_v1`)
 
 ## Inspeccionar un artefacto
 
@@ -23,7 +23,21 @@ neverd objdump --capabilities
 
 El resumen enumera las tablas disponibles. Usa `--section` o `--segment` para acotar la estructura, `--range=KIND:START:SIZE` para buscar rangos de almacenamiento o destino y `--bytes=START:SIZE` para leer bytes físicos acotados. JSON usa cadenas hexadecimales para conservar toda la precisión de las coordenadas.
 
-Selecciona **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas → Inspector de objetos**. Filtra las tablas, escribe un filtro de campos y pulsa Intro, o haz clic en un encabezado para ordenar. Si coinciden los nombres sin distinguir mayúsculas de minúsculas o los valores numéricos son iguales, el desempate sigue el orden lexicográfico ascendente de los identificadores de campo, incluso si el orden principal es descendente. **Bytes del campo (hex)** muestra la codificación y **Bytes de destino (hex)** los datos del archivo referenciados. **Desensamblado** requiere una ubicación de instrucción asociada de forma inequívoca a la entrada cargada.
+Selecciona **Ver → Herramientas de revisión → Inspector de objetos**. Al restaurar la disposición, el inspector muestra el programa principal o el script abierto en el entorno de trabajo. Se actualiza al cambiar de archivo y se vacía al cerrar el proyecto. Mientras el proyecto esté abierto, no puedes elegir otro archivo o carpeta solo para el inspector. Al volver a mostrar la pestaña se conservan la tabla y los filtros. Restaurar la disposición no abre por sí solo ningún archivo reciente.
+
+Si no hay ningún proyecto abierto, se puede arrastrar un archivo objeto independiente o una carpeta a la pestaña. La paleta de comandos también ofrece las opciones **Inspeccionar archivo objeto…** e **Inspeccionar carpeta de artefactos…**. La pestaña no tiene botones de selección de archivos ni de carpetas.
+
+Filtra las tablas, escribe un filtro de campos y pulsa Intro, o haz clic en un encabezado para ordenar. Si coinciden los nombres sin distinguir mayúsculas de minúsculas o los valores numéricos son iguales, el desempate sigue el orden lexicográfico ascendente de los identificadores de campo, incluso si el orden principal es descendente. **Bytes del campo (hex)** muestra la codificación y **Bytes de destino (hex)** los datos del archivo referenciados. **Desensamblado** requiere una ubicación de instrucción asociada de forma inequívoca a la entrada cargada.
+
+En una carpeta normal, la pestaña solo muestra el nivel actual. Filtra por nombre y haz doble clic o pulsa Intro para abrir un elemento. **Volver a la carpeta** recupera la lista filtrada. Los paquetes de aplicaciones (`.app`) se siguen abriendo como un solo artefacto.
+
+**Buscar campo editable** comprueba la página actual y la primera de cada tabla visible. Puede haber más campos en las páginas siguientes.
+
+Haz clic con el botón derecho en la fila deseada y elige **Editar valor** para cambiar el valor en la propia tabla. También puedes hacer doble clic en la fila o seleccionarla y pulsar F2 o Intro. En los textos de longitud fija, conserva el número de caracteres ASCII imprimibles. Con **Editar en hexadecimal**, cada par de dígitos representa un byte y debes mantener el número total de bytes. Pulsa Intro para confirmar o Esc para cancelar. Puedes deshacer y rehacer los cambios confirmados o elegir **Restaurar valor original** en el menú contextual.
+
+En los detalles del campo, `−` indica los bytes originales y `+` los modificados. Puedes seleccionar cada valor sin el signo. **Guardar como…** guarda una copia verificada en un archivo nuevo sin sobrescribir el original. Aunque la pestaña esté oculta, se te avisará si quedan cambios sin guardar al salir.
+
+Puedes filtrar el árbol por el nombre visible de la tabla, su nombre en inglés o su ID. En Mach-O, «Bibliotecas dinámicas», `Dynamic Libraries` y `dylibs` llevan a la misma tabla.
 
 Al aplicar un filtro de campos, el inspector borra las filas y los detalles anteriores. Si aplicas otro filtro antes de que termine la búsqueda, solo verás los resultados del último. El panel de detalles muestra el primer campo que coincide y queda vacío si no hay coincidencias.
 
@@ -37,7 +51,7 @@ Al aplicar un filtro de campos, el inspector borra las filas y los detalles ante
 
 Un rango ELF rellenado con ceros tiene ubicación virtual. La codificación de la entrada de certificados PE y el certificado tienen rangos físicos separados. Un miembro comprimido puede tener un rango físico de almacenamiento y desplazamientos decodificados para sus campos. El mismo desplazamiento en dos cortes Mach-O identifica posiciones físicas diferentes.
 
-## Planes de edición y exportación
+## Planes de edición y exportación desde la CLI
 
 ```sh
 neverd objedit sample.o --new-plan > changes.json
@@ -48,7 +62,9 @@ neverd objdump library.a --member=0 --extract -o member.o --json
 
 Un plan versión 1 vincula el SHA-256 original y el perfil, además del corte, contrato EVM o bifurcación seleccionados. Una operación de anchura fija incluye `field` y los valores hexadecimales `old_bytes` y `new_bytes`. `mapped_bytes` aporta `va` y usa las comprobaciones de asignación y reubicación de la superposición de bytes existente.
 
-En Qt se prepara un campo válido y se pueden deshacer o rehacer las operaciones preparadas. Al importar un plan hay que volver a previsualizarlo antes de exportar a una ruta nueva. El exportador vuelve a leer la salida temporal y conserva el original. `changes` incluye los bytes exactos modificados y la suma de comprobación PE no nula que se recalcule. Un plan vacío que conserva los bytes incluye relleno y datos finales.
+La CLI y el proceso de trabajo conservan el protocolo de planes de edición. En el entorno de trabajo se editan los campos directamente, sin una fase de preparación ni comandos para importar, exportar o previsualizar planes. El exportador vuelve a leer la salida temporal y conserva el original. `changes` incluye los bytes exactos modificados y la suma de comprobación PE no nula que se recalcule. Un plan vacío que conserva los bytes incluye relleno y datos finales.
+
+En los archivos PE sin firma que admiten la edición, `MajorImageVersion` y `MinorImageVersion` de la cabecera opcional aceptan enteros de 0 a 65535. En los recursos de versión compatibles puedes editar los campos fijos `FileVersion` y `ProductVersion` con el formato `a.b.c.d`. Cada componente admite el mismo intervalo. Los campos de texto del mismo nombre no cambian. Los campos de cabecera que afectan a la carga siguen siendo de solo lectura.
 
 La edición nativa estructurada se aplica a los metadatos no firmados de PE y Mach-O validados, a la sección de metadatos COFF que puede descartar el enlazador y a las notas ELF no asignadas. Al exportar una nota SBF v0 se comparan la imagen VM heredada, la entrada, las funciones y las reubicaciones. Las anotaciones locales EVM acotadas conservan el bytecode de creación y ejecución y el estado del compromiso.
 

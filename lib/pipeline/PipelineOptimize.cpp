@@ -15,6 +15,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/analysis/LLVMPrivateFrameAccesses.h"
+#include "neverd/analysis/LLVMPrivateFrameRegions.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/pass/ir/HelloWorldPass.h"
@@ -196,8 +197,10 @@ runOptimizationPipeline(llvm::Module &Mod,
   llvm::OptNoneInstrumentation OptNone(/*DebugLogging=*/false);
   OptNone.registerCallbacks(PIC);
   registerOptNoneInterproceduralGuard(PIC);
-  llvm::PassBuilder PB(nullptr, llvm::PipelineTuningOptions(), std::nullopt,
-                       &PIC);
+  llvm::PipelineTuningOptions Tuning;
+  // A source view shows a loop once, however few rounds it makes.
+  Tuning.LoopUnrolling = !Options.KeepFunctionBoundaries;
+  llvm::PassBuilder PB(nullptr, Tuning, std::nullopt, &PIC);
 
   if (!Options.Conservative && Options.EnableSemantic &&
       Options.Strength == Pipeline::OptStrength::Deep) {
@@ -259,6 +262,8 @@ runOptimizationPipeline(llvm::Module &Mod,
     MAM.invalidate(Mod, llvm::PreservedAnalyses::none());
   }
   llvm::FunctionPassManager FramePromotion;
+  if (!Options.Conservative)
+    FramePromotion.addPass(SplitPrivateFramePass());
   FramePromotion.addPass(llvm::SROAPass(llvm::SROAOptions::PreserveCFG));
   if (!Options.Conservative) {
     // Let ordinary promotion handle exact scalar homes before reconstructing

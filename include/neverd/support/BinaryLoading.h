@@ -63,6 +63,9 @@ struct BinaryLoadOptions {
   /// Declining it for an object file, whose relocations name its symbols,
   /// fails the load.
   bool ReadStaticSymbols = true;
+  /// Compute the digest of the file (BinaryImage::InputFileSHA256). A caller
+  /// that names no file by its contents may decline it: it reads every byte.
+  bool DigestInput = true;
   /// Borrowed only during loadBinary/loadBinaryBuffer. No callback is retained
   /// by the returned image. Cancellation returns operation_canceled.
   LoadProgress Progress;

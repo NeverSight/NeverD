@@ -16,11 +16,12 @@
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/lift/X86/X86Regs.h"
 
-#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseMapInfo.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <limits>
-#include <numeric>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -111,14 +112,23 @@ CondCode TargetRegInfo::singleFlagCond(uint64_t FlagOff, bool Inverted) const {
 
 using NarrowView = std::pair<uint64_t, uint16_t>;
 
-/// A sub-register table's entries by narrow view.
+/// A sub-register table's entries by narrow view: those whose views have the
+/// same hash form a chain, in table order. Every program builds one, so that
+/// it takes a few steps an entry and no sorting.
 struct SubRegIndex {
   /// The table indexed.
   llvm::ArrayRef<SubRegEntry> Table;
-  /// Table positions ordered by narrow view and, within a view, by position.
-  std::vector<uint32_t> Positions;
-  /// Each view's run of Positions: its first position and the end.
-  llvm::DenseMap<NarrowView, std::pair<uint32_t, uint32_t>> Views;
+  /// By hash, the position after that of a chain's first entry; zero for none.
+  /// Its size is a power of two.
+  std::vector<uint32_t> First;
+  /// By position, the same of the next entry in its chain.
+  std::vector<uint32_t> Next;
+
+  size_t hash(NarrowView View) const {
+    return llvm::DenseMapInfo<uint64_t>::getHashValue(View.first << 16 ^
+                                                      View.second) &
+           (First.size() - 1);
+  }
 };
 
 namespace {
@@ -141,11 +151,10 @@ void visitNarrowView(const TargetRegInfo &TRI, uint64_t Off, uint16_t Size,
         return;
     return;
   }
-  const auto Run = Index->Views.find(View);
-  if (Run == Index->Views.end())
-    return;
-  for (uint32_t I = Run->second.first; I < Run->second.second; ++I)
-    if (!Visit(TRI.SubRegs[Index->Positions[I]]))
+  for (uint32_t At = Index->First[Index->hash(View)]; At;
+       At = Index->Next[At - 1])
+    if (const SubRegEntry &E = TRI.SubRegs[At - 1];
+        narrowView(E) == View && !Visit(E))
       return;
 }
 
@@ -239,22 +248,13 @@ static const TargetRegInfo UnknownRegInfo = {};
 /// sub-register queries search it.
 static void indexSubRegs(TargetRegInfo &TRI, SubRegIndex &Index) {
   Index.Table = TRI.SubRegs;
-  Index.Positions.resize(TRI.SubRegs.size());
-  std::iota(Index.Positions.begin(), Index.Positions.end(), 0u);
-  std::stable_sort(Index.Positions.begin(), Index.Positions.end(),
-                   [&](uint32_t A, uint32_t B) {
-                     return narrowView(TRI.SubRegs[A]) <
-                            narrowView(TRI.SubRegs[B]);
-                   });
-  for (uint32_t I = 0; I < Index.Positions.size();) {
-    const NarrowView View = narrowView(TRI.SubRegs[Index.Positions[I]]);
-    uint32_t End = I + 1;
-    while (End < Index.Positions.size() &&
-           narrowView(TRI.SubRegs[Index.Positions[End]]) == View)
-      ++End;
-    Index.Views[View] = {I, End};
-    I = End;
-  }
+  Index.First.assign(llvm::PowerOf2Ceil(2 * TRI.SubRegs.size()), 0);
+  Index.Next.resize(TRI.SubRegs.size());
+  // From the end, as each entry goes before those its chain has.
+  for (size_t I = TRI.SubRegs.size(); I-- > 0;)
+    Index.Next[I] =
+        std::exchange(Index.First[Index.hash(narrowView(TRI.SubRegs[I]))],
+                      static_cast<uint32_t>(I + 1));
   TRI.SubRegLookup = &Index;
 }
 

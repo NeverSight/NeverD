@@ -40,7 +40,14 @@ class GraphSnapshot;
 class Listing;
 class Engine {
 public:
+  struct CacheLimits {
+    std::size_t analysisBytes = 0; // SDK default
+    std::size_t namedViewBytes =
+        ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes;
+    bool archiveEvictedViews = true;
+  };
   Engine();
+  explicit Engine(CacheLimits limits);
   ~Engine();
   Engine(const Engine &) = delete;
   Engine &operator=(const Engine &) = delete;
@@ -97,6 +104,9 @@ public:
   /// A read that followed a request was answered in its reply
   /// (metadata.following_reads).
   void noteFollowingRead() { ++followingReads_; }
+  /// Settle the function inventory without scheduling the reference index.
+  void discoverFunctions();
+  const char *functionInventory() const;
   /// Background work (the reference index) runs between requests.
   bool hasIdleWork() const;
   bool idleStep();
@@ -187,6 +197,7 @@ private:
   std::unique_ptr<ComparisonService> comparison_;
   std::unique_ptr<LineageService> lineage_;
   std::function<bool()> cancelled_;
+  const CacheLimits cacheLimits_;
   neverd_session_t session_ = nullptr;
   std::unique_ptr<ProjectLock> lock_;
   std::unique_ptr<ProjectHistory> history_;

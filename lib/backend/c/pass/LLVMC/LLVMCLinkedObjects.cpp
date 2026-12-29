@@ -16,10 +16,11 @@
 //===----------------------------------------------------------------------===//
 #include "LLVMCLinkedObjects.h"
 
+#include "../../LinkedObjects.h"
+
 #include "neverd/Common.h"
 #include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/LLVMOriginalImageStorage.h"
-#include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -115,9 +116,9 @@ struct Link {
 class LinkedObjectNamer {
 public:
   LinkedObjectNamer(llvm::Module &Module, const BinaryImage &Image,
-                    std::map<va_t, LinkedDataObject> Objects)
+                    const LinkedObjectMap &Objects)
       : Module(Module), Image(Image), Layout(Module.getDataLayout()),
-        Objects(std::move(Objects)) {}
+        Objects(Objects) {}
 
   void name(llvm::GlobalVariable &Storage, va_t Base) {
     const unsigned Bits = Layout.getPointerSizeInBits();
@@ -146,11 +147,8 @@ public:
       if (Offset.isNegative())
         continue;
       const uint64_t Address = Base + Offset.getZExtValue();
-      auto Object = Objects.upper_bound(Address);
-      if (Object == Objects.begin())
-        continue;
-      --Object;
-      if (Address - Object->first >= Object->second.Bytes)
+      const auto *Object = linkedObjectHolding(Image, Objects, Address);
+      if (!Object)
         continue;
       llvm::Constant *Declared = declaration(Object->second.Name);
       if (!Declared)
@@ -238,12 +236,13 @@ private:
   llvm::Module &Module;
   const BinaryImage &Image;
   const llvm::DataLayout &Layout;
-  const std::map<va_t, LinkedDataObject> Objects;
+  const LinkedObjectMap &Objects;
 };
 
 } // namespace
 
-void nameLinkedImageObjects(llvm::Module &Module, const BinaryImage &Image) {
+void nameLinkedImageObjects(llvm::Module &Module, const BinaryImage &Image,
+                            const CEmitterOptions &Opts) {
   std::vector<std::pair<llvm::GlobalVariable *, va_t>> Storages;
   for (llvm::GlobalVariable &Global : Module.globals())
     if (llvm_original_image::isMarked(Global))
@@ -251,17 +250,11 @@ void nameLinkedImageObjects(llvm::Module &Module, const BinaryImage &Image) {
         Storages.emplace_back(&Global, *Base);
   if (Storages.empty())
     return;
-  auto Objects = collectLinkedDataObjects(Image);
-  // An object a C library header declares is the header's, as `stdout` the
-  // loader copied.
-  std::erase_if(Objects, [&](const auto &Entry) {
-    return libc::headerOfDataObject(
-               cNameOfSymbol(Entry.second.Name, Image.Format, Image.Arch)) !=
-           nullptr;
-  });
+  std::optional<LinkedObjectMap> Own;
+  const LinkedObjectMap &Objects = linkedObjects(Image, Opts, Own);
   if (Objects.empty())
     return;
-  LinkedObjectNamer Namer(Module, Image, std::move(Objects));
+  LinkedObjectNamer Namer(Module, Image, Objects);
   for (auto &[Storage, Base] : Storages)
     Namer.name(*Storage, Base);
 }

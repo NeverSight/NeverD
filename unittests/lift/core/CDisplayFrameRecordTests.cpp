@@ -629,7 +629,7 @@ TEST(CDisplayFrameRecord, ProjectedReadsUseCurrentSlotsAndFirstNameOwner) {
   Slots[-16].Name = Name;
   Slots[-16].Type = NdType::makeInt(4, false);
   Writer.setFrameStorageSlots(Slots);
-  Writer.collectFrameRecordMembers(F, 64, 64);
+  Writer.collectFrameRecordMembers(F, 64, 64, std::nullopt);
   ASSERT_EQ(Writer.FrameRecordMembers.size(), 1u);
   ASSERT_TRUE(Writer.FrameRecordMembers.count(-32));
   EXPECT_EQ(Writer.FrameRecordMembers.at(-32).Size, 8u);
@@ -639,13 +639,13 @@ TEST(CDisplayFrameRecord, ProjectedReadsUseCurrentSlotsAndFirstNameOwner) {
   Slots[-8].Name = Name;
   Slots[-8].Type = NdType::makeInt(4, false);
   Writer.setFrameStorageSlots(Slots);
-  Writer.collectFrameRecordMembers(F, 64, 64);
+  Writer.collectFrameRecordMembers(F, 64, 64, std::nullopt);
   ASSERT_EQ(Writer.FrameRecordMembers.size(), 1u);
   ASSERT_TRUE(Writer.FrameRecordMembers.count(-8));
   EXPECT_EQ(Writer.FrameRecordMembers.at(-8).Size, 4u);
 
   Writer.ProjectFrameAliasesIntoStorage = false;
-  Writer.collectFrameRecordMembers(F, 64, 64);
+  Writer.collectFrameRecordMembers(F, 64, 64, std::nullopt);
   EXPECT_TRUE(Writer.FrameRecordMembers.empty());
 }
 
@@ -684,8 +684,8 @@ TEST(CDisplayFrameRecord, MemoryOnlyDebugPointersDeclareTheirPointees) {
   class DebugSlot : public NullDebugContext {
   public:
     std::optional<VariableSym>
-    resolveStackPointerVariable(va_t Entry, int64_t Offset) const override {
-      if (Entry != 0x1000 || Offset != 48)
+    resolveFrameVariable(va_t Entry, int64_t Offset) const override {
+      if (Entry != 0x1000 || Offset != -16)
         return std::nullopt;
       VariableSym V;
       V.Name = "saved";

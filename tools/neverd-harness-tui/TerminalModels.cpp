@@ -8,6 +8,7 @@
 /// requests.
 
 #include "TerminalScreen.h"
+#include "models/Subscription.h"
 
 #include <QUrl>
 #include <QUuid>
@@ -163,10 +164,13 @@ void WorkspaceScreen::providerOptions() {
   choose(guiText("ModelSettings", "Test connection"), [this] { connection(); });
   choose(guiText("ModelSettings", "Check server limits"),
          [this] { checkModelContext(); });
-  choose(guiText("ModelSettings", "Reload key from system keychain"), [this] {
-    Client.reloadCredential();
-    returnToProvider();
-  });
+  const auto active = field(ProviderConfig, "subscription");
+  if (active.isEmpty() &&
+      field(Client.modelSettings(), "subscription").isEmpty())
+    choose(guiText("ModelSettings", "Reload key from system keychain"), [this] {
+      Client.reloadCredential();
+      returnToProvider();
+    });
   if (ProviderConfig.value("hasKey").toBool()) {
     auto title = guiText("ModelSettings", "Remove saved key");
     choose((ClearKey ? "[✓] " : "[ ] ") + title, [this, title] {
@@ -185,6 +189,59 @@ void WorkspaceScreen::providerOptions() {
           [this] { providerOptions(); });
     });
   }
+  if (!Client.subscriptionLogin().contains("status") ||
+      Client.credentialBusy() ||
+      ProviderConfig.value("subscriptionDraft").toBool() ||
+      active != field(Client.modelSettings(), "subscription"))
+    return;
+  for (auto plan : {Subscription::Grok, Subscription::OpenCodeGo}) {
+    const auto name = subscriptionName(plan);
+    const auto id = subscriptionId(plan);
+    if (Client.savedSubscriptions().contains(id)) {
+      choose(
+          guiText("SubscriptionConnection", "Switch") + " · " + name,
+          [this, id, name] {
+            provider(Client.savedSubscriptions().value(id).toMap());
+            Feedback =
+                guiText("SubscriptionConnection", "Save to use %1.").arg(name);
+          });
+      continue;
+    }
+    const auto title =
+        guiText("SubscriptionConnection", "Sign in with %1").arg(name);
+    choose(active == id ? guiText("SubscriptionConnection", "Sign in again") +
+                              " · " + name
+                        : title,
+           [this, id, name, title] {
+             reader(title, guiText("SubscriptionConnection",
+                                   "Requesting a code from %1…")
+                               .arg(name));
+             Back = [this] { returnToProvider(); };
+             CheckingSubscription = true;
+             Client.beginSubscriptionLogin(id);
+           });
+  }
+  if (!active.isEmpty()) {
+    const auto name = guiText("SubscriptionConnection", "Custom API");
+    choose(guiText("SubscriptionConnection", "Switch") + " · " + name, [this,
+                                                                        name] {
+      provider(Client.savedApiSettings());
+      Feedback = guiText("SubscriptionConnection", "Save to use %1.").arg(name);
+    });
+    choose(guiText("SubscriptionConnection", "Sign out…"), [this, active] {
+      confirm(
+          guiText("SubscriptionConnection", "Sign out of %1?")
+              .arg(subscriptionName(subscriptionFor(active))),
+          guiText("SubscriptionConnection",
+                  "This removes the saved login and restores "
+                  "the previous API settings."),
+          [this, active] {
+            if (Client.signOutSubscription(active))
+              provider();
+          },
+          [this] { returnToProvider(); });
+    });
+  }
 }
 
 void WorkspaceScreen::advancedProvider() {
@@ -193,6 +250,8 @@ void WorkspaceScreen::advancedProvider() {
   for (const auto &value : levels)
     labels << effortName(value);
   auto settings = ProviderConfig;
+  if (!settings.contains("imageInput"))
+    settings["imageInput"] = "auto";
   settings["mcpPath"] = ProviderMcp;
   options(
       {guiText("ModelSettings", "Advanced run settings"),
@@ -212,6 +271,12 @@ void WorkspaceScreen::advancedProvider() {
         {"completionTokenField",
          guiText("ModelSettings", "Chat output field"),
          {"auto", "max_completion_tokens", "max_tokens"}},
+        {"imageInput",
+         guiText("ModelSettings", "Image input"),
+         {"auto", "enabled", "disabled"},
+         {guiText("ModelSettings", "Auto (model capabilities)"),
+          guiText("ModelSettings", "Enabled"),
+          guiText("ModelSettings", "Disabled")}},
         {"anthropicVersion", guiText("ModelSettings", "Anthropic API version")},
         {"mcpPath",
          guiText("ModelSettings", "External MCP server executable")}},
@@ -230,6 +295,10 @@ QVariantMap WorkspaceScreen::providerValues() const {
   settings["protocol"] = QString::fromStdString(ProviderValues[0]).trimmed();
   settings["url"] = QString::fromStdString(ProviderValues[1]).trimmed();
   settings["model"] = QString::fromStdString(ProviderValues[2]).trimmed();
+  if (settings.value("model") != ProviderConfig.value("model"))
+    settings.remove("capabilities");
+  if (!PickedModel.isEmpty())
+    settings["capabilities"] = PickedModel.value("capabilities");
   return settings;
 }
 
@@ -395,6 +464,33 @@ void WorkspaceScreen::configureAdvisor(QString model) {
 }
 
 void WorkspaceScreen::auxiliarySignals() {
+  connect(&Client, &WorkspaceClient::subscriptionLoginChanged, this, [this] {
+    if (!CheckingSubscription)
+      return;
+    const auto login = Client.subscriptionLogin();
+    const auto status = field(login, "status");
+    if (status == "waiting") {
+      Body = guiText("SubscriptionConnection",
+                     "Confirm this code at %1. Do not share it.")
+                 .arg(field(login, "url")) +
+             "\n\n" + field(login, "code");
+      if (field(login, "provider") == "opencode-go")
+        Body += "\n\n" +
+                guiText("SubscriptionConnection",
+                        "Choose a workspace with Go. If Use balance is on, "
+                        "excess usage may be charged to your balance.");
+    } else if (status == "failed") {
+      Body = field(login, "message");
+    } else if (status == "approved") {
+      CheckingSubscription = false;
+      Body.clear();
+      provider(login.value("settings").toMap());
+      Feedback =
+          guiText("SubscriptionConnection", "Save to use %1.")
+              .arg(subscriptionName(subscriptionFor(field(login, "provider"))));
+    }
+    Screen.PostEvent(Event::Custom);
+  });
   connect(&Client, &WorkspaceClient::modelContextResolved, this,
           &WorkspaceScreen::receiveContext);
   connect(&Client, &WorkspaceClient::connectionChanged, this, [this] {

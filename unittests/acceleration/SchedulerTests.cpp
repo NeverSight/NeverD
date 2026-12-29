@@ -261,6 +261,59 @@ TEST(TaskScheduler, LargeCallerReusesAvailableHeadroom) {
   EXPECT_EQ(neverd::runWithLargeStack(Main, 0, nullptr), 0);
 }
 
+// A program's first thread takes a new stack without giving up its place, and
+// the phases it runs there lend that stack as they do a thread's own.
+TEST(TaskScheduler, NewStackKeepsTheThreadAndIsLent) {
+  struct Seen {
+    std::thread::id Thread, Lent;
+    unsigned Batches = 0;
+  };
+  const auto Body = [](void *Context) {
+    Seen &S = *static_cast<Seen *>(Context);
+    S.Thread = std::this_thread::get_id();
+    auto Serial = [&] {
+      S.Lent = std::this_thread::get_id();
+      EXPECT_EQ(nestedLargeStack(), 163200u);
+    };
+    neverd::runPipelineWorkers(1, Serial);
+    checkBatch(4);
+    ++S.Batches;
+  };
+  const auto Caller = [&] {
+    // Twice: the second finds nothing left of the first.
+    Seen S;
+    for (unsigned Run = 1; Run <= 2; ++Run) {
+      if (!neverd::runOnNewStack(neverd::kDecompilerMainStackSize, Body, &S))
+        return;
+      EXPECT_EQ(S.Batches, Run);
+      EXPECT_EQ(S.Thread, std::this_thread::get_id());
+      EXPECT_EQ(S.Lent, std::this_thread::get_id());
+      // What the thread runs on now has no room for that.
+      auto Work = [&] { S.Lent = std::this_thread::get_id(); };
+      neverd::runPipelineWorkers(1, Work);
+      EXPECT_NE(S.Lent, std::this_thread::get_id());
+    }
+  };
+  // The thread has less stack than a caller may lend.
+  neverd::runWithLargeStackThreads(1, Caller);
+}
+
+TEST(TaskScheduler, NewStackHandsBackAFailure) {
+  bool Ran = false;
+  try {
+    Ran = neverd::runOnNewStack(
+        neverd::kDecompilerMainStackSize,
+        [](void *) {
+          EXPECT_EQ(touchLargeStack(), 163200u);
+          throw Failure{41};
+        },
+        nullptr);
+    EXPECT_FALSE(Ran) << "the failure was lost";
+  } catch (const Failure &F) {
+    EXPECT_EQ(F.Value, 41u);
+  }
+}
+
 TEST(TaskScheduler, SerialLargeStackCallerCanDispatchAnInnerBatch) {
   std::atomic<unsigned> Completed{0};
   auto Outer = [&] {

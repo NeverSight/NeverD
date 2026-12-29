@@ -118,12 +118,12 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
         request["sha256"] != reader["sha256"])
       return answer(peer, "rejected", stale);
     locateDocument(request["position"].toObject())
-        .then(this, [this, peer, stale](bool shown) {
+        .then(this, [peer, stale](bool shown) {
           if (!peer || peer->state() != QLocalSocket::ConnectedState)
             return;
           if (!shown)
             return answer(peer, "rejected", stale);
-          raiseWorkspace();
+          // The verified destination may be floating over the main window.
           answer(peer, "revealed");
         });
     return;

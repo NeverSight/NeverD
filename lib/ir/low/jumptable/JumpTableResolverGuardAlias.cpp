@@ -3618,9 +3618,15 @@ alias_done:
     // copy or a zero/sign extension in this block.  Returns that value's
     // producer in the block, or else the value the extension reads.  This is
     // only a proposal: the lane's identity queries must still prove it.
+    //
+    // `movsx rax, dx` extends a value narrower than the lane: EAX is that
+    // value extended the same way, as RAX is.  Extension names that way.
+    struct LaneSource {
+      JumpTableValueOccurrence Value;
+      std::optional<NdOp> Extension;
+    };
     auto extendedLaneSource =
-        [&](int WriterIndex,
-            const NdVar &Lane) -> std::optional<JumpTableValueOccurrence> {
+        [&](int WriterIndex, const NdVar &Lane) -> std::optional<LaneSource> {
       if (!Lane.isReg() || WriterIndex < 0 ||
           Ops[WriterIndex].Output.Offset != Lane.Offset)
         return std::nullopt;
@@ -3633,7 +3639,7 @@ alias_done:
         if (Op.NumInputs != 1)
           return std::nullopt;
         const NdVar &Input = Op.Inputs[0];
-        if ((!Input.isReg() && !Input.isTemp()) || Input.Size < Lane.Size)
+        if ((!Input.isReg() && !Input.isTemp()) || Input.Size == 0)
           return std::nullopt;
         const bool Copy =
             Op.Opcode == NdOp::COPY && Input.Size == Op.Output.Size;
@@ -3668,13 +3674,16 @@ alias_done:
             break;
         }
         // Sizes shrink only through extensions, so this value is extended.
-        if (Input.Size == Lane.Size) {
+        if (Input.Size <= Lane.Size) {
+          LaneSource Source;
           if (Producer < 0)
-            return JumpTableValueOccurrence{Input, Op.Addr, Op.Seq,
-                                            /*DefinedAtPoint=*/false};
-          return JumpTableValueOccurrence{Input, Ops[Producer].Addr,
-                                          Ops[Producer].Seq,
-                                          /*DefinedAtPoint=*/true};
+            Source.Value = {Input, Op.Addr, Op.Seq, /*DefinedAtPoint=*/false};
+          else
+            Source.Value = {Input, Ops[Producer].Addr, Ops[Producer].Seq,
+                            /*DefinedAtPoint=*/true};
+          if (Input.Size < Lane.Size)
+            Source.Extension = Op.Opcode;
+          return Source;
         }
         if (Producer < 0)
           return std::nullopt;
@@ -3930,9 +3939,18 @@ alias_done:
           if (!consumeGuardBuildWork(/*two queries + alternatives=*/4))
             return Finish({});
           JumpTableValueQuery IndexFallback = ProofQueries[Node->IndexQuery];
-          IndexFallback.Alternatives.front() = *Source;
+          IndexFallback.Alternatives.front() = Source->Value;
           JumpTableValueQuery DefFallback = ProofQueries[Node->DefQuery];
-          DefFallback.Alternatives.front() = *Source;
+          DefFallback.Alternatives.front() = Source->Value;
+          // The lane and the index have to extend it the same way, or the
+          // index would be no extension of the lane.
+          if (Source->Extension) {
+            const bool Signed = *Source->Extension == NdOp::INT_SEXT;
+            for (JumpTableValueQuery *Query : {&IndexFallback, &DefFallback}) {
+              Query->AllowZeroExtension = !Signed;
+              Query->AllowSignExtension = Signed;
+            }
+          }
           LaneSourceQueries.push_back(
               {Node, std::move(IndexFallback), std::move(DefFallback)});
         }
@@ -4655,6 +4673,79 @@ alias_done:
     QueryIncomplete,
     BudgetExhausted
   };
+  // Proves which values reach the index over all paths, and takes the bound of
+  // the table from the last of them.
+  const auto proveJoinedDomain = [&](const JumpTableValueQuery &Joined,
+                                     size_t &Budget, bool MayHaveHoles) {
+    std::vector<bool> Complete;
+    std::vector<JumpTableFeasibleSet> Masks;
+    const auto Results = tableValuesMatchAtUses(
+        {Joined}, nullptr, &Complete, InvalidVA, nullptr, &Budget, 0, nullptr,
+        &Masks, GuardValueDepth, CertifiedEdgeOverrides,
+        /*UseGroupContext=*/true, &QueryScope);
+    if (Complete.size() != 1 || !Complete[0])
+      return JoinedPrefix::QueryIncomplete;
+    // The ordinary table representation requires a dense zero-based
+    // prefix. A two-level index table permits holes: its unreached index
+    // bytes are unused, so its last reaching value bounds that table.
+    // The proved mask, not the literal envelope, is the bound.
+    if (Results.size() != 1 || Masks.size() != 1 || !Results[0] ||
+        Masks[0].none() || (!Masks[0].isDensePrefix() && !MayHaveHoles))
+      return JoinedPrefix::Skipped;
+    const uint32_t Bound = Masks[0].bitWidth();
+    // A prefix bounds this use but does not shrink a relocation-owned
+    // object whose remaining slots may serve another dispatch.
+    if (Bound < limits::kMinJumpTableEntries ||
+        (Info.RelocAbsolute && Bound < Info.PhysicalCapacity))
+      return JoinedPrefix::Skipped;
+    if (Info.MaxEntries == 0 || Bound < Info.MaxEntries)
+      Info.MaxEntries = Bound;
+    Info.IncompleteGuardDomain = false;
+    Info.SemanticGuardDomainAmbiguous = false;
+    return JoinedPrefix::Proved;
+  };
+  // A path may pass no check of its own where it comes out of another switch:
+  // the entry that jump took already tells the index. The proof with these
+  // facts has an account of its own, so what it lacks stays what the checks
+  // alone left open.
+  const auto proveByOtherTables = [&](JumpTableValueQuery Joined,
+                                      bool MayHaveHoles) {
+    const size_t Allowance =
+        *CandidateEvidenceBudget / limits::kJumpTableResolvedEdgeAccountDivisor;
+    size_t Budget = Allowance;
+    JoinedPrefix Result = JoinedPrefix::Skipped;
+    if (auto Edges = resolvedTableEdges(Rec.Addr, Budget);
+        Edges && !Edges->empty()) {
+      Joined.TableEdges = std::move(*Edges);
+      Result = proveJoinedDomain(Joined, Budget, MayHaveHoles);
+    }
+    *CandidateEvidenceBudget -= Allowance - Budget;
+    return Result == JoinedPrefix::Proved;
+  };
+  // The checks may allow more values than the table has entries, as a check
+  // for a wider switch before this one does. The entries of that switch then
+  // cut the end of the range. Values they leave out below it do not matter:
+  // the table states a target for each of them, too.
+  const auto fitBoundToTable = [&] {
+    if (GuardedGroupProofContext || Info.IndexValueDefinedAtUse ||
+        AllowSparseDomain || !Info.HasBaseAddr || !CurrentImg ||
+        ResolvedTableInfo.empty())
+      return;
+    const auto Work = targetCheckWork(*CurrentImg);
+    if (!Work || *Work > *CandidateEvidenceBudget / Info.MaxEntries)
+      return;
+    *CandidateEvidenceBudget -= *Work * Info.MaxEntries;
+    std::vector<uint32_t> Kept;
+    if (!readTableEntries(*CurrentImg, Info, &Kept).empty())
+      return;
+    JumpTableValueQuery Joined;
+    Joined.Candidate = Info.IndexValueAtUse;
+    Joined.UseAddr = Info.IndexUseAddr;
+    Joined.UseSeq = Info.IndexUseSeq;
+    Joined.Relation = JumpTableValueRelation::JoinedUnsignedFeasibleSet;
+    Joined.UnsignedUpperBound = Info.MaxEntries;
+    proveByOtherTables(std::move(Joined), /*MayHaveHoles=*/true);
+  };
   auto tryJoinedPredecessorDomain = [&]() -> JoinedPrefix {
     if (GuardedGroupProofContext || Info.IndexValueDefinedAtUse)
       return JoinedPrefix::Skipped;
@@ -4717,37 +4808,15 @@ alias_done:
     Joined.UseSeq = Info.IndexUseSeq;
     Joined.Relation = JumpTableValueRelation::JoinedUnsignedFeasibleSet;
     Joined.UnsignedUpperBound = ProposedJoinedBound;
-    std::vector<bool> Complete;
-    std::vector<JumpTableFeasibleSet> Masks;
-    const auto Results = tableValuesMatchAtUses(
-        {Joined}, nullptr, &Complete, InvalidVA, nullptr,
-        CandidateEvidenceBudget, 0, nullptr, &Masks, GuardValueDepth,
-        CertifiedEdgeOverrides, /*UseGroupContext=*/true, &QueryScope);
-    // The ordinary table representation requires a dense zero-based
-    // prefix. A two-level index table permits holes: its unreached index
-    // bytes are unused, so its last reaching value bounds that table.
-    // The proved mask, not the literal envelope, is the bound.
-    if (Results.size() == 1 && Complete.size() == 1 && Complete[0] &&
-        Masks.size() == 1 && Results[0] && !Masks[0].none() &&
-        (Masks[0].isDensePrefix() || AllowSparseDomain)) {
-      const uint32_t Bound = Masks[0].bitWidth();
-      // A prefix bounds this use but does not shrink a relocation-owned
-      // object whose remaining slots may serve another dispatch.
-      const bool PrefixOfOwnedObject =
-          Info.RelocAbsolute && Bound < Info.PhysicalCapacity;
-      if (Bound >= limits::kMinJumpTableEntries && !PrefixOfOwnedObject) {
-        if (Info.MaxEntries == 0 || Bound < Info.MaxEntries)
-          Info.MaxEntries = Bound;
-        Info.IncompleteGuardDomain = false;
-        Info.SemanticGuardDomainAmbiguous = false;
-        return JoinedPrefix::Proved;
-      }
-    }
-    if (Complete.size() != 1 || !Complete[0]) {
+    const JoinedPrefix ByChecks =
+        proveJoinedDomain(Joined, *CandidateEvidenceBudget, AllowSparseDomain);
+    if (ByChecks == JoinedPrefix::QueryIncomplete)
       SawIncompleteProofQuery = true;
-      return JoinedPrefix::QueryIncomplete;
-    }
-    return JoinedPrefix::Skipped;
+    if (ByChecks != JoinedPrefix::Skipped)
+      return ByChecks;
+    return proveByOtherTables(std::move(Joined), AllowSparseDomain)
+               ? JoinedPrefix::Proved
+               : JoinedPrefix::Skipped;
   };
 
   if (IndexGuards.empty()) {
@@ -4762,6 +4831,7 @@ alias_done:
     // from table capacity or omit an unguarded incoming path.
     switch (tryJoinedPredecessorDomain()) {
     case JoinedPrefix::Proved:
+      fitBoundToTable();
       return true;
     case JoinedPrefix::BudgetExhausted:
       return failIncomplete();
@@ -5466,6 +5536,7 @@ alias_done:
     // and a wider literal remains only the query envelope.
     switch (tryJoinedPredecessorDomain()) {
     case JoinedPrefix::Proved:
+      fitBoundToTable();
       return true;
     case JoinedPrefix::BudgetExhausted:
     case JoinedPrefix::QueryIncomplete:
@@ -5484,6 +5555,7 @@ alias_done:
   Info.SemanticGuardDomainAmbiguous = false;
   LLVM_DEBUG(llvm::dbgs() << "  precise-guard: bound " << FirstRejected
                           << " from CFG/value/polarity evidence\n");
+  fitBoundToTable();
   return true;
 }
 

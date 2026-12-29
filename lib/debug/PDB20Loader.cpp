@@ -4,6 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "PDBProcedureFrame.h"
+
 #include "neverd/debug/Limits.h"
 #include "neverd/debug/PDBLoader.h"
 #include "neverd/loader/BinaryImage.h"
@@ -695,6 +697,15 @@ loadPdb20DebugContext(const std::filesystem::path &PdbPath,
     KeyToVA[(static_cast<uint64_t>(P.Segment) << 32) | P.Offset] = VA;
   }
 
+  // The records count from EBP, or from where it would stand in a function
+  // that sets none: right below the return address.
+  std::map<va_t, std::vector<pdb_loader_detail::FrameLocal>> Frames;
+  const auto Place =
+      [&](const VariableSym &Variable) -> std::optional<int64_t> {
+    if (Image.Arch != Arch::X86)
+      return std::nullopt;
+    return Variable.StackOffset - 4;
+  };
   std::map<va_t, std::vector<VariableSym>> ParamsByFunc;
   for (const auto &[Key, Relocs] : BpRels) {
     const auto VAIt = KeyToVA.find(Key);
@@ -707,6 +718,10 @@ loadPdb20DebugContext(const std::filesystem::path &PdbPath,
       VS.StackOffset = B.Offset;
       VS.Type = Types.resolve(B.TypeIndex);
       VS.IsParam = B.Offset >= 8;
+      // Offset 0 is the caller's EBP: the compiler says so of a variable it
+      // keeps nowhere in memory.
+      if (B.Offset != 0)
+        Frames[VA].push_back({Place(VS), VS});
       if (!VS.Type)
         continue;
       AnyTypedLocal = true;
@@ -768,8 +783,9 @@ loadPdb20DebugContext(const std::filesystem::path &PdbPath,
     Functions.push_back(std::move(FS));
   }
 
-  Ctx->commitDebugFacts(std::move(Functions), std::move(Locals), true,
-                        AnyTypedSignature, AnyTypedLocal);
+  Ctx->commitDebugFacts(std::move(Functions), std::move(Locals),
+                        std::move(Frames), true, AnyTypedSignature,
+                        AnyTypedLocal);
   return Ctx;
 }
 

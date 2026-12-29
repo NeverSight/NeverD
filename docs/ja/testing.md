@@ -483,7 +483,9 @@ V9 の schema テストは 8 種の名前の往復と共有最終状態検証を
 
 ## テスト構成
 
-[オブジェクトインスペクターのテスト](object-inspector.md#qualification)は、ディスク上の座標、プランの書き出し、CLI・C API・ワーカー・Qt の結果の一致を検証します。
+[オブジェクトインスペクターのテスト](object-inspector.md#qualification)は、ディスク上の座標、検証済みコピーの書き出し、CLI・C API・ワーカー・Qt の結果の一致を検証します。
+
+`findAndEditInWorkbench` はフィールドの検索、インライン編集、入力のキャンセルを、`rightClickEditsThePointedRow` は右クリックした行が編集対象になることを確認します。`objectInspectorRestoresTheCurrentProject` は、ファイルを開く前と読み込み中のどちらでレイアウトを復元しても現在のプロジェクトが表示されることを確認します。`objectInspectorFollowsScriptReplacement` は、スクリプトを切り替えると表示が更新され、閉じると空になることを確認します。
 
 `add_neverd_unittest` は GoogleTest 実行ファイルを 1 つ作り、検出した各ケースに
 その実行ターゲット名と同じ CTest ラベルを割り当てます。
@@ -2187,6 +2189,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 ## Windows、Linux、macOS でのデスクトップ検証
 
 `NeverDGuiBytecode` でドロップと命令位置、`NeverDWorkerScriptSession` と `NeverDWorkerWebDocument` で読み取りを確認します。`NeverDGuiNativeUi` の `documentChatPreviewsAndRevealsTheSelectedLine` はローカルの模擬応答で 6 形式の証拠と移動ボタンをクリックします。`NeverDHarness.Handoff` はファイルの置換後に移動を拒否することを確認します。
+
+`NeverDGuiBytecode` では表示行と正確な PC への移動、命令のない位置の拒否、移動履歴も検証します。ワーカーのテストは絞り込み後のページ、Unicode の抜粋と該当行の再読込を対象にします。`NeverDHarness.Appearance` の `scriptSearchReadsTheExactSavedHit` ではキーボード操作、タブ切り替え、保存済みの結果に戻る操作を検証します。
 
 対象のブランチを `BRANCH` に指定し、`gh workflow run gui.yml --ref BRANCH` を実行します。両方のオプションをオフにすると、テスト用 SDK でデスクトップの全テストを実行します。バックグラウンドテストで表示されたシステムダイアログがフローティングペインへのクリックを遮らないよう、オフスクリーンの CTest より先にネイティブのマウス操作を検証します。CTest の結果とネイティブのドッキングログを両方確認してください。最大化してもスクロールバーのトラックはクリックに反応するため、サイズ変更には同じ辺の露出した部分をドラッグします。`handoff_only` を単独で指定すると、Windows、Linux、macOS で実エンジンによる引き継ぎを検証できます。
 

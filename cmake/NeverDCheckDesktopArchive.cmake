@@ -17,7 +17,12 @@ foreach(document "${skill}/SKILL.md" ${references})
     message(FATAL_ERROR "Desktop archive has a different version of bin/${document}")
   endif()
 endforeach()
-foreach(entry "bin/neverd${suffix}" "bin/neverd-gui${suffix}" "share/neverd/dependency-audit.txt"
+set(cli "bin/neverd${suffix}")
+if(CPACK_NEVERD_SYSTEM STREQUAL "Linux")
+  # The program that `neverd` becomes for most commands.
+  list(APPEND cli "bin/neverd-cli")
+endif()
+foreach(entry ${cli} "bin/neverd-gui${suffix}" "share/neverd/dependency-audit.txt"
               "bin/signature/features/rules" "bin/signature/pe" "bin/signature/elf" "bin/signature/macho"
               "bin/signature/linux-kernel/arm/64" "bin/signature/linux-kernel/x86/64"
               "bin/signature/linux-kernel/x86/32")

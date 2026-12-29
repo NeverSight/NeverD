@@ -40,6 +40,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
@@ -1294,19 +1295,56 @@ void boundWin64WidePrintCalls(const BinaryImage &Image,
     }
 }
 
+/// The words after its format that \p Call, a call to one of \p Wrappers with
+/// a literal format, has the runtime read.
+std::optional<size_t> win64PrintedWords(const BinaryImage &Image,
+                                        const MedCallInfo &Call,
+                                        MedDefSiteIndex &Defs,
+                                        const std::set<va_t> &Wrappers) {
+  if (!Wrappers.count(Call.TargetAddr) || Call.Args.empty() ||
+      Call.ArgumentsFromPrototype || Call.SourceCallHint ||
+      Call.ArgumentsInCalleeRegisterOrder || Call.IsIndirect ||
+      Call.FloatingRegisterArgCount > 0)
+    return std::nullopt;
+  const auto Formats = constantsHeld(Call.Args[0], Defs);
+  if (!Formats || Formats->size() != 1)
+    return std::nullopt;
+  return formatIntegerArguments(Image, *Formats->begin(), true);
+}
+
 // Win64 reserves four argument homes. A local printf can spill the
 // three anonymous words even when the literal format consumes none.
 // Only fill a missing value after following that exact va_list to UCRT.
 bool win64LiteralPrint(const BinaryImage &Image, const MedCallInfo &Call,
                        MedDefSiteIndex &Defs, const std::set<va_t> &Wrappers) {
-  if (!Wrappers.count(Call.TargetAddr) || Call.Args.size() != 4 ||
-      Call.ArgumentsFromPrototype || Call.SourceCallHint ||
-      Call.ArgumentsInCalleeRegisterOrder || Call.IsIndirect ||
-      Call.FloatingRegisterArgCount > 0)
-    return false;
-  const auto Formats = constantsHeld(Call.Args[0], Defs);
-  return Formats && Formats->size() == 1 &&
-         formatIntegerArguments(Image, *Formats->begin(), true) == 0u;
+  return Call.Args.size() == 4 &&
+         win64PrintedWords(Image, Call, Defs, Wrappers) == 0u;
+}
+
+/// A call passes a wrapper known to be variadic the arguments its caller sets.
+/// Where its literal format reads \p Words further, the runtime prints what
+/// their registers \p Regs hold.  \p Call and its operation \p Op mark each of
+/// them that nothing sets (ReadUnknownArgument), which would otherwise take
+/// the zero of an unread home.
+void markMissingWin64PrintWords(MedCallInfo &Call, MedOp &Op, size_t Words,
+                                llvm::ArrayRef<uint64_t> Regs,
+                                llvm::function_ref<bool(size_t)> Unset) {
+  const size_t Read = std::min(Words + 1, Regs.size());
+  const auto Unknown =
+      ReadUnknownArgument::make(sizeof(uint64_t), Call.Args[0].TheArch);
+  for (size_t I = 1; I < std::min(Read, Call.Args.size()); ++I)
+    if (Unset(I)) {
+      Call.Args[I] = Unknown;
+      Op.Inputs[I + 1] = Unknown;
+    }
+  const bool Counted =
+      Op.CalleeRegisterArgs == static_cast<int>(Call.Args.size());
+  while (Call.Args.size() < Read) {
+    Call.Args.push_back(Unknown);
+    Op.addInput(Unknown);
+  }
+  if (Counted)
+    Op.CalleeRegisterArgs = static_cast<int8_t>(Call.Args.size());
 }
 
 // A selected caller may omit the forwarding body. When it is present,
@@ -1328,8 +1366,9 @@ void bindWin64PrintWords(const BinaryImage &Image, std::vector<MedFunc> &Funcs,
   llvm::DenseSet<va_t> Seen;
   for (const auto &F : Bodies)
     for (const auto &C : F.CallInfos)
-      if (C.Args.size() == 4 && !C.IsIndirect && !C.SourceCallHint &&
-          !C.ArgumentsFromPrototype && Seen.insert(C.TargetAddr).second &&
+      if (!C.Args.empty() && C.Args.size() <= Regs.size() && !C.IsIndirect &&
+          !C.SourceCallHint && !C.ArgumentsFromPrototype &&
+          Seen.insert(C.TargetAddr).second &&
           med_calling_conv_detail::win64PrintForwarder(Image, C.TargetAddr))
         Wrappers.insert(C.TargetAddr);
   if (Wrappers.empty())
@@ -1396,53 +1435,68 @@ void bindWin64PrintWords(const BinaryImage &Image, std::vector<MedFunc> &Funcs,
     }
   }
   for (auto &F : Funcs) {
-    if (F.CallClobbers.empty() || F.CallInfos.empty() || F.SkippedSSA ||
-        !F.CompleteLiftCoverage || F.AnalysisOnly ||
-        !F.UnsafeIndirectBranchAddresses.empty() ||
+    if (F.CallInfos.empty() || F.SkippedSSA || !F.CompleteLiftCoverage ||
+        F.AnalysisOnly || !F.UnsafeIndirectBranchAddresses.empty() ||
         Image.functionHasBytePatch(F.Entry))
       continue;
     std::optional<ValuesLeftByCalls> Left;
     std::optional<MedDefSiteIndex> Defs;
     llvm::DenseMap<int, MedBlock *> Blocks;
-    for (auto &C : F.CallInfos) {
-      if (C.Args.size() != 4 || C.IsIndirect || C.SourceCallHint ||
-          C.ArgumentsInCalleeRegisterOrder || C.ArgumentsFromPrototype ||
-          C.FloatingRegisterArgCount > 0)
-        continue;
-      unsigned Mask = 0;
-      if (Wrappers.contains(C.TargetAddr)) {
-        if (!Defs)
-          Defs.emplace(F);
-        if (win64LiteralPrint(Image, C, *Defs, Wrappers))
-          Mask = (1u << Regs.size()) - 1;
-      } else if (auto It = Optional.find(C.TargetAddr); It != Optional.end())
-        Mask = It->second;
-      if (!Mask)
-        continue;
-      // Selected LLVM bodies can still read the operands on the operation.
-      // Require the two views to agree before changing either of them.
+    // Selected LLVM bodies can still read the operands on the operation.
+    // Require the two views to agree before changing either of them.
+    const auto OperationOf = [&](const MedCallInfo &C) -> MedOp * {
       if (Blocks.empty())
         for (auto &B : F.Blocks)
           Blocks.try_emplace(B.Id, &B);
       auto *B = Blocks.lookup(C.BlockId);
       if (!B || C.OpIdx < 0 || static_cast<size_t>(C.OpIdx) >= B->Ops.size())
-        continue;
+        return nullptr;
       auto &Op = B->Ops[C.OpIdx];
-      if (Op.Opcode != NdOp::CALL || Op.NumInputs != C.Args.size() + 1 ||
-          !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != C.TargetAddr ||
-          Op.Inputs[1] != C.Args[0])
+      return Op.Opcode == NdOp::CALL && Op.NumInputs == C.Args.size() + 1 &&
+                     Op.Inputs[0].isConst() &&
+                     Op.Inputs[0].ConstVal == C.TargetAddr &&
+                     Op.Inputs[1] == C.Args[0]
+                 ? &Op
+                 : nullptr;
+    };
+    for (auto &C : F.CallInfos) {
+      if (C.Args.empty() || C.Args.size() > Regs.size() || C.IsIndirect ||
+          C.SourceCallHint || C.ArgumentsInCalleeRegisterOrder ||
+          C.ArgumentsFromPrototype || C.FloatingRegisterArgCount > 0)
         continue;
-      if (!Left)
-        Left.emplace(F);
+      unsigned Mask = 0;
+      size_t Words = 0;
+      if (Wrappers.contains(C.TargetAddr)) {
+        if (!Defs)
+          Defs.emplace(F);
+        const auto Printed = win64PrintedWords(Image, C, *Defs, Wrappers);
+        Words = Printed.value_or(0);
+        if (Printed == 0u && C.Args.size() == Regs.size())
+          Mask = (1u << Regs.size()) - 1;
+      } else if (auto It = Optional.find(C.TargetAddr);
+                 It != Optional.end() && C.Args.size() == Regs.size())
+        Mask = It->second;
+      MedOp *Op = Mask || Words ? OperationOf(C) : nullptr;
+      if (!Op)
+        continue;
+      const auto Unset = [&](size_t I) {
+        const MedVar &Arg = C.Args[I];
+        if (F.CallClobbers.empty() || Arg.Kind != MedVar::Reg ||
+            Arg.Size != sizeof(uint64_t) || Op->Inputs[I + 1] != Arg)
+          return false;
+        if (!Left)
+          Left.emplace(F);
+        return Left->containsForRegister(Arg, Regs[I]);
+      };
+      if (Words)
+        markMissingWin64PrintWords(C, *Op, Words, Regs, Unset);
       for (size_t I = 1; I < C.Args.size(); ++I) {
         auto &Arg = C.Args[I];
-        if (!(Mask & (1u << I)) || Arg.Kind != MedVar::Reg ||
-            Arg.Size != sizeof(uint64_t) || Op.Inputs[I + 1] != Arg ||
-            !Left->containsForRegister(Arg, Regs[I]))
+        if (!(Mask & (1u << I)) || !Unset(I))
           continue;
         Arg = MedVar::makeConst(0, sizeof(uint64_t),
                                 ConstantAddressProvenance::Scalar);
-        Op.Inputs[I + 1] = Arg;
+        Op->Inputs[I + 1] = Arg;
       }
     }
   }
@@ -2999,6 +3053,7 @@ void recoverCallAbi(
               CI.ArgReadBytes.push_back(P.Bytes);
           if (Hint.CallKind == SourceCallTypeHint::Kind::Analyst)
             CI.VarArgFixedCount = Hint.AnalystFixedCount;
+          CI.StackArgumentsCounted = true;
           CI.TargetAddr = Hint.TargetAddress;
           noteRead(CI.TargetAddr);
           auto Name = FuncNames.find(CI.TargetAddr);
@@ -3175,6 +3230,7 @@ void recoverCallAbi(
         // at every other call to the same entry.
         CI.VarArgFixedCount = Op.CalleeVariadicRegisterFrom;
         CI.ArgumentsFromPrototype = true;
+        CI.StackArgumentsCounted = true;
         // The verified seventh-argument error callback takes a message,
         // not a signed integer that happens to hold a kernel address.
         if (CI.IsIndirect && TheArch == Arch::X64 && Img &&
@@ -3248,6 +3304,7 @@ void recoverCallAbi(
       // them again from local setup would lose untouched forwarding inputs.
       if (Op.ScalarCallSignature &&
           Op.NumInputs == Op.ScalarCallSignature->Scalars.size() + 1) {
+        CI.StackArgumentsCounted = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         for (const auto &Parameter : Op.ScalarCallSignature->Scalars)
           CI.ArgReadBytes.push_back(Parameter.Bytes);
@@ -3271,6 +3328,7 @@ void recoverCallAbi(
         // spills or promote live integer registers to the caller's parameters.
         for (unsigned K = 0; K < Op.X87ImportArguments; ++K)
           CI.Args.push_back(Op.Inputs[Op.X87ArgumentInput + K]);
+        CI.StackArgumentsCounted = true;
         Func.CallInfos.push_back(std::move(CI));
         continue;
       }
@@ -3355,6 +3413,7 @@ void recoverCallAbi(
       // would promote unused RCX/R8/R9 into the caller's parameter list.
       // Replacing only the call arguments afterwards cannot undo that.
       if (Logger && TheArch == Arch::X64 && Op.ExactArguments) {
+        CI.StackArgumentsCounted = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.VarArgFixedCount = Logger->FixedCount;
         CI.SourceCalleeType =
@@ -4121,6 +4180,7 @@ void recoverCallAbi(
                          CI,
                          TRI,
                          TheArch,
+                         Fmt,
                          CallLayout,
                          Found,
                          FoundMask,
@@ -5110,7 +5170,7 @@ void recoverCallAbi(
       // the word that code pushed to read its own address.
       const auto NoIndirectArgument = [&](const MedVar &Value) {
         return CI.IsIndirect &&
-               (isIncomingRegisterSave(TRI, Value, &Func) ||
+               (isIncomingRegisterSave(TRI, Fmt, Value, &Func) ||
                 holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Value) ||
                 (Img && i386GetPcCall(*Img, Value)));
       };
@@ -5170,7 +5230,7 @@ void recoverCallAbi(
             SlotOff % StackSlotBytes == 0 && SlotIdx < RequiredWords &&
             Prev.Inputs[1].Size == StackSlotBytes;
         if (!CI.IsIndirect && !RequiredKernelWord &&
-            isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func)) {
+            isIncomingRegisterSave(TRI, Fmt, Prev.Inputs[1], &Func)) {
           // A prologue register save spills the callee-save register's
           // *incoming* (live-in, SSA version 0) value, as `push {r11, lr}`
           // spills the return address.  A non-zero version is a computed or
@@ -7287,6 +7347,16 @@ void recoverCallAbi(
             CI.StackArgumentOffsets.clear();
         }
       }
+      // A count that leaves some of the words out, as that of the parameters
+      // in front of `...`, or is only the least the call passes, tells none of
+      // them from a local of the caller's.
+      CI.StackArgumentsCounted =
+          CompleteLogger ||
+          (!OpenVariadicArity && !(UseVariableArity && MayCallAnother) &&
+           llvm::all_of(StackPartOffsets, [&](int64_t Offset) {
+             return StackArgBase + Offset / IntegerLayout.SlotBytes <
+                    CalleeArgs;
+           }));
       if (IntegerFill && *IntegerFill < IntPart.size())
         CI.ZeroFilledIntegerArg =
             static_cast<int>(CI.Args.size() + *IntegerFill);
@@ -7490,6 +7560,7 @@ void recoverCallAbi(
       const bool ExactFormat =
           IsDirectImport || IsIndirectImport || IsRelocExtern;
       if (Op.ExactArguments && ExactFormat) {
+        CI.StackArgumentsCounted = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.ArgReadBytes.clear();
         CI.IntegerRegisterArgCount = -1;

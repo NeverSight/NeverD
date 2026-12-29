@@ -422,6 +422,10 @@ json::Object edit(StringRef Source, const json::Object &Request,
     else if ((Format == "pe" && *Field == "pe.metadata.trailer") ||
              (Format == "coff" && Field->starts_with("coff.metadata.")))
       Table = "metadata";
+    else if (Format == "pe" && Field->starts_with("pe.optional."))
+      Table = "headers";
+    else if (Format == "pe" && Field->starts_with("pe.version."))
+      Table = "version";
     else if (Format == "evm" && *Field == "evm.annotation.label")
       Table = "annotations";
     else
@@ -526,8 +530,13 @@ json::Object edit(StringRef Source, const json::Object &Request,
                        "Cannot compute the candidate PE checksum");
       std::string Bytes(sizeof(uint32_t), '\0');
       llvm::support::endian::write32le(Bytes.data(), *Value);
-      Changes.insert(Changes.begin(),
-                     {"pe.optional.CheckSum", At, std::move(Bytes)});
+      // Image version precedes CheckSum. Keep the write cursor and the
+      // file ranges ordered when the same copy also has a trailer edit.
+      auto Position = llvm::lower_bound(
+          Changes, At, [](const Change &Edit, uint64_t Offset) {
+            return Edit.Offset < Offset;
+          });
+      Changes.insert(Position, {"pe.optional.CheckSum", At, std::move(Bytes)});
     }
   }
   uint64_t End = 0;

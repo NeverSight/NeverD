@@ -12,6 +12,7 @@
 #include "../neverd-harness-gui/app/PathDirectory.h"
 #include "../neverd-harness-gui/app/ProjectGit.h"
 #include "Terminal.h"
+#include "TerminalDocument.h"
 #include "TerminalMarkdown.h"
 #include "TerminalSyntax.h"
 #include "TerminalText.h"
@@ -35,6 +36,7 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/box.hpp>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -56,6 +58,10 @@ QString statusLabel(const QString &status);
 QString reportText(const QVariantMap &report, const QVariantMap &profile = {});
 QString effortName(const QString &level);
 QString accessLabel(const QString &mode);
+int imageCount(const QVariantList &context);
+QString imageSummary(int count);
+QString inputSummary(const QVariantMap &row);
+struct ImagePreview;
 
 // Reuse the desktop catalog already loaded by installTranslations(). The
 // catalog check resolves these keys against all desktop translations.
@@ -69,9 +75,11 @@ enum class Page {
   Workspace,
   Sessions,
   Picker,
+  Queue,
   Commands,
   Options,
   File,
+  Image,
   Confirm,
   Search,
   ProviderModels,
@@ -118,6 +126,7 @@ struct EvidencePosition {
   // length when columns are fitted to a new width.
   qsizetype Raw = 0, Formatted = 0;
   size_t Row = 0;
+  int Choice = -1;
 };
 
 struct LocatedPassage {
@@ -157,6 +166,8 @@ private:
       EvidenceId, EvidenceHistoryId;
   QTimer SaveDraft, FinishClose;
   qint64 Ticket = 0;
+  QString StoppingRun;
+  Action ResumeAfterStop;
   bool Pasting = false, BracketedPasteConfirmed = false, PasteAfterCR = false;
   QPointer<SideChatClient> ObservedSide;
 
@@ -221,12 +232,18 @@ private:
   QString MoreLabel;
   Options Sheet;
   bool Multiline = false;
+  // Only document filters preserve outer spaces in a single-line field.
+  // Buffer a paste until we know it contains exactly one line.
+  std::optional<std::string> FilterPaste;
   bool Slash = false;
   QString Argument;
 
   // Reader, evidence and inspection.
   QList<qint64> EvidenceOffsets;
   qint64 EvidenceNext = -1;
+  QString DocumentHeader;
+  DocumentOrigin PendingParent;
+  QList<DocumentOrigin> DocumentHistory;
   QString WrappedReaderBody, ReaderLanguage;
   std::vector<Line> ReaderLines;
   int ReaderWidth = 0;
@@ -323,7 +340,7 @@ private:
   QVariantMap ProviderConfig;
   QString ProviderMcp, AdvisorAnswer;
   bool CheckingConnection = false, CheckingContext = false,
-       SelectingAdvisor = false;
+       CheckingSubscription = false, SelectingAdvisor = false;
   bool ClearKey = false;
   int ContextId = 0;
   QString AdvisorRequest;
@@ -357,13 +374,15 @@ private:
   void showDirectory();
   void directoryActions();
   void finishPath(const QString &path = {});
+  QStringList localPaths(const QString &text);
   void reader(QString title, QString body);
   void reconnect();
   bool listPage() const {
     return Current == Page::Home || Current == Page::Workspace ||
            Current == Page::Sessions || Current == Page::Picker ||
-           Current == Page::Commands || Current == Page::Options ||
-           Current == Page::ProviderModels || Current == Page::Search;
+           Current == Page::Queue || Current == Page::Commands ||
+           Current == Page::Options || Current == Page::ProviderModels ||
+           Current == Page::Search;
   }
   void search();
   void updateSearch();
@@ -389,7 +408,7 @@ private:
   void actions();
   Element sectionTabs(int width);
   void languages();
-  void provider();
+  void provider(QVariantMap settings = {});
   void editProvider(Event event);
   void browseModels();
   void stopModelList();
@@ -410,6 +429,7 @@ private:
   bool handleGuide(const Event &event);
   Element guideView(int width, int height);
   void send(bool steer);
+  QString steeringIssue(const QVariantMap &run) const;
   void quit();
   Element render();
   bool handle(Event event);
@@ -427,6 +447,8 @@ private:
   QVariantList attachments() const;
   QVariantList pending() const;
   bool paused() const;
+  bool stopping() const;
+  void chooseResume(QString label);
   int stashed() const;
   void stop();
   void watchSide();
@@ -459,6 +481,7 @@ private:
   void exportChat(QString fileName = {});
   void sideChats();
   void queue(QString selected = {});
+  Action promoteQueued(const QVariantMap &row, const QVariantMap &run);
   void queueItem(QVariantMap row);
   void swapDraft();
   void prompts(QString filter = {});
@@ -506,7 +529,18 @@ private:
   void costReport(QVariantMap tariff = {});
   void usageAlert();
   void contextMenu();
+  void attachmentPicker(const QVariantMap &selected = {});
   void reference(QVariantMap row, bool draft, Action back);
+  void addImages(const QString &initial, Action back, bool preview = false);
+  void viewImage(const QVariantMap &row, bool draft, Action back,
+                 bool queued = false);
+  void selectImage(int index);
+  Element imageView(int width, int height);
+  QString imageHint(int width) const;
+  bool dragImage(const ftxui::Mouse &mouse);
+  void handleImage(const Event &event);
+  std::shared_ptr<ImagePreview> Picture;
+  Action PasteImage;
   void attachObject();
   void attachText();
   void previewReport(QVariantMap snapshot);
@@ -518,8 +552,18 @@ private:
   void projectMenu();
   void review();
   void objectMenu();
+  void addObjectPaths(const QString &project, const QString &initial = {});
   void inspect();
-  void evidenceOptions(bool raw, EvidencePosition position);
+  void inspectQuery(const QString &id, const QString &query,
+                    const QString &mode, const QString &label,
+                    const DocumentOrigin &parent = {});
+  void documentMenu(DocumentTarget target);
+  void documentSearch(DocumentTarget target, QString scope, QString filter,
+                      Action back);
+  void requestDocument(const DocumentTarget &target, const QString &view,
+                       int offset = 0, const QString &filter = {});
+  void documentActions(const DocumentPage &page, int choice);
+  void evidenceOptions(bool raw, EvidencePosition position, QString preview);
   void showModes();
   void showReview(QVariantMap entry);
   void projectCommands();

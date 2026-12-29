@@ -13,9 +13,12 @@
 #include "Server.h"
 #include "StdioTransport.h"
 #include "Testing.h"
+#include "common/binary/FileCache.h"
+#include "common/binary/ResourceLimits.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -24,6 +27,13 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#ifdef __linux__
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
+#endif
 
 using namespace neverd::binmcp;
 using namespace neverd::binary_tools;
@@ -511,6 +521,83 @@ MCP_TEST(AnAgentAssumesARMModesForItsOwnSession) {
               Message.find("assume_arm_modes") == std::string::npos,
           "a bare address is no function to assume a mode for: " +
               Error.dump());
+}
+
+MCP_TEST(FileCacheCapsOnlyTightenAndNeverSelectTheUnlimitedSentinel) {
+  using namespace neverd::binary_tools::detail;
+  constexpr std::size_t MiB = 1u << 20;
+  for (const auto Available :
+       {std::optional<std::uint64_t>{},
+        std::optional<std::uint64_t>{std::uint64_t{8} << 30}}) {
+    auto Full = fileCacheFor(Available);
+    require(Full.AnalysisBytes == 64 * MiB && Full.ViewBytes == 128 * MiB,
+            "preserve the upstream per-cache ceilings");
+  }
+  auto Tight = fileCacheFor(400 * MiB);
+  require(Tight.AnalysisBytes == 10 * MiB && Tight.ViewBytes == 20 * MiB,
+          "share limited headroom across the retained caches");
+  require(fileCacheFor(0).AnalysisBytes == neverd::sdk::kMinAnalysisCacheLimit,
+          "zero must not reset the SDK to its larger default");
+}
+
+#ifdef __linux__
+MCP_TEST(CgroupHeadroomIncludesMountRootAndParentPressure) {
+  namespace fs = std::filesystem;
+  const auto Root = fs::temp_directory_path() /
+                    ("neverd-mcp-cgroup-" + std::to_string(getpid()));
+  require(fs::create_directory(Root), "unique test cgroup root");
+  struct Cleanup {
+    fs::path Dir;
+    ~Cleanup() {
+      std::error_code Ignored;
+      fs::remove_all(Dir, Ignored);
+    }
+  } Guard{Root};
+  fs::create_directories(Root / "job/leaf");
+  auto Read = [&](std::string Group, std::string Base) {
+    std::istringstream Groups("3:cpu:/unused\n0::" + Group + "\n");
+    std::istringstream Mounts("1 2 0:1 / /dev rw - tmpfs tmpfs rw\n"
+                              "3 4 0:2 " +
+                              Base + " " + Root.string() +
+                              " ro,nosuid shared:9 - cgroup2 cgroup rw\n");
+    return neverd::binary_tools::detail::cgroupHeadroom(Groups, Mounts);
+  };
+  std::ofstream(Root / "memory.max") << "max\n";
+  std::ofstream(Root / "job/memory.max") << "8192\n";
+  std::ofstream(Root / "job/memory.high") << "7168\n";
+  std::ofstream(Root / "job/memory.current") << "7000\n";
+  std::ofstream(Root / "job/leaf/memory.max") << "4096\n";
+  std::ofstream(Root / "job/leaf/memory.current") << "1024\n";
+  require(Read("/slice/job/leaf", "/slice") == 168, "tightest ancestor");
+  std::ofstream(Root / "job/memory.current") << "8193\n";
+  require(Read("/slice/job/leaf", "/slice") == 0, "headroom saturates");
+  std::ofstream(Root / "memory.max") << "8589934592\n";
+  require(Read("/", "/") == (std::uint64_t{8} << 30), "container root");
+  require(!Read("/slice/../job", "/slice") && !Read("/other", "/slice"),
+          "outside of visible mount");
+  for (const auto *Bad : {"max", "", "-1", "48bytes", "18446744073709551616"}) {
+    std::ofstream(Root / "memory.max") << Bad << '\n';
+    require(!Read("/", "/"), "invalid or unlimited counter");
+  }
+}
+#endif
+
+MCP_TEST(OverviewUsesSampleCountWhenAPeerDiscoversBetweenReads) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  auto First = Session.Response;
+  First["payload"] = {{"function_count", 1}, {"function_inventory", "initial"}};
+  auto Sample = Session.Response;
+  Sample["payload"]["total"] = 2;
+  Sample["payload"]["function_inventory"] = "discovered";
+  Session.Replies = {First, Session.Response, Sample, Session.Response};
+  auto Result =
+      transport::parseJson(text(call(Service, "inspect_binary_overview")));
+  require(Result.at("metadata").at("function_count") == 2 &&
+              Result.at("functions").at("total") == 2 &&
+              Result.at("metadata").at("function_inventory") == "discovered",
+          "one inventory for sample and count: " + Result.dump());
 }
 
 MCP_TEST(AnOverviewOfAFileWithoutAnImageIsItsMetadata) {
@@ -1427,6 +1514,73 @@ MCP_TEST(CallTreesIndentEachLevel) {
           "the header: " + Header.dump());
 }
 
+MCP_TEST(GeneratedPageProjectionKeepsNestedKeysAndBounds) {
+  Json Page{{"rows", Json::array({1, 2})},
+            {"options", {{"rows", 3}}},
+            {"text", "rows: \"quoted\"\n"}};
+  for (const auto &Number : {Json(42), Json(1.25), Json(-0.0)}) {
+    Page["value"] = Number;
+    const auto Text = Page.dump();
+    auto Expected = Page;
+    Expected.erase("rows");
+    const auto Projected =
+        transport::projectGeneratedObject(Text, Text.size(), {"rows"});
+    require(Projected.dump() == Expected.dump(), "page projection lost data");
+    try {
+      (void)transport::projectGeneratedObject(Text, Text.size() - 1, {"rows"});
+      require(false, "projection bypassed the original frame size limit");
+    } catch (const transport::Error &Failure) {
+      require(Failure.code == "invalid_frame", Failure.what());
+    }
+  }
+}
+
+MCP_TEST(CompleteFilePageAlreadyContainsTheDefinition) {
+  FakeBackend Engine;
+  Server Service(Engine);
+  ready(Service);
+  const std::string Prelude = "// π\r\n\r\n";
+  const std::string Body = "int f(void) {\n    return 0;\n}";
+  Engine.Response = {
+      {"status", "ok"},
+      {"revision", "7"},
+      {"payload",
+       {{"address", "0x10"},
+        {"representation", "c"},
+        {"text", Prelude + Body},
+        {"offset", 0},
+        {"total_lines", 5},
+        {"next_offset", nullptr},
+        {"complete", true},
+        {"prelude", {{"lines", 2}, {"end_byte", Prelude.size()}}}}}};
+  const Json Args{
+      {"address", "0x10"}, {"expected_revision", "7"}, {"exact", true}};
+  const auto [Header, Text] = code(call(Service, "read_decompilation", Args));
+  require(Engine.Calls.size() == 1 && Engine.Calls.front().Revision == "7",
+          "a complete first page needs only one backend read");
+  require(Text == Body && Header == Json{{"revision", "7"},
+                                         {"address", "0x10"},
+                                         {"representation", "c"},
+                                         {"prelude_lines", 2},
+                                         {"offset", 2},
+                                         {"total_lines", 5},
+                                         {"complete", true}},
+          "the definition retains its bytes and absolute line numbers");
+  auto Options = Args;
+  Options["prelude"] = true;
+  require(code(call(Service, "read_decompilation", Options)).second ==
+              Prelude + Body,
+          "the full page is still available");
+  Options.erase("prelude");
+  Options["exact"] = false;
+  Options["format"] = "json";
+  auto Page = Json::parse(text(call(Service, "read_decompilation", Options)));
+  require(
+      Page.at("text") == Body && Page.at("offset") == 2 &&
+          Engine.Calls.size() == 3,
+      "the reading view needs neither a definition nor a whole-file reread");
+}
+
 MCP_TEST(SourcePagesStartAtTheDefinition) {
   FakeBackend Session;
   Server Service(Session);
@@ -1714,6 +1868,35 @@ MCP_TEST(IdleAnalysisRunsWhileNoRequestWaits) {
   require(Status == 0 && Session.IdleSteps == 3, "every idle step ran");
   require(transport::parseJson(Output.substr(0, Output.find('\n')))["id"] == 1,
           "the ping is answered");
+}
+
+MCP_TEST(PurgeOncePerIdleSpellAndResume) {
+  FakeBackend Session;
+  Server Service(Session);
+  static std::atomic<unsigned> Purges;
+  Purges = 0;
+  std::string Output;
+  const auto Status = serve(
+      Service, Session,
+      [Calls = 0](char *Into, std::size_t Size) mutable -> std::size_t {
+        if (Calls++ != 0)
+          return 0;
+        for (int I = 0; I < 500 && !Purges.load(); ++I)
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::this_thread::sleep_for(std::chrono::milliseconds(
+            neverd::limits::mcp::kStdioIdlePurgeMilliseconds + 50));
+        const auto Ping = line(request("ping"));
+        std::copy_n(Ping.data(), std::min(Size, Ping.size()), Into);
+        return Ping.size();
+      },
+      [&](std::string_view Text) {
+        Output += Text;
+        return true;
+      },
+      [] { ++Purges; });
+  require(Status == 0 && Purges == 1, "idle purge does not repeat on a timer");
+  require(transport::parseJson(Output.substr(0, Output.find('\n')))["id"] == 1,
+          "accept requests after purging");
 }
 
 MCP_TEST(AnAnsweredIdMayBeSentAgain) {

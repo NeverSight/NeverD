@@ -1176,6 +1176,11 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
     const bool StackFollowsUsedRegisters = Architecture == Arch::X86;
     const int64_t StackBase =
         StackFollowsUsedRegisters ? 4 : Layout.EntryStackBase;
+    // MIPS N32 and N64 give an argument one slot, which its register in
+    // either file holds.
+    const bool SharedSlots =
+        Architecture == Arch::MIPS64 || Architecture == Arch::MIPS64EL ||
+        Architecture == Arch::MIPS64N32 || Architecture == Arch::MIPS64N32EL;
     for (const unsigned FPCount : {0u, 1u, unsigned(FPRegisters.size())})
       for (const bool PartialIntegerPrefix : {false, true}) {
         // cdecl/fastcall pass floating arguments on the stack.
@@ -1197,7 +1202,10 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
           P.Kind = MedVar::Param;
           F.Params.push_back(P);
         }
-        for (unsigned I = 0; I < FPCount; ++I) {
+        const unsigned FirstFP = SharedSlots && PartialIntegerPrefix ? 1 : 0;
+        const unsigned EndFP =
+            std::min(FirstFP + FPCount, unsigned(FPRegisters.size()));
+        for (unsigned I = FirstFP; I < EndFP; ++I) {
           auto P = reg(200 + I, 0, 8, FPRegisters[I], Architecture);
           P.Kind = MedVar::Param;
           F.Params.push_back(P);
@@ -1216,8 +1224,13 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
         const int RegisterSlots = StackFollowsUsedRegisters
                                       ? int(PartialIntegerPrefix)
                                       : int(Layout.Registers.size());
-        const int StackPosition = RegisterSlots + int(FPCount);
+        const int StackPosition =
+            RegisterSlots + (SharedSlots ? 0 : int(FPCount));
         ASSERT_EQ(F.Params.size(), unsigned(StackPosition + 1));
+        for (unsigned I = 0; SharedSlots && I < Layout.Registers.size(); ++I)
+          EXPECT_EQ(F.Params[I].RegOff, I >= FirstFP && I < EndFP
+                                            ? FPRegisters[I]
+                                            : Layout.Registers[I]);
         ASSERT_EQ(F.MutableStackParamHomes.size(), 1u);
         EXPECT_EQ(F.MutableStackParamHomes[0].first, StackPosition);
         EXPECT_EQ(F.MutableStackParamHomes[0].second, StackBase);
@@ -1227,6 +1240,45 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
         EXPECT_EQ(F.Params.back().Id, RegisterSlots);
         EXPECT_EQ(B.Ops[B.Ops.size() - 2].Opcode, NdOp::LOAD);
       }
+  }
+}
+
+TEST(MedCallingConvStackParams, ASlotIsHeldByOneRegisterOfEitherFile) {
+  // Floating arguments in the second and the last slot, found before the
+  // integer ones, and a stack argument after them: the slots between them are
+  // the only ones an integer register can hold.
+  for (const auto &[Architecture, Format] :
+       {std::pair{Arch::X64, BinaryFormat::COFF},
+        std::pair{Arch::MIPS64EL, BinaryFormat::ELF}}) {
+    SCOPED_TRACE(int(Architecture));
+    const auto &TRI = getTargetRegInfo(Architecture);
+    const auto Layout = TRI.integerArgumentLayout(Format);
+    const auto FPRegisters = TRI.floatingParamRegs(Format);
+    const unsigned Slots = Layout.Registers.size(), Last = Slots - 1;
+    ASSERT_GE(FPRegisters.size(), Slots);
+    const auto AddressBytes = TRI.addressRegisterBytes();
+    MedFunc F;
+    F.Blocks.resize(1);
+    auto &B = F.Blocks[0];
+    const auto SP = reg(1, 0, AddressBytes, TRI.StackPointer, Architecture);
+    addLiveIn(B, SP);
+    for (const unsigned I : {1u, Last}) {
+      auto P = reg(200 + I, 0, 8, FPRegisters[I], Architecture);
+      P.Kind = MedVar::Param;
+      F.Params.push_back(P);
+    }
+    const auto Address = temp(2, 0, AddressBytes, Architecture);
+    B.Ops.push_back(
+        binary(NdOp::INT_ADD, Address, SP,
+               MedVar::makeConst(Layout.EntryStackBase, AddressBytes)));
+    B.Ops.push_back(unary(NdOp::LOAD, temp(3, 0, 8, Architecture), Address));
+    med_calling_conv_detail::detectStackParams(F, Architecture, Format);
+    ASSERT_EQ(F.Params.size(), Slots + 1);
+    for (unsigned I = 0; I < Slots; ++I)
+      EXPECT_EQ(F.Params[I].RegOff,
+                I == 1 || I == Last ? FPRegisters[I] : Layout.Registers[I]);
+    EXPECT_EQ(F.Params.back().RegOff, kNoParamReg);
+    EXPECT_EQ(F.Params.back().Id, int(Slots));
   }
 }
 
@@ -2900,6 +2952,7 @@ TEST(MedABIPass, CoveredCallSetupNeedsNoPredecessor) {
                                    CI,
                                    TRI,
                                    A,
+                                   BinaryFormat::ELF,
                                    Layout,
                                    Found,
                                    FoundMask,
@@ -3772,9 +3825,20 @@ TEST(MedABIPass, ARMMixedVariadicStoresNeedTheSameCompleteOutgoingSlot) {
       return 4;
     return std::nullopt;
   };
-  const AbiCallContext Context{F, Call,   0,      CI,        TRI,
-                               A, Layout, Found,  FoundMask, FromStackScan,
-                               6, Offset, &Blocks};
+  const AbiCallContext Context{F,
+                               Call,
+                               0,
+                               CI,
+                               TRI,
+                               A,
+                               BinaryFormat::ELF,
+                               Layout,
+                               Found,
+                               FoundMask,
+                               FromStackScan,
+                               6,
+                               Offset,
+                               &Blocks};
   EXPECT_EQ(armJoinedVariadicDoubleword(Context), SP);
   Call.ExceptionalPreds.emplace_back();
   EXPECT_FALSE(armJoinedVariadicDoubleword(Context));
@@ -12922,6 +12986,63 @@ TEST(CallRegisterEffects, VzeroupperKeepsTheLowLanesInPlace) {
   };
   EXPECT_EQ(Reads(false), 0u);
   EXPECT_EQ(Reads(true), 16u);
+}
+
+TEST(CallRegisterEffects, AVectorRegisterTheBodyReadsIsAParameter) {
+  // The summary of what a function reads of its caller's registers keeps out
+  // what a call passes on to code that reads none of it.  What the function
+  // stores itself is a parameter whatever the summary lists.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const NdVar Xmm1 = NdVar::reg(x86reg::VectorBase + 64, 16);
+  LowFunc Low = makeOneBlockLow(0x1000, "store", [&](auto Push) {
+    Push(NdOp::SUBBYTES, NdVar::tmp(1, 4), {Xmm1, NdVar::cst(0, 4)});
+    Push(NdOp::STORE, NdVar(), {NdVar::reg(x86reg::RCX, 8), NdVar::tmp(1, 4)});
+    Push(NdOp::RETURN, NdVar(), {NdVar::reg(x86reg::RAX, 8)});
+  });
+  std::map<va_t, GPRReadWidths> Reads;
+  Reads[0x1000][x86reg::RCX / 8] = 8;
+  for (const uint8_t Listed : {0, 4}) {
+    SCOPED_TRACE(unsigned(Listed));
+    Reads[0x1000][kX64VectorFamilyBase + 1] = Listed;
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Img);
+    Converter.setCallEntryReadGPRs(&Reads);
+    const MedFunc Func = Converter.convert(Low, Img.Arch, Img.Format);
+    ASSERT_EQ(Func.Params.size(), 2u);
+    EXPECT_EQ(Func.Params[0].RegOff, x86reg::RCX);
+    EXPECT_EQ(Func.Params[1].RegOff, x86reg::VectorBase + 64);
+  }
+}
+
+TEST(CallRegisterEffects, AReturnedParameterIsAsWideAsCallersPassIt) {
+  // `movaps xmm0, xmm1; ret` hands back a whole register.  What callers take
+  // the function to read of it, where another return shows a scalar, is the
+  // parameter's type.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const NdVar Xmm0 = NdVar::reg(x86reg::VectorBase, 16);
+  const NdVar Xmm1 = NdVar::reg(x86reg::VectorBase + 64, 16);
+  LowFunc Low = makeOneBlockLow(0x1000, "second", [&](auto Push) {
+    Push(NdOp::COPY, Xmm0, {Xmm1});
+    Push(NdOp::RETURN, NdVar(), {NdVar::reg(x86reg::RAX, 8)});
+  });
+  std::map<va_t, GPRReadWidths> Reads;
+  for (const uint8_t Listed : {4, 8, 16}) {
+    SCOPED_TRACE(unsigned(Listed));
+    Reads[0x1000][kX64VectorFamilyBase + 1] = Listed;
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Img);
+    Converter.setCallEntryReadGPRs(&Reads);
+    const MedFunc Func = Converter.convert(Low, Img.Arch, Img.Format);
+    ASSERT_FALSE(Func.Params.empty());
+    EXPECT_EQ(Func.Params.back().RegOff, x86reg::VectorBase + 64);
+    const auto Scalar = Func.FPParamScalarBytes.find(x86reg::VectorBase + 64);
+    EXPECT_EQ(Scalar == Func.FPParamScalarBytes.end() ? 0 : Scalar->second,
+              Listed == 16 ? 0 : Listed);
+  }
 }
 
 TEST(GuardedZeroSelect, ANonzeroSourceDecidesTheBsrSelect) {
