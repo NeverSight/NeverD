@@ -1,5 +1,14 @@
 # Third-Party Notices
 
+## NeverD Collab
+
+The optional Rust service adapts parts of Hugging Face and contributors'
+[msgboard](https://github.com/huggingface/msgboard/tree/5180cfec173cfc3224d4461b9f18e0fe63bf0295)
+under the [Apache License 2.0](tools/neverd-collab/MSGBOARD-LICENSE).
+It uses a different schema, account provisioning, HTTP API and snapshot
+storage. See the [port notice](tools/neverd-collab/NOTICE). No Python
+runtime, upstream browser assets or fonts are included.
+
 ## Harness terminal interface
 
 The terminal client builds the [NeverSight fork](https://github.com/NeverSight/FTXUI)

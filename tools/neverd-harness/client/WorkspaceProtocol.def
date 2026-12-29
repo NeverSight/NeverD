@@ -174,6 +174,10 @@ HARNESS_ACTION(bool, previewPeerReport,
                (const QString &projectId, const QString &sessionId,
                 const QString &peer, const QString &report),
                (projectId, sessionId, peer, report))
+HARNESS_ACTION(bool, collaboration,
+               (const QString &projectId, const QString &sessionId,
+                const QVariantMap &request),
+               (projectId, sessionId, request))
 HARNESS_ACTION(bool, updateCoordination,
                (const QString &projectId, const QString &sessionId,
                 const QString &mode, const QString &topic),

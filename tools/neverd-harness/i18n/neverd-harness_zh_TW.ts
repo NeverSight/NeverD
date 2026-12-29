@@ -1782,6 +1782,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>存取遭拒，請檢查頻道和權杖。</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>詢問 %1</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>無法讀取伺服器，請檢查位址並重新整理。</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>頻道</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>請檢查設定或訊息（上限為 8192 個 UTF-8 位元組）。</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>跨機協作</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>插入上一則聊天回覆</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>最新訊息</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>標為已讀</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>NeverD Collab 伺服器</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>沒有訊息</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>未收到回執。請重試相同訊息或中斷連線。</translation>
+    </message>
+    <message>
+        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
+        <translation>預設關閉。僅連線此專案，直到中斷連線或關閉專案。只分享你在此送出的訊息，不會儲存權杖。</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>較早訊息</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>待答問題</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>個人或代理程式權杖</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>回覆</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>傳送</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>頻道已變更，請重新整理後傳送。</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>傳送訊息至此頻道</translation>
+    </message>
+</context>
+<context>
     <name>CoordinationDialog</name>
     <message>
         <source>Batch already running in %1. Check chat coordination.</source>

@@ -8544,6 +8544,62 @@ private:
         press("saveCoordination");
         QTRY_VERIFY(!find("coordinationMode"));
       };
+      QVERIFY(!workspace.activeProject().contains("collaboration"));
+      press("coordinationButton");
+      press("openCollaboration");
+      QTRY_VERIFY(find("collabServer"));
+      QCOMPARE(find("collabChannel")->property("text").toString(), "general");
+      QVERIFY(!find("collabConnect")->isEnabled());
+      captureSheet(*window, engine, appearance, "collaboration");
+      find("collabToken")->setProperty("text", "not-a-real-token");
+      press("collabClose");
+      QTRY_VERIFY(!find("collabServer"));
+      press("coordinationButton");
+      press("openCollaboration");
+      QTRY_VERIFY(find("collabToken"));
+      QVERIFY(find("collabToken")->property("text").toString().isEmpty());
+      test::ModelServer channel;
+      QVERIFY(channel.Tcp.listen(QHostAddress::LocalHost));
+      find("collabServer")
+          ->setProperty(
+              "text",
+              QString("http://127.0.0.1:%1").arg(channel.Tcp.serverPort()));
+      find("collabToken")->setProperty("text", QString(64, 'a'));
+      QVERIFY(channel.Requests.isEmpty());
+      press("collabConnect");
+      QTRY_COMPARE(channel.Requests.size(), 1);
+      const QJsonObject incoming{
+          {"id", 1},           {"seq", 1},
+          {"sender", "ci"},    {"body", "Build 42: <b>ready</b>"},
+          {"kind", "message"}, {"reply_to", 0},
+          {"answered", false}};
+      channel.sendJson(channel.Sockets.first(),
+                       {{"actor", "alice"},
+                        {"owner", ""},
+                        {"channel", "general"},
+                        {"board", QString(32, 'b')},
+                        {"has_more", false},
+                        {"next_cursor", 1},
+                        {"messages", QJsonArray{incoming}}});
+      QTRY_COMPARE(channel.Requests.size(), 2); // live poll
+      QTRY_VERIFY(find("collabDraft"));
+      QVERIFY(find("collabDraft")->property("text").toString().isEmpty());
+      QVERIFY(workspace.draft().isEmpty());
+      find("collabDraft")->setProperty("text", "Reviewed");
+      captureSheet(*window, engine, appearance, "collaboration-channel");
+      press("collabSend");
+      QTRY_COMPARE(channel.Requests.size(), 3);
+      QCOMPARE(channel.Requests.last()["body"].toString(), "Reviewed");
+      channel.sendJson(channel.Sockets.last(),
+                       {{"id", 2}, {"sender", "alice"}});
+      QTRY_COMPARE(
+          workspace.activeProject()["collaboration"].toMap()["sent"].toInt(),
+          1);
+      press("collabDisconnect");
+      QTRY_VERIFY(find("collabServer"));
+      press("collabClose");
+      QTRY_VERIFY(!find("collabServer"));
+      QVERIFY(!workspace.activeProject().contains("collaboration"));
       join(1);
       QTRY_COMPARE(work()["mode"].toString(), "collaborate");
       const auto peer = work()["peer"].toString();

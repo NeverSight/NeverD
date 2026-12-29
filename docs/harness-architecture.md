@@ -253,6 +253,18 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
+## Optional cross-machine channels
+
+The standalone desktop can explicitly connect one open project to an
+independently deployed [NeverD Collab](../tools/neverd-collab/README.md)
+server. This does not start a server, join local peer coordination or
+change the default entry point. The runtime owns the in-memory token and
+HTTP requests. A disabled project creates no network client. The server
+owns accounts, channel history, thread links and question receipts, not
+investigation state. Incoming text is shown in a separate plain-text
+inbox and is never supplied to a model or dispatched as a tool action.
+Workbench attachments and restricted access cannot connect.
+
 ## Tool sharing is not project sharing
 
 The [Tool Center](harness-tools.md) registers local MCP servers and eligible process plugins once. `ToolHub` selects sources separately for Harness and external clients, using the existing [Tools layer](tools-layer.md). Both grants start off. Installing a workbench plugin does not grant either permission.

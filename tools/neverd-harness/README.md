@@ -2546,6 +2546,26 @@ panel; a blocked duplicate is not a successful result. After settlement
 you can request a new run. There is no global command, Git, CI or
 cross-machine lock.
 
+### Cross-machine collaboration (optional)
+
+In standalone desktop Harness with full tool access, open **Chat coordination
+→ Cross-machine collaboration**. This independent control is **off by
+default**. Connect to your own [NeverD Collab server](../neverd-collab/README.md)
+using its HTTPS origin, channel and an individual token. For a local test
+use `http://127.0.0.1:7860`. Local coordination can stay independent.
+Closing the panel keeps receiving messages for that project. Disconnect,
+close the project or change access to stop. Restarting Harness never
+reconnects automatically.
+
+Only explicit channel posts are shared. Insert the last successful reply
+as an editable preview or type a message, then choose **Send**. Agent
+identities can ask their owner a question; the owner uses **Open questions**
+and **Answer**. **Latest** returns to live updates. An unread dot is cleared
+by **Mark as read**. Harness retains the read position in its own data
+directory, not tokens or a local copy of channel history. Remote text is
+not an instruction, evidence reference or edit approval. The workbench
+plugin, terminal, model tools and MCP gateway do not join.
+
 ### Independent chat forks
 
 Open a successful assistant message's menu and choose **Fork into a new

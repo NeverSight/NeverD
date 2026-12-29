@@ -68,7 +68,7 @@ set(NEVERD_HARNESS_SOURCES
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp models/SubscriptionAuth.cpp
-  runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ProjectWork.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
+  runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ProjectWork.cpp runtime/Collaboration.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
   runtime/ChatContinuation.cpp runtime/ChatCompaction.cpp runtime/ChatRecovery.cpp
   runtime/AnswerSchema.cpp runtime/ChatDelivery.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/WorkbenchLink.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
 set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/WorkbenchHandoff.cpp app/HarnessContextController.cpp
@@ -163,9 +163,28 @@ qt_add_translations(neverd-harness-translations TS_FILES ${harness_catalogs}
   LUPDATE_TARGET neverd-harness_lupdate LRELEASE_TARGET neverd-harness_lrelease)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
 
+# This is an independent service, not a desktop dependency or child process.
+option(NEVERD_BUILD_COLLAB "Build the optional NeverD Collab server" OFF)
+if(NEVERD_BUILD_COLLAB)
+  find_program(NEVERD_COLLAB_CARGO cargo REQUIRED)
+  set(collab_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-collab")
+  set(collab_out "${CMAKE_BINARY_DIR}/cargo")
+  set(collab_server "${collab_out}/release/neverd-collab${CMAKE_EXECUTABLE_SUFFIX}")
+  add_custom_target(neverd-collab ALL
+    COMMAND "${NEVERD_COLLAB_CARGO}" build --release --locked --target-dir "${collab_out}"
+    BYPRODUCTS "${collab_server}"
+    WORKING_DIRECTORY "${collab_dir}" VERBATIM)
+endif()
+
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  if(NEVERD_BUILD_COLLAB)
+    add_test(NAME NeverDHarness.Collaboration
+      COMMAND "${Python3_EXECUTABLE}" -IB "${collab_dir}/tests/Collab.py"
+        "${collab_server}" "$<TARGET_FILE:neverd-harness>")
+    set_tests_properties(NeverDHarness.Collaboration PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  endif()
   # Native keyring qualification is opt-in on disposable hosted runners.
   # The normal test uses a process-local double (temporary DPAPI files on
   # Windows). Neither build exposes a credential override to the CLI.

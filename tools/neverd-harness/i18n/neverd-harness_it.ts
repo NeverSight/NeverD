@@ -1782,6 +1782,93 @@ Revisione dell’analisi %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>Accesso negato. Controlla canale e token.</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Rispondi alla domanda</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>Chiedi a %1</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>Server non leggibile. Controlla l’indirizzo e aggiorna.</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>Canale</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>Controlla le impostazioni o il messaggio (massimo 8192 byte UTF-8).</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>Collaborazione tra computer</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>Inserisci l’ultima risposta della chat</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>Recenti</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>Segna come letto</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>Server NeverD Collab</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>Nessun messaggio</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>Nessuna ricevuta. Riprova con lo stesso messaggio o disconnettiti.</translation>
+    </message>
+    <message>
+        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
+        <translation>Disattivata per impostazione predefinita. La connessione dura fino alla disconnessione o alla chiusura del progetto. Sono condivisi solo i messaggi inviati qui. Il token non viene salvato.</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>Precedenti</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>Domande aperte</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>Token personale o dell’agente</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>Rispondi</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>Invia</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>Canale modificato. Aggiorna prima di inviare.</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>Scrivi in questo canale</translation>
+    </message>
+</context>
+<context>
     <name>CoordinationDialog</name>
     <message>
         <source>Batch already running in %1. Check chat coordination.</source>

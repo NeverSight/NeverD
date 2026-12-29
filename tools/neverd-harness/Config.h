@@ -28,6 +28,13 @@ inline constexpr int kSubagentListPage = 40;
 // Explicitly shared labels and live cards, never excerpts from a chat.
 inline constexpr int kWorkTopicCharacters = 96;
 inline constexpr qsizetype kWorkCardLimit = 3;
+// Optional NeverD Collab v1 channel. The wire limit allows JSON escaping.
+inline constexpr int kCollabMessageBytes = 8192;
+inline constexpr int kCollabPageSize = 32;
+inline constexpr int kCollabPageBytes = 2 * 1024 * 1024;
+inline constexpr int kCollabPollSeconds = 15;
+inline constexpr int kCollabPollBackoffMs = 250;
+inline constexpr int kCollabTimeoutMs = 35'000;
 // Only the latest delivery per expert goes in the chat's compact inbox.
 // The run audit and named transcript retain the full result.
 inline constexpr int kExpertNoteCharacters = 4096;

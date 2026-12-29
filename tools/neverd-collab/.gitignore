@@ -1,0 +1,9 @@
+/target/
+*.token
+accounts.json
+/collab-data/
+*.db*
+/server.lock
+/collab.backup*
+/collab.restoring*
+/collab-*.sha256

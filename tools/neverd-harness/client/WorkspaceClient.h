@@ -247,6 +247,9 @@ public:
                                      const QString &sessionId,
                                      const QString &peer,
                                      const QString &report);
+  Q_INVOKABLE bool collaboration(const QString &projectId,
+                                 const QString &sessionId,
+                                 const QVariantMap &request);
   Q_INVOKABLE bool updateCoordination(const QString &projectId,
                                       const QString &sessionId,
                                       const QString &mode,

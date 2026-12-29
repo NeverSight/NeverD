@@ -1782,6 +1782,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>アクセスが拒否されました。チャンネルとトークンを確認してください。</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>%1 に質問</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>サーバーを読み取れません。アドレスを確認して更新してください。</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>チャンネル</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>設定またはメッセージを確認してください（UTF-8 で最大 8192 バイト）。</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>マシン間の共同作業</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>直前のチャットの返信を挿入</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>最新</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>既読にする</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>NeverD Collab サーバー</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>メッセージなし</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>受領通知がありません。同じメッセージを再試行するか、切断してください。</translation>
+    </message>
+    <message>
+        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
+        <translation>既定ではオフです。このプロジェクトを閉じるか切断するまで接続します。ここで送ったメッセージのみ共有し、トークンは保存しません。</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>以前</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>未回答の質問</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>個人またはエージェントのトークン</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>返信</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>送信</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>チャンネルが変更されました。更新してから送信してください。</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>このチャンネルに投稿</translation>
+    </message>
+</context>
+<context>
     <name>CoordinationDialog</name>
     <message>
         <source>Batch already running in %1. Check chat coordination.</source>

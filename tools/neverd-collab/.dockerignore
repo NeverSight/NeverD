@@ -1,0 +1,11 @@
+*
+!Cargo.toml
+!Cargo.lock
+!Dockerfile
+!LICENSE
+!MSGBOARD-LICENSE
+!NOTICE
+!src
+src/*
+!src/*.rs
+!src/schema.sql

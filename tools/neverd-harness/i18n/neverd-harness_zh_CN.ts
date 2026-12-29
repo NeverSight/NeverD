@@ -1782,6 +1782,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>访问被拒绝，请检查频道和令牌。</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>询问 %1</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>无法读取服务器，请检查地址并刷新。</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>频道</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>请检查连接设置或消息内容（最多 8192 个 UTF-8 字节）。</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>跨机协作</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>插入上一条聊天回复</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>最新消息</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>标为已读</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>NeverD Collab 服务器</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>暂无消息</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>未收到回执。可重试同一条消息或断开连接。</translation>
+    </message>
+    <message>
+        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
+        <translation>默认关闭。连接仅对当前项目有效，断开连接或关闭项目后失效。只共享你在这里发送的消息，不保存令牌。</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>更早消息</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>待答问题</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>个人或智能体令牌</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>回复</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>发送</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>频道已变化，请刷新后再发送。</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>给这个频道发消息</translation>
+    </message>
+</context>
+<context>
     <name>CoordinationDialog</name>
     <message>
         <source>Batch already running in %1. Check chat coordination.</source>
