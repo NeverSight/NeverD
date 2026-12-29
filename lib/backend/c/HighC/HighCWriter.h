@@ -705,6 +705,7 @@ public:
   };
   // One set of bridge outputs for calls with the same failure edge.
   struct ItaniumLanding {
+    // No status variable when success returns before the pad.
     std::string Status, Object, Selector;
   };
   void writeItaniumLandingValues(int Indent, llvm::StringRef Object,
@@ -766,7 +767,8 @@ public:
   bool tryWriteItaniumRun(const std::vector<HighStmt> &Body, size_t &Index,
                           size_t End, int Indent);
   void writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run, int Indent,
-                       va_t Target, llvm::function_ref<void()> Write);
+                       va_t Target, bool Returns,
+                       llvm::function_ref<void()> Write);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
   /// \p FreshEntry starts from no proved flag. A handler did not run the

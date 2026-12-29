@@ -1204,6 +1204,27 @@ TEST(ItaniumHandlerBodies, OnlyFailureSavesTheSharedExceptionAtTheNextPad) {
   EXPECT_LT(C.find("L_401050:"), C.find("release(")) << C;
 }
 
+TEST(ItaniumHandlerBodies, AReturnBeforeThePadNeedsNoSavedStatus) {
+  auto A = statement(callAt("acquire", kRisky, kCall, true), kCall);
+  auto B = statement(callAt("update", kRisky2, kOther, true), kOther);
+  auto C = statement(callAt("finish", kRelease, kLater, true), kLater);
+  auto Sites = cleanupSites({{kCall, kPad}, {kOther, kPad}, {kLater, kPad}});
+  auto F = cleanupFunction(std::move(Sites), {A, B, C, ret(constant(7))},
+                           {resume(exception())});
+  const auto Text = body(emit(located(F), /*Structured=*/false));
+  const llvm::StringRef Code(Text);
+  EXPECT_EQ(Code.count("eh_landed"), 0u) << Text;
+  EXPECT_EQ(Code.count("goto "), 0u) << Text;
+  EXPECT_EQ(Code.count("if (neverd_eh_invoke("), 3u) << Text;
+  EXPECT_EQ(Code.count(")) break;"), 3u) << Text;
+  EXPECT_EQ(Code.count("void *eh_object;"), 1u) << Text;
+  EXPECT_LT(Text.rfind("break;"), Text.find("return 7;")) << Text;
+  EXPECT_LT(Text.find("return 7;"), Text.find("} while (0);")) << Text;
+  EXPECT_LT(Text.find("} while (0);"), Text.rfind("eh_object;")) << Text;
+  EXPECT_LT(Text.rfind("eh_object;"), Text.find("L_401040:")) << Text;
+  EXPECT_NE(Text.find("L_401040:"), std::string::npos) << Text;
+}
+
 TEST(ItaniumHandlerBodies, ALabelBeforeTheFirstCallKeepsAStatement) {
   HighStmt Jump;
   Jump.Kind = StmtKind::Goto;

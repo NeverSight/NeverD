@@ -25175,6 +25175,11 @@ same cleanup, but the first entry cannot run any separate work.
 Leave a statement after a label at the first call rather than
 placing a declaration there.
 
+If success returns before the pad, only failures can reach the
+end of the group. Test each bridge directly and break on failure.
+The saved exception and selector need no extra status variable
+or guard. Keep an invoke that supplies the return value separate.
+
 When a pad is not adjacent, three or more straight calls to it can
 share one failure edge. A pair can do the same if both landing values
 are needed and at most `kHighCItaniumPairGap` statements separate

@@ -16553,7 +16553,10 @@ Let normal flow perform its edge copies and reach a pair of
 adjacent landing labels. Check both label orders. Only failure
 may save the exception and selector. Separate the entries with
 a return to require the jump again, and put a label at the
-first call to check that it still labels a statement.
+first call to check that it still labels a statement. When success
+returns before the pad, require one direct test per call and a
+single copy of the exception after the last break, with no saved
+status.
 
 In `HighControlFlowSemantics`, jump over a return to the original test
 of a nested loop. Drop the intervening store but keep the branch that

@@ -665,19 +665,20 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
        (!ItaniumException || !ItaniumSelector ||
         Last - Index - 1 > limits::backend::kHighCItaniumPairGap)))
     return false;
-  writeItaniumRun(Run, Indent, Run.front()->Landing,
+  writeItaniumRun(Run, Indent, Run.front()->Landing, /*Returns=*/false,
                   [&] { writeStmts(Body, Indent + 1, Last + 1, Index); });
   Index = Last;
   return true;
 }
 
 void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
-                                  int Indent, va_t Target,
+                                  int Indent, va_t Target, bool Returns,
                                   llvm::function_ref<void()> Write) {
   ItaniumExit Exit{CurrentFunc->Body, 0, 0, ItaniumExit::OnFailure};
-  const ItaniumLanding Landing{MemoryIdentifiers.allocate("eh_landed"),
-                               MemoryIdentifiers.allocate("eh_object"),
-                               MemoryIdentifiers.allocate("eh_kind")};
+  const ItaniumLanding Landing{
+      Returns ? "" : MemoryIdentifiers.allocate("eh_landed"),
+      MemoryIdentifiers.allocate("eh_object"),
+      MemoryIdentifiers.allocate("eh_kind")};
   Exit.Shared = &Landing;
   for (auto *Call : Run)
     Call->NormalExit = &Exit;
@@ -685,8 +686,10 @@ void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
     for (auto *Call : Run)
       Call->NormalExit = nullptr;
   });
-  emitIndent(Indent);
-  OS << "uint32_t " << Landing.Status << ";\n";
+  if (!Returns) {
+    emitIndent(Indent);
+    OS << "uint32_t " << Landing.Status << ";\n";
+  }
   emitIndent(Indent);
   OS << "void *" << Landing.Object << ";\n";
   emitIndent(Indent);
@@ -696,6 +699,8 @@ void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
   Write();
   emitIndent(Indent);
   OS << "} while (0);\n";
+  if (Returns)
+    return writeItaniumLandingValues(Indent, Landing.Object, Landing.Selector);
   emitIndent(Indent);
   OS << "if (" << Landing.Status << ") {\n";
   writeItaniumLandingValues(Indent + 1, Landing.Object, Landing.Selector);
@@ -1043,12 +1048,15 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
         return false;
     }
   }
-  // All paths already reach the pad. Share the bridge outputs too:
-  // normal flow must not copy the failure values over its own.
+  // After an ordinary return only the failure edges can reach the
+  // pad. Otherwise normal flow must skip the failure assignments.
   // A label at the first call needs a statement, not a declaration.
-  if (NormalPad && !Leading && !isLabelAddress(S.Addr) &&
+  const bool Returns = Several && After == Pad &&
+                       Body[Pad - 1].Kind == StmtKind::Return &&
+                       !ItaniumInvokes.count(&Body[Pad - 1]);
+  if ((NormalPad || Returns) && !Leading && !isLabelAddress(S.Addr) &&
       (ItaniumException || ItaniumSelector)) {
-    writeItaniumRun(Calls, Indent, /*Target=*/0, [&] {
+    writeItaniumRun(Calls, Indent, /*Target=*/0, Returns, [&] {
       writeStmt(S, Indent + 1);
       writeStmts(Body, Indent + 1, Pad, Index + 1);
     });
@@ -1210,17 +1218,24 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
         !Invoke.Landing ||
         (!NormalArm && ((NextPad && !Capture) || isNoreturnCallExpr(Made)));
     const bool SuccessOnly = NormalArm && !Capture;
-    if (Shared)
+    const bool BreakOnly = Shared && Shared->Status.empty();
+    if (BreakOnly)
+      OS << "if (";
+    else if (Shared)
       OS << Shared->Status << " = ";
     else
       OS << (Direct ? "(void)" : SuccessOnly ? "if (!" : "if (");
     OS << "neverd_eh_invoke(" << Invoke.Thunk << ", &" << Record << ", &"
-       << Invoke.Pad << ", &" << Object << ", &" << Selector
-       << (Shared || Direct ? ");\n" : ")) {\n");
-    if (Shared) {
+       << Invoke.Pad << ", &" << Object << ", &" << Selector;
+    if (BreakOnly)
+      OS << ")) break;\n";
+    else if (Shared) {
+      OS << ");\n";
       emitIndent(Indent + 1);
       OS << "if (" << Shared->Status << ") break;\n";
-    } else if (Invoke.Landing && !SuccessOnly) {
+    } else
+      OS << (Direct ? ");\n" : ")) {\n");
+    if (!Shared && Invoke.Landing && !SuccessOnly) {
       const int Failure = Indent + (Direct ? 1 : 2);
       writeItaniumLandingValues(Failure, Object, Selector);
       if (!NextPad && !NormalArm) {
