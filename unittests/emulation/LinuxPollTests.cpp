@@ -205,6 +205,49 @@ TEST_P(LinuxPoll, QuietDurationStartsAtConnectAndIsSharedByAliases) {
                                "(TCP connection index 1, read readiness), "
                                "receive quiet through 12000000072 ns elapsed");
 }
+TEST_P(LinuxPoll, AliasConsumptionAndFDReuseKeepThePendingDeadline) {
+  auto &Connections = Options.LinuxNetwork->Connections;
+  Connections.push_back(Connections.front());
+  auto &First = Connections.front();
+  First.Receive.clear();
+  First.ReceiveEOF = false;
+  First.ReceiveEvents = {{{0x5a}, 0, 0, 15}};
+  First.ReceiveQuietAfterConnectNS = 10;
+  Options.LinuxTime->NanosecondsPerInstruction = 1;
+  auto &Clock = Kernel->clock();
+  ASSERT_TRUE(Clock.accountInstructions(10, Report));
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+
+  entry(0, 4, 1);
+  word(Base + 104, 10);
+  linux_model::ThreadContext Thread;
+  ASSERT_FALSE(poll(Base + 256, 1, Base + 96, &Thread));
+  ASSERT_TRUE(Thread.Pending);
+  EXPECT_EQ(Thread.Pending->nextWake(), 15u);
+  ASSERT_TRUE(Clock.accountInstructions(15, Report));
+  ASSERT_TRUE(Thread.Pending->ready());
+
+  // Another consumer wins after the readiness check. Reusing its FD must
+  // neither wake the watched alias nor restart the original ten nanoseconds.
+  ASSERT_EQ(call(ServiceKind::Read, 3, Base + 128, 1), 1u);
+  ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+  ASSERT_EQ(socket(), 3u);
+  EXPECT_FALSE(require(Thread.Pending->resume(Report)));
+  EXPECT_FALSE(Thread.Pending->ready());
+  EXPECT_EQ(Thread.Pending->nextWake(), 20u);
+  EXPECT_EQ(events(0), 0xa5a5u);
+  EXPECT_EQ(word(Base + 104), 10u);
+
+  ASSERT_TRUE(Clock.advanceTo(20, Report));
+  ASSERT_TRUE(Thread.Pending->ready());
+  EXPECT_EQ(require(Thread.Pending->resume(Report)), 0u);
+  EXPECT_EQ(events(0), 0u);
+  EXPECT_EQ(word(Base + 104), 0u);
+  EXPECT_EQ(call(ServiceKind::Read, 3, Base + 128, 2), 2u);
+  EXPECT_EQ(Clock.elapsed(), 20u);
+}
+
 TEST_P(LinuxPoll, PendingPollStopsAtFirstUncoveredDescriptor) {
   auto &Connections = Options.LinuxNetwork->Connections;
   Connections.front().Receive.clear();

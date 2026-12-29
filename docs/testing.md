@@ -27449,6 +27449,10 @@ by exactly the accepted count.
 seconds of silence into 2999 and 3001 ms, then waits the full 6000 ms on a
 recycled FD. It checks both parts of the millisecond conversion and a
 deadline beyond the range of 32-bit nanoseconds.
+`LinuxPoll.AliasConsumptionAndFDReuseKeepThePendingDeadline` checks a raw
+`ppoll` after a competing reader consumes the event and its descriptor is
+reused for a readable connection. The watched alias waits until the original
+deadline; neither output changes while the call is still pending.
 
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,
