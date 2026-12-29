@@ -36,8 +36,13 @@ struct ModelProfile {
   void bindConversation(const QString &project, const QString &session);
   bool subscribed() const { return Plan != Subscription::None; }
   static ModelProfile subscriptionDefaults(Subscription provider);
-  // OpenCode Go exposes a different wire protocol for each chat model.
-  void applySubscriptionRoute();
+  // Protocol is always a concrete wire format. With automatic routing the
+  // saved connection retains a separate default for unrecognized models.
+  std::optional<ModelProtocol> ProtocolDefault;
+  QString ProtocolHome;
+  void applyModelRoute();
+  bool tryAlternateProtocol();
+  void confirmProtocol() const;
   bool isSubscriptionEndpoint() const;
   // Independent opt-ins for consultation and tool-free difficulty checks.
   QString AdvisorModel;

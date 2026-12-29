@@ -2896,6 +2896,14 @@ Analysis revision %3 · %4</source>
         <translation>إعدادات النموذج والتحليل</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>البروتوكول الاحتياطي</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>تلقائي (حسب النموذج)</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>بروتوكول API</translation>
     </message>

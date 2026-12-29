@@ -16026,6 +16026,7 @@ ApplicationWindow {
     QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
     QTRY_VERIFY(find("modelApiUrl") && find("modelApiKey") &&
                 find("modelProtocol") && !find("subscriptionSignIn"));
+    QVERIFY(!find("modelFallbackProtocol"));
     QTRY_VERIFY(find("subscriptionPlan") &&
                 find("subscriptionPlan")->property("lineCount").toInt() == 1);
     QTRY_VERIFY(find("subscriptionSelector"));
@@ -16037,10 +16038,24 @@ ApplicationWindow {
     captureSheet(window, engine, appearance, "subscription-settings");
     click("modelProtocol");
     QTRY_VERIFY(find("modelProtocol")->property("down").toBool());
-    QCOMPARE(find("modelProtocol")->property("count").toInt(), 3);
+    QCOMPARE(find("modelProtocol")->property("count").toInt(), 4);
     captureSheet(window, engine, appearance, "custom-api-protocols");
+    QTest::keyClick(&window, Qt::Key_End);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(find("modelFallbackProtocol"));
+    QVERIFY(value("values().autoProtocol").toBool());
+    QCOMPARE(value("values().protocol").toString(), "responses");
+    click("modelFallbackProtocol");
+    QTRY_VERIFY(find("modelFallbackProtocol")->property("down").toBool());
+    QTest::keyClick(&window, Qt::Key_End);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(value("values().protocol").toString(), "chat-completions");
+    click("modelProtocol");
+    QTRY_VERIFY(find("modelProtocol")->property("down").toBool());
+    QTest::keyClick(&window, Qt::Key_Home);
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_VERIFY(!find("modelProtocol")->property("down").toBool());
+    QVERIFY(!value("values().autoProtocol").toBool());
     QCOMPARE(value("values().protocol").toString(), "responses");
     const auto step = [&](Qt::Key key) {
       QTRY_VERIFY(page->property("opened").toBool());

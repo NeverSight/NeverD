@@ -103,7 +103,8 @@ SheetDialog {
             const chat = dialog.target.side ? dialog.backend.sideSessionModel : dialog.backend.sessionModel
             const current = dialog.backend.modelSettings
             if (chat?.sessionId !== dialog.target.sessionId || chat?.projectId !== dialog.target.projectId ||
-                current.url !== dialog.global.url || current.protocol !== dialog.global.protocol)
+                current.url !== dialog.global.url || current.protocol !== dialog.global.protocol ||
+                !!current.autoProtocol !== !!dialog.global.autoProtocol)
                 dialog.close()
         }
     }

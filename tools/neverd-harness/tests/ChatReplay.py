@@ -73,6 +73,12 @@ def packet(**data):
     return b"data: " + json.dumps(data).encode() + b"\n\n"
 
 
+def prompt_filter_preamble(**changes):
+    header = dict(id="", object="", model="", created=0, choices=[],
+                  prompt_filter_results=[dict(prompt_index=0, content_filter_results={})])
+    return packet(**(header | changes))
+
+
 def response_item(text):
     return dict(type="message", role="assistant", content=[dict(type="output_text", text=text)])
 
@@ -558,10 +564,13 @@ def chat_token_fields():
     # saved choice and the model's automatic default can need correction.
     for name, model, pref, sent, wanted, side in (
         ("stored", "notes", old, old, new, False),
+        ("generic", "notes", old, old, new, False),
         ("auto", "deepseek-flash", "auto", old, new, False),
         ("legacy", "notes", "auto", new, old, True),
     ):
         problem = refusal(sent, wanted)
+        if name == "generic":
+            problem.update(code="invalid_request", param=None)
         if name == "auto":
             problem = dict(message=problem["message"])
         if side:
@@ -607,8 +616,13 @@ def chat_token_fields():
             assert expected in c.requests[0] and other not in c.requests[0]
 
     error = refusal(old, new)
-    for name, key, field in (("probe", "", new), ("unsaved", "fixture", old)):
-        with case("field_" + name, [(400, error), chat("OK"), chat("Ready")], **LEGACY) as c:
+    for name, key, field in (("probe", "", new), ("unsaved", "fixture", old),
+                             ("filter_probe", "", new)):
+        plan = [(400, error), chat("OK"), chat("Ready")]
+        if name == "filter_probe":
+            plan[0] = (400, dict(error, code="invalid_request_error", param=None))
+            plan[1] = prompt_filter_preamble() + stream("OK")
+        with case("field_" + name, plan, **LEGACY) as c:
             c.invoke("testConnection", c.state["modelSettings"], key, False)
             while c.state["testingConnection"]:
                 c.read()
@@ -645,6 +659,10 @@ def chat_token_fields():
     for name, plan, extra in (
         ("conflict", [(400, error), (400, refusal(new, old)), chat("OK")], {}),
         ("value", [(400, dict(error, code="invalid_value"))], {}),
+        ("generic_value", [(400, dict(code="invalid_request", param=old,
+                                      message="Output limit is too high."))], {}),
+        ("generic_mismatch", [(400, dict(error, code="invalid_request",
+                                         param="temperature"))], {}),
         ("unrelated", [(400, dict(error, param="temperature"))], {}),
         ("malformed", [(400, dict(error, param=[old]))], {}),
         ("denied", [(403, error)], {}),
@@ -6110,11 +6128,25 @@ def running_totals():
 
 def stream_identity():
     prefix, suffix = "Safe prefix: ", "island"
+    preamble = prompt_filter_preamble()
+    with case("chat_filter_preamble", [preamble + stream("OK")], **LEGACY) as c:
+        assert c.ask()["text"] == "OK"
+        assert len(c.requests) == 1
+    for name, fields in (
+        ("usage", dict(usage=USAGE)),
+        ("error", dict(error=dict(message="Rejected"))),
+        ("text", dict(choices=[dict(index=0, delta=dict(content="Unexpected"))])),
+    ):
+        wire = prompt_filter_preamble(**fields) + stream("OK")
+        with case("invalid_filter_" + name, [wire], **LEGACY) as c:
+            row = c.ask(status="failed")
+            assert "Unexpected" not in row["text"] and "OK" not in row["text"]
     for p in ("responses", "chat-completions"):
         chat_stream = p == "chat-completions"
         labels = ["other_id", "drift", "same", "omitted"]
         if chat_stream:
-            labels += ["fraction", "negative", "index", "extra", "role", "usage_id"]
+            labels += ["fraction", "negative", "index", "extra", "role", "usage_id",
+                       "empty_id", "late_preamble"]
         else:
             labels += ["delta_id", "progress_id", "terminal_id"]
         for side in (False, True):
@@ -6123,6 +6155,8 @@ def stream_identity():
                 second = dict(meta)
                 if label == "other_id":
                     second["id"] = "reply-b"
+                elif label == "empty_id":
+                    second["id"] = ""
                 elif label == "drift":
                     second["model"] = "rev-b"
                 elif label == "omitted":
@@ -6135,7 +6169,10 @@ def stream_identity():
                     if label == "role":
                         choice["delta"]["role"] = "user"
                     choices = [choice, first] if label == "extra" else [choice]
-                    wire = packet(**meta, choices=[first]) + packet(**second, choices=choices)
+                    wire = packet(**meta, choices=[first])
+                    if label == "late_preamble":
+                        wire += preamble
+                    wire += packet(**second, choices=choices)
                     final = dict(meta, id="reply-b") if label == "usage_id" else meta
                     wire += packet(**final, choices=[], usage=USAGE) + b"data: [DONE]\n\n"
                 else:
@@ -6204,7 +6241,7 @@ if __name__ == "__main__":
     # the time budget for every later group.
     workspace = {
         initial: 24,
-        chat_token_fields: 20,
+        chat_token_fields: 24,
         summary_failures: 14,
         reopen_cases: 12,
         sections: 16,
@@ -6278,7 +6315,7 @@ if __name__ == "__main__":
         },
         evidence={
             middle_revisions: 36,
-            stream_identity: 34,
+            stream_identity: 42,
             combined_preflight: 40,
             running_totals: 12,
             route_boundaries: 80,

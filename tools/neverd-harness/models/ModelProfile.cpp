@@ -13,11 +13,13 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QHash>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStringView>
 #include <QUuid>
 #include <algorithm>
@@ -104,8 +106,8 @@ bool legacyChatEndpoint(const QUrl &url) {
 }
 } // namespace
 
-QString ModelProfile::protocolName() const {
-  switch (Protocol) {
+static QString protocolId(ModelProtocol protocol) {
+  switch (protocol) {
   case ModelProtocol::Responses:
     return "responses";
   case ModelProtocol::Messages:
@@ -116,7 +118,51 @@ QString ModelProfile::protocolName() const {
   Q_UNREACHABLE();
 }
 
+QString ModelProfile::protocolName() const { return protocolId(Protocol); }
+
 namespace {
+// Catalogs can name a wire format, never an origin, custom path or key.
+std::optional<ModelProtocol> catalogProtocol(const QString &value) {
+  const auto id = value.trimmed().toLower();
+  if (id == "responses" || id == "openai-response" ||
+      id == "openai-responses" || id == "/v1/responses")
+    return ModelProtocol::Responses;
+  if (id == "messages" || id == "anthropic" || id == "anthropic-messages" ||
+      id == "/v1/messages")
+    return ModelProtocol::Messages;
+  if (id == "chat-completions" || id == "openai" || id == "chat/completions" ||
+      id == "/v1/chat/completions")
+    return ModelProtocol::ChatCompletions;
+  return std::nullopt;
+}
+
+ModelProtocol preferredProtocol(const QString &model, ModelProtocol fallback) {
+  const auto id = model.section('/', -1).trimmed().toLower();
+  if (id.startsWith("gpt-5") || id.startsWith("gpt-6"))
+    return ModelProtocol::Responses;
+  if (id.startsWith("claude-"))
+    return ModelProtocol::Messages;
+  if (id.startsWith("deepseek-"))
+    return ModelProtocol::ChatCompletions;
+  return fallback;
+}
+
+QString protocolKey(const ModelProfile &profile) {
+  // A new catalog recommendation must not be masked by an older success.
+  const QJsonArray route{profile.modelsEndpoint().toString(),
+                         profile.CredentialId, profile.Model,
+                         profile.Capabilities.value("recommended_api")};
+  return QString::fromLatin1(
+      QCryptographicHash::hash(
+          QJsonDocument(route).toJson(QJsonDocument::Compact),
+          QCryptographicHash::Sha256)
+          .toHex());
+}
+
+QString protocolFile(const QString &home) {
+  return QDir(home).filePath("model-protocols.ini");
+}
+
 // The selected catalog entry takes precedence. For typed IDs, including
 // /advisor, support the exact chat routes published by
 // https://opencode.ai/inference/go/v1/models without a lookup at dispatch.
@@ -176,6 +222,16 @@ QString endpointSuffix(ModelProtocol protocol) {
          : protocol == ModelProtocol::Messages ? "/messages"
                                                : "/chat/completions";
 }
+
+QString explicitEndpoint(const QString &path) {
+  for (auto route : {ModelProtocol::Responses, ModelProtocol::Messages,
+                     ModelProtocol::ChatCompletions}) {
+    const auto suffix = endpointSuffix(route);
+    if (path.endsWith(suffix))
+      return suffix;
+  }
+  return {};
+}
 } // namespace
 
 ModelProfile ModelProfile::subscriptionDefaults(Subscription provider) {
@@ -194,7 +250,7 @@ ModelProfile ModelProfile::subscriptionDefaults(Subscription provider) {
     profile.BaseUrl = model_limits::kOpenCodeApi;
     profile.Model = model_limits::kOpenCodeModel;
     profile.CompletionTokenField = "max_tokens";
-    profile.applySubscriptionRoute();
+    profile.applyModelRoute();
     break;
   case Subscription::None:
     return profile;
@@ -218,10 +274,76 @@ void ModelProfile::bindConversation(const QString &project,
                                        .toHex());
 }
 
-void ModelProfile::applySubscriptionRoute() {
-  if (Plan == Subscription::OpenCodeGo)
+void ModelProfile::applyModelRoute() {
+  if (Plan == Subscription::OpenCodeGo) {
     if (const auto route = goProtocol(Model, Capabilities))
       Protocol = *route;
+    return;
+  }
+  if (!ProtocolDefault || subscribed())
+    return;
+  const auto supported = Capabilities.value("supported_protocols").toArray();
+  const auto allowed = [&](ModelProtocol protocol) {
+    return supported.isEmpty() || supported.contains(protocolId(protocol));
+  };
+  Protocol = *ProtocolDefault;
+  if (Model.isEmpty())
+    return;
+  if (!ProtocolHome.isEmpty()) {
+    const QSettings cache(protocolFile(ProtocolHome), QSettings::IniFormat);
+    const auto hit =
+        catalogProtocol(cache.value(protocolKey(*this)).toString());
+    if (hit && allowed(*hit)) {
+      Protocol = *hit;
+      return;
+    }
+  }
+  const auto hint =
+      catalogProtocol(Capabilities.value("recommended_api").toString());
+  if (hint && allowed(*hint)) {
+    Protocol = *hint;
+    return;
+  }
+  for (auto candidate : {preferredProtocol(Model, *ProtocolDefault),
+                         *ProtocolDefault, ModelProtocol::ChatCompletions,
+                         ModelProtocol::Responses, ModelProtocol::Messages}) {
+    if (allowed(candidate)) {
+      Protocol = candidate;
+      return;
+    }
+  }
+}
+
+bool ModelProfile::tryAlternateProtocol() {
+  if (!ProtocolDefault || subscribed())
+    return false;
+  const auto supported = Capabilities.value("supported_protocols").toArray();
+  for (auto candidate : {*ProtocolDefault, ModelProtocol::ChatCompletions,
+                         ModelProtocol::Responses, ModelProtocol::Messages}) {
+    if (candidate == Protocol)
+      continue;
+    // Without a declaration only try the user's default or Chat.
+    const bool allowed = supported.isEmpty()
+                             ? candidate == *ProtocolDefault ||
+                                   candidate == ModelProtocol::ChatCompletions
+                             : supported.contains(protocolId(candidate));
+    if (!allowed)
+      continue;
+    Protocol = candidate;
+    ChatTokenTrial.clear();
+    return true;
+  }
+  return false;
+}
+
+void ModelProfile::confirmProtocol() const {
+  if (!ProtocolDefault || subscribed() || ProtocolHome.isEmpty() ||
+      Model.isEmpty())
+    return;
+  QSettings cache(protocolFile(ProtocolHome), QSettings::IniFormat);
+  const auto key = protocolKey(*this);
+  if (cache.value(key).toString() != protocolName())
+    cache.setValue(key, protocolName());
 }
 
 bool ModelProfile::isSubscriptionEndpoint() const {
@@ -239,6 +361,12 @@ QUrl ModelProfile::endpoint() const {
   while (path.endsWith('/'))
     path.chop(1);
   const auto suffix = endpointSuffix(Protocol);
+  if (ProtocolDefault) {
+    // Preserve the gateway prefix even for a complete endpoint without /v1.
+    const auto configured = explicitEndpoint(path);
+    if (!configured.isEmpty())
+      path = path.chopped(configured.size()) + suffix;
+  }
   if (!path.endsWith(suffix)) {
     if (!path.endsWith("/v1"))
       path += "/v1";
@@ -270,6 +398,19 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   const auto api = entry["openCodeApi"];
   if (api == "responses" || api == "chat-completions" || api == "messages")
     result["openCodeApi"] = api;
+  QJsonArray protocols;
+  for (const auto *key : {"supported_protocols", "supported_endpoints",
+                          "supported_endpoint_types"}) {
+    for (const auto &value : entry[key].toArray()) {
+      const auto route = catalogProtocol(value.toString());
+      if (route && !protocols.contains(protocolId(*route)))
+        protocols.append(protocolId(*route));
+    }
+  }
+  if (!protocols.isEmpty())
+    result["supported_protocols"] = protocols;
+  if (const auto route = catalogProtocol(entry["recommended_api"].toString()))
+    result["recommended_api"] = protocolId(*route);
   // A gateway may publish a private alias for a DeepSeek model. Use the
   // declared owner for queue recognition only, not for wire defaults.
   if (entry["owned_by"].toString().compare("deepseek", Qt::CaseInsensitive) ==
@@ -386,7 +527,7 @@ void ModelProfile::useAdvisorModel(const QString &model) {
       ContextTokens = defaults.ContextTokens;
       OutputTokens = std::min(OutputTokens, defaults.OutputTokens);
     }
-    applySubscriptionRoute();
+    applyModelRoute();
   }
   AutomaticAdvisor = false;
   EffortAdvisor = false;
@@ -560,14 +701,12 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
   }
   const QString path =
       url.path().endsWith('/') ? url.path().chopped(1) : url.path();
-  const auto expected = endpointSuffix(Protocol);
-  for (const QString &suffix : {QString("/responses"), QString("/messages"),
-                                QString("/chat/completions")}) {
-    if (path.endsWith(suffix) && suffix != expected) {
-      error = Text::tr(
-          "The API URL's endpoint path does not match the selected protocol.");
-      return false;
-    }
+  const auto suffix = explicitEndpoint(path);
+  if (!ProtocolDefault && !suffix.isEmpty() &&
+      suffix != endpointSuffix(Protocol)) {
+    error = Text::tr(
+        "The API URL's endpoint path does not match the selected protocol.");
+    return false;
   }
   if (requireModel && Model.trimmed().isEmpty()) {
     error = Text::tr("Enter a model name that the server supports.");
@@ -629,22 +768,25 @@ bool ModelProfile::allowsImages() const {
 }
 
 QJsonObject ModelProfile::toJson() const {
-  QJsonObject result{{"protocol", protocolName()},
-                     {"url", BaseUrl},
-                     {"model", Model},
-                     {"credentialId", CredentialId},
-                     {"contextTokens", ContextTokens},
-                     {"followModelContext", FollowModelContext},
-                     {"useModelDefaults", UseModelDefaults},
-                     {"outputTokens", OutputTokens},
-                     {"timeoutSeconds", TimeoutSeconds},
-                     {"maxAgents", MaxAgents},
-                     {"maxDepth", MaxDepth},
-                     {"anthropicVersion", AnthropicVersion},
-                     {"completionTokenField", CompletionTokenField},
-                     {"reasoningEffort", ReasoningEffort}};
+  QJsonObject result{
+      {"protocol", protocolId(ProtocolDefault.value_or(Protocol))},
+      {"url", BaseUrl},
+      {"model", Model},
+      {"credentialId", CredentialId},
+      {"contextTokens", ContextTokens},
+      {"followModelContext", FollowModelContext},
+      {"useModelDefaults", UseModelDefaults},
+      {"outputTokens", OutputTokens},
+      {"timeoutSeconds", TimeoutSeconds},
+      {"maxAgents", MaxAgents},
+      {"maxDepth", MaxDepth},
+      {"anthropicVersion", AnthropicVersion},
+      {"completionTokenField", CompletionTokenField},
+      {"reasoningEffort", ReasoningEffort}};
   if (subscribed())
     result["subscription"] = subscriptionId(Plan);
+  else if (ProtocolDefault)
+    result["autoProtocol"] = true;
   if (!AdvisorModel.isEmpty()) {
     result["advisorModel"] = AdvisorModel;
     result["automaticAdvisor"] = AutomaticAdvisor;
@@ -682,7 +824,7 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
     }
   // Older profiles may contain steerReplies. Validate but never enable it.
   for (const char *key : {"followModelContext", "useModelDefaults",
-                          "effortAdvisor", "steerReplies"})
+                          "autoProtocol", "effortAdvisor", "steerReplies"})
     if (value.contains(key) && !value[key].isBool()) {
       error = Text::tr("Wrong type for model configuration field: %1")
                   .arg(QLatin1String(key));
@@ -698,6 +840,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
   }
   const auto id = value["subscription"].toString();
   result.Plan = subscriptionFor(id);
+  if (!result.subscribed() && value["autoProtocol"].toBool())
+    result.ProtocolDefault = result.Protocol;
   if (!id.isEmpty() && !result.subscribed()) {
     error = Text::tr("Unknown subscription provider.");
     return std::nullopt;
@@ -727,7 +871,7 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
   if (result.officialDeepSeek())
     result.ReasoningEffort = result.deepSeekEffort();
   result.Capabilities = capabilities(value["capabilities"].toObject());
-  result.applySubscriptionRoute();
+  result.applyModelRoute();
   const auto integer = [&](const char *key, int &target) {
     if (!value.contains(key))
       return true;

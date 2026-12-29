@@ -274,6 +274,10 @@ HarnessController::readConfiguredModel(QJsonObject &config,
   if (!config.contains("model"))
     return ModelProfile{};
   auto profile = ModelProfile::fromJson(config["model"].toObject(), error);
+  if (profile && profile->ProtocolDefault) {
+    profile->ProtocolHome = DataDirectory;
+    profile->applyModelRoute();
+  }
   if (profile && profile->subscribed()) {
     if (profile->CredentialId.isEmpty()) {
       error = SubscriptionLogin::unavailable();

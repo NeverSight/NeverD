@@ -515,6 +515,13 @@ bool ProviderCodec::event(const QByteArray &data,
       return inconsistentStream();
     LastSequence = n;
   }
+  // A Chat gateway can report prompt filtering before it assigns the
+  // response ID. This preamble carries no choice and is not progress.
+  if (Protocol == ModelProtocol::ChatCompletions && StreamId.isEmpty() &&
+      !started() && obj["id"] == "" && obj["choices"] == QJsonArray{} &&
+      obj["prompt_filter_results"].isArray() && !obj.contains("error") &&
+      !obj.contains("usage"))
+    return true;
   // Bind only response identities, not event, message item or tool IDs.
   // Compatible gateways can omit metadata on any subset of chunks.
   const auto envelope =
