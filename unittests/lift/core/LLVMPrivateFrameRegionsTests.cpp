@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/analysis/LLVMPrivateFrameRegions.h"
+#include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/debug/DebugContext.h"
@@ -699,6 +700,37 @@ int main(void) { return f() != 12; }
   EXPECT_EQ(Tags(-40, 16), "whole");
   EXPECT_EQ(Tags(-56, 16), "whole");
   EXPECT_EQ(Tags(-32, 8), "whole");
+}
+
+TEST(LLVMFrameRegions, NoCallerReadsWhatIsLeftInTheReturnRegister) {
+  // `mov rax, rsp` in the prologue of a function without a value.
+  const auto Leaves = [](const std::string &End, bool Returns) {
+    Lifted L("i64 @f(i1 %c)", at("p", -40) + at("q", -16) + R"(
+  call void @use(ptr %p)
+  call void @use(ptr %q)
+  br i1 %c, label %one, label %both
+one:
+  %r = call i64 @next()
+  br label %both
+both:
+)" + End,
+             "declare void @use(ptr)\ndeclare i64 @next()");
+    if (!Returns)
+      llvm_value_provenance::markReturnsNoValue(*L.F);
+    if (!L.split(objects({{-40, -24}, {-16, -8}})))
+      return std::string("whole");
+    EXPECT_NE(L.text().find("ret i64 0"), std::string::npos) << L.text();
+    return L.allocations();
+  };
+  for (const char *End : {R"(
+  %left = phi i64 [ %rsp_init, %frame_setup ], [ %r, %one ]
+  %out = freeze i64 %left
+  ret i64 %out
+)",
+                          "  ret i64 %rsp_init\n"}) {
+    EXPECT_EQ(Leaves(End, true), "whole");
+    EXPECT_EQ(Leaves(End, false), "frame:[24 x i8]/16{-40,-24@0}{-16,-8@16}");
+  }
 }
 
 TEST(LLVMFrameRegions, TheStacksAlignmentAnswersAMask) {

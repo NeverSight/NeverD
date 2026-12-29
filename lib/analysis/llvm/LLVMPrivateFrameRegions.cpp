@@ -8,6 +8,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/analysis/LLVMPrivateFrameAccesses.h"
+#include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/ir/FrameAddressWalk.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -184,12 +185,16 @@ private:
 };
 
 /// Whether \p I does nothing but make a value, and nothing except others that
-/// do no more reads that.
+/// do no more reads that. Nor does the caller read what is left in the return
+/// register of a function that returns no value.
 bool unobserved(const llvm::Instruction &I) {
+  const bool NoValue = llvm_value_provenance::returnsNoValue(*I.getFunction());
   llvm::SmallPtrSet<const llvm::Instruction *, 16> Seen{&I};
   llvm::SmallVector<const llvm::Instruction *, 16> Work{&I};
   while (!Work.empty()) {
     const llvm::Instruction *Value = Work.pop_back_val();
+    if (NoValue && llvm::isa<llvm::ReturnInst>(Value))
+      continue;
     if (!llvm::wouldInstructionBeTriviallyDead(Value) ||
         Seen.size() > kMaxReturnVisited)
       return false;
@@ -694,8 +699,16 @@ void FrameSplitter::rewrite() {
     }
     Use.Operand->set(Address);
   }
-  for (llvm::Instruction *Access : Idle)
-    Steps.push_back(Access);
+  // The return register of a function without a value holds a constant where
+  // the leftovers go, as where it was never set.
+  if (!Idle.empty() && llvm_value_provenance::returnsNoValue(F))
+    for (llvm::BasicBlock &BB : F)
+      if (auto *Return = llvm::dyn_cast<llvm::ReturnInst>(BB.getTerminator());
+          Return && Return->getReturnValue())
+        Return->setOperand(0, llvm::Constant::getNullValue(F.getReturnType()));
+  for (llvm::Instruction *Reader : Idle)
+    if (!Reader->isTerminator())
+      Steps.push_back(Reader);
   for (llvm::Instruction *Old : Steps)
     if (!Old->use_empty())
       Old->replaceAllUsesWith(llvm::PoisonValue::get(Old->getType()));
