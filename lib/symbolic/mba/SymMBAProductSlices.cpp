@@ -3925,6 +3925,11 @@ struct SliceSum {
       if (Live == 1)
         for (auto &F : Factors)
           F = conditionedBit(Ctx, F, Factors);
+      // Removing repeated parity factors can expose K*(X >> p).
+      // Keep this row if rebuilding its source mask would not fit.
+      if (Factors.size() == 2 && Ctx.isConst(Factors.front()) &&
+          !reserveDigitScale(Factors.back(), Ctx.constValue(Factors.front())))
+        continue;
       T = Ctx.mkMul(Factors);
     }
     // Try the original shared-factor reading first: merging two
@@ -4197,14 +4202,15 @@ struct SliceSum {
       if (!reserveProjection(Source))
         return T;
     }
-    if (Project) {
-      size_t Work = Args.size();
-      // A low-bit extract can walk a repeated arithmetic or bitwise
-      // operand. Charge that tree once per run, not once per power.
+    if (Project || Live == 2) {
+      size_t Work = Project ? Args.size() : 0;
+      // A prepaid factor list covers leaves but not the tree opened
+      // by a low-bit extract. Charge that tree once per repeated run.
       if (Live == 2) {
         for (size_t I = 1; I < Factors.size(); ++I)
           if (Factors[I] == Factors[I - 1] &&
-              (I == 1 || Factors[I] != Factors[I - 2]))
+              (I == 1 || Factors[I] != Factors[I - 2]) &&
+              (Project || !Ctx.isVar(Factors[I])))
             Work = llvm::SaturatingAdd(Work, readingCost(Ctx, Factors[I]));
       }
       if (!Budget.canConsume(Work) || Work > Bytes / sizeof(SymRef))

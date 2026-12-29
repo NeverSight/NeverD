@@ -80,6 +80,58 @@ static llvm::SmallVector<SymRef, 32> manyInputs(SymContext &C) {
   return Inputs;
 }
 
+static void checkRepeatedProjection(SymContext &C, SymRef Input,
+                                    size_t LowWork) {
+  auto Run = [&](size_t Work, size_t Bytes) {
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxTableBytes = Bytes;
+    detail::WorkBudget Budget(Work);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, Input, Opts, Budget, Status);
+    EXPECT_LE(Budget.used(), Work);
+    return Out;
+  };
+  const auto First = C.numNodes();
+  auto Low = Run(LowWork, 320), Tight = Run(128, 64);
+  // Neither rejected projection may open all inputs, even speculatively.
+  for (size_t I = First; I < C.numNodes(); ++I)
+    EXPECT_LT(C.numOperands(SymRef(I)), C.numVars());
+  auto Full = Run(128, 320);
+  EXPECT_LT(C.readabilityCost(Full), C.readabilityCost(Input));
+  SymEvalPlan Before(C, Input);
+  llvm::SmallVector<uint64_t, 32> Values(C.numVars(), 255);
+  for (auto R : {Low, Tight, Full}) {
+    SymEvalPlan After(C, R);
+    for (unsigned X = 0; X < 256; ++X) {
+      Values.back() = X;
+      ASSERT_EQ(After.evalU64(Values), Before.evalU64(Values));
+    }
+  }
+}
+
+TEST(SymMBAProductField, RepeatedSquareReservesTheLowBitProjection) {
+  SymContext C;
+  auto K = [&](unsigned N) { return C.mkConst(8, N); };
+  auto P = manyInputs(C);
+  auto X = C.mkAnd(P);
+  // Two unrelated digits admit the local factor pass. The list of
+  // factors of 64*X*X is small, but extracting bit zero opens X.
+  auto A = C.mkMul(C.mkAnd(P[0], K(3)), P[1]);
+  auto B = C.mkMul(C.mkAnd(P[2], K(7)), P[3]);
+  checkRepeatedProjection(C, C.mkAdd({K(1), A, B, C.mkMul({K(64), X, X})}), 2);
+}
+
+TEST(SymMBAProductField, RepeatedShiftReservesTheRestoredMask) {
+  SymContext C;
+  auto K = [&](unsigned N) { return C.mkConst(8, N); };
+  auto P = manyInputs(C);
+  auto S = C.mkLShr(C.mkAnd(P), K(7));
+  auto A = C.mkMul(C.mkAnd(P[0], K(3)), P[1]);
+  // Deduplicating S exposes 128*S, which masks the full conjunction.
+  checkRepeatedProjection(C, C.mkAdd(A, C.mkMul({K(128), S, S})), 10);
+}
+
 TEST(SymMBAProductField, MergingNarrowGatesReservesTheExposedShift) {
   SymContext C;
   auto K = [&](unsigned N) { return C.mkConst(8, N); };
