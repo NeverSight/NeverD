@@ -198,8 +198,10 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
 /// local the function or whoever has its address writes before it reads, or for
 /// an argument stored there next.  The register's live-in goes too if nothing
 /// else reads it: it is no parameter.  i386 only.
-void dropReservingPushes(MedFunc &Func, const BinaryImage *Image = nullptr,
-                         bool ForCallSignature = false);
+void dropReservingPushes(
+    MedFunc &Func, const BinaryImage *Image = nullptr,
+    bool ForCallSignature = false,
+    const std::map<va_t, const LowFunc *> *Bodies = nullptr);
 
 /// Additional i386 integer inputs read through EBX, ESI or EDI. A saved
 /// register alone supplies no evidence: its incoming bits must reach a value

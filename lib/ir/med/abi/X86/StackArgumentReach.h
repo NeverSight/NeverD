@@ -28,6 +28,10 @@ enum class StackAddressUse {
 /// How \p Op uses the address in its input \p Input.
 StackAddressUse stackAddressUse(const MedOp &Op, unsigned Input);
 
+/// STMXCSR retains its memory destination as an intrinsic. Only a complete
+/// ordinary state save proves an overwrite of the four destination bytes.
+bool storesMXCSR(const MedOp &Op);
+
 /// Which words above its return address an i386 function uses.  Offsets count
 /// from the stack pointer it was entered with.
 struct StackArgumentReach {

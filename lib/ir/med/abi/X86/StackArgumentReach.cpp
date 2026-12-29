@@ -19,6 +19,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FPState.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/lift/X86/X86Regs.h"
 
@@ -251,6 +252,7 @@ StackArgumentReach ReachFinder::find() {
         case StackAddressUse::Access:
           access(In,
                  Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size
+                 : storesMXCSR(Op)        ? sizeof(uint32_t)
                                           : stackMemoryRead(Op)->Bytes,
                  Places.offset(In));
           break;
@@ -287,7 +289,22 @@ StackArgumentReach ReachFinder::find() {
 
 } // namespace
 
+bool storesMXCSR(const MedOp &Op) {
+  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+         Op.Inputs[0].isConst() && Op.Inputs[0].Size == sizeof(uint16_t) &&
+         Op.Inputs[0].ConstVal == unsigned(Intrinsic::Stmxcsr) &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.MemoryOrdering == NdMemoryOrdering::None &&
+         (Op.Inputs[1].Kind == MedVar::Reg ||
+          Op.Inputs[1].Kind == MedVar::Temp || Op.Inputs[1].isConst()) &&
+         intrinsicMemoryAddressSpaceShapeIsValid(Intrinsic::Stmxcsr,
+                                                 Op.NumInputs, Op.Output.Size,
+                                                 Op.Inputs[1].Size, 0, 0);
+}
+
 StackAddressUse stackAddressUse(const MedOp &Op, unsigned Input) {
+  if (Input == 1 && storesMXCSR(Op))
+    return StackAddressUse::Access;
   if (const auto Read = stackMemoryRead(Op);
       Read && Input == Read->AddressInput)
     return StackAddressUse::Access;

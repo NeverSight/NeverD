@@ -1929,7 +1929,8 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     Func.CC = *CC;
 
   if (TheArch == Arch::X86)
-    med_calling_conv_detail::dropReservingPushes(Func, Image, ForCallSignature);
+    med_calling_conv_detail::dropReservingPushes(Func, Image, ForCallSignature,
+                                                 SourceCalleeFunctions);
 
   // --- Build the ordered parameter register list ---
   std::vector<uint64_t> ParamRegs;
