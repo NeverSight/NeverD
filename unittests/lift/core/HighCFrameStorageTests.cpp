@@ -499,6 +499,47 @@ TEST(HighCFrameStorage, AnIndexReachesTheOneObjectThereIs) {
             "var_m20; uint8_t var_m18[16]; } stack_storage;");
 }
 
+TEST(HighCFrameStorage, AChoiceOnlyAccessesGoThroughLeavesALocal) {
+  // `p = a ? a : &local;` where two accesses share the address.
+  const TypeRef Half = NdType::makeInt(4, false);
+  const ExprPtr Address = P::variable(MedVar::Temp, 5);
+  const auto Reads = [&](ExprPtr Value, uint64_t Own, uint64_t Callers,
+                         bool Widely = false) {
+    ExprPtr Choice =
+        HighExpr::makeBinop(NdOp::SELECT, P::parameter(0), P::parameter(0));
+    Choice->Operands.push_back(P::at(-16));
+    Choice->Type = Word;
+    Printed C({{-16, -8}});
+    C.store(P::at(-16), number(7, 4))
+        .store(P::at(-12), number(9, 4))
+        .set(Address, Choice);
+    if (Widely)
+      C.set(P::load(Address), number(uint64_t{11} << 32 | 3));
+    C.store(Address,
+            P::step(NdOp::INT_ADD, P::load(Address, Half), number(1, 4), Half))
+        .returns(plus(plus(word(-16, 4), word(-12, 4)), std::move(Value)));
+    C.runs("int second(uintptr_t object) { return ((int *)object)[1]; }\n"
+           "int main(void) {\n  uint32_t x[2] = {5, 6};\n  return f(0, 0) != " +
+           std::to_string(Own) +
+           "u || f((uintptr_t)x, 0) != " + std::to_string(Callers) + "u;\n}\n");
+    return C.declares();
+  };
+  EXPECT_EQ(Reads(P::load(Address, Half), 25, 22),
+            "uint32_t var_m10; uint32_t var_mC; uint64_t t5;");
+  // Anything else reaches bytes next to the ones the local has.
+  const std::string Together =
+      "_Alignas(8) struct frame_1000 { uint32_t var_m10; uint32_t var_mC; } "
+      "stack_storage; uint64_t t5;";
+  EXPECT_EQ(Reads(P::load(Address, NdType::makeInt(1, false)), 25, 22),
+            Together);
+  EXPECT_EQ(Reads(P::load(Address), 25 + (uint64_t{9} << 32),
+                  22 + (uint64_t{6} << 32)),
+            Together);
+  EXPECT_EQ(Reads(P::load(plus(Address, number(4)), Half), 26, 22), Together);
+  EXPECT_EQ(Reads(P::called("second", {Address}, Half), 26, 22), Together);
+  EXPECT_EQ(Reads(P::load(Address, Half), 19, 20, true), Together);
+}
+
 TEST(HighCFrameStorage, AnAddressMovesByWhatIsAddedToIt) {
   const auto Index = [] {
     return P::step(NdOp::INT_MULT, P::parameter(0), number(8));

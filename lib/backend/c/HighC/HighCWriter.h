@@ -471,6 +471,10 @@ public:
   /// The statements that assign each variable, by its name.
   std::map<std::string, std::vector<const HighStmt *>>
   definitionsByName(const HighFunc &Func) const;
+  /// The variables \p Func reads, by name, each with the type of the accesses
+  /// it is the address of. None where it is read otherwise as well, or for
+  /// accesses of two sizes.
+  std::map<std::string, TypeRef> accessedTypes(const HighFunc &Func) const;
   /// Each variable \p Stmt reads, also for an address it stores to.
   void forEachNameRead(const HighStmt &Stmt,
                        llvm::function_ref<void(std::string)> Fn) const;

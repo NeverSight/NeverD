@@ -2138,6 +2138,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   // run-time choice picks as such an address, with that width.
   uint16_t AccessBytes = 0;
   std::vector<std::pair<int64_t, uint16_t>> ChosenAccesses;
+  const std::map<std::string, TypeRef> Accessed = accessedTypes(Func);
   std::function<void(const HighExpr &, bool, uint64_t)> Visit;
   const auto Walk = [&](const HighExpr &E, bool AsAddress, uint64_t Bytes = 0) {
     Visit(E, AsAddress, Bytes);
@@ -2273,9 +2274,17 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
         if (S.Dst)
           Walk(*S.Dst, S.Dst->Kind == ExprKind::Load);
         if (S.Val) {
+          // A choice that several accesses share stands in a variable.
+          const bool Chooses = S.Dst && isNamedValueExpr(*S.Dst) &&
+                               S.Val->Kind == ExprKind::BinOp &&
+                               S.Val->Op == NdOp::SELECT;
+          const auto Through =
+              Chooses ? Accessed.find(varName(S.Dst->Var)) : Accessed.end();
           if (S.Val->Kind == ExprKind::Call &&
               (Analysis.OmittedCallResults.count(&S) || knownVoidCall(*S.Val)))
             WalkDiscardedCall(*S.Val);
+          else if (Through != Accessed.end() && Through->second)
+            WalkAccessAddress(*S.Val, Through->second);
           else
             Walk(*S.Val, false);
         }
@@ -2459,6 +2468,47 @@ HighCWriter::definitionsByName(const HighFunc &Func) const {
       Definitions[varName(S.Dst->Var)].push_back(&S);
   });
   return Definitions;
+}
+
+std::map<std::string, TypeRef>
+HighCWriter::accessedTypes(const HighFunc &Func) const {
+  std::map<std::string, TypeRef> Types;
+  // Access is the type of what E is the address of, if it is one.
+  const std::function<void(const HighExpr &, const TypeRef &)> Visit =
+      [&](const HighExpr &E, const TypeRef &Access) {
+        if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
+          const auto [It, First] = Types.try_emplace(varName(E.Var), Access);
+          if (!First &&
+              (!Access || !It->second || It->second->Size != Access->Size))
+            It->second = nullptr;
+          return;
+        }
+        const HighExpr *Address = nullptr;
+        TypeRef Of;
+        if (E.Kind == ExprKind::Load && !E.Operands.empty()) {
+          Address = E.Operands[0].get();
+          Of = E.Type;
+        } else if (E.Kind == ExprKind::Store && E.Operands.size() >= 2 &&
+                   E.Operands[1]) {
+          Address = E.Operands[0].get();
+          Of = E.Operands[1]->Type;
+        }
+        E.forEachChildExpr([&](const ExprPtr &Child) {
+          if (Child)
+            Visit(*Child, Child.get() == Address ? Of : nullptr);
+        });
+      };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (Analysis.DeadStmts.count(&S))
+      return;
+    if (S.Dst && !isNamedValueExpr(*S.Dst))
+      Visit(*S.Dst, nullptr);
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
+      if (E)
+        Visit(*E, E == S.StoreAddr && S.StoreVal ? S.StoreVal->Type : nullptr);
+    });
+  });
+  return Types;
 }
 
 std::set<std::string> HighCWriter::namesRead(
