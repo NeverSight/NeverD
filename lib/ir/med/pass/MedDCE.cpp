@@ -226,6 +226,24 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     }
   };
 
+  // Whether \p Op writes all of the register of \p V, or calls a function that
+  // may leave another value there.
+  std::optional<llvm::DenseSet<std::pair<uint32_t, uint64_t>>> ClobberedAt;
+  const auto Replaces = [&](const MedOp &Op, const MedVar &V) {
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == V.RegOff &&
+        Op.Output.Size >= V.Size)
+      return true;
+    if (!Op.CallSiteId)
+      return false;
+    if (!ClobberedAt) {
+      ClobberedAt.emplace();
+      for (const MedCallClobber &Clobber : Func.CallClobbers)
+        if (Clobber.Value.Kind == MedVar::Reg && !Clobber.PreservedPrefixSize)
+          ClobberedAt->insert({Clobber.CallSiteId, Clobber.Value.RegOff});
+    }
+    return ClobberedAt->contains({Op.CallSiteId, V.RegOff});
+  };
+
   // A nonlocal finally exit consumes the restored parent SP through the
   // runtime, even when no ordinary SSA use survives. Keep the exact source
   // definition and its dependencies for the later native contract check.
@@ -339,24 +357,60 @@ void LowToMedConverter::runDce(MedFunc &Func) {
         seedReg(R);
     }
 
+    // What a predecessor leaves in a return register comes back from here
+    // too, unless every way on from there writes all of it first: `movss
+    // xmm0, [rdi]; ucomiss xmm0, xmm1; je` may skip an `addss xmm0, xmm2;
+    // ret` and return what it loaded.  Each register counts on its own:
+    // `movs r0, #5; movs r1, #6; ...; bxne lr` returns the five, and no ARM
+    // return names it.
+    const auto ReplacedAfter = [&](const MedBlock &Pred, const MedVar &V) {
+      llvm::SmallVector<const MedBlock *, 8> Open{&Pred};
+      llvm::SmallDenseSet<int, 8> Seen;
+      while (!Open.empty()) {
+        const MedBlock &From = *Open.pop_back_val();
+        if (!From.ExceptionalSuccs.empty())
+          return false;
+        for (int Id : From.Succs) {
+          if (!Seen.insert(Id).second)
+            continue;
+          if (Id < 0 || Id >= static_cast<int>(Func.Blocks.size()) ||
+              Seen.size() > limits::ir::kMaxReturnedValueWalkBlocks)
+            return false;
+          const MedBlock &Next = Func.Blocks[Id];
+          const auto End = llvm::find_if(Next.Ops, [&](const MedOp &Op) {
+            return Op.Opcode == NdOp::RETURN || Replaces(Op, V);
+          });
+          if (End == Next.Ops.end())
+            Open.push_back(&Next);
+          else if (End->Opcode == NdOp::RETURN)
+            return false;
+        }
+      }
+      return true;
+    };
     for (int PredId : Blk.Preds) {
       if (PredId < 0 || PredId >= static_cast<int>(Func.Blocks.size()))
         continue;
       auto &Pred = Func.Blocks[PredId];
-      const MedVar *Last = nullptr, *Widest = nullptr;
+      struct Writes {
+        const MedVar *Last = nullptr, *Widest = nullptr;
+      };
+      llvm::SmallDenseMap<uint64_t, Writes, 4> Registers;
       for (auto Rit = Pred.Ops.rbegin(); Rit != Pred.Ops.rend(); ++Rit) {
-        if (Rit->Output.Kind == MedVar::Reg &&
-            TRI.isReturnReg(Rit->Output.RegOff) && Rit->Output.Size > 0) {
-          if (!Last)
-            Last = &Rit->Output;
-          if (!Widest || Rit->Output.Size > Widest->Size)
-            Widest = &Rit->Output;
-        }
+        const MedVar &Out = Rit->Output;
+        if (Out.Kind != MedVar::Reg || Out.Size == 0 ||
+            !TRI.isReturnReg(Out.RegOff))
+          continue;
+        Writes &Known = Registers[Out.RegOff];
+        if (!Known.Last)
+          Known.Last = &Out;
+        if (!Known.Widest || Out.Size > Known.Widest->Size)
+          Known.Widest = &Out;
       }
-      if (Last)
-        MarkLive(*Last);
-      if (Widest)
-        MarkLive(*Widest);
+      for (const auto &[Register, Known] : Registers)
+        for (const MedVar *Written : {Known.Last, Known.Widest})
+          if (!ReplacedAfter(Pred, *Written))
+            MarkLive(*Written);
     }
   }
 

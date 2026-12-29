@@ -1155,6 +1155,11 @@ inline constexpr int kMaxBorrowedOutputBytes = 256;
 // lib/ir/high/HighVariableEdits.cpp
 inline constexpr int kMaxVariableEditNesting = 200;
 
+// lib/ir/med/pass/MedDCE.cpp
+/// Blocks looked at for a write that replaces what a block left in a result
+/// register before a return hands it back.
+inline constexpr unsigned kMaxReturnedValueWalkBlocks = 64;
+
 // lib/ir/med/pass/MedDominatedSelects.cpp
 /// Ways foldUnobservedPhiArms walks on from one PHI arm before it takes what
 /// the arm brings as observed.

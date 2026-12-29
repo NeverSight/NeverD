@@ -15,11 +15,13 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <utility>
 
@@ -78,6 +80,115 @@ TEST(MedDceImplicitSp, KeepsPredecessorStackPointerAtCall) {
   EXPECT_EQ(Setup.Ops.front().Output, CallSP);
   ASSERT_EQ(CallBlock.Ops.size(), 1u);
   EXPECT_EQ(CallBlock.Ops.front().Opcode, NdOp::CALL);
+}
+
+/// A function as its blocks and their operations.
+struct Body {
+  MedFunc Func;
+
+  explicit Body(int Blocks) {
+    Func.Blocks.resize(Blocks);
+    for (int I = 0; I < Blocks; ++I)
+      Func.Blocks[I].Id = I;
+  }
+
+  void link(int From, int To) {
+    Func.Blocks[From].Succs.push_back(To);
+    Func.Blocks[To].Preds.push_back(From);
+  }
+
+  void add(int Block, NdOp Opcode, MedVar Output,
+           std::initializer_list<MedVar> Inputs) {
+    MedOp &Op = Func.Blocks[Block].Ops.emplace_back();
+    Op.Opcode = Opcode;
+    Op.Output = Output;
+    for (const MedVar &Input : Inputs)
+      Op.addInput(Input);
+  }
+
+  bool defines(int Block, const MedVar &V) const {
+    const auto &Ops = Func.Blocks[Block].Ops;
+    return std::any_of(Ops.begin(), Ops.end(),
+                       [&](const MedOp &Op) { return Op.Output == V; });
+  }
+};
+
+// movs r0, #5; movs r1, #6; cmp r2, #0; bxne lr
+// An ARM return names its address and not the result, and a block of its own
+// writes none. It hands back what the block before it left in each result
+// register, whichever that wrote last, but for one its own block writes first.
+TEST(MedDCE, AReturnHandsBackEachResultItsPredecessorLeft) {
+  for (bool Replaced : {false, true}) {
+    SCOPED_TRACE(Replaced);
+    const auto Word = [](uint64_t Offset, int Version) {
+      MedVar V = reg(static_cast<int>(Offset) + 1, Version, 4, Offset);
+      V.TheArch = Arch::ARM;
+      return V;
+    };
+    const auto Number = [](uint64_t Value) {
+      return MedVar::makeConst(Value, 4);
+    };
+    Body F(3);
+    F.link(0, 1);
+    F.link(0, 2);
+    MedVar Zero;
+    Zero.Kind = MedVar::Temp;
+    Zero.Id = 90;
+    Zero.SSAVer = 1;
+    Zero.Size = 1;
+    const MedVar Result = Word(armreg::R0, 1), High = Word(armreg::R1, 1);
+    F.add(0, NdOp::COPY, Result, {Number(5)});
+    F.add(0, NdOp::COPY, High, {Number(6)});
+    F.add(0, NdOp::INT_EQUAL, Zero, {Word(armreg::R2, 0), Number(0)});
+    F.add(0, NdOp::COND_BR, {}, {Number(0x1010), Zero});
+    if (Replaced)
+      F.add(1, NdOp::COPY, Word(armreg::R1, 2), {Number(7)});
+    F.add(1, NdOp::RETURN, {}, {Word(armreg::LR, 0)});
+    F.add(2, NdOp::COPY, Word(armreg::R0, 2), {Number(7)});
+    F.add(2, NdOp::COPY, Word(armreg::R1, 3), {Number(8)});
+    F.add(2, NdOp::RETURN, {}, {Word(armreg::LR, 0)});
+
+    LowToMedConverter().runRegisterDce(F.Func, Arch::ARM);
+    EXPECT_TRUE(F.defines(0, Result));
+    EXPECT_EQ(F.defines(0, High), !Replaced);
+  }
+}
+
+TEST(MedDCE, AValueStaysWhereAnotherWayOnReturnsIt) {
+  // movss xmm0, [rdi]; ucomiss xmm0, xmm1; jp 1f; je 2f; 1: movaps xmm0, xmm2;
+  // ret; 2: ret. The first return replaces what the load left in XMM0, and
+  // the second hands it back, unless the block between replaces it too.
+  for (bool Replaced : {false, true}) {
+    SCOPED_TRACE(Replaced);
+    Body F(4);
+    F.link(0, 1);
+    F.link(0, 2);
+    F.link(1, 2);
+    F.link(1, 3);
+    const auto Vector = [](uint64_t Offset, int Version) {
+      return reg(static_cast<int>(Offset) + 1, Version, 16, Offset);
+    };
+    const MedVar Loaded = Vector(x86reg::XMM0, 1),
+                 Return = reg(1, 0, 8, x86reg::RAX),
+                 Target = MedVar::makeConst(0x1010, 8);
+    MedVar Flag;
+    Flag.Kind = MedVar::Temp;
+    Flag.Id = 90;
+    Flag.SSAVer = 1;
+    Flag.Size = 1;
+    F.add(0, NdOp::LOAD, Loaded, {reg(2, 0, 8, x86reg::RDI)});
+    F.add(0, NdOp::FLOAT_ISNAN, Flag, {Vector(x86reg::XMM1, 0)});
+    F.add(0, NdOp::COND_BR, {}, {Target, Flag});
+    if (Replaced)
+      F.add(1, NdOp::COPY, Vector(x86reg::XMM0, 3), {Vector(x86reg::XMM3, 0)});
+    F.add(1, NdOp::COND_BR, {}, {Target, Flag});
+    F.add(2, NdOp::COPY, Vector(x86reg::XMM0, 2), {Vector(x86reg::XMM2, 0)});
+    F.add(2, NdOp::RETURN, {}, {Return});
+    F.add(3, NdOp::RETURN, {}, {Return});
+
+    LowToMedConverter().runRegisterDce(F.Func, Arch::X64);
+    EXPECT_EQ(F.defines(0, Loaded), !Replaced);
+  }
 }
 
 TEST(MedDCE, KeepsDedicatedIndirectResultSetupAcrossPredecessors) {

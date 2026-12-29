@@ -215,6 +215,38 @@ int run(int a) {
                  {0, 3, 0, -5, 11}, "void check(void)");
 }
 
+// The first return waits for a condition, behind a write of r1.  What it hands
+// back is the five in r0, which it does not name.
+TEST_F(ARM32_Predication, AReturnOnAConditionHandsBackWhatWasSetBefore) {
+  runsLikeSource(R"C(
+#ifdef __arm__
+__attribute__((naked, noinline)) int early(int a, int b, int c, int *d) {
+  __asm__("movs r0, #5\n\t"
+          "movs r1, #6\n\t"
+          "cmp r2, #0\n\t"
+          "it ne\n\t"
+          "bxne lr\n\t"
+          "str r1, [r3]\n\t"
+          "movs r0, #7\n\t"
+          "bx lr");
+}
+#else
+int early(int a, int b, int c, int *d) {
+  if (c)
+    return 5;
+  *d = 6;
+  return 7;
+}
+#endif
+int check(int a) {
+  int left = a;
+  int result = early(a + 1, a + 2, a, &left);
+  return result * 16 + left;
+}
+)C",
+                 "check", {"early", "check"}, {0, 1, -4, 9});
+}
+
 // Only the skipped store reads r1, which the move before it has set.
 TEST_F(ARM32_Predication, AByteStoredUnderItsOwnConditionTakesNoArgument) {
   runsLikeSource(R"C(

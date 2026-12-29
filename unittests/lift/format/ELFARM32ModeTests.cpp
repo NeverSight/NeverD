@@ -1313,10 +1313,18 @@ chain chain_local, __aeabi_ui2d
           << Body;
       if (Name == "chain_ok") {
         EXPECT_NE(Body.find("__aeabi_i2d(7)"), std::string::npos) << Body;
-        const std::string_view High = LLVM ? ".field_1" : ">> 32";
-        const auto First = Body.find(High);
-        ASSERT_NE(First, std::string::npos) << Body;
-        EXPECT_NE(Body.find(High, First + High.size()), std::string::npos)
+        // The conversion hands on both words. Of the sum only the high one is
+        // returned: a member of the pair, or a shift where nothing reads the
+        // low word.
+        const auto Reads = [&](std::string_view High) {
+          size_t Count = 0;
+          for (size_t At = Body.find(High); At != std::string::npos;
+               At = Body.find(High, At + High.size()))
+            ++Count;
+          return Count;
+        };
+        EXPECT_EQ(LLVM ? Reads(".field_1") + Reads(">> 0x20") : Reads(">> 32"),
+                  2u)
             << Body;
       }
     }

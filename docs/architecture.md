@@ -7113,6 +7113,13 @@ placeholder. An ARM32 filter whose result survives a call to a routine that
 leaves r0 alone still prints one: only x64 summarizes which registers a
 callee writes.
 
+Each register of a result counts on its own there. A conditional ARM return
+(`movs r0, #5; movs r1, #6; cmp r2, #0; it ne; bxne lr`) is a block without a
+write of its own, and no ARM return names r0. What its predecessors leave in
+each return register therefore stays live, unless every way on from there
+writes all of that register, or may change it in a call, before a return hands
+it back.
+
 A result is no wider than the bytes every return defines (`MedTypePass`'s
 `DefinedLowBytes`): `mov al, 1; ret` over a RAX no argument set returns one
 byte, as a compiler returning `bool` guarantees no more. A byte or word write
