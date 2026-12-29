@@ -17,6 +17,7 @@
 #include "neverd/ir/high/HighIR.h"
 
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace neverd::detail {
@@ -29,7 +30,10 @@ public:
   HighSemanticSimplifier();
   ~HighSemanticSimplifier();
 
-  void simplify(std::vector<HighStmt> &Stmts, unsigned MaxThreads);
+  /// \p RuntimeEntries are the addresses in \p Stmts that the exception
+  /// runtime enters: no definition ahead of one reaches the code there.
+  void simplify(std::vector<HighStmt> &Stmts, unsigned MaxThreads,
+                const std::set<va_t> &RuntimeEntries = {});
 
   /// Whether the conversion's locals still have their SSA names. The first
   /// DCE round merges them (renameVars) and later rounds see the merged

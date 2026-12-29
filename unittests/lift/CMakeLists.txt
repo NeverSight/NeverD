@@ -741,6 +741,7 @@ add_neverd_unittest(NeverDLiftTests
   eh/MachOExceptionPatchTests.cpp
   core/HighSymSimplifyTests.cpp
   core/HighFrameStoreForwardingTests.cpp
+  core/HighDispatcherEntryTests.cpp
   core/HighSwitchFollowTests.cpp
   core/MedNoReturnTests.cpp
   core/InternalNoReturnTests.cpp
@@ -2059,6 +2060,7 @@ add_neverd_unittest(NeverDHighControlFlowTests
   core/HighControlFlowSemanticsTests.cpp
   core/SourceRegionsTests.cpp
   core/HighFrameStoreForwardingTests.cpp
+  core/HighDispatcherEntryTests.cpp
   core/HighSwitchFollowTests.cpp
   core/HighIntegerSignednessTests.cpp
   core/HighNarrowLocalsTests.cpp
@@ -5237,11 +5239,12 @@ if(LLD_EXEC)
                               ${gcc_cold_x64_stripped})
 
   # A frameless function's isolated trap part, whose FDE begins with the
-  # entry rule, entry-like parts that stay functions, and a part only a
-  # switch's table enters; linked with their symbols and stripped.
+  # entry rule, entry-like parts that stay functions, a part only a switch's
+  # table enters, and one that begins with a landing pad; linked with their
+  # symbols and stripped.
   foreach(entry_like_fixture test_gcc_frameless_cold_x64
                              test_entry_like_parts_x64
-                             test_gcc_cold_case_x64)
+                             test_gcc_cold_case_x64 test_gcc_cold_pad_x64)
     set(entry_like_src
         "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/${entry_like_fixture}.s")
     set(entry_like_obj "${CMAKE_CURRENT_BINARY_DIR}/${entry_like_fixture}.o")

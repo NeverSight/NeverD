@@ -964,23 +964,25 @@ void HighCWriter::forgetProvedFlagsWrittenIn(
   // whole region; skip it until a constant flag actually exists.
   if (DeferredFlagConstants.empty() || DeferredUnknownFlags.empty())
     return;
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    if (DeferredFlagConstants.empty())
-      return;
-    // An edge into the region also bypasses the prefix before it.
-    // Even a read-only arm can leave with a different flag value.
-    if (isLabelAddress(S.Addr) ||
-        (S.Kind == StmtKind::While && isLabelAddress(S.LoopHeaderAddr))) {
-      DeferredFlagConstants.clear();
-      return;
-    }
-    if (stmtSuppressedAsDead(S) || S.Kind != StmtKind::Assign || !S.Dst ||
-        (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi))
-      return;
-    const auto Flag = DeferredUnknownFlags.find(varName(S.Dst->Var));
-    if (Flag != DeferredUnknownFlags.end())
-      DeferredFlagConstants.erase(Flag->second);
-  });
+  walkStmts(Stmts, [&](const HighStmt &S) { forgetProvedFlagsWrittenBy(S); });
+}
+
+void HighCWriter::forgetProvedFlagsWrittenBy(const HighStmt &S) {
+  if (DeferredFlagConstants.empty())
+    return;
+  // An edge into the region also bypasses the prefix before it.
+  // Even a read-only arm can leave with a different flag value.
+  if (isLabelAddress(S.Addr) ||
+      (S.Kind == StmtKind::While && isLabelAddress(S.LoopHeaderAddr))) {
+    DeferredFlagConstants.clear();
+    return;
+  }
+  if (stmtSuppressedAsDead(S) || S.Kind != StmtKind::Assign || !S.Dst ||
+      (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi))
+    return;
+  const auto Flag = DeferredUnknownFlags.find(varName(S.Dst->Var));
+  if (Flag != DeferredUnknownFlags.end())
+    DeferredFlagConstants.erase(Flag->second);
 }
 
 // The statement writer recurses once per level of nesting. This body's
@@ -3376,16 +3378,18 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       if (PhiCount > 0 && TargetOk && KeepsLabels) {
         emitIndent(Indent);
         OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
-        std::vector<HighStmt> Taken(S.ElseBody.begin(), S.ElseBody.end() - 1);
-        writeStmtsIsolated(Taken, Indent + 1);
+        writeStmtsIsolated(S.ElseBody, Indent + 1, /*FreshEntry=*/false,
+                           S.ElseBody.size() - 1);
         emitIndent(Indent);
         OS << "} else {\n";
-        std::vector<HighStmt> Phis;
+        const auto ProvedAtBranch = DeferredFlagConstants;
         for (size_t K = I + 1; K < PrefixEnd; ++K)
           if (!stmtHiddenFromC(Stmts[K]) && Stmts[K].Kind != StmtKind::Nop &&
               Stmts[K].Kind != StmtKind::Block)
-            Phis.push_back(Stmts[K]);
-        writeStmtsIsolated(Phis, Indent + 1);
+            writeStmts(Stmts, Indent + 1, K + 1, K);
+        DeferredFlagConstants = ProvedAtBranch;
+        for (size_t K = I + 1; K < PrefixEnd; ++K)
+          forgetProvedFlagsWrittenBy(Stmts[K]);
         emitIndent(Indent);
         OS << "}\n";
         I = PrefixEnd - 1;
@@ -3752,10 +3756,14 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         Call && Opts.TheArch == Arch::ARM && Opts.Format == BinaryFormat::ELF
             ? calledDefinition(*Call)
             : nullptr;
+    // An empty anchor at the end of a list prints nothing but its label: a
+    // jump, or the unwinder at a landing pad, enters there and runs on.
     AfterNoReturn =
         (Definition && Definition->DoesNotReturn) || isNoReturnCallStmt(S) ||
         stmtAlwaysExit(
-            [this](const HighStmt &Stmt) { return stmtHiddenFromC(Stmt); },
+            [this](const HighStmt &Stmt) {
+              return stmtHiddenFromC(Stmt) && !isLabelAddress(Stmt.Addr);
+            },
             [this](const HighStmt &Exit) { return isFallthroughTryExit(Exit); },
             S);
   }

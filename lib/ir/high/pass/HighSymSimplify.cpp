@@ -2112,12 +2112,14 @@ definitionInputs(const ExprPtr &Value, const AvailableDefinitions &Definitions,
 }
 
 void simplifyStatementRegions(std::vector<HighStmt> &Stmts, unsigned MaxThreads,
+                              const std::set<va_t> &RuntimeEntries,
                               SynthesisAttempts &Attempts) {
   std::set<LocalIdentity> Escaped;
   std::set<LocalIdentity> ExternallyMutable, ExplicitOutputs;
   std::map<LocalIdentity, std::pair<int64_t, uint16_t>> StackViews;
   bool FrameAddressTaken = false;
-  std::unordered_set<va_t> Entries;
+  std::unordered_set<va_t> Entries(RuntimeEntries.begin(),
+                                   RuntimeEntries.end());
   HighExprSet Seen;
   size_t StatementCount = 0;
   walkStmts(Stmts, [&](const HighStmt &S) {
@@ -2479,13 +2481,14 @@ struct detail::HighSemanticSimplifier::State {
 detail::HighSemanticSimplifier::HighSemanticSimplifier() = default;
 detail::HighSemanticSimplifier::~HighSemanticSimplifier() = default;
 
-void detail::HighSemanticSimplifier::simplify(std::vector<HighStmt> &Stmts,
-                                              unsigned MaxThreads) {
+void detail::HighSemanticSimplifier::simplify(
+    std::vector<HighStmt> &Stmts, unsigned MaxThreads,
+    const std::set<va_t> &RuntimeEntries) {
   if (!Work)
     Work = std::make_unique<State>();
   // Recompute every reaching definition and translate the current expressions.
   // Only a complete, identical symbolic query can reuse an unsuccessful search.
-  simplifyStatementRegions(Stmts, MaxThreads, Work->Attempts);
+  simplifyStatementRegions(Stmts, MaxThreads, RuntimeEntries, Work->Attempts);
 }
 
 void simplifyExprSemantics(std::vector<HighStmt> &Stmts) {

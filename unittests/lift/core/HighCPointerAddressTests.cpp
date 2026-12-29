@@ -47103,6 +47103,90 @@ int main(void) { return stale_home() != 10; }
 )");
 }
 
+TEST(LLVMCPointerAddresses, ASlotReadPrintedAtALaterUseKeepsItsValue) {
+  // `y = (x ^ 13) >> 3; x = b; next(y); return y;`: the wide `y` a join takes
+  // has a statement of its own, but its low half prints the operand again,
+  // behind the store.  So does a test of `x` with two uses.  Each is read
+  // from the slot before that changes.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  const char *IR = R"(
+declare i32 @next(i32)
+define i64 @shifts(i32 %a, i32 %b) {
+entry:
+  %frame = alloca [64 x i8], align 16
+  %frame_end = getelementptr inbounds i8, ptr %frame, i64 40
+  %rsp_init = ptrtoint ptr %frame_end to i64
+  %at = sub i64 %rsp_init, 16
+  %home = inttoptr i64 %at to ptr
+  store i32 %a, ptr %home, align 4
+  %first = call i32 @next(i32 %b)
+  %x = load i32, ptr %home, align 4
+  %y = xor i32 %x, 13
+  %shifted = ashr i32 %y, 3
+  %wide = zext i32 %shifted to i64
+  store i32 %b, ptr %home, align 4
+  %low = trunc i64 %wide to i32
+  %then = call i32 @next(i32 %low)
+  %more = icmp eq i32 %then, 5
+  br i1 %more, label %again, label %out
+again:
+  %other = load i32, ptr %home, align 4
+  %otherwide = zext i32 %other to i64
+  br label %out
+out:
+  %result = phi i64 [ %wide, %entry ], [ %otherwide, %again ]
+  %thenwide = zext i32 %then to i64
+  %scaled = mul i64 %result, 1000
+  %sum = add i64 %scaled, %thenwide
+  ret i64 %sum
+}
+define i64 @tests(i32 %a, i32 %b) {
+entry:
+  %frame = alloca [64 x i8], align 16
+  %frame_end = getelementptr inbounds i8, ptr %frame, i64 40
+  %rsp_init = ptrtoint ptr %frame_end to i64
+  %at = sub i64 %rsp_init, 16
+  %home = inttoptr i64 %at to ptr
+  store i32 %a, ptr %home, align 4
+  %first = call i32 @next(i32 %b)
+  %x = load i32, ptr %home, align 4
+  %small = icmp ult i32 %x, 10
+  store i32 %b, ptr %home, align 4
+  %chosen = select i1 %small, i32 7, i32 9
+  %then = call i32 @next(i32 %chosen)
+  br i1 %small, label %low, label %high
+low:
+  %other = load i32, ptr %home, align 4
+  %plus = add i32 %other, %then
+  br label %high
+high:
+  %result = phi i32 [ %then, %entry ], [ %plus, %low ]
+  %wide = zext i32 %result to i64
+  ret i64 %wide
+}
+)";
+  auto Module = llvm::parseIR(
+      llvm::MemoryBuffer::getMemBuffer(IR)->getMemBufferRef(), Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  OS.flush();
+  compileAndRunCallOrdering("#include <stdint.h>\n"
+                            "uint32_t next(uint32_t v) { return v; }\n" +
+                            Source + R"(
+int main(void) {
+  if (shifts(100, 4) != 13013 || shifts(37, 1000) != 1000005)
+    return 1;
+  return tests(3, 50) != 57 || tests(50, 3) != 9 ? 2 : 0;
+}
+)");
+}
+
 TEST(LLVMCPointerAddresses, ADebugArrayKeepsItsExtentAcrossAPrototype) {
   // `POINT pts[4]; pts[0].x = 1; pts[3].y = 2; fill(pts); return pts[3].y;`
   // with `fill(POINT *)`: the prototype's pointee is one element, the debug
@@ -50026,6 +50110,57 @@ TEST(HighCPointerAddresses, NarrowStoreToAWiderSlotChangesOnlyItsBytes) {
           std::string::npos;
   EXPECT_TRUE(Interior || FrameBytes) << HighC;
   expectCompilesForMsvc(HighC);
+}
+
+TEST(HighCPointerAddresses, ATestReadsTheBytesOfASlotItsInstructionReads) {
+  // `long long x = c ? ~a : a; *out = x;`, then a test of `(int)x`: `x` is
+  // one 64-bit local, of which the instruction reads the low half.  All of
+  // `c` decides, not its low byte.
+  constexpr va_t Entry = 0x140001000;
+  const std::vector<uint8_t> Setup = {
+      0x48, 0x83, 0xec, 0x18,       // sub rsp, 18h
+      0x48, 0x89, 0x4c, 0x24, 0x08, // mov [rsp+8], rcx
+      0x45, 0x85, 0xc0,             // test r8d, r8d
+      0x74, 0x08,                   // je join
+      0x48, 0xf7, 0xd1,             // not rcx
+      0x48, 0x89, 0x4c, 0x24, 0x08, // mov [rsp+8], rcx
+      0x48, 0x8b, 0x44, 0x24, 0x08, // join: mov rax, [rsp+8]
+      0x49, 0x89, 0x01};            // mov [r9], rax
+  const std::vector<uint8_t> Return = {0x48, 0x83, 0xc4, 0x18, 0xc3};
+  const std::pair<std::vector<uint8_t>, const char *> Tests[] = {
+      // return (int)x == b >> 1;
+      {{0xd1, 0xfa,             // sar edx, 1
+        0x31, 0xc0,             // xor eax, eax
+        0x39, 0x54, 0x24, 0x08, // cmp [rsp+8], edx
+        0x0f, 0x94, 0xc0},      // sete al
+       R"(
+  if (!CALL(0x500000003, 6, 0) || x != 0x500000003 || CALL(3, 8, 0))
+    return 1;
+  return !CALL(~0x500000003, 6, 256) || x != 0x500000003 ? 2 : 0;
+)"},
+      // return (b | (int)x) > 0;
+      {{0x0b, 0x54, 0x24, 0x08, // or edx, [rsp+8]
+        0x31, 0xc0,             // xor eax, eax
+        0x85, 0xd2,             // test edx, edx
+        0x0f, 0x9f, 0xc0},      // setg al
+       R"(
+  if (CALL(0x500000000, 0, 0) || CALL(0xffffffff, 0, 0) || !CALL(1, 0, 0))
+    return 1;
+  return !CALL(~0x500000001, 0, 256) || x != 0x500000001 ? 2 : 0;
+)"}};
+  for (const auto &[Test, Calls] : Tests) {
+    std::vector<uint8_t> Code = Setup;
+    Code.insert(Code.end(), Test.begin(), Test.end());
+    Code.insert(Code.end(), Return.begin(), Return.end());
+    const std::string HighC =
+        highcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
+    ASSERT_NE(HighC.find("int64_t var_m10;"), std::string::npos) << HighC;
+    compileAndRunCallOrdering("#include <stdint.h>\n" + HighC + R"(
+#define CALL(a, b, c) ((int)sub_140001000(a, b, c, &x))
+int main(void) {
+  int64_t x = 0;
+)" + Calls + "}\n");
+  }
 }
 
 TEST(HighCPointerAddresses, PartlyOverlappingSlotsShareOneStorage) {

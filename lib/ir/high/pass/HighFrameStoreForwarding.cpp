@@ -13,6 +13,7 @@
 
 #include "HighDCEDetail.h"
 #include "HighFrameAddress.h"
+#include "HighRuntimeEntries.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -1458,7 +1459,8 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
   // synthetic entry SP, either directly or through an alias learned here.
   if (UnsupportedFrame || !Remaining || !HasEntryStack)
     return false;
-  const auto Entries = gotoTargets(Func.Body);
+  std::set<va_t> Entries = gotoTargets(Func.Body);
+  Entries.merge(runtimeEntries(Func));
   const auto LearnAlias = [&](const HighStmt &S, FrameAliases &Aliases) {
     if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val ||
         S.Dst->Kind != ExprKind::Var || !replayableIntegerNode(*S.Dst) ||

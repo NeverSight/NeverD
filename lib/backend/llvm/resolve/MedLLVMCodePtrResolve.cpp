@@ -4549,6 +4549,43 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
           !SlotRoles.SawRuntimeCallable &&
           IsWritableNullField(*SlotRoles.Slots.begin()))
         return getVar(V, Builder);
+      // An index that nothing here bounds selects any word of the storage
+      // with its table's residue, the neighbours of the table included.  Where
+      // the loader alone sets that storage and names the image's objects only
+      // by relocations, each rebuilt word is what the original's was: the
+      // rebuilt identity of what a relocation named, or a number that is the
+      // address of nothing in the image.  A jump table's words are rebuilt
+      // empty (their switch reads none of them), so they show no function.
+      const auto IsFixedByTheLoader = [&]() {
+        if (!SlotRoles.Complete || SlotRoles.SawConflict ||
+            SlotRoles.ValueAdjustment != 0 || !SlotRoles.Load ||
+            SlotRoles.Load->Output.Size != Width ||
+            !imageNamesObjectsOnlyByProvenance())
+          return false;
+        const auto IsRebuilt = [&](uint64_t Slot) {
+          return Img->CodePtrRelocSlots.count(Slot) ||
+                 Img->DataPtrRelocSlots.count(Slot) ||
+                 EffectiveImportStorageSlots.count(Slot) ||
+                 ExternalFunctionPointerSlots.count(Slot) ||
+                 Img->hasRuntimeCallablePointerSlotAt(Slot) ||
+                 !hasRelocationProvenanceIn(
+                     *Img, Slot - std::min<uint64_t>(Slot, Width - 1),
+                     Slot + Width);
+        };
+        return llvm::all_of(SlotRoles.Slots,
+                            [&](uint64_t Slot) {
+                              return Img->readOnlyAfterRelocations(Slot,
+                                                                   Width) &&
+                                     IsRebuilt(Slot);
+                            }) &&
+               llvm::any_of(SlotRoles.Slots, [&](uint64_t Slot) {
+                 return Img->CodePtrRelocSlots.count(Slot) &&
+                        !currentJumpTableSuppressesRelocationSlot(Slot);
+               });
+      };
+      if (IsFixedByTheLoader())
+        if (llvm::Value *Target = getVar(V, Builder))
+          return Target;
 
       // arm64 nVHE's __hyp_pa(fn) adds a live scalar displacement to a
       // function address. The displacement shares a segment with relocated

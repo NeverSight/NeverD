@@ -21,6 +21,7 @@
 #include "../../../loader/Swift/SwiftErrorSourceProjection.h"
 #include "../../med/MedMemoryGuard.h"
 #include "../pass/HighDCEDetail.h"
+#include "../pass/HighRuntimeEntries.h"
 #include "../pass/HighSemanticSimplifier.h"
 #include "../structure/HighSourceRegions.h"
 #include "../structure/X86/WindowsStartupExit.h"
@@ -1780,6 +1781,13 @@ std::set<va_t> MedToHighConverter::dispatcherEntries() const {
   return Entries;
 }
 
+std::set<va_t>
+MedToHighConverter::enteredAddresses(const HighFunc &Func) const {
+  std::set<va_t> Entered = dispatcherEntries();
+  Entered.merge(gotoTargets(Func.Body));
+  return Entered;
+}
+
 void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
   if (!CurMed)
     return;
@@ -2004,10 +2012,10 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
   // is not its only way in.  Moving the pad's code to that jump would leave
   // its address with no code.
   const std::set<va_t> DispatcherEntries = dispatcherEntries();
-  bool Dirty = hoistTryExitJumps(Func.Body);
+  bool Dirty = hoistTryExitJumps(Func.Body, DispatcherEntries);
   // Cases that only jump to the same tail become one case first; copying
   // the tail into each of them would multiply it.
-  Dirty |= groupSwitchCases(Func.Body);
+  Dirty |= groupSwitchCases(Func.Body, DispatcherEntries);
   Dirty |= duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
                                      DispatcherEntries);
   // Region splices nest whole multi-block regions, so they run only after
@@ -2030,8 +2038,8 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
       else if (Phase == 5) {
         // A switch first takes the exit most of its jumps go to as what
         // follows it, so those jumps become its breaks.
-        Rewritten = busiestExitFollowsTheSwitch(Func.Body);
-        Rewritten |= breakToTheLoopFollow(Func.Body);
+        Rewritten = busiestExitFollowsTheSwitch(Func.Body, DispatcherEntries);
+        Rewritten |= breakToTheLoopFollow(Func.Body, DispatcherEntries);
       } else
         Rewritten = duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
                                               DispatcherEntries) |
@@ -2047,19 +2055,27 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
                      kMedToHighMedToHighConverterReduceLateGotosRoundLimit;
          ++Round) {
       const bool Grouped =
-          groupSwitchCases(Func.Body) | dropJumpsToTheNextStatement(Func.Body) |
-          hoistTryExitJumps(Func.Body) |
-          (Phase != 0 && rotateLoopsToTheirEntry(Func.Body)) |
-          (Phase != 0 && hoistLoopExitTests(Func.Body)) |
-          (Phase != 0 && moveLoopTailsToTheirBreak(Func.Body)) |
-          (Phase != 0 && moveSwitchTailsToTheirExit(Func.Body)) |
-          (Phase != 0 && absorbSwitchRangeGuards(Func.Body)) |
-          (Phase != 0 && unwrapLoopsThatNeverRepeat(Func.Body)) |
-          (Phase != 0 && LateJoinSink && sinkJoinDefaultsLate(Func)) |
+          groupSwitchCases(Func.Body, DispatcherEntries) |
+          dropJumpsToTheNextStatement(Func.Body, DispatcherEntries) |
+          hoistTryExitJumps(Func.Body, DispatcherEntries) |
+          (Phase != 0 &&
+           rotateLoopsToTheirEntry(Func.Body, DispatcherEntries)) |
+          (Phase != 0 && hoistLoopExitTests(Func.Body, DispatcherEntries)) |
+          (Phase != 0 &&
+           moveLoopTailsToTheirBreak(Func.Body, DispatcherEntries)) |
+          (Phase != 0 &&
+           moveSwitchTailsToTheirExit(Func.Body, DispatcherEntries)) |
+          (Phase != 0 &&
+           absorbSwitchRangeGuards(Func.Body, DispatcherEntries)) |
+          (Phase != 0 &&
+           unwrapLoopsThatNeverRepeat(Func.Body, DispatcherEntries)) |
+          (Phase != 0 && LateJoinSink &&
+           sinkJoinDefaultsLate(Func, DispatcherEntries)) |
           (Phase != 0 && hoistLoopEntryLabels(Func.Body)) |
           (Phase != 0 && flattenBlocks(Func.Body, DispatcherEntries)) |
-          (Phase != 0 && loopifyTrailingArmBodies(Func.Body)) |
-          (Phase != 0 && hoistSharedArmTails(Func.Body));
+          (Phase != 0 &&
+           loopifyTrailingArmBodies(Func.Body, DispatcherEntries)) |
+          (Phase != 0 && hoistSharedArmTails(Func.Body, DispatcherEntries));
       if (!reduceSingleUseGotos(Func.Body, /*SpliceRegions=*/Phase != 0,
                                 DispatcherEntries) &&
           !Grouped)
@@ -2619,7 +2635,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     Trace.high(Func, "structured");
     inferTypes(Func);
     eraseKeepingBranchEntries(
-        Func.Body, gotoTargets(Func.Body), [](const HighStmt &S) {
+        Func.Body, enteredAddresses(Func), [](const HighStmt &S) {
           return S.Kind == StmtKind::Assign && S.Dst && S.Val &&
                  S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var &&
                  S.Dst->Var == S.Val->Var;
@@ -2634,7 +2650,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     simplifyAllExprs(Func.Body);
     eliminateUnusedValues(Func);
     if (SymbolicSimplification) {
-      Semantics.simplify(Func.Body, SemanticThreadLimit);
+      Semantics.simplify(Func.Body, SemanticThreadLimit, runtimeEntries(Func));
       zeroUndemandedUnknownBytes(Func, TargetArch);
       simplifyAllExprs(Func.Body);
       eliminateUnusedValues(Func);
@@ -2672,7 +2688,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   auto TPost = std::chrono::steady_clock::now();
 
   eraseKeepingBranchEntries(
-      Func.Body, gotoTargets(Func.Body), [](const HighStmt &S) {
+      Func.Body, enteredAddresses(Func), [](const HighStmt &S) {
         return S.Kind == StmtKind::Assign && S.Dst && S.Val &&
                S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var &&
                S.Dst->Var == S.Val->Var;
@@ -2692,7 +2708,9 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   auto TEh = std::chrono::steady_clock::now();
   RunDCE();
   auto TDead = std::chrono::steady_clock::now();
-  invertSkipGotos(Func);
+  // The exception dispatcher enters some addresses without a jump.
+  const std::set<va_t> DispatcherEntries = dispatcherEntries();
+  invertSkipGotos(Func, DispatcherEntries);
   Trace.high(Func, "after-dce");
   auto TInvert = std::chrono::steady_clock::now();
   foldStructuredContinuations(Func, &Med);
@@ -2701,18 +2719,17 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   reduceLateGotos(Func, RunDCE);
   // The last skip-goto inversion runs here rather than in the C emitter, so
   // that the flow check below sees the body that is printed.
-  invertSkipGotos(Func);
-  elseArmsForFallthroughJumps(Func);
-  loopsForArmsJumpingBack(Func.Body);
-  loopsForNestedJumpsBack(Func.Body);
-  loopJumpsAsBreakAndContinue(Func.Body);
+  invertSkipGotos(Func, DispatcherEntries);
+  elseArmsForFallthroughJumps(Func, DispatcherEntries);
+  loopsForArmsJumpingBack(Func.Body, DispatcherEntries);
+  loopsForNestedJumpsBack(Func.Body, DispatcherEntries);
+  loopJumpsAsBreakAndContinue(Func.Body, DispatcherEntries);
   // Jumps to a return tail that structuring left become copies of it when
   // the tail prints short; earlier, such a jump may still become a break.
-  const auto Dispatchers = dispatcherEntries();
-  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, Dispatchers);
-  foldTempsInReturnTails(Func.Body, Dispatchers);
+  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, DispatcherEntries);
+  foldTempsInReturnTails(Func.Body, DispatcherEntries);
   foldDuplicateTerminalContinuations(Func, CurMed);
-  mergeJumpsIntoNextIfArms(Func);
+  mergeJumpsIntoNextIfArms(Func, DispatcherEntries);
   // Names merge last: every earlier pass may still move statements as if
   // each local had the definitions it had in SSA.
   coalesceHighPhiCopies(Func);
@@ -2736,7 +2753,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     restoreWindowsStartupExit(Func, Startup);
   // Structure the remaining explicit edges only after copy coalescing and
   // naming. The final flow oracle must see precisely the new control scopes.
-  if (!Startup.Exit && Dispatchers.empty()) {
+  if (!Startup.Exit && DispatcherEntries.empty()) {
     // A late return or endless retry can cut the last falling edge.
     // Reuse the entry-aware cleanup: a jump into the following statements
     // still keeps its destination, including nested labels.
@@ -2759,7 +2776,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
              Func.ExceptionMetadata->Itanium->ParseStatus ==
                  ExceptionParseStatus::Complete) {
     shareLandingPadCopies(Func);
-    recoverHighSourceRegions(Func, MovingBranchObserver, Dispatchers);
+    recoverHighSourceRegions(Func, MovingBranchObserver, DispatcherEntries);
   }
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();

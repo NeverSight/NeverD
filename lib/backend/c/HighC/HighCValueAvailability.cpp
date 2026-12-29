@@ -150,14 +150,28 @@ bool HighCWriter::isDeferredScalarSelect(const HighExpr &Value) {
 }
 
 const HighExpr *HighCWriter::deferredScalarSource(const HighExpr &Value) const {
-  const HighExpr *E = peelIntegerViewOps(&Value);
-  // XOR with a literal is total and reversible. An unused updated payload can
-  // travel through a loop without observing the incoming register.
-  if (E && E->Kind == ExprKind::BinOp && E->Op == NdOp::INT_XOR &&
-      E->Operands.size() == 2 && E->Operands[0] && E->Operands[1]) {
-    for (unsigned I : {0u, 1u})
-      if (E->Operands[I]->Kind == ExprKind::Const)
-        return peelIntegerViewOps(E->Operands[1 - I].get());
+  const auto Unmasked = [this](const HighExpr *E) {
+    E = peelIntegerViewOps(E);
+    // XOR with a literal is total and reversible. An unused updated payload
+    // can travel through a loop without observing the incoming register.
+    if (E && E->Kind == ExprKind::BinOp && E->Op == NdOp::INT_XOR &&
+        E->Operands.size() == 2 && E->Operands[0] && E->Operands[1])
+      for (unsigned I : {0u, 1u})
+        if (E->Operands[I]->Kind == ExprKind::Const)
+          return peelIntegerViewOps(E->Operands[1 - I].get());
+    return E;
+  };
+  const HighExpr *E = Unmasked(&Value);
+  // A variable whose value prints where it is read is absent from the text:
+  // the copy reads what that value reads.
+  for (unsigned Depth = 0;
+       E && Depth < limits::kMaxIntegerViewUnwrapDepth &&
+       (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi);
+       ++Depth) {
+    const auto Forward = ValueForward.find(copyForwardName(varName(E->Var)));
+    if (Forward == ValueForward.end() || !Forward->second)
+      break;
+    E = Unmasked(Forward->second);
   }
   return E;
 }

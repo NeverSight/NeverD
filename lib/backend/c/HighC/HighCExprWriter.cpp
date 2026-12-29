@@ -9930,7 +9930,9 @@ unsigned HighCWriter::lowBytesRead(const HighExpr *E) const {
 }
 
 bool HighCWriter::printsWiderThanItsValue(const HighExpr &E) const {
-  if (E.Kind != ExprKind::Var && E.Kind != ExprKind::Phi)
+  // A test is 0 or 1, and where only its truth counts its text can be what it
+  // tests, all of which it reads: `x` for `x != 0`.
+  if (printsTruthValue(E))
     return false;
   const auto Printed = printedIntegerType(E);
   return Printed && E.Type && E.Type->Kind == NdTypeKind::Int && E.Type->Size &&

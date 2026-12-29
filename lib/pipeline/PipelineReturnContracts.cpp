@@ -36,6 +36,9 @@
 /// constants (such as `xor %eax, %eax` to store a zero). The function also
 /// returns none when a path hands back nothing defined and none a deliberate
 /// value.
+/// An instruction that computes the return register for a return alone
+/// (computesResultForReturn) outweighs what a call left on another path, though
+/// not a path that wrote the register nowhere.
 ///
 /// A caller reads a result where something it does depends on a byte of it
 /// (MedByteDemand): not the views of the return register the lift keeps in
@@ -277,6 +280,9 @@ struct FunctionFacts {
   };
   std::vector<ReturnSite> Returns;
   bool SelectsReturnValue = false;
+  /// Whether an instruction computes the return register for a return alone
+  /// (computesResultForReturn), asked only where it decides the answer.
+  bool ComputesReturnValue = false;
   bool HasScalarShift = false;
   /// Whether the return register is written, rather than simply handed
   /// back from an incoming parameter.
@@ -1832,6 +1838,17 @@ private:
   std::vector<State> States;
   std::map<va_t, size_t> IndexOf;
   std::map<va_t, const LowFunc *> LowBodies;
+
+  /// The one body lifted at \p Entry, or null.
+  const LowFunc *lowBody(va_t Entry) {
+    if (LowBodies.empty())
+      for (const LowFunc &Low : Result.LowFuncs)
+        if (auto [It, Inserted] = LowBodies.try_emplace(Low.Entry, &Low);
+            !Inserted)
+          It->second = nullptr;
+    const auto Body = LowBodies.find(Entry);
+    return Body == LowBodies.end() ? nullptr : Body->second;
+  }
   /// What each declared function's declaration says: true for none.
   std::map<va_t, bool> Declared;
   std::map<va_t, std::string> Names;
@@ -2015,17 +2032,11 @@ private:
     if (llvm::none_of(Phi.Args,
                       [&](const auto &A) { return Incoming(A.second); }))
       return false;
-    if (LowBodies.empty())
-      for (const LowFunc &Low : Result.LowFuncs)
-        if (auto [It, Inserted] = LowBodies.try_emplace(Low.Entry, &Low);
-            !Inserted)
-          It->second = nullptr;
-    const auto Body = LowBodies.find(Func.Entry);
-    if (Body == LowBodies.end() || !Body->second ||
-        !Body->second->hasCompleteLiftCoverage())
+    const LowFunc *Body = lowBody(Func.Entry);
+    if (!Body || !Body->hasCompleteLiftCoverage())
       return false;
     std::map<int, const LowBlock *> Blocks;
-    for (const LowBlock &B : Body->second->Blocks)
+    for (const LowBlock &B : Body->Blocks)
       if (!Blocks.emplace(B.Id, &B).second)
         return false;
     auto Keeps = [&](const LowBlock &B) {
@@ -2043,7 +2054,7 @@ private:
     // MedIR can fold a jump-only predecessor and renumber the blocks.
     // Match by instruction address, requiring a unique low edge for
     // each incoming arm.
-    const auto &Low = *Body->second;
+    const auto &Low = *Body;
     const auto Join = llvm::find_if(Low.Blocks, [&](const LowBlock &B) {
       return B.StartAddr == Exit.Block->StartAddr;
     });
@@ -2153,6 +2164,17 @@ private:
                    P.Kind == ReturnedValue::CalleeResult;
           }))
         F.SelectsReturnValue = selectsLiteralReturns(F, TRI);
+      if (llvm::any_of(F.Paths,
+                       [](const ReturnPath &P) {
+                         return P.Kind == ReturnedValue::Undefined ||
+                                P.Kind == ReturnedValue::Nothing ||
+                                P.Kind == ReturnedValue::CalleeResult;
+                       }) &&
+          llvm::any_of(F.Paths, [](const ReturnPath &P) {
+            return P.Kind == ReturnedValue::Other;
+          }))
+        if (const LowFunc *Low = lowBody(S.Func->Entry))
+          F.ComputesReturnValue = computesResultForReturn(*Low, TRI);
       // No ordinary RETURN is not a proof of no return: an external catch
       // funclet can resume its parent and supply a value after attachment.
       // Use the shared proof, which includes exceptional edges and missing
@@ -2981,7 +3003,7 @@ private:
     if (Paths.empty())
       return {S.Facts.NeverReturns, false};
     size_t Undefined = 0, Deliberate = 0, UnlessRead = 0;
-    bool Shown = false;
+    bool Shown = false, Unwritten = false;
     for (const ReturnPath &Path : Paths)
       switch (Path.Kind) {
       case ReturnedValue::CalleeResult:
@@ -2991,6 +3013,8 @@ private:
         }
         break;
       case ReturnedValue::Unwritten:
+        Unwritten = true;
+        [[fallthrough]];
       case ReturnedValue::Nothing:
         Shown = true;
         ++Undefined;
@@ -3025,6 +3049,12 @@ private:
     if (Undefined == Paths.size())
       return {true, Shown};
     if (Read || S.Facts.SelectsReturnValue)
+      return {};
+    // What a compiler computes for a return alone outweighs a path that hands
+    // back what a call left: a way its tests rule out (`x >= 0x5a`, then
+    // `x > 0x59`) has nothing to set the result to.  A path from the entry
+    // that wrote the register nowhere still shows there is none.
+    if (S.Facts.ComputesReturnValue && !Unwritten)
       return {};
     // A constant left beside a path that shows the function means no value
     // is what the code happened to hold there (`xor %eax, %eax` to store a

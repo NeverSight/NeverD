@@ -64,6 +64,43 @@ thread_local std::set<std::tuple<int, int, int>> *IfElseReadOutside = nullptr;
 /// Goto targets of the whole function being structured; nested statement
 /// lists can be entered by jumps from outside them.
 thread_local const std::set<va_t> *IfElseFunctionTargets = nullptr;
+/// Addresses of that function that the exception dispatcher enters without a
+/// jump, such as landing pads that stand outside any `try` statement.
+thread_local const std::set<va_t> *IfElseDispatcherEntries = nullptr;
+
+/// Names the dispatcher's entries while one function is rewritten.  Where the
+/// tree already holds a handler as the body of its clause, the clause enters
+/// it: to the code around the `try`, nothing arrives from outside.
+class DispatcherEntryScope {
+  std::set<va_t> Entries;
+  const std::set<va_t> *Saved;
+
+public:
+  DispatcherEntryScope(const std::vector<HighStmt> &Body,
+                       const std::set<va_t> &DispatcherEntries)
+      : Entries(DispatcherEntries), Saved(IfElseDispatcherEntries) {
+    if (!Entries.empty())
+      walkStmts(Body, [&](const HighStmt &S) {
+        for (size_t C = 0;
+             C < S.EHClauses.size() && C < S.EHClauseBodies.size(); ++C)
+          if (!S.EHClauseBodies[C].empty())
+            Entries.erase(S.EHClauses[C].HandlerVA);
+      });
+    IfElseDispatcherEntries = &Entries;
+  }
+  ~DispatcherEntryScope() { IfElseDispatcherEntries = Saved; }
+  DispatcherEntryScope(const DispatcherEntryScope &) = delete;
+  DispatcherEntryScope &operator=(const DispatcherEntryScope &) = delete;
+};
+
+/// The addresses that a jump in \p Body or the exception dispatcher enters.
+std::set<va_t> enteredAddresses(const std::vector<HighStmt> &Body) {
+  std::set<va_t> Entered = gotoTargets(Body);
+  if (IfElseDispatcherEntries)
+    Entered.insert(IfElseDispatcherEntries->begin(),
+                   IfElseDispatcherEntries->end());
+  return Entered;
+}
 
 // These facts cover the entire function, including entries from a different
 // statement list. Rewrites only remove addresses and references, so retaining
@@ -709,7 +746,10 @@ static void trapArmsAsGuardClausesNested(std::vector<HighStmt> &Body,
               std::make_move_iterator(Work.end()));
 }
 
-void invertSkipGotos(HighFunc &Func) {
+void invertSkipGotos(HighFunc &Func) { invertSkipGotos(Func, {}); }
+
+void invertSkipGotos(HighFunc &Func, const std::set<va_t> &DispatcherEntries) {
+  const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
   const std::set<va_t> Starts = statementStarts(Func.Body);
   const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
   const std::set<va_t> *SavedStarts = IfElseFunctionStarts;
@@ -726,7 +766,7 @@ void invertSkipGotos(HighFunc &Func) {
   // Exception wrap builds try bodies after structureIfElse. Drop sibling
   // skip-gotos first; invert would nest the second skip into the first.
   VariableReaders Readers(Func.Body);
-  dropDuplicateSkipGotosNested(Func.Body, gotoTargets(Func.Body), Readers);
+  dropDuplicateSkipGotosNested(Func.Body, enteredAddresses(Func.Body), Readers);
   foldJoinValueGotoChainNested(Func.Body);
   invertExternalSkipGotoNested(Func.Body);
   foldSameTargetSkipGotoNested(Func.Body);
@@ -749,8 +789,8 @@ void invertSkipGotos(HighFunc &Func) {
         Parent->Pointee->Kind == NdTypeKind::Struct)
       rewriteGuardedCallThis(Func.Body);
   }
-  hoistIdenticalIfElseSuffixesNested(Func.Body, gotoTargets(Func.Body));
-  trapArmsAsGuardClausesNested(Func.Body, gotoTargets(Func.Body));
+  hoistIdenticalIfElseSuffixesNested(Func.Body, enteredAddresses(Func.Body));
+  trapArmsAsGuardClausesNested(Func.Body, enteredAddresses(Func.Body));
 }
 
 // Keep a no-op hook so session-destroy crashes can be A/B tested without
@@ -1043,7 +1083,8 @@ static void trimMergeGoto(std::vector<HighStmt> &Body, va_t MergeTarget) {
   const bool Entered =
       Jump.Addr && Jump.Addr != InvalidVA &&
       (Body.size() == 1 || Body[Body.size() - 2].Addr != Jump.Addr) &&
-      IfElseFunctionBody && gotoTargets(*IfElseFunctionBody).count(Jump.Addr);
+      IfElseFunctionBody &&
+      enteredAddresses(*IfElseFunctionBody).count(Jump.Addr);
   if (!Entered) {
     Body.pop_back();
     return;
@@ -1405,15 +1446,15 @@ static bool listHasExternalExit(const std::vector<HighStmt> &Body) {
   return false;
 }
 
-/// Whether a jump of the function being structured, or of \p Local, enters
-/// the statement at \p Addr.
+/// Whether a jump of the function being structured, or of \p Local, or the
+/// exception dispatcher enters the statement at \p Addr.
 static bool isFunctionJumpTarget(va_t Addr,
                                  const std::vector<HighStmt> &Local) {
   if (!Addr || Addr == InvalidVA)
     return false;
   if (IfElseFunctionTargets && IfElseFunctionTargets->count(Addr))
     return true;
-  return gotoTargets(Local).count(Addr) != 0;
+  return enteredAddresses(Local).count(Addr) != 0;
 }
 
 static bool isValueAssign(const HighStmt &S, MedVar &Dest, ExprPtr &Val) {
@@ -2286,7 +2327,8 @@ static bool condHoldsThrough(const ExprPtr &Cond,
   return !Live.empty();
 }
 
-/// How many gotos of the function jump to each address.
+/// How many gotos of the function jump to each address; the exception
+/// dispatcher counts as one more.
 using GotoUses = std::map<va_t, unsigned>;
 
 static GotoUses countGotoUses(const std::vector<HighStmt> &Body) {
@@ -2295,6 +2337,9 @@ static GotoUses countGotoUses(const std::vector<HighStmt> &Body) {
     if (S.Kind == StmtKind::Goto)
       ++Uses[S.GotoTarget];
   });
+  if (IfElseDispatcherEntries)
+    for (va_t Entry : *IfElseDispatcherEntries)
+      ++Uses[Entry];
   return Uses;
 }
 
@@ -4378,7 +4423,7 @@ static bool foldJoinValueGotoChain(std::vector<HighStmt> &Body) {
       bool LostTarget = false;
       if (!Lost.empty()) {
         const std::set<va_t> Targets =
-            gotoTargets(IfElseFunctionBody ? *IfElseFunctionBody : Body);
+            enteredAddresses(IfElseFunctionBody ? *IfElseFunctionBody : Body);
         for (va_t Address : Lost)
           LostTarget = LostTarget || Targets.count(Address);
       }
@@ -4563,11 +4608,13 @@ static bool sinkJoinDefaultAssign(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool sinkJoinDefaultsLate(HighFunc &Func) {
+bool sinkJoinDefaultsLate(HighFunc &Func,
+                          const std::set<va_t> &DispatcherEntries) {
   // Late rewrites leave new `if (..) { v = x; goto J; } v = d; J:` shapes
   // after structureIfElse has run; give the same sink another look.  A
   // nested list is entered by jumps from outside it as well.
-  const std::set<va_t> Targets = gotoTargets(Func.Body);
+  const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
+  const std::set<va_t> Targets = enteredAddresses(Func.Body);
   const std::set<va_t> Starts = statementStarts(Func.Body);
   const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
   const std::set<va_t> *SavedTargets = IfElseFunctionTargets;
@@ -5037,7 +5084,7 @@ static bool moveRestToElseAtFallthrough(std::vector<HighStmt> &Body,
   const bool Entered = (Stmt.Body.size() == 1 ||
                         Stmt.Body[Stmt.Body.size() - 2].Addr != Jump.Addr) &&
                        Jump.Addr && Jump.Addr != InvalidVA &&
-                       gotoTargets(*IfElseFunctionBody).count(Jump.Addr);
+                       enteredAddresses(*IfElseFunctionBody).count(Jump.Addr);
   if (Entered) {
     HighStmt Anchor;
     Anchor.Kind = StmtKind::Block;
@@ -5200,7 +5247,8 @@ static const HighStmt *armEntry(const std::vector<HighStmt> &Arm) {
   return nullptr;
 }
 
-bool mergeJumpsIntoNextIfArms(HighFunc &Func) {
+bool mergeJumpsIntoNextIfArms(HighFunc &Func,
+                              const std::set<va_t> &DispatcherEntries) {
   std::map<va_t, unsigned> Uses;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Goto)
@@ -5208,6 +5256,8 @@ bool mergeJumpsIntoNextIfArms(HighFunc &Func) {
     for (const HighEHClause &Clause : S.EHClauses)
       ++Uses[Clause.HandlerVA];
   });
+  for (va_t Entry : DispatcherEntries)
+    ++Uses[Entry];
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -5273,7 +5323,9 @@ bool mergeJumpsIntoNextIfArms(HighFunc &Func) {
   return Changed;
 }
 
-bool elseArmsForFallthroughJumps(HighFunc &Func) {
+bool elseArmsForFallthroughJumps(HighFunc &Func,
+                                 const std::set<va_t> &DispatcherEntries) {
+  const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
   const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
   IfElseFunctionBody = &Func.Body;
   struct RestoreBody {
@@ -5489,6 +5541,9 @@ static bool inlineSmallExclusiveJoin(std::vector<HighStmt> &Body,
     if (!Uses) {
       Uses.emplace();
       countExclusiveJoinUses(Root, *Uses);
+      if (IfElseDispatcherEntries)
+        for (va_t Entry : *IfElseDispatcherEntries)
+          ++(*Uses)[Entry].All;
     }
     const auto [All, ElseOnly] = (*Uses)[Label];
     if (!All || All != ElseOnly) {
@@ -5563,7 +5618,13 @@ static bool structureIfElseNested(std::vector<HighStmt> &Stmts, int MaxPasses,
 }
 
 void structureIfElse(HighFunc &Func, int MaxPasses, const MedFunc *Med) {
-  const std::set<va_t> Targets = gotoTargets(Func.Body);
+  structureIfElse(Func, MaxPasses, Med, {});
+}
+
+void structureIfElse(HighFunc &Func, int MaxPasses, const MedFunc *Med,
+                     const std::set<va_t> &DispatcherEntries) {
+  const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
+  const std::set<va_t> Targets = enteredAddresses(Func.Body);
   const std::set<va_t> Starts = statementStarts(Func.Body);
   const std::set<va_t> *Saved = IfElseFunctionTargets;
   const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
@@ -6734,7 +6795,7 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         Body,
         [&](va_t Address) {
           if (!Targets)
-            Targets = gotoTargets(Body);
+            Targets = enteredAddresses(Body);
           return Targets->count(Address) ||
                  (IfElseFunctionTargets &&
                   IfElseFunctionTargets->count(Address));

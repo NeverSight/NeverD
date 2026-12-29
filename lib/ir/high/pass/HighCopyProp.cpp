@@ -27,7 +27,9 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../HighFaults.h"
 #include "HighDCEDetail.h"
+#include "HighRuntimeEntries.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
@@ -589,7 +591,7 @@ void inlineSingleDefSingleUse(std::vector<HighStmt> &Stmts) {
 namespace {
 
 /// How many times \p Func assigns and reads each variable, each count capped
-/// at two, and the addresses a jump or a handler enters.
+/// at two, and the addresses a jump or the exception runtime enters.
 struct AssignsAndReads {
   VarKeyMap<int> Defs, Reads;
   std::set<va_t> Targets;
@@ -597,6 +599,7 @@ struct AssignsAndReads {
 
 AssignsAndReads countAssignsAndReads(const HighFunc &Func) {
   AssignsAndReads Counts;
+  Counts.Targets = runtimeEntries(Func);
   auto CountReads = [&](const ExprPtr &Root) {
     std::vector<const HighExpr *> Work{Root.get()};
     while (!Work.empty()) {
@@ -811,8 +814,12 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
             Found = Found || Mentions(T, Key);
         return Found;
       };
+  // A pad can observe a local before a fault or a call returns.
+  const bool HasPads = !landingPads(Func).empty();
   // Control may leave \p S other than at its end, or enter it at a label.
   std::function<bool(const HighStmt &)> Leaves = [&](const HighStmt &S) {
+    if (HasPads && highStmtMayFault(S))
+      return true;
     if (S.Kind == StmtKind::Goto || S.Kind == StmtKind::Return ||
         S.Kind == StmtKind::Break || S.Kind == StmtKind::Continue ||
         S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||

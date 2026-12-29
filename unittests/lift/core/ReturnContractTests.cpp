@@ -20,10 +20,12 @@
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedByteDemand.h"
@@ -4637,6 +4639,148 @@ TEST(ReturnContract, ANarrowWriteThatReachesAReturnKeepsTheResultNarrow) {
            "a ? (uint16_t)((uint16_t)b << 8 | (uint16_t)b >> 8) : (uint16_t)b"},
       },
       4, "uint32_t");
+}
+
+/// The machine code \p Bytes at CalleeEntry, lifted alone.
+LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
+  BinaryImage Image;
+  Image.Arch = Target;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = Image.Entry = CalleeEntry;
+  Segment Code;
+  Code.VA = CalleeEntry;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = std::move(Bytes);
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(std::move(Code));
+  Decoder Decode;
+  EXPECT_TRUE(Decode.init(Image));
+  return CFGBuilder().build(Image, Decode, CalleeEntry);
+}
+
+TEST(ReturnComputations, AResultMadeForAReturnAloneShowsAValue) {
+  struct Case {
+    const char *Name;
+    Arch Target;
+    std::vector<uint8_t> Bytes;
+    bool Made;
+  };
+  for (const Case &C : std::vector<Case>{
+           // mov r8d,edi; mov eax,r8d; ret
+           {"what the function kept",
+            Arch::X64,
+            {0x41, 0x89, 0xf8, 0x44, 0x89, 0xc0, 0xc3},
+            true},
+           // lea eax,[rdi+3]; ret
+           {"a sum", Arch::X64, {0x8d, 0x47, 0x03, 0xc3}, true},
+           // cmp edi,esi; setl al; movzx eax,al; ret
+           {"a test",
+            Arch::X64,
+            {0x39, 0xf7, 0x0f, 0x9c, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3},
+            true},
+           // lea eax,[rdi+3]; test esi,esi; je +1; nop; ret
+           {"a sum no way on reads",
+            Arch::X64,
+            {0x8d, 0x47, 0x03, 0x85, 0xf6, 0x74, 0x01, 0x90, 0xc3},
+            true},
+           // add w0,w1,#3; ret
+           {"an arm64 sum",
+            Arch::AArch64,
+            {0x20, 0x0c, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6},
+            true},
+           // mov w8,w1; mov w0,w8; ret
+           {"what an arm64 function kept",
+            Arch::AArch64,
+            {0xe8, 0x03, 0x01, 0x2a, 0xe0, 0x03, 0x08, 0x2a, 0xc0, 0x03, 0x5f,
+             0xd6},
+            true},
+           // mov rax,rdi; ret: a register may hold an argument by the way.
+           {"an argument", Arch::X64, {0x48, 0x89, 0xf8, 0xc3}, false},
+           // mov al,dil; ret
+           {"a byte of an argument",
+            Arch::X64,
+            {0x40, 0x88, 0xf8, 0xc3},
+            false},
+           // mov eax,5; ret
+           {"a constant", Arch::X64, {0xb8, 5, 0, 0, 0, 0xc3}, false},
+           // xor eax,eax; ret
+           {"zero", Arch::X64, {0x31, 0xc0, 0xc3}, false},
+           // mov eax,[rdi]; ret: a volatile read may have no use.
+           {"a load", Arch::X64, {0x8b, 0x07, 0xc3}, false},
+           // lea ecx,[rdi+3]; ret
+           {"another register", Arch::X64, {0x8d, 0x4f, 0x03, 0xc3}, false},
+           // lea eax,[rdi+3]; mov [rsi],eax; ret
+           {"a sum stored",
+            Arch::X64,
+            {0x8d, 0x47, 0x03, 0x89, 0x06, 0xc3},
+            false},
+           // lea eax,[rdi+3]; test esi,esi; je +2; mov [rsi],eax; ret
+           {"a sum one way stores",
+            Arch::X64,
+            {0x8d, 0x47, 0x03, 0x85, 0xf6, 0x74, 0x02, 0x89, 0x06, 0xc3},
+            false},
+           // sub eax,edi; jne +1; nop; ret
+           {"a difference tested",
+            Arch::X64,
+            {0x29, 0xf8, 0x75, 0x01, 0x90, 0xc3},
+            false},
+           // lea eax,[rdi+3]; mov eax,1; ret
+           {"a sum replaced",
+            Arch::X64,
+            {0x8d, 0x47, 0x03, 0xb8, 1, 0, 0, 0, 0xc3},
+            false},
+           // lea eax,[rdi+3]; jmp rsi
+           {"a sum handed on",
+            Arch::X64,
+            {0x8d, 0x47, 0x03, 0xff, 0xe6},
+            false},
+           // mov x0,x1; ret
+           {"an arm64 argument",
+            Arch::AArch64,
+            {0xe0, 0x03, 0x01, 0xaa, 0xc0, 0x03, 0x5f, 0xd6},
+            false},
+           // add w0,w1,#3; str w0,[x2]; ret
+           {"an arm64 sum stored",
+            Arch::AArch64,
+            {0x20, 0x0c, 0x00, 0x11, 0x40, 0x00, 0x00, 0xb9, 0xc0, 0x03, 0x5f,
+             0xd6},
+            false},
+       }) {
+    SCOPED_TRACE(C.Name);
+    const LowFunc Low = liftedCode(C.Target, C.Bytes);
+    EXPECT_EQ(computesResultForReturn(Low, getTargetRegInfo(C.Target)), C.Made);
+  }
+}
+
+TEST(ReturnContracts, AResultMadeForAReturnOutweighsWhatACallLeft) {
+  // One path hands back what a routine that returns nothing left, the other a
+  // sum. A compiler that made the sum for the return meant a value; where the
+  // sum has another use, the call's path shows the function returns none. A
+  // path that never wrote the register shows it whatever the code computes.
+  constexpr va_t Nothing = 0x3000;
+  for (bool Made : {false, true})
+    for (bool Unwritten : {false, true}) {
+      SCOPED_TRACE(Made);
+      SCOPED_TRACE(Unwritten);
+      MedFunc F =
+          branching(CalleeEntry, operation(NdOp::INT_ADD, rax(1),
+                                           {temporary(5), temporary(6)}));
+      if (!Unwritten)
+        F.Blocks[1].Ops = {callTo(Nothing, 2), returning(rax(2))};
+      BinaryImage Image;
+      Image.Arch = Arch::X64;
+      Image.Format = BinaryFormat::ELF;
+      PipelineResult Result;
+      Result.MedFuncs = {
+          F, function(Nothing, {block({seed(), returning(rax(0))})})};
+      Result.LowFuncs = {liftedCode(
+          Arch::X64,
+          Made ? std::vector<uint8_t>{0x8d, 0x47, 0x03, 0xc3}
+               : std::vector<uint8_t>{0x8d, 0x47, 0x03, 0x89, 0x06, 0xc3})};
+      settleReturnContracts(Image, Result, nullptr);
+      EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !Made || Unwritten);
+    }
 }
 
 TEST(ReturnContracts, AGuardOnlySelectsInItsOwnUnmodifiedArm) {

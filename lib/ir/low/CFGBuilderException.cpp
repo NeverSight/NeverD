@@ -10,14 +10,18 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "LowStackOffsets.h"
 #include "X86/RegistrationOrdinaryGraph.h"
 
+#include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationCxxState.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -42,6 +46,55 @@ struct PhysicalRegistrationGraphRequest {
 };
 thread_local const PhysicalRegistrationGraphRequest *CurrentPhysicalGraph =
     nullptr;
+
+/// A stack-relative address alone does not prove a read safe. Only a
+/// straight-line epilogue that gives back the entire range read proves
+/// these ordinary loads restore already allocated storage. Every other
+/// memory access keeps the exceptional edge.
+bool raisesNothing(const LowBlock &Block, const StackFrameModel &Model) {
+  if (Block.Ops.empty())
+    return false;
+  bool Loads = false;
+  for (const LowOp &Op : Block.Ops) {
+    if (Op.Opcode == NdOp::LOAD)
+      Loads = true;
+    else if (opcodeMayRaise(Op.Opcode))
+      return false;
+  }
+  if (!Loads)
+    return true;
+  if (Block.Ops.back().Opcode != NdOp::RETURN || !Model.Width)
+    return false;
+  StackOffsetState State{{Model.StackPointer, {}}};
+  int64_t Top = 0, End = 0;
+  size_t Work = limits::kMaxItaniumRestoreWork;
+  for (const LowOp &Op : Block.Ops) {
+    if (State.size() > Work)
+      return false;
+    Work -= State.size();
+    if (Op.Opcode == NdOp::LOAD) {
+      if (Op.NumInputs != 1 || Op.Inputs[0].Size != Model.Width ||
+          !Op.Output.Size || Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return false;
+      const NdVar &Address = Op.Inputs[0];
+      const auto At = State.find({Address.Space, Address.Offset, Address.Size});
+      if (At == State.end() || At->second.Base ||
+          At->second.Lo != At->second.Hi || At->second.Lo < Top ||
+          At->second.Lo > limits::kMaxFrameSize - Op.Output.Size)
+        return false;
+      End = std::max(End, At->second.Lo + Op.Output.Size);
+    }
+    transferStackOffsets(Model, Op, State);
+    const auto SP = State.find(Model.StackPointer);
+    if (SP == State.end() || SP->second.Base ||
+        SP->second.Lo != SP->second.Hi || SP->second.Lo < Top ||
+        SP->second.Lo > limits::kMaxFrameSize)
+      return false;
+    Top = SP->second.Lo;
+  }
+  return End <= Top;
+}
 } // namespace
 
 LowFunc registration_abi::buildPhysicalRegistrationGraph(
@@ -521,6 +574,24 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
   // of the `Cxx` maps handled above), so reading both would double every edge.
   if (Metadata.Itanium && Metadata.Itanium->IsCallSiteAddressForm) {
     const ItaniumEHInfo &Itanium = *Metadata.Itanium;
+    // Personality alone does not specify compiler fault policy. With
+    // -fnon-call-exceptions a division or a load can share an LSDA row
+    // with a later call across a conditional branch.
+    std::map<const LowBlock *, bool> Raises;
+    const auto MayRaise = [&](const LowBlock *Block) {
+      auto [It, Fresh] = Raises.try_emplace(Block, true);
+      if (Fresh && CurrentImg) {
+        const auto Failed = [&](const std::set<va_t> &Addresses) {
+          const auto A = Addresses.lower_bound(Block->StartAddr);
+          return A != Addresses.end() && *A < Block->EndAddr;
+        };
+        It->second =
+            Failed(DecodeFailureAddresses) ||
+            Failed(UnsupportedInstructionAddresses) ||
+            !raisesNothing(*Block, StackFrameModel(*CurrentImg, Func.Entry));
+      }
+      return It->second;
+    };
     auto FindAction = [&](uint64_t Offset) -> const ItaniumAction * {
       for (const ItaniumAction &Action : Itanium.Actions)
         if (Action.TableOffset == Offset)
@@ -564,11 +635,19 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
           Offset = Action->NextActionOffset;
         }
       }
-      ForProtectedBlocks(Site.GuardedRange, [&](LowBlock &Block) {
+      llvm::SmallVector<LowBlock *, 8> Protected;
+      ForProtectedBlocks(Site.GuardedRange,
+                         [&](LowBlock &Block) { Protected.push_back(&Block); });
+      // Do not propagate the caller's restored registers from a
+      // non-raising epilogue to the handler. Retain an entire row if no
+      // operation in it explains the landing pad.
+      if (Protected.size() > 1 && llvm::any_of(Protected, MayRaise))
+        llvm::erase_if(Protected,
+                       [&](const LowBlock *Block) { return !MayRaise(Block); });
+      for (LowBlock *Block : Protected)
         for (const auto &[Kind, Filter] : Clauses)
-          AddEdge(Block, Site.LandingPadVA, Kind, static_cast<uint32_t>(I),
+          AddEdge(*Block, Site.LandingPadVA, Kind, static_cast<uint32_t>(I),
                   Filter);
-      });
     }
   }
 

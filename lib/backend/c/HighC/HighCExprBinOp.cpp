@@ -1505,6 +1505,12 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       const auto [Bytes, Signed] = commonArithmeticType(*Left, *Right);
       return typedText(E, std::move(Result), Bytes, Signed);
     }
+    // One operand printed wider than the operation widens the text whatever
+    // the other prints as: `(uint32_t)a | slot` over a `uint64_t slot`.
+    if (const auto &Known = Left ? Left : Right;
+        Known && Known->first > sizeof(int) && E.Type &&
+        E.Type->Kind == NdTypeKind::Int && Known->first > E.Type->Size)
+      return typedText(E, std::move(Result), Known->first, Known->second);
   }
   return Result;
 }

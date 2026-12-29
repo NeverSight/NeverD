@@ -5289,6 +5289,13 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "runDce");
     }
+    // Each condition is now one comparison.  A way no run takes goes before
+    // anything asks what reaches a return or a read of the frame.
+    if (SourceReturnProjectionEnabled && foldDecidedBranches(Func)) {
+      propagate(Func);
+      runDce(Func);
+      debugVerifyMedFunc(Func, "foldDecidedBranches");
+    }
 
     // Compiled Go code reads the goroutine its ABI keeps in a register.  On
     // arm64 every Go function does, before the internal ABI too: Go has kept

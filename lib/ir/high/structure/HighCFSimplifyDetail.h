@@ -18,9 +18,9 @@
 #ifndef NEVERD_IR_HIGH_STRUCTURE_HIGHCFSIMPLIFYDETAIL_H
 #define NEVERD_IR_HIGH_STRUCTURE_HIGHCFSIMPLIFYDETAIL_H
 
-#include "neverd/ir/high/HighIR.h"
+#include "../HighFaults.h"
 
-#include "llvm/ADT/STLFunctionalExtras.h"
+#include "neverd/ir/high/HighIR.h"
 
 #include <algorithm>
 #include <set>
@@ -95,22 +95,13 @@ bool highStmtEndsItsBlock(const HighStmt &S);
 /// Whether control never runs past \p S, a switch recovered from a jump table:
 /// every value that reaches the table's jump has a case, and each case leaves.
 bool leavesByItsTable(const HighFunc &Func, const HighStmt &S);
-/// Whether \p Size bytes at \p Address are always there to read, or with
-/// \p Write to write, so that the access raises nothing.
-using HighQuietAccess = llvm::function_ref<bool(const HighExpr &Address,
-                                                uint64_t Size, bool Write)>;
-/// Whether what \p Call calls runs apart from the statement that calls it, so
-/// that an exception it raises is not one of the statement.
-using HighApartCall = llvm::function_ref<bool(const HighExpr &Call)>;
-/// Whether running \p S itself, not the statements nested in it, may raise
-/// an exception: only integer and boolean work on registers cannot, and with
-/// \p Quiet a plain access it names, with \p Apart a call it names.
-bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet = nullptr,
-                      HighApartCall Apart = nullptr);
 void cleanupGuardBeforeSwitch(HighFunc &Func);
 
 /// Fold if(cond){goto} patterns into if/else trees, up to \p MaxPasses
-/// iterations.  Defined in HighCFSimplifyIfElse.cpp.
+/// iterations.  Something other than a jump, such as the unwinder, enters
+/// \p DispatcherEntries.  Defined in HighCFSimplifyIfElse.cpp.
+void structureIfElse(HighFunc &Func, int MaxPasses, const MedFunc *Med,
+                     const std::set<va_t> &DispatcherEntries);
 void structureIfElse(HighFunc &Func, int MaxPasses,
                      const MedFunc *Med = nullptr);
 

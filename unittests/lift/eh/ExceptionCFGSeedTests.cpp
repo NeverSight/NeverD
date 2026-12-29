@@ -678,6 +678,110 @@ TEST(ExceptionCFGEdge, TerminatesOnAnActionChainThatPointsAtItself) {
                 {ExceptionalEdgeKind::ItaniumCatchPad, kEntry + 1}}));
 }
 
+/// The blocks that raise into the one landing pad of an x86-64 function whose
+/// call-site row covers [\p Begin, \p End) of this code, by offset:
+///   0  push rbx; mov rbx, rdi
+///   4  call the routine at 0x40
+///   9  test eax, eax; jle 0x11
+///   d  mov [rbx], eax; pop rbx; ret
+///   11 call the routine at 0x40
+///   16 \p Exit
+std::vector<va_t> raisingBlocks(ExceptionPersonality Personality,
+                                const std::vector<uint8_t> &Exit, va_t Begin,
+                                va_t End) {
+  BinaryImage Img = makeImage(Arch::X64, BinaryFormat::ELF);
+  std::vector<uint8_t> &Text = Img.Segments.front().Data;
+  Text = {0x53, 0x48, 0x89, 0xfb, 0xe8, 0x37, 0,    0,    0, 0x85, 0xc0,
+          0x7e, 0x04, 0x89, 0x03, 0x5b, 0xc3, 0xe8, 0x2a, 0, 0,    0};
+  Text.insert(Text.end(), Exit.begin(), Exit.end());
+  const va_t Pad = kEntry + Text.size();
+  Text.insert(Text.end(), {0x89, 0x03, 0xc3}); // mov [rbx], eax; ret
+  const va_t CodeEnd = kEntry + Text.size();
+  Text.resize(0x41, 0x90);
+  Text.back() = 0xc3;
+  Img.Segments.front().Size = Text.size();
+
+  ExceptionFunction EH = makeRecord(ExceptionEncoding::DwarfFDE, Personality);
+  EH.CodeRange = {kEntry, CodeEnd};
+  ItaniumEHInfo Itanium;
+  ItaniumCallSite Site;
+  Site.GuardedRange = {kEntry + Begin, End ? kEntry + End : Pad};
+  Site.LandingPadVA = Pad;
+  Itanium.CallSites.push_back(Site);
+  EH.Itanium = std::move(Itanium);
+
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::X64);
+  std::vector<va_t> Sources;
+  for (const LowBlock &Block : Func.Blocks) {
+    const auto Edges = edgesFrom(Func, Block.StartAddr);
+    if (Edges.empty())
+      continue;
+    EXPECT_EQ(Edges, (std::vector<std::pair<ExceptionalEdgeKind, va_t>>{
+                         {ExceptionalEdgeKind::ItaniumCleanupPad, Pad}}));
+    Sources.push_back(Block.StartAddr - kEntry);
+  }
+  std::sort(Sources.begin(), Sources.end());
+  return Sources;
+}
+
+TEST(ExceptionCFGEdge, AnItaniumRowRetainsFaultsBesideCalls) {
+  // GCC -fnon-call-exceptions places a load or division in the same
+  // protected range as a later call. A separate block containing only a
+  // register restore and return cannot transfer to its landing pad.
+  const std::vector<uint8_t> Pop{0x5b, 0xc3};
+  constexpr auto P = ExceptionPersonality::GxxPersonalityV0;
+  EXPECT_EQ(raisingBlocks(P, Pop, 4, 0), (std::vector<va_t>{4, 0xd, 0x11}));
+  // A row without a call still says what its pad belongs to: to what may fault
+  // in it, or else to all of it.
+  EXPECT_EQ(raisingBlocks(P, Pop, 9, 0x11), (std::vector<va_t>{0xd}));
+  EXPECT_EQ(raisingBlocks(P, Pop, 9, 0xd), (std::vector<va_t>{9}));
+}
+
+TEST(ExceptionCFGEdge, LinksWhatMayFaultWhereAFaultRaises) {
+  // A language identity alone cannot rule out a fault in this row.
+  struct {
+    const char *Text;
+    std::vector<uint8_t> Exit;
+    bool Raises;
+  } const Exits[] = {
+      {"pop rbx; ret", {0x5b, 0xc3}, false},
+      {"mov rbx, [rsp + 8]; add rsp, 16; ret",
+       {0x48, 0x8b, 0x5c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x10, 0xc3},
+       false},
+      {"mov rbx, [rsp + 9]; add rsp, 16; ret",
+       {0x48, 0x8b, 0x5c, 0x24, 0x09, 0x48, 0x83, 0xc4, 0x10, 0xc3},
+       true},
+      {"mov rbx, [rsp - 8]; add rsp, 16; ret",
+       {0x48, 0x8b, 0x5c, 0x24, 0xf8, 0x48, 0x83, 0xc4, 0x10, 0xc3},
+       true},
+      {"mov [rsp], rbx; add rsp, 8; ret",
+       {0x48, 0x89, 0x1c, 0x24, 0x48, 0x83, 0xc4, 0x08, 0xc3},
+       true},
+      {"pop rbx; pop r12; ret", {0x5b, 0x41, 0x5c, 0xc3}, false},
+      {"mov rcx, [rsp + 8]; mov eax, [rcx]; ret",
+       {0x48, 0x8b, 0x4c, 0x24, 0x08, 0x8b, 0x01, 0xc3},
+       true},
+      {"mov rax, fs:[rsp + 8]; ret",
+       {0x64, 0x48, 0x8b, 0x44, 0x24, 0x08, 0xc3},
+       true},
+      {"mov eax, [esp]; ret", {0x67, 0x8b, 0x04, 0x24, 0xc3}, true},
+      {"div ecx; ret", {0xf7, 0xf1, 0xc3}, true},
+  };
+  for (const ExceptionPersonality Personality :
+       {ExceptionPersonality::GnatPersonalityV0, ExceptionPersonality::Unknown,
+        ExceptionPersonality::GxxPersonalityV0,
+        ExceptionPersonality::GccPersonalityV0,
+        ExceptionPersonality::ObjCPersonalityV0,
+        ExceptionPersonality::DRuntimeEhPersonality,
+        ExceptionPersonality::RustEhPersonality})
+    for (const auto &[Text, Exit, Raises] : Exits) {
+      std::vector<va_t> Sources{4, 0xd, 0x11};
+      if (Raises)
+        Sources.push_back(0x16);
+      EXPECT_EQ(raisingBlocks(Personality, Exit, 4, 0), Sources) << Text;
+    }
+}
+
 TEST(ExceptionCFGEdge, LeavesACallSiteWithNoLandingPadUnlinked) {
   BinaryImage Img = makeImage(Arch::X64, BinaryFormat::ELF);
   ExceptionFunction EH = makeRecord(ExceptionEncoding::DwarfFDE,

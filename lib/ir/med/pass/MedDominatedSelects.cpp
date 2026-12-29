@@ -6,7 +6,8 @@
 ///
 /// \file
 /// Fold a selection whose condition a dominating conditional branch, or its
-/// own operands, decide.
+/// own operands, decide, and a branch whose condition the branches above it
+/// decide.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -25,6 +26,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 
+#include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -97,6 +99,118 @@ struct Fact {
   bool Value = false;
   /// The index of the block it holds from, -1 where it holds on one edge.
   int From = -1;
+};
+
+/// The outcomes a comparison of two numbers can have, as a set.
+enum Outcome : uint8_t { Less = 1, Equal = 2, Greater = 4, Any = 7 };
+
+/// The outcomes of comparing A with B as those of comparing B with A.
+uint8_t mirrored(uint8_t Outcomes) {
+  return (Outcomes & Equal) | (Outcomes & Less ? Greater : 0) |
+         (Outcomes & Greater ? Less : 0);
+}
+
+/// A comparison as the outcomes it holds for, of the numbers read as signed
+/// or as unsigned ones.  Equality is the same outcome either way.
+struct Comparison {
+  uint8_t Outcomes = 0;
+  bool Signed = false, Unsigned = false;
+};
+
+std::optional<Comparison> comparisonOf(NdOp Opcode) {
+  switch (Opcode) {
+  case NdOp::INT_EQUAL:
+    return Comparison{Equal, true, true};
+  case NdOp::INT_LESS:
+    return Comparison{Less, false, true};
+  case NdOp::INT_LESSEQUAL:
+    return Comparison{Less | Equal, false, true};
+  case NdOp::INT_SLESS:
+    return Comparison{Less, true, false};
+  case NdOp::INT_SLESSEQUAL:
+    return Comparison{Less | Equal, true, false};
+  default:
+    return std::nullopt;
+  }
+}
+
+/// The numbers a value of \p Bits bits can be, as a range of signed and one of
+/// unsigned numbers.
+class NumberRange {
+public:
+  explicit NumberRange(unsigned Bits)
+      : Signed(llvm::APInt::getSignedMinValue(Bits),
+               llvm::APInt::getSignedMaxValue(Bits)),
+        Unsigned(llvm::APInt::getZero(Bits), llvm::APInt::getMaxValue(Bits)) {}
+
+  /// Keep the numbers for which comparing them with \p C has one of
+  /// \p Test's outcomes.
+  void restrict(const Comparison &Test, const llvm::APInt &C) {
+    if (Test.Signed)
+      cut(Signed, Test.Outcomes, C, /*IsSigned=*/true);
+    if (Test.Unsigned)
+      cut(Unsigned, Test.Outcomes, C, /*IsSigned=*/false);
+    // A range on one side of zero is one range read either way.
+    if (Empty)
+      return;
+    if (Signed.first.isNonNegative() || Signed.second.isNegative()) {
+      if (Signed.first.ugt(Unsigned.first))
+        Unsigned.first = Signed.first;
+      if (Signed.second.ult(Unsigned.second))
+        Unsigned.second = Signed.second;
+    }
+    if (Unsigned.second.isNonNegative() || Unsigned.first.isNegative()) {
+      if (Unsigned.first.sgt(Signed.first))
+        Signed.first = Unsigned.first;
+      if (Unsigned.second.slt(Signed.second))
+        Signed.second = Unsigned.second;
+    }
+    Empty |=
+        Signed.first.sgt(Signed.second) || Unsigned.first.ugt(Unsigned.second);
+  }
+
+  /// The outcomes comparing a number of the range with \p C can have.
+  uint8_t outcomes(const llvm::APInt &C, bool IsSigned) const {
+    if (Empty)
+      return 0;
+    uint8_t Result = 0;
+    if (IsSigned) {
+      Result |= Signed.first.slt(C) ? Less : 0;
+      Result |= Signed.second.sgt(C) ? Greater : 0;
+    } else {
+      Result |= Unsigned.first.ult(C) ? Less : 0;
+      Result |= Unsigned.second.ugt(C) ? Greater : 0;
+    }
+    if (Signed.first.sle(C) && Signed.second.sge(C) && Unsigned.first.ule(C) &&
+        Unsigned.second.uge(C))
+      Result |= Equal;
+    return Result;
+  }
+
+private:
+  using Bounds = std::pair<llvm::APInt, llvm::APInt>;
+  Bounds Signed, Unsigned;
+  bool Empty = false;
+
+  void cut(Bounds &Range, uint8_t Outcomes, const llvm::APInt &C,
+           bool IsSigned) {
+    const auto Below = [&](const llvm::APInt &A, const llvm::APInt &B) {
+      return IsSigned ? A.slt(B) : A.ult(B);
+    };
+    if (!(Outcomes & Greater) && Below(C, Range.second))
+      Range.second = C;
+    if (!(Outcomes & Less) && Below(Range.first, C))
+      Range.first = C;
+    // Without equality an end of the range that is C moves past it.
+    if (!(Outcomes & Equal)) {
+      if (Range.first == C && Range.second == C)
+        Empty = true;
+      else if (Range.first == C)
+        ++Range.first;
+      else if (Range.second == C)
+        --Range.second;
+    }
+  }
 };
 
 class Folder {
@@ -623,6 +737,136 @@ public:
       if (Test.sameTest(F.Cond))
         return (F.Value != (Test.Negated != F.Cond.Negated)) != Negated;
     return std::nullopt;
+  }
+
+  /// The value \p Facts give the comparison \p V where it is another one of the
+  /// same operands (`x > y` after `x == y`), or of a value with another
+  /// constant (`x > 0x59` after `x < 0x5a`).
+  std::optional<bool>
+  decideComparison(const MedVar &V, llvm::ArrayRef<const Fact *> Facts) const {
+    const Condition Test = canonical(V);
+    std::optional<Comparison> Asked = comparisonOf(Test.Opcode);
+    if (!Asked || Test.Left == Test.Right ||
+        Test.Left.Size != Test.Right.Size ||
+        (Test.Left.Constant && Test.Right.Constant) || !Test.Left.Size ||
+        Test.Left.Size > sizeof(uint64_t))
+      return std::nullopt;
+    const unsigned Bits = Test.Left.Size * 8;
+    // The value compared with a constant, from its left.
+    const bool Mirror = Test.Left.Constant;
+    const Operand &Value = Mirror ? Test.Right : Test.Left;
+    const Operand &Other = Mirror ? Test.Left : Test.Right;
+    const auto Constant = [&](const Operand &O) {
+      return llvm::APInt(Bits, O.Value, /*isSigned=*/false,
+                         /*implicitTrunc=*/true);
+    };
+    if (Mirror)
+      Asked->Outcomes = mirrored(Asked->Outcomes);
+    NumberRange Range(Bits);
+    uint8_t Signed = Any, Unsigned = Any;
+    for (const Fact *F : Facts) {
+      std::optional<Comparison> Held = comparisonOf(F->Cond.Opcode);
+      if (!Held || F->Cond.Left.Size != Test.Left.Size ||
+          F->Cond.Right.Size != Test.Left.Size)
+        continue;
+      const bool FromLeft = F->Cond.Left == Value;
+      if (!FromLeft && !(F->Cond.Right == Value))
+        continue;
+      const Operand &With = FromLeft ? F->Cond.Right : F->Cond.Left;
+      if (F->Value == F->Cond.Negated)
+        Held->Outcomes ^= Any;
+      if (!FromLeft)
+        Held->Outcomes = mirrored(Held->Outcomes);
+      if (Other.Constant && With.Constant) {
+        Range.restrict(*Held, Constant(With));
+      } else if (With == Other) {
+        if (Held->Signed)
+          Signed &= Held->Outcomes;
+        if (Held->Unsigned)
+          Unsigned &= Held->Outcomes;
+      }
+    }
+    if (Other.Constant) {
+      Signed = Range.outcomes(Constant(Other), /*IsSigned=*/true);
+      Unsigned = Range.outcomes(Constant(Other), /*IsSigned=*/false);
+    } else if (!(Signed & Unsigned & Equal)) {
+      Signed &= ~Equal;
+      Unsigned &= ~Equal;
+    } else if (Signed == Equal || Unsigned == Equal) {
+      Signed = Unsigned = Equal;
+    }
+    const uint8_t Possible = Asked->Signed ? Signed : Unsigned;
+    // No outcome at all: nothing runs here, and nothing is decided.
+    if (!Possible)
+      return std::nullopt;
+    if (!(Possible & Asked->Outcomes))
+      return Test.Negated;
+    if (!(Possible & ~Asked->Outcomes))
+      return !Test.Negated;
+    return std::nullopt;
+  }
+
+  /// Replace each conditional branch whose condition the branches above it
+  /// decide by a jump to the successor it always takes, where another way
+  /// still reaches the other one.
+  bool foldBranches() {
+    if (!buildDominators())
+      return false;
+    collectFacts();
+    if (Facts.empty())
+      return false;
+    bool Changed = false;
+    for (size_t Index = 0; Index < Func.Blocks.size(); ++Index) {
+      if (Order[Index] < 0)
+        continue;
+      const auto Targets = branchTargets(Index);
+      if (!Targets)
+        continue;
+      llvm::SmallVector<const Fact *, 8> Known;
+      for (int Up = static_cast<int>(Index);; Up = Idom[Up]) {
+        if (const auto Found = Facts.find(Up); Found != Facts.end())
+          for (const Fact &F : Found->second)
+            Known.push_back(&F);
+        if (Idom[Up] == Up)
+          break;
+      }
+      if (Known.empty())
+        continue;
+      MedOp &Branch = Func.Blocks[Index].Ops.back();
+      const Condition Test = canonical(Branch.Inputs[1]);
+      std::optional<bool> Holds;
+      for (const Fact *F : Known)
+        if (Test.sameTest(F->Cond)) {
+          Holds = F->Value != (Test.Negated != F->Cond.Negated);
+          break;
+        }
+      if (!Holds)
+        Holds = decideComparison(Branch.Inputs[1], Known);
+      if (!Holds)
+        continue;
+      const size_t Live = *Holds ? Targets->first : Targets->second;
+      const size_t Dead = *Holds ? Targets->second : Targets->first;
+      // The test above a computed jump is the bound of its table.
+      const auto Dispatches = [&](size_t I) {
+        const MedBlock &Block = Func.Blocks[I];
+        return !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::INDIR_BR;
+      };
+      if (Dispatches(Live) || Dispatches(Dead) || !reachedPast(Index, Dead))
+        continue;
+      MedBlock &Block = Func.Blocks[Index], &Left = Func.Blocks[Dead];
+      Branch.Opcode = NdOp::BRANCH;
+      Branch.Inputs[0] =
+          MedVar::makeConst(Func.Blocks[Live].StartAddr, Branch.Inputs[0].Size);
+      Branch.Inputs[1] = {};
+      Branch.NumInputs = 1;
+      llvm::erase(Block.Succs, Left.Id);
+      llvm::erase(Left.Preds, Block.Id);
+      for (PhiNode &Phi : Left.Phis)
+        llvm::erase_if(Phi.Args,
+                       [&](const auto &Arg) { return Arg.first == Block.Id; });
+      Changed = true;
+    }
+    return Changed;
   }
 
   /// Evidence is tied to the original direct transfer. A changed target,
@@ -2425,6 +2669,56 @@ private:
                 Func.Blocks[To].StartAddr == Target};
   }
 
+  /// The successors a conditional branch that ends the block at \p Index has,
+  /// by index: where it jumps, and where it falls through.
+  std::optional<std::pair<size_t, size_t>> branchTargets(size_t Index) const {
+    const MedBlock &Block = Func.Blocks[Index];
+    if (Block.Ops.empty() || Block.Succs.size() != 2 ||
+        Block.Succs[0] == Block.Succs[1])
+      return std::nullopt;
+    const MedOp &Branch = Block.Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+        !Branch.Inputs[0].isConst() || Branch.Inputs[1].isConst())
+      return std::nullopt;
+    const auto First = IndexOfId.find(Block.Succs[0]);
+    const auto Second = IndexOfId.find(Block.Succs[1]);
+    if (First == IndexOfId.end() || Second == IndexOfId.end())
+      return std::nullopt;
+    const va_t Target = Branch.Inputs[0].ConstVal;
+    const bool FirstTaken = Func.Blocks[First->second].StartAddr == Target;
+    const bool SecondTaken = Func.Blocks[Second->second].StartAddr == Target;
+    if (FirstTaken == SecondTaken)
+      return std::nullopt;
+    return FirstTaken ? std::pair(First->second, Second->second)
+                      : std::pair(Second->second, First->second);
+  }
+
+  /// Whether a way from the entry reaches the block at \p To without the edge
+  /// to it that leaves the block at \p From.
+  bool reachedPast(size_t From, size_t To) const {
+    std::vector<char> Seen(Func.Blocks.size(), 0);
+    llvm::SmallVector<size_t, 32> Work{0};
+    Seen[0] = 1;
+    while (!Work.empty()) {
+      const size_t At = Work.pop_back_val();
+      const auto Visit = [&](int Id) {
+        const auto Found = IndexOfId.find(Id);
+        if (Found == IndexOfId.end() || Seen[Found->second] ||
+            (At == From && Found->second == To))
+          return;
+        Seen[Found->second] = 1;
+        Work.push_back(Found->second);
+      };
+      for (int Id : Func.Blocks[At].Succs)
+        Visit(Id);
+      for (const ExceptionalEdge &Edge : Func.Blocks[At].ExceptionalSuccs)
+        Visit(Edge.BlockId);
+      if (Seen[To])
+        return true;
+    }
+    return false;
+  }
+
   /// Reverse post-order from the first block, and the immediate dominators
   /// of the blocks it reaches (Cooper, Harvey and Kennedy).  An exceptional
   /// edge enters its handler as a normal one does.
@@ -2650,6 +2944,18 @@ bool readDecidedStackPointers(MedFunc &Func, Arch Architecture) {
                         });
                       }) &&
          Folder(Func).readDecided(IsStackPointer);
+}
+
+bool foldDecidedBranches(MedFunc &Func) {
+  // The reconstruction of a registration frame's states replays the machine's
+  // own edges.
+  if (Func.SkippedSSA || Func.Blocks.size() < 3 || Func.RegistrationStates ||
+      (Func.ExceptionMetadata && Func.ExceptionMetadata->Registration))
+    return false;
+  unsigned Branches = 0;
+  for (const MedBlock &Block : Func.Blocks)
+    Branches += !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::COND_BR;
+  return Branches > 1 && Folder(Func).foldBranches();
 }
 
 bool foldUnobservedPhiArms(MedFunc &Func) {

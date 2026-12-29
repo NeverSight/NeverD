@@ -75,11 +75,21 @@ void LowToMedConverter::mergePartialWritesCrossBlockX86(MedFunc &Func) {
   std::map<int, size_t> IdToIdx;
   for (size_t I = 0; I < N; ++I)
     IdToIdx[Func.Blocks[I].Id] = I;
-  std::vector<std::vector<size_t>> SuccIdx(N);
-  for (size_t I = 0; I < N; ++I)
+  // An exception dispatcher enters a block with the state its predecessors
+  // leave, as a branch does, and a handler may go on in the loop it is in.
+  std::vector<std::vector<size_t>> SuccIdx(N), PredIdx(N);
+  auto Link = [&](size_t From, int To) {
+    if (auto It = IdToIdx.find(To); It != IdToIdx.end()) {
+      SuccIdx[From].push_back(It->second);
+      PredIdx[It->second].push_back(From);
+    }
+  };
+  for (size_t I = 0; I < N; ++I) {
     for (int Su : Func.Blocks[I].Succs)
-      if (auto It = IdToIdx.find(Su); It != IdToIdx.end())
-        SuccIdx[I].push_back(It->second);
+      Link(I, Su);
+    for (const ExceptionalEdge &Edge : Func.Blocks[I].ExceptionalSuccs)
+      Link(I, Edge.BlockId);
+  }
   const std::vector<bool> InLoop = nodesOnCycles(SuccIdx);
 
   // Wide-parent regions that are loop-carried via preserving partial writes
@@ -226,14 +236,12 @@ void LowToMedConverter::mergePartialWritesCrossBlockX86(MedFunc &Func) {
       while (!Pending.empty()) {
         auto I = Pending.back();
         Pending.pop_back();
-        for (int Pred : Func.Blocks[I].Preds) {
-          auto Pos = IdToIdx.find(Pred);
-          if (Pos != IdToIdx.end() && !LiveOut[Pos->second]) {
-            LiveOut[Pos->second] = true;
-            if (!Kills[Pos->second])
-              Pending.push_back(Pos->second);
+        for (size_t Pred : PredIdx[I])
+          if (!LiveOut[Pred]) {
+            LiveOut[Pred] = true;
+            if (!Kills[Pred])
+              Pending.push_back(Pred);
           }
-        }
       }
     }
     return bool(LiveOut[Writer]);

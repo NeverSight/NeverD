@@ -992,6 +992,10 @@ constexpr int kIfElseLargeCfgPasses = 3;
 /// and structureIfElseNested already structured existing children.
 constexpr int kIfElseNestedArmPasses = 1;
 
+/// Maximum stack offset entries examined per Itanium epilogue. Retain
+/// the exceptional edge if the proof runs out of work.
+constexpr size_t kMaxItaniumRestoreWork = 4096;
+
 /// x86 registration-chain prologue helper expansion fixed point.
 constexpr unsigned kMaxRegistrationEHFixedPoint = 16;
 

@@ -131,7 +131,7 @@ bool valueIsDisposable(const ExprPtr &E) {
 
 void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
   const auto &TRI = getTargetRegInfo(TargetArch);
-  const std::set<va_t> BranchTargets = gotoTargets(Func.Body);
+  const std::set<va_t> BranchTargets = enteredAddresses(Func);
 
   auto IsSPReg = [&TRI](const MedVar &V) -> bool {
     return V.Kind == MedVar::Reg && TRI.isStackPointer(V.RegOff);

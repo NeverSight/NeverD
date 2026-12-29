@@ -52,8 +52,7 @@ struct HighFlowGraph {
     Nodes.emplace_back();
     number(Body, 0);
     Entry = buildList(Body, 0, 0, 0);
-    // Jumps resolve once every do-while knows where its body starts: the
-    // loop's own node is its test, which a jump to its label does not run.
+    // Jumps resolve once every do-while knows where its body starts.
     for (const auto &[Jump, Target] : PendingJumps) {
       if (const auto Label = labelEntry(Target))
         Nodes[Jump].Successors = {*Label};

@@ -777,6 +777,9 @@ public:
   /// Catch continuations no try falls into: their labels say the runtime
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;
+  /// Prints the statements from \p First up to \p End, where they stand: what
+  /// the writer knows of a statement it knows by its address, so no caller
+  /// prints a copy of one.
   void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                   size_t End = static_cast<size_t>(-1), size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
@@ -1316,8 +1319,9 @@ public:
   const HighExpr *strictLessComparison(const HighExpr &E) const;
   /// The signed nonpositive comparison expressed as equality or sign.
   ExprPtr nonPositiveComparison(const HighExpr &E) const;
-  /// exprStr last printed the variable \p E as a name declared wider than its
-  /// value, so that reading only the value takes a cast.
+  /// exprStr last printed \p E as text of a wider C type than its value has,
+  /// so that reading only the value takes a cast: a name declared wider, a
+  /// load of a frame slot's low bytes, or arithmetic with such an operand.
   bool printsWiderThanItsValue(const HighExpr &E) const;
   /// The width a comparison of \p Value with the constant \p Zero tests: the
   /// narrower of the two, since a variable can be typed wider than its test and
@@ -1492,6 +1496,8 @@ public:
   void writeVoidCallDestination(const HighStmt &Stmt, int Indent);
   /// A join cannot rely on the old value of a flag written in an arm.
   void forgetProvedFlagsWrittenIn(const std::vector<HighStmt> &Stmts);
+  /// The same for the single statement \p Stmt, not for those it holds.
+  void forgetProvedFlagsWrittenBy(const HighStmt &Stmt);
   void collectCtorSourceNames(const HighFunc &Func);
   bool isUnknownCallOperand(const HighExpr *Op) const;
   bool isDeferredUnknownInput(const HighExpr *Op) const;

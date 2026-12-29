@@ -16,7 +16,8 @@
 /// trap part of a frameless function, whose FDE begins with the entry rule;
 /// test_entry_like_parts_x64.s holds entry-like parts that stay functions.
 /// test_gcc_cold_case_x64.s and test_gcc_cold_case_abs_x64.s are GCC's cold
-/// part of a switch whose first case aborts.
+/// part of a switch whose first case aborts. test_gcc_cold_pad_x64.s has a
+/// part that begins with a landing pad.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -189,6 +190,51 @@ bool boundTo(const BinaryImage &Img, va_t Start, va_t Parent) {
                       [&](const ExceptionAddressRange &Range) {
                         return Range.Begin == Start;
                       });
+}
+
+// A part that begins with a landing pad begins with a `nop`, and the rules of
+// its frame take effect after that.  Read at its first byte they are the entry
+// rule's, and the part was a function whose handler the hot part never reached:
+// an exception out of the handler passed the function's guard by.
+TEST(X86_64ColdFragment, TheLoaderBindsAPartThatBeginsWithALandingPad) {
+  const std::optional<BinaryImage> Img =
+      loadFixture("test_gcc_cold_pad_x64_stripped.so");
+  const std::optional<va_t> Cold =
+      symbolStart("test_gcc_cold_pad_x64.so", "gcc_cold_pad.cold");
+  if (!Img || !Cold)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const Symbol *Parent = Img->findSymbol("gcc_cold_pad");
+  ASSERT_NE(Parent, nullptr);
+  EXPECT_TRUE(boundTo(*Img, *Cold, Parent->Addr));
+  const ExceptionFunction *Primary =
+      Img->ExceptionMetadata.findFunctionEntry(Parent->Addr);
+  ASSERT_NE(Primary, nullptr);
+  ASSERT_TRUE(Primary->Itanium);
+  // The function's table has the row of the handler's end, whose pad follows
+  // the `nop`.
+  EXPECT_TRUE(llvm::any_of(Primary->Itanium->CallSites,
+                           [&](const ItaniumCallSite &Site) {
+                             return Site.GuardedRange.Begin > *Cold &&
+                                    Site.LandingPadVA == *Cold + 1;
+                           }));
+}
+
+// Its handler and its cleanup are the function's code.
+TEST(X86_64ColdFragment, APartThatBeginsWithALandingPadIsItsFunctionsCode) {
+  const std::optional<BinaryImage> Img =
+      loadFixture("test_gcc_cold_pad_x64_stripped.so");
+  const std::optional<va_t> Cold =
+      symbolStart("test_gcc_cold_pad_x64.so", "gcc_cold_pad.cold");
+  if (!Img || !Cold)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const std::string Source = decompileAll(*Img);
+  const std::string Parent = definitionOf(Source, "gcc_cold_pad");
+  ASSERT_FALSE(Parent.empty()) << Source;
+  EXPECT_NE(Parent.find("__cxa_begin_catch("), std::string::npos) << Source;
+  EXPECT_NE(Parent.find("_Unwind_Resume("), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("unknown"), std::string::npos) << Source;
+  EXPECT_TRUE(definitionOf(Source, "sub_" + llvm::utohexstr(*Cold)).empty())
+      << Source;
 }
 
 // A frameless function's isolated trap part begins with the entry rule, so
