@@ -19458,6 +19458,11 @@ IDs/versions, linear-budget propagation along reverse-ordered width chains,
 and width origins through seeded cycles and independent values. A complete
 PHI fanout exhausts the shared work budget during width-origin propagation;
 the refusal leaves every operand unchanged.
+`BytesOfAFoldedSumKeepTheirValueAndRole` checks slices of a computed
+number, an address and an address fragment. `UntaggedSliceStaysVisibleToItsShift`
+keeps the byte read of an unclassified word at a shift.
+`AByteOffsetCannotWrapIntoTheInput` checks that an offset near the unsigned
+limit cannot turn an invalid slice into a constant.
 `DefaultWordAbsorptionRequiresTheSameSSAValueAndWidth` checks default MedIR
 absorption on x86, x64, ARM and AArch64 in PE/COFF, ELF and Mach-O. Both operand
 orders simplify `x | (x & y)` and `x & (x | y)`, while a changed SSA version or
