@@ -18,6 +18,7 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/lift/X86/X86Regs.h"
 
@@ -38,8 +39,10 @@ constexpr int64_t FirstArgument = WordBytes;
 
 class ReachFinder {
 public:
-  ReachFinder(const MedFunc &Func, EntryStackOffsetProof &Places)
-      : Func(Func), Places(Places) {}
+  ReachFinder(
+      const MedFunc &Func, EntryStackOffsetProof &Places,
+      llvm::function_ref<std::optional<int64_t>(const MedVar &)> ReadOffset)
+      : Func(Func), Places(Places), ReadOffset(ReadOffset) {}
 
   StackArgumentReach find();
 
@@ -58,7 +61,7 @@ private:
             V.RegOff == x86reg::RDX);
   }
 
-  void access(const MedVar &Address, unsigned Bytes);
+  void access(const MedVar &Address, unsigned Bytes, std::optional<int64_t> At);
   void release(const MedVar &Address);
   void walk(const MedVar &Address);
   std::optional<int64_t> indexedFrom(const MedVar &Address, unsigned Depth);
@@ -69,6 +72,7 @@ private:
 
   const MedFunc &Func;
   EntryStackOffsetProof &Places;
+  llvm::function_ref<std::optional<int64_t>(const MedVar &)> ReadOffset;
   llvm::DenseMap<ValueKey, const MedOp *> Definitions;
   StackArgumentReach Reach;
 };
@@ -123,8 +127,9 @@ std::optional<int64_t> ReachFinder::indexedFrom(const MedVar &Address,
   }
 }
 
-void ReachFinder::access(const MedVar &Address, unsigned Bytes) {
-  if (const auto At = Places.offset(Address)) {
+void ReachFinder::access(const MedVar &Address, unsigned Bytes,
+                         std::optional<int64_t> At) {
+  if (At) {
     if (isArgument(*At))
       for (int64_t Word = wordOf(*At); Word < *At + int64_t(Bytes);
            Word += WordBytes)
@@ -230,10 +235,24 @@ StackArgumentReach ReachFinder::find() {
         const MedVar &In = Op.Inputs[I];
         if (In.isConst())
           continue;
+        // A memory FP operation consumes the address itself. A segmented
+        // or malformed read neither proves a parameter nor hands its address
+        // to a callee. Only the validated shape supplies the byte count.
+        if (I == 1 && Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst()) {
+          const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+          if (isX86FPStateMemoryIntrinsic(Id) &&
+              Id != Intrinsic::X86F16CStoreState) {
+            if (const auto Read = stackMemoryRead(Op))
+              access(In, Read->Bytes, ReadOffset(In));
+            continue;
+          }
+        }
         switch (stackAddressUse(Op, I)) {
         case StackAddressUse::Access:
-          access(In, Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size
-                                              : stackMemoryRead(Op)->Bytes);
+          access(In,
+                 Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size
+                                          : stackMemoryRead(Op)->Bytes,
+                 Places.offset(In));
           break;
         case StackAddressUse::Release:
           if (RecordsCaller && isStoredElsewhere(Op) &&
@@ -314,9 +333,10 @@ std::optional<int64_t> StackArgumentReach::openFrom() const {
   return First;
 }
 
-StackArgumentReach stackArgumentReach(const MedFunc &Func,
-                                      EntryStackOffsetProof &Places) {
-  return ReachFinder(Func, Places).find();
+StackArgumentReach stackArgumentReach(
+    const MedFunc &Func, EntryStackOffsetProof &Places,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> ReadOffset) {
+  return ReachFinder(Func, Places, ReadOffset).find();
 }
 
 } // namespace neverd::med_calling_conv_detail

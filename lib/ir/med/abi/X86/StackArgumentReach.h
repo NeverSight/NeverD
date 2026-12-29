@@ -9,6 +9,8 @@
 
 #include "neverd/ir/med/MedStackAlignment.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -47,9 +49,11 @@ struct StackArgumentReach {
 };
 
 /// Finds out what \p Func does with the words its caller passed on the stack,
-/// whose places \p Places gives.
-StackArgumentReach stackArgumentReach(const MedFunc &Func,
-                                      EntryStackOffsetProof &Places);
+/// whose places \p Places gives. \p ReadOffset follows the same address
+/// carriers as the parameter detector for instruction-owned reads.
+StackArgumentReach stackArgumentReach(
+    const MedFunc &Func, EntryStackOffsetProof &Places,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> ReadOffset);
 
 } // namespace neverd::med_calling_conv_detail
 

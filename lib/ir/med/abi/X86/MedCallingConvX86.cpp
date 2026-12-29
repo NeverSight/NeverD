@@ -328,7 +328,8 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
   std::optional<int64_t> AddressedFrom;
   if (!BoundStackWords && !Func.IsVariadic) {
     indexDefinitions();
-    const StackArgumentReach Reach = stackArgumentReach(Func, *Places);
+    const StackArgumentReach Reach =
+        stackArgumentReach(Func, *Places, traceRoot);
     AddressedFrom = Reach.addressedFrom();
     if (const auto Open = Reach.openFrom()) {
       MaxIdx = std::max(MaxIdx, static_cast<int>((*Open - 4) / 4));
