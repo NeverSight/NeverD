@@ -4,16 +4,38 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Normalize CP0 views, interrupt state, cache requests and hardware register
-/// selectors from the qualified MIPS16e2 and Release 6 instruction profiles.
+/// Normalize CP0 views, interrupt state, cache requests, hardware register
+/// selectors and reservations from qualified MIPS profiles.
 //===----------------------------------------------------------------------===//
+
+#include "MIPSIntegerOpcodes.h"
 
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 
 #include "llvm/Support/MathExtras.h"
 
+#include <optional>
+
 namespace neverd {
+namespace {
+constexpr std::optional<mips::ReservationTransfer>
+classicReservation(unsigned Opcode) {
+  switch (Opcode) {
+  case mips::major::LL:
+    return mips::reservationTransfer(Intrinsic::MIPSLoadLinkedWord);
+  case mips::major::LLD:
+    return mips::reservationTransfer(Intrinsic::MIPSLoadLinkedDouble);
+  case mips::major::SC:
+    return mips::reservationTransfer(Intrinsic::MIPSStoreConditionalWord);
+  case mips::major::SCD:
+    return mips::reservationTransfer(Intrinsic::MIPSStoreConditionalDouble);
+  default:
+    return std::nullopt;
+  }
+}
+} // namespace
+
 bool MIPSLifter::liftSystem(State &S, uint32_t Word) const {
   const unsigned Opcode = Word >> 26, RS = (Word >> 21) & 31,
                  RT = (Word >> 16) & 31, RD = (Word >> 11) & 31;
@@ -66,16 +88,34 @@ bool MIPSLifter::liftSystem(State &S, uint32_t Word) const {
     S.write(RT, Result);
     return true;
   }
-  if (!R6 && (Opcode == 48 || Opcode == 56)) {
-    const auto Address = S.binary(NdOp::INT_ADD, S.read(RS),
-                                  NdVar::cst(int64_t(int16_t(Word)), 4));
-    const auto Result = S.makeTemp(4);
-    if (Opcode == 48)
-      S.emitIntrinsic(Intrinsic::MIPSLoadLinkedWord, Result, {Address});
-    else
-      S.emitIntrinsic(Intrinsic::MIPSStoreConditionalWord, Result,
-                      {Address, S.read(RT)});
-    S.write(RT, Result);
+  if (const auto R =
+          R6 ? mips::r6Reservation(Word) : classicReservation(Opcode)) {
+    if (R->ElementBytes > S.Width || (!R->Store && R->Paired && RT && RT == RD))
+      return false;
+    auto Address = S.read(RS);
+    if (!R->Paired) {
+      const auto Offset =
+          R6 ? llvm::SignExtend64<9>(Word >> 7) : int64_t(int16_t(Word));
+      if (Offset)
+        Address = S.binary(NdOp::INT_ADD, Address, NdVar::cst(Offset, S.Width));
+    }
+    if (R->Store) {
+      const auto Result = S.makeTemp(4);
+      if (R->Paired)
+        S.emitIntrinsic(R->Id, Result, {Address, S.read(RT), S.read(RD)});
+      else
+        S.emitIntrinsic(R->Id, Result, {Address, S.read(RT)});
+      S.write(RT, Result);
+    } else {
+      const auto Value = S.makeTemp(R->bytes());
+      S.emitIntrinsic(R->Id, Value, {Address});
+      S.write(RT, S.resize(Value, R->ElementBytes));
+      if (R->Paired && RD) {
+        const auto High = S.makeTemp(R->ElementBytes);
+        S.emit(NdOp::SUBBYTES, High, {Value, NdVar::cst(R->ElementBytes, 4)});
+        S.write(RD, High);
+      }
+    }
     return true;
   }
   if ((Word & (R6 ? 0xffe0063fu : 0xffe007ffu)) == 0x7c00003b) {

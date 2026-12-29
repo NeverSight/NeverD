@@ -246,9 +246,10 @@ constexpr bool scalarMayWriteMemory(Intrinsic Id) {
     return R->Store;
   return mergeStore(Id).has_value() || isCacheIntrinsic(Id);
 }
-constexpr bool isStatefulScalar(Intrinsic Id) {
-  return isScalarFPArithmetic(Id) || isScalarFPControl(Id) ||
-         reservationTransfer(Id).has_value() || isSystemIntrinsic(Id) ||
+/// These effects require a bound system, reservation or retirement model.
+/// COP1 can instead execute a qualified native instruction with its FCSR.
+constexpr bool requiresSystemState(Intrinsic Id) {
+  return reservationTransfer(Id).has_value() || isSystemIntrinsic(Id) ||
          Id == Intrinsic::MIPSPause || isCacheIntrinsic(Id) ||
          Id == Intrinsic::MIPSHistoricalBegin ||
          Id == Intrinsic::MIPSHistoricalRetire ||
@@ -258,6 +259,10 @@ constexpr bool isStatefulScalar(Intrinsic Id) {
          Id == Intrinsic::MIPSHistoricalOverflow ||
          Id == Intrinsic::MIPSHistoricalTrap ||
          Id == Intrinsic::MIPSHistoricalAddressCheck;
+}
+constexpr bool isStatefulScalar(Intrinsic Id) {
+  return isScalarFPArithmetic(Id) || isScalarFPControl(Id) ||
+         requiresSystemState(Id);
 }
 constexpr bool localCP0Word(uint64_t Index, bool Write) {
   switch (Index) {

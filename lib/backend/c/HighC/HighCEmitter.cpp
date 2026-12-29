@@ -7067,6 +7067,12 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
   CheckRequirement = [&](const ExprPtr &Expr) {
     if (!Expr || !Seen.insert(Expr.get()).second)
       return;
+    if (Expr->Kind == ExprKind::Call &&
+        mips::requiresSystemState(Expr->IntrinsicId)) {
+      if (!mipsScalarHighShapeIsValid(*Expr, Opts.TheArch))
+        throw std::runtime_error(mips::kMalformedScalar);
+      throw std::runtime_error(mips::kStatefulSourceUnsupported);
+    }
     if (isAArch64AddressMemoryIntrinsic(Expr->IntrinsicId)) {
       if (Opts.TheArch != Arch::AArch64 ||
           !aarch64AddressMemoryHighShapeIsValid(*Expr))

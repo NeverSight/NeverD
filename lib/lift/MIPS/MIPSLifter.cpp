@@ -687,6 +687,12 @@ bool MIPSLifter::liftInteger(State &S, uint32_t Word) const {
   }
   case mips::major::MSA:
     return liftMSA(S, Word);
+  case mips::major::LL:
+  case mips::major::LLD:
+  case mips::major::SC:
+  case mips::major::SCD:
+    return ISARevision && ISARevision < 6 && !R5900 &&
+           !isMIPSCompressedMode(Mode) && liftSystem(S, Word);
   case mips::major::SPECIAL3: // integer bitfields and lane permutations
     return liftBitfield(S, Word) || liftDSP(S, Word);
   default:

@@ -51,6 +51,70 @@ namespace {
 
 class MIPSPipeline : public ::testing::TestWithParam<Arch> {};
 
+TEST_P(MIPSPipeline, ReservationRefusesOnlyItsOwnDefinitionInAnAuditedUnit) {
+  mips_test::ELFBytes File(GetParam());
+  File.put(0x100, 0xc0800000, 4); // LL zero,0(a0) still sets the reservation
+  File.put(0x104, 0x03e00008, 4);
+  File.put(0x108, 0x24020003, 4);
+  File.put(0x110, 0x03e00008, 4);
+  File.put(0x114, 0x24020007, 4);
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Image->Entry, Image->Entry + 16};
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OmitRefusedFunctions = true;
+    Options.LiftMode = Options.OmitRefusedLLVMBodies = LLVM;
+    auto Result = Pipeline().run(*Image, Context, Options);
+    EXPECT_TRUE(Result.Success) << Result.Error;
+    if (!Result.Success)
+      continue;
+    ASSERT_EQ(Result.MedFuncs.size(), 2u);
+    EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+    if (LLVM) {
+      ASSERT_TRUE(Result.LlvmModule);
+      EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule));
+      unsigned Defined = 0;
+      for (const auto &F : *Result.LlvmModule)
+        if (!F.isDeclaration())
+          ++Defined;
+      EXPECT_EQ(Defined, 1u);
+      unsigned Refused = 0;
+      for (const auto &Audit : Result.FunctionAudits)
+        if (!Audit.LLVMDiagnostic.empty()) {
+          ++Refused;
+          EXPECT_EQ(Audit.Entry, Image->Entry);
+          EXPECT_NE(Audit.LLVMDiagnostic.find(mips::kStatefulSourceUnsupported),
+                    std::string::npos);
+        }
+      EXPECT_EQ(Refused, 1u);
+      continue;
+    }
+    ASSERT_EQ(Result.HighFuncs.size(), 2u);
+    CEmitterOptions Emit;
+    Emit.TheArch = GetParam();
+    Emit.Format = BinaryFormat::ELF;
+    Emit.Image = &*Image;
+    Emit.StructuredExceptionSyntax = false;
+    std::vector<CEmitterOptions::RefusedDefinition> Refused;
+    Emit.RefusedDefinitions = &Refused;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    EXPECT_NO_THROW(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+    EXPECT_EQ(Refused.size(), 1u);
+    if (!Refused.empty()) {
+      EXPECT_EQ(Refused.front().Entry, Image->Entry);
+      EXPECT_EQ(Refused.front().Reason, mips::kStatefulSourceUnsupported);
+    }
+    EXPECT_NE(Text.find("return 7"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("return 3"), std::string::npos) << Text;
+  }
+}
+
 // A MIPS I to III processor delivers some results late. Code that waits for
 // them is source like any other. A function that uses one too early is none:
 // it is left out with the instruction that comes too soon.

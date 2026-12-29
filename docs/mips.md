@@ -2396,14 +2396,19 @@ feature evidence are checked before effects. SC captures the original address
 and stored value before overwriting its GPR with 0/1. An unused result cannot
 remove the memory/reservation or system effect. SC ends stack-memory argument
 recovery, so an earlier outgoing stack value cannot survive a conditional write.
-Classic Release 6 reservations and CP0 transfers are described below.
+Classic MIPS32 and MIPS64 Releases 1, 2, 3 and 5 also lift `LL` and `SC`
+with a signed 16-bit offset. MIPS64 additionally lifts `LLD` and `SCD`.
+Addresses use the entire GPR. A word load sign-extends on MIPS64 and a
+word store reads just the low four bytes. The zero register discards a
+result without suppressing the access. Release 6 uses separate encodings
+described below.
 
 `NdOpEmulator::setMIPSReservationModel` explicitly selects a flat,
 synchronizable ordinary-RAM model with identity virtual/physical addresses,
 Config5.LLB=1 and a supplied power-of-two coherence granule of at least four
 bytes. It assumes no unreported interference or cache eviction. Incoming
 reservation knowledge is unknown until LL or an explicitly reported clear.
-Aligned mapped reads establish or replace the word reservation. SC checks full
+Aligned mapped reads establish or replace the reservation. SC checks full
 mapping and write permission even on a known failure, matches the LL address,
 and clears the reservation after completion. Same-granule committed stores
 invalidate it even after an ABA change; unknown calls, skipped unknown effects
@@ -2473,6 +2478,10 @@ blocked/descheduling path is inferred. Classic PAUSE is also refused outside
 this admitted profile, rather than falling through the zero-destination SLL rule.
 
 HighC, LLVM and LLVMC explicitly refuse native lowering of this stateful slice.
+An audited unit lists each refused body with its entry and reason. It can
+still emit the other functions, treating calls to the omitted bodies as
+external. A strict request for one such body fails. Fast pseudocode keeps
+the linked load and conditional store as separate effectful operations.
 An isolated LL/SC asm helper would permit compiler spills or calls inside the
 reservation interval; ordinary loads/stores or compare-exchange are not a
 replacement. A future native-source contract must own the whole reservation or
