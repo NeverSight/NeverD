@@ -1583,3 +1583,39 @@ TEST(SymMBAProductField, AFlatGateJoinOnlyNeedsToReadTheWideScale) {
   auto Difference = C.mkMul({C.mkConst(Weight), M, C.mkNot(C.mkOr(A, B))});
   EXPECT_EQ(Fold(Other, 512), C.mkAdd(X, Difference));
 }
+
+TEST(SymMBAProductField, LocalSelfShiftReservesTheWideZero) {
+  auto Check = [](unsigned W, size_t Limit, size_t Bytes, bool Enough) {
+    SCOPED_TRACE(W);
+    SCOPED_TRACE(Limit);
+    SCOPED_TRACE(Bytes);
+    SymContext C;
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W), X = C.mkVar("x", W);
+    auto M = C.mkLShr(X, X);
+    auto Input = C.mkAdd(C.mkMul(M, C.mkXor(A, B)),
+                         C.mkMul({C.mkConst(W, 2), M, C.mkAnd(A, B)}));
+    const auto Joined = C.mkMul(M, C.mkAdd(A, B));
+    MBAOptions O;
+    O.MaxTableBytes = Bytes;
+    detail::WorkBudget Budget(Limit);
+    auto Status = detail::ProductFold::Partial;
+    const auto First = C.numNodes();
+    const auto Out = detail::foldProductSlices(C, Input, O, Budget, Status);
+    EXPECT_LE(Budget.used(), Limit);
+    if (Enough) {
+      EXPECT_TRUE(C.isConstZero(Out));
+      EXPECT_EQ(Budget.used(), Limit);
+    } else {
+      EXPECT_EQ(Out, Joined);
+      EXPECT_EQ(Status, detail::ProductFold::Local);
+      for (size_t I = First; I < C.numNodes(); ++I)
+        EXPECT_FALSE(C.isConstZero(SymRef(I)));
+    }
+  };
+  // 38 structural units and one read per extra limb.
+  constexpr size_t Gates = 38 * sizeof(SymRef);
+  Check(4097, 102, Gates, false);
+  Check(129, 42, Gates + 24, false);
+  Check(129, 43, Gates + 23, false);
+  Check(129, 43, Gates + 24, true);
+}

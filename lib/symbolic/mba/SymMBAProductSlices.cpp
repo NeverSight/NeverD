@@ -5247,8 +5247,20 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
             !Budget.unlimited() &&
             (Local || Budget.available() / kFactorPasses < Cost)) {
           for (auto F : Ctx.operands(Out))
-            if (isLogicalSelfShift(Ctx, F))
-              return Ctx.mkConst(W, 0);
+            if (isLogicalSelfShift(Ctx, F)) {
+              // The join itself may not have needed a wide literal.
+              // Keep the exact product if the zero does not fit.
+              if (High) {
+                const auto Scratch = Bytes - Work * sizeof(SymRef);
+                if (High + 1 > Scratch / sizeof(uint64_t) ||
+                    !Budget.canConsume(High + 1)) {
+                  Status = ProductFold::Local;
+                  return Out;
+                }
+                Budget.consume(High + 1);
+              }
+              return Ctx.mkZero(W);
+            }
           Status = ProductFold::Local;
           return product::finishProduct(Ctx, Out, Budget,
                                         Bytes - Work * sizeof(SymRef));
