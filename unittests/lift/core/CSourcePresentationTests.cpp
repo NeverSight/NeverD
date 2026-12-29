@@ -37,9 +37,11 @@
 #include "llvm/IR/Module.h"
 #include "llvm/Support/SourceMgr.h"
 
+#include <cstdint>
 #include <initializer_list>
 #include <map>
 #include <string_view>
+#include <utility>
 
 using namespace neverd;
 
@@ -274,6 +276,88 @@ TEST(CSourcePresentation, ExternalCallAddressesSurviveCProjection) {
                   Ambiguous ? std::nullopt : std::optional<va_t>(0x2000));
       }
     EXPECT_TRUE(Found) << Text;
+  }
+}
+
+TEST(CSourcePresentation, IndexedDataSizesPreserveEveryContainingSymbol) {
+  BinaryImage Image;
+  const auto Add = [&](va_t Start, uint64_t Size) {
+    Symbol S;
+    S.Addr = Start;
+    S.Size = Size;
+    S.IsFunc = false;
+    Image.Symbols.push_back(S);
+  };
+  // Unsorted, with nested, adjacent, repeated and differently sized aliases.
+  Add(31, 1);
+  Add(24, 3);
+  Add(8, 8);
+  Add(24, 5);
+  Add(20, 4);
+  Add(12, 1);
+  Add(20, 4);
+  Add(21, 0);
+  Add(InvalidVA - 3, 8);
+  Image.Symbols.push_back(Symbol::makeFunc(19, 8));
+  CDataSymbolSizes Sizes;
+  const auto Check = [&](va_t Address) {
+    SCOPED_TRACE(Address);
+    EXPECT_EQ(Sizes.largestAt(Image, Address), Image.dataObjectSizeAt(Address));
+    for (uint64_t Size = 1; Size <= 10; ++Size) {
+      const bool Allowed = llvm::all_of(Image.Symbols, [&](const Symbol &S) {
+        return S.IsFunc || Address < S.Addr || Address - S.Addr >= S.Size ||
+               (Address == S.Addr && Size == S.Size);
+      });
+      EXPECT_EQ(Sizes.permitsLiteral(Image, Address, Size), Allowed);
+    }
+  };
+  for (va_t Address = 0; Address <= 32; ++Address)
+    Check(Address);
+  for (va_t Delta = 0; Delta <= 8; ++Delta)
+    Check(InvalidVA - Delta);
+  BinaryImage Empty;
+  EXPECT_TRUE(Sizes.permitsLiteral(Empty, 25, 3));
+  EXPECT_EQ(Sizes.largestAt(Empty, 24), 0u);
+  EXPECT_FALSE(Sizes.permitsLiteral(Image, 25, 3));
+}
+
+TEST(CSourcePresentation, IndexedLiteralsKeepTheWholeObjectAndTheTerminator) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data = {'a', 'b', 'c', 0, 0, 0, 'd', 0, 'e', 0, 0, 0};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Section DataSection;
+  DataSection.VA = Data.VA;
+  DataSection.Flags = Data.Flags;
+  DataSection.Size = DataSection.FileSz = Data.Size;
+  Image.Sections.push_back(DataSection);
+  Image.Segments.push_back(std::move(Data));
+  for (unsigned Extent : {0u, 4u, 4u, 6u}) {
+    Symbol S;
+    S.Addr = 0x2000;
+    S.Size = Extent;
+    S.IsFunc = false;
+    Image.Symbols.push_back(S);
+    CDataSymbolSizes Sizes;
+    for (bool Empty : {false, true})
+      for (bool Narrow : {false, true})
+        for (va_t Address = 0x2000; Address < 0x200c; ++Address)
+          EXPECT_EQ(imageStringLiteral(&Image, Address, Empty, Narrow),
+                    imageStringLiteral(&Image, Address, Empty, Narrow, nullptr,
+                                       &Sizes));
+    EXPECT_EQ(
+        bool(stringLiteralAt(&Image, nullptr, 0x2000, false, nullptr, &Sizes)),
+        Extent != 6);
+    EXPECT_FALSE(
+        imageStringLiteral(&Image, 0x2004, false, false, nullptr, &Sizes));
+    EXPECT_EQ(
+        bool(imageStringLiteral(&Image, 0x2004, true, true, nullptr, &Sizes)),
+        Extent != 6);
   }
 }
 

@@ -2780,7 +2780,8 @@ void LLVMCWriter::writeReferencedImageObjects(
     if (Img && DeclaredCalleeNames.count(Name) && Img->findImportAt(Addr))
       return;
     if (!Name.empty() &&
-        !stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true, Relocations) &&
+        !stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true, Relocations,
+                         &SymbolSizes) &&
         Spelled(Name))
       Declare(Name, AddressType(Addr), /*Widen=*/false);
   };

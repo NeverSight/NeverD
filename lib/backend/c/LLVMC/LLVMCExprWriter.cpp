@@ -1175,8 +1175,9 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
     if (CE->getOpcode() == llvm::Instruction::IntToPtr) {
       if (auto *CI = llvm::dyn_cast<llvm::ConstantInt>(CE->getOperand(0));
           CI && CI->getBitWidth() <= 64)
-        if (auto Lit = stringLiteralAt(Img, Dbg, CI->getZExtValue(),
-                                       /*AllowEmpty=*/true, Relocations))
+        if (auto Lit =
+                stringLiteralAt(Img, Dbg, CI->getZExtValue(),
+                                /*AllowEmpty=*/true, Relocations, &SymbolSizes))
           return AddressText(*Lit);
     }
     if (CE->getOpcode() == llvm::Instruction::BitCast ||
@@ -4107,8 +4108,8 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
   // A string-looking prefix at an interior address cannot replace that
   // object: a later access may read bytes beyond the first terminator.
   if (auto VA = declaredImageDataVA(V))
-    if (auto Lit =
-            stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/true, Relocations))
+    if (auto Lit = stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/true,
+                                   Relocations, &SymbolSizes))
       return AddressText(*Lit);
   if (!llvm::isa<llvm::LoadInst>(V)) {
     if (auto Acc = frameSlotAccess(V, 0, /*AddressOf=*/true))
@@ -4937,8 +4938,9 @@ std::string LLVMCWriter::gepExpr(const llvm::GEPOperator &GEP) {
   if (Variables.empty())
     if (const auto Function = functionAddress(GEP.getPointerOperand())) {
       const llvm::APInt Address = llvm::APInt(Bits, *Function) + Offset;
-      if (auto Literal = stringLiteralAt(Img, Dbg, Address.getZExtValue(),
-                                         /*AllowEmpty=*/true, Relocations))
+      if (auto Literal =
+              stringLiteralAt(Img, Dbg, Address.getZExtValue(),
+                              /*AllowEmpty=*/true, Relocations, &SymbolSizes))
         return *Literal;
     }
   const std::string Carrier = "uint" + std::to_string(Bits) + "_t";

@@ -3051,6 +3051,7 @@ public:
   /// asks of one address again and again; each answer reads the image's
   /// symbols and relocations.
   std::optional<std::string> stringLiteral(va_t Addr) const;
+  mutable CDataSymbolSizes SymbolSizes;
   mutable std::unordered_map<va_t, std::optional<std::string>> StringLiterals;
   /// The string literalInterior() finds an address inside: where it starts,
   /// its literal, and its array's bytes, the terminator included.

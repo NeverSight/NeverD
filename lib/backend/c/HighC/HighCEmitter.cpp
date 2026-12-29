@@ -5548,7 +5548,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       // The object's own extent holds the string; bytes after it are zero,
       // as the array's initializer leaves them.
       uint64_t Bytes = String->Bytes;
-      if (const uint64_t Declared = Opts.Image->dataObjectSizeAt(Addr)) {
+      if (const uint64_t Declared = SymbolSizes.largestAt(*Opts.Image, Addr)) {
         if (Declared < Bytes || Declared % String->UnitBytes)
           continue;
         const uint8_t *Tail =
@@ -5604,7 +5604,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // the external object with a zero-filled local array.
   const auto CopiedObjects = collectCopiedDataObjects(*Opts.Image);
   for (const auto &[Base, Name] : CopiedObjects) {
-    const uint64_t Bytes = Opts.Image->dataObjectSizeAt(Base);
+    const uint64_t Bytes = SymbolSizes.largestAt(*Opts.Image, Base);
     for (const auto &[Addr, Obj] : ImageObjects) {
       const uint64_t Access =
           std::max<uint64_t>(Obj.IndexedBytes, Obj.Type ? Obj.Type->Size : 0);
@@ -5712,7 +5712,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (First == ImageObjects.end() || First->first != GroupBase ||
           First->second.Header.empty())
         return false;
-      const uint64_t Own = Opts.Image->dataObjectSizeAt(GroupBase);
+      const uint64_t Own = SymbolSizes.largestAt(*Opts.Image, GroupBase);
       return GroupCount == 1 || (Own && GroupEnd - GroupBase <= Own);
     };
     if (WithinHeaderObject() && Backing.Words.empty()) {
@@ -5724,7 +5724,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     if (!Backing.Header)
       for (const auto &[Base, Name] : CopiedObjects)
         if (Base < GroupEnd &&
-            GroupBase < Base + Opts.Image->dataObjectSizeAt(Base))
+            GroupBase < Base + SymbolSizes.largestAt(*Opts.Image, Base))
           throw std::invalid_argument(
               "HighC cannot create local backing for runtime COPY object " +
               Name);
@@ -6252,8 +6252,8 @@ void HighCWriter::writePointerBackings(const std::vector<va_t> &Deferred) {
 std::optional<std::string> HighCWriter::stringLiteral(va_t Addr) const {
   auto [Known, Added] = StringLiterals.try_emplace(Addr);
   if (Added)
-    Known->second =
-        stringLiteralAt(Opts.Image, Dbg, Addr, false, SharedRelocations);
+    Known->second = stringLiteralAt(Opts.Image, Dbg, Addr, false,
+                                    SharedRelocations, &SymbolSizes);
   return Known->second;
 }
 

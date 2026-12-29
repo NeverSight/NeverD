@@ -1204,6 +1204,7 @@ public:
   CSourceRecorder *SourceRecorder = nullptr;
   const LLVMCInstructionAddresses *SourceAddresses = nullptr;
   const RelocationProvenanceIndex *Relocations = nullptr;
+  mutable CDataSymbolSizes SymbolSizes;
   /// The operation currently consuming an unavailable value. Inline rendering
   /// establishes its own context, so cached expressions never inherit a
   /// caller's address or the unknown seed's definition site.

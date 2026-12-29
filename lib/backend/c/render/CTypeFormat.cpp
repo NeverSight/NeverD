@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -228,9 +229,64 @@ bool appendStatedLiteralCharacter(uint32_t Ch, std::string &Out) {
 }
 } // namespace
 
+void CDataSymbolSizes::index(const BinaryImage &Image) {
+  if (Indexed == &Image)
+    return;
+  Indexed = nullptr;
+  Objects.clear();
+  for (const Symbol &Sym : Image.Symbols)
+    if (!Sym.IsFunc && Sym.Size)
+      Objects.push_back({Sym.Addr, Sym.Size, 0});
+  // Equal aliases agree. Keep different extents at the same address, even
+  // though only the largest matters to the image object's storage.
+  const auto Before = [](const Object &A, const Object &B) {
+    return A.Start != B.Start ? A.Start < B.Start : A.Size > B.Size;
+  };
+  if (!llvm::is_sorted(Objects, Before))
+    llvm::sort(Objects, Before);
+  Objects.erase(std::unique(Objects.begin(), Objects.end(),
+                            [](const Object &A, const Object &B) {
+                              return A.Start == B.Start && A.Size == B.Size;
+                            }),
+                Objects.end());
+  va_t Last = 0;
+  for (auto &O : Objects) {
+    // The original containment test uses subtraction and cannot wrap.
+    Last = std::max(Last, O.Start + std::min(O.Size - 1, InvalidVA - O.Start));
+    O.Reach = Last;
+  }
+  Indexed = &Image;
+}
+
+std::vector<CDataSymbolSizes::Object>::const_iterator
+CDataSymbolSizes::lowerBound(const BinaryImage &Image, va_t Address) {
+  index(Image);
+  return llvm::lower_bound(Objects, Address, [](const Object &O, va_t Addr) {
+    return O.Start < Addr;
+  });
+}
+
+uint64_t CDataSymbolSizes::largestAt(const BinaryImage &Image, va_t Address) {
+  const auto It = lowerBound(Image, Address);
+  return It != Objects.end() && It->Start == Address ? It->Size : 0;
+}
+
+bool CDataSymbolSizes::permitsLiteral(const BinaryImage &Image, va_t Address,
+                                      uint64_t Size) {
+  const auto It = lowerBound(Image, Address);
+  // A shorter, later object can hide a containing one in address order.
+  if (It != Objects.begin() && std::prev(It)->Reach >= Address)
+    return false;
+  if (It == Objects.end() || It->Start != Address)
+    return true;
+  const auto Next = std::next(It);
+  return It->Size == Size && (Next == Objects.end() || Next->Start != Address);
+}
+
 std::optional<std::string>
 imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
-                   bool Narrow, const RelocationProvenanceIndex *Relocations) {
+                   bool Narrow, const RelocationProvenanceIndex *Relocations,
+                   CDataSymbolSizes *Sizes) {
   // The image's own headers describe the image that runs, not this file:
   // none of their bytes is a literal (BinaryImage::imageBaseOffset).
   if (!Img || Addr == 0 || Addr == InvalidVA || Img->imageBaseOffset(Addr))
@@ -252,6 +308,8 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
   if (Off >= Seg->Data.size())
     return std::nullopt;
   const uint8_t *Base = Seg->Data.data() + Off;
+  if (!AllowEmpty && !*Base)
+    return std::nullopt;
   const size_t Remain =
       std::min(Seg->Data.size() - static_cast<size_t>(Off),
                ::neverd::limits::backend::kCTypeFormatStringWindow);
@@ -260,6 +318,8 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
   // struct of a short number and a null pointer reads as a one-character
   // wide string.
   auto IsOwnObject = [&](size_t Extent) {
+    if (Sizes)
+      return Sizes->permitsLiteral(*Img, Addr, Extent);
     for (const Symbol &Sym : Img->Symbols) {
       if (Sym.IsFunc || !Sym.Size || Addr < Sym.Addr ||
           Addr - Sym.Addr >= Sym.Size)
@@ -350,8 +410,10 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
 
 std::optional<std::string>
 stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
-                bool AllowEmpty, const RelocationProvenanceIndex *Relocations) {
-  auto Text = imageStringLiteral(Img, Addr, AllowEmpty, false, Relocations);
+                bool AllowEmpty, const RelocationProvenanceIndex *Relocations,
+                CDataSymbolSizes *Sizes) {
+  auto Text =
+      imageStringLiteral(Img, Addr, AllowEmpty, false, Relocations, Sizes);
   if (Text && Text->front() == '"')
     return Text;
   if (!Img || Addr == 0 || Addr == InvalidVA)

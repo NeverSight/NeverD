@@ -21,9 +21,11 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace llvm {
 class Type;
@@ -82,6 +84,29 @@ bool hasCSpelling(const TypeRef &Ty);
 /// establish a by-value argument, local, or return ABI.
 bool hasCValueLayout(const TypeRef &Ty);
 
+/// A writer's index of all sized data symbols. The image must stay unchanged
+/// for the lifetime of the writer. Built only when a candidate needs a size.
+class CDataSymbolSizes {
+public:
+  /// Like BinaryImage::dataObjectSizeAt, including differently sized aliases.
+  uint64_t largestAt(const BinaryImage &Image, va_t Address);
+  /// Every sized symbol containing Address must be the literal itself.
+  bool permitsLiteral(const BinaryImage &Image, va_t Address, uint64_t Size);
+
+private:
+  struct Object {
+    va_t Start;
+    uint64_t Size;
+    /// Last byte covered by this or any earlier object.
+    va_t Reach;
+  };
+  const BinaryImage *Indexed = nullptr;
+  std::vector<Object> Objects;
+  void index(const BinaryImage &Image);
+  std::vector<Object>::const_iterator lowerBound(const BinaryImage &Image,
+                                                 va_t Address);
+};
+
 /// Readonly printable C/wchar image bytes as `"..."` / `L"..."`.
 /// Non-ASCII or writable/executable bytes stay unnamed. Empty NUL-only
 /// strings stay unnamed unless \p AllowEmpty (MSVC `??_C@` publics).  Bytes
@@ -94,7 +119,8 @@ bool hasCValueLayout(const TypeRef &Ty);
 std::optional<std::string>
 imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty = false,
                    bool Narrow = false,
-                   const RelocationProvenanceIndex *Relocations = nullptr);
+                   const RelocationProvenanceIndex *Relocations = nullptr,
+                   CDataSymbolSizes *Sizes = nullptr);
 
 /// A string literal at \p Addr as C: the image's read-only printable text
 /// (imageStringLiteral), or the literal a symbol's name spells there (MSVC's
@@ -105,7 +131,8 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty = false,
 std::optional<std::string>
 stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
                 bool AllowEmpty = false,
-                const RelocationProvenanceIndex *Relocations = nullptr);
+                const RelocationProvenanceIndex *Relocations = nullptr,
+                CDataSymbolSizes *Sizes = nullptr);
 
 /// Whether \p Addr, in an executable section, begins data that the debug
 /// information names there and no code claims (BinaryImage::DataInCode): a

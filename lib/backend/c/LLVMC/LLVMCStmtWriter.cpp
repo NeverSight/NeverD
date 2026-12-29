@@ -9133,9 +9133,9 @@ const X86LinuxPatchSites::Logger *linkedLogger(const BinaryImage &Img,
 std::optional<std::string>
 kernelLogLiteral(const BinaryImage &Img, va_t Address,
                  const RelocationProvenanceIndex *Relocations,
-                 llvm::StringRef *Bytes = nullptr) {
+                 CDataSymbolSizes &Sizes, llvm::StringRef *Bytes = nullptr) {
   auto Literal = imageStringLiteral(&Img, Address, /*AllowEmpty=*/true,
-                                    /*Narrow=*/true, Relocations);
+                                    /*Narrow=*/true, Relocations, &Sizes);
   if (!Literal)
     return std::nullopt;
   const auto *Seg = Img.getSegmentFor(Address);
@@ -9205,6 +9205,7 @@ std::optional<std::string> mergedStringLiteral(
     const BinaryImage &Img, const llvm::Instruction &Merge,
     const llvm::ConstantInt &Incoming, const LLVMCAnalysisState &Analysis,
     FrameOffset Offset, const RelocationProvenanceIndex *Relocations,
+    CDataSymbolSizes &Sizes,
     llvm::function_ref<std::optional<va_t>(const llvm::Value *)> AddressOf) {
   // A loop-carried PHI can feed itself on the edge that skips the
   // logger. Require a single observable consumer of the merged value.
@@ -9257,12 +9258,12 @@ std::optional<std::string> mergedStringLiteral(
                !storesFormatArgument(*Push, *Call, Index, Offset)))
     return std::nullopt;
   if (Index == Log->formatIndex())
-    return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
+    return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations, Sizes);
   if (Log->Scan || Index < Log->FixedCount)
     return std::nullopt;
   const auto Format = AddressOf(Call->getArgOperand(Log->formatIndex()));
   llvm::StringRef Text;
-  if (!Format || !kernelLogLiteral(Img, *Format, Relocations, &Text))
+  if (!Format || !kernelLogLiteral(Img, *Format, Relocations, Sizes, &Text))
     return std::nullopt;
   llvm::SmallVector<uint16_t, 64> Units(Text.bytes_begin(), Text.bytes_end());
   const auto Types =
@@ -9273,7 +9274,7 @@ std::optional<std::string> mergedStringLiteral(
   if (Type->Kind != NdTypeKind::Ptr || !Type->Pointee ||
       Type->Pointee->Kind != NdTypeKind::Int || Type->Pointee->Size != 1)
     return std::nullopt;
-  return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
+  return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations, Sizes);
 }
 
 // A full-width integer merge may select the table installed into an
@@ -9352,7 +9353,8 @@ std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
                 return Slot->second;
               return std::nullopt;
             },
-            Relocations, [&](const llvm::Value *V) { return imageDataVA(V); }))
+            Relocations, SymbolSizes,
+            [&](const llvm::Value *V) { return imageDataVA(V); }))
       return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
              ")";
     if (!Img->IsRelocatable && storedDispatchTable(Merge)) {
@@ -9390,7 +9392,8 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
        Arg->getType()->isIntegerTy(Img->getPointerSize() * 8)) &&
       kernelStringSlot(*Img, Call, ArgIdx))
     if (const auto Address = imageDataVA(Arg))
-      if (auto Literal = kernelLogLiteral(*Img, *Address, Relocations)) {
+      if (auto Literal =
+              kernelLogLiteral(*Img, *Address, Relocations, SymbolSizes)) {
         if (Arg->getType()->isIntegerTy())
           return "(" + typeToCLLVM(Arg->getType()) + ")(uintptr_t)(" +
                  *Literal + ")";
@@ -9404,9 +9407,10 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
       Callee && Callee->isDeclaration() &&
       libc::isCStringParameter(printedCalleeName(Call), ArgIdx))
     if (const auto Address = imageDataVA(Arg))
-      if (const auto Literal = imageStringLiteral(Img, *Address,
-                                                  /*AllowEmpty=*/true,
-                                                  /*Narrow=*/true)) {
+      if (const auto Literal =
+              imageStringLiteral(Img, *Address,
+                                 /*AllowEmpty=*/true,
+                                 /*Narrow=*/true, Relocations, &SymbolSizes)) {
         if (PointerSpelling)
           *PointerSpelling = true;
         return *Literal;

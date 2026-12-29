@@ -11009,7 +11009,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (NarrowStringOperands.count(&E))
       Literal = imageStringLiteral(Opts.Image, E.ConstVal,
                                    /*AllowEmpty=*/false, /*Narrow=*/true,
-                                   SharedRelocations);
+                                   SharedRelocations, &SymbolSizes);
     if (!Literal)
       Literal = stringLiteral(E.ConstVal);
     if (!Literal) {
@@ -12756,7 +12756,7 @@ void HighCWriter::noteImageAddress(va_t Addr) {
   // The address alone stands in with an integer as wide as the object its
   // symbol sizes, else as the accesses that name it, or the pointer a
   // relocated slot holds, which the type of any access replaces.
-  uint64_t Size = Opts.Image ? Opts.Image->dataObjectSizeAt(Addr) : 0;
+  uint64_t Size = Opts.Image ? SymbolSizes.largestAt(*Opts.Image, Addr) : 0;
   if (!Size)
     if (const auto *Widths = Opts.dataAccessWidths())
       Size = Widths->at(Addr).value_or(0);
