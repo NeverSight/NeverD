@@ -571,7 +571,8 @@ std::unique_ptr<Backend> openInput(const fs::path &Input) {
   auto Owned = std::make_unique<worker::Engine>(
       worker::Engine::CacheLimits{.analysisBytes = Budget.AnalysisBytes,
                                   .namedViewBytes = Budget.ViewBytes,
-                                  .archiveEvictedViews = false});
+                                  .archiveEvictedViews = false,
+                                  .reuseEntryScans = true});
   try {
     // File clients can finish after listing tools. Discover and prepare
     // functions on the first read that needs them, not across the image.

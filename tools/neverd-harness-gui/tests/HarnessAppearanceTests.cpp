@@ -5777,13 +5777,17 @@ private:
         QVERIFY(!find("queuedInputs"));
         send("只保留三条。", Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(find("steerQueuedInput-0"));
-        // The queue can appear before the CLI unlocks the editor. ListView
-        // can also replace a delegate created with an empty viewport.
+        // The row can appear before the queue receipt unlocks the editor.
         QTRY_VERIFY(!editor->property("sending").toBool());
+        // ListView can create the first delegate while the queue is still
+        // 0 x 0. Track the rendered button across the subsequent draft edit,
+        // not a provisional delegate from before the first layout.
         QVERIFY(waitForFrame(*window));
+        const auto *queue = find("queuedInputs");
+        QVERIFY(queue && !queue->boundingRect().isEmpty());
         QPointer<QQuickItem> button = find("steerQueuedInput-0");
+        QVERIFY(button && !button->boundingRect().isEmpty());
         editor->setProperty("text", "用简短的句子。");
-        // Typing can move the rendered row but must not replace its button.
         QVERIFY(waitForFrame(*window));
         QVERIFY(button && button == find("steerQueuedInput-0"));
         QTest::mouseClick(
@@ -6466,6 +6470,9 @@ private:
         QCOMPARE(child({"symbolic-ref", "--short", "HEAD"}), "notes/local\n");
         QCOMPARE(child({"ls-files"}), "");
         QCOMPARE(child({"remote"}), "");
+        // This repository was initialized through the UI, not GitFixture::init.
+        // Stage the original bytes even on hosts with core.autocrlf enabled.
+        child.configure();
         QVERIFY(find("editWorking:notes.py"));
         click("stage:notes.py");
         QTRY_VERIFY_WITH_TIMEOUT(find("editStaged:notes.py"), 15000);
@@ -10879,13 +10886,21 @@ Row {
   }
 
   void findInConversation() { checkFind(FindCheck::Literal); }
+  void findWhileSettlingAtEnd() { checkFind(FindCheck::PendingTail); }
   void findBySpeakerAndCase() { checkFind(FindCheck::Filters); }
   void findFromSelectedCode() { checkFind(FindCheck::SelectedCode); }
   void findAndReturnToReading() { checkFind(FindCheck::Return); }
   void findAtEndUsesResizedViewport() { checkFind(FindCheck::Tail); }
 
 private:
-  enum class FindCheck { Literal, Filters, SelectedCode, Return, Tail };
+  enum class FindCheck {
+    Literal,
+    Filters,
+    SelectedCode,
+    Return,
+    Tail,
+    PendingTail
+  };
   static void checkFind(FindCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -10905,6 +10920,16 @@ ColumnLayout {
     property alias draft: draftInput.text
     property alias streaming: list.streaming
     property string selected: bar.highlight?.body?.selectedText || ""
+    property bool pendingTail: false
+    Connections {
+        target: list
+        function onFollowTailChanged() {
+            if (!list.followTail && pendingTail) {
+                pendingTail = false
+                Qt.callLater(list.positionViewAtEnd)
+            }
+        }
+    }
     function start() { bar.open() }
     ChatFindBar {
         id: bar
@@ -11021,17 +11046,36 @@ ColumnLayout {
       QCOMPARE(item->property("draft").toString(), "Keep me");
       return;
     }
+    if (check == FindCheck::PendingTail) {
+      // Complete the last queued follow between positioning the virtualized
+      // first row and marking it. The search must not lose the selection.
+      eval("list.positionViewAtEnd()");
+      QTRY_VERIFY(eval("list.atYEnd && !list.itemAtIndex(0)").toBool());
+      item->setProperty("pendingTail", true);
+    }
     QVERIFY(QMetaObject::invokeMethod(item, "start"));
     QTRY_VERIFY(query() && query()->hasActiveFocus());
     query()->setProperty("text", "a+b");
     QTRY_COMPARE(item->property("count").toInt(), 3);
     QTRY_COMPARE(item->property("selected").toString(), "A+B");
+    if (check == FindCheck::PendingTail) {
+      QVERIFY(!item->property("pendingTail").toBool());
+      QVERIFY(waitForFrame(window));
+      QCOMPARE(item->property("selected").toString(), "A+B");
+      QVERIFY(eval("bar.inView(list.itemAtIndex(0).messageBody, 5)").toBool());
+      return;
+    }
     if (check == FindCheck::Filters) {
+      auto *menu = item->findChild<QObject *>("chatFindOptions");
+      QVERIFY(menu);
       const auto find = [&](const QString &id) {
         return visibleItem(window.contentItem(), id);
       };
       const auto click = [&](const QString &id) {
         // A menu item is visible a frame before its final position.
+        if (id == "findReplies" || id == "findQuestions" ||
+            id == "findMatchCase")
+          QTRY_VERIFY(menu->property("opened").toBool());
         QVERIFY(waitForFrame(window));
         auto *button = find(id);
         QVERIFY2(button, qPrintable(id));

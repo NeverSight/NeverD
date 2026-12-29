@@ -38,6 +38,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSizePolicy>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QUrl>
@@ -139,10 +140,14 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   // Let supplementary commands wrap first. Keep the final choice together
   // and aligned to the reading edge even when it needs a separate row.
   auto *choice = new QHBoxLayout;
-  choice->addWidget(later_);
-  choice->addWidget(retry_);
-  choice->addWidget(cancel_);
-  choice->addWidget(primary_);
+  // Share the tallest button's height. Centring fixed odd and even heights
+  // independently can put their integer centres on different pixels.
+  for (auto *button : {later_, retry_, cancel_, primary_}) {
+    auto policy = button->sizePolicy();
+    policy.setVerticalPolicy(QSizePolicy::Minimum);
+    button->setSizePolicy(policy);
+    choice->addWidget(button);
+  }
   buttons->addLayout(choice);
   buttons->setAlignment(choice, Qt::AlignTrailing);
   // Keep the status and version together when retrying in a window
@@ -154,10 +159,6 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   showAsMainAction(*primary_);
   showAsMainAction(*retry_);
   copyFeedback_.setSingleShot(true);
-  connect(&copyFeedback_, &QTimer::timeout, this, [this] {
-    copyCommand_->setText(tr("Copy Install Command"));
-    copyCommand_->setMinimumWidth(0);
-  });
   connect(later_, &QPushButton::clicked, this, &QDialog::reject);
   connect(skip_, &QPushButton::clicked, this,
           &SoftwareUpdateDialog::skipVersion);
@@ -505,9 +506,22 @@ void SoftwareUpdateDialog::copyInstallCommand() {
   if (command.isEmpty())
     return;
   QGuiApplication::clipboard()->setText(command);
-  // Do not reflow the footer under the pointer for a short confirmation.
-  copyCommand_->setMinimumWidth(copyCommand_->width());
-  copyCommand_->setText(tr("Copied"));
+  // The confirmation can be shorter but a pixel taller. Keep the whole
+  // footprint, and don't capture the temporary limits on a second click.
+  if (!copyFeedback_.isActive()) {
+    const auto minimum = copyCommand_->minimumSize();
+    const auto maximum = copyCommand_->maximumSize();
+    copyCommand_->setFixedSize(copyCommand_->size());
+    copyCommand_->setText(tr("Copied"));
+    connect(
+        &copyFeedback_, &QTimer::timeout, this,
+        [this, minimum, maximum] {
+          copyCommand_->setText(tr("Copy Install Command"));
+          copyCommand_->setMinimumSize(minimum);
+          copyCommand_->setMaximumSize(maximum);
+        },
+        Qt::SingleShotConnection);
+  }
   copyFeedback_.start(1500);
 }
 

@@ -40,6 +40,10 @@ public:
   /// session itself fails.
   virtual Json query(const std::string &Operation, const Json &Payload,
                      const std::optional<std::string> &ExpectedRevision) = 0;
+  /// Resolve an exact name and read its index page. On success replace the
+  /// name in Payload with the resolved address for navigation checks.
+  virtual Json namedIndexPage(Json &Payload,
+                              const std::optional<std::string> &Revision);
   /// A bounded overview samples the current inventory without discovering it.
   virtual Json sampleFunctions(const Json &Payload,
                                const std::optional<std::string> &Revision) {
@@ -201,6 +205,10 @@ public:
   /// Whether answers name files; a session may learn it once its reader
   /// has said so.
   void setNaming(bool On) { Naming = On; }
+  Json namedIndexPage(Json &Payload,
+                      const std::optional<std::string> &Revision) override {
+    return Inner.namedIndexPage(Payload, Revision);
+  }
   Json sampleFunctions(const Json &Payload,
                        const std::optional<std::string> &Revision) override {
     return Inner.sampleFunctions(Payload, Revision);

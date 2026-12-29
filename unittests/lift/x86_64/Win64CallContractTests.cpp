@@ -9291,12 +9291,13 @@ TEST(Win64CallContract, AnArgumentSetInItsLowByteIsThatByte) {
     EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
     // The LLVM C view declares no import it has no prototype for.
     source_call_execution_test::compileAndRun(
-        (LLVM ? "#include <stdint.h>\nuint64_t value_of(uint64_t) "
-                "__asm__(\"value_of\");\n"
-              : "") +
+        (LLVM ? "#include <stdint.h>\nuint64_t value_of(uint64_t);\n" : "") +
         Source + R"C(
+#define SYMBOL_PREFIX_(prefix) #prefix
+#define SYMBOL_PREFIX(prefix) SYMBOL_PREFIX_(prefix)
 static uint64_t value;
-uint64_t value_provider(void) __asm__("value_of");
+uint64_t value_provider(void)
+    __asm__(SYMBOL_PREFIX(__USER_LABEL_PREFIX__) "value_of");
 uint64_t value_provider(void) { return value; }
 static uint64_t callback(uint64_t first, uint8_t flag) { return first + flag; }
 static uint64_t second(uint64_t first, uint64_t flags) {
@@ -9407,12 +9408,13 @@ TEST(Win64CallContract, ALocalInAnArgumentsHomeSlotIsNoParameter) {
     EXPECT_EQ(Parameters("both"), 1) << Source;
     // The LLVM C view declares no import it has no prototype for.
     source_call_execution_test::compileAndRun(
-        (LLVM ? "#include <stdint.h>\nuint64_t cell_of(void) "
-                "__asm__(\"cell_of\");\n"
-              : "") +
+        (LLVM ? "#include <stdint.h>\nuint64_t cell_of(void);\n" : "") +
         Source + R"C(
+#define SYMBOL_PREFIX_(prefix) #prefix
+#define SYMBOL_PREFIX(prefix) SYMBOL_PREFIX_(prefix)
 static int32_t cell = 41;
-uint64_t cell_provider(void) __asm__("cell_of");
+uint64_t cell_provider(void)
+    __asm__(SYMBOL_PREFIX(__USER_LABEL_PREFIX__) "cell_of");
 uint64_t cell_provider(void) { return (uintptr_t)&cell; }
 int main(void) {
   return (uint32_t)use() != 42 ||

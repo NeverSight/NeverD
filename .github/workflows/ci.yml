@@ -186,12 +186,19 @@ jobs:
         run: python3 scripts/check_source_provenance.py --history-commits 16
 
   build-and-test:
-    name: Build and test (${{ matrix.name }})
+    name: Prebuild and test core (${{ matrix.name }})
     needs: repository-checks
     if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
     runs-on: ${{ matrix.runner }}
-    env:
+    env: &ci-build-env
       SCCACHE_GHA_ENABLED: 'true'
+      SCCACHE_MULTILEVEL_CHAIN: disk,gha
+      SCCACHE_CACHE_SIZE: 2G
+      # MSVC can spend over 15 minutes on Capstone's x86 decoder as the
+      # only remaining compile. Keep the daemon for this hosted job. If its
+      # connection breaks, sccache invokes the compiler with the same flags.
+      SCCACHE_IDLE_TIMEOUT: '0'
+      SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
       GOTOOLCHAIN: local
       NEVERD_SOURCE_DIALECT_CORPUS: ${{ github.workspace }}/build-ci/source-dialects/corpus
       NEVERD_SOURCE_DIALECT_FILE: ${{ github.workspace }}/build-ci/source-dialects/corpus/x64-c.c
@@ -199,7 +206,7 @@ jobs:
 
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &ci-platforms
         include:
           - name: Linux x64
             runner: ubuntu-24.04
@@ -230,13 +237,16 @@ jobs:
             python_version: '3.12'
 
     steps:
-      - name: Checkout repository
+      - &ci-checkout
+        name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 32
+          persist-credentials: false
+          fetch-depth: 1
           submodules: recursive
 
-      - name: Set up Python
+      - &ci-python
+        name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python_version }}
@@ -245,23 +255,27 @@ jobs:
       # release, whose defer layouts and recover ABI each lane qualifies
       # (NEVERD_TEST_GO_EH); the later setup puts the source differential
       # tests' release on PATH.
-      - name: Set up Go for exception source tests
+      - &ci-go-eh
+        name: Set up Go for exception source tests
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.26.5'
           cache: false
 
-      - name: Pin Go for exception source tests
+      - &ci-pin-go-eh
+        name: Pin Go for exception source tests
         shell: bash
         run: echo "NEVERD_TEST_GO_EH=$(go env GOROOT)/bin/go$(go env GOEXE)" >> "$GITHUB_ENV"
 
-      - name: Set up Go for source differential tests
+      - &ci-go
+        name: Set up Go for source differential tests
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.27.2'
           cache: false
 
-      - name: Set up and verify source dialect compilers
+      - &ci-dialects
+        name: Set up and verify source dialect compilers
         shell: bash
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
@@ -275,16 +289,21 @@ jobs:
         env:
           RUST_TOOLCHAIN: '1.93.1'
 
-      # Keep the default source-built LLVM contract while avoiding recompiling
-      # unchanged LLVM and NeverD translation units on every runner.  The GHA
-      # backend is content-addressed, so compiler flags and source changes
-      # naturally miss instead of reusing an incompatible object.
-      - name: Enable compiler cache
+      # Keep this run's compiler entries even when the shared GHA cache
+      # evicts objects or refuses writes. Never transfer a configured build.
+      - &ci-cache-directory
+        name: Set the local compiler cache directory
+        shell: bash
+        run: echo "SCCACHE_DIR=$RUNNER_TEMP/neverd-objects" >> "$GITHUB_ENV"
+
+      - &ci-cache
+        name: Enable compiler cache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: 'v0.16.0'
 
-      - name: Install Linux dependencies
+      - &ci-linux
+        name: Install Linux dependencies
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -310,17 +329,8 @@ jobs:
           # The unversioned clang and linkers tests and CMake find, the Mach-O one included.
           printf '%s\n' /usr/lib/llvm-23/bin >> "$GITHUB_PATH"
 
-      - name: Report the Linux host and stop collecting test crashes
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          # Hosted runners mix AMD and Intel, and the KVM differentials depend on which.
-          lscpu | grep -E 'Vendor ID|Model name|^CPU\(s\)'
-          # systemd-coredump reads the image of every expected crash, which costs a
-          # death test about a second and takes the larger contracts past their limit.
-          sudo sysctl -w kernel.core_pattern=/dev/null
-
-      - name: Install macOS dependencies
+      - &ci-macos
+        name: Install macOS dependencies
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -335,17 +345,14 @@ jobs:
           echo "Disposable Homebrew cache (KiB):"
           du -sk "$brew_cache" || :
 
-      - name: Prepare current hosted account KVM access
-        if: runner.os == 'Linux'
-        shell: bash
-        run: python3 scripts/prepare_kvm_ci.py --output build-ci/emulation-focused/device-access.json
-
-      - name: Install Windows dependencies
+      - &ci-windows
+        name: Install Windows dependencies
         if: runner.os == 'Windows'
         shell: pwsh
         run: choco install ninja --yes --no-progress
 
-      - name: Install the Unicode path policy for Windows Web tests
+      - &ci-windows-icu
+        name: Install the Unicode path policy for Windows Web tests
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -353,17 +360,20 @@ jobs:
           ./scripts/ci/Install-WindowsWebICU.ps1 -Destination $ICU -RuntimeDirectory build-ci/bin
           "ICU_ROOT=$ICU" >> $env:GITHUB_ENV
 
-      - name: Install Clang for Darwin arm64e fixtures
+      - &ci-arm64e
+        name: Install Clang for Darwin arm64e fixtures
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/ci/Install-WindowsFixtureClang.ps1
 
-      - name: Install Clang for current LLVM IR fixtures
+      - &ci-ir
+        name: Install Clang for current LLVM IR fixtures
         if: runner.os == 'Windows'
         shell: bash
         run: bash scripts/ci/install-windows-ir-clang.sh
 
-      - name: Enable the MSVC x64 toolchain
+      - &ci-msvc
+        name: Enable the MSVC x64 toolchain
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
@@ -472,7 +482,7 @@ jobs:
 
       - name: Configure Release build
         shell: bash
-        run: |
+        run: &ci-configure |
           PYTHON_EXECUTABLE="$("$PYTHON" -c 'import sys; print(sys.executable)')"
           fixture_compiler_args=()
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -513,10 +523,119 @@ jobs:
             -DNEVERD_ENABLE_DRIVER_EMULATION=ON \
             -DPython3_EXECUTABLE="$PYTHON_EXECUTABLE" \
             "${fixture_compiler_args[@]}"
-        env:
+        env: &ci-configure-env
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
           PYTHON: ${{ matrix.python }}
+
+      - name: Check the allocator integration and update channel
+        shell: bash
+        run: |
+          "$PYTHON" -m unittest scripts.tests.test_package_cli.PackageCliTests.test_only_qualification_tools_remain_outside_the_unified_cli
+          "$PYTHON" scripts/build.py build-ci --config Release --target NeverDUpdateTests --parallel "$BUILD_PARALLEL"
+          NEVERD_UPDATE_CHANNEL=stable build-ci/bin/NeverDUpdateTests --gtest_filter='UpdateChannel.*'
+        env:
+          BUILD_PARALLEL: ${{ matrix.parallel }}
+          PYTHON: ${{ matrix.python }}
+
+      # Catch MSVC C layout-check failures before the full LLVM build.
+      - name: Compile the pinned x86 backend on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          "$PYTHON" scripts/build.py build-ci --config Release --parallel "$BUILD_PARALLEL" \
+            --target x86_64-softmmu
+        env:
+          BUILD_PARALLEL: ${{ matrix.parallel }}
+          PYTHON: ${{ matrix.python }}
+
+      - name: Compile the shared pipeline and source call contracts
+        id: core
+        shell: bash
+        run: |
+          "$PYTHON" scripts/build.py build-ci --config Release --parallel "$BUILD_PARALLEL" \
+            --target NeverDSysVCallContractTests NeverDWin64CallContractTests -- -k 20
+        env:
+          BUILD_PARALLEL: ${{ matrix.parallel }}
+          PYTHON: ${{ matrix.python }}
+
+      - name: Record prebuild cache statistics
+        if: ${{ !cancelled() && steps.core.outcome != 'skipped' }}
+        shell: bash
+        run: sccache --show-stats
+
+      - name: Share compiler entries within this run
+        if: ${{ !cancelled() && steps.core.outcome != 'skipped' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-objects-${{ matrix.test_profile }}
+          path: ${{ runner.temp }}/neverd-objects
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Exercise host-linked call contracts
+        shell: bash
+        run: |
+          build-ci/bin/NeverDSysVCallContractTests --gtest_filter=SysVCallContract.AFormatACatalogTranslatesNamesItsMessagesArguments
+          build-ci/bin/NeverDWin64CallContractTests \
+            --gtest_filter=Win64CallContract.AnArgumentSetInItsLowByteIsThatByte:Win64CallContract.ALocalInAnArgumentsHomeSlotIsNoParameter
+
+  # Each hosted runner has its own wall clock. A prebuild failure stays red
+  # but must not suppress any platform's unfiltered build or test profile.
+  test-profiles:
+    name: Build and test (${{ matrix.name }})
+    needs: [repository-checks, build-and-test]
+    if: ${{ !cancelled() && needs.repository-checks.result == 'success' && github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
+    runs-on: ${{ matrix.runner }}
+    env: *ci-build-env
+    strategy:
+      fail-fast: false
+      matrix: *ci-platforms
+    steps:
+      - *ci-checkout
+      - *ci-python
+      - *ci-go-eh
+      - *ci-pin-go-eh
+      - *ci-go
+      - *ci-dialects
+      - *ci-cache-directory
+      # An exact pattern (no run-id or token) also allows a cold build if
+      # the corresponding prebuild was interrupted before it could publish.
+      - name: Restore this platform's compiler entries
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: ci-objects-${{ matrix.test_profile }}
+          path: ${{ runner.temp }}/neverd-objects
+          merge-multiple: true
+      - *ci-cache
+      - *ci-linux
+      - name: Report the Linux host and stop collecting test crashes
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # Hosted runners mix AMD and Intel, and the KVM differentials depend on which.
+          lscpu | grep -E 'Vendor ID|Model name|^CPU\(s\)'
+          # systemd-coredump reads the image of every expected crash, which costs a
+          # death test about a second and takes the larger contracts past their limit.
+          sudo sysctl -w kernel.core_pattern=/dev/null
+
+      - *ci-macos
+      - name: Prepare current hosted account KVM access
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python3 scripts/prepare_kvm_ci.py --output build-ci/emulation-focused/device-access.json
+
+      - *ci-windows
+      - *ci-windows-icu
+      - *ci-arm64e
+      - *ci-ir
+      - *ci-msvc
+      - name: Configure a clean Release build
+        shell: bash
+        run: *ci-configure
+        env: *ci-configure-env
 
       - name: Report macOS disk capacity before build
         if: runner.os == 'macOS'
@@ -535,6 +654,12 @@ jobs:
           cmake -E touch build-ci/.neverd-capability-build-complete
         env:
           BUILD_PARALLEL: ${{ matrix.parallel }}
+
+      # Measure the build before any test-side compiler invocations.
+      - name: Record default build cache statistics
+        if: ${{ !cancelled() && steps.default_build.outcome != 'skipped' }}
+        shell: bash
+        run: sccache --show-stats
 
       - name: Report macOS disk capacity after build
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.default_build.outcome != 'skipped' }}
