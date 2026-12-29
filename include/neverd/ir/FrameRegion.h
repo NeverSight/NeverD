@@ -32,6 +32,10 @@ namespace neverd {
 struct FrameRegion {
   int64_t Begin = 0;
   int64_t End = 0;
+  /// A callee may observe the low bits of an address in this region.
+  /// They are fixed by the stack even for a single byte or an interior
+  /// pointer whose own natural alignment is smaller.
+  bool KeepsLowBits = false;
 
   bool operator==(const FrameRegion &) const = default;
 };
@@ -71,9 +75,10 @@ struct FramePiece {
 
 /// The alignment \p Region needs where it moves, when the entry stack pointer
 /// lay \p EntryOffset bytes past an aligned address.  An object is no more
-/// aligned than it is large, so an alignment matters only where an object that
-/// has it fits, and \p AsStack says whether the function relies on the stack's
-/// alignment there, or hands on an address that has it.
+/// aligned than it is large, so unless the bits themselves are observable
+/// an alignment matters only where an object that has it fits. \p AsStack
+/// says whether the function relies on the stack's alignment there, or hands
+/// on an address that has it.
 uint64_t frameRegionAlignment(const FrameRegion &Region, uint64_t EntryOffset,
                               bool AsStack);
 

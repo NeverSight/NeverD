@@ -749,6 +749,47 @@ std::string liftLLVMCEntries(const BinaryImage &Img, std::set<va_t> Entries) {
   return Source;
 }
 
+TEST(SysVCallContract, FrameStorageKeepsTheResidueWithoutOutgoingHomes) {
+  // 72 bytes of fixed allocation. The two observed words start at +4 and
+  // +40; the callee receives +12 and also observes its low address bits.
+  constexpr va_t Read = Text + 0x20;
+  std::vector<uint8_t> Code(0x2C, 0xCC);
+  std::vector<uint8_t> Caller = {0x48, 0x83, 0xEC, 0x48, // sub rsp,72
+                                 0x89, 0x7C, 0x24, 0x04, // mov [rsp+4],edi
+                                 0x8D, 0x47, 0x15,       // lea eax,[rdi+21]
+                                 0x89, 0x44, 0x24, 0x28, // mov [rsp+40],eax
+                                 0x48, 0x8D, 0x7C, 0x24,
+                                 0x0C, // lea rdi,[rsp+12]
+                                 0xE8};
+  for (uint8_t B : rel32(Text + Caller.size() + 4, Read))
+    Caller.push_back(B);
+  Caller.insert(Caller.end(), {0x48, 0x83, 0xC4, 0x48, 0xC3});
+  put(Code, Text, std::move(Caller));
+  put(Code, Read,
+      {0x8B, 0x47, 0xF8,   // mov eax,[rdi-8]
+       0x03, 0x47, 0x1C,   // add eax,[rdi+28]
+       0x83, 0xE7, 0x0F,   // and edi,15
+       0x01, 0xF8, 0xC3}); // add eax,edi; ret
+  for (const auto Format : {BinaryFormat::ELF, BinaryFormat::MachO}) {
+    const bool Mac = Format == BinaryFormat::MachO;
+    auto Img = makeImportImage(Code,
+                               {{Text, Mac ? "_take_local" : "take_local"},
+                                {Read, Mac ? "_read_words" : "read_words"}},
+                               {});
+    Img.Format = Format;
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(Mac);
+      SCOPED_TRACE(LLVM);
+      const auto Source = liftWhole(Img, LLVM);
+      EXPECT_NE(Source.find("gap0[4]"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("_Alignas(16)"), std::string::npos) << Source;
+      compileAndRun(Source + R"(
+int main(void) { return take_local(17) != 17 * 2 + 21 + 12; }
+)");
+    }
+  }
+}
+
 TEST(SysVCallContract, PassThroughArgumentsReachAPrototypedImport) {
   // wrap(s, f) returns fputs(s, f) + 1 and fwd(s, f) tail-jumps to fputs,
   // both without writing RDI or RSI.  The prototype says fputs reads both,

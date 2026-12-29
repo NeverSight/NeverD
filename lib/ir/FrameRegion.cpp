@@ -47,6 +47,8 @@ bool isFrameSlotName(llvm::StringRef Name) {
 
 uint64_t frameRegionAlignment(const FrameRegion &Region, uint64_t EntryOffset,
                               bool AsStack) {
+  if (Region.KeepsLowBits)
+    return kSyntheticStackAlignment;
   const auto Size = static_cast<uint64_t>(Region.End - Region.Begin);
   const uint64_t Begin = EntryOffset + static_cast<uint64_t>(Region.Begin);
   uint64_t Alignment = AsStack ? kSyntheticStackAlignment : sizeof(uint64_t);

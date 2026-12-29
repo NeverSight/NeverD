@@ -669,7 +669,8 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   // Function bodies are written before the globals they name.
   collectLabelTables(Mod);
   collectImageDataUses(Mod);
-  writeIncludes(Mod);
+  X86ScalarSystemUses ScalarSystem;
+  writeIncludes(Mod, ScalarSystem);
   NeedsAArch64ShadowStack =
       Opts.TheArch == Arch::AArch64 &&
       llvm::any_of(Mod, [&](const llvm::Function &Function) {
@@ -733,6 +734,7 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   WindowsConstants.writeBegin(OS.stream());
   OS << Rest;
   WindowsConstants.writeEnd(OS.stream());
+  ScalarSystem.writeEnd(OS.stream());
   if (WritesMISA)
     OS << riscv::MISACEnd;
   if (isMIPS(Opts.TheArch) &&
@@ -1313,7 +1315,8 @@ llvm::IntegerType *LLVMCWriter::funnelShiftType(const llvm::CallBase &Call) {
   return Type;
 }
 
-void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
+void LLVMCWriter::writeIncludes(llvm::Module &Mod,
+                                X86ScalarSystemUses &ScalarSystem) {
   bool NeedsAArch64RawCall = false;
   bool NeedsAArch64ResultStorageCall = false;
   // AArch64 result storage in X8 (AArch64ResultStorageC.h): a native entry
@@ -1328,7 +1331,6 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
             return Call && callsThroughAArch64ResultRoutine(*Call);
           });
   bool NeedsX86SystemRegisterDispatch = false;
-  bool NeedsX86ScalarSystemDispatch = false;
   bool NeedsX86Flags16Dispatch = false;
   bool NeedsX86BoundDispatch = false;
   bool NeedsX86DescriptorStateDispatch = false;
@@ -1578,12 +1580,10 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
           }
           if (auto System = renderX86ScalarSystemCall(
                   Opts.TheArch, Opts.Format, *CI, "result", true,
-                  std::vector<std::string>(CI->arg_size(), "0"))) {
-            NeedsX86ScalarSystemDispatch = true;
-            if (System->SetIntrinsics) {
+                  std::vector<std::string>(CI->arg_size(), "0"),
+                  &ScalarSystem)) {
+            if (System->SetIntrinsics)
               Headers.insert("intrin.h");
-              HasCIntrinsics = true;
-            }
             continue;
           }
           if (auto SystemRegister = renderX86SystemRegisterCall(
@@ -1848,8 +1848,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     OS << X86BoundCompilerDispatch;
   if (NeedsX86Flags16Dispatch)
     OS << X86Flags16CompilerDispatch;
-  if (NeedsX86ScalarSystemDispatch)
-    OS << X86ScalarSystemCompilerDispatch;
+  ScalarSystem.writeBegin(OS.stream());
   if (NeedsX86VirtualizationDispatch)
     OS << X86VirtualizationCompilerDispatch;
   if (NeedsX86SystemStateDispatch)
