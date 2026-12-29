@@ -11249,6 +11249,15 @@ final label also places it before tail reduction. A short tail cannot
 copy through this entry, nor can a return take its value from an
 assignment that the dispatcher bypasses.
 
+An Itanium call-site row can cover calls, faulting operations and a return
+sequence. A personality name alone does not identify the compiler's fault
+policy. The low CFG keeps potential fault edges, including loads or division
+beside a call in the same row. A register restore can be excluded when the
+epilogue releases the entire range it reads. If no operation explains a row,
+the CFG keeps every covered block connected to the pad. Source passes
+preserve the values visible before a possible transfer, including frame
+bytes a later store overwrites.
+
 The C views enter the landing pads of `__gxx_personality_v0` as the C++
 runtime enters them. Each call that may unwind into one calls through
 `neverd_eh_invoke`, of the C support library in `resources/c-support`
@@ -31375,6 +31384,13 @@ the handler reloads (`PipelineAnalysis`' `analysisFinallyInteriors` keeps those
 addresses from becoming functions). A body whose `ret`s all put the frame pointer
 back is a `return` in the clause, so nothing runs after its `call`; a register the
 normal path goes on using is read back from the frame word the body wrote it to.
+If the return value of a changed nonvolatile register is unknown, the
+decompile view records a clobber on that particular call. Low-to-Med
+conversion checks the address, sequence and direct callee before applying
+the effect. Other calls retain their own register contracts. The display
+analysis lives in `NeverDIRLow` with the CFG builder and shares its register
+families and fault classification.
+
 A `__finally` body that reloads the saved stack pointer has left its clause, as a
 `goto` or `return` out of it does, and what follows is the function's again; the
 call past a body that never comes back ends its path, and code that runs on into a
@@ -31591,10 +31607,15 @@ whatever order its statements were found in, since nothing but the runtime enter
 it, and statements at one address stay together, since a jump to it lands on the
 first. clang-cl keeps its record below what its prologue pushes after EBP, so the
 runtime enters each handler below the frame's EBP, and it outlines its filters and
-`__finally` bodies. `RegistrationDisplayFrame` takes the handlers' own frame code out
-of the way, so they read as MSVC's do, and the normal path's call of an outlined body
-goes the way a `call` of an inline one does, its flag being `AbnormalTermination()`.
-A handler of any other shape leaves the frame in the block view.
+`__finally` bodies. `RegistrationDisplayFrame` recognizes the handler's own
+frame setup and compares the arguments passed to its outlined body with
+those on the normal paths out of the scope. Only a matching call reached
+on exit can be replaced by the clause. An unrelated call of the same
+routine still has its own result. When normal paths contain independent
+copies, the clause runs only during abnormal termination and the copies
+stay on their paths. `SEHExitRouting` preserves the distinction between
+these exits through nested handlers. A frame with an unrecognized handler
+prologue stays in the block view.
 
 The loader finds a frame's entry from its own bytes where no symbol or padding says:
 clang-cl pads with no-ops, so `slotRecordEntry` reads the prologue that writes the
