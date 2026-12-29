@@ -1485,3 +1485,56 @@ TEST(SymMBAProductField, AParentCannotPublishALocalGateAcrossBudgets) {
   EXPECT_EQ(Hot.Expr, Cold.Expr);
   EXPECT_EQ(Cache.reusedRoots(), 0u);
 }
+
+TEST(SymMBAProductField, WeightedGateChecksEveryLimbOfTheScale) {
+  for (unsigned W : {65u, 127u, 128u, 129u, 257u, 1025u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto D = C.mkXor(Y, C.mkLShr(Z, X));
+    auto U = C.mkAShr(X, D), V = C.mkOr(Y, Z);
+    auto Base = C.mkMul(D, C.mkXor(U, V));
+    auto Input = [&](SymRef K) {
+      return C.mkAdd(Base, C.mkMul({K, D, C.mkAnd(U, V)}));
+    };
+    auto Fold = [&](SymRef In) {
+      MBAOptions Opts;
+      Opts.VerifySamples = 0;
+      Opts.MaxWork = 128;
+      detail::WorkBudget Budget(Opts.MaxWork);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, In, Opts, Budget, Status);
+      EXPECT_LE(Budget.used(), Opts.MaxWork);
+      return Out;
+    };
+    auto K = llvm::APInt(W, 2);
+    EXPECT_EQ(Fold(Input(C.mkConst(K))), C.mkMul(D, C.mkAdd(U, V)));
+    K.setBit(W - 1);
+    auto Different = Input(C.mkConst(K));
+    EXPECT_EQ(Fold(Different), Different);
+    auto Tail = C.mkMul(D, C.mkXor(U, C.mkNot(V)));
+    auto Cancel = [&](SymRef Weight) {
+      return C.mkAdd({X, Tail, C.mkMul({Weight, D, C.mkNot(C.mkXor(U, V))})});
+    };
+    EXPECT_EQ(Fold(Cancel(C.mkConst(llvm::APInt::getAllOnes(W)))), X);
+    auto Partial = Cancel(C.mkConst(llvm::APInt::getLowBitsSet(W, 64)));
+    EXPECT_EQ(Fold(Partial), Partial);
+    if (W > 128) {
+      K.clearBit(W - 1);
+      K.setBit(64);
+      auto Middle = Input(C.mkConst(K));
+      EXPECT_EQ(Fold(Middle), Middle);
+      auto Mask = llvm::APInt::getAllOnes(W);
+      Mask.clearBit(64);
+      auto Gap = Cancel(C.mkConst(Mask));
+      EXPECT_EQ(Fold(Gap), Gap);
+    }
+    MBAOptions Tight;
+    Tight.MaxTableBytes = 16;
+    detail::WorkBudget Room(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Sum = Input(C.mkConst(W, 2));
+    EXPECT_EQ(detail::foldProductSlices(C, Sum, Tight, Room, Status), Sum);
+    EXPECT_EQ(Status, detail::ProductFold::Partial);
+  }
+}

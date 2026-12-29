@@ -5125,7 +5125,7 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   const auto Terms = Ctx.operands(Root);
   const auto W = Ctx.width(Root);
   // After cancelling two products only a binary sum may remain.
-  if (Terms.size() > 4 || W < 2 || W > 64)
+  if (Terms.size() > 4 || W < 2)
     return Root;
   // Count merged lists even when an earlier pair did not match.
   WeightedColumns Gates{Ctx};
@@ -5134,10 +5134,19 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     if (Ctx.op(Scaled) != SymOp::Mul || Ctx.numOperands(Scaled) != 3 ||
         !Ctx.isConst(Ctx.operand(Scaled, 0)))
       continue;
-    const auto Weight = Ctx.constWords(Ctx.operand(Scaled, 0)).front();
-    const bool Subtract = Weight == llvm::maskTrailingOnes<uint64_t>(W);
+    const auto Scale = Ctx.operand(Scaled, 0);
+    const auto Words = Ctx.constWords(Scale);
+    const auto Weight = Words.front();
+    const bool Subtract =
+        Weight == llvm::maskTrailingOnes<uint64_t>(std::min(64u, W));
     if (!Subtract && (Weight != 2 || Terms.size() != 2))
       continue;
+    if (W > 64) {
+      const uint64_t Top =
+          Subtract ? llvm::maskTrailingOnes<uint64_t>((W - 1) % 64 + 1) : 0;
+      if (Words.back() != Top)
+        continue;
+    }
     for (auto Product : Terms) {
       if (Ctx.op(Product) != SymOp::Mul || Ctx.numOperands(Product) != 2 ||
           Ctx.isConst(Ctx.operand(Product, 0)))
@@ -5172,9 +5181,18 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
             return Root;
           Work += Keep.size() * (Keep.size() + 1);
         }
+        // The endpoints only nominate +2 or -1. Reserve the scale
+        // read, the rebuild and space for both residual words before
+        // walking any interior limbs.
+        Work += 4 * (Words.size() - 1);
         if (!Budget.canConsume(Work) || Work > Bytes / sizeof(SymRef))
           return Root;
         Budget.consume(Work);
+        if (W > 64 &&
+            (Subtract ? !Ctx.isConstOnes(Scale)
+                      : llvm::any_of(Words.drop_front(),
+                                     [](uint64_t V) { return V != 0; })))
+          return Root;
         SymRef Out;
         if (!Subtract)
           Out = Ctx.mkMul(Common, Ctx.mkAdd(Keep));
