@@ -1067,6 +1067,10 @@ TEST(WindowsEHModesCorpus, Win32ContextReportPreservesObservedRegisters) {
     ASSERT_TRUE(static_cast<bool>(Pair)) << toString(Pair.takeError());
     EXPECT_TRUE(StringRef(*Pair).contains("jmp _sub_4020B0"));
     EXPECT_TRUE(StringRef(*Pair).contains("neverd_context_sub_4020B0"));
+    // Clang calls a library at -O0 for an atomic access it finds not aligned
+    // by its type, and a volatile one of a known object is atomic here.
+    EXPECT_TRUE(StringRef(*Pair).contains("frame[-2] = cookie[0];"));
+    EXPECT_FALSE(StringRef(*Pair).contains(" = *(const volatile word *)"));
   }
 
   auto Unoptimized = decompileToSource(Split, 240, {"--no-opt"}, true);
