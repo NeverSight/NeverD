@@ -90,6 +90,27 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       return Code;
     return getVar(V, Builder);
   };
+  // An immutable table can share a run with unrelated arrays. Its
+  // original addresses survive until a consumer proves which storage
+  // they name. A return can be that consumer, even behind a copy.
+  const auto ReturnsChoice = [&](MedVar V) {
+    if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA ||
+        usesOriginalImageStorage() || V.Size != Img->getPointerSize())
+      return false;
+    std::set<const MedOp *> Seen;
+    while (!V.isConst()) {
+      const auto *Def = lookupDef(V);
+      if (!Def)
+        return lookupPhi(V) != nullptr;
+      if (Def->Opcode == NdOp::SELECT)
+        return selectPreservesPointerValues(*Def);
+      const auto From = pointerPreservingInput(*Def);
+      if (!From || !Seen.insert(Def).second)
+        return false;
+      V = *From;
+    }
+    return false;
+  };
   auto GetInput = [&](uint8_t Idx) -> llvm::Value * {
     if (Idx >= Op.NumInputs)
       return llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), 0);
@@ -667,25 +688,23 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         RetVal = ReturnRegisterValue(*RetVar);
         const ConstantProvenanceSummary ReturnOccurrence =
             summarizeConstantProvenance(*RetVar);
-        // A returned address into a WRITABLE global (`return &g[index]` /
-        // `return cond?A:B`) must be symbolized — otherwise the value is a
-        // raw inttoptr(baseVA+index) and the caller, dereferencing the
-        // returned pointer, hits a stale absolute VA.  Only the writable-data
-        // resolver is used here (not the full pointer-arg chain): every
-        // integer return flows through this path, and the heuristic
-        // rodata-table resolvers would false-positive on a computed integer
-        // result that merely traces to a read-only base (e.g. a NEON kernel
-        // folding a rodata vector).
+        // A computed integer may depend on read-only data. Only a choice
+        // with address provenance on every path can use the table resolver.
         const bool ReturnAddressRelation =
             ReturnOccurrence.Model ==
             ConstantProvenanceSummary::ValueModel::Address;
         if (!WantFloat && !WantPair && RetTy->isIntegerTy() && RetVal &&
             RetVal->getType()->isIntegerTy() &&
             (!ReturnOccurrence.hasExplicitProvenance() ||
-             ReturnAddressRelation))
-          if (llvm::Value *Sym = tryResolveWritableData(
-                  *RetVar, RetVar->Size, Builder, /*IsValueOperand=*/true))
+             ReturnAddressRelation)) {
+          llvm::Value *Sym = tryResolveWritableData(
+              *RetVar, RetVar->Size, Builder, /*IsValueOperand=*/true);
+          if (!Sym && ReturnAddressRelation && ReturnsChoice(*RetVar))
+            Sym = tryResolveSelectMergeTable(*RetVar, /*SizeHint=*/0,
+                                             /*FailClosed=*/false, Builder);
+          if (Sym)
             RetVal = Builder.CreatePtrToInt(Sym, RetTy);
+        }
       }
       llvm::Value *SecondWord = nullptr;
       if (WantPair && RetVal && HiVar) {

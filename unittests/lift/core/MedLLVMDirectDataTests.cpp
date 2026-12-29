@@ -21,6 +21,7 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
@@ -32,6 +33,7 @@
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 #include <algorithm>
+#include <initializer_list>
 
 using namespace neverd;
 
@@ -729,6 +731,130 @@ TEST(MedLLVMDirectData, DeferredMirrorAddressNeedsCompleteMutableStorage) {
           finish(Target, Image);
           llvm::LLVMContext Context;
           EXPECT_EQ(emit(Image, {F, Target}, Context), nullptr);
+        }
+}
+
+/// The same read-only run holds two arrays and function pointers. A
+/// conditional return must carry the selected array into the new image.
+/// Neither the segment nor the bits make a numeric choice an address.
+TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
+  enum class Choice { Select, Copies, Phi };
+  for (Arch A : {Arch::X64, Arch::AArch64})
+    for (BinaryFormat Format :
+         {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
+      for (bool Numeric : {false, true})
+        for (Choice Form : {Choice::Select, Choice::Copies, Choice::Phi}) {
+          SCOPED_TRACE(static_cast<int>(A));
+          SCOPED_TRACE(static_cast<int>(Format));
+          SCOPED_TRACE(Numeric);
+          SCOPED_TRACE(static_cast<int>(Form));
+          const bool Copies = Form == Choice::Copies;
+          BinaryImage Image = image(A, Format, /*Writable=*/false, CodeVA);
+          MedFunc F = function(Image);
+          if (A == Arch::AArch64)
+            F.CC = CallingConv::ARM_AAPCS;
+          else if (Format != BinaryFormat::COFF)
+            F.CC = CallingConv::SysV_AMD64;
+          const auto &TRI = getTargetRegInfo(A);
+          const auto Size = Image.getPointerSize();
+          auto Value = [&](int Id) {
+            MedVar V;
+            V.Kind = MedVar::Temp;
+            V.TheArch = A;
+            V.Id = Id;
+            V.SSAVer = 1;
+            V.Size = Size;
+            return V;
+          };
+          auto Add = [&](NdOp Opcode, MedVar Output,
+                         std::initializer_list<MedVar> Inputs,
+                         unsigned Block = 0) {
+            MedOp Op;
+            Op.Opcode = Opcode;
+            Op.Output = Output;
+            Op.Addr = F.Blocks[Block].StartAddr + F.Blocks[Block].Ops.size();
+            for (const auto &Input : Inputs)
+              Op.addInput(Input);
+            F.Blocks[Block].Ops.push_back(Op);
+            return Output;
+          };
+          auto Arm = [&](int Id, va_t VA) {
+            const auto Role = Numeric ? ConstantAddressProvenance::Scalar
+                                      : ConstantAddressProvenance::Address;
+            const MedVar Constant = MedVar::makeConst(VA, Size, Role);
+            return Copies ? Add(NdOp::COPY, Value(Id), {Constant}) : Constant;
+          };
+          MedVar Arg = Value(0);
+          Arg.Kind = MedVar::Param;
+          Arg.RegOff = TRI.integerParamRegs(Format)[0];
+          F.Params.push_back(Arg);
+          const auto Left = Arm(1, DataVA + 0x20);
+          const auto Right = Arm(2, DataVA + 0x50);
+          MedVar Result = Value(4);
+          Result.Kind = MedVar::Reg;
+          Result.RegOff = TRI.IntReturnReg;
+          if (Form == Choice::Phi) {
+            F.Blocks.resize(4);
+            for (unsigned I = 1; I != F.Blocks.size(); ++I) {
+              F.Blocks[I].Id = I;
+              F.Blocks[I].StartAddr = F.Blocks[I - 1].EndAddr;
+              F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 0x20;
+            }
+            const auto Label = [&](unsigned Id) {
+              return MedVar::makeConst(F.Blocks[Id].StartAddr, Size,
+                                       ConstantAddressProvenance::Scalar);
+            };
+            F.Blocks[0].Succs = {1, 2};
+            Add(NdOp::COND_BR, {}, {Label(2), Arg});
+            for (unsigned I : {1u, 2u}) {
+              F.Blocks[I].Preds = {0};
+              F.Blocks[I].Succs = {3};
+              Add(NdOp::BRANCH, {}, {Label(3)}, I);
+            }
+            F.Blocks[3].Preds = {1, 2};
+            F.Blocks[3].Phis.push_back({Value(3), {{1, Left}, {2, Right}}});
+            Add(NdOp::COPY, Result, {Value(3)}, 3);
+            Add(NdOp::RETURN, {}, {Result}, 3);
+          } else {
+            const auto Selected = Add(NdOp::SELECT, Copies ? Value(3) : Result,
+                                      {Arg, Left, Right});
+            if (Copies)
+              Add(NdOp::COPY, Result, {Selected});
+            Add(NdOp::RETURN, {}, {Result});
+          }
+          F.ReturnType = NdType::makeInt(Size, false);
+          llvm::LLVMContext Context;
+          auto Module = emit(Image, {F}, Context);
+          ASSERT_TRUE(Module);
+          const auto *Probe = Module->getFunction("probe");
+          ASSERT_NE(Probe, nullptr);
+          bool SawReturn = false;
+          for (const auto &BB : *Probe) {
+            const auto *Return =
+                llvm::dyn_cast<llvm::ReturnInst>(BB.getTerminator());
+            if (!Return)
+              continue;
+            SawReturn = true;
+            ASSERT_NE(Return->getReturnValue(), nullptr);
+            llvm::SmallVector<const llvm::Value *, 8> Work{
+                Return->getReturnValue()};
+            llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
+            bool FoundStorage = false;
+            while (!Work.empty()) {
+              const auto *V = Work.pop_back_val();
+              if (!Seen.insert(V).second)
+                continue;
+              if (const auto *GV = llvm::dyn_cast<llvm::GlobalVariable>(V)) {
+                FoundStorage |= GV->getName().starts_with("__nd_codeptr_");
+                continue;
+              }
+              if (const auto *U = llvm::dyn_cast<llvm::User>(V))
+                for (const auto &Operand : U->operands())
+                  Work.push_back(Operand.get());
+            }
+            EXPECT_EQ(FoundStorage, !Numeric);
+          }
+          EXPECT_TRUE(SawReturn);
         }
 }
 
