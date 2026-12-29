@@ -6,6 +6,8 @@
 //===----------------------------------------------------------------------===//
 #include "neverd/ir/high/HighSourceFlow.h"
 
+#include "structure/HighSourceRegions.h"
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/libc/LibCNames.h"
@@ -15,6 +17,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -114,6 +117,7 @@ class SourceFlow {
   std::vector<Node> Nodes;
   std::map<HighSourceLocalIdentity, size_t> Locals;
   std::map<va_t, size_t> Labels;
+  bool ForRegions = false;
   std::vector<std::pair<size_t, va_t>> Gotos;
   size_t Operations = 0, EdgeCount = 0, CaseCount = 0;
   std::set<size_t> AddressTaken;
@@ -380,13 +384,67 @@ class SourceFlow {
       edge(Index, No, Fact, false);
   }
 
+  // Copy cleanup can leave an empty block inside another empty block.
+  // Neither is an independent instruction. Keep a labelled child or a
+  // block with an actual operation distinct.
+  static bool emptyEntry(const HighStmt &S) {
+    return S.Kind == StmtKind::Block &&
+           llvm::all_of(S.Body, [](const HighStmt &Child) {
+             return Child.Kind == StmtKind::Block && !Child.Addr &&
+                    Child.Body.empty();
+           });
+  }
+
+  // A branch may still have addressless PHI copies in front of the
+  // redundant anchor. They are private to the taken edge; the entry is
+  // before the test, never between the copies and its first instruction.
+  static bool branchEntry(const HighStmt &Test, const HighStmt &Anchor) {
+    if ((Test.Kind != StmtKind::If && Test.Kind != StmtKind::IfElse) ||
+        !emptyEntry(Anchor))
+      return false;
+    for (const auto *Arm : {&Test.Body, &Test.ElseBody}) {
+      for (const auto &S : *Arm) {
+        if (&S == &Anchor)
+          return true;
+        if (S.Kind != StmtKind::Assign || !S.IsPhiCopy || S.Addr)
+          break;
+      }
+    }
+    return false;
+  }
+
+  // If the missing arm falls through, its PHI copies and empty
+  // instruction anchor can be siblings of the test. They must belong
+  // to this exact straight edge, not a later test or another entry.
+  bool fallthroughAnchor(const HighStmt &Test, size_t Next, size_t Anchor) {
+    if (Test.Kind != StmtKind::If || !emptyEntry(*Nodes[Anchor].Statement))
+      return false;
+    while (Next && Next != Anchor) {
+      spend();
+      const auto &N = Nodes[Next];
+      const auto *S = N.Statement;
+      if (!S || S->Kind != StmtKind::Assign || !S->IsPhiCopy ||
+          S->sourceAddress() || N.Next.size() != 1)
+        return false;
+      Next = N.Next.front();
+    }
+    return Next == Anchor;
+  }
+
   size_t block(const std::vector<HighStmt> &Body, size_t Next, Control Scope,
                unsigned Depth) {
     if (Depth > ::neverd::limits::ir::kHighSourceFlowBlockDepthLimit)
       fail("method control flow exceeds the source projection depth limit",
            HighSourceFlowIssue::Budget);
-    for (auto It = Body.rbegin(); It != Body.rend(); ++It)
+    for (auto It = Body.rbegin(); It != Body.rend(); ++It) {
+      // A loop ending in an explicit continue can still have the
+      // structurer's synthetic break after it. No edge enters that break.
+      if (ForRegions && It->Kind == StmtKind::Break && !It->sourceAddress() &&
+          std::next(It) != Body.rend() &&
+          std::next(It)->Kind == StmtKind::Continue)
+        continue;
       Next = statement(*It, Next, Scope, Depth);
+    }
     return Next;
   }
   size_t statement(const HighStmt &Statement, size_t Next, Control Scope,
@@ -398,8 +456,29 @@ class SourceFlow {
     Nodes[Index].ExpressionStatement = &Statement;
     if (Statement.Addr && Statement.Addr != InvalidVA) {
       auto [It, Fresh] = Labels.emplace(Statement.Addr, Index);
-      if (!Fresh)
-        It->second = NoNode; // An emitted goto label must be unique.
+      if (!Fresh) {
+        // The printed label is either on the test or immediately before
+        // it. In the latter case reverse traversal saw the nested copy
+        // first. Only the region graph uses this emission rule.
+        const HighStmt *Owner =
+            It->second == NoNode ? nullptr : Nodes[It->second].Statement;
+        if (ForRegions && Owner && emptyEntry(Statement) && Next &&
+            Nodes[Next].Statement && !Nodes[Next].Statement->Addr &&
+            branchEntry(*Nodes[Next].Statement, *Owner))
+          It->second = Index;
+        else if (ForRegions && Owner &&
+                 fallthroughAnchor(Statement, Next, It->second))
+          It->second = Index;
+        else if (!ForRegions || !Owner ||
+                 !(branchEntry(*Owner, Statement) ||
+                   (Owner->Kind == StmtKind::While &&
+                    truth(Owner->Cond) == true &&
+                    Owner->LoopHeaderAddr == Owner->Addr &&
+                    !Owner->Body.empty() &&
+                    !Owner->Body.front().sourceAddress() &&
+                    branchEntry(Owner->Body.front(), Statement))))
+          It->second = NoNode;
+      }
     }
     switch (Statement.Kind) {
     case StmtKind::Assign:
@@ -485,6 +564,9 @@ class SourceFlow {
       // normal back edge evaluate its trailing condition first.
       const size_t Test = node();
       Nodes[Test].Address = Statement.Addr;
+      if (ForRegions)
+        Nodes[Test].Statement =
+            &Statement; // Retain the trailing test's origin.
       Nodes[Index].ExpressionStatement = nullptr;
       Nodes[Test].ExpressionStatement = &Statement;
       const size_t Body = block(Statement.Body, Test, {Next, Test}, Depth + 1);
@@ -519,7 +601,17 @@ class SourceFlow {
           fail("method source switch has duplicate case values");
         FollowingCase = Body;
       }
-      if (Statement.SwitchExpr->Kind == ExprKind::Const) {
+      if (ForRegions) {
+        // The plan spells cases in source order. A shared empty label
+        // belongs to the next body; no branch enters it separately.
+        for (const auto &Case : Statement.Cases) {
+          if (Case.FallsThrough && !Case.Body.empty())
+            fail("source regions require an empty shared case label");
+          if (!Case.FallsThrough)
+            edge(Index, Cases.at(Case.Value));
+        }
+        edge(Index, Default);
+      } else if (Statement.SwitchExpr->Kind == ExprKind::Const) {
         auto It = Cases.find(Statement.SwitchExpr->ConstVal);
         edge(Index, It == Cases.end() ? Default : It->second);
       } else {
@@ -530,7 +622,10 @@ class SourceFlow {
       break;
     }
     case StmtKind::Goto:
-      Gotos.emplace_back(Index, Statement.GotoTarget);
+      // The unproved indirect target is itself a terminal trap in source.
+      // Retain it as a statement. It is not an edge to a guessed address.
+      if (!ForRegions || Statement.GotoTarget != InvalidVA)
+        Gotos.emplace_back(Index, Statement.GotoTarget);
       break;
     case StmtKind::Break:
       edge(Index, Scope.Break);
@@ -1601,7 +1696,9 @@ class SourceFlow {
                        Nodes[I].Next.end());
       }
     }
-    return refine(Entry);
+    // Refinement can bypass a repeated test. A rewrite needs its actual
+    // occurrence and both edges, even when one has no feasible execution.
+    return ForRegions ? Entry : refine(Entry);
   }
 
   void analyze(bool NeedsReturn) {
@@ -1807,7 +1904,8 @@ public:
     }
   }
 
-  void graph(HighSourceFlowGraph &Result) {
+  void graph(HighSourceFlowGraph &Result, bool Exact = false) {
+    ForRegions = Exact;
     try {
       const auto Entry = build();
       if (!Entry)
@@ -1834,6 +1932,12 @@ public:
 };
 
 } // namespace
+HighSourceFlowGraph buildHighRegionGraph(const HighFunc &Function) {
+  HighSourceFlowGraph Result;
+  SourceFlow(Function, Result.Diagnostics).graph(Result, /*Exact=*/true);
+  return Result;
+}
+
 HighSourceFlowGraph buildHighSourceFlowGraph(const HighFunc &Function) {
   HighSourceFlowGraph Result;
   SourceFlow(Function, Result.Diagnostics).graph(Result);

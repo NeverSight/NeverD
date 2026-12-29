@@ -1489,17 +1489,38 @@ void Pipeline::rebuildHighIR(const BinaryImage &Img,
               Append(O, Expr);
         }
       };
-      Local.setStatementObserver([&](const MedOp &Op, const HighStmt &S) {
-        const auto Source =
-            observeHighStatement(MF.Entry, {Op.Addr, Op.OriginSeq}, S);
-        Append(Source.Occurrence, Source.Expression.lock(), Source.Kind,
-               Source.StatementKind, Source.ExpressionKind);
-        if (S.Kind == StmtKind::Store && S.StoreVal)
-          Append(Source.Occurrence, S.StoreVal,
-                 HighSourceKind::StoreValueExpression, S.Kind,
-                 static_cast<uint8_t>(S.StoreVal->Kind));
-      });
+      // Simplification can replace the comparison in an if. At the
+      // exact move, resolve that if with the ordinary navigation rules,
+      // then keep its surviving comparison by weak identity. Do not map
+      // another loop or expression merely because its address agrees.
+      std::optional<HighStatementSourceIndex> BeforeMove;
+      auto MovingBranch = [&](const HighStmt &Branch, const HighStmt &Moved) {
+        if (!BeforeMove)
+          BeforeMove.emplace(Sources[FI]);
+        if (auto Origin = BeforeMove->lookup(MF.Entry, Branch)) {
+          // A saved test is now the RHS of an assignment; a restructured
+          // if still carries its original (possibly inverted) predicate.
+          const auto S = observeHighStatement(
+              MF.Entry, *Origin,
+              Moved.Kind == StmtKind::Assign ? Moved : Branch);
+          Append(*Origin, S.Expression.lock(), S.Kind, S.StatementKind,
+                 S.ExpressionKind);
+        }
+      };
+      Local.setStatementObserver(
+          [&](const MedOp &Op, const HighStmt &S) {
+            const auto Source =
+                observeHighStatement(MF.Entry, {Op.Addr, Op.OriginSeq}, S);
+            Append(Source.Occurrence, Source.Expression.lock(), Source.Kind,
+                   Source.StatementKind, Source.ExpressionKind);
+            if (S.Kind == StmtKind::Store && S.StoreVal)
+              Append(Source.Occurrence, S.StoreVal,
+                     HighSourceKind::StoreValueExpression, S.Kind,
+                     static_cast<uint8_t>(S.StoreVal->Kind));
+          },
+          MovingBranch);
       Local.setObservationReset([&] {
+        BeforeMove.reset();
         Sources[FI].clear();
         SourceIndex.clear();
         SourceOverflow = false;

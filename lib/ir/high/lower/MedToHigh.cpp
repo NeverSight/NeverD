@@ -22,6 +22,7 @@
 #include "../../med/MedMemoryGuard.h"
 #include "../pass/HighDCEDetail.h"
 #include "../pass/HighSemanticSimplifier.h"
+#include "../structure/HighSourceRegions.h"
 #include "../structure/X86/WindowsStartupExit.h"
 #include "../structure/X86/X86RegistrationDisplay.h"
 #include "../structure/X86/X86RegistrationRegions.h"
@@ -55,6 +56,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LanguageRuntime.h"
+#include "neverd/loader/SourceUnwind.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -2706,9 +2708,9 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   loopJumpsAsBreakAndContinue(Func.Body);
   // Jumps to a return tail that structuring left become copies of it when
   // the tail prints short; earlier, such a jump may still become a break.
-  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true,
-                            dispatcherEntries());
-  foldTempsInReturnTails(Func.Body);
+  const auto Dispatchers = dispatcherEntries();
+  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, Dispatchers);
+  foldTempsInReturnTails(Func.Body, Dispatchers);
   foldDuplicateTerminalContinuations(Func, CurMed);
   mergeJumpsIntoNextIfArms(Func);
   // Names merge last: every earlier pass may still move statements as if
@@ -2732,6 +2734,28 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   finishRegistrationDisplay(Func, Med, TheArch);
   if (Startup.Exit)
     restoreWindowsStartupExit(Func, Startup);
+  // Structure the remaining explicit edges only after copy coalescing and
+  // naming. The final flow oracle must see precisely the new control scopes.
+  if (!Startup.Exit && Dispatchers.empty()) {
+    // Late loop recovery can turn the last falling path into a retry.
+    // Reuse the entry-aware cleanup: a jump into the following statements
+    // still keeps its destination, including nested labels.
+    if (!Func.StructuredExceptionRegions &&
+        !Func.UnstructuredExceptionRegions && !Func.HasUnresolvedSEHFrame &&
+        Func.CxxContinuationTargets.empty() &&
+        (!Func.ExceptionMetadata ||
+         isPlainSourceUnwind(*Func.ExceptionMetadata)) &&
+        llvm::any_of(Func.Body, isEndlessLoop) &&
+        !gotoTargets(Func.Body).empty())
+      removeUnreachableCode(Func.Body);
+    recoverHighSourceRegions(Func, MovingBranchObserver);
+  } else if (!Startup.Exit && Func.ExceptionMetadata &&
+             Func.ExceptionMetadata->Itanium &&
+             Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
+             Func.ExceptionMetadata->Itanium->ParseStatus ==
+                 ExceptionParseStatus::Complete) {
+    shareLandingPadCopies(Func);
+  }
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
 

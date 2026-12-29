@@ -54,7 +54,11 @@ class ScalarRegionPlan {
   llvm::SmallPtrSet<const llvm::BasicBlock *, 32> Seen;
   unsigned Edges = 0;
   unsigned Work = 0;
-  std::map<const llvm::Loop *, llvm::BasicBlock *> LoopExits;
+  struct LoopExit {
+    llvm::BasicBlock *Target;
+    bool Repeat;
+  };
+  std::map<const llvm::Loop *, LoopExit> LoopExits;
 
   static bool returnOnly(const llvm::BasicBlock *BB) {
     return llvm::isa<llvm::ReturnInst>(BB->getTerminator()) &&
@@ -228,7 +232,6 @@ class ScalarRegionPlan {
         if (!Exit || Loop->contains(Exit) || !Loop->getLoopLatch() ||
             Loop->getParentLoop() != Scope)
           return false;
-        LoopExits[Loop] = Exit;
         const bool HeaderExit = Branch && (Branch->getSuccessor(0) == Exit ||
                                            Branch->getSuccessor(1) == Exit);
         // A direct while/for publishes the header's exit copies after the
@@ -242,7 +245,9 @@ class ScalarRegionPlan {
                    return !Loop->contains(Successor) && !returnOnly(Successor);
                  });
         });
-        if (!HeaderExit || BodyExit) {
+        const bool Repeat = !HeaderExit || BodyExit;
+        LoopExits[Loop] = {Exit, Repeat};
+        if (Repeat) {
           ScalarRegion Region{
               ScalarRegion::Kind::Repeat, BB, Exit, false, {}, {}};
           Region.Scope = Loop;
@@ -288,8 +293,8 @@ class ScalarRegionPlan {
         if (!edge(Into, BB, Next))
           return false;
         if (Scope && !Scope->contains(Next)) {
-          if (!sequence(Next, LoopExits.at(Scope), Scope->getParentLoop(), Into,
-                        Depth + 1))
+          if (!sequence(Next, LoopExits.at(Scope).Target,
+                        Scope->getParentLoop(), Into, Depth + 1))
             return false;
           Into.push_back(
               {ScalarRegion::Kind::Leave, nullptr, nullptr, false, {}, {}});
@@ -307,7 +312,13 @@ class ScalarRegionPlan {
           returnOnly(Branch->getSuccessor(1))) {
         const unsigned Ret = returnOnly(Branch->getSuccessor(0)) ? 0 : 1;
         auto *Next = Branch->getSuccessor(1 - Ret);
-        if (!Scope || Scope->contains(Next)) {
+        // A repeat already has this return after the loop. Take its
+        // edge copies and break instead of returning twice. A header-tested
+        // loop can have different copies on the header's own exit.
+        const auto *Exit = Scope ? &LoopExits.at(Scope) : nullptr;
+        const bool AtRepeatExit =
+            Exit && Exit->Repeat && Exit->Target == Branch->getSuccessor(Ret);
+        if (!AtRepeatExit && (!Scope || Scope->contains(Next))) {
           ScalarRegion Region{
               ScalarRegion::Kind::Guard, BB, Next, Ret != 0, {}, {}};
           if (!edge(Region.First, BB, Branch->getSuccessor(Ret)) ||
@@ -326,8 +337,8 @@ class ScalarRegionPlan {
             Chain.Tests.back().Block->getTerminator());
         auto *Failure = Last->getSuccessor(Chain.Tests.back().Invert ? 0 : 1);
         if (Chain.ChainEndsScope) {
-          if (!sequence(Failure, LoopExits.at(Scope), Scope->getParentLoop(),
-                        Chain.Second, Depth + 1))
+          if (!sequence(Failure, LoopExits.at(Scope).Target,
+                        Scope->getParentLoop(), Chain.Second, Depth + 1))
             return false;
           Chain.Second.push_back(
               {ScalarRegion::Kind::Leave, nullptr, nullptr, false, {}, {}});
@@ -352,7 +363,7 @@ class ScalarRegionPlan {
         ScalarRegion Region{
             ScalarRegion::Kind::Break, BB, Exit, TrueBody, {}, {}};
         if (!edge(Region.First, BB, Exit) ||
-            !sequence(Exit, LoopExits.at(Scope), Scope->getParentLoop(),
+            !sequence(Exit, LoopExits.at(Scope).Target, Scope->getParentLoop(),
                       Region.First, Depth + 1) ||
             !edge(Region.Second, BB, Body))
           return false;
@@ -455,7 +466,9 @@ public:
 
 } // namespace
 
-void LLVMCWriter::coalesceScalarPhiNames(llvm::Function &Fn) {
+void LLVMCWriter::coalesceScalarPhiNames(
+    llvm::Function &Fn,
+    llvm::DenseMap<const llvm::Value *, unsigned> &PhiGroups) {
   // Text substitutions have their own provenance rules. Until those are
   // represented as operands, only coalesce a projection expressed by SSA.
   if (!ValueTexts.empty() || !OmittedInlined.empty())
@@ -584,9 +597,31 @@ void LLVMCWriter::coalesceScalarPhiNames(llvm::Function &Fn) {
   }
   // Publish only after completing every analysis and budget check.
   for (unsigned I = 0; I != N; ++I)
-    if (Groups[I] != I)
+    if (Groups[I] != I) {
       ValNames[Phis[I]] = getName(Phis[Groups[I]]);
+      IDs[Phis[I]] = Groups[I];
+    }
   InlineCache.clear();
+  PhiGroups = std::move(IDs);
+}
+
+void LLVMCWriter::clearRegionPath() {
+  // Layout facts from one arm/backedge cannot substitute values on another.
+  KnownImmediates.clear();
+  InlineCache.clear();
+  AllocaImmediates.clear();
+  AllocaLastValues.clear();
+  AfterCxxThrow = false;
+}
+
+void LLVMCWriter::reserveRegionNames(const llvm::Function &Fn) {
+  // Both PHI roles and control snapshots must avoid callable identifiers.
+  UsedNames.insert(functionIdentifier(Fn));
+  for (const auto &BB : Fn)
+    for (const auto &Inst : BB)
+      if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst))
+        if (const auto *Callee = Call->getCalledFunction())
+          UsedNames.insert(functionIdentifier(*Callee));
 }
 
 bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
@@ -619,7 +654,8 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
       if (Leaves)
         Analysis.Inlinable.insert(Call);
     }
-  coalesceScalarPhiNames(Fn);
+  llvm::DenseMap<const llvm::Value *, unsigned> PhiGroups;
+  coalesceScalarPhiNames(Fn, PhiGroups);
   // This contract uses the LLVM function's own unsigned scalar C objects.
   // Debug/image and composed text projections need their own type evidence.
   UseScalarExpressionTypes =
@@ -629,22 +665,14 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
       if (Analysis.Inlinable.count(&Phi))
         UseScalarExpressionTypes = false;
 
-  auto ClearPath = [&]() {
-    // Layout facts from one arm/backedge cannot substitute values on another.
-    KnownImmediates.clear();
-    InlineCache.clear();
-    AllocaImmediates.clear();
-    AllocaLastValues.clear();
-    AfterCxxThrow = false;
-  };
   auto WriteBlock = [&](llvm::BasicBlock *BB, int Level) {
-    ClearPath();
+    clearRegionPath();
     for (auto &Inst : *BB)
       if (!Inst.isTerminator() && !llvm::isa<llvm::PHINode>(Inst))
         writeInstruction(Inst, Level);
   };
   auto HasHeaderWork = [&](const ScalarRegion &Region) {
-    ClearPath();
+    clearRegionPath();
     for (const auto &Inst : *Region.Block)
       if (!Inst.isTerminator() && instructionIsPrinted(Inst))
         return true;
@@ -654,8 +682,45 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
   // into a for clause. Other carried values still publish on the same edge,
   // before the counter changes, so their old-counter reads need no snapshot.
   std::map<const llvm::BasicBlock *, const ScalarRegion *> ForLoops;
-  auto PlanCounters = [&](auto &&Self, auto &Sequence) -> void {
+  // A direct or split edge can carry only identities after coalescing.
+  // Check each live transfer in its SSA group. An unused state seed
+  // before an unconditional branch emits no work either.
+  auto PassesThrough = [&](const auto &Arm) {
+    return llvm::all_of(Arm, [&](const ScalarRegion &Step) {
+      if (Step.K == ScalarRegion::Kind::Block) {
+        const auto *Jump = Step.Block->getTerminator();
+        return llvm::isa<llvm::UncondBrInst>(Jump) &&
+               llvm::all_of(*Step.Block, [&](const llvm::Instruction &I) {
+                 return &I == Jump || llvm::isa<llvm::PHINode>(I) ||
+                        (llvm_source_unknown::isValue(&I) &&
+                         !instructionIsPrinted(I));
+               });
+      }
+      if (Step.K != ScalarRegion::Kind::Edge)
+        return false;
+      return llvm::all_of(Step.Target->phis(), [&](const llvm::PHINode &Phi) {
+        auto *Incoming = Phi.getIncomingValueForBlock(Step.Block);
+        auto It = PhiGroups.find(Incoming);
+        return (It != PhiGroups.end() &&
+                It->second == PhiGroups.lookup(&Phi)) ||
+               !phiIncomingIsPrinted(&Phi, Incoming,
+                                     /*ForceMaterialized=*/true);
+      });
+    });
+  };
+  auto PlanLayout = [&](auto &&Self, auto &Sequence) -> void {
     for (auto &Region : Sequence) {
+      if (Region.K == ScalarRegion::Kind::If) {
+        const bool Flip = PassesThrough(Region.First);
+        if (Flip || PassesThrough(Region.Second)) {
+          if (Flip) {
+            Region.First.swap(Region.Second);
+            Region.Invert = !Region.Invert;
+          }
+          Region.K = ScalarRegion::Kind::Guard;
+          Region.Second.clear();
+        }
+      }
       if (Region.K == ScalarRegion::Kind::Loop && Region.EntryPred &&
           !HasHeaderWork(Region) &&
           llvm::isa<llvm::UncondBrInst>(Region.Latch->getTerminator())) {
@@ -687,15 +752,9 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
       Self(Self, Region.Second);
     }
   };
-  PlanCounters(PlanCounters, Regions);
+  PlanLayout(PlanLayout, Regions);
   const llvm::PHINode *EntryDeclaration = nullptr;
-  // Both PHI roles and control snapshots must avoid callable identifiers.
-  UsedNames.insert(functionIdentifier(Fn));
-  for (const auto &BB : Fn)
-    for (const auto &Inst : BB)
-      if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst))
-        if (const auto *Callee = Call->getCalledFunction())
-          UsedNames.insert(functionIdentifier(*Callee));
+  reserveRegionNames(Fn);
   if (UseScalarExpressionTypes) {
     // These are generated C roles, not recovered debug names. Rename the
     // complete coalesced group so copies continue to refer to one object.
@@ -814,14 +873,10 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
   }
   auto Condition = [&](const ScalarRegion &Region) {
     auto *Br = llvm::cast<llvm::CondBrInst>(Region.Block->getTerminator());
-    if (auto Text = scalarConditionText(Br->getCondition(), Region.Invert))
+    const auto *V = Br->getCondition();
+    if (auto Text = scalarConditionText(V, Region.Invert))
       return *Text;
-    if (Region.Invert) {
-      if (auto Text = invertedRelationalText(Br->getCondition()))
-        return *Text;
-      return std::string("!(") + condStr(Br->getCondition()) + ")";
-    }
-    return condStr(Br->getCondition());
+    return Region.Invert ? invertCondition(V, condStr(V)) : condStr(V);
   };
   std::function<void(const std::vector<ScalarRegion> &, int)> Write;
   Write = [&](const auto &Sequence, int Level) {
@@ -834,7 +889,7 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
           writeInstruction(*Ret, Level);
         break;
       case ScalarRegion::Kind::Edge:
-        ClearPath();
+        clearRegionPath();
         {
           const llvm::PHINode *Deferred = nullptr;
           if (auto It = ForLoops.find(Region.Target); It != ForLoops.end())
@@ -868,7 +923,7 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
       case ScalarRegion::Kind::Chain: {
         const auto Name = freshVar("guard");
         auto FailedCopies = [&](const ScalarRegion &Test, int At) {
-          if (Test.Second.front().Target->phis().empty())
+          if (PassesThrough(Test.Second))
             return;
           emitIndent(At);
           OS << "if (!" << Name << ") {\n";
@@ -893,11 +948,17 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
           OS << "}\n";
         }
         emitIndent(Level);
-        OS << "if (" << Name << ") {\n";
-        Write(Region.Tests.back().First, Level + 1);
-        Write(Region.First, Level + 1);
-        emitIndent(Level);
-        OS << "} else {\n";
+        // On success an exit chain falls through to the next loop step.
+        // A real edge copy still belongs inside the successful arm.
+        if (Region.ChainEndsScope && PassesThrough(Region.Tests.back().First)) {
+          OS << "if (!" << Name << ") {\n";
+        } else {
+          OS << "if (" << Name << ") {\n";
+          Write(Region.Tests.back().First, Level + 1);
+          Write(Region.First, Level + 1);
+          emitIndent(Level);
+          OS << "} else {\n";
+        }
         Write(Region.Second, Level + 1);
         emitIndent(Level);
         OS << "}\n";
@@ -925,7 +986,7 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
         OS << "break;\n";
         break;
       case ScalarRegion::Kind::Loop: {
-        ClearPath();
+        clearRegionPath();
         const bool HeaderWork = HasHeaderWork(Region);
         emitIndent(Level);
         if (Region.Counter) {
@@ -962,7 +1023,7 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
     }
   };
   Write(Regions, Indent);
-  ClearPath();
+  clearRegionPath();
   UseScalarExpressionTypes = false;
   return true;
 }

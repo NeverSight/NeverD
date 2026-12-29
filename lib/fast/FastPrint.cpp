@@ -13,6 +13,7 @@
 
 #include "FastImageBytes.h"
 
+#include "neverd/Limits.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/FloatConversion.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -4535,11 +4536,12 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
                                   ? Registers.FloatResult
                                   : UINT32_MAX;
     const Assignment &A = Pending.front();
-    if (A.Cell == Returned) {
-      const ValueNode &Operand =
-          Values.node(Body->operands(Return)[Integer ? 0 : 2]);
-      if (Operand.Kind == ValueKind::Entry && Operand.A == Returned &&
-          Operand.B == Tail) {
+    if (Returned != UINT32_MAX) {
+      const Value Operand = Body->operands(Return)[Integer ? 0 : 2];
+      const ValueNode &N = Values.node(Operand);
+      if ((A.Cell == Returned && N.Kind == ValueKind::Entry && N.A == A.Cell &&
+           N.B == Tail) ||
+          returnsLiteral(Tail, A.Cell, A.V)) {
         mark(Return.Address);
         indent();
         Out->append("return ");
@@ -4642,6 +4644,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
 
   UseAssigned = !Assigned.empty();
   return false;
+}
+
+uint32_t FunctionPrinter::onward(uint32_t Id) const {
+  const auto &B = Graph->Blocks[Id];
+  return Survivor[Id] != NoBlock ? Survivor[Id]
+         : B.Taken != NoBlock    ? B.Taken
+                                 : B.Next;
 }
 
 void FunctionPrinter::findEnds() {
@@ -4941,6 +4950,22 @@ bool FunctionPrinter::unwrittenResult(uint32_t From, uint32_t To) const {
        !Graph->dominates(Graph->Entry, From)))
     return false;
   const ValueNode &N = Values.node(Body->operands(Return)[0]);
+  return N.Kind == ValueKind::Entry && N.A == Cell && N.B == Tail;
+}
+
+bool FunctionPrinter::returnsLiteral(uint32_t Tail, uint32_t Cell,
+                                     Value V) const {
+  auto Bits = Values.asConstant(V);
+  if (!Bits || Values.node(V).Aux != ValueGraph::NotAddress ||
+      (ResultBytes && !llvm::isUIntN(ResultBytes * 8, *Bits)))
+    return false;
+  const Statement &Return = Body->statements(Body->Blocks[Tail]).front();
+  if (!Flow->returnsInteger(Return))
+    return false;
+  const Value Base = simpleReturnBase(Body->operands(Return)[0], Bits);
+  if (Base == NoValue)
+    return false;
+  const auto &N = Values.node(Base);
   return N.Kind == ValueKind::Entry && N.A == Cell && N.B == Tail;
 }
 
@@ -5406,8 +5431,10 @@ void FunctionPrinter::select(uint32_t Next) {
     return;
   // A return of what each path set stays each path's own return.
   if (const uint32_t Tail = returnAt(Next);
-      Tail != NoBlock && HoldsCell == Registers.IntegerResult &&
-      returnsWhatEachPathSet(Tail))
+      Tail != NoBlock &&
+      ((HoldsCell == Registers.IntegerResult && returnsWhatEachPathSet(Tail)) ||
+       returnsLiteral(Tail, HoldsCell, Holds) ||
+       returnsLiteral(Tail, FailsCell, Fails)))
     return;
   Selected = {HoldsCell, Holds, Fails, Chosen.Taken, Chosen.Else};
 }
@@ -6051,10 +6078,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
         Body->statements(Body->Blocks[X]);
     // Where the block goes straight on, and the block that only returns
     // which that leads to: the block then ends with the return itself.
-    const uint32_t Onward = End                      ? NoBlock
-                            : Survivor[X] != NoBlock ? Survivor[X]
-                            : G.Taken != NoBlock     ? G.Taken
-                                                     : G.Next;
+    const uint32_t Onward = End ? NoBlock : onward(X);
     Selected = {};
     if (End && End->Kind == StatementKind::Branch) {
       if (ChosenFor != X)
@@ -6071,8 +6095,14 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     // the paths to a shared return join: that return is written once,
     // there. A return of what each path set for it stays each path's own.
     if (Tail != NoBlock && Onward == Next && !returnsWhatEachPathSet(Tail) &&
-        !unwrittenResult(X, Onward) && !writtenReturn(X))
-      Tail = NoBlock;
+        !unwrittenResult(X, Onward) && !writtenReturn(X)) {
+      // A single assignment to a work register may itself be the return,
+      // even through a low-word projection in the common epilogue.
+      const auto Outputs = Body->outs(Body->Blocks[X]);
+      if (Outputs.size() != 1 ||
+          !returnsLiteral(Tail, Outputs.front().Cell, Outputs.front().V))
+        Tail = NoBlock;
+    }
     // Likewise where it runs on to where the loop's `break` goes: the
     // return after the loop is written once, and this way to it is the
     // `break`.
@@ -8344,9 +8374,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Writes |= Call != NoStatement;
     if (Writes)
       continue;
-    Forward[Id] = Survivor[Id] != NoBlock  ? Survivor[Id]
-                  : Shape.Taken != NoBlock ? Shape.Taken
-                                           : Shape.Next;
+    Forward[Id] = onward(Id);
   }
   // Without text first, to learn which blocks a goto names and which
   // nothing reaches once the blocks that only return are written where
@@ -8438,6 +8466,12 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Text.append(Name);
   Text.push_back('(');
   bool First = true;
+  // The usual integer-only path needs no float tables. A return switch
+  // also needs to know whether its selector was actually named here.
+  if (Parameters.empty() &&
+      G.Blocks.size() >= ::neverd::limits::kMinCompareTreeTargets &&
+      G.Blocks.size() <= ::neverd::limits::kMaxCompareTreeBlocks)
+    Parameters.resize(Registers.CellCount);
   auto Parameter = [&](uint32_t Cell) {
     if (Cell < Parameters.size())
       Parameters[Cell] = 1;
@@ -8561,7 +8595,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Text.append("    // Its stack protector is left out: the guard kept in "
                 "the frame and the\n    // check of it before returning.\n");
   EndingReturnBegin = EndingReturnEnd = 0;
-  walk();
+  if (!writeRegions())
+    walk();
   // Where another way out returns a value, the `return;` says that this
   // one returns none, and stays.
   if (EndingReturnEnd == Text.size() && EndingReturnBegin != EndingReturnEnd &&

@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../CLogicalCondition.h"
 #include "../COFFSEHStates.h"
 #include "../COFFSEHTransfer.h"
 #include "../render/X86/I386SegmentPair.h"
@@ -780,8 +781,8 @@ std::string HighCWriter::failClosedComment(llvm::StringRef Reason,
   return "/* " + Reason.str() + " at 0x" + llvm::utohexstr(Addr) + " */";
 }
 
-void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent) {
-  writeMappedStmt(Stmt, [&] { writeStmtImpl(Stmt, Indent); });
+void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent, va_t Next) {
+  writeMappedStmt(Stmt, [&] { writeStmtImpl(Stmt, Indent, Next); });
 }
 
 void HighCWriter::writeMappedStmt(const HighStmt &Stmt,
@@ -789,6 +790,16 @@ void HighCWriter::writeMappedStmt(const HighStmt &Stmt,
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, &Stmt);
   llvm::SaveAndRestore<va_t> Site(
       EmittingAddr, Stmt.sourceAddress() ? Stmt.sourceAddress() : EmittingAddr);
+  // As in HighIR rows, a post-tested loop's instruction belongs to
+  // its trailing predicate, not the do keyword or the first body line.
+  if (Stmt.Kind == StmtKind::DoWhile)
+    Write();
+  else
+    writeObserved(Stmt, Write);
+}
+
+void HighCWriter::writeObserved(const HighStmt &Stmt,
+                                llvm::function_ref<void()> Write) {
   auto Event = SourceRecorder && CurrentFunc
                    ? SourceRecorder->statement(CurrentFunc->Entry, Stmt)
                    : std::nullopt;
@@ -1180,10 +1191,10 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
     c_stub::endSEHTransfer(OS, Indent);
 }
 
-void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
+void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
-  if (!ItaniumInvokes.empty() && writeItaniumInvoke(Stmt, Indent))
+  if (!ItaniumInvokes.empty() && writeItaniumInvoke(Stmt, Indent, Next))
     return;
   // So does a call of a Go runtime entry, through its Go routine.
   if (GoLowered && writeGoStatement(Stmt, Indent))
@@ -2191,16 +2202,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     OS << callStatementText(*Stmt.CallExpr) << "\n";
     break;
 
-  case StmtKind::Return:
+  case StmtKind::Return: {
+    auto MissingLocal = [&](const MedVar &V) {
+      // A normal invoke result is a field of the call record, not an
+      // unassigned function local. Its substitution is scoped to this use.
+      if (V.Kind == MedVar::Temp && SubstitutedVarNames.count(V.Id))
+        return false;
+      return !Analysis.AssignedVars.count(varName(V)) &&
+             (V.Kind != MedVar::Param ||
+              (InEHClauseBody && !exceptionClausesUseFunctionFrame()));
+    };
     // A va_start forwarder ends its va_list before it returns, after the
     // returned value, which may read the list, is taken.
     if (currentVaStart()) {
-      const bool Unknown =
-          !Stmt.RetVal || Stmt.RetVal->Kind == ExprKind::Undef ||
-          (Stmt.RetVal->Kind == ExprKind::Var &&
-           !Analysis.AssignedVars.count(varName(Stmt.RetVal->Var)) &&
-           (Stmt.RetVal->Var.Kind != MedVar::Param ||
-            (InEHClauseBody && !exceptionClausesUseFunctionFrame())));
+      const bool Unknown = !Stmt.RetVal ||
+                           Stmt.RetVal->Kind == ExprKind::Undef ||
+                           (Stmt.RetVal->Kind == ExprKind::Var &&
+                            MissingLocal(Stmt.RetVal->Var));
       if (IndirectReturnName.empty() && !InferredVoid && !Unknown) {
         const std::string Value = formatReturnExpr(*Stmt.RetVal);
         if (Value.find("arguments") != std::string::npos) {
@@ -2232,9 +2250,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     if (!IndirectReturnName.empty() &&
         (InferredVoid || !Stmt.RetVal || Stmt.RetVal->Kind == ExprKind::Undef ||
          (Stmt.RetVal->Kind == ExprKind::Var &&
-          !Analysis.AssignedVars.count(varName(Stmt.RetVal->Var)) &&
-          (Stmt.RetVal->Var.Kind != MedVar::Param ||
-           (InEHClauseBody && !exceptionClausesUseFunctionFrame())))))
+          MissingLocal(Stmt.RetVal->Var))))
       OS << "return " << IndirectReturnName << ";\n";
     else if (InferredVoid) {
       // A function inferred `void` can return what a callee left in the
@@ -2258,9 +2274,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                (Stmt.RetVal->Kind == ExprKind::Var &&
                 !isPlatformRegisterEntry(*Stmt.RetVal) &&
                 !isCallerFrameEntry(*Stmt.RetVal) &&
-                !Analysis.AssignedVars.count(varName(Stmt.RetVal->Var)) &&
-                (Stmt.RetVal->Var.Kind != MedVar::Param ||
-                 (InEHClauseBody && !exceptionClausesUseFunctionFrame()))))
+                MissingLocal(Stmt.RetVal->Var)))
       OS << "__builtin_trap(); "
          << failClosedComment("no recovered result", Stmt.sourceAddress())
          << "\n";
@@ -2269,71 +2283,111 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     if (!IndirectReturnName.empty() && !InEHClauseBody && !InCxxCleanupBody)
       PrintedIndirectReturn = true;
     break;
+  }
 
   case StmtKind::If:
+  case StmtKind::IfElse: {
     if (!Stmt.Cond)
       return;
-    if (stmtsEffectivelyEmpty(Stmt.Body))
+    const bool HasBody = !stmtsEffectivelyEmpty(Stmt.Body);
+    const bool HasElse =
+        Stmt.Kind == StmtKind::IfElse && !stmtsEffectivelyEmpty(Stmt.ElseBody);
+    if (!HasBody && !HasElse)
       return;
-    emitIndent(Indent);
-    if (FinallyTest == &Stmt) {
-      OS << c_stub::ClangWinEH;
-      emitIndent(Indent);
-      OS << "if (!" << FinallyTestFlag << ")\n#else\n";
-      emitIndent(Indent);
-    }
-    OS << "if (" << condStr(*Stmt.Cond) << ")";
-    if (FinallyTest == &Stmt) {
-      OS << "\n#endif\n";
-      emitIndent(Indent);
-    } else
-      OS << " ";
-    OS << "{\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
-    emitIndent(Indent);
-    OS << "}\n";
-    break;
 
-  case StmtKind::IfElse:
-    if (!Stmt.Cond)
-      return;
-    if (stmtsEffectivelyEmpty(Stmt.Body) &&
-        stmtsEffectivelyEmpty(Stmt.ElseBody))
-      return;
-    if (stmtsEffectivelyEmpty(Stmt.Body) &&
-        !stmtsEffectivelyEmpty(Stmt.ElseBody)) {
+    // An actual label or a replacement statement still needs its own line.
+    // Only join the keywords: print the child through writeStmts as usual,
+    // including source positions and facts local to that path.
+    auto CanJoin = [&](const std::vector<HighStmt> &Arm) {
+      if (Arm.size() != 1 || GoLowered)
+        return false;
+      const HighStmt &First = Arm.front();
+      return (First.Kind == StmtKind::If || First.Kind == StmtKind::IfElse) &&
+             &First != FinallyTest && !GotoTargets.count(First.Addr) &&
+             !SEHLandings.count(&First) && !SEHLandingsBehind.count(&First) &&
+             !BitFieldStatements.count(&First);
+    };
+    if (ElseIf != &Stmt)
       emitIndent(Indent);
-      OS << "if (" << invertCondStr(*Stmt.Cond) << ") {\n";
-      writeStmtsIsolated(Stmt.ElseBody, Indent + 1);
-      emitIndent(Indent);
-      OS << "}\n";
-      break;
-    }
-    emitIndent(Indent);
-    if (!stmtsEffectivelyEmpty(Stmt.ElseBody)) {
-      if (auto Greater = preferGreaterIfElseCond(*Stmt.Cond)) {
-        OS << "if (" << *Greater << ") {\n";
-        writeStmtsIsolated(Stmt.ElseBody, Indent + 1);
-        emitIndent(Indent);
-        OS << "} else {\n";
-        writeStmtsIsolated(Stmt.Body, Indent + 1);
+    // Two small tests with the same bypass require just one level.
+    // The second operand remains short-circuited and owns its source span.
+    auto Simple = [](const ExprPtr &E) {
+      if (!E)
+        return false;
+      if (E->Kind == ExprKind::Var)
+        return true;
+      if (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT)
+        return E->Operands.size() == 1 && E->Operands[0] &&
+               E->Operands[0]->Kind == ExprKind::Var;
+      return E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
+             E->Operands[0] && E->Operands[1] &&
+             E->Operands[0]->Kind == ExprKind::Var &&
+             E->Operands[1]->Kind == ExprKind::Const;
+    };
+    if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
+      const HighStmt &Inner = Stmt.Body.front();
+      if (Inner.Kind == StmtKind::If && Simple(Inner.Cond) &&
+          !stmtHiddenFromC(Inner) && !stmtSuppressedAsDead(Inner) &&
+          !stmtsEffectivelyEmpty(Inner.Body)) {
+        OS << "if ("
+           << logicalConditionOperand(condStr(*Stmt.Cond), /*IsAnd=*/true)
+           << " && ";
+        writeMappedStmt(Inner, [&] {
+          OS << logicalConditionOperand(condStr(*Inner.Cond), /*IsAnd=*/true);
+        });
+        OS << ") {\n";
+        writeStmtsIsolated(Inner.Body, Indent + 1);
         emitIndent(Indent);
         OS << "}\n";
         break;
       }
     }
-    OS << "if (" << condStr(*Stmt.Cond) << ") {\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+
+    const auto *Then = &Stmt.Body;
+    const auto *Other = HasElse ? &Stmt.ElseBody : nullptr;
+    std::string Condition;
+    if (!HasBody) {
+      Condition = invertCondStr(*Stmt.Cond);
+      Then = Other;
+      Other = nullptr;
+    } else if (HasElse && !CanJoin(*Other)) {
+      if (CanJoin(*Then)) {
+        Condition = invertCondStr(*Stmt.Cond);
+        std::swap(Then, Other);
+      } else if (auto Greater = preferGreaterIfElseCond(*Stmt.Cond)) {
+        Condition = std::move(*Greater);
+        std::swap(Then, Other);
+      }
+    }
+    if (Condition.empty())
+      Condition = condStr(*Stmt.Cond);
+    if (FinallyTest == &Stmt) {
+      OS << c_stub::ClangWinEH;
+      emitIndent(Indent);
+      OS << "if (!" << FinallyTestFlag << ")\n#else\n";
+      emitIndent(Indent);
+      OS << "if (" << Condition << ")\n#endif\n";
+      emitIndent(Indent);
+      OS << "{\n";
+    } else {
+      OS << "if (" << Condition << ") {\n";
+    }
+    writeStmtsIsolated(*Then, Indent + 1);
     emitIndent(Indent);
-    if (stmtsEffectivelyEmpty(Stmt.ElseBody)) {
-      OS << "}\n";
+    if (Other && CanJoin(*Other) && !stmtHiddenFromC(Other->front())) {
+      OS << "} else ";
+      llvm::SaveAndRestore<const HighStmt *> Inline(ElseIf, &Other->front());
+      writeStmtsIsolated(*Other, Indent);
       break;
     }
-    OS << "} else {\n";
-    writeStmtsIsolated(Stmt.ElseBody, Indent + 1);
-    emitIndent(Indent);
+    if (Other) {
+      OS << "} else {\n";
+      writeStmtsIsolated(*Other, Indent + 1);
+      emitIndent(Indent);
+    }
     OS << "}\n";
     break;
+  }
 
   case StmtKind::While:
     // The header joins the back edge. A write later in the body makes a
@@ -2351,8 +2405,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     emitIndent(Indent);
     OS << "do {\n";
     writeLoopBody(Stmt, Indent + 1);
-    emitIndent(Indent);
-    OS << "} while (" << (Stmt.Cond ? condStr(*Stmt.Cond) : "1") << ");\n";
+    writeObserved(Stmt, [&] {
+      emitIndent(Indent);
+      OS << "} while (" << (Stmt.Cond ? condStr(*Stmt.Cond) : "1") << ");\n";
+    });
     break;
 
   case StmtKind::For:
@@ -2381,6 +2437,29 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       return K == StmtKind::Return || K == StmtKind::Goto ||
              K == StmtKind::Break || K == StmtKind::Continue;
     };
+    // A pure result table reads as one key/value pair per line. Only
+    // compact single unlabelled literal returns. Keep the ordinary writer
+    // for every return, including its expression and navigation spans.
+    auto Literal = [&](const std::vector<HighStmt> &Arm) {
+      if (Arm.size() != 1 || !endsInJump(Arm))
+        return false;
+      const auto &S = Arm.front();
+      return S.Kind == StmtKind::Return && !S.Addr && S.RetVal &&
+             S.RetVal->Kind == ExprKind::Const &&
+             S.RetVal->ConstProvenance == ConstantAddressProvenance::Scalar;
+    };
+    const bool Table = !currentVaStart() && Literal(Stmt.DefaultBody) &&
+                       llvm::all_of(Stmt.Cases, [&](const auto &C) {
+                         return !C.FallsThrough && Literal(C.Body);
+                       });
+    auto WriteArm = [&](const std::vector<HighStmt> &Body) {
+      OS << (Table ? ": " : ":\n");
+      writeStmtsIsolated(Body, Table ? 0 : Indent + 1);
+      if (!endsInJump(Body)) {
+        emitIndent(Indent + 1);
+        OS << "break;\n";
+      }
+    };
     const auto Enum = enumTypeOfExpr(*Stmt.SwitchExpr);
     for (auto &C : Stmt.Cases) {
       emitIndent(Indent);
@@ -2391,23 +2470,15 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         OS << *Name;
       else
         OS << constStr(C.Value, Stmt.SwitchExpr->Type);
-      OS << ":\n";
       if (C.FallsThrough)
-        continue;
-      writeStmtsIsolated(C.Body, Indent + 1);
-      if (!endsInJump(C.Body)) {
-        emitIndent(Indent + 1);
-        OS << "break;\n";
-      }
+        OS << ":\n";
+      else
+        WriteArm(C.Body);
     }
     if (!Stmt.DefaultBody.empty()) {
       emitIndent(Indent);
-      OS << "default:\n";
-      writeStmtsIsolated(Stmt.DefaultBody, Indent + 1);
-      if (!endsInJump(Stmt.DefaultBody)) {
-        emitIndent(Indent + 1);
-        OS << "break;\n";
-      }
+      OS << "default";
+      WriteArm(Stmt.DefaultBody);
     }
     emitIndent(Indent);
     OS << "}\n";
@@ -2600,13 +2671,28 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     OS << "/* Itanium try [0x" << llvm::utohexstr(Stmt.EHRange.Begin) << ", 0x"
        << llvm::utohexstr(Stmt.EHRange.End)
        << ") recovered from the call-site table */\n";
-    emitIndent(Indent);
-    OS << "{\n";
-    // A try body like any other: a trailing goto to what follows the region
-    // is left out, as goto-target collection leaves its label out.
-    writeTryBody(Stmt.Body, Indent + 1);
-    emitIndent(Indent);
-    OS << "}\n";
+    // A single bridged call already encloses its record in a scope.
+    // Keep the try's observation and its usual handling of trailing jumps.
+    const auto First = Stmt.Body.empty()
+                           ? ItaniumInvokes.end()
+                           : ItaniumInvokes.find(&Stmt.Body.front());
+    if (Stmt.Body.size() == 1 && First != ItaniumInvokes.end()) {
+      writeTryBody(Stmt.Body, Indent);
+    } else {
+      auto *Exit =
+          First == ItaniumInvokes.end() ? nullptr : First->second.NormalExit;
+      // Multiple failures can leave the existing scope without a chain
+      // of nested success arms, a copied cleanup or a state variable.
+      emitIndent(Indent);
+      OS << (Exit ? "do {\n" : "{\n");
+      writeTryBody(Stmt.Body, Indent + 1);
+      if (Exit) {
+        writeStmts(Exit->Statements, Indent + 1, Exit->End, Exit->Begin);
+        Exit->Printed = true;
+      }
+      emitIndent(Indent);
+      OS << (Exit ? "} while (0);\n" : "}\n");
+    }
     // Every clause of an Itanium region enters the same landing pad, which is
     // ordinary code in this function rather than a funclet.  Naming the pad is
     // therefore the whole of what a clause adds: the pad selects between the
@@ -2879,14 +2965,31 @@ bool HighCWriter::tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts,
   return true;
 }
 
+// A loop's header can name a label in the body. A jump there skips
+// at least the first condition test, unlike falling through to the loop.
+static bool loopHeaderInBody(const HighStmt &Loop) {
+  bool Found = false;
+  walkStmts(Loop.Body, [&](const HighStmt &Inner) {
+    Found |= Inner.Addr == Loop.LoopHeaderAddr;
+  });
+  return Found;
+}
+
 void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                             size_t End) {
+                             size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
+  // A top-level continuation can print inside a call's success arm
+  // or a try scope. Its unlocated steps still have no enclosing
+  // instruction. Only a real child inherits the parent's address.
+  const bool FunctionBody = CurrentFunc && &Stmts == &CurrentFunc->Body;
+  llvm::SaveAndRestore<va_t> Site(EmittingAddr,
+                                  FunctionBody ? 0 : EmittingAddr);
   if (End > Stmts.size())
     End = Stmts.size();
   const HighStmt *CheckedStore = nullptr;
   std::string CheckedFlag;
   va_t LastLabel = InvalidVA;
+  size_t NextItaniumGroup = 0;
   bool AfterNoReturn = false;
   auto SoleLiveGoto = [&](const std::vector<HighStmt> &Body) -> va_t {
     va_t Target = 0;
@@ -2931,10 +3034,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         return true;
     return false;
   };
-  size_t Start = 0;
-  if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
-      Opts.Format == BinaryFormat::ELF && CurrentFunc &&
-      &Stmts == &CurrentFunc->Body && End >= 2) {
+  size_t Start = First;
+  if (!First && (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+      Opts.Format == BinaryFormat::ELF && FunctionBody && End >= 2) {
     llvm::SmallVector<X86EntryWord, X86EntryWord::Registers> Words;
     for (const auto &S : llvm::ArrayRef(Stmts).take_front(End)) {
       if (S.Kind != StmtKind::Assign || !S.KeepsName || !S.Dst || !S.Val ||
@@ -3321,18 +3423,12 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       DeferredFlagsProvedOne.clear();
     };
     EmitLabel(S.Addr);
-    // A loop's head no statement of its body begins at, as a landing pad the
-    // loop begins with, takes its label before the loop: a jump to it enters
-    // the loop there.
+    if (EmittedLabel && !ItaniumInvokes.empty() && FunctionBody &&
+        End == Stmts.size() && tryWriteItaniumRetry(I, Indent))
+      continue;
     if (S.Kind == StmtKind::While && S.LoopHeaderAddr != S.Addr &&
-        IsGotoTarget(S.LoopHeaderAddr)) {
-      bool Labelled = false;
-      walkStmts(S.Body, [&](const HighStmt &Inner) {
-        Labelled |= Inner.Addr == S.LoopHeaderAddr;
-      });
-      if (!Labelled)
-        EmitLabel(S.LoopHeaderAddr);
-    }
+        IsGotoTarget(S.LoopHeaderAddr) && !loopHeaderInBody(S))
+      EmitLabel(S.LoopHeaderAddr);
     if (SEHLandings.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);
     if (EmittedLabel && (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))) {
@@ -3489,7 +3585,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         Stmts[I + 1].Kind == StmtKind::Store &&
         !IsGotoTarget(Stmts[I + 1].Addr);
     const auto Before = Observe ? OS.tell() : 0;
-    writeStmt(S, Indent);
+    if (ItaniumInvokes.empty() || !FunctionBody ||
+        !tryWriteItaniumExit(I, End, Indent, NextItaniumGroup))
+      writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);
     if (Reuse)
@@ -3537,13 +3635,13 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
 }
 
 void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,
-                                     int Indent, bool FreshEntry) {
+                                     int Indent, bool FreshEntry, size_t End) {
   const auto SavedPtrs = ReachingCatchPtrs;
   const auto SavedFields = ReachingCatchFields;
   const auto SavedProved = DeferredFlagsProvedOne;
   if (FreshEntry)
     DeferredFlagsProvedOne.clear();
-  writeStmts(Stmts, Indent);
+  writeStmts(Stmts, Indent, End);
   ReachingCatchPtrs = SavedPtrs;
   ReachingCatchFields = SavedFields;
   DeferredFlagsProvedOne = SavedProved;
@@ -3648,7 +3746,9 @@ HighCWriter::fallthroughAddresses(const std::vector<HighStmt> &Stmts,
     const HighStmt &Next = Stmts[J];
     if (Next.Addr != 0 && Next.Addr != InvalidVA)
       Addresses.push_back(Next.Addr);
-    if (Next.Kind == StmtKind::While && Next.LoopHeaderAddr != 0)
+    if (Next.Kind == StmtKind::While && Next.LoopHeaderAddr &&
+        Next.LoopHeaderAddr != InvalidVA && Next.LoopHeaderAddr != Next.Addr &&
+        !loopHeaderInBody(Next))
       Addresses.push_back(Next.LoopHeaderAddr);
     if (stmtHiddenFromC(Next))
       continue;

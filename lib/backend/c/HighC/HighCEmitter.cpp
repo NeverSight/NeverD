@@ -1440,20 +1440,29 @@ HighCWriter::atomicFetchAddExpr(const TypeRef &Ty, llvm::StringRef Addr,
 std::string HighCWriter::atomicCompareExchangeExpr(
     const TypeRef &Ty, llvm::StringRef Addr, llvm::StringRef Expected,
     llvm::StringRef Desired, NdMemoryOrdering Ordering,
-    NdMemoryAddressSpace AddressSpace) const {
+    NdMemoryAddressSpace AddressSpace, bool SuccessOnly) const {
   if (Ordering == NdMemoryOrdering::None)
     llvm::report_fatal_error(
         "atomic compare-exchange requires memory ordering");
   validateAtomicIntegerWidth(Ty);
   validateMemoryAddressSpaceForC(AddressSpace, Opts.TheArch);
-  std::string Type = memoryTypeName(Ty);
+  const std::string Type = memoryTypeName(Ty);
+  // Both views use the same strong operation and the same failure order.
+  // For a success test, the builtin can overwrite its private copy of the
+  // expected word; the following code still sees the original register.
+  const std::string Slot = SuccessOnly
+                               ? "&(" + Type + "){" + Expected.str() + "}"
+                               : "&neverd_expected";
+  std::string Call = "__atomic_compare_exchange_n(" +
+                     memoryPointerCast(Type, Addr, AddressSpace, false) + ", " +
+                     Slot + ", " + atomicValueCast(Type, Desired) + ", 0, " +
+                     atomicOrderingToken(Ordering) + ", " +
+                     atomicCmpXchgFailureOrderingToken(Ordering) + ")";
+  if (SuccessOnly)
+    return Call;
   return "({ " + Type +
-         " neverd_expected = " + atomicValueCast(Type, Expected) +
-         "; (void)__atomic_compare_exchange_n(" +
-         memoryPointerCast(Type, Addr, AddressSpace, false) +
-         ", &neverd_expected, " + atomicValueCast(Type, Desired) + ", 0, " +
-         atomicOrderingToken(Ordering) + ", " +
-         atomicCmpXchgFailureOrderingToken(Ordering) + "); neverd_expected; })";
+         " neverd_expected = " + atomicValueCast(Type, Expected) + "; (void)" +
+         Call + "; neverd_expected; })";
 }
 
 void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,

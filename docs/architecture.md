@@ -11126,6 +11126,21 @@ never returns, or of the exception values, which no call returns
 reaches, so a call that can unwind to one goes on as a branch does: by a goto
 unless its normal destination prints next, with the copies of each edge it
 passes, a destination that only jumps included.
+
+In HighIR, an ordinary edge can skip over a landing pad that does nothing
+but save the same exception object or selector into the same local as
+the edge itself. With a complete Itanium call-site table and one
+unambiguous join immediately after that copy, the edge can fall through
+the copy instead. The runtime still enters at the original label. A
+different value or any extra work keeps the jump.
+
+A landing pad can have an ordinary predecessor as well as an exceptional
+one. Dead-code removal keeps the values arriving on both edges. If the
+first instruction folded away, the same boundary check that protects the
+final label also places it before tail reduction. A short tail cannot
+copy through this entry, nor can a return take its value from an
+assignment that the dispatcher bypasses.
+
 The C views enter the landing pads of `__gxx_personality_v0` as the C++
 runtime enters them. Each call that may unwind into one calls through
 `neverd_eh_invoke`, of the C support library in `resources/c-support`
@@ -18629,8 +18644,8 @@ tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
 widths and floating formats. What a caller of the route states of a
 function's arguments and result it writes as stated (`StatedFunctions`,
-below). `lib/fast` owns everything after LowIR, and
-`include/neverd/fast/Limits.h` owns its bounds. Each worker holds a
+below). `lib/fast` owns the value model and printing;
+`include/neverd/fast/Limits.h` owns its route-specific bounds. Each worker holds a
 `ReadOnlyBytesScope` over records that all of them share
 (`ReadOnlyBytesIndex`), whatever the image's format and up to
 `kMaxSharedReadOnlyVectorFixups` relocations, so a read of a jump table's
@@ -18646,7 +18661,7 @@ it answers as the ordinary scan of every relocation does:
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first, and where the others are live is solved from the values themselves (`solveWideLiveness`). |
 | Structure | `FastStructure` | Loops and where each block is written. |
-| Text | `FastPrint` | Nested statements and expressions. |
+| Text | `FastPrint`, `FastPrintRegions` | Nested statements and expressions. |
 | Driver | `FastDecompile`, `FastSummary`, `FastKept`, `FastTextStore` | A walk of every function and two passes over them, with the facts, the walk and the evaluated body of each kept between them, and the finished texts until all are written. |
 
 For a whole-image read, the driver merges the sorted entries and unwind
@@ -18688,6 +18703,20 @@ function called is known for that: a compiler puts a function's data after
 such a call and nothing between. The path ends at the call, which the text
 marks `// does not return`; reading on took the data for instructions and
 left the function out when one of its words decoded as nothing.
+
+The dry print walk identifies internal labels. Where ordinary direct
+branches still need them, `FastPrintRegions` can ask the shared
+[source region planner](../include/neverd/ir/SourceRegions.h) for a layout.
+Fast still emits the register assignments, tests, return values and instruction
+anchors. Some temporaries are declared in the block that computes them.
+Fast uses `LocalScope::Block` so a layout cannot move their uses into a
+sibling scope. A literal on a return edge can replace a register view only if it
+survives every mask, extension and low-byte selection unchanged. A pure
+decision tree over one unwritten argument can use the same interval proof
+as native C, including a select on the comparison from the actual preceding
+block. Computed jumps, external destinations, jump tables and exception
+entries keep their existing layout. This does not admit any previously
+omitted function.
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
@@ -24566,6 +24595,231 @@ chain.
 | `lift` | Binary -> LowIR -> MedIR -> LLVM IR | `.ll` |
 | `decompile --llvm` | Binary -> LowIR -> MedIR -> LLVM IR | LLVM-derived C |
 | `patch` | Binary -> LowIR -> MedIR -> LLVM IR -> codegen | Rewritten binary |
+
+Both native C routes can structure residual branches with the
+[source region planner](../include/neverd/ir/SourceRegions.h).
+HighIR supplies the final statement graph before source-flow predicate
+refinement. The LLVM image writer supplies blocks and edge-specific PHI
+transfers when the scalar writer cannot handle the function. It also tries
+a plan for a shared return PHI even if the initial scan predicts no label.
+
+HighIR counts maximal straight-line runs, not individual assignments,
+toward the planner's block limit. Joins and branch tests keep their entry
+points. A proven non-returning call cannot fall through to a shared join.
+Falling off the function, on the other hand, is not a return instruction:
+that path must reach the end of the outermost sequence. A detached final
+return stays there with its empty source anchors. No edge can enter in
+the middle of that suffix. Inside a closed choice, an addressless copy of
+a pure return can be left out only when the complete statement graph gives it
+no incoming edge. A jump-free body keeps its existing shape unless
+the plan makes it shallower and needs at most one saved decision per
+level removed. An `else if` chain counts as one level.
+
+The planner contracts single-entry regions without copying effects. Retry
+transfers stay on their backedges. A leading exit without transfers
+can test the loop itself: the first entry and every retry still evaluate
+the condition. A computation before the test stays inside the loop.
+A trailing branch can become the latch only if no continue bypasses it.
+A copy on the retry edge or a saved condition local to the body keeps
+the test inside the braces.
+A final conditional continue followed by a break can instead test the
+retry directly. When the retry does work, test for the exit first and
+keep that work on the back edge.
+Two retries of the same header need not be two nested loops. If the
+inner loop has just one guarded exit, place the shallower retry under
+that guard and leave the other at loop scope. Preserve each path's
+copies. Never repeat an original test, bypass an availability guard or
+redirect a break owned by a switch or a different loop.
+Cases sharing a destination share its transfers. When either arm can
+exit early, prefer the shallower exit to wrapping a loop or another
+test inside the guard. Crossing choices can save the decision before
+a common continuation. If that continuation has only one incoming
+edge, its predecessor needs no guard, even if many paths reach the
+predecessor. Keep the transfers before the continuation. In particular,
+a non-returning call on the only path to the end must not look optional.
+A redirected edge can run backwards in the original postorder without
+being a retry. Keep the function's fallthrough outside the loop, even
+when another edge enters partway through the body.
+A bypass can supply a default for a fresh
+decision, or for one overwritten before its next use on the other arm.
+A nested bypass need not repeat the default. Don't assume it survives a
+join or retry, or introduce an initializer that nests an `else if`.
+When that default excludes a final transfer on the bypass, the next test
+of the same saved decision can own the transfer instead. Keep it nested
+for block-local values or inputs that can stop before the transfer.
+
+A second loop entrance can skip a prefix on the first iteration when all
+remaining internal edges form an acyclic body. One flag distinguishes the
+two starts, after the incoming copies; all retries use the normal start.
+If the head can skip an action on its way to a common latch, prefer to
+guard the action at the latch on a tie. Closing the short cycle back to
+the head first can make one loop look like two nested loops.
+After recovering the original loop tests, a saved choice that guards a
+final unconditional loop can double as its pretest. Keep the prefix and
+its edge transfers on entry only. Neither the prefix nor any retry may
+change the choice or leave a declaration out of scope.
+A long guard chain can use early exits from one block. A nested switch
+still owns its own breaks. When cases retry the switch or share a private
+latch that returns to the switch, a retry can continue the enclosing loop
+without running the latch. Each case first publishes its own transfers.
+Prefer a shared latch after the cases that feed it, with the common exit
+after the loop, to a guarded update before the first test.
+
+A guard cannot skip work after an inner choice. For a large, deeply
+nested arm, the planner can instead save the truth of the test where
+it originally ran and put the selected work and its suffix in separate
+sections. It gives extra weight to statements buried beyond the first
+deep level, without rereading the operands. Skipping a post-tested loop
+also skips its latch test. A large case can follow the switch; a saved
+choice is needed only if another case could reach that code. Introducing
+a new scope must not capture a break or continue to an outer loop.
+
+A direct observation of a missing machine value can stop execution before
+an assignment. The LLVM image writer marks the reader, not an unused
+seed, omitted conversion or PHI that only carries the value. The planner
+keeps dependent work under that guard rather than moving it to a sibling
+that appears to read an unset value. The original diagnostic stays in
+place. In HighC, hiding a branch that supplies only a known frame address
+must not hide the alias from a later load or store.
+
+A chain ending at a plain HighIR return can instead return the current value
+at the first failed check. If that arm sets the result with a PHI copy,
+the copy stays on that path. Once there are no other entries, a final
+sequence of PHI copies can instead return the selected literal or local
+directly. Preserve its integer view, the local identity after coalescing
+and the source address. Keep separate statements for distinct addresses
+or a required name.
+
+Forwarding a floating call through an integer register view preserves the
+bits, not the integer value of the floating result. HighC uses the same
+bit cast with or without a named local. For mixed math calls without a
+bound signature, the LLVM emitter restores source argument order at every
+call, even when an earlier one supplied the declaration.
+
+A short return can go on its incoming branches.
+This includes an inlined integer conversion or sum passed from a loop exit
+to a return PHI. When the only transfer is an integer PHI immediately
+returned at its sole use, the LLVM writer can return a literal or named
+input directly. Keep both instruction anchors. Other work at the join
+or a deferred availability check keeps the transfer separate.
+If splitting obscures a shared join, the planner tries the
+unsplit return within the same work budget. A partial plan,
+ambiguous entry, unsupported exception scope or exhausted budget retains the
+original control flow, including necessary labels. An indirect transfer with
+no proven target remains a failure site.
+
+Both C writers can print a single nested test as `else if`. When that
+test is the true arm, invert the outer condition and exchange the arms.
+A preceding statement, edge copy or entry label keeps the braces. The
+inner condition still runs only on its original path; its source anchor
+belongs to its own `if`. Two small, one-armed tests with a common bypass
+can use one short-circuit `&&` header. The right operand still runs only
+on the left operand's true path. Each test keeps its own address; an
+entry, operation or transfer between them keeps separate statements.
+
+An optional operation and its bypass can each end in the same bit test.
+The LLVM image writer can use a single test after the operation if both
+are private comparisons of the same masked argument, have the same
+successors and need no edge copies. The shared test block must be empty
+apart from the test and have no PHIs. A load cannot stand in for the
+argument: the operation may have changed memory. Both instruction
+sequences still lead to that condition in the source map.
+
+A frame description need not imply a handler. HighIR retains a complete
+DWARF or compact-unwind record classified by
+[isPlainSourceUnwind](../include/neverd/loader/SourceUnwind.h) and can
+structure its ordinary branches. A language table, unresolved frame or
+exception scope still prevents this last layout pass.
+
+In plain C a bridged Itanium call uses the scope of its argument record.
+Only the normal edge can read the result or return it. Only the failing
+edge captures the exception object and selector. If a non-returning
+callee unwinds to the very next pad, the bridge can return only after
+setting them. A void result alone gives no such guarantee. The pad stays
+outside the scope, even if that edge can fall through to it. A normal path
+ending in a return or a non-returning call immediately before the pad can
+use the other arm. It can include a check whose failure stops execution
+without calling another bridge. If several protected calls share one pad,
+the existing try block can be a single-pass scope with early breaks.
+Consecutive bridges can also share a single-pass scope when the normal
+path ends before their common cleanup. If only the first bridge has a
+separate terminal cleanup, success skips it in a preceding scope. Neither
+case puts the cleanup inside a call record. Empty pad labels can name the
+same destination, but a label inside a loop is not its condition test.
+A conditional inside the sequence can keep its arms if neither has
+another entry or an inner construct that would own the break. A final
+return or rethrow can reach its pad directly. When a call in the cleanup
+itself unwinds to the start of that cleanup, a loop repeats its prefix
+and the call. Success exits the loop. This needs the actual failure edge
+back to the label just emitted and no other entry along the way.
+A bridge around a known non-returning call can return only on unwind.
+Capture the exception and transfer to its pad even when that pad is not
+adjacent. A void result alone does not imply this.
+When ordinary execution also runs on to the pad, only success makes the
+ordinary edge's copies. A group can start with a conditional whose calls
+share a pad. Its arms may include a guarded step, but not another break
+owner, a second entry or a deeper tree of tests. A single bridge in an
+arm uses that arm's braces for its argument record. Empty anchors and
+copies that save landing-pad values before the record is declared need
+no extra scope. Work after the call stays outside the record's lifetime.
+The same rule applies inside a recovered Itanium try. A guarded call
+can leave an existing group for that try's pad. If normal flow already
+jumps over the adjacent pad, keep that jump and any single-entry guard
+to the same continuation. Only the failure edges turn into breaks.
+Even a single call can leave the try this way when its result feeds
+more work in the same scope. The group does not cross a different pad,
+another entry, an unrelated conditional or a loop or switch that would
+take ownership of the break.
+
+A continuation taken from the function body remains a top-level sequence
+for source addresses, even when printed inside a success arm or try.
+An unlocated step there does not acquire the call's address. A child of
+the try still inherits the enclosing address if it has none of its own.
+When a selector's other path ends in a return or a resume, that path
+can end first. The selected arm then returns on success and falls
+through to its own pad only on failure. If it ends in a non-returning
+call there is no success arm. A loop can use a break instead
+if the pad immediately follows it. An intervening entry, a different pad
+or an inner loop or switch that would own the break keeps the jump.
+
+In LLVM C, both region planners ask the PHI writer which transfers
+need assignments. A PHI used only by a suppressed frame store does not
+need an edge copy. A PHI recovered as an argument at a join can still
+need one even without SSA users. After coalescing, the live transfers on
+a direct or split scalar edge can all be identities. Check the coalescer's
+groups, not printed names. When only one arm has work, use a single guard and
+the normal condition inverter. When a post-tested loop exits to its own
+return, publish the edge's copies before leaving the loop and print the
+return once.
+An unused missing-state marker is not an action to guard. Observing missing
+state still follows the value-availability rules.
+
+HighIR can remove a repeated guard only if it tests the same bits. Testing a
+low word for zero does not establish that the full register is zero, even
+when both views name the same SSA value or field load. A widening integer
+extension preserves a zero test, but may change a signed comparison.
+
+A final conditional break in an unconditional HighIR loop can become its
+trailing test only if no `continue` bypasses the test. For a strong exchange,
+testing the old word against the same unchanged expected value can use the
+success bit directly. LLVM C can write a sole adjacent success extraction as
+the result of the builtin; it still materializes the original pair if the old
+word is observed. Both forms preserve the ordering of success and failure.
+A zero test on one incoming path can use the merged value only when the
+other path proves its incoming value nonzero. Keep each continuation's
+PHI transfers on the arm that actually reaches it.
+
+Instruction navigation follows a moved test by its surviving predicate or
+the assignment that saves it. A post-tested loop's branch belongs on the
+trailing condition. When LLVM C combines a compare-exchange and its success
+extraction, the operation and its result name keep their own occurrences.
+
+A pure integer decision tree mixing branches, selects and switches can
+become one return switch. Each comparison partitions the selector's domain;
+the adapters must establish literal results over the entire domain and a
+common default outside isolated keys. This is source projection, not an
+LLVM optimization: it does not change the lifted module or the optional
+control-flow recovery pass.
 
 LLVMC normalizes ordinary vector memory accesses and lane operations on a
 private module clone. Packed vector casts use the source data layout both

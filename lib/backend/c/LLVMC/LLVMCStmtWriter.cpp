@@ -1782,7 +1782,8 @@ bool LLVMCWriter::deadNullAssignBlocks(
   return false;
 }
 
-void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent) {
+void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent,
+                                   const llvm::ExtractValueInst *SuccessOnly) {
   // A block laid out inside another's region prints no label of its own; one
   // whose address is taken keeps the place its code starts at.
   noteLabelPlace(Inst.getParent());
@@ -1801,7 +1802,7 @@ void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent) {
   const auto *Load =
       Opts.EmitComments ? llvm::dyn_cast<llvm::LoadInst>(&Inst) : nullptr;
   const auto Begin = Load ? OS.stream().tell() : 0;
-  writeInstructionImpl(Inst, Indent);
+  writeInstructionImpl(Inst, Indent, SuccessOnly);
   if (llvm::isa<llvm::CallBase>(Inst))
     LastObservedStore = nullptr;
   // Annotate only a read that emitted code. Forwarded or inlined reads must
@@ -1923,7 +1924,9 @@ bool LLVMCWriter::isDiscardedRead(const llvm::LoadInst &Load) const {
          isThroughPointer(Load.getPointerOperand());
 }
 
-void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
+void LLVMCWriter::writeInstructionImpl(
+    llvm::Instruction &Inst, int Indent,
+    const llvm::ExtractValueInst *SuccessOnly) {
   if (llvm_source_unknown::isValue(&Inst))
     return;
   if (writeDeferredUnknownCopy(Inst, Indent))
@@ -4161,14 +4164,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
 
   if (auto *SW = llvm::dyn_cast<llvm::SwitchInst>(&Inst)) {
     const llvm::BasicBlock *From = Inst.getParent();
-    auto *SelectorType = SW->getCondition()->getType();
-    // LLVM switch compares bit patterns. Normalize the condition through the
-    // existing unsigned width owner before C's integer promotions, and keep
-    // labels in that same domain: sign-extending i2 2 to -2 cannot match a
-    // masked uint8_t selector whose values are 0..3.
-    const std::string Selector =
-        castStr(llvm::Instruction::Trunc, valueStr(SW->getCondition()),
-                SelectorType, SelectorType);
+    const std::string Selector = switchSelector(*SW);
     emitIndent(Indent);
     OS << "switch (" << Selector << ") {\n";
     for (auto &C : SW->cases()) {
@@ -4294,20 +4290,35 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         !llvm::isAtLeastOrStrongerThan(Success, Failure))
       throw std::runtime_error("unsupported LLVM C cmpxchg ordering pair");
     const std::string Type = typeToCLLVM(ValueType);
-    const std::string Old =
-        Name + aggregateMemberPath(Exchange->getType(), {0});
-    const std::string Succeeded =
-        Name + aggregateMemberPath(Exchange->getType(), {1});
-    // On failure the builtin replaces expected with the observed old value;
-    // on success expected already equals that value. Both LLVM result fields
-    // therefore describe this one operation, even across a later observer.
-    emitIndent(Indent);
-    OS << Old << " = (" << Type << ")("
-       << integerPointerOperandStr(Exchange->getCompareOperand()) << ");\n";
+    const auto Expected =
+        integerPointerOperandStr(Exchange->getCompareOperand());
+    std::string Succeeded, Slot;
+    if (SuccessOnly) {
+      // A retry that only tests success needs a private expected word,
+      // not an aggregate followed by a separate read of its second field.
+      FoldedLocalNames.push_back(Name);
+      Succeeded = getName(SuccessOnly);
+      // The extract used to be its own statement. Keep that instruction
+      // on the result name as well as the exchange on the whole assignment.
+      if (SourceRecorder)
+        if (auto Event = SourceRecorder->instruction(*SuccessOnly))
+          Succeeded = SourceRecorder->begin(*Event) + Succeeded +
+                      SourceRecorder->end(*Event);
+      Slot = "&(" + Type + "){" + Expected + "}";
+    } else {
+      // On failure the builtin replaces expected with the observed old
+      // value; on success expected already equals it. Both result fields
+      // therefore describe this one operation even across a later observer.
+      const auto Old = Name + aggregateMemberPath(Exchange->getType(), {0});
+      Succeeded = Name + aggregateMemberPath(Exchange->getType(), {1});
+      emitIndent(Indent);
+      OS << Old << " = (" << Type << ")(" << Expected << ");\n";
+      Slot = "&" + Old;
+    }
     emitIndent(Indent);
     OS << Succeeded << " = __atomic_compare_exchange_n((" << Type
        << (Exchange->isVolatile() ? " volatile" : "") << " *)("
-       << valueStr(Exchange->getPointerOperand()) << "), &" << Old << ", ("
+       << valueStr(Exchange->getPointerOperand()) << "), " << Slot << ", ("
        << Type << ")(" << integerPointerOperandStr(Exchange->getNewValOperand())
        << "), " << (Exchange->isWeak() ? 1 : 0) << ", "
        << llvmCAtomicOrderingToken(Success) << ", "
@@ -8843,6 +8854,25 @@ std::string LLVMCWriter::testConstant(const llvm::Value *Value, uint64_t Bits) {
       Masked ? c_detail::ConstantUse::BitOperand : c_detail::ConstantUse::Test);
 }
 
+std::string LLVMCWriter::switchSelector(const llvm::SwitchInst &Switch) {
+  auto *SelectorType = Switch.getCondition()->getType();
+  // LLVM switch compares bit patterns. Normalize the condition through the
+  // existing unsigned width owner before C's integer promotions, and keep
+  // labels in that same domain: sign-extending i2 2 to -2 cannot match a
+  // masked uint8_t selector whose values are 0..3.
+  return castStr(llvm::Instruction::Trunc, valueStr(Switch.getCondition()),
+                 SelectorType, SelectorType);
+}
+
+std::string LLVMCWriter::invertCondition(const llvm::Value *V,
+                                         std::string Cond) {
+  if (std::optional<std::string> Swapped = invertedRelationalText(V))
+    return std::move(*Swapped);
+  if (std::optional<std::string> Peeled = peelWrappedNot(Cond))
+    return std::move(*Peeled);
+  return "!(" + Cond + ")";
+}
+
 std::string LLVMCWriter::switchLabel(const llvm::SwitchInst &Switch,
                                      const llvm::ConstantInt *Value,
                                      bool Normalize) {
@@ -9579,13 +9609,6 @@ bool LLVMCWriter::writeExclusiveSkip(
   if (CondTotal != FlatConds.size() || CondTotal != FlatTaken.size())
     return false;
   (void)ArmOnTrue;
-  auto Invert = [&](const llvm::Value *V, std::string Cond) {
-    if (std::optional<std::string> Swapped = invertedRelationalText(V))
-      return std::move(*Swapped);
-    if (std::optional<std::string> Peeled = peelWrappedNot(Cond))
-      return std::move(*Peeled);
-    return "!(" + Cond + ")";
-  };
   auto Group = [](std::string Text) {
     if (Text.find("&&") != std::string::npos ||
         Text.find("||") != std::string::npos)
@@ -9604,9 +9627,10 @@ bool LLVMCWriter::writeExclusiveSkip(
                             ->getCondition())
               : nestedConditionText(Header);
       if (!FlatTaken[Base + J])
-        Part = Invert(llvm::cast<llvm::CondBrInst>(Header->getTerminator())
-                          ->getCondition(),
-                      std::move(Part));
+        Part = invertCondition(
+            llvm::cast<llvm::CondBrInst>(Header->getTerminator())
+                ->getCondition(),
+            std::move(Part));
       if (Part.empty())
         return false;
       if (!Cond.empty())
@@ -9902,12 +9926,7 @@ void LLVMCWriter::writeExclusiveArm(
     writeExclusiveArm(Dest, Tail, Owned, Merge ? Merge : Stop, Seen, Depth);
   };
   auto Inverted = [&](std::string Text) {
-    if (std::optional<std::string> Swapped =
-            invertedRelationalText(Br->getCondition()))
-      return std::move(*Swapped);
-    if (std::optional<std::string> Peeled = peelWrappedNot(Text))
-      return std::move(*Peeled);
-    return "!(" + Text + ")";
+    return invertCondition(Br->getCondition(), std::move(Text));
   };
   if (const llvm::BasicBlock *Taken = impliedPointerSuccessor(Br)) {
     const llvm::BasicBlock *Other = Taken == Br->getSuccessor(0)
@@ -10363,10 +10382,18 @@ bool LLVMCWriter::phiPrintedAsJoinCallArg(const llvm::PHINode *Phi) {
   return false;
 }
 
+// A planner predicting edge work and the parallel-copy writer must agree:
+// even a PHI with SSA users may feed only a suppressed frame store.
+bool LLVMCWriter::phiNeedsEdgeValue(const llvm::PHINode *Phi) {
+  return !Analysis.Inlinable.count(Phi) &&
+         !Analysis.DeadFrameStores.count(Phi) &&
+         (!Phi->use_empty() || phiPrintedAsJoinCallArg(Phi));
+}
+
 bool LLVMCWriter::phiIncomingIsPrinted(const llvm::PHINode *Phi,
                                        llvm::Value *Incoming,
                                        bool ForceMaterialized) {
-  if (!Phi || !Incoming || Analysis.Inlinable.count(Phi))
+  if (!Phi || !Incoming || !phiNeedsEdgeValue(Phi))
     return false;
   if (DeferredUnknownFlags.count(Phi))
     return true;
@@ -10480,9 +10507,7 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
     const auto *Phi = llvm::dyn_cast<llvm::PHINode>(&Inst);
     if (!Phi)
       break;
-    if (Phi == Deferred ||
-        (Phi->use_empty() && !phiPrintedAsJoinCallArg(Phi)) ||
-        Analysis.Inlinable.count(Phi) || Analysis.DeadFrameStores.count(Phi))
+    if (Phi == Deferred || !phiNeedsEdgeValue(Phi))
       continue;
     const int IncomingIndex = Phi->getBasicBlockIndex(From);
     if (IncomingIndex < 0)
@@ -11091,7 +11116,8 @@ void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
     OS << "goto " << blockLabel(Dest) << "; /* __finally */\n";
 }
 
-void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
+void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent,
+                              std::string EdgeResult) {
   if (!WrappedFinallyNormalExit.empty()) {
     emitIndent(Indent);
     OS << WrappedFinallyNormalExit << " = 1;\n";
@@ -11118,7 +11144,10 @@ void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
       OS << "return " << integerPointerOperandStr(Collapsed) << ";\n";
     } else {
       auto *FnRetTy = Ret.getFunction()->getReturnType();
-      std::string RetExpr = integerPointerOperandStr(RV);
+      // A final PHI can return its selected operand directly. It belongs
+      // only to this edge, never to the expression cache for the join.
+      std::string RetExpr = EdgeResult.empty() ? integerPointerOperandStr(RV)
+                                               : std::move(EdgeResult);
       if (RV->getType() != FnRetTy && FnRetTy->isIntegerTy() &&
           RV->getType()->isIntegerTy() &&
           FnRetTy->getIntegerBitWidth() < RV->getType()->getIntegerBitWidth())

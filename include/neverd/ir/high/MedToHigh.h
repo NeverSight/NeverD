@@ -88,9 +88,9 @@ void foldStructuredContinuations(HighFunc &Func, const MedFunc *Med = nullptr);
 /// With \p PrintedSize, a temporary read once later in the tail does not
 /// count toward the limit, since it prints inside that read; that is meant
 /// for the jumps left once structuring is done, where each copy removes one.
-/// A label in \p DispatcherEntries starts no tail: the dispatcher enters it
-/// without a jump, so copying its code to every jump would leave the
-/// original unreferenced.
+/// A tail neither starts at nor crosses a label in \p DispatcherEntries:
+/// the dispatcher enters it without a jump. Copying its code to every
+/// ordinary jump would leave the original unreferenced.
 bool duplicateSmallReturnTails(std::vector<HighStmt> &Body,
                                bool PrintedSize = false,
                                const std::set<va_t> &DispatcherEntries = {});
@@ -211,7 +211,10 @@ bool loopJumpsAsBreakAndContinue(std::vector<HighStmt> &Body);
 /// In a run of plain assignments ending in a return, a temporary assigned in
 /// the run can only be read in the run, even when copies of the run assign it
 /// elsewhere: one read takes its value directly and an unread one goes.
-bool foldTempsInReturnTails(std::vector<HighStmt> &Body);
+/// A dispatcher may enter between a definition and the return that
+/// reads it, bypassing that definition.
+bool foldTempsInReturnTails(std::vector<HighStmt> &Body,
+                            const std::set<va_t> &DispatcherEntries = {});
 
 /// When NEVERD_HIGH_FLOW_ORACLE is set, print one FLOWPROTECT line for each
 /// structured SEH try of \p Func whose guarded range holds code outside its
@@ -377,9 +380,14 @@ public:
       std::function<void(const ExprPtr &, const ExprPtr &)> Observer) {
     ExpressionCloneObserver = std::move(Observer);
   }
+  /// When a final branch becomes a loop test or a saved decision, report
+  /// the original statement and the statement now evaluating its predicate.
   void setStatementObserver(
-      std::function<void(const MedOp &, const HighStmt &)> Observer) {
+      std::function<void(const MedOp &, const HighStmt &)> Observer,
+      std::function<void(const HighStmt &, const HighStmt &)> MovingBranch =
+          {}) {
     StatementObserver = std::move(Observer);
+    MovingBranchObserver = std::move(MovingBranch);
   }
   /// Forget what the observers recorded for the function being converted.
   /// With it, convert() lets the observers watch the conversion it most
@@ -743,6 +751,7 @@ private:
   std::function<void(const MedOp &, const ExprPtr &)> ExpressionObserver;
   std::function<void(const ExprPtr &, const ExprPtr &)> ExpressionCloneObserver;
   std::function<void(const MedOp &, const HighStmt &)> StatementObserver;
+  std::function<void(const HighStmt &, const HighStmt &)> MovingBranchObserver;
   std::function<void()> ObservationReset;
   Arch TargetArch = Arch::Unknown;
   const std::map<va_t, std::string> *FuncNames = nullptr;

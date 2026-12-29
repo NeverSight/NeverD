@@ -16,6 +16,8 @@ add_neverd_component_library(NeverDFast
   FastParameters.cpp
   FastPrint.cpp
   FastPrototype.cpp
+  FastPrintRegions.cpp
+  FastPrintReturnSwitch.cpp
   FastRegisters.cpp
   FastResultBytes.cpp
   FastStructure.cpp

@@ -2500,10 +2500,18 @@ static bool impliedCondMatch(const HighExpr *Conjunct, const HighExpr *Outer,
   // Tests that merely call the same function are not the same test: the
   // calls may return different values, and one value can feed different
   // comparisons.
-  return condAsZeroTest(Conjunct, VA, NA) && condAsZeroTest(Outer, VB, NB) &&
-         NA == NB &&
-         (sameFieldRead(VA, VB) || sameFieldRead(asFieldLoad(VA, FieldLoads),
-                                                 asFieldLoad(VB, FieldLoads)));
+  if (!condAsZeroTest(Conjunct, VA, NA) || !condAsZeroTest(Outer, VB, NB) ||
+      NA != NB)
+    return false;
+  // A low word can name the same SSA definition as the full load. Only
+  // substitute the load when the test sees all its bits. A store which
+  // might invalidate the test still needs the wider alias check.
+  auto WholeRead = [&](const HighExpr *E) {
+    const auto *Read = asFieldLoad(E, FieldLoads);
+    return E->Type && Read->Type && E->Type->Size == Read->Type->Size ? Read
+                                                                      : E;
+  };
+  return sameFieldRead(VA, VB) || sameFieldRead(WholeRead(VA), WholeRead(VB));
 }
 
 /// Drop OR disjuncts that match \p FalsePrefix. Fallthrough after

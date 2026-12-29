@@ -1087,9 +1087,13 @@ windows until the workbench closes. A search for a hidden name reveals it
 in just that pane. Neither action reruns analysis. Full-text copy and export
 include the original layout either way. Fast pseudocode and IR are unchanged.
 
-New source windows also collapse complete exception metadata with no fallback
-regions. The header stays visible; the same arrows, keyboard controls, search
-and navigation reveal the hidden lines. Exception warnings and fallback
+New source windows collapse long lists of local declarations and complete
+exception metadata with no fallback regions. For 12 or more plain C locals
+the first declaration and a count of the others stay visible. The list may
+follow a stack record and include zero-initialized availability flags, but
+stops before calls, other initializers, labels or diagnostics. **Stack layout**
+does not expand or collapse the list. Use the same arrows, keyboard controls,
+search and navigation to reveal hidden lines. Exception warnings and fallback
 details stay expanded. Refresh preserves the user's block folds.
 
 In an arm64 Linux Image, the EFI stub can place read-only data inside

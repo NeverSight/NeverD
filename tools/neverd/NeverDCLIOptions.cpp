@@ -1136,9 +1136,10 @@ cl::opt<bool> DumpHigh("dump-high", cl::desc("Dump HighIR"), cl::sub(LiftCmd));
 // Decompile-specific options
 //===----------------------------------------------------------------------===//
 
-cl::opt<bool>
-    LlvmRoute("llvm", cl::desc("Emit LLVM-to-C (goto-style) instead of HighC"),
-              cl::sub(DecompileCmd), cl::sub(ExportCmd), cl::sub(BytecodeCmd));
+cl::opt<bool> LlvmRoute("llvm",
+                        cl::desc("Emit C from LLVM IR instead of HighIR"),
+                        cl::sub(DecompileCmd), cl::sub(ExportCmd),
+                        cl::sub(BytecodeCmd));
 
 cl::opt<std::string> SupportDir(
     "support-dir",

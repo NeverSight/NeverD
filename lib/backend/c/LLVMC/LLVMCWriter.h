@@ -98,7 +98,7 @@ const llvm::BasicBlock *llvmcHandlerResumeTarget(const llvm::BasicBlock *Dest);
 inline constexpr llvm::StringLiteral LLVMCHandlerResumeNote =
     "/* neverd.seh: the handler's _local_unwind resumes here */";
 
-/// Internal writer that converts LLVM IR modules to goto-style C source.
+/// Internal writer that converts LLVM IR modules to C source.
 /// Split across LLVMCEmitter.cpp (module-level orchestration),
 /// LLVMCFuncWriter.cpp (function rendering), LLVMCStmtWriter.cpp (instruction
 /// rendering), and LLVMCExprWriter.cpp (value/expression rendering).
@@ -305,7 +305,15 @@ public:
   /// Plan a complete bounded scalar CFG before rendering nested loops/ifs.
   /// Refusal leaves both the output and writer state unchanged.
   bool tryWriteScalarRegions(llvm::Function &Fn, int Indent);
-  void coalesceScalarPhiNames(llvm::Function &Fn);
+  bool tryWriteImageRegions(llvm::Function &Fn, int Indent);
+  bool tryWriteReturnSwitch(llvm::Function &Fn, const llvm::SwitchInst &SW,
+                            int Indent);
+  void clearRegionPath();
+  std::string invertCondition(const llvm::Value *V, std::string Cond);
+  void reserveRegionNames(const llvm::Function &Fn);
+  void coalesceScalarPhiNames(
+      llvm::Function &Fn,
+      llvm::DenseMap<const llvm::Value *, unsigned> &PhiGroups);
   /// Typed pure-integer expressions for the admitted scalar source contract.
   /// Unknown nodes or exhausted bounds keep the existing expression writer.
   std::optional<std::string> scalarExpressionText(const llvm::Value *V,
@@ -852,8 +860,10 @@ public:
   /// narrow store is omitted.
   void collectLeftoverNarrowCallStores(llvm::Function &Fn);
   bool storeIsLeftoverHomeUndef(const llvm::StoreInst &SI) const;
-  void writeInstruction(llvm::Instruction &Inst, int Indent);
-  void writeInstructionImpl(llvm::Instruction &Inst, int Indent);
+  void writeInstruction(llvm::Instruction &Inst, int Indent,
+                        const llvm::ExtractValueInst *SuccessOnly = nullptr);
+  void writeInstructionImpl(llvm::Instruction &Inst, int Indent,
+                            const llvm::ExtractValueInst *SuccessOnly);
   void writeCall(llvm::CallInst &Call, const std::string &Name, int Indent);
   void writeCallLike(llvm::CallBase &Call, const std::string &Name, int Indent);
   /// The call of \p Invoke as a statement of its own, for a form that prints
@@ -891,6 +901,7 @@ public:
   c_detail::ArgumentFlow<llvm::Value> ArgumentFlow;
   TypeRef argumentEnum(const llvm::Value *V) const;
   std::string testConstant(const llvm::Value *Value, uint64_t Bits);
+  std::string switchSelector(const llvm::SwitchInst &Switch);
   std::string switchLabel(const llvm::SwitchInst &Switch,
                           const llvm::ConstantInt *Value, bool Normalize);
   std::string argumentOperand(const llvm::Instruction &Owner,
@@ -927,6 +938,7 @@ public:
                       int Indent, bool ForceMaterialized = false,
                       const llvm::PHINode *Deferred = nullptr,
                       const llvm::PHINode *Declare = nullptr);
+  bool phiNeedsEdgeValue(const llvm::PHINode *Phi);
   bool phiIncomingIsPrinted(const llvm::PHINode *Phi, llvm::Value *Incoming,
                             bool ForceMaterialized = false);
   bool phiEdgeNeedsMaterialization(const llvm::BasicBlock *From,
@@ -955,7 +967,8 @@ public:
   bool callDoesNotReturn(const llvm::CallBase &Call) const;
   void writeGEP(llvm::GetElementPtrInst &GEP, const std::string &Name,
                 int Indent);
-  void writeReturn(llvm::ReturnInst &Ret, int Indent);
+  void writeReturn(llvm::ReturnInst &Ret, int Indent,
+                   std::string EdgeResult = {});
   void writeInvoke(llvm::InvokeInst &Invoke, const std::string &Name,
                    int Indent);
   void writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent);

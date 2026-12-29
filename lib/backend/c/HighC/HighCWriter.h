@@ -432,11 +432,12 @@ public:
                                  llvm::StringRef Val,
                                  NdMemoryOrdering MemoryOrdering,
                                  NdMemoryAddressSpace MemoryAddressSpace) const;
-  std::string
-  atomicCompareExchangeExpr(const TypeRef &Ty, llvm::StringRef Addr,
-                            llvm::StringRef Expected, llvm::StringRef Desired,
-                            NdMemoryOrdering MemoryOrdering,
-                            NdMemoryAddressSpace MemoryAddressSpace) const;
+  std::string atomicCompareExchangeExpr(const TypeRef &Ty, llvm::StringRef Addr,
+                                        llvm::StringRef Expected,
+                                        llvm::StringRef Desired,
+                                        NdMemoryOrdering MemoryOrdering,
+                                        NdMemoryAddressSpace MemoryAddressSpace,
+                                        bool SuccessOnly) const;
   void writeForwardDecls(const std::vector<HighFunc> &Funcs);
   void collectCallTargets(const std::vector<HighStmt> &Stmts,
                           std::set<std::string> &Targets);
@@ -481,9 +482,10 @@ public:
   std::vector<size_t> unreadDeclaredParams(const HighFunc &Func) const;
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
-  void writeStmt(const HighStmt &Stmt, int Indent);
+  void writeStmt(const HighStmt &Stmt, int Indent, va_t Next = 0);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
-  void writeStmtImpl(const HighStmt &Stmt, int Indent);
+  void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
+  void writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next);
   /// One `__try` statement with its `__except` or `__finally`.
   void writeSEHTry(const HighStmt &Stmt, int Indent);
   void writeCxxThrowExpr(const HighStmt &Stmt, const HighExpr &ThrowCall);
@@ -682,7 +684,7 @@ public:
   void writeItaniumPads(const HighFunc &Func);
   void writeBridgeThunks(const HighFunc &Func);
   /// \p Stmt's call through neverd_eh_invoke, when it is one of them.
-  bool writeItaniumInvoke(const HighStmt &Stmt, int Indent);
+  bool writeItaniumInvoke(const HighStmt &Stmt, int Indent, va_t Next);
   /// The call \p S makes as its value, read through an integer view or not.
   const HighExpr *itaniumStatementCall(const HighStmt &S) const;
   /// Whether \p E is a compiler builtin that names a part of the function's
@@ -701,6 +703,17 @@ public:
     bool Cleanup = false;
     std::vector<ItaniumClause> Clauses;
   };
+  // The normal path ends just before a pad, or a break already
+  // reaches it. Print the original statements, not copies of them.
+  struct ItaniumExit {
+    const std::vector<HighStmt> &Statements;
+    size_t Begin, End;
+    // A successful call can skip a terminal cleanup. An unsuccessful
+    // call can leave a whole group of calls for their common cleanup.
+    enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
+    bool Printed = false;
+    bool InOwnArm = false;
+  };
   struct ItaniumInvoke {
     std::string Thunk;
     std::string Pad;
@@ -716,6 +729,7 @@ public:
     std::vector<Operand> Operands;
     /// The type of the call's value its statement assigns, if it assigns it.
     TypeRef Result;
+    ItaniumExit *NormalExit = nullptr;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
   std::vector<ItaniumPad> ItaniumPads;
@@ -736,13 +750,19 @@ public:
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;
   void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                  size_t End = static_cast<size_t>(-1));
+                  size_t End = static_cast<size_t>(-1), size_t First = 0);
+  void collectItaniumLoopExits(size_t Index,
+                               llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
+  bool tryWriteItaniumRetry(size_t &Index, int Indent);
+  bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
+                           size_t &NextGroup);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
   /// \p FreshEntry starts from no proved flag. A handler did not run the
   /// assignments of the protected body.
   void writeStmtsIsolated(const std::vector<HighStmt> &Stmts, int Indent,
-                          bool FreshEntry = false);
+                          bool FreshEntry = false,
+                          size_t End = static_cast<size_t>(-1));
   void writeTryBody(const std::vector<HighStmt> &Stmts, int Indent,
                     bool FreshEntry = false);
   /// Handler bodies printed outside writeStmtsIsolated. Facts from the
@@ -2569,6 +2589,9 @@ public:
   /// Only writeStmt establishes an observation point. Expressions moved by
   /// a statement-list rewrite must not borrow an enclosing statement's facts.
   const HighStmt *EmittingStmt = nullptr;
+  /// Only the first keyword shares the preceding "else" line. Keep the
+  /// ordinary statement observer and arm-local dataflow for the child.
+  const HighStmt *ElseIf = nullptr;
   struct DeferredAssignment {
     c_availability::FlagWrite Availability;
     std::string Source;

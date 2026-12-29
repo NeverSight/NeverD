@@ -26,6 +26,27 @@ int declarationStart(QStringView source, int brace) {
     --brace;
   return brace;
 }
+
+// Use the same declaration boundary for stack projection and for finding
+// a leading local list. A qualified use or a similarly named object is not
+// a stack declaration.
+struct StackDeclaration {
+  QRegularExpressionMatch open, close;
+};
+
+std::optional<StackDeclaration> stackDeclaration(QStringView first,
+                                                 QStringView last) {
+  static const QRegularExpression header(QStringLiteral(
+      R"(^([ \t]+)((?:_Alignas|alignas)\(([1-9][0-9]*)\) )?struct (?:frame_([0-9A-Fa-f]+) )?\{$)"));
+  static const QRegularExpression closing(
+      QStringLiteral(R"(^[ \t]+\} (stack_storage|frame[0-9]+);$)"));
+  const auto open = header.matchView(first);
+  const auto close = closing.matchView(last);
+  if (!open.hasMatch() || !close.hasMatch() ||
+      open.hasCaptured(4) != (close.capturedView(1) == u"stack_storage"))
+    return std::nullopt;
+  return StackDeclaration{open, close};
+}
 } // namespace
 
 void LibraryCodeView::reset(const QString &original,
@@ -172,15 +193,55 @@ void LibraryCodeView::reset(const QString &original,
   rebuild();
 }
 
+// A C projection can declare hundreds of locals before its first operation.
+// Accept only a leading run of the emitter's plain declarators, including
+// zeroed availability bits. Never fold a call, arbitrary initializer, label,
+// diagnostic, or anything following such a line into this summary.
+std::optional<LibraryCodeView::Region>
+LibraryCodeView::localDeclarations(int begin, int end, int owner) const {
+  static const QRegularExpression declaration(QStringLiteral(
+      R"(^    (?:(?:u?int(?:8|16|32|64|128|ptr)_t|bool|float|double|)"
+      R"(void\*|struct neverd_aggregate_[0-9a-fA-F]+)\** [a-zA-Z_]\w*|)"
+      R"(uint8_t [a-zA-Z_]\w*_known(?:_bytes)?[0-9]* = 0);$)"));
+  int count = 0, firstEnd = 0, lastEnd = 0;
+  for (int at = begin; at < end;) {
+    const int newline = int(original_.indexOf('\n', at));
+    if (newline == at && count) {
+      ++at;
+      continue;
+    }
+    if (!declaration.matchView(QStringView(original_).mid(at, newline - at))
+             .hasMatch())
+      break;
+    if (++count == 1)
+      firstEnd = newline;
+    at = lastEnd = newline + 1;
+  }
+  if (count < ::neverd::limits::gui::kMinFoldedLocalDeclarations)
+    return std::nullopt;
+
+  Region block;
+  block.id = QStringLiteral("source-locals:%1").arg(owner);
+  block.header = begin;
+  block.summary = QStringLiteral(" /* … +%1 */\n").arg(count - 1);
+  block.spans = {{firstEnd, lastEnd}};
+  block.library = false;
+  block.available = true;
+  block.details = {
+      {"id", block.id}, {"kind", "source-block"}, {"default_detail", true}};
+  return block;
+}
+
 void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
   struct Open {
-    int position, ordinal;
+    int position, ordinal, locals;
   };
   QVector<Open> stack;
   QVector<Region> blocks;
   QString structure;
   int ordinal = 0;
   int metadataOrdinal = 0;
+  int remaining = ::neverd::limits::gui::kMaxLibraryViewOrdinal;
   const int size = int(original_.size());
   // Only an emitted frame can introduce these qualifications. Reuse the
   // brace scanner's treatment of strings and comments for its identifiers.
@@ -219,9 +280,9 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
         return;
       if (QStringView(original_).mid(begin).startsWith(
               QLatin1String("/* neverd.exception:"))) {
-        if (++metadataOrdinal + ordinal >
-            ::neverd::limits::gui::kMaxLibraryViewOrdinal)
+        if (--remaining < 0)
           return;
+        ++metadataOrdinal;
         const int newline = int(original_.indexOf('\n', begin));
         const auto closingLine = std::upper_bound(sourceLines_.cbegin(),
                                                   sourceLines_.cend(), i - 1) -
@@ -305,10 +366,9 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
       names.append({i, end});
     }
     if (c == '{') {
-      if (++ordinal + metadataOrdinal >
-          ::neverd::limits::gui::kMaxLibraryViewOrdinal)
+      if (--remaining < 0)
         return;
-      stack.append({i, ordinal});
+      stack.append({i, ++ordinal, i + 2});
       structure += '{';
     } else if (c == '}') {
       if (stack.isEmpty())
@@ -335,9 +395,29 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
             (QStringView(original_).mid(i).startsWith(u"} stack_storage;") ||
              QStringView(original_).mid(i).startsWith(u"} frame"))) {
           record = open.position;
-          scope = {stack.back().position, 0};
+          auto &owner = stack.back();
+          scope = {owner.position, 0};
+          // The layout switch owns the record. Only a separate list of
+          // locals immediately after that declaration can fold by default.
+          const int end = int(original_.indexOf('\n', i));
+          const QStringView text(original_);
+          if (stack.size() == 1 && firstNewline == open.position + 1 &&
+              owner.locals <= open.position && end >= 0 &&
+              stackDeclaration(
+                  text.mid(owner.locals, firstNewline - owner.locals),
+                  text.mid(*closingLine, end - *closingLine)))
+            owner.locals = end + 1;
         }
         blocks.append(std::move(block));
+        if (stack.isEmpty() && firstNewline == open.position + 1 &&
+            QStringView(original_).first(firstNewline).endsWith(u") {")) {
+          if (auto locals =
+                  localDeclarations(open.locals, *closingLine, open.ordinal)) {
+            if (--remaining < 0)
+              return;
+            blocks.append(std::move(*locals));
+          }
+        }
       }
     }
     ++i;
@@ -713,15 +793,10 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
   const int last = lineOf(record.spans.front().end);
   if (last + 1 >= sourceLines_.size())
     return;
-  static const QRegularExpression header(QStringLiteral(
-      R"(^([ \t]+)((?:_Alignas|alignas)\(([1-9][0-9]*)\) )?struct (?:frame_([0-9A-Fa-f]+) )?\{$)"));
-  static const QRegularExpression closing(
-      QStringLiteral(R"(^[ \t]+\} (stack_storage|frame[0-9]+);$)"));
-  const auto open = header.matchView(line(first));
-  const auto close = closing.matchView(line(last));
-  if (!open.hasMatch() || !close.hasMatch() ||
-      open.hasCaptured(4) != (close.capturedView(1) == u"stack_storage"))
+  const auto layout = stackDeclaration(line(first), line(last));
+  if (!layout)
     return;
+  const auto &[open, close] = *layout;
 
   Frame frame;
   frame.id = record.id;

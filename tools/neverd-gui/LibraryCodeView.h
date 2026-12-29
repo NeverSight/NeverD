@@ -101,7 +101,7 @@ public:
   /// The innermost visible or enclosing brace block at a display position.
   QString blockAt(int position) const;
   QSet<QString> foldedBlocks() const;
-  /// Complete exception details, expanded on demand.
+  /// Long local lists and complete exception details, expanded on demand.
   QSet<QString> defaultDetailBlocks() const;
   void setFoldedBlocks(const QSet<QString> &ids);
   /// Brace topology, unaffected by renamed identifiers or added comments.
@@ -172,6 +172,7 @@ private:
   bool assemblyATT_ = false;
   int displayPosition(int position) const;
   void rebuild();
+  std::optional<Region> localDeclarations(int begin, int end, int owner) const;
   void addSourceBlocks(const QJsonObject &frameSuffix);
   QString original_, text_;
   QString blockStructure_;
