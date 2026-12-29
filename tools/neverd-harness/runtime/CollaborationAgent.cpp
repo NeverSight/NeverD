@@ -11,6 +11,7 @@
 #include "CollaborationAgent.h"
 
 #include "Collaboration.h"
+#include "CollaborationPrice.h"
 #include "Config.h"
 #include "ContextUsage.h"
 #include "SessionUsage.h"
@@ -19,25 +20,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
-#include <QRegularExpression>
 #include <QUrlQuery>
 #include <QUuid>
 #include <utility>
 
 namespace neverd::harness {
 namespace {
-// Parse the UI's decimal strings without a floating-point conversion. A
-// missing price or an extra decimal place must not silently become free.
-qint64 units(const QVariant &value, int decimals) {
-  static const QRegularExpression decimal(R"(\A([0-9]{1,6})(?:\.([0-9]+))?\z)");
-  const auto text = value.toString();
-  const auto match = decimal.match(text);
-  if (!match.hasMatch() || match.capturedLength(2) > decimals)
-    return 0;
-  return (match.captured(1) + match.captured(2).leftJustified(decimals, '0'))
-      .toLongLong();
-}
-
 QByteArray json(const QJsonObject &value) {
   return QJsonDocument(value).toJson(QJsonDocument::Compact);
 }
@@ -105,13 +93,12 @@ bool CollaborationAgent::enable(const QVariantMap &request,
     return false;
   Peer = request.value("peer").toString();
   MaxRounds = QJsonValue::fromVariant(request.value("maxRounds")).toInt();
-  Budget = units(request.value("budgetUsd"), 6);
-  Rate = units(request.value("rateUsd"), 3);
+  const auto price = CollaborationPrice::from(request);
   if (!Room.validName(Peer) || Peer == Room.Actor || MaxRounds <= 0 ||
-      MaxRounds > kCollabMaxRounds || Budget <= 0 ||
-      Budget > kCollabMaxBudgetMicros || Rate <= 0 ||
-      Rate > kCollabMaxRateMillis)
+      MaxRounds > kCollabMaxRounds || !price.valid())
     return false;
+  Budget = price.BudgetMicros;
+  Rate = price.RateMillis;
   Session = session;
   Grant = QUuid::createUuid().toString(QUuid::WithoutBraces);
   Profile = std::move(profile);
@@ -145,8 +132,7 @@ bool CollaborationAgent::publicText(const QString &text) const {
 }
 
 qint64 CollaborationAgent::charge(qint64 tokens) const {
-  // Rate: mills per million tokens; debit: microdollars rounded up per POST.
-  return (tokens * Rate + 999) / 1000;
+  return CollaborationPrice::charge(tokens, Rate);
 }
 
 QVariantMap CollaborationAgent::view() const {

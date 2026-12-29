@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
+<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
 
 <div align="center">
 
@@ -235,6 +235,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | 以 `--language` 選擇輸出 C、EVM 的 Solidity 或 SBF 的 Rust |
 | `decompile --check-all` | 計數 | 預設對每個已載入的函式產生 C；每個函式本體檢查後即丟棄 |
 | `decompile --llvm` | `.c` | 經由 LLVM IR 與最佳化器 |
+| `decompile --stack-layout` | `.c` | C 文字預設顯示精簡的區域變數；使用此選項可展開完整的堆疊配置，亦適用於 `--llvm` |
 | `decompile --devirtualize` | `.c` + 選用 JSON | 實驗性的 x64 直譯器還原；需要 `--func`；詳見[約定與範例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供閱讀的快速虛擬碼；無法重新編譯 |
 | `wasm` | `.c` / JSON | [WebAssembly 二進位模組](../wasm.md) |

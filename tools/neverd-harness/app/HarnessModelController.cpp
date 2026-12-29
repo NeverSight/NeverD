@@ -41,6 +41,11 @@ namespace {
 QVariantMap publicSettings(const ModelProfile &profile) {
   auto value = profile.toJson();
   value.remove("credentialId");
+  // The public form also advertises support while the setting is off.
+  // Clients connected to an older runtime must not silently save a fallback
+  // protocol as the only protocol.
+  if (!profile.subscribed())
+    value["autoProtocol"] = profile.ProtocolDefault.has_value();
   value["hasKey"] = !profile.subscribed() && !profile.CredentialId.isEmpty();
   return value.toVariantMap();
 }

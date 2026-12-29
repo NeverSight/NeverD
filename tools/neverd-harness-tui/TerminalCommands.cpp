@@ -144,6 +144,12 @@ void WorkspaceScreen::switchChat(bool useSide) {
 }
 
 void WorkspaceScreen::resetActions() {
+  RefreshSharing = {};
+  SharedSnapshot.clear();
+  if (std::exchange(SecretField, false)) {
+    FieldValue.clear();
+    FieldCursor = 0;
+  }
   ResumeAfterStop = {};
   snapshotFile();
   PendingModes.clear();
@@ -252,6 +258,7 @@ void WorkspaceScreen::addCommands() {
   modelCommands();
   if (!ProjectId.isEmpty()) {
     sessionCommands();
+    sharingCommands();
     contextCommands();
     projectCommands();
     researchCommands();
@@ -286,13 +293,13 @@ void WorkspaceScreen::buildSections() {
     common.prepend("approvals");
   section(TerminalText::tr("Quick access"), common, true);
   section(guiText("SidePanel", "Chat"),
-          {"resume",  "new",      "next",      "previous", "back",
-           "forward", "find",     "messages",  "outline",  "links",
-           "copy",    "edit",     "rewind",    "branch",   "fork",
-           "side",    "main",     "inherited", "history",  "prompts",
-           "stash",   "progress", "queue",     "",         "stop",
-           "pin",     "rename",   "export",    "archived", "archive",
-           "delete"});
+          {"resume",  "new",          "next",      "previous", "back",
+           "forward", "find",         "messages",  "outline",  "links",
+           "copy",    "edit",         "rewind",    "branch",   "fork",
+           "side",    "main",         "inherited", "history",  "prompts",
+           "stash",   "progress",     "queue",     "",         "stop",
+           "pin",     "rename",       "export",    "archived", "archive",
+           "delete",  "coordination", "collab"});
   section(guiText("ContextMeter", "Context"),
           {"evidence", "context", "image", "attachments", "detach", "preview",
            "compact", "transfer", "usage", "execution"});

@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_mouse import click
 from terminal_session import F5, F10, Workspace, run_fixture, terminal
-from terminal_workspace import command, CTRL_P, CTRL_S, ESC
+from terminal_workspace import command, CTRL_K, CTRL_P, CTRL_S, ESC
 
 CTRL_F, CTRL_G, CTRL_O, CTRL_R, CTRL_T, CTRL_Z, CTRL_Y = (
     b"\x06", b"\x07", b"\x0f", b"\x12", b"\x14", b"\x1a", b"\x19",
@@ -139,6 +139,14 @@ def exercise(tui, cli, root, server):
         view.write(CTRL_S)
         view.expect("The file changed on disk", "final")
         assert note.read_bytes() == b"new on disk"
+        view.write(F10)
+        view.expect("Unsaved file edits will be discarded")
+        # Ctrl-K dismisses the quit confirmation. A Y in the search box
+        # must not discard unsaved edits or close the terminal.
+        view.write(CTRL_K + b"y")
+        view.expect("F6 Conversation menu")
+        view.write(ESC)
+        view.expect("Unsent question")
         view.write(F10)
         view.expect("Unsaved file edits will be discarded")
         view.write(ESC)

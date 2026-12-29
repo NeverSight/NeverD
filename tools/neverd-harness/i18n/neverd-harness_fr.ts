@@ -1995,8 +1995,8 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Travail indépendant · aucun partage</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>Aucun autre travail partagé. Activez la coordination dans une autre discussion principale pour le voir ici.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>Activez la coordination dans une autre discussion principale, puis posez-y une question.</translation>
     </message>
     <message>
         <source>Open chat</source>

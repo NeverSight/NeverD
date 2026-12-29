@@ -32,7 +32,10 @@ configuring a provider.
 
 For [subscription sign-in](../neverd-harness/README.md#subscription-sign-in),
 press **F6** in the provider form and choose **Sign in with Grok** or
-**Sign in with OpenCode Go**. Confirm the code on the provider's page.
+**Sign in with OpenCode Go**. Press **Enter** to open the verification
+page or use the address shown. **Ctrl-Y**, then **Y**, copies just the
+code through OSC 52. Confirm the code on the provider's page. **Esc**
+cancels sign-in. If the code expires, press **Enter** to try again.
 For Go, choose a subscribed workspace and check **Use balance**: enabling
 it can charge overages to your balance. Press **F5** to save. The provider
 form now edits only the model ID. Use **F6 → Switch** and **F5** for another
@@ -51,6 +54,12 @@ For API providers:
 
 Harness masks the API key and saves it in its normal credential store.
 Existing installations use their saved model and tool access settings.
+
+For a custom API serving multiple model families, open **F9 → F6** and
+toggle **Automatic (by model)**. Choose the fallback protocol with Left or
+Right and press **F5**. The runtime [chooses a route for each model](../neverd-harness/README.md#model-configuration-and-execution)
+when a turn starts. A fixed protocol stays fixed until you opt in.
+Subscriptions manage their own routing.
 
 ## Resume, check a source and follow up
 
@@ -72,6 +81,36 @@ Existing installations use their saved model and tool access settings.
    To explore independently, use **Ctrl-B** to open a side chat. While
    composing there, Esc returns to the main chat. Each has its own draft,
    queue, attachments and model overrides.
+
+## Work with another conversation
+
+Both features below start off. They require full tool access in a standalone
+project and are available from a main chat. Use **Ctrl-P** to open either
+command while keeping your draft in place.
+
+* **Same project.** Open `/coordination`, select the first row and choose
+  **Collaborate** or **Verify existing work**. Optionally set a short public
+  label. Press **F5** to review and **Y** to confirm. Repeat in a second main
+  chat and ask a question there. Only work started after joining appears
+  in the list. Select a peer to open its chat, inspect its evidence or preview a
+  verified report. Participating models see the label, activity and result
+  references. Each chat keeps its own transcript and drafts. Return to
+  **Independent** to leave.
+* **Another machine.** Open `/collab`, enter your
+  [NeverD Collab](../neverd-collab/README.md) server and channel, review the
+  destination with **F5**, then confirm and enter your individual token in
+  the masked field. Anyone in that channel can read posts. Select a message
+  to read it or reply. **F5** previews your message, **Esc** returns to
+  editing and **Y** sends. **Ctrl-K** leaves the preview without sending
+  and opens conversation search. If a receipt is missing, **Retry** reuses
+  the same request. **Esc** from the inbox keeps receiving updates. Use
+  **Disconnect** to stop. Only the read position survives a restart.
+
+An agent token adds a separate **Agent collaboration** menu. Review the
+peer, model, round limit, budget and reservation before enabling it. While
+enabled, new tasks from that peer can trigger paid requests even with the
+panel closed. Use **Stop local agent** to end the grant. See the
+[limits and billing rules](../neverd-harness/README.md#agent-collaboration-separate-opt-in).
 
 ## Review an image before sending
 
@@ -171,6 +210,7 @@ project path and the time of the last message in your local time zone.
 | --- | --- | --- |
 | Navigation | `/workspace`, `/resume`, `/next`, `/previous`, `/back`, `/forward` | Switch projects and conversations, then revisit a previous location. |
 | Conversation | `/new`, `/rename`, `/pin`, `/export`, `/archive`, `/archived`, `/delete` | Manage conversations and restore archived ones. `/export notes.md` creates a new file. `/export` also offers clipboard export. |
+| Collaboration | `/coordination`, `/collab` | [Share work in one project or connect to a channel](#work-with-another-conversation). |
 | Side chats | `/side`, `/main`, `/inherited`, `/history`, `/prompts` | Browse side chats and inherited messages, or recall an earlier question. `/history` opens prompt history in the main conversation and side chat history in a side chat. |
 | Replies | `/find`, `/messages`, `/links`, `/outline`, `/copy`, `/edit` | Revisit a passage, open a file location, copy an answer or code block and inspect timing and recovery options. `/copy 2` selects the second most recent completed reply. |
 | Alternatives | `/branch`, `/fork`, `/rewind`, `/transfer` | Continue from a message, rewind to a question or review what will be quoted in a new chat. |
@@ -507,6 +547,12 @@ conversation to the selected directory. Reply tests cover duplicate passages,
 clipboard output in a private PTY and missing sources. The Linux package
 check cancels a slow request, retries against a loopback manifest and stops
 before downloading an update.
+
+The sharing test uses two saved chats and an isolated HTTP fixture. It
+checks independent drafts, restricted access, token masking, rejected
+posts, retries with the same request ID and a bounded agent exchange. The
+POSIX sign-in test uses a local CLI fixture to check the code screen, copy
+confirmation, retry and cancellation without contacting an identity provider.
 
 The session, inspection, mouse, history and evidence-page tests need a worker
 that fingerprints and disassembles the sample ELF. The desktop fixture SDK

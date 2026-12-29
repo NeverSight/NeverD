@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
+<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
 
 <div align="center" dir="rtl">
 
@@ -235,6 +235,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | C، أو Solidity لـEVM، أو Rust لـSBF، ويُحدَّد بالخيار `--language` |
 | `decompile --check-all` | أعداد | معالجة كل دالة محمّلة بصيغة C الافتراضية؛ يُهمل متن كل دالة بعد فحصه |
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
+| `decompile --stack-layout` | `.c` | عرض التخطيط الكامل للمكدس بدلاً من العرض المختصر للمتغيرات المحلية في نص C، ويعمل أيضاً مع `--llvm` |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
 | `wasm` | `.c` / JSON | [وحدات WebAssembly الثنائية](../wasm.md) |

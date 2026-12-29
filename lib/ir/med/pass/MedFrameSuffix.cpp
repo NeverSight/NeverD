@@ -6,13 +6,15 @@
 /// \file
 /// Splitting a scalar off a borrowed buffer changes their relative addresses.
 /// Prove the caller cannot observe that distance and the borrower can only
-/// reach the suffix. Never partition or annotate the actual IR frame.
+/// reach the suffix. Keeping a whole object permits a different, weaker
+/// proof of alignment. Never partition or annotate the actual IR frame.
 //===----------------------------------------------------------------------===//
 
 #include "../abi/MedABIPassDetail.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedDCE.h"
 #include "neverd/ir/med/MedFrameRegions.h"
@@ -27,6 +29,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -90,6 +93,7 @@ class AddressUses {
     llvm::SmallVector<const MedVar *, 2> Next;
     bool Derived = false;
     bool Partial = false;
+    bool Read = false;
   };
   MedValueMap<Definition> Values;
   const MedFunc &Func;
@@ -181,7 +185,8 @@ public:
 
   // A null root denotes the caller's stack pointer. For a register parameter
   // include the entry register as well as its bound Param occurrences.
-  bool index(const MedVar *Root = nullptr) {
+  bool index(const MedVar *Root = nullptr,
+             const MedByteDemand *Demand = nullptr) {
     std::vector<MedValueKey> Pending;
     const auto note = [&](const MedVar &V, const MedVar *Next) {
       // A direct stack variable can reload a pointer without using SP,
@@ -193,6 +198,7 @@ public:
       const auto Key = medValueKey(V);
       auto &D = Values[Key];
       D.Partial |= V.Size != TRI.PointerSize;
+      D.Read = true;
       if (Next)
         D.Next.push_back(Next);
       const bool Seed =
@@ -217,6 +223,12 @@ public:
             Phi.Output.Kind == MedVar::Stack)
           return false;
         Work -= Phi.Args.size();
+        // A narrow register view may be merged solely to keep the lifted
+        // registers in sync. Only the whole-object proof supplies demand.
+        if (Demand && Phi.Output.Kind == MedVar::Reg &&
+            Phi.Output.Size < TRI.PointerSize && !Demand->used(Phi.Output) &&
+            !Demand->reads(Phi.Output) && !Demand->handsBack(Phi.Output))
+          continue;
         auto &D = Values[medValueKey(Phi.Output)];
         D.Phi = &Phi;
         D.Block = &Block;
@@ -266,14 +278,25 @@ public:
       }
     }
     bool Escapes = false;
-    visitReturnedRegisters(Func, TRI,
-                           [&](const MedVar &V) { Escapes |= derived(V); });
+    visitReturnedRegisters(Func, TRI, [&](const MedVar &V) {
+      if (V.isConst())
+        return;
+      if (auto It = Values.find(medValueKey(V)); It != Values.end()) {
+        It->second.Read = true;
+        Escapes |= It->second.Derived;
+      }
+    });
     return !Escapes && Work;
   }
 
   bool derived(const MedVar &V) const {
     const auto *D = definition(V);
     return D && D->Derived;
+  }
+
+  bool resultRead(const MedOp &Op) const {
+    const auto *D = Op.Output.Size ? definition(Op.Output) : nullptr;
+    return D && D->Read;
   }
 
   // All arithmetic users must ultimately lead only to accounted-for
@@ -292,7 +315,7 @@ public:
   }
 
   bool within(const MedVar &Address, const MedVar &Base, uint64_t Last,
-              unsigned Width, BufferAccess &Access) {
+              unsigned Width, BufferAccess &Access, bool AllowIndex = true) {
     // A register-backed parameter may be consumed as the incoming register.
     // Version zero alone is not proof: a first real write can use it too.
     const auto IsBase = [&](const MedVar &V) {
@@ -321,6 +344,8 @@ public:
       Access.note(Width, Offset.ConstVal);
       return Offset.ConstVal <= Last;
     }
+    if (!AllowIndex)
+      return false;
     const auto *Mul = operation(Offset, NdOp::INT_MULT);
     if (Mul) {
       if (!scalar(Mul->Inputs[1]) || !Mul->Inputs[1].ConstVal)
@@ -390,22 +415,172 @@ unsigned memoryBytes(const MedOp &Op) {
   return 0;
 }
 
+/// Match the recovered parameter, including stack arguments with no register.
+bool boundParameter(const MedFunc &Body, unsigned Arg, const TargetRegInfo &TRI,
+                    BinaryFormat Format) {
+  const auto &Param = Body.Params[Arg];
+  const auto Layout = TRI.integerArgumentLayout(Format);
+  const auto Register =
+      Arg < Layout.Registers.size() ? Layout.Registers[Arg] : kNoParamReg;
+  return Param.Kind == MedVar::Param && Param.Id >= 0 &&
+         Param.Size == TRI.PointerSize && Param.RegOff == Register &&
+         (Register != kNoParamReg || unsigned(Param.Id) == Arg);
+}
+
+// A whole object can have several borrowers, and they need not be leaves.
+// Keep this separate from the permission to move a suffix. We only follow
+// one call edge, and only fixed accesses or a verified void byte operation
+// can consume the borrowed pointer.
+struct FixedAccess {
+  BufferAccess Minimum;
+  unsigned Element = 0;
+  bool Seen = false;
+
+  void note(unsigned Width, uint64_t Displacement) {
+    Minimum.note(Width, Displacement);
+    Element = Seen && Width != Element ? 0 : Width;
+    Seen = true;
+  }
+};
+
+// A byte count bounds the access; it is not an alignment. Exclude routines
+// returning a pointer (e.g. memcpy), which would introduce another alias.
+uint64_t copyExtent(const MedOp &Op, unsigned I, const BinaryImage &Image,
+                    const AddressUses &Uses) {
+  if (Op.Opcode != NdOp::INDIR_CALL || !I || Op.NumInputs < 3 ||
+      Op.IsTailCall || Op.SourceCallHint || !Op.Inputs[0].isConst() ||
+      Uses.resultRead(Op))
+    return 0;
+  const auto Target = Op.Inputs[0].ConstVal;
+  const auto &Length = Op.Inputs[Op.NumInputs - 1];
+  if (!scalar(Length) || Length.Size != Image.getPointerSize() ||
+      I > importBytePointerCount(Image, Target, Op.NumInputs - 1))
+    return 0;
+  const auto *Imp = Image.findImportAt(Target);
+  return Imp && llvm::StringRef(Imp->Name).starts_with("Rtl") ? Length.ConstVal
+                                                              : 0;
+}
+
+const MedOp *borrowCall(const MedFunc &F, const MedCallInfo &Call) {
+  if (Call.SourceCallHint || Call.ArgumentsInCalleeRegisterOrder ||
+      Call.VarArgFixedCount >= 0 || Call.FloatingRegisterArgCount > 0 ||
+      !Call.StackArgumentOffsets.empty() || Call.IndirectResultArgument ||
+      size_t(Call.BlockId) >= F.Blocks.size())
+    return nullptr;
+  const auto &Ops = F.Blocks[Call.BlockId].Ops;
+  if (size_t(Call.OpIdx) >= Ops.size())
+    return nullptr;
+  const auto &Op = Ops[Call.OpIdx];
+  if (Op.Dead || Op.IsTailCall || Op.SourceCallHint || !Op.NumInputs ||
+      !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != Call.TargetAddr)
+    return nullptr;
+  if (Op.Opcode == NdOp::CALL && !Call.IsIndirect &&
+      !Call.ArgumentsFromPrototype)
+    return &Op;
+  if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != Call.Args.size() + 1)
+    return nullptr;
+  for (size_t I = 0; I < Call.Args.size(); ++I)
+    if (Op.Inputs[I + 1] != Call.Args[I] ||
+        Op.Inputs[I + 1].Size != Call.Args[I].Size)
+      return nullptr;
+  return &Op;
+}
+
+bool onlyByteCalls(const MedFunc &Body, const BinaryImage &Image,
+                   const AddressUses &Uses) {
+  // Some recovered arguments live only in call metadata. A nested call
+  // cannot implicitly pass the pointer on to an unexamined borrower.
+  for (const auto &Call : Body.CallInfos)
+    for (unsigned I = 0; I < Call.Args.size(); ++I)
+      if (Uses.derived(Call.Args[I])) {
+        const auto *Op = borrowCall(Body, Call);
+        if (!Op || !copyExtent(*Op, I + 1, Image, Uses))
+          return false;
+      }
+  return true;
+}
+
+// An incoming stack parameter can also be read through its original slot.
+// Require all explicit SP accesses in this borrower to stay in private
+// storage; AddressUses already rejects bare Stack variables.
+bool privateStack(const MedFunc &Body, const BinaryImage &Image,
+                  const TargetRegInfo &TRI, size_t &Work) {
+  AddressUses Stack(Body, TRI, Work);
+  if (!Stack.index() || !onlyByteCalls(Body, Image, Stack))
+    return false;
+  EntryStackOffsetProof Entry(Body, Image.Arch, Image.abiFormat());
+  return Stack.check([&](const MedBlock &, const MedOp &Op, unsigned I) {
+    const auto Width = I ? copyExtent(Op, I, Image, Stack) : memoryBytes(Op);
+    const auto At = Entry.offset(Op.Inputs[I]);
+    return Width && At && *At < 0 && Width <= 0 - uint64_t(*At);
+  });
+}
+
+bool fixedBorrow(const MedFunc &Body, unsigned Arg, uint64_t Bytes,
+                 uint64_t Displacement, const BinaryImage &Image,
+                 const TargetRegInfo &TRI, size_t &Work, FixedAccess &Access,
+                 std::optional<MedByteDemand> &Demand) {
+  if (!ordinaryBody(Body) || !boundParameter(Body, Arg, TRI, Image.abiFormat()))
+    return false;
+  const auto &Param = Body.Params[Arg];
+  // A narrow integer result can leave unrelated pointer bytes in a
+  // register. Consult byte demand once for all arguments at this call.
+  // Count the edges as well as the definitions before following them.
+  if (!Demand && Body.DefinedReturnBytes &&
+      Body.DefinedReturnBytes < TRI.PointerSize &&
+      !medLeavesOtherRegisters(Body)) {
+    size_t Count = 0;
+    for (const auto &Block : Body.Blocks) {
+      Count += Block.Ops.size() + Block.Phis.size();
+      for (const auto &Phi : Block.Phis)
+        Count += Phi.Args.size();
+    }
+    for (const auto &Call : Body.CallInfos)
+      Count += Call.Args.size();
+    if (Count >= Work)
+      return false;
+    Work -= Count;
+    Demand.emplace(TRI, false);
+    Demand->settle(Body, Count);
+  }
+  AddressUses Uses(Body, TRI, Work);
+  if (!Uses.index(&Param, Demand ? &*Demand : nullptr) ||
+      (Param.RegOff == kNoParamReg && !privateStack(Body, Image, TRI, Work)))
+    return false;
+  if (!onlyByteCalls(Body, Image, Uses))
+    return false;
+  bool Seen = false;
+  const bool Safe = Uses.check([&](const MedBlock &, const MedOp &Op,
+                                   unsigned I) {
+    if (!I && Demand && Op.Opcode == NdOp::SUBBYTES &&
+        Op.Output.Kind == MedVar::Temp && scalar(Op.Inputs[1]) &&
+        Op.Inputs[1].ConstVal && !Op.SourceObserved && !medReadsInputsWhole(Op))
+      return !Demand->reads(Op.Output) && !Demand->handsBack(Op.Output);
+    const unsigned Width = I ? 0 : memoryBytes(Op);
+    const uint64_t Size = I ? copyExtent(Op, I, Image, Uses) : Width;
+    BufferAccess Local;
+    if (!Size || Size > Bytes ||
+        !Uses.within(Op.Inputs[I], Param, Bytes - Size, Width ? Width : 1,
+                     Local, /*AllowIndex=*/false) ||
+        !Local.Alignment)
+      return false;
+    if (Width)
+      Access.note(Width, Displacement);
+    Seen = true;
+    return true;
+  });
+  return Safe && Seen && Work;
+}
+
 /// A leaf's formal must be the actual recovered argument. In particular a
 /// missing Param or an unbound read of its incoming slot proves nothing.
 bool borrowsSuffix(const MedFunc &Body, unsigned Arg, int64_t Bytes,
                    const TargetRegInfo &TRI, BinaryFormat Format, size_t &Work,
                    BufferAccess &Access) {
-  if (!ordinaryBody(Body) || !Body.CallInfos.empty())
+  if (!ordinaryBody(Body) || !Body.CallInfos.empty() ||
+      !boundParameter(Body, Arg, TRI, Format))
     return false;
   const auto &Param = Body.Params[Arg];
-  const auto Layout = TRI.integerArgumentLayout(Format);
-  const auto Register =
-      Arg < Layout.Registers.size() ? Layout.Registers[Arg] : kNoParamReg;
-  if (Param.Kind != MedVar::Param || Param.Id < 0 ||
-      Param.Size != TRI.PointerSize || Param.RegOff != Register ||
-      (Register == kNoParamReg && unsigned(Param.Id) != Arg))
-    return false;
-
   AddressUses Uses(Body, TRI, Work);
   if (!Uses.index(&Param))
     return false;
@@ -475,6 +650,129 @@ bool sourceBufferByteCopies(const MedFunc &Func, const BinaryImage &Image) {
   return borrowsSuffix(Func, *Arg, std::numeric_limits<int64_t>::max(), TRI,
                        Image.abiFormat(), Work, Access) &&
          Access.needsByteCopies();
+}
+
+std::optional<SourceFrameAlignment>
+sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
+                     llvm::function_ref<const MedFunc *(va_t)> Lookup) {
+  if (!Func.ObjectRegions || Func.ObjectRegions->Regions.size() != 1 ||
+      Func.ObjectRegions->ByNumber || Func.ObjectRegions->ReturnsAgain ||
+      Func.ObjectRegions->Indexed || Func.CallInfos.empty() ||
+      !ordinaryBody(Func) || !supportedABI(Func, Image) ||
+      Func.CC != CallingConv::Win64)
+    return std::nullopt;
+  const auto [Begin, End] = Func.ObjectRegions->Regions.front();
+  if (End > 0 || Begin >= End || Begin < -Func.FrameSize)
+    return std::nullopt;
+  const auto Format = Image.abiFormat();
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Layout = TRI.integerArgumentLayout(Format);
+  size_t Work = limits::ir::kSourceFrameBorrowWork;
+  AddressUses Uses(Func, TRI, Work);
+  if (!Uses.index())
+    return std::nullopt;
+  EntryStackOffsetProof Entry(Func, Image.Arch, Format);
+  FixedAccess Access;
+  std::map<const MedOp *, const MedCallInfo *> Calls;
+  struct Transport {
+    const MedBlock *Block;
+    const MedOp *Call;
+    const MedVar *Argument;
+  };
+  std::map<int64_t, Transport> Slots;
+  std::optional<std::map<const MedOp *, MedVar>> Stacks;
+  for (const auto &Call : Func.CallInfos) {
+    const MedOp *Op = nullptr;
+    const MedFunc *Body = nullptr;
+    std::optional<MedByteDemand> Demand;
+    for (unsigned I = 0; I < Call.Args.size(); ++I) {
+      const auto &Arg = Call.Args[I];
+      if (!Uses.derived(Arg))
+        continue;
+      if (!Op) {
+        Op = borrowCall(Func, Call);
+        if (!Op || !Calls.emplace(Op, &Call).second)
+          return std::nullopt;
+      }
+      const auto At = Entry.offset(Arg);
+      if (!At || *At < Begin || *At >= End || Arg.Size != TRI.PointerSize)
+        return std::nullopt;
+      const uint64_t Bytes = End - *At;
+      if (Op->Opcode == NdOp::INDIR_CALL) {
+        const auto Size = copyExtent(*Op, I + 1, Image, Uses);
+        if (!Size || Size > Bytes)
+          return std::nullopt;
+        continue;
+      }
+      if (I < Layout.Registers.size()) {
+        if (I + 1 >= Op->NumInputs || Op->Inputs[I + 1] != Arg)
+          return std::nullopt;
+      } else {
+        if (!Call.StackArgumentsCounted)
+          return std::nullopt;
+        if (!Stacks)
+          Stacks = sourceCallStackPointers(Func, Image.Arch, Work);
+        const auto SP = Stacks->find(Op);
+        if (SP == Stacks->end())
+          return std::nullopt;
+        const auto Stack = Entry.offset(SP->second);
+        const int64_t Offset =
+            Layout.CallStackBase +
+            int64_t(I - Layout.Registers.size()) * Layout.SlotBytes;
+        if (!Stack || *Stack > Begin - TRI.PointerSize - Offset ||
+            !Slots
+                 .emplace(*Stack + Offset,
+                          Transport{&Func.Blocks[Call.BlockId], Op, &Arg})
+                 .second)
+          return std::nullopt;
+      }
+      if (!Body)
+        Body = Lookup(Call.TargetAddr);
+      if (!Body || Body->CC != Func.CC || Body->Entry != Call.TargetAddr ||
+          Body->Params.size() != Call.Args.size() ||
+          !fixedBorrow(*Body, I, Bytes, *At - Begin, Image, TRI, Work, Access,
+                       Demand))
+        return std::nullopt;
+    }
+  }
+  if (Calls.empty())
+    return std::nullopt;
+  // Require the same operands at the instruction and at its recovered call.
+  // Each hidden transport store must name exactly one preceding ABI slot.
+  const bool Safe =
+      Uses.check([&](const MedBlock &Block, const MedOp &Op, unsigned I) {
+        if (I) {
+          if (const auto It = Calls.find(&Op); It != Calls.end()) {
+            const auto &Args = It->second->Args;
+            return I <= Args.size() && Op.Inputs[I] == Args[I - 1];
+          }
+          if (Op.Opcode != NdOp::STORE || !Op.PrologueSave)
+            return false;
+          const auto At = Entry.offset(Op.Inputs[0]);
+          if (!At)
+            return false;
+          const auto It = Slots.find(*At);
+          if (It == Slots.end() || &Block != It->second.Block ||
+              &Op >= It->second.Call || Op.Inputs[I] != *It->second.Argument)
+            return false;
+          Slots.erase(It);
+          return true;
+        }
+        const unsigned Width = memoryBytes(Op);
+        const auto At = Entry.offset(Op.Inputs[0]);
+        if (!Width || !At)
+          return false;
+        if (Op.PrologueSave)
+          return *At <= Begin - Width || *At >= End;
+        if (*At < Begin || *At > End - Width)
+          return false;
+        Access.note(Width, *At - Begin);
+        return true;
+      });
+  if (!Safe || !Slots.empty() || !Work || !Access.Minimum.Alignment)
+    return std::nullopt;
+  return SourceFrameAlignment{End - Begin, Access.Minimum.Alignment,
+                              Access.Element};
 }
 
 std::optional<SourceFrameSuffix>

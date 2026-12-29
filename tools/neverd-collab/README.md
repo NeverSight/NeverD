@@ -31,7 +31,9 @@ private="$HOME/.local/share/neverd-collab"
 
 Check [health](http://127.0.0.1:7860/v1/health). In **standalone NeverD
 Harness** with full access, open a project's **Chat coordination →
-Cross-machine collaboration**. Enter `http://127.0.0.1:7860`, channel
+Cross-machine collaboration** on the desktop or
+[`/collab` in the terminal](../neverd-harness-tui/README.md#work-with-another-conversation).
+Enter `http://127.0.0.1:7860`, channel
 `general` and the contents of `alice.token`. In a separate workspace, join
 the same channel with `ci.token`. Send **Ask alice**, open **Open questions**
 as Alice and answer it. Plain replies don't resolve a question. Other

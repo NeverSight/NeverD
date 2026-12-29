@@ -1995,8 +1995,8 @@ Analyserevision %3 · %4</translation>
         <translation>Unabhängig · keine Freigabe</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>Noch keine weiteren Aufgaben geteilt. Aktivieren Sie die Koordination in einem anderen Hauptchat, um dessen Arbeit hier zu sehen.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>Aktivieren Sie die Koordination in einem anderen Hauptchat und stellen Sie dort eine Frage.</translation>
     </message>
     <message>
         <source>Open chat</source>

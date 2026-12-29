@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
+<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
 
 <div align="center">
 
@@ -235,6 +235,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | C, Solidity для EVM или Rust для SBF — выбирается параметром `--language` |
 | `decompile --check-all` | счётчики | Обрабатывает каждую загруженную функцию в C по умолчанию; тело каждой функции отбрасывается после проверки |
 | `decompile --llvm` | `.c` | Через LLVM IR и оптимизатор |
+| `decompile --stack-layout` | `.c` | В коде на C показать полную разметку стека вместо компактных локальных переменных. Работает и с `--llvm` |
 | `decompile --devirtualize` | `.c` + необязательный JSON | Экспериментальное восстановление интерпретаторов x64; требует `--func`; см. [контракт и примеры](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Быстрый псевдокод для чтения; не перекомпилируется |
 | `wasm` | `.c` / JSON | [Двоичные модули WebAssembly](../wasm.md) |

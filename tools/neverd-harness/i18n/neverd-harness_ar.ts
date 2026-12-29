@@ -1995,8 +1995,8 @@ Analysis revision %3 · %4</source>
         <translation>عمل مستقل · بلا مشاركة</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>لا توجد أعمال أخرى مشتركة بعد. فعّل التنسيق في محادثة رئيسية أخرى لعرض عملها هنا.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>فعّل التنسيق في محادثة رئيسية أخرى، ثم اطرح سؤالًا فيها.</translation>
     </message>
     <message>
         <source>Open chat</source>

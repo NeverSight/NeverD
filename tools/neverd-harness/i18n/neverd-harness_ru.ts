@@ -1995,8 +1995,8 @@ Analysis revision %3 · %4</source>
         <translation>Независимая работа · без обмена</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>Других общих задач пока нет. Чтобы увидеть их здесь, включите координацию в другом основном чате.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>Включите координацию в другом основном чате и задайте там вопрос.</translation>
     </message>
     <message>
         <source>Open chat</source>

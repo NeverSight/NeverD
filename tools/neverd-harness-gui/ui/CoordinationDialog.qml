@@ -127,7 +127,7 @@ SheetDialog {
             }
             Detail {
                 visible: !!dialog.work?.peer && !dialog.work.peers.length
-                text: qsTr("No other shared work yet. Enable coordination in another main chat to see it here.")
+                text: qsTr("Enable coordination in another main chat, then ask a question there.")
             }
             Repeater {
                 model: dialog.work?.peers || []

@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6c05adf82fc42bcf73ff02a2bb6a36dec0d24178bd83c4fa69c540d814955bda -->
+<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
 
 <div align="center">
 
@@ -235,6 +235,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | 通过 `--language` 选择输出 C、EVM 的 Solidity 或 SBF 的 Rust |
 | `decompile --check-all` | 计数 | 默认对每个已加载函数生成 C；每个函数体检查后即丢弃 |
 | `decompile --llvm` | `.c` | 经由 LLVM IR 和优化器 |
+| `decompile --stack-layout` | `.c` | C 文本默认显示简洁的局部变量；用此选项展开完整栈布局，`--llvm` 也适用 |
 | `decompile --devirtualize` | `.c` + 可选 JSON | 实验性的 x64 解释器恢复；需要 `--func`；见[约定与示例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供阅读的快速伪代码；不可重新编译 |
 | `wasm` | `.c` / JSON | [WebAssembly 二进制模块](wasm.md) |

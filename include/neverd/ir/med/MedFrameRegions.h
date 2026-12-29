@@ -55,6 +55,20 @@ struct SourceFrameSuffix {
   unsigned Alignment = 0;
 };
 
+/// Read-only evidence for keeping a whole object in place. The minimum
+/// covers every fixed access, not the number of bytes copied. ElementBytes
+/// is nonzero only for uniform word accesses to an address-only byte run.
+/// This never authorizes a split.
+struct SourceFrameAlignment {
+  int64_t Bytes;
+  unsigned Alignment;
+  unsigned ElementBytes;
+};
+
+std::optional<SourceFrameAlignment>
+sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
+                     llvm::function_ref<const MedFunc *(va_t)> Lookup);
+
 /// Whether a leaf's ordinary indexed accesses must be emitted as byte copies
 /// so that its C does not impose an extra alignment on a borrowed buffer.
 bool sourceBufferByteCopies(const MedFunc &Func, const BinaryImage &Image);

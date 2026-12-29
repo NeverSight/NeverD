@@ -1757,15 +1757,15 @@ static void writeCallSites(llvm::json::OStream &J, const LowFunc *Low,
 
 /// Both C pages read the same settled source IR. Do not request another
 /// decompilation, use a declaration for a missing body or change the map.
-std::optional<SourceFrameSuffix>
-frameSuffix(const Session &S, const Session::FunctionSource &Source,
-            const LowFunc *Low) {
+void writeFrameProof(llvm::json::OStream &J, const Session &S,
+                     const Session::FunctionSource &Source,
+                     const LowFunc *Low) {
   if (!frameBufferView(Source.Route, Source.Options) || !completeFrameBody(Low))
-    return std::nullopt;
+    return;
   const auto *Func = S.findMedFunc(Low->Entry);
   if (!Func || Func->CallInfos.empty())
-    return std::nullopt;
-  return sourceFrameSuffix(*Func, S.Img, [&](va_t Target) -> const MedFunc * {
+    return;
+  const auto Lookup = [&](va_t Target) -> const MedFunc * {
     if (S.PipeResult.CallPrototypeArguments.count(Target))
       return nullptr;
     if (const auto *Body = S.findMedFunc(Target))
@@ -1776,7 +1776,26 @@ frameSuffix(const Session &S, const Session::FunctionSource &Source,
         if (Body->Entry == Target)
           return Body.get();
     return nullptr;
-  });
+  };
+  if (const auto Suffix = sourceFrameSuffix(*Func, S.Img, Lookup)) {
+    J.attributeObject("frame_suffix", [&] {
+      J.attribute("bytes", Suffix->Bytes);
+      J.attribute("scalar_bytes", Suffix->ScalarBytes);
+      J.attribute("offset", Suffix->Offset);
+      if (Suffix->Alignment)
+        J.attribute("alignment", Suffix->Alignment);
+    });
+    return;
+  }
+  if (!llvm::StringRef(Source.Text).contains("_Alignas("))
+    return;
+  if (const auto Whole = sourceFrameAlignment(*Func, S.Img, Lookup))
+    J.attributeObject("frame_alignment", [&] {
+      J.attribute("bytes", Whole->Bytes);
+      J.attribute("alignment", Whole->Alignment);
+      if (Whole->ElementBytes)
+        J.attribute("element_bytes", Whole->ElementBytes);
+    });
 }
 
 /// Index an emitted source once. Paging must not scan all lines, copy all
@@ -1927,14 +1946,7 @@ sourceFunctionView(Session &S, va_t Entry,
                   llvm::json::Value(llvm::json::Object(Identity)));
       J.attribute("variable_snapshot", Map.VariableSnapshot);
       if (!Slim)
-        if (const auto Suffix = frameSuffix(S, Source, Low))
-          J.attributeObject("frame_suffix", [&] {
-            J.attribute("bytes", Suffix->Bytes);
-            J.attribute("scalar_bytes", Suffix->ScalarBytes);
-            J.attribute("offset", Suffix->Offset);
-            if (Suffix->Alignment)
-              J.attribute("alignment", Suffix->Alignment);
-          });
+        writeFrameProof(J, S, Source, Low);
       writeCallSites(J, Low, CallSnapshot, Slim);
       J.attributeArray("virtual_calls", [&] {
         for (const auto &Call : Map.VirtualCalls)
