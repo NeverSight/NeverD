@@ -1890,6 +1890,13 @@ In a switch in a protected body, adjacent cases with the same
 successor share their edge copies and transfer. When that
 successor prints immediately after the switch in the same try,
 a break skips the remaining cases without a jump to a label.
+
+A conditional arm can also finish a single `__try` with an
+`__except`. On success it skips the handler and reaches the block
+just after the clause. Drop the jump only when nothing else runs
+on the way there. Keep edge copies, state resets and any label
+the handler still needs to retry the protected work.
+
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 

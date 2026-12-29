@@ -14565,15 +14565,22 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       }
       const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
       const auto *Next = Stay == Chain.size() ? Following : nullptr;
+      const auto *Closing = Stay == 0 && Chain.size() == 1
+                                ? &BlockScopes->Clauses.at(Chain.front())
+                                : nullptr;
       const PrintedBranch *Arms = Block.Branch ? &*Block.Branch : nullptr;
       std::string Text = Block.Body;
       // From the last jump back, so that the places before it still hold.
       for (const JumpSite &Site : llvm::reverse(Block.BodyJumps)) {
         const llvm::BasicBlock *To = LandsAt(Site.To);
-        // After layout, the normal edge may lead straight to the next
-        // label without leaving any try. Keep its PHI copies and the
-        // state analysis above. Only the transfer itself is redundant.
-        if (To == Next && Arms) {
+        // A normal arm can also finish a try with an except. It skips
+        // the handler and reaches the next block if no transfer follows
+        // the clause. Keep the arm's PHI copies and the state resets.
+        const bool PastExcept = Arms && To == Following && Closing &&
+                                Closing->Dispatch && !Site.FlagLength &&
+                                BehindTry[Place] == InBody &&
+                                LeavesFor(*Closing).empty();
+        if (Arms && (To == Next || PastExcept)) {
           Arms->fallThrough(Site, Text);
           Arms = nullptr;
           EHFallthroughLabelCandidates.insert(To);
@@ -14581,10 +14588,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         }
         // Finishing a single try also runs its finally. A normal
         // exit must still set the flag before reaching the clause.
-        const bool FinishesTry =
-            To == Following && Stay == 0 && Chain.size() == 1 &&
-            Site.FlagLength &&
-            PlainFinally(BlockScopes->Clauses.at(Chain.front()));
+        const bool FinishesTry = To == Following && Closing &&
+                                 Site.FlagLength && PlainFinally(*Closing);
         if (To == Next &&
             llvm::isa<llvm::SwitchInst>(Block.BB->getTerminator())) {
           // A switch arm must still skip the remaining cases. Replace

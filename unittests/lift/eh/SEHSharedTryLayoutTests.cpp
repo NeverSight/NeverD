@@ -736,6 +736,50 @@ pad:
 
 // The label after a choice need not be the whole of the arm. One
 // edge carries its PHI copy; the other sets the same PHI after a call.
+TEST(SEHSharedTryLayout, TheLastArmMayFallThroughAnExcept) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @normal_arm(i1 %early) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %a unwind label %pad
+a:
+  invoke void @work(i32 1) to label %test unwind label %pad
+test:
+  br i1 %early, label %end, label %b
+b:
+  invoke void @work(i32 2) to label %end unwind label %pad
+end:
+  %value = phi i32 [ 6, %test ], [ 8, %b ]
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  ret i32 %value
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+handler:
+  invoke void @llvm.seh.try.begin() to label %b unwind label %pad
+}
+)ir",
+                                               "normal_arm");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 2u) << Function;
+  EXPECT_EQ(countOf(Function, "} __except ("), 2u) << Function;
+  // The first try and its handler both continue at b. The second
+  // handler still needs the label to retry the work there.
+  EXPECT_EQ(countOf(Function, "goto L_b;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "goto L_done;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "} else {"), 0u) << Function;
+  EXPECT_LT(Function.find(" = 6;"), Function.find("goto L_done;")) << Function;
+  EXPECT_LT(Function.find("goto L_done;"), Function.find("} __except ("))
+      << Function;
+  EXPECT_LT(Function.find("} __except ("), Function.find("L_b:")) << Function;
+  EXPECT_LT(Function.find("L_b:"), Function.find("work(2);")) << Function;
+  EXPECT_LT(Function.find("work(2);"), Function.find(" = 8;")) << Function;
+  EXPECT_LT(Function.find(" = 8;"), Function.find("goto L_b;")) << Function;
+}
+
 TEST(SEHSharedTryLayout, AdjacentCasesShareOneCopyAndBreak) {
   const std::string Function = printedFunction(R"ir(
 define i32 @selected_case(i1 %upper, i1 %lower) personality ptr @__C_specific_handler {

@@ -25960,6 +25960,11 @@ otherwise run first. Give two adjacent switch cases the same
 incoming value and a later predecessor a different value. Keep
 the shared copy before a single break, and require the later
 predecessor to keep its own copy and jump back.
+
+Let a handler resume at the next protected call. A conditional
+arm in the preceding try needs no jump to that call. Require
+the early arm to keep its PHI value and jump past the call,
+and the second handler to keep the jump back to it.
 With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside
