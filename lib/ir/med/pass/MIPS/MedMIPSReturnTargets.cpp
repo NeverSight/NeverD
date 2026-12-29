@@ -737,7 +737,10 @@ bool hasMIPSSourceReturnTargets(
           for (const auto &P : Signature->Scalars)
             Frame.Inputs.push_back(
                 {P.Kind, P.Register, P.StackOffset, P.Bytes});
-          if (Signature->ReturnKind == NdTypeKind::Float)
+          // Only the declared scalar bytes have a numerical origin. The
+          // target and every argument still need their own non-frame proof.
+          if (Signature->ReturnKind == NdTypeKind::Float ||
+              Signature->ReturnKind == NdTypeKind::Int)
             Frame.NumericResultBytes = Signature->ReturnBytes;
         } else {
           NativeCalls[&Block].push_back(&Op - Block.Ops.data());

@@ -11,6 +11,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceCallABI.h"
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <optional>
 #include <set>
 #include <vector>
@@ -1247,6 +1249,59 @@ TEST(MIPSReturnTargets, FinalResultStoreCannotAffectAnEarlierCall) {
         else
           EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
                        LowToMedConversionError);
+      }
+    }
+  }
+}
+
+TEST(MIPSReturnTargets, IntegerResultSpillsRequireNonFrameCallInputs) {
+  enum class Case { Integer, Pointer, Unknown, FrameArgument, Overlap };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    const unsigned Bytes = isMIPSN64(A) ? 8 : 4;
+    for (auto C : {Case::Integer, Case::Pointer, Case::Unknown,
+                   Case::FrameArgument, Case::Overlap}) {
+      SCOPED_TRACE(static_cast<unsigned>(C));
+      const auto Slot = C == Case::Overlap ? 56u : 40u;
+      auto Image = image(
+          {Wide ? 0x67bdffc0u : 0x27bdffc0u, Wide ? 0xffbf0038u : 0xafbf0038u,
+           0x0c000800, // call a declared routine with one argument
+           C == Case::FrameArgument ? 0x03a02025u : 0x24040011u,
+           (Bytes == 8 ? 0xffa20000u : 0xafa20000u) | Slot, // spill v0
+           0x0c000c00, 0x24040009, // another call can observe an escape
+           Wide ? 0xdfbf0038u : 0x8fbf0038u, 0x03e00008,
+           Wide ? 0x67bd0040u : 0x27bd0040u},
+          A);
+      Image.MIPS.emplace();
+      Image.MIPS->ABI = isMIPSN32(A) ? MIPSABI::N32
+                        : Wide       ? MIPSABI::N64
+                                     : MIPSABI::O32;
+      Image.MIPS->FPABI = 1;
+      const auto Low = build(Image);
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      auto Pointer = NdType::makePtr(NdType::makeVoid());
+      Pointer->Size = Bytes;
+      const auto Word = NdType::makeInt(Bytes);
+      const std::vector<TypeRef> Parameters{C == Case::FrameArgument ? Pointer
+                                                                     : Word};
+      const auto Signature = floatingCallArguments(
+          A, BinaryFormat::ELF, C == Case::Pointer ? Pointer : Word,
+          Parameters);
+      ASSERT_TRUE(Signature);
+      const std::map<va_t, FloatingCallArguments> Calls{{0x2000, *Signature}};
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&Image);
+      if (C != Case::Unknown)
+        Convert.setCallEntryFloatingArguments(&Calls);
+      try {
+        Convert.convert(Low, A, BinaryFormat::ELF);
+        EXPECT_EQ(C, Case::Integer);
+      } catch (const LowToMedConversionError &Error) {
+        EXPECT_NE(C, Case::Integer) << Error.what();
+        EXPECT_PRED_FORMAT2(testing::IsSubstring, "MIPS source return target",
+                            Error.what());
       }
     }
   }

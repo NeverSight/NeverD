@@ -3845,6 +3845,12 @@ anonymous structures and array elements.
 A nonleaf's saved link is accepted only when exact reaching stores preserve
 the original RA and mode, its slot lies outside the callee's complete outgoing
 argument area, and no argument or other store exposes the private frame.
+For a call with a bound scalar signature, an integer or floating-point
+result can supply numerical bytes to a spill once the call target and
+all arguments have independent non-frame origins. This covers only the
+declared result width. A pointer result or an untyped call cannot supply
+that proof. A spill must still leave every saved-link byte intact.
+
 An untyped PIC call can observe argument-register writes that reach it,
 including its delay slot and loop backedges. On n32 and n64, a full-register
 equality guard can qualify a forwarded result on that edge. A later call with a
