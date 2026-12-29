@@ -3736,6 +3736,22 @@ void FunctionPrinter::arguments(const Statement &S) {
   // argument is where the reader counts it.
   unsigned Expected = 0;
   forEachRegisterArgument(Registers, Shape, [&](bool Floating, unsigned I) {
+    if (!Floating && Shape.IntegerPairs) {
+      if (I && ((Shape.IntegerPairs >> (I - 1)) & 1))
+        return;
+      if ((Shape.IntegerPairs >> I) & 1) {
+        if (!First)
+          Out->append(", ");
+        First = false;
+        Out->append("(int64_t)((uint64_t)(uint32_t)(");
+        value(Operands[I + Registers.LittleEndian], PrecLowest);
+        Out->append(") << 32 | (uint32_t)(");
+        value(Operands[I + !Registers.LittleEndian], PrecLowest);
+        Out->append("))");
+        Expected = I + 2;
+        return;
+      }
+    }
     const bool Counted = !Floating || Registers.SharesArgumentPositions;
     const uint32_t Cell =
         Floating ? Registers.FloatArguments[I] : Registers.IntegerArguments[I];

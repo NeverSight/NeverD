@@ -11,13 +11,17 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/libc/LibCArityPrototype.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 using namespace neverd;
@@ -259,6 +263,59 @@ fast::statedArguments(const RegisterModel &Registers,
   // Without a place of its own for what it skips, a shape cannot say it.
   if (Shape.StackSkipped != 0 && !Registers.LeavesOutUntakenStackWords)
     return std::nullopt;
+  return Shape;
+}
+
+std::optional<ArgumentShape>
+fast::typedImportArguments(const BinaryImage &Image,
+                           const RegisterModel &Registers,
+                           llvm::StringRef Name) {
+  if (!isMIPSO32(Image.Arch) || !Image.isELF() ||
+      !Registers.ListsStackArguments)
+    return std::nullopt;
+  const auto Prototype = libc::largeFileSeekPrototype(
+      std::string_view(Name.data(), Name.size()), libc::libcVariantOf(Image));
+  if (!Prototype)
+    return std::nullopt;
+  llvm::SmallVector<TypeRef> Types;
+  for (const auto &Param : Prototype->Params)
+    Types.push_back(Param.second);
+  const auto Placement = placeSourceParameters(Image.Arch, Image.abiFormat(),
+                                               Prototype->ReturnType, Types);
+  if (!Placement || Placement->Parameters.size() != Types.size() ||
+      Placement->ResultPointer)
+    return std::nullopt;
+  const auto Layout =
+      getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+  StatedFunction Function;
+  uint8_t Pairs = 0;
+  for (const auto &Pieces : Placement->Parameters) {
+    // Keep every physical word for liveness. Only the text of the call
+    // puts the two halves of an integer back together.
+    if (Pieces.size() == 2) {
+      const auto &A = Pieces.front().Location;
+      const auto &B = Pieces.back().Location;
+      const int First = Layout.registerIndex(A.RegisterOffset);
+      if (A.Kind != SourceABICarrierKind::IntegerRegister || B.Kind != A.Kind ||
+          A.ValueBytes != sizeof(uint32_t) || B.ValueBytes != A.ValueBytes ||
+          First < 0 ||
+          First + 1 >= std::numeric_limits<decltype(Pairs)>::digits ||
+          Layout.registerIndex(B.RegisterOffset) != First + 1)
+        return std::nullopt;
+      Pairs |= uint8_t(1) << First;
+    } else if (Pieces.size() != 1)
+      return std::nullopt;
+    for (const auto &Piece : Pieces) {
+      const auto Argument =
+          argumentAt(Piece.Location, Piece.Location.ValueBytes);
+      if (!Argument || Piece.Indirect)
+        return std::nullopt;
+      Function.Arguments.push_back(*Argument);
+    }
+  }
+  auto Shape = statedArguments(Registers, Function);
+  if (Shape)
+    Shape->IntegerPairs = Pairs;
   return Shape;
 }
 

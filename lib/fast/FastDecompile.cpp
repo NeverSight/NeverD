@@ -4746,10 +4746,12 @@ llvm::Error run(const BinaryImage &Image,
   // floating one takes the catalog does not say either, so a routine with
   // one is passed what the call shows.
   const auto CatalogArguments = [&](llvm::StringRef Name) {
-    if (const std::optional<ArgumentShape> Declared =
-            declaredArguments(Image, Registers, Name)) {
+    auto FromPrototype = declaredArguments(Image, Registers, Name);
+    if (!FromPrototype)
+      FromPrototype = typedImportArguments(Image, Registers, Name);
+    if (FromPrototype) {
       CalleeFacts Known;
-      Known.Arguments = *Declared;
+      Known.Arguments = *FromPrototype;
       Known.Declared = true;
       Known.WritesNoMemory =
           libc::writesNoMemory(std::string_view(Name.data(), Name.size()));

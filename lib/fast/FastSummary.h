@@ -52,6 +52,9 @@ struct ArgumentShape {
   /// one (RegisterModel::SharesArgumentPositions): the floating cell of a
   /// position an integer argument takes. Bit N is the cell at position N.
   uint8_t FloatSkipped = 0;
+  /// The first cells of pairs of integer registers that carry one
+  /// 64-bit argument of a declared import. Both words remain live.
+  uint8_t IntegerPairs = 0;
   /// Where a word on the stack passes a narrower argument, as a Win64 word
   /// of eight bytes does a 32-bit one: two bits a word, the first word's in
   /// bits 0 and 1, the bytes it passes being the address width shifted right

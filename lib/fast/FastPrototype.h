@@ -28,6 +28,12 @@ namespace neverd::fast {
 std::optional<ArgumentShape> statedArguments(const RegisterModel &Registers,
                                              const StatedFunction &Function);
 
+/// Place an imported C prototype whose parameters need more than the
+/// catalog's counts. Retain the grouping of integer register pairs.
+std::optional<ArgumentShape>
+typedImportArguments(const BinaryImage &Image, const RegisterModel &Registers,
+                     llvm::StringRef Name);
+
 /// What the callers of \p Function go by, or nothing where
 /// statedArguments() gives nothing. The facts refer to \p Function.
 std::optional<CalleeFacts> statedFacts(const RegisterModel &Registers,

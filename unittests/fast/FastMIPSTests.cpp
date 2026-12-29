@@ -410,7 +410,7 @@ constexpr Arch ClassicProfiles[] = {Arch::MIPS32,    Arch::MIPS32EL,
                                     Arch::MIPS64,    Arch::MIPS64EL,
                                     Arch::MIPS64N32, Arch::MIPS64N32EL};
 
-std::string classicBody(Arch A, llvm::ArrayRef<uint32_t> Words) {
+BinaryImage classicImage(Arch A, llvm::ArrayRef<uint32_t> Words) {
   std::vector<uint8_t> Code;
   for (uint32_t Word : Words)
     for (unsigned K = 0; K < 4; ++K)
@@ -428,8 +428,48 @@ std::string classicBody(Arch A, llvm::ArrayRef<uint32_t> Words) {
   fasttest::mapBytes(Image, ".text", Image.Entry,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      Code.data(), Code.data() + Code.size());
+  return Image;
+}
+
+std::string classicBody(Arch A, llvm::ArrayRef<uint32_t> Words) {
+  auto Image = classicImage(A, Words);
   const auto Text = fasttest::decompile(Image, {{Image.Entry, "checked"}});
   return functionText(Text, "checked");
+}
+
+TEST(FastMIPS, PlacesTheOffsetAndOriginOfLargeFileSeek) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](const char *Name) {
+      auto Image = classicImage(
+          A, {0x27bdffe0, 0xafbf001c, // frame and saved link
+              0x3c190040, 0x8f392010, // load t9 from the import slot
+              0x24040005, 0x24050008, // descriptor and padding
+              0x24060007, 0x24070009, // two words of the offset
+              0x24080002, 0xafa80010, // origin at sp+16
+              0x0320f809, 0,          // jalr t9; nop
+              0x00431026, 0x8fbf001c, // xor v0,v0,v1; restore link
+              0x03e00008, 0x27bd0020});
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x402000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, Name, 0x402010);
+      return fasttest::decompile(Image, {{Image.Entry, "seeks"}});
+    };
+    const std::string Seek = Read("lseek64");
+    EXPECT_NE(Seek.find("lseek64(5, "), std::string::npos) << Seek;
+    EXPECT_NE(Seek.find(archLittleEndian(A)
+                            ? "(uint64_t)(uint32_t)(9) << 32 | (uint32_t)(7)"
+                            : "(uint64_t)(uint32_t)(7) << 32 | (uint32_t)(9)"),
+              std::string::npos)
+        << Seek;
+    EXPECT_NE(Seek.find(", 2);"), std::string::npos) << Seek;
+    EXPECT_EQ(Seek.find(", 8,"), std::string::npos) << Seek;
+    const std::string Other = Read("other");
+    EXPECT_NE(Other.find("other(5, 8, 7, 9"), std::string::npos) << Other;
+  }
 }
 
 TEST(FastMIPS, ShowsTheTrapBeforeTheEffectOnTheContinuingPath) {
