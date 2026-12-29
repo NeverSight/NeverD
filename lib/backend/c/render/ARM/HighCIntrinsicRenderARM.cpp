@@ -29,6 +29,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -1443,6 +1444,10 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
     return std::string("__builtin_bit_cast(") + RawTy + ", " + Fn + "(" +
            BitCastArg(Ops[0]) + ", " + BitCastArg(Ops[1]) + "))";
   }
+  case I::A64_WindowsLseProbe:
+    if (!aarch64WindowsLseShapeIsValid(Ops.size(), ResultBytes, 0))
+      throw std::invalid_argument(kMalformedAArch64WindowsLse);
+    return std::string(intrinsicCName(Id)) + "()";
   case I::A64_LinuxAlternativeApplied: {
     if (Ops.size() == 2 && ResultBytes == 4 && OperandBytes.size() == 2 &&
         OperandBytes[0] == 8)

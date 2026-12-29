@@ -17,6 +17,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -69,6 +70,10 @@ bool verifyMedFunc(const MedFunc &Func, const char *PassName) {
         else if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 0 &&
                  Op.Inputs[0].isConst()) {
           const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+          if (Id == Intrinsic::A64_WindowsLseProbe &&
+              !aarch64WindowsLseShapeIsValid(Op.NumInputs - 1, Op.Output.Size,
+                                             Op.IntrinsicOutputs.size()))
+            Err(kMalformedAArch64WindowsLse, Blk.Id, Op.Addr);
           if (!aarch64ExceptionReturnShapeIsValid(
                   Id, Op.NumInputs, Op.Output.Size, Op.IntrinsicOutputs.size()))
             Err(kAArch64ExceptionReturnMalformed, Blk.Id, Op.Addr);

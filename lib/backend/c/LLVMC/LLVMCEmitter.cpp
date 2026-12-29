@@ -111,6 +111,7 @@
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
@@ -1110,14 +1111,19 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     });
   };
   const auto NoteSupport = [&](const llvm::Function &Fn) {
-    // A call that passes AArch64 result storage in X8 through the support
-    // routine (AArch64ResultStorageC.h).
+    // A call through the result-storage carrier or the verified Windows
+    // feature probe. A symbol with just the same name proves neither.
     if (Opts.TheArch == Arch::AArch64 &&
         llvm::any_of(llvm::instructions(Fn), [](const llvm::Instruction &I) {
           const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
-          return Call && callsThroughAArch64ResultRoutine(*Call);
+          if (!Call)
+            return false;
+          const auto *Callee = Call->getCalledFunction();
+          return callsThroughAArch64ResultRoutine(*Call) ||
+                 (Callee &&
+                  Callee->hasFnAttribute(kAArch64WindowsLseAttribute));
         }))
-      noteAArch64ResultSupport(Opts);
+      noteAArch64ABISupport(Opts);
     for (const llvm::Function *Routine : GoSupportRoutines)
       if (Calls(*Routine, Fn)) {
         noteGoExceptionSupport(Opts);

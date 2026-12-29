@@ -26,12 +26,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "../SEHLocalUnwindProtocolDetail.h"
+#include "WindowsProcedure.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/ExceptionFunction.h"
-#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/MathExtras.h"
@@ -115,22 +115,13 @@ std::optional<CodedFrame> codedFrame(const ExceptionFunction &EH) {
   return Frame;
 }
 
-constexpr size_t InsnBytes = 4;
+using windows_arm64::adrpPage;
+using windows_arm64::codeWords;
+using windows_arm64::InsnBytes;
+using windows_arm64::procedure;
 
 /// What `__security_push_cookie` allocates.
 constexpr uint64_t kCookieSlotBytes = 16;
-
-/// The page an `adrp` at \p At names and the register it writes, or nullopt.
-std::optional<std::pair<va_t, uint32_t>> adrpPage(uint32_t Word, va_t At) {
-  if ((Word & 0x9f000000u) != 0x90000000u)
-    return std::nullopt;
-  int64_t Page = static_cast<int64_t>((((Word >> 5) & 0x7ffff) << 2) |
-                                      ((Word >> 29) & 0x3))
-                 << 12;
-  if (Page & (int64_t(1) << 32))
-    Page |= ~((int64_t(1) << 33) - 1);
-  return std::pair{(At & ~va_t(0xfff)) + static_cast<va_t>(Page), Word & 0x1f};
-}
 
 /// The address `adrp xN, page; ldr xT, [xN, #imm]` loads from, with the
 /// `adrp` at \p At, or nullopt.
@@ -141,33 +132,6 @@ std::optional<va_t> pageLoad(uint32_t Adrp, uint32_t Ldr, va_t At,
       ((Ldr >> 5) & 0x1f) != Page->second || (Ldr & 0x1f) != Loaded)
     return std::nullopt;
   return Page->first + ((Ldr >> 10) & 0xfff) * 8;
-}
-
-/// The words at \p Address, when they are code.
-std::optional<std::vector<uint32_t>> codeWords(const BinaryImage &Image,
-                                               va_t Address, size_t Count) {
-  if (Address % InsnBytes || !Image.isCodeRange(Address, Count * InsnBytes))
-    return std::nullopt;
-  const uint8_t *Bytes = Image.readVA(Address, Count * InsnBytes);
-  if (!Bytes)
-    return std::nullopt;
-  std::vector<uint32_t> Words(Count);
-  for (size_t I = 0; I < Count; ++I)
-    Words[I] = readLE<uint32_t>(Bytes + I * InsnBytes);
-  return Words;
-}
-
-/// Only accept complete, immutable procedure bodies. A branch inside the
-/// check routine is part of its contract, including the out-of-line failure.
-std::optional<std::vector<uint32_t>> procedure(const BinaryImage &Image,
-                                               va_t At, size_t Count) {
-  const auto *EH = Image.ExceptionMetadata.findFunctionEntry(At);
-  if (!EH || EH->CodeRange.Begin != At ||
-      EH->CodeRange.size() != Count * InsnBytes ||
-      EH->Kind != RuntimeFunctionKind::Primary || !EH->FragmentRanges.empty() ||
-      !Image.hasExecutableCodeOwnerRange(At, Count * InsnBytes))
-    return std::nullopt;
-  return codeWords(Image, At, Count);
 }
 
 std::optional<va_t> directBL(uint32_t Word, va_t At) {

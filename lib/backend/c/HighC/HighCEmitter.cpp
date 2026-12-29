@@ -18,6 +18,7 @@
 #include "../../../loader/Swift/SwiftErrorRuntime.h"
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../../AArch64LinuxAddress.h"
+#include "../CExceptionSupport.h"
 #include "../CFloatConstant.h"
 #include "../LibraryPrototype.h"
 #include "../LinkedObjects.h"
@@ -2021,6 +2022,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   unsigned PossibleRotateWidths = 0;
   bool NeedsAArch64RawCall = false;
   bool NeedsSMEHeader = false;
+  bool NeedsWindowsLseProbe = false;
   bool NeedsAArch64ResultStorageCall = false;
   // Executable C states AArch64 result storage in X8 as native code passes
   // it (AArch64ResultStorageC.h): a call that hands it over, or a function
@@ -2063,6 +2065,13 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
           !Expr->SourceCalleeType && Expr->IntrinsicId == Intrinsic::None)
         collectWindowsArguments(*Expr, Wrappers);
       NeedsSMEHeader |= Expr->IntrinsicId == Intrinsic::A64_SmeCntsb;
+      if (Expr->IntrinsicId == Intrinsic::A64_WindowsLseProbe) {
+        if (Opts.TheArch != Arch::AArch64 ||
+            Opts.Format != BinaryFormat::COFF ||
+            !Expr->IntrinsicOutputs.empty())
+          throw std::invalid_argument("invalid Windows ARM64 LSE query");
+        NeedsWindowsLseProbe = true;
+      }
       NeedsAArch64ResultStorage |=
           ResultStorage && Expr->IndirectResultArgument;
       if (HasMicroModes && !Expr->IsIndirectCall && Expr->CallAddr) {
@@ -2158,6 +2167,11 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     OS << kResultCallCompilerContract;
   if (NeedsAArch64ResultStorage)
     OS << kAArch64ResultStorageCHeader;
+  if (NeedsWindowsLseProbe) {
+    noteAArch64ABISupport(Opts);
+    OS << "extern unsigned int "
+       << intrinsicCName(Intrinsic::A64_WindowsLseProbe) << "(void);\n\n";
+  }
   if (!Opts.EmitIncludes) {
     WriteInt128Spelling();
     if (NeedsBlockObject)

@@ -133,6 +133,7 @@ add_neverd_component_library(NeverDIRLow
   SEHLocalUnwindProtocol.cpp
   X86/SEHLocalUnwindX64.cpp
   AArch64/SEHLocalUnwindAArch64.cpp
+  AArch64/WindowsLse.cpp
   ARM/SEHLocalUnwindARM.cpp
   X86/CFGBuilderX86GetPc.cpp
   SPARC/CFGBuilderSPARCGetPc.cpp

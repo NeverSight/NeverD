@@ -202,18 +202,16 @@ inline void noteMsvcCExceptionSupport(const CEmitterOptions &Opts) {
       Opts.SupportFiles->insert(File);
 }
 
-/// The support library's files that C translated for AArch64 links with
-/// where a call hands its callee result storage in X8, or a function takes
-/// it there (neverd_aarch64_call_with_result, resources/c-support/
-/// neverd_abi.h).
-inline std::set<std::string> aarch64ResultSupportFiles() {
+/// Support for AArch64 result storage in X8 and the Windows interlocked
+/// dispatcher's exception-protected feature query (neverd_abi.h).
+inline std::set<std::string> aarch64ABISupportFiles() {
   return {"neverd_abi.h", "neverd_abi_aarch64.S"};
 }
 
-/// Records in \p Opts that the unit calls neverd_aarch64_call_with_result.
-inline void noteAArch64ResultSupport(const CEmitterOptions &Opts) {
+/// Records in \p Opts that the unit calls an AArch64 ABI support routine.
+inline void noteAArch64ABISupport(const CEmitterOptions &Opts) {
   if (Opts.SupportFiles)
-    for (const std::string &File : aarch64ResultSupportFiles())
+    for (const std::string &File : aarch64ABISupportFiles())
       Opts.SupportFiles->insert(File);
 }
 

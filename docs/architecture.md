@@ -11760,6 +11760,18 @@ entry (`reconstructDarwinAArch64Entry`) takes the storage as that signature
 says, and a call whose callee's declaration returns the record keeps C's own
 return.
 
+Windows ARM64 interlocked helpers can branch to a shared feature dispatcher
+with an internal retry address in X15. For a source view, LowToMed asks
+`projectWindowsArm64Lse` to check the caller's load, both tests, the
+dispatcher and the exception handler against executable bytes and their
+unwind records. The retry goes to the page load after any argument setup.
+The two stores of the feature state and the load on each visit remain
+relaxed memory operations. Only the feature query is a support call
+(`neverd_aarch64_windows_lse` in `neverd_abi_aarch64.S`). Its Windows language handler
+continues at the next instruction on an illegal CurrentEL read and leaves
+any other fault to the next handler. A changed dispatch path retains its
+original control flow. The physical LowIR always retains the original branch.
+
 DWARF subprogram extents are collected, sorted and swept once before publication
 instead of comparing every pair during ingestion. Duplicate entries, overlaps
 and malformed ranges remain untrusted. Large inputs with at least eight compile

@@ -47,6 +47,7 @@
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86SgxLeaves.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
+#include "neverd/ir/low/AArch64WindowsLse.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -2395,8 +2396,11 @@ MedFunc LowToMedConverter::convertFunction(
                              : nullptr);
   }
   if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
-      SourceReturnProjectionEnabled && !BoundEntry)
+      SourceReturnProjectionEnabled && !BoundEntry) {
     Physical = seh_local_unwind::projectArm64StackCookie(*Image, SourceLow);
+    if (!Physical)
+      Physical = projectWindowsArm64Lse(*Image, SourceLow);
+  }
   const LowFunc &Low = Physical ? *Physical : SourceLow;
   // The unwind protocol counts the original BL and its implicit allocation.
   // Reusing the expanded SP arithmetic would count the cookie slot twice.

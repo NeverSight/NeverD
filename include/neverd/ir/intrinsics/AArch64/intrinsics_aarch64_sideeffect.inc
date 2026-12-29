@@ -38,6 +38,7 @@ SIDEEFFECT(Intrinsic::Dc);
 SIDEEFFECT(Intrinsic::A64_SveRegisterTransfer);
 SIDEEFFECT(Intrinsic::A64_SmeStateTransfer);
 SIDEEFFECT(Intrinsic::A64_LsuiAtomic);
+SIDEEFFECT(Intrinsic::A64_WindowsLseProbe);
 SIDEEFFECT(Intrinsic::A64_SveVectorCount);
 SIDEEFFECT(Intrinsic::A64_ShadowCallStackPush);
 SIDEEFFECT(Intrinsic::A64_ShadowCallStackPop);

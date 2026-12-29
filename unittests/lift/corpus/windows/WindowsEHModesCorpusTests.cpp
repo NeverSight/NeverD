@@ -2109,6 +2109,70 @@ TEST(WindowsEHModesCorpus, Arm64SplitFinallyCoversTheReturningArm) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Arm64InterlockedRetriesOnlyTheProvedFeatureRead) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/aarch64/native/gs/o0/"
+                     "abi-probe/seh_probe-clang-cl-aarch64-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Bytes = (*File)->getBuffer();
+  auto Offset = [](unsigned RVA) { return 0x400 + RVA - 0x1000; };
+  ASSERT_EQ(Bytes.substr(Offset(0x1734), 4), StringRef("\x10\x52\x40\xb9", 4));
+  ASSERT_EQ(Bytes.substr(Offset(0x1ce0), 4), StringRef("\x50\x42\x38\xd5", 4));
+  ASSERT_EQ(Bytes.substr(Offset(0x3174), 4), StringRef("\x50\x84\x00\xf9", 4));
+
+  // Change the loaded slot, retry address, saved feature, branch register,
+  // exception code or PC update. None can be inferred from the others.
+  for (unsigned RVA :
+       {0u, 0x1735u, 0x1760u, 0x1d01u, 0x1d04u, 0x3144u, 0x3174u}) {
+    SCOPED_TRACE(RVA);
+    auto Patched = Bytes.str();
+    if (RVA)
+      Patched[Offset(RVA)] ^= RVA == 0x1735 || RVA == 0x1d01 ? 4
+                              : RVA == 0x3174                ? 1
+                                                             : 0x20;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-lse", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source = decompileToSource(Path.str().str(), 120,
+                                      {"--func=0x140001730"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const auto Body = StringRef(*Source).rsplit(" sub_140001730(").second;
+      ASSERT_FALSE(Body.empty());
+      EXPECT_EQ(Body.contains("neverd_aarch64_windows_lse("), !RVA)
+          << Body.str();
+      EXPECT_EQ(Body.contains("sub_140001CD0("), RVA != 0);
+      if (RVA)
+        continue;
+      EXPECT_TRUE(StringRef(*Source).contains("neverd_abi_aarch64.S"));
+      EXPECT_EQ(Body.count(LLVM ? "__atomic_store("
+                                : "neverd_mem_store_relaxed_i32("),
+                2u);
+      EXPECT_GE(
+          Body.count(LLVM ? "__atomic_load(" : "neverd_mem_load_relaxed_i32("),
+          1u);
+      EXPECT_TRUE(Body.contains("__atomic_exchange_n("));
+      EXPECT_TRUE(Body.contains("__builtin_arm_strex("));
+      EXPECT_FALSE(Body.contains("no recovered"));
+      // This helper computes the byte address and bit mask before its ADRP.
+      auto Bits = decompileToSource(Path.str().str(), 120,
+                                    {"--func=0x1400016D0"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Bits)) << toString(Bits.takeError());
+      const auto Other = StringRef(*Bits).rsplit(" sub_1400016D0(").second;
+      EXPECT_TRUE(Other.contains("neverd_aarch64_windows_lse(")) << Other.str();
+      EXPECT_FALSE(Other.contains("sub_140001CD0("));
+      EXPECT_FALSE(Other.contains("no recovered"));
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, Arm64StackCookieRequiresTheWholePair) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o0/"

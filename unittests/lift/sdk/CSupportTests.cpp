@@ -71,7 +71,7 @@ TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
   for (const std::string &Name : neverd::goExceptionSupportFiles())
     expectServed(Name);
   // AArch64's result storage in X8.
-  for (const std::string &Name : neverd::aarch64ResultSupportFiles())
+  for (const std::string &Name : neverd::aarch64ABISupportFiles())
     expectServed(Name);
 }
 

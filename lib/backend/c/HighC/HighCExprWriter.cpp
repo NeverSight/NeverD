@@ -2844,7 +2844,7 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
     Refuse("a call that passes it yields a record");
   const std::string Return =
       E.Type && E.Type->Kind != NdTypeKind::Void ? typeToC(E.Type) : "void";
-  noteAArch64ResultSupport(Opts);
+  noteAArch64ABISupport(Opts);
   return aarch64ResultCallC(Return, Callee,
                             "(uintptr_t)(" + exprStr(*E.Operands.back()) + ")",
                             Types, Arguments);
