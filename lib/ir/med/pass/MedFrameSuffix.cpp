@@ -487,8 +487,9 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
       !supportedABI(Func, Image))
     return std::nullopt;
 
-  const auto [Begin, End] = Func.ObjectRegions->Regions.front();
-  if (End > 0 || Begin >= End)
+  // A separate array would no longer inherit the original stack residue.
+  const auto &[Begin, End, KeepsLowBits] = Func.ObjectRegions->Regions.front();
+  if (KeepsLowBits || End > 0 || Begin >= End)
     return std::nullopt;
   size_t Work = limits::ir::kSourceFrameBorrowWork;
   const auto &TRI = getTargetRegInfo(Image.Arch);

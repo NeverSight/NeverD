@@ -3934,8 +3934,9 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         OverlappingFrameAccessOffsets.insert(FrameAccesses[I].first);
     First = End;
   }
-  // The pointer itself does not prove an object. Only a disjoint,
-  // independently accessed scalar can carry every borrowed byte.
+  // An independent access gives the width of a member. Whether that
+  // member can stand alone is a separate question: a wider transfer
+  // needs the backing record, not a wider scalar or an anonymous frame.
   const bool CanCompact = PlainFrame && OverlappingFrameAccessOffsets.empty();
   for (const auto &[Offset, Bytes] : BorrowedBytes) {
     const auto It = std::lower_bound(FrameAccesses.begin(), FrameAccesses.end(),
@@ -3943,13 +3944,13 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     const uint64_t Size = It != FrameAccesses.end() && It->first == Offset
                               ? It->second - Offset
                               : 0;
-    if (frameDisplacement(Offset) >= 0 ||
-        OverlappingFrameAccessOffsets.count(Offset) ||
-        !frameScalarHoldsBytes(frameDisplacement(Offset), Size, Bytes)) {
+    const bool Scalar =
+        !OverlappingFrameAccessOffsets.count(Offset) &&
+        frameScalarHoldsBytes(frameDisplacement(Offset), Size, Size);
+    if (Scalar)
+      FrameScalarWidths[Offset] = static_cast<uint16_t>(Size);
+    if (!Scalar || Bytes > Size)
       Analysis.RawFrameAllocas.insert(SyntheticFrame);
-      break;
-    }
-    FrameScalarWidths[Offset] = static_cast<uint16_t>(Size);
   }
   // An unoptimized caller can reload a separate spill across a transfer
   // even after LLVM folds the transfer into a narrow store. Either scalar
@@ -3995,6 +3996,12 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       llvm::isa<llvm::ArrayType>(SyntheticFrame->getAllocatedType())) {
     FrameRecord = true;
     FrameRecordName = getName(SyntheticFrame);
+    // Partial discoveries during a failed split of an opaque or
+    // overlapping frame do not establish types for its members.
+    if (!CanCompact)
+      FrameScalarWidths.clear();
+    else if (!FrameRecordBounds)
+      placeFrameTransfers(BorrowedBytes);
     HandedObjects.clear();
     if (HasFrameEdits)
       placeAnalystVariables();
