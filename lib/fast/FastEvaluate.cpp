@@ -4128,12 +4128,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   const CalleeFacts *Own = Known ? Known->stated(F.Entry) : nullptr;
   OwnStated = Own ? Own->Stated : nullptr;
   Body = &B;
-  Refusal.clear();
-  // Instructions are numbered from the start of each function.
-  TestsAsked = UINT32_MAX;
-  assumeAll(/*Take=*/true);
   AllowSymbolicStack = Listing;
-  TookOff.clear();
   // A function that reads or sets the floating environment sees what its
   // floating operations did to it, in their order.
   FloatingTouched = 0;
@@ -4170,13 +4165,22 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
         ConstantCell = Known.Cell;
         ConstantBits = Known.Bits;
       }
-  // Changing an assumption never changes the operations or graph.
-  InLoop.clear();
-  LoopStamp = 0;
-  ResetsStack.clear();
   markAllUnseen();
   if (OwnRegisters)
     OwnRegisters->holdVectors(vectorsHeldBy(Registers, F, G));
+  return reevaluate(Why);
+}
+
+bool BlockEvaluator::reevaluate(std::string &Why) {
+  FunctionBody &B = *Body;
+  Refusal.clear();
+  // Instructions are numbered from the start of each function.
+  TestsAsked = UINT32_MAX;
+  assumeAll(/*Take=*/true);
+  TookOff.clear();
+  InLoop.clear();
+  LoopStamp = 0;
+  ResetsStack.clear();
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was
@@ -4220,7 +4224,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
         Why = Refusal;
         return false;
       }
-      if (!Found && Listing && listUnknownEffects())
+      if (!Found && AllowSymbolicStack && listUnknownEffects())
         return true;
     }
     if (!Found || Rounds++ == fast::limits::kMaxStackEffectRounds) {

@@ -677,6 +677,11 @@ public:
                 const CallFacts *Facts, FunctionBody &Body, std::string &Why,
                 bool Listing = false);
 
+  /// Evaluate again after changing the assumed cells or slots. The
+  /// instructions, graph, facts, body and listing mode must be the same
+  /// as at the last call to evaluate().
+  bool reevaluate(std::string &Why);
+
   /// Takes every call to write all the cells the convention lets it,
   /// whatever \p Facts says of the callee.
   void setCallsWriteAll(bool All) { CallsWriteAll = All; }

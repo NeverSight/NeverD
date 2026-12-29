@@ -1392,8 +1392,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     Evaluator.setAssumptions(&Given);
     return true;
   };
-  unsigned TableRounds = 0;
-  while (Function.Refusal.empty()) {
+  const auto BuildGraph = [&]() {
     Graph.build(Function, CaseTargets);
     // A register stack's registers named in the order control reaches
     // them, as they are read; and what it holds where the function leaves,
@@ -1403,14 +1402,14 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         Function.FloatingFailure = *FloatingFailure;
         if (!listUnplacedX87(Function, Image, Registers, Facts)) {
           Function.Refusal = *FloatingFailure;
-          break;
+          return false;
         }
       } else if (!Registers.RebaseStack(Function, Graph, &Facts,
                                         Registers.hasStackInputSlot(),
                                         Use == Purpose::Listing, ReturnsOnStack,
                                         Function.Refusal)) {
         FailedFloating = true;
-        break;
+        return false;
       }
       setStackResult();
       if (ReturnsOnStack && !Registers.StackResultsReturned) {
@@ -1418,20 +1417,33 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
                            Registers.Unfollowed +
                            ", which the text does "
                            "not write";
-        break;
+        return false;
       }
     }
     if (Registers.KeepsConvention) {
       const std::string *Name = Names.functionAt(Function.Entry);
       if (!Registers.KeepsConvention(Function, Name ? *Name : "", Image,
                                      Function.Refusal))
-        break;
+        return false;
     }
     if (Registers.SettleGraph &&
         !Registers.SettleGraph(Function, Graph, Image, Function.Refusal))
+      return false;
+    return true;
+  };
+  unsigned TableRounds = 0;
+  bool SameGraph = false;
+  while (Function.Refusal.empty()) {
+    // A new walk changes the code or edges. A different assumption
+    // changes only the values and leaves the operation marks intact.
+    const bool Repeat = std::exchange(SameGraph, false);
+    if (!Repeat && !BuildGraph())
       break;
-    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
-                            Use == Purpose::Listing)) {
+    const bool Read =
+        Repeat ? Evaluator.reevaluate(Function.Refusal)
+               : Evaluator.evaluate(Function, Graph, &Facts, Body,
+                                    Function.Refusal, Use == Purpose::Listing);
+    if (!Read) {
       FailedReturn = Evaluator.returnStackFailure();
       Function.UnprovedStackAt = Evaluator.unprovedStackAt();
       // None of the assumptions about the transfer target held.
@@ -1440,6 +1452,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         if (!Settled && (ForCalls & Evaluator.droppedCells())) {
           Given = Assumptions();
           Evaluator.setAssumptions(nullptr);
+          SameGraph = true;
           continue;
         }
         Function.Refusal = Unassumed;
@@ -1464,6 +1477,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
             return false;
           NotHeld.Slots.push_back(Given.Slots[*Bad].Offset);
           Given.Slots.erase(Given.Slots.begin() + *Bad);
+          SameGraph = true;
           continue;
         }
       }
@@ -1518,8 +1532,10 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       CaseTargets.clear();
       continue;
     }
-    if (RecheckCall)
+    if (RecheckCall) {
+      SameGraph = true;
       continue;
+    }
     resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Function,
                          Jumps, &Facts, !LeavesTablesOpen);
     NewCases.clear();
