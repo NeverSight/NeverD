@@ -388,6 +388,8 @@ jobs:
           files = {
               "units.txt": "ci-diagnostics/units.txt",
               "update.txt": "ci-diagnostics/update.txt",
+              "signature-download.txt": "ci-diagnostics/signature-download.txt",
+              "native-ui.txt": "NativeUi-qtest.txt",
               "controller.txt": "ci-diagnostics/controller.txt",
               "controller.xml": "ci-diagnostics/controller.xml",
               "harness-appearance.txt": "HarnessAppearance-qtest.txt",

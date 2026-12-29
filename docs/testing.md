@@ -7767,9 +7767,10 @@ missing, truncated or modified source artifacts.
 <!-- i18n-section: desktop-gui-workflow -->
 ## Desktop GUI checks on Windows, Linux and macOS
 
-If `NeverDGuiUpdate` fails without console output, check `update.txt`
-in the Windows or macOS desktop diagnostics artifact for the QtTest
-case name, compared values and source line.
+If a QtTest suite fails without console output, see the Windows or macOS
+desktop diagnostics artifact. For `NeverDGuiUpdate`,
+`NeverDGuiSignatureDownload` and `NeverDGuiNativeUi` the per-case reports
+are `update.txt`, `signature-download.txt` and `native-ui.txt`, respectively.
 
 With GUI tests and `NEVERD_WORKER_REAL_ENGINE_TESTS` enabled, build
 `neverd-gui-bytecode-tests` and run `ctest -R '^NeverDGuiBytecode$'`.

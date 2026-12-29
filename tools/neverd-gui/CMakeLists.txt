@@ -277,6 +277,7 @@ if(BUILD_TESTING)
   set(_neverd_controller_test_log_args)
   set(_neverd_units_test_log_args)
   set(_neverd_update_test_log_args)
+  set(_neverd_signature_test_log_args)
   if(NEVERD_GUI_CI_DIAGNOSTICS)
     if(NOT "$ENV{CI}" STREQUAL "true" OR
        NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
@@ -295,6 +296,9 @@ if(BUILD_TESTING)
     # A Windows QtTest failure can reach CTest with an empty console log.
     set(_neverd_update_test_log_args
       -o "${_neverd_gui_ci_log_dir}/update.txt,txt"
+      -o "-,txt")
+    set(_neverd_signature_test_log_args
+      -o "${_neverd_gui_ci_log_dir}/signature-download.txt,txt"
       -o "-,txt")
   endif()
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
@@ -412,7 +416,7 @@ if(BUILD_TESTING)
   set_target_properties(neverd-gui-signature-download-tests PROPERTIES
     WIN32_EXECUTABLE FALSE)
   add_test(NAME NeverDGuiSignatureDownload
-    COMMAND neverd-gui-signature-download-tests)
+    COMMAND neverd-gui-signature-download-tests ${_neverd_signature_test_log_args})
   set_tests_properties(NeverDGuiSignatureDownload PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30 LABELS "GUI;Signatures")
 
