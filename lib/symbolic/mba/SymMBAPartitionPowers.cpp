@@ -2134,6 +2134,20 @@ SymRef refineRemainder(SymContext &Ctx, SymRef Term, const MBAOptions &Opts,
   return readingScore(Ctx, Out) < readingScore(Ctx, Term) ? Out : Term;
 }
 
+bool shorterParity(const SymContext &Ctx, SymRef E, SymRef Out,
+                   WorkBudget &Budget) {
+  auto Pay = [&](size_t N) {
+    return Budget.canConsume(N) && Budget.consume(N);
+  };
+  const auto First = Ctx.numCachedReadabilityNodes();
+  if (!Pay(2 + Ctx.numNodes() - First))
+    return false;
+  for (size_t I = First; I < Ctx.numNodes(); ++I)
+    if (!Pay(Ctx.numOperands(SymRef(I))))
+      return false;
+  return readingScore(Ctx, Out) < readingScore(Ctx, E);
+}
+
 // On an odd number of literals their product T forces their parity P.
 // Thus P & ~T = P ^ T. For a second such pair R,U under a literal G,
 // P ^ (G & R) is P & ~G if R=P, and P | G if R=~P. Prove the relation
@@ -2299,13 +2313,7 @@ SymRef foldParityWord(SymContext &Ctx, SymRef E, WorkBudget &Budget,
   auto Out = Visit(Visit, E, Bytes - Temp, RootOnly ? 1 : MaxDegree, Done);
   if (Out == E)
     return E;
-  const auto First = Ctx.numCachedReadabilityNodes();
-  if (!Pay(2 + Ctx.numNodes() - First))
-    return E;
-  for (size_t I = First; I < Ctx.numNodes(); ++I)
-    if (!Pay(Ctx.numOperands(SymRef(I))))
-      return E;
-  if (readingScore(Ctx, Out) >= readingScore(Ctx, E))
+  if (!shorterParity(Ctx, E, Out, Budget))
     return E;
   Complete = Done;
   return Out;
@@ -2343,11 +2351,202 @@ bool mayContainAliases(const SymContext &Ctx, const PartitionPowers &Row) {
   return Foreign >= 2;
 }
 
+// Factor a three-way carry or a two-way mux into a parity and
+// a gated parity. Keep the remaining XOR terms independent.
+struct ParityCover {
+  SymRef Node, Select, A, B;
+
+  bool match(const SymContext &Ctx, SymRef X, WorkBudget &Budget) {
+    auto Pay = [&](size_t N) {
+      return Budget.canConsume(N) && Budget.consume(N);
+    };
+    if (Ctx.op(X) != SymOp::Xor || Ctx.numOperands(X) > MaxDegree ||
+        !Pay(1 + Ctx.numOperands(X)))
+      return false;
+    auto Literal = [&](SymRef V) {
+      return Ctx.isVar(Ctx.op(V) == SymOp::Not ? Ctx.operand(V, 0) : V);
+    };
+    auto Pair = [&](SymRef T) {
+      return Ctx.numOperands(T) == 2 && Pay(2) &&
+             llvm::all_of(Ctx.operands(T), Literal);
+    };
+    for (auto V : Ctx.operands(X)) {
+      if (Ctx.op(V) == SymOp::Or && Ctx.numOperands(V) <= 3 &&
+          Ctx.op(Ctx.operand(V, 0)) == SymOp::And && Pay(Ctx.numOperands(V)) &&
+          llvm::all_of(Ctx.operands(V), [&](SymRef T) {
+            return Ctx.op(T) == SymOp::And && Pair(T);
+          })) {
+        if (Node)
+          return false;
+        Node = V;
+      } else if (!Literal(V) &&
+                 !((Ctx.op(V) == SymOp::And || Ctx.op(V) == SymOp::Or) &&
+                   Pair(V)))
+        return false;
+    }
+    if (!Node)
+      return false;
+    auto Terms = Ctx.operands(Node);
+    if (Terms.size() == 2) {
+      // (S & A) | (~S & B) = B ^ (S & (A ^ B)).
+      for (auto T : Terms)
+        for (unsigned I = 0; I < 2; ++I) {
+          auto S = Ctx.operand(T, I);
+          if (!Ctx.isVar(S))
+            continue;
+          const auto U = T == Terms.front() ? Terms.back() : Terms.front();
+          for (unsigned J = 0; J < 2; ++J)
+            if (isDirectComplement(Ctx, S, Ctx.operand(U, J))) {
+              Select = S;
+              A = Ctx.operand(T, 1 - I);
+              B = Ctx.operand(U, 1 - J);
+              return true;
+            }
+        }
+      return false;
+    }
+    if (Terms.size() != 3)
+      return false;
+    // AB | AC | BC = AB ^ (C & (A ^ B)).
+    // Pick two literals with equal polarity, then A ^ B needs no NOTs.
+    for (unsigned I = 0; I != 3; ++I) {
+      MaskPair P;
+      const auto Side = Terms[I];
+      if (P.find(Ctx, Terms[(I + 1) % 3], Terms[(I + 2) % 3]) &&
+          P.First != P.Second && Ctx.op(P.First) == Ctx.op(P.Second) &&
+          llvm::is_contained(Ctx.operands(Side), P.First) &&
+          llvm::is_contained(Ctx.operands(Side), P.Second)) {
+        Select = P.Source;
+        A = P.First;
+        B = P.Second;
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
+// Two five-input words can each need four terminal recipes.
+bool preferCovers(const SymContext &Ctx, const PartitionPowers &Row,
+                  const WorkBudget &Budget) {
+  auto Candidate = [&](SymRef X) {
+    return Ctx.op(X) == SymOp::Xor && Ctx.numOperands(X) <= MaxDegree &&
+           llvm::any_of(Ctx.operands(X), [&](SymRef T) {
+             return Ctx.op(T) == SymOp::Or && Ctx.numOperands(T) <= 3 &&
+                    Ctx.op(Ctx.operand(T, 0)) == SymOp::And;
+           });
+  };
+  const auto S = Row.Inputs.Source;
+  if (!Row.Mask || Row.OtherInput || Row.Verified.active() ||
+      Budget.unlimited() || !Budget.canConsume(2 * bitwiseSynthesisWork(3)) ||
+      !Candidate(S) || !Candidate(Row.Mask))
+    return false;
+  const auto Cost =
+      llvm::SaturatingAdd(readingCost(Ctx, S), readingCost(Ctx, Row.Mask));
+  const size_t Leaves = 2 * 4 * bitwiseSynthesisWork(3);
+  return !Budget.canConsume(Leaves) || Cost > (Budget.available() - Leaves) / 6;
+}
+
+SymRef foldCover(SymContext &Ctx, SymRef V, size_t Bytes, WorkBudget &Budget) {
+  const size_t N = Ctx.numOperands(V);
+  const size_t Limbs = llvm::APInt::getNumWords(Ctx.width(V));
+  const size_t Blocks =
+      llvm::divideCeil(Limbs, limits::kSynthesisMaskBlockLimbs);
+  llvm::SmallVector<SymRef, MaxDegree + 1> Terms;
+  // Even the smallest cover has two pair products. Leave room for its
+  // joins and their scores before reading the rest of the word.
+  const size_t Read = N + 1 + 2 * 3;
+  constexpr size_t Live =
+      sizeof(Terms) + sizeof(ParityCover) + sizeof(MaskPair);
+  if (Bytes < Live + 4 * Limbs * sizeof(uint64_t) ||
+      !Budget.canConsume(Read + 2 * Blocks + N + 2 + 2 * 3))
+    return V;
+  ParityCover P;
+  if (!P.match(Ctx, V, Budget))
+    return V;
+  auto Neg = [&](SymRef T) { return Ctx.op(T) == SymOp::Not; };
+  auto Base = [&](SymRef T) { return Neg(T) ? Ctx.operand(T, 0) : T; };
+  const auto A = Base(P.A), B = Base(P.B), S = Base(P.Select);
+  if (A == B || S == A || S == B)
+    return V;
+  const bool Carry = Ctx.numOperands(P.Node) == 3;
+  // SymContext interns each distinct variable pair without building
+  // width-sized masks. Charge both compound gates at full width and
+  // reserve a visit per node and edge; shorterParity bills the real DAG.
+  const size_t Score = 2 + 3 * (2 + size_t(Carry)) + N + 2;
+  const size_t Emit = 1 + size_t(Carry) + 2 * Blocks;
+  if (!Budget.canConsume(Emit + Score))
+    return V;
+  Budget.consume(Emit);
+  Terms.append(Ctx.operands(V).begin(), Ctx.operands(V).end());
+  const auto Index = llvm::find(Terms, P.Node) - Terms.begin();
+  auto D = Ctx.mkXor(A, B);
+  // Complementing the unmatched carry input swaps AB and A|B.
+  // For a mux, B ^ (S & ~(A^B)) = A ^ (S | (A^B)).
+  bool Flip = Neg(P.B);
+  if (Carry) {
+    Terms[Index] = Flip != Neg(P.Select) ? Ctx.mkOr(A, B) : Ctx.mkAnd(A, B);
+    Terms.push_back(Ctx.mkAnd(S, D));
+  } else {
+    const bool Different = Flip != Neg(P.A);
+    Terms[Index] = Different ? A : B;
+    Terms.push_back(Different ? Ctx.mkOr(S, D) : Ctx.mkAnd(S, D));
+  }
+  // XOR carries one parity of complements. De Morgan removes two
+  // negations at once, or moves an odd complement to a mixed pair.
+  auto Mixed = Terms.end();
+  auto Dual = [&](SymRef T) {
+    const auto X = Ctx.operand(T, 0), Y = Ctx.operand(T, 1);
+    auto L = Ctx.mkNot(X), R = Ctx.mkNot(Y);
+    return Ctx.op(T) == SymOp::Or ? Ctx.mkAnd(L, R) : Ctx.mkOr(L, R);
+  };
+  for (auto I = Terms.begin(); I != Terms.end() - 1; ++I) {
+    if (I == Terms.begin() + Index)
+      continue;
+    if (Ctx.isVar(Base(*I))) {
+      Flip ^= Neg(*I);
+      *I = Base(*I);
+      // The compound gate cannot cancel against a literal or a pair.
+      // If an even parity reduces to two terms, S ^ (S & D) can
+      // introduce another AND. Losing the exposed mux literal can
+      // also open the two-OR mask path. Leave such overlaps alone.
+      if (!(Terms.size() & 1) && (*I == S || *I == Terms[Index]))
+        return V;
+      continue;
+    }
+    const bool L = Neg(Ctx.operand(*I, 0)), R = Neg(Ctx.operand(*I, 1));
+    if (L && R && Budget.canConsume(Score + 4 + 3)) {
+      Budget.consume();
+      *I = Dual(*I);
+      Flip = !Flip;
+    } else if (L != R)
+      Mixed = I;
+  }
+  if (Flip && Mixed != Terms.end() &&
+      Budget.canConsume(Score + Blocks + 1 + 5)) {
+    Budget.consume(Blocks + 1);
+    *Mixed = Dual(*Mixed);
+    Flip = false;
+  }
+  auto Out = Ctx.mkXor(Terms);
+  if (Flip) {
+    // A NOT on an XOR is interned directly. If the builder collapsed
+    // the XOR to some other operator, allow for a full-width fold.
+    const auto Price = Ctx.op(Out) == SymOp::Xor ? 1 : Blocks;
+    if (!Budget.canConsume(Price))
+      return V;
+    Budget.consume(Price);
+    Out = Ctx.mkNot(Out);
+  }
+  return shorterParity(Ctx, V, Out, Budget) ? Out : V;
+}
+
 // A compact product can still spell a large selector many times.
 // Search each surviving, nontrivial word once. Only a complete traversal
 // of the remaining arithmetic and successful word proofs may finish it.
 SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
-                   const MBAOptions &Opts, WorkBudget &Budget, bool &Complete) {
+                   const MBAOptions &Opts, WorkBudget &Budget, bool &Complete,
+                   bool Covers) {
   struct Word {
     SymRef From, To;
   };
@@ -2364,7 +2563,7 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
   // When the full selector does not fit, a parity and a gated
   // parity at its root can still be joined. Keep descendants opaque
   // and leave the partial result open to the regular search.
-  const bool RootOnly = Cost > Budget.available();
+  const bool RootOnly = Covers || Cost > Budget.available();
   const auto ExtraBlocks = (llvm::APInt::getNumWords(Ctx.width(E)) - 1) /
                            limits::kSynthesisMaskBlockLimbs;
   // A lone correction no longer shares the source with a power.
@@ -2396,8 +2595,8 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
           Budget.available() / 3;
   // Even a small selector can have a removable parity arm when
   // the source itself is too large to open.
-  const bool Separate =
-      (!Local || (RootOnly && Shared)) && compositeSelector(Ctx, Row.Mask);
+  const bool Separate = Covers || ((!Local || (RootOnly && Shared)) &&
+                                   compositeSelector(Ctx, Row.Mask));
   const bool Joint = !Local && !Shared && !Staged && !Separate;
   if (Separate) {
     Words.clear();
@@ -2412,6 +2611,7 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
         return Ctx.op(Item.From) == SymOp::Xor;
       }))
     return {};
+  bool ShortParity = false;
   bool Covered = true;
   std::array<SymRef, limits::kMaxBooleanBoundaryNodes> Edges;
   WordBoundary Boundary(Ctx, &Row.Verified);
@@ -2432,7 +2632,7 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
   // wide ternary joins. Limit an early table to leave the next word
   // room to read and rebuild; only work actually done is charged.
   auto TableAllowance = [&](SymRef V, size_t Free) -> size_t {
-    if (!Staged)
+    if (Covers || !Staged)
       return Free;
     const auto &Other = V == In.Source ? Words.back() : Words.front();
     const auto Peer = Other.To ? 0 : readingCost(Ctx, Other.From);
@@ -2450,8 +2650,8 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
       if (!W.To) {
         // A shorter source reaches both arms. Give its remaining
         // copies priority over a selector on just one side.
-        if (RootOnly && Words.front().From == In.Source && Words.front().To &&
-            Words.front().To != In.Source) {
+        if (RootOnly && !Covers && Words.front().From == In.Source &&
+            Words.front().To && Words.front().To != In.Source) {
           Covered = false;
           return V;
         }
@@ -2478,7 +2678,30 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
              Free < SourceWork -
                         std::min(SourceWork / 2, 2 * bitwiseSynthesisWork(3)));
         WorkBudget Child(Allowance ? Allowance : Free);
-        if (Local || (Staged && !Allowance)) {
+        // A parity paired with the complement of its literal product
+        // is already in the local proof language. Do not split a wide
+        // network when the remaining work only covers its top arms.
+        ShortParity |=
+            !Covers && Separate && V == In.Source && Row.Verified.widePair() &&
+            Ctx.op(V) == SymOp::Xor && Ctx.numOperands(V) <= MaxDegree &&
+            llvm::any_of(
+                Ctx.operands(V),
+                [&](SymRef T) {
+                  if (Ctx.op(T) != SymOp::And || Ctx.numOperands(T) != 2)
+                    return false;
+                  auto L = Ctx.operand(T, 0), R = Ctx.operand(T, 1);
+                  if (Ctx.op(R) == SymOp::Xor)
+                    std::swap(L, R);
+                  return Ctx.op(L) == SymOp::Xor && Ctx.op(R) == SymOp::Not &&
+                         Ctx.op(Ctx.operand(R, 0)) == SymOp::And;
+                }) &&
+            (Free < llvm::SaturatingAdd(readingCost(Ctx, V),
+                                        2 * bitwiseSynthesisWork(3)) ||
+             readingCost(Ctx, V) > Free / (2 + ExtraBlocks));
+        if (Covers || (ShortParity && V == Row.Mask))
+          W.To =
+              foldCover(Ctx, V, Limits.MaxTableBytes - sizeof(Boundary), Child);
+        else if (Local || ShortParity || (Staged && !Allowance)) {
           bool Done;
           W.To = foldParityWord(Ctx, V, Child,
                                 Limits.MaxTableBytes - sizeof(Boundary), Done,
@@ -2632,13 +2855,19 @@ SymRef foldPowerTerms(SymContext &Ctx, PowerSum &Input, const MBAOptions &Opts,
         Terms.push_back(T);
     E = Ctx.mkAdd(Terms);
   }
+  const bool Covers = preferCovers(Ctx, Row, Budget);
   auto Out = recover(Ctx, Row, E, S, Opts, Budget);
   if (Out == E)
     return Original;
   bool Open = false;
+  // A shorter common word reaches every residual factor. Only defer
+  // the scale search when the unscaled spelling already wins.
+  bool Defer = false;
   if (Aliases && Row.Proven) {
     Out = Ctx.mkAdd(Out, Row.Remainder);
-    Out = shareResidualScale(Ctx, Row, Out, Budget);
+    Defer = Covers && readingScore(Ctx, Out) < readingScore(Ctx, Original);
+    if (!Defer)
+      Out = shareResidualScale(Ctx, Row, Out, Budget);
   } else if (Row.Remainder) {
     bool Closed = false;
     auto Rest = refineRemainder(Ctx, Row.Remainder, Opts, Budget,
@@ -2677,15 +2906,17 @@ SymRef foldPowerTerms(SymContext &Ctx, PowerSum &Input, const MBAOptions &Opts,
                           llvm::count_if(Ctx.operands(V), [&](SymRef X) {
                             return Ctx.op(X) == SymOp::And;
                           }) >= 2;
-  if ((!Complete || Polynomial ||
+  if ((Covers || !Complete || Polynomial ||
        (Aliases && compositeSelector(Ctx, Row.Mask))) &&
       !Budget.unlimited()) {
     bool Closed = false;
-    if (auto T = refineWords(Ctx, Row, Out, Opts, Budget, Closed)) {
+    if (auto T = refineWords(Ctx, Row, Out, Opts, Budget, Closed, Covers)) {
       if (Closed && !Open)
         Status = ProductFold::Complete;
-      return T;
+      return Defer ? shareResidualScale(Ctx, Row, T, Budget) : T;
     }
+    if (Defer)
+      Out = shareResidualScale(Ctx, Row, Out, Budget);
   }
   if (Complete && !Open)
     Status = ProductFold::Complete;

@@ -2121,6 +2121,67 @@ TEST(SymMBAHigherProduct, AllowsADirectSplitAfterRepeatedLiteralReads) {
   expectBooleanColumns(C, E, T);
 }
 
+TEST(SymMBAHigherProduct, FitsSignedCarryAndMuxInOnePowerRowBudget) {
+  for (unsigned W : {65u, 8193u})
+    for (unsigned Fault : {0u, 1u, 2u}) {
+      SCOPED_TRACE(::testing::Message() << W << '/' << Fault);
+      SymContext C;
+      auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+      auto U = C.mkVar("u", W), V = C.mkVar("v", W), T = C.mkVar("t", W);
+
+      // Break one repeated carry literal or the complementary mux selector.
+      auto NX = C.mkNot(X);
+      auto Carry = C.mkOr(
+          {C.mkAnd(NX, Y), C.mkAnd(Fault == 1 ? X : NX, Z), C.mkAnd(Y, Z)});
+      auto Mux = C.mkOr(C.mkAnd(Y, C.mkNot(U)),
+                        C.mkAnd(C.mkNot(Fault == 2 ? Z : Y), V));
+      auto S = C.mkXor({Carry, C.mkAnd(C.mkNot(U), C.mkNot(V)), C.mkNot(T)});
+      auto M = C.mkXor({Mux, C.mkOr(NX, Z), T});
+      auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+
+      // S * (S*S + A*B) keeps both polarities live after the power fold.
+      auto K = C.mkConst(W, 4);
+      auto Input = C.mkAdd({C.mkMul({A, A, A}), C.mkMul({K, A, A, B}),
+                            C.mkMul({K, A, B, B}), C.mkMul({B, B, B})});
+      C.readabilityCost(Input);
+      MBAOptions Opts;
+      Opts.MaxWork = 256;
+      Opts.VerifySamples = 0;
+      detail::WorkBudget Budget(Opts.MaxWork);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldPartitionPowers(C, Input, Opts, Budget, Status);
+      EXPECT_LE(Budget.used(), Opts.MaxWork);
+      if (!Fault) {
+        EXPECT_EQ(Status, detail::ProductFold::Complete);
+        EXPECT_LT(Budget.used(), Opts.MaxWork);
+        auto Word =
+            C.mkXor({C.mkOr(Y, Z), C.mkAnd(X, C.mkXor(Y, Z)), C.mkOr(U, V), T});
+        auto Gate = C.mkXor({U, C.mkOr(Y, C.mkXor(U, V)), C.mkOr(NX, Z), T});
+        auto L = C.mkAnd(Word, Gate), R = C.mkAnd(Word, C.mkNot(Gate));
+        auto Target =
+            C.mkMul(Word, C.mkAdd(C.mkMul(Word, Word), C.mkMul(L, R)));
+        EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Target));
+      }
+      expectBooleanColumns(C, Input, Out);
+
+      // A*B vanishes on uniform columns. These lanes distinguish S=2
+      // from S=3, and (A,B)=(1,2) from (0,3) at the same S=3.
+      std::array<llvm::APInt, 6> Args{llvm::APInt(W, 1), llvm::APInt(W, 2),
+                                      llvm::APInt(W, 1), llvm::APInt(W, 0),
+                                      llvm::APInt(W, 1), llvm::APInt(W, 0)};
+      llvm::APInt Want(W, Fault == 1 ? 8 : Fault == 2 ? 33 : 27);
+      ASSERT_EQ(C.eval(Input, Args), Want);
+      EXPECT_EQ(C.eval(Out, Args), Want);
+      for (unsigned J = 0; J < Args.size(); ++J) {
+        Args[J] = llvm::APInt(W, 0);
+        for (unsigned I = 0; I < W; ++I)
+          if (I & (1u << J))
+            Args[J].setBit(I);
+      }
+      EXPECT_EQ(C.eval(Out, Args), C.eval(Input, Args));
+    }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;
