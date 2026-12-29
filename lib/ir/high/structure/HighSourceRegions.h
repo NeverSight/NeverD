@@ -12,7 +12,10 @@
 #ifndef NEVERD_IR_HIGH_STRUCTURE_HIGHSOURCEREGIONS_H
 #define NEVERD_IR_HIGH_STRUCTURE_HIGHSOURCEREGIONS_H
 
+#include "neverd/Common.h"
+
 #include <functional>
+#include <set>
 
 namespace neverd {
 struct HighStmt;
@@ -50,10 +53,12 @@ bool foldHighExitCopies(HighFunc &Function);
 /// Coalesce pure nested decisions with a switch on the same integer input.
 bool recoverHighReturnSwitch(HighFunc &Function);
 
-/// Recover local guards and latches. Replace the full body only with a
-/// complete plan, and keep a jump-free body unless it becomes shallower.
+/// Recover local guards and latches. Keep a jump-free body unless it
+/// becomes shallower. With Itanium dispatch, only a separate, complete
+/// ordinary prefix can be replaced; leave all implicit entries in place.
 bool recoverHighSourceRegions(HighFunc &Function,
-                              const MovingBranchObserver &BeforeMove = {});
+                              const MovingBranchObserver &BeforeMove = {},
+                              const std::set<va_t> &Dispatchers = {});
 
 } // namespace neverd
 #endif // NEVERD_IR_HIGH_STRUCTURE_HIGHSOURCEREGIONS_H

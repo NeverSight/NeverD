@@ -162,6 +162,18 @@ void compare(const std::vector<Block> &Graph, const Plan &P) {
   }
 }
 
+unsigned constantWrites(const Region::List &Code) {
+  unsigned Count = 0;
+  for (const auto &R : Code) {
+    if (R.K == Region::Set &&
+        R.Condition.K == neverd::source_regions::Test::Constant)
+      ++Count;
+    for (const auto &Arm : R.Arms)
+      Count += constantWrites(Arm);
+  }
+  return Count;
+}
+
 TEST(SourceRegions, ALeadingExitTestsEveryEntryAndRetry) {
   // Block 3 is shared with the bypass. Only a trip around 1/2 may
   // perform the backedge copies, even on the first failed header test.
@@ -434,20 +446,27 @@ TEST(SourceRegions, ABypassNeedsOnlyOneDefaultPerIteration) {
         // An actual transfer on the short edge is not just a default.
         if (Copy)
           continue;
-        unsigned Defaults = 0;
-        auto Count = [&](auto &&Self, const Region::List &Code) -> void {
-          for (const auto &R : Code) {
-            if (R.K == Region::Set &&
-                R.Condition.K == neverd::source_regions::Test::Constant)
-              ++Defaults;
-            for (const auto &Arm : R.Arms)
-              Self(Self, Arm);
-          }
-        };
-        Count(Count, P->Code);
-        EXPECT_LE(Defaults, 1u);
+        EXPECT_LE(constantWrites(P->Code), 1u);
       }
     }
+  }
+}
+
+TEST(SourceRegions, OnlyOneCaseNeedsToClearTheOuterExit) {
+  // The first three cases leave the loop. Only the last one reaches
+  // a test that can retry it. Keep edge copies on both sides.
+  std::vector<Block> G(6);
+  G[0].Switch = true;
+  G[0].Edges = {{1, true}, {2, true}, {3, true}, {4, true}};
+  for (unsigned I : {1u, 2u, 3u})
+    G[I].Edges = {{5, true}};
+  G[4].Edges = {{0, true}, {5, true}};
+  for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+    auto P = build(G, 0, Scope);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    // One default before the switch and at most one exception.
+    EXPECT_LE(constantWrites(P->Code), 2u);
   }
 }
 
@@ -545,6 +564,25 @@ unsigned depth(const Region::List &Code) {
     for (const auto &Arm : Op.Arms)
       Result = std::max(Result, 1 + depth(Arm));
   return Result;
+}
+
+TEST(SourceRegions, APrivateLoopExitDoesNotNeedAnotherSavedTest) {
+  // The first pass can start at 1 or 3. Inside the cycle, 2 can
+  // retry 1 directly. Keep the outgoing test at its definition, not
+  // a second test of a shared temporary after both arms.
+  std::vector<Block> G(5);
+  G[0].Edges = {{1}, {3}};
+  G[1].Edges = {{4}, {2}};
+  G[2].Edges = {{3}, {1}};
+  G[3].Edges = {{4}};
+  G[4].Edges = {{1}};
+  for (auto Scope : {LocalScope::Block, LocalScope::Function}) {
+    auto P = build(G, 0, Scope);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    EXPECT_LE(P->Flags, 2u);
+    EXPECT_LE(depth(P->Code), 4u);
+  }
 }
 
 TEST(SourceRegions, TheSavedDecisionChoosesBothIncomingCopies) {
@@ -852,6 +890,28 @@ TEST(SourceRegions, SelfRetryCanPrecedeTwoOtherSwitchExits) {
   auto P = build(G, 0);
   ASSERT_TRUE(P);
   compare(G, *P);
+}
+
+TEST(SourceRegions, TwoSwitchesShareActionsOnlyOnTheFirstTrip) {
+  // The first dispatch can enter an action directly. After its copies
+  // a retry always evaluates the second switch, never another shortcut.
+  for (unsigned Count : {2u, 3u, 4u}) {
+    SCOPED_TRACE(Count);
+    const unsigned Finish = Count + 2;
+    std::vector<Block> G(Finish + 1);
+    for (unsigned Head : {0u, 1u}) {
+      G[Head].Switch = true;
+      for (unsigned I = 1; I < Finish; ++I)
+        G[Head].Edges.push_back({I, true});
+    }
+    for (unsigned I = 2; I < Finish; ++I)
+      G[I].Edges = {{1, true}, {Finish, true}};
+    for (auto Scope : {LocalScope::Block, LocalScope::Function}) {
+      auto P = build(G, 0, Scope);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+    }
+  }
 }
 
 TEST(SourceRegions, InnerLoopOwnsItsPrivateExitTest) {

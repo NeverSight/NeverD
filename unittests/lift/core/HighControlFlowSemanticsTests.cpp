@@ -1290,6 +1290,333 @@ TEST(HighControlFlowSemantics, DetachedLoopTailKeepsItsOnlySuccessor) {
   }
 }
 
+TEST(HighControlFlowSemantics, CopiedStoreAndReturnKeepTheSameJumpTarget) {
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.Addr = 0x1030;
+  Store.StoreAddr = HighExpr::makeConst(0x3000, 8);
+  Store.StoreVal = local(0);
+  auto Read = assign(0x1034, 1, 0);
+  Read.Val = HighExpr::makeLoad(Store.StoreAddr, NdType::makeInt(8));
+  std::vector<HighStmt> Tail{Store, Read, result(0x1038, local(1))};
+  HighStmt Switch;
+  Switch.Kind = StmtKind::Switch;
+  Switch.Addr = 0x1000;
+  Switch.SwitchExpr = local(0);
+  Switch.Cases = {{1, Tail}, {2, Tail}};
+  Switch.DefaultBody = {jump(0x1010, Store.Addr)};
+  HighFunc F;
+  F.Body = {Switch};
+  // Only the exact region graph may use the identical continuation.
+  EXPECT_FALSE(buildHighSourceFlowGraph(F).Diagnostics.Complete);
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  for (uint64_t Input : {0u, 1u, 2u, 3u, 256u})
+    EXPECT_EQ(execute(F, Input), Input);
+
+  // An identical first statement is not enough, nor is an equal value
+  // with a different memory observation.
+  auto Reject = [&](auto Change) {
+    F.Body = {Switch};
+    Change(F.Body.front().Cases.back().Body);
+    EXPECT_FALSE(recoverHighSourceRegions(F));
+    EXPECT_EQ(gotoTargets(F.Body), std::set<va_t>{Store.Addr});
+  };
+  Reject([](auto &T) { T[0].ObservedStore = true; });
+  Reject([](auto &T) { T[1].Val = HighExpr::makeConst(11, 8); });
+  Reject([](auto &T) { T.back().RetVal = local(0); });
+  Reject([](auto &T) { T.pop_back(); });
+}
+
+TEST(HighControlFlowSemantics, ASharedCaseRetriesAtTheSecondSwitch) {
+  HighStmt First;
+  First.Kind = StmtKind::Switch;
+  First.Addr = 0x1004;
+  First.SwitchExpr = local(0);
+  First.Cases = {{0, {jump(0, 0x1020)}}, {1, {jump(0, 0x1030)}}};
+  First.DefaultBody = {jump(0, 0x1010)};
+  auto Retry = First;
+  Retry.Addr = 0x1010;
+  Retry.Cases = {{0, {jump(0, 0x1030)}}, {1, {jump(0, 0x1020)}}};
+  Retry.DefaultBody = {assign(0, 0, 1), jump(0, 0x1010)};
+  auto Add = [](va_t Address, uint64_t Value) {
+    auto S = assign(Address, 1, Value);
+    S.Val = HighExpr::makeBinop(NdOp::INT_ADD, local(1), S.Val);
+    return S;
+  };
+  auto Again = conditional(0, 0x1010);
+  Again.Body.insert(Again.Body.begin(), assign(0, 0, 0));
+  HighFunc F;
+  F.Body = {assign(0x1000, 1, 0),
+            First,
+            Retry,
+            Add(0x1020, 1),
+            Again,
+            jump(0, 0x1040),
+            Add(0x1030, 3),
+            Again,
+            jump(0, 0x1040),
+            Add(0x1040, 5),
+            result(0x1044, local(1))};
+  auto Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_TRUE(gotoTargets(F.Body).empty());
+  for (uint64_t Input : {0u, 1u, 2u, 256u}) {
+    EXPECT_EQ(execute(F, Input), execute(Before, Input, true));
+    EXPECT_EQ(execute(F, Input), !Input ? 6u : Input == 1 ? 11u : 9u);
+  }
+}
+
+TEST(HighControlFlowSemantics, OnlyAClosedBodyMayMoveBeforeThePads) {
+  HighFunc F;
+  F.Entry = 0x1000;
+  auto &EH = F.ExceptionMetadata.emplace();
+  EH.CodeRange = {0x1000, 0x2024};
+  EH.Personality = ExceptionPersonality::GxxPersonalityV0;
+  auto &Table = EH.Itanium.emplace();
+  Table.IsCallSiteAddressForm = true;
+  ItaniumCallSite Site;
+  Site.GuardedRange = {0x1004, 0x1008};
+  Site.LandingPadVA = 0x2000;
+  Table.CallSites = {Site};
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.Addr = 0x1000;
+  Store.StoreAddr = HighExpr::makeConst(0x3000, 8);
+  Store.StoreVal = local(0);
+  HighStmt Read;
+  Read.Kind = StmtKind::Call;
+  Read.Addr = 0x1004;
+  Read.CallExpr =
+      HighExpr::makeCall("observe", 0x3100, {local(0), Store.StoreAddr});
+  Read.CallExpr->CallSiteAddr = Read.Addr;
+  F.Body = {Store,
+            Read,
+            conditional(0x1008, 0x1020),
+            result(0x100C, HighExpr::makeConst(3, 8)),
+            result(0x1020, HighExpr::makeConst(7, 8)),
+            jump(0x2000, 0x2020),
+            result(0x2010, HighExpr::makeConst(11, 8)),
+            result(0x2020, HighExpr::makeConst(13, 8))};
+  // The call-site table and the dispatch graph each supply an entry.
+  auto Run = [](HighFunc &G) {
+    return recoverHighSourceRegions(G, {}, {0x2010});
+  };
+  auto G = F;
+  ASSERT_TRUE(Run(G));
+  EXPECT_EQ(gotoTargets(G.Body), std::set<va_t>{0x2020});
+  EXPECT_EQ(execute(G, 0), 3u);
+  EXPECT_EQ(execute(G, 256), 7u);
+  unsigned Sites = 0;
+  walkStmts(G.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Call) {
+      ++Sites;
+      EXPECT_EQ(S.CallExpr, Read.CallExpr);
+      EXPECT_EQ(S.Addr, Read.Addr);
+    }
+  });
+  EXPECT_EQ(Sites, 1u);
+  ASSERT_GE(G.Body.size(), 3u);
+  EXPECT_EQ(G.Body[G.Body.size() - 3].Addr, 0x2000u);
+  EXPECT_EQ(G.Body[G.Body.size() - 2].Addr, 0x2010u);
+  for (va_t Entry : {0x2000u, 0x2010u}) {
+    auto Unwind = G;
+    Unwind.Body.insert(Unwind.Body.begin(), jump(0, Entry));
+    EXPECT_EQ(execute(Unwind, 0, true), Entry == 0x2000 ? 13u : 11u);
+  }
+  auto Reject = [&](auto Change) {
+    auto Copy = F;
+    Change(Copy);
+    const auto Before = gotoTargets(Copy.Body);
+    EXPECT_FALSE(Run(Copy));
+    EXPECT_EQ(gotoTargets(Copy.Body), Before);
+  };
+  Reject([](auto &H) { H.Body[2].Body.front().GotoTarget = 0x2000; });
+  Reject([](auto &H) { H.Body[5].GotoTarget = 0x1020; });
+  Reject([](auto &H) { H.Body[4] = assign(0x1020, 1, 5); });
+  Reject([](auto &H) { H.Body[5].Addr = 0x2004; });
+  Reject([](auto &H) {
+    H.ExceptionMetadata->Itanium->ParseStatus = ExceptionParseStatus::Partial;
+  });
+  Reject([](auto &H) {
+    H.ExceptionMetadata->Rust.emplace().LandingPads.emplace_back().PadVA =
+        0x1020;
+  });
+  Reject([](auto &H) {
+    H.ExceptionMetadata->Itanium->IsCallSiteAddressForm = false;
+  });
+  Reject([](auto &H) {
+    H.ExceptionMetadata->Personality = ExceptionPersonality::None;
+  });
+}
+
+TEST(HighControlFlowSemantics, ALoopRetriesBeforeItsLandingPads) {
+  HighFunc F;
+  F.Entry = 0x1000;
+  auto &EH = F.ExceptionMetadata.emplace();
+  EH.CodeRange = {0x1000, 0x2014};
+  EH.Personality = ExceptionPersonality::RustEhPersonality;
+  auto &Table = EH.Itanium.emplace();
+  Table.IsCallSiteAddressForm = true;
+  ItaniumCallSite Site;
+  Site.GuardedRange = {0x1004, 0x1008};
+  Site.LandingPadVA = 0x2000;
+  Table.CallSites = {Site};
+
+  HighStmt Retry, Loop;
+  Retry.Kind = StmtKind::Continue;
+  Retry.Addr = 0x1028;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = HighExpr::makeConst(1, 1);
+  Loop.Body = {conditional(0x1004, 0x1020),
+               result(0x1010, local(1)),
+               assign(0x1020, 1, 29),
+               assign(0x1024, 0, 0),
+               Retry,
+               result(0x2000, HighExpr::makeConst(99, 8)),
+               assign(0x2010, 1, 31)};
+  F.Body = {assign(0x1000, 1, 7), Loop};
+  auto Run = [](HighFunc &G) {
+    return recoverHighSourceRegions(G, {}, {0x2010});
+  };
+  auto G = F;
+  ASSERT_TRUE(Run(G));
+  ASSERT_TRUE(gotoTargets(G.Body).empty());
+  ASSERT_EQ(G.Body.size(), 2u);
+  ASSERT_EQ(G.Body.back().Kind, StmtKind::While);
+  const auto &Body = G.Body.back().Body;
+  ASSERT_GE(Body.size(), 3u);
+  EXPECT_EQ(Body[Body.size() - 3].Kind, StmtKind::Continue);
+  EXPECT_EQ(Body[Body.size() - 2].Addr, 0x2000u);
+  EXPECT_EQ(Body.back().Addr, 0x2010u);
+  EXPECT_EQ(execute(G, 0), 7u);
+  // The retry skips both pads and must not replay the initializer.
+  EXPECT_EQ(execute(G, 256), 29u);
+
+  auto Reject = [&](auto Edit) {
+    HighFunc H = F;
+    Edit(H);
+    const auto Before = gotoTargets(H.Body);
+    EXPECT_FALSE(Run(H));
+    EXPECT_EQ(gotoTargets(H.Body), Before);
+  };
+  Reject([](auto &H) { H.Body.back().Body[4] = jump(0x1028, 0x2000); });
+  Reject([](auto &H) { H.Body.back().Body[4].Kind = StmtKind::Nop; });
+  Reject([](auto &H) { H.Body.back().Body[4].Kind = StmtKind::Break; });
+  Reject([](auto &H) { H.Body.back().Body.back() = jump(0x2010, 0x1020); });
+  Reject([](auto &H) { H.Body.back().Body[2] = jump(0x1020, 0x1000); });
+  Reject([](auto &H) {
+    H.Body.back().Body.back() = jump(0x2010, 0x1000);
+    H.Body.insert(H.Body.begin() + 1, conditional(0x1002, 0x1020));
+  });
+
+  // The prologue may skip the test. Entering at the top instead would
+  // return 7. Replaying the prologue after the retry would also return 7.
+  HighFunc Shortcut = F;
+  Shortcut.Body.insert(Shortcut.Body.begin() + 1, conditional(0x1002, 0x1020));
+  Shortcut.Body.back().Body.front().Cond =
+      HighExpr::makeUnary(NdOp::BOOL_NOT, local(1));
+  ASSERT_TRUE(Run(Shortcut));
+  EXPECT_TRUE(gotoTargets(Shortcut.Body).empty());
+  EXPECT_EQ(execute(Shortcut, 0), 7u);
+  EXPECT_EQ(execute(Shortcut, 256), 29u);
+
+  // A single, unconditional entry skips the retry work. Keep the
+  // initializer outside the loop. On the first trip there is no value
+  // for the retry assignment to read, not even a placeholder zero.
+  HighFunc Direct = F;
+  Direct.Body.insert(Direct.Body.begin() + 1, jump(0x1002, 0x1004));
+  auto &Steps = Direct.Body.back().Body;
+  auto Copy = assign(0x1040, 1, 0);
+  Copy.Val = local(2);
+  Steps.insert(Steps.begin(), Copy);
+  Steps[1].Body.front().Addr = 0x1008;
+  Steps[3] = assign(0x1020, 2, 0);
+  Steps[3].Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  Steps[4].Val =
+      HighExpr::makeBinop(NdOp::INT_SUB, local(0), HighExpr::makeConst(1, 8));
+  Steps.back() = result(0x2010, HighExpr::makeConst(31, 8));
+  auto Rotated = Direct;
+  ASSERT_TRUE(Run(Rotated));
+  ASSERT_TRUE(gotoTargets(Rotated.Body).empty());
+  ASSERT_EQ(Rotated.Body.size(), 2u);
+  EXPECT_EQ(Rotated.Body.front().Addr, 0x1000u);
+  for (unsigned N : {0u, 1u, 7u, 64u})
+    EXPECT_EQ(execute(Rotated, N), 7u + N);
+
+  // The bypass itself can also be a distinct entry. Its address must
+  // not disappear if a branch still names it.
+  auto Named = Direct;
+  Named.Body.insert(Named.Body.begin() + 1, conditional(0x1001, 0x1002));
+  const auto NamedTargets = gotoTargets(Named.Body);
+  EXPECT_FALSE(Run(Named));
+  EXPECT_EQ(gotoTargets(Named.Body), NamedTargets);
+
+  // An incoming edge from a handler still needs the original header.
+  Steps.back() = assign(0x2010, 1, 31);
+  const auto Targets = gotoTargets(Direct.Body);
+  EXPECT_FALSE(Run(Direct));
+  EXPECT_EQ(gotoTargets(Direct.Body), Targets);
+
+  // An unchanged suffix can have an out-of-line action. The first
+  // instruction and its wrapper refer to the same entry, not two pads.
+  HighStmt Try;
+  Try.Kind = StmtKind::ItaniumTry;
+  Try.Addr = 0x2000;
+  Try.Body = {Loop.Body[5]};
+  auto &Clause = Try.EHClauses.emplace_back();
+  Clause.Kind = HighEHClauseKind::ItaniumCatch;
+  Clause.HandlerVA = 0x2010;
+  Try.EHClauseBodies.emplace_back();
+  F.StructuredExceptionRegions = 1;
+  F.Body.back().Body[5] = Try;
+  G = F;
+  ASSERT_TRUE(Run(G));
+  ASSERT_TRUE(gotoTargets(G.Body).empty());
+  ASSERT_EQ(G.Body.size(), 2u);
+  const auto &Tail = G.Body.back().Body;
+  ASSERT_GE(Tail.size(), 2u);
+  const auto &Protected = Tail[Tail.size() - 2];
+  EXPECT_EQ(Protected.Kind, StmtKind::ItaniumTry);
+  ASSERT_EQ(Protected.EHClauses.size(), 1u);
+  EXPECT_EQ(Protected.EHClauses.front().HandlerVA, 0x2010u);
+  EXPECT_EQ(Tail.back().Addr, 0x2010u);
+  Reject([](auto &H) { H.UnstructuredExceptionRegions = 1; });
+  Reject([](auto &H) { H.Body.back().Body[5].EHClauseBodies.clear(); });
+  Reject([](auto &H) {
+    H.Body.back().Body[5].EHClauseBodies[0] = {jump(0x2008, 0x1020)};
+  });
+  Reject([](auto &H) { H.Body.back().Body[5].Body = {jump(0x2004, 0x1020)}; });
+}
+
+TEST(HighControlFlowSemantics, AJumpCanEnterAfterTheFirstLoopStep) {
+  // A goto enters at the decrement. The first increment happens only
+  // after the latch has seen a nonzero value, not on the first trip.
+  auto Inc = assign(0x1020, 1, 1);
+  Inc.Val = HighExpr::makeBinop(NdOp::INT_ADD, local(1), Inc.Val);
+  auto Dec = assign(0x1024, 0, 1);
+  Dec.Val = HighExpr::makeBinop(NdOp::INT_SUB, local(0), Dec.Val);
+  HighStmt Loop;
+  Loop.Kind = StmtKind::DoWhile;
+  Loop.Cond = local(0);
+  Loop.Body = {Inc, Dec};
+  HighFunc F;
+  F.Body = {assign(0x1000, 1, 7), jump(0x1004, 0x1024), Loop,
+            result(0x1028, local(1))};
+  HighFunc Entered = F;
+  ASSERT_TRUE(recoverHighSourceRegions(Entered));
+  EXPECT_TRUE(gotoTargets(Entered.Body).empty());
+  for (unsigned N : {1u, 2u, 9u, 256u})
+    EXPECT_EQ(execute(Entered, N), N + 6u);
+
+  // An independent source anchor is not an empty, synthetic entry.
+  F.Body[2].Addr = 0x101C;
+  const auto Targets = gotoTargets(F.Body);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  EXPECT_EQ(gotoTargets(F.Body), Targets);
+}
+
 TEST(HighControlFlowSemantics, PlainUnwindDoesNotIntroduceAHandlerEdge) {
   // A compiler can add a frame description to this ordinary two-way return
   // without changing a single instruction. Keep the record in both cases.
@@ -1314,6 +1641,14 @@ TEST(HighControlFlowSemantics, PlainUnwindDoesNotIntroduceAHandlerEdge) {
   Frame.Encoding = ExceptionEncoding::DwarfFDE;
   Frame.Dwarf.emplace();
   Check(Frame, true);
+  Frame.Rust.emplace().Panics.push_back({0x1004, 0x5000, "panic"});
+  Check(Frame, true);
+  Frame.Rust->LandingPads.emplace_back().PadVA = 0x1020;
+  Check(Frame, false);
+  Frame.Rust->LandingPads.clear();
+  Frame.Rust->UsesMSVCTables = true;
+  Check(Frame, false);
+  Frame.Rust.reset();
   Frame.Dwarf->LSDAVA = 0x3100;
   Check(Frame, false);
   Frame.Dwarf->LSDAVA = 0;

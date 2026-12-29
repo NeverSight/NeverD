@@ -1001,13 +1001,19 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   // Each operand converts to its field as an argument converts to its
   // parameter: a variable the debug information declares a pointer passes
   // to an integer field through uintptr_t.
-  for (size_t I = 0; I < Invoke.Operands.size(); ++I) {
-    const ItaniumInvoke::Operand &Operand = Invoke.Operands[I];
-    OS << (I ? ", " : "") << "." << Operand.Field << " = "
-       << exprStrAsTypedArg(Operand.Index < Made.Operands.size()
-                                ? *Made.Operands[Operand.Index]
-                                : *Made.IndirectTarget,
-                            Operand.Type);
+  {
+    // A call without its own statement label inherits an arbitrary
+    // enclosing test after structuring. Attribute missing operands to
+    // the very instruction used to select this call-site record.
+    llvm::SaveAndRestore<va_t> Site(EmittingAddr, Made.CallSiteAddr);
+    for (size_t I = 0; I < Invoke.Operands.size(); ++I) {
+      const ItaniumInvoke::Operand &Operand = Invoke.Operands[I];
+      OS << (I ? ", " : "") << "." << Operand.Field << " = "
+         << exprStrAsTypedArg(Operand.Index < Made.Operands.size()
+                                  ? *Made.Operands[Operand.Index]
+                                  : *Made.IndirectTarget,
+                              Operand.Type);
+    }
   }
   OS << "};\n";
   // A call that returns nothing still leaves its destination unknown, as

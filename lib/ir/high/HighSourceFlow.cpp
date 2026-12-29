@@ -413,6 +413,46 @@ class SourceFlow {
     return false;
   }
 
+  // A copied return tail can leave several occurrences of the same
+  // instruction. A jump may use either only if every effect through the
+  // return is the very same operation on the same expression objects.
+  // Do not equate a common prefix, a second test or a similar-looking value.
+  bool copiedReturn(const HighStmt &First, size_t Next, size_t Other) {
+    const HighStmt *A = &First;
+    while (A && Other) {
+      const auto &N = Nodes[Other];
+      const HighStmt *B = N.Statement;
+      if (!B || A->Kind != B->Kind || A->Addr != B->Addr ||
+          A->NonEntryInstruction != B->NonEntryInstruction)
+        return false;
+      switch (A->Kind) {
+      case StmtKind::Assign:
+        if (A->Dst != B->Dst || A->Val != B->Val ||
+            A->IsPhiCopy != B->IsPhiCopy || A->KeepsName != B->KeepsName)
+          return false;
+        break;
+      case StmtKind::Store:
+        if (A->StoreAddr != B->StoreAddr || A->StoreVal != B->StoreVal ||
+            A->MemoryOrdering != B->MemoryOrdering ||
+            A->MemoryAddressSpace != B->MemoryAddressSpace ||
+            A->ObservedStore != B->ObservedStore)
+          return false;
+        break;
+      case StmtKind::Return:
+        return A->RetVal == B->RetVal;
+      default:
+        return false;
+      }
+      if (!Next || N.Next.size() != 1)
+        return false;
+      spend();
+      Other = N.Next.front();
+      A = Nodes[Next].Statement;
+      Next = Nodes[Next].Next.size() == 1 ? Nodes[Next].Next.front() : 0;
+    }
+    return false;
+  }
+
   // If the missing arm falls through, its PHI copies and empty
   // instruction anchor can be siblings of the test. They must belong
   // to this exact straight edge, not a later test or another entry.
@@ -467,10 +507,14 @@ class SourceFlow {
             branchEntry(*Nodes[Next].Statement, *Owner))
           It->second = Index;
         else if (ForRegions && Owner &&
-                 fallthroughAnchor(Statement, Next, It->second))
+                 (fallthroughAnchor(Statement, Next, It->second) ||
+                  copiedReturn(Statement, Next, It->second)))
           It->second = Index;
         else if (!ForRegions || !Owner ||
                  !(branchEntry(*Owner, Statement) ||
+                   (Owner->Kind == StmtKind::ItaniumTry &&
+                    !Owner->Body.empty() &&
+                    &Owner->Body.front() == &Statement) ||
                    (Owner->Kind == StmtKind::While &&
                     truth(Owner->Cond) == true &&
                     Owner->LoopHeaderAddr == Owner->Addr &&
@@ -638,6 +682,18 @@ class SourceFlow {
       fail("exception-dependent method projection is not supported",
            HighSourceFlowIssue::Exception);
     case StmtKind::ItaniumTry: {
+      // For the region planner, only enumerate ordinary edges in an
+      // unchanged handler suffix. Its out-of-line clauses have no
+      // executable body here. The caller checks the boundary against
+      // every implicit entry before narrowing the graph.
+      if (ForRegions && !Statement.EHClauses.empty() &&
+          Statement.EHClauses.size() == Statement.EHClauseBodies.size() &&
+          std::all_of(Statement.EHClauseBodies.begin(),
+                      Statement.EHClauseBodies.end(),
+                      [](const auto &Body) { return Body.empty(); })) {
+        edge(Index, block(Statement.Body, Next, Scope, Depth + 1));
+        break;
+      }
       // For dead-copy liveness, a terminal catch adds no route back to the
       // ordinary body. Retain every local its call can observe at ANY throw
       // point, including values assigned inside the protected body. This is

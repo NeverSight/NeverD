@@ -24602,6 +24602,29 @@ HighIR supplies the final statement graph before source-flow predicate
 refinement. The LLVM image writer supplies blocks and edge-specific PHI
 transfers when the scalar writer cannot handle the function. It also tries
 a plan for a shared return PHI even if the initial scan predicts no label.
+An unused state marker before a return can also defeat that scan.
+The marker has no statement of its own, but a live input still carries
+its value and missing-state check through the original PHI edge.
+
+A debug name alone does not change these edges. A fixed list of integer
+arguments with an integer result also qualifies when the values fit their
+original slots in order. Keep the existing layout for source prototypes,
+special calling conventions and split values.
+
+A direct read of missing state may trap. Instead of saving a decision
+that carries local values across the trap, LLVMC can start a separate
+section at the read. Where two sections meet, the join is a new entry.
+Branches may leave, but never enter the middle of a section. Plan each
+section with one terminal per outside target, keeping PHI transfers
+on their original edges. A final transfer can fall through into the next
+section, never back to one already printed. Use this layout only when
+it needs fewer jumps than the original number of referenced labels.
+
+Even above the scalar instruction budget, a function with no debug
+projection can have just a few loops. Inspect only basic block exits.
+Keep all bodies and guards, delegate every PHI edge to the usual writer
+and decline switches and plans that need saved conditions. The same
+block, depth and work limits still apply.
 
 HighIR counts maximal straight-line runs, not individual assignments,
 toward the planner's block limit. Joins and branch tests keep their entry
@@ -24648,9 +24671,16 @@ When that default excludes a final transfer on the bypass, the next test
 of the same saved decision can own the transfer instead. Keep it nested
 for block-local values or inputs that can stop before the transfer.
 
-A second loop entrance can skip a prefix on the first iteration when all
-remaining internal edges form an acyclic body. One flag distinguishes the
-two starts, after the incoming copies; all retries use the normal start.
+An outside switch can enter a loop at its head or directly in one of
+its cases. After simpler joins fail, allow several starts if removing
+retries leaves an acyclic body. Finish the incoming copies before taking
+a shortcut and consume it on entry. Every retry starts at the real head.
+When a switch inside the loop needs a flag to preserve outer breaks,
+initialize the common outcome once. An early break in a case skips that
+case's final assignment. When a private decision merely joins two
+ways to leave a loop, put the unconditional exit in its own arm and
+test the original branch once on the remaining path. Only constant
+writes to other private flags can be copied with the exit.
 If the head can skip an action on its way to a common latch, prefer to
 guard the action at the latch on a tie. Closing the short cycle back to
 the head first can make one loop look like two nested loops.
@@ -24728,8 +24758,32 @@ sequences still lead to that condition in the source map.
 A frame description need not imply a handler. HighIR retains a complete
 DWARF or compact-unwind record classified by
 [isPlainSourceUnwind](../include/neverd/loader/SourceUnwind.h) and can
-structure its ordinary branches. A language table, unresolved frame or
-exception scope still prevents this last layout pass.
+structure its ordinary branches. A list of Rust panic calls alone adds no
+handler to an otherwise plain frame. An unresolved frame or a structured
+exception scope prevents the rewrite.
+
+With a complete Itanium call-site table, HighIR can instead isolate an
+ordinary prefix before all dispatch entries. Check the full graph first:
+neither jumps nor fallthrough may cross the boundary in either direction.
+Keep the original calls, their unwind edges and the entire handler tail.
+Do not mix structured and unstructured handler regions. If the prefix
+lies inside an endless outer loop, keep its header and distinguish a
+shortcut from the prologue on the first trip from a retry. If a final
+jump skips the retry work and the header is unlabelled, the new body can
+start at the target. Do the retry work before the next iteration. This
+keeps initialization outside the loop. A handler that can enter the old
+header prevents this rotation. A separate post-test stays at the latch
+even when no edge goes through the empty, unlabelled entrance of a
+do-while loop.
+
+In the region graph only, copies of a return tail can share a target if
+the operations, addresses, expression identities and store observations
+match all the way to the return. Adjacent landing pads that jump to the
+same cleanup can print one jump under both original labels. Each entry
+keeps its source location. An empty block that repeats the label of
+its enclosing test need not occupy an arm of that test. Preserve any
+independent entry. Attribute a missing argument in a bridge record to
+its call site, not to a surrounding branch.
 
 In plain C a bridged Itanium call uses the scope of its argument record.
 Only the normal edge can read the result or return it. Only the failing

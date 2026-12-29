@@ -2755,6 +2755,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
              Func.ExceptionMetadata->Itanium->ParseStatus ==
                  ExceptionParseStatus::Complete) {
     shareLandingPadCopies(Func);
+    recoverHighSourceRegions(Func, MovingBranchObserver, Dispatchers);
   }
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
