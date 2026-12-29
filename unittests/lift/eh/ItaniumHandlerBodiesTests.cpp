@@ -923,6 +923,40 @@ TEST(ItaniumHandlerBodies, ACompletedCallCanResumeAnEarlierUnwind) {
   EXPECT_EQ(llvm::StringRef(C).count("_Unwind_Resume("), 2u) << C;
 }
 
+TEST(ItaniumHandlerBodies, ADifferentPadInTheFirstArmKeepsTheLaterGroup) {
+  constexpr va_t Outer = kPad + 16, Back = kOther + 8;
+  constexpr va_t Second = kLater + 8, Third = Second + 8;
+  auto Invoke = [&](const char *Name, va_t Addr) {
+    return statement(callAt(Name, kRisky + Addr - kEntry, Addr, true), Addr);
+  };
+  // The arm ends on the same pad as the following calls. Only
+  // the middle call in the arm goes elsewhere.
+  auto Arm = branch(use(1), {Invoke("first", kCall), Invoke("other", kOther),
+                             Invoke("back", Back), ret(constant(0))});
+  auto Sites = cleanupSites({{kCall, kPad},
+                             {kOther, Outer},
+                             {Back, kPad},
+                             {kLater, kPad},
+                             {Second, kPad},
+                             {Third, kPad}});
+  auto Func = cleanupFunction(
+      std::move(Sites),
+      {assign(1, constant(1)), Arm, Invoke("later", kLater),
+       Invoke("second", Second), Invoke("third", Third), ret(constant(1))},
+      {statement(call("cleanup", kDtor, {}, true)), anchor(Outer),
+       resume(exception())});
+  const auto C = body(emit(located(Func), /*Structured=*/false));
+  const llvm::StringRef Text(C);
+  EXPECT_EQ(Text.count("neverd_eh_invoke("), 6u) << C;
+  EXPECT_EQ(Text.count("goto L_401040;"), 2u) << C;
+  EXPECT_EQ(Text.count("goto L_401050;"), 1u) << C;
+  EXPECT_EQ(Text.count("break;"), 3u) << C;
+  EXPECT_LT(C.find("goto L_401050;"), C.find("do {")) << C;
+  EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+  EXPECT_LT(C.find("L_401040:"), C.find("cleanup(")) << C;
+  EXPECT_LT(C.find("cleanup("), C.find("L_401050:")) << C;
+}
+
 TEST(ItaniumHandlerBodies, StraightCallsShareOnlyTheFailureTransfer) {
   constexpr va_t Outer = kPad + 16, Final = kLater + 8;
   auto Source = [&](bool Entered) {

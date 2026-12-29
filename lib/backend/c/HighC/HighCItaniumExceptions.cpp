@@ -772,9 +772,9 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     if (!Group || !To || Site->second.NormalExit || EmittedLabels.count(To) ||
         MsvcInvokes.count(&T) || stmtHiddenFromC(T) || stmtSuppressedAsDead(T))
       return false;
-    // On failure only retry at the last change of pad. Don't
-    // scan the same suffix starting at each protected call.
-    if (J != Index && !Calls.empty() && To != Calls.back()->Landing)
+    // On failure retry at the last change of pad. A change within
+    // the leading statement still leaves the entire suffix eligible.
+    if (!Calls.empty() && To != Calls.back()->Landing)
       NextGroup = std::max(LastSite, Index + 1);
     LastSite = J;
     Calls.push_back(&Site->second);

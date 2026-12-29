@@ -16541,8 +16541,10 @@ labels, then separate the labels with real cleanup work. Only the
 adjacent entries may share a break. With a pad farther away, check
 that three straight calls still test each bridge result but save the
 landing values and transfer only once. A jump into the second call
-must prevent that grouping. A missing argument should identify the
-call rather than the outer test.
+must prevent that grouping. Change the pad in the middle of a leading
+branch, then return to the first pad. The branch must keep its own
+transfers without splitting the straight calls after it. A missing
+argument should identify the call rather than the outer test.
 
 In `HighControlFlowSemantics`, jump over a return to the original test
 of a nested loop. Drop the intervening store but keep the branch that
