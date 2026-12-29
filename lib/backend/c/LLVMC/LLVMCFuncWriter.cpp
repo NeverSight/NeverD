@@ -13724,24 +13724,24 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return Body.substr(At + Length) == ";\n";
       }
     };
-    // Only an arm made entirely of the normal-edge transfer can go
-    // away. Save the ranges as they print, including any PHI copies.
+    // Keep PHI copies in their own arm. Only an arm made entirely
+    // of the normal-edge transfer can go away with that transfer.
     struct PrintedBranch {
       size_t TestAt, TestEnd, ThenAt, ThenEnd, ElseAt, ElseEnd;
 
-      bool omitArm(const JumpSite &Site, std::string &Text) const {
+      void fallThrough(const JumpSite &Site, std::string &Text) const {
         const size_t First = Site.FlagLength ? Site.FlagAt : Site.LineAt;
         if (First == ElseAt) {
           Text.erase(ThenEnd, ElseEnd - ThenEnd);
-          return true;
+        } else if (First == ThenAt) {
+          // Keep the other edge, evaluating the original test just once.
+          Text.erase(ThenAt, ElseAt - ThenAt);
+          Text.insert(TestEnd, ")");
+          Text.insert(TestAt, "!(");
+        } else {
+          const size_t End = First < ThenEnd ? ThenEnd : ElseEnd;
+          Text.erase(First, End - First);
         }
-        if (First != ThenAt)
-          return false;
-        // Keep the other edge, evaluating the original test just once.
-        Text.erase(ThenAt, ElseAt - ThenAt);
-        Text.insert(TestEnd, ")");
-        Text.insert(TestAt, "!(");
-        return true;
       }
     };
     struct PrintedBlock {
@@ -13817,10 +13817,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return {};
       return Clause.Exits;
     };
-    auto WriteClause = [&](auto &&Self, const llvm::BasicBlock *Entry,
-                           int Level, const llvm::BasicBlock *Landing,
-                           bool Leaves, ExitJumpFn ExitJump,
-                           const std::string &Completed) -> void {
+    auto WriteClause =
+        [&](auto &&Self, const llvm::BasicBlock *Entry, int Level,
+            const llvm::BasicBlock *Landing, bool Leaves, ExitJumpFn ExitJump,
+            const std::string &Completed, bool FallThrough = false) -> void {
       const int Indent = Level;
       const auto &Clause = BlockScopes->Clauses.at(Entry);
       KnownImmediates.clear();
@@ -14035,8 +14035,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           emitIndent(Indent + 1);
           OS << NormalExit << " = 1;\n";
         }
-        emitIndent(Indent + 1);
-        OS << "goto " << blockLabel(Landing) << ";\n";
+        if (!FallThrough) {
+          emitIndent(Indent + 1);
+          OS << "goto " << blockLabel(Landing) << ";\n";
+        }
       }
       emitIndent(Indent);
       OS << "}\n";
@@ -14397,9 +14399,18 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (ResetAt.count(Place))
         c_stub::writeSEHStateReset(OS.stream(),
                                    1 + static_cast<int>(OpenAt(Place)));
+      const llvm::BasicBlock *Following =
+          EveryJumpLands && Place + 1 < Layout.size() ? Layout[Place + 1]->BB
+                                                      : nullptr;
       if (Block.OnlyJump) {
-        emitIndent(1);
-        OS << "goto " << blockLabel(LandsAt(Block.OnlyJump)) << ";\n";
+        const auto *To = LandsAt(Block.OnlyJump);
+        if (To == Following) {
+          EHFallthroughLabelCandidates.insert(Block.BB);
+          EHFallthroughLabelCandidates.insert(To);
+        } else {
+          emitIndent(1);
+          OS << "goto " << blockLabel(To) << ";\n";
+        }
         continue;
       }
       const auto &Chain = *Block.Scopes;
@@ -14422,10 +14433,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         OS << "__try {\n";
       }
       const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
-      const llvm::BasicBlock *Next =
-          EveryJumpLands && Stay == Chain.size() && Place + 1 < Layout.size()
-              ? Layout[Place + 1]->BB
-              : nullptr;
+      const auto *Next = Stay == Chain.size() ? Following : nullptr;
       const PrintedBranch *Arms = Block.Branch ? &*Block.Branch : nullptr;
       std::string Text = Block.Body;
       // From the last jump back, so that the places before it still hold.
@@ -14434,7 +14442,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         // After layout, the normal edge may lead straight to the next
         // label without leaving any try. Keep its PHI copies and the
         // state analysis above. Only the transfer itself is redundant.
-        if (To == Next && Arms && Arms->omitArm(Site, Text)) {
+        if (To == Next && Arms) {
+          Arms->fallThrough(Site, Text);
           Arms = nullptr;
           EHFallthroughLabelCandidates.insert(To);
           continue;
@@ -14472,13 +14481,27 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                 "LLVMC cannot leave one __finally scope and stay in another");
           return std::make_pair(blockLabel(Lands), Again);
         };
+        // Only the last closing clause adjoins the next label. Decide
+        // its normal exit first: a handler must still jump over a
+        // different normal continuation, even if its own label is next.
+        const auto *After = Level - 1 == Stay ? Following : nullptr;
+        const auto *Normal = BehindTry[Place] == Level - 1
+                                 ? LandsAt(Block.BodyJumps.back().To)
+                                 : nullptr;
+        if (Normal && Normal == After) {
+          EHFallthroughLabelCandidates.insert(Normal);
+          Normal = nullptr;
+        }
+        const bool Falls =
+            Landing && Landing == After && !Normal && LeavesFor(Clause).empty();
+        if (Falls)
+          EHFallthroughLabelCandidates.insert(Landing);
         WriteClause(WriteClause, Entry, static_cast<int>(Level), Landing,
                     Landing && LeavesFinally(Place, Level - 1, Landing),
-                    ExitJump, NormalExit);
-        if (BehindTry[Place] == Level - 1) {
+                    ExitJump, NormalExit, Falls);
+        if (Normal) {
           emitIndent(static_cast<int>(Level));
-          OS << "goto " << blockLabel(LandsAt(Block.BodyJumps.back().To))
-             << ";\n";
+          OS << "goto " << blockLabel(Normal) << ";\n";
         }
       }
     }

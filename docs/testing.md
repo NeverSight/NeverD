@@ -25920,7 +25920,10 @@ block can be reached with it set. Consecutive calls in the same nested
 tries need no intervening jump or private label. Check that a branch
 can fall through on one outcome, but not at the cost of its incoming
 PHI assignment. On retry, the back edge must still set the flag and the
-entry must clear it. With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
+entry must clear it, even without an entry jump. Check the case in
+which both exits continue at the next label and the case in which
+only the handler does. The latter must skip the normal exit's jump.
+With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside
 `fixtures/seh_layout_runtime.c`, which raises from every subset of the calls

@@ -359,7 +359,56 @@ handler:
   EXPECT_EQ(jumpIntoATry(Function), "") << Function;
   EXPECT_EQ(countOf(Function, "__try {"), 2u) << Function;
   EXPECT_EQ(countOf(Function, "} __except ("), 2u) << Function;
-  EXPECT_EQ(countOf(Function, "goto L_b;"), 3u) << Function;
+  // The normal and exceptional edges from the first try agree.
+  // Only the retry from the second handler still needs the label.
+  EXPECT_EQ(countOf(Function, "goto L_b;"), 1u) << Function;
+  EXPECT_LT(Function.find("work(1);"), Function.find("L_b:")) << Function;
+  EXPECT_LT(Function.find("L_b:"), Function.find("work(2);")) << Function;
+  EXPECT_LT(Function.find("work(2);"), Function.find("goto L_b;")) << Function;
+  EXPECT_EQ(countOf(Function, "goto "), 1u) << Function;
+}
+
+// The handler label is physically next, but the normal path must
+// still jump over it. The handler in turn must skip that jump.
+TEST(SEHSharedTryLayout, ANearbyHandlerSkipsADifferentNormalExit) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @separate(i1 %second) personality ptr @__C_specific_handler {
+entry:
+  br i1 %second, label %begin.b, label %begin.a
+begin.a:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+begin.b:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %next unwind label %pad
+next:
+  invoke void @work(i32 2) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+handler:
+  ret i32 7
+done:
+  ret i32 5
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "separate");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "} __except ("), 1u) << Function;
+  EXPECT_NE(
+      Function.find("goto L_handler;\n    }\n    goto L_done;\nL_handler:"),
+      std::string::npos)
+      << Function;
+  EXPECT_LT(Function.find("L_handler:"), Function.find("return 7;"))
+      << Function;
+  EXPECT_LT(Function.find("return 7;"), Function.find("L_done:")) << Function;
+  EXPECT_LT(Function.find("L_done:"), Function.find("return 5;")) << Function;
 }
 
 // A `__finally` scope with a loop and a return inside it.  The jump back to
@@ -472,6 +521,8 @@ pad:
   EXPECT_EQ(countOf(Function, " = 7;"), 1u) << Function;
   EXPECT_LT(Function.find("if (direct)"), Function.find(" = 5;")) << Function;
   EXPECT_LT(Function.find(" = 5;"), Function.find("L_join:")) << Function;
+  EXPECT_EQ(countOf(Function, "goto L_join;"), 1u) << Function;
+  EXPECT_LT(Function.find(" = 5;"), Function.find("} else {")) << Function;
   EXPECT_LT(Function.find("work(2);"), Function.find(" = 7;")) << Function;
   EXPECT_LT(Function.find(" = 7;"), Function.rfind("goto L_join;")) << Function;
 }
@@ -522,17 +573,17 @@ outer.pad:
   EXPECT_EQ(countOf(Function, "__try {"), 2u) << Function;
   EXPECT_EQ(countOf(Function, "} __finally {"), 1u) << Function;
   EXPECT_EQ(countOf(Function, "} __except ("), 1u) << Function;
-  // The clause's jump to the handler's block, and nothing before it.
-  EXPECT_NE(Function.find(") {\n            goto L_outer_b;\n        }"),
+  // Both paths continue under the outer try. There is no flag
+  // assignment or transfer between the inner clause and the call.
+  EXPECT_NE(Function.find(") {\n        }\n        work(3);"),
             std::string::npos)
       << Function;
-  // Only the scope's first block clears the flag.
+  EXPECT_EQ(Function.find("L_outer_b"), std::string::npos) << Function;
   EXPECT_EQ(countOf(Function, "neverd_seh_normal = 0;"), 1u) << Function;
-  const llvm::StringRef First = blockAt(Function, "L_outer_a");
-  ASSERT_FALSE(First.empty()) << Function;
-  EXPECT_TRUE(First.starts_with(
-      "L_outer_a:\n    neverd_seh_normal = 0;\n    __try {\n"))
-      << First.str();
+  EXPECT_NE(Function.find(
+                "    neverd_seh_normal = 0;\n    __try {\n        work(1);"),
+            std::string::npos)
+      << Function;
   // The return inside the scope and the jump out of it at its end set it.
   EXPECT_EQ(countOf(Function, "neverd_seh_normal = 1;"), 2u) << Function;
 }

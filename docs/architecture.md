@@ -1863,8 +1863,13 @@ Once LLVM C has laid out the SEH scopes, a final unconditional jump can
 fall through to the next block if no enclosing try ends on the way.
 If one arm of a conditional contains only that transfer, print a guard
 for the other arm. Test the original condition once, inverting it when
-the true arm falls through. Keep PHI copies and normal-exit bookkeeping
-on their edges, and keep the label for any remaining jump.
+the true arm falls through. If the arm assigns an incoming PHI value,
+keep the assignment in that arm and drop just the final transfer.
+Preserve the normal-exit flag on edges that leave a finally scope.
+The entry can fall through to the first protected block without losing
+its reset. After the last closing clause, the normal exit can continue
+at the next label. An exception handler can do the same only if no
+other continuation intervenes.
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 
@@ -31122,8 +31127,8 @@ one byte into the call behind, and that call is not in the `__try`.
 records where the guarded code ends. The range the image encodes stays as it
 is, for native output and for display. ARM64 looks up the call itself. A
 handler block that ordinary code also reaches is a jump target of its
-`__except` arm, which prints a `goto` to it, so no pass takes its label for
-unused.
+`__except` arm. Keep its label as long as any explicit jump needs it,
+even when another edge falls through.
 
 `setjmp` on x64, ARM and ARM64 Windows takes its caller's EstablisherFrame after
 the jump buffer, and `longjmp` unwinds to the frame it finds in the buffer. The
