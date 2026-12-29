@@ -336,7 +336,7 @@ bool Decoder::decodeMicroMIPSRelease6(const uint8_t *Bytes, size_t Len,
     if (const auto Alu = mips::microR6ScaledALU(Word))
       return decodeMIPSEquivalent(Bytes, *Alu, Addr);
     if (const auto Hw = mips::microR6HardwareRegister(Word))
-      return decodeR6HardwareRegister(Bytes, *Hw, Addr);
+      return decodeMIPSHardwareRegister(Bytes, *Hw, Addr);
   }
   if (Size == 4 && (Major == 8 || Major == 0x18))
     if (const auto Cache = mips::microR6Cache(Word))
@@ -545,9 +545,10 @@ bool Decoder::decodeMIPSASE(const uint8_t *Bytes, size_t Len, va_t Addr) {
                       cs_insn_name(Handle, InsnBuf->id));
       return true;
     }
-    if ((Physical & 0xffe0063f) == 0x7c00003b)
-      return decodeR6HardwareRegister(Bytes, Physical, Addr);
   }
+  if (!isMIPSCompressedMode(CurrentMode) &&
+      decodeMIPSHardwareRegister(Bytes, Physical, Addr))
+    return true;
   if (isMIPS64(TargetArch) && CurrentMode != InstructionMode::MicroMIPS) {
     if (MIPS->isDSPIndexedDoubleword(Physical)) {
       if (!decodeMIPSEquivalent(Bytes, Physical & ~0x200u, Addr))
@@ -598,13 +599,15 @@ bool Decoder::decodeR6FloatCompare(const uint8_t *Bytes, uint32_t Classic,
   return true;
 }
 
-bool Decoder::decodeR6HardwareRegister(const uint8_t *Bytes, uint32_t Word,
-                                       va_t Addr) {
-  const unsigned RD = (Word >> 11) & 31, RT = (Word >> 16) & 31;
-  const unsigned Selector = (Word >> 6) & 7;
-  if (!mips::supportedR6HardwareRegister((Selector << 5) | RD) ||
-      !decodeMIPSEquivalent(Bytes, 0x7c00e83b | (RT << 16), Addr))
+bool Decoder::decodeMIPSHardwareRegister(const uint8_t *Bytes, uint32_t Word,
+                                         va_t Addr) {
+  const auto Key = mips::hardwareRegisterKey(Word, MIPSISARevision);
+  const unsigned RT = (Word >> 16) & 31;
+  // Capstone only decodes HWR29. Restore the actual hardware operand in
+  // both the detail and the spelling, keeping the physical bytes.
+  if (!Key || !decodeMIPSEquivalent(Bytes, 0x7c00e83b | (RT << 16), Addr))
     return false;
+  const unsigned RD = *Key & 31, Selector = *Key >> 5;
   if (Detail) {
     auto &M = InsnBuf->detail->mips;
     M.op_count = 2;

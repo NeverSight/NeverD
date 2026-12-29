@@ -20,6 +20,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/lift/ARM/ARMLifter.h"
 #include "neverd/lift/AVR/AVRLifter.h"
@@ -269,8 +270,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
         (Historical ? (Historical > 5 || Revision ||
                        isMIPS64(TheArch) != (Historical >= 3) ||
                        isMIPSCompressedMode(Mode))
-                    : (Revision != 1 && Revision != 2 && Revision != 3 &&
-                       Revision != 5 && Revision != 6)) ||
+                    : (!mips::isPreR6Release(Revision) && Revision != 6)) ||
         (Revision == 1 && Mode == InstructionMode::MicroMIPS) ||
         (Revision > 2 && Mode == InstructionMode::MIPS16)) {
       syncError() << "unsupported MIPS instruction mode\n";

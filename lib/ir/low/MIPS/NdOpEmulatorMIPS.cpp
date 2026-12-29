@@ -297,7 +297,10 @@ bool NdOpEmulator::stepMIPSSystem(const LowOp &Op, MIPSSystemContext &Context) {
       writeOutput(Op.Output, *Result->Destination);
     return true;
   }
-  if (Wide && !R6 && !mips::isMSANativeVector(Id) && !mips::isMSAControl(Id))
+  const bool PreR6 = Img.MIPS && !Img.MIPS->HistoricalISA && !Img.MIPS->R5900 &&
+                     mips::isPreR6Release(Img.MIPS->ISARevision);
+  if (Wide && !R6 && !PreR6 && !mips::isMSANativeVector(Id) &&
+      !mips::isMSAControl(Id))
     return false;
   if (Id == Intrinsic::MIPSExecutionHazardBarrier) {
     Context.ExecutionHazardPending = false;
@@ -356,8 +359,10 @@ bool NdOpEmulator::stepMIPSSystem(const LowOp &Op, MIPSSystemContext &Context) {
         break;
       }
     }
-    if (!Context.Cache->apply(
-            {Op.Addr, VA, *T, Code, Action, uint8_t(R6 ? 6 : 2)}))
+    MIPSCacheRequest Request{Op.Addr, VA, *T, Code, Action};
+    if (Img.MIPS)
+      Request.ISARevision = Img.MIPS->ISARevision;
+    if (!Context.Cache->apply(Request))
       return false;
     // Cache eviction and coherent maintenance can invalidate an outstanding
     // reservation. The generic board interface cannot certify the live line.
@@ -484,10 +489,12 @@ bool NdOpEmulator::stepMIPSSystem(const LowOp &Op, MIPSSystemContext &Context) {
   }
   if (!mips::isSystemIntrinsic(Id) || Context.ExecutionHazardPending)
     return false;
+  if (PreR6 && Img.MIPS->ISARevision == 1 && !mips::cp0Transfer(Id))
+    return false;
   if (Id == Intrinsic::MIPSReadHardwareRegister ||
       Id == Intrinsic::MIPSReadR6HardwareRegister) {
     const bool Selected = Id == Intrinsic::MIPSReadR6HardwareRegister;
-    if (Selected && !R6)
+    if (Selected != R6)
       return false;
     const unsigned Index = Op.Inputs[1].Offset & 31,
                    Selector = Op.Inputs[1].Offset >> 5;
@@ -512,7 +519,7 @@ bool NdOpEmulator::stepMIPSSystem(const LowOp &Op, MIPSSystemContext &Context) {
     const uint8_t Key = Op.Inputs[1].Offset;
     const bool Write = C->Write;
     if (C->RS != 0 && C->RS != 4) {
-      if (!R6 || !Context.CP0)
+      if ((!R6 && !(PreR6 && C->Bytes == 8)) || !Context.CP0)
         return false;
       const auto View = C->Bytes == 4 ? MIPSCP0ExtendedView::HighWord
                                       : MIPSCP0ExtendedView::Doubleword;

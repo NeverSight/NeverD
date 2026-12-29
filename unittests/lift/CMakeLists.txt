@@ -53,6 +53,7 @@ add_neverd_unittest(NeverDMIPSIntegerTests
   mips/MIPS16MemoryTests.cpp
   mips/MIPS16FrameTests.cpp
   mips/MIPS16E2Tests.cpp
+  mips/MIPSClassicSystemTests.cpp
   mips/MIPSHistoricalTests.cpp
   mips/MIPSHistoricalScheduleTests.cpp
   mips/MIPSDSPTests.cpp

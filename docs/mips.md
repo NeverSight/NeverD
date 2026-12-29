@@ -2403,6 +2403,15 @@ word store reads just the low four bytes. The zero register discards a
 result without suppressing the access. Release 6 uses separate encodings
 described below.
 
+The same classic releases admit `MFC0` and `MTC0`. MIPS64 also admits
+`DMFC0` and `DMTC0` with an explicit doubleword view supplied by the board.
+The register number and selector travel together through every transfer.
+High-word transfers still require the Release 6 profile here. Releases 2,
+3 and 5 also admit `DI`, `EI` and `RDHWR` for indices 0–3 and 29–31 with
+selector zero. The first four hardware reads sign-extend a word on MIPS64.
+UserLocal and the implementation-specific observations keep the full GPR.
+Release 1 retains the SSNOP interpretation of the later EHB encoding.
+
 `NdOpEmulator::setMIPSReservationModel` explicitly selects a flat,
 synchronizable ordinary-RAM model with identity virtual/physical addresses,
 Config5.LLB=1 and a supplied power-of-two coherence granule of at least four
@@ -2455,8 +2464,10 @@ platform. The [MT manual rev1.12, p42](https://docs.alexrp.com/mips/mips32_mt.pd
 resolves the inverted MVP condition in the older e2 pseudocode. The pinned
 Unicorn MT helpers are stubs and are not a semantic oracle for these forms.
 
-CACHE/PREF preserve the five-bit operation/hint, signed nine-bit offset and
-32-bit effective address as effectful LowIR intrinsics. Both may write memory
+CACHE/PREF preserve the five-bit operation or hint and the effective address
+as effectful LowIR intrinsics. MIPS16e2 uses a signed nine-bit offset and a
+32-bit address. Classic Releases 1, 2, 3 and 5 use a signed 16-bit offset and
+the full GPR width. The board receives the issuing ISA revision. Both may write memory
 (PREF PrepareForStore included), so they end outgoing stack-memory setup proofs.
 Dead-code elimination retains both. A bound `MIPSCachePlatform` translates
 the virtual address as a data read and receives the selected cache, exact

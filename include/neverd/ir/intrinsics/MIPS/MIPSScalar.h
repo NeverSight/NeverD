@@ -21,6 +21,10 @@
 
 namespace neverd::mips {
 
+constexpr bool isPreR6Release(unsigned Revision) {
+  return Revision == 1 || Revision == 2 || Revision == 3 || Revision == 5;
+}
+
 struct IntegerMemoryAccess {
   uint8_t Bytes;
   bool Store, Signed, Wide;
@@ -290,6 +294,20 @@ constexpr bool supportedR6HardwareRegister(uint64_t Key) {
          ((Key & 31) == 4 || Key == 5 || supportedHardwareRegister(Key));
 }
 
+/// RDHWR uses the low five bits of the key for the register number. Only
+/// Release 6 can also carry a three-bit selector in the instruction.
+constexpr std::optional<uint8_t> hardwareRegisterKey(uint32_t Word,
+                                                     unsigned Revision) {
+  const bool R6 = Revision == 6;
+  if ((!R6 && (Revision < 2 || !isPreR6Release(Revision))) ||
+      (Word & (R6 ? 0xffe0063fu : 0xffe007ffu)) != 0x7c00003b)
+    return std::nullopt;
+  const uint8_t Key = ((Word >> 11) & 31) | ((Word >> 1) & 0xe0);
+  if (R6 ? !supportedR6HardwareRegister(Key) : !supportedHardwareRegister(Key))
+    return std::nullopt;
+  return Key;
+}
+
 constexpr bool isScalarIntrinsic(Intrinsic Id) {
   return mergeMemory(Id).has_value() || Id == Intrinsic::MIPSUnpredictable ||
          Id == Intrinsic::MIPSRequireWord ||
@@ -413,9 +431,13 @@ constexpr bool scalarShapeIsValid(Intrinsic Id, const ScalarShape &S) {
                  : S.Inputs == 2 && S.OutputWritable &&
                        S.OutputBytes == C->Bytes;
     }
-    if (Id == Intrinsic::MIPSReadR6HardwareRegister)
+    if (Id == Intrinsic::MIPSReadHardwareRegister ||
+        Id == Intrinsic::MIPSReadR6HardwareRegister)
       return S.Inputs == 2 && S.OutputWritable && S.FirstBytes == 1 &&
-             S.FirstConstant && supportedR6HardwareRegister(*S.FirstConstant) &&
+             S.FirstConstant &&
+             (Id == Intrinsic::MIPSReadR6HardwareRegister
+                  ? supportedR6HardwareRegister(*S.FirstConstant)
+                  : supportedHardwareRegister(*S.FirstConstant)) &&
              (S.OutputBytes == 4 || S.OutputBytes == 8) &&
              (S.Target == Arch::Unknown ||
               S.OutputBytes == (isMIPS64(S.Target) ? 8 : 4));
@@ -423,9 +445,6 @@ constexpr bool scalarShapeIsValid(Intrinsic Id, const ScalarShape &S) {
         (isMIPS64(S.Target) && Id != Intrinsic::MIPSDisableInterrupts &&
          Id != Intrinsic::MIPSEnableInterrupts))
       return false;
-    if (Id == Intrinsic::MIPSReadHardwareRegister)
-      return S.Inputs == 2 && S.FirstBytes == 1 && S.FirstConstant &&
-             supportedHardwareRegister(*S.FirstConstant);
     return S.Inputs == 1;
   }
   if (Id == Intrinsic::MIPSExecutionHazardBarrier)

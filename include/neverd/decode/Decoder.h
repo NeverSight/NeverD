@@ -429,7 +429,8 @@ private:
   bool decodeMIPSEquivalent(const uint8_t *Bytes, uint32_t Classic, va_t Addr,
                             bool HalfwordBranch = false);
   bool decodeR6FloatCompare(const uint8_t *Bytes, uint32_t Classic, va_t Addr);
-  bool decodeR6HardwareRegister(const uint8_t *Bytes, uint32_t Word, va_t Addr);
+  bool decodeMIPSHardwareRegister(const uint8_t *Bytes, uint32_t Word,
+                                  va_t Addr);
   bool decodeMicroMIPSRelease6(const uint8_t *Bytes, size_t Len, va_t Addr);
   bool decodeMIPSReservation(const uint8_t *Bytes, uint32_t Word, va_t Addr);
   /// The R5900's own instruction \p Word, spelled \p Name.

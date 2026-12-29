@@ -44,12 +44,10 @@ bool MIPSLifter::liftSystem(State &S, uint32_t Word) const {
     S.emitIntrinsic(Intrinsic::MIPSPause, {});
     return true;
   }
-  if (Opcode == 16 && !(Word & 0x7f8)) {
+  if (Opcode == mips::major::COP0 && !(Word & 0x7f8)) {
     if (const auto C = mips::cp0TransferEncoding(RS)) {
       const unsigned Key = ((Word & 7) << 5) | RD;
-      if (C->Bytes > S.Width ||
-          (!R6 && !(HistoricalISA == 3 && (RS == 1 || RS == 5)) && RS != 0 &&
-           RS != 4) ||
+      if (C->Bytes > S.Width || (!R6 && C->Bytes == 4 && RS != 0 && RS != 4) ||
           (!HasMT && !R6 && mips::cp0RequiresMT(Key)))
         return false;
       if (C->Write)
@@ -63,9 +61,9 @@ bool MIPSLifter::liftSystem(State &S, uint32_t Word) const {
     }
   }
   const unsigned Function = Word & 127;
-  if ((!R6 && (Opcode == 47 || Opcode == 51)) ||
+  if ((!R6 && (Opcode == mips::major::CACHE || Opcode == mips::major::PREF)) ||
       (R6 && Opcode == 31 && (Function == 0x25 || Function == 0x35))) {
-    const bool Prefetch = R6 ? Function == 0x35 : Opcode == 51;
+    const bool Prefetch = R6 ? Function == 0x35 : Opcode == mips::major::PREF;
     if (R6 && Prefetch && RT >= 24)
       return false;
     const auto Offset =
@@ -76,8 +74,9 @@ bool MIPSLifter::liftSystem(State &S, uint32_t Word) const {
                     {}, {NdVar::cst(RT, 1), Address});
     return true;
   }
-  if (HasMT && ((Word & 0xffe0ffdf) == 0x41600bc1 ||
-                (Word & 0xffe0ffdf) == 0x41600001)) {
+  if (HasMT && S.Width == 4 &&
+      ((Word & 0xffe0ffdf) == 0x41600bc1 ||
+       (Word & 0xffe0ffdf) == 0x41600001)) {
     const bool Thread = Word & 0x800;
     const auto Id = Thread ? (Word & 32 ? Intrinsic::MIPSEnableMT
                                         : Intrinsic::MIPSDisableMT)
@@ -118,14 +117,11 @@ bool MIPSLifter::liftSystem(State &S, uint32_t Word) const {
     }
     return true;
   }
-  if ((Word & (R6 ? 0xffe0063fu : 0xffe007ffu)) == 0x7c00003b) {
-    const unsigned Key = RD | (R6 ? (Word >> 1) & 0xe0 : 0);
-    if (R6 && !mips::supportedR6HardwareRegister(Key))
-      return false;
+  if (const auto Key = mips::hardwareRegisterKey(Word, ISARevision)) {
     const auto Result = S.makeTemp(S.Width);
     S.emitIntrinsic(R6 ? Intrinsic::MIPSReadR6HardwareRegister
                        : Intrinsic::MIPSReadHardwareRegister,
-                    Result, {NdVar::cst(Key, 1)});
+                    Result, {NdVar::cst(*Key, 1)});
     S.write(RT, Result);
     return true;
   }
