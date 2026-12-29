@@ -1552,6 +1552,25 @@ TEST(SymMBAHigherProduct, PairsACommonLiteralBeforeSpendingTheWholeRoot) {
     }
 }
 
+TEST(SymMBAHigherProduct, RetainsTheFirstGateAtTheExactWideJoinBudget) {
+  constexpr unsigned W = 10753;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Z = C.mkVar("z", W), Q = C.mkVar("q", W);
+  auto E =
+      C.mkXor({X, C.mkAnd({X, Y, Z}), C.mkAnd(X, Q), C.mkAnd({X, Y, Z, Q})});
+  // Joining X ^ (X & Y & Z) also builds the mask Y & Z. The
+  // first verified gate leaves no work for a second grouping.
+  auto Before = C.readabilityCost(E);
+  detail::WorkBudget Work(159);
+  unsigned N = 0;
+  auto Out = detail::foldBooleanWord(C, E, {}, Work, &N);
+  EXPECT_LT(C.readabilityCost(Out), Before);
+  EXPECT_EQ(N, 4u);
+  EXPECT_LE(Work.used(), 159u);
+  expectBooleanColumns(C, E, Out);
+}
+
 TEST(SymMBAHigherProduct, PricesProofAndScoreAtTheWordSearchBoundary) {
   for (unsigned W : {9217u, 3073u, 3585u}) {
     const bool Local = W == 9217;
@@ -2049,6 +2068,41 @@ SymRef booleanRow(SymContext &C, std::array<SymRef, 6> V, uint64_t Terms) {
     Terms &= Terms - 1;
   }
   return C.mkNot(C.mkXor(Row));
+}
+
+TEST(SymMBAHigherProduct, FactorsSignedSubgroupsOnBothSidesOfAPivot) {
+  for (unsigned W : {8u, 65u, 4097u}) {
+    for (unsigned Sign : {0u, 5u, 31u}) {
+      SymContext C;
+      std::array<SymRef, 6> V;
+      for (unsigned I = 0; I != V.size(); ++I) {
+        auto X = C.mkVar("v" + std::to_string(I), W);
+        V[I] = Sign & (1u << I) ? X : C.mkNot(X);
+      }
+      // V5 times all subsets of V0..V4: the XOR factors into V5
+      // and five complements. Also try two overlapping support cubes
+      // and a single missing term inside the larger cube.
+      for (uint64_t Mask : {0xffffffff00000000ULL, 0x00ffffff00ff0000ULL,
+                            0xffffefff00000000ULL}) {
+        SCOPED_TRACE(::testing::Message() << W << '/' << Sign << '/' << Mask);
+        auto E = booleanRow(C, V, Mask);
+        auto Before = C.readabilityCost(E);
+        unsigned N = 0;
+        detail::WorkBudget Work(512);
+        auto T = detail::foldBooleanWord(C, E, {}, Work, &N);
+        EXPECT_EQ(N, 6u);
+        EXPECT_LE(Work.used(), 512u);
+        if (Mask == 0xffffffff00000000ULL) {
+          auto Expected =
+              C.mkNot(C.mkAnd({C.mkNot(V[0]), C.mkNot(V[1]), C.mkNot(V[2]),
+                               C.mkNot(V[3]), C.mkNot(V[4]), V[5]}));
+          EXPECT_EQ(T, Expected);
+        } else
+          EXPECT_LT(3 * C.readabilityCost(T), Before);
+        expectBooleanColumns(C, E, T);
+      }
+    }
+  }
 }
 
 TEST(SymMBAHigherProduct, AllowsADirectSplitAfterRepeatedLiteralReads) {

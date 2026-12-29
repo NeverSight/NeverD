@@ -521,12 +521,12 @@ bool chargeWordScore(const SymContext &Ctx, detail::WorkBudget &Work) {
 }
 
 // With little work left a complete truth table can cost more than
-// the root. Pair literal products P and P&q under a single pivot q.
+// the root. Group literal products P and P&q around a pivot q.
 // The two sets are disjoint and XOR(P ^ P&q) = XOR(P) & ~q.
-// All products must be literal-only. Unselected terms are copied
-// unchanged, so only the replacement needs a fresh column proof.
+// Recheck the gate for a single split or the entire joined word
+// when splitting further, using the original products as leaves.
 SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
-                        detail::WorkBudget &Work, unsigned &Inputs) {
+                        detail::WorkBudget &Work, unsigned *Inputs) {
   const bool Invert = Ctx.op(E) == SymOp::Not;
   const auto Root = Invert ? Ctx.operand(E, 0) : E;
   const size_t N = Ctx.numOperands(Root);
@@ -584,37 +584,46 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   // Supports only nominate a group. A previous rewrite may
   // have flipped just one literal: check each eligible pair in that
   // case, and keep looking if the first pivot has no legal join.
-  unsigned Pivot = 0;
-  uint64_t Pairs = 0;
-  bool Negated = false;
-  for (unsigned J = 0; J < Atoms.size(); ++J) {
-    const auto Bit = WordColumns[J];
-    uint64_t Match = Present & ((Present & Bit) >> (1u << J));
-    if (std::popcount(Match) <= std::popcount(Pairs))
-      continue;
-    bool Negate = Negative & (1u << J);
-    if (Positive & Negative) {
-      if (!Work.canConsume(std::popcount(Match)))
-        break;
-      Work.consume(std::popcount(Match));
-      uint64_t Pos = 0, Neg = 0;
-      for (auto Bits = Match; Bits; Bits &= Bits - 1) {
-        unsigned P = std::countr_zero(Bits);
-        auto Joined = Columns[P | (1u << J)];
-        if ((Columns[P] & Bit) == Joined)
-          Pos |= uint64_t{1} << P;
-        if ((Columns[P] & ~Bit) == Joined)
-          Neg |= uint64_t{1} << P;
-      }
-      Negate = std::popcount(Neg) >= std::popcount(Pos);
-      Match = Negate ? Neg : Pos;
+  struct Selection {
+    unsigned Axis;
+    uint64_t Pairs;
+    bool Negative;
+  };
+  auto Select = [&](uint64_t Mask, size_t Hold) {
+    unsigned Pivot = 0;
+    uint64_t Pairs = 0;
+    bool Negated = false;
+    for (unsigned J = 0; J < Atoms.size(); ++J) {
+      const auto Bit = WordColumns[J];
+      uint64_t Match = Mask & ((Mask & Bit) >> (1u << J));
       if (std::popcount(Match) <= std::popcount(Pairs))
         continue;
+      bool Negate = Negative & (1u << J);
+      if (Positive & Negative) {
+        if (!Work.canConsume(Hold + std::popcount(Match)))
+          break;
+        Work.consume(std::popcount(Match));
+        uint64_t Pos = 0, Neg = 0;
+        for (auto Bits = Match; Bits; Bits &= Bits - 1) {
+          unsigned P = std::countr_zero(Bits);
+          auto Joined = Columns[P | (1u << J)];
+          if ((Columns[P] & Bit) == Joined)
+            Pos |= uint64_t{1} << P;
+          if ((Columns[P] & ~Bit) == Joined)
+            Neg |= uint64_t{1} << P;
+        }
+        Negate = std::popcount(Neg) >= std::popcount(Pos);
+        Match = Negate ? Neg : Pos;
+        if (std::popcount(Match) <= std::popcount(Pairs))
+          continue;
+      }
+      Pairs = Match;
+      Pivot = J;
+      Negated = Negate;
     }
-    Pairs = Match;
-    Pivot = J;
-    Negated = Negate;
-  }
+    return Selection{Pivot, Pairs, Negated};
+  };
+  const auto [Pivot, Pairs, Negated] = Select(Present, 0);
   if (!Pairs)
     return E;
   const size_t K = std::popcount(Pairs);
@@ -623,27 +632,12 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
       N - K + Blocks * (1 + Invert + !Negated + (K > 1) + bool(Untouched));
   if (!Work.canConsume(Emit + N + 2))
     return E;
-  Work.consume(Emit);
+
   WordMemo Memo;
   std::array<SymRef, Keys> Args;
   static_assert(sizeof(Terms) + sizeof(Columns) + sizeof(Args) <=
                 sizeof(WordPlan) + sizeof(RecipeMemo));
   static_assert(Keys <= 64);
-  size_t Count = 0;
-  for (auto Bits = Pairs; Bits; Bits &= Bits - 1) {
-    unsigned P = std::countr_zero(Bits);
-    // Freeze the already verified literal products as leaves.
-    Memo.try_emplace(Terms[P].index(), Columns[P]);
-    Args[Count++] = Terms[P];
-  }
-  // Original xor the untouched columns is the exact contribution
-  // being replaced. Do not need a second walk over the paired arms.
-  auto Expected = Original;
-  for (auto Bits = Untouched; Bits; Bits &= Bits - 1) {
-    unsigned P = std::countr_zero(Bits);
-    Args[Count++] = Terms[P];
-    Expected ^= Columns[P];
-  }
   // A binary XOR may expose A ^ (A & M). The builder then masks
   // A again and can also materialize M from several literal factors.
   // Account for those full-width operations on either side of the gate.
@@ -663,25 +657,106 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     }
     return Ctx.mkXor(Parts);
   };
-  auto Q = Atoms[Pivot];
-  auto X = K > 1 ? Join(llvm::ArrayRef(Args).take_front(K)) : Args[0];
-  if (!X)
-    return E;
-  auto Gate = Ctx.mkAnd(X, Negated ? Q : Ctx.mkNot(Q));
-  if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Memo) != Expected)
-    return E;
-  Args[K - 1] = Gate;
-  auto Out =
-      Untouched ? Join(llvm::ArrayRef(Args).slice(K - 1, Count - K + 1)) : Gate;
-  if (!Out)
-    return E;
-  if (Invert)
-    Out = Ctx.mkNot(Out);
-  if (!chargeWordScore(Ctx, Work) ||
-      detail::readingScore(Ctx, Out) >= detail::readingScore(Ctx, E))
-    return E;
-  Inputs = Atoms.size();
-  return Out;
+  // A second pass is useful only when the caller wants the
+  // whole word. Estimate one proof and one score over the
+  // remaining terms, both polarities, and each new split
+  // (XOR, AND, NOT, their four edges and the pivot). Charge
+  // actual visits and full-width builders separately.
+  const size_t Check = 2 * (N - K + 2 * Atoms.size());
+  constexpr size_t CheckSplit = 2 * (3 + 4 + 1);
+  auto CanSplit = [&](size_t Hold) {
+    return Work.canConsume(Hold + Atoms.size() + CheckSplit + 2 + Blocks);
+  };
+  // Keep the first proved gate even if a nested split cannot
+  // pay for its reconstruction, output proof or final score.
+  auto Build = [&](SymRef Incumbent) -> SymRef {
+    const bool Refine = Incumbent != E;
+    Work.consume(Emit);
+    size_t Count = 0;
+    bool Nested = false;
+    size_t Reserve = Check;
+    // Each recursive call receives at most half as many terms.
+    // A group appends one gate instead of its paired products.
+    auto Append = [&](auto &Self, uint64_t Mask) -> bool {
+      while (Refine && Mask && !std::has_single_bit(Mask) &&
+             CanSplit(Reserve)) {
+        Work.consume(Atoms.size());
+        auto [Axis, Best, Inverted] = Select(Mask, Reserve + CheckSplit);
+        if (!Best)
+          break;
+        const auto Price =
+            2 + Blocks * (1 + !Inverted + !std::has_single_bit(Best));
+        if (!Work.canConsume(Reserve + Price + CheckSplit))
+          break;
+        Work.consume(Price);
+        Reserve += CheckSplit;
+        Nested = true;
+        const auto Begin = Count;
+        if (!Self(Self, Best))
+          return false;
+        auto X = Count == Begin + 1
+                     ? Args[Begin]
+                     : Join(llvm::ArrayRef(Args).slice(Begin, Count - Begin));
+        if (!X)
+          return false;
+        auto Gate = Atoms[Axis];
+        Count = Begin;
+        Args[Count++] = Ctx.mkAnd(X, Inverted ? Gate : Ctx.mkNot(Gate));
+        Mask &= ~(Best | (Best << (1u << Axis)));
+      }
+      for (; Mask; Mask &= Mask - 1) {
+        unsigned P = std::countr_zero(Mask);
+        // Known columns are leaves. The second pass uses the same
+        // binding order, but can encounter a previously untouched term.
+        if (Memo.size() < detail::limits::kMaxBooleanBoundaryNodes)
+          Memo.try_emplace(Terms[P].index(), Columns[P]);
+        Args[Count++] = Terms[P];
+      }
+      return true;
+    };
+    if (!Append(Append, Pairs))
+      return Incumbent;
+    auto Q = Atoms[Pivot];
+    auto X = Count > 1 ? Join(llvm::ArrayRef(Args).take_front(Count)) : Args[0];
+    if (!X)
+      return Incumbent;
+    auto Gate = Ctx.mkAnd(X, Negated ? Q : Ctx.mkNot(Q));
+    Count = 1;
+    Args[0] = Gate;
+    if (Refine) {
+      if (!Append(Append, Untouched) || !Nested)
+        return Incumbent;
+    } else {
+      // A single split copies the untouched terms unchanged.
+      // Only its gate needs a column proof. After regrouping, prove
+      // the entire word against the original assignment vector.
+      auto Expected = Original;
+      for (auto T = Untouched; T; T &= T - 1) {
+        unsigned P = std::countr_zero(T);
+        Args[Count++] = Terms[P];
+        Expected ^= Columns[P];
+      }
+      if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Memo) != Expected)
+        return Incumbent;
+    }
+    auto Out = Count > 1 ? Join(llvm::ArrayRef(Args).take_front(Count)) : Gate;
+    if (!Out || (Refine && readWord(Ctx, Out, Atoms, Atoms.size(), Work,
+                                    Memo) != Original))
+      return Incumbent;
+    if (Invert)
+      Out = Ctx.mkNot(Out);
+    if (!chargeWordScore(Ctx, Work) ||
+        detail::readingScore(Ctx, Out) >= detail::readingScore(Ctx, Incumbent))
+      return Incumbent;
+    return Out;
+  };
+  auto Result = Build(E);
+  if (Result == E || !Inputs)
+    return Result;
+  *Inputs = Atoms.size();
+  if ((K < 2 && std::popcount(Untouched) < 2) || !CanSplit(Emit + Check))
+    return Result;
+  return Build(Result);
 }
 
 /// Independent free inputs need one leaf each and binary joins connecting
@@ -1462,7 +1537,7 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
         (Read > Work.available() / 3 &&
          (Read > Work.available() / 2 || !Work.canConsume(Read + Plan)));
     if (Tight || !Work.canConsume(3 * optimalTableWork(3) + 4 * ExtraBlocks)) {
-      auto Result = pairWordProducts(Ctx, E, Max, Work, *NumAtoms);
+      auto Result = pairWordProducts(Ctx, E, Max, Work, NumAtoms);
       if (Tight || Result != E) {
         Budget.consume(Work.used());
         return Result;
@@ -1609,8 +1684,7 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
   // retry the plan only if its actual emission is still affordable.
   if (!NumAtoms && Direct && Storage >= Scratch &&
       !Work.canConsume(Emit(Inv) + 2 * (Score(Inv) / WordLeaf))) {
-    unsigned Inputs = 0;
-    auto Local = pairWordProducts(Ctx, E, Max, Work, Inputs);
+    auto Local = pairWordProducts(Ctx, E, Max, Work, nullptr);
     if (Local != E)
       return Finish(Local);
   }
