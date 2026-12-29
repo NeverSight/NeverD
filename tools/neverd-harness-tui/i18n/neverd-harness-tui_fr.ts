@@ -837,6 +837,14 @@ F10      Quitter
       <source>One absolute file path per line</source>
       <translation>Un chemin de fichier absolu par ligne</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Coller une image</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>Aucune image disponible dans le presse-papiers. Choisissez un fichier avec F3.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

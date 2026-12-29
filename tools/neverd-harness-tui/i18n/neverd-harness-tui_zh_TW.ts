@@ -837,6 +837,14 @@ F10      結束
       <source>One absolute file path per line</source>
       <translation>每行輸入一個檔案的絕對路徑</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>貼上圖片</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>無法讀取剪貼簿圖片。按 F3 選擇本機檔案。</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

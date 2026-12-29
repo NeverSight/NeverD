@@ -225,6 +225,8 @@ int main(int argc, char **argv) {
     startupError = "--show-panel must be files, progress, memory, chat, "
                    "evidence, review or research.";
   neverd::harness::HarnessWindowFrame frame;
+  qmlRegisterType<neverd::harness::AttachmentPreview>("NeverD.Harness", 1, 0,
+                                                      "AttachmentPreview");
   qmlRegisterType<neverd::harness::ProjectGit>("NeverD.Harness", 1, 0,
                                                "ProjectGit");
   qmlRegisterType<neverd::harness::ProjectDocument>("NeverD.Harness", 1, 0,

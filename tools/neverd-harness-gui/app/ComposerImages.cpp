@@ -8,17 +8,18 @@
 //===----------------------------------------------------------------------===//
 #include "ComposerImages.h"
 
-#include "Config.h"
 #include "client/ImageInput.h"
 #include "client/WorkspaceClient.h"
-#include "platform/AppPaths.h"
 
 #include <QClipboard>
-#include <QDir>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QMimeData>
-#include <QRegularExpression>
+#include <QQuickWindow>
+#include <QSGImageNode>
+#include <QSGTexture>
+#include <QtConcurrentRun>
 #include <algorithm>
 
 namespace neverd::harness {
@@ -88,24 +89,96 @@ bool ComposerImages::paste(bool side) {
   files(mime->urls(), side);
   return true;
 }
-QUrl ComposerImages::fileUrl(const QString &root, const QString &sha) const {
-  static const QRegularExpression hash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
-  if (root.isEmpty() || isRemotePath(root) || !hash.match(sha).hasMatch() ||
+QVariantMap ComposerImages::preview(const QString &root, const QVariantMap &ref,
+                                    bool thumbnail) const {
+  if (root.isEmpty() ||
       Client.activeProject().value("imageRoot").toString() != root)
     return {};
-  QDir dir(root);
-  for (const auto &part : {QStringLiteral("."), QStringLiteral("attachments"),
-                           QStringLiteral("images")}) {
-    if (!dir.cd(part))
-      return {};
-    const QFileInfo info(dir.absolutePath());
-    if (info.isSymLink() || info.isJunction())
-      return {};
+  return {{"root", root}, {"reference", ref}, {"thumbnail", thumbnail}};
+}
+bool ComposerImages::reuse(const QString &root, const QVariantMap &ref,
+                           bool side) {
+  if (Client.activeProject().value("imageRoot").toString() != root)
+    return false;
+  const auto png = storedImagePng(root, ref);
+  if (png.isEmpty()) {
+    emit Client.operationError(QCoreApplication::translate(
+        "ImageAttachments",
+        "An attached image is missing or changed. Remove it "
+        "and attach it again."));
+    return false;
   }
-  const QFileInfo file(dir.filePath(sha + ".png"));
-  if (file.isSymLink() || file.isJunction() || !file.isFile() ||
-      file.size() > kImageStoredBytes)
-    return {};
-  return QUrl::fromLocalFile(file.absoluteFilePath());
+  return Client.attachImage(Client.activeId(), sessionId(side), side,
+                            ref.value("title").toString(),
+                            QString::fromLatin1(png.toBase64()));
+}
+
+AttachmentPreview::AttachmentPreview() {
+  setFlag(ItemHasContents);
+  connect(this, &AttachmentPreview::requestChanged, this,
+          &AttachmentPreview::reload);
+}
+
+void AttachmentPreview::reload() {
+  const auto generation = ++Generation;
+  Image = {};
+  Replace = true;
+  Loading = !Request.isEmpty();
+  update();
+  emit statusChanged();
+  if (!Loading)
+    return;
+  auto *watcher = new QFutureWatcher<QImage>(this);
+  connect(watcher, &QFutureWatcherBase::finished, this,
+          [this, watcher, generation] {
+            watcher->deleteLater();
+            // A recycled delegate can already be showing another conversation.
+            if (Generation != generation)
+              return;
+            Image = watcher->result();
+            Loading = false;
+            Replace = true;
+            update();
+            emit statusChanged();
+          });
+  watcher->setFuture(QtConcurrent::run(imageDecodePool(), [request = Request] {
+    const auto png = storedImagePng(request.value("root").toString(),
+                                    request.value("reference").toMap());
+    if (png.isEmpty())
+      return QImage{};
+    auto image = QImage::fromData(png, "PNG");
+    if (request.value("thumbnail").toBool() &&
+        (image.width() > 320 || image.height() > 240))
+      image =
+          image.scaled(320, 240, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image;
+  }));
+}
+
+QSGNode *AttachmentPreview::updatePaintNode(QSGNode *old,
+                                            UpdatePaintNodeData *) {
+  // Zoom changes only the destination rectangle, never the texture size.
+  if (Replace) {
+    delete old;
+    old = nullptr;
+    Replace = false;
+  }
+  if (Image.isNull())
+    return nullptr;
+  auto *node = static_cast<QSGImageNode *>(old);
+  if (!node) {
+    auto *texture = window()->createTextureFromImage(Image);
+    if (!texture)
+      return nullptr;
+    node = window()->createImageNode();
+    node->setOwnsTexture(true);
+    node->setTexture(texture);
+    node->setFiltering(QSGTexture::Linear);
+  }
+  const auto fitted = QSizeF(Image.size()).scaled(size(), Qt::KeepAspectRatio);
+  node->setRect(QRectF((width() - fitted.width()) / 2,
+                       (height() - fitted.height()) / 2, fitted.width(),
+                       fitted.height()));
+  return node;
 }
 } // namespace neverd::harness

@@ -942,10 +942,7 @@ ListView {
                 sourceComponent: ImageStrip {
                     references: messageRow.entry.context
                     rootPath: messageList.backend?.activeProject?.imageRoot || ""
-                    onReuseRequested: ref => {
-                        const url = sourceFor(ref)
-                        if (url) imageInput.files([url], messageList.sideContext)
-                    }
+                    onReuseRequested: ref => imageInput.reuse(rootPath, ref, messageList.sideContext)
                 }
             }
             Loader {

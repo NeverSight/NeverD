@@ -193,6 +193,8 @@ void WorkspaceScreen::advancedProvider() {
   for (const auto &value : levels)
     labels << effortName(value);
   auto settings = ProviderConfig;
+  if (!settings.contains("imageInput"))
+    settings["imageInput"] = "auto";
   settings["mcpPath"] = ProviderMcp;
   options(
       {guiText("ModelSettings", "Advanced run settings"),
@@ -212,6 +214,12 @@ void WorkspaceScreen::advancedProvider() {
         {"completionTokenField",
          guiText("ModelSettings", "Chat output field"),
          {"auto", "max_completion_tokens", "max_tokens"}},
+        {"imageInput",
+         guiText("ModelSettings", "Image input"),
+         {"auto", "enabled", "disabled"},
+         {guiText("ModelSettings", "Auto (model capabilities)"),
+          guiText("ModelSettings", "Enabled"),
+          guiText("ModelSettings", "Disabled")}},
         {"anthropicVersion", guiText("ModelSettings", "Anthropic API version")},
         {"mcpPath",
          guiText("ModelSettings", "External MCP server executable")}},

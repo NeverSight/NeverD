@@ -10,7 +10,6 @@
 #include "TerminalDocument.h"
 #include "TerminalScreen.h"
 
-#include <QDir>
 #include <QFileInfo>
 #include <QUrl>
 #include <algorithm>
@@ -146,36 +145,9 @@ void WorkspaceScreen::addObjectPaths(const QString &project,
                                      const QString &initial) {
   edit(TerminalText::tr("One absolute file path per line"), initial,
        [this, project](const QString &text) {
-         QList<QUrl> urls;
-         for (const auto &line : text.split('\n')) {
-           auto path = line.trimmed();
-           if (path.isEmpty())
-             continue;
-           // Accept quoted paths copied by a file manager. Never interpret
-           // a pasted shell command or split a path at spaces.
-           if (path.size() >= 2 &&
-               (path.front() == '"' || path.front() == '\'') &&
-               path.back() == path.front())
-             path = path.sliced(1, path.size() - 2);
-           urls.append(
-               path.startsWith("file:", Qt::CaseInsensitive)
-                   ? QUrl(path, QUrl::StrictMode)
-                   : QUrl::fromLocalFile(QDir::fromNativeSeparators(path)));
-         }
-         if (!Directory.canDropFiles(urls)) {
-           Feedback = guiText("PathDialog", "Check the path and file type.");
+         const auto paths = localPaths(text);
+         if (paths.isEmpty())
            return false;
-         }
-         QStringList paths;
-         for (const auto &url : urls) {
-           const auto path = url.toLocalFile();
-           if (path != plain(path)) {
-             Feedback = guiText("PathDialog", "Check the path and file type.");
-             return false;
-           }
-           paths << path;
-         }
-         paths.removeDuplicates();
          if (project.isEmpty() || project != Client.activeId())
            return false;
          QStringList summary{guiText("PromptSettings", "Project") + "  ·  " +

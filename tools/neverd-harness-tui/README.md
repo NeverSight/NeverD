@@ -64,6 +64,33 @@ Existing installations use their saved model and tool access settings.
    composing there, Esc returns to the main chat. Each has its own draft,
    queue, attachments and model overrides.
 
+## Review an image before sending
+
+1. Open `/image` or choose **Add images** in the **@** menu. With an existing
+   draft, press **Ctrl-P** first. For a single file you can use
+   `/image /absolute/path/to/screenshot.png` directly.
+2. Use **F3** to browse, or enter one absolute local path per line and press
+   **F5** to preview. Quoted paths, local `file:` URLs and spaces escaped by
+   macOS or Linux terminals work too. In an empty image field, **F6** reads
+   a screenshot from the clipboard of the machine running the TUI. This
+   requires a graphical session.
+3. Use **N** and **P** to switch images, **+** and **−** to zoom, the arrows
+   to pan and **0** to fit. With `--mouse` you can scroll to zoom and drag
+   the enlarged image. **Esc** returns to the path list, even while an
+   image is loading. **Y** adds the reviewed batch to the draft.
+4. Check `/attachments` to preview a draft image or remove it with **D**.
+   Back in the conversation, **F5** submits the draft, even with no text.
+   To use a previous image in a follow-up, open `/messages`, select the
+   original question, choose **View image** and press **A**.
+
+The viewer draws into ordinary terminal cells and uses a brightness ramp
+with `NO_COLOR`. The runtime saves a normalized PNG in the project. Original
+paths and camera metadata stay out of the model request. Each message can
+include up to eight still images, subject to the desktop decoder's format
+and size limits. A model that lacks image support leaves the draft intact.
+Check **Advanced run settings → Image input** in `/advanced` or remove
+the images. Older runtimes without image storage omit the attachment action.
+
 ## Keyboard shortcuts
 
 | Key | Action |
@@ -127,7 +154,7 @@ project path and the time of the last message in your local time zone.
 | Replies | `/find`, `/messages`, `/links`, `/outline`, `/copy`, `/edit` | Revisit a passage, open a file location, copy an answer or code block and inspect timing and recovery options. `/copy 2` selects the second most recent completed reply. |
 | Alternatives | `/branch`, `/fork`, `/rewind`, `/transfer` | Continue from a message, rewind to a question or review what will be quoted in a new chat. |
 | In progress | `/stash`, `/queue`, `/progress`, `/stop`, `/execution` | Swap drafts, edit queued questions, inspect active tools and review a turn’s execution. |
-| Context | `/context`, `/attachments`, `/detach`, `/preview`, `/compact`, `/usage` | Add an excerpt, check what the next request will include, manage summaries and set usage alerts. Type **@** at the start of a word at the end of the draft to add context. |
+| Context | `/context`, `/image`, `/attachments`, `/detach`, `/preview`, `/compact`, `/usage` | Add an excerpt or image, check what the next request will include, manage summaries and set usage alerts. Type **@** at the start of a word at the end of the draft to add context. |
 | Objects | `/objects`, `/inspect`, `/evidence`, `/approvals`, `/review` | Select an object, inspect a function, revisit saved evidence, answer approval requests and review proposed changes. |
 | Project | `/project`, `/files`, `/open`, `/create`, `/tabs`, `/git` | Manage the project, preview and edit local files, and review changes in Git. |
 | Research | `/research`, `/goal`, `/memory`, `/experts`, `/batch` | Review the research log, manage a persistent goal, edit scoped notes, configure experts and preview batch work. |
@@ -410,8 +437,10 @@ Harness-enabled repository builds and desktop builds include the target.
 All three build paths compile the [NeverSight FTXUI fork](https://github.com/NeverSight/FTXUI)
 directly from `third_party/FTXUI`. Initialize the recorded revision from the
 NeverD repository root before configuring. The standalone terminal needs Qt
-6.12 Core, Concurrent and LinguistTools, CMake 3.24 or later and a C++20
-compiler. Make the matching Harness CLI and its runtime helpers available
+6.12 Core, Gui, Concurrent and LinguistTools, CMake 3.24 or later and a C++20
+compiler. Include Qt's image format plugins for formats such as JPEG and
+WebP. Browsing local files and previewing images work without a display
+server. Make the matching Harness CLI and its runtime helpers available
 from the installation or on `PATH`.
 
 ```sh
@@ -442,7 +471,9 @@ keeps the draft without sending it.
 
 Use a CLI built from the same revision for the complete suite. The side chat
 test checks that a quoted answer reaches the main composer before another
-keystroke can save the old draft. The file tests cover concurrent edits,
+keystroke can save the old draft. The image test reopens a draft after the
+source files are removed, checks the normalized PNG in a follow-up and
+sends an image without text in a separate side chat. The file tests cover concurrent edits,
 Unicode, line ranges and a 60,000-line document. The syntax fixture checks
 language selection, a multiline comment spanning hundreds of lines and an
 unchanged save after undo. The tool fixture registers a temporary profile,

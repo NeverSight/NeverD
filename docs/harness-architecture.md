@@ -16,8 +16,13 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
-Both graphical clients share a Qt image decoder. The standalone composer
-uploads normalized PNGs to its workspace draft. The workbench keeps local
+The terminal and both graphical clients share a Qt image decoder. The
+standalone composers upload normalized PNGs to their workspace drafts.
+The GUI and terminal verify the saved size, dimensions and digest under
+the active project's image root before displaying an attachment. The
+terminal draws the preview in character cells. An explicit clipboard paste
+starts a short-lived Qt GUI process so ordinary sessions work headlessly.
+The workbench keeps local
 drafts in memory and checks the CLI's `imageInputs` capability. On send it
 stages one PNG per frame and commits the ordered batch with the question,
 session and selection. The CLI rejects stale, interrupted or incomplete

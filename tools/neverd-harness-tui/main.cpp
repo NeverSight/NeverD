@@ -72,6 +72,11 @@ void configureOptions(QCommandLineParser &parser) {
 
 int main(int argc, char **argv) {
   using namespace neverd::harness;
+  if (argc == 2 && QByteArrayView(argv[1]) == ClipboardReader) {
+    if (isTerminal(stdin) || isTerminal(stdout))
+      return 2;
+    return serveClipboardImage(argc, argv);
+  }
   QCoreApplication app(argc, argv);
   app.setApplicationName("neverd-harness-tui");
   app.setApplicationVersion("0.1.0");

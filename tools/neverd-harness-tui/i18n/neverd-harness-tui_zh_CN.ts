@@ -837,6 +837,14 @@ F10      退出
       <source>One absolute file path per line</source>
       <translation>每行输入一个文件的绝对路径</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>粘贴图片</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>无法读取剪贴板图片。按 F3 选择本地文件。</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>
