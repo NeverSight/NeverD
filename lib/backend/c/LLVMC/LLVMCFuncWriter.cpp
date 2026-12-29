@@ -13777,11 +13777,36 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       Print();
       return Text;
     };
+    // An end marker with just one incoming branch arm can carry the
+    // PHI copies for its normal exit. Keep them on that arm, under
+    // the same filter, instead of opening another try for the copies.
+    auto ArmEnd = [&](llvm::BasicBlock &BB) -> llvm::InvokeInst * {
+      if (!SehRangeInvoke(BB, llvm::Intrinsic::seh_try_end) ||
+          BB.hasAddressTaken())
+        return nullptr;
+      auto *End = llvm::cast<llvm::InvokeInst>(BB.getTerminator());
+      const auto *Pred = BB.getSinglePredecessor();
+      if (!Pred || !llvm::isa<llvm::CondBrInst>(Pred->getTerminator()) ||
+          End->getNormalDest()->phis().empty())
+        return nullptr;
+      const auto &Scopes = BlockScopes->Protected;
+      const auto Here = Scopes.find(&BB), Before = Scopes.find(Pred);
+      if (Here == Scopes.end() || Before == Scopes.end() ||
+          Here->second.size() != 1 || Here->second != Before->second ||
+          !BlockScopes->Clauses.at(Here->second.front()).Dispatch)
+        return nullptr;
+      // A source anchor is part of the marker, not work to move.
+      for (auto &Inst : BB) {
+        if (&Inst == End)
+          continue;
+        const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
+        if (!Call || Call->getIntrinsicID() != llvm::Intrinsic::sideeffect)
+          return nullptr;
+      }
+      return End;
+    };
     bool InCleanup = false;
-    auto Edge = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
-                    int Indent) {
-      writePhiCopies(From, To, Indent);
-      KnownImmediates.clear();
+    auto Jump = [&](const llvm::BasicBlock *To, int Indent) {
       JumpSite Site;
       Site.To = To;
       if (InCleanup) {
@@ -13798,6 +13823,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       Site.Length = Label.size();
       PartJumps->push_back(Site);
       OS << Label << ";\n";
+    };
+    auto Edge = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
+                    int Indent, bool Shared = false) {
+      writePhiCopies(From, To, Indent);
+      KnownImmediates.clear();
+      if (!Shared)
+        Jump(To, Indent);
     };
     // The clause that closes the `__try` at \p Level, the outermost being 1.
     // An `__except` leaves for its handler at \p Landing, and \p Leaves says
@@ -14047,7 +14079,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     };
     for (auto &BB : Fn) {
       const auto Scope = BlockScopes->Protected.find(&BB);
-      if (Scope == BlockScopes->Protected.end())
+      if (Scope == BlockScopes->Protected.end() || ArmEnd(BB))
         continue;
       KnownImmediates.clear();
       AllocaImmediates.clear();
@@ -14085,6 +14117,22 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           Edge(&BB, Branch->getSuccessor(0), Indent);
         } else if (const auto *Branch =
                        llvm::dyn_cast<llvm::CondBrInst>(Term)) {
+          auto *Yes = ArmEnd(*Branch->getSuccessor(0));
+          auto *No = ArmEnd(*Branch->getSuccessor(1));
+          const bool Shared =
+              Yes && No && Yes->getNormalDest() == No->getNormalDest();
+          auto Arm = [&](unsigned Side, llvm::InvokeInst *End) {
+            if (!End)
+              return Edge(&BB, Branch->getSuccessor(Side), Indent + 1);
+            auto *To = End->getParent();
+            for (auto &Inst : *To)
+              if (&Inst != End)
+                writeInstruction(Inst, Indent + 1);
+            llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
+                EmittingInstruction, End);
+            writeInvokedCall(*End, Indent + 1);
+            Edge(To, End->getNormalDest(), Indent + 1, Shared);
+          };
           emitIndent(Indent);
           OS << "if (";
           auto &Arms = Block.Branch.emplace();
@@ -14093,15 +14141,21 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           Arms.TestEnd = Position();
           OS << ") {\n";
           Arms.ThenAt = Position();
-          Edge(&BB, Branch->getSuccessor(0), Indent + 1);
+          Arm(0, Yes);
           Arms.ThenEnd = Position();
           emitIndent(Indent);
           OS << "} else {\n";
           Arms.ElseAt = Position();
-          Edge(&BB, Branch->getSuccessor(1), Indent + 1);
+          Arm(1, No);
           Arms.ElseEnd = Position();
           emitIndent(Indent);
           OS << "}\n";
+          // The assignments differ, but a common transfer belongs after
+          // the choice. The layout can now let it fall through as usual.
+          if (Shared) {
+            Block.Branch.reset();
+            Jump(Yes->getNormalDest(), Indent);
+          }
         } else if (const auto *Switch =
                        llvm::dyn_cast<llvm::SwitchInst>(Term)) {
           emitIndent(Indent);

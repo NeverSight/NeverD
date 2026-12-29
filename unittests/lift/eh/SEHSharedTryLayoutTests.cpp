@@ -368,6 +368,99 @@ handler:
   EXPECT_EQ(countOf(Function, "goto "), 1u) << Function;
 }
 
+// Both normal values leave a single range. The out-of-line marker
+// assigns a different PHI value but does not itself own another try.
+TEST(SEHSharedTryLayout, APureEndMarkerKeepsItsValueOnTheConditionalEdge) {
+  const std::string Function = printedFunction(R"ir(
+declare void @llvm.sideeffect()
+define i32 @ends(i1 %early, i1 %extra) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %choice unwind label %pad
+choice:
+  br i1 %early, label %fast, label %later
+later:
+  invoke void @work(i32 2) to label %again unwind label %pad
+again:
+  br i1 %extra, label %more, label %end
+more:
+  invoke void @work(i32 3) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+handler:
+  ret i32 7
+fast:
+  call void @llvm.sideeffect()
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  %result = phi i32 [5, %fast], [6, %end]
+  ret i32 %result
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "ends");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "} __except ("), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "L_fast"), 0u) << Function;
+  EXPECT_EQ(countOf(Function, " = 5;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, " = 6;"), 1u) << Function;
+  EXPECT_LT(Function.find("work(1);"), Function.find(" = 5;")) << Function;
+  EXPECT_LT(Function.find(" = 5;"), Function.find("work(2);")) << Function;
+  // The shared end still assigns once, after either route through the try.
+  EXPECT_LT(Function.find("work(2);"), Function.find("work(3);")) << Function;
+  EXPECT_LT(Function.find("work(3);"), Function.find(" = 6;")) << Function;
+  EXPECT_LT(Function.find(" = 6;"), Function.find("} __except (")) << Function;
+  EXPECT_LT(Function.find("} __except ("), Function.find("return 7;"))
+      << Function;
+}
+
+TEST(SEHSharedTryLayout, TwoEndsCanShareTheTransferButNotTheValues) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @paired(i1 %take) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %choice unwind label %pad
+choice:
+  br i1 %take, label %left, label %right
+left:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+right:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  %value = phi i32 [5, %left], [6, %right]
+  ret i32 %value
+handler:
+  ret i32 7
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "paired");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "goto L_done;"), 0u) << Function;
+  EXPECT_EQ(countOf(Function, " = 5;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, " = 6;"), 1u) << Function;
+  EXPECT_LT(Function.find("if (take)"), Function.find(" = 5;")) << Function;
+  EXPECT_LT(Function.find(" = 5;"), Function.find("} else {")) << Function;
+  EXPECT_LT(Function.find("} else {"), Function.find(" = 6;")) << Function;
+  EXPECT_LT(Function.find(" = 6;"), Function.find("} __except (")) << Function;
+  EXPECT_LT(Function.find("} __except ("), Function.find("return 7;"))
+      << Function;
+}
+
 // The handler label is physically next, but the normal path must
 // still jump over it. The handler in turn must skip that jump.
 TEST(SEHSharedTryLayout, ANearbyHandlerSkipsADifferentNormalExit) {

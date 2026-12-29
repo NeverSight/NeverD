@@ -25930,6 +25930,10 @@ PHI assignment. On retry, the back edge must still set the flag and the
 entry must clear it, even without an entry jump. Check the case in
 which both exits continue at the next label and the case in which
 only the handler does. The latter must skip the normal exit's jump.
+Give two end markers distinct incoming values for one join. A private
+marker belongs with its branch arm, even with a source anchor. Keep
+a shared marker after both paths and test that two private markers
+can share a transfer without sharing their assignments.
 With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside

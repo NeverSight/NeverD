@@ -1865,6 +1865,11 @@ If one arm of a conditional contains only that transfer, print a guard
 for the other arm. Test the original condition once, inverting it when
 the true arm falls through. If the arm assigns an incoming PHI value,
 keep the assignment in that arm and drop just the final transfer.
+A branch arm can end a protected range with a marker that has no
+other entry or work. In a single shared filter scope, keep the marker's
+source anchors and the normal destination's PHI copies on that arm.
+If both markers lead to the same destination, print the transfer once
+after the choice. A shared marker retains its own block.
 Preserve the normal-exit flag on edges that leave a finally scope.
 The entry can fall through to the first protected block without losing
 its reset. After the last closing clause, the normal exit can continue
