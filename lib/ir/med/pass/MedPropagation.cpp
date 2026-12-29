@@ -577,7 +577,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             }
           }
         }
-        if (Op.NumInputs < 2)
+        const bool Extends = Op.Opcode == NdOp::INT_SEXT && Op.NumInputs == 1;
+        if (Op.NumInputs < 2 && !Extends)
           continue;
         // Some lifters emit the boolean flag directly, without passing
         // through MedFlags' compound-condition rewrite. Both routes use the
@@ -617,6 +618,7 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         case NdOp::INT_LESSEQUAL:
         case NdOp::INT_SLESSEQUAL:
         case NdOp::SELECT:
+        case NdOp::INT_SEXT:
           break;
         default:
           continue;
@@ -669,6 +671,22 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         };
 
         auto A = ResolveConst(Op.Inputs[0]);
+        // A number widened by its sign is a number. MIPS64 code makes its
+        // small constants this way, by a 32-bit addition to zero. The narrow
+        // value was no address, so its extension is none either.
+        if (Extends) {
+          const unsigned InBytes = Op.Inputs[0].Size, OutBytes = Op.Output.Size;
+          if (A && A->IsStableScalar && InBytes && InBytes < OutBytes &&
+              OutBytes <= sizeof(uint64_t)) {
+            Op.Opcode = NdOp::COPY;
+            Op.Inputs[0] = MedVar::makeConst(
+                llvm::SignExtend64(A->Value, InBytes * 8) &
+                    llvm::maskTrailingOnes<uint64_t>(OutBytes * 8),
+                OutBytes, ConstantAddressProvenance::Scalar);
+            Changed = true;
+          }
+          continue;
+        }
         if (Op.Opcode == NdOp::SELECT) {
           // A scalar constant chooses one SSA value. Preserve the chosen
           // value's identity and relocation provenance, without evaluating

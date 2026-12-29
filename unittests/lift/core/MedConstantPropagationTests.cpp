@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -1791,6 +1792,78 @@ TEST(MedConstantPropagation, ABranchClearsNoBitsOfAFunctionsAddress) {
       // The arithmetic stays, on the address that the rebuilt image has.
       EXPECT_TRUE(llvm::any_of(
           Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::INT_AND; }));
+    }
+  }
+}
+
+TEST(MedConstantPropagation, ANumberWidenedByItsSignIsANumber) {
+  // addiu v0,zero,N of a MIPS64 program: a 32-bit sum and its sign extension.
+  struct Case {
+    const char *Name;
+    uint64_t Narrow;
+    uint16_t NarrowBytes, WideBytes;
+    std::optional<uint64_t> Wide;
+    ConstantAddressProvenance Provenance = ConstantAddressProvenance::Scalar;
+  };
+  const Case Cases[] = {
+      {"seven", 7, 4, 8, 7},
+      {"minus nine", 0xFFFFFFF7, 4, 8, 0xFFFFFFFFFFFFFFF7},
+      {"a byte to a word", 0x80, 1, 4, 0xFFFFFF80},
+      {"a number nothing is known of", 7, 4, 8, 7,
+       ConstantAddressProvenance::Unknown},
+      {"part of an address", 0x1000, 4, 8, std::nullopt,
+       ConstantAddressProvenance::AddressFragment},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    LowFunc Low;
+    Low.Entry = 0x1000;
+    Low.Name = "widened_number";
+    Low.Blocks.resize(1);
+    auto &Block = Low.Blocks.front();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 4;
+    const auto Add = [&](NdOp Opcode, NdVar Output,
+                         std::initializer_list<NdVar> Inputs) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = Low.Entry;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      Block.Ops.push_back(Op);
+    };
+    auto Number = NdVar::cst(C.Narrow, C.NarrowBytes);
+    Number.Provenance = C.Provenance;
+    const auto Narrow = NdVar::tmp(0, C.NarrowBytes);
+    const auto Wide = NdVar::tmp(8, C.WideBytes);
+    Add(NdOp::COPY, Narrow, {Number});
+    Add(NdOp::INT_SEXT, Wide, {Narrow});
+    Add(NdOp::STORE, {}, {NdVar::reg(mipsreg::A0, 8), Wide});
+    Add(NdOp::RETURN, {}, {});
+    const auto Med =
+        LowToMedConverter().convert(Low, Arch::MIPS64, BinaryFormat::ELF);
+    ASSERT_TRUE(verifyMedFunc(Med, "widened-number"));
+    const auto &Ops = Med.Blocks.front().Ops;
+    const auto Store = llvm::find_if(
+        Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+    ASSERT_NE(Store, Ops.end());
+    MedVar Stored = Store->Inputs[1];
+    for (const auto &Op : Ops)
+      if (!Stored.isConst() && Op.Output == Stored && Op.Opcode == NdOp::COPY) {
+        Stored = Op.Inputs[0];
+        break;
+      }
+    EXPECT_EQ(Stored.isConst(), C.Wide.has_value());
+    EXPECT_EQ(
+        llvm::any_of(
+            Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::INT_SEXT; }),
+        !C.Wide);
+    if (C.Wide) {
+      EXPECT_EQ(Stored.ConstVal, *C.Wide);
+      EXPECT_EQ(Stored.Size, C.WideBytes);
+      EXPECT_FALSE(isAddressProvenance(Stored.Provenance));
     }
   }
 }
