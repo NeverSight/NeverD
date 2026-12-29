@@ -745,11 +745,15 @@ struct PowerSum {
 
 // Two products sharing an axis still admit exact factoring
 // when the remaining masks cannot be proved equal. Keep the two
-// largest observed multiplicities; no new column is inferred.
+// largest observed multiplicities and the terms sharing at least
+// floor(degree/2) copies. No new column is inferred.
 struct CommonPower {
   SymRef Axis, Left, Right;
   size_t Largest = 0, Shared = 0;
-  void add(SymRef V, SymRef Term, size_t Count) {
+  unsigned Members = 0;
+  void add(SymRef V, SymRef Term, size_t Count, size_t Middle, unsigned I) {
+    if (Count >= Middle)
+      Members |= 1u << I;
     if (Count <= Shared)
       return;
     Axis = V;
@@ -760,30 +764,58 @@ struct CommonPower {
     Shared = Count;
     Right = Term;
   }
+  SymRef tail(SymContext &Ctx, SymRef Term, size_t Copies) const {
+    llvm::SmallVector<SymRef, MaxDegree + 1> Factors;
+    // Equal factors are consecutive. Copy just the two tails
+    // around the shared run, including any literal coefficient.
+    auto Args = Ctx.operands(Term);
+    auto First = llvm::find(Args, Axis);
+    assert(First != Args.end() && size_t(Args.end() - First) >= Copies);
+    Factors.append(Args.begin(), First);
+    Factors.append(First + Copies, Args.end());
+    assert(!Factors.empty());
+    if (Factors.size() != 1)
+      return Ctx.mkMul(Factors);
+    auto T = Factors.front();
+    // The addition builder may collect every edge of a variadic
+    // masked addend. Do not open such a mask in this fallback.
+    return Ctx.isConst(Ctx.operand(T, 0)) ? SymRef{} : T;
+  }
   SymRef product(SymContext &Ctx) const {
-    auto Tail = [&](SymRef Term) {
-      llvm::SmallVector<SymRef, MaxDegree + 1> Factors;
-      // Equal factors are consecutive. Copy just the two tails
-      // around the shared run, including any literal coefficient.
-      auto Args = Ctx.operands(Term);
-      auto First = llvm::find(Args, Axis);
-      assert(First != Args.end() && size_t(Args.end() - First) >= Shared);
-      Factors.append(Args.begin(), First);
-      Factors.append(First + Shared, Args.end());
-      assert(!Factors.empty());
-      if (Factors.size() != 1)
-        return Ctx.mkMul(Factors);
-      auto T = Factors.front();
-      // The addition builder may collect every edge of a variadic
-      // masked addend. Do not open such a mask in this fallback.
-      return Ctx.isConst(Ctx.operand(T, 0)) ? SymRef{} : T;
-    };
-    auto X = Tail(Left), Y = Tail(Right);
+    auto X = tail(Ctx, Left, Shared), Y = tail(Ctx, Right, Shared);
     if (!X || !Y)
       return {};
     llvm::SmallVector<SymRef, MaxDegree + 1> Factors(Shared, Axis);
     Factors.push_back(Ctx.mkAdd(X, Y));
     return Ctx.mkMul(Factors);
+  }
+  // Unlike a pair, several terms need not share their entire
+  // run. Extract exactly the copies proved on every member.
+  SymRef bundle(SymContext &Ctx, SymRef E, size_t Copies, size_t Count,
+                const CommonPower *Peer) const {
+    llvm::SmallVector<SymRef, MaxDegree + 1> Inner;
+    llvm::SmallVector<SymRef, MaxProducts> Sum;
+    if (Peer) {
+      if (auto Product = Peer->product(Ctx))
+        Sum.push_back(Product);
+      else
+        Peer = nullptr;
+    }
+    for (size_t I = 0; I < Ctx.numOperands(E); ++I) {
+      auto T = Ctx.operand(E, I);
+      if (Peer && Peer->uses(T))
+        continue;
+      if ((Members & (1u << I)) && Inner.size() < Count)
+        Inner.push_back(tail(Ctx, T, Copies));
+      else
+        Sum.push_back(T);
+    }
+    assert(Inner.size() == Count);
+    llvm::SmallVector<SymRef, MaxDegree + 1> Factors(Copies, Axis);
+    Factors.push_back(Ctx.mkAdd(Inner));
+    Sum.push_back(Ctx.mkMul(Factors));
+    auto Out = Ctx.mkAdd(Sum);
+    return readingScore(Ctx, Out) < readingScore(Ctx, E) ? Out : E;
   }
   bool uses(SymRef T) const { return Left == T || Right == T; }
   SymRef group(SymContext &Ctx, SymRef E, const CommonPower *Other) const {
@@ -1315,6 +1347,29 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
                         Budget.canConsume(Price(Peer.Shared));
       if (Both)
         Budget.consume(Price(Peer.Shared));
+      // A shorter common run over several terms can remove more
+      // factors than the longest pair. Never displace a second pair:
+      // if their exponents sum above D they cannot share any term.
+      // At least two unscaled factors remain on each distinct tail,
+      // so recollection cannot expose a shift or a literal mask.
+      const auto Half = D / 2;
+      if (!Overlap && D >= 4 && Pairing.Shared >= Half &&
+          (!Both || Half + Peer.Shared > D)) {
+        const auto Fixed = Pairing.Shared - Half;
+        const auto ExtraTail = D - Half + 1 + 2 * Blocks;
+        const auto Available = Budget.available();
+        if (Available >= Fixed + ExtraTail) {
+          const auto Count =
+              std::min<size_t>(std::popcount(Pairing.Members),
+                               2 + (Available - Fixed) / ExtraTail);
+          if (Count >= 3 && (Count - 1) * Half > Pairing.Shared) {
+            Budget.consume(Fixed + (Count - 2) * ExtraTail);
+            *Partial =
+                Pairing.bundle(Ctx, E, Half, Count, Both ? &Peer : nullptr);
+            return false;
+          }
+        }
+      }
       *Partial = Pairing.group(Ctx, E, Both ? &Peer : nullptr);
     }
     return false;
@@ -1418,8 +1473,9 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
                                  static_cast<unsigned char>(Copies)};
       ++Resolve;
     }
-    Low.add(A, T, std::min<size_t>(D - 1, Left));
-    High.add(B, T, std::min<size_t>(D - 1, Cell.Power));
+    Low.add(A, T, std::min<size_t>(D - 1, Left), D / 2, I + Input.Offset);
+    High.add(B, T, std::min<size_t>(D - 1, Cell.Power), D / 2,
+             I + Input.Offset);
   }
   if (All.size() < 3)
     return false;

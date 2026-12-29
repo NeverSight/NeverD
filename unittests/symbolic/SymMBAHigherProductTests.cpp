@@ -3559,6 +3559,41 @@ TEST(SymMBAHigherProduct, PreservesTheOffsetWhenGroupingTwoPairsInOnePass) {
   expectBooleanColumns(C, Input, Output);
 }
 
+TEST(SymMBAHigherProduct, ExtractsSharedRunsWithoutAssumingForeignAliases) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Z = C.mkVar("z", W), M = C.mkVar("m", W);
+  auto S = C.mkXor(X, C.mkOr(Y, Z));
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  auto U = C.mkAnd(X, Y), V = C.mkAnd(X, Z);
+  llvm::SmallVector<SymRef> Terms;
+  // None of the foreign factors U,V needs to equal either axis.
+  for (unsigned I = 0; I <= 8; ++I) {
+    const unsigned K = std::min(I, 7u);
+    llvm::SmallVector<SymRef> Row{C.mkConst(W, I + 2), I == 8 ? V : U};
+    Row.append(K, B);
+    Row.append(7 - K, A);
+    Terms.push_back(C.mkMul(Row));
+  }
+  auto Bias = C.mkConst(W, 9);
+  auto Sum = C.mkAdd(Terms);
+  for (auto Input : {Sum, C.mkAdd(Bias, Sum)}) {
+    auto Out = foldPowerRow(C, Input, 128);
+    EXPECT_EQ(C.op(Out), SymOp::Add);
+    EXPECT_LE(C.numOperands(Out) + 2, C.numOperands(Input));
+    if (Input != Sum)
+      EXPECT_EQ(C.operand(Out, 0), Bias);
+    expectBooleanColumns(C, Input, Out);
+    for (unsigned I = 0; I < 64; ++I) {
+      auto Word = [&](unsigned N) { return llvm::APInt(W, N).rotr(I); };
+      std::array<llvm::APInt, 4> Values{Word(I), Word(3 * I + 1), Word(I + 7),
+                                        Word(I ^ 31)};
+      EXPECT_EQ(C.eval(Input, Values), C.eval(Out, Values));
+    }
+  }
+}
+
 TEST(SymMBAHigherProduct, TracksAllDisjointEndsInOneBoundedScan) {
   constexpr unsigned W = 65;
   for (bool Reopen : {false, true}) {
