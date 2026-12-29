@@ -1163,6 +1163,43 @@ TEST(HighCIntegerWidths, ArithmeticRightShiftRestoresTypeBeforeComparison) {
   compileAndExecute(emitFunctions(Functions) + executionHarness(Checks), true);
 }
 
+TEST(HighCIntegerWidths, AlignmentGuardMasksThePrintedPointerAsAnInteger) {
+  HighFunc F;
+  F.Name = "checked_pointer";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeInt(4, false);
+  // Type recovery declared the stored result as a pointer. The guard
+  // still reads the integer view of that register.
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  F.Params = {{"arg0", Pointer}};
+  MedVar Local;
+  Local.Kind = MedVar::Temp;
+  Local.Id = 12;
+  Local.Size = 8;
+  HighStmt Save;
+  Save.Kind = StmtKind::Assign;
+  Save.Dst = HighExpr::makeVar(Local, Pointer);
+  Save.Val = parameter(0, Pointer);
+  Save.KeepsName = true;
+  F.Body.push_back(std::move(Save));
+  HighStmt Guard;
+  Guard.Kind = StmtKind::Call;
+  Guard.CallExpr =
+      HighExpr::makeCall("require_aligned", 0,
+                         {HighExpr::makeVar(Local, NdType::makeInt(8, false)),
+                          HighExpr::makeConst(8, 8)});
+  Guard.CallExpr->IntrinsicId = Intrinsic::RequireAligned;
+  F.Body.push_back(std::move(Guard));
+  returnValue(F, HighExpr::makeConst(17, 4));
+  const auto Source = emitFunctions({F});
+  EXPECT_NE(Source.find("__builtin_trap()"), std::string::npos) << Source;
+  compileAndExecute(Source + executionHarness(R"(
+    _Alignas(8) unsigned char storage[8];
+    check_value("aligned", checked_pointer(storage), 17);
+)"),
+                    false);
+}
+
 TEST(HighCIntegerWidths, GuardInsideImageBackingKeepsItsAddressResidue) {
   // Naming a captured import can leave only its alignment precondition.
   // Its address is still part of the backing even without a typed load
