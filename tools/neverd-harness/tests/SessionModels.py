@@ -10,7 +10,7 @@ import threading
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatReplay import Handler, Workspace, response_item
+from ChatReplay import Handler, Workspace, protocol_reply, response_item
 from WorkbenchEvidence import conversation
 
 
@@ -32,6 +32,154 @@ class Catalog(Handler):
         self.wfile.write(json.dumps(dict(data=[
             entry, dict(id="morph-dsv41flash-1214"), entry, dict(id="bad\nid"),
         ])).encode())
+
+
+class MultiProtocol(Handler):
+    def do_GET(self):
+        assert self.path == "/gateway/v1/models", self.path
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(data=[
+            dict(id="gemini-named", supported_endpoints=["/v1/responses"]),
+            dict(id="gpt-5-bridge", supported_endpoint_types=["openai"]),
+            dict(id="opaque", recommended_api="messages"),
+            dict(id="gpt-6-probe", recommended_api="responses",
+                 supported_protocols=["responses", "chat-completions"]),
+        ])).encode())
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        model = request["model"]
+        route = "chat/completions" if self.path.endswith("/chat/completions") else self.path.rsplit("/", 1)[-1]
+        self.server.requests.append((self.path, request))
+        if model in ("gpt-6-disabled", "gpt-6-probe") and route == "responses":
+            self.send_response(404)
+            body = b'{"error":{"code":"unsupported_endpoint","message":"Unsupported endpoint"}}'
+        elif model == "gpt-6-denied":
+            self.send_response(403)
+            body = b'{"error":{"code":"unsupported_endpoint","message":"Forbidden"}}'
+        elif model == "gpt-6-unknown":
+            self.send_response(404)
+            body = b'{"error":{"code":"model_not_found","message":"No model"}}'
+        else:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            body = protocol_reply("chat-completions" if route == "chat/completions" else route, "OK")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def automatic(cli, root, server):
+    server.requests = []
+    c = Workspace(cli, server, root)
+    url = f"http://127.0.0.1:{server.server_port}/gateway/v1/chat/completions"
+    settings = dict(protocol="chat-completions", autoProtocol=True,
+                    model="gpt-6.3-astra", url=url, reasoningEffort="high")
+
+    def select(model, side=False):
+        current = c.state["sideSessionModel" if side else "sessionModel"]
+        assert c.invoke("updateSessionModel", dict(
+            projectId=current["projectId"], sessionId=current["sessionId"],
+            side=side, overrides=dict(model=model))), c.notices
+
+    def ask(model, route, side=False):
+        assert c.ask("Reply with OK.", side)["text"] == "OK"
+        path, body = server.requests[-1]
+        assert path == "/gateway/v1/" + route, (model, path)
+        assert body["model"] == model
+        assert ("input" in body) == (route == "responses")
+        assert ("messages" in body) == (route != "responses")
+        assert "anthropic_version" not in body and "autoProtocol" not in body
+        if route == "messages":
+            assert "system" in body and "max_tokens" in body
+
+    try:
+        c.create(dict(settings))
+        ask("gpt-6.3-astra", "responses")
+        assert c.invoke("createSideChat")
+        select("anthropic/claude-sonnet-4", True)
+        ask("anthropic/claude-sonnet-4", "messages", True)
+        select("deepseek-flash")
+        ask("deepseek-flash", "chat/completions")
+        ask("anthropic/claude-sonnet-4", "messages", True)
+        select("gemini-unknown")
+        ask("gemini-unknown", "chat/completions")
+        c.invoke("requestModelList", 19, c.state["modelSettings"], "", False)
+        while (event := c.read())["type"] != "model_list_resolved":
+            pass
+        assert not event["text"], event
+        for model, route in [("gemini-named", "responses"), ("gpt-5-bridge", "chat/completions"),
+                             ("opaque", "messages")]:
+            select(model)
+            ask(model, route)
+        assert len(server.requests) == 8
+        select("gpt-6-disabled")
+        ask("gpt-6-disabled", "chat/completions")
+        assert server.requests[-2][0].endswith("/responses")
+        c.reopen()
+        before = len(server.requests)
+        ask("gpt-6-disabled", "chat/completions")
+        assert len(server.requests) == before + 1
+        select("gpt-6-denied")
+        c.ask("do not retry", status="failed")
+        assert len(server.requests) == before + 2
+        select("gpt-6-unknown")
+        c.ask("missing model", status="failed")
+        assert len(server.requests) == before + 3
+        # Changing the configured service must not inherit its predecessor's
+        # confirmed route, even with the same model ID.
+        other = dict(settings, model="gpt-6-disabled", url=url.replace("/gateway", "/partner"))
+        assert c.invoke("updateModelSettings", other, "", False, "")
+        c.ask("Other gateway")
+        assert [p for p, _ in server.requests[-2:]] == [
+            "/partner/v1/responses", "/partner/v1/chat/completions"]
+        assert c.invoke("updateModelSettings", settings, "", False, "")
+        # One rejected protocol on a connection test can be corrected. Only
+        # the confirmed route should be used again after reopening.
+        probe = dict(c.state["modelSettings"], model="gpt-6-probe",
+                     capabilities=dict(recommended_api="responses",
+                                       supported_protocols=["responses", "chat-completions"]))
+        c.invoke("testConnection", probe, "", False)
+        while c.state["testingConnection"]:
+            c.read()
+        assert "OK" in c.state["connectionStatus"]
+        assert [p for p, _ in server.requests[-2:]] == [
+            "/gateway/v1/responses", "/gateway/v1/chat/completions"]
+        assert c.invoke("updateModelSettings", probe, "", False, "")
+        select("gpt-6-probe")
+        c.reopen()
+        before = len(server.requests)
+        ask("gpt-6-probe", "chat/completions")
+        assert len(server.requests) == before + 1
+        select("claude-test")
+        assert c.invoke("updateModelSettings", dict(settings, autoProtocol=False), "", False, "")
+        ask("claude-test", "chat/completions")
+        # Pasting a full endpoint must preserve its path prefix even when
+        # the chosen fallback and the effective wire format both differ.
+        custom = dict(settings, protocol="messages", model="gpt-5.4",
+                      url=url.replace("/gateway/v1/", "/custom/"))
+        assert c.invoke("updateModelSettings", custom, "", False, "")
+        c.ask("Try the custom prefix")
+        assert server.requests[-1][0] == "/custom/responses"
+        assert not c.invoke("updateModelSettings", dict(custom, autoProtocol=False),
+                            "", False, "")
+        assert c.invoke("updateModelSettings", settings, "", False, "")
+    finally:
+        c.close()
+    context = dict(loaded=True, epoch="1", project_id="workbench", input_path=cli)
+    descriptor = root / "test.json"
+    descriptor.write_text("{}", encoding="utf-8")
+    with conversation(cli, root / "home", context) as (invoke, until, ready):
+        invoke("setSessionModel", ready["session"], dict(model="claude-workbench"))
+        until("model_options")
+        invoke("prepare", str(descriptor))
+        until("analysis_ready")
+        invoke("send", "Reply with OK.", context)
+        while until("state")["running"]:
+            pass
+        assert server.requests[-1][0] == "/gateway/v1/messages"
+        assert server.requests[-1][1]["model"] == "claude-workbench"
 
 
 class Replies(list):
@@ -624,6 +772,14 @@ def workbench_copies(cli, root):
 
 if __name__ == "__main__":
     cli = str(Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), MultiProtocol) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            automatic(cli, Path(tmp), server)
+        finally:
+            server.shutdown()
+            thread.join()
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as server:
         server.listed = 0
         server.before_list = None
@@ -641,4 +797,4 @@ if __name__ == "__main__":
         finally:
             server.shutdown()
             thread.join()
-    print("Chat choices, per-model limits, queue, restart and workbench history isolation passed.")
+    print("Chat choices, protocol selection, per-model limits, queue, restart and workbench history isolation passed.")

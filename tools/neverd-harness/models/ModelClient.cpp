@@ -99,6 +99,20 @@ QString alternateChatField(const QString &sent, const QJsonObject &response) {
   return {};
 }
 
+// Never try a second API after a model, credential, capacity or generation
+// failure. An unqualified 404 can mean that the model itself is missing.
+bool unsupportedProtocol(int status, const QJsonObject &response) {
+  if ((status != 400 && status != 404 && status != 405 && status != 422) ||
+      response.contains("usage") || response.contains("output") ||
+      response.contains("choices") || response.contains("content"))
+    return false;
+  const auto error = response.value("error").toObject();
+  const auto code = error.value("code");
+  return code == "unsupported_endpoint" || code == "endpoint_not_found" ||
+         code == "unsupported_protocol" || code == "route_not_found" ||
+         (status == 405 && error.isEmpty());
+}
+
 // Retry-After is a lower bound. Ignore malformed advice, but do not
 // schedule an earlier retry if a valid delay cannot fit our ms timer.
 std::optional<int> retryAfterSeconds(const QNetworkReply &reply) {
@@ -381,10 +395,14 @@ void ModelClient::post(const ModelProfile &profile, const QString &key,
       turn.ContextExceeded =
           (status == 400 || status == 413 || status == 422) &&
           ProviderCodec::contextExceeded(error);
-      if ((status == 400 || status == 422) && !turn.ContextExceeded &&
+      if (!turn.ContextExceeded &&
           Reply->error() != QNetworkReply::OperationCanceledError &&
-          !Reply->hasRawHeader("Retry-After"))
-        turn.AlternateChatField = alternateChatField(field, response);
+          !Reply->hasRawHeader("Retry-After")) {
+        if (status == 400 || status == 422)
+          turn.AlternateChatField = alternateChatField(field, response);
+        turn.UnsupportedProtocol =
+            profile.ProtocolDefault && unsupportedProtocol(status, response);
+      }
       turn.Error = QString("HTTP %1: %2")
                        .arg(status)
                        .arg(error["message"].toString(Reply->errorString()));
@@ -451,6 +469,8 @@ void ModelClient::post(const ModelProfile &profile, const QString &key,
     if (!field.isEmpty() && field == profile.ChatTokenTrial &&
         turn.Error.isEmpty())
       profile.confirmChatTokenField();
+    if (turn.Error.isEmpty() && !turn.Cancelled && !turn.MalformedResponse)
+      profile.confirmProtocol();
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
     Key.clear();

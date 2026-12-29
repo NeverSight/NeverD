@@ -2896,6 +2896,14 @@ Analysis revision %3 · %4</translation>
         <translation>Model and analysis settings</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>Fallback protocol</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>Automatic (by model)</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>API protocol</translation>
     </message>

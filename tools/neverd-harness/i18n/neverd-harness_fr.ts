@@ -2896,6 +2896,14 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Paramètres du modèle et de l’analyse</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>Protocole de repli</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>Automatique (par modèle)</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>Protocole d’API</translation>
     </message>

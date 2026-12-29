@@ -54,9 +54,12 @@ void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
     event["offset"] = CompactOffset;
   else
     event["error"] = turn.Error;
-  if (!turn.AlternateChatField.isEmpty()) {
+  if (turn.UnsupportedProtocol || !turn.AlternateChatField.isEmpty()) {
     // The gateway rejected a parameter name, not service capacity.
-    event["outputField"] = turn.AlternateChatField;
+    if (turn.UnsupportedProtocol)
+      event["protocol"] = Profile.protocolName();
+    else
+      event["outputField"] = turn.AlternateChatField;
     waitForRetry(event, 0, ++attempt, 0);
     return;
   }

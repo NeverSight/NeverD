@@ -3258,6 +3258,28 @@ Supported protocols are **OpenAI Responses**, **Anthropic Messages** and
 **OpenAI-compatible Chat Completions**. API roots ending in `/v1` and complete
 endpoint paths are accepted; other roots get `/v1/<protocol path>` appended.
 For providers with a different root convention, enter the complete endpoint.
+
+For a custom API that serves several model families, select **API protocol →
+Automatic (by model)**, choose the **Fallback protocol** and save. Existing
+settings keep their explicit protocol until you opt in. A fixed selection
+always uses that protocol. Subscription connections keep their own routing.
+
+Main chats, side chats and Ask Agent resolve the protocol when a turn starts.
+The standalone model button's tooltip shows the resolved protocol. A
+gateway's supported protocols constrain the choice. A confirmed route or
+catalog recommendation takes precedence over the model ID. Without a hint,
+GPT-5 and GPT-6 use Responses, Claude uses Messages, and DeepSeek uses Chat
+Completions. Gemini and unrecognized IDs use the fallback. A full endpoint
+keeps its server and path prefix when the protocol suffix changes.
+
+An explicit unsupported endpoint response can trigger one protocol retry
+on a connection test or an initial request with portable text and image
+history. Native tool calls and provider-specific history never move between
+protocols on a retry. A missing model, permission error or interrupted
+generation does not trigger protocol switching. Confirmed choices are kept
+in `model-protocols.ini` in the Harness data directory under a hash of the
+service, credential reference, model ID and catalog recommendation.
+
 Chat's output field defaults to **Automatic**. A model catalog advertising
 only one of the two names in `supported_parameters` takes precedence over
 defaults. Otherwise the DeepSeek routes above and the native Together, Z.ai,

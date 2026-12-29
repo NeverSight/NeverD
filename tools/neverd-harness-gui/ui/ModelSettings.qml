@@ -8,10 +8,12 @@ SheetDialog {
     required property var backend
     property var protocols: ["responses", "messages", "chat-completions"]
     readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
-    readonly property string selectedProtocol: protocols[protocol.currentIndex]
+    readonly property var protocolNames: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
+    readonly property bool byModel: !useSubscription && protocol.currentIndex === protocols.length
+    readonly property string selectedProtocol: protocols[byModel ? fallback.currentIndex : protocol.currentIndex] || "responses"
     // Hidden fields keep their saved values. In particular, a partially
     // edited Messages version must not block a switch to Responses.
-    readonly property string apiVersion: selectedProtocol === "messages"
+    readonly property string apiVersion: byModel || selectedProtocol === "messages"
                                          ? version.text : (baseline.anthropicVersion || "")
     property var capabilities: ({})
     property string selectedEffort: ""
@@ -60,12 +62,12 @@ SheetDialog {
             outputTokens: Number(outputSize.text), useModelDefaults: usingDefaults,
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
             maxDepth: Number(depth.text),
-            completionTokenField: selectedProtocol === "chat-completions"
+            completionTokenField: byModel || selectedProtocol === "chat-completions"
                                   ? tokenFields[tokenField.currentIndex] : (baseline.completionTokenField || "auto"),
             capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""})
     }
     function serverSettings() {
-        return {protocol: selectedProtocol, url: endpoint.text.trim(),
+        return {protocol: selectedProtocol, autoProtocol: byModel, url: endpoint.text.trim(),
                 anthropicVersion: apiVersion, subscription: baseline.subscription || "", subscriptionDraft: connection.draft}
     }
     function invalidateModels() {
@@ -155,7 +157,8 @@ SheetDialog {
         baseline = profile
         limitsHelp.checked = false
         const text = value => value === undefined || value === null ? "" : String(value)
-        protocol.currentIndex = Math.max(0, protocols.indexOf(baseline.protocol))
+        fallback.currentIndex = Math.max(0, protocols.indexOf(baseline.protocol))
+        protocol.currentIndex = baseline.autoProtocol ? protocols.length : fallback.currentIndex
         endpoint.text = text(baseline.url); modelName.text = text(baseline.model)
         contextSize.text = text(baseline.contextTokens); outputSize.text = text(baseline.outputTokens)
         manualLimit = baseline.followModelContext && !baseline.useModelDefaults ? "" : contextSize.text
@@ -268,9 +271,13 @@ SheetDialog {
                         id: protocol
                         objectName: "modelProtocol"
                         Accessible.name: protocolLabel.text
-                        model: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
+                        model: dialog.protocolNames.concat([qsTr("Automatic (by model)")])
                         Layout.fillWidth: true
-                        onActivated: { dialog.serverChanged(); dialog.checkLimit() }
+                        onActivated: {
+                            if (!dialog.byModel) fallback.currentIndex = currentIndex
+                            dialog.invalidateLimit()
+                            dialog.checkLimit()
+                        }
                     }
                 }
                 ColumnLayout {
@@ -288,8 +295,22 @@ SheetDialog {
                             dialog.serverChanged()
                         }
                         onEditingFinished: dialog.checkLimit()
-                        placeholderText: protocol.currentIndex === 1 ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"
+                        placeholderText: dialog.selectedProtocol === "messages" ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"
                     }
+                }
+            }
+            RowLayout {
+                visible: dialog.byModel
+                Layout.fillWidth: true
+                spacing: Theme.spaceMedium
+                FormLabel { id: fallbackLabel; text: qsTr("Fallback protocol") }
+                ChoiceField {
+                    id: fallback
+                    objectName: "modelFallbackProtocol"
+                    Accessible.name: fallbackLabel.text
+                    model: dialog.protocolNames
+                    Layout.fillWidth: true
+                    onActivated: { dialog.invalidateLimit(); dialog.checkLimit() }
                 }
             }
             Label { visible: !dialog.useSubscription; textFormat: Text.PlainText; text: qsTr("Enter an API base URL or a full endpoint URL. Self-hosted services can use HTTP."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
@@ -601,7 +622,7 @@ SheetDialog {
                 }
                 FormLabel {
                     id: versionLabel
-                    visible: !dialog.useSubscription && dialog.selectedProtocol === "messages"
+                    visible: dialog.byModel || (!dialog.useSubscription && dialog.selectedProtocol === "messages")
                     Layout.columnSpan: 2
                     text: qsTr("Anthropic API version")
                 }
@@ -609,7 +630,7 @@ SheetDialog {
                     id: version
                     objectName: "modelApiVersion"
                     Accessible.name: versionLabel.text
-                    visible: !dialog.useSubscription && dialog.selectedProtocol === "messages"
+                    visible: versionLabel.visible
                     Layout.columnSpan: 2
                     Layout.fillWidth: true
                     onTextEdited: dialog.serverChanged()
@@ -617,7 +638,7 @@ SheetDialog {
                 }
                 FormLabel {
                     id: tokenFieldLabel
-                    visible: !dialog.useSubscription && dialog.selectedProtocol === "chat-completions"
+                    visible: dialog.byModel || (!dialog.useSubscription && dialog.selectedProtocol === "chat-completions")
                     Layout.columnSpan: 2
                     text: qsTr("Chat output field")
                 }
@@ -625,7 +646,7 @@ SheetDialog {
                     id: tokenField
                     objectName: "modelChatOutputField"
                     Accessible.name: tokenFieldLabel.text
-                    visible: !dialog.useSubscription && dialog.selectedProtocol === "chat-completions"
+                    visible: tokenFieldLabel.visible
                     Layout.columnSpan: 2
                     model: [qsTr("Automatic")].concat(dialog.tokenFields.slice(1))
                     Layout.fillWidth: true

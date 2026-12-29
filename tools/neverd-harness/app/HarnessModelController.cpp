@@ -341,6 +341,11 @@ HarnessController::formProfile(const QVariantMap &settings, const QString &key,
   auto candidate = ModelProfile::fromJson(config, error);
   if (!candidate || !candidate->validate(error, requireModel))
     return std::nullopt;
+  // A test with a key still in the form must not train the saved account.
+  if (candidate->ProtocolDefault && key.isEmpty() && !clearKey) {
+    candidate->ProtocolHome = DataDirectory;
+    candidate->applyModelRoute();
+  }
   if (candidate->subscribed()) {
     if (!key.isEmpty() || clearKey ||
         (draft ? Login.provider() != candidate->Plan || Login.bearer().isEmpty()
@@ -461,6 +466,10 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
   Learner.cancel();
   const auto oldMcp = McpPath;
   Profile = profile;
+  if (Profile.ProtocolDefault) {
+    Profile.ProtocolHome = DataDirectory;
+    Profile.applyModelRoute();
+  }
   // Only /advisor opts in. Its consent stays with the saved connection.
   const bool replaced =
       Profile.subscribed() && target.CredentialId != Profile.CredentialId;
@@ -812,7 +821,7 @@ void HarnessController::startModelContext(int requestId,
               Profile.ContextTokens = tokens;
               Profile.Capabilities = caps;
             }
-            Profile.applySubscriptionRoute();
+            Profile.applyModelRoute();
             if (Profile.ContextTokens == previous.ContextTokens &&
                 Profile.OutputTokens == previous.OutputTokens &&
                 Profile.Capabilities == previous.Capabilities)
@@ -938,7 +947,14 @@ void HarnessController::testConnection(const QVariantMap &settings,
                       {ProviderCodec::message("user", "Reply with OK.")}, {});
   };
   connect(TestClient, &ModelClient::finished, this,
-          [this, candidate = *profile, probe](const ModelTurn &turn) mutable {
+          [this, candidate = *profile, probe,
+           retriedProtocol = false](const ModelTurn &turn) mutable {
+            if (turn.UnsupportedProtocol && !retriedProtocol &&
+                candidate.tryAlternateProtocol()) {
+              retriedProtocol = true;
+              probe(candidate);
+              return;
+            }
             if (!turn.AlternateChatField.isEmpty() &&
                 candidate.ChatTokenTrial.isEmpty()) {
               candidate.ChatTokenTrial = turn.AlternateChatField;
