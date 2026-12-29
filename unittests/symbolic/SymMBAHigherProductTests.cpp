@@ -2667,6 +2667,36 @@ TEST(SymMBAHigherProduct, ReusesOnlyTheProvedLiteralShiftWindows) {
   }
 }
 
+TEST(SymMBAHigherProduct, PreservesTheOriginalJoinAcrossAComplementedWindow) {
+  constexpr unsigned W = 17;
+  for (bool Nested : {false, true}) {
+    SymContext C;
+    // The parity can reuse the projected words. Under a second join,
+    // however, the original grouping exposes (A & B) | ~(A | D | F).
+    auto E = parseSymExpr(
+        C,
+        Nested ? "(sext(extract(x,2,6),17) | (~ashr(z,((x>>2)&7)) & "
+                 "~(u<<((y>>1)&3))))"
+                 " ^ (sext(extract(x,2,6),17) & ~zext(trunc((y>>2),5),17))"
+               : "(~(u<<((y>>1)&3)) & ~ashr(z,((x>>2)&7)))"
+                 " ^ (sext(extract(x,2,6),17) | ~zext(trunc((y>>2),5),17))",
+        W);
+    ASSERT_TRUE(E.ok());
+    MBAOptions Opts;
+    Opts.MaxWork = 1536;
+    Opts.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, E.Root, Opts);
+    EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+    EXPECT_LT(R.Work, Opts.MaxWork);
+    EXPECT_LE(C.readabilityCost(R.Expr), Nested ? 24u : 21u);
+    for (uint64_t I = 0; I < 64; ++I) {
+      std::array<uint64_t, 4> Args{37 * I, 0x10021 + I, 0x1ffff - 13 * I,
+                                   0x213 * I};
+      EXPECT_EQ(C.evalU64(R.Expr, Args), C.evalU64(E.Root, Args));
+    }
+  }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

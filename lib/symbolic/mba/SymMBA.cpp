@@ -2671,7 +2671,9 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   SymKnownBits Known(Ctx);
   std::vector<std::pair<uint32_t, SymRef>> PendingRewrites;
   std::vector<std::pair<uint32_t, SolveReport>> PendingCompletions;
-  llvm::DenseMap<uint32_t, bool> PreservedReadings;
+  enum class Reading : uint8_t { Changed, Same, Projected };
+  llvm::DenseMap<uint32_t, Reading> PreservedReadings;
+  bool Projected = false;
   SymRef RebuiltInput;
   bool PreservedChildren = false;
   SolveReport CurrentReport;
@@ -2691,11 +2693,20 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       FinishedReports[Index] = CurrentReport;
     if (PreserveBoundary && RefinementStorage >= 64) {
       RefinementStorage -= 64;
-      PreservedReadings[Index] =
-          Value == SymRef(Index) ||
-          (PreservedChildren && Value == RebuiltInput) ||
-          (Complete && sameBooleanBoundary(Ctx, SymRef(Index), Value, Budget,
-                                           RefinementStorage));
+      // A literal view may have a new identity. With the same gate and
+      // preserved children, compare the two spellings after projection
+      // so the boundary walk sees the same opaque inputs on both sides.
+      const auto R = SymRef(Index);
+      const bool ThroughWindow =
+          Projected && PreservedChildren && Ctx.op(R) == Ctx.op(RebuiltInput);
+      if (Value == R)
+        PreservedReadings[Index] = Reading::Same;
+      else if ((PreservedChildren && Value == RebuiltInput) ||
+               (Complete &&
+                sameBooleanBoundary(Ctx, ThroughWindow ? RebuiltInput : R,
+                                    Value, Budget, RefinementStorage)))
+        PreservedReadings[Index] =
+            ThroughWindow ? Reading::Projected : Reading::Same;
     }
     constexpr size_t CacheEntryBytes = 128;
     if (Complete && Value != SymRef(Index) &&
@@ -2744,6 +2755,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
 
     SymRef Rebuilt = R;
     PreservedChildren = true;
+    Projected = false;
     if (!Ops.empty()) {
       llvm::SmallVector<SymRef, 8> NewOps;
       NewOps.reserve(Ops.size());
@@ -2751,7 +2763,20 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       for (SymRef C : Ops) {
         SymRef S = Solved.lookup(C.index());
         Changed |= S != C;
-        PreservedChildren &= S == C || PreservedReadings.lookup(C.index());
+        if (C != S && PreservedChildren) {
+          const auto Tag = PreservedReadings.lookup(C.index());
+          PreservedChildren = Tag != Reading::Changed;
+          if (Tag == Reading::Projected) {
+            Projected = true;
+            // A changed AND/OR below another join can hide a cheaper
+            // De Morgan form. Retain the original reading in that case.
+            auto Join = [&](SymRef V) {
+              return Ctx.op(V) == SymOp::And || Ctx.op(V) == SymOp::Or;
+            };
+            if (Join(R) && Join(C) && Ctx.op(S) != Ctx.op(C))
+              PreservedChildren = false;
+          }
+        }
         NewOps.push_back(S);
       }
       if (Changed)
@@ -2772,8 +2797,10 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       if (Original != R) {
         if (auto Finished = Solved.lookup(Original.index()))
           Original = Finished;
-        if (readingScore(Ctx, Original) < readingScore(Ctx, Rebuilt))
+        if (readingScore(Ctx, Original) < readingScore(Ctx, Rebuilt)) {
+          Projected = false;
           Rebuilt = Original;
+        }
       }
     }
     RebuiltInput = Rebuilt;
@@ -2800,7 +2827,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       if (R != E && R != Rebuilt && !Skipped && RefinementStorage >= 64 &&
           projectedWord(Ctx, R, Rebuilt, PreservedChildren, Budget)) {
         RefinementStorage -= 64;
-        PreservedReadings[Index] = true;
+        PreservedReadings[Index] = Reading::Projected;
       }
       continue;
     }
