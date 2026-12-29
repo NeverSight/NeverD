@@ -1131,24 +1131,32 @@ int main() {
 extern "C" void mainCRTStartup() { exit(main()); }
 )cpp";
 
+MsvcFixture outerTry() {
+  return {OuterFixture,
+          {"outer"},
+          "+30\n"
+          "inner done 3\n"
+          "-30\n"
+          "outer(0) = 0\n"
+          "+30\n"
+          "-30\n"
+          "outer base 1\n"
+          "~Base 1\n"
+          "outer(1) = 101\n"
+          "+30\n"
+          "-30\n"
+          "main other\n"};
+}
+
 TEST(MsvcSourceEH, ACatchBlockThrowsToAnOuterTryOfItsFunction) {
   // A throw from a catch block that a try around the catch block takes: the
   // catch block's invoke leaves it to the invoke the catch block runs in,
   // whose continuation is the function's.
-  expectTranslatedRunsAsOriginal({OuterFixture,
-                                  {"outer"},
-                                  "+30\n"
-                                  "inner done 3\n"
-                                  "-30\n"
-                                  "outer(0) = 0\n"
-                                  "+30\n"
-                                  "-30\n"
-                                  "outer base 1\n"
-                                  "~Base 1\n"
-                                  "outer(1) = 101\n"
-                                  "+30\n"
-                                  "-30\n"
-                                  "main other\n"});
+  expectTranslatedRunsAsOriginal(outerTry());
+}
+
+TEST(MsvcSourceEH, Arm64InnerCatchCanThrowToTheOuterTry) {
+  checkClangRoutes(outerTry(), Machine::Arm64);
 }
 
 /// Functions whose catch blocks and unwind action use the arguments their

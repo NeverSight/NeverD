@@ -6,6 +6,7 @@
 
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 
+#include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
@@ -23,6 +24,106 @@ using namespace neverd::coff_loader;
 namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+/// The runtime searches from the first try and invokes a catch with a floor
+/// one above its protected interval. In this layout only the parent runs
+/// protected code. Each catch therefore returns to that parent, including
+/// one whose own exception reaches the enclosing try.
+bool parentTryChain(const BinaryImage &Image, const ExceptionFunction &EH) {
+  const auto &Info = *EH.Cxx;
+  if (Image.IsRelocatable ||
+      EH.Personality != ExceptionPersonality::CxxFrameHandler3 ||
+      Info.IsCatchFunclet || Info.TryBlocks.empty() || Info.IPMap.empty() ||
+      Info.IPMap.front().IP != EH.CodeRange.Begin ||
+      Info.IPMap.front().State != -1 ||
+      EH.CodeRange.End <= EH.CodeRange.Begin ||
+      Image.hasBytePatchIn(EH.CodeRange.Begin,
+                           EH.CodeRange.End - EH.CodeRange.Begin) ||
+      Info.TryBlocks.back().TryLow != 0 ||
+      static_cast<uint32_t>(Info.TryBlocks.back().CatchHigh) + 1 !=
+          Info.MaxState)
+    return false;
+  // hasValidStateGraph has already bounded all state indexes and proved
+  // that each edge strictly decreases. Check each interval just once.
+  using Action = CxxUnwindAction::ActionKind;
+  auto Exits = [&](int32_t State) {
+    const auto &A = Info.UnwindMap[State];
+    return A.Kind == Action::None && !A.ActionVA;
+  };
+  auto Reaches = [&](int32_t Base, int32_t Last) {
+    for (int32_t State = Base + 1; State <= Last; ++State)
+      if (Info.UnwindMap[State].ToState < Base)
+        return false;
+    return true;
+  };
+  for (const auto &A : Info.UnwindMap) {
+    if (A.Kind == Action::None && !A.ActionVA)
+      continue;
+    if (A.Kind != Action::Direct || !A.ActionVA || (A.ActionVA & 3) ||
+        !Image.isCodeRange(A.ActionVA, 4) ||
+        Image.functionHasBytePatch(A.ActionVA) ||
+        Image.hasBytePatchIn(A.ActionVA, 4))
+      return false;
+  }
+  size_t Records =
+      Info.TryBlocks.size() + Info.UnwindMap.size() + Info.IPMap.size();
+  for (const auto &Try : Info.TryBlocks)
+    Records += Try.Handlers.size();
+  size_t Remaining = limits::kMaxSEHEstablisherFrameWork;
+  std::map<va_t, const CxxTryBlock *> Handlers;
+  const CxxTryBlock *Inner = nullptr;
+  for (const auto &Try : Info.TryBlocks) {
+    const int32_t Floor = Try.TryHigh + 1;
+    if (Try.Handlers.empty() || !Exits(Try.TryLow) || !Exits(Floor) ||
+        Info.UnwindMap[Try.TryLow].ToState != Info.UnwindMap[Floor].ToState ||
+        (Inner &&
+         (Try.TryLow >= Inner->TryLow || Inner->CatchHigh != Try.TryHigh ||
+          Info.UnwindMap[Inner->TryLow].ToState < Try.TryLow)) ||
+        !Reaches(Try.TryLow, Inner ? Inner->TryLow - 1 : Try.TryHigh) ||
+        !Reaches(Floor, Try.CatchHigh))
+      return false;
+    for (const auto &Catch : Try.Handlers) {
+      if (Records > Remaining)
+        return false;
+      Remaining -= Records;
+      const va_t Entry = Catch.HandlerVA;
+      const auto *Child = arm64CatchRecord(Image, EH, Entry);
+      if (!Child || (Entry & 3) || !Image.isCodeRange(Entry, 4) ||
+          !decodeARM64UnwindFrame(*Child) ||
+          !Handlers.emplace(Entry, &Try).second)
+        return false;
+    }
+    Inner = &Try;
+  }
+  const int32_t ParentHigh = Info.TryBlocks.front().TryHigh;
+  bool Protected = false;
+  size_t Starts = 0;
+  for (const auto &[IP, State] : Info.IPMap) {
+    if ((IP & 3) || !Image.isCodeRange(IP, 4))
+      return false;
+    if (IP >= EH.CodeRange.Begin && IP < EH.CodeRange.End) {
+      if (State > ParentHigh)
+        return false;
+      Protected |= State >= Info.TryBlocks.front().TryLow;
+      continue;
+    }
+    const auto *Child = Image.ExceptionMetadata.findFunction(IP);
+    if (!Child || IP < Child->CodeRange.Begin || IP >= Child->CodeRange.End)
+      return false;
+    const auto Handler = Handlers.find(Child->CodeRange.Begin);
+    if (Handler == Handlers.end())
+      return false;
+    const auto &Try = *Handler->second;
+    if (State <= Try.TryHigh || State > Try.CatchHigh)
+      return false;
+    if (IP == Child->CodeRange.Begin) {
+      if (State != Try.TryHigh + 1)
+        return false;
+      ++Starts;
+    }
+  }
+  return Protected && Starts == Handlers.size();
+}
 
 } // namespace
 
@@ -67,8 +168,7 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
     const auto Frame = decodeARM64UnwindFrame(EH);
     if (!Frame || !Frame->FramePointerBytes || !Frame->StackBytes)
       return Refusal;
-    // A catch resuming in another protected try needs an additional
-    // parent context. Disjoint try ranges share a single frame.
+    // Disjoint protected ranges need no search order proof.
     constexpr uint32_t IsReference = 0x8;
     std::map<int32_t, int32_t> Ranges;
     for (const auto &Try : EH.Cxx->TryBlocks) {
@@ -86,9 +186,9 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
     int32_t Previous = -1;
     for (const auto &[Low, High] : Ranges) {
       if (Low <= Previous) {
-        // A local catch may return into its enclosing catch only when
-        // the two levels and their common frame have been proved.
-        if (arm64NestedCatch(*Image, EH))
+        // A strict chain of tries in one parent can share its frame.
+        // Returning into a catch requires its own continuation proof.
+        if (parentTryChain(*Image, EH) || arm64NestedCatch(*Image, EH))
           return {};
         return Refusal;
       }

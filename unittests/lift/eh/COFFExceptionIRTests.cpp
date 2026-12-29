@@ -521,6 +521,87 @@ TEST(COFFExceptionIR, SharedCatchReturnNeedsTheExactParentFrame) {
   EXPECT_FALSE(Frame());
 }
 
+TEST(COFFExceptionIR, ARM64ParentTriesNeedOneSearchAndUnwindOrder) {
+  constexpr va_t P = 0x140001000, H = P + 0x40, Outer = P + 0x60;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = P;
+  Image.Base = P - 0x1000;
+  auto &Text = Image.Segments.emplace_back();
+  Text.VA = P;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Size = 0x80;
+  Text.Data.resize(Text.Size);
+
+  auto EH = makeFH3Metadata({H});
+  EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+  using K = UnwindOperationKind;
+  EH.UnwindOperations = {{K::AddFramePointer},
+                         {K::SaveRegisterPair},
+                         {K::AllocateStack},
+                         {K::End}};
+  EH.UnwindOperations[0].StackOffset = 16;
+  EH.UnwindOperations[1].StackOffset = 16;
+  EH.UnwindOperations[2].StackOffset = 64;
+  auto &Info = *EH.Cxx;
+  Info.NativeFuncInfoVA = P + 0x1000;
+  Info.IsSeparated = true;
+  Info.MaxState = 5;
+  using A = CxxUnwindAction::ActionKind;
+  Info.UnwindMap = {{-1, 0, A::None},
+                    {0, 0, A::None},
+                    {0, 0, A::None},
+                    {2, P + 0x50, A::Direct},
+                    {-1, 0, A::None}};
+  CxxCatchHandler InnerCatch, OuterCatch;
+  InnerCatch.HandlerVA = H;
+  OuterCatch.HandlerVA = Outer;
+  Info.TryBlocks = {{1, 1, 3, {InnerCatch}}, {0, 3, 4, {OuterCatch}}};
+  Info.IPMap = {{P, -1}, {P + 16, 1}, {P + 24, -1},
+                {H, 2},  {H + 4, 3},  {Outer, 4}};
+  auto Allowed = [&] {
+    Image.ExceptionMetadata.Functions = {EH};
+    for (va_t Start : {H, Outer}) {
+      auto Child = EH;
+      Child.CodeRange = {Start, Start + 16};
+      Child.Cxx->IsCatchFunclet = true;
+      Child.UnwindOperations = {{K::SaveRegisterPairPreIndexed}, {K::End}};
+      Child.UnwindOperations[0].StackOffset = 16;
+      Image.ExceptionMetadata.Functions.push_back(std::move(Child));
+    }
+    Image.ExceptionMetadata.rebuildIndex();
+    return coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty();
+  };
+  ASSERT_TRUE(Allowed());
+  // All mutations below still have decreasing, in-range unwind edges.
+  // An incorrect search order catches the original throw in the outer try.
+  std::swap(Info.TryBlocks.front(), Info.TryBlocks.back());
+  EXPECT_TRUE(Info.hasValidStateGraph());
+  EXPECT_FALSE(Allowed());
+  std::swap(Info.TryBlocks.front(), Info.TryBlocks.back());
+  Info.UnwindMap[2].ToState = -1; // catch would skip its enclosing try
+  EXPECT_FALSE(Allowed());
+  Info.UnwindMap[2].ToState = 0;
+  Info.UnwindMap[3].ToState = 1; // catch-local cleanup returns to a try
+  EXPECT_FALSE(Allowed());
+  Info.UnwindMap[3].ToState = 2;
+  Info.IPMap[1].State = 2; // parent starts in the catch's state
+  EXPECT_FALSE(Allowed());
+  Info.IPMap[1].State = 1;
+  Info.IPMap[4].State = 4; // inner handler borrows the outer catch's state
+  EXPECT_FALSE(Allowed());
+  Info.IPMap[4].State = 3;
+  Info.TryBlocks.front().Handlers.front().HandlerVA = Outer;
+  EXPECT_FALSE(Allowed());
+  Info.TryBlocks.front().Handlers.front().HandlerVA = H;
+  ASSERT_TRUE(Allowed());
+  Image.ExceptionMetadata.Functions[1].GSCookie.emplace();
+  EXPECT_FALSE(
+      coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty());
+}
+
 TEST(COFFExceptionIR, ARM64FH3ReturnsX0AndKeepsThePhysicalLinkRegister) {
   constexpr va_t Parent = 0x140001000;
   constexpr va_t Catch = Parent + 0x100;
