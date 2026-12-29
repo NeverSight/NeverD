@@ -1511,23 +1511,34 @@ TEST(SymMBAProductField, WeightedGateChecksEveryLimbOfTheScale) {
     EXPECT_EQ(Fold(Input(C.mkConst(K))), C.mkMul(D, C.mkAdd(U, V)));
     K.setBit(W - 1);
     auto Different = Input(C.mkConst(K));
-    EXPECT_EQ(Fold(Different), Different);
+    auto Carry = [&](llvm::APInt Weight) {
+      Weight -= 2;
+      auto Extra = C.mkMul(C.mkConst(Weight), C.mkAnd(U, V));
+      return C.mkMul(D, C.mkAdd({U, V, Extra}));
+    };
+    EXPECT_EQ(Fold(Different), Carry(K));
+    EXPECT_NE(Fold(Different), C.mkMul(D, C.mkAdd(U, V)));
     auto Tail = C.mkMul(D, C.mkXor(U, C.mkNot(V)));
     auto Cancel = [&](SymRef Weight) {
       return C.mkAdd({X, Tail, C.mkMul({Weight, D, C.mkNot(C.mkXor(U, V))})});
     };
     EXPECT_EQ(Fold(Cancel(C.mkConst(llvm::APInt::getAllOnes(W)))), X);
     auto Partial = Cancel(C.mkConst(llvm::APInt::getLowBitsSet(W, 64)));
-    EXPECT_EQ(Fold(Partial), Partial);
+    auto Difference = [&](llvm::APInt Weight) {
+      ++Weight;
+      return C.mkAdd(X, C.mkMul(C.mkConst(Weight), Tail));
+    };
+    EXPECT_EQ(Fold(Partial), Difference(llvm::APInt::getLowBitsSet(W, 64)));
+    EXPECT_NE(Fold(Partial), X);
     if (W > 128) {
       K.clearBit(W - 1);
       K.setBit(64);
       auto Middle = Input(C.mkConst(K));
-      EXPECT_EQ(Fold(Middle), Middle);
+      EXPECT_EQ(Fold(Middle), Carry(K));
       auto Mask = llvm::APInt::getAllOnes(W);
       Mask.clearBit(64);
       auto Gap = Cancel(C.mkConst(Mask));
-      EXPECT_EQ(Fold(Gap), Gap);
+      EXPECT_EQ(Fold(Gap), Difference(Mask));
     }
     MBAOptions Tight;
     Tight.MaxTableBytes = 16;
@@ -1537,4 +1548,38 @@ TEST(SymMBAProductField, WeightedGateChecksEveryLimbOfTheScale) {
     EXPECT_EQ(detail::foldProductSlices(C, Sum, Tight, Room, Status), Sum);
     EXPECT_EQ(Status, detail::ProductFold::Partial);
   }
+}
+
+TEST(SymMBAProductField, AFlatGateJoinOnlyNeedsToReadTheWideScale) {
+  SymContext C;
+  constexpr unsigned W = 4097;
+  auto A = C.mkVar("a", W), B = C.mkVar("b", W), X = C.mkVar("x", W);
+  auto M = C.mkAdd(A, X);
+  auto Terms = C.mkAdd(C.mkMul(M, C.mkXor(A, B)),
+                       C.mkMul({C.mkConst(W, 2), M, C.mkAnd(A, B)}));
+  auto Expected = C.mkMul(M, C.mkAdd(A, B));
+  auto Input =
+      C.mkAdd({X, C.mkMul(M, C.mkNot(C.mkOr(A, B))),
+               C.mkMul({C.mkOnes(W), M, C.mkAnd(C.mkNot(A), C.mkNot(B))})});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  auto Fold = [&](SymRef V, size_t Limit) {
+    detail::WorkBudget Budget(Limit);
+    auto Status = detail::ProductFold::Partial;
+    auto Result = detail::foldProductSlices(C, V, Opts, Budget, Status);
+    EXPECT_LE(Budget.used(), Limit);
+    return Result;
+  };
+  EXPECT_EQ(Fold(Terms, 128), Expected);
+  EXPECT_EQ(Fold(Input, 128), X);
+  EXPECT_EQ(Fold(Terms, 63), Terms);
+  auto Weight = llvm::APInt::getAllOnes(W);
+  Weight.clearBit(72);
+  auto Other = C.mkAdd(
+      {X, C.mkMul(M, C.mkNot(C.mkOr(A, B))),
+       C.mkMul({C.mkConst(Weight), M, C.mkAnd(C.mkNot(A), C.mkNot(B))})});
+  EXPECT_EQ(Fold(Other, 128), Other);
+  ++Weight;
+  auto Difference = C.mkMul({C.mkConst(Weight), M, C.mkNot(C.mkOr(A, B))});
+  EXPECT_EQ(Fold(Other, 512), C.mkAdd(X, Difference));
 }

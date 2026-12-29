@@ -5141,12 +5141,6 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         Weight == llvm::maskTrailingOnes<uint64_t>(std::min(64u, W));
     if (!Subtract && (Weight != 2 || Terms.size() != 2))
       continue;
-    if (W > 64) {
-      const uint64_t Top =
-          Subtract ? llvm::maskTrailingOnes<uint64_t>((W - 1) % 64 + 1) : 0;
-      if (Words.back() != Top)
-        continue;
-    }
     for (auto Product : Terms) {
       if (Ctx.op(Product) != SymOp::Mul || Ctx.numOperands(Product) != 2 ||
           Ctx.isConst(Ctx.operand(Product, 0)))
@@ -5181,20 +5175,61 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
             return Root;
           Work += Keep.size() * (Keep.size() + 1);
         }
-        // The endpoints only nominate +2 or -1. Reserve the scale
-        // read, the rebuild and space for both residual words before
-        // walking any interior limbs.
-        Work += 4 * (Words.size() - 1);
+        // The low limb selects a column identity, not a full-width
+        // coefficient. A flat unscaled sum or a lone survivor only
+        // needs the scale read. Charge for the interior before reading it.
+        const size_t High = Words.size() - 1;
+        bool Residual = false;
+        if (High) {
+          if (!Budget.canConsume(Work + High) || Work > Bytes / sizeof(SymRef))
+            return Root;
+          Budget.consume(High);
+          const uint64_t Top =
+              Subtract ? llvm::maskTrailingOnes<uint64_t>((W - 1) % 64 + 1) : 0;
+          const uint64_t Fill = Subtract ? ~uint64_t{0} : 0;
+          Residual = Words.back() != Top ||
+                     llvm::any_of(Words.drop_front().drop_back(),
+                                  [&](uint64_t V) { return V != Fill; });
+          if (Residual && Subtract) {
+            // Keep at most one other term. Account for any product
+            // suffix that sum collection can open.
+            if (Keep.size() > 1)
+              return Root;
+            if (!Keep.empty() && Ctx.op(Keep.front()) == SymOp::Mul) {
+              const auto N = Ctx.numOperands(Keep.front());
+              if (N > limits::kMaxSliceProductFactors)
+                return Root;
+              Work += N;
+            }
+          }
+          if (Residual && !Subtract &&
+              Keep.size() == limits::kMaxSliceProductFactors)
+            return Root;
+          // A live correction or a second join can need a pair of
+          // word temporaries. Price the coefficient and its rebuild.
+          if (Residual || (Subtract && Keep.size() != 1))
+            Work += 4 * Words.size();
+        }
         if (!Budget.canConsume(Work) || Work > Bytes / sizeof(SymRef))
           return Root;
         Budget.consume(Work);
-        if (W > 64 &&
-            (Subtract ? !Ctx.isConstOnes(Scale)
-                      : llvm::any_of(Words.drop_front(),
-                                     [](uint64_t V) { return V != 0; })))
-          return Root;
         SymRef Out;
-        if (!Subtract)
+        if (Residual) {
+          // For equal gates retain (k+1)*L. For a carry retain
+          // (k-2)*R inside the sum. Both remainders are exact,
+          // including at a partial high limb.
+          auto K = Ctx.constValue(Scale);
+          if (Subtract) {
+            ++K;
+            Out = Ctx.mkMul(Ctx.mkConst(K), Product);
+            if (!Keep.empty())
+              Out = Ctx.mkAdd(Keep[0], Out);
+          } else {
+            K -= 2;
+            Keep.push_back(Ctx.mkMul(Ctx.mkConst(K), R));
+            Out = Ctx.mkMul(Common, Ctx.mkAdd(Keep));
+          }
+        } else if (!Subtract)
           Out = Ctx.mkMul(Common, Ctx.mkAdd(Keep));
         else if (Keep.empty())
           Out = Ctx.mkConst(W, 0);
