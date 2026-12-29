@@ -598,6 +598,42 @@ TEST(FastMIPS, NamesOnlyTheImportObservedOnAllEdgesBeforeTheCall) {
   }
 }
 
+TEST(FastMIPS, KeepsANonReturningImportAcrossADisjointDelayStore) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Word = !isMIPSN64(A);
+    const uint32_t Bytes = Word ? 4 : 8;
+    // The slot starts at gp - 0x7ff0. Check both adjacent stores and
+    // stores to the first and last byte. An unknown address may alias it.
+    const uint32_t Byte = 0xa3878010;    // sb a3,-0x7ff0(gp)
+    const uint32_t Before = 0xaf87800c;  // sw a3,-0x7ff4(gp)
+    const uint32_t Unknown = 0xac870000; // sw a3,0(a0)
+    for (uint32_t Store :
+         {Before, Byte + Bytes, Byte, Byte + Bytes - 1, Unknown}) {
+      SCOPED_TRACE(Store);
+      auto Image =
+          classicImage(A, {0x3c010001, Word ? 0x00390821u : 0x0039082du,
+                           Word ? 0x243c9000u : 0x643c9000u,
+                           Word ? 0x8f998010u : 0xdf998010u, 0x24050001,
+                           0x0320f809, Store, 0x03e00008, 0x2402000b});
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x402000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "__longjmp_chk", 0x402010);
+      const auto Text =
+          fasttest::decompile(Image, {{Image.Entry, "jump_after_store"}});
+      ASSERT_NE(Text.find("jump_after_store("), std::string::npos) << Text;
+      const bool Disjoint = Store == Before || Store == Byte + Bytes;
+      EXPECT_EQ(Text.find("__longjmp_chk(") != std::string::npos, Disjoint)
+          << Text;
+      EXPECT_EQ(Text.find("does not return") != std::string::npos, Disjoint)
+          << Text;
+    }
+  }
+}
+
 TEST(FastMIPS, ShowsTheTrapBeforeTheEffectOnTheContinuingPath) {
   for (Arch A : ClassicProfiles) {
     SCOPED_TRACE(getArchName(A));

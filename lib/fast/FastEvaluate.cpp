@@ -885,6 +885,14 @@ static Value signedAddress(ValueGraph &Values, Value Word, unsigned Width) {
 struct ImportRead {
   va_t Slot;
   uint32_t Order;
+  unsigned Bytes;
+
+  bool overlaps(va_t At, unsigned Size) const {
+    // Either start lies in the other range. Compare distances modulo the
+    // pointer width so n32's sign extension and a wrapping end are harmless.
+    const auto Mask = llvm::maskTrailingOnes<uint64_t>(Bytes * 8);
+    return ((At - Slot) & Mask) < Bytes || ((Slot - At) & Mask) < Size;
+  }
 };
 
 /// A loaded import must have the ABI pointer width and reach the jump with
@@ -907,23 +915,29 @@ static std::optional<ImportRead> importRead(const ValueGraph &Values,
   if (!Slot)
     return std::nullopt;
   if (!Registers.SignedPointerBytes)
-    return ImportRead{*Slot, Read.B};
+    return ImportRead{*Slot, Read.B, Width};
   if (uint64_t(llvm::SignExtend64(*Slot, Width * 8)) != *Slot)
     return std::nullopt;
-  return ImportRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
-                    Read.B};
+  return ImportRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8), Read.B,
+                    Width};
 }
 
-/// A store of an outgoing argument in the frame cannot rebind the import.
-/// Other writes, including one in the jump's delay slot, may do so.
+/// A store in the frame or to disjoint image bytes cannot rebind the
+/// import. Other writes, including one in the jump's delay slot, may do so.
 static bool keepsImportRead(const ValueGraph &Values,
                             llvm::ArrayRef<Statement> Statements,
-                            uint32_t From = 0) {
+                            const ImportRead &Read, uint32_t From) {
   for (const Statement &S : llvm::reverse(Statements)) {
     if (S.Order < From)
       break;
-    if (S.ChangesMemory && (S.Kind != StatementKind::Store || S.Space != 0 ||
-                            !Values.isStackRelative(S.A)))
+    if (!S.ChangesMemory)
+      continue;
+    if (S.Kind != StatementKind::Store || S.Space != 0 || !S.Size)
+      return false;
+    if (Values.isStackRelative(S.A))
+      continue;
+    const auto At = Values.asConstant(S.A);
+    if (!At || Read.overlaps(*At, S.Size))
       return false;
   }
   return true;
@@ -942,7 +956,7 @@ static std::optional<va_t> importSlot(const ValueGraph &Values,
                           .slice(Here.FirstStatement, Id - Here.FirstStatement);
   if (const auto Read = importRead(Values, Registers, Target)) {
     if (MIPS && Jump.Order != Read->Order &&
-        !keepsImportRead(Values, Prefix, Read->Order))
+        !keepsImportRead(Values, Prefix, *Read, Read->Order))
       return std::nullopt;
     return Read->Slot;
   }
@@ -954,8 +968,7 @@ static std::optional<va_t> importSlot(const ValueGraph &Values,
     return std::nullopt;
   const Block &B = Graph.Blocks[Jump.Block];
   if (Jump.Block == Graph.Entry || B.Joined || B.ExceptionEntry ||
-      B.LandingPad || B.Dominator == NoBlock || !B.PredCount ||
-      !keepsImportRead(Values, Prefix))
+      B.LandingPad || B.Dominator == NoBlock || !B.PredCount)
     return std::nullopt;
   std::optional<va_t> Slot;
   for (uint32_t Pred : Graph.preds(B)) {
@@ -969,8 +982,9 @@ static std::optional<va_t> importSlot(const ValueGraph &Values,
       return std::nullopt;
     const auto Read = importRead(Values, Registers, It->V);
     if (!Read || (Slot && *Slot != Read->Slot) ||
+        (!Slot && !keepsImportRead(Values, Prefix, *Read, 0)) ||
         (Read->Order != P.OrderOut &&
-         !keepsImportRead(Values, Body.statements(P), Read->Order)))
+         !keepsImportRead(Values, Body.statements(P), *Read, Read->Order)))
       return std::nullopt;
     Slot = Read->Slot;
   }
