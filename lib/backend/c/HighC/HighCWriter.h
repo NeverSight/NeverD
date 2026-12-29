@@ -466,6 +466,19 @@ public:
                       const std::set<std::string> &ParamNames);
   void collectNamedFrameSlots(const HighFunc &Func);
   void invalidateJoinPhiFrameAliases(const HighFunc &Func);
+  /// The statements that assign each variable, by its name.
+  std::map<std::string, std::vector<const HighStmt *>>
+  definitionsByName(const HighFunc &Func) const;
+  /// Each variable \p Stmt reads, also for an address it stores to.
+  void forEachNameRead(const HighStmt &Stmt,
+                       llvm::function_ref<void(std::string)> Fn) const;
+  /// The variables that the statements for which \p Prints holds read, and
+  /// those that the \p Definitions of such variables read: a definition that
+  /// prints nothing itself may print where its variable is read.
+  std::set<std::string> namesRead(
+      const HighFunc &Func,
+      const std::map<std::string, std::vector<const HighStmt *>> &Definitions,
+      llvm::function_ref<bool(const HighStmt &)> Prints) const;
   /// How many parameters \p Func's definition prints: its HighIR ones
   /// (emittedParamIndices), then the declared ones its code never reads
   /// (unreadDeclaredParams).

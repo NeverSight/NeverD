@@ -22,6 +22,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -820,6 +821,105 @@ TEST(HighCFrameStorage, AnAnalystNamesWhatACallInAnAddressGets) {
       return f(1, (uintptr_t)words) != 9;
     }
   )");
+}
+
+TEST(HighCFrameStorage, ACopyNothingReadsNamesNoPlace) {
+  // `mov rax, rsp` leaves the place of the return address, which holds no
+  // object, in registers. Where nothing reads one, no address prints.
+  const ExprPtr Entry = P::at(0);
+  const ExprPtr Rax = P::variable(MedVar::Temp, 1);
+  const ExprPtr Kept = P::variable(MedVar::Temp, 2);
+  const ExprPtr Low = P::variable(MedVar::Temp, 3);
+  const ExprPtr Indexed = plus(plus(Entry, number(8)), P::parameter(1));
+  const auto Declares = [&](const std::function<void(Printed &)> &Then) {
+    Printed C({{-32, -24}, {-16, -8}});
+    C.set(Rax, Entry);
+    for (const int64_t Object : {-32, -16})
+      C.store(P::at(Object), P::parameter(0)).call("change", {P::at(Object)});
+    Then(C);
+    if (C.F.Body.back().Kind != StmtKind::Return)
+      C.returns(word(-16));
+    return C.declares();
+  };
+  const std::string Alone = "struct frame_1000 { uint64_t var_m20; uint64_t "
+                            "var_m10; } stack_storage;";
+  const std::string Frame =
+      "_Alignas(16) struct frame_1000 { uint8_t gap0[40]; uint64_t var_m20; "
+      "uint8_t gap30[8]; uint64_t var_m10; uint8_t gap40[8]; } stack_storage; ";
+  const std::string Base = "const uintptr_t frame_base = (uintptr_t)("
+                           "(uint8_t *)&stack_storage + 72);";
+  const std::string Whole = Frame + Base;
+  EXPECT_EQ(Declares([&](Printed &) {}), Alone);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, plus(Rax, number(8)))
+                  .set(Low, P::step(NdOp::INT_AND, Kept, number(15)));
+            }),
+            Alone);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, P::step(NdOp::INT_XOR, Entry, P::parameter(1)));
+            }),
+            Alone);
+  for (const ExprPtr &Address : {Entry, Rax}) {
+    EXPECT_EQ(Declares([&](Printed &C) {
+                C.set(Kept, HighExpr::makeUnary(NdOp::INT_NEGATE, Address));
+              }),
+              Alone);
+    const ExprPtr Either = P::step(NdOp::SELECT, P::parameter(1), Address);
+    Either->Operands.push_back(P::parameter(0));
+    EXPECT_EQ(Declares([&](Printed &C) { C.set(Kept, Either); }), Alone);
+    // Not even one that leads to an object.
+    EXPECT_EQ(Declares([&](Printed &C) {
+                C.set(Kept, Either)
+                    .returns(
+                        P::load(plus(Address, number(uint64_t(-16))), Word));
+              }),
+              Alone);
+    EXPECT_EQ(Declares([&](Printed &C) {
+                C.set(Kept, Either).call("change", {Kept});
+              }),
+              Frame + "uint64_t t2; " + Base);
+  }
+  EXPECT_EQ(Declares([&](Printed &C) { C.set(Kept, Indexed); }), Alone);
+  // Nor does an address inside an object whose bytes an unread sum may leave
+  // join it with the next one.
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, plus(P::at(-32), P::parameter(1)));
+            }),
+            Alone);
+  // A call that sets the register again does not read it.
+  EXPECT_EQ(Declares([&](Printed &C) { C.set(Rax, P::called("start", {})); }),
+            Alone);
+  EXPECT_EQ(Declares([&](Printed &C) { C.call("change", {Rax}); }), Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, plus(Rax, number(8))).call("change", {Kept});
+            }),
+            Whole);
+  // These print where their variable is read.
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed).call("change", {Kept});
+            }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed)
+                  .set(Low, P::step(NdOp::INT_MULT, Kept, number(3)))
+                  .call("change", {Low});
+            }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) { C.set(Kept, Indexed).returns(Kept); }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed).store(Kept, number(1));
+            }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed).set(P::load(Kept, Word), number(1));
+            }),
+            Frame + "uint64_t t2;");
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.F.ReturnType = NdType::makeVoid();
+              C.set(Kept, Indexed).returns(P::called("change", {Kept}));
+            }),
+            Whole);
 }
 
 TEST(HighCFrameStorage, BytesNoMemberHoldsHaveTheirPlace) {

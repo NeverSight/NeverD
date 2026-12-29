@@ -717,6 +717,23 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   std::vector<std::pair<int64_t, int64_t>> Transfers;
   // Whether a run-time value moves an address.
   bool Indexed = false;
+  // A prologue leaves copies of the stack pointer in registers that nothing
+  // reads. The address in such a copy prints nowhere: neither the statement
+  // being read prints nor another that reads its variable.
+  const HighStmt *Reading = nullptr;
+  std::optional<std::set<std::string>> Read;
+  const auto Prints = [&] {
+    const auto OnlyDefines = [&](const HighStmt &S) {
+      return S.Kind == StmtKind::Assign && S.Dst && isNamedValueExpr(*S.Dst) &&
+             stmtHiddenFromC(S);
+    };
+    if (!OnlyDefines(*Reading))
+      return true;
+    if (!Read)
+      Read = namesRead(Func, definitionsByName(Func),
+                       [&](const HighStmt &S) { return !OnlyDefines(S); });
+    return Read->count(varName(Reading->Dst->Var)) != 0;
+  };
   // A va_start forwarder's va_list, register save area and overflow homes
   // are C's va_start's: recognizeVaStartForwarder proved nothing else uses
   // them, and no member holds them.
@@ -796,7 +813,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
         ProjectFrameAliasesIntoStorage)
       if (const auto Alias = FrameAliases.find(varName(E.Var));
           Alias != FrameAliases.end()) {
-        if (!VaStartArea(Alias->second)) {
+        if (!VaStartArea(Alias->second) && Prints()) {
           Addresses.insert(Alias->second);
           ++AddressUses[Alias->second];
         }
@@ -805,7 +822,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi ||
         E.Kind == ExprKind::BinOp)
       if (const auto Disp = certifiedFrameStorageDisplacement(E)) {
-        if (!VaStartArea(*Disp)) {
+        if (!VaStartArea(*Disp) && Prints()) {
           Addresses.insert(*Disp);
           ++AddressUses[*Disp];
         }
@@ -842,17 +859,22 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       const bool Masks = E.Op == NdOp::INT_AND && KeepsLowBits();
       if (readsFrameNumber(E.Op) || Masks) {
         for (size_t I = 0; I < E.Operands.size(); ++I)
-          if (const auto Disp = FrameOperand(I))
+          if (const auto Disp = FrameOperand(I)) {
+            if (!Prints())
+              continue;
             (Masks ? LowBits : Numbers).push_back(*Disp);
-          else if (E.Operands[I])
+          } else if (E.Operands[I]) {
             Value(*E.Operands[I]);
+          }
         return;
       }
       // The distance of two addresses is a number as well, of both.
-      Indexed |= ((E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_AND ||
-                   E.Op == NdOp::INT_OR) &&
-                  (FrameOperand(0) || FrameOperand(1))) ||
-                 (E.Op == NdOp::INT_SUB && FrameOperand(0) && !FrameOperand(1));
+      const bool Moves =
+          ((E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_AND ||
+            E.Op == NdOp::INT_OR) &&
+           (FrameOperand(0) || FrameOperand(1))) ||
+          (E.Op == NdOp::INT_SUB && FrameOperand(0) && !FrameOperand(1));
+      Indexed |= Moves && Prints();
     }
     E.forEachChildExpr([&](const ExprPtr &Child) {
       if (Child)
@@ -863,6 +885,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     // va_start's own stores leave no member: C's va_start does them.
     if (vaStartStatement(S))
       return;
+    Reading = &S;
     // A frame alias's own assignments print nothing: each use prints the
     // address it holds. Every other statement counts, a dead one too, whose
     // value can print where it is forwarded.

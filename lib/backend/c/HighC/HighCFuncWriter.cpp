@@ -2422,6 +2422,69 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   indexFrameSlotNames();
 }
 
+void HighCWriter::forEachNameRead(
+    const HighStmt &Stmt, llvm::function_ref<void(std::string)> Fn) const {
+  const std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
+    if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
+      if (std::string Name = varName(E.Var); !Name.empty())
+        Fn(std::move(Name));
+      return;
+    }
+    E.forEachChildExpr([&](const ExprPtr &Child) {
+      if (Child)
+        Visit(*Child);
+    });
+  };
+  // A return of a function printed `void` reads only the call it hands back,
+  // which prints as a statement.
+  if (Analysis.VoidReturns && Stmt.Kind == StmtKind::Return) {
+    if (const HighExpr *Call =
+            Stmt.RetVal ? returnedCall(*Stmt.RetVal) : nullptr)
+      Visit(*Call);
+    return;
+  }
+  if (Stmt.Dst && !isNamedValueExpr(*Stmt.Dst))
+    Visit(*Stmt.Dst);
+  forEachRhsExprAndFilter(Stmt, [&](const ExprPtr &E) {
+    if (E)
+      Visit(*E);
+  });
+}
+
+std::map<std::string, std::vector<const HighStmt *>>
+HighCWriter::definitionsByName(const HighFunc &Func) const {
+  std::map<std::string, std::vector<const HighStmt *>> Definitions;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && S.Dst && isNamedValueExpr(*S.Dst))
+      Definitions[varName(S.Dst->Var)].push_back(&S);
+  });
+  return Definitions;
+}
+
+std::set<std::string> HighCWriter::namesRead(
+    const HighFunc &Func,
+    const std::map<std::string, std::vector<const HighStmt *>> &Definitions,
+    llvm::function_ref<bool(const HighStmt &)> Prints) const {
+  std::set<std::string> Read;
+  std::vector<std::string> Work;
+  const auto Reach = [&](std::string Name) {
+    if (Read.insert(Name).second)
+      Work.push_back(std::move(Name));
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (Prints(S))
+      forEachNameRead(S, Reach);
+  });
+  while (!Work.empty()) {
+    const std::string Name = std::move(Work.back());
+    Work.pop_back();
+    if (const auto It = Definitions.find(Name); It != Definitions.end())
+      for (const HighStmt *Definition : It->second)
+        forEachNameRead(*Definition, Reach);
+  }
+  return Read;
+}
+
 void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
   std::set<std::string> HasFrame;
   std::set<std::string> HasOtherAddr;
@@ -2472,66 +2535,22 @@ void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
   }
   if (AmbiguousFrameAliases.empty())
     return;
-  // Each variable \p S reads, the address of an assigned memory location
-  // included.
-  auto ForEachRead = [&](const HighStmt &S,
-                         const std::function<void(std::string)> &Fn) {
-    std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
-      if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
-        if (std::string Name = varName(E.Var); !Name.empty())
-          Fn(std::move(Name));
-        return;
-      }
-      E.forEachChildExpr([&](const ExprPtr &Child) {
-        if (Child)
-          Visit(*Child);
-      });
-    };
-    // A return of a function printed `void` reads only the call it hands
-    // back, which prints as a statement.
-    if (Analysis.VoidReturns && S.Kind == StmtKind::Return) {
-      if (const HighExpr *Call = S.RetVal ? returnedCall(*S.RetVal) : nullptr)
-        Visit(*Call);
-      return;
-    }
-    forEachExpr(S, [&](const ExprPtr &E) {
-      if (E && (E != S.Dst ||
-                (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi)))
-        Visit(*E);
-    });
-  };
-  std::map<std::string, std::vector<const HighStmt *>> Definitions;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Dst &&
-        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
-      Definitions[varName(S.Dst->Var)].push_back(&S);
-  });
   // The alias prints by name, so its definitions print again only when a
-  // printed statement reads it.  Reads continue through the definitions of
-  // each name read, since a hidden definition may print where it is
-  // forwarded.  The definitions of a name nothing printed reads stay hidden.
-  std::set<std::string> Read;
-  std::vector<std::string> Work;
-  auto Reach = [&](std::string Name) {
-    if (Read.insert(Name).second)
-      Work.push_back(std::move(Name));
-  };
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (!Analysis.DeadStmts.count(&S))
-      ForEachRead(S, Reach);
-  });
-  while (!Work.empty()) {
-    const std::string Name = std::move(Work.back());
-    Work.pop_back();
-    for (const HighStmt *Def : Definitions[Name])
-      ForEachRead(*Def, Reach);
-  }
+  // printed statement reads it.  The definitions of a name nothing printed
+  // reads stay hidden.
+  std::map<std::string, std::vector<const HighStmt *>> Definitions =
+      definitionsByName(Func);
+  const std::set<std::string> Read =
+      namesRead(Func, Definitions, [&](const HighStmt &S) {
+        return !Analysis.DeadStmts.count(&S);
+      });
   for (auto It = AmbiguousFrameAliases.begin();
        It != AmbiguousFrameAliases.end();)
     It = Read.count(*It) ? std::next(It) : AmbiguousFrameAliases.erase(It);
   // A revived definition prints, so every definition it reads must print as
   // well, though an earlier pass may have dropped it as unused.
   std::set<std::string> Revived;
+  std::vector<std::string> Work;
   auto Revive = [&](std::string Name) {
     if (Revived.insert(Name).second)
       Work.push_back(std::move(Name));
@@ -2546,7 +2565,7 @@ void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
     for (const HighStmt *Def : Definitions[Name])
       if (Analysis.DeadStmts.erase(Def)) {
         Analysis.DeadVars.erase(Name);
-        ForEachRead(*Def, Revive);
+        forEachNameRead(*Def, Revive);
       }
   }
 }
