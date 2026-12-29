@@ -65,6 +65,11 @@ The counts form a partition, not overlapping coverage metrics:
 - `proof: "unresolved"` means neither decision was obtained. Never interpret
   a missing target alone as an exclusion.
 
+For a separate, read-only comparison with trusted entry observations, see
+[Compare recorded entries with conditional targets](sbf-corpus.md#compare-recorded-entries-with-conditional-targets).
+Visiting the selected destination elsewhere in a trace does not confirm
+the edge at this site.
+
 `witness` is the whole instruction sequence for `selected_route`; for
 other rules it lists proof locations such as constructors, adapters, guards
 and call sites, **not** a sequence to execute. `input_calls` records
@@ -241,8 +246,10 @@ evidence, and 10 changed target. Saved inputs were used **after** qualification.
 
 For these 129 decisions, loader-entry executions corroborated
 54 selected edges (31 with a successful execution; 23 before a later guest
-error). The other 75 had uninterrupted local execution, not loader-entry
-evidence. For the 63 selected routes, 60 complete sequences matched recorded
-execution after folding only guest calls with observed, matched returns.
+error). For the other 75, uninterrupted local execution supported the
+selected edge, but no loader-entry trace showed that edge. This does not
+mean the call site itself was never reached. For the 63 selected routes,
+60 complete sequences matched recorded execution after folding only guest
+calls with observed, matched returns.
 For the other 3, the target appeared on a different route. Formatter binding
 locations are not an instruction sequence and are not included in these counts.

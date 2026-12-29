@@ -1,5 +1,7 @@
 import hashlib
 import copy
+from dataclasses import replace
+import io
 import json
 import itertools
 from pathlib import Path
@@ -13,9 +15,10 @@ import unittest
 from unittest.mock import patch
 
 from scripts.prepare_sbf_corpus import prepare
-from scripts.run_sbf_corpus import execute, qualify, read_events, sample_process_group_usage, summarize
-from scripts.sbf_corpus_common import load_manifest, verify_artifact
-from scripts.summarize_sbf_corpus import comparable, make_contract_report
+from scripts.run_sbf_corpus import execute, main, qualify, read_events, sample_process_group_usage, summarize
+from scripts.sbf_corpus_common import LIMITS, load_manifest, sha256, verify_artifact
+from scripts.summarize_sbf_callx import compare_observations, main as compare_main
+from scripts.summarize_sbf_corpus import comparable, make_contract_report, make_report
 
 
 class SbfCorpusTests(unittest.TestCase):
@@ -110,6 +113,55 @@ class SbfCorpusTests(unittest.TestCase):
             self.assertEqual(sample_process_group_usage(1234)["rss_bytes"], 30 * 1024)
             self.assertIsNone(sample_process_group_usage(42))
 
+    def test_clean_exit_between_polls_still_has_a_deadline(self):
+        for elapsed, expected in ((60.0, "passed"), (60.089, "timeout")):
+            with self.subTest(elapsed=elapsed), patch("scripts.run_sbf_corpus.subprocess.Popen") as popen, \
+                    patch("scripts.run_sbf_corpus.time.monotonic", side_effect=[0.0, elapsed]):
+                popen.return_value.poll.return_value = 0
+                popen.return_value.wait.return_value = 0
+                result = execute(["fixture"], self.root / "exit", 60, 1024 ** 3)
+                self.assertEqual(result["exit_code"], 0)
+                self.assertEqual(result["elapsed_seconds"], elapsed)
+                self.assertEqual(result["process_state"], expected)
+                self.assertEqual(result["stop_reason"], None if expected == "passed" else "timeout")
+
+    def test_worker_deadline_keeps_output_but_does_not_start_compiler(self):
+        (self.root / self.row["file"]).write_bytes(self.payload)
+        def emitted(command, *args):
+            self.assertEqual(command[0], "worker", "must not compile an over-budget emission")
+            Path(command[-1].removeprefix("--output=")).write_bytes(b"source")
+            return {"process_state": "timeout", "exit_code": 0, "stop_reason": "timeout",
+                    "stages": {"c": {"state": "passed"}}}
+        with patch("scripts.run_sbf_corpus.execute", side_effect=emitted) as run, \
+                patch("scripts.run_sbf_corpus.shutil.which", return_value="compiler"):
+            row = qualify(self.row, self.manifest, Path("worker"), self.root,
+                          self.root / "results", ["c"], 60, 1024 ** 3, compile_sources=True)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(row["requests"]["c"]["output_bytes"], 6)
+        self.assertEqual(row["requests"]["c"]["compilation"]["state"], "not_run")
+
+    def test_native_object_needs_a_timely_exit_and_nonempty_output(self):
+        (self.root / self.row["file"]).write_bytes(self.payload)
+        def compile_or_emit(command, *args):
+            if command[0] == "compiler":
+                Path(command[-1]).write_bytes(payload)
+                return {"process_state": stop or "passed", "exit_code": 0, "stop_reason": stop}
+            Path(command[-1].removeprefix("--output=")).write_bytes(b"source")
+            return {"process_state": "passed", "stages": {"c": {"state": "passed"}}}
+        for payload, stop, expected in ((b"object", None, "passed"), (b"object", "timeout", "timeout"),
+                                        (b"", None, "failed")):
+            with self.subTest(expected=expected), \
+                    patch("scripts.run_sbf_corpus.execute", side_effect=compile_or_emit), \
+                    patch("scripts.run_sbf_corpus.shutil.which", return_value="compiler"), \
+                    patch("scripts.run_sbf_corpus.subprocess.check_output", return_value="fixture\n"):
+                row = qualify(self.row, self.manifest, Path("worker"), self.root,
+                              self.root / "reports", ["c"], 60, 1024 ** 3, compile_sources=True)
+                compiled = row["requests"]["c"]["compilation"]
+                self.assertEqual(compiled["state"], expected)
+                self.assertEqual(compiled["object_sha256"], hashlib.sha256(payload).hexdigest())
+                self.assertEqual(summarize([row])["native_compilation"]["c"], {expected: 1})
+                self.assertEqual(list((self.root / "reports").rglob("*.o")), [])
+
     def test_cpu_observation_retains_only_live_owned_children(self):
         with patch("scripts.run_sbf_corpus.subprocess.run",
                    return_value=SimpleNamespace(stdout="1234 10 0:00.01 clang\n1234 20 0:12.30 compiler child\n9999 9000 1:20.00 other\n")):
@@ -185,6 +237,36 @@ class SbfCorpusTests(unittest.TestCase):
             events = read_events(path)
         self.assertEqual(events, [{"stage": "decode", "state": "passed"}])
 
+    def test_final_poll_checks_report_size_and_preserves_completed_stages(self):
+        event = json.dumps({"stage": "decode", "state": "passed"}) + "\n"
+        limits = SimpleNamespace(max_report_bytes=len(event), max_output_bytes=1024)
+        def worker(*args, **kwargs):
+            kwargs["stdout"].buffer.write((event + "x").encode())
+            return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+        with patch("scripts.run_sbf_corpus.subprocess.Popen", side_effect=worker), \
+                patch("scripts.run_sbf_corpus.LIMITS", limits):
+            result = execute(["fixture"], self.root / "final-size", 60, 1024 ** 3)
+        self.assertEqual(result["stages"]["decode"]["state"], "passed")
+        self.assertEqual(result["process_state"], "report_budget_exhausted")
+
+    def test_nonfinite_timeout_is_not_a_budget(self):
+        for value in ("nan", "inf"):
+            argv = ["run", "--worker", "worker", "--cache", "cache", "--output", "out", "--timeout", value]
+            with self.subTest(value=value), patch.object(sys, "argv", argv), \
+                    patch.object(sys, "stderr", io.StringIO()) as message, self.assertRaises(SystemExit):
+                main()
+            self.assertIn("finite", message.getvalue())
+
+    def test_rss_samples_distinguish_zero_missing_and_unattempted(self):
+        rows = [{"integrity": "passed", "requests": {
+            "c": {"process_state": "passed", "peak_sampled_rss_bytes": 0,
+                  "compilation": {"state": "timeout", "peak_sampled_rss_bytes": 4096}},
+            "rust": {"process_state": "passed", "peak_sampled_rss_bytes": None,
+                     "compilation": {"state": "not_run"}},
+            "analysis": {"process_state": "cancelled"}}}]
+        self.assertEqual(summarize(rows)["rss_samples"], {
+            "c": {"zero": 1}, "rust": {"missing": 1}, "c-compile": {"positive": 1}})
+
     def test_each_callx_kind_receives_only_its_contracts(self):
         cache = self.root / "cache"
         cache.mkdir()
@@ -244,6 +326,284 @@ class SbfCorpusTests(unittest.TestCase):
         self.assertEqual(summary["requests"]["c"]["c"], {"passed": 1, "not_run": 1})
         self.assertEqual(summary["native_compilation"]["c"], {"timeout": 1, "not_run": 1})
         self.assertEqual(summary["native_compilation"]["rust"], {"passed": 1, "not_run": 1})
+
+    def report(self, requests):
+        budgets = {"jobs": 2, "timeout_seconds_per_request": 5,
+                   "sampled_rss_bytes_per_request": 8 << 30, "output_bytes": 512 << 20}
+        return {"identity": {"manifest_sha256": "manifest", "worker_sha256": "worker",
+                             "head": "rev", "expected_artifacts": 1, "budgets": budgets},
+                "artifacts": [{**self.row, "profile": self.manifest["profile"],
+                               "integrity": "passed", "requests": requests}]}
+
+    def test_compare_rechecks_old_clean_exits_without_rewriting_receipts(self):
+        before = self.report({"c": {
+            "process_state": "passed", "elapsed_seconds": 5, "peak_sampled_rss_bytes": None,
+            "stages": {"c": {"state": "passed"}},
+            "compilation": {"state": "passed", "exit_code": 0, "object_sha256": "kept",
+                            "elapsed_seconds": 5, "peak_sampled_rss_bytes": 0}}})
+        after = copy.deepcopy(before)
+        after["artifacts"][0]["requests"]["c"]["compilation"]["elapsed_seconds"] = 5.089
+        original = copy.deepcopy(after)
+        report, failed = make_report(before, after, "a", "b")
+        self.assertEqual(after, original)
+        self.assertEqual([f[:4] for f in failed],
+                         [("fixture", "c", "compilation", "elapsed_over_limit")])
+        self.assertIn("5.089", failed[0][4])
+        self.assertIn("| c 输出 | 1/1 | 1/1 |", report)
+        self.assertIn("| c-compile | 1/1 | 0/1 |", report)
+        self.assertIn("| c | 0 | 0 | 1 |", report)
+        self.assertIn("| c-compile | 0 | 1 | 0 |", report)
+        req = after["artifacts"][0]["requests"]["c"]
+        req["compilation"].update(state="timeout", stop_reason="timeout")
+        req.update(elapsed_seconds=6, stop_reason="cancelled")
+        _, failed = make_report(before, after, "a", "b")
+        self.assertEqual([f[3] for f in failed], ["cancelled", "timeout"])
+
+    def test_compare_keeps_zero_sites_distinct_from_late_query(self):
+        kind = "callx-qualification"
+        details = {"site_count": 0, "conditional_targets": 0, "conditional_exclusions": 0, "unresolved": 0}
+        before = self.report({kind: {"process_state": "passed", "elapsed_seconds": 4,
+                                     "stages": {kind: {"state": "passed", "details": details}}}})
+        after = copy.deepcopy(before)
+        after["artifacts"][0]["requests"][kind]["elapsed_seconds"] = 6
+        report, failed = make_report(before, after, "a", "b")
+        self.assertEqual([f[:4] for f in failed], [("fixture", kind, "process", "elapsed_over_limit")])
+        self.assertIn("| 修复前 | 1/1 | 0 | 0 | 0 | 0 |", report)
+        self.assertIn("| 修复后 | 0/1 | — | — | — | — |", report)
+        self.assertNotIn("c 输出 |", report)
+
+    def test_compare_rechecks_context_deadline_before_aggregating(self):
+        counts = {"sites": 3, "with_target": 2, "with_singleton": 2, "with_target_set": 0}
+        kind = "callx-contexts"
+        before = self.report({kind: {"process_state": "passed", "elapsed_seconds": 4,
+                                     "stages": {kind: {"state": "passed",
+                                                       "details": {"site_coverage": counts}}}}})
+        after = copy.deepcopy(before)
+        after["identity"]["callx_heap_precondition"] = "zero_initial_heap_word"
+        after["artifacts"][0]["requests"][kind]["elapsed_seconds"] = 6
+        text, failed = make_contract_report(before, after, "a", "b")
+        self.assertIn("| zero_initial_heap_word | 0 | 缺少测量 |", text)
+        self.assertEqual([f[3] for f in failed], ["elapsed_over_limit"])
+
+    def test_comparison_does_not_require_unrelated_details_or_count_skipped_compilers(self):
+        kind = "callx-contexts"
+        stage = {"state": "passed", "details": {"site_coverage": {"sites": 1, "with_target": 1}}}
+        before = self.report({kind: {"process_state": "passed", "stages": {kind: stage}},
+                              "rust": {"process_state": "passed", "stages": {"rust": {"state": "passed"}},
+                                       "compilation": {"state": "not_run"}}})
+        after = copy.deepcopy(before)
+        after["artifacts"][0]["requests"]["rust"]["compilation"]["state"] = "passed"
+        report, failed = make_report(before, after, "a", "b")
+        self.assertEqual(failed, [])
+        self.assertIn("| rust-compile | 未运行 | 1/1 |", report)
+
+    def observation_fixture(self):
+        self.row["program_id"] = "example"
+        self.save()
+        counts = {"site_count": 6, "conditional_targets": 4, "conditional_exclusions": 1, "unresolved": 1}
+        sites = [{"slot": 1, "proof": "selected_route", "target_slot": 0},
+                 {"slot": 2, "proof": "formatter_binding", "target_slot": 0},
+                 {"slot": 3, "proof": "selected_route", "target_slot": 9},
+                 {"slot": 4, "proof": "selected_route", "target_slot": 9},
+                 {"slot": 5, "proof": "entry_closure"}, {"slot": 6, "proof": "unresolved"}]
+        self.native = self.root / "fixture/output.callx-qualification.json"
+        self.native.parent.mkdir()
+        self.native.write_text(json.dumps({"schema": 1, "conditional": True, "sites": sites, **counts}))
+        kind = "callx-qualification"
+        self.request = {"process_state": "passed", "exit_code": 0, "elapsed_seconds": 1,
+                        "output_sha256": sha256(self.native), "output_bytes": self.native.stat().st_size,
+                        "stages": {kind: {"state": "passed", "details": counts}}}
+        self.batch = self.report({kind: self.request})
+        self.batch["identity"].update(manifest_sha256=sha256(self.path), worker_sha256="a" * 64)
+        self.batch["artifacts"][0]["profile"] = {**self.manifest["profile"], "loader": self.row["loader"]}
+        return {"schema": 1, "scope": "observed_in_trace", "program_id": "example",
+                "executable_sha256": self.row["sha256"], "registers_sha256": "b" * 64,
+                "instructions_sha256": "c" * 64, "steps": 10, "checked_pc_transitions": 9,
+                "terminal_callx_slot": 3, "observed_edges": [
+                    {"callx_slot": 1, "target_slot": 0, "occurrences": 2, "register": 2, "first_step": 0},
+                    {"callx_slot": 2, "target_slot": 8, "occurrences": 1, "register": 4, "first_step": 4},
+                    {"callx_slot": 5, "target_slot": 9, "occurrences": 1, "register": 2, "first_step": 7}]}
+
+    def observations(self, *receipts, within_input_budget=False):
+        report = self.root / "report.json"
+        report.write_text(json.dumps(self.batch))
+        traces = self.root / "receipts.jsonl"
+        traces.write_text("".join(json.dumps(r) + "\n" for r in receipts))
+        return compare_observations(self.path, report, traces, within_input_budget=within_input_budget)
+
+    def test_only_the_selected_adjacent_edge_counts_even_when_another_call_hits_zero(self):
+        trace = self.observation_fixture()
+        data = self.observations(trace)
+        sites = data["artifacts"][0]["sites"]
+        self.assertEqual([s["status"] for s in sites],
+                         ["matched", "other_only", "terminal_only", "not_observed", "observed", "not_observed"])
+        self.assertEqual([s["matched_calls"] for s in sites], [2, 0, 0, 0, None, None])
+        self.assertEqual(sites[0]["match_outcomes"], {"unknown": 2})
+        self.assertEqual(sites[1]["call_outcomes"], {"unknown": 1})
+        self.assertEqual(sites[2]["terminal_traces"], 1)
+        self.assertEqual([s["decision"] for s in sites[4:]], ["conditional_exclusion", "unresolved"])
+        summary = data["summary"]
+        self.assertEqual((summary["calls"], summary["sites_with_edge"], summary["matched_calls"]), (4, 3, 2))
+        self.assertIsNone(summary["sites_matched_on_success"])
+        self.assertEqual(summary["sites_with_unknown_matches"], 1)
+        self.assertEqual(summary["selected_sites"]["matched"], 1)
+
+    def test_a_success_cannot_be_borrowed_from_another_invocation(self):
+        trace = self.observation_fixture()
+        success = copy.deepcopy(trace)
+        success["registers_sha256"] = "d" * 64
+        success["observed_edges"][0]["target_slot"] = 8
+        records = [{"trace": trace, "outcome": "error"}, {"trace": success, "outcome": "success"}]
+        report = self.observations(*records)
+        self.assertEqual(report["summary"]["selected_sites_on_success"], 2)
+        self.assertEqual(report["summary"]["sites_matched_on_success"], 0)
+        self.assertEqual(report["artifacts"][0]["sites"][0]["call_outcomes"], {"error": 2, "success": 2})
+        self.assertEqual(report["artifacts"][0]["sites"][0]["match_outcomes"], {"error": 2})
+        self.assertEqual(self.observations(records[1])["summary"]["sites_matched_on_success"], 0)
+        mixed = self.observations(trace, records[1])
+        self.assertEqual(mixed["summary"]["sites_with_unknown_matches"], 1)
+        self.assertEqual(mixed["summary"]["sites_matched_on_success"], 0)
+        success["observed_edges"][0]["target_slot"] = 0
+        other = self.observations(*records)
+        self.assertEqual(other["summary"]["sites_matched_on_success"], 1)
+        self.assertEqual(other["summary"]["matched_calls"], 4)
+        self.assertEqual(other["summary"]["selected_sites"]["matched"], 1)
+
+    def test_an_unobserved_image_is_not_a_measured_zero(self):
+        self.observation_fixture()
+        result = self.observations()
+        self.assertEqual(result["summary"]["selected_sites"]["no_trace"], 4)
+        self.assertIsNone(result["summary"]["matched_calls"])
+        self.assertTrue(all(r["status"] == "no_trace" for r in result["artifacts"][0]["sites"]))
+
+    def test_one_trace_can_cover_two_targets_of_one_site_and_end_at_the_same_call(self):
+        trace = self.observation_fixture()
+        trace["observed_edges"][1].update(callx_slot=1, register=2)
+        trace["terminal_callx_slot"] = 1
+        data = self.observations({"trace": trace, "outcome": "success"})
+        first = data["artifacts"][0]["sites"][0]
+        self.assertEqual((first["calls"], first["matched_calls"], first["terminal_traces"]), (3, 2, 1))
+        self.assertEqual(data["summary"]["selected_sites"], {"matched": 1, "not_observed": 3})
+        self.assertEqual(data["summary"]["selected_sites_on_success"], 1)
+
+    def test_zero_site_image_still_needs_a_complete_worker_partition(self):
+        trace = self.observation_fixture()
+        trace.update(steps=1, checked_pc_transitions=0, observed_edges=[])
+        del trace["terminal_callx_slot"]
+        details = self.request["stages"]["callx-qualification"]["details"]
+        native = {"schema": 1, "conditional": True, "sites": [], **dict.fromkeys(details, 0)}
+        self.native.write_text(json.dumps(native))
+        self.request.update(output_sha256=sha256(self.native), output_bytes=self.native.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "partition"):
+            self.observations(trace)
+        details.update(dict.fromkeys(details, 0))
+        report = self.observations(trace)
+        self.assertEqual(report["summary"]["site_count"], 0)
+        self.assertEqual(report["summary"]["traces"], 1)
+        self.assertIsNone(report["summary"]["matched_calls"])
+
+    def test_whole_trace_cost_includes_elf_both_sidecars_and_every_row(self):
+        trace = self.observation_fixture()
+        # Every row has 12 u64 register words and one 8-byte instruction.
+        total = self.row["size"] + len(b"example") + 64 + trace["steps"] * (96 + 8)
+        with patch("scripts.summarize_sbf_callx.LIMITS", replace(LIMITS, max_file_bytes=total)):
+            boundary = self.observations(trace, within_input_budget=True)
+            self.assertEqual(boundary["summary"]["matched_calls"], 2)
+            self.assertEqual(boundary["summary"]["over_input_budget_traces"], 0)
+        with patch("scripts.summarize_sbf_callx.LIMITS", replace(LIMITS, max_file_bytes=total - 1)):
+            archive = self.observations(trace)
+            strict = self.observations(trace, within_input_budget=True)
+            self.assertEqual(archive["traces_sha256"], strict["traces_sha256"])
+            self.assertEqual(archive["summary"]["over_input_budget_traces"], 1)
+            self.assertEqual(archive["summary"]["matched_calls"], 2)
+            self.assertEqual(strict["summary"]["over_input_budget_traces"], 1)
+            self.assertEqual(strict["summary"]["traces"], 0)
+            self.assertIsNone(strict["summary"]["matched_calls"])
+            self.assertTrue(all(s["status"] == "no_trace" for s in strict["artifacts"][0]["sites"]))
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                self.observations(trace, trace, within_input_budget=True)
+
+    def test_an_oversized_hit_cannot_upgrade_a_shorter_entry_or_its_outcome(self):
+        trace = self.observation_fixture()
+        large = {**trace, "steps": 1_000_000, "checked_pc_transitions": 999_999}
+        short = {**trace, "registers_sha256": "f" * 64, "observed_edges": trace["observed_edges"][1:]}
+        result = self.observations({"trace": large, "outcome": "success"}, short, within_input_budget=True)
+        self.assertEqual(result["summary"]["trace_outcomes"], {"unknown": 1})
+        self.assertEqual(result["summary"]["matched_calls"], 0)
+        self.assertIsNone(result["summary"]["sites_matched_on_success"])
+        self.assertEqual(result["artifacts"][0]["sites"][2]["terminal_traces"], 1)
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.observations({**large, "terminal_callx_slot": 90}, within_input_budget=True)
+
+    def test_same_slots_and_register_digest_in_different_images_stay_separate(self):
+        trace = self.observation_fixture()
+        other = {**self.row, "name": "other", "file": "other.so", "sha256": "e" * 64,
+                 "program_id": "second", "url": self.row["url"].replace("fixture.so", "other.so")}
+        self.manifest["artifacts"].append(other)
+        self.save()
+        self.batch["identity"].update(expected_artifacts=2, manifest_sha256=sha256(self.path))
+        image = copy.deepcopy(self.batch["artifacts"][0])
+        image.update(other)
+        self.batch["artifacts"].insert(0, image)
+        native = self.root / "other" / self.native.name
+        native.parent.mkdir()
+        native.write_bytes(self.native.read_bytes())
+        second = {**trace, "program_id": "second", "executable_sha256": other["sha256"],
+                  "observed_edges": []}
+        data = self.observations(trace, second)
+        self.assertEqual(data["summary"]["selected_sites"]["matched"], 1)
+        sites = {r["name"]: r["sites"][0] for r in data["artifacts"]}
+        self.assertEqual(sites["fixture"]["status"], "matched")
+        self.assertEqual(sites["other"]["status"], "not_observed")
+
+    def test_rejects_duplicate_mismatched_or_incomplete_entry_receipts(self):
+        trace = self.observation_fixture()
+        for changes in ({"schema": True}, {"scope": "selected_route"}, {"program_id": "other"},
+                        {"executable_sha256": self.row["onchain_sha256"]}, {"checked_pc_transitions": 8},
+                        {"instructions_sha256": None}, {"terminal_callx_slot": 7},
+                        {"observed_edges": {}}, {"observed_edges": ""},
+                        {"observed_edges": trace["observed_edges"] * 2}):
+            with self.subTest(keys=changes.keys()), self.assertRaises(ValueError):
+                self.observations({**trace, **changes})
+        for changes in ({"callx_slot": True}, {"occurrences": 0}, {"occurrences": 10},
+                        {"first_step": 9}, {"target_slot": -1}):
+            with self.subTest(keys=changes.keys()), self.assertRaises(ValueError):
+                self.observations({**trace, "observed_edges": [{**trace["observed_edges"][0], **changes}]})
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.observations(trace, trace)
+        with self.assertRaisesRegex(ValueError, "outcome"):
+            self.observations({"trace": trace, "outcome": "passed"})
+        with self.assertRaisesRegex(ValueError, "outcome"):
+            self.observations({**trace, "outcome": "success"})
+
+    def test_comparison_binds_the_completed_partition_to_the_pinned_report(self):
+        trace = self.observation_fixture()
+        row = self.batch["artifacts"][0]
+        for obj, changes in ((self.batch["identity"], {"manifest_sha256": "f" * 64}),
+                             (row, {"profile": {"loader": "other"}}), (row, {"integrity": "failed"}),
+                             (self.request, {"elapsed_seconds": 5.1}), (self.request, {"exit_code": 2}),
+                             (self.request, {"output_sha256": "e" * 64})):
+            with self.subTest(keys=changes.keys()), patch.dict(obj, changes), self.assertRaises(ValueError):
+                self.observations(trace)
+        native = json.loads(self.native.read_bytes())
+        native["sites"][1]["slot"] = 1
+        self.native.write_text(json.dumps(native))
+        self.request.update(output_sha256=sha256(self.native), output_bytes=self.native.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.observations(trace)
+
+    def test_trace_ledger_is_bounded_and_cli_keeps_existing_files(self):
+        trace = self.observation_fixture()
+        limits = SimpleNamespace(max_report_bytes=16, max_output_bytes=1024 * 1024)
+        with patch("scripts.summarize_sbf_callx.LIMITS", limits), self.assertRaisesRegex(ValueError, "budget"):
+            self.observations(trace)
+        output = self.root / "existing.json"
+        output.write_text("original")
+        argv = ["compare", "--qualification", str(self.root / "report.json"), "--manifest", str(self.path),
+                "--traces", str(self.root / "receipts.jsonl"), "--output", str(output)]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+            compare_main()
+        self.assertEqual(output.read_text(), "original")
 
     def test_comparison_rejects_changed_inputs_profiles_and_budgets(self):
         report = {"identity": {"manifest_sha256": "pinned", "expected_artifacts": 1,
