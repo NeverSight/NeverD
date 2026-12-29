@@ -10549,6 +10549,15 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
   for (auto &BB : Fn) {
     for (auto &Inst : BB) {
       if (auto *AI = llvm::dyn_cast<llvm::AllocaInst>(&Inst)) {
+        // Which members the storage has, or whether the body names it at all,
+        // is known behind the body, and there it is declared.
+        if (AI == SyntheticFrame && (FrameRecord || IndirectFrameRecord)) {
+          CallDeclNames.push_back(rawSourceName(AI));
+          EmittedLocal = true;
+          emitIndent(1);
+          OS << kFrameRecordMarker << "\n";
+          continue;
+        }
         const bool RawFrame =
             Analysis.RawFrameAllocas.count(AI) ||
             (!Analysis.RawFrameLocations.empty() && AI == SyntheticFrame);
@@ -10559,19 +10568,12 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
               !isThisFieldValueHome(AI)) &&
             !isJoinCallArgAlloca(AI) && !allocaHasPrintedLoad(AI))
           continue;
-        auto AllocName = IndirectFrameRecord && AI == SyntheticFrame
-                             ? FrameRecordName
-                             : getName(AI);
+        auto AllocName = getName(AI);
         // Same rule as instruction temps: an alloca declared for a load that
         // the statement walk never prints is not a live local.
         CallDeclNames.push_back(AllocName);
         EmittedLocal = true;
         emitIndent(1);
-        // The body can still name members; the record is declared after it.
-        if (FrameRecord && AI == SyntheticFrame) {
-          OS << kFrameRecordMarker << "\n";
-          continue;
-        }
         OS << allocaAlignment(*AI);
         auto *AllocTy = AI->getAllocatedType();
         if (auto Type = argumentEnum(AI)) {
@@ -12044,10 +12046,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   ExplicitSEHBlockScopes = BlockScopes.has_value();
   setupFunction(Fn);
   RegistrationReads.clear();
+  const bool Win32Cleanup =
+      EmitFunctionWrapper && Opts.TheArch == Arch::X86 &&
+      !functionIsCxxEH(Fn) &&
+      llvm::any_of(llvm::instructions(Fn), [](const llvm::Instruction &Inst) {
+        return llvm::isa<llvm::CleanupPadInst>(Inst);
+      });
   const bool Win32HandlerCleanup =
-      EmitFunctionWrapper && BlockScopes && !HasNestedCleanup && Img &&
-      Opts.TheArch == Arch::X86 && Img->Format == BinaryFormat::COFF &&
-      Img->Bits == Bitness::Bits32 &&
+      Win32Cleanup && BlockScopes && !HasNestedCleanup &&
       llvm::any_of(BlockScopes->Clauses,
                    [](const auto &Entry) {
                      const auto *Pad = Entry.second.Pad;
@@ -12058,10 +12064,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       llvm::any_of(BlockScopes->Clauses, [](const auto &Entry) {
         return Entry.second.Cleanup != nullptr;
       });
+  // Any function that Clang expands into this one may hold an assembly.
   IndirectFrameRecord =
-      Win32HandlerCleanup && FrameRecord &&
+      Win32Cleanup && SyntheticFrame &&
       SyntheticFrame->getAlign().value() == kSyntheticStackAlignment &&
-      Analysis.RawFrameAllocas.size() == 1;
+      SyntheticFrame->getAllocatedType()->isArrayTy();
   if (Win32HandlerCleanup)
     for (const auto &[BB, Chain] : BlockScopes->Protected) {
       if (Chain.empty())
@@ -14707,14 +14714,20 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       Declarations += Decl;
     Buffered.insert(DeclInsertPos, Declarations);
   }
-  if (FrameRecord)
-    if (const size_t At = Buffered.find(kFrameRecordMarker);
-        At != std::string::npos) {
-      const size_t Start = Buffered.rfind('\n', At) + 1;
-      const size_t End = Buffered.find('\n', At);
-      Buffered.replace(Start, End + 1 - Start,
-                       frameRecordDeclaration(*SyntheticFrame));
+  if (const size_t At = Buffered.find(kFrameRecordMarker);
+      At != std::string::npos) {
+    const size_t Start = Buffered.rfind('\n', At) + 1;
+    const size_t End = Buffered.find('\n', At);
+    std::string Declaration;
+    if (FrameRecord) {
+      Declaration = frameRecordDeclaration(*SyntheticFrame);
+    } else if (const std::string Name = rawSourceName(SyntheticFrame);
+               firstNameUseOutsideDecl(Buffered, Name)) {
+      Declaration = c_stub::win32AlignedBytes(
+          SyntheticFrame->getAllocatedType()->getArrayNumElements(), Name);
     }
+    Buffered.replace(Start, End + 1 - Start, Declaration);
+  }
   std::vector<std::string> DropNames = CallDeclNames;
   DropNames.insert(DropNames.end(), FoldedLocalNames.begin(),
                    FoldedLocalNames.end());

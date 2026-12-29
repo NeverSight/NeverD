@@ -918,7 +918,8 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyInsideFinally) {
                   .second.split("\n}\n")
                   .first;
           ASSERT_TRUE(Filter.contains("sub_401270_seh_filter_"));
-          EXPECT_TRUE(Filter.contains(", &frame0.var_m30))"));
+          // The function has a `__finally`, so its frame is aligned by hand.
+          EXPECT_TRUE(Filter.contains(", &frame0->var_m30))"));
           EXPECT_FALSE(Filter.contains(", &var_m30))"));
         }
         if (Optimized && !GS) {

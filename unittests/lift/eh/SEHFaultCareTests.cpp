@@ -167,21 +167,36 @@ TEST(SEHFaultConstants, ANumberNoInstructionHoldsIsWide) {
 
 // --- What LLVM C prints before such a definition ---
 
-constexpr const char *Prelude = R"ir(
+constexpr const char *X64Target = R"ir(
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
+declare i32 @__C_specific_handler(...)
+)ir";
+constexpr const char *X86Target = R"ir(
+target datalayout = "e-m:x-p:32:32-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:32-n8:16:32-a:0:32-S32"
+target triple = "i686-pc-windows-msvc"
+declare i32 @_except_handler3(...)
+)ir";
+constexpr const char *Prelude = R"ir(
 @table = external global [4 x i32]
 declare i32 @work(i32)
 declare void @llvm.seh.try.begin()
 declare void @llvm.seh.try.end()
-declare i32 @__C_specific_handler(...)
 )ir";
 
+/// \p Body names the runtime handler of 64-bit code.
 std::unique_ptr<llvm::Module> parsed(llvm::LLVMContext &Context,
-                                     llvm::StringRef Body) {
+                                     llvm::StringRef Body,
+                                     Arch TheArch = Arch::X64) {
+  std::string Text = ((TheArch == Arch::X64 ? X64Target : X86Target) +
+                      llvm::Twine(Prelude) + Body)
+                         .str();
+  constexpr llvm::StringLiteral Handler = "ptr @__C_specific_handler";
+  for (size_t At = 0; TheArch != Arch::X64 &&
+                      (At = Text.find(Handler, At)) != std::string::npos;)
+    Text.replace(At, Handler.size(), "ptr @_except_handler3");
   llvm::SMDiagnostic Diagnostic;
-  auto Module =
-      llvm::parseAssemblyString((Prelude + Body).str(), Diagnostic, Context);
+  auto Module = llvm::parseAssemblyString(Text, Diagnostic, Context);
   if (!Module) {
     ADD_FAILURE() << Diagnostic.getMessage().str() << " at line "
                   << Diagnostic.getLineNo();
@@ -192,16 +207,16 @@ std::unique_ptr<llvm::Module> parsed(llvm::LLVMContext &Context,
 }
 
 /// The LLVM C of the definition `f` in \p Body, with the lines before it.
-std::string printed(llvm::StringRef Body) {
+std::string printed(llvm::StringRef Body, Arch TheArch = Arch::X64) {
   llvm::LLVMContext Context;
-  auto Module = parsed(Context, Body);
+  auto Module = parsed(Context, Body, TheArch);
   if (!Module)
     return {};
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
   Options.EmitIncludes = false;
-  Options.TheArch = Arch::X64;
+  Options.TheArch = TheArch;
   Options.Format = BinaryFormat::COFF;
   Options.PreserveLLVMFunctionTypes = true;
   EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
@@ -284,6 +299,107 @@ TEST(SEHFaultCare, AnAddressNeededOnBothSidesIsSuchAValue) {
 )ir";
   const std::string C = printed(oneTry(Address, Faults, "  ret i32 4"));
   EXPECT_TRUE(llvm::StringRef(C).contains("__attribute__((optnone))")) << C;
+}
+
+// --- The storage of a frame that Clang may not realign ---
+
+/// `f` with a frame that a `__try` does something \p With, whose address %slot
+/// is. The `__try` ends in a `__finally` or, with \p Handles, in an `__except`.
+/// Behind it the function reads the word at %slot.
+std::string framed(bool Handles, Arch TheArch,
+                   llvm::StringRef With = "  call void @fill(ptr %frame)",
+                   llvm::StringRef Alignment = "16") {
+  return printed((R"ir(
+declare void @fill(ptr)
+define i32 @f(i32 %a) personality ptr @__C_specific_handler {
+entry:
+  %frame = alloca [32 x i8], align )ir" +
+                  Alignment + R"ir(
+  %slot = getelementptr i8, ptr %frame, i64 8
+  invoke void @llvm.seh.try.begin() to label %body unwind label %way
+body:
+)ir" + With + R"ir(
+  invoke void @llvm.seh.try.end() to label %after unwind label %way
+way:
+)ir" +
+                  llvm::StringRef(Handles ? R"ir(
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %after
+)ir"
+                                          : R"ir(
+  %pad = cleanuppad within none [i8 1, ptr null]
+  store volatile i32 9, ptr @table, align 4
+  cleanupret from %pad unwind to caller
+)ir") + R"ir(
+after:
+  %read = load i32, ptr %slot, align 4
+  ret i32 %read
+}
+)ir")
+                     .str(),
+                 TheArch);
+}
+
+/// Whether \p C aligns the storage of its frame inside a larger one.
+bool alignsByHand(llvm::StringRef C) {
+  const bool Aligns = C.contains("uint8_t __neverd_frame[");
+  // Then it reaches the storage by a pointer only, and no compiler that has
+  // no such funclets gets another alignment.
+  EXPECT_EQ(C.count("_Alignas(16)"), 1u) << C.str();
+  EXPECT_EQ(C.contains(" + 15) & ~(uintptr_t)15)"), Aligns) << C.str();
+  return Aligns;
+}
+
+TEST(SEHFrameAlignment, On32BitX86ATerminationHandlerHasItDoneByHand) {
+  EXPECT_TRUE(alignsByHand(framed(/*Handles=*/false, Arch::X86)));
+  EXPECT_FALSE(alignsByHand(framed(/*Handles=*/true, Arch::X86)));
+  EXPECT_FALSE(alignsByHand(framed(/*Handles=*/false, Arch::X64)));
+  // Nothing has to do it for what the stack aligns.
+  EXPECT_FALSE(llvm::StringRef(framed(false, Arch::X86,
+                                      "  call void @fill(ptr %frame)", "4"))
+                   .contains("__neverd_frame"));
+}
+
+TEST(SEHFrameAlignment, On32BitX86StorageWithoutMembersHasItToo) {
+  // The word at %slot is read as more than what is stored there.
+  const std::string C = framed(/*Handles=*/false, Arch::X86,
+                               "  store volatile i8 5, ptr %slot, align 4");
+  EXPECT_TRUE(alignsByHand(C)) << C;
+  EXPECT_TRUE(llvm::StringRef(C).contains("uint8_t __neverd_frame[32 + 15];"))
+      << C;
+}
+
+TEST(SEHFrameAlignment, OnlyStorageThatTheBodyNamesIsThere) {
+  // A word of its own is a variable of its own.
+  for (const Arch TheArch : {Arch::X86, Arch::X64}) {
+    const std::string C =
+        framed(/*Handles=*/false, TheArch, "  store i32 5, ptr %slot, align 4");
+    EXPECT_FALSE(llvm::StringRef(C).contains("frame")) << C;
+    EXPECT_FALSE(llvm::StringRef(C).contains("_Alignas")) << C;
+  }
+}
+
+TEST(SEHFrameAlignment, On32BitX86ACxxCleanupIsNoTerminationHandler) {
+  const std::string C = printed(R"ir(
+declare i32 @__CxxFrameHandler3(...)
+declare void @fill(ptr)
+declare void @destroy(ptr)
+define i32 @f(i32 %a) personality ptr @__CxxFrameHandler3 {
+entry:
+  %frame = alloca [32 x i8], align 16
+  invoke void @fill(ptr %frame) to label %after unwind label %way
+way:
+  %pad = cleanuppad within none []
+  call void @destroy(ptr %frame) [ "funclet"(token %pad) ]
+  cleanupret from %pad unwind to caller
+after:
+  ret i32 4
+}
+)ir",
+                                Arch::X86);
+  EXPECT_FALSE(alignsByHand(C)) << C;
 }
 
 // --- The blocks a `__try` holds ---

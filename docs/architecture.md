@@ -31143,6 +31143,13 @@ address. A definition that only a fault takes into an `__except`, but without
 such a value, prints `__declspec(noinline)`: its `__try` would do the same to the
 values of a caller it is expanded in.
 
+Up to version 23 Clang fails to compile some functions with a `__finally` on
+32-bit x86 that realign their frame and have an inline assembly, their own or
+that of a function Clang expands there. The frame, which other code may need
+aligned to 16 bytes where 32-bit Windows keeps the stack at 4, is aligned by hand
+within a larger storage (`win32AlignedStorage`): Clang then has nothing to
+realign.
+
 Clang also works out which `__try` guards a block from the blocks that lead to
 it, and a jump out of an `__except`'s `__try` takes that `__try`'s state along:
 a later fault, outside every `__try` of the source, would run the `__except`. An

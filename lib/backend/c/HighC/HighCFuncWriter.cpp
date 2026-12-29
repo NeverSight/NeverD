@@ -7254,6 +7254,12 @@ void HighCWriter::simulateCatchReaching(const HighFunc &Func) {
 }
 
 void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
+  Win32Cleanup = false;
+  if (Opts.TheArch == Arch::X86)
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      for (const HighEHClause &Of : S.EHClauses)
+        Win32Cleanup |= Of.Kind == HighEHClauseKind::SEHFinally;
+    });
   CurrentFunc = &Func;
   collectItaniumInvokes(Func);
   // A Go function's flow, planned with the unit (collectGoExceptionReferences).
@@ -8268,7 +8274,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       StorageSize = static_cast<uint64_t>(Span.end() - Span.first());
     }
     FrameRecordStart = Bias - static_cast<int64_t>(FrameBaseOffset);
-    IndirectFrameRecord = Win32WaitFrame && !FrameRecordMembers.empty();
+    // Any function that Clang expands into this one may hold an assembly.
+    IndirectFrameRecord = Win32Cleanup && !CompactStorage;
     const std::string RecordAddress =
         (IndirectFrameRecord ? "" : "&") + kFrameStorageName.str();
     // The establisher frame, as far below the entry stack pointer in the
@@ -8284,7 +8291,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
             : "const uintptr_t frame_base = (uintptr_t)";
     if (CompactStorage) {
       FrameBaseDeclaration = writeSplitFrameStorage(Func, FrameBaseInit);
-    } else if (FrameRecordMembers.empty()) {
+    } else if (FrameRecordMembers.empty() && !IndirectFrameRecord) {
       emitIndent(1);
       OS << "_Alignas(" << kSyntheticStackAlignment << ") uint8_t "
          << kFrameStorageName << "[" << StorageSize << "];\n";
@@ -8298,12 +8305,16 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       const FrameRegion Whole{FrameRecordStart,
                               FrameRecordStart +
                                   static_cast<int64_t>(StorageSize)};
-      writeFrameRecord(Tag, FramePiece{Whole}, StorageSize,
-                       IndirectFrameRecord ? 1 : kSyntheticStackAlignment);
-      if (IndirectFrameRecord)
+      if (FrameRecordMembers.empty()) {
+        OS << c_stub::win32AlignedBytes(StorageSize, kFrameStorageName);
+      } else if (IndirectFrameRecord) {
+        writeFrameRecord(Tag, FramePiece{Whole}, StorageSize, 1);
         OS << ";\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
-      else
+      } else {
+        writeFrameRecord(Tag, FramePiece{Whole}, StorageSize,
+                         kSyntheticStackAlignment);
         OS << " " << kFrameStorageName << ";\n";
+      }
       FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
                              " + " + std::to_string(FrameBaseOffset) + ")";
     }

@@ -2672,6 +2672,9 @@ public:
   bool InEHClauseBody = false;
   bool InSEHFinally = false;
   bool IndirectFrameRecord = false;
+  /// Whether the function prints a `__finally` on 32-bit x86. A frame that is
+  /// not split is then aligned by hand (win32AlignedStorage).
+  bool Win32Cleanup = false;
   std::string frameMemberName(const FrameRecordMember &Member) const {
     if (Member.Alone)
       return Member.Name;
