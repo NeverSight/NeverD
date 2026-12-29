@@ -1178,6 +1178,8 @@ find() { return 0; }
             self.assertRegex(prebuild, rf"&{key}(?: \|)?\n")
             self.assertIn(f"*{key}\n", profile)
         self.assertIn("SCCACHE_MULTILEVEL_CHAIN: disk,gha", prebuild)
+        self.assertIn("SCCACHE_IDLE_TIMEOUT: '0'", prebuild)
+        self.assertIn("SCCACHE_IGNORE_SERVER_IO_ERROR: '1'", prebuild)
         backend = self.workflow_step_containing(prebuild, "--target x86_64-softmmu")
         self.assertIn("if: runner.os == 'Windows'", backend)
         self.assertLess(prebuild.index(backend), prebuild.index("Compile the shared pipeline"))

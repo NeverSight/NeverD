@@ -194,6 +194,11 @@ jobs:
       SCCACHE_GHA_ENABLED: 'true'
       SCCACHE_MULTILEVEL_CHAIN: disk,gha
       SCCACHE_CACHE_SIZE: 2G
+      # MSVC can spend over 15 minutes on Capstone's x86 decoder as the
+      # only remaining compile. Keep the daemon for this hosted job. If its
+      # connection breaks, sccache invokes the compiler with the same flags.
+      SCCACHE_IDLE_TIMEOUT: '0'
+      SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
       GOTOOLCHAIN: local
       NEVERD_SOURCE_DIALECT_CORPUS: ${{ github.workspace }}/build-ci/source-dialects/corpus
       NEVERD_SOURCE_DIALECT_FILE: ${{ github.workspace }}/build-ci/source-dialects/corpus/x64-c.c
@@ -650,7 +655,7 @@ jobs:
         env:
           BUILD_PARALLEL: ${{ matrix.parallel }}
 
-      # After a long profile the sccache daemon may have exited already.
+      # Measure the build before any test-side compiler invocations.
       - name: Record default build cache statistics
         if: ${{ !cancelled() && steps.default_build.outcome != 'skipped' }}
         shell: bash

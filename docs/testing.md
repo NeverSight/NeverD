@@ -22415,7 +22415,10 @@ platform and workflow run, retained for one day. `Build and test` configures a
 fresh Release tree from the same sources. It consults the restored disk cache
 before the shared GitHub cache. A miss means compiling from source; neither the
 build completion stamp nor test results come from the prebuild. Compare the
-cache statistics immediately after each build, before the daemon can idle out.
+cache statistics immediately after each build. A long final compilation can
+outlast sccache's default idle timer, so the hosted job keeps the server alive.
+On a server connection error the same compiler runs directly; compiler errors
+still fail the build.
 
 The main build keeps going until 20 targets have failed, and the main profile runs
 past a failing test, so one failure does not hide what lies behind it.
