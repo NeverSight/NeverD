@@ -22,6 +22,10 @@ Im Belegbereich können Sie die Namen der Einträge oder Funktionen filtern oder
 
 Das [Desktop-Paket](../../tools/neverd-gui/PACKAGING.md) lässt sich auch ohne Harness ausliefern. Beide grafischen Clients starten `neverd-harness serve --stdio` in unterschiedlichen Sitzungsmodi. Die gleiche ausführbare Datei bedeutet nicht, dass sich die Clients ein Gespräch, eine Schreibsperre oder eine Berechtigung teilen.
 
+Öffne im eigenständigen Arbeitsbereich `/model` und wähle Grok oder OpenCode Go im [Abo-Menü](../../tools/neverd-harness/README.md#subscription-sign-in). Im Terminal entsprechen dem `neverd-harness grok login` und `neverd-harness opencode-go login`. Die Laufzeit übernimmt Geräteautorisierung, Speicherung der Zugangsdaten und Token-Erneuerung. Das Workbench-Plugin erhält keine Token. Beim Wechsel bleiben beide Anmeldungen erhalten. Schlägt eine Abo-Anfrage fehl, wird kein gespeicherter API-Schlüssel verwendet. Beim Abmelden vom aktiven Abo werden die vorherigen API-Einstellungen wiederhergestellt.
+
+Unter „Eigene API“ (Standard) kannst du Protokoll, URL und Schlüssel eingeben. Wähle diesen Eintrag oder nutze `neverd-harness api use`, um ohne Abmeldung zur gespeicherten API zurückzukehren.
+
 In der eigenständigen Harness-Anwendung ist [Vollzugriff](../../tools/neverd-harness/README.md#host-access) voreingestellt. Das Modell kann ohne Rückfrage URLs abrufen und unter Ihrem Benutzerkonto auch außerhalb des Projekts Befehle ausführen. Die Ausgabe kann an den Modellanbieter gehen. Der Workbench-Chat, Teilaufgaben und das MCP-Gateway erben diese Werkzeuge nicht.
 
 Jeder Client stellt seinen eigenen Chat wieder her. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) setzt große Aktualisierungen vor der Anzeige vollständig zusammen. Das Plugin erhält nur die zur Anzeige bestimmten Chatfelder. Das interne Desktop-Protokoll ist kein MCP. Gateway und `neverd-mcp` nutzen dieselbe [Versionsaushandlung](../../tools/common/transport/McpProtocol.h), teilen aber weder Werkzeuge noch Berechtigungen.

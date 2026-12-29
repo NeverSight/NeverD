@@ -22,6 +22,10 @@
 
 [デスクトップパッケージ](../../tools/neverd-gui/PACKAGING.md)には Harness を含めない構成もあります。2 つの GUI クライアントはそれぞれ異なるセッションモードで `neverd-harness serve --stdio` を起動します。同じ実行ファイルを使っていても、会話、書き込みロック、利用権限は共有されません。
 
+単体版で `/model` を開き、[サブスクリプションの選択欄](../../tools/neverd-harness/README.md#subscription-sign-in)から Grok または OpenCode Go を選びます。端末ではそれぞれ `neverd-harness grok login` または `neverd-harness opencode-go login` を実行します。デバイス認証、資格情報の保存、トークン更新はランタイムが担当し、ワークベンチのプラグインにはトークンを渡しません。切り替えても両方のログイン情報が保持されます。リクエストが失敗しても保存済みの API キーには切り替わりません。使用中のサブスクリプションからログアウトすると以前の API 設定に戻ります。
+
+既定の「カスタム API」ではプロトコルを選択し、URL とキーを入力できます。この項目を選択するか `neverd-harness api use` を実行すると、どちらのサブスクリプションからもログアウトせずに保存した API に戻れます。
+
 単体版 Harness の既定は[フルアクセス](../../tools/neverd-harness/README.md#host-access)です。モデルは操作ごとの確認なしに URL を取得し、プロジェクト外でも現在の OS アカウントでコマンドを実行できます。出力はモデル提供元に送信されることがあります。ワークベンチのチャット、サブタスク、MCP ゲートウェイにはこれらのツールは引き継がれません。
 
 各クライアントは自分のチャットだけを復元します。[HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) は大きな更新の全断片がそろってから画面に渡します。プラグインが受け取るのはチャットの表示用フィールドだけです。デスクトップ専用の通信は MCP ではありません。ゲートウェイと `neverd-mcp` は[バージョン交渉](../../tools/common/transport/McpProtocol.h)を共通化していますが、ツールや権限は共有しません。

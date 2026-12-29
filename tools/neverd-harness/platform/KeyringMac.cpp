@@ -56,10 +56,12 @@ bool store(const QString &id, const QByteArray &secret, QString &error) {
     CFRelease(attributes);
   });
   CFDictionarySetValue(attributes, kSecValueData, data);
-  CFDictionarySetValue(attributes, kSecAttrLabel,
-                       id.startsWith("backup:")
-                           ? CFSTR("NeverD Harness Backup Key")
-                           : CFSTR("NeverD Harness API Key"));
+  CFDictionarySetValue(
+      attributes, kSecAttrLabel,
+      id.startsWith("opencode-go:") ? CFSTR("NeverD Harness OpenCode Go")
+      : id.startsWith("grok:")      ? CFSTR("NeverD Harness Grok Subscription")
+      : id.startsWith("backup:")    ? CFSTR("NeverD Harness Backup Key")
+                                    : CFSTR("NeverD Harness API Key"));
   auto status = SecItemAdd(attributes, nullptr);
   if (status == errSecDuplicateItem) {
     // A legacy-file migration can be resumed after the native write succeeded.

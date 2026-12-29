@@ -10,6 +10,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_MODELS_MODELCLIENT_H
 #define NEVERD_TOOLS_HARNESS_MODELS_MODELCLIENT_H
 #include "ProviderCodec.h"
+#include "SubscriptionAuth.h"
 
 #include <QElapsedTimer>
 #include <QNetworkAccessManager>
@@ -60,7 +61,7 @@ public:
   void cancel();
   // Optional soft notification. Never extends the request or idle deadlines.
   void watchReadProgress();
-  bool running() const { return !Reply.isNull(); }
+  bool running() const { return Authorization.pending() || !Reply.isNull(); }
   bool streamingText() const {
     return running() && Streaming && Codec->plainTextStream();
   }
@@ -81,6 +82,9 @@ signals:
   void finished(const neverd::harness::ModelTurn &turn);
 
 private:
+  void post(const ModelProfile &profile, const QString &key,
+            const QJsonObject &body);
+  ModelAuthorization Authorization;
   void read();
   // Replaced, not cleared, when a server closes the connection of a stream
   // this client ended: see the reply's finished handler.

@@ -650,6 +650,8 @@ void WorkspaceScreen::chat() {
   RestorePath = {};
   FieldValue.clear();
   setProviderValue(3, {});
+  if (ProviderConfig.take("subscriptionDraft").toBool() && Client.connected())
+    Client.cancelSubscriptionLogin();
   SelectingModel = SelectingAdvisor = false;
   if (ProjectId.isEmpty() && Client.connected())
     workspace();
@@ -823,12 +825,13 @@ bool WorkspaceScreen::needsSetup() const {
          field(settings, "model").trimmed().isEmpty();
 }
 
-void WorkspaceScreen::provider() {
+void WorkspaceScreen::provider(QVariantMap settings) {
   resetActions();
   Current = Page::Provider;
   Feedback.clear();
   PickedModel.clear();
-  const auto settings = Client.modelSettings();
+  if (settings.isEmpty())
+    settings = Client.modelSettings();
   ProviderConfig = settings;
   ProviderMcp = Client.mcpPath();
   ClearKey = SelectingModel = SelectingAdvisor = false;
@@ -841,9 +844,10 @@ void WorkspaceScreen::provider() {
   ReplaceDefaultUrl = !Client.modelConfigured() &&
                       !settings.value("hasKey").toBool() &&
                       field(settings, "url") == ModelProfile{}.BaseUrl;
-  const auto first = ReplaceDefaultUrl || ProviderValues[1].empty() ? 1
-                     : ProviderValues[2].empty()                    ? 2
-                                                                    : 0;
+  const auto first = !field(settings, "subscription").isEmpty()       ? 2
+                     : ReplaceDefaultUrl || ProviderValues[1].empty() ? 1
+                     : ProviderValues[2].empty()                      ? 2
+                                                                      : 0;
   ProviderInputs[first]->TakeFocus();
 }
 
@@ -853,7 +857,8 @@ void WorkspaceScreen::editProvider(Event event) {
   else if (event == Event::Return || event == Event::ArrowDown)
     event = Event::Tab;
   if (event == Event::Tab || event == Event::TabReverse) {
-    ProviderForm->OnEvent(event);
+    if (field(ProviderConfig, "subscription").isEmpty())
+      ProviderForm->OnEvent(event);
     return;
   }
   const auto index = static_cast<size_t>(ProviderForm->ActiveChild()->Index());
@@ -894,11 +899,7 @@ void WorkspaceScreen::browseModels() {
   Current = Page::ProviderModels;
   Feedback.clear();
   FetchingModels = true;
-  const QVariantMap server{
-      {"protocol", QString::fromStdString(ProviderValues[0]).trimmed()},
-      {"url", QString::fromStdString(ProviderValues[1]).trimmed()},
-      {"anthropicVersion", ProviderConfig.value("anthropicVersion")}};
-  Client.requestModelList(++ModelListRequest, server,
+  Client.requestModelList(++ModelListRequest, providerValues(),
                           QString::fromStdString(ProviderValues[3]), ClearKey);
 }
 
@@ -1737,8 +1738,7 @@ Element WorkspaceScreen::providerView(int width, int height) {
   static const int protocolWidth = columns("chat-completions") + 1;
   const bool stackProtocol = !spacious && height >= 6 && beside < protocolWidth;
   const int fieldRows = 4 + stackUrl + stackProtocol;
-  const bool savedKey =
-      Client.modelSettings().value("hasKey").toBool() && !ClearKey;
+  const bool savedKey = ProviderConfig.value("hasKey").toBool() && !ClearKey;
   std::array hints{
       TerminalText::tr("← → Switch"), QString("https://…/v1"),
       TerminalText::tr("Type an ID or press F3 to browse"),
@@ -1758,11 +1758,21 @@ Element WorkspaceScreen::providerView(int width, int height) {
                             ? TerminalText::tr("Type to replace")
                             : TerminalText::tr("Ctrl-U Clear");
   Elements form;
-  if (height > fieldRows)
+  const auto plan = subscriptionFor(field(ProviderConfig, "subscription"));
+  if (plan != Subscription::None && height > 1)
+    form.push_back(
+        label(guiText("SubscriptionConnection", "%1 subscription · %2")
+                  .arg(subscriptionName(plan), plan == Subscription::Grok
+                                                   ? "api.x.ai"
+                                                   : "opencode.ai")) |
+        bold);
+  else if (height > fieldRows)
     form.push_back(label(TerminalText::tr("Model provider")) | bold);
   if (height >= fieldRows + 2)
     form.push_back(separator() | color(Rule));
   for (size_t i = 0; i < names.size(); ++i) {
+    if (plan != Subscription::None && i != 2)
+      continue;
     const bool active = ProviderInputs[i]->Active();
     if (height < 4 && !active)
       continue;

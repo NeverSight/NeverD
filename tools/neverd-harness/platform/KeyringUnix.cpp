@@ -45,8 +45,10 @@ bool store(const QString &id, const QByteArray &secret, QString &error) {
   const auto account = id.toUtf8();
   const bool stored = secret_password_store_sync(
       &Schema, SECRET_COLLECTION_DEFAULT,
-      id.startsWith("backup:") ? "NeverD Harness Backup Key"
-                               : "NeverD Harness API Key",
+      id.startsWith("opencode-go:") ? "NeverD Harness OpenCode Go"
+      : id.startsWith("grok:")      ? "NeverD Harness Grok Subscription"
+      : id.startsWith("backup:")    ? "NeverD Harness Backup Key"
+                                    : "NeverD Harness API Key",
       secret.constData(), nullptr, &failure, "id", account.constData(),
       nullptr);
   if (!checked(failure, error))

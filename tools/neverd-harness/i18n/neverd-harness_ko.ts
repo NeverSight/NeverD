@@ -2712,6 +2712,89 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1 구독 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go를 구독하는 작업 공간을 선택하세요. ‘Use balance’가 켜져 있으면 초과 사용료가 잔액에서 차감될 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>%1에서 이 코드를 확인하세요. 다른 사람과 공유하지 마세요.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>확인 코드</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>코드 복사</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>브라우저 열기</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>%1에 코드 요청 중…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>저장하면 %1 구독을 사용합니다.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>로그인</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>다시 로그인</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>%1 계정으로 로그인</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>로그아웃</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>%1에서 로그아웃할까요?</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>로그아웃…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>사용자 지정 API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API 또는 구독 로그인</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>전환</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>저장된 로그인 정보를 삭제하고 이전 API 설정을 복원합니다.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>다시 시도</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -3562,6 +3645,45 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>구독 제공업체에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>구독 로그인 정보를 읽을 수 없습니다. 시스템 자격 증명 저장소의 잠금을 해제하거나 다시 로그인하세요.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>갱신된 구독 로그인 정보를 저장할 수 없습니다. 시스템 자격 증명 저장소의 잠금을 해제하고 다시 로그인하세요.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>구독 인증에 실패했습니다(HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>구독 인증이 진행 중입니다. 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>구독 인증을 사용할 수 없습니다. 다시 로그인하세요.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>구독 로그인이 거부되었습니다.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>구독 제공업체가 잘못된 로그인 응답을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>코드가 만료되었습니다. 새 코드를 받으려면 다시 로그인하세요.</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
     <message>
         <source>Read a function to open its code.</source>
@@ -4145,6 +4267,14 @@ Notes, scripts and reports appear here.</source>
         <source>The destination conversation changed. Attach the image again.</source>
         <translation>대화가 변경되었습니다. 이미지를 다시 첨부하세요.</translation>
     </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>구독 로그인 정보를 저장할 수 없습니다. 시스템 자격 증명 저장소의 잠금을 해제하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>API 연결을 변경하려면 ‘사용자 지정 API’를 선택하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4419,8 +4549,8 @@ Notes, scripts and reports appear here.</source>
         <translation>NeverD Harness 헤드리스 런타임</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio 또는 run; tools --help; gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio 또는 run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4537,6 +4667,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>이 릴리스 ID가 현재 버전인 경우에만 이전 일괄 릴리스를 복원합니다.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>사용자 지정 API 설정을 사용합니다.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1 구독: 구성됨</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1 구독: 연결되지 않음</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1 구독: 저장됨, 비활성</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go를 구독하는 작업 공간을 선택하세요. ‘Use balance’가 켜져 있으면 초과 사용료가 잔액에서 차감될 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>실행 중인 Harness를 닫거나 다른 데이터 디렉터리를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>%1을 열고 코드 %2을(를) 확인하세요. 코드를 다른 사람과 공유하지 마세요.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>%1에서 로그아웃했습니다.</translation>
     </message>
 </context>
 <context>
@@ -4783,6 +4945,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>서버에 연결했지만 %1초 이내에 응답이 시작되지 않았습니다.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1에서 이 모델에 대한 요청을 거부했습니다(HTTP %2). 구독과 모델 액세스 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>모델 인증 시간이 초과되었습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4856,6 +5026,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid image input setting.</source>
         <translation>잘못된 이미지 입력 설정입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>알 수 없는 구독 제공업체입니다.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>구독 제공업체의 API 엔드포인트를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>OpenCode Go 모델 목록에서 지원되는 채팅 모델을 선택하세요.</translation>
     </message>
 </context>
 <context>

@@ -34,12 +34,92 @@
 #include <utility>
 
 namespace neverd::harness {
-QVariantMap HarnessController::modelSettings() const {
-  auto value = Profile.toJson();
+namespace {
+QVariantMap publicSettings(const ModelProfile &profile) {
+  auto value = profile.toJson();
   value.remove("credentialId");
-  value["hasKey"] = !Profile.CredentialId.isEmpty();
+  value["hasKey"] = !profile.subscribed() && !profile.CredentialId.isEmpty();
   return value.toVariantMap();
 }
+} // namespace
+
+QVariantMap HarnessController::modelSettings() const {
+  return publicSettings(Profile);
+}
+
+QVariantMap HarnessController::savedSubscriptions() const {
+  QVariantMap result;
+  for (auto it = SavedSubscriptions.cbegin(); it != SavedSubscriptions.cend();
+       ++it)
+    result.insert(it.key(), publicSettings(it.value()));
+  return result;
+}
+
+QVariantMap HarnessController::savedApiSettings() const {
+  if (!Profile.subscribed())
+    return {};
+  auto settings = publicSettings(BeforeSubscription.value_or(ModelProfile{}));
+  // Distinguish a deliberate switch from older forms that omit the field.
+  settings["subscription"] = "";
+  return settings;
+}
+
+QVariantMap HarnessController::subscriptionLogin() const {
+  auto state = Login.state();
+  const auto provider = Login.provider();
+  if (provider != Subscription::None)
+    state["provider"] = subscriptionId(provider);
+  if (state["status"] == "approved") {
+    auto profile = Profile.Plan == provider
+                       ? Profile
+                       : SavedSubscriptions.value(
+                             subscriptionId(provider),
+                             ModelProfile::subscriptionDefaults(provider));
+    profile.MaxAgents = Profile.MaxAgents;
+    profile.MaxDepth = Profile.MaxDepth;
+    profile.TimeoutSeconds = Profile.TimeoutSeconds;
+    auto settings = publicSettings(profile);
+    settings["subscriptionDraft"] = true;
+    state["settings"] = settings;
+  }
+  return state;
+}
+
+void HarnessController::beginSubscriptionLogin(const QString &provider) {
+  if (!credentialBusy())
+    Login.start(subscriptionFor(provider));
+}
+
+void HarnessController::openSubscriptionLogin() {
+  const auto url = Login.browserUrl();
+  if (!url.isEmpty())
+    emit desktopUrlRequested(url, tr("Could not open the link."));
+}
+
+void HarnessController::cancelSubscriptionLogin() { Login.cancel(); }
+
+bool HarnessController::signOutSubscription(const QString &provider) {
+  if (credentialBusy() || subscriptionFor(provider) == Subscription::None)
+    return false;
+  if (subscriptionId(Profile.Plan) == provider) {
+    const auto previous = BeforeSubscription.value_or(ModelProfile{});
+    return commitModelSettings(previous, McpPath, {}, /*signOut=*/true);
+  }
+  if (!SavedSubscriptions.contains(provider))
+    return false;
+  const auto previous = SavedSubscriptions.take(provider);
+  QString error;
+  if (!saveSettings(error)) {
+    SavedSubscriptions.insert(provider, previous);
+    emit operationError(error);
+    return false;
+  }
+  removeCredential(previous);
+  emit settingsChanged();
+  emit modelSettingsSaved();
+  return true;
+}
+
 bool HarnessController::running() const {
   const auto *runtime = Runtimes.value(activeSession());
   return runtime && runtime->running();
@@ -242,6 +322,43 @@ QVariantMap HarnessController::contextUsage() const {
         saved["usage"].toObject()["checkpointPreview"].toString();
   return result;
 }
+std::optional<ModelProfile>
+HarnessController::formProfile(const QVariantMap &settings, const QString &key,
+                               bool clearKey, QString &error,
+                               bool requireModel) const {
+  auto config = QJsonObject::fromVariantMap(settings);
+  const bool draft = config.value("subscriptionDraft").toBool();
+  // Neither the form nor an IPC client can supply a credential reference.
+  const auto id = config.value("subscription").toString();
+  const auto source = id == subscriptionId(Profile.Plan) ? Profile
+                      : id.isEmpty()
+                          ? BeforeSubscription.value_or(ModelProfile{})
+                          : SavedSubscriptions.value(id);
+  const auto &stored = source.CredentialId;
+  config["credentialId"] = clearKey || draft ? "" : stored;
+  auto candidate = ModelProfile::fromJson(config, error);
+  if (!candidate || !candidate->validate(error, requireModel))
+    return std::nullopt;
+  if (candidate->subscribed()) {
+    if (!key.isEmpty() || clearKey ||
+        (draft ? Login.provider() != candidate->Plan || Login.bearer().isEmpty()
+               : stored.isEmpty())) {
+      error = SubscriptionLogin::unavailable();
+      return std::nullopt;
+    }
+    candidate->CredentialHome = DataDirectory;
+  } else {
+    if (draft || (Profile.subscribed() && !config.contains("subscription"))) {
+      error = tr("Choose Custom API to change the API connection.");
+      return std::nullopt;
+    }
+    if (!Credentials::validateKey(key, error) ||
+        !keyMayTravel(source, *candidate, key, error))
+      return std::nullopt;
+  }
+  return candidate;
+}
+
 bool HarnessController::updateModelSettings(const QVariantMap &settings,
                                             const QString &key, bool clearKey,
                                             const QString &mcpPath) {
@@ -251,16 +368,16 @@ bool HarnessController::updateModelSettings(const QVariantMap &settings,
     return false;
   }
   QString error;
-  auto config = QJsonObject::fromVariantMap(settings);
-  config["credentialId"] = clearKey ? "" : Profile.CredentialId;
-  auto candidate = ModelProfile::fromJson(config, error);
-  if (!candidate || !candidate->validate(error) ||
-      !Credentials::validateKey(key, error) ||
-      !keyMayTravel(*candidate, key, clearKey, error)) {
+  auto candidate = formProfile(settings, key, clearKey, error, true);
+  if (!candidate) {
     emit operationError(error);
     return false;
   }
-  if (key.isEmpty())
+  const auto secret =
+      candidate->subscribed() && candidate->CredentialId.isEmpty()
+          ? Login.credential()
+          : key;
+  if (secret.isEmpty())
     return commitModelSettings(*candidate, mcpPath, {});
   auto *watcher = new QFutureWatcher<QPair<QString, QString>>(this);
   ++CredentialJobs;
@@ -279,24 +396,29 @@ bool HarnessController::updateModelSettings(const QVariantMap &settings,
             commitModelSettings(candidate, mcpPath, key);
             emit credentialChanged();
           });
-  watcher->setFuture(QtConcurrent::run([directory = DataDirectory, key] {
-    QPair<QString, QString> result;
-    Credentials(directory).store(key, result.first, result.second);
-    return result;
-  }));
+  watcher->setFuture(QtConcurrent::run(
+      [directory = DataDirectory, secret, provider = candidate->Plan] {
+        QPair<QString, QString> result;
+        if (!Credentials(directory, provider)
+                 .store(secret, result.first, result.second) &&
+            provider != Subscription::None)
+          result.second =
+              tr("Could not save the subscription login. Unlock the system "
+                 "credential store and try again.");
+        return result;
+      }));
   return true;
 }
 
 // A saved key belongs to the server it was saved for; a key in the form is
 // typed for the form's server. Either travels only over HTTPS, or over plain
 // HTTP to this computer.
-bool HarnessController::keyMayTravel(const ModelProfile &candidate,
-                                     const QString &key, bool clearKey,
-                                     QString &error) const {
-  const bool savedKey =
-      key.isEmpty() && !clearKey && !Profile.CredentialId.isEmpty();
+bool HarnessController::keyMayTravel(const ModelProfile &source,
+                                     const ModelProfile &candidate,
+                                     const QString &key, QString &error) const {
+  const bool savedKey = key.isEmpty() && !candidate.CredentialId.isEmpty();
   if (savedKey &&
-      !ModelProfile::sameServer(Profile.BaseUrl, candidate.BaseUrl)) {
+      !ModelProfile::sameServer(source.BaseUrl, candidate.BaseUrl)) {
     error = tr("The API URL now names a different server. Enter the API key "
                "for that server, or remove the saved key.");
     return false;
@@ -311,43 +433,70 @@ bool HarnessController::keyMayTravel(const ModelProfile &candidate,
 
 bool HarnessController::commitModelSettings(const ModelProfile &profile,
                                             const QString &mcpPath,
-                                            const QString &newKey) {
+                                            const QString &newKey,
+                                            bool signOut) {
   cancelModelContext();
   StartupContextExpiry = QDeadlineTimer();
   const auto old = Profile;
+  const auto previous = BeforeSubscription;
+  const auto saved = SavedSubscriptions;
+  const bool restoring = old.subscribed() && !profile.subscribed();
+  // Switching (including to the custom API) parks the old connection.
+  // Sign-out is the only switch that also forgets the previous login.
+  auto target = old;
+  if (profile.Plan != old.Plan) {
+    if (restoring) {
+      target = BeforeSubscription.value_or(ModelProfile{});
+      BeforeSubscription.reset();
+    } else {
+      target = SavedSubscriptions.take(subscriptionId(profile.Plan));
+    }
+    if (!old.subscribed())
+      BeforeSubscription = old;
+    else if (!signOut)
+      SavedSubscriptions.insert(subscriptionId(old.Plan), old);
+  }
   Learner.cancel();
   const auto oldMcp = McpPath;
   Profile = profile;
-  // Only /advisor opts in. Saving the general form preserves that choice
-  // for the same endpoint but must not carry it to a different server.
-  if (old.endpoint() == Profile.endpoint() &&
-      old.Protocol == Profile.Protocol) {
-    Profile.AdvisorModel = old.AdvisorModel;
-    Profile.AutomaticAdvisor = old.AutomaticAdvisor;
-    Profile.EffortAdvisor = old.EffortAdvisor;
-  } else {
-    Profile.AdvisorModel.clear();
-    Profile.AutomaticAdvisor = false;
-    Profile.EffortAdvisor = false;
+  // Only /advisor opts in. Its consent stays with the saved connection.
+  const bool replaced =
+      Profile.subscribed() && target.CredentialId != Profile.CredentialId;
+  if (!signOut) {
+    const bool same = target.endpoint() == Profile.endpoint() &&
+                      target.Protocol == Profile.Protocol && !replaced;
+    Profile.AdvisorModel = same ? target.AdvisorModel : QString{};
+    Profile.AutomaticAdvisor = same && target.AutomaticAdvisor;
+    Profile.EffortAdvisor = same && target.EffortAdvisor;
   }
   McpPath =
       mcpPath.trimmed().isEmpty() ? QString{} : localPath(mcpPath.trimmed());
   QString error;
   if (!saveSettings(error)) {
     Profile = old;
+    BeforeSubscription = previous;
+    SavedSubscriptions = saved;
     McpPath = oldMcp;
-    if (!newKey.isEmpty())
-      removeCredential(profile.CredentialId);
+    if (!newKey.isEmpty() || replaced)
+      // The approved draft remains usable if the user retries Save.
+      removeCredential(profile, /*revoke=*/false);
     emit operationError(error);
     return false;
   }
-  if (!newKey.isEmpty() || Profile.CredentialId.isEmpty()) {
+  cancelSubscriptionLogin();
+  if (restoring && newKey.isEmpty() && !ModelOnly)
+    reloadCredential();
+  else if (!newKey.isEmpty() || Profile.CredentialId.isEmpty() ||
+           Profile.subscribed()) {
     CachedCredentialId = Profile.CredentialId;
     CachedKey = newKey;
     CredentialError.clear();
   }
-  if (!old.CredentialId.isEmpty() && old.CredentialId != Profile.CredentialId)
-    removeCredential(old.CredentialId);
+  if (signOut)
+    removeCredential(old);
+  else if (!target.CredentialId.isEmpty() &&
+           target.CredentialId != Profile.CredentialId)
+    removeCredential(target);
   if (old.toJson() != Profile.toJson())
     discardInactiveCompactions(true);
   emit settingsChanged();
@@ -363,7 +512,7 @@ QString HarnessController::credentialStatus() const {
 
 bool HarnessController::readModelKey(QString &key, QString &error) const {
   key.clear();
-  if (Profile.CredentialId.isEmpty())
+  if (Profile.subscribed() || Profile.CredentialId.isEmpty())
     return true;
   if (CachedCredentialId != Profile.CredentialId ||
       !CredentialError.isEmpty()) {
@@ -393,7 +542,7 @@ void HarnessController::reloadCredential() {
   CachedCredentialId.clear();
   CachedKey.clear();
   CredentialError.clear();
-  if (Profile.CredentialId.isEmpty()) {
+  if (Profile.subscribed() || Profile.CredentialId.isEmpty()) {
     refreshModelContext();
     emit credentialChanged();
     return;
@@ -416,7 +565,8 @@ void HarnessController::reloadCredential() {
   watcher->setFuture(readCredential(DataDirectory, id));
 }
 
-void HarnessController::removeCredential(const QString &id) {
+void HarnessController::removeCredential(const ModelProfile &profile,
+                                         bool revoke) {
   auto *watcher = new QFutureWatcher<bool>(this);
   ++CredentialJobs;
   emit credentialChanged();
@@ -430,22 +580,32 @@ void HarnessController::removeCredential(const QString &id) {
                              "the system credential store."));
     emit credentialChanged();
   });
-  watcher->setFuture(QtConcurrent::run([directory = DataDirectory, id] {
-    return Credentials(directory).remove(id);
-  }));
+  watcher->setFuture(
+      QtConcurrent::run([directory = DataDirectory, id = profile.CredentialId,
+                         provider = profile.Plan, revoke] {
+        if (provider != Subscription::None && revoke)
+          return removeSubscriptionCredential(provider, directory, id);
+        return Credentials(directory, provider).remove(id);
+      }));
 }
 std::optional<ModelProfile>
 HarnessController::connectionProfile(const QVariantMap &settings,
                                      QString &secret, bool clearKey,
                                      QString &error, bool requireModel) const {
-  auto config = QJsonObject::fromVariantMap(settings);
-  config["credentialId"] = clearKey ? "" : Profile.CredentialId;
-  auto profile = ModelProfile::fromJson(config, error);
-  if (!profile || !profile->validate(error, requireModel) ||
-      !Credentials::validateKey(secret, error) ||
-      !keyMayTravel(*profile, secret, clearKey, error) ||
-      (secret.isEmpty() && !clearKey && !readModelKey(secret, error)))
+  auto profile = formProfile(settings, secret, clearKey, error, requireModel);
+  if (!profile)
     return std::nullopt;
+  if (profile->subscribed()) {
+    if (profile->CredentialId.isEmpty())
+      secret = Login.bearer();
+  } else if (secret.isEmpty() && !profile->CredentialId.isEmpty()) {
+    // An inactive API key is not cached while a subscription is active.
+    // Read it for this form request only, after the saved-host check.
+    if (Profile.subscribed())
+      profile->CredentialHome = DataDirectory;
+    else if (!readModelKey(secret, error))
+      return std::nullopt;
+  }
   return profile;
 }
 
@@ -499,7 +659,7 @@ void HarnessController::requestWorkbenchModelList(
   const auto source = profile->identity();
   auto *lookup = createModelList(requestId, source);
   QString cached;
-  if (profile->CredentialId.isEmpty() ||
+  if (profile->subscribed() || profile->CredentialId.isEmpty() ||
       (source == Profile.identity() && readModelKey(cached, error))) {
     lookup->start(*profile, cached, ModelMetadataLookup::Query::List);
     return;
@@ -561,7 +721,10 @@ void HarnessController::requestModelContext(int requestId,
   if (requestId <= 0)
     return;
   QString error, secret = key;
-  const auto profile = connectionProfile(settings, secret, clearKey, error);
+  // A new Go model can declare its protocol in the catalog itself.
+  const auto profile =
+      connectionProfile(settings, secret, clearKey, error,
+                        settings.value("subscription") != "opencode-go");
   if (!profile) {
     cancelModelContext();
     emit modelContextResolved(requestId, 0, error);
@@ -570,6 +733,8 @@ void HarnessController::requestModelContext(int requestId,
   // Opening settings at launch can race the refresh of the saved profile.
   // Join that request or consume its recent result once, including a miss.
   if (Profile.FollowModelContext && key.isEmpty() && !clearKey &&
+      profile->Plan == Profile.Plan &&
+      profile->CredentialId == Profile.CredentialId &&
       profile->Protocol == Profile.Protocol &&
       profile->Model == Profile.Model &&
       profile->endpoint() == Profile.endpoint() &&
@@ -645,6 +810,7 @@ void HarnessController::startModelContext(int requestId,
               Profile.ContextTokens = tokens;
               Profile.Capabilities = caps;
             }
+            Profile.applySubscriptionRoute();
             if (Profile.ContextTokens == previous.ContextTokens &&
                 Profile.OutputTokens == previous.OutputTokens &&
                 Profile.Capabilities == previous.Capabilities)
@@ -720,6 +886,8 @@ void HarnessController::askAdvisor(const QString &requestId,
     emit advisorResolved(requestId, {}, error);
     return;
   }
+  const auto session = activeSession();
+  request.Profile.bindConversation(session.ProjectId, session.Id);
   AdvisorId = requestId;
   auto *client = new ModelClient(this);
   AdvisorClient = client;
@@ -758,8 +926,10 @@ void HarnessController::testConnection(const QVariantMap &settings,
   }
   profile->OutputTokens = std::min(profile->OutputTokens,
                                    model_limits::kConnectionTestOutputTokens);
-  // An unsaved key must not read or change the saved account's preference.
-  profile->ShareChatTokenField = key.isEmpty() && !clearKey;
+  // An unsaved key or login cannot share the saved account's preference.
+  profile->ShareChatTokenField =
+      key.isEmpty() && !clearKey &&
+      (!profile->subscribed() || !profile->CredentialId.isEmpty());
   TestClient = new ModelClient(this);
   const auto probe = [this, secret](const ModelProfile &candidate) {
     TestClient->start(candidate, secret, "Reply briefly.",

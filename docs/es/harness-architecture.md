@@ -22,6 +22,10 @@ El panel de evidencias permite filtrar miembros o funciones por nombre y buscar 
 
 El [paquete de escritorio](../../tools/neverd-gui/PACKAGING.md) puede prescindir de Harness. Los dos clientes gráficos inician `neverd-harness serve --stdio` con modos de sesión distintos. Usar el mismo ejecutable no implica compartir conversación, bloqueo de escritura ni autorización.
 
+Abre `/model` en el espacio de trabajo independiente y elige Grok u OpenCode Go en el [selector de suscripciones](../../tools/neverd-harness/README.md#subscription-sign-in). En la terminal, usa `neverd-harness grok login` o `neverd-harness opencode-go login`. El entorno de ejecución gestiona la autorización del dispositivo, el almacenamiento de credenciales y la renovación de los tokens. El complemento del banco de trabajo no recibe tokens. Al cambiar de suscripción, se conservan ambas sesiones. Si falla una solicitud, no se usa una clave de API guardada. Al cerrar la sesión de la suscripción activa se restaura la configuración anterior de la API.
+
+La opción predeterminada «API personalizada» permite elegir el protocolo e introducir la URL y la clave. Para volver a la API guardada sin cerrar ninguna sesión, elige esa opción o usa `neverd-harness api use`.
+
 En Harness independiente, el [acceso completo](../../tools/neverd-harness/README.md#host-access) está activado de forma predeterminada. El modelo puede consultar URL y ejecutar comandos con tu cuenta del sistema, incluso fuera del proyecto, sin pedir confirmación en cada llamada. La salida puede enviarse al proveedor del modelo. El chat del entorno de trabajo, las subtareas y la pasarela MCP no heredan estas herramientas.
 
 Cada cliente recupera su propia conversación. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) reúne todos los fragmentos de una actualización grande antes de mostrarla. El complemento solo recibe los campos del chat destinados a la interfaz. El protocolo privado de escritorio no es MCP. La pasarela y `neverd-mcp` comparten la [negociación de versión](../../tools/common/transport/McpProtocol.h), pero no las herramientas ni los permisos.

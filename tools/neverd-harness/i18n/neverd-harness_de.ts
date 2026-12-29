@@ -2712,6 +2712,89 @@ Analyserevision %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1-Abo · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Wähle einen Arbeitsbereich mit Go. Ist „Use balance“ aktiviert, kann Mehrverbrauch vom Guthaben abgezogen werden.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>Bestätige diesen Code auf %1. Gib ihn nicht weiter.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>Bestätigungscode</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Code kopieren</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>Browser öffnen</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>Code wird bei %1 angefordert…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>Speichere, um %1 zu verwenden.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>Anmelden</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>Erneut anmelden</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>Mit %1 anmelden</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>Abmelden</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>Von %1 abmelden?</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>Abmelden…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>Eigene API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API oder Abo-Anmeldung</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Wechseln</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>Die gespeicherte Anmeldung wird entfernt und die vorherigen API-Einstellungen werden wiederhergestellt.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Erneut versuchen</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -3562,6 +3645,45 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>Der Abo-Anbieter ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>Die Abo-Anmeldung konnte nicht gelesen werden. Entsperre den Anmeldedatenspeicher des Systems oder melde dich erneut an.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>Die erneuerte Abo-Anmeldung konnte nicht gespeichert werden. Entsperre den Anmeldedatenspeicher des Systems und melde dich erneut an.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>Abo-Autorisierung fehlgeschlagen (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>Die Abo-Autorisierung läuft bereits. Versuche es erneut.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>Abo-Autorisierung nicht verfügbar. Melde dich erneut an.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>Die Abo-Anmeldung wurde abgelehnt.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>Ungültige Anmeldeantwort vom Abo-Anbieter.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>Der Code ist abgelaufen. Melde dich für einen neuen Code erneut an.</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
     <message>
         <source>Read a function to open its code.</source>
@@ -4145,6 +4267,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>The destination conversation changed. Attach the image again.</source>
         <translation>Der Zielchat hat sich geändert. Bild erneut anhängen.</translation>
     </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>Die Abo-Anmeldung konnte nicht gespeichert werden. Entsperre den Anmeldedatenspeicher des Systems und versuche es erneut.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>Wählen Sie „Eigene API“, um die API-Verbindung zu ändern.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4419,8 +4549,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>NeverD Harness-Laufzeit ohne Oberfläche</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio oder run; tools --help; gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio oder run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4537,6 +4667,38 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>Die vorherige Stapelversion nur wiederherstellen, wenn diese Versions-ID aktuell ist.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>Eigene API-Einstellungen aktiviert.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1-Abo: eingerichtet</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1-Abo: nicht verbunden</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1-Abo: gespeichert, nicht aktiv</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Wähle einen Arbeitsbereich mit Go. Ist „Use balance“ aktiviert, kann Mehrverbrauch vom Guthaben abgezogen werden.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>Schließe das laufende Harness oder wähle ein anderes Datenverzeichnis.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>Öffne %1 und bestätige den Code %2. Gib ihn nicht weiter.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>Von %1 abgemeldet.</translation>
     </message>
 </context>
 <context>
@@ -4783,6 +4945,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>Der Server ist verbunden, hat aber nicht innerhalb von %1 Sekunden mit der Antwort begonnen.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 hat den Zugriff auf dieses Modell abgelehnt (HTTP %2). Prüfe dein Abo und den Modellzugriff.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>Zeitüberschreitung bei der Modellauthentifizierung.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4856,6 +5026,18 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Invalid image input setting.</source>
         <translation>Ungültige Einstellung für die Bildeingabe.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>Unbekannter Abo-Anbieter.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>Verwende den API-Endpunkt des Abo-Anbieters.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>Wähle ein unterstütztes Chatmodell aus der Modellliste von OpenCode Go.</translation>
     </message>
 </context>
 <context>

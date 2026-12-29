@@ -22,6 +22,10 @@
 
 [桌面发行包](../../tools/neverd-gui/PACKAGING.md)可以不包含 Harness。两个图形客户端都会启动 `neverd-harness serve --stdio`，但选择的会话模式不同。共用可执行文件不等于共享对话、项目写锁或授权。
 
+在独立版输入 `/model`，从[订阅登录下拉框](../../tools/neverd-harness/README.md#subscription-sign-in)选择 Grok 或 OpenCode Go。终端命令分别为 `neverd-harness grok login` 和 `neverd-harness opencode-go login`。运行时负责设备授权、凭据存储和令牌续期，工作台插件不会收到令牌。切换订阅时会保留两份登录。订阅请求失败时不会自动改用已保存的 API 密钥。退出当前订阅后会恢复之前的 API 设置。
+
+也可以从同一下拉框切回默认的「自定义 API」，继续选择协议、填写 URL 和密钥；已有 API 配置时也可用 `neverd-harness api use` 切回，无需退出任何订阅。
+
 独立版 Harness 默认使用[完整权限](../../tools/neverd-harness/README.md#host-access)。模型无需逐次确认即可访问网址、以当前系统账号执行命令，范围不限于项目目录。输出可能发送给模型服务商。工作台聊天、委派的子任务和 MCP 网关不会继承这两项工具。
 
 两个客户端分别恢复各自的聊天。[HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) 收齐大消息的所有分帧后才交给界面，插件只收到聊天记录中供展示的字段。桌面私有协议不是 MCP。网关和 `neverd-mcp` 共用[版本协商规则](../../tools/common/transport/McpProtocol.h)，不共享工具和权限。

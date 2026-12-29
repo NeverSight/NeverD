@@ -7814,6 +7814,11 @@ private:
       auto *heading = find("modelSettingsHeading");
       auto *model = find("modelName");
       QVERIFY(heading && model);
+      QVERIFY(find("subscriptionSelector") && find("modelApiUrl") &&
+              find("modelApiKey") && find("modelProtocol"));
+      QVERIFY(!find("subscriptionSignIn"));
+      QCOMPARE(workspace.subscriptionLogin().value("status").toString(),
+               "idle");
       const auto topLeft = [heading] {
         return heading->mapToScene(QPointF()).toPoint();
       };
@@ -15655,6 +15660,216 @@ ApplicationWindow {
     QCOMPARE(selected.front().front().toString(), id);
   }
 
+  void subscriptionSignInNeedsApprovalAndSave() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    WorkspaceClient catalog(directory.path());
+    engine.rootContext()->setContextProperty("catalog", &catalog);
+    // Drive the production settings sheet. This double cannot open an actual
+    // browser, contact a model or access the user's credential store.
+    QQmlComponent mock(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("SubscriptionBackend.qml")));
+    std::unique_ptr<QObject> backend(mock.create());
+    QVERIFY2(backend, qPrintable(mock.errorString()));
+    QQuickWindow window;
+    window.resize(760, 640);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ModelSettings.qml")));
+    std::unique_ptr<QObject> page(component.createWithInitialProperties(
+        {{"backend", QVariant::fromValue(backend.get())},
+         {"parent", QVariant::fromValue(window.contentItem())}}));
+    QVERIFY2(page, qPrintable(component.errorString()));
+    const auto value = [&](const QString &expression) {
+      return QQmlExpression(qmlContext(page.get()), page.get(), expression)
+          .evaluate();
+    };
+    const auto find = [&](const char *name) {
+      return visibleItem(window.contentItem(), name);
+    };
+    const auto click = [&](const char *name) {
+      // The sheet relays out when a staged connection is dismissed. Do not
+      // hit-test a stale position while the reopened sheet is polishing.
+      QVERIFY(waitForFrame(window));
+      QTRY_VERIFY(find(name) && find(name)->width() > 0 &&
+                  find(name)->isEnabled());
+      auto *item = find(name);
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("modelApiUrl") && find("modelApiKey") &&
+                find("modelProtocol") && !find("subscriptionSignIn"));
+    QTRY_VERIFY(find("subscriptionPlan") &&
+                find("subscriptionPlan")->property("lineCount").toInt() == 1);
+    QTRY_VERIFY(find("subscriptionSelector"));
+    QCOMPARE(find("subscriptionSelector")->property("count").toInt(), 3);
+    QCOMPARE(find("subscriptionSelector")->property("currentIndex").toInt(), 0);
+    QCOMPARE(find("modelApiUrl")->property("text").toString(),
+             "https://example.invalid/v1");
+    QCOMPARE(value("values().imageInput").toString(), "disabled");
+    captureSheet(window, engine, appearance, "subscription-settings");
+    click("modelProtocol");
+    QTRY_VERIFY(find("modelProtocol")->property("down").toBool());
+    QCOMPARE(find("modelProtocol")->property("count").toInt(), 3);
+    captureSheet(window, engine, appearance, "custom-api-protocols");
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(!find("modelProtocol")->property("down").toBool());
+    QCOMPARE(value("values().protocol").toString(), "responses");
+    const auto step = [&](Qt::Key key) {
+      QTRY_VERIFY(page->property("opened").toBool());
+      click("subscriptionSelector");
+      QVERIFY(waitForFrame(window));
+      QTRY_VERIFY(find("subscriptionSelector")->property("down").toBool());
+      QTest::keyClick(&window, key);
+      QTest::keyClick(&window, Qt::Key_Return);
+    };
+    find("modelApiKey")->setProperty("text", "unsaved-api-key");
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(),
+                 "requesting");
+    QCOMPARE(backend->property("provider").toString(), "grok");
+    value("backend.waiting()");
+    QTRY_COMPARE(backend->property("opened").toInt(), 1);
+    QTRY_VERIFY(find("subscriptionUserCode"));
+    QCOMPARE(find("subscriptionUserCode")->property("text").toString(),
+             "ABCD-EFGH");
+    QVERIFY(find("subscriptionUserCode")->property("readOnly").toBool());
+    captureSheet(window, engine, appearance, "grok-approval");
+    click("subscriptionProceed");
+    QTRY_COMPARE(backend->property("opened").toInt(), 2);
+    click("subscriptionCancel");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(), "idle");
+    QCOMPARE(find("modelApiKey")->property("text").toString(),
+             "unsaved-api-key");
+    click("subscriptionSignIn");
+    value("backend.subscriptionLogin = {status:'failed',message:'denied'}");
+    QTRY_VERIFY(find("subscriptionStatus"));
+    QCOMPARE(find("subscriptionStatus")->property("text").toString(), "denied");
+    click("subscriptionProceed");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(),
+                 "requesting");
+    value("backend.approve()");
+    QTRY_VERIFY(!find("subscriptionStatus") && !find("modelApiKey") &&
+                !find("modelProtocol"));
+    QCOMPARE(value("values().url").toString(), "https://api.x.ai/v1");
+    QCOMPARE(value("values().model").toString(), "grok-4.7");
+    QCOMPARE(value("values().imageInput").toString(), "auto");
+    QVERIFY(value("values().subscriptionDraft").toBool());
+    QCOMPARE(value("backend.modelSettings.model").toString(), "local");
+    captureSheet(window, engine, appearance, "grok-authorized");
+    click("fetchModels");
+    QTRY_COMPARE(value("listError").toString(), "Catalog unavailable");
+    QVERIFY(value("backend.listed.settings.subscriptionDraft && "
+                  "backend.listed.settings.subscription && "
+                  "backend.listed.key === '' && !backend.listed.clear")
+                .toBool());
+    click("testModelConnection");
+    QTRY_COMPARE(value("backend.sent.settings.subscription").toString(),
+                 "grok");
+    QVERIFY(value("backend.sent.key === '' && !backend.sent.clear").toBool());
+    // Dismissing an approved draft must not switch the saved provider.
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(), "idle");
+    QCOMPARE(backend->property("saves").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    value("backend.approve()");
+    QTRY_VERIFY(value("values().subscriptionDraft").toBool());
+    click("saveModelSettings");
+    QTRY_COMPARE(backend->property("saves").toInt(), 1);
+    QCOMPARE(value("backend.sent.mcp").toString(), "my-mcp");
+    QVERIFY(value("backend.sent.key === '' && !backend.sent.clear").toBool());
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("subscriptionSignOut"));
+    QVERIFY(!value("values().subscriptionDraft").toBool());
+    QVERIFY(!find("modelApiKey") && !find("modelProtocol"));
+    captureSheet(window, engine, appearance, "grok-connected");
+    click("subscriptionSignOut");
+    click("subscriptionCancel");
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    // Use the real dropdown, not a provider flag set by the test.
+    click("subscriptionSelector");
+    QVERIFY(waitForFrame(window));
+    QTRY_VERIFY(find("subscriptionSelector")->property("down").toBool());
+    captureSheet(window, engine, appearance, "subscription-choices");
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(
+        find("subscriptionSelector")->property("currentText").toString(),
+        "OpenCode Go");
+    QCOMPARE(value("values().subscription").toString(), "grok");
+    click("subscriptionSignIn");
+    QTRY_COMPARE(backend->property("provider").toString(), "opencode-go");
+    value("backend.waiting()");
+    QTRY_VERIFY(find("openCodePlanNotice"));
+    captureSheet(window, engine, appearance, "opencode-approval");
+    value("backend.approve()");
+    QTRY_COMPARE(value("values().model").toString(), "kimi-k3");
+    QCOMPARE(value("values().protocol").toString(), "chat-completions");
+    QCOMPARE(value("values().url").toString(),
+             "https://opencode.ai/inference/go");
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("subscriptionSelector"));
+    QCOMPARE(find("subscriptionSelector")->property("currentIndex").toInt(), 2);
+    captureSheet(window, engine, appearance, "opencode-connected");
+    step(Qt::Key_Up);
+    QTRY_COMPARE(find("subscriptionSelector")->property("currentIndex").toInt(),
+                 1);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("values().model").toString(), "grok-4.7");
+    QVERIFY(!value("values().subscriptionDraft").toBool());
+    QCOMPARE(backend->property("provider").toString(), "opencode-go");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    // Switching to the saved API must be reversible without signing out.
+    step(Qt::Key_Up);
+    click("subscriptionSignIn");
+    QTRY_VERIFY(find("modelApiUrl") && find("modelApiKey") &&
+                find("modelProtocol"));
+    QCOMPARE(value("values().url").toString(), "https://example.invalid/v1");
+    QCOMPARE(value("values().model").toString(), "local");
+    QCOMPARE(value("values().imageInput").toString(), "disabled");
+    QVERIFY(value("hasSavedKey && !values().subscription").toBool());
+    QVERIFY(find("modelApiKey")->property("text").toString().isEmpty());
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    captureSheet(window, engine, appearance, "custom-api-restored");
+    find("modelApiKey")->setProperty("text", "new-api-key");
+    click("testModelConnection");
+    QTRY_COMPARE(value("backend.sent.key").toString(), "new-api-key");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QCOMPARE(value("backend.modelSettings.model").toString(), "local");
+    QVERIFY(value("backend.savedSubscriptions.grok && "
+                  "!!backend.savedSubscriptions['opencode-go']")
+                .toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("values().subscription").toString(), "grok");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    click("subscriptionSignOut");
+    click("subscriptionProceed");
+    QTRY_COMPARE(value("backend.modelSettings.model").toString(), "local");
+  }
+
   void modelLimitFollowsOnlyTheCurrentSelection() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -15676,6 +15891,7 @@ ApplicationWindow {
         "\"https://example.invalid/v1\",\n"
         "model: \"sample\", contextTokens: 128000, outputTokens: 8192, "
         "followModelContext: true, anthropicVersion: \"2026-10-21\"})\n"
+        "property var subscriptionLogin: ({status: \"idle\"})\n"
         "property bool credentialBusy: false\n"
         "property bool testingConnection: false\n"
         "property string credentialStatus: \"\"\n"
@@ -16152,6 +16368,11 @@ ApplicationWindow {
       const auto label =
           QCoreApplication::translate("WorkspaceSettings", "Appearance");
       QCOMPARE(label == "Appearance", code == "en");
+      for (const auto *text : {"API or subscription sign-in", "Custom API"}) {
+        const auto label =
+            QCoreApplication::translate("SubscriptionConnection", text);
+        QCOMPARE(label == text, code == "en");
+      }
       const auto approval =
           QCoreApplication::translate("neverd::harness::HarnessController",
                                       "Unknown object approval state.");

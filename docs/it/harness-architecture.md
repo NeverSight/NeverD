@@ -22,6 +22,10 @@ Nel pannello delle evidenze puoi filtrare i nomi delle voci o delle funzioni e c
 
 Il [pacchetto desktop](../../tools/neverd-gui/PACKAGING.md) può essere distribuito senza Harness. Entrambi i client grafici avviano `neverd-harness serve --stdio` con modalità di sessione diverse. Usare lo stesso eseguibile non significa condividere una conversazione, un blocco di scrittura o un’autorizzazione.
 
+Nell’area di lavoro autonoma apri `/model` e scegli Grok o OpenCode Go dal [menu degli abbonamenti](../../tools/neverd-harness/README.md#subscription-sign-in). Nel terminale usa `neverd-harness grok login` o `neverd-harness opencode-go login`. Il runtime gestisce l’autorizzazione del dispositivo, la memorizzazione delle credenziali e il rinnovo dei token. Il plugin del workbench non riceve token. Quando cambi abbonamento, entrambi gli accessi vengono conservati. Se una richiesta non riesce, non viene usata una chiave API salvata. La disconnessione dall’abbonamento attivo ripristina le impostazioni API precedenti.
+
+L’opzione predefinita «API personalizzata» consente di scegliere il protocollo e inserire URL e chiave. Selezionala o usa `neverd-harness api use` per tornare all’API salvata senza disconnettere gli abbonamenti.
+
 In Harness autonomo, l’[accesso completo](../../tools/neverd-harness/README.md#host-access) è attivo per impostazione predefinita. Il modello può consultare URL ed eseguire comandi con il tuo account di sistema anche fuori dal progetto, senza chiedere conferma a ogni chiamata. L’output può essere inviato al fornitore del modello. La chat del workbench, le sottoattività e il gateway MCP non ereditano questi strumenti.
 
 Ogni client ripristina la propria chat. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) ricompone tutti i frammenti degli aggiornamenti voluminosi prima di mostrarli. Il plugin riceve solo i campi della chat destinati alla visualizzazione. Il protocollo privato del desktop non è MCP. Il gateway e `neverd-mcp` condividono la [negoziazione della versione](../../tools/common/transport/McpProtocol.h), non gli strumenti o le autorizzazioni.

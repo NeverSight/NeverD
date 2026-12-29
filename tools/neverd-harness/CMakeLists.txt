@@ -67,7 +67,7 @@ set(NEVERD_HARNESS_SOURCES
   runtime/BatchPlan.cpp runtime/BatchTrial.cpp runtime/ExpertBatch.cpp runtime/BatchResume.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
-  models/ModelMetadataLookup.cpp
+  models/ModelMetadataLookup.cpp models/SubscriptionAuth.cpp
   runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
   runtime/ChatContinuation.cpp runtime/ChatCompaction.cpp runtime/ChatRecovery.cpp
   runtime/AnswerSchema.cpp runtime/ChatDelivery.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/WorkbenchLink.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
@@ -105,7 +105,18 @@ function(harness_native_credentials target)
     target_link_libraries(${target} PUBLIC PkgConfig::HARNESS_SECRET)
   endif()
 endfunction()
-harness_native_credentials(neverd-harness-objects)
+# Keep the OS provider separate so the authorization tests can exercise the
+# same controller objects without linking or invoking a desktop keyring.
+set(harness_runtime neverd-harness-objects)
+if(WIN32)
+  harness_native_credentials(neverd-harness-objects)
+else()
+  add_library(neverd-harness-keyring STATIC)
+  target_compile_features(neverd-harness-keyring PRIVATE cxx_std_20)
+  target_link_libraries(neverd-harness-keyring PRIVATE Qt6::Core)
+  harness_native_credentials(neverd-harness-keyring)
+  list(APPEND harness_runtime neverd-harness-keyring)
+endif()
 if(MSVC)
   target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
 endif()
@@ -113,7 +124,7 @@ qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
   bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp platform/SeriesSupervisor.cpp
   gateway/Gateway.cpp)
 neverd_link_mimalloc(neverd-harness COMPONENT NeverDDesktop)
-target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
+target_link_libraries(neverd-harness PRIVATE ${harness_runtime})
 qt_add_resources(neverd-harness harness_client_probes
   PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs
   gateway/vscode.js gateway/vscode-package.json)
@@ -145,7 +156,7 @@ target_link_libraries(neverd-harness-translations PRIVATE Qt6::Core)
 file(GLOB harness_catalogs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")
 set(harness_gui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui")
 qt_add_translations(neverd-harness-translations TS_FILES ${harness_catalogs}
-  SOURCE_TARGETS neverd-harness neverd-harness-objects
+  SOURCE_TARGETS neverd-harness ${harness_runtime}
   SOURCES client "${harness_gui_dir}/main.cpp" "${harness_gui_dir}/app"
     "${harness_gui_dir}/platform" "${harness_gui_dir}/ui"
   RESOURCE_PREFIX /i18n
@@ -181,6 +192,16 @@ if(BUILD_TESTING)
     add_test(NAME NeverDHarness.Backups COMMAND NeverDHarnessBackupTests)
   endif()
   set_tests_properties(NeverDHarness.Backups PROPERTIES LABELS "NeverDHarness")
+  qt_add_executable(NeverDHarnessSubscriptionTests tests/SubscriptionAuthTests.cpp)
+  target_link_libraries(NeverDHarnessSubscriptionTests PRIVATE neverd-harness-objects Qt6::Test)
+  if(MSVC)
+    target_compile_options(NeverDHarnessSubscriptionTests PRIVATE /utf-8)
+  endif()
+  add_test(NAME NeverDHarness.SubscriptionAuth COMMAND NeverDHarnessSubscriptionTests)
+  set_tests_properties(NeverDHarness.SubscriptionAuth PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
+  add_test(NAME NeverDHarness.SubscriptionLogin COMMAND "${Python3_EXECUTABLE}" -I -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/SubscriptionLogin.py" "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.SubscriptionLogin PROPERTIES LABELS "NeverDHarness" TIMEOUT 45)
   foreach(test gateway_protocol tool_hub client_registration host_access
           subagent_threads expert_team expert_batch expert_series expert_crash fork_thread)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
@@ -357,14 +378,14 @@ if(BUILD_TESTING)
   qt_add_executable(NeverDHarnessFixtureMcp tests/FixtureMcp.cpp)
   target_link_libraries(NeverDHarnessFixtureMcp PRIVATE Qt6::Core)
   qt_add_executable(NeverDHarnessChangeReviewTests tests/ChangeReviewTests.cpp)
-  target_link_libraries(NeverDHarnessChangeReviewTests PRIVATE neverd-harness-objects Qt6::Test)
+  target_link_libraries(NeverDHarnessChangeReviewTests PRIVATE ${harness_runtime} Qt6::Test)
   add_test(NAME NeverDHarness.ChangeReview COMMAND NeverDHarnessChangeReviewTests
     -o "${CMAKE_BINARY_DIR}/ChangeReview-qtest.txt,txt" -o "-,txt")
   set_tests_properties(NeverDHarness.ChangeReview PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   qt_add_executable(NeverDHarnessTests tests/ProjectStoreTests.cpp)
   target_compile_features(NeverDHarnessTests PRIVATE cxx_std_20)
   target_include_directories(NeverDHarnessTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_link_libraries(NeverDHarnessTests PRIVATE neverd-harness-objects Qt6::Test)
+  target_link_libraries(NeverDHarnessTests PRIVATE ${harness_runtime} Qt6::Test)
   if(WIN32)
     target_link_libraries(NeverDHarnessTests PRIVATE crypt32)
   endif()
@@ -387,7 +408,7 @@ if(BUILD_TESTING)
     qt_add_executable(${_target} ${_source})
     target_compile_features(${_target} PRIVATE cxx_std_20)
     target_include_directories(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(${_target} PRIVATE neverd-harness-objects Qt6::Test)
+    target_link_libraries(${_target} PRIVATE ${harness_runtime} Qt6::Test)
     if(WIN32)
       target_link_libraries(${_target} PRIVATE crypt32)
     endif()

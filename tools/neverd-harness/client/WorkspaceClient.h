@@ -122,6 +122,12 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QString mcpPath READ mcpPath NOTIFY settingsChanged)
   Q_PROPERTY(bool modelConfigured READ modelConfigured NOTIFY settingsChanged)
   Q_PROPERTY(bool credentialBusy READ credentialBusy NOTIFY credentialChanged)
+  Q_PROPERTY(QVariantMap savedSubscriptions READ savedSubscriptions NOTIFY
+                 settingsChanged)
+  Q_PROPERTY(
+      QVariantMap savedApiSettings READ savedApiSettings NOTIFY settingsChanged)
+  Q_PROPERTY(QVariantMap subscriptionLogin READ subscriptionLogin NOTIFY
+                 subscriptionLoginChanged)
   Q_PROPERTY(
       QString credentialStatus READ credentialStatus NOTIFY credentialChanged)
   Q_PROPERTY(bool running READ running NOTIFY runChanged)
@@ -169,6 +175,10 @@ public:
 #include "WorkspaceProtocol.def"
 #undef HARNESS_PROPERTY
   Q_INVOKABLE void reloadCredential();
+  Q_INVOKABLE void beginSubscriptionLogin(const QString &provider);
+  Q_INVOKABLE void openSubscriptionLogin();
+  Q_INVOKABLE void cancelSubscriptionLogin();
+  Q_INVOKABLE bool signOutSubscription(const QString &provider);
   Q_INVOKABLE bool armExpertCheck(bool side, const QVariantMap &settings);
   Q_INVOKABLE bool startExpert(bool side, const QVariantMap &settings);
   Q_INVOKABLE QVariantMap previewBatch(const QString &manifest);
@@ -361,6 +371,7 @@ signals:
   void busyChanged();
   void previewChanged();
   void credentialChanged();
+  void subscriptionLoginChanged();
   void runChanged();
   void sideChatsChanged();
   void goalChanged();

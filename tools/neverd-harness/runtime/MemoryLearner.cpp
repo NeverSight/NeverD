@@ -181,6 +181,7 @@ bool MemoryLearner::start(const Project &project, const QJsonObject &source,
       "addresses and uncertainty when relevant. Do not store local host paths.";
   // Memory input/output have their own context allocation. They do not reduce
   // the foreground Harness's request count, explicit goal budget or context.
+  profile.bindConversation(project.Id, source["sessionId"].toString());
   profile.OutputTokens = profile.compactionOutputTokens();
   auto input = source;
   input.remove("status");

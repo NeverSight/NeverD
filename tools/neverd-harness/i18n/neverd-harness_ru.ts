@@ -2712,6 +2712,89 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>Подписка %1 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Выберите рабочее пространство с подпиской Go. Если включена опция «Use balance», сверхлимитные расходы могут списываться с баланса.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>Подтвердите код на странице %1. Никому его не сообщайте.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>Код подтверждения</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Скопировать код</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>Открыть браузер</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>Запрос кода у %1…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>Сохраните, чтобы использовать %1.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>Войти</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>Войти снова</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>Войти через %1</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>Выйти</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>Выйти из %1?</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>Выйти…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>Свой API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API или вход по подписке</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Переключить</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>Сохранённые данные входа будут удалены, а прежние настройки API восстановлены.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Повторить</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -3562,6 +3645,45 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>Не удаётся связаться с поставщиком подписки. Проверьте подключение и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>Не удалось прочитать данные входа по подписке. Разблокируйте системное хранилище учётных данных или войдите снова.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>Не удалось сохранить обновлённые данные входа. Разблокируйте системное хранилище учётных данных и войдите снова.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>Ошибка авторизации подписки (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>Авторизация подписки уже выполняется. Повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>Авторизация подписки недоступна. Войдите снова.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>Вход по подписке отклонён.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>Поставщик подписки вернул неверный ответ на запрос входа.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>Срок действия кода истёк. Войдите снова, чтобы получить новый код.</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
     <message>
         <source>Read a function to open its code.</source>
@@ -4145,6 +4267,14 @@ Notes, scripts and reports appear here.</source>
         <source>The destination conversation changed. Attach the image again.</source>
         <translation>Чат изменился. Прикрепите изображение снова.</translation>
     </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>Не удалось сохранить данные входа по подписке. Разблокируйте системное хранилище учётных данных и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>Чтобы изменить подключение к API, выберите «Свой API».</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4419,8 +4549,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Среда выполнения NeverD Harness без интерфейса</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio или run; tools --help; gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio или run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4537,6 +4667,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>Вернуть предыдущую версию пакета, только если указанная версия всё ещё активна.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>Используются настройки своего API.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>Подписка %1: настроена</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>Подписка %1: не подключена</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>Подписка %1: сохранена, не активна</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Выберите рабочее пространство с подпиской Go. Если включена опция «Use balance», сверхлимитные расходы могут списываться с баланса.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>Закройте запущенный Harness или выберите другой каталог данных.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>Откройте %1 и подтвердите код %2. Никому его не сообщайте.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>Выполнен выход из %1.</translation>
     </message>
 </context>
 <context>
@@ -4783,6 +4945,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>Соединение с сервером установлено, но ответ не начался в течение %1 с.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 отказал в доступе к этой модели (HTTP %2). Проверьте подписку и права доступа к модели.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>Время ожидания аутентификации модели истекло.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4856,6 +5026,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid image input setting.</source>
         <translation>Неверная настройка ввода изображений.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>Неизвестный поставщик подписки.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>Используйте адрес API поставщика подписки.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>Выберите поддерживаемую модель чата из списка моделей OpenCode Go.</translation>
     </message>
 </context>
 <context>

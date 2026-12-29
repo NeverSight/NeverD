@@ -22,6 +22,10 @@
 
 [데스크톱 패키지](../../tools/neverd-gui/PACKAGING.md)에서 Harness를 제외할 수도 있습니다. 두 GUI 클라이언트는 서로 다른 세션 모드로 `neverd-harness serve --stdio`를 시작합니다. 같은 실행 파일을 사용하더라도 대화, 쓰기 잠금, 사용 권한은 공유되지 않습니다.
 
+독립 실행형 작업 공간에서 `/model`을 열고 [구독 선택 메뉴](../../tools/neverd-harness/README.md#subscription-sign-in)에서 Grok 또는 OpenCode Go를 선택합니다. 터미널에서는 각각 `neverd-harness grok login` 또는 `neverd-harness opencode-go login`을 실행합니다. 런타임이 기기 인증, 자격 증명 저장, 토큰 갱신을 담당하며 워크벤치 플러그인은 토큰을 받지 않습니다. 구독을 전환해도 두 로그인 정보가 모두 유지됩니다. 요청이 실패해도 저장된 API 키로 전환하지 않습니다. 현재 구독에서 로그아웃하면 이전 API 설정이 복원됩니다.
+
+기본 옵션인 ‘사용자 지정 API’에서는 프로토콜을 선택하고 URL과 키를 입력합니다. 이 옵션을 선택하거나 `neverd-harness api use`를 실행하면 어느 구독에서도 로그아웃하지 않고 저장한 API로 돌아갈 수 있습니다.
+
 독립 실행형 Harness의 기본값은 [전체 액세스](../../tools/neverd-harness/README.md#host-access)입니다. 모델은 매번 확인을 받지 않고도 URL을 읽고 현재 OS 계정으로 프로젝트 밖에서도 명령을 실행할 수 있습니다. 출력은 모델 제공업체로 전송될 수 있습니다. 워크벤치 채팅, 하위 작업 및 MCP 게이트웨이는 이 도구들을 상속하지 않습니다.
 
 두 클라이언트는 각자의 채팅만 복원합니다. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp)는 대용량 업데이트의 모든 조각을 모은 뒤 화면에 전달합니다. 플러그인은 채팅 표시용 필드만 받습니다. 데스크톱 전용 프로토콜은 MCP가 아닙니다. 게이트웨이와 `neverd-mcp`는 [버전 협상 규칙](../../tools/common/transport/McpProtocol.h)을 공유하지만 도구와 권한은 공유하지 않습니다.

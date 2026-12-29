@@ -30,6 +30,15 @@ If the API URL or model needs attention, press **F9** on the welcome screen
 or in a conversation. You can still read saved messages and evidence before
 configuring a provider.
 
+For [subscription sign-in](../neverd-harness/README.md#subscription-sign-in),
+press **F6** in the provider form and choose **Sign in with Grok** or
+**Sign in with OpenCode Go**. Confirm the code on the provider's page.
+For Go, choose a subscribed workspace and check **Use balance**: enabling
+it can charge overages to your balance. Press **F5** to save. The provider
+form now edits only the model ID. Use **F6 → Switch** and **F5** for another
+saved subscription. **F6 → Sign out…** restores the previous API settings.
+For API providers:
+
 1. Type or paste an API URL over the selected suggestion, or press Tab to
    accept it. Use Up/Down to move between fields, Left/Right on the protocol
    to switch it, and Ctrl-U to clear a field.

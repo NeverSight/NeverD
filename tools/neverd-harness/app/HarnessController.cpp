@@ -186,8 +186,12 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
   return result;
 }
 
-HarnessController::HarnessController(QString directory, QObject *parent)
-    : QObject(parent), DataDirectory(std::move(directory)) {
+HarnessController::HarnessController(QString directory, QObject *parent,
+                                     QNetworkAccessManager *loginNetwork)
+    : QObject(parent), DataDirectory(std::move(directory)),
+      Login(nullptr, loginNetwork) {
+  connect(&Login, &SubscriptionLogin::changed, this,
+          &HarnessController::subscriptionLoginChanged);
   for (auto signal : {&HarnessController::workspaceChanged,
                       &HarnessController::sideChatChanged,
                       &HarnessController::settingsChanged})
@@ -268,7 +272,15 @@ HarnessController::readConfiguredModel(QJsonObject &config,
   }
   if (!config.contains("model"))
     return ModelProfile{};
-  return ModelProfile::fromJson(config["model"].toObject(), error);
+  auto profile = ModelProfile::fromJson(config["model"].toObject(), error);
+  if (profile && profile->subscribed()) {
+    if (profile->CredentialId.isEmpty()) {
+      error = SubscriptionLogin::unavailable();
+      return std::nullopt;
+    }
+    profile->CredentialHome = DataDirectory;
+  }
+  return profile;
 }
 
 bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
@@ -314,8 +326,40 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
     McpPath = config.value("mcpPath").toString();
     if (config.contains("model"))
       Profile = *profile;
+    if (config.contains("savedSubscriptions")) {
+      if (!config["savedSubscriptions"].isObject()) {
+        error = tr("The global configuration is invalid. Check %1.").arg(path);
+        return false;
+      }
+      const auto saved = config["savedSubscriptions"].toObject();
+      for (auto it = saved.begin(); it != saved.end(); ++it) {
+        auto other = ModelProfile::fromJson(it.value().toObject(), error);
+        if (!other || !other->subscribed() || other->Plan == Profile.Plan ||
+            subscriptionId(other->Plan) != it.key() ||
+            other->CredentialId.isEmpty() || !other->validate(error)) {
+          error =
+              tr("The global configuration is invalid. Check %1.").arg(path);
+          return false;
+        }
+        other->CredentialHome = DataDirectory;
+        SavedSubscriptions.insert(it.key(), *other);
+      }
+    }
+    if (Profile.subscribed() && config.contains("beforeSubscription")) {
+      BeforeSubscription = ModelProfile::fromJson(
+          config["beforeSubscription"].toObject(), error);
+      if (!BeforeSubscription || BeforeSubscription->subscribed()) {
+        error = tr("The global configuration is invalid. Check %1.").arg(path);
+        return false;
+      }
+    }
   }
   return true;
+}
+
+bool HarnessController::initializeModelOnly(QString &error) {
+  ModelOnly.emplace();
+  return loadConfiguration(*ModelOnly, error);
 }
 
 bool HarnessController::initialize(QString &error) {
@@ -604,6 +648,7 @@ bool HarnessController::flush(QString &error) {
 }
 
 ShutdownStatus HarnessController::prepareShutdown() {
+  cancelSubscriptionLogin();
   cancelAdvisor(AdvisorId);
   discardInactiveCompactions(true);
   cancelModelContext();
@@ -673,24 +718,39 @@ bool HarnessController::prepareClose() {
 bool HarnessController::saveSettings(QString &error) {
   if (WorkbenchClient)
     return true; // The workbench reads the desktop model settings as a client.
-  return ProjectStore::writeJson(
-      QDir(DataDirectory).filePath("config.json"),
-      {{"version", kStorageVersion},
-       {"projects", QJsonArray::fromStringList(KnownDirectories)},
-       {"activeProjectId", ActiveId},
-       {"sharing", Sharing},
-       {"useMemory", UseMemory},
-       {"generateMemory", GenerateMemory},
-       {"lightTheme", LightTheme},
-       {"toolAccess", toolAccess()},
-       {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
-       {"guiPath", GuiPath},
-       {"additionalInstructions", GlobalPrompt.Text},
-       {"replaceSystemPrompt", GlobalPrompt.Replace},
-       {"projectPrompts", ProjectPrompts},
-       {"mcpPath", McpPath},
-       {"model", Profile.toJson()}},
-      error);
+  QJsonObject config = {
+      {"version", kStorageVersion},
+      {"projects", QJsonArray::fromStringList(KnownDirectories)},
+      {"activeProjectId", ActiveId},
+      {"sharing", Sharing},
+      {"useMemory", UseMemory},
+      {"generateMemory", GenerateMemory},
+      {"lightTheme", LightTheme},
+      {"toolAccess", toolAccess()},
+      {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
+      {"guiPath", GuiPath},
+      {"additionalInstructions", GlobalPrompt.Text},
+      {"replaceSystemPrompt", GlobalPrompt.Replace},
+      {"projectPrompts", ProjectPrompts},
+      {"mcpPath", McpPath}};
+  if (ModelOnly && !ModelOnly->isEmpty())
+    config = *ModelOnly;
+  config["model"] = Profile.toJson();
+  if (SavedSubscriptions.isEmpty())
+    config.remove("savedSubscriptions");
+  else {
+    QJsonObject saved;
+    for (auto it = SavedSubscriptions.cbegin(); it != SavedSubscriptions.cend();
+         ++it)
+      saved.insert(it.key(), it.value().toJson());
+    config["savedSubscriptions"] = saved;
+  }
+  if (BeforeSubscription)
+    config["beforeSubscription"] = BeforeSubscription->toJson();
+  else
+    config.remove("beforeSubscription");
+  return ProjectStore::writeJson(QDir(DataDirectory).filePath("config.json"),
+                                 config, error);
 }
 
 bool HarnessController::writeCatalog(QString &error) {

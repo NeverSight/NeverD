@@ -3137,7 +3137,8 @@ to the standalone Harness's projects, including analyses started from its CLI.
 ## Model configuration and execution
 
 **Workspace settings → General → Configure model** (or `/model`) sets the
-shared provider, model and reasoning defaults. In the main composer, click
+shared provider, model and reasoning defaults. For Grok or OpenCode Go,
+see [Subscription sign-in](#subscription-sign-in). In the main composer, click
 the model name; in a side chat, click the sliders beside the effort menu.
 **Model for this chat** lets you change the model ID and reasoning effort
 independently, without switching providers. Typing a model ID or choosing a
@@ -3182,6 +3183,78 @@ different server (scheme, host or port), saving or testing asks for that
 server's key instead of sending the saved one. A key travels only over HTTPS,
 or over plain HTTP to this computer (`localhost` or a loopback address); a
 self-hosted service elsewhere without a key may still use HTTP.
+
+### Subscription sign-in
+
+1. Open `/model` in the standalone Harness. **Model settings…** in the
+   workbench chat opens the same standalone settings.
+2. Under **API or subscription sign-in**, choose **Grok** (SuperGrok / X Premium)
+   or **OpenCode Go** and click **Sign in**. Confirm the displayed code on
+   the provider's page. If the browser did not open, use **Open browser**
+   or visit the displayed address on another device. Do not share the code.
+   For Go, select a workspace with a Go subscription. If **Use balance** is
+   on, overages may draw on your balance. Check the setting in the
+   [OpenCode console](https://opencode.ai/docs/console/go/).
+3. Review the model (initially `grok-4.7` or `kimi-k3`) and **Save**. **Fetch
+   models** and **Test connection** use the approved account even before
+   saving. Testing sends a short model request and can count toward usage.
+   Cancelling instead of saving leaves the previous connection active.
+
+**Custom API · URL + Key** is still the default. Enter your own URL, model
+and optional key. The protocol menu supports OpenAI Responses, Anthropic
+Messages and OpenAI-compatible Chat Completions. A blank key keeps the
+saved key for that server. To use a different server, enter its own key or
+choose **Remove saved key**.
+
+Harness remembers the custom API and the two subscription sign-ins separately.
+To return to the API or another saved subscription, select it, click **Switch**,
+review the settings and **Save**. This does not sign either subscription out.
+An authorization or quota error never switches you to another connection.
+**Sign in again** renews or replaces a login. **Sign out…** removes the
+active login and restores the preceding API settings, not the other
+subscription. Finish active turns first. Remote revocation is best effort.
+
+For a remote shell, use the same data directory as the GUI. Close the
+standalone workspace before changing its settings. Both commands support
+`login`, `use`, `status` and `logout`:
+
+```sh
+neverd-harness grok login
+neverd-harness opencode-go login
+neverd-harness grok status
+neverd-harness grok use
+neverd-harness api use
+neverd-harness opencode-go logout
+```
+
+`login` prints the page and code and saves on approval. `use` activates a
+saved profile; `api use` restores the configured custom API. `status` checks only local configuration, not account
+eligibility or remaining usage. `logout` also works for an inactive profile
+without changing the active one. In the terminal UI, press **F9 → F6**,
+choose the sign-in or switch action, then **F5** to save.
+
+The runtime requests its own device authorization. It does not import
+another app's session. Tokens live in the system credential store, not in
+chat, projects or `config.json`. It renews them before expiry.
+
+- Grok uses the public xAI device flow, attributing Harness as
+  `neverd-harness`. See [Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-login/src/device_code.rs)
+  and [OpenCode's xAI provider](https://github.com/anomalyco/opencode/blob/cf6bfbec0186e4b57db2475bb3fc27cb890477e1/packages/core/src/plugin/provider/xai.ts).
+  Authorization uses `auth.x.ai`; model requests use `https://api.x.ai/v1`.
+- OpenCode Go uses [Console device authorization](https://github.com/anomalyco/opencode/blob/cf6bfbec0186e4b57db2475bb3fc27cb890477e1/packages/core/src/plugin/provider/opencode.ts)
+  with client ID `neverd-harness`. [Go requests](https://opencode.ai/docs/console/harnesses/)
+  stay under `https://opencode.ai/inference/go/`, with a stable opaque
+  `x-opencode-session` per chat and a Harness user agent. **Fetch models**
+  lists compatible chat models and supplies their
+  [wire protocols](https://opencode.ai/docs/console/api/inference/):
+  Chat Completions, Responses or Messages. For a new ID that is not yet
+  recognized offline, select it from this list rather than typing it.
+
+Each service decides which accounts, clients and models it accepts and how
+it meters requests. Harness never retries subscription requests against a
+saved API key, the other subscription or the pay-as-you-go Zen route.
+
+### Model settings
 
 **Model and analysis settings** opens with **Advanced run settings**
 expanded. Collapse it for the current visit if you only need to switch

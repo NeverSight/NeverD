@@ -339,7 +339,7 @@ private:
   QVariantMap ProviderConfig;
   QString ProviderMcp, AdvisorAnswer;
   bool CheckingConnection = false, CheckingContext = false,
-       SelectingAdvisor = false;
+       CheckingSubscription = false, SelectingAdvisor = false;
   bool ClearKey = false;
   int ContextId = 0;
   QString AdvisorRequest;
@@ -406,7 +406,7 @@ private:
   void actions();
   Element sectionTabs(int width);
   void languages();
-  void provider();
+  void provider(QVariantMap settings = {});
   void editProvider(Event event);
   void browseModels();
   void stopModelList();

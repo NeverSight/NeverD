@@ -67,6 +67,17 @@ and supported effort choices, not credentials or raw responses. A catalog
 request does not prepare analysis or acquire a project writer. The editor
 stages both choices until the user applies them.
 
+In the standalone workspace, open `/model` and choose Grok or OpenCode Go
+from the [subscription selector](../tools/neverd-harness/README.md#subscription-sign-in).
+The equivalent shell commands are `neverd-harness grok login` and
+`neverd-harness opencode-go login`. The runtime owns device authorization,
+credential storage and token renewal. The workbench plugin receives no
+tokens. **Custom API** remains the default for entering a protocol, URL
+and key. Switch back to it in the same menu or run `neverd-harness api use`
+without signing out of either subscription. A failed subscription request
+never falls back to a saved API key. Signing out of the active subscription
+restores the previous API settings.
+
 The [workbench chat](../tools/neverd-harness/README.md#chat-in-neverd-gui)
 and standalone chat share a Qt text document for Markdown, not a QML
 workspace or a session. Detaching reuses the panel and its process. The

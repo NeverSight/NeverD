@@ -835,7 +835,7 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
     // Attribute the server minimum to the model that actually replied.
     auto route = Profile;
     if (!EffortJudgeModel.isEmpty())
-      route.Model = EffortJudgeModel;
+      route.useAdvisorModel(EffortJudgeModel);
     recordPreflightCooldown(route, turn.RetryAfterSeconds);
     const int serverWait = chatCooldownMs(route);
     const int delay = serverWait > 0 ? serverWait : TransientRetryDelayMs;

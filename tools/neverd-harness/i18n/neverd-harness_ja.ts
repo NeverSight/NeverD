@@ -2712,6 +2712,89 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1 サブスクリプション · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go を契約しているワークスペースを選択してください。「Use balance」がオンの場合、超過分が残高から引き落とされることがあります。</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>%1 でこのコードを確認してください。他の人には教えないでください。</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>確認コード</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>コードをコピー</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>ブラウザーを開く</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>%1 にコードを要求しています…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>保存すると %1 が使用されます。</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>ログイン</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>再ログイン</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>%1 でログイン</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>ログアウト</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>%1 からログアウトしますか？</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>ログアウト…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>カスタム API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API またはサブスクリプションでログイン</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>切り替え</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>保存したログイン情報を削除し、以前の API 設定に戻します。</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>再試行</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -3562,6 +3645,45 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>サブスクリプション提供元に接続できません。接続を確認して再試行してください。</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>ログイン情報を読み取れません。システムの資格情報ストアのロックを解除するか、再度ログインしてください。</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>更新されたログイン情報を保存できません。システムの資格情報ストアのロックを解除し、再度ログインしてください。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>サブスクリプションの認証に失敗しました（HTTP %1）。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>サブスクリプションの認証中です。再試行してください。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>サブスクリプションの認証を利用できません。再度ログインしてください。</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>サブスクリプションへのログインが拒否されました。</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>サブスクリプション提供元からのログイン応答が無効です。</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>このコードは期限切れです。再ログインして新しいコードを取得してください。</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
     <message>
         <source>Read a function to open its code.</source>
@@ -4145,6 +4267,14 @@ Notes, scripts and reports appear here.</source>
         <source>The destination conversation changed. Attach the image again.</source>
         <translation>会話が切り替わりました。画像を再度添付してください。</translation>
     </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>サブスクリプションのログイン情報を保存できません。システムの資格情報ストアのロックを解除して再試行してください。</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>API 接続を変更するには「カスタム API」を選択してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4419,8 +4549,8 @@ Notes, scripts and reports appear here.</source>
         <translation>NeverD Harness ヘッドレスランタイム</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio または run、tools --help、gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio または run、tools --help、gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4537,6 +4667,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>このリリース ID が現行の場合のみ、前のバッチリリースに戻します。</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>カスタム API 設定に切り替えました。</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1 サブスクリプション：設定済み</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1 サブスクリプション：未接続</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1 サブスクリプション：保存済み、未使用</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Go を契約しているワークスペースを選択してください。「Use balance」がオンの場合、超過分が残高から引き落とされることがあります。</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>実行中の Harness を終了するか、別のデータディレクトリを選択してください。</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>%1 を開き、コード %2 を確認してください。コードは他の人に教えないでください。</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>%1 からログアウトしました。</translation>
     </message>
 </context>
 <context>
@@ -4783,6 +4945,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>サーバーに接続しましたが、%1 秒以内に応答が始まりませんでした。</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 がこのモデルへのアクセスを拒否しました（HTTP %2）。サブスクリプションとモデルのアクセス権を確認してください。</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>モデル認証がタイムアウトしました。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4856,6 +5026,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid image input setting.</source>
         <translation>画像入力設定が無効です。</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>不明なサブスクリプションプロバイダーです。</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>サブスクリプション提供元の API エンドポイントを使用してください。</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>OpenCode Go のモデル一覧から、対応するチャットモデルを選択してください。</translation>
     </message>
 </context>
 <context>

@@ -22,6 +22,10 @@
 
 [桌面版套件](../../tools/neverd-gui/PACKAGING.md)可選擇不包含 Harness。兩個圖形介面用戶端會以不同的工作階段模式啟動 `neverd-harness serve --stdio`。使用相同的執行檔，不代表共用對話、寫入鎖或授權。
 
+在獨立版輸入 `/model`，從[訂閱登入下拉選單](../../tools/neverd-harness/README.md#subscription-sign-in)選擇 Grok 或 OpenCode Go。對應的終端機指令為 `neverd-harness grok login` 和 `neverd-harness opencode-go login`。執行階段負責裝置授權、認證資料儲存與權杖更新，工作台外掛程式不會收到權杖。切換訂閱時會保留兩個登入。訂閱請求失敗時不會自動改用已儲存的 API 金鑰。登出目前的訂閱後會還原先前的 API 設定。
+
+也可在相同選單切回預設的「自訂 API」，選擇通訊協定並輸入 URL 和金鑰。若已有 API 設定，可用 `neverd-harness api use` 切回，不必登出任何訂閱。
+
 獨立版 Harness 預設使用[完整權限](../../tools/neverd-harness/README.md#host-access)。模型不必逐次確認即可存取網址、以目前的系統帳號執行命令，範圍不限於專案目錄。輸出可能傳給模型服務供應商。工作台聊天、委派的子任務和 MCP 閘道不會繼承這兩項工具。
 
 兩個用戶端各自還原自己的交談。[HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) 收齊大型更新的所有分段後才交給介面，外掛程式只收到交談中供顯示的欄位。桌面私有通訊協定不是 MCP。閘道與 `neverd-mcp` 共用[版本協商規則](../../tools/common/transport/McpProtocol.h)，不共用工具或權限。

@@ -183,6 +183,8 @@ void WorkspaceScreen::resetActions() {
   if (CheckingConnection && Client.connected() && Client.testingConnection())
     Client.cancelConnectionTest();
   CheckingConnection = false;
+  if (std::exchange(CheckingSubscription, false) && Client.connected())
+    Client.cancelSubscriptionLogin();
   if (!AdvisorRequest.isEmpty()) {
     const auto id = std::exchange(AdvisorRequest, {});
     if (Client.connected())

@@ -50,7 +50,12 @@ QString digest(const QJsonArray &identity) {
 }
 
 QString provider(const ModelProfile &profile) {
-  return digest({profile.protocolName(), profile.endpoint().toString()});
+  if (profile.Plan == Subscription::OpenCodeGo)
+    return digest({subscriptionId(profile.Plan), profile.BaseUrl});
+  QJsonArray route{profile.protocolName(), profile.endpoint().toString()};
+  if (profile.subscribed())
+    route.append(subscriptionId(profile.Plan));
+  return digest(route);
 }
 
 bool validFields(const QJsonObject &overrides) {
@@ -78,6 +83,7 @@ ModelProfile apply(ModelProfile base, const QJsonObject &stored) {
     base.Model = model;
     base.Capabilities =
         ModelProfile::capabilities(stored["capabilities"].toObject());
+    base.applySubscriptionRoute();
     const int window = stored["contextTokens"].toInt();
     const int maximum = base.Capabilities["max_output_tokens"].toInt();
     const auto limits =
@@ -176,6 +182,7 @@ void HarnessController::forgetSessionModel(const Project &project,
 ModelProfile
 HarnessController::effectiveModel(const SessionKey &session) const {
   auto profile = apply(Profile, SessionModels.value(session));
+  profile.bindConversation(session.ProjectId, session.Id);
   if (WorkbenchEffort && session == activeSession())
     profile.ReasoningEffort = *WorkbenchEffort;
   return profile;
