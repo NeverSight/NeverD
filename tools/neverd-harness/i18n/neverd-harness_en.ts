@@ -1782,6 +1782,93 @@ Analysis revision %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>Batch already running in %1. Check chat coordination.</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>Batch · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>Chat coordination</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>Checking your result</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>Collaborate</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>Finish active work and clear queued messages before changing sharing.</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>Independent · no sharing</translation>
+    </message>
+    <message>
+        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
+        <translation>No other shared work yet. Enable coordination in another main chat to see it here.</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>Open chat</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>Partial result</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>Plans to reuse your result</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>Requests an update</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>Same file version</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>Shared evidence</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>Shared label (optional) · use the same label for related work</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>Shared work · you are %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>This chat</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>This report changed or is no longer shared.</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>Verify existing work</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>View report</translation>
+    </message>
+</context>
+<context>
     <name>ExecutionView</name>
     <message>
         <source>Queued: %1</source>

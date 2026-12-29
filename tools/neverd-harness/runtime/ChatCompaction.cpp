@@ -428,7 +428,7 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
     if (remaining <= 0)
       break;
   }
-  const auto input = withInvestigation(history(Checkpoint, groups, Current));
+  const auto input = investigationHistory(Checkpoint, groups, Current);
   const auto request =
       ProviderCodec::request(turn.Request, instructions, input, {});
   auto measured = Usage;
@@ -640,7 +640,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
                                 const QString &summary = {}) {
     return ContextUsage::estimate(ProviderCodec::request(
         turnProfile, requestInstructions(),
-        withInvestigation(history(summary, groups, current)), VisibleTools));
+        investigationHistory(summary, groups, current), VisibleTools));
   };
   // A cached system prompt alone says nothing about reuse of the transcript.
   // Only fork a live history when most of the last input was a cache hit.
@@ -1072,7 +1072,7 @@ void HarnessLoop::compactNext() {
     const auto requestProfile = profileForTurn().Request;
     const auto nextRequest = [&](const QString &summary) {
       const auto candidate =
-          withInvestigation(history(summary, RetainedGroups, RetainedCurrent));
+          investigationHistory(summary, RetainedGroups, RetainedCurrent);
       return ProviderCodec::request(requestProfile, requestInstructions(),
                                     candidate, VisibleTools);
     };

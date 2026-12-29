@@ -17,6 +17,7 @@
 #include "platform/AppPaths.h"
 #include "project/ImageStore.h"
 #include "project/MemoryStore.h"
+#include "runtime/ProjectWork.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -455,6 +456,12 @@ bool HarnessController::bindProject(Project project, QString &error) {
   ProjectLocks.push_back(std::move(lock));
   Projects.append(std::move(project));
   const auto &bound = Projects.constLast();
+  if (!WorkbenchClient && WorkbenchAttachment.isEmpty()) {
+    auto *board = new ProjectWork(this);
+    WorkBoards.insert(bound.Id, board);
+    connect(board, &ProjectWork::changed, this,
+            &HarnessController::workspaceChanged);
+  }
   // Display hints are never stored on disk. Probe each registered
   // file once, off the UI thread; never consult workbench attachment paths.
   if (!WorkbenchClient && !bound.Objects.isEmpty()) {
@@ -600,6 +607,9 @@ QVariantMap HarnessController::activeProject() const {
   view["sessionId"] = index.Active;
   view["imageRoot"] = ProjectStore::stateDirectory(*project);
   view["sessionPinned"] = index.Pinned.contains(index.Active);
+  if (const auto *board = WorkBoards.value(project->Id);
+      board && Access == ToolAccess::Full)
+    view["coordination"] = board->view(index.Active);
   view["sessionTitle"] = conversationTitle(activeConversation());
   if (activeConversation().contains("branchOrigin"))
     view["branchOrigin"] =
@@ -814,6 +824,7 @@ void HarnessController::releaseProject(qsizetype index) {
   // finished stays pending in the folder.
   Learner.cancel();
   releaseSessions(id);
+  delete WorkBoards.take(id);
   for (const auto &key : Inspectors.keys())
     if (key.startsWith(id + '/'))
       delete Inspectors.take(key);
@@ -829,6 +840,8 @@ void HarnessController::releaseSessions(const QString &projectId) {
 }
 
 void HarnessController::releaseSession(const SessionKey &session) {
+  if (auto *board = WorkBoards.value(session.ProjectId))
+    board->leave(session.Id);
   delete Runtimes.take(session);
   SessionModels.remove(session);
   for (const auto &chat : SideChatIds.take(session)) {
@@ -1217,6 +1230,9 @@ bool HarnessController::commitSessionIndex(const Project &project,
     Conversations.insert(created, blank);
     Goals.insert(created, {});
   }
+  if (auto *board = WorkBoards.value(project.Id))
+    for (const auto &id : std::as_const(index.Archived))
+      board->leave(id);
   SessionIndexes[project.Id] = std::move(index);
   if (!targets.isEmpty())
     images::collectUnused(project);
@@ -2118,6 +2134,43 @@ QString HarnessController::toolAccess() const {
   return accessModes().key(Access);
 }
 
+ProjectWork *HarnessController::sharedWork(const SessionKey &session) const {
+  auto *board = WorkBoards.value(session.ProjectId);
+  return board && board->joined(session.Id) ? board : nullptr;
+}
+
+bool HarnessController::updateCoordination(const QString &projectId,
+                                           const QString &sessionId,
+                                           const QString &mode,
+                                           const QString &topic) {
+  const SessionKey target{projectId, sessionId};
+  auto *board = WorkBoards.value(projectId);
+  if (!board || WorkbenchClient || !WorkbenchAttachment.isEmpty() ||
+      Access != ToolAccess::Full || target != activeSession() ||
+      !SessionIndexes.value(projectId).visible(sessionId) ||
+      sessionBusy(target, true))
+    return false;
+  return board->configure(sessionId, mode, topic);
+}
+
+bool HarnessController::previewPeerReport(const QString &projectId,
+                                          const QString &sessionId,
+                                          const QString &peer,
+                                          const QString &report) {
+  const auto *project = findProject(projectId);
+  const SessionKey target{projectId, sessionId};
+  const auto *work = sharedWork(target);
+  if (!project || !work || target != activeSession())
+    return false;
+  const auto path =
+      work->verifiedReport(sessionId, peer, report, project->Directory);
+  if (path.isEmpty())
+    return false;
+  const auto file = QDir(project->Directory).absoluteFilePath(path);
+  previewFile(file);
+  return PreviewPath == file;
+}
+
 bool HarnessController::updateToolAccess(const QString &mode) {
   const auto next = accessModes().constFind(mode);
   if (next == accessModes().cend() || !WorkbenchAttachment.isEmpty())
@@ -2140,6 +2193,9 @@ bool HarnessController::updateToolAccess(const QString &mode) {
     emit operationError(error);
     return false;
   }
+  for (auto *board : std::as_const(WorkBoards))
+    board->clear();
+  emit workspaceChanged();
   for (auto *runtime : std::as_const(Runtimes))
     runtime->clearExpertChecks();
   for (auto *chat : std::as_const(SideChats))

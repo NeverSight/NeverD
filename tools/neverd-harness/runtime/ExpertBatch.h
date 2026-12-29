@@ -28,6 +28,7 @@
 
 namespace neverd::harness {
 class ResearchRuntime;
+class ProjectWork;
 
 // Only the explicit CLI supervisor supplies a live channel. No saved JSON,
 // workbench request or model setting can opt a project into this mode.
@@ -54,7 +55,7 @@ struct BatchTrial {
 class ExpertBatch final : public QObject {
 public:
   ExpertBatch(ResearchRuntime &runtime, BatchPlan plan, const Project &project,
-              const ModelProfile &profile, QString key);
+              const ModelProfile &profile, QString key, ProjectWork *work);
   bool start(const QJsonObject &settings, QString &error,
              SeriesChannel *channel);
   void cancel();
@@ -83,6 +84,7 @@ private:
     QJsonObject Previous;
   };
   ResearchRuntime &Owner;
+  ProjectWork *Work;
   BatchPlan Plan;
   Project ProjectValue;
   ModelProfile Profile;

@@ -23,6 +23,7 @@
 #include "runtime/HarnessLoop.h"
 #include "runtime/LiteralCheck.h"
 #include "runtime/NphTools.h"
+#include "runtime/ProjectWork.h"
 #include "runtime/ReadCheck.h"
 #include "runtime/ResearchRuntime.h"
 
@@ -185,6 +186,230 @@ private slots:
       QCOMPARE(sched_setaffinity(task.toInt(), sizeof one, &one), 0);
 #endif
   }
+  void peerWorkFollowsAnAttemptNotTheSelectedChat() {
+    ProjectWork work;
+    AnalysisObject one{"obj", "Sample", {}, QString(64, 'a')};
+    auto newer = one;
+    newer.Sha256 = QString(64, 'b');
+    QVERIFY(work.configure("", "collaborate", {}));
+    QVERIFY(work.configure("two", "verify", {}));
+    work.begin("", "original", &one);
+    work.begin("two", "second", &newer);
+    auto snapshot = work.snapshot("second");
+    QCOMPARE(snapshot["total"].toInt(), 1);
+    QVERIFY(snapshot["related"].toArray().isEmpty());
+    QVERIFY(!work.needsReview("second"));
+    const auto a = work.view("two")["peers"].toList().first().toMap();
+    const auto peer = a["peer"].toString();
+    const auto attempt = a["run"].toString();
+    QJsonObject evidence{{"objectId", one.Id},
+                         {"sha256", one.Sha256},
+                         {"runId", "original"},
+                         {"id", "ref"}};
+    auto b = work.view("")["peers"].toList().first().toMap();
+    const auto offer = [&] {
+      return work.signalPeer("original", b["peer"].toString(),
+                             b["run"].toString(), "offer_evidence", evidence);
+    };
+    QVERIFY(offer().contains("error"));
+    work.finish("two-does-not-name-a-run", "failed");
+    work.finish("second", "succeeded");
+    work.begin("two", "third", &one);
+    QVERIFY(offer().contains("error")); // The old receiver expired.
+    b = work.view("")["peers"].toList().first().toMap();
+    QCOMPARE(work.snapshot("third")["related"].toArray().size(), 1);
+    QVERIFY(!work.needsReview("third"));
+    const auto posted = offer();
+    QVERIFY(posted["posted"].toBool());
+    QVERIFY(!posted["acknowledged"].toBool());
+    QVERIFY(work.needsReview("third"));
+    snapshot = work.snapshot("third");
+    QCOMPARE(snapshot["related"]
+                 .toArray()
+                 .at(0)
+                 .toObject()["evidence_id"]
+                 .toString(),
+             "ref");
+    QVERIFY(!work.needsReview("third"));
+    QVERIFY(offer()["posted"].toBool()); // No new event for the same offer.
+    QVERIFY(!work.needsReview("third"));
+    work.finish("original", "cancelled");
+    work.begin("", "replacement", &one);
+    work.finish("original", "succeeded");
+    QVERIFY(work.signalPeer("third", peer, attempt, "reuse").contains("error"));
+    QVERIFY(work.signalPeer("third", peer, attempt, "arbitrary text")
+                .contains("error"));
+    const auto current =
+        work.snapshot("third")["related"].toArray().at(0).toObject();
+    QCOMPARE(current["phase"].toString(), "running");
+    QVERIFY(!current.contains("evidence_id"));
+    QVERIFY(!current.contains("sessionId"));
+    QVERIFY(!current.contains("name"));
+    work.leave("");
+    const auto solo = work.snapshot("third");
+    QCOMPARE(solo["mode"].toString(), "verify");
+    QCOMPARE(solo["total"].toInt(), 0);
+    QVERIFY(work.snapshot("replacement").isEmpty());
+  }
+
+  void peerWorkOffersAnObservedReadByReference() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("case"), "Shared read", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile file(directory.filePath("source.bin"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray bytes("only-in-the-record");
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+    QVERIFY2(ProjectStore::addObject(
+                 *project, ProjectStore::fingerprint(file.fileName()), error),
+             qPrintable(error));
+    const auto &target = project->Objects.first();
+    ProjectWork work;
+    QVERIFY(work.configure("", "collaborate", {}));
+    QVERIFY(work.configure("other", "verify", {}));
+    work.begin("other", "review", &target);
+    const auto receiver = work.view("")["peers"].toList().first().toMap();
+
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRunOptions options;
+    options.Work = &work;
+    options.EagerTools = true;
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, {}, mcp, "Check the source",
+                           target.Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(advertises(server.Requests.first(), "signal_peer"));
+    server.respond(0, response({toolCall("read_file_bytes", "read",
+                                         {{"object_id", target.Id},
+                                          {"size", bytes.size()}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    const auto output = [&](const QString &call) {
+      for (const auto &item : server.Requests.last()["input"].toArray()) {
+        const auto row = item.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == call)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    const auto id = output("read").value("evidence_id").toString();
+    QVERIFY2(!id.isEmpty(), qPrintable(output("read")["error"].toString()));
+    server.respond(1, response({toolCall("signal_peer", "offer",
+                                         {{"intent", "offer_evidence"},
+                                          {"peer", receiver["peer"].toString()},
+                                          {"run", receiver["run"].toString()},
+                                          {"evidence_id", id}})}));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    QVERIFY2(output("offer")["posted"].toBool(),
+             qPrintable(output("offer")["error"].toString()));
+    const auto card =
+        work.snapshot("review")["related"].toArray().first().toObject();
+    QCOMPARE(card["evidence_id"].toString(), id);
+    QVERIFY(!QJsonDocument(card).toJson().contains(bytes.toHex()));
+    QJsonObject record;
+    QVERIFY2(EvidenceStore::read(*project, id, record, error),
+             qPrintable(error));
+    QVERIFY(
+        record["text"].toString().contains(QString::fromLatin1(bytes.toHex())));
+    const QJsonArray findings{QJsonObject{{"claim", "Read the source bytes."},
+                                          {"evidence_ids", QJsonArray{id}}}};
+    server.respond(2,
+                   response({submission("done", "Shared a read.", findings)}));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+  }
+
+  void peerWorkMatchesFileVersionsAndBoundsObservation() {
+    ProjectWork work;
+    QVERIFY(work.configure("", "collaborate", "reader"));
+    work.begin("", "reader", nullptr);
+    QVERIFY(work.configure("idle", "collaborate", "reader"));
+    QVERIFY(!work.needsReview("reader")); // Joining alone is not a new task.
+    work.observeFile("reader", "folder/note.txt", "current");
+    for (qsizetype index = 0; index <= kWorkCardLimit; ++index) {
+      const auto id = QString::number(index);
+      QVERIFY(work.configure(id, "collaborate", "shared"));
+      work.begin(id, "run-" + id, nullptr);
+      work.observeFile("run-" + id, "folder/note.txt", "old");
+    }
+    QVERIFY(work.snapshot("reader")["related"].toArray().isEmpty());
+    work.observeFile("run-0", "different.txt", "current");
+    QVERIFY(!work.needsReview("reader"));
+    work.observeFile("run-0", "folder/note.txt", "current");
+    QVERIFY(work.needsReview("reader"));
+    const auto view = work.snapshot("reader");
+    QCOMPARE(view["related"].toArray().size(), 1);
+    QVERIFY(!QJsonDocument(view).toJson().contains("note.txt"));
+    work.requestPage("reader", {});
+    const auto page = work.snapshot("reader");
+    QCOMPARE(page["peers"].toArray().size(), kWorkCardLimit);
+    work.requestPage("reader", page["next"].toString());
+    QCOMPARE(work.snapshot("reader")["peers"].toArray().size(), 1);
+    work.requestPage("reader", "not a cursor");
+    QVERIFY(work.snapshot("reader").contains("error"));
+    QVERIFY(!work.prepareAction("run-0", "run_command"));
+    work.snapshot("run-0");
+    QVERIFY(work.prepareAction("run-0", "run_command"));
+    work.requestPage("reader", page["next"].toString());
+    QVERIFY(work.snapshot("reader").contains("peers"));
+    QVERIFY(!work.prepareAction("reader", "write_report"));
+    const auto fresh =
+        work.snapshot("reader")["related"].toArray().first().toObject();
+    QCOMPARE(fresh["activity"].toString(), "run_command");
+    QVERIFY(work.prepareAction("reader", "read_project_file"));
+    work.settleAction("run-0", "run_command");
+    QVERIFY(work.needsReview("reader"));
+  }
+
+  void onlyAnExactActiveBatchIsExclusive() {
+    ProjectWork work;
+    const QJsonObject job{{"revision", "rev"},
+                          {"toolchain", "base"},
+                          {"inputs", QJsonArray{"v1"}},
+                          {"model", "fixture"},
+                          {"attempts", 2},
+                          {"timeoutMs", 1000},
+                          {"tokenBudget", 10000},
+                          {"repairReserve", 200},
+                          {"pause", false}};
+    QVERIFY(work.configure("", "collaborate", {}));
+    QVERIFY(work.reserveBatch("", "first", job).isEmpty());
+    for (int i = 1; i < 8; ++i) {
+      const auto id = QString::number(i);
+      QVERIFY(work.configure(id, "collaborate", {}));
+      const auto existing = work.reserveBatch(id, "loser", job);
+      QCOMPARE(existing["id"].toString(), "first");
+      work.finishBatch(id, "loser", "blocked");
+    }
+    for (const auto &key : job.keys()) {
+      auto different = job;
+      different[key] = "changed";
+      QVERIFY(work.reserveBatch("1", key, different).isEmpty());
+      work.finishBatch("1", key, "cancelled");
+    }
+    work.finishBatch("", "first", "cancelled");
+    QVERIFY(work.reserveBatch("", "retry", job).isEmpty());
+    work.finishBatch("", "first",
+                     "passed"); // Late result cannot release a retry.
+    QCOMPARE(work.reserveBatch("1", "other", job)["id"].toString(), "retry");
+    work.finishBatch("", "retry", "passed");
+    QVERIFY(work.reserveBatch("1", "requested-rerun", job).isEmpty());
+  }
+
   void lookupGraphOwnsOnlyOrderedReadEvidence() {
     const auto make = [] {
       auto read = ReadCheck::parseRelation(
@@ -9493,7 +9718,8 @@ private slots:
       QVERIFY(loop.tools().add(
           "write_report", "Write", {},
           [&](auto call) {
-            QVERIFY(loop.prepareReport(id, data, error));
+            QVERIFY(loop.prepareReport(ProjectStore::reportReceipt(id, data),
+                                       error));
             // Capture precisely the durable state before the action returns.
             QVERIFY(ProjectStore::readJson(path, atWrite, error));
             QVERIFY(!QJsonDocument(atWrite).toJson().contains(name.toUtf8()));

@@ -521,9 +521,11 @@ ApplicationWindow {
                 panelOnLeft: projectSidebar.x < splitter.x
                 automaticWidth: window.compactColumns ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
                 minimum: Theme.sidebarMinimumWidth
+                // The title tools span the chat and dock. Keep the whole strip
+                // out of the projects column, including at large text sizes.
                 maximum: Math.min(Theme.sidebarMaximumWidth,
-                    shell.width - splitter.width - Theme.conversationMinimumWidth
-                    - (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0))
+                    shell.width - splitter.width - Math.max(titleActions.implicitWidth,
+                        Theme.conversationMinimumWidth + (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0)))
             }
         }
         Rectangle {
@@ -665,6 +667,27 @@ ApplicationWindow {
                                                        : qsTranslate("ChatFindBar", "Find in chat")
                             focusPolicy: Qt.TabFocus
                             onClicked: mainChat.findInChat()
+                        }
+                        TitleAction {
+                            id: coordinationButton
+                            objectName: "coordinationButton"
+                            readonly property var work: window.backend.activeProject.coordination
+                            readonly property bool hasUpdate: !!work?.peers.some(peer =>
+                                !!peer.signal || (peer.related && (peer.phase === "running"
+                                                    || peer.batch?.status === "running")))
+                            visible: titleActions.inProject && !!work
+                            glyph: "chats"
+                            hint: qsTranslate("CoordinationDialog", "Chat coordination")
+                            Accessible.name: hint
+                            checked: !!work && work.mode !== "off"
+                            focusPolicy: Qt.TabFocus
+                            onClicked: coordinationDialog.showForChat()
+                            Rectangle {
+                                visible: coordinationButton.hasUpdate
+                                anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 5
+                                width: 6; height: 6; radius: 3; color: Theme.accent
+                            }
                         }
                         TitleAction {
                             objectName: "goalButton"
@@ -1663,6 +1686,11 @@ ApplicationWindow {
     }
     ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
+    CoordinationDialog {
+        id: coordinationDialog
+        backend: window.backend
+        parent: Overlay.overlay
+    }
     SessionModelDialog {
         id: sessionModelDialog
         backend: controller

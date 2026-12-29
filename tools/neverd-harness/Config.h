@@ -25,6 +25,9 @@ inline constexpr int kPublicToolNameCharacters = 64;
 inline constexpr int kSubagentNameCharacters = 64;
 inline constexpr int kSubagentBriefCharacters = 512;
 inline constexpr int kSubagentListPage = 40;
+// Explicitly shared labels and live cards, never excerpts from a chat.
+inline constexpr int kWorkTopicCharacters = 96;
+inline constexpr qsizetype kWorkCardLimit = 3;
 // Only the latest delivery per expert goes in the chat's compact inbox.
 // The run audit and named transcript retain the full result.
 inline constexpr int kExpertNoteCharacters = 4096;

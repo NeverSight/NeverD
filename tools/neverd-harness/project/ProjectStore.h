@@ -109,6 +109,7 @@ public:
   static bool writeJson(const QString &path, const QJsonObject &value,
                         QString &error, QByteArray *digest = nullptr);
   static QString reportPath(const QString &runId, const QString &reportId);
+  static QJsonObject reportReceipt(const QString &id, const QByteArray &bytes);
   /// Reconcile an interrupted creation. A missing file is not a receipt.
   static bool verifyReport(const QString &directory, const QString &runId,
                            const QJsonObject &pending, QString &verifiedPath,

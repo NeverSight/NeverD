@@ -170,6 +170,14 @@ HARNESS_ACTION(bool, updateSettings,
                (bool sharing, bool lightTheme, const QString &guiPath),
                (sharing, lightTheme, guiPath))
 HARNESS_ACTION(bool, updateToolAccess, (const QString &mode), (mode))
+HARNESS_ACTION(bool, previewPeerReport,
+               (const QString &projectId, const QString &sessionId,
+                const QString &peer, const QString &report),
+               (projectId, sessionId, peer, report))
+HARNESS_ACTION(bool, updateCoordination,
+               (const QString &projectId, const QString &sessionId,
+                const QString &mode, const QString &topic),
+               (projectId, sessionId, mode, topic))
 HARNESS_ACTION(bool, updateAdditionalInstructions, (const QString &text),
                (text))
 HARNESS_ACTION(bool, updateSessionModel, (const QVariantMap &changes),
