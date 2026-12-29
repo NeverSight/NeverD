@@ -2896,6 +2896,14 @@ Analyserevision %3 · %4</translation>
         <translation>Modell- und Analyseeinstellungen</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>Ersatzprotokoll</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>Automatisch (je Modell)</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>API-Protokoll</translation>
     </message>

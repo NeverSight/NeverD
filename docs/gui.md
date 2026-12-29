@@ -1069,10 +1069,15 @@ and quoted strings do not define folding ranges; incomplete source stays expande
 Normal F5 in HighC and LLVM C hides unnecessary record wrappers and padding.
 For example, `stack_storage.var_m30 = 2;` reads as `var_m30 = 2;`. A read
 or write inside a known member can use its address plus a byte offset.
-When a pointer can expose adjacent bytes, the view shows a buffer of the
-full size or keeps the fields together in a C `struct` with `frame.member`
-accesses. Necessary padding can share the preceding field's line. Ambiguous
-layouts stay intact.
+When a pointer can expose adjacent bytes, F5 keeps them together. You may
+see a full-size buffer or an aligned array with local pointers into it.
+For example, `uint16_t *const p = &a[4];` makes `p[1]` and `a[5]` the same
+value, not two copies. F5 can show adjacent values as `p[0]` and `p[1]`.
+It shows a preceding scalar separately only when the caller and callee
+cannot reach it through the array. The length covers the entire remaining
+storage, not just what one call writes. If the layout or any use is
+uncertain, F5 keeps a C `struct` with `frame.member` accesses. Required
+padding can share the preceding field's line.
 
 Turn on **Stack layout** beside the selector to inspect the original storage,
 padding and qualified accesses. The choice applies to all full C pseudocode

@@ -2896,6 +2896,14 @@ Analysis revision %3 · %4</source>
         <translation>Настройки модели и анализа</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>Резервный протокол</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>Автоматически (по модели)</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>Протокол API</translation>
     </message>

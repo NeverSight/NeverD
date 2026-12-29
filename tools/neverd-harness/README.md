@@ -3258,6 +3258,28 @@ Supported protocols are **OpenAI Responses**, **Anthropic Messages** and
 **OpenAI-compatible Chat Completions**. API roots ending in `/v1` and complete
 endpoint paths are accepted; other roots get `/v1/<protocol path>` appended.
 For providers with a different root convention, enter the complete endpoint.
+
+For a custom API that serves several model families, select **API protocol →
+Automatic (by model)**, choose the **Fallback protocol** and save. Existing
+settings keep their explicit protocol until you opt in. A fixed selection
+always uses that protocol. Subscription connections keep their own routing.
+
+Main chats, side chats and Ask Agent resolve the protocol when a turn starts.
+The standalone model button's tooltip shows the resolved protocol. A
+gateway's supported protocols constrain the choice. A confirmed route or
+catalog recommendation takes precedence over the model ID. Without a hint,
+GPT-5 and GPT-6 use Responses, Claude uses Messages, and DeepSeek uses Chat
+Completions. Gemini and unrecognized IDs use the fallback. A full endpoint
+keeps its server and path prefix when the protocol suffix changes.
+
+An explicit unsupported endpoint response can trigger one protocol retry
+on a connection test or an initial request with portable text and image
+history. Native tool calls and provider-specific history never move between
+protocols on a retry. A missing model, permission error or interrupted
+generation does not trigger protocol switching. Confirmed choices are kept
+in `model-protocols.ini` in the Harness data directory under a hash of the
+service, credential reference, model ID and catalog recommendation.
+
 Chat's output field defaults to **Automatic**. A model catalog advertising
 only one of the two names in `supported_parameters` takes precedence over
 defaults. Otherwise the DeepSeek routes above and the native Together, Z.ai,
@@ -3267,7 +3289,10 @@ NeverD sends only one, with the same output budget.
 
 If a Chat endpoint explicitly rejects the name before generation (HTTP 400
 or 422), the connection test and ordinary chat or analysis runs can try the
-other name once. The retry is subject to the run's limits and is accounted
+other name once. For a generic `invalid_request` or `invalid_request_error`
+code, the diagnostic must explicitly reject the field that was sent. A
+conflicting parameter name prevents the retry.
+The retry is subject to the run's limits and is accounted
 for separately. A successful correction is reused by the same runtime for
 that endpoint, credential, model and field preference. Testing an unsaved
 key is isolated. The correction does not edit saved settings.
@@ -3455,6 +3480,10 @@ sequence numbers for unnumbered streams, or deduplicate repeated words.
 Native DeepSeek Responses requests omit the unsupported `include` field;
 other Responses gateways retain their existing request format.
 
+Chat Completions can start with a `prompt_filter_results` preamble before
+the provider assigns a response ID. An empty ID is accepted on that preamble
+only with an empty choices array and no usage or error. This event does
+not count as response progress.
 When supplied, a response ID must be stable across events, including usage
 trailers. Chat Completions accepts one choice in a JSON reply or a stream
 content frame. Its index may be omitted; if present it must be a stable
@@ -5823,7 +5852,7 @@ done
 
 `ChatIntegrity` covers 162 cold preflight, structured continuation and stream
 framing cases. `ChatEvidence` adds 36 inline corrections (including edits,
-reopening and repeated compaction), 34 stream identity cases and 40 combined
+reopening and repeated compaction), 42 stream identity cases and 40 combined
 preflight failures followed by a separate 128-token text cutoff, plus 12
 running-total history checks. The 80 route boundary cases cross ten
 route/alias combinations with and without tools and four outcomes:

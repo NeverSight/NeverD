@@ -283,6 +283,8 @@ ColumnLayout {
                         groupedTool: true
                         hint: qsTranslate("Conversation", "Model settings… · %1").arg(
                                   view.backend.sideSessionModel?.model || qsTranslate("Conversation", "Not configured"))
+                              + (view.backend.sideSessionModel?.activeProtocol
+                                 ? " · " + view.backend.sideSessionModel.activeProtocol : "")
                         onClicked: view.chatModelRequested()
                     }
                     ReasoningChoice {

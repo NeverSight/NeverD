@@ -2896,6 +2896,14 @@ Analysis revision %3 · %4</source>
         <translation>模型與分析設定</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>預設通訊協定</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>自動（依模型）</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>API 通訊協定</translation>
     </message>

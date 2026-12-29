@@ -76,16 +76,19 @@ QString alternateChatField(const QString &sent, const QJsonObject &response) {
   const auto code = error["code"];
   const bool unsupported =
       code == "unsupported_parameter" || code == "unknown_parameter";
+  const bool generic = code.isUndefined() || code.isNull() ||
+                       code == "invalid_request" ||
+                       code == "invalid_request_error";
   if ((!param.isUndefined() && !param.isNull() && param != sent) ||
-      (!code.isUndefined() && !code.isNull() && !unsupported))
+      (!generic && !unsupported))
     return {};
   const auto other = sent == "max_tokens"
                          ? QStringLiteral("max_completion_tokens")
                          : QStringLiteral("max_tokens");
   if (unsupported && param == sent)
     return other;
-  // Some compatible gateways forward only the diagnostic. Don't infer
-  // a field rejection from a mention in a range or context limit error.
+  // A generic request error needs the exact field rejection. A mention
+  // in a range or context limit error cannot authorize a second POST.
   const auto message = error["message"].toString().simplified();
   if (message == QStringLiteral("Unsupported parameter: '%1' is not supported "
                                 "with this model. Use '%2' instead.")
@@ -94,6 +97,20 @@ QString alternateChatField(const QString &sent, const QJsonObject &response) {
                      .arg(sent))
     return other;
   return {};
+}
+
+// Never try a second API after a model, credential, capacity or generation
+// failure. An unqualified 404 can mean that the model itself is missing.
+bool unsupportedProtocol(int status, const QJsonObject &response) {
+  if ((status != 400 && status != 404 && status != 405 && status != 422) ||
+      response.contains("usage") || response.contains("output") ||
+      response.contains("choices") || response.contains("content"))
+    return false;
+  const auto error = response.value("error").toObject();
+  const auto code = error.value("code");
+  return code == "unsupported_endpoint" || code == "endpoint_not_found" ||
+         code == "unsupported_protocol" || code == "route_not_found" ||
+         (status == 405 && error.isEmpty());
 }
 
 // Retry-After is a lower bound. Ignore malformed advice, but do not
@@ -378,10 +395,14 @@ void ModelClient::post(const ModelProfile &profile, const QString &key,
       turn.ContextExceeded =
           (status == 400 || status == 413 || status == 422) &&
           ProviderCodec::contextExceeded(error);
-      if ((status == 400 || status == 422) && !turn.ContextExceeded &&
+      if (!turn.ContextExceeded &&
           Reply->error() != QNetworkReply::OperationCanceledError &&
-          !Reply->hasRawHeader("Retry-After"))
-        turn.AlternateChatField = alternateChatField(field, response);
+          !Reply->hasRawHeader("Retry-After")) {
+        if (status == 400 || status == 422)
+          turn.AlternateChatField = alternateChatField(field, response);
+        turn.UnsupportedProtocol =
+            profile.ProtocolDefault && unsupportedProtocol(status, response);
+      }
       turn.Error = QString("HTTP %1: %2")
                        .arg(status)
                        .arg(error["message"].toString(Reply->errorString()));
@@ -448,6 +469,8 @@ void ModelClient::post(const ModelProfile &profile, const QString &key,
     if (!field.isEmpty() && field == profile.ChatTokenTrial &&
         turn.Error.isEmpty())
       profile.confirmChatTokenField();
+    if (turn.Error.isEmpty() && !turn.Cancelled && !turn.MalformedResponse)
+      profile.confirmProtocol();
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
     Key.clear();

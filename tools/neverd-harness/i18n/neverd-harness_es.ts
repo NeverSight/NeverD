@@ -2896,6 +2896,14 @@ Revisión del análisis %3 · %4</translation>
         <translation>Ajustes del modelo y del análisis</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>Protocolo alternativo</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>Automático (por modelo)</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>Protocolo de API</translation>
     </message>

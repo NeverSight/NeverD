@@ -24,6 +24,7 @@
 #include "neverd/loader/ExceptionWindowsEH.h"
 #include "neverd/loader/LanguageEHGo.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -1532,6 +1533,227 @@ TEST(FrameStorage, SlotsAreNamedByTheirPlace) {
   EXPECT_EQ(frameSlotName(-0x28), "var_m28");
   EXPECT_EQ(frameSlotName(0x28), "var_28");
   EXPECT_EQ(frameSlotName(0), "var_0");
+}
+
+/// A scalar, padding and a borrowed array in one settled region. Different
+/// widths, displacements and identifiers from either writer's fixtures.
+struct BorrowedSuffix {
+  Frame Caller;
+  Body Callee;
+  MedVar Buffer, Parameter;
+
+  explicit BorrowedSuffix(bool StackArgument = false) {
+    Caller.moveStack(-160);
+    Caller.Func.ObjectRegions = FrameObjects{{{-112, -16}}};
+    Caller.store(Caller.place(-112), MedVar::makeConst(9, 4));
+    Buffer = Caller.place(-80);
+    if (StackArgument) {
+      Caller.store(Caller.place(-120), Buffer);
+      Caller.Func.Blocks.front().Ops.back().PrologueSave = true;
+    }
+    std::vector<MedVar> Args(StackArgument ? 5 : 0, number(0));
+    Args.push_back(Buffer);
+    Caller.pass(Args, 0, "fill");
+    auto &Call = Caller.Func.Blocks[0].Ops.back();
+    for (size_t I = 0; I < std::min<size_t>(Args.size(), 4); ++I)
+      Call.addInput(Args[I]);
+    Callee.Func.Entry = Call.Inputs[0].ConstVal;
+    Callee.Func.Blocks.front().StartAddr = Callee.Func.Entry;
+    Parameter = First;
+    Parameter.Kind = MedVar::Param;
+    if (StackArgument) {
+      Parameter.RegOff = kNoParamReg;
+      Parameter.Id = 5;
+      Callee.Func.Params.resize(5);
+    }
+    Callee.Func.Params.push_back(Parameter);
+    Caller.load(Caller.place(-80), 4);
+    Caller.load(Caller.place(-76), 4);
+    Caller.load(Caller.place(-112), 4);
+  }
+
+  std::optional<SourceFrameSuffix> proof() const {
+    return sourceFrameSuffix(Caller.Func, image(), [&](va_t Target) {
+      return Target == Callee.Func.Entry ? &Callee.Func : nullptr;
+    });
+  }
+};
+
+TEST(SourceFrameSuffix, OnlyCompleteDirectBorrowsLetTheObjectMove) {
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, number(0));
+  F.Callee.store(F.Callee.plus(F.Parameter, number(56)), number(1));
+  const auto Proof = F.proof();
+  ASSERT_TRUE(Proof);
+  EXPECT_EQ(Proof->Bytes, 96);
+  EXPECT_EQ(Proof->ScalarBytes, 4);
+  EXPECT_EQ(Proof->Offset, 32);
+
+  auto &Call = F.Caller.Func.CallInfos.front();
+  Call.IsIndirect = true;
+  EXPECT_FALSE(F.proof());
+  Call.IsIndirect = false;
+  ++F.Callee.Func.Entry;
+  EXPECT_FALSE(F.proof());
+  --F.Callee.Func.Entry;
+  F.Caller.Func.ObjectRegions->ReturnsAgain = true;
+  EXPECT_FALSE(F.proof());
+  F.Caller.Func.ObjectRegions->ReturnsAgain = false;
+  F.Caller.Func.ObjectRegions->ByNumber = true;
+  EXPECT_FALSE(F.proof());
+  F.Caller.Func.ObjectRegions->ByNumber = false;
+  ASSERT_TRUE(F.proof());
+  F.Caller.load(F.Caller.place(-92), 4);
+  EXPECT_FALSE(F.proof());
+}
+
+TEST(SourceFrameSuffix, RejectsBackwardOverrunOrObservableAddresses) {
+  for (const auto Displacement : {-32, -1, 57, 64}) {
+    BorrowedSuffix F;
+    F.Callee.store(F.Parameter, number(0));
+    F.Callee.store(F.Callee.plus(F.Parameter, number(Displacement)), number(1));
+    EXPECT_FALSE(F.proof());
+  }
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, number(0));
+  auto Bad = F;
+  Bad.Callee.store(number(Variables), Bad.Parameter);
+  EXPECT_FALSE(Bad.proof());
+  Bad = F;
+  Bad.Callee.add(NdOp::RETURN, none(), {Bad.Parameter});
+  EXPECT_FALSE(Bad.proof());
+  Bad = F;
+  Bad.Callee.add(NdOp::INT_EQUAL, Bad.Callee.value(1),
+                 {Bad.Parameter, number(Variables)});
+  EXPECT_FALSE(Bad.proof());
+  Bad = F;
+  Bad.Caller.store(number(Variables), Bad.Buffer);
+  EXPECT_FALSE(Bad.proof());
+  Bad = F;
+  Bad.Caller.load(Bad.Caller.plus(Bad.Buffer, First), 1);
+  EXPECT_FALSE(Bad.proof());
+  Bad = F;
+  Bad.Caller.load(Bad.Caller.place(-112), 8);
+  EXPECT_FALSE(Bad.proof());
+}
+
+TEST(SourceFrameSuffix, RequiresTheBoundSlotAndNoReload) {
+  BorrowedSuffix F(true);
+  F.Callee.store(F.Parameter, number(0));
+  ASSERT_TRUE(F.proof());
+  // The same outgoing word is at -120 in the caller and +48 in the
+  // callee. A direct stack operand can read it without a LOAD from SP.
+  auto Other = F;
+  auto Word = Other.Caller.value();
+  Word.Kind = MedVar::Stack;
+  Word.StackOff = -120;
+  Other.Caller.store(number(Variables), Word);
+  EXPECT_FALSE(Other.proof());
+  Other = F;
+  Word.StackOff = 48;
+  Other.Callee.store(number(Variables), Word);
+  EXPECT_FALSE(Other.proof());
+
+  auto &Caller = F.Caller.Func;
+  auto &Call = Caller.CallInfos.front();
+  auto &Store = Caller.Blocks.front().Ops[Call.OpIdx - 1];
+  Store.PrologueSave = false;
+  EXPECT_FALSE(F.proof());
+  Store.PrologueSave = true;
+  Store.Inputs[1].Size = 4;
+  EXPECT_FALSE(F.proof());
+  Store.Inputs[1] = F.Buffer;
+  ASSERT_TRUE(F.proof());
+  const auto Site = Call.OpIdx;
+  --Call.OpIdx;
+  EXPECT_FALSE(F.proof());
+  Call.OpIdx = Site;
+  F.Caller.Func.CallInfos.front().StackArgumentsCounted = false;
+  EXPECT_FALSE(F.proof());
+  F.Caller.Func.CallInfos.front().StackArgumentsCounted = true;
+  F.Callee.load(F.Callee.plus(StackPointer, number(48)));
+  EXPECT_FALSE(F.proof());
+}
+
+TEST(SourceFrameSuffix, FollowsTheActualIncomingRegister) {
+  BorrowedSuffix F;
+  F.Callee.add(NdOp::COPY, First, {First});
+  F.Callee.store(F.Callee.plus(First, number(8)), number(7));
+  ASSERT_TRUE(F.proof());
+  F.Callee.store(number(Variables), First);
+  EXPECT_FALSE(F.proof());
+}
+
+TEST(SourceFrameSuffix, EveryIncomingIndexMustFitIncludingTheStoreWidth) {
+  BorrowedSuffix F;
+  auto &B = F.Callee;
+  const int Loop = B.block({0});
+  auto &Header = B.Func.Blocks[Loop];
+  Header.Preds.push_back(Loop);
+  Header.Succs.push_back(Loop);
+  const auto Next = B.value(4);
+  B.join({{0, MedVar::makeConst(0, 4)}, {Loop, Next}});
+  auto &I = Header.Phis.back().Output;
+  I.Size = 4;
+  const auto Wide = B.add(NdOp::INT_ZEXT, B.value(), {I});
+  const auto Offset = B.add(NdOp::INT_MULT, B.value(), {Wide, number(8)});
+  B.store(B.plus(F.Parameter, Offset), number(1));
+  B.add(NdOp::INT_ADD, Next, {I, MedVar::makeConst(1, 4)});
+  const auto Copy = B.add(NdOp::INT_ZEXT, B.value(), {Next});
+  const auto Low = B.add(NdOp::SUBBYTES, B.value(4), {Copy, number(0)});
+  const auto Compare =
+      B.add(NdOp::INT_LESS, B.value(1), {Low, MedVar::makeConst(8, 4)});
+  B.add(NdOp::COND_BR, none(), {number(Header.StartAddr), Compare});
+  const int Exit = B.block({Loop});
+  B.add(NdOp::RETURN, none(), {});
+  ASSERT_TRUE(F.proof());
+  auto &Ops = B.Func.Blocks[Loop].Ops;
+  auto &Guard = Ops[Ops.size() - 2];
+  Guard.Inputs[1].ConstVal = 9;
+  EXPECT_FALSE(F.proof());
+  Guard.Inputs[1].ConstVal = 8;
+  Guard.Inputs[0] = B.Func.Blocks[Loop].Phis.front().Output;
+  EXPECT_FALSE(F.proof());
+  Guard.Inputs[0] = Low;
+  Ops.back().Inputs[0] = number(B.Func.Blocks[Exit].StartAddr);
+  EXPECT_FALSE(F.proof());
+}
+
+TEST(SourceFrameSuffix, AForwardScanMustCancelTheSameBaseOnEachAccess) {
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, number(1));
+  auto &B = F.Caller;
+  B.Func.ObjectRegions->Indexed = true;
+  const auto I = B.load(B.place(-112), 4);
+  const auto Offset = B.add(NdOp::INT_ZEXT, B.value(), {I});
+  const auto Start = B.plus(Offset, First);
+  const auto Difference = B.add(NdOp::INT_SUB, B.value(), {F.Buffer, First});
+  const auto Next = B.value();
+  const int Loop = B.block({0});
+  auto &Header = B.Func.Blocks[Loop];
+  Header.Preds.push_back(Loop);
+  Header.Succs.push_back(Loop);
+  const auto Cursor = B.join({{0, Start}, {Loop, Next}});
+  B.load(B.plus(Difference, Cursor), 1);
+  B.add(NdOp::INT_ADD, Next, {Cursor, number(2)});
+  B.add(NdOp::COND_BR, none(), {number(Header.StartAddr), B.value(1)});
+  B.block({Loop});
+  B.add(NdOp::RETURN, none(), {});
+  ASSERT_TRUE(F.proof());
+  auto &Step = B.Func.Blocks[Loop].Ops[2];
+  Step.Inputs[1] = number(-2);
+  EXPECT_FALSE(F.proof());
+  Step.Inputs[1] = number(2);
+  auto &Setup = B.Func.Blocks.front().Ops;
+  Setup.back().Inputs[1] = Second;
+  EXPECT_FALSE(F.proof());
+  Setup.back().Inputs[1] = First;
+  // MedVar identity alone ignores the width of this use.
+  Setup.back().Inputs[1].Size = 4;
+  EXPECT_FALSE(F.proof());
+  Setup.back().Inputs[1] = First;
+  Setup[Setup.size() - 3].Opcode = NdOp::INT_SEXT;
+  EXPECT_FALSE(F.proof());
 }
 
 } // namespace

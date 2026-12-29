@@ -485,7 +485,8 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
                                      const QString &key) {
   auto chat = profile;
   chat.OutputTokens = profile.chatOutputLimit();
-  if (!canPrepare() || chat.toJson() != Profile.toJson() || Preview ||
+  if (!canPrepare() || chat.Protocol != Profile.Protocol ||
+      chat.toJson() != Profile.toJson() || Preview ||
       !Prepared.Summary.isEmpty() || chatCooldownMs(chat) > 0)
     return false;
   // The receipt is independent of the optional, in-memory candidate.
@@ -653,6 +654,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   TurnBackground = {};
   const bool sameChat = plainChat && options.SessionId == SessionId &&
                         project.Id == ProjectValue.Id &&
+                        effective.Protocol == Profile.Protocol &&
                         effective.toJson() == Profile.toJson();
   const bool adaptive =
       plainChat && !options.CompactOnly && effective.deepSeekFamily() &&

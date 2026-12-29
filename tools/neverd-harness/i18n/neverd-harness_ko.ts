@@ -2896,6 +2896,14 @@ Analysis revision %3 · %4</source>
         <translation>모델 및 분석 설정</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>기본 프로토콜</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>자동(모델별)</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>API 프로토콜</translation>
     </message>

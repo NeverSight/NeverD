@@ -3217,6 +3217,7 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
       session(s)->path.ends_with("code-numbers-paged.bin") ||
       session(s)->path.ends_with("code-labels.bin") ||
       session(s)->path.ends_with("code-frame.bin") ||
+      session(s)->path.ends_with("code-suffix.bin") ||
       session(s)->path.ends_with("code-folding.bin") ||
       session(s)->path.ends_with("code-folding-cpp.bin") ||
       session(s)->path.ends_with("code-brackets.bin") ||
@@ -3271,7 +3272,8 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
              "}\n";
     }
     // HighC names the record after the function. LLVM C leaves it anonymous.
-    const bool frame = session(s)->path.ends_with("code-frame.bin");
+    const bool suffix = session(s)->path.ends_with("code-suffix.bin");
+    const bool frame = suffix || session(s)->path.ends_with("code-frame.bin");
     if (frame) {
       char record[32];
       std::snprintf(record, sizeof record, "frame_%llX",
@@ -3291,6 +3293,22 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
               "  } " +
               storage + ";\n  " + storage + ".var_m32 = (uint16_t)v0;\n  " +
               storage + ".var_m30 = 2;\n  return " + storage + ".var_m32;\n}\n";
+      if (suffix)
+        full = std::string("#include <stdint.h>\n"
+                           "uint32_t f(void (*fill)(uintptr_t), uint32_t n) {\n"
+                           "  _Alignas(8) struct ") +
+               (llvm ? "" : std::string(record) + " ") +
+               "{\n"
+               "    uint32_t var_m50;\n"
+               "    uint8_t gap4[4];\n"
+               "    int32_t var_m48;\n"
+               "    int32_t var_m44;\n"
+               "  } " +
+               storage + ";\n  " + storage +
+               ".var_m50 = n;\n  fill((uintptr_t)&" + storage +
+               ".var_m48);\n  return (uint32_t)" + storage +
+               ".var_m48 + (uint32_t)" + storage + ".var_m44 + " + storage +
+               ".var_m50;\n}\n";
     }
     if (codeFolding)
       full = "#include <stdint.h>\n"
@@ -3425,7 +3443,7 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
     // The lines a library operation takes, where a text has one.
     const bool taken = paged || calls;
     const std::size_t low = calls ? 280 : 549, top = low + 3;
-    return copy(Json{
+    Json page{
         {"schema_version", 1},
         {"address", hexAddress(address)},
         {"representation", representation},
@@ -3449,8 +3467,11 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                        {"spans", Json::array({{{"begin_byte", starts[low]},
                                                {"end_byte", starts[top]}}})}}})
                : Json::array()},
-        {"source_names", Json::array()}}
-                    .dump());
+        {"source_names", Json::array()}};
+    if (suffix)
+      page["frame_suffix"] = {
+          {"bytes", 16}, {"scalar_bytes", 4}, {"offset", 8}};
+    return copy(page.dump());
   }
   if (session(s)->path.ends_with("virtual-target-names.bin") ||
       std::string(representation) == "source" ||

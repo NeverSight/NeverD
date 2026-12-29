@@ -2,7 +2,12 @@
 
 To inspect the generated storage without changing the analysis, turn on
 **Stack layout** in the full C pseudocode window. That [display choice](gui.md#views)
-is separate from the project corrections below.
+is separate from the project corrections below. In the compact view a local
+pointer can refer into a shared array. Its element type and the array's
+length describe a way to access the storage, not a new project type.
+Subscripts may replace adjacent member names. A separate scalar before
+the array requires proof that neither caller nor callee can use the array
+to reach it. Turn on the layout to see the original member names.
 
 In a native x64 or AArch64 function, **Edit → Stack variables** (`Ctrl+K`)
 lists observed stack accesses by their signed offset from SP at function entry.
