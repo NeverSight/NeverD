@@ -5249,7 +5249,10 @@ TEST_F(ProcessPublic, AndroidJavaBinderDispatchMatchesSDKAndCLI) {
 #endif
 }
 
-TEST_F(ProcessPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
+class AndroidParcelPublic : public ProcessPublic,
+                            public testing::WithParamInterface<unsigned> {};
+
+TEST_P(AndroidParcelPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
 #ifndef NEVERD_ANDROID_FIXTURE_DIR
   GTEST_SKIP() << "Android shared library fixtures unavailable";
 #else
@@ -5258,16 +5261,16 @@ TEST_F(ProcessPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
   const std::filesystem::path Root(Directory.str().str());
   auto Cleanup = llvm::scope_exit([&] { std::filesystem::remove_all(Root); });
   const auto Output = (Root / OutputFile).string();
+  const unsigned Form = GetParam();
   for (const char *Variant : {"O0-none", "O2-relr"}) {
     Path = (std::filesystem::path(NEVERD_ANDROID_FIXTURE_DIR) /
             (std::string("jni-") + Variant + ".so"))
                .string();
-    for (unsigned Mode = 0; Mode != 18; ++Mode)
-      for (unsigned Form = 0; Form != 3; ++Form) {
-        SCOPED_TRACE(Variant);
-        SCOPED_TRACE(Mode);
-        SCOPED_TRACE(Form);
-        auto Request = llvm::cantFail(llvm::json::parse(R"({
+    for (unsigned Mode = 0; Mode != 18; ++Mode) {
+      SCOPED_TRACE(Variant);
+      SCOPED_TRACE(Mode);
+      SCOPED_TRACE(Form);
+      auto Request = llvm::cantFail(llvm::json::parse(R"({
           "backend":"unicorn","instruction_limit":200000,"instruction_quantum":83,
           "linux_time":{"advance_on_idle":true,"clocks":[{"id":7,"seconds":50,"nanoseconds":0}]},
           "linux_files":{"files":[],"devices":[{"path":"/dev/binder","access_mode":2,"open_errno":0,"ioctls":[],"binder":true}]},
@@ -5278,30 +5281,33 @@ TEST_F(ProcessPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
               "binder_proxies":[{"key":7,"warn_on_blocking":false,
                 "native_binding":{"fd":3,"handle":0,"alive":true}}]}}}
         })"));
-        auto &Android = *Request.getAsObject()->getObject("android");
-        Android["arguments"] = llvm::json::Array{Form, Mode};
-        const auto Options = jsonText(std::move(*Request.getAsObject()));
-        auto Text = takeString(neverd_emulate_process_json(
-            Session, Path.c_str(), AndroidNativeAArch64, Options.c_str()));
-        ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
-        auto Parsed = llvm::cantFail(llvm::json::parse(Text));
-        const bool ReallocFailure = Mode >= 8 && Mode <= 14;
-        const bool Stopped =
-            Mode == 2 || Mode == 3 || Mode == 4 || ReallocFailure || Mode == 15;
-        EXPECT_EQ(Parsed.getAsObject()->getString(field::Stop),
-                  Mode == 2 || ReallocFailure ? "runtime_failure"
-                  : Stopped                   ? "unsupported_service"
-                                              : "returned")
-            << Text;
-        if (!Stopped)
-          EXPECT_EQ(Parsed.getAsObject()->getString(field::ReturnValue), "0");
-        EXPECT_EQ(runCLIRequest(Path, AndroidNativeAArch64, Options, Output),
-                  Stopped ? process_cli::Incomplete : process_cli::Success);
-        ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Parsed));
-      }
+      auto &Android = *Request.getAsObject()->getObject("android");
+      Android["arguments"] = llvm::json::Array{Form, Mode};
+      const auto Options = jsonText(std::move(*Request.getAsObject()));
+      auto Text = takeString(neverd_emulate_process_json(
+          Session, Path.c_str(), AndroidNativeAArch64, Options.c_str()));
+      ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
+      auto Parsed = llvm::cantFail(llvm::json::parse(Text));
+      const bool ReallocFailure = Mode >= 8 && Mode <= 14;
+      const bool Stopped =
+          Mode == 2 || Mode == 3 || Mode == 4 || ReallocFailure || Mode == 15;
+      EXPECT_EQ(Parsed.getAsObject()->getString(field::Stop),
+                Mode == 2 || ReallocFailure ? "runtime_failure"
+                : Stopped                   ? "unsupported_service"
+                                            : "returned")
+          << Text;
+      if (!Stopped)
+        EXPECT_EQ(Parsed.getAsObject()->getString(field::ReturnValue), "0");
+      EXPECT_EQ(runCLIRequest(Path, AndroidNativeAArch64, Options, Output),
+                Stopped ? process_cli::Incomplete : process_cli::Success);
+      ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Parsed));
+    }
   }
 #endif
 }
+
+INSTANTIATE_TEST_SUITE_P(CallForms, AndroidParcelPublic,
+                         testing::Range(0u, 3u));
 
 TEST_F(ProcessPublic, AndroidBinderEntryAndTracingMatchSDKAndCLI) {
 #ifndef NEVERD_ANDROID_FIXTURE_DIR

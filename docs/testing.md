@@ -22470,8 +22470,11 @@ data-capacity growth provide successful strong-write controls.
 buffers/cursors, owner retention and missing allocator services.
 `AndroidAllocation.ReallocChecksOwnershipBeforeReadingStorage` contrasts external,
 interior, freed and unreadable foreign pointers with an unreadable owned allocation.
-`ProcessPublic.AndroidParcelBorrowedGrowthMatchesSDKAndCLI` compares 108 complete
-reports at O0/O2, including all explicit failure outcomes.
+`CallForms/AndroidParcelPublic.AndroidParcelBorrowedGrowthMatchesSDKAndCLI`
+compares 108 complete reports, including all explicit failure outcomes.
+Each of the three JNI forms runs as its own CTest case, keeping one session
+across 18 modes at both O0 and O2. Neither the per-case CTest timeout nor
+the guest deadline changes.
 `AndroidParcelExceptionTest` checks seven literal exception tags, nullable UTF-16
 messages, retained tail bytes, unknown-runtime identity rethrow, checked/null
 cause boundaries, and virtual native message suspension/failure. Incoming
