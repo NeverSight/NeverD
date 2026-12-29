@@ -147,6 +147,8 @@ void initARMRegInfoTables() {
   // variadic prototypes (ARM/AArch64 variadic and non-variadic calling
   // conventions differ).
   ARMRegInfo.UnknownExternIsVarArg = true;
+  // The short Thumb instructions do, outside an IT block.
+  ARMRegInfo.ArithmeticWritesFlags = true;
 
   ARMRegInfo.IntReturnRegs = ARMIntReturnRegs;
 }

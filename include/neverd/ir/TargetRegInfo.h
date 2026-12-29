@@ -214,9 +214,9 @@ struct TargetRegInfo {
   /// by getTargetRegInfo().
   bool HasSegmentAddressSpaces = false;
 
-  /// Ordinary arithmetic writes the condition flags (x86), rather than only
-  /// the flag-setting forms of each instruction, so flag lowering leaves many
-  /// flag writes nothing reads.  Set by getTargetRegInfo().
+  /// Ordinary arithmetic writes the condition flags (x86, Thumb), rather than
+  /// only the flag-setting forms of each instruction, so flag lowering leaves
+  /// many flag writes nothing reads.  Set by getTargetRegInfo().
   bool ArithmeticWritesFlags = false;
 
   /// An auto-declared unknown external callee must use a variadic prototype so
