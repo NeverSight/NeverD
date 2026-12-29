@@ -11,6 +11,7 @@
 #define NEVERD_TOOLS_HARNESS_APP_HARNESSCONTROLLER_H
 
 #include "SideChat.h"
+#include "models/SubscriptionAuth.h"
 #include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
 #include "project/GoalState.h"
@@ -43,8 +44,11 @@ class HarnessController final : public QObject {
   Q_OBJECT
 
 public:
-  explicit HarnessController(QString directory, QObject *parent = nullptr);
+  explicit HarnessController(QString directory, QObject *parent = nullptr,
+                             QNetworkAccessManager *loginNetwork = nullptr);
   bool initialize(QString &error);
+  // The terminal login command must not open projects or load their keys.
+  bool initializeModelOnly(QString &error);
   // Managing the workbench's own sessions doesn't require a model or
   // authorization to access the live analysis.
   bool openWorkbenchChats(const WorkbenchConversation &conversation,
@@ -136,6 +140,13 @@ public:
   bool credentialBusy() const { return CredentialJobs != 0; }
   QString credentialStatus() const;
   void reloadCredential();
+  QVariantMap subscriptionLogin() const;
+  QVariantMap savedSubscriptions() const;
+  QVariantMap savedApiSettings() const;
+  void beginSubscriptionLogin(const QString &provider);
+  void openSubscriptionLogin();
+  void cancelSubscriptionLogin();
+  bool signOutSubscription(const QString &provider);
   bool running() const;
   QVariantList progress() const;
   QVariantList expertTeam() const;
@@ -320,6 +331,7 @@ signals:
   void analysisObjectApprovalsChanged();
   void memoryChanged();
   void credentialChanged();
+  void subscriptionLoginChanged();
   void modelSettingsSaved();
   void gatewayTested(int requestId, const QJsonObject &result);
   void backupEncryptionFinished(int requestId, const QJsonObject &result);
@@ -439,10 +451,14 @@ private:
   void leaveActiveProject();
   bool saveSettings(QString &error);
   bool readModelKey(QString &key, QString &error) const;
-  bool keyMayTravel(const ModelProfile &candidate, const QString &key,
-                    bool clearKey, QString &error) const;
+  bool keyMayTravel(const ModelProfile &source, const ModelProfile &candidate,
+                    const QString &key, QString &error) const;
+  std::optional<ModelProfile> formProfile(const QVariantMap &settings,
+                                          const QString &key, bool clearKey,
+                                          QString &error,
+                                          bool requireModel) const;
   bool commitModelSettings(const ModelProfile &profile, const QString &mcpPath,
-                           const QString &newKey);
+                           const QString &newKey, bool signOut = false);
   std::optional<ModelProfile> connectionProfile(const QVariantMap &settings,
                                                 QString &key, bool clearKey,
                                                 QString &error,
@@ -451,7 +467,7 @@ private:
   void refreshModelContext();
   void startModelContext(int requestId, const ModelProfile &profile,
                          const QString &key);
-  void removeCredential(const QString &id);
+  void removeCredential(const ModelProfile &profile, bool revoke = true);
   bool writeCatalog(QString &error);
   void readMemoryViews();
   void queueMemory(const QString &projectId, const QJsonObject &source);
@@ -546,6 +562,11 @@ private:
   // Only Profile owns the connection. Session settings are local choices,
   // never imported from an analysis project or saved into its transcript.
   ModelProfile Profile;
+  SubscriptionLogin Login;
+  std::optional<ModelProfile> BeforeSubscription;
+  // Only inactive subscriptions. Profile owns the active connection.
+  QHash<QString, ModelProfile> SavedSubscriptions;
+  std::optional<QJsonObject> ModelOnly;
   QHash<SessionKey, QJsonObject> SessionModels;
   QString modelChoicePath(const QString &directory, const SessionKey &session,
                           bool workbench) const;

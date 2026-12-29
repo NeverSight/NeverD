@@ -3199,7 +3199,8 @@ to the standalone Harness's projects, including analyses started from its CLI.
 ## Model configuration and execution
 
 **Workspace settings → General → Configure model** (or `/model`) sets the
-shared provider, model and reasoning defaults. In the main composer, click
+shared provider, model and reasoning defaults. For Grok or OpenCode Go,
+see [Subscription sign-in](#subscription-sign-in). In the main composer, click
 the model name; in a side chat, click the sliders beside the effort menu.
 **Model for this chat** lets you change the model ID and reasoning effort
 independently, without switching providers. Typing a model ID or choosing a
@@ -3244,6 +3245,78 @@ different server (scheme, host or port), saving or testing asks for that
 server's key instead of sending the saved one. A key travels only over HTTPS,
 or over plain HTTP to this computer (`localhost` or a loopback address); a
 self-hosted service elsewhere without a key may still use HTTP.
+
+### Subscription sign-in
+
+1. Open `/model` in the standalone Harness. **Model settings…** in the
+   workbench chat opens the same standalone settings.
+2. Under **API or subscription sign-in**, choose **Grok** (SuperGrok / X Premium)
+   or **OpenCode Go** and click **Sign in**. Confirm the displayed code on
+   the provider's page. If the browser did not open, use **Open browser**
+   or visit the displayed address on another device. Do not share the code.
+   For Go, select a workspace with a Go subscription. If **Use balance** is
+   on, overages may draw on your balance. Check the setting in the
+   [OpenCode console](https://opencode.ai/docs/console/go/).
+3. Review the model (initially `grok-4.7` or `kimi-k3`) and **Save**. **Fetch
+   models** and **Test connection** use the approved account even before
+   saving. Testing sends a short model request and can count toward usage.
+   Cancelling instead of saving leaves the previous connection active.
+
+**Custom API · URL + Key** is still the default. Enter your own URL, model
+and optional key. The protocol menu supports OpenAI Responses, Anthropic
+Messages and OpenAI-compatible Chat Completions. A blank key keeps the
+saved key for that server. To use a different server, enter its own key or
+choose **Remove saved key**.
+
+Harness remembers the custom API and the two subscription sign-ins separately.
+To return to the API or another saved subscription, select it, click **Switch**,
+review the settings and **Save**. This does not sign either subscription out.
+An authorization or quota error never switches you to another connection.
+**Sign in again** renews or replaces a login. **Sign out…** removes the
+active login and restores the preceding API settings, not the other
+subscription. Finish active turns first. Remote revocation is best effort.
+
+For a remote shell, use the same data directory as the GUI. Close the
+standalone workspace before changing its settings. Both commands support
+`login`, `use`, `status` and `logout`:
+
+```sh
+neverd-harness grok login
+neverd-harness opencode-go login
+neverd-harness grok status
+neverd-harness grok use
+neverd-harness api use
+neverd-harness opencode-go logout
+```
+
+`login` prints the page and code and saves on approval. `use` activates a
+saved profile; `api use` restores the configured custom API. `status` checks only local configuration, not account
+eligibility or remaining usage. `logout` also works for an inactive profile
+without changing the active one. In the terminal UI, press **F9 → F6**,
+choose the sign-in or switch action, then **F5** to save.
+
+The runtime requests its own device authorization. It does not import
+another app's session. Tokens live in the system credential store, not in
+chat, projects or `config.json`. It renews them before expiry.
+
+- Grok uses the public xAI device flow, attributing Harness as
+  `neverd-harness`. See [Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-login/src/device_code.rs)
+  and [OpenCode's xAI provider](https://github.com/anomalyco/opencode/blob/cf6bfbec0186e4b57db2475bb3fc27cb890477e1/packages/core/src/plugin/provider/xai.ts).
+  Authorization uses `auth.x.ai`; model requests use `https://api.x.ai/v1`.
+- OpenCode Go uses [Console device authorization](https://github.com/anomalyco/opencode/blob/cf6bfbec0186e4b57db2475bb3fc27cb890477e1/packages/core/src/plugin/provider/opencode.ts)
+  with client ID `neverd-harness`. [Go requests](https://opencode.ai/docs/console/harnesses/)
+  stay under `https://opencode.ai/inference/go/`, with a stable opaque
+  `x-opencode-session` per chat and a Harness user agent. **Fetch models**
+  lists compatible chat models and supplies their
+  [wire protocols](https://opencode.ai/docs/console/api/inference/):
+  Chat Completions, Responses or Messages. For a new ID that is not yet
+  recognized offline, select it from this list rather than typing it.
+
+Each service decides which accounts, clients and models it accepts and how
+it meters requests. Harness never retries subscription requests against a
+saved API key, the other subscription or the pay-as-you-go Zen route.
+
+### Model settings
 
 **Model and analysis settings** opens with **Advanced run settings**
 expanded. Collapse it for the current visit if you only need to switch
@@ -5615,9 +5688,20 @@ manual precedence, advisor consent and answer-model isolation.
 `judge_recovery` checks 31 cooldown, deadline, rejection and restart cases.
 `revision_sets` checks 36 multi-correction histories, including edits,
 withdrawals, ambiguous changes and repeated compaction.
-`NeverDHarness.ChatEffort` runs both comparisons against loopback, including
-a planted wrong answer and missing, stale, reordered, duplicate and parallel
-reads. `ChatPreview` tests 66 worker races and
+Run all four offline effort tests with `-R '^NeverDHarness[.]ChatEffort([.]|$)'`.
+Each has its own loopback fixtures and a 180-second deadline. CI requires
+all four phases exactly once. `ChatEffort.py CLI --self-test` runs them
+in the original order. The two original `--shard` selections still run
+both parts of their group; none of the selectors accepts `--live`.
+
+| Group | Individual `--shard` | CTest name after `NeverDHarness.` | Checks |
+| --- | --- | --- | --- |
+| policy | preflight | ChatEffort.preflight | Calculation preflight, inputs and schedules |
+| policy | trials | ChatEffort | Paired trials, planted errors, missing, stale, reordered, duplicate and parallel reads |
+| evidence | claims | ChatEffort.evidence | Local evidence, review, relations and conclusions |
+| evidence | judge | ChatEffort.judge | Semantic reader, directed evidence, citations and mapping roles |
+
+`ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
@@ -8844,6 +8928,113 @@ without the cue. On the 126 comparable pairs alone, strict passes were
 P90 and shared-ID P90 also rose, and only 91 of 96 file chains per arm
 passed. This compares the full candidate with serial reads on a new
 panel, not the hint alone with the earlier 16/20 → 13/20 panel.
+
+### Step-specific guidance for read-only files
+
+`--lean-read-study` compares **serial reads alone** with the complete
+opt-in evidence, role and guidance strategy. Neither arm is standard
+Auto. The comparison is not an ablation against `--role-read-study`.
+Ordinary Auto, manual levels, GUI defaults and older studies are unchanged.
+
+In the previous panel six pairs lost strict credit: one malformed
+citation, two ordered lists, one filtered sum, an extra search and a
+text-only attempt outside the single-answer contract. Only the first
+pair had different instructions in a scripted replay. A loss on a
+repeated prompt is not by itself evidence that the prompt caused it.
+The overlap group made the same number of requests on both arms. Its
+slowest four-file task cost more generated tokens with the role hint.
+
+The new study adds `readLean: true` on top of `readRoles`. The effort
+receipt reports the guidance actually used, not just policy selection:
+
+- `paths`: when the user hasn't specified the read tool, keep the
+  discovery catalog. Prefer a direct read for known paths unless the
+  user requested a search. Only the opening request gets this reminder.
+- `next`: an explicit command has a complete local interpretation but
+  still needs a receipt. Read one requested file at a time. Replace
+  guidance about unavailable backends, not the user's preferences,
+  trust rules, approval requirements or tool definitions.
+- `answer`: only after the ordered evidence resolves the operation.
+  Recheck ordering and separators for lists or signs and duplicates
+  for filters. For explicit lookups show the physical column layout
+  even on disjoint domains. Warn against reversing or chaining only
+  when the two domains overlap. Keep the five fields in **query**
+  order and end the instructions with the private template on its
+  own line. Never provide the selected row or target value.
+
+This does not rewrite a public answer or repair an invalid reference.
+Missing proof is not a conflict. Only a proved contradiction permits
+one tool-free recheck without hints. The guidance needs no extra request
+and does not change reasoning effort or the output limit. The same
+file evidence, prior conversation and call IDs travel with the request.
+
+```sh
+# Billable. Use a fresh file; the tasks are no longer unseen after use.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --lean-read-study --paired-rounds 4 \
+  --samples lean-read.jsonl
+```
+
+The report counts `guidance` by step. `sharedRoles` still includes every
+preassigned shared-ID attempt; `prompted` counts overlap warnings.
+`auto.allAttempts.vsBaseline.lostByReceipt` counts the first failed
+check for each strict loss, even if usage is incomplete. A receipt
+describes an observable failure, not its underlying cause.
+All earlier checks remain mandatory, including **no paired loss** in
+exact or strict answers and a verified cited repair. This study also
+requires a lower P90 and lower token use on the overlap group itself.
+
+**Offline calibration.** On the preceding 24 file turns, replaying the
+same calls preserved both the serial and earlier column-cue requests.
+The new policy changed instructions on 74 of 88 steps. Relative to serial
+reads, estimated input fell 11.51% overall on those files and 14.19% on
+shared IDs. These were local estimates, not metered usage. On the five
+old shared lookups each build accepted five valid synthetic citations
+and rejected 30 unsupported or corrupt ones. Across 432 further cases
+varying language, column order, ID overlap and CSV encoding, 48 valid
+references passed and 384 invalid or unsupported references failed.
+No live calibration or regrading of old answers was involved.
+
+**Four live rounds on new tasks.** With `morph-dsv41flash-1214`
+(Responses), each arm ran the same 32 new turns per round: 24 file
+turns including four follow-ups, plus eight untreated text controls.
+Each arm went first 16 times per round. All 256 attempts and all
+128 metered pairs count. P90 is nearest-rank end-to-end time. Tokens
+include assessments as well as answer and tool requests.
+
+| Serial reads → step guidance | Exact | Strict | Gains / losses (strict) | P90 (s) | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All turns | 107/128 → 120/128 | 102/128 → 118/128 | 21 / 5 | 11.500 → 11.629 | 362,300 → 341,452 |
+| File turns | 75/96 → 89/96 | 70/96 → 87/96 | 21 / 4 | 8.457 → 9.542 | 317,856 → 293,696 |
+| Explicit lookups | 20/32 → 29/32 | 19/32 → 29/32 | 12 / 2 | 7.671 → 8.356 | 98,292 → 92,817 |
+| Shared IDs | 16/20 → 17/20 | 16/20 → 17/20 | 3 / 2 | 7.247 → 7.739 | 62,032 → 60,093 |
+| Disjoint IDs | 4/12 → 12/12 | 3/12 → 12/12 | 9 / 0 | 8.951 → 11.941 | 36,260 → 32,724 |
+| Text controls | 32/32 → 31/32 | 32/32 → 31/32 | 0 / 1 | 16.601 → 15.710 | 44,444 → 47,756 |
+
+Net strict gains were +7, +4, +3 and +2 across rounds. There were five
+paired losses: a malformed reference and an unproved reference on
+shared IDs, an incomplete list, a wrong text control and a correct
+reply after extra tool use. The first four also lost exact credit.
+Neither a semantic reader nor a recheck ran. Verified file chains
+rose from 91 to 94 of 96. Across all turns, input fell from 301,221
+to 272,014 tokens but output rose from 61,079 to 69,438.
+
+**Shared-ID latency.** The warning appeared on all 20 designated turns
+and nowhere else. Both arms made 56 reads and 20 final requests.
+Aggregate read request time fell from 83.450 to 78.076 s. The final
+requests went the other way: 25.984 to 43.837 s. On these requests,
+time to first progress or completion was nearly flat in aggregate
+(14.718 to 14.331 s), while output rose from 2,104 to 6,408 tokens,
+including 1,850 to 5,898 reported reasoning tokens. Only five of
+20 paired turns were faster. Different tasks set the two P90s;
+these sums are not components of a percentile or proof of causation.
+
+**Keep disabled.** Token use fell 5.75% overall and 3.13% on shared
+IDs, but there were paired regressions and no demonstrated cited
+repair. Overall, file and shared-ID P90 rose 1.12%, 12.83% and 6.79%.
+Dropping one of the five shared-ID tasks at a time leaves zero to two
+net strict gains and a higher P90 in all five checks. The small gain on
+this new panel is not evidence that all six old misses were fixed.
 
 ### Comparing DeepSeek pre-compaction policies
 

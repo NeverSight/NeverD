@@ -67,7 +67,7 @@ limits are in `neverd/pipeline/Limits.h`.
 - 64-bit memories.
 - Extended constant expressions: integer arithmetic on constants, and one
   global plus or minus a constant.
-- Tags, which the readers record.
+- Exception tags with result-free signatures, imported or defined.
 
 The readers refuse the following, with a message:
 
@@ -75,10 +75,40 @@ The readers refuse the following, with a message:
 - A table with an initializer.
 - An extended constant that multiplies a global, combines two globals or
   subtracts a global.
-- Function bodies that use SIMD, atomics, exception handling, tail calls,
-  typed function references, reference or table instructions.
+- Function bodies that use unlisted SIMD, atomic or exception instructions,
+  tail calls, typed function references, reference or table instructions.
+
+## Initial function table slots
+
+The module reader's `initialTableFunction` returns a function index for an
+initial funcref table slot. Active segments apply in module order. An
+unresolved offset that might cover the slot, a null reference or a missing
+target yields a diagnostic. A caller can supply a known imported i32 global
+for the base of a segment. This describes initialization only. An indirect
+call still reads the runtime table and checks its signature.
 
 ## How the C reads
+
+### SIMD subset
+
+Vector parameters, locals and block values use four i32 words in low-to-high
+order. Both direct and indirect calls pass those words in order. Indirect
+calls still check the original WebAssembly type. Vector results and globals
+are unsupported.
+
+The reader and lowering handle v128 constants, loads, stores, load32_zero,
+load64_zero, load32_lane, store32_lane, store64_lane, bitwise AND, OR, XOR,
+bitselect and i8x16.shuffle. Both i32x4 and f32x4 support splat, extract and
+replace lane, addition, subtraction and multiplication. Integer lanes also
+support equality and shifts. Floating lanes also support division, absolute
+value and signed and unsigned conversion from i32x4.
+
+Vector memory operations require unshared wasm32 memory 0. A bounds check
+covers the full access before writing. Zero-extending loads check only the
+four or eight bytes read. Alignment is a hint. Other SIMD instructions
+produce a diagnostic.
+
+### Function names
 
 Functions take the names the module gives them, in this order:
 
@@ -95,6 +125,10 @@ C library's. Globals take their export or import names, or `globalN`. A
 defined function or global whose name is a C keyword, or that a C library
 header declares, steps aside in the same way as a native image's name. A
 `main` whose signature C rejects becomes `main_<address>`.
+
+Calls to a module definition named like a C library routine use a distinct
+C identifier even when only the caller is selected. The inventory and
+`--function` keep the module's original selection name.
 
 Types and values:
 
@@ -117,6 +151,16 @@ Floating-point:
 
 - `min` and `max` propagate NaN and order -0 below +0.
 - `nearest` rounds half to even.
+
+Integer atomic memory operations:
+
+- For wasm32 memory 0 the reader and lowering support atomic loads, stores,
+  add, subtract, exchange and compare-exchange. A read-modify-write returns
+  the old value. Narrow accesses truncate inputs and zero-extend the result.
+- The encoded alignment must be natural. Misaligned or out-of-range effective
+  addresses trap before the sequentially consistent operation. The instruction
+  view includes the access width and memory order.
+- Wait, notify, fence and bitwise atomic updates remain unsupported.
 
 Linear memory and globals:
 
@@ -159,6 +203,23 @@ Tables and indirect calls:
 Each function's `neverd.entry` comment gives the address the carrier gave it:
 2^32 plus its first instruction's file offset shifted left by 16.
 
+## Legacy exceptions
+
+The reader validates legacy `try`, `catch`, `catch_all`, `throw`, `rethrow` and
+`delegate`. A local throw transfers scalar payloads to a known handler. A
+catch-all discards the payload. A trap never enters a catch.
+
+Protected calls use an analysis ABI. Executing their C requires a compatible
+host. After saving the ordinary result, `__nd_wasm_take_exception` consumes
+the call's exception token. Zero takes the normal edge. Otherwise
+`__nd_wasm_matches` tests tags in order and `__nd_wasm_payload_*` reads the
+matching payload. Rethrow uses the original token across nested calls.
+Delegation skips the specified handlers. The non-returning
+`__nd_wasm_resume` propagates an unmatched token out of the function.
+
+An explicit throw that escapes the function, uncertain imported tag aliases
+and a rethrow without the original token produce a refusal with a file offset.
+
 ## Functions left out
 
 A function the lowering cannot read is left out of the C. The rest of the
@@ -175,10 +236,11 @@ reason:
 - These are not lowered yet: functions with more than one result,
   `memory.init` and `data.drop`,
   accesses to a memory other than memory 0 or to a 64-bit memory, and v128
-  or reference values in locals, globals and block types.
-- The C reads and writes linear memory, `memmove` and `memset` included,
-  without WebAssembly's bounds check. An access that would trap in the
-  module is undefined in the C.
+  results or globals, and reference values in locals, globals and block types.
+- For `memory.copy` and `memory.fill` on wasm32 memory 0, the C checks the
+  full ranges before writing. Zero length still checks each endpoint but
+  skips the C library call. Ordinary scalar loads and stores still omit
+  WebAssembly's bounds check. An access that would trap is undefined in C.
 - Linear memory is at address 0, so the C's pointers are the module's 32-bit
   addresses. The C is meant to be read; it can run only where those
   addresses are mapped. Functions that do not touch memory compile and run

@@ -33,6 +33,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -398,8 +399,27 @@ private:
   /// By ordinal - 1; null where a type was removed.
   std::vector<std::shared_ptr<const LocalType>> ByOrdinal;
   llvm::StringMap<uint32_t> ByName;
-  llvm::StringMap<llvm::SmallVector<uint32_t, 1>> ByCxxSpelling;
-  void indexCxxSpelling(llvm::StringRef Name, uint32_t Ordinal, bool Add);
+  /// The types of qualified and template names, by what those spell.  A
+  /// declaration in C++ asks for one so; an import, which may define a
+  /// hundred thousand, does not.  So the names are read when one is first
+  /// asked for, and those defined since at the next.  A copy of the library
+  /// reads its own.
+  struct CxxSpellings {
+    CxxSpellings() = default;
+    CxxSpellings(const CxxSpellings &) {}
+    CxxSpellings &operator=(const CxxSpellings &) {
+      Ordinals.clear();
+      Read = 0;
+      return *this;
+    }
+    void note(llvm::StringRef Name, uint32_t Ordinal, bool Add);
+
+    std::mutex Mutex;
+    llvm::StringMap<llvm::SmallVector<uint32_t, 1>> Ordinals;
+    /// The ordinals whose names it has read: the first so many.
+    size_t Read = 0;
+  };
+  mutable CxxSpellings Cxx;
   Trial *Tried = nullptr;
 };
 

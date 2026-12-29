@@ -14,6 +14,7 @@
 #include "app/ProjectGit.h"
 #include "app/QuickMarkdownDocument.h"
 #include "app/SourceSyntax.h"
+#include "client/ImageInput.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppearanceSettings.h"
 #include "platform/HarnessAppearance.h"
@@ -50,6 +51,7 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -210,6 +212,8 @@ private slots:
     QVERIFY(!theme.isEmpty());
     qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
                              "Theme");
+    qmlRegisterType<AttachmentPreview>("NeverD.Harness", 1, 0,
+                                       "AttachmentPreview");
     qmlRegisterType<ProjectGit>("NeverD.Harness", 1, 0, "ProjectGit");
     qmlRegisterType<ProjectDocument>("NeverD.Harness", 1, 0, "ProjectDocument");
     qmlRegisterType<PathDirectory>("NeverD.Harness", 1, 0, "PathDirectory");
@@ -3802,7 +3806,11 @@ ChatComposer {
   void editInWorkspace() { checkMainWindow(WindowCheck::Editor); }
   void reviewUnsavedFiles() { checkMainWindow(WindowCheck::UnsavedFiles); }
   void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
-  void dropAnalysisObjects() { checkMainWindow(WindowCheck::ObjectDrop); }
+  void dropAnalysisObjects() {
+    QTest::failOnWarning(
+        QRegularExpression("EvidenceView[.]qml:.*Binding loop"));
+    checkMainWindow(WindowCheck::ObjectDrop);
+  }
   void pasteAndDropImages() {
     if (QGuiApplication::platformName() != "offscreen")
       QSKIP("Do not replace the desktop clipboard");
@@ -7185,17 +7193,64 @@ private:
       const auto find = [&](const char *name) {
         return visibleItem(window->contentItem(), name);
       };
+      // An async decode can finish before the ListView has laid out its
+      // delegate. Check the rendered fixture at the actual click position.
+      const auto showsRedImage = [&](const char *name) {
+        const auto frame = window->grabWindow();
+        const auto *item = find(name);
+        if (!item || item->width() <= 0 || item->height() <= 0)
+          return false;
+        const auto point = item->mapToScene(item->boundingRect().center());
+        const auto pixel = (point * window->devicePixelRatio()).toPoint();
+        return frame.valid(pixel) && frame.pixelColor(pixel) == QColor(Qt::red);
+      };
       const auto clickImageControl = [&](const char *name) {
         QTRY_VERIFY(find(name) && find(name)->isEnabled());
+        QVERIFY(waitForFrame(*window));
         auto *control = find(name);
+        QVERIFY(control && control->isEnabled());
         QTest::mouseClick(
             window, Qt::LeftButton, {},
             control->mapToScene(control->boundingRect().center()).toPoint());
       };
+      QTRY_VERIFY(showsRedImage("imagePreview:0"));
       clickImageControl("imagePreview:0");
       QTRY_VERIFY(find("imageViewer"));
+      QTRY_VERIFY(find("attachmentViewerImage") &&
+                  find("attachmentViewerImage")->property("ready").toBool());
+      QTRY_VERIFY(showsRedImage("attachmentViewerImage"));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("imageViewer"));
+      const auto imageRoot =
+          workspace.activeProject().value("imageRoot").toString();
+      const auto ref = workspace.draftContext().first().toMap();
+      const auto bytes = storedImagePng(imageRoot, ref);
+      QVERIFY(!bytes.isEmpty());
+      auto changed = ref;
+      changed["width"] = image.width() + 1;
+      QVERIFY(storedImagePng(imageRoot, changed).isEmpty());
+      changed = ref;
+      changed["sha256"] = "../" + ref.value("sha256").toString();
+      QVERIFY(storedImagePng(imageRoot, changed).isEmpty());
+      // A replaced file can have the same size and PNG dimensions. Neither
+      // the full viewer nor Attach again can rely on the thumbnail's check.
+      QFile stored(QDir(imageRoot).filePath(
+          "attachments/images/" + ref.value("sha256").toString() + ".png"));
+      QVERIFY(stored.open(QIODevice::ReadWrite));
+      QVERIFY(stored.seek(bytes.size() - 1));
+      QVERIFY(stored.putChar(char(bytes.back() ^ 1)));
+      stored.close();
+      QVERIFY(storedImagePng(imageRoot, ref).isEmpty());
+      {
+        // Keep the workspace error dialog out of the remaining input checks.
+        const QSignalBlocker blockError(&workspace);
+        QVERIFY(!images.reuse(imageRoot, ref, false));
+      }
+      QCOMPARE(workspace.draftContext().size(), 1);
+      QVERIFY(stored.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      QCOMPARE(stored.write(bytes), bytes.size());
+      stored.close();
+      QCOMPARE(storedImagePng(imageRoot, ref), bytes);
       clickImageControl("removeImage:0");
       QTRY_VERIFY(workspace.draftContext().isEmpty());
       paste(main);
@@ -7763,6 +7818,11 @@ private:
       auto *heading = find("modelSettingsHeading");
       auto *model = find("modelName");
       QVERIFY(heading && model);
+      QVERIFY(find("subscriptionSelector") && find("modelApiUrl") &&
+              find("modelApiKey") && find("modelProtocol"));
+      QVERIFY(!find("subscriptionSignIn"));
+      QCOMPARE(workspace.subscriptionLogin().value("status").toString(),
+               "idle");
       const auto topLeft = [heading] {
         return heading->mapToScene(QPointF()).toPoint();
       };
@@ -14111,6 +14171,8 @@ ApplicationWindow {
   }
 
   void scriptEvidenceStaysObjectBound() {
+    QTest::failOnWarning(
+        QRegularExpression("EvidenceView[.]qml:.*Binding loop"));
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QCOMPARE(useEnglish(appearance), QString{});
@@ -14843,6 +14905,7 @@ EvidenceView {
   }
 
   void evidenceShowsReferenceRows() {
+    QTest::failOnWarning(QRegularExpression("Binding loop"));
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QCOMPARE(useEnglish(appearance), QString{});
@@ -14872,12 +14935,17 @@ EvidenceView {
         property bool reviewBusy: false
         property var activeProject: ({objects: [{id: "one", name: "Gallery"}]})
         function openEvidenceInGui(id) { if (id === "snapshot") rail.opens++ }
-        property var evidence: ({
+        property var evidence: ({})
+    }
+    // Publish a complete snapshot like WorkspaceClient. The view reads it
+    // synchronously from evidenceChanged, including on page changes.
+    function publish() {
+        backend.evidence = {
             id: "snapshot", objectId: "one", objectName: "Gallery", address: "0x120",
             createdAt: "2026-01-30T12:00:00Z", revision: "1", representation: "xrefs",
             text: rail.body, issue: rail.issue, hasWorkbenchLocation: !rail.issue,
             offset: 0, nextOffset: rail.next
-        })
+        }
     }
 }
 )",
@@ -14889,7 +14957,12 @@ EvidenceView {
     std::unique_ptr<QObject> root(component.create());
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *rail = qobject_cast<QQuickItem *>(root.get());
+    const auto publish = [rail](const char *name, const QVariant &value) {
+      return rail->setProperty(name, value) &&
+             QMetaObject::invokeMethod(rail, "publish");
+    };
     rail->setParentItem(window.contentItem());
+    QVERIFY(QMetaObject::invokeMethod(rail, "publish"));
     window.show();
     QVERIFY(QTest::qWaitForWindowActive(&window));
     QVERIFY(waitForFrame(window));
@@ -14928,34 +15001,34 @@ EvidenceView {
              rail->property("body").toString());
     QVERIFY(!find("referenceAddress0"));
     QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
-    rail->setProperty("incoming", false);
+    QVERIFY(publish("incoming", false));
     QTRY_COMPARE(find("referenceHeading")->property("text").toString(),
                  "Outgoing references");
-    rail->setProperty("issue", "Historical");
+    QVERIFY(publish("issue", "Historical"));
     QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
-    rail->setProperty("issue", "");
-    rail->setProperty("next", 420);
+    QVERIFY(publish("issue", ""));
+    QVERIFY(publish("next", 420));
     QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
-    rail->setProperty("next", -1);
+    QVERIFY(publish("next", -1));
     QTRY_VERIFY(find("toggleRawReferences"));
     for (const auto malformed :
          {R"({"columns":["from","kind","location"],"rows":[[]]})",
           R"({"columns":["from","kind","location"],"rows":[],"revision":"2"})",
           R"({"columns":["from","kind","location"],"rows":[)"}) {
-      rail->setProperty("body", QString::fromLatin1(malformed));
+      QVERIFY(publish("body", QString::fromLatin1(malformed)));
       QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
     }
-    rail->setProperty(
+    QVERIFY(publish(
         "body",
         QStringLiteral(
-            R"({"columns":["kind","from","location"],"rows":[],"total":0})"));
+            R"({"columns":["kind","from","location"],"rows":[],"total":0})")));
     QTRY_VERIFY(find("referenceEmpty") && !find("referenceAddress0"));
     QJsonArray rows;
     for (int i = 0; i < 30; ++i)
       rows.append(QJsonArray{"call", QString::number(i), "frame"});
     const QJsonObject batch{{"columns", QJsonArray{"kind", "from", "location"}},
                             {"rows", rows}};
-    rail->setProperty("body", QString::fromUtf8(QJsonDocument(batch).toJson()));
+    QVERIFY(publish("body", QString::fromUtf8(QJsonDocument(batch).toJson())));
     QTRY_VERIFY(find("nextReferences") && find("referenceAddress0"));
     QVERIFY(!find("referenceAddress29"));
     // Neither end of a saved page should take a scroll to reach. A local
@@ -15668,6 +15741,216 @@ ApplicationWindow {
     QCOMPARE(selected.front().front().toString(), id);
   }
 
+  void subscriptionSignInNeedsApprovalAndSave() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    WorkspaceClient catalog(directory.path());
+    engine.rootContext()->setContextProperty("catalog", &catalog);
+    // Drive the production settings sheet. This double cannot open an actual
+    // browser, contact a model or access the user's credential store.
+    QQmlComponent mock(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("SubscriptionBackend.qml")));
+    std::unique_ptr<QObject> backend(mock.create());
+    QVERIFY2(backend, qPrintable(mock.errorString()));
+    QQuickWindow window;
+    window.resize(760, 640);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ModelSettings.qml")));
+    std::unique_ptr<QObject> page(component.createWithInitialProperties(
+        {{"backend", QVariant::fromValue(backend.get())},
+         {"parent", QVariant::fromValue(window.contentItem())}}));
+    QVERIFY2(page, qPrintable(component.errorString()));
+    const auto value = [&](const QString &expression) {
+      return QQmlExpression(qmlContext(page.get()), page.get(), expression)
+          .evaluate();
+    };
+    const auto find = [&](const char *name) {
+      return visibleItem(window.contentItem(), name);
+    };
+    const auto click = [&](const char *name) {
+      // The sheet relays out when a staged connection is dismissed. Do not
+      // hit-test a stale position while the reopened sheet is polishing.
+      QVERIFY(waitForFrame(window));
+      QTRY_VERIFY(find(name) && find(name)->width() > 0 &&
+                  find(name)->isEnabled());
+      auto *item = find(name);
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("modelApiUrl") && find("modelApiKey") &&
+                find("modelProtocol") && !find("subscriptionSignIn"));
+    QTRY_VERIFY(find("subscriptionPlan") &&
+                find("subscriptionPlan")->property("lineCount").toInt() == 1);
+    QTRY_VERIFY(find("subscriptionSelector"));
+    QCOMPARE(find("subscriptionSelector")->property("count").toInt(), 3);
+    QCOMPARE(find("subscriptionSelector")->property("currentIndex").toInt(), 0);
+    QCOMPARE(find("modelApiUrl")->property("text").toString(),
+             "https://example.invalid/v1");
+    QCOMPARE(value("values().imageInput").toString(), "disabled");
+    captureSheet(window, engine, appearance, "subscription-settings");
+    click("modelProtocol");
+    QTRY_VERIFY(find("modelProtocol")->property("down").toBool());
+    QCOMPARE(find("modelProtocol")->property("count").toInt(), 3);
+    captureSheet(window, engine, appearance, "custom-api-protocols");
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(!find("modelProtocol")->property("down").toBool());
+    QCOMPARE(value("values().protocol").toString(), "responses");
+    const auto step = [&](Qt::Key key) {
+      QTRY_VERIFY(page->property("opened").toBool());
+      click("subscriptionSelector");
+      QVERIFY(waitForFrame(window));
+      QTRY_VERIFY(find("subscriptionSelector")->property("down").toBool());
+      QTest::keyClick(&window, key);
+      QTest::keyClick(&window, Qt::Key_Return);
+    };
+    find("modelApiKey")->setProperty("text", "unsaved-api-key");
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(),
+                 "requesting");
+    QCOMPARE(backend->property("provider").toString(), "grok");
+    value("backend.waiting()");
+    QTRY_COMPARE(backend->property("opened").toInt(), 1);
+    QTRY_VERIFY(find("subscriptionUserCode"));
+    QCOMPARE(find("subscriptionUserCode")->property("text").toString(),
+             "ABCD-EFGH");
+    QVERIFY(find("subscriptionUserCode")->property("readOnly").toBool());
+    captureSheet(window, engine, appearance, "grok-approval");
+    click("subscriptionProceed");
+    QTRY_COMPARE(backend->property("opened").toInt(), 2);
+    click("subscriptionCancel");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(), "idle");
+    QCOMPARE(find("modelApiKey")->property("text").toString(),
+             "unsaved-api-key");
+    click("subscriptionSignIn");
+    value("backend.subscriptionLogin = {status:'failed',message:'denied'}");
+    QTRY_VERIFY(find("subscriptionStatus"));
+    QCOMPARE(find("subscriptionStatus")->property("text").toString(), "denied");
+    click("subscriptionProceed");
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(),
+                 "requesting");
+    value("backend.approve()");
+    QTRY_VERIFY(!find("subscriptionStatus") && !find("modelApiKey") &&
+                !find("modelProtocol"));
+    QCOMPARE(value("values().url").toString(), "https://api.x.ai/v1");
+    QCOMPARE(value("values().model").toString(), "grok-4.7");
+    QCOMPARE(value("values().imageInput").toString(), "auto");
+    QVERIFY(value("values().subscriptionDraft").toBool());
+    QCOMPARE(value("backend.modelSettings.model").toString(), "local");
+    captureSheet(window, engine, appearance, "grok-authorized");
+    click("fetchModels");
+    QTRY_COMPARE(value("listError").toString(), "Catalog unavailable");
+    QVERIFY(value("backend.listed.settings.subscriptionDraft && "
+                  "backend.listed.settings.subscription && "
+                  "backend.listed.key === '' && !backend.listed.clear")
+                .toBool());
+    click("testModelConnection");
+    QTRY_COMPARE(value("backend.sent.settings.subscription").toString(),
+                 "grok");
+    QVERIFY(value("backend.sent.key === '' && !backend.sent.clear").toBool());
+    // Dismissing an approved draft must not switch the saved provider.
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
+    QTRY_COMPARE(value("backend.subscriptionLogin.status").toString(), "idle");
+    QCOMPARE(backend->property("saves").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    value("backend.approve()");
+    QTRY_VERIFY(value("values().subscriptionDraft").toBool());
+    click("saveModelSettings");
+    QTRY_COMPARE(backend->property("saves").toInt(), 1);
+    QCOMPARE(value("backend.sent.mcp").toString(), "my-mcp");
+    QVERIFY(value("backend.sent.key === '' && !backend.sent.clear").toBool());
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("subscriptionSignOut"));
+    QVERIFY(!value("values().subscriptionDraft").toBool());
+    QVERIFY(!find("modelApiKey") && !find("modelProtocol"));
+    captureSheet(window, engine, appearance, "grok-connected");
+    click("subscriptionSignOut");
+    click("subscriptionCancel");
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    // Use the real dropdown, not a provider flag set by the test.
+    click("subscriptionSelector");
+    QVERIFY(waitForFrame(window));
+    QTRY_VERIFY(find("subscriptionSelector")->property("down").toBool());
+    captureSheet(window, engine, appearance, "subscription-choices");
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(
+        find("subscriptionSelector")->property("currentText").toString(),
+        "OpenCode Go");
+    QCOMPARE(value("values().subscription").toString(), "grok");
+    click("subscriptionSignIn");
+    QTRY_COMPARE(backend->property("provider").toString(), "opencode-go");
+    value("backend.waiting()");
+    QTRY_VERIFY(find("openCodePlanNotice"));
+    captureSheet(window, engine, appearance, "opencode-approval");
+    value("backend.approve()");
+    QTRY_COMPARE(value("values().model").toString(), "kimi-k3");
+    QCOMPARE(value("values().protocol").toString(), "chat-completions");
+    QCOMPARE(value("values().url").toString(),
+             "https://opencode.ai/inference/go");
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(find("subscriptionSelector"));
+    QCOMPARE(find("subscriptionSelector")->property("currentIndex").toInt(), 2);
+    captureSheet(window, engine, appearance, "opencode-connected");
+    step(Qt::Key_Up);
+    QTRY_COMPARE(find("subscriptionSelector")->property("currentIndex").toInt(),
+                 1);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("values().model").toString(), "grok-4.7");
+    QVERIFY(!value("values().subscriptionDraft").toBool());
+    QCOMPARE(backend->property("provider").toString(), "opencode-go");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    // Switching to the saved API must be reversible without signing out.
+    step(Qt::Key_Up);
+    click("subscriptionSignIn");
+    QTRY_VERIFY(find("modelApiUrl") && find("modelApiKey") &&
+                find("modelProtocol"));
+    QCOMPARE(value("values().url").toString(), "https://example.invalid/v1");
+    QCOMPARE(value("values().model").toString(), "local");
+    QCOMPARE(value("values().imageInput").toString(), "disabled");
+    QVERIFY(value("hasSavedKey && !values().subscription").toBool());
+    QVERIFY(find("modelApiKey")->property("text").toString().isEmpty());
+    QCOMPARE(value("backend.modelSettings.subscription").toString(), "grok");
+    captureSheet(window, engine, appearance, "custom-api-restored");
+    find("modelApiKey")->setProperty("text", "new-api-key");
+    click("testModelConnection");
+    QTRY_COMPARE(value("backend.sent.key").toString(), "new-api-key");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QCOMPARE(value("backend.modelSettings.model").toString(), "local");
+    QVERIFY(value("backend.savedSubscriptions.grok && "
+                  "!!backend.savedSubscriptions['opencode-go']")
+                .toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    step(Qt::Key_Down);
+    click("subscriptionSignIn");
+    QTRY_COMPARE(value("values().subscription").toString(), "grok");
+    click("saveModelSettings");
+    QTRY_VERIFY(!page->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    click("subscriptionSignOut");
+    click("subscriptionProceed");
+    QTRY_COMPARE(value("backend.modelSettings.model").toString(), "local");
+  }
+
   void modelLimitFollowsOnlyTheCurrentSelection() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -15689,6 +15972,7 @@ ApplicationWindow {
         "\"https://example.invalid/v1\",\n"
         "model: \"sample\", contextTokens: 128000, outputTokens: 8192, "
         "followModelContext: true, anthropicVersion: \"2026-10-21\"})\n"
+        "property var subscriptionLogin: ({status: \"idle\"})\n"
         "property bool credentialBusy: false\n"
         "property bool testingConnection: false\n"
         "property string credentialStatus: \"\"\n"
@@ -16165,6 +16449,11 @@ ApplicationWindow {
       const auto label =
           QCoreApplication::translate("WorkspaceSettings", "Appearance");
       QCOMPARE(label == "Appearance", code == "en");
+      for (const auto *text : {"API or subscription sign-in", "Custom API"}) {
+        const auto label =
+            QCoreApplication::translate("SubscriptionConnection", text);
+        QCOMPARE(label == text, code == "en");
+      }
       const auto approval =
           QCoreApplication::translate("neverd::harness::HarnessController",
                                       "Unknown object approval state.");

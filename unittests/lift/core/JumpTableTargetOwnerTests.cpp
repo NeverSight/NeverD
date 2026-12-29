@@ -102,6 +102,116 @@ TEST(JumpTableTargetOwners, IndexesFragmentOwnershipForLargeCompactDispatch) {
     }
 }
 
+namespace {
+/// An x64 PE that dispatches over \p Entries values through a table of image
+/// offsets, among as many other functions, relocations and named places as a
+/// large program has:
+///
+///   lea r11, [__ImageBase]; cmp ecx, Entries - 1; ja default
+///   movsxd rax, ecx; mov r9d, [r11+rax*4+table]; add r9, r11; jmp r9
+BinaryImage imageRelativeDispatch(uint32_t Entries, size_t Unrelated) {
+  constexpr va_t Base = 0x140000000, Entry = Base + 0x1000;
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = Base;
+  Image.Entry = Entry;
+  std::vector<uint8_t> Code;
+  const auto Put = [&](std::initializer_list<uint8_t> Bytes) {
+    Code.insert(Code.end(), Bytes);
+  };
+  const auto Word = [&](uint32_t Value) {
+    Code.resize(Code.size() + 4);
+    llvm::support::endian::write32le(Code.data() + Code.size() - 4, Value);
+    return Code.size() - 4;
+  };
+  Put({0x4c, 0x8d, 0x1d}); // lea r11, [rip + __ImageBase]
+  Word(static_cast<uint32_t>(Base - (Entry + Code.size() + 4)));
+  Put({0x81, 0xf9}); // cmp ecx, Entries - 1; ja default
+  Word(Entries - 1);
+  Put({0x0f, 0x87});
+  const size_t ToDefault = Word(0);
+  Put({0x48, 0x63, 0xc1});       // movsxd rax, ecx
+  Put({0x45, 0x8b, 0x8c, 0x83}); // mov r9d, [r11+rax*4+table]
+  const size_t Table = Word(0);
+  Put({0x4d, 0x01, 0xd9, 0x41, 0xff, 0xe1}); // add r9, r11; jmp r9
+  std::vector<uint32_t> Cases;
+  for (uint32_t Case = 0; Case < Entries; ++Case) {
+    Cases.push_back(static_cast<uint32_t>(Entry + Code.size() - Base));
+    Put({0xb8}); // mov eax, case + 1; ret
+    Word(Case + 1);
+    Put({0xc3});
+  }
+  llvm::support::endian::write32le(
+      Code.data() + ToDefault,
+      static_cast<uint32_t>(Code.size() - (ToDefault + 4)));
+  Put({0x31, 0xc0, 0xc3}); // xor eax, eax; ret
+  const size_t CodeEnd = Code.size();
+  llvm::support::endian::write32le(
+      Code.data() + Table, static_cast<uint32_t>(Entry + Code.size() - Base));
+  for (const uint32_t Case : Cases)
+    Word(Case);
+
+  Segment Text;
+  Text.VA = Entry;
+  Text.Size = Text.FileSz = Code.size();
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = std::move(Code);
+  Section Instructions;
+  Instructions.VA = Text.VA;
+  Instructions.Size = Text.Size;
+  Instructions.Flags = Text.Flags;
+  Image.Sections.push_back(Instructions);
+  Image.Segments.push_back(std::move(Text));
+  Image.Symbols.push_back(Symbol::makeFunc(Entry, CodeEnd));
+  Image.KnownCodeRanges.emplace_back(Entry, Entry + CodeEnd);
+  for (size_t I = 0; I < Unrelated; ++I) {
+    const va_t Other = Base + 0x1000000 + I * 16;
+    Image.KnownCodeRanges.emplace_back(Other, Other + 16);
+    Image.Symbols.push_back(Symbol::makeFunc(Other, 16));
+    Image.BaseRelocations.push_back({});
+    Image.BaseRelocations.back().Address = Base + 0x4000000 + I * 8;
+  }
+  return Image;
+}
+} // namespace
+
+// What the image holds beside the function is asked by search, so its size
+// does not use up the allowance for reading a long table.
+TEST(JumpTableTargetOwners, ALargeImageLeavesRoomForALongTable) {
+  constexpr uint32_t Entries = 900;
+  for (const size_t Unrelated : {size_t{0}, size_t{100000}}) {
+    SCOPED_TRACE(Unrelated);
+    const auto Image = imageRelativeDispatch(Entries, Unrelated);
+    const ExecutableCodeOwnerIndex Owners(Image);
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image.Arch));
+    CFGBuilder Builder;
+    Builder.setExecutableCodeOwnerIndex(&Owners);
+    const auto Low = Builder.build(Image, Dec, Image.Entry);
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+    ASSERT_EQ(Low.JumpTables.size(), 1U);
+    const auto &Targets = Low.JumpTables.front().Targets;
+    ASSERT_EQ(Targets.size(), Entries);
+    for (uint32_t I = 1; I < Entries; ++I)
+      EXPECT_EQ(Targets[I], Targets[I - 1] + 6);
+  }
+  // A relocated slot is no constant, wherever it stands in the table.
+  for (const uint32_t Slot : {0u, Entries / 2, Entries - 1}) {
+    SCOPED_TRACE(Slot);
+    auto Image = imageRelativeDispatch(Entries, 0);
+    const Segment &Text = Image.Segments.front();
+    Image.BaseRelocations.push_back({});
+    Image.BaseRelocations.back().Address =
+        Text.VA + Text.Size - 4 * uint64_t{Entries - Slot};
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image.Arch));
+    const auto Low = CFGBuilder().build(Image, Dec, Image.Entry);
+    EXPECT_TRUE(Low.JumpTables.empty());
+  }
+}
+
 TEST(JumpTableTargetOwners, FragmentsKeepExactPrimaryRelationships) {
   for (auto Format :
        {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})

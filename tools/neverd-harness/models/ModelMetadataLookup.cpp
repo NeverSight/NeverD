@@ -48,6 +48,32 @@ QJsonArray entriesIn(const QJsonDocument &doc) {
                                 : root["models"].toArray();
 }
 
+// Go also lists embeddings, decision models and APIs Harness does not speak.
+// Retain the protocol, never a base URL from a catalog entry.
+QJsonObject goChat(const QJsonObject &entry) {
+  const auto api = entry["recommended_api"].toString();
+  if (entry["type"] != "chat" ||
+      (api != "responses" && api != "chat-completions" && api != "messages") ||
+      !entry["api"].toObject().contains(api))
+    return {};
+  const auto limits = entry["limit"].toObject();
+  const auto reasoning =
+      entry["capabilities"].toObject()["reasoning"].toObject();
+  QJsonObject model{
+      {"id", entry["id"]},
+      {"openCodeApi", api},
+      {"context_length", limits["context"]},
+      {"max_output_tokens", limits["output"]},
+      {"effort", QJsonObject{{"supported_levels", reasoning["effort"]}}}};
+  // The workspace sends normalized PNGs. Preserve the distinction between
+  // an unspecified capability and an explicitly text-only model.
+  const auto inputs = entry["modalities"].toObject()["input"].toArray();
+  if (!inputs.isEmpty())
+    model["supports_images"] =
+        inputs.contains("image/png") || inputs.contains("image");
+  return model;
+}
+
 QJsonObject metadataFor(const QByteArray &bytes, const QString &model,
                         bool detail) {
   const auto doc = QJsonDocument::fromJson(bytes);
@@ -70,7 +96,9 @@ QJsonObject metadataFor(const QByteArray &bytes, const QString &model,
 }
 } // namespace
 
-ModelMetadataLookup::ModelMetadataLookup(QObject *parent) : QObject(parent) {
+ModelMetadataLookup::ModelMetadataLookup(QObject *parent,
+                                         QNetworkAccessManager *pool)
+    : QObject(parent), Network(pool ? pool : new QNetworkAccessManager(this)) {
   Deadline.setSingleShot(true);
   connect(&Deadline, &QTimer::timeout, this, [this] { fail(); });
 }
@@ -78,8 +106,27 @@ ModelMetadataLookup::ModelMetadataLookup(QObject *parent) : QObject(parent) {
 void ModelMetadataLookup::start(const ModelProfile &profile, const QString &key,
                                 Query query) {
   Requested = query;
+  Deadline.start(std::min(profile.TimeoutSeconds * 1000,
+                          model_limits::kContextLookupTimeoutMs));
+  Authorization.resolve(
+      profile, key,
+      [this, profile](const QString &bearer, const QString &error) {
+        if (!error.isEmpty()) {
+          Deadline.stop();
+          if (Requested == Query::List)
+            emit listed({}, error);
+          else
+            emit resolved(0);
+          return;
+        }
+        authorized(profile, bearer);
+      });
+}
+
+void ModelMetadataLookup::authorized(const ModelProfile &profile,
+                                     const QString &key) {
   const auto request = modelRequest(profile, key);
-  if (!request || (query == Query::Context &&
+  if (!request || (Requested == Query::Context &&
                    (profile.Model.isEmpty() || profile.Model == "." ||
                     profile.Model == ".."))) {
     fail();
@@ -89,16 +136,17 @@ void ModelMetadataLookup::start(const ModelProfile &profile, const QString &key,
   Request.setRawHeader("Accept", "application/json");
   Model = profile.Model;
   ModelsUrl = profile.modelsEndpoint();
-  Deadline.start(std::min(profile.TimeoutSeconds * 1000,
-                          model_limits::kContextLookupTimeoutMs));
+  GoCatalog = profile.Plan == Subscription::OpenCodeGo;
   // Messages exposes individual model metadata. Compatible gateways often
   // publish limits only in the catalog, including IDs containing a slash.
-  const bool context = query == Query::Context;
-  fetch(context && profile.Protocol == ModelProtocol::Messages, context);
+  const bool context = Requested == Query::Context;
+  fetch(context && !GoCatalog && profile.Protocol == ModelProtocol::Messages,
+        context && !GoCatalog);
 }
 
 void ModelMetadataLookup::cancel() {
   Deadline.stop();
+  Authorization.cancel();
   if (Reply) {
     Reply->disconnect(this);
     Reply->abort();
@@ -129,9 +177,12 @@ void ModelMetadataLookup::readPage(const QByteArray &bytes) {
   const auto entries = entriesIn(doc);
   const auto previous = Models.size();
   for (const auto &candidate : entries) {
-    const auto entry = candidate.toObject();
+    const auto entry =
+        GoCatalog ? goChat(candidate.toObject()) : candidate.toObject();
     const auto id =
-        (candidate.isString() ? candidate : entry["id"]).toString().trimmed();
+        (!GoCatalog && candidate.isString() ? candidate : entry["id"])
+            .toString()
+            .trimmed();
     if (id.isEmpty() || id.contains('\r') || id.contains('\n') ||
         ModelIds.contains(id))
       continue;
@@ -175,7 +226,7 @@ void ModelMetadataLookup::fetch(bool detail, bool allowFallback) {
                     QString::fromLatin1(QUrl::toPercentEncoding(Model)),
                 QUrl::StrictMode);
   Request.setUrl(url);
-  Reply = Network.get(Request);
+  Reply = Network->get(Request);
   Reply->setReadBufferSize(RemainingBytes + 1);
   connect(Reply, &QNetworkReply::readyRead, this, [this] {
     if (Reply->bytesAvailable() > RemainingBytes)
@@ -196,8 +247,10 @@ void ModelMetadataLookup::fetch(bool detail, bool allowFallback) {
         fail(status == 200 ? 0 : status);
       return;
     }
-    const auto metadata =
+    auto metadata =
         ok ? metadataFor(reply->readAll(), Model, detail) : QJsonObject{};
+    if (GoCatalog)
+      metadata = goChat(metadata);
     const int tokens = advertisedWindow(metadata);
     // One endpoint may supply the response cap and the other the window.
     const auto caps = ModelProfile::capabilities(metadata);

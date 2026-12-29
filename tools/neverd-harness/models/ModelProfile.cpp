@@ -18,10 +18,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QStringView>
 #include <QUuid>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -115,6 +117,60 @@ QString ModelProfile::protocolName() const {
 }
 
 namespace {
+// The selected catalog entry takes precedence. For typed IDs, including
+// /advisor, support the exact chat routes published by
+// https://opencode.ai/inference/go/v1/models without a lookup at dispatch.
+// Do not infer a protocol from a vendor, family or model prefix.
+std::optional<ModelProtocol> goProtocol(const QString &model,
+                                        const QJsonObject &caps) {
+  const auto declared = caps["openCodeApi"].toString();
+  if (declared == "chat-completions")
+    return ModelProtocol::ChatCompletions;
+  if (declared == "responses")
+    return ModelProtocol::Responses;
+  if (declared == "messages")
+    return ModelProtocol::Messages;
+  static constexpr std::pair<QStringView, ModelProtocol> routes[]{
+      {u"beam-contributor", ModelProtocol::ChatCompletions},
+      {u"claude-haiku-5-5", ModelProtocol::Messages},
+      {u"deepseek-v4-pro", ModelProtocol::ChatCompletions},
+      {u"deepseek-v4.1-flash", ModelProtocol::ChatCompletions},
+      {u"deepseek-v4.1-flash-fast", ModelProtocol::ChatCompletions},
+      {u"glm-5.3", ModelProtocol::ChatCompletions},
+      {u"glm-5.3-fast", ModelProtocol::ChatCompletions},
+      {u"glm-5.3-flash", ModelProtocol::ChatCompletions},
+      {u"glm-5.4", ModelProtocol::ChatCompletions},
+      {u"gpt-5.6-luna", ModelProtocol::Responses},
+      {u"gpt-6-luna", ModelProtocol::Responses},
+      {u"grok-4.7", ModelProtocol::Responses},
+      {u"hy4", ModelProtocol::ChatCompletions},
+      {u"hy4-flash", ModelProtocol::ChatCompletions},
+      {u"iceman-contributor-free", ModelProtocol::ChatCompletions},
+      {u"kimi-k3", ModelProtocol::ChatCompletions},
+      {u"kimi-k3.1-pro", ModelProtocol::ChatCompletions},
+      {u"kimi-k3.1-pro-fast", ModelProtocol::ChatCompletions},
+      {u"kimi-k3.2-flash", ModelProtocol::ChatCompletions},
+      {u"longcat-2.5", ModelProtocol::ChatCompletions},
+      {u"mimo-v2.6-flash", ModelProtocol::ChatCompletions},
+      {u"mimo-v2.6-pro", ModelProtocol::ChatCompletions},
+      {u"minimax-m3", ModelProtocol::Messages},
+      {u"minimax-m3.1-flash", ModelProtocol::ChatCompletions},
+      {u"minimax-m4", ModelProtocol::ChatCompletions},
+      {u"muse-ember-1.1", ModelProtocol::Responses},
+      {u"qwen3.7-plus", ModelProtocol::Messages},
+      {u"qwen3.8-flash", ModelProtocol::Messages},
+      {u"qwen3.8-max", ModelProtocol::Messages},
+      {u"qwen4-max", ModelProtocol::Messages},
+      {u"step-5", ModelProtocol::ChatCompletions},
+      {u"subq-savant-1.4", ModelProtocol::Responses},
+      {u"subq-savant-1.5", ModelProtocol::Responses},
+  };
+  for (const auto &[id, route] : routes)
+    if (id == model)
+      return route;
+  return std::nullopt;
+}
+
 QString endpointSuffix(ModelProtocol protocol) {
   return protocol == ModelProtocol::Responses  ? "/responses"
          : protocol == ModelProtocol::Messages ? "/messages"
@@ -122,9 +178,64 @@ QString endpointSuffix(ModelProtocol protocol) {
 }
 } // namespace
 
+ModelProfile ModelProfile::subscriptionDefaults(Subscription provider) {
+  ModelProfile profile;
+  profile.Plan = provider;
+  switch (provider) {
+  case Subscription::Grok:
+    profile.BaseUrl = model_limits::kGrokApi;
+    profile.Model = model_limits::kGrokModel;
+    profile.Capabilities = QJsonObject{
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high", "xhigh"}},
+                               {"default_level", "high"}}}};
+    break;
+  case Subscription::OpenCodeGo:
+    profile.BaseUrl = model_limits::kOpenCodeApi;
+    profile.Model = model_limits::kOpenCodeModel;
+    profile.CompletionTokenField = "max_tokens";
+    profile.applySubscriptionRoute();
+    break;
+  case Subscription::None:
+    return profile;
+  }
+  const auto limits = modelDefaults(profile.Model, QUrl(profile.BaseUrl));
+  profile.UseModelDefaults = limits.Known;
+  profile.ContextTokens = limits.ContextTokens;
+  profile.OutputTokens = limits.OutputTokens;
+  return profile;
+}
+
+void ModelProfile::bindConversation(const QString &project,
+                                    const QString &session) {
+  if (Plan != Subscription::OpenCodeGo || session.isEmpty())
+    return;
+  const auto identity = QJsonDocument(QJsonArray{project, session})
+                            .toJson(QJsonDocument::Compact);
+  OpenCodeSession =
+      "ses_" + QString::fromLatin1(QCryptographicHash::hash(
+                                       identity, QCryptographicHash::Sha256)
+                                       .toHex());
+}
+
+void ModelProfile::applySubscriptionRoute() {
+  if (Plan == Subscription::OpenCodeGo)
+    if (const auto route = goProtocol(Model, Capabilities))
+      Protocol = *route;
+}
+
+bool ModelProfile::isSubscriptionEndpoint() const {
+  return (Plan == Subscription::Grok && BaseUrl == model_limits::kGrokApi &&
+          Protocol == ModelProtocol::Responses) ||
+         (Plan == Subscription::OpenCodeGo &&
+          BaseUrl == model_limits::kOpenCodeApi);
+}
+
 QUrl ModelProfile::endpoint() const {
   QUrl result(BaseUrl.trimmed(), QUrl::StrictMode);
   QString path = result.path();
+  if (Plan == Subscription::OpenCodeGo)
+    path += Protocol == ModelProtocol::Messages ? "/anthropic" : "/openai";
   while (path.endsWith('/'))
     path.chop(1);
   const auto suffix = endpointSuffix(Protocol);
@@ -138,6 +249,8 @@ QUrl ModelProfile::endpoint() const {
 }
 
 QUrl ModelProfile::modelsEndpoint() const {
+  if (Plan == Subscription::OpenCodeGo)
+    return QUrl(BaseUrl + "/v1/models");
   auto url = endpoint();
   url.setPath(url.path().chopped(endpointSuffix(Protocol).size()) + "/models");
   return url;
@@ -154,6 +267,9 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
     if (!inputs.isEmpty())
       result["supports_images"] = inputs.contains("image");
   }
+  const auto api = entry["openCodeApi"];
+  if (api == "responses" || api == "chat-completions" || api == "messages")
+    result["openCodeApi"] = api;
   // A gateway may publish a private alias for a DeepSeek model. Use the
   // declared owner for queue recognition only, not for wire defaults.
   if (entry["owned_by"].toString().compare("deepseek", Qt::CaseInsensitive) ==
@@ -270,6 +386,7 @@ void ModelProfile::useAdvisorModel(const QString &model) {
       ContextTokens = defaults.ContextTokens;
       OutputTokens = std::min(OutputTokens, defaults.OutputTokens);
     }
+    applySubscriptionRoute();
   }
   AutomaticAdvisor = false;
   EffortAdvisor = false;
@@ -393,12 +510,15 @@ qint64 ModelProfile::compactionThreshold() const {
 }
 QString ModelProfile::identity() const {
   const QByteArray bytes =
-      QJsonDocument(QJsonObject{{"protocol", protocolName()},
-                                {"endpoint", endpoint().toString()},
-                                {"model", Model},
-                                {"credential", CredentialId},
-                                {"anthropicVersion", AnthropicVersion},
-                                {"reasoningEffort", ReasoningEffort}})
+      QJsonDocument(
+          QJsonObject{{"protocol", protocolName()},
+                      {"endpoint", endpoint().toString()},
+                      {"model", Model},
+                      {"credential",
+                       subscribed() ? subscriptionId(Plan) + ":" + CredentialId
+                                    : CredentialId},
+                      {"anthropicVersion", AnthropicVersion},
+                      {"reasoningEffort", ReasoningEffort}})
           .toJson(QJsonDocument::Compact);
   return QString::fromLatin1(
       QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
@@ -426,6 +546,10 @@ bool ModelProfile::sameServer(const QString &first, const QString &second) {
 }
 
 bool ModelProfile::validate(QString &error, bool requireModel) const {
+  if (subscribed() && !isSubscriptionEndpoint()) {
+    error = Text::tr("Use the subscription provider’s API endpoint.");
+    return false;
+  }
   const QUrl url(BaseUrl, QUrl::StrictMode);
   if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http") ||
       url.host().isEmpty() || !url.userInfo().isEmpty() || url.hasFragment() ||
@@ -452,6 +576,12 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
   if (Model.contains('\n') || Model.contains('\r') ||
       AdvisorModel.contains('\n') || AdvisorModel.contains('\r')) {
     error = Text::tr("The model name cannot contain line breaks.");
+    return false;
+  }
+  if (requireModel && Plan == Subscription::OpenCodeGo &&
+      goProtocol(Model, Capabilities) != Protocol) {
+    error = Text::tr(
+        "Choose a supported chat model from the OpenCode Go model list.");
     return false;
   }
   if (ContextTokens <= 0 || OutputTokens <= 0 ||
@@ -513,6 +643,8 @@ QJsonObject ModelProfile::toJson() const {
                      {"anthropicVersion", AnthropicVersion},
                      {"completionTokenField", CompletionTokenField},
                      {"reasoningEffort", ReasoningEffort}};
+  if (subscribed())
+    result["subscription"] = subscriptionId(Plan);
   if (!AdvisorModel.isEmpty()) {
     result["advisorModel"] = AdvisorModel;
     result["automaticAdvisor"] = AutomaticAdvisor;
@@ -540,8 +672,9 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
     error = Text::tr("Unknown model protocol.");
     return std::nullopt;
   }
-  for (const char *key : {"url", "model", "credentialId", "anthropicVersion",
-                          "completionTokenField", "reasoningEffort"})
+  for (const char *key :
+       {"url", "model", "credentialId", "subscription", "anthropicVersion",
+        "completionTokenField", "reasoningEffort"})
     if (value.contains(key) && !value.value(key).isString()) {
       error = Text::tr("Wrong type for model configuration field: %1")
                   .arg(QLatin1String(key));
@@ -562,6 +695,12 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       error = Text::tr("Invalid image input setting.");
       return std::nullopt;
     }
+  }
+  const auto id = value["subscription"].toString();
+  result.Plan = subscriptionFor(id);
+  if (!id.isEmpty() && !result.subscribed()) {
+    error = Text::tr("Unknown subscription provider.");
+    return std::nullopt;
   }
   result.FollowModelContext = value["followModelContext"].toBool();
   result.AdvisorModel = value.value("advisorModel").toString().trimmed();
@@ -588,6 +727,7 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
   if (result.officialDeepSeek())
     result.ReasoningEffort = result.deepSeekEffort();
   result.Capabilities = capabilities(value["capabilities"].toObject());
+  result.applySubscriptionRoute();
   const auto integer = [&](const char *key, int &target) {
     if (!value.contains(key))
       return true;

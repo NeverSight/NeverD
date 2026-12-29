@@ -5,6 +5,7 @@ add_neverd_component_library(NeverDBackendC
   CValueAvailability.cpp
   CAnalysisDispatch.cpp
   DebugParamBinding.cpp
+  LinkedObjects.cpp
   COFFSEHFaults.cpp
   COFFSEHStates.cpp
   MsvcCallee.cpp
@@ -32,6 +33,8 @@ add_neverd_component_library(NeverDBackendC
   HighC/X86/HighCPortableX87.cpp
   HighC/HighCSourceCalls.cpp
   HighC/HighCSourceNames.cpp
+  HighC/HighCFrameStorage.cpp
+  HighC/HighCResultNames.cpp
   HighC/HighCFuncWriter.cpp
   HighC/HighCStmtWriter.cpp
   HighC/HighCValueAvailability.cpp
@@ -54,7 +57,9 @@ add_neverd_component_library(NeverDBackendC
   LLVMC/X86/LLVMCRegistrationCallbacks.cpp
   LLVMC/LLVMCVariableEdits.cpp
   LLVMC/LLVMCExprWriter.cpp
+  LLVMC/LLVMCFrameStorage.cpp
   LLVMC/LLVMCFuncWriter.cpp
+  LLVMC/LLVMCLocalNames.cpp
   LLVMC/LLVMCMemoryUpdates.cpp
   LLVMC/LLVMCScalarRegions.cpp
   LLVMC/LLVMCScalarExpressions.cpp

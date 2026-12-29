@@ -41,10 +41,38 @@ QVariantList WorkspaceScreen::pending() const {
 bool WorkspaceScreen::paused() const {
   return isSide() ? side()->queuePaused() : Client.queuePaused();
 }
+bool WorkspaceScreen::stopping() const {
+  return !StoppingRun.isEmpty() && running() &&
+         field(usage().value("run").toMap(), "id") == StoppingRun;
+}
+
+void WorkspaceScreen::chooseResume(QString label) {
+  choose(std::move(label), [this, key = chatKey(), inputs = pending()] {
+    chat();
+    auto resume = [this, key, inputs] {
+      if (!Client.connected() || key != chatKey() || !paused() ||
+          inputs.isEmpty() || inputs != pending())
+        return;
+      if (auto *target = side())
+        target->resumeQueue();
+      else
+        Client.resumeInputQueue();
+    };
+    // F7 pauses the queue before the model finishes cancelling. Its final
+    // snapshot pauses it again. Honor an explicit Resume only after that
+    // snapshot, without forwarding it to another chat or a changed queue.
+    if (stopping())
+      ResumeAfterStop = std::move(resume);
+    else
+      resume();
+  });
+}
 int WorkspaceScreen::stashed() const {
   return isSide() ? side()->stashedCursor() : Client.stashedCursor();
 }
 void WorkspaceScreen::stop() {
+  ResumeAfterStop = {};
+  StoppingRun = field(usage().value("run").toMap(), "id");
   if (auto *target = side())
     target->cancel();
   else
@@ -116,6 +144,7 @@ void WorkspaceScreen::switchChat(bool useSide) {
 }
 
 void WorkspaceScreen::resetActions() {
+  ResumeAfterStop = {};
   snapshotFile();
   PendingModes.clear();
   if (!PendingInspection.isEmpty())
@@ -139,6 +168,8 @@ void WorkspaceScreen::resetActions() {
   ReaderSelection.reset();
   Passage.reset();
   Preview.reset();
+  Picture.reset();
+  PasteImage = {};
   Mark.reset();
   ReaderBoxes.clear();
   ReaderAnchor.reset();
@@ -152,6 +183,8 @@ void WorkspaceScreen::resetActions() {
   if (CheckingConnection && Client.connected() && Client.testingConnection())
     Client.cancelConnectionTest();
   CheckingConnection = false;
+  if (std::exchange(CheckingSubscription, false) && Client.connected())
+    Client.cancelSubscriptionLogin();
   if (!AdvisorRequest.isEmpty()) {
     const auto id = std::exchange(AdvisorRequest, {});
     if (Client.connected())
@@ -261,8 +294,8 @@ void WorkspaceScreen::buildSections() {
            "pin",     "rename",   "export",    "archived", "archive",
            "delete"});
   section(guiText("ContextMeter", "Context"),
-          {"evidence", "context", "attachments", "detach", "preview", "compact",
-           "transfer", "usage", "execution"});
+          {"evidence", "context", "image", "attachments", "detach", "preview",
+           "compact", "transfer", "usage", "execution"});
   section(guiText("PromptSettings", "Project"),
           {"workspace", "project", "files", "tabs", "open", "create", "git",
            "objects", "inspect", "review", "approvals"});
@@ -428,11 +461,14 @@ void WorkspaceScreen::help() {
       guiText("ModelSettings", "Advanced run settings") + "\n" + "Ctrl-O   " +
       guiText("EditorWorkspace", "Code editor") + "\n\n" + "/files   " +
       guiText("Main", "Project files") + "\n" + "@ /context " +
-      guiText("ContextPicker", "Add analysis context") + "\n" + "/preview " +
-      guiText("ContextMeter", "Next message context") + "\n" + "/links   " +
-      TerminalText::tr("Links and file locations") + "\n" + "/git     " +
-      guiText("EditorWorkspace", "Source control") + "\n" + "/settings " +
-      guiText("WorkspaceSettings", "Workspace settings");
+      guiText("ContextPicker", "Add analysis context") + "\n" +
+      (Client.activeProject().contains("imageRoot")
+           ? "/image   " + guiText("AttachmentButton", "Add images…") + "\n"
+           : QString{}) +
+      "/preview " + guiText("ContextMeter", "Next message context") + "\n" +
+      "/links   " + TerminalText::tr("Links and file locations") + "\n" +
+      "/git     " + guiText("EditorWorkspace", "Source control") + "\n" +
+      "/settings " + guiText("WorkspaceSettings", "Workspace settings");
   guide.Groups.emplace_back(guiText("ShortcutGuide", "Workspace"),
                             conversation.split('\n', Qt::SkipEmptyParts));
   guide.Groups.emplace_back(

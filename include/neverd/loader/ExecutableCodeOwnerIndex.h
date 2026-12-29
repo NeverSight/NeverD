@@ -36,6 +36,8 @@ private:
   friend bool
   isExplicitlyOwnedFunctionFragment(const BinaryImage &, va_t, va_t,
                                     const ExecutableCodeOwnerIndex *);
+  friend bool hasExecutableCodeOwnerRange(const BinaryImage &, va_t, uint64_t,
+                                          const ExecutableCodeOwnerIndex *);
 
   bool isImportStubAt(va_t Addr) const;
   bool hasFunctionSymbolAt(va_t Addr, bool IncludeBoundaryGuesses) const;
@@ -59,6 +61,12 @@ private:
   // within one exact primary owner; callable entries remain a separate fact.
   std::vector<std::tuple<va_t, va_t, va_t>> FunctionFragments;
 };
+
+/// BinaryImage::hasExecutableCodeOwnerRange(). An index of this image finds
+/// the owner of a single byte that no code section holds by search.
+bool hasExecutableCodeOwnerRange(const BinaryImage &Image, va_t Address,
+                                 uint64_t Size,
+                                 const ExecutableCodeOwnerIndex *Index);
 
 /// Exact runtime metadata must link a non-primary range to an existing primary
 /// function. Indexed and live queries share the same relationship rules; a

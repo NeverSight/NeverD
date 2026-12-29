@@ -3288,6 +3288,15 @@ void checkKernelProjection(
     Check(*It, Text);
   }
 }
+
+/// \p C without the casts that restate the type of a number it passes.
+std::string plainNumbers(llvm::StringRef C) {
+  std::string Text = C.str();
+  for (const std::string Cast : {"(uint32_t)(void*)", "(int32_t)"})
+    for (size_t At; (At = Text.find(Cast)) != std::string::npos;)
+      Text.erase(At, Cast.size());
+  return Text;
+}
 } // namespace
 
 // A bare return leaves the incoming EAX
@@ -5452,7 +5461,7 @@ TEST(X86LinuxKernelSource, I386LongLongParserAndDmaMapKeepStackAndHighWord) {
         EXPECT_EQ(Args[J].Bytes, 4u);
       }
       EXPECT_EQ(Op.Output.Size, 8u);
-      EXPECT_TRUE(C.contains("4, 5, 6)") || C.contains(" = 6;") || !DMA)
+      EXPECT_EQ(llvm::StringRef(plainNumbers(C)).contains("4, 5, 6)"), DMA)
           << C.str();
       EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
     });
@@ -12182,14 +12191,8 @@ TEST(X86LinuxKernelSource, I386ConsoleCallbacksSeparatePushesFromFrameSpills) {
       if (Words == 2) {
         EXPECT_EQ(Call.StackArgumentOffsets.back(), 4);
         EXPECT_TRUE(C.contains("((void (*)(uint32_t,")) << C.str();
-        // At O0 the older push may reach the call through a frame load.
-        if (!C.contains(", 4, 5)")) {
-          const auto Store = C.find(" = 5;");
-          ASSERT_NE(Store, llvm::StringRef::npos) << C.str();
-          const auto Slot = C.take_front(Store).rsplit(' ').second;
-          ASSERT_FALSE(Slot.empty());
-          EXPECT_TRUE(C.drop_front(Store).contains(Slot)) << C.str();
-        }
+        EXPECT_TRUE(llvm::StringRef(plainNumbers(C)).contains(", 4, 5)"))
+            << C.str();
       }
       EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
     });
@@ -13842,7 +13845,8 @@ TEST(X86LinuxKernelSource, I386CallbackPrefixPrecedesPushedTail) {
       EXPECT_EQ(Call.StackArgumentOffsets.front(), 0);
       EXPECT_FALSE(C.contains("(*)()")) << C.str();
       EXPECT_TRUE(C.contains(", 2, 3, ")) << C.str();
-      EXPECT_TRUE(C.contains(", 3, 4)") || C.contains(" = 4;")) << C.str();
+      EXPECT_TRUE(llvm::StringRef(plainNumbers(C)).contains(", 3, 4)"))
+          << C.str();
       EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
     });
   }
@@ -16819,7 +16823,8 @@ TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
         I.BytePatchRanges.emplace_back(SiteTable + 5, 1);
       readX86LinuxPatchSites(I);
       for (unsigned Offset : {0u, WordBytes, 2 * WordBytes})
-        EXPECT_EQ(I.DataPtrRelocSlots.count(SiteTable + Offset), K == Valid && Offset < 2 * WordBytes);
+        EXPECT_EQ(I.DataPtrRelocSlots.count(SiteTable + Offset),
+                  K == Valid && Offset < 2 * WordBytes);
       if (K == Valid)
         checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
           EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
@@ -19265,7 +19270,7 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
     EXPECT_EQ(Params.back().Kind, SourceABICarrierKind::Stack);
     EXPECT_EQ(Params.back().StackOffset, 8);
     EXPECT_EQ(Params.back().Bytes, 4u);
-    EXPECT_TRUE(C.contains(", 7)") || C.contains(" = 7;")) << C.str();
+    EXPECT_TRUE(llvm::StringRef(plainNumbers(C)).contains(", 7)")) << C.str();
     EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
   });
 

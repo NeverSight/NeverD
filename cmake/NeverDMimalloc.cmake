@@ -213,14 +213,16 @@ function(neverd_fetch_mimalloc)
   # it reserves it; where transparent huge pages back the chunk, the
   # kernel's madvise defrag compacts and zeroes whole 2 MiB pages a run
   # never touches: several times the system CPU and about twice the peak
-  # RSS of a threaded run (docs/testing.md). Committing on demand takes none
-  # of that and leaves the THP policy, which acts on the whole process and
-  # the processes it starts, as it is; MIMALLOC_ARENA_EAGER_COMMIT still
-  # overrides it. The first arena is 256 MiB (in KiB below) rather than 1 GiB:
-  # making it writes to bookkeeping in proportion to its size, which the
-  # smallest runs notice, and later arenas grow by themselves.
+  # RSS of a threaded run (docs/testing.md). Setting 3 commits the chunk
+  # whole and asks for no huge pages: it takes none of that, saves the calls
+  # that committing on demand makes, and leaves the THP policy, which acts on
+  # the whole process and the processes it starts, as it is;
+  # MIMALLOC_ARENA_EAGER_COMMIT still overrides it. The first arena is
+  # 256 MiB (in KiB below) rather than 1 GiB: making it writes to bookkeeping
+  # in proportion to its size, which the smallest runs notice, and later
+  # arenas grow by themselves.
   if(CMAKE_SYSTEM_NAME MATCHES "Linux")
-    list(APPEND MI_EXTRA_CPPDEFS "MI_DEFAULT_ARENA_EAGER_COMMIT=0"
+    list(APPEND MI_EXTRA_CPPDEFS "MI_DEFAULT_ARENA_EAGER_COMMIT=3"
       "MI_DEFAULT_ARENA_RESERVE=262144")
   endif()
   # EXCLUDE_FROM_ALL also excludes upstream install rules, without replacing

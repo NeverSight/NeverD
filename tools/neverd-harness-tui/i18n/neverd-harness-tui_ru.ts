@@ -837,6 +837,14 @@ F10      Выход
       <source>One absolute file path per line</source>
       <translation>По одному абсолютному пути к файлу на строку</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Вставить изображение</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>Изображение в буфере обмена недоступно. Нажмите F3 для выбора файла.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

@@ -24,6 +24,8 @@ endif()
 if(NEVERD_PROFILE_GENERATE)
   add_compile_options(-fprofile-generate)
   add_link_options(-fprofile-generate)
+  # A program writes its profile as it exits, so none may leave without that.
+  add_compile_definitions(NEVERD_RECORDS_PROFILE=1)
   return()
 endif()
 if(NOT EXISTS "${NEVERD_PROFILE_USE}")

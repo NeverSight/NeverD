@@ -837,6 +837,14 @@ F10      Beenden
       <source>One absolute file path per line</source>
       <translation>Ein absoluter Dateipfad pro Zeile</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Bild einfügen</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>Kein Bild in der Zwischenablage verfügbar. Mit F3 eine Datei auswählen.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

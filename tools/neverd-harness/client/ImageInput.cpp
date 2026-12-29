@@ -4,18 +4,24 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// The GUI owns clipboard access and image decoding. The runtime owns storage.
+/// The clients decode local images. The runtime owns storage.
 //===----------------------------------------------------------------------===//
 #include "ImageInput.h"
 
 #include "Config.h"
 #include "platform/AppPaths.h"
 
+#include <QApplicationStatic>
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QPainter>
+#include <QRegularExpression>
+#include <QtEndian>
 #include <cmath>
 
 namespace neverd::harness {
@@ -30,11 +36,20 @@ bool imageFiles(const QList<QUrl> &urls) {
   return true;
 }
 namespace {
+// A long transcript can expose dozens of thumbnails at once. Limit full
+// resolution decodes independently of the machine's logical core count.
+struct DecodePool final : QThreadPool {
+  DecodePool() { setMaxThreadCount(2); }
+};
+Q_APPLICATION_STATIC(DecodePool, Decoders)
+
 bool bounded(QSize size) {
   return size.width() > 0 && size.height() > 0 &&
          qint64(size.width()) * size.height() <= kImageInputPixels;
 }
 } // namespace
+
+QThreadPool *imageDecodePool() { return Decoders(); }
 
 QByteArray imagePng(QImage image, QString &error) {
   if (image.isNull() || !bounded(image.size())) {
@@ -102,5 +117,44 @@ QByteArray imageFilePng(const QUrl &url, QString &error) {
     return {};
   }
   return imagePng(reader.read(), error);
+}
+
+QByteArray storedImagePng(const QString &root, const QVariantMap &reference) {
+  static const QRegularExpression hash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+  const auto sha = reference.value("sha256").toString();
+  const auto bytes = reference.value("bytes").toLongLong();
+  const auto width = reference.value("width").toUInt();
+  const auto height = reference.value("height").toUInt();
+  if (reference.value("kind") != "image" ||
+      reference.value("mimeType") != "image/png" || !width || !height ||
+      width > kImageMaxSide || height > kImageMaxSide || bytes < 45 ||
+      bytes > kImageStoredBytes || !QDir::isAbsolutePath(root) ||
+      isRemotePath(root) || !hash.match(sha).hasMatch())
+    return {};
+  QDir dir(root);
+  for (const auto &part : {QStringLiteral("."), QStringLiteral("attachments"),
+                           QStringLiteral("images")}) {
+    if (!dir.cd(part))
+      return {};
+    const QFileInfo info(dir.absolutePath());
+    if (info.isSymLink() || info.isJunction())
+      return {};
+  }
+  const QFileInfo info(dir.filePath(sha + ".png"));
+  if (info.isSymLink() || info.isJunction() || !info.isFile() ||
+      info.size() != bytes)
+    return {};
+  QFile file(info.absoluteFilePath());
+  if (!file.open(QIODevice::ReadOnly))
+    return {};
+  auto data = file.read(bytes + 1);
+  if (data.size() != bytes || !data.startsWith("\x89PNG\r\n\x1a\n") ||
+      data.mid(12, 4) != "IHDR" ||
+      qFromBigEndian<quint32>(data.constData() + 16) != width ||
+      qFromBigEndian<quint32>(data.constData() + 20) != height ||
+      QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() !=
+          sha.toLatin1())
+    return {};
+  return data;
 }
 } // namespace neverd::harness

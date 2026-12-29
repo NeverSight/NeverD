@@ -140,6 +140,11 @@ public:
   QString CalculationSystem;
   // Optional alternate role for plain turns with no advertised tools.
   QString ConversationSystem;
+  // Span emitted by the runtime, never inferred from role or user text.
+  struct {
+    qsizetype Start = 0;
+    qsizetype Length = 0;
+  } BackendAdvice;
   bool CompactOnly = false;
   QString requestPhase() const;
   QJsonObject CompactSelection;
@@ -236,6 +241,8 @@ private:
   TurnProfile profileForTurn() const;
   QString previousReadAnswer() const;
   void configureReadTrial();
+  enum class ReadGuidance { Normal, Paths, Next, Answer };
+  ReadGuidance readGuidance() const;
   bool reviewingReads() const { return SerialReadTrial && ReadReview; }
   bool reviewReadReply(ModelTurn &turn);
   bool checkingRead() const {
@@ -367,6 +374,7 @@ private:
   bool ReadCitation = false;
   bool ReadAnchor = false;
   bool ReadRoles = false;
+  QString ReadSystem;
   bool CitingRead = false;
   enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };
   ReadReader Reader = ReadReader::Off;

@@ -51,10 +51,21 @@ enum class Producer {
   // mov eax, dword ptr [rax]; test edx, edx; je next | movsxd rcx, eax: the
   // guard's block extends a register that a predecessor block wrote.
   SignExtendedIncomingRegister,
-  SignExtendedWordLoad, // movsx rcx, word ptr [rax]
-  SignExtendedByteLoad, // movsx rcx, byte ptr [rax]
-  ZeroExtendedLoad,     // mov ecx, dword ptr [rax]
-  WideLoad,             // mov rcx, qword ptr [rax]
+  SignExtendedWordLoad,     // movsx rcx, word ptr [rax]
+  SignExtendedByteLoad,     // movsx rcx, byte ptr [rax]
+  SignExtendedWordRegister, // mov eax, dword ptr [rax]; movsx rcx, ax
+  ZeroExtendedLoad,         // mov ecx, dword ptr [rax]
+  WideLoad,                 // mov rcx, qword ptr [rax]
+  // mov r9, r8; movsxd rcx, r9d: the check reads the argument itself, R8D,
+  // and the index the low half of a copy of all of R8.
+  SignExtendedArgumentCopy,
+  WideArgumentCopy, // mov rcx, r8: every bit of R8 is the index
+  // mov r8, [rax]; test edx, edx; je next; mov r8, [rax+8]; next: the check
+  // reads the joined R8, and the index is a copy of R8D, mov ecx, r8d, made
+  // after the check or before it, or of all of R8.
+  JoinedLoadsCopiedAfter,
+  JoinedLoadsCopiedBefore,
+  JoinedLoadsWideCopy,
 };
 
 /// The width of the range check: cmp cl/cx/ecx/rcx, 5.
@@ -69,8 +80,11 @@ struct Shape {
 
   std::string name() const {
     static const char *const Producers[] = {
-        "movsxd-load", "movsxd-reg", "movsxd-incoming-reg", "movsx16-load",
-        "movsx8-load", "mov32-load", "mov64-load"};
+        "movsxd-load",  "movsxd-reg",        "movsxd-incoming-reg",
+        "movsx16-load", "movsx8-load",       "movsx16-reg",
+        "mov32-load",   "mov64-load",        "movsxd-copy",
+        "mov64-copy",   "joined-copy-after", "joined-copy-before",
+        "joined-copy64"};
     static const char *const Guards[] = {"cl", "cx", "ecx", "rcx"};
     return std::string(Producers[static_cast<int>(Index)]) + " cmp " +
            Guards[static_cast<int>(Check)] + (Signed ? " jg" : " ja") +
@@ -124,13 +138,27 @@ Fixture makeFixture(const Shape &S) {
   case Producer::SignExtendedByteLoad:
     W.put({0x48, 0x0f, 0xbe, 0x08});
     break;
+  case Producer::SignExtendedWordRegister:
+    W.put({0x8b, 0x00, 0x48, 0x0f, 0xbf, 0xc8});
+    break;
   case Producer::ZeroExtendedLoad:
     W.put({0x8b, 0x08});
     break;
   case Producer::WideLoad:
     W.put({0x48, 0x8b, 0x08});
     break;
+  case Producer::SignExtendedArgumentCopy:
+  case Producer::WideArgumentCopy:
+    break; // written after the check
+  case Producer::JoinedLoadsCopiedAfter:
+  case Producer::JoinedLoadsCopiedBefore:
+  case Producer::JoinedLoadsWideCopy:
+    W.put({0x4c, 0x8b, 0x00, 0x85, 0xd2, 0x74, 0x04, 0x4c, 0x8b, 0x40, 0x08});
+    if (S.Index == Producer::JoinedLoadsCopiedBefore)
+      W.put({0x44, 0x89, 0xc1}); // mov ecx, r8d
+    break;
   }
+  const bool ChecksR8 = S.Index >= Producer::SignExtendedArgumentCopy;
   switch (S.Check) {
   case Guard::Byte:
     W.put({0x80, 0xf9, 0x05});
@@ -139,14 +167,27 @@ Fixture makeFixture(const Shape &S) {
     W.put({0x66, 0x83, 0xf9, 0x05});
     break;
   case Guard::Dword:
-    W.put({0x83, 0xf9, 0x05});
+    if (ChecksR8)
+      W.put({0x41, 0x83, 0xf8, 0x05}); // cmp r8d, 5
+    else
+      W.put({0x83, 0xf9, 0x05});
     break;
   case Guard::Qword:
-    W.put({0x48, 0x83, 0xf9, 0x05});
+    if (ChecksR8)
+      W.put({0x49, 0x83, 0xf8, 0x05}); // cmp r8, 5
+    else
+      W.put({0x48, 0x83, 0xf9, 0x05});
     break;
   }
   W.put({0x0f, static_cast<uint8_t>(S.Signed ? 0x8f : 0x87)});
   const size_t ToEpilogue = W.u32(0);
+  if (S.Index == Producer::SignExtendedArgumentCopy)
+    W.put({0x4d, 0x89, 0xc1, 0x49, 0x63, 0xc9});
+  else if (S.Index == Producer::WideArgumentCopy ||
+           S.Index == Producer::JoinedLoadsWideCopy)
+    W.put({0x4c, 0x89, 0xc1});
+  else if (S.Index == Producer::JoinedLoadsCopiedAfter)
+    W.put({0x44, 0x89, 0xc1});
   if (S.RedefineAfterGuard)
     W.put({0x48, 0x8b, 0x48, 0x08}); // mov rcx, [rax+8]
   W.put({0x48, 0x8d, 0x15});         // lea rdx, [rip + __ImageBase]
@@ -273,6 +314,52 @@ TEST(COFFNarrowGuard, ExtendedSelectorsTheCheckCovers) {
   }
 }
 
+// A check of R8D bounds the low half of a copy of R8. The argument has no
+// writer that both reads could share, so they must be parts of one register.
+TEST(COFFNarrowGuard, ACheckOfAnArgumentBoundsTheLowHalfOfItsCopy) {
+  Shape S{Producer::SignExtendedArgumentCopy, Guard::Dword};
+  const auto F = makeFixture(S);
+  expectExact(F, recover(F));
+  S.Signed = true;
+  expectUnresolved(recover(makeFixture(S)));
+  // Nothing checks the high half of the copy.
+  expectUnresolved(
+      recover(makeFixture({Producer::WideArgumentCopy, Guard::Dword})));
+}
+
+// A small number that bounds a joined value bounds its low half too, whether
+// the half was copied before the check or after it.
+TEST(COFFNarrowGuard, ACheckOfAJoinedValueBoundsItsLowHalf) {
+  for (const Producer Index :
+       {Producer::JoinedLoadsCopiedAfter, Producer::JoinedLoadsCopiedBefore}) {
+    Shape S{Index, Guard::Qword};
+    SCOPED_TRACE(S.name());
+    const auto F = makeFixture(S);
+    expectExact(F, recover(F));
+    S.Signed = true;
+    expectUnresolved(recover(makeFixture(S)));
+  }
+  // A check of the low half says nothing of the high one.
+  expectUnresolved(
+      recover(makeFixture({Producer::JoinedLoadsWideCopy, Guard::Dword})));
+}
+
+// `movsx rcx, ax` makes ECX the same extension of AX as RCX: a check of ECX
+// bounds the index although AX, the value both extend, is narrower.
+TEST(COFFNarrowGuard, ACheckWiderThanTheSelectorBoundsItsExtension) {
+  for (const Producer Index :
+       {Producer::SignExtendedWordLoad, Producer::SignExtendedByteLoad,
+        Producer::SignExtendedWordRegister}) {
+    Shape S{Index, Guard::Dword};
+    SCOPED_TRACE(S.name());
+    const auto F = makeFixture(S);
+    expectExact(F, recover(F));
+    // A signed check lets every negative selector through.
+    S.Signed = true;
+    expectUnresolved(recover(makeFixture(S)));
+  }
+}
+
 TEST(COFFNarrowGuard, ChecksThatLeaveTheIndexUnboundedStayUnresolved) {
   Shape Signed;
   Signed.Signed = true;
@@ -286,6 +373,7 @@ TEST(COFFNarrowGuard, ChecksThatLeaveTheIndexUnboundedStayUnresolved) {
        {Shape{Producer::SignExtendedLoad, Guard::Word},
         Shape{Producer::SignExtendedIncomingRegister, Guard::Word},
         Shape{Producer::SignExtendedWordLoad, Guard::Byte},
+        Shape{Producer::SignExtendedWordRegister, Guard::Byte},
         Shape{Producer::ZeroExtendedLoad, Guard::Word},
         Shape{Producer::WideLoad, Guard::Dword}, Signed, SignedZeroExtended,
         SignedIncoming, Redefined}) {

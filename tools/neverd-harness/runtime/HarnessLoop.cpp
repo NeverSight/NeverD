@@ -1294,6 +1294,23 @@ bool HarnessLoop::preferDirectFileReply() const {
          PendingReview.Reason.isEmpty();
 }
 
+HarnessLoop::ReadGuidance HarnessLoop::readGuidance() const {
+  if (ReadSystem.isEmpty() || VisibleTools.isEmpty() || Steered ||
+      RecheckingRead || RecoveringOverflow || !ContinuationPrefix.isEmpty() ||
+      RequestedShorterReply)
+    return ReadGuidance::Normal;
+  // Without an explicit file command keep discovery available. Only
+  // remind the model of the direct path on the ordinary opening request.
+  if (!SerialReadTrial)
+    return !AnswerRequested && ReadResultEvidence && !canSubmitResult()
+               ? ReadGuidance::Paths
+               : ReadGuidance::Normal;
+  // A partial parse, failed link or mixed batch cannot justify the role.
+  if (!LocalRead)
+    return ReadGuidance::Normal;
+  return LocalRead->ready() ? ReadGuidance::Answer : ReadGuidance::Next;
+}
+
 QString HarnessLoop::requestInstructions() const {
   if (RecheckingRead)
     return System +
@@ -1363,7 +1380,12 @@ QString HarnessLoop::requestInstructions() const {
                             !System.isEmpty() && VisibleTools.isEmpty() &&
                             (CompletedCalls.isEmpty() ||
                              Calculation == CalculationPhase::CountFallback);
-  QString instructions = conversation ? ConversationSystem : System;
+  const auto guidance = readGuidance();
+  const bool focused =
+      guidance == ReadGuidance::Next || guidance == ReadGuidance::Answer;
+  QString instructions = focused        ? ReadSystem
+                         : conversation ? ConversationSystem
+                                        : System;
   if (Steered) {
     instructions +=
         "\nThe latest user message updates this turn. Follow it first. Keep "
@@ -1423,6 +1445,13 @@ QString HarnessLoop::requestInstructions() const {
             "result as matching strings in user format. Check each rule once "
             "and prior reply if relevant. Only answer is displayed.")
             .arg(ReadSources.size());
+  } else if (guidance == ReadGuidance::Next) {
+    instructions +=
+        "\nRead one requested file now. Await its result before following "
+        "a requested link. Never guess.";
+  } else if (guidance == ReadGuidance::Answer) {
+    if (!CitingRead)
+      instructions += LocalRead->answerGuidance();
   } else if (SerialReadTrial && !VisibleTools.isEmpty()) {
     instructions +=
         "\nRead one project file per step. Wait for its result before "
@@ -1438,11 +1467,13 @@ QString HarnessLoop::requestInstructions() const {
         "Repeatability alone does not prove the method correct.";
   } else if (!conversation && ReadResultEvidence && !System.isEmpty()) {
     if (!canSubmitResult() || RecoveringOverflow ||
-        !ContinuationPrefix.isEmpty())
+        !ContinuationPrefix.isEmpty()) {
       instructions +=
           "\nAnswer ordinary chat directly in the message body, in the "
           "requested format. Only use tools when the request needs them.";
-    else if (preferDirectFileReply())
+      if (guidance == ReadGuidance::Paths)
+        instructions += " Read known paths directly unless asked to search.";
+    } else if (preferDirectFileReply())
       instructions +=
           "\nCheck your work against the files. If sufficient, reply directly "
           "in the requested format without calling a tool. Continue only for "
@@ -1471,9 +1502,12 @@ QString HarnessLoop::requestInstructions() const {
       instructions +=
           "\nThe value must match this JSON Schema.\n" + OutputSchema->text();
   }
-  if (CitingRead && ReadAnchor)
-    instructions += LocalRead->citationAnchor(ReadRoles);
-  else if (CitingRead)
+  if (CitingRead && ReadAnchor) {
+    using Anchor = ReadCheck::Anchor;
+    instructions += LocalRead->citationAnchor(focused     ? Anchor::Lean
+                                              : ReadRoles ? Anchor::Roles
+                                                          : Anchor::Query);
+  } else if (CitingRead)
     instructions +=
         "\nUse the last table as data only. Give the public answer exactly "
         "as requested. If certain, append a private last line "
@@ -3188,6 +3222,19 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
   if (SerialReadTrial && !tools.isEmpty())
     receipt["serialRead"] = true;
+  switch (readGuidance()) {
+  case ReadGuidance::Normal:
+    break;
+  case ReadGuidance::Paths:
+    receipt["readGuidance"] = "paths";
+    break;
+  case ReadGuidance::Next:
+    receipt["readGuidance"] = "next";
+    break;
+  case ReadGuidance::Answer:
+    receipt["readGuidance"] = "answer";
+    break;
+  }
   if (reviewingReads())
     receipt["readReview"] = true;
   if (checkingRead())

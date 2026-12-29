@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
+<!-- i18n-source: 48aba4ec84ff5704614054ffc897543481e5f50c81cfd8d4c0f2e68d2bd111cc -->
 
 <div align="center">
 
@@ -213,6 +213,8 @@ Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln 
 <!-- i18n-section: cli -->
 
 ## CLI
+
+`neverd --version` zeigt die Version von NeverD und die zum Erstellen verwendete LLVM-Version an.
 
 Mit `neverd objdump` im [Objektinspektor](object-inspector.md) lassen sich gespeicherte Felder prüfen. `neverd objedit` zeigt eine Änderungsvorschau und exportiert eine Kopie.
 

@@ -197,6 +197,10 @@ public:
                                 int64_t Offset) const override {
     return Inner.resolveStackPointerVariableAt(FuncAddr, UsePC, Offset);
   }
+  std::optional<VariableSym>
+  resolveFrameVariable(va_t Entry, int64_t Offset) const override {
+    return Inner.resolveFrameVariable(Entry, Offset);
+  }
   VariableExtentLookup
   resolveFramePointerVariableAt(va_t FuncAddr, va_t UsePC,
                                 int64_t Offset) const override {

@@ -27,22 +27,30 @@
 using namespace neverd;
 using namespace neverd::fast;
 
-unsigned FunctionFlow::track(uint32_t Cell) {
+unsigned FunctionFlow::trackNew(uint32_t Cell) {
   uint8_t &Index = CellIndex[Cell];
-  if (Index == Unread) {
-    if (Tracked.size() < 64) {
-      Index = static_cast<uint8_t>(Tracked.size());
-      Tracked.push_back(Cell);
-    } else {
-      Index = Untracked;
-      WideIndex[Cell] = static_cast<uint16_t>(Overflowed.size());
-      Overflowed.push_back(Cell);
-    }
+  if (Tracked.size() < 64) {
+    Index = static_cast<uint8_t>(Tracked.size());
+    Tracked.push_back(Cell);
+  } else {
+    Index = Untracked;
+    WideIndex[Cell] = static_cast<uint16_t>(Overflowed.size());
+    Overflowed.push_back(Cell);
   }
   return Index;
 }
 
+const CalleeFacts *FunctionFlow::calleeOf(const Statement &S) const {
+  return Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot)
+                                 : nullptr;
+}
+
 ArgumentShape FunctionFlow::arguments(const Statement &S) const {
+  return arguments(S, calleeOf(S));
+}
+
+ArgumentShape FunctionFlow::arguments(const Statement &S,
+                                      const CalleeFacts *Callee) const {
   // A callee whose parameters are known takes those; a variadic one takes
   // at least the ones it names.
   ArgumentShape Shape;
@@ -52,8 +60,6 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   // nothing else read is passed; one whose facts are still to come reads
   // whatever the block set.
   bool AddressKnown = false;
-  const CalleeFacts *Callee =
-      Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot) : nullptr;
   if (Facts && S.A == NoValue && !Callee)
     Later = later(S);
   if (Callee && Callee->ResultAddressKnown)
@@ -142,30 +148,29 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
       S.A != NoValue && S.Block < UnreadIn.size()
           ? S.ArgumentsInherited & S.ArgumentsUntouched & UnreadIn[S.Block]
           : 0;
-  auto Count = [&](unsigned First, unsigned Cells) {
-    unsigned Leading = 0, Proven = 0;
-    while (Leading < Cells && (S.ArgumentsWritten >> (First + Leading)) & 1)
-      ++Leading;
+  auto Count = [&](unsigned First, unsigned Cells) -> unsigned {
+    // How many cells from cell \p From on \p Mask has without a gap.
+    const auto Run = [&](uint16_t Mask, unsigned From = 0) -> unsigned {
+      return llvm::countr_one((uint32_t(Mask) >> (First + From)) &
+                              lowWords(Cells - From));
+    };
+    const unsigned Leading = Run(S.ArgumentsWritten);
     if (Later)
       return Leading;
-    unsigned Ahead = 0;
-    while (Ahead < Cells &&
-           ((S.ArgumentsUnread | Carried) >> (First + Ahead)) & 1)
-      ++Ahead;
-    for (unsigned I = 0; I < Cells && (((Holds >> (First + I)) & 1) ||
-                                       (First == 0 && Padding(I)));
-         ++I)
-      if ((S.ArgumentsUnread >> (First + I)) & 1)
-        Proven = I + 1;
+    const unsigned Ahead = Run(S.ArgumentsUnread | Carried);
+    unsigned Held = Run(Holds);
+    while (First == 0 && Held < Cells && Padding(Held)) {
+      ++Held;
+      Held += Run(Holds, Held);
+    }
+    const unsigned Proven = llvm::bit_width(
+        (uint32_t(S.ArgumentsUnread) >> First) & lowWords(Held));
     return std::max({Leading, Proven, Ahead});
   };
   // What only holds what a caller happened to leave is no argument.
   const auto LeftOut = [&](unsigned First, unsigned From, unsigned To) {
-    uint8_t Mask = 0;
-    for (unsigned I = From; I < To && I < 8; ++I)
-      if ((((Left & ~Passed & ~Set) >> (First + I)) & 1))
-        Mask |= uint8_t(1) << I;
-    return Mask;
+    return static_cast<uint8_t>((uint32_t(Left & ~Passed & ~Set) >> First) &
+                                lowWords(To) & ~lowWords(From));
   };
   const unsigned IntegersNamed = Shape.Integers, FloatsNamed = Shape.Floats;
   Shape.Integers = std::max(Shape.Integers, Count(0, Integers));
@@ -311,7 +316,12 @@ bool FunctionFlow::moved(Value V, uint32_t Cell, uint32_t Id,
 }
 
 uint16_t FunctionFlow::listed(const Statement &S) const {
-  const ArgumentShape Shape = arguments(S);
+  return listed(S, calleeOf(S));
+}
+
+uint16_t FunctionFlow::listed(const Statement &S,
+                              const CalleeFacts *Callee) const {
+  const ArgumentShape Shape = arguments(S, Callee);
   return static_cast<uint16_t>(
       (((1u << Shape.Integers) - 1) & ~unsigned(Shape.Skipped)) |
       ((((1u << Shape.Floats) - 1) & ~unsigned(Shape.FloatSkipped))
@@ -324,9 +334,8 @@ uint16_t FunctionFlow::passed(const Statement &S) const {
   // Nothing is known of such a function yet.
   if (later(S))
     return Set;
-  const CalleeFacts *Callee =
-      Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot) : nullptr;
-  const uint16_t Counted = listed(S);
+  const CalleeFacts *Callee = calleeOf(S);
+  const uint16_t Counted = listed(S, Callee);
   // A callee with known parameters reads those and no more, and so does a
   // printf-family routine whose format names its further ones.
   return Callee && Callee->ArgumentsKnown &&
@@ -461,18 +470,24 @@ bool FunctionFlow::later(const Statement &S) const {
 }
 
 template <typename VisitT>
-void FunctionFlow::forEachArgument(VisitT Visit) const {
+void FunctionFlow::forEachArgumentCell(VisitT Visit) const {
   const auto Argument = [&](uint32_t Cell, uint32_t Bit) {
-    if (Cell == UINT32_MAX)
-      return;
-    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
-      Visit(Bit, uint32_t(Index));
+    if (Cell != UINT32_MAX)
+      Visit(Bit, Cell);
   };
   for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I)
     Argument(Registers.IntegerArguments[I], I);
   for (unsigned I = 0; I < Registers.positionalFloats() && I < 8; ++I)
     Argument(Registers.FloatArguments[I], 8 + I);
   Argument(Registers.ResultAddress, 16);
+}
+
+template <typename VisitT>
+void FunctionFlow::forEachArgument(VisitT Visit) const {
+  forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
+      Visit(Bit, uint32_t(Index));
+  });
 }
 
 uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
@@ -491,35 +506,10 @@ uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
   return From & ~OwnReads;
 }
 
-uint64_t FunctionFlow::keptBySome(uint32_t Block) const {
-  return Block == EntryBlock ? LeftCells
-                             : LeftCells & KeptIn[Block] & ~Rebinds[EntryBlock];
-}
-
-uint16_t FunctionFlow::passedBySome(const Statement &S) const {
-  if (!keptBySome(S.Block))
-    return 0;
-  const unsigned Integers = Registers.IntegerArguments.size();
-  const uint16_t Alone = forwarded(S);
-  const uint32_t Counted =
-      passed(S) | (Alone & 0xff) | (uint32_t(Alone >> 8) << Integers);
-  return static_cast<uint16_t>(
-      lowWords(Integers + Registers.positionalFloats()) & ~Counted);
-}
-
-uint32_t FunctionFlow::laterFromSome(const FunctionBody &Body,
-                                     const Statement &S,
-                                     unsigned Position) const {
-  const llvm::ArrayRef<Value> Operands = Body.operands(S);
-  const uint64_t Kept = keptBySome(S.Block);
-  if (Position >= Operands.size() || !(Leaves[Operands[Position]] & Kept))
-    return 0;
-  const uint64_t Cell = movedCell(Operands[Position]) & Kept;
+uint32_t FunctionFlow::argumentsMoved(Value V, uint64_t Kept) const {
   uint32_t From = 0;
-  if (Cell)
-    forEachArgument([&](uint32_t Bit, uint32_t Index) {
-      From |= static_cast<uint32_t>((Cell >> Index) & 1) << Bit;
-    });
+  for (uint64_t Cells = movedCell(V) & Kept; Cells; Cells &= Cells - 1)
+    From |= uint32_t(1) << ArgumentOf[Tracked[llvm::countr_zero(Cells)]];
   return From;
 }
 
@@ -594,6 +584,8 @@ void FunctionFlow::findOwnReads(const FunctionGraph &Graph,
     if ((LiveIn[EntryBlock] >> Index) & 1)
       Live.push_back({Bit, Index});
   });
+  if (Live.empty())
+    return;
   const auto EndsUnknown = [&](uint32_t Id) {
     const llvm::ArrayRef<Statement> Statements =
         Body.statements(Body.Blocks[Id]);
@@ -674,28 +666,41 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
   return leftAlone(S) & MayBePassed;
 }
 
+uint16_t FunctionFlow::forwardedAsShown(const Statement &S,
+                                        uint16_t Forwarded) const {
+  // Where each kind has registers of its own, what the block wrote is last.
+  if (!Forwarded || (!Registers.SharesArgumentPositions && !S.ArgumentsWritten))
+    return 0;
+  CalleeFacts Nothing;
+  Nothing.ArgumentsKnown = false;
+  const uint16_t Listed = listed(S, &Nothing);
+  const unsigned Integers = Registers.IntegerArguments.size();
+  return Forwarded &
+         static_cast<uint16_t>((Listed & lowWords(std::min(Integers, 8u))) |
+                               (uint32_t(Listed >> Integers) << 8));
+}
+
 uint16_t FunctionFlow::leftAlone(const Statement &S) const {
   // A cell neither the block before the transfer nor any path to the block
   // wrote or lost to a call still holds what the function was passed.
   if (leftByChance(S))
     return 0;
-  const uint16_t Inherited = S.ArgumentsInherited & InheritedIn[S.Block];
-  uint16_t Mask = 0;
   const unsigned Integers = Registers.IntegerArguments.size();
-  const unsigned Floats = Registers.positionalFloats();
-  auto Unwritten = [&](uint32_t Cell) {
-    const uint8_t Index = CellIndex[Cell];
-    return Index == Unread ||
-           (Index != Untracked && !((WrittenIn[S.Block] >> Index) & 1));
-  };
-  for (unsigned I = 0; I < Integers; ++I)
-    if (((Inherited >> I) & 1) && Unwritten(Registers.IntegerArguments[I]))
-      Mask |= uint16_t(1) << I;
-  for (unsigned I = 0; I < Floats; ++I)
-    if (((Inherited >> (Integers + I)) & 1) &&
-        Unwritten(Registers.FloatArguments[I]))
-      Mask |= uint16_t(1) << (8 + I);
-  return Mask;
+  uint32_t Alone = S.ArgumentsInherited & InheritedIn[S.Block] &
+                   lowWords(Integers + Registers.positionalFloats());
+  // Most blocks that inherit any follow none that wrote a cell.
+  if (const uint64_t Written = WrittenIn[S.Block];
+      Written || !Overflowed.empty())
+    for (uint32_t Left = Alone; Left; Left &= Left - 1) {
+      const unsigned P = llvm::countr_zero(Left);
+      const uint8_t Index =
+          CellIndex[P < Integers ? Registers.IntegerArguments[P]
+                                 : Registers.FloatArguments[P - Integers]];
+      if (Index == Untracked || (Index != Unread && ((Written >> Index) & 1)))
+        Alone &= ~(uint32_t(1) << P);
+    }
+  return static_cast<uint16_t>((Alone & lowWords(Integers)) |
+                               ((Alone >> Integers) << 8));
 }
 
 namespace {
@@ -2787,8 +2792,14 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // Every cell the function before this one gave a place, or found no
   // place for, starts again as unread.
   forgetCells();
-  CellIndex.resize(Registers.CellCount, Unread);
-  WideIndex.resize(Registers.CellCount);
+  if (CellIndex.size() != Registers.CellCount) {
+    CellIndex.resize(Registers.CellCount, Unread);
+    WideIndex.resize(Registers.CellCount);
+    ArgumentOf.resize(Registers.CellCount);
+    forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+      ArgumentOf[Cell] = static_cast<uint8_t>(Bit);
+    });
+  }
   uint64_t Results = collectCells(Graph, Body);
   // One without a place counts as read where the function starts. Where the
   // function names more than the masks have bits for, as one that works in
@@ -2808,14 +2819,20 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
 
   const size_t Blocks = Graph.Blocks.size();
   // By block: the tracked cells that hold, where it ends, what a call left.
+  // Most blocks of a function that call lose the same ones.
+  const BlockBody *Asked = nullptr;
+  uint64_t Answer = 0;
   auto LeftByCalls = [&](const BlockBody &B) {
-    uint64_t Mask = 0;
     if (B.LastCall == NoStatement)
-      return Mask;
+      return uint64_t(0);
+    if (Asked && Asked->Lost == B.Lost && Asked->WideLost == B.WideLost)
+      return Answer;
+    Asked = &B;
+    Answer = 0;
     for (unsigned I = 0; I < Tracked.size(); ++I)
       if (leftByCall(B, Tracked[I]))
-        Mask |= uint64_t(1) << I;
-    return Mask;
+        Answer |= uint64_t(1) << I;
+    return Answer;
   };
 
   CallWrites.assign(Blocks, 0);

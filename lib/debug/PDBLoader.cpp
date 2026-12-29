@@ -14,8 +14,10 @@
 #include "PDBDataContributions.h"
 #include "PDBIdentity.h"
 #include "PDBParameterRecords.h"
+#include "PDBProcedureFrame.h"
 #include "PDBProcedureSignatures.h"
 #include "PDBSectionIdentity.h"
+#include "TypeSize.h"
 
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
@@ -522,12 +524,6 @@ std::string udtSpelling(llvm::StringRef Name, llvm::StringRef UniqueName) {
   return msvcUdtDisplayName(UniqueName);
 }
 
-uint16_t boundedTypeSize(uint64_t Size) {
-  return Size > 0 && Size <= std::numeric_limits<uint16_t>::max()
-             ? static_cast<uint16_t>(Size)
-             : 0;
-}
-
 llvm::codeview::CPUType cpuTypeFromMachine(llvm::pdb::PDB_Machine Machine) {
   using llvm::codeview::CPUType;
   using llvm::pdb::PDB_Machine;
@@ -756,6 +752,17 @@ struct PDBDebugContext::Impl {
   mutable VariableTable StackPointerLocals;
   mutable VariableOffsets AmbiguousLocalOffsets;
   mutable VariableOffsets AmbiguousStackPointerOffsets;
+  /// What a procedure read for its locals keeps in its frame.  The variables
+  /// get their types when someone first asks for one.  Guarded by LocalMutex.
+  struct FrameContents {
+    std::vector<pdb_loader_detail::FrameLocal> Locals;
+    std::optional<FrameVariables> Variables;
+  };
+  mutable std::map<va_t, FrameContents> Frames;
+  /// The functions the image gives a frame register, by their entries.
+  std::vector<pdb_loader_detail::FrameRegister> FrameRegisters;
+  /// The variables of \p Frame by their places.
+  const FrameVariables &variablesOf(FrameContents &Frame) const;
   mutable std::set<uint32_t> LoadedModules;
   mutable std::set<va_t> LoadedLocalVAs;
   /// After a complete module walk that did not find the requested VA, every
@@ -1279,6 +1286,23 @@ void PDBDebugContext::Impl::materializeVariableType(VariableSym &VS) const {
   if (VS.Type || VS.TypeId == 0)
     return;
   VS.Type = resolveTpi(llvm::codeview::TypeIndex(VS.TypeId));
+}
+
+const FrameVariables &
+PDBDebugContext::Impl::variablesOf(FrameContents &Frame) const {
+  if (!Frame.Variables) {
+    Frame.Variables.emplace();
+    for (pdb_loader_detail::FrameLocal &Local : Frame.Locals) {
+      materializeVariableType(Local.Variable);
+      if (Local.Place)
+        Frame.Variables->add(*Local.Place, std::move(Local.Variable));
+      else
+        Frame.Variables->addElsewhere(Local.Variable);
+    }
+    Frame.Variables->settle();
+    Frame.Locals = {};
+  }
+  return *Frame.Variables;
 }
 
 TypeRef PDBDebugContext::Impl::resolveIndex(TypeGraph &Graph,
@@ -1846,17 +1870,20 @@ PDBDebugContext::~PDBDebugContext() = default;
 
 void PDBDebugContext::commitFunctions(std::vector<FunctionSym> Functions,
                                       bool Authenticated) {
-  commitDebugFacts(std::move(Functions), {}, Authenticated, false, false);
+  commitDebugFacts(std::move(Functions), {}, {}, Authenticated, false, false);
 }
 
 void PDBDebugContext::commitDebugFacts(
     std::vector<FunctionSym> Functions,
-    std::map<va_t, std::map<int64_t, VariableSym>> Locals, bool Authenticated,
-    bool Signatures, bool Extents) {
+    std::map<va_t, std::map<int64_t, VariableSym>> Locals,
+    std::map<va_t, std::vector<pdb_loader_detail::FrameLocal>> Frames,
+    bool Authenticated, bool Signatures, bool Extents) {
   PImpl = std::make_unique<Impl>();
   for (FunctionSym &FS : Functions)
     PImpl->Functions[FS.Addr] = std::move(FS);
   PImpl->Locals = std::move(Locals);
+  for (auto &[Entry, Variables] : Frames)
+    PImpl->Frames[Entry].Locals = std::move(Variables);
   PImpl->ImageIdentityAuthenticated = Authenticated;
   PImpl->FunctionSignaturesAuthenticated = Signatures;
   PImpl->ObjectExtentsAuthenticated = Extents;
@@ -1952,6 +1979,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   Ctx->PImpl->UserSelectedForAnalysis = Policy == LoadPolicy::UserSelected;
   Ctx->PImpl->Native = Native;
   Ctx->PImpl->CPU = cpuTypeFromMachine(DBI.getMachineType());
+  Ctx->PImpl->FrameRegisters = pdb_loader_detail::frameRegisters(Image);
   Ctx->PImpl->PtrSize =
       (Image.Arch == Arch::X64 || Image.Arch == Arch::AArch64) ? 8 : 4;
   {
@@ -2421,6 +2449,9 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     // The inline sites open at this record. Their variables are their
     // callees', where each was inlined, not this procedure's.
     unsigned InlineSites = 0;
+    // For a wanted procedure, the variables of its frame, inline sites'
+    // included.
+    std::optional<pdb_loader_detail::ProcedureFrame> Frame;
     // Names only during the CU walk. Resolving TPI per S_LOCAL IsParameter
     // was the `--func` LowIR cost of a moderately sized helper (200+
     // records). `place()` already stores TypeId; finish() applies LF_PROCEDURE
@@ -2434,6 +2465,9 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
   auto finish = [&](OpenProc &Proc) {
     if (Proc.VA == 0)
       return;
+    if (Proc.Frame)
+      PImpl->Frames.try_emplace(
+          Proc.VA, Impl::FrameContents{Proc.Frame->locals(), std::nullopt});
     auto FuncIt = PImpl->Functions.find(Proc.VA);
     if (FuncIt == PImpl->Functions.end())
       return;
@@ -2657,6 +2691,9 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
         PImpl->ModuleProcedureOffs[ModuleIndex].emplace(Next.VA, Off);
       }
       Next.Wanted = Next.VA == Addr;
+      if (Next.Wanted)
+        Next.Frame.emplace(PImpl->CPU, pdb_loader_detail::frameRegisterOf(
+                                           PImpl->FrameRegisters, Next.VA));
       Next.Source = PImpl->sourceAt(ModuleIndex, Off);
       Next.Parameters = {ProcOr->Segment, ProcOr->CodeOffset};
       Next.MayLackParameters =
@@ -2689,6 +2726,8 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
 
     OpenProc &Proc = Open.back();
     Proc.Parameters.read(*It);
+    if (Proc.Frame)
+      Proc.Frame->read(*It);
     // A callee's parameters inlined here are no parameters of this
     // procedure: the register an inlined constructor takes its argument in
     // may hold this procedure's own hidden return address at entry.
@@ -2908,6 +2947,21 @@ void PDBDebugContext::forEachVariableName(
         Function != Variables->end())
       for (const auto &[Offset, Variable] : Function->second)
         Visit(Variable.Name);
+  if (const auto Frame = PImpl->Frames.find(FuncAddr);
+      Frame != PImpl->Frames.end())
+    PImpl->variablesOf(Frame->second).forEachName(Visit);
+}
+
+std::optional<VariableSym>
+PDBDebugContext::resolveFrameVariable(va_t Entry, int64_t Offset) const {
+  if (!PImpl)
+    return std::nullopt;
+  ensureLocalsForAddress(Entry);
+  std::lock_guard<std::mutex> Guard(PImpl->LocalMutex);
+  const auto At = PImpl->Frames.find(Entry);
+  if (At == PImpl->Frames.end())
+    return std::nullopt;
+  return PImpl->variablesOf(At->second).at(Offset);
 }
 
 void PDBDebugContext::completeType(const TypeRef &Ty) const {

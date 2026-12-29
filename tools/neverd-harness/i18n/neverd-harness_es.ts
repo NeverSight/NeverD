@@ -2799,6 +2799,89 @@ Revisión del análisis %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>Suscripción a %1 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Elige un espacio de trabajo con Go. Si «Use balance» está activado, el exceso de uso puede descontarse del saldo.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>Confirma este código en %1. No lo compartas.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>Código de confirmación</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Copiar código</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>Abrir navegador</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>Solicitando un código a %1…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>Guarda para usar %1.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>Iniciar sesión</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>Volver a iniciar sesión</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>Iniciar sesión con %1</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>Cerrar sesión</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>¿Cerrar sesión en %1?</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>Cerrar sesión…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>API personalizada</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API o acceso con suscripción</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Cambiar</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>Se eliminará la sesión guardada y se restaurará la configuración anterior de la API.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Reintentar</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -3649,6 +3732,45 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>No se pudo contactar con el proveedor de la suscripción. Comprueba tu conexión e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>No se pudo leer el acceso a la suscripción. Desbloquea el almacén de credenciales del sistema o vuelve a iniciar sesión.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>No se pudo guardar el acceso renovado. Desbloquea el almacén de credenciales del sistema y vuelve a iniciar sesión.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>No se pudo autorizar la suscripción (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>Se está autorizando la suscripción. Inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>La autorización de la suscripción no está disponible. Vuelve a iniciar sesión.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>Se denegó el inicio de sesión de la suscripción.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>El proveedor de la suscripción devolvió una respuesta de acceso no válida.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>El código ha caducado. Vuelve a iniciar sesión para obtener otro.</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
     <message>
         <source>Read a function to open its code.</source>
@@ -4232,6 +4354,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>The destination conversation changed. Attach the image again.</source>
         <translation>La conversación cambió. Vuelve a adjuntar la imagen.</translation>
     </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>No se pudo guardar el acceso a la suscripción. Desbloquea el almacén de credenciales del sistema e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>Elige «API personalizada» para cambiar la conexión a la API.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4506,8 +4636,8 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Entorno de ejecución de NeverD Harness sin interfaz gráfica</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio o run; tools --help; gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio o run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4624,6 +4754,38 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>Restaurar la versión anterior del lote solo si este ID de versión sigue activo.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>Se usa la configuración de API personalizada.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>Suscripción a %1: configurada</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>Suscripción a %1: sin conectar</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>Suscripción a %1: guardada, inactiva</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Elige un espacio de trabajo con Go. Si «Use balance» está activado, el exceso de uso puede descontarse del saldo.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>Cierra el Harness en ejecución o elige otro directorio de datos.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>Abre %1 y confirma el código %2. No lo compartas.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>Se ha cerrado la sesión en %1.</translation>
     </message>
 </context>
 <context>
@@ -4870,6 +5032,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>El servidor se conectó, pero no empezó a responder en %1 segundos.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 denegó el acceso a este modelo (HTTP %2). Comprueba la suscripción y el acceso al modelo.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>Se agotó el tiempo de autenticación del modelo.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4943,6 +5113,18 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Invalid image input setting.</source>
         <translation>Configuración de imágenes no válida.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>Proveedor de suscripción desconocido.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>Usa el punto de conexión de API del proveedor de la suscripción.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>Elige un modelo de chat compatible en la lista de modelos de OpenCode Go.</translation>
     </message>
 </context>
 <context>

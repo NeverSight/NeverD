@@ -7,13 +7,16 @@
 #include "neverd/ir/med/MedStackGuard.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace neverd {
@@ -303,6 +306,140 @@ MedStackGuard::MedStackGuard(const MedFunc &Func, const BinaryImage &Image)
       break;
     }
   }
+}
+
+/// Whether \p Call goes to the C library's report of a smashed stack.
+static bool reportsSmashedStack(const MedCallInfo &Call,
+                                const BinaryImage &Image) {
+  const va_t Target = Call.TargetAddr;
+  if (!Target || Image.functionHasBytePatch(Target))
+    return false;
+  std::string Name = importCalleeCName(Image, Target);
+  if (Name.empty())
+    Name = cNameOfSymbol(Image.statedFunctionNameAt(Target), Image.Format,
+                         Image.Arch)
+               .str();
+  // i386 calls a copy of its own past the PLT, and OpenBSD names another.
+  return Name == "__stack_chk_fail" || Name == "__stack_chk_fail_local" ||
+         Name == "__stack_smash_handler";
+}
+
+std::set<int64_t> stackGuardWords(
+    const MedFunc &Func, const BinaryImage &Image,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> PlaceOf) {
+  std::set<int64_t> Words;
+  const MedStackGuard Guard(Func, Image.Arch);
+  std::vector<int> Reports;
+  for (const MedCallInfo &Call : Func.CallInfos)
+    if (reportsSmashedStack(Call, Image))
+      Reports.push_back(Call.BlockId);
+  if (Reports.empty() && Guard.empty())
+    return Words;
+
+  MedValueMap<const MedOp *> Definitions;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (isValue(Op.Output))
+        Definitions.try_emplace(medValueKey(Op.Output), &Op);
+  // The operation that makes a value, past the copies of it.
+  const auto Source = [&](MedVar Value) -> const MedOp * {
+    for (size_t Step = 0; Step <= Definitions.size(); ++Step) {
+      const auto Found = Value.isConst() ? Definitions.end()
+                                         : Definitions.find(medValueKey(Value));
+      if (Found == Definitions.end())
+        return nullptr;
+      if (Found->second->Opcode != NdOp::COPY)
+        return Found->second;
+      Value = Found->second->Inputs[0];
+    }
+    return nullptr;
+  };
+  // The word of the frame a value was loaded from.
+  const auto WordOf = [&](const MedVar &Value) -> std::optional<int64_t> {
+    const MedOp *Load = Source(Value);
+    if (!Load || Load->Opcode != NdOp::LOAD)
+      return std::nullopt;
+    return PlaceOf(Load->Inputs[0]);
+  };
+
+  for (const MedBlock &Block : Func.Blocks) {
+    if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::COND_BR ||
+        Block.Ops.back().NumInputs < 2 ||
+        llvm::none_of(
+            Block.Succs,
+            [&](int Next) { return llvm::is_contained(Reports, Next); }))
+      continue;
+    const MedOp *Test = Source(Block.Ops.back().Inputs[1]);
+    while (Test && Test->Opcode == NdOp::BOOL_NOT)
+      Test = Source(Test->Inputs[0]);
+    // `subs x8, x8, x9; b.ne` compares the difference with zero.
+    if (Test &&
+        (Test->Opcode == NdOp::INT_EQUAL || Test->Opcode == NdOp::INT_NOTEQUAL))
+      for (unsigned I : {0u, 1u})
+        if (Test->Inputs[I].isConst() && !Test->Inputs[I].ConstVal)
+          if (const MedOp *Made = Source(Test->Inputs[1 - I]);
+              Made && (Made->Opcode == NdOp::INT_SUB ||
+                       Made->Opcode == NdOp::INT_XOR)) {
+            Test = Made;
+            break;
+          }
+    if (!Test || Test->NumInputs != 2)
+      continue;
+    switch (Test->Opcode) {
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
+    case NdOp::INT_SUB:
+    case NdOp::INT_XOR:
+      break;
+    default:
+      continue;
+    }
+    // The other side is the guard itself, which no frame keeps.
+    const auto Left = WordOf(Test->Inputs[0]), Right = WordOf(Test->Inputs[1]);
+    if (Left.has_value() != Right.has_value())
+      Words.insert(Left ? *Left : *Right);
+  }
+  if (Guard.empty())
+    return Words;
+
+  // An image without names still shows a guard that lies in the thread.
+  bool Leaves = false;
+  std::set<int64_t> Taken, Compared;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      switch (Op.Opcode) {
+      case NdOp::RETURN:
+        Leaves = true;
+        break;
+      case NdOp::BRANCH:
+      case NdOp::INDIR_BR:
+        Leaves |= Block.Succs.empty();
+        break;
+      case NdOp::CALL:
+      case NdOp::INDIR_CALL:
+        Leaves |= Op.IsTailCall;
+        break;
+      case NdOp::STORE:
+        if (!Op.Dead && Op.NumInputs == 2 && Guard.holds(Op.Inputs[1]))
+          if (const auto Place = PlaceOf(Op.Inputs[0]))
+            Taken.insert(*Place);
+        break;
+      case NdOp::INT_EQUAL:
+      case NdOp::INT_NOTEQUAL:
+      case NdOp::INT_SUB:
+      case NdOp::INT_XOR:
+        for (unsigned I : {0u, 1u})
+          if (Op.NumInputs == 2 && Guard.holds(Op.Inputs[1 - I]))
+            if (const auto Word = WordOf(Op.Inputs[I]))
+              Compared.insert(*Word);
+        break;
+      default:
+        break;
+      }
+  for (const int64_t Word : Taken)
+    if (!Leaves || Compared.count(Word))
+      Words.insert(Word);
+  return Words;
 }
 
 } // namespace neverd

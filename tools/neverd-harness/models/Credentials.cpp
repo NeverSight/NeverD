@@ -41,12 +41,21 @@ struct Text {
 };
 } // namespace
 
-Credentials::Credentials(QString directory) : Directory(std::move(directory)) {}
+Credentials::Credentials(QString directory, Subscription provider)
+    : Directory(std::move(directory)), Provider(provider) {}
+
+QString Credentials::account(const QString &id) const {
+  return Provider == Subscription::None ? id
+                                        : subscriptionId(Provider) + ":" + id;
+}
 
 QString Credentials::path(const QString &id) const {
   if (QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id)
     return {};
-  return QDir(Directory).filePath("credentials/" + id + ".key");
+  return QDir(Directory).filePath("credentials/" + id +
+                                  (Provider == Subscription::None
+                                       ? ".key"
+                                       : "." + subscriptionId(Provider)));
 }
 
 bool Credentials::validateKey(const QString &key, QString &error) {
@@ -59,9 +68,27 @@ bool Credentials::validateKey(const QString &key, QString &error) {
 }
 
 bool Credentials::store(const QString &key, QString &id, QString &error) const {
+  id.clear();
+  const auto candidate = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  if (!write(candidate, key, error))
+    return false;
+  id = candidate;
+  return true;
+}
+
+bool Credentials::replaceSubscription(const QString &id, const QString &record,
+                                      QString &error) const {
+  if (Provider == Subscription::None || path(id).isEmpty()) {
+    error = Text::tr("Invalid credential reference.");
+    return false;
+  }
+  return write(id, record, error);
+}
+
+bool Credentials::write(const QString &id, const QString &key,
+                        QString &error) const {
   if (!validateKey(key, error) || key.isEmpty())
     return false;
-  id.clear();
   QByteArray bytes = key.toUtf8();
 #ifdef Q_OS_WIN
   DATA_BLOB input{static_cast<DWORD>(bytes.size()),
@@ -82,22 +109,16 @@ bool Credentials::store(const QString &key, QString &id, QString &error) const {
     error = Text::tr("Cannot create the credential directory.");
     return false;
   }
-  id = QUuid::createUuid().toString(QUuid::WithoutBraces);
   QSaveFile file(path(id));
   if (!file.open(QIODevice::WriteOnly) ||
       !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner) ||
       file.write(bytes) != bytes.size() || !file.commit()) {
     error = Text::tr("Cannot save the API key: %1").arg(file.errorString());
-    id.clear();
     return false;
   }
   return true;
 #else
-  const QString candidate = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  if (!keyring::store(candidate, bytes, error))
-    return false;
-  id = candidate;
-  return true;
+  return keyring::store(account(id), bytes, error);
 #endif
 }
 
@@ -111,9 +132,10 @@ bool Credentials::read(const QString &id, QString &key, QString &error) const {
     return false;
   }
 #ifndef Q_OS_WIN
-  if (!QFile::exists(location)) {
+  // Only API keys have a legacy plaintext format.
+  if (Provider != Subscription::None || !QFile::exists(location)) {
     QByteArray bytes;
-    if (!keyring::read(id, bytes, error))
+    if (!keyring::read(account(id), bytes, error))
       return false;
     QStringDecoder decoder(QStringDecoder::Utf8);
     key = decoder(bytes);
@@ -179,8 +201,10 @@ bool Credentials::remove(const QString &id) const {
   if (location.isEmpty())
     return false;
 #ifndef Q_OS_WIN
-  if (!keyring::remove(id))
+  if (!keyring::remove(account(id)))
     return false;
+  if (Provider != Subscription::None)
+    return true;
 #endif
   return !QFile::exists(location) || QFile::remove(location);
 }

@@ -212,6 +212,8 @@ The optional [desktop workbench](docs/gui.md) follows the classic interactive-di
 
 ## CLI
 
+`neverd --version` prints the NeverD version and the LLVM version used to build it.
+
 Use [Object Inspector](docs/object-inspector.md) to inspect stored artifact fields with `neverd objdump` or preview and export a structured copy with `neverd objedit`.
 
 ```text

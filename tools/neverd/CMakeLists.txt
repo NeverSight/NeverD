@@ -223,6 +223,9 @@ if(COMMAND neverd_sign_hypervisor)
 endif()
 
 if(NOT _neverd_cli STREQUAL "neverd")
+  # The linker places the components in this order, those a plain input runs
+  # first. Where the program is not in memory yet, it waits for a disk at every
+  # large page that something it runs lies in.
   add_neverd_tool(neverd
     entry/NeverDEntry.cpp
     entry/PlainFast.cpp
@@ -230,6 +233,8 @@ if(NOT _neverd_cli STREQUAL "neverd")
     NeverDSkillHint.cpp
 
     LINK_COMPONENTS ImageFunctions Fast DebugInfo Loader Decode
+      Lift LibC TargetRegisters IRLowValidation IRIntrinsics X64UnwindFrame IR
+      Support Compression
     LINK_LIBS NeverDUpdate)
   target_compile_definitions(neverd PRIVATE
     NEVERD_WHOLE_CLI="$<TARGET_FILE_NAME:${_neverd_cli}>")

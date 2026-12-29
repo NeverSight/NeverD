@@ -499,17 +499,11 @@ void WorkspaceScreen::queue(QString selected) {
     if (field(row, "id") == selected)
       Selected = static_cast<int>(Choices.size());
     choose(QString::number(Choices.size() + 1) + "  " +
-               field(row, "text").simplified(),
+               inputSummary(row).simplified(),
            [this, row] { queueItem(row); });
   }
   if (paused())
-    choose(guiText("InputQueue", "Resume queue"), [this] {
-      if (auto *target = side())
-        target->resumeQueue();
-      else
-        Client.resumeInputQueue();
-      chat();
-    });
+    chooseResume(guiText("InputQueue", "Resume queue"));
   else
     choose(guiText("InputQueue", "Pause queue"),
            [this, id = field(inputs.first().toMap(), "id")] {
@@ -526,7 +520,7 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
     queue();
     return;
   }
-  picker(field(row, "text").simplified());
+  picker(inputSummary(row).simplified());
   Back = [this, id] { queue(id); };
   const auto body = field(row, "text");
   choose(paused() ? guiText("InputQueue", "Edit queued message")
@@ -548,7 +542,18 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
            Back = [this, id] { queue(id); };
          });
   const auto run = usage().value("run").toMap();
-  if (run.value("canSteer").toBool() && !row.value("textRecovery").toBool() &&
+  const auto context = row.value("context").toList();
+  for (const auto &item : context) {
+    const auto ref = item.toMap();
+    if (field(ref, "kind") == "image")
+      choose(guiText("ImageStrip", "View image") + "  ·  " +
+                 field(ref, "title"),
+             [this, ref, row] {
+               viewImage(ref, false, [this, row] { queueItem(row); }, true);
+             });
+  }
+  if (!imageCount(context) && run.value("canSteer").toBool() &&
+      !row.value("textRecovery").toBool() &&
       field(row, "objectId") == field(run, "objectId"))
     choose(guiText("Conversation", "Add to the current task"), [this, id, run] {
       if (Client.steerQueuedInput(id, field(run, "id"), isSide()))
@@ -564,17 +569,18 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
       if (Client.updateQueuedInput(id, "down", {}, isSide()))
         queue(id);
     });
-  choose(guiText("InputQueue", "Remove from queue"), [this, id, body] {
-    confirm(
-        guiText("InputQueue", "Remove from queue"), body,
-        [this, id] {
-          if (auto *target = side())
-            target->discardQueuedInput(id);
-          else
-            Client.discardQueuedInput(id);
-          queue();
-        },
-        [this, id] { queue(id); });
-  });
+  choose(guiText("InputQueue", "Remove from queue"),
+         [this, id, body = inputSummary(row)] {
+           confirm(
+               guiText("InputQueue", "Remove from queue"), body,
+               [this, id] {
+                 if (auto *target = side())
+                   target->discardQueuedInput(id);
+                 else
+                   Client.discardQueuedInput(id);
+                 queue();
+               },
+               [this, id] { queue(id); });
+         });
 }
 } // namespace neverd::harness::terminal

@@ -10,7 +10,9 @@ add_neverd_component_library(NeverDLLVMMemoryAnalysis
   llvm/LLVMMemoryAnalysis.cpp
   llvm/LLVMPrivateFrameProjection.cpp
   llvm/LLVMPrivateFrameAccesses.cpp
-  LLVM_COMPONENTS Analysis Core Support TransformUtils
+  llvm/LLVMPrivateFrameRegions.cpp
+  LINK_COMPONENTS IR
+  LLVM_COMPONENTS Analysis Core Support TargetParser TransformUtils
 )
 
 add_neverd_component_library(NeverDBinaryInterpreterSpecialization

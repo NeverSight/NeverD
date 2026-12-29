@@ -2799,6 +2799,89 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1 订阅 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>请选择已订阅 Go 的工作区。如果启用了「Use balance」，超出额度的用量可能会从余额扣费。</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>请在 %1 确认此验证码，不要分享给他人。</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>验证码</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>复制验证码</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>打开浏览器</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>正在向 %1 请求验证码…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>保存后将使用 %1。</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>登录</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>重新登录</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>使用 %1 登录</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>退出登录</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>退出 %1 登录？</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>退出登录…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>自定义 API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API 或订阅登录</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>切换</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>退出后将移除已保存的登录凭据，并恢复之前的 API 设置。</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>重试</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -3649,6 +3732,45 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>无法连接订阅服务。请检查网络后重试。</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>无法读取订阅登录凭据。请解锁系统凭据存储或重新登录。</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>无法保存续期后的订阅凭据。请解锁系统凭据存储并重新登录。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>订阅授权失败（HTTP %1）。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>正在处理其他订阅授权，请重试。</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>订阅授权不可用。请重新登录。</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>订阅登录请求已被拒绝。</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>订阅服务返回的登录响应无效。</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>验证码已过期。请重新登录以获取新验证码。</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
     <message>
         <source>Read a function to open its code.</source>
@@ -4232,6 +4354,14 @@ Notes, scripts and reports appear here.</source>
         <source>The destination conversation changed. Attach the image again.</source>
         <translation>目标会话已切换，请重新添加图片。</translation>
     </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>无法保存订阅登录凭据。请解锁系统凭据存储后重试。</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>请先选择「自定义 API」，再修改 API 连接。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4506,8 +4636,8 @@ Notes, scripts and reports appear here.</source>
         <translation>NeverD Harness 无界面运行时</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio 或 run；tools --help；gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio 或 run；tools --help；gateway --stdio；grok|opencode-go login|use|status|logout；api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4624,6 +4754,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>仅当此版本 ID 仍在使用时，回滚到上一批次版本。</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>已启用自定义 API 设置。</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1 订阅：已配置</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1 订阅：未连接</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1 订阅：已保存，未启用</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>请选择已订阅 Go 的工作区。如果启用了「Use balance」，超出额度的用量可能会从余额扣费。</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>请关闭正在运行的 Harness，或选择其他数据目录。</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>请打开 %1 并确认验证码 %2。不要将验证码分享给他人。</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>已退出 %1 登录。</translation>
     </message>
 </context>
 <context>
@@ -4870,6 +5032,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>已连接到服务器，但在 %1 秒内没有收到回复内容。</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 拒绝使用此模型（HTTP %2）。请检查订阅和模型访问权限。</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>模型身份验证超时。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4943,6 +5113,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid image input setting.</source>
         <translation>图片输入设置无效。</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>未知的订阅服务。</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>请使用订阅服务指定的 API 接口。</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>请从 OpenCode Go 模型列表中选择支持的对话模型。</translation>
     </message>
 </context>
 <context>

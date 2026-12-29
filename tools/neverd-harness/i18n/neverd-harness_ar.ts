@@ -2799,6 +2799,89 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>اشتراك %1 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>اختر مساحة عمل مشتركة في Go. عند تفعيل «Use balance»، قد تُخصم تكلفة تجاوز الحد من رصيدك.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>أكّد هذا الرمز على %1. لا تشاركه مع أحد.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>رمز التأكيد</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>نسخ الرمز</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>فتح المتصفح</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>جارٍ طلب رمز من %1…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>احفظ لاستخدام %1.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>تسجيل الدخول</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>تسجيل الدخول مجددًا</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>تسجيل الدخول باستخدام %1</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>تسجيل الخروج</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>هل تريد تسجيل الخروج من %1؟</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>تسجيل الخروج…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>واجهة API مخصصة</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>واجهة API أو تسجيل الدخول باشتراك</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>تبديل</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>سيؤدي هذا إلى حذف بيانات تسجيل الدخول المحفوظة واستعادة إعدادات API السابقة.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -3649,6 +3732,45 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>تعذّر الوصول إلى مزوّد الاشتراك. تحقّق من الاتصال وحاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>تعذّرت قراءة بيانات دخول الاشتراك. افتح مخزن بيانات اعتماد النظام أو سجّل الدخول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>تعذّر حفظ بيانات الاشتراك المُجدّدة. افتح مخزن بيانات اعتماد النظام وسجّل الدخول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>فشل تفويض الاشتراك (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>تفويض الاشتراك قيد التنفيذ. حاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>تفويض الاشتراك غير متاح. سجّل الدخول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>رُفض تسجيل الدخول بالاشتراك.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>أرسل مزوّد الاشتراك استجابة تسجيل دخول غير صالحة.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>انتهت صلاحية الرمز. سجّل الدخول مجددًا للحصول على رمز جديد.</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
     <message>
         <source>Read a function to open its code.</source>
@@ -4232,6 +4354,14 @@ Notes, scripts and reports appear here.</source>
         <source>The destination conversation changed. Attach the image again.</source>
         <translation>تغيّرت المحادثة. أرفق الصورة من جديد.</translation>
     </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>تعذّر حفظ بيانات دخول الاشتراك. افتح مخزن بيانات اعتماد النظام وحاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>اختر «واجهة API مخصصة» لتغيير اتصال API.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4506,8 +4636,8 @@ Notes, scripts and reports appear here.</source>
         <translation>بيئة تشغيل NeverD Harness بلا واجهة رسومية</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio أو run؛ tools --help؛ gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio أو run؛ tools --help؛ gateway --stdio؛ grok|opencode-go login|use|status|logout؛ api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4624,6 +4754,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>استعادة الإصدار السابق للدفعة فقط إذا كان معرّف الإصدار هذا هو المعرّف الحالي.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>تم تفعيل إعدادات API المخصصة.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>اشتراك %1: تم الإعداد</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>اشتراك %1: غير متصل</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>اشتراك %1: محفوظ، غير نشط</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>اختر مساحة عمل مشتركة في Go. عند تفعيل «Use balance»، قد تُخصم تكلفة تجاوز الحد من رصيدك.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>أغلق نسخة Harness قيد التشغيل أو اختر مجلد بيانات آخر.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>افتح %1 وأكّد الرمز %2. لا تشارك الرمز مع أحد.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>تم تسجيل الخروج من %1.</translation>
     </message>
 </context>
 <context>
@@ -4870,6 +5032,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>تم الاتصال بالخادم لكنه لم يبدأ بالرد خلال %1 ثانية.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>رفضت %1 الوصول إلى هذا النموذج (HTTP %2). تحقّق من اشتراكك وصلاحية الوصول إلى النموذج.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>انتهت مهلة مصادقة النموذج.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4943,6 +5113,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid image input setting.</source>
         <translation>إعداد إدخال الصور غير صالح.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>مزوّد اشتراك غير معروف.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>استخدم نقطة نهاية API الخاصة بمزوّد الاشتراك.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>اختر نموذج محادثة مدعومًا من قائمة نماذج OpenCode Go.</translation>
     </message>
 </context>
 <context>

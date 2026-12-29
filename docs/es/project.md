@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
+<!-- i18n-source: 48aba4ec84ff5704614054ffc897543481e5f50c81cfd8d4c0f2e68d2bd111cc -->
 
 <div align="center">
 
@@ -213,6 +213,8 @@ El [banco de trabajo de escritorio](gui.md) opcional sigue la disposición y los
 <!-- i18n-section: cli -->
 
 ## CLI
+
+`neverd --version` muestra la versión de NeverD y la de LLVM utilizada para compilarlo.
 
 Usa el [inspector de objetos](object-inspector.md) para consultar campos en disco con `neverd objdump` o previsualizar cambios y exportar una copia con `neverd objedit`.
 

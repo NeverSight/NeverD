@@ -624,6 +624,67 @@ TEST(HighControlFlowSemantics, OutOfLinePadsKeepTheirImplicitEntryValues) {
   EXPECT_FALSE(eliminateHighDeadPhiCopies(F));
 }
 
+TEST(HighControlFlowSemantics, ACallWhoseResultNothingReadsStandsAlone) {
+  // A function that returns nothing still ends with what its last callee left
+  // in RAX, and that callee may return nothing either: the local both ways
+  // joined in has no value to take once nobody reads it.
+  for (unsigned Variant = 0; Variant != 4; ++Variant) {
+    SCOPED_TRACE(Variant);
+    auto Draw = assign(0x1004, 1, 0);
+    Draw.Val = HighExpr::makeCall("draw", 0x5000, {local(2)});
+    HighStmt Branch;
+    Branch.Kind = StmtKind::IfElse;
+    Branch.Cond = local(0);
+    Branch.Body = {Draw};
+    Branch.ElseBody = {assign(0x1008, 1, 0)};
+    HighFunc F;
+    F.Body = {assign(0x1000, 2, 5), Branch,
+              result(0x1010, HighExpr::makeConst(7, 8))};
+    bool Dead = true;
+    switch (Variant) {
+    case 1: {
+      // Only a copy that nobody reads either takes the result.
+      auto Copy = assign(0x100C, 3, 0);
+      Copy.Val = local(1);
+      Copy.IsPhiCopy = true;
+      F.Body.insert(F.Body.begin() + 2, Copy);
+      break;
+    }
+    case 2:
+      F.Body.back() = result(0x1010, local(1));
+      Dead = false;
+      break;
+    case 3: {
+      auto Address = std::make_shared<HighExpr>();
+      Address->Kind = ExprKind::Addr;
+      Address->Type = NdType::makePtr();
+      Address->Operands = {local(1)};
+      HighStmt Escape;
+      Escape.Kind = StmtKind::Call;
+      Escape.CallExpr = HighExpr::makeCall("observe", 0x5100, {Address});
+      F.Body.insert(F.Body.begin() + 2, Escape);
+      Dead = false;
+      break;
+    }
+    }
+    // Dropping dead copies alone leaves every result where it is.
+    auto Copies = F;
+    EXPECT_EQ(eliminateHighDeadPhiCopies(Copies), Variant == 1);
+    EXPECT_EQ(Copies.Body[1].Body.front().Kind, StmtKind::Assign);
+
+    EXPECT_EQ(eliminateHighDeadResults(F), Dead);
+    const HighStmt &Call = F.Body[1].Body.front();
+    EXPECT_EQ(Call.Kind, Dead ? StmtKind::ExprStmt : StmtKind::Assign);
+    EXPECT_EQ(bool(Call.Dst), !Dead);
+    ASSERT_TRUE(Call.Val);
+    EXPECT_EQ(Call.Val->CallTarget, "draw");
+    // The call reads its argument as before.
+    EXPECT_EQ(F.Body[0].Kind, StmtKind::Assign);
+    if (Variant == 1)
+      EXPECT_EQ(F.Body[2].Kind, StmtKind::Nop);
+  }
+}
+
 TEST(HighControlFlowSemantics, DeadIntegerViewPhiCopiesPreserveEffectBarriers) {
   for (unsigned Variant = 0; Variant != 8; ++Variant) {
     SCOPED_TRACE(Variant);
@@ -4061,6 +4122,50 @@ size_t countOperations(HighFunc &F, NdOp Opcode) {
   return Count;
 }
 } // namespace
+
+TEST(HighControlFlowSemantics, ReusedAddressChoiceKeepsOneDefinition) {
+  for (bool Shared : {false, true}) {
+    auto M = blockFunction("selected_address", 1);
+    for (int I = 1; I <= 2; ++I) {
+      auto Parameter = machineValue(I, Arch::X64);
+      Parameter.Kind = MedVar::Param;
+      Parameter.RegOff = getTargetRegInfo(Arch::X64).IntParamRegs[I];
+      M.Params.push_back(Parameter);
+    }
+    const auto Address = machineValue(3, Arch::X64);
+    const auto Member = machineValue(4, Arch::X64);
+    const auto Read = machineValue(5, Arch::X64);
+    auto Test = machineValue(6, Arch::X64);
+    Test.Size = 1;
+    auto C = [](uint64_t V) { return MedVar::makeConst(V, 8); };
+    auto &Ops = M.Blocks.front().Ops;
+    Ops.push_back(
+        operation(NdOp::INT_EQUAL, 0x1000, Test, {M.Params[2], C(0)}));
+    Ops.push_back(operation(NdOp::SELECT, 0x1004, Address,
+                            {Test, M.Params[1], M.Params[0]}));
+    if (Shared) {
+      Ops.push_back(operation(NdOp::INT_ADD, 0x1008, Member, {Address, C(8)}));
+      Ops.push_back(operation(NdOp::STORE, 0x1008, {}, {Member, C(42)}));
+    }
+    Ops.push_back(operation(NdOp::LOAD, 0x100c, Read, {Address}));
+    Ops.push_back(operation(NdOp::RETURN, 0x1010, {}, {Read}));
+    const auto F = MedToHighConverter().convert(M, Arch::X64);
+    ASSERT_FALSE(F.Body.empty());
+    const auto &First = F.Body.front();
+    const bool Captured = First.Kind == StmtKind::Assign && First.Val &&
+                          First.Val->Op == NdOp::SELECT;
+    EXPECT_EQ(Captured, Shared);
+    if (Shared) {
+      ASSERT_TRUE(Captured);
+      ASSERT_EQ(F.Body.size(), 3u);
+      ASSERT_TRUE(F.Body[1].StoreAddr);
+      ASSERT_TRUE(F.Body[2].RetVal);
+      EXPECT_TRUE(
+          F.Body[1].StoreAddr->Operands.at(0)->structuralEq(*First.Dst));
+      EXPECT_TRUE(F.Body[2].RetVal->Operands.at(0)->structuralEq(*First.Dst));
+    }
+  }
+}
 
 TEST(HighControlFlowSemantics, JoinCopyReadsASharedValueThroughItsVariable) {
   // `t = x * 3; r = x ? t + 1 : t;` The join PHI takes `t` from one edge

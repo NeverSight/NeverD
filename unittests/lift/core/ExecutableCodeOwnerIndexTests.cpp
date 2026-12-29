@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <atomic>
 #include <initializer_list>
+#include <iterator>
 #include <set>
 #include <thread>
+#include <utility>
 
 using namespace neverd;
 
@@ -169,6 +171,36 @@ TEST(ExecutableCodeOwnerIndex, FindsWhereAKnownRangeStartsOutsideTheOthers) {
   for (const va_t Addr :
        {0x4ff, 0x501, 0x510, 0x520, 0x5f0, 0x600, 0x620, 0x660, 0x698})
     EXPECT_FALSE(Image.startsKnownCodeRange(Addr, &Index)) << Addr;
+}
+
+// The ranges and sized symbols that hold one byte.  A live lookup asks the
+// range that begins last before the byte and so misses one around that.
+TEST(ExecutableCodeOwnerIndex, FindsTheExtentThatHoldsAByte) {
+  constexpr std::pair<va_t, va_t> Owned[] = {
+      {0x100, 0x148}, {0x160, 0x168}, {0x220, 0x24e},
+      {0x311, 0x318}, {0x320, 0x322},
+  };
+  for (const BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    const BinaryImage Image = makeMetadataImage(Format);
+    const BinaryImage Other;
+    const ExecutableCodeOwnerIndex Index(Image), Foreign(Other);
+    for (va_t Addr = 0; Addr < 0x400; ++Addr) {
+      SCOPED_TRACE(Addr);
+      const bool Expected =
+          std::any_of(std::begin(Owned), std::end(Owned), [&](const auto &R) {
+            return R.first <= Addr && Addr < R.second;
+          });
+      EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 1, &Index), Expected);
+      // Wider extents and foreign indexes are left to the image.
+      EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 2, &Index),
+                Image.hasExecutableCodeOwnerRange(Addr, 2));
+      EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 1, &Foreign),
+                Image.hasExecutableCodeOwnerRange(Addr, 1));
+    }
+    // Neither writable data nor an unmapped address holds code.
+    EXPECT_FALSE(hasExecutableCodeOwnerRange(Image, 0x2000, 1, &Index));
+    EXPECT_FALSE(hasExecutableCodeOwnerRange(Image, 0x3000, 1, &Index));
+  }
 }
 
 TEST(ExecutableCodeOwnerIndex, COFFCodeContentsDoNotRequireExecutePermission) {

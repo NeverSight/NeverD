@@ -19,6 +19,7 @@
 #include "../CValueAvailability.h"
 #include "../CallArgumentConstants.h"
 #include "../DebugParamBinding.h"
+#include "../UnalignedMemory.h"
 #include "LLVMCSourceFunctions.h"
 
 #include "neverd/backend/LLVMSourceUnknownValue.h"
@@ -27,6 +28,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -361,11 +363,23 @@ public:
   struct TypedAccess {
     std::string Text;
     TypeRef Type;
+    /// The floating object whose bits Text reads or writes as an integer.
+    std::string Number;
   };
   /// \p Text, a member of type \p Member that \p Load reads, as the value
-  /// the load gives: an integer read of a pointer member converts it.
+  /// the load gives: an integer read of a pointer member converts it, and one
+  /// of a whole record takes its bits.
   std::string memberAsAccessed(const llvm::LoadInst &Load, std::string Text,
                                const TypeRef &Member) const;
+  /// The record whose bits \p Text, printed for \p Stored, is.
+  std::optional<TypedAccess> copiedRecord(const llvm::Value &Stored,
+                                          llvm::StringRef Text) const;
+  /// \p Text, printed for \p Stored, as what fills \p Object whole where it
+  /// is a record: the record it copies, else its bits.
+  std::string storedInRecord(const TypedAccess &Object,
+                             const llvm::Value &Stored, std::string Text) const;
+  /// The type of \p Object for a cast, which C may only name by the object.
+  static std::string castTypeOf(const TypedAccess &Object);
   /// The parameters the signature types as pointers, from the debug
   /// information or the local types, which the code computes with as
   /// integers.
@@ -398,18 +412,36 @@ public:
   /// for call-argument addresses; unnamed load/store soup stays soup.
   /// `Overlay` uses `CallType` (`ArgList.types_`) on integer stores of a
   /// richer PDB record (`TPtr.p`). Loads and address-of stay the PDB field.
-  std::optional<TypedAccess>
   /// \p ValueType is the type a value access reads or writes; a frame
   /// record member serves only integer accesses.
+  std::optional<TypedAccess>
   frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize, bool AddressOf,
                   bool Synthesize = false, bool Overlay = false,
                   const llvm::Type *ValueType = nullptr) const;
+  /// frameSlotAccess, whatever type the object there has.
+  std::optional<TypedAccess> frameSlotObject(const llvm::Value *Ptr,
+                                             uint16_t AccessSize,
+                                             bool AddressOf, bool Synthesize,
+                                             bool Overlay,
+                                             const llvm::Type *ValueType) const;
+  /// Whether C can rely on \p Address being as aligned as an access of
+  /// \p Bytes there states. A local of its own is as aligned as its type,
+  /// wherever the original's frame put it.
+  bool holdsAlignment(const llvm::Value &Address, uint16_t Bytes,
+                      llvm::Align Stated) const;
+  /// The assignment that gives a floating object the number whose bits
+  /// \p Stored is, where \p Access is of such bits; else none.
+  static std::optional<std::string> storedNumber(const TypedAccess &Access,
+                                                 const llvm::Value *Stored);
   std::optional<TypedAccess> typedIndexAccess(const llvm::Value *Ptr);
   std::string indexExprStr(const llvm::Value *V);
   bool isComposedRemValue(const llvm::Value *V);
   bool isRedundantFlagAnd(const llvm::Instruction &Inst) const;
   bool usersOnlyFeedInlinable(const llvm::Value *V) const;
   void markComposedPrints(llvm::Function &Fn);
+  /// Whether markComposedPrints, which runs later, may print \p Inst inside
+  /// the statements of its users instead of in one of its own.
+  bool mayPrintComposed(const llvm::Instruction &Inst) const;
   void markRedundantPhiCopies(llvm::Function &Fn);
   /// A temp whose one composed value is copied into another slot, and whose
   /// other uses are only flag tests, is not printed.
@@ -739,17 +771,35 @@ public:
   unsigned printedCallArgLimit(const llvm::CallBase &Call,
                                llvm::StringRef CalleeName) const;
   bool isTrailingLiveInCopy(const llvm::Value *V) const;
+  /// Whether \p Type is a record, or an array of them, that only a typedef
+  /// names: no definition of it has a tag to declare it by.
+  static bool lacksTag(const TypeRef &Type);
   /// Whether this unit declares a local of \p Type as its bytes: a record,
-  /// or an array of them, in a whole unit given no record definitions,
-  /// which declares the record incomplete.
+  /// or an array of them, that lacks a tag or is in a whole unit given no
+  /// record definitions, which declares the record incomplete.
   bool localRecordIsBytes(const TypeRef &Type) const;
+  /// \p Type as C declares a local of it: a pointer to what C cannot write,
+  /// such as a function that takes a record without a tag, leads to void.
+  static TypeRef declarableType(const TypeRef &Type);
   /// The alignment of such bytes: the record's, else the synthetic stack's.
   uint64_t localRecordBytesAlignment(const TypeRef &Type) const;
+  /// What the address of a local declared with \p Type is a multiple of.
+  uint64_t localAlignment(const TypeRef &Type) const;
   bool valueFeedsPrintedUse(const llvm::Value *V);
   bool loadOnlyUsedAsCallArgs(const llvm::Value *V) const;
   bool isResultParamValue(const llvm::Value *V) const;
-  bool isReservedFrameName(llvm::StringRef Name) const;
+  /// Whether a parameter of the function being printed is called \p Name.
+  bool namesParameter(llvm::StringRef Name) const;
+  /// The names the code of the function being printed has at file scope: those
+  /// of the routines it calls and of the image's objects it refers to.
+  const llvm::StringSet<> &fileScopeNames() const;
+  /// The local the debug information puts at \p Disp, counted from the stack
+  /// pointer at the entry. Its name is what C calls it here: its own, followed
+  /// by `_` where the code gives that to something else.
   std::optional<VariableSym> debugFrameVariable(int64_t Disp) const;
+  /// Where the local that the debug information describes around the byte at
+  /// \p Off of the frame ends.
+  std::optional<uint64_t> debugObjectEnd(uint64_t Off) const;
   void markIndirectCalleeChains(llvm::Function &Fn);
   bool usersOnlySeeImmediate(const llvm::Value *V) const;
   bool usersAreDeadCopies(const llvm::Value *V) const;
@@ -890,6 +940,9 @@ public:
   std::string importCalleeCName(const llvm::Value *Callee) const;
   bool isImportCalleeOnlyLoad(const llvm::LoadInst *LI) const;
   bool isInlineFrameFill(const llvm::CallBase &Call) const;
+  /// The routine that a copy or a fill LLVM knows by itself prints as a call
+  /// of. Empty for every other call.
+  llvm::StringRef memoryRoutine(const llvm::CallBase &Call) const;
   bool writeIntrinsicCall(llvm::CallBase &Call, int Indent);
   bool writeInlineAsmCall(llvm::CallInst &Call, const std::string &Name,
                           int Indent);
@@ -977,6 +1030,10 @@ public:
   mutable unsigned WindowsEHTableRows = 0;
   mutable llvm::SmallPtrSet<const llvm::Function *, 16> WindowsEHTableFunctions;
   std::string namedImageObject(va_t Addr) const;
+  /// The name the user, the debug information or a symbol gives the image
+  /// object at \p Addr, and what it is spelled from; both empty where nothing
+  /// names it.
+  std::pair<std::string, std::string> imageObjectSymbol(va_t Addr) const;
   /// Recognized image text at a proved data address, shared by loads and
   /// pointer arguments even when the image declaration is folded away.
   std::string imagePointerComment(const llvm::Value *Pointer) const;
@@ -1022,6 +1079,9 @@ public:
   /// vector's first element for the element lvalue `(v)[i]`.
   std::string bitCastSourceStr(const llvm::Value *V);
   std::string globalNameStr(const llvm::GlobalValue *Global);
+  /// The identifier of \p Global. Empty where it has no name or stands for an
+  /// address of the image.
+  std::string globalIdentifier(const llvm::GlobalValue &Global) const;
   const llvm::Constant *foldConstantExpr(const llvm::Constant *C) const;
   /// Integer constants retain their literal bits. Pointer constants carry
   /// their address interpretation explicitly.
@@ -1204,7 +1264,10 @@ public:
 
   int NextVar = 0;
   std::map<const llvm::Value *, std::string> ValNames;
-  std::set<std::string> UsedNames;
+  /// The names in the scope of the function being printed.
+  mutable std::set<std::string> UsedNames;
+  const llvm::Function *CurrentFunction = nullptr;
+  mutable std::optional<llvm::StringSet<>> FileScopeNames;
   /// Separate FPREM/FNSTSW IR calls whose status was captured inside the
   /// FPREM asm before C compilation can spill and pop the x87 stack.
   std::set<const llvm::CallInst *> CapturedX87StatusCalls;
@@ -1237,9 +1300,9 @@ public:
   bool UsesMicroMIPSAttribute = false;
   bool UsesMicroMIPSReferenceAttribute = false;
   bool UsesMIPS16Attribute = false;
-  /// A simple load or store has a type with an aligned(1), may_alias alias,
-  /// so the aliases are declared when UseUnalignedPointers is set.
-  bool NeedsUnalignedTypes = false;
+  /// The scalars simple loads and stores access, which are declared when
+  /// UseUnalignedPointers is set.
+  c_memory::AccessedScalars AccessedScalars;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
   c_detail::WindowsConstants WindowsConstants;
@@ -1419,16 +1482,19 @@ public:
   std::optional<va_t> FunctionEntry;
   const llvm::AllocaInst *SyntheticFrame = nullptr;
   uint64_t FrameBaseOffset = 0;
-  /// PDB stack-pointer offset -> frame-alloca offset of an address-taken use.
-  /// A later access at a different frame offset must not reuse that local
-  /// (a dword beside a string field is not the string field).
-  std::map<int64_t, uint64_t> SpLocalOwner;
-  /// Possible frame-alloca offsets for each SP-relative PDB local. CodeView's
-  /// S_FRAMEPROC-relative offset can also map the name to a different slot
-  /// when saved registers are excluded from S_FRAMEPROC's frame size.
-  std::map<std::string, std::set<uint64_t>> SpLocalNameCandidates;
-  /// Reused PDB local names at distinct SP offsets have no unique C owner.
-  std::set<std::string> SpLocalAmbiguousNames;
+  /// The regions of the original frame the synthetic one holds, where it
+  /// leaves out the bytes that hold no object.
+  std::vector<FramePiece> FramePieces;
+  /// Whether the function names the address past a region, which the next
+  /// one's first byte can have.
+  bool NamesRegionEnds = false;
+  /// The displacement from the entry stack pointer of the byte at \p Off of
+  /// the synthetic frame, and how far past the byte its region goes on.
+  int64_t frameDisplacement(uint64_t Off) const;
+  uint64_t frameBytesFrom(uint64_t Off) const;
+  /// The size of the region that the byte at \p Off begins, where every use of
+  /// that address means the region's first byte; else zero.
+  uint64_t frameRegionAt(uint64_t Off) const;
   struct NamedFrameSlot {
     uint64_t Off = 0;
     std::string Name;
@@ -1447,7 +1513,14 @@ public:
     bool DebugType = false;
   };
   mutable std::map<uint64_t, NamedFrameSlot> FrameSlots;
-  /// The frame must stay one object (an escape no type bounds, a span that
+  /// What the object at \p Disp is called: \p Wanted, or by its place where
+  /// that is empty or something else in its scope has it. \p Own is what the
+  /// object is called already.
+  std::string frameObjectName(int64_t Disp, llvm::StringRef Wanted,
+                              llvm::StringRef Own = {}) const;
+  /// The slot at \p Off, which holds a \p Type where it is new.
+  const NamedFrameSlot &accessedSlot(uint64_t Off, const TypeRef &Type) const;
+  /// The frame must stay one object (an escape that nothing bounds, a span that
   /// crosses slots): its named slots print as members of one record laid out
   /// exactly like the frame bytes, spelled `FrameRecordName.slot`.
   bool FrameRecord = false;
@@ -1458,8 +1531,49 @@ public:
   std::optional<std::pair<uint64_t, uint64_t>> FrameRecordBounds;
   /// Address within the shared storage, not within one of its fields.
   std::string frameRecordByteAddress(uint64_t Off) const;
+  /// The objects whose addresses leave the frame, by their first byte in it,
+  /// with the type that tells how much of each a callee reaches. Empty where
+  /// an address can lead anywhere in the frame, which then stays one.
+  std::map<uint64_t, TypeRef> HandedObjects;
+  /// Whether the byte at \p Off is in one of them.
+  bool inHandedObject(uint64_t Off) const;
+  /// Finds the analyst's variables their places before anything else takes the
+  /// bytes: as objects beside those above, or as members of a frame's record.
+  void placeAnalystVariables();
+  /// Whether an access to [\p Begin, \p End) touches bytes of no object, or
+  /// of one alone.
+  bool keepsToOneObject(uint64_t Begin, uint64_t End) const;
+  /// The type of what the debug information puts at \p Disp, a parameter kept
+  /// in the frame as well; null where that is nothing or of no known type.
+  TypeRef debugTypeAt(int64_t Disp) const;
+  /// The places in \p Frame whose addresses the function takes for more than
+  /// an access, or a call that fills or copies a constant count of bytes.
+  std::set<uint64_t> takenFrameAddresses(const llvm::AllocaInst &Frame) const;
+  /// Whether [\p Begin, \p End) can be all that a callee given its address
+  /// reaches: what the function keeps behind it follows as closely as its
+  /// alignment lets it. Bytes left open between the two are of something
+  /// larger that the debug information does not tell of, a temporary say, and
+  /// that has its place there in another part of the function. A frame that
+  /// stays whole holds saved registers as well, which the function does not
+  /// name: nothing is known there of what is left open.
+  bool endsWhereNextBegins(uint64_t Begin, uint64_t End) const;
+  /// Makes the objects whose addresses leave the frame locals, and each word
+  /// the function keeps beside them. False if something needs them together.
+  bool separateFrameObjects();
+  /// In a frame record, the record that some bytes of the frame are by the
+  /// parameter of a callee their address goes to, by the place of the first.
+  /// What the function itself reads and writes there are its fields.
+  std::map<uint64_t, TypeRef> FrameArgumentRecords;
+  void collectFrameArgumentRecords(const llvm::Function &Fn);
+  /// The field of \p Slot, a member of the frame record, that starts \p Rel
+  /// bytes into it: its address, or an access of exactly its \p Bytes.
+  std::optional<TypedAccess> frameRecordField(const NamedFrameSlot &Slot,
+                                              uint64_t Rel, uint16_t Bytes,
+                                              bool AddressOf) const;
   /// \p Slot's spelling: its name, or its member of the frame record.
   std::string slotText(const NamedFrameSlot &Slot) const;
+  /// The offset in the frame at which the frame record begins.
+  uint64_t frameRecordBegin() const;
   /// Whether a member of type \p Ty (`uint64_t` when null) at frame offset
   /// \p Off fits the frame record: inside the frame, aligned for its type,
   /// and clear of every other member.
@@ -1532,7 +1646,8 @@ public:
   };
   mutable std::map<const llvm::AllocaInst *, LocalAddressUses> LocalEscapes;
   /// The width of a proven private scalar comes from an independent
-  /// full access, not the pointer, transfer length or a narrow update.
+  /// full access, not the pointer, transfer length or a narrow update. A word
+  /// beside the objects whose addresses leave the frame is one too.
   std::map<uint64_t, uint16_t> FrameScalarWidths;
   /// Different overlapping memory extents cannot become independent scalar
   /// locals. Keep unnamed views of those bytes in the shared backing frame.

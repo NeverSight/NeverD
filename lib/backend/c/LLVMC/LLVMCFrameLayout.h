@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "neverd/analysis/LLVMPrivateFrameRegions.h"
+
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Instructions.h"
@@ -18,12 +20,16 @@ namespace neverd::llvmc {
 
 inline constexpr char CapturedFrameBase[] = "neverd.llvmc.frame-base";
 
+/// How far above the original frame's first byte the entry stack pointer lies
+/// in \p Frame: in the allocation itself where it holds the whole frame.
 inline std::optional<uint64_t>
 syntheticFrameBaseOffset(const llvm::AllocaInst &Frame,
                          const llvm::DataLayout &Layout) {
   const auto *Array = llvm::dyn_cast<llvm::ArrayType>(Frame.getAllocatedType());
   if (!Array || !Array->getElementType()->isIntegerTy(8))
     return std::nullopt;
+  if (const auto Pieces = getFrameAllocationPieces(Frame))
+    return Pieces->EntryOffset;
   if (const auto *Metadata = Frame.getMetadata(CapturedFrameBase)) {
     if (Metadata->getNumOperands() != 1)
       return std::nullopt;

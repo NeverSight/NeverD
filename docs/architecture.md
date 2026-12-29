@@ -4895,7 +4895,9 @@ emits only where a test has ruled that out: `test rdx, rdx; je; cmp rbx, 1;
 jne; bsf rcx, rdx` in `runtime.(*pageCache).alloc` selected RCX's old value,
 which no argument set, and printed it as unknown two blocks below the test.
 The C routes' own if/else simplification caught only a selection directly
-under its test. A comparison with zero of a value an OR with a constant sets
+under its test. The zero flag of a comparison is the comparison: `a - b == 0`
+decides what `a == b` does. A comparison with zero of a value an OR with a
+constant sets
 a bit of decides its selection with no branch: Rust's stable sort computes a
 logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
 `bsr` keeps where its source is zero was an unknown value in every Rust
@@ -5073,6 +5075,47 @@ own, one that already holds the unit where there is one.
 `kDWARFReaderUnitBytes` bounds the units one context keeps parsed, and
 `kDWARFReadersUnitBytes` how many contexts there are where units are long. The
 locals of the functions queried last stay read, two functions for each worker.
+
+Both C views ask for a local by its place in the frame:
+`DebugContext::resolveFrameVariable` gives the variable whose first byte lies a
+number of bytes from the stack pointer the function is entered with, which is
+where a lifted frame counts from. Debug files count from other places, and each
+reader converts (`debug/PDBProcedureFrame`, `debug/DWARFFrames`). An x64 or
+ARM64 PDB counts from the stack pointer of the body, which lies below the
+entry's by the size `S_FRAMEPROC` states and the bytes of the saved registers it
+states beside it; 32-bit x86 counts `VFRAME` from the entry stack pointer and
+EBP from one word below it. DWARF counts from a frame base: the canonical frame
+address, a register, or a register with a displacement. How far the frame
+pointer and the body's stack pointer lie from the entry stack pointer is the
+image's to say (`loader/FrameRegisters.h`): its unwind codes, its compact
+records or its call frame rows, those of the debug file's `.debug_frame` where
+the image has none, and on ARM64, whose rows count from X29 once it is set, the
+instructions of the prologue. A place that none of these states has no answer,
+and the local prints by its place, as do the locals of a frame that aligns
+itself or allocates while it runs. Where variables of several scopes share a
+place, the answer has a name only if they have one, and a type only if they
+agree and no larger variable may begin there. The views used to hand the readers
+the place as it was, counted from another origin: a slot took the name and the
+type of the variable one word below it, or none.
+
+An object goes by the name the debug information gives it, spelled as C
+(`cVariableName`), whether it prints as a member of the storage or as a local. A
+name that already stands for something else in the function takes a `_`
+(`nameApartFrom`): the place of another object (`var_m18`), a parameter, or a
+routine or object at file scope that the function's code uses, which C would
+hide behind the local. A second object of one name, from another scope, goes by
+its place, as does one without a name. No name is refused, and the order in
+which the writer meets the objects decides none of them. The routines that
+LLVM's own copies and fills print as, `memcpy`, `memmove` and `memset`, are among
+those the code uses.
+
+HighC names a local after the call that sets it: what `Period_GetID()` returns
+is `ID` (`HighCResultNames.cpp`). Results of several such calls share the name,
+as a programmer reuses a variable, where they have one type and none is set
+while the function may still read another. Liveness over `HighFlowGraph` tells
+that, along loops, jumps and into the handlers of a `__try`; a function whose
+jumps are not all known shares none. A result that cannot share its name, or
+whose name something else in the function has, keeps its number.
 
 A declaration read twice gives two type graphs, and which worker reads it when
 differs from run to run, so nothing may depend on which object holds a type.
@@ -5845,6 +5888,11 @@ It matches names as an editor's quick open does, a record's typedefs and
 `Type.member` paths included.  The evidence comes from MedIR
 (`MedPointerAccesses`): every load and store whose address is an SSA value
 plus a constant, through copies, and every such address the code passes on.
+A SELECT or ordinary PHI can carry an access back to an earlier base
+when all incoming values have the same SSA base, width and displacement.
+The arms share a single traversal budget. An incomplete proof, a missing
+predecessor, or an exceptional or independent entry leaves the access
+relative to the join.
 
 A function's type, as IDA's Y sets it, is the user's C declaration of it,
 kept by its address among the function's attributes ("type",
@@ -15306,16 +15354,18 @@ session. Elsewhere `neverd` is the whole command line.
 With glibc on x86-64 the entry holds the C library as well
 (`cmake/NeverDStaticEntry.cmake`), so that no dynamic linker runs for it: the
 program relocates itself, and its first code (`entry/StaticEntry.cpp`) has the
-pages for that made at once. That code also asks for the program's own code and
-constant data in 2 MiB pages, at whose boundaries they are linked: a file
-system that keeps files in large folios reads them so from then on, and one
-entry maps what takes five hundred otherwise. Such a program must not load a
-library, which would bring a C library of its own. It therefore reads nothing
-that the C library finds through its modules, such as the user database, and
-hands over a run without `HOME`. With `-DNEVERD_STATIC_ENTRY=OFF`, on a system that lacks
-an archive of one of its libraries, and where a dependency of the components it
-runs is a shared library, the entry is dynamic and has the C++ runtime inside
-it. `cmake/NeverDZstd.cmake` has LLVM take Zstandard as an archive for that; a
+pages for that made at once and applies the linker's packed table of relative
+relocations, which it leaves empty for the C library's start-up code. That
+code also asks for the program's own code and constant data in 2 MiB pages, at
+whose boundaries they are linked: a file system that keeps files in large
+folios reads them so from then on, and one entry maps what takes five hundred
+otherwise. Such a program must not load a library, which would bring a C
+library of its own. It therefore reads nothing that the C library finds
+through its modules, such as the user database, and hands over a run without
+`HOME`. With `-DNEVERD_STATIC_ENTRY=OFF`, on a system that lacks an archive of
+one of its libraries, and where a dependency of the components it runs is a
+shared library, the entry is dynamic and has the C++ runtime inside it.
+`cmake/NeverDZstd.cmake` has LLVM take Zstandard as an archive for that; a
 build tree configured before keeps `LLVM_USE_STATIC_ZSTD` as it was.
 
 An input is plain when the arguments are `fast-decompile FILE` with at most
@@ -15503,7 +15553,10 @@ lowering completes, used to cost its whole shard every pass: 204 of 249 shard
 optimizations of a Go 1.26.5 image ran none, and `runtime.f64equal`, whose
 `SETNP CL` leaves RCX's upper bits undefined before a mask discards them,
 trapped on every call. A module whose every definition blocks keeps the
-promotion alone. Optimization now folds operands of those shards to
+promotion alone. A function whose only exception data is the stack cookie
+`__GSHandlerCheck` tests has nothing to lower in a source view, which optimizes
+it like any other; a rewritten image still blocks it. Optimization now folds
+operands of those shards to
 constants, so LLVM C spells a constant `__builtin_bit_cast` source with its
 own type (`bitCastSourceStr`): a literal `0` is an int, whose size Clang
 compares with the destination's, and undef and poison print as `0` too. Missing machine state none of whose
@@ -16107,10 +16160,101 @@ reload still observes the spill. An arbitrary pointer loaded from memory
 does not have this property. This premise does not prove destruction of
 a physical register input.
 
-When HighC must keep a frame whole, it declares the frame bytes as
-`stack_storage`, one record laid out exactly like those bytes, as the LLVM C
-route prints `frame0`. Every frame access and address the writer can certify
-names a member of it:
+A machine frame holds more than the function's objects: the arguments its calls
+pass on the stack with the home slots their callees get, the registers it saves,
+and the return address. The compiler of the printed C allocates its own of each,
+so storage that spans the original's doubles them, and a rebuilt function takes
+more stack than the original. `settleFrameRegions` (`MedFrameRegions.h`) finds
+the runs of frame bytes that hold objects, once both views' MedIR is final, and
+both lay their storage out by them (`MedFunc::ObjectRegions`):
+
+- The area each call passes its arguments in, the saved registers and the return
+  address are reserved: no object crosses them. Nor does what the views do not
+  print count, which is a load nothing reads and the store of an argument that
+  its call passes by value, where nothing else reads the word. A handler or
+  filter that reads its parent's frame is such a reader (`callbackFrameReads`).
+  Only a register the convention has a function put back is saved. A store of
+  another one, or a `push rax` that takes one word of stack as LLVM does, leaves
+  a word that is any object's. A call bounds only the objects alive at it: one
+  that begins below the area where that call passed its arguments was allocated
+  later and may reach over it. Where a call leaves its return address in a
+  register, the word that saves it is reserved too, unless something takes the
+  frame record it lies in, as an unwinder does.
+- The words a call passes are its callee's as far as the callee is known to take
+  them (`MedCallInfo::StackArgumentsCounted`): by its own body, a declaration or
+  a format. Behind that, and for a pointer that may lead anywhere, they are the
+  words the caller stored where a callee would look, and one may be a local's.
+  It stays an object where an address the function hands on leads to it with no
+  reserved byte between, or an index may pick it.
+- What counts is what something reads: a call, the caller, or an operation with
+  an effect. A computation that ends nowhere hands no address on, whatever it is
+  made of. ARM's predicated epilogues leave such computations: `cmp; addeq sp;
+  popeq` selects a stack pointer that only the branch the condition already took
+  reads. `readDecidedStackPointers` lets those reads name the arm, so that the
+  frame keeps its places.
+- The bytes between two reserved runs are one region if the function touches any
+  of them. Its idle bytes belong to it: a callee that gets the address of one
+  byte may go to the bytes around it, and an object may begin with a field only
+  callees touch. The stack guard's word, a word only a fence locks, and on Win64
+  each home slot are regions of their own. The guard's word is Microsoft's
+  cookie, or on other systems the word a function compares before it branches to
+  `__stack_chk_fail` or a routine like it; where the function never returns, the
+  word it stores the thread's guard in (`stackGuardWords`).
+- Microsoft's compiler rounds the area it passes arguments in up to the stack's
+  alignment and puts its locals behind that; LLVM does not. The word that
+  rounding adds holds no object where the code is known to be Microsoft's: by
+  the image's Rich header (`madeByMicrosoftTools`), a register saved in the
+  caller's home area, or a frame pointer set below the stack pointer before the
+  prologue takes the room (`pointsFrameBelowStack`).
+- An address that the function only mixes into a number, such as the stack
+  cookie, keeps no bytes, and one it compares keeps its place. Where such a
+  number goes to memory, to a callee, to the caller or into an indirect call,
+  code elsewhere may make the address of it again, as a hash table's or a
+  pointer tagged in its high bits: it is computed from the object's own place
+  then (`FrameObjects::ByNumber`). `RequireAligned` checks that the stack's
+  alignment answers are dropped with the bytes they name.
+- The address of the byte past an object has no place but behind the object. Two
+  regions that meet are one where the function hands their border on, or
+  compares it with an address a callee may have made, and hands on one of the
+  first region's as well: `end == buf + sizeof buf` names the stack guard's
+  word.
+- Where no return address lies between the caller's part of the frame and the
+  function's, the entry stack pointer separates the two, unless the ABI passes
+  one argument partly in registers and gives those no words of their own (ARM32,
+  RISC-V, MIPS n64): the callee stores that part right below the rest.
+- A run-time index can reach every object, so an indexed frame keeps one region
+  for all but the stack guard's and a fence's word. The whole frame stays where
+  its layout is not fixed or something else describes it: a stack pointer that
+  moves by an unknown amount, an address outside the frame, from which a
+  compiler's index leads back to some object in it, the register save area of a
+  System V or Darwin variadic function, an interrupt or trap entry, a function
+  whose Microsoft C++ handlers run in it, and an analysis that runs past its
+  budget (`kFrameRegionWork`).
+
+`layOutFrameStorage` puts the regions behind each other. Each keeps the distance
+the original had from a multiple of its alignment, which is no more than an
+object of its size can need. An access of sixteen bytes needs that alignment
+only at an address that has it. Where an index, a mask or a number the function
+computes can lead to an aligned address, the regions keep the stack's own, and a
+mask that reads an address's low bits finds the bits the original's had. In a
+function that returns again, as after `setjmp`, no object of the storage becomes
+a local.
+
+HighC prints the objects of a region that no address leaves as separate locals,
+without the region's idle bytes, and the other regions as one record,
+`stack_storage`. An array or a record of the debug information prints under its
+name in either. A function that still names its frame by the original's layout
+keeps the record laid out exactly like the frame's bytes: one whose filter gets
+`frame_base - N`, a Microsoft C++ establisher frame, a Go activation with
+defers, and one with a rounded frame address. LLVM C splits the `frame`
+allocation the emitter made in the optimizer, before SROA
+(`SplitPrivateFramePass`): one allocation holds the regions whose address goes
+somewhere, each other object gets its own, and a frame with a use the regions do
+not explain stays whole. `frame0` prints the first. An allocation of its own
+lets LLVM unroll loops over it, so source views turn the unroller off.
+
+Every frame access and address the writer can certify names a member of the
+record:
 
 - A scalar member holds the widest accesses at a displacement when they cover
   every access overlapping them, at an offset aligned to their width. It has
@@ -16165,11 +16309,19 @@ no member may hold at its alignment is one copy of its bytes:
 `__builtin_memset(&stack_storage.var_m50, 0, 16)`, or a `__builtin_memcpy` from
 a fresh carrier of its exact width. A member keeps the slot's name from before
 the storage replaced it, else `var_mXX` (`var_XX` above the entry stack
-pointer). Gaps are named `gapXX` by offset. A debug object of another type (a
+pointer). The bytes between members print as arrays (`CFrameRecordMembers`,
+which both views share): under the name of their place where the program may use
+them, because an address the function hands on leads to its object's end, and as
+`gapXX`, by offset, where nothing does. An address that is only for what a call
+fills or copies by a constant count leads no farther than that. Neither stands
+for the padding C makes by itself: `CFrameRecordLayout` places members as the
+target's C compiler does, by the alignment it gives each type. The record asks
+for an alignment only where its members do not bring it. A debug object of
+another type (a
 record, an array, a pointer or an enumeration) keeps its bytes raw, and a debug
 integer must have the access width. `frame_base`, the entry stack pointer's
 address in the storage, is declared only when the body reads it: for such raw
-bytes and for displacements outside the storage. The storage is aligned to
+bytes and for displacements outside the storage. A whole frame is aligned to
 sixteen bytes, and the entry stack pointer sits in it at the phase the target's
 callers keep (`syntheticEntryStackResidue`): 8 mod 16 on x86-64, and 12 mod 16
 on i386 under the System V psABI and on Darwin. A slot in which the code keeps
@@ -19303,17 +19455,22 @@ counts for certain only where no path wrote it; the text lists what the callee
 takes, also where one path wrote the cell and another did not. So the first
 pass keeps, apart from the certain ones, the arguments that only some path
 leaves in their registers (`Summary::LaterPass::BySome`), as
-`FunctionFlow::keptIn` has them. The decisions about
-the whole image, as which functions return nothing, use the certain ones; just
-before any text is written, a second propagation adds the others, and every
-caller is told what the text will read. A function that is left out, or a stub
-of an import nothing is known of, is passed what the call itself shows, which
-only the text finds. So the second pass keeps what each function's text reads
-as passed, and where that is still more than its callers were told, they are
-told and written again, with the stubs that stand for the function, until every
-heading and every call of it agree. What a function takes only grows, so this
-ends. `FastDecompileStats::Rewritten` counts the texts written again: each
-costs what it did the first time, so what the first pass can tell belongs there.
+`FunctionFlow::keptIn` has them, and those the call's own block stored where
+the call passes words on the stack, since a push may as well be a save. A call
+of a function that takes a variable list, is left out, or is the stub of an
+import nothing is known of lists what the call itself shows. The first pass
+cannot tell yet which functions those are, so it keeps with each call the
+arguments it would list that way as they were passed
+(`FunctionFlow::forwardedAsShown`). The decisions about the whole image, as
+which functions return nothing, use the certain ones; just before any text is
+written, a second propagation adds the others, and every caller is told what
+the text will read. The rest only the text finds. So the second pass keeps what
+each function's text reads as passed, and where that is still more than its
+callers were told, they are told and written again, with the stubs that stand
+for the function, until every heading and every call of it agree. What a
+function takes only grows, so this ends. `FastDecompileStats::Rewritten` counts
+the texts written again: each costs what it did the first time, so what the
+first pass can tell belongs there.
 
 Heading and callers merge two counts of a function's arguments by one rule,
 `refineArguments`. A position that one of them counts anew, and that no text
@@ -24322,9 +24479,17 @@ retain their transfers.
 
 Inline and materialized LLVM GEP expressions share data-layout-derived byte
 offsets, including nested aggregates and signed dynamic indices. Ordinary raw
-scalar accesses with insufficient alignment use Clang/GCC `aligned(1)`,
-`may_alias` scalar types by default (`CEmitterOptions::UseUnalignedPointers`),
-and exact-width byte copies for other widths or when that option is cleared.
+scalar accesses name a scalar type by default
+(`CEmitterOptions::UseUnalignedPointers`), as `CEmitterOptions::ScalarPointers`
+says, and are exact-width byte copies for other widths or when that option is
+cleared. The standard types (`*(uint64_t *)p`) assume a target that accesses
+scalars at any alignment. The Clang/GCC `aligned(1)`, `may_alias` types
+(`*(_QWORD *)p`) promise nothing. A target whose registers are 32 bits wide and
+whose C aligns `uint64_t` to eight bytes (32-bit ARM, Windows on x86, 32-bit
+PowerPC, SPARC and RISC-V) takes them for eight bytes: its compilers move those
+in halves and tell the halves of two accesses apart by the promised alignment,
+so copies to a place four bytes away would trade places
+(`c_memory::applyTargetAlignment`, `lib/backend/c/UnalignedMemory.h`).
 Ordinary raw wide-integer accesses (129-512 bits) assemble and disassemble
 unsigned bytes using the LLVM data layout's byte order. They access exactly
 the LLVM store size even when the C `_BitInt` carrier contains padding, and
@@ -24363,7 +24528,29 @@ callable and registration-owned storage keep their original-image contracts.
 
 `LLVMCStorage` shares explicit over-alignment across local and global objects and their declarations. String definitions retain the complete LLVM array extent, including trailing zero bytes. LLVM global values denote addresses in expressions and initializers; only object declarations and direct loads/stores use bare C names. Imported data bindings retain their existing address representation.
 
-The lifted stack frame prints as the byte array `frame0`. Its named slots become separate C locals only while a type bounds every frame address the function passes to a call or stores to memory: the callee's prototype, a debug-typed local passed in the same position of the same callee, or the debug type of the local at that offset. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out exactly like the frame bytes. Such a member prints as `frame0.var_m10`, and the gaps are named `gapXX`, as IDA names structure gaps. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record type keeps its bytes raw, because its layout comes from the reader's headers. A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
+The lifted stack frame prints as the byte array `frame0`. Its named slots become separate C locals only while something tells the extent of every object whose address the function passes to a call or stores to memory: the debug type of the local at that place, or of one passed in the same position of the same callee. The type a callee's parameter points to is no such answer by itself, because `T *` takes an array of them as well (`writev`); it is one where it fills the region that begins at the address. Nor is the local's own type one where its place holds more than that: bytes left open behind it, more than the alignment of the next thing accounts for, belong to a larger temporary the debug information does not describe, and an address the function takes right behind it may be the end a callee compares with. A local whose address a callee takes has every byte the callee may reach, however few of them the function itself uses. Each word an access touches beside those objects is a local of its own as well, so the frame is never declared a second time next to them; where accesses there share bytes, or a pointer may lead to one of several places, everything stays in the one record. The analyst's variables are such objects too, and take their places before anything else does. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out like the regions of the frame that hold objects (`getFrameAllocationPieces`), or like the whole frame where they are not known. Such a member prints as `frame0.var_m10`. A run of bytes between them that an access or a block copy touches, or an address leads to, is an array under the name of its place, `frame0.var_m30`, and bytes nothing uses are named `gapXX`, as IDA names structure gaps, where C would not leave them out by itself. In a frame that stays whole an address leads only to the next thing the function uses, because the bytes behind that may be a saved register's. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record whose layout comes from the reader's headers keeps its bytes raw. One the unit defines prints its fields, `frame0.var_m30.length`, for an integer or pointer access of exactly a field's bytes, and so do the bytes a call takes for such a record where every access the function makes there fits its fields (`collectFrameArgumentRecords`). A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
+
+An instruction that moves an object's bytes through a register of the other
+class moves its bits. C converts a value it assigns, so an access of another
+class than the field or local it names is a view of the object
+(`LLVMCWriter::accessedAs`): `*(uint64_t *)&p->ratio = bits;`. A constant moved
+into a floating object prints as the number it is, `p->ratio = 6.5;`, in both C
+views (`cFloatConstant`), and as its bits where C has no number for it.
+
+One that moves a whole record of a local moves its bits too: a read prints as
+the record's bits (`LLVMCWriter::memberAsAccessed`) and a store of such a value
+as the record those bits make (`storedInRecord`). It prints as a copy of the
+record it was read from only where the read prints at the store. What a variable
+holds was read earlier, and the record may have changed since. The debug
+information describes the record of C's `typedef struct {...} Name;` without a
+tag. No definition can name its type, so a local of it is declared as its bytes
+(`localRecordIsBytes`), and a pointer to a function that takes one as `void *`
+(`declarableType`).
+
+An x86 load through FS or GS reads the thread's block at an offset. The offset
+is no address of the image, whose bytes at such a small address, the ELF
+header of an image linked at 0, are not what it reads
+(`LLVMCWriter::imageDataVA`).
 
 An unresolved indexed read or write also keeps its possible backing frames
 whole. Retaining stores alone cannot connect a separate scalar local with an
@@ -24382,6 +24569,13 @@ No named local may hold any raw byte. A frame record lays its members out as
 the frame does, so there a write through the pointer reaches the named member
 where it is, and only the place a read through one starts at stays unnamed
 (`RawFrameLocationsInRecord`).
+
+The original's frame aligns an object by its place, C aligns a local by its
+type. So an access of sixteen bytes, which compilers make with instructions that
+fault on another address, relies on the alignment the original states only where
+the C object has it (`LLVMCWriter::holdsAlignment`, `localAlignment`): in the
+frame's record, in a long array on x86-64, and in memory that is not the
+function's. In another local it goes through a packed type, or is a copy.
 
 A read of a record's member or of an element through a pointer
 (`typedLoadAccess`, `typedIndexAccess`) prints as the member at each use of
@@ -24414,6 +24608,23 @@ load in its block leaves the read where it was, and so does a read whose value
 is also stored to a local, which may print as the member wherever it is read.
 A PHI has no statement but its copies, so the source map
 records its occurrences there.
+
+A read of a frame place that has a name (`slotReadAtUses`) prints at its uses
+where no write to the frame can run between the load and the last statement that
+prints it. An expression with several users has no statement of its own either
+where each of them prints it, which is settled after the reads are
+(`markComposedPrints`), so the walk goes on behind every expression that may end
+that way (`mayPrintComposed`).
+
+A call through a record's member that points to a function passes as many
+arguments as the member's type has parameters: a word the caller pushed to make
+room on the stack is none. Both C views ask `passesParametersInTurn` first
+whether the type counts them. It does not where a parameter is a record, which
+travels in several registers or on the stack, or a number wider than a register,
+or where a result in memory has its address passed first. LLVM C, whose
+arguments tell a floating register from an integer one, also has it count the
+two: a register of the other kind that the caller left set may stand among the
+first arguments. The call then keeps all it passes, as a variadic one does.
 
 ## Cross-architecture translation contract
 
@@ -28247,6 +28458,10 @@ identities until spelling, reusing the renderer's mapping for definitions and
 references. Y function declarations resolve projected names through that
 function's source map and present the original names for subsequent edits.
 
+When a memory operand directly reads a SELECT with several consumers,
+MedToHigh keeps its SSA definition. The other use then still reads the
+same captured value. A single-use address can still inline.
+
 HighIR's `inferHighPointerTypes` owns record-pointer transport through copies,
 private frame cells and joins. Frame-address derivation is a may-fact (union
 at joins), while a stored pointer type is a must-fact (intersection). Calls
@@ -28257,6 +28472,15 @@ Wider accesses retain their original byte width even when their starting
 address can be named as a record member.
 Checked local Y assertions also seed this analysis. A non-record override
 suppresses the older inferred record type without changing the machine carrier.
+A SELECT retains the record type and displacement shared by its two arms.
+Either arm can designate a different object. The result belongs to the
+incoming state at that use, including the current private frame cells.
+HighC can declare a selected record pointer at its entry assignment with
+a collision-free name derived from the record. Its source identity stays
+the same. Inline member accesses preserve the chosen address and evaluate
+the condition once per access. Small literal assignments to plain 32-bit
+or 64-bit integer members prefer decimal. Narrow fields, contiguous bit
+masks and named enumerators retain their spelling.
 
 HighC virtual-call display uses the prepared image name index for Itanium
 vtables. It checks the primary address point, readonly relocated pointer slots,
@@ -28606,7 +28830,8 @@ An ordinary ARM64 frame proof can also include an exact `__stack_chk_fail` exit,
 
 LowIR owns exact call occurrence identity: instruction address, operation sequence, opcode and static target. Native state and source result proofs share this identity while retaining separate permissions. An ARM64 single-bit result proof checks every reachable path before treating zeroed bits 63:1 as unobservable; a permitted call clobber does not establish that the callee overwrote those bits. When a difference reaches a call, every volatile general-purpose, vector and flag byte may differ afterward; preserved bytes retain their prior facts. Ordinary calls still need independently established complete ABIs. The separately authenticated Swift comparison candidate records the compiler's raw one-bit result and exact import provider; it does not publish a byte-return declaration or authorize a source projection by itself.
 
-HighC and LLVMC emit ordinary raw scalar accesses as inline byte copies.
+With `CEmitterOptions::UseUnalignedPointers` cleared, HighC and LLVMC emit
+ordinary raw scalar accesses as inline byte copies.
 Machine addresses and LLVM alignment do not establish C effective type.
 Both backends share the copy spelling in `lib/backend/c/UnalignedMemory.h`;
 proven source objects still use typed accesses. Copies use exact-type carriers,

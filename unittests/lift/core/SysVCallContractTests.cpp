@@ -6460,7 +6460,9 @@ TEST(SysVCallContract, AnUnknownCallReadsNoRegisterAboveItsLastArgument) {
       << Source;
   EXPECT_EQ(TwiceBody.find("__builtin_trap"), std::string::npos) << Source;
   EXPECT_NE(body(Source, "both").find(", arg1"), std::string::npos) << Source;
-  EXPECT_NE(body(Source, "spcopy").find("arg1, frame_base"), std::string::npos)
+  EXPECT_NE(
+      body(Source, "spcopy").find("arg1, (uintptr_t)&stack_storage.var_0"),
+      std::string::npos)
       << Source;
   // MedIR's calls, which the LLVM route reads as they are, pass the same.
   llvm::LLVMContext Context;

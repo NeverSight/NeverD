@@ -28,6 +28,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/WorkerThreadCount.h"
@@ -515,7 +516,6 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
 
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
-  // One cold value should leave room for every recurring form.
   // Fill both the primary and the alternate bucket for this key.
   constexpr size_t Ways = 2 * fast::limits::kX64TemplateWays;
   std::vector<uint8_t> Code;
@@ -562,13 +562,27 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
       EXPECT_EQ(A.Ops.expand(Insn, Actual[I]),
                 B.Ops.expand(B.Instructions.front(), Expected[I]));
   };
+  // A table with a slot for every instruction keeps a lift at once.
+  for (size_t K = 0; K < Ways; ++K) {
+    Check(K, false);
+    Check(K, true);
+  }
+  // Even a repeated occurrence still has to decode if all slots are full.
+  Check(Ways, false);
+  Check(Ways, false);
+  Check(0, true);
+  // Once the open share of a larger image's table is taken, one cold value
+  // leaves room for every recurring form.
+  Table = std::make_shared<fast::X64Templates::Storage>(
+      /*Wide=*/true, /*BindImmediates=*/false, /*CodeBytes=*/UINT32_MAX);
+  ASSERT_LT(Table->KeptAtOnce, Table->slotCount());
+  Table->NumLifts = static_cast<uint32_t>(Table->KeptAtOnce);
   Check(Ways, false);
   for (size_t K = 0; K < Ways; ++K) {
     Check(K, false);
     Check(K, false);
     Check(K, true);
   }
-  // Even a repeated occurrence still has to decode if all slots are full.
   Check(Ways, false);
   Check(Ways, false);
   Check(Ways, false);
@@ -612,9 +626,9 @@ TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
     ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
     ASSERT_EQ(A.Instructions.size(), 4u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
-    // The first two occurrences admit the lift for the third.
-    EXPECT_EQ(A.Instructions[0].Template != 0, K == 2);
-    EXPECT_EQ(A.Instructions[1].Template != 0, K == 2);
+    // The first occurrence admits the lift for the others.
+    EXPECT_EQ(A.Instructions[0].Template != 0, K != 0);
+    EXPECT_EQ(A.Instructions[1].Template != 0, K != 0);
     for (size_t I = 0; I < A.Instructions.size(); ++I) {
       const auto &Insn = A.Instructions[I];
       const auto Actual = A.Ops[Insn];
@@ -683,7 +697,10 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
     EXPECT_EQ(X.Floating, Y.Floating);
     EXPECT_EQ(X.Intrinsics, Y.Intrinsics);
     EXPECT_EQ(X.UsesUnfollowed, Y.UsesUnfollowed);
-    EXPECT_EQ(X.Instructions[1].Template != 0, ExpectSharedLift);
+    // The first walk kept both. Only one form is a lift of the two.
+    const auto Shared = X.Instructions[1].Template;
+    EXPECT_EQ(Shared != 0 && Shared == X.Instructions[0].Template,
+              ExpectSharedLift);
     for (size_t I = 0; I < X.Instructions.size(); ++I) {
       const auto &Insn = X.Instructions[I];
       EXPECT_EQ(Insn.Calls, Y.Instructions[I].Calls);
@@ -760,9 +777,9 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
           {0x83, 0x79, 8, 0xff, 0x83, 0x79, 0xf0, 0xff, 0xc3});
   Compare(Arch::X64, false, {0x80, 0x79, 8, 0, 0x80, 0x79, 0xf0, 1, 0xc3},
           false);
-  // A zero displacement has no address addition. Its exact encoding
-  // collides with the packed key for the first instruction.
-  Compare(Arch::X64, false, {0x83, 0x79, 8, 0, 0x83, 0x79, 0, 0, 0xc3});
+  // A zero displacement has no address addition, so the lift is another one.
+  // Its exact encoding collides with the packed key for the first instruction.
+  Compare(Arch::X64, false, {0x83, 0x79, 8, 0, 0x83, 0x79, 0, 0, 0xc3}, false);
   // A displacement classified as an address needs its own lift.
   Compare(
       Arch::X64, true,
@@ -4442,6 +4459,26 @@ TEST(FastDecompile, CountsOnlySurvivingWritesAfterACall) {
   EXPECT_NE(Block.Lost & (uint64_t(1) << Result), 0u);
   EXPECT_EQ(Block.ResultOf[0], Block.LastCall);
   EXPECT_EQ(Block.ArgumentsSet & 1u, 1u);
+}
+
+// An operation names the tiles it works on in what it says of itself, so no
+// operand reads or writes one. The registers before and past them are found.
+TEST(FastDecompile, GivesX86TilesNoCells) {
+  const auto Image = win64Caller({0xc3}, 1, "unused.dll", "unused");
+  const auto Registers = fast::registerModel(Image);
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  EXPECT_FALSE(Registers.locate(x86reg::TileBase, Cell, Within));
+  EXPECT_FALSE(Registers.locate(x86reg::X87ContextHandle - 1, Cell, Within));
+  ASSERT_TRUE(Registers.locate(x86reg::TileBase - 1, Cell, Within));
+  EXPECT_EQ(Within, 7u);
+  const uint32_t Before = Cell;
+  ASSERT_TRUE(Registers.locate(x86reg::X87ContextHandle + 7, Cell, Within));
+  EXPECT_EQ(Within, 7u);
+  EXPECT_EQ(Cell, Before + 1);
+  EXPECT_EQ(Cell + 1, Registers.CellCount);
+  EXPECT_EQ(Registers.cellBytes(Cell), 8u);
+  EXPECT_EQ(Registers.cellOffset(Cell), x86reg::X87ContextHandle);
 }
 
 // The same worker continues after refusing a block. Writes in every word
@@ -9166,6 +9203,156 @@ TEST(FastDecompile, TellsCallersWhatOnlySomePathLeavesForALaterFunction) {
       << Text;
   EXPECT_NE(functionText(Text, "outer").find("some(1, 2)"), std::string::npos)
       << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
+// An argument pushed for a function read later, at 0x401000, and one that
+// another word replaces before the call, at 0x401010:
+//
+//   passes:   sub $8, %rsp; push %rsi; call takes; add $16, %rsp; ret
+//   replaces: sub $8, %rsp; push %rsi; movq $5, (%rsp); call takes;
+//             add $16, %rsp; ret
+//   takes:    mov 8(%rsp), %rax; add %rdi, %rax; ret
+//   outer:    push %rbx; mov $1, %edi; mov $2, %esi; call passes;
+//             mov %rax, %rbx; mov $3, %edi; call replaces; add %rbx, %rax;
+//             pop %rbx; ret
+constexpr uint8_t PushedCode[] = {
+    0x48, 0x83, 0xec, 0x08, 0x56, 0xe8, 0x26, 0x00, 0x00, 0x00, 0x48,
+    0x83, 0xc4, 0x10, 0xc3, 0x90, 0x48, 0x83, 0xec, 0x08, 0x56, 0x48,
+    0xc7, 0x04, 0x24, 0x05, 0x00, 0x00, 0x00, 0xe8, 0x0e, 0x00, 0x00,
+    0x00, 0x48, 0x83, 0xc4, 0x10, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x01,
+    0xf8, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x53, 0xbf,
+    0x01, 0x00, 0x00, 0x00, 0xbe, 0x02, 0x00, 0x00, 0x00, 0xe8, 0xb0,
+    0xff, 0xff, 0xff, 0x48, 0x89, 0xc3, 0xbf, 0x03, 0x00, 0x00, 0x00,
+    0xe8, 0xb3, 0xff, 0xff, 0xff, 0x48, 0x01, 0xd8, 0x5b, 0xc3,
+};
+
+// The first pass takes a push for a save until it knows that takes reads the
+// word. It tells outer that passes takes what it pushes before it writes a
+// text, and that replaces does not take the rsi it was left with.
+TEST(FastDecompile, TellsCallersWhatIsPushedForALaterFunction) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PushedCode), std::end(PushedCode));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(Image,
+                                               {{0x401000, "passes"},
+                                                {0x401010, "replaces"},
+                                                {0x401030, "takes"},
+                                                {0x401040, "outer"}},
+                                               &Stats);
+  for (const char *Has : {"passes(uint64_t rdi, uint64_t rsi)\n",
+                          "takes(rdi, rsi)", "replaces(uint64_t rdi)\n",
+                          "takes(rdi, 5)", "passes(1, 2)", "replaces(3)"})
+    EXPECT_NE(Text.find(Has), std::string::npos) << Has << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
+// An argument left in its register for an import nothing is known of, at
+// 0x401000:
+//
+//   passes: sub $8, %rsp; mov $7, %esi; call stub; add $8, %rsp; ret
+//   outer:  sub $8, %rsp; mov $1, %edi; call passes; add $8, %rsp; ret
+//   stub:   jmp *0x403000
+constexpr uint8_t UnknownImportCode[] = {
+    0x48, 0x83, 0xec, 0x08, 0xbe, 0x07, 0x00, 0x00, 0x00, 0xe8, 0x32, 0x00,
+    0x00, 0x00, 0x48, 0x83, 0xc4, 0x08, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x08,
+    0xbf, 0x01, 0x00, 0x00, 0x00, 0xe8, 0xd2, 0xff, 0xff, 0xff, 0x48, 0x83,
+    0xc4, 0x08, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0x25, 0xba, 0x1f, 0x00, 0x00,
+};
+
+// The call sets the second argument, so its text lists the first as well,
+// which passes leaves as it was passed it. The first pass finds that before
+// it tells outer what passes takes, so no text is written twice.
+TEST(FastDecompile, TellsCallersWhatIsLeftForAnUnknownImport) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(UnknownImportCode),
+                     std::end(UnknownImportCode));
+  static constexpr uint8_t Slot[8] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000, SegmentFlags::Readable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "from_another_library", 0x403000);
+  ASSERT_TRUE(Image.recordImportStub(0x401040, Image.Imports.size() - 1));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "passes"}, {0x401020, "outer"}, {0x401040, "stub"}},
+      &Stats);
+  EXPECT_NE(functionText(Text, "passes").find("(uint64_t rdi)\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("(rdi, 7)"), std::string::npos) << Text;
+  EXPECT_NE(functionText(Text, "outer").find("passes(1)"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Stats.Rewritten, 0u) << Text;
+}
+
+// Arguments left in their registers for a function that takes a variable
+// list, at 0x401000:
+//
+//   leaves: sub $8, %rsp; mov %rdi, %rcx; mov $7, %edi; call list;
+//           add $8, %rsp; ret
+//   list:   sub $0x58, %rsp; mov %rdx, 0x30(%rsp); mov %rcx, 0x38(%rsp);
+//           mov %r8, 0x40(%rsp); mov %r9, 0x48(%rsp); movl $0x10, (%rsp);
+//           lea 0x60(%rsp), %rax; mov %rax, 0x8(%rsp);
+//           lea 0x20(%rsp), %rax; mov %rax, 0x10(%rsp); mov %rsp, %rdx;
+//           call reads; add $0x58, %rsp; ret
+//   reads:  mov (%rdx), %eax; add %edi, %eax; add (%rsi), %eax; ret
+//   outer:  sub $8, %rsp; mov $1, %edi; mov $2, %esi; mov $3, %edx;
+//           call leaves; add $8, %rsp; ret
+constexpr uint8_t VariableListCode[] = {
+    0x48, 0x83, 0xec, 0x08, 0x48, 0x89, 0xf9, 0xbf, 0x07, 0x00, 0x00, 0x00,
+    0xe8, 0x0f, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x08, 0xc3, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x48, 0x83, 0xec, 0x58,
+    0x48, 0x89, 0x54, 0x24, 0x30, 0x48, 0x89, 0x4c, 0x24, 0x38, 0x4c, 0x89,
+    0x44, 0x24, 0x40, 0x4c, 0x89, 0x4c, 0x24, 0x48, 0xc7, 0x04, 0x24, 0x10,
+    0x00, 0x00, 0x00, 0x48, 0x8d, 0x44, 0x24, 0x60, 0x48, 0x89, 0x44, 0x24,
+    0x08, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x48, 0x89, 0x44, 0x24, 0x10, 0x48,
+    0x89, 0xe2, 0xe8, 0x05, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x58, 0xc3,
+    0x8b, 0x02, 0x01, 0xf8, 0x03, 0x06, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x48, 0x83, 0xec, 0x08, 0xbf, 0x01, 0x00, 0x00,
+    0x00, 0xbe, 0x02, 0x00, 0x00, 0x00, 0xba, 0x03, 0x00, 0x00, 0x00, 0xe8,
+    0x78, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+};
+
+// list names two arguments, and the call sets the fourth: its text lists the
+// third as well, which leaves takes. That is known before outer is written.
+TEST(FastDecompile, TellsCallersWhatIsLeftForAVariableList) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(VariableListCode), std::end(VariableListCode));
+  fast::FastDecompileStats Stats;
+  const std::string Text = fasttest::decompile(Image,
+                                               {{0x401000, "leaves"},
+                                                {0x401020, "list"},
+                                                {0x401060, "reads"},
+                                                {0x401070, "outer"}},
+                                               &Stats);
+  for (const char *Has : {"leaves(uint64_t rdi, uint64_t rsi, uint64_t rdx)\n",
+                          "list(uint32_t rdi, uint32_t *rsi, ...)\n",
+                          "list(7, rsi, rdx, rdi)", "leaves(1, 2, 3)"})
+    EXPECT_NE(Text.find(Has), std::string::npos) << Has << Text;
   EXPECT_EQ(Stats.Rewritten, 0u) << Text;
 }
 

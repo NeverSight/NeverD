@@ -876,8 +876,17 @@ ExprPtr MedToHighConverter::memoryAddressExpr(const MedVar &V,
       return HighExpr::makeConst(*Address, V.Size,
                                  ConstantAddressProvenance::DataAddress);
   ExprPtr Address;
-  if (InlineDefinition && V.Id >= 0)
-    Address = inlineableDefinition(varKey(V));
+  if (InlineDefinition && V.Id >= 0) {
+    const auto Key = varKey(V);
+    Address = inlineableDefinition(Key);
+    // A shared address choice already has an assignment. Expanding it here
+    // would make its other use look single-use and duplicate the selection.
+    if (Address && Address->Kind == ExprKind::BinOp &&
+        Address->Op == NdOp::SELECT)
+      if (const auto It = UseCount.find(Key);
+          It != UseCount.end() && It->second > 1)
+        Address.reset();
+  }
   if (!Address)
     Address = medvarToExpr(V);
 
@@ -2215,6 +2224,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.ImageBytes = Med.ImageBytes;
   Func.FrameSize = Med.FrameSize;
   Func.FrameHeadroom = Med.FrameHeadroom;
+  Func.ObjectRegions = Med.ObjectRegions;
   Func.PrivateFrameBias = privateFrameBias(
       Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   // The incoming stack argument homes seeded below, written in place or read

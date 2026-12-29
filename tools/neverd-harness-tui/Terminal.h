@@ -42,6 +42,12 @@ struct TerminalState {
   QMap<std::tuple<QString, QString, QString>, QStringList> interruptedDrafts;
 };
 int runTerminal(WorkspaceClient &client, TerminalState &state);
+
+// Clipboard access requires Qt's window system integration. Start it only on
+// an explicit paste, in an isolated process, never in the terminal event loop.
+inline constexpr char ClipboardReader[] = "--clipboard-image-pipe";
+int serveClipboardImage(int argc, char **argv);
+QByteArray clipboardImage();
 } // namespace neverd::harness
 
 #endif // NEVERD_TOOLS_HARNESS_TUI_TERMINAL_H

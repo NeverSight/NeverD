@@ -24,6 +24,12 @@ CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 
 
 class UpdateCli(unittest.TestCase):
+    def test_version_reports_the_product_and_llvm(self):
+        result = self.run_cli(["--version"], os.environ.copy())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout.strip(),
+                         r"^NeverD v[0-9]+\.[0-9]+\.[0-9]+\S* \(LLVM [0-9][^()\n]*\)$")
+
     def serve(self, handler):
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

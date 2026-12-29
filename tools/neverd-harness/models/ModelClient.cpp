@@ -24,17 +24,31 @@
 namespace neverd::harness {
 std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
                                             const QString &key) {
+  if (profile.subscribed() &&
+      (!profile.isSubscriptionEndpoint() || key.isEmpty()))
+    return std::nullopt;
   if (!key.isEmpty() && !profile.carriesKeysSafely())
     return std::nullopt;
   QNetworkRequest request(profile.endpoint());
+  if (profile.subscribed())
+    request.setRawHeader("User-Agent", "NeverD-Harness/0.1.0");
+  if (profile.Plan == Subscription::OpenCodeGo) {
+    // Regular chats have a stable opaque routing ID. A standalone connection
+    // check or catalog lookup is not part of the user's conversation.
+    const auto session =
+        profile.OpenCodeSession.isEmpty()
+            ? "ses_" + QUuid::createUuid().toString(QUuid::Id128)
+            : profile.OpenCodeSession;
+    request.setRawHeader("x-opencode-session", session.toLatin1());
+  }
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::ManualRedirectPolicy);
-  if (!key.isEmpty())
-    request.setRawHeader(
-        profile.Protocol == ModelProtocol::Messages ? "x-api-key"
-                                                    : "Authorization",
-        (profile.Protocol == ModelProtocol::Messages ? key : "Bearer " + key)
-            .toUtf8());
+  if (!key.isEmpty()) {
+    const bool apiKey =
+        profile.Protocol == ModelProtocol::Messages && !profile.subscribed();
+    request.setRawHeader(apiKey ? "x-api-key" : "Authorization",
+                         (apiKey ? key : "Bearer " + key).toUtf8());
+  }
   if (profile.Protocol == ModelProtocol::Messages)
     request.setRawHeader("anthropic-version",
                          profile.AnthropicVersion.toUtf8());
@@ -201,6 +215,14 @@ void ModelClient::watchReadProgress() {
   IdleNotice.start(model_limits::kReadIdleNoticeMs);
 }
 void ModelClient::timeout() {
+  if (Authorization.cancel()) {
+    IdleNotice.stop();
+    ModelTurn turn;
+    turn.TimedOut = true;
+    turn.Error = tr("Model authentication timed out.");
+    emit finished(turn);
+    return;
+  }
   if (!Reply)
     return;
   // A slow error body must not mask a 401 or a server Retry-After.
@@ -225,16 +247,41 @@ void ModelClient::start(const ModelProfile &profile, const QString &key,
 }
 void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
                                const QJsonObject &body) {
-  Q_ASSERT(!Reply);
+  Q_ASSERT(!running());
+  Streaming = false;
+  if (!profile.subscribed() && profile.CredentialHome.isEmpty())
+    return post(profile, key, body);
+  Timer.start(profile.TimeoutSeconds * 1000);
+  Authorization.resolve(
+      profile, key,
+      [this, profile, body](const QString &bearer, const QString &error) {
+        Timer.stop();
+        if (!error.isEmpty()) {
+          IdleNotice.stop();
+          ModelTurn turn;
+          turn.Error = error;
+          turn.Rejected = true;
+          emit finished(turn);
+          return;
+        }
+        post(profile, bearer, body);
+      });
+}
+
+void ModelClient::post(const ModelProfile &profile, const QString &key,
+                       const QJsonObject &body) {
   auto request = modelRequest(profile, key);
   if (!request) {
     Cancelled = false;
-    QTimer::singleShot(0, this, [this] {
+    QTimer::singleShot(0, this, [this, subscription = profile.subscribed()] {
       ModelTurn turn;
-      turn.Error = QCoreApplication::translate(
-          "neverd::harness::HarnessController",
-          "An API key is sent only over HTTPS, or over HTTP to this "
-          "computer. Use an HTTPS address for a remote server.");
+      turn.Error =
+          subscription
+              ? SubscriptionLogin::unavailable()
+              : QCoreApplication::translate(
+                    "neverd::harness::HarnessController",
+                    "An API key is sent only over HTTPS, or over HTTP to this "
+                    "computer. Use an HTTPS address for a remote server.");
       emit finished(turn);
     });
     return;
@@ -242,7 +289,6 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   Key = key;
   Body.clear();
   Failure.clear();
-  Streaming = false;
   Cancelled = false;
   TimedOut = false;
   Codec = std::make_unique<ProviderCodec>(profile.Protocol);
@@ -339,6 +385,13 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       turn.Error = QString("HTTP %1: %2")
                        .arg(status)
                        .arg(error["message"].toString(Reply->errorString()));
+      if (profile.subscribed() && status == 401)
+        turn.Error = SubscriptionLogin::unavailable();
+      else if (profile.subscribed() && (status == 402 || status == 403))
+        turn.Error = tr("%1 declined this model (HTTP %2). Check your "
+                        "subscription and model access.")
+                         .arg(subscriptionName(profile.Plan))
+                         .arg(status);
       turn.Transient =
           status ? transientStatus(status) : transientFailure(Reply->error());
       if (turn.Transient) {
@@ -482,6 +535,15 @@ void ModelClient::read() {
 }
 void ModelClient::cancel() {
   Cancelled = true;
+  if (Authorization.cancel()) {
+    Timer.stop();
+    IdleNotice.stop();
+    ModelTurn turn;
+    turn.Cancelled = true;
+    turn.Error = tr("Analysis cancelled.");
+    emit finished(turn);
+    return;
+  }
   if (Reply)
     Reply->abort();
 }

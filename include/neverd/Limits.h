@@ -170,6 +170,15 @@ static_assert(kMaxJumpTableJoinedDomainValues >=
                   kMaxJumpTableFeasibleSetValues &&
               kMaxJumpTableJoinedDomainValues < 256);
 
+/// Separate runs of entry numbers that one target of a resolved jump may give
+/// the jump's index in a joined predecessor domain.  Each run is a path of its
+/// own there; a target with more of them gives the range that holds them all.
+constexpr uint32_t kMaxJumpTableEdgeRuns = 8;
+
+/// The part of a candidate's remaining evidence account that a joined domain
+/// may spend on a second proof, which reads the edges of resolved jumps too.
+constexpr uint32_t kJumpTableResolvedEdgeAccountDivisor = 2;
+
 /// Local symbolization allowance for an exact finite-coordinate query.  Such
 /// a query may symbolize the expanded candidate graph before enumerating at
 /// most 64 coordinates (128 for a joined predecessor domain, whose members

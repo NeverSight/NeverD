@@ -108,6 +108,12 @@ struct DebugInfoRequest {
   /// its servers are not contacted.
   std::optional<std::string> SymbolPath;
 
+  /// Set false when no one will ask for a function's variables by their places
+  /// in its frame (DebugContext::resolveFrameVariable), as the fast route does
+  /// not.  Where the registers they count from stand is then not read for
+  /// every function DWARF describes.
+  bool FrameVariables = true;
+
   /// Explicit user choice permits the named PDB to supply analysis input
   /// when the PE's CodeView identity is absent. Automatic discovery never
   /// uses this exception; machine, sections and present identities must match.

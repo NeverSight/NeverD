@@ -12,7 +12,10 @@
 #include "neverd/debug/DWARFLoader.h"
 
 #include "DWARFContexts.h"
+#include "DWARFFrames.h"
 #include "DWARFReaderPool.h"
+#include "FrameVariables.h"
+#include "TypeSize.h"
 
 #include "neverd/debug/CompressedSections.h"
 #include "neverd/debug/Limits.h"
@@ -27,6 +30,7 @@
 #include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/FrameRegisters.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/support/FilePath.h"
@@ -46,6 +50,7 @@
 #include "llvm/DebugInfo/DWARF/DWARFDataExtractor.h"
 #include "llvm/DebugInfo/DWARF/DWARFDebugAbbrev.h"
 #include "llvm/DebugInfo/DWARF/DWARFDebugArangeSet.h"
+#include "llvm/DebugInfo/DWARF/DWARFDebugFrame.h"
 #include "llvm/DebugInfo/DWARF/DWARFDie.h"
 #include "llvm/DebugInfo/DWARF/DWARFFormValue.h"
 #include "llvm/DebugInfo/DWARF/DWARFLocationExpression.h"
@@ -56,6 +61,7 @@
 #include "llvm/Object/MachO.h"
 #include "llvm/Object/MachOUniversal.h"
 #include "llvm/Object/ObjectFile.h"
+#include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/LEB128.h"
 #include "llvm/Support/MathExtras.h"
@@ -392,22 +398,29 @@ struct DWARFDebugContext::Impl {
   using AddressRange = std::pair<va_t, va_t>;
 
   using StackCoordinate = dwarf_loader_detail::LocationExpressionBase;
+  using FrameLocation = dwarf_loader_detail::FrameLocation;
 
   struct Location {
     std::optional<AddressRange> Range;
     StackCoordinate Coordinate = StackCoordinate::Malformed;
     int64_t Offset = 0;
+    FrameLocation InFrame;
   };
 
   struct LocalObject {
     VariableSym Variable;
     std::vector<AddressRange> ScopeRanges;
     std::vector<Location> Locations;
+    /// A parameter of the function itself, not of one inlined into it.
+    bool OwnParameter = false;
+    /// Stands for the variables of a scope that could not be read.
+    bool Unread = false;
   };
 
   struct FunctionInfo {
     std::vector<AddressRange> Ranges;
     std::vector<Location> FrameBases;
+    FrameRegisters Registers;
     /// The subprogram DIE, parsed again when a decompile asks for its locals.
     /// Keeping every function's locations resident is a second copy of the
     /// debug line and location lists.
@@ -418,11 +431,25 @@ struct DWARFDebugContext::Impl {
   std::map<va_t, FunctionInfo> Functions;
   /// Reads the DIEs of Functions for the queries after loading.
   std::unique_ptr<DWARFReaderPool> Readers;
+  /// What was read of the functions queried last, the latest first, by entry:
+  /// each worker asks for the function it is at, many times over.
+  template <typename Read> class RecentlyRead {
+  public:
+    /// What \p Fill reads into a new Read, unless the function at \p Entry
+    /// was read lately.
+    std::shared_ptr<const Read> get(va_t Entry,
+                                    llvm::function_ref<void(Read &)> Fill);
+
+  private:
+    /// The caller holds Mutex.
+    std::shared_ptr<const Read> find(va_t Entry);
+
+    std::mutex Mutex;
+    std::deque<std::pair<va_t, std::shared_ptr<const Read>>> Functions;
+  };
   using FunctionLocals = std::shared_ptr<const std::vector<LocalObject>>;
-  /// The locals of the functions queried last, the latest first, by entry:
-  /// each worker asks for those of the function it is at, many times over.
-  mutable std::mutex RecentLocalsMutex;
-  mutable std::deque<std::pair<va_t, FunctionLocals>> RecentLocals;
+  mutable RecentlyRead<std::vector<LocalObject>> RecentLocals;
+  mutable RecentlyRead<FrameVariables> RecentFrames;
   /// Each range of each of Functions, by its start, and the greatest end of
   /// the ranges up to each, so that the functions whose ranges contain an
   /// address are found without reading every function (functionsContaining).
@@ -517,6 +544,15 @@ struct DWARFDebugContext::Impl {
                                    StackCoordinate Coordinate) const;
   /// The locals of the subprogram \p Function, entered at \p Entry.
   FunctionLocals localsFor(va_t Entry, const FunctionInfo &Function) const;
+  /// Those of them it keeps in its frame, by their places.
+  std::shared_ptr<const FrameVariables>
+  frameOf(va_t Entry, const FunctionInfo &Function) const {
+    return RecentFrames.get(Entry, [&](FrameVariables &Frame) {
+      readFrame(Entry, Function, Frame);
+    });
+  }
+  void readFrame(va_t Entry, const FunctionInfo &Function,
+                 FrameVariables &Frame) const;
   void parseCompileUnits(const llvm::object::ObjectFile &Object);
   /// Reads the units of .debug_info that \p Reader has from the \p Begin-th
   /// on, up to the \p End-th or until they take \p Bytes, and returns the
@@ -541,7 +577,7 @@ struct DWARFDebugContext::Impl {
   void parseFunctionLocals(llvm::DWARFDie Die,
                            llvm::ArrayRef<AddressRange> ScopeRanges,
                            std::vector<LocalObject> &Objects) const;
-  void parseLocalVariable(llvm::DWARFDie Die, bool IsParam,
+  void parseLocalVariable(llvm::DWARFDie Die, bool IsParam, bool OwnParameter,
                           llvm::ArrayRef<AddressRange> ScopeRanges,
                           std::vector<LocalObject> &Objects) const;
   void parseGlobalVariable(llvm::DWARFDie Die, llvm::DWARFUnit *Unit);
@@ -675,13 +711,32 @@ withExpandedSections(std::unique_ptr<llvm::object::ObjectFile> Obj,
   return std::move(*Plain);
 }
 
+/// The section of DWARF units as an object format's reader names it, without
+/// the format's own prefix.
+static constexpr llvm::StringLiteral UnitSectionName("debug_info");
+
+bool hasDWARFUnitSection(const llvm::object::ObjectFile &Obj) {
+  for (const llvm::object::SectionRef &Section : Obj.sections()) {
+    llvm::Expected<llvm::StringRef> Name = Section.getName();
+    if (!Name) {
+      // The reader says what is wrong with it.
+      llvm::consumeError(Name.takeError());
+      return true;
+    }
+    if (Name->ends_with(UnitSectionName) ||
+        Obj.mapDebugSectionName(Name->ltrim("._")) == UnitSectionName)
+      return true;
+  }
+  return false;
+}
+
 bool hasDWARFUnits(const std::filesystem::path &Path) {
   auto Buffer = llvm::MemoryBuffer::getFile(pathToUTF8(Path), /*IsText=*/false,
                                             /*RequiresNullTerminator=*/false);
   if (!Buffer)
     return false;
   auto Object = getObjectFromBuffer(**Buffer);
-  if (!Object)
+  if (!Object || !hasDWARFUnitSection(*Object))
     return false;
   std::shared_ptr<const ExpandedObject> Expanded;
   Object = withExpandedSections(std::move(Object), Expanded);
@@ -689,11 +744,10 @@ bool hasDWARFUnits(const std::filesystem::path &Path) {
   return Context && Context->getNumCompileUnits() > 0;
 }
 
-static bool objectBytesEqual(const llvm::object::ObjectFile &Obj,
+static bool objectBytesEqual(llvm::StringRef Data,
                              std::span<const uint8_t> Bytes) {
   if (Bytes.empty())
     return false;
-  const llvm::StringRef Data = Obj.getData();
   return Data.size() == Bytes.size() &&
          std::equal(Bytes.begin(), Bytes.end(),
                     reinterpret_cast<const uint8_t *>(Data.data()));
@@ -850,22 +904,28 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
 
   const llvm::Triple::ArchType MainArch = Obj->getArch();
   const std::optional<std::array<uint8_t, 16>> MainUUID = machOUUID(*Obj);
-  const bool SnapshotMatches = objectBytesEqual(*Obj, ExpectedImageBytes);
+  // Asked only of an object that has debug information: the answer takes all
+  // of its bytes.
+  const auto SnapshotMatches = [Data = Obj->getData(), ExpectedImageBytes] {
+    return objectBytesEqual(Data, ExpectedImageBytes);
+  };
   Ctx->PImpl->DwarfStackPointerReg = dwarfStackPointerRegister(MainArch);
   Ctx->PImpl->MachineArch = MainArch;
   Ctx->PImpl->DwarfFramePointerReg = dwarfFramePointerRegister(MainArch);
 
-  Obj = withExpandedSections(std::move(Obj), Ctx->PImpl->Expanded);
-  Ctx->PImpl->DwarfCtx = openDWARF(*Obj);
-  if (!Ctx->PImpl->DwarfCtx) {
-    llvm::WithColor::warning() << "debug: cannot create DWARFContext for "
-                               << pathToUTF8(BinaryPath) << "\n";
-    return Ctx;
+  bool HasDwarf = hasDWARFUnitSection(*Obj);
+  if (HasDwarf) {
+    Obj = withExpandedSections(std::move(Obj), Ctx->PImpl->Expanded);
+    Ctx->PImpl->DwarfCtx = openDWARF(*Obj);
+    if (!Ctx->PImpl->DwarfCtx) {
+      llvm::WithColor::warning() << "debug: cannot create DWARFContext for "
+                                 << pathToUTF8(BinaryPath) << "\n";
+      return Ctx;
+    }
+    HasDwarf = Ctx->PImpl->DwarfCtx->getNumCompileUnits() > 0;
   }
-
-  bool HasDwarf = Ctx->PImpl->DwarfCtx->getNumCompileUnits() > 0;
   Ctx->PImpl->AuthenticatedObjectExtents =
-      HasDwarf && Trust == DWARFLoadTrust::InImage && SnapshotMatches;
+      HasDwarf && Trust == DWARFLoadTrust::InImage && SnapshotMatches();
 
   if (!HasDwarf && Format == BinaryFormat::MachO) {
     auto DSYMPath = findDSYMFile(BinaryPath);
@@ -887,8 +947,8 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
           const std::optional<std::array<uint8_t, 16>> DSYMUUID =
               machOUUID(*DSYMObj);
           Ctx->PImpl->AuthenticatedObjectExtents =
-              HasDwarf && Trust == DWARFLoadTrust::InImage && SnapshotMatches &&
-              MainUUID && DSYMUUID && *MainUUID == *DSYMUUID;
+              HasDwarf && Trust == DWARFLoadTrust::InImage && MainUUID &&
+              DSYMUUID && *MainUUID == *DSYMUUID && SnapshotMatches();
           Obj = std::move(DSYMObj);
         }
       }
@@ -1192,41 +1252,54 @@ std::optional<int64_t> boundValue(const llvm::DWARFFormValue &Value) {
   return static_cast<int64_t>(*Unsigned);
 }
 
-/// The elements of \p Array through all its dimensions; none when a bound is
-/// not a constant or the elements are not contiguous.  A dimension without
-/// bounds, a flexible array member, has none.
+/// Whether the elements of \p Array, an array type or one of its dimensions,
+/// lie apart from each other.
+bool hasStride(llvm::DWARFDie Array) {
+  return Array.find(llvm::dwarf::DW_AT_byte_stride) ||
+         Array.find(llvm::dwarf::DW_AT_bit_stride);
+}
+
+/// The elements of one dimension of an array; none when a bound is not a
+/// constant or the elements are not contiguous.  A dimension without bounds,
+/// a flexible array member, has none.
+std::optional<uint64_t> dimensionElements(llvm::DWARFDie Dimension) {
+  if (Dimension.getTag() != llvm::dwarf::DW_TAG_subrange_type ||
+      hasStride(Dimension))
+    return std::nullopt;
+  if (auto Value = Dimension.find(llvm::dwarf::DW_AT_count)) {
+    const std::optional<int64_t> Elements = boundValue(*Value);
+    if (!Elements || *Elements < 0)
+      return std::nullopt;
+    return static_cast<uint64_t>(*Elements);
+  }
+  auto Upper = Dimension.find(llvm::dwarf::DW_AT_upper_bound);
+  if (!Upper)
+    return 0;
+  const std::optional<int64_t> Last = boundValue(*Upper);
+  std::optional<int64_t> First = 0;
+  if (auto Lower = Dimension.find(llvm::dwarf::DW_AT_lower_bound))
+    First = boundValue(*Lower);
+  int64_t Span = 0;
+  if (!Last || !First || llvm::SubOverflow(*Last, *First, Span) || Span < -1 ||
+      Span == INT64_MAX)
+    return std::nullopt;
+  return static_cast<uint64_t>(Span + 1);
+}
+
+/// The elements of \p Array through all its dimensions; none when
+/// dimensionElements knows none of one, or the elements are not contiguous.
 std::optional<uint64_t> arrayElements(llvm::DWARFDie Array) {
-  if (Array.find(llvm::dwarf::DW_AT_byte_stride) ||
-      Array.find(llvm::dwarf::DW_AT_bit_stride))
+  if (hasStride(Array))
     return std::nullopt;
   uint64_t Count = 1;
   for (llvm::DWARFDie Child : Array.children()) {
-    if (Child.getTag() != llvm::dwarf::DW_TAG_subrange_type)
+    const std::optional<uint64_t> Extent = dimensionElements(Child);
+    const std::optional<uint64_t> Elements =
+        Extent ? llvm::checkedMulUnsigned(Count, *Extent) : std::nullopt;
+    if (!Elements ||
+        *Elements > ::neverd::limits::debug::kDWARFLoaderMaxLayoutElements)
       return std::nullopt;
-    if (Child.find(llvm::dwarf::DW_AT_byte_stride) ||
-        Child.find(llvm::dwarf::DW_AT_bit_stride))
-      return std::nullopt;
-    int64_t Extent = 0;
-    if (auto Value = Child.find(llvm::dwarf::DW_AT_count)) {
-      const std::optional<int64_t> Elements = boundValue(*Value);
-      if (!Elements || *Elements < 0)
-        return std::nullopt;
-      Extent = *Elements;
-    } else if (auto Upper = Child.find(llvm::dwarf::DW_AT_upper_bound)) {
-      const std::optional<int64_t> Last = boundValue(*Upper);
-      std::optional<int64_t> First = 0;
-      if (auto Lower = Child.find(llvm::dwarf::DW_AT_lower_bound))
-        First = boundValue(*Lower);
-      if (!Last || !First || *Last < *First - 1)
-        return std::nullopt;
-      Extent = *Last - *First + 1;
-    }
-    if (static_cast<uint64_t>(Extent) >
-        ::neverd::limits::debug::kDWARFLoaderMaxLayoutElements)
-      return std::nullopt;
-    Count *= static_cast<uint64_t>(Extent);
-    if (Count > ::neverd::limits::debug::kDWARFLoaderMaxLayoutElements)
-      return std::nullopt;
+    Count = *Elements;
   }
   return Count;
 }
@@ -1453,6 +1526,33 @@ llvm::DWARFDie unqualifiedType(llvm::DWARFDie Type) {
     }
   }
   return {};
+}
+
+/// The bytes of a record of type \p Type, or of an array of them, that is
+/// larger than NdType counts; none where an array states no extent.
+std::optional<uint64_t> largeObjectBytes(llvm::DWARFDie Type) {
+  uint64_t Count = 1;
+  for (int Depth = 0;
+       Depth <= ::neverd::limits::debug::kDWARFLoaderMaxLayoutDepth; ++Depth) {
+    Type = unqualifiedType(Type);
+    if (!Type.isValid())
+      return std::nullopt;
+    if (Type.getTag() != llvm::dwarf::DW_TAG_array_type) {
+      const std::optional<uint64_t> Bytes =
+          constantAttribute(Type, llvm::dwarf::DW_AT_byte_size);
+      return Bytes && *Bytes > UINT16_MAX
+                 ? llvm::checkedMulUnsigned(Count, *Bytes)
+                 : std::nullopt;
+    }
+    const std::optional<uint64_t> Elements = arrayElements(Type);
+    const std::optional<uint64_t> Product =
+        Elements ? llvm::checkedMulUnsigned(Count, *Elements) : std::nullopt;
+    if (!Product || !*Product)
+      return std::nullopt;
+    Count = *Product;
+    Type = Type.getAttributeValueAsReferencedDie(llvm::dwarf::DW_AT_type);
+  }
+  return std::nullopt;
 }
 
 /// The language of \p Die's unit where LLVM knows it, whose tests of one take
@@ -1863,20 +1963,6 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
         return nullptr;
       return NdType::makeArray(Elem, static_cast<uint32_t>(*Count), Bytes);
     }
-    uint32_t Count = 0;
-    for (auto Child : Die.children()) {
-      if (Child.getTag() == llvm::dwarf::DW_TAG_subrange_type) {
-        auto UB = Child.find(llvm::dwarf::DW_AT_upper_bound);
-        auto Cnt = Child.find(llvm::dwarf::DW_AT_count);
-        if (Cnt)
-          Count =
-              static_cast<uint32_t>(Cnt->getAsUnsignedConstant().value_or(0));
-        else if (UB)
-          Count =
-              static_cast<uint32_t>(UB->getAsUnsignedConstant().value_or(0)) +
-              1;
-      }
-    }
     if (Vector) {
       const auto Lane = unqualifiedType(ElemDie);
       if (!Lane.isValid())
@@ -1897,14 +1983,31 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
           !llvm::isPowerOf2_64(*Elements) || !Elem->Size ||
           *Elements > UINT16_MAX / Elem->Size)
         return nullptr;
-      Count = static_cast<uint32_t>(*Elements);
-      if (auto Bytes = constantAttribute(Die, llvm::dwarf::DW_AT_byte_size);
-          Bytes && *Bytes != uint64_t(Count) * Elem->Size)
+      const auto Bytes = static_cast<uint16_t>(*Elements * Elem->Size);
+      if (auto Stated = constantAttribute(Die, llvm::dwarf::DW_AT_byte_size);
+          Stated && *Stated != Bytes)
         return nullptr;
+      return NdType::makeVector(Elem, static_cast<uint32_t>(*Elements), Bytes);
     }
-    const auto Bytes = static_cast<uint16_t>(Count * Elem->Size);
-    return Vector ? NdType::makeVector(Elem, Count, Bytes)
-                  : NdType::makeArray(Elem, Count, Bytes);
+    // The first child is the outermost dimension.  An array holds no known
+    // number of elements where one of them does not state its own, or where
+    // more lies between two elements.
+    llvm::SmallVector<uint32_t, 2> Dimensions;
+    for (const auto Child : Die.children()) {
+      const uint64_t Count = dimensionElements(Child).value_or(0);
+      Dimensions.push_back(Count <= UINT32_MAX ? static_cast<uint32_t>(Count)
+                                               : 0);
+    }
+    if (Dimensions.empty() || hasStride(Die) ||
+        Depth + Dimensions.size() >
+            ::neverd::limits::debug::
+                kDWARFLoaderDWARFDebugContextImplConvertDwarfTypeDepthLimit)
+      return NdType::makeArray(Elem, 0, 0);
+    for (const uint32_t Count : llvm::reverse(Dimensions)) {
+      const uint16_t Bytes = boundedTypeSize(uint64_t(Count) * Elem->Size);
+      Elem = NdType::makeArray(Elem, Count, Bytes);
+    }
+    return Elem;
   }
   case llvm::dwarf::DW_TAG_structure_type:
   case llvm::dwarf::DW_TAG_class_type:
@@ -1916,8 +2019,7 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
       llvm::dumpTypeQualifiedName(Die, Name);
     }
     auto Sz = Die.find(llvm::dwarf::DW_AT_byte_size);
-    T->Size =
-        Sz ? static_cast<uint16_t>(Sz->getAsUnsignedConstant().value_or(0)) : 0;
+    T->Size = boundedTypeSize(Sz ? Sz->getAsUnsignedConstant().value_or(0) : 0);
     T->IsUnion = Tag == llvm::dwarf::DW_TAG_union_type;
     // Go passes a record as its scalars or its bytes whatever its members
     // (abi-internal.md), so its layout is complete as C's is; how a call
@@ -2976,6 +3078,8 @@ DWARFDebugContext::Impl::decodeLocations(llvm::DWARFDie Die,
                                   Unit->getAddressByteSize());
     llvm::DWARFExpression Expression(Extractor, Unit->getAddressByteSize(),
                                      Unit->getFormat());
+    Decoded.InFrame =
+        dwarf_loader_detail::readFrameLocation(Expression, IsFrameBase);
     auto It = Expression.begin();
     if (It == Expression.end() || It->isError()) {
       Decoded.Coordinate = StackCoordinate::Malformed;
@@ -3000,28 +3104,6 @@ DWARFDebugContext::Impl::decodeLocations(llvm::DWARFDie Die,
 }
 
 namespace {
-
-std::optional<uint64_t> declaredTypeSize(const TypeRef &Type,
-                                         std::set<const NdType *> &Active) {
-  if (!Type)
-    return std::nullopt;
-  if (Type->Kind != NdTypeKind::Array)
-    return Type->Size == 0 ? std::nullopt : std::optional<uint64_t>(Type->Size);
-  if (!Type->ElemType || !Active.insert(Type.get()).second)
-    return std::nullopt;
-  const std::optional<uint64_t> Element =
-      declaredTypeSize(Type->ElemType, Active);
-  Active.erase(Type.get());
-  if (!Element || Type->ArrayCount == 0 ||
-      *Element > std::numeric_limits<uint64_t>::max() / Type->ArrayCount)
-    return std::nullopt;
-  return *Element * Type->ArrayCount;
-}
-
-std::optional<uint64_t> declaredTypeSize(const TypeRef &Type) {
-  std::set<const NdType *> Active;
-  return declaredTypeSize(Type, Active);
-}
 
 bool containsPC(va_t PC, llvm::ArrayRef<std::pair<va_t, va_t>> AddressRanges) {
   return std::any_of(AddressRanges.begin(), AddressRanges.end(),
@@ -3053,19 +3135,19 @@ std::optional<uint64_t> dwarfIntegerRegister(llvm::Triple::ArchType Arch,
 } // namespace
 
 void DWARFDebugContext::Impl::parseLocalVariable(
-    llvm::DWARFDie Die, bool IsParam, llvm::ArrayRef<AddressRange> ScopeRanges,
+    llvm::DWARFDie Die, bool IsParam, bool OwnParameter,
+    llvm::ArrayRef<AddressRange> ScopeRanges,
     std::vector<LocalObject> &Objects) const {
   auto TypeDie = declaredTypeDie(Die);
   TypeRef Type =
       TypeDie.isValid() ? convertDwarfType(TypeDie) : NdType::makeInt(4);
-  if (!declaredTypeSize(Type))
-    return;
 
   LocalObject Object;
   if (const char *Name = Die.getName(llvm::DINameKind::ShortName))
     Object.Variable.Name = Name;
   Object.Variable.Type = std::move(Type);
   Object.Variable.IsParam = IsParam;
+  Object.OwnParameter = OwnParameter;
   Object.ScopeRanges.assign(ScopeRanges.begin(), ScopeRanges.end());
   Object.Locations = decodeLocations(Die, llvm::dwarf::DW_AT_location,
                                      Die.getDwarfUnit(), false);
@@ -3081,7 +3163,9 @@ void DWARFDebugContext::Impl::parseGlobalVariable(llvm::DWARFDie Die,
   auto TypeDie = declaredTypeDie(Die);
   TypeRef Type =
       TypeDie.isValid() ? convertDwarfType(TypeDie) : NdType::makeInt(4);
-  const std::optional<uint64_t> Size = declaredTypeSize(Type);
+  std::optional<uint64_t> Size = declaredTypeSize(Type);
+  if (!Size && TypeDie.isValid())
+    Size = largeObjectBytes(TypeDie);
   if (!Size)
     return;
 
@@ -3155,9 +3239,9 @@ void DWARFDebugContext::Impl::parseFunctionLocals(
           const auto Tag = Child.getTag();
           if (Tag == llvm::dwarf::DW_TAG_variable ||
               Tag == llvm::dwarf::DW_TAG_formal_parameter) {
-            parseLocalVariable(Child,
-                               Tag == llvm::dwarf::DW_TAG_formal_parameter,
-                               Ranges, Objects);
+            const bool IsParam = Tag == llvm::dwarf::DW_TAG_formal_parameter;
+            parseLocalVariable(Child, IsParam, IsParam && Scope == Die, Ranges,
+                               Objects);
             continue;
           }
           if (Tag != llvm::dwarf::DW_TAG_lexical_block &&
@@ -3174,6 +3258,7 @@ void DWARFDebugContext::Impl::parseFunctionLocals(
             Poison.ScopeRanges = Ranges;
             Poison.Locations.push_back(
                 Location{std::nullopt, StackCoordinate::Malformed, 0});
+            Poison.Unread = true;
             Objects.push_back(std::move(Poison));
             continue;
           }
@@ -3561,44 +3646,206 @@ void DWARFDebugContext::Impl::parseCompileUnits(
       DwarfCtx = std::move(Fresh);
 }
 
+template <typename Read>
+std::shared_ptr<const Read>
+DWARFDebugContext::Impl::RecentlyRead<Read>::find(va_t Entry) {
+  const auto Found = llvm::find_if(
+      Functions, [&](const auto &Function) { return Function.first == Entry; });
+  if (Found == Functions.end())
+    return nullptr;
+  std::rotate(Functions.begin(), Found, std::next(Found));
+  return Functions.front().second;
+}
+
+template <typename Read>
+std::shared_ptr<const Read> DWARFDebugContext::Impl::RecentlyRead<Read>::get(
+    va_t Entry, llvm::function_ref<void(Read &)> Fill) {
+  {
+    std::lock_guard<std::mutex> Guard(Mutex);
+    if (auto Found = find(Entry))
+      return Found;
+  }
+  // Read without the lock, which every other worker's queries take.
+  auto New = std::make_shared<Read>();
+  Fill(*New);
+  std::shared_ptr<const Read> Oldest;
+  std::lock_guard<std::mutex> Guard(Mutex);
+  // Another worker may have read it meanwhile.
+  if (auto Found = find(Entry))
+    return Found;
+  Functions.emplace_front(Entry, std::move(New));
+  if (Functions.size() >
+      size_t(workerThreadCount()) *
+          ::neverd::limits::debug::kDWARFRecentLocalsPerWorker) {
+    Oldest = std::move(Functions.back().second);
+    Functions.pop_back();
+  }
+  return Functions.front().second;
+}
+
 DWARFDebugContext::Impl::FunctionLocals
 DWARFDebugContext::Impl::localsFor(va_t Entry,
                                    const FunctionInfo &Function) const {
-  // The caller holds RecentLocalsMutex.
-  const auto Recent = [&]() -> FunctionLocals {
-    const auto Found = llvm::find_if(RecentLocals, [&](const auto &Locals) {
-      return Locals.first == Entry;
-    });
-    if (Found == RecentLocals.end())
-      return nullptr;
-    std::rotate(RecentLocals.begin(), Found, std::next(Found));
-    return RecentLocals.front().second;
+  return RecentLocals.get(Entry, [&](std::vector<LocalObject> &Locals) {
+    if (Function.HasLocalDie && Readers)
+      Readers->withDIE(Function.LocalDieOffset, [&](llvm::DWARFDie Die) {
+        if (Die.isValid())
+          parseFunctionLocals(Die, Function.Ranges, Locals);
+      });
+  });
+}
+
+/// What the frame address of a function is above the stack pointer it is
+/// entered with, where the image does not say: a call on x86 has pushed the
+/// return address between them.
+static std::optional<int64_t> frameAddressAtEntry(llvm::Triple::ArchType Arch) {
+  switch (Arch) {
+  case llvm::Triple::x86:
+    return 4;
+  case llvm::Triple::x86_64:
+    return 8;
+  case llvm::Triple::arm:
+  case llvm::Triple::armeb:
+  case llvm::Triple::thumb:
+  case llvm::Triple::thumbeb:
+  case llvm::Triple::aarch64:
+  case llvm::Triple::aarch64_be:
+  case llvm::Triple::mips:
+  case llvm::Triple::mipsel:
+  case llvm::Triple::mips64:
+  case llvm::Triple::mips64el:
+  case llvm::Triple::ppc:
+  case llvm::Triple::ppcle:
+  case llvm::Triple::ppc64:
+  case llvm::Triple::ppc64le:
+  case llvm::Triple::riscv32:
+  case llvm::Triple::riscv64:
+    return 0;
+  default:
+    return std::nullopt;
+  }
+}
+
+void DWARFDebugContext::Impl::readFrame(va_t Entry,
+                                        const FunctionInfo &Function,
+                                        FrameVariables &Frame) const {
+  using Kind = FrameLocation::Kind;
+  using Base = FrameLocation::Base;
+  FrameRegisters Registers = Function.Registers;
+  if (!Registers.FrameAddress)
+    Registers.FrameAddress = frameAddressAtEntry(MachineArch);
+
+  // A frame base in several parts is none that holds everywhere.
+  std::optional<int64_t> FrameBase;
+  const auto Place =
+      [&](const FrameLocation &Location) -> std::optional<int64_t> {
+    if (Location.Where != Kind::Placed)
+      return std::nullopt;
+    std::optional<int64_t> From = FrameBase;
+    if (Location.From == Base::FrameAddress) {
+      From = Registers.FrameAddress;
+    } else if (Location.From == Base::Register) {
+      const auto Known = Registers.held(Location.Register);
+      From = Known ? Known->Displacement : std::nullopt;
+    }
+    int64_t Result;
+    if (!From || llvm::AddOverflow(*From, Location.Offset, Result))
+      return std::nullopt;
+    return Result;
   };
-  {
-    std::lock_guard<std::mutex> Guard(RecentLocalsMutex);
-    if (auto Locals = Recent())
-      return Locals;
+  if (Function.FrameBases.size() == 1) {
+    const FrameLocation &Stated = Function.FrameBases.front().InFrame;
+    if (Stated.From != Base::FrameBase)
+      FrameBase = Place(Stated);
+    // Clang names the stack pointer's place by the frame address where calls
+    // push their arguments.
+    if (FrameBase && Stated.From == Base::FrameAddress && Stated.Offset < 0 &&
+        Registers.StackPointer)
+      Registers.StackPointer->Displacement = FrameBase;
   }
-  // Read without the lock, which every other worker's queries take.
-  auto Read = std::make_shared<std::vector<LocalObject>>();
-  if (Function.HasLocalDie && Readers)
-    Readers->withDIE(Function.LocalDieOffset, [&](llvm::DWARFDie Die) {
-      if (Die.isValid())
-        parseFunctionLocals(Die, Function.Ranges, *Read);
-    });
-  FunctionLocals Oldest;
-  std::lock_guard<std::mutex> Guard(RecentLocalsMutex);
-  // Another worker may have read them meanwhile.
-  if (auto Locals = Recent())
-    return Locals;
-  RecentLocals.emplace_front(Entry, std::move(Read));
-  if (RecentLocals.size() >
-      size_t(workerThreadCount()) *
-          ::neverd::limits::debug::kDWARFRecentLocalsPerWorker) {
-    Oldest = std::move(RecentLocals.back().second);
-    RecentLocals.pop_back();
+  // A register that knows nothing of the frame points to what a parameter was
+  // passed by.
+  const auto PointsOut = [&](const FrameLocation &Location) {
+    return Location.Where == Kind::Placed && Location.From == Base::Register &&
+           Registers.StackPointer && !Registers.held(Location.Register);
+  };
+
+  const FunctionLocals Locals = localsFor(Entry, Function);
+  bool OutOfFrame = false;
+  FrameVariables Found;
+  for (const LocalObject &Object : *Locals) {
+    if (Object.Unread) {
+      Found.addUnread();
+      continue;
+    }
+    VariableSym Variable = Object.Variable;
+    Variable.IsParam = Object.OwnParameter;
+    llvm::SmallVector<int64_t, 2> Places;
+    for (const Location &Location : Object.Locations) {
+      if (Location.InFrame.Where == Kind::Outside ||
+          (Variable.IsParam && PointsOut(Location.InFrame)))
+        continue;
+      const std::optional<int64_t> At = Place(Location.InFrame);
+      if (!At) {
+        Found.addElsewhere(Variable);
+        continue;
+      }
+      if (llvm::is_contained(Places, *At))
+        continue;
+      Places.push_back(*At);
+      // Above the stack pointer at the entry begins the caller's frame, where
+      // only its arguments are.
+      int64_t End;
+      if (!Variable.IsParam &&
+          (llvm::AddOverflow(*At,
+                             static_cast<int64_t>(
+                                 declaredTypeSize(Variable.Type).value_or(1)),
+                             End) ||
+           End > 0))
+        OutOfFrame = true;
+      Found.add(*At, Variable);
+    }
   }
-  return RecentLocals.front().second;
+  // Places that lie there tell that the registers do not stand where they
+  // were taken to.
+  if (OutOfFrame)
+    return;
+  Found.settle();
+  Frame = std::move(Found);
+}
+
+void DWARFDebugContext::readFrameRegisters(const BinaryImage &Image) {
+  if (!PImpl || !PImpl->Loaded)
+    return;
+  const FrameRegisterReader Reader(Image);
+  std::vector<std::pair<va_t, Impl::FunctionInfo *>> Undescribed;
+  for (auto &[Entry, Function] : PImpl->Functions) {
+    Function.Registers = Reader.at(Entry);
+    if (!Function.Registers.StackPointer)
+      Undescribed.emplace_back(Entry, &Function);
+  }
+  if (Undescribed.empty() || !PImpl->DwarfCtx)
+    return;
+  // An image that unwinds by tables of another kind, as ARM's do, leaves the
+  // call frame instructions to the debug information.
+  auto Frames = PImpl->DwarfCtx->getDebugFrame();
+  if (!Frames) {
+    llvm::consumeError(Frames.takeError());
+    return;
+  }
+  std::map<va_t, const llvm::dwarf::FDE *> Descriptions;
+  for (const llvm::dwarf::FrameEntry &Entry : (*Frames)->entries())
+    if (const auto *FDE = llvm::dyn_cast<llvm::dwarf::FDE>(&Entry))
+      if (const auto [Known, New] =
+              Descriptions.try_emplace(FDE->getInitialLocation(), FDE);
+          !New)
+        Known->second = nullptr;
+  for (const auto &[Entry, Function] : Undescribed)
+    if (const auto Found = Descriptions.find(Entry);
+        Found != Descriptions.end() && Found->second)
+      Function->Registers = frameRegisters(
+          Image, Entry, Found->second->getAddressRange(),
+          dwarf_loader_detail::frameAddressRules(*Found->second));
 }
 
 void DWARFDebugContext::Impl::indexDataObjects() {
@@ -3741,7 +3988,8 @@ VariableExtentLookup DWARFDebugContext::Impl::lookupLocal(
   std::optional<VariableSym> RegisterVariable;
   const FunctionLocals Locals = localsFor(LocalEntry, *Function);
   for (const LocalObject &Object : *Locals) {
-    if (!containsPC(UsePC, Object.ScopeRanges))
+    if (!containsPC(UsePC, Object.ScopeRanges) ||
+        !declaredTypeSize(Object.Variable.Type))
       continue;
     // An entry-value expression, stack object or register fragment is not
     // a whole live-register declaration. Its unsupported stack-coordinate
@@ -3885,6 +4133,7 @@ void DWARFDebugContext::forEachVariableName(
       PImpl->localsFor(FuncAddr, Function->second);
   for (const auto &Local : *Locals)
     Visit(Local.Variable.Name);
+  PImpl->frameOf(FuncAddr, Function->second)->forEachName(Visit);
 }
 
 VariableExtentLookup
@@ -3906,6 +4155,16 @@ DWARFDebugContext::resolveStackPointerVariable(va_t FuncAddr,
   return Result.Status == VariableExtentLookupStatus::Unique
              ? std::optional<VariableSym>(std::move(Result.Variable))
              : std::nullopt;
+}
+
+std::optional<VariableSym>
+DWARFDebugContext::resolveFrameVariable(va_t Entry, int64_t Offset) const {
+  if (!PImpl || !PImpl->Loaded || PImpl->SubprogramExtents.isAmbiguous(Entry))
+    return std::nullopt;
+  const auto Function = PImpl->Functions.find(Entry);
+  if (Function == PImpl->Functions.end())
+    return std::nullopt;
+  return PImpl->frameOf(Entry, Function->second)->at(Offset);
 }
 
 VariableExtentLookup

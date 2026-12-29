@@ -525,6 +525,7 @@ private slots:
 
   void citationRolesUseTheTwoDomainsNotTheSelectedEdge() {
     using V = ReadCheck::Verdict;
+    using Anchor = ReadCheck::Anchor;
     const auto query = ReadCheck::parseRelation(
         u"Use read_project_file on chart. Give only exit where "
         u"entry = \"K01\".",
@@ -538,7 +539,12 @@ private slots:
     };
     auto read = lookup("exit,tag,entry\nK01,M,Lime\nMint,N,K01\nLime,P,Mint");
     QVERIFY(read.canCite() && read.graph()->SharedRoles);
-    const auto cue = read.citationAnchor(true);
+    const auto cue = read.citationAnchor(Anchor::Roles);
+    const auto lean = read.citationAnchor(Anchor::Lean);
+    QVERIFY(lean.contains("C1(exit)=answer, C3(entry)=\"K01\""));
+    QVERIFY(lean.contains("IDs overlap"));
+    QVERIFY(lean.endsWith("[[cite:<record>|entry|K01|exit|<value>]]"));
+    QVERIFY(!lean.contains("Mint") && !lean.contains("Lime"));
     QVERIFY(cue != read.citationAnchor());
     QVERIFY(cue.contains("C1(exit)=answer, C3(entry)=\"K01\""));
     QVERIFY(cue.endsWith("[[cite:<record>|entry|K01|exit|<value>]]"));
@@ -556,18 +562,25 @@ private slots:
     // record nor its value may influence the layout.
     for (const auto &rows : {"Rose,E,K01\nMoss,F,Sky\nOak,G,Moss",
                              "Sky,G,Moss\nOak,F,Sky\nRose,E,K01",
-                             "Rose,E,K01\nSky,F,Sky\nOak,G,Moss"})
-      QCOMPARE(lookup(QString("exit,tag,entry\n") + rows).citationAnchor(true),
-               cue);
+                             "Rose,E,K01\nSky,F,Sky\nOak,G,Moss"}) {
+      const auto other = lookup(QString("exit,tag,entry\n") + rows);
+      QCOMPARE(other.citationAnchor(Anchor::Roles), cue);
+      QCOMPARE(other.citationAnchor(Anchor::Lean), lean);
+    }
     read = lookup("entry,exit\nK01,B\nB,K01");
-    QVERIFY(read.citationAnchor(true).contains(
-        "C1(entry)=\"K01\", C2(exit)=answer"));
+    QVERIFY(read.citationAnchor(Anchor::Roles)
+                .contains("C1(entry)=\"K01\", C2(exit)=answer"));
     // Near matches, or collisions in unrelated columns, do not count.
     read = lookup("entry,tag,exit\nK01,Mint,K1\nK02,K01,k01");
     QVERIFY(read.canCite() && !read.graph()->SharedRoles);
-    QCOMPARE(read.citationAnchor(true), read.citationAnchor());
+    QCOMPARE(read.citationAnchor(Anchor::Roles), read.citationAnchor());
+    const auto disjoint = read.citationAnchor(Anchor::Lean);
+    QVERIFY(!disjoint.contains("IDs overlap"));
+    QVERIFY(disjoint.contains("C1(entry)=\"K01\", C3(exit)=answer"));
+    QVERIFY(disjoint.endsWith("[[cite:<record>|entry|K01|exit|<value>]]"));
     read = lookup("entry,exit\nK01,B\nK01,C\nC,K01");
-    QVERIFY(read.citationAnchor(true).isEmpty());
+    QVERIFY(read.citationAnchor(Anchor::Roles).isEmpty());
+    QVERIFY(read.citationAnchor(Anchor::Lean).isEmpty());
   }
 
   void citationBindsThePublicAnswerToTheSelectedRecord() {

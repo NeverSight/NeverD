@@ -22,6 +22,7 @@
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
 #include "../COFFWin32StackReport.h"
+#include "../CVariableName.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
 #include "../X86/Win32Onexit.h"
@@ -531,7 +532,7 @@ void HighCWriter::prepareFunctionReturns(std::vector<HighFunc> &Funcs) const {
     // Removing the return observation can make only some definitions of a
     // reused local dead. Reuse the source graph's per-definition proof before
     // unknown-value transport gives those dead PHI inputs availability flags.
-    eliminateHighDeadPhiCopies(Func);
+    eliminateHighDeadResults(Func);
   };
   if (Funcs.size() < limits::kMinParallelCFunctionDefinitions ||
       workerThreadCount() < 2) {
@@ -1005,7 +1006,8 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         FieldForward.count(Name) || ValueForward.count(Name) ||
         CatchAliasTemps.count(Name) || UnknownOnlyNames.count(Name))
       return std::string();
-    if (auto It = CallResultNames.find(Name); It != CallResultNames.end())
+    if (auto It = ProjectedResultNames.find(Name);
+        It != ProjectedResultNames.end())
       return It->second;
     return Name;
   };
@@ -1016,6 +1018,27 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     ParameterTypes.push_back(emittedParamType(Func, I));
   const auto PointerFacts = pointerTypeFacts(
       Func, ParameterTypes, &RecordPointerLocations, &RecordPointerUses);
+  // The first statement dominates its ordinary readers. Keep the initializer
+  // at that statement so its test runs exactly once, after any entry setup.
+  std::string InitialPointer;
+  if (!PointerFacts.empty() && !Func.Body.empty() && GotoTargets.empty() &&
+      !Func.ExceptionMetadata && !GoLowered) {
+    const auto &First = Func.Body.front();
+    if (First.Kind == StmtKind::Assign && !First.IsPhiCopy && First.Dst &&
+        First.Dst->Kind == ExprKind::Var && First.Val &&
+        First.Val->Kind == ExprKind::BinOp && First.Val->Op == NdOp::SELECT &&
+        (First.Dst->Var.Kind == MedVar::Temp ||
+         First.Dst->Var.Kind == MedVar::Reg || First.Dst->Var.RenameTag >= 0) &&
+        PointerFacts.count(highSourceLocalIdentity(First.Dst->Var)) &&
+        !stmtSuppressedAsDead(First) && !stmtHiddenFromC(First) &&
+        !isHiddenCopyForwardAssign(First)) {
+      const auto Name = varName(First.Dst->Var);
+      if (PrintedVarFn(First.Dst->Var) == Name &&
+          !statedVariableTypeNamed(Name) && !AddressTakenNames.count(Name) &&
+          !JoinPhiNames.count(Name))
+        InitialPointer = Name;
+    }
+  }
   // Scalar bit carriers used as floats can be declared as floats. All
   // integer reads still go through reinterpretedBits, including mixed uses.
   // A coalesced name of differing widths must retain its machine carrier.
@@ -1308,14 +1331,10 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     DeclaredNames.insert(Name);
     emitIndent(1);
     TypeRef Ty = Local.Type;
-    if (auto *Debug =
-            CurrentFunc ? functionDebugContext(*CurrentFunc) : nullptr) {
-      // A debug type C cannot spell leaves the local its recovered type, as
-      // debugTypeForDisplacement does.
-      if (auto Var = Debug->resolveVariable(CurrentFunc->Entry, Local.StackOff);
-          Var && Var->Type && hasCValueLayout(Var->Type))
-        Ty = Var->Type;
-    }
+    if (CurrentFunc)
+      if (TypeRef DebugTy =
+              debugTypeForDisplacement(*CurrentFunc, Local.StackOff))
+        Ty = std::move(DebugTy);
     auto ExplicitTy = ExplicitDeclarations.find(Name);
     if (ExplicitTy == ExplicitDeclarations.end())
       ExplicitTy = ExplicitDeclarations.find(Local.Name);
@@ -1405,9 +1424,26 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     if (!VisibleAssigned.count(Name) && !isEmittedParamName(Name) &&
         !JoinPhiNames.count(Name))
       continue;
+    auto ExplicitTy = ExplicitDeclarations.find(Name);
+    if (Name == InitialPointer && TransportedPointers.count(Name) &&
+        Ty == TransportedPointers.at(Name) &&
+        !Ty->Pointee->SourceName.empty() &&
+        ExplicitTy == ExplicitDeclarations.end() &&
+        !Analysis.DeadVars.count(Name)) {
+      std::string Stem = Ty->Pointee->SourceName;
+      Stem.front() = llvm::toLower(Stem.front());
+      const auto Local = MemoryIdentifiers.allocate(Stem);
+      if (!namesFileScope(Local) && !UsedVars.count(Local) &&
+          !DeclaredNames.count(Local) && !DeferredDecls.count(Local)) {
+        ProjectedResultNames[Name] = Local;
+        DeclaredCTypes[Local] = Ty;
+        DeclaredCNames.insert(Local);
+        PointerInitializer = &Func.Body.front();
+        continue;
+      }
+    }
     DeclaredNames.insert(Name);
     emitIndent(1);
-    auto ExplicitTy = ExplicitDeclarations.find(Name);
     EmitDeclaration(Name, Ty, ExplicitTy);
     const HighExpr *Inferred = nullptr;
     if (Printf != PrintfLoads.end() && Ty == Printf->second.View)
@@ -2079,11 +2115,9 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     } else {
       Slot.UsedAsMemory = true;
     }
-    const uint64_t Mag = static_cast<uint64_t>(*Disp < 0 ? -*Disp : *Disp);
-    const std::string Synthetic =
-        (*Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
+    const std::string Synthetic = frameSlotName(*Disp);
     const std::string DebugName = debugNameForDisplacement(Func, *Disp);
-    if (!DebugName.empty() && !isReservedParamDisplayName(DebugName))
+    if (!DebugName.empty())
       Slot.Name = DebugName;
     else if (Slot.Name.empty() || isReservedParamDisplayName(Slot.Name))
       Slot.Name = Synthetic;
@@ -2141,7 +2175,8 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
       return;
     }
     if (!AsAddress && frameDisplacement(E)) {
-      Note(&E, Bytes ? nullptr : E.Type, /*AddressTaken=*/true,
+      // The slot an indexed access starts at is not as wide as its address.
+      Note(&E, Bytes || AccessBytes ? nullptr : E.Type, /*AddressTaken=*/true,
            /*IsStore=*/false, Bytes);
       return;
     }
@@ -2172,6 +2207,10 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     // still need storage and initializers when split into bytes or rebuilt
     // by arithmetic, even though the complete address names no fixed slot.
     const bool ChildIsAddress = AsAddress && frameDisplacement(E);
+    // What a call inside such an address gets is a value of its own.
+    const uint16_t Saved = AccessBytes;
+    if (E.Kind == ExprKind::Call)
+      AccessBytes = 0;
     for (const ExprPtr &Op : E.Operands)
       if (Op)
         Walk(*Op, ChildIsAddress);
@@ -2179,6 +2218,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     // kept in a frame slot is that slot.
     if (E.IndirectTarget)
       Walk(*E.IndirectTarget, false);
+    AccessBytes = Saved;
   };
   // A used return can expose the destination's address. Pass a count
   // only to an immediate argument, never into the expression computing it.
@@ -2265,43 +2305,12 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   };
   WalkNotes(Func.Body, false);
   InEHClauseBody = SavedHandler;
-  // CodeView's frame-relative local offsets subtract S_FRAMEPROC's stack
-  // allocation, while HighIR's displacement also includes saved registers.
-  // The same PDB local can therefore resolve both at its real SP-relative
-  // slot and at a different frame-relative slot. Only the unique SP match
-  // may keep the debug name; the other memory object needs its own identity.
-  std::map<std::string, std::vector<int64_t>> NameDisplacements;
-  for (const auto &[Disp, Slot] : FrameSlots)
-    NameDisplacements[Slot.Name].push_back(Disp);
-  for (const auto &[Name, Disps] : NameDisplacements) {
-    if (Disps.size() < 2)
-      continue;
-    std::optional<int64_t> SPMatch;
-    bool AmbiguousSPMatch = false;
-    if (auto *Debug = functionDebugContext(Func); Debug && Func.FrameSize > 0)
-      for (int64_t Disp : Disps) {
-        const auto Var = Debug->resolveStackPointerVariable(
-            Func.Entry, Disp + static_cast<int64_t>(Func.FrameSize));
-        if (!Var || Var->IsParam || debugVariableCName(Var->Name) != Name)
-          continue;
-        if (SPMatch)
-          AmbiguousSPMatch = true;
-        SPMatch = Disp;
-      }
-    if (AmbiguousSPMatch)
-      SPMatch.reset();
-    for (int64_t Disp : Disps) {
-      if (SPMatch && Disp == *SPMatch)
-        continue;
-      NamedFrameSlot &Slot = FrameSlots[Disp];
-      const uint64_t Mag = static_cast<uint64_t>(Disp < 0 ? -Disp : Disp);
-      Slot.Name = (Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
-      if (auto It = InferredSlotTypes.find(Disp); It != InferredSlotTypes.end())
-        Slot.Type = It->second;
-      else
-        Slot.Type = NdType::makeInt(4);
-    }
-  }
+  // Variables of several scopes can have one name, which one object keeps.
+  // The others go by their places.
+  std::set<std::string> SlotNames;
+  for (auto &[Disp, Slot] : FrameSlots)
+    if (!SlotNames.insert(Slot.Name).second)
+      Slot.Name = frameSlotName(Disp);
   CollectAliases();
   for (auto &[Disp, Slot] : FrameSlots)
     if (!Slot.Type)
@@ -4623,8 +4632,9 @@ void HighCWriter::foldSignedJleConds(std::vector<HighStmt> &Stmts) {
   Walk(Stmts);
 }
 
-bool HighCWriter::readsThroughForwards(const HighExpr &E,
-                                       const std::string &Name) const {
+bool HighCWriter::anyNameRead(
+    const HighExpr &E,
+    llvm::function_ref<bool(const std::string &)> Wanted) const {
   std::set<std::string> Followed;
   // Expressions share subexpressions: one explored without finding the name
   // does not read it from anywhere else either.
@@ -4635,7 +4645,7 @@ bool HighCWriter::readsThroughForwards(const HighExpr &E,
     if (Cur.Kind == ExprKind::Var || Cur.Kind == ExprKind::Phi) {
       const std::string Read = varName(Cur.Var);
       const std::string Printed = copyForwardName(Read);
-      if (Read == Name || Printed == Name)
+      if (Wanted(Read) || Wanted(Printed))
         return true;
       const auto Fwd = ValueForward.find(Printed);
       return Fwd != ValueForward.end() && Fwd->second &&
@@ -4647,6 +4657,11 @@ bool HighCWriter::readsThroughForwards(const HighExpr &E,
     return Found;
   };
   return Reads(E);
+}
+
+bool HighCWriter::readsThroughForwards(const HighExpr &E,
+                                       const std::string &Name) const {
+  return anyNameRead(E, [&](const std::string &Read) { return Read == Name; });
 }
 
 void HighCWriter::collectValueForward(
@@ -4954,15 +4969,11 @@ void HighCWriter::collectValueForward(
       const int64_t Off = Stmt->Dst->Var.StackOff;
       // A named source local is part of the useful C projection. Keep its
       // assignment and declaration instead of folding it into the return.
-      if (const auto *Debug = functionDebugContext(Func)) {
-        if (auto Var = Debug->resolveVariable(Func.Entry, Off);
+      if (const auto *Debug = functionDebugContext(Func))
+        if (auto Var = Debug->resolveFrameVariable(Func.Entry, Off);
             Var && !Var->Name.empty())
           continue;
-      }
-      const uint64_t Mag =
-          Off < 0 ? uint64_t{0} - uint64_t(Off) : uint64_t(Off);
-      const std::string Generated =
-          (Off < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
+      const std::string Generated = frameSlotName(Off);
       bool SourceNamed = false;
       for (const HighLocal &Local : Func.Locals)
         if (Local.StackOff == Off && !Local.Name.empty() &&
@@ -5944,139 +5955,6 @@ void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
   Alias(Func.Body);
 }
 
-namespace {
-
-bool isCallResultIdent(llvm::StringRef Name) {
-  if (Name.empty() ||
-      (!std::isalpha(static_cast<unsigned char>(Name.front())) &&
-       Name.front() != '_'))
-    return false;
-  for (char Ch : Name) {
-    if (!std::isalnum(static_cast<unsigned char>(Ch)) && Ch != '_')
-      return false;
-  }
-  return true;
-}
-
-std::string callResultStem(llvm::StringRef Target) {
-  const size_t Sep = Target.rfind('_');
-  llvm::StringRef Stem =
-      Sep == llvm::StringRef::npos ? Target : Target.drop_front(Sep + 1);
-  if (Stem.starts_with("Get") && Stem.size() > 3)
-    Stem = Stem.drop_front(3);
-  else if (Stem.starts_with("get") && Stem.size() > 3)
-    Stem = Stem.drop_front(3);
-  else
-    return {};
-  if (!isCallResultIdent(Stem) || isCProjectionKeyword(Stem))
-    return {};
-  return Stem.str();
-}
-
-} // namespace
-
-void HighCWriter::collectCallResultNames(const HighFunc &Func) {
-  CallResultNames.clear();
-  CallResultTypes.clear();
-  std::set<std::string> Taken;
-  for (const auto &Param : Func.Params)
-    if (!Param.Name.empty())
-      Taken.insert(Param.Name);
-  for (const auto &[Disp, Slot] : FrameSlots)
-    if (!Slot.Name.empty())
-      Taken.insert(Slot.Name);
-  for (const auto &[Id, Name] : ParamDisplayNames)
-    if (!Name.empty())
-      Taken.insert(Name);
-  Taken.insert({"this", "result", "item", "StackCookie", "retval"});
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (Analysis.DeadStmts.count(&S) || stmtHiddenFromC(S))
-      return;
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      return;
-    if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
-      return;
-    if (S.Val->Kind != ExprKind::Call || Analysis.OmittedCallResults.count(&S))
-      return;
-    // The destination does not receive a result: no type or name from it.
-    if (knownVoidCall(*S.Val))
-      return;
-    const std::string Name = varName(S.Dst->Var);
-    if (Name.empty() || ValueForward.count(Name) || FieldForward.count(Name) ||
-        CopyForward.count(Name) || CallResultNames.count(Name))
-      return;
-    TypeRef ReturnType = callResultType(*S.Val);
-    if (auto Carrier = integerCallResultCarrier(*S.Val, ReturnType))
-      ReturnType = std::move(Carrier);
-    if (ReturnType)
-      CallResultTypes[Name] = ReturnType;
-    std::string Stem = callResultStem(callIdentifier(*S.Val));
-    // A local of a file-scope name would hide it from the code: `msg` for
-    // td_ta_event_getmsg's result where it calls msg(), or `addrinfo` for
-    // getaddrinfo's where it casts to the record's typedef.
-    if (Stem.empty() || isReservedParamDisplayName(Stem) ||
-        namesFileScope(Stem))
-      return;
-    if (Taken.count(Stem)) {
-      auto Mentions = [&](const HighExpr *E, const std::string &Want) {
-        if (!E)
-          return false;
-        bool Hit = false;
-        std::function<void(const HighExpr &)> Rec = [&](const HighExpr &N) {
-          if (Hit)
-            return;
-          if ((N.Kind == ExprKind::Var || N.Kind == ExprKind::Phi) &&
-              varName(N.Var) == Want)
-            Hit = true;
-          for (const ExprPtr &Op : N.Operands)
-            if (Op)
-              Rec(*Op);
-          if (N.IndirectTarget)
-            Rec(*N.IndirectTarget);
-        };
-        Rec(*E);
-        return Hit;
-      };
-      bool Overlap = false;
-      for (const auto &[Prev, PrevStem] : CallResultNames) {
-        if (PrevStem != Stem)
-          continue;
-        bool Seen = false;
-        walkStmts(Func.Body, [&](const HighStmt &T) {
-          if (Overlap)
-            return;
-          if (&T == &S) {
-            Seen = true;
-            return;
-          }
-          if (!Seen)
-            return;
-          if (T.Kind == StmtKind::Assign && T.Dst &&
-              (T.Dst->Kind == ExprKind::Var || T.Dst->Kind == ExprKind::Phi) &&
-              varName(T.Dst->Var) == Prev)
-            return;
-          forEachRhsExpr(T, [&](const ExprPtr &E) {
-            if (Mentions(E.get(), Prev))
-              Overlap = true;
-          });
-        });
-        if (Overlap)
-          break;
-      }
-      if (Overlap)
-        return;
-      CallResultNames[Name] = Stem;
-      if (ReturnType && !CallResultTypes.count(Stem))
-        CallResultTypes[Stem] = ReturnType;
-      return;
-    }
-    Taken.insert(Stem);
-    if (ReturnType)
-      CallResultTypes[Stem] = ReturnType;
-    CallResultNames[Name] = std::move(Stem);
-  });
-}
-
 bool HighCWriter::debugCallReturnIsDeclared(const HighExpr &Call,
                                             const FunctionSym &Function) const {
   const std::string Name = callIdentifier(Call);
@@ -6322,12 +6200,10 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     // name C cannot spell otherwise, or one of its keywords, is no name.
     std::string Name =
         llvm::StringRef(DebugFn->Params[B.Index].first).ltrim("~.").str();
-    // GNU C also defines `unix` and `linux` as macros, which would replace
-    // the name.
     if (Name.empty() || llvm::isDigit(Name.front()) ||
         !llvm::all_of(Name,
                       [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
-        isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
+        isCProjectionKeyword(Name) || isPredefinedCMacro(Name))
       Name.clear();
     else if (isWriterVariableName(Name))
       Name += '_';
@@ -7366,13 +7242,18 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   if (lowersGoExceptions(Func))
     GoLowered = planGoLowering(Func);
   FrameSlotOffsetsByName.reset();
+  // The unit's declarations may have settled names since the last answer.
+  FileScopeNamesOf = nullptr;
   StatedLocalTypes.clear();
   SourceLocalClasses.clear();
   FrameStorageActive = false;
   ProjectFrameAliasesIntoStorage = false;
   setFrameStorageSlots({});
   FrameRecordMembers.clear();
+  FrameReadBytes.clear();
+  FrameReachedBytes.clear();
   FrameRecordStart = 0;
+  CompactStorage.reset();
   IndirectFrameRecord = false;
   FrameSlotNamesBeforeStorage.clear();
   CopyForward.clear();
@@ -7391,7 +7272,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   ValueForward.clear();
   AssignedValuesByName.clear();
   AssignedValuesIndexed = false;
-  CallResultNames.clear();
+  ProjectedResultNames.clear();
+  PointerInitializer = nullptr;
   CallResultTypes.clear();
   UnknownOnlyNames.clear();
   CapturedEntryRegisters.clear();
@@ -7590,6 +7472,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
 
   // Escaping frame addresses may designate a multi-field object (for example
   // a stack Block). Separate C locals do not preserve offsets or adjacency.
+  // An access through an aligned copy of the stack pointer keeps the whole
+  // frame, whose layout the copy was computed for.
+  bool AlignedFrame = false;
   bool NeedsFrameStorage = llvm::any_of(FrameSlots, [&](const auto &Entry) {
     const auto &[Offset, Slot] = Entry;
     if (!Slot.AddressTaken)
@@ -7688,6 +7573,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // slot would otherwise stop the ordinary frame-use walk early.
     auto NoteAlignedFrame = [&](const ExprPtr &Expr) {
       if (Expr && ContainsAlignedFrame(ContainsAlignedFrame, *Expr, 0)) {
+        AlignedFrame = true;
         NeedsFrameStorage = true;
         ProjectFrameAliasesIntoStorage = true;
       }
@@ -8333,8 +8219,19 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     uint64_t FrameBaseOffset = checkedStackAdd(LowerSize, EntryResidue);
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     GoFrameBase = FrameBaseOffset;
+    // What reads the frame by the original's layout keeps every byte of it: a
+    // funclet or filter handed the frame, a recovery, a borrowed or realigned
+    // record and text settled before the storage was chosen.
+    const bool ReadByLayout =
+        CompactRecord || Bias || Win32WaitFrame || AlignedFrame ||
+        !MsvcInvokes.empty() || MsvcCatchFunclet || currentVaStart() ||
+        (GoLowered && Func.GoSource->Defers) || sehFilterReadsFrame(Func) ||
+        llvm::any_of(Analysis.StoreFwdDeps, [](const auto &Entry) {
+          return Entry.second.count("frame_base") != 0;
+        });
     collectFrameRecordMembers(
-        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize);
+        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize,
+        ReadByLayout ? std::nullopt : Func.ObjectRegions);
     // Rebase only the exact scalar layout the borrow proof saw. A debug
     // overlay, raw byte view or any other kind of access keeps the full
     // backing and its original entry residue.
@@ -8366,8 +8263,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
             ? "const int64_t frame_base = (int64_t)(intptr_t)"
             : "const uintptr_t frame_base = (uintptr_t)";
-    emitIndent(1);
-    if (FrameRecordMembers.empty()) {
+    if (CompactStorage) {
+      FrameBaseDeclaration = writeSplitFrameStorage(Func, FrameBaseInit);
+    } else if (FrameRecordMembers.empty()) {
+      emitIndent(1);
       OS << "_Alignas(" << kSyntheticStackAlignment << ") uint8_t "
          << kFrameStorageName << "[" << StorageSize << "];\n";
       FrameBaseDeclaration = FrameBaseInit + "(" + kFrameStorageName.str() +
@@ -8377,34 +8276,15 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       // names a structure's gaps. The tag is the function's own: the C++,
       // Go and Rust views read every record into one namespace.
       const std::string Tag = "struct frame_" + llvm::utohexstr(Func.Entry);
-      if (!IndirectFrameRecord)
-        OS << "_Alignas(" << kSyntheticStackAlignment << ") ";
-      OS << Tag << " {\n";
-      uint64_t At = 0;
-      auto Gap = [&](uint64_t End) {
-        if (End <= At)
-          return;
-        emitIndent(2);
-        OS << "uint8_t gap" << llvm::utohexstr(At) << "[" << End - At << "];\n";
-        At = End;
-      };
-      for (const auto &[Disp, Member] : FrameRecordMembers) {
-        const uint64_t Offset = static_cast<uint64_t>(Disp - FrameRecordStart);
-        Gap(Offset);
-        emitIndent(2);
-        if (Member.Type)
-          OS << declarationToC(Member.Type, Member.Name) << ";\n";
-        else
-          OS << "uint8_t " << Member.Name << "[" << Member.Size << "];\n";
-        At = Offset + Member.Size;
-      }
-      Gap(StorageSize);
-      emitIndent(1);
-      if (IndirectFrameRecord) {
-        OS << "};\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
-      } else {
-        OS << "} " << kFrameStorageName << ";\n";
-      }
+      const FrameRegion Whole{FrameRecordStart,
+                              FrameRecordStart +
+                                  static_cast<int64_t>(StorageSize)};
+      writeFrameRecord(Tag, FramePiece{Whole}, StorageSize,
+                       IndirectFrameRecord ? 1 : kSyntheticStackAlignment);
+      if (IndirectFrameRecord)
+        OS << ";\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
+      else
+        OS << " " << kFrameStorageName << ";\n";
       FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
                              " + " + std::to_string(FrameBaseOffset) + ")";
     }
@@ -8866,10 +8746,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       Pos = End;
     }
   }
-  if (!FrameBaseDeclaration.empty() && BodyIdents.count("frame_base")) {
-    emitIndent(1);
-    OS << FrameBaseDeclaration << ";\n";
-  }
+  if (!FrameBaseDeclaration.empty() && BodyIdents.count("frame_base"))
+    emitRenderedStatement(1, FrameBaseDeclaration + ";");
   for (const auto &[Name, Decl] : DeferredDecls) {
     if (ParamNames.count(Name) || !BodyIdents.count(Name))
       continue;
@@ -8898,6 +8776,18 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     SourceRecorder->appendPositionBuffer(FirstBodyAnchor, Body.size(),
                                          OS.tell());
   OS << Body;
+  // Keep the original source identity for navigation and type edits. Publish
+  // its visible spelling after recording the underlying machine uses.
+  if (Opts.SourceMap && PointerInitializer) {
+    const auto &Var = PointerInitializer->Dst->Var;
+    auto &Variables = Opts.SourceMap->Variables;
+    const auto It = Variables.find({Func.Entry, highSourceVariableId(Var)});
+    if (It != Variables.end()) {
+      const auto &Name = ProjectedResultNames.at(rawVarName(Var));
+      It->second.Name = Name;
+      It->second.Type = DeclaredCTypes.at(Name);
+    }
+  }
   if (EmitFunctionWrapper && !IndirectReturnName.empty() &&
       !PrintedIndirectReturn) {
     emitIndent(1);

@@ -28,6 +28,13 @@ struct MedFunc;
 /// anywhere: `or rax, 1; bsr r8, rax`, as Rust's sort computes a logarithm.
 /// Requires SSA; returns whether any selection was folded.
 bool foldDominatedSelects(MedFunc &Func);
+/// Replace each read of a stack pointer that a SELECT of \p Func chose by the
+/// arm it took, where a dominating branch decides the test.  ARM code can
+/// return by a predicated epilogue (`addeq sp, sp, #16; popeq {r11, pc}`) and
+/// go on below it where the test fails.  The SELECT stays: a call reads the
+/// stack pointer without naming it.  Requires SSA; returns whether any read
+/// was replaced.
+bool readDecidedStackPointers(MedFunc &Func, Arch Architecture);
 /// At a settled scalar ARM source call, whether every path discards the
 /// second argument. Requires a complete body with a single-word result.
 bool armSourceSecondArgumentUnread(MedFunc &Func);

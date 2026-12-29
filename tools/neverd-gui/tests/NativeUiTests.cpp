@@ -3291,10 +3291,11 @@ private slots:
     QTRY_VERIFY(images->isVisible() && send->isEnabled());
     QVERIFY(prompt->toPlainText().isEmpty());
     auto *tile = images->findChild<QToolButton *>("NeverDHarnessImage");
-    auto *remove = images->findChild<QToolButton *>("NeverDHarnessRemoveImage");
-    QVERIFY(tile && remove);
+    auto *removeImage =
+        images->findChild<QToolButton *>("NeverDHarnessRemoveImage");
+    QVERIFY(tile && removeImage);
     QTRY_VERIFY(!tile->icon().isNull());
-    remove->click();
+    removeImage->click();
     QTRY_VERIFY(!images->isVisible() && !send->isEnabled());
     QVERIFY(!QFileInfo::exists(dir.filePath("workbench")));
     QCOMPARE(model.Requests.size(), 0);

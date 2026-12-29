@@ -1241,6 +1241,93 @@ int64_t originLocalOffset(unsigned Unit) {
   return -64 + 8 * static_cast<int64_t>(Unit % 8);
 }
 
+/// An array of elements of ElementBytes, a base type up to eight and a record
+/// beyond, with a dimension of each of Extents, or a plain one without any.
+struct StatedArray {
+  uint32_t ElementBytes = 4;
+  std::vector<std::optional<uint32_t>> Extents;
+  bool LiesApart = false;
+};
+
+/// A variable of each of \p Arrays, the first one at 0x2000 and the others 16
+/// bytes apart.
+std::vector<uint8_t>
+makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays) {
+  using namespace llvm::dwarf;
+  std::vector<uint8_t> Abbrev, Info;
+  const auto declare =
+      [&](unsigned Code, Tag TheTag, bool Children,
+          std::initializer_list<std::pair<Attribute, Form>> Attributes) {
+        appendULEB(Abbrev, Code);
+        appendULEB(Abbrev, TheTag);
+        Abbrev.push_back(Children ? DW_CHILDREN_yes : DW_CHILDREN_no);
+        for (const auto &[Attr, Form] : Attributes)
+          appendAttributeSpec(Abbrev, Attr, Form);
+        appendULEB(Abbrev, 0);
+        appendULEB(Abbrev, 0);
+      };
+  declare(1, DW_TAG_compile_unit, true, {});
+  declare(2, DW_TAG_base_type, false,
+          {{DW_AT_byte_size, DW_FORM_data1}, {DW_AT_encoding, DW_FORM_data1}});
+  declare(3, DW_TAG_structure_type, false, {{DW_AT_byte_size, DW_FORM_data4}});
+  declare(4, DW_TAG_array_type, true, {{DW_AT_type, DW_FORM_ref4}});
+  declare(5, DW_TAG_array_type, true,
+          {{DW_AT_type, DW_FORM_ref4}, {DW_AT_byte_stride, DW_FORM_data1}});
+  declare(6, DW_TAG_subrange_type, false, {{DW_AT_count, DW_FORM_data4}});
+  declare(7, DW_TAG_subrange_type, false, {{DW_AT_upper_bound, DW_FORM_data4}});
+  declare(8, DW_TAG_subrange_type, false, {});
+  declare(9, DW_TAG_variable, false,
+          {{DW_AT_name, DW_FORM_string},
+           {DW_AT_type, DW_FORM_ref4},
+           {DW_AT_location, DW_FORM_exprloc}});
+  appendULEB(Abbrev, 0);
+  appendU32LE(Info, 0);
+  appendU16LE(Info, 4);
+  appendU32LE(Info, 0);
+  Info.push_back(8);
+  appendULEB(Info, 1);
+  uint32_t Place = 0x2000;
+  for (const StatedArray &Array : Arrays) {
+    auto Type = static_cast<uint32_t>(Info.size());
+    if (Array.ElementBytes > 8) {
+      appendULEB(Info, 3);
+      appendU32LE(Info, Array.ElementBytes);
+    } else {
+      appendULEB(Info, 2);
+      Info.push_back(static_cast<uint8_t>(Array.ElementBytes));
+      Info.push_back(DW_ATE_signed);
+    }
+    if (!Array.Extents.empty()) {
+      const uint32_t Element = Type;
+      Type = static_cast<uint32_t>(Info.size());
+      appendULEB(Info, Array.LiesApart ? 5 : 4);
+      appendU32LE(Info, Element);
+      if (Array.LiesApart)
+        Info.push_back(static_cast<uint8_t>(2 * Array.ElementBytes));
+      // GCC states a last index, Clang a count.
+      bool Counts = true;
+      for (const std::optional<uint32_t> &Extent : Array.Extents) {
+        appendULEB(Info, !Extent ? 8 : Counts ? 6 : 7);
+        if (Extent)
+          appendU32LE(Info, Counts ? *Extent : *Extent - 1);
+        Counts = !Counts;
+      }
+      Info.push_back(0);
+    }
+    appendULEB(Info, 9);
+    Info.push_back('v');
+    Info.push_back(0);
+    appendU32LE(Info, Type);
+    appendULEB(Info, 9);
+    Info.push_back(DW_OP_addr);
+    appendU64LE(Info, Place);
+    Place += 0x10;
+  }
+  Info.push_back(0);
+  patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
+  return makeELFWithDWARF(Abbrev, Info);
+}
+
 /// The DIEs of an inlined function kept out of line, as compilers emit them:
 /// its copy at 0x1000 names its parameter and local only by
 /// DW_AT_abstract_origin.  `table` is defined at 0x2000 through
@@ -3012,6 +3099,65 @@ TEST(DWARFSourceTypes, ComplexResultsKeepIdentityWithoutGuessingExtendedTypes) {
         EXPECT_FALSE(
             equalSourceTypes(Function->ReturnType, Function->ReturnType));
     }
+}
+
+TEST(DWARFSourceTypes, AnArrayHasEveryDimensionAndNoCutSize) {
+  // The bytes of each type from the outside in. One of more than a type can
+  // state is of unknown size, not of what remains of it in 16 bits.
+  struct {
+    StatedArray Array;
+    const char *Shape;
+    uint64_t Bytes;
+  } const Cases[] = {
+      {{4, {}}, "4", 4},
+      {{4, {7}}, "28: 7 of 4", 28},
+      {{4, {3, 4}}, "48: 3 of 16: 4 of 4", 48},
+      {{2, {2, 3, 4}}, "48: 2 of 24: 3 of 8: 4 of 2", 48},
+      {{4, {20000, 4}}, "0: 20000 of 16: 4 of 4", 320000},
+      {{1, {65535}}, "65535: 65535 of 1", 65535},
+      {{1, {70000}}, "0: 70000 of 1", 70000},
+      {{70000, {}}, "0", 70000},
+      {{70000, {3, 2}}, "0: 3 of 0: 2 of 0", 420000},
+      // One that states no extent has no known place to end.
+      {{4, {std::nullopt}}, nullptr, 0},
+      {{4, {std::nullopt, 4}}, nullptr, 0},
+      {{4, {4, std::nullopt}}, nullptr, 0},
+      // Nor does one whose elements lie apart.
+      {{4, {4}, /*LiesApart=*/true}, nullptr, 0},
+      // The product of these is no number of 64 bits.
+      {{70000, {UINT32_MAX, UINT32_MAX, UINT32_MAX}}, nullptr, 0},
+  };
+  std::vector<StatedArray> Arrays;
+  for (const auto &Case : Cases)
+    Arrays.push_back(Case.Array);
+  const std::vector<uint8_t> Bytes = makeELFDWARFArraysFixture(Arrays);
+  ScratchDir Dir;
+  const auto Context = DWARFDebugContext::load(
+      Dir.writeBytes("arrays.elf", Bytes), BinaryFormat::ELF,
+      DWARFLoadTrust::InImage, Bytes);
+  ASSERT_TRUE(Context);
+  std::map<va_t, DataObjectSym> Objects;
+  for (DataObjectSym &Object : Context->allDataObjects())
+    Objects[Object.Addr] = Object;
+  const auto Shape = [](TypeRef Type) {
+    std::string Text = std::to_string(Type->Size);
+    for (; Type->Kind == NdTypeKind::Array; Type = Type->ElemType)
+      Text += ": " + std::to_string(Type->ArrayCount) + " of " +
+              std::to_string(Type->ElemType->Size);
+    return Text;
+  };
+  va_t Place = 0x2000;
+  for (const auto &Case : Cases) {
+    SCOPED_TRACE(Place);
+    const auto Object = Objects.find(Place);
+    Place += 0x10;
+    ASSERT_EQ(Object != Objects.end(), Case.Shape != nullptr);
+    if (!Case.Shape)
+      continue;
+    ASSERT_TRUE(Object->second.Type);
+    EXPECT_EQ(Shape(Object->second.Type), Case.Shape);
+    EXPECT_EQ(Object->second.Size, Case.Bytes);
+  }
 }
 
 TEST(DWARFSourceTypes, ReferencesPreserveQualifiedRecordIdentity) {
@@ -4803,6 +4949,13 @@ TEST(DebugInfoDiscovery, FindsTheCompanionADebugDirectoryKeepsByBuildID) {
   EXPECT_EQ(Read.Kind, DebugInfoKind::DWARF);
   EXPECT_EQ(Read.Path, Kept);
   EXPECT_FALSE(Read.Context->hasAuthenticatedObjectExtents());
+
+  // The bytes the image was read from say which companion is its own, whatever
+  // has become of the file since.
+  ASSERT_TRUE(std::filesystem::remove(Image));
+  const DebugInfoResult Later = loadDebugInfo(Image, *Img);
+  ASSERT_TRUE(static_cast<bool>(Later)) << Later.Error;
+  EXPECT_EQ(Later.Path, Kept);
 }
 
 TEST(DebugInfoDiscovery, FindsTheCompanionTheDebugLinkNamesByItsCRC) {
@@ -5066,6 +5219,46 @@ TEST(LoadDebugInfoTest, CompressedLocationListsAreExpandedWhenOneIsRead) {
                                       : VariableExtentLookupStatus::NotFound);
       EXPECT_EQ(Local.Variable.Name, Located ? "count" : "");
     }
+  }
+}
+
+// Where a function's registers stand is read for the variables that count from
+// them, unless no one will ask for those.
+TEST(LoadDebugInfoTest, FrameRegistersAreReadWhereVariablesMayBeAskedFor) {
+  const std::vector<uint8_t> Bytes = makeELFDWARFLocationsFixture(4);
+  ScratchDir Dir;
+  const auto Path = Dir.writeBytes("frame.elf", Bytes);
+  BinaryImage Img;
+  Img.Format = BinaryFormat::ELF;
+  Img.Arch = Arch::X64;
+  Img.Raw = Bytes;
+  // The frame of `f` begins 16 bytes above the stack pointer it is entered
+  // with, not the 8 of a call, which is the answer without a description.
+  DwarfCIE CIE;
+  CFIInstruction Rule;
+  Rule.Kind = CFIOpKind::DefCFA;
+  Rule.Register = 7;
+  Rule.Offset = 16;
+  CIE.InitialInstructions = {Rule};
+  Img.ExceptionMetadata.CIEs = {CIE};
+  ExceptionFunction Function;
+  Function.CodeRange = {0x1000, 0x1010};
+  Function.Kind = RuntimeFunctionKind::Primary;
+  Function.Dwarf.emplace();
+  Function.Dwarf->InitialLocation = 0x1000;
+  Function.Dwarf->AddressRange = 16;
+  Img.ExceptionMetadata.Functions = {Function};
+  Img.ExceptionMetadata.rebuildIndex();
+  for (const bool Asked : {true, false}) {
+    SCOPED_TRACE(Asked);
+    DebugInfoRequest Request;
+    Request.FrameVariables = Asked;
+    const DebugInfoResult Debug = loadDebugInfo(Path, Img, Request);
+    ASSERT_TRUE(Debug) << Debug.Error;
+    const auto Local =
+        Debug.Context->resolveFrameVariable(0x1000, Asked ? -8 : -16);
+    ASSERT_TRUE(Local);
+    EXPECT_EQ(Local->Name, "count");
   }
 }
 

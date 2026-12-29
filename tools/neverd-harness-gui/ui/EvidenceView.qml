@@ -252,9 +252,16 @@ ColumnLayout {
                     readonly property TextMetrics prompt: TextMetrics { font: input.font; text: input.placeholderText }
                     readonly property int inset: 10
                     readonly property int preferred: Math.ceil(prompt.advanceWidth) + 2 * inset
+                    implicitWidth: preferred
                     // Once filled, keep the kind of ID visible without
                     // making the field wider or moving the typed digits.
-                    readonly property real extra: kind.visible ? kind.implicitWidth + Theme.spaceSmall : 0
+                    // Measure the digits independently of the padding that
+                    // reserves room for the label. Using contentWidth here
+                    // feeds the padding change back into the visibility test.
+                    readonly property TextMetrics digits: TextMetrics { font: input.font; text: input.text }
+                    readonly property bool showKind: text.length > 0 &&
+                        Math.ceil(digits.advanceWidth) + kind.implicitWidth + Theme.spaceSmall + 2 * inset <= width
+                    readonly property real extra: showKind ? kind.implicitWidth + Theme.spaceSmall : 0
                     leftPadding: inset + (LayoutMirroring.enabled ? extra : 0)
                     rightPadding: inset + (LayoutMirroring.enabled ? 0 : extra)
                     horizontalAlignment: TextInput.AlignLeft
@@ -263,8 +270,7 @@ ColumnLayout {
                         anchors.right: parent.right
                         anchors.rightMargin: input.inset
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: input.text.length > 0 &&
-                                 input.contentWidth + width + Theme.spaceSmall + 2 * input.inset <= input.width
+                        visible: input.showKind
                         textFormat: Text.PlainText
                         text: input.placeholderText
                         color: Theme.quiet

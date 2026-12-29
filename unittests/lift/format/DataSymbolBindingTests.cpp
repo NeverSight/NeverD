@@ -2714,6 +2714,103 @@ TEST(DataSymbolBindings, PartialUnitsLinkABIIdentitiesAndCopiedObjects) {
   EXPECT_TRUE(collectLinkedDataObjects(Image).empty());
 }
 
+// The linked objects are the image's, so a caller that writes one function's
+// unit after another keeps them, and both writers take the ones it keeps. A
+// unit without such a caller finds the same. An object a C library header
+// declares, as `stdout` the loader copied, is the header's either way.
+TEST(DataSymbolBindings, AFunctionsUnitTakesTheLinkedObjectsItsCallerKeeps) {
+  constexpr va_t Counter = 0x4010, Stream = 0x4020;
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::MIPS64EL;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x4000;
+  Data.Size = 0x40;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.assign(Data.Size, 0);
+  Image.Segments.push_back(Data);
+  const auto Copied = [&](const char *Name, va_t Addr, uint64_t Bytes) {
+    RelocationEntry Copy;
+    Copy.Address = Addr;
+    Copy.Type = llvm::ELF::R_MIPS_COPY;
+    auto &Object = Copy.ELF.emplace().Symbol.emplace();
+    Object.Name = Name;
+    Object.Binding = llvm::ELF::STB_GLOBAL;
+    Object.Type = llvm::ELF::STT_OBJECT;
+    Image.Relocations.push_back(std::move(Copy));
+    Image.ExactDataObjects.push_back(ExactDataObjectExtent{
+        Addr, Bytes, ExactDataObjectEvidence::ELFObjectSymbol,
+        ExactDataObjectPrecision::Storage});
+  };
+  Copied("shared_counter", Counter, 4);
+  Copied("stdout", Stream, 8);
+  using Objects = std::map<va_t, LinkedDataObject>;
+  const Objects Kept = collectLinkedDataObjects(Image);
+  ASSERT_EQ(Kept.size(), 2u);
+
+  HighFunc High;
+  High.Name = "reads";
+  High.Entry = 0x1000;
+  High.ReturnType = NdType::makeInt(8, false);
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal =
+      HighExpr::makeBinop(NdOp::INT_ADD,
+                          HighExpr::makeLoad(HighExpr::makeConst(Counter, 8),
+                                             NdType::makeInt(8, false)),
+                          HighExpr::makeLoad(HighExpr::makeConst(Stream, 8),
+                                             NdType::makeInt(8, false)));
+  High.Body.push_back(std::move(Return));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  const auto Module = llvm::parseAssemblyString(R"(
+@__nd_data_4000.image = external global [64 x i8], !neverd.source.image-storage !0
+define i64 @reads() {
+  %counter = load i64, ptr getelementptr (i8, ptr @__nd_data_4000.image, i64 16)
+  %stream = load i64, ptr getelementptr (i8, ptr @__nd_data_4000.image, i64 32)
+  %sum = add i64 %counter, %stream
+  ret i64 %sum
+}
+!0 = !{}
+)",
+                                                Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    unsigned Asked = 0;
+    const auto Unit = [&](const Objects *Lent) {
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      if (Lent)
+        Options.ReadLinkedObjects = [&Asked, Lent]() -> const Objects & {
+          ++Asked;
+          return *Lent;
+        };
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      EXPECT_TRUE(LLVM ? LLVMCEmitter().emit(*Module, OS, Options, nullptr,
+                                             &Image,
+                                             Module->getFunction("reads"))
+                       : HighCEmitter().emit({High}, OS, Options));
+      return Source;
+    };
+    const std::string Found = Unit(nullptr);
+    EXPECT_NE(Found.find("neverd_data_shared_counter"), std::string::npos)
+        << Found;
+    EXPECT_EQ(Found.find("neverd_data_stdout"), std::string::npos) << Found;
+    EXPECT_EQ(Unit(&Kept), Found);
+    EXPECT_NE(Asked, 0u);
+    const Objects None;
+    const std::string Without = Unit(&None);
+    EXPECT_EQ(Without.find("neverd_data_shared_counter"), std::string::npos)
+        << Without;
+  }
+}
+
 // A GOT slot that a RELATIVE relocation starts at a function the library
 // defines, which the linker leaves for an unrelaxed `call *f@GOTPCREL(%rip)`
 // (as Rust's and -fno-plt calls of their own routines are), is read-only once

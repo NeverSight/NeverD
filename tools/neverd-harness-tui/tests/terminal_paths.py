@@ -15,7 +15,7 @@ def expect_current_folder(view, name):
     # ConPTY can still be repainting the parent, which shows both "Select
     # folder" and the child's name on separate rows. Accept Enter only once
     # the selected action names the destination itself.
-    view.expect(re.compile(rf"› +Select folder +· +{re.escape(name)}"), "Parent folder")
+    view.expect(re.compile(rf"› +Select folder +· +{re.escape(name)} *$", re.M), "Parent folder")
 
 
 def exercise(tui, cli, root, server):
@@ -47,8 +47,12 @@ def exercise(tui, cli, root, server):
                        ("文件.txt", "example"), (".private", "hidden")):
         (entries / name).write_text(data, encoding="utf-8")
     output = ws.book / "Saved reports"
+    report = output / "record.md"
 
-    with terminal(tui, root) as view:
+    # Leave room for the filename in the one-line export notice even
+    # when the host puts temporary projects under a long directory.
+    notice = f"  Conversation exported to {report}.  "
+    with terminal(tui, root, columns=max(125, len(notice.encode()))) as view:
         view.expect("Keep the draft")
         # Returning from cross-project search restores the second matching
         # row as well as the text, so Enter still opens the selected action.
@@ -112,16 +116,16 @@ def exercise(tui, cli, root, server):
         command(view, "export", "Export conversation")
         view.write(b"export conversation\r")
         view.expect("F3 Browse", ".md")
-        view.write(b"record.md" + F3)
+        view.write(report.name.encode() + F3)
         view.expect("Saved reports/", "Select folder")
         view.write(b"saved reports\r")
         expect_current_folder(view, output.name)
         view.write(b"\r")
-        view.expect("Saved reports", "record.md", "Enter Apply")
+        view.expect("Saved reports", report.name, "Enter Apply")
         assert not any(output.iterdir())
         view.write(b"\r")
-        view.expect("Keep the draft", "record.md")
-        assert "From the conversation." in (output / "record.md").read_text(encoding="utf-8")
+        view.expect("Keep the draft", "Conversation exported to", report.name)
+        assert "From the conversation." in report.read_text(encoding="utf-8")
 
         # F2 lists only this project's chats. Expand a failed search to
         # other projects with Ctrl-K without retyping the conversation name.

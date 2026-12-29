@@ -8,6 +8,7 @@
 /// The cells of the x86 register file: as wide as a general register for
 /// those, one byte for each flag, the ten bytes of each register of the x87
 /// stack, two for its status and control words, eight bytes for the rest.
+/// The tile registers and their configuration have none.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -66,10 +67,10 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   // The general registers lie eight bytes apart whatever their width, a
   // register of four bytes the first cell of its slot. The flags are one
   // byte each, in the eight bytes from CF on; everything else aligns to
-  // eight bytes, up to the x87 context handle.
+  // eight bytes, up to the tiles, and so does the x87 context handle past
+  // them.
   const unsigned Width = Model.Target->PointerSize;
   const uint64_t FlagsEnd = x86reg::CF + 8;
-  const uint64_t End = x86reg::X87ContextHandle + 8;
   const uint32_t General = static_cast<uint32_t>(x86reg::CF / Width);
   Model.Ranges.push_back({0, x86reg::CF, 0, static_cast<uint8_t>(Width)});
   Model.Ranges.push_back({x86reg::CF, FlagsEnd, General, 1});
@@ -81,7 +82,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
                     x86reg::FPU_SW == StackEnd &&
                     x86reg::FPU_CW == x86reg::FPU_SW + 2 &&
                     (WordsEnd - StackEnd) % 2 == 0 &&
-                    (x86reg::X87ContextHandle + 8 - WordsEnd) % 8 == 0,
+                    (x86reg::TileBase - WordsEnd) % 8 == 0,
                 "the x87 registers lie where the cells cut the file");
   const uint32_t StackCell =
       General + 8 + static_cast<uint32_t>((x86reg::ST0 - FlagsEnd) / 8);
@@ -98,9 +99,16 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
                                  x87StackName(static_cast<unsigned>(Slot)));
   }
   Model.Ranges.push_back({StackEnd, WordsEnd, WordsCell, 2});
+  // The lifter gives the tiles an AMX instruction works on by their numbers
+  // in what its operation says of it, and never as an operand. Eight
+  // kilobytes of cells that nothing reads or writes would be most of all
+  // there are, in every table that has a place for each.
+  const uint32_t RestCell =
+      WordsCell + static_cast<uint32_t>((WordsEnd - StackEnd) / 2);
+  Model.Ranges.push_back({WordsEnd, x86reg::TileBase, RestCell, 8});
   Model.Ranges.push_back(
-      {WordsEnd, End,
-       WordsCell + static_cast<uint32_t>((WordsEnd - StackEnd) / 2), 8});
+      {x86reg::X87ContextHandle, x86reg::X87ContextHandle + 8,
+       RestCell + static_cast<uint32_t>((x86reg::TileBase - WordsEnd) / 8), 8});
   Model.MatchJumpTable = matchX86JumpTable;
   Model.ReadIntrinsic = readX86Intrinsic;
   Model.NameOf = nameOfX86Operation;

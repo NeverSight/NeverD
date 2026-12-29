@@ -458,7 +458,7 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
     }
     return std::move(Img);
   };
-  if (ForAnalysis && !Progress.Stop &&
+  if (ForAnalysis && DigestsInput && !Progress.Stop &&
       Bytes.size() > limits::support::kLoadByteCheckpointBytes &&
       workerThreadCount() > 1) {
     Img.Format = BinaryFormat::ELF;

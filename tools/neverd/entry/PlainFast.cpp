@@ -28,6 +28,7 @@
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cerrno>
 #include <cstdlib>
 #include <exception>
 #include <fcntl.h>
@@ -104,14 +105,24 @@ bool isPlainImage(const char *Input) {
   }
 }
 
+/// Whether something is at \p Path, or it cannot be asked about.
+bool mayExist(const char *Path) {
+  struct stat Status;
+  return stat(Path, &Status) == 0 || (errno != ENOENT && errno != ENOTDIR);
+}
+
 /// Whether a project says more of \p Input than the file does.
-bool hasProject(const std::filesystem::path &Input) {
-  if (project_files::present(Input))
+bool hasProject(const char *Input) {
+  if (project_files::present(Input, mayExist))
     return true;
-  // The sections a user maps into the image lie beside the file itself.
+  // The sections a user maps into the image lie beside the file itself, which
+  // is in another place only where the input is a link to it.
+  struct stat Status;
+  if (lstat(Input, &Status) == 0 && !S_ISLNK(Status.st_mode))
+    return false;
   std::error_code Error;
   const auto File = std::filesystem::canonical(Input, Error);
-  return Error || (File != Input && project_files::present(File));
+  return Error || project_files::present(File.native(), mayExist);
 }
 
 int failed(const Twine &Why) {
@@ -169,10 +180,14 @@ int runPlain(const PlainArguments &Plain) {
   Progress.report("image", 0, 1, "reading binary");
   BinaryLoadOptions Options;
   Options.Progress = Progress;
+  // Nothing below asks which file the image was read from.
+  Options.DigestInput = false;
   Expected<BinaryImage> Image = loadBinary(Input, Options);
   if (!Image)
     return failedToLoad(errorText(Image.takeError()));
-  DebugInfoResult Debug = loadDebugInfo(Input, *Image, {}, Progress);
+  DebugInfoRequest Request;
+  Request.FrameVariables = false;
+  DebugInfoResult Debug = loadDebugInfo(Input, *Image, Request, Progress);
   if (!Debug.Error.empty())
     return failedToLoad(Debug.Error);
   applyDebugInfo(*Image, Debug);
@@ -193,8 +208,10 @@ int runPlain(const PlainArguments &Plain) {
   // Everything is written, so the process ends without freeing the image and
   // what the route read of it. A failed write is left to the stream's own
   // end, which reports it.
+#ifndef NEVERD_RECORDS_PROFILE
   if (!outs().has_error())
     std::_Exit(Status);
+#endif
   return Status;
 }
 
@@ -205,8 +222,7 @@ bool readsPlainly(int Argc, char *const Argv[]) {
   // Without HOME the symbol cache is looked for in the user database, which
   // the C library reads by libraries that a static program must not load.
   return Plain && !std::getenv("NEVERD_NATIVE_PHASES") && std::getenv("HOME") &&
-         isPlainImage(Plain->Input) &&
-         !hasProject(std::filesystem::u8path(Plain->Input));
+         isPlainImage(Plain->Input) && !hasProject(Plain->Input);
 }
 
 int runPlainFast(int Argc, char *Argv[]) {

@@ -248,6 +248,7 @@ add_neverd_component_library(NeverDIRLow
   jumptable/JumpTableProofState.cpp
   jumptable/JumpTableResolverGroup.cpp
   jumptable/ARM/JumpTableResolverARM.cpp
+  jumptable/JumpTableResolvedEdges.cpp
   jumptable/JumpTableResolverBounds.cpp
   jumptable/JumpTableResolverEmu.cpp
   jumptable/JumpTableResolverExtract.cpp

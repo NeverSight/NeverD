@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Tells whether two type graphs are readings of the same declared C type.
+/// Tells whether two type graphs are readings of the same declared C type, and
+/// how large an object of a declared type is.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -13,6 +14,9 @@
 #define NEVERD_IR_DECLARED_TYPE_H
 
 #include "neverd/ir/NdTypes.h"
+
+#include <cstdint>
+#include <optional>
 
 namespace neverd {
 
@@ -28,6 +32,11 @@ namespace neverd {
 /// of the members both readings have given it.  This answer says how C spells
 /// a value, never how a call passes it.
 bool sameDeclaredType(const TypeRef &Left, const TypeRef &Right);
+
+/// The bytes an object declared with \p Type takes, an array's from its
+/// element and its count.  None where the type states none, as an incomplete
+/// one does not.
+std::optional<uint64_t> declaredTypeSize(const TypeRef &Type);
 
 } // namespace neverd
 

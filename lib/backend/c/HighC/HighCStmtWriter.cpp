@@ -38,6 +38,7 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
@@ -1663,13 +1664,20 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           !scalarRecordFieldDest(DestName, *Stmt.Val) && Stmt.Val->Type &&
           typeToC(DestinationType->second) == memoryTypeName(Stmt.Val->Type))
         LoadDestination.Name = DestName;
+      const auto Choice = DeclaredPointer
+                              ? recordChoiceText(*Stmt.Val, Declared->second)
+                              : std::nullopt;
       const std::string ValueText =
-          DirectAddress ? AddressText : exprStr(*Stmt.Val, 0, &LoadDestination);
+          Choice          ? *Choice
+          : DirectAddress ? AddressText
+                          : exprStr(*Stmt.Val, 0, &LoadDestination);
       if (LoadDestination.Written) {
         OS << ValueText << ";\n";
         break;
       }
-      if (auto Field = scalarRecordFieldDest(DestName, *Stmt.Val))
+      if (PointerInitializer == &Stmt)
+        OS << declarationToC(Declared->second, DestName) << " = ";
+      else if (auto Field = scalarRecordFieldDest(DestName, *Stmt.Val))
         OS << *Field << " = ";
       else
         OS << DestName << " = ";
@@ -1680,7 +1688,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                                 : Stmt.Val->Kind == ExprKind::Call
                                     ? callResultType(*Stmt.Val)
                                     : callResultPointerType(*Stmt.Val);
-        if (auto Pointer = implicitPointerConversion(*Stmt.Val, DeclaredType))
+        if (Choice)
+          OS << ValueText;
+        else if (auto Pointer =
+                     implicitPointerConversion(*Stmt.Val, DeclaredType))
           OS << *Pointer;
         else if (DirectAddress)
           OS << "(" << typeToC(DeclaredType) << ")(" << ValueText << ")";
@@ -1770,8 +1781,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         break;
       OS << DestS << " = " << ValS;
     }
-    OS << ";";
-    OS << "\n";
+    OS << ";\n";
+    if (PointerInitializer == &Stmt)
+      OS << "\n";
     break;
   }
 
@@ -1870,11 +1882,11 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       }
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      if (auto Member = typedMemberAccess(
-              *Stmt.StoreAddr,
-              Stmt.StoreVal && Stmt.StoreVal->Type ? Stmt.StoreVal->Type->Size
-                                                   : 0,
-              /*EnterNestedAtZero=*/true, accessClassOf(Stmt.StoreVal.get()));
+      if (auto Member = renderMemberAccess(*Stmt.StoreAddr,
+                                           Stmt.StoreVal && Stmt.StoreVal->Type
+                                               ? Stmt.StoreVal->Type->Size
+                                               : 0,
+                                           accessClassOf(Stmt.StoreVal.get()));
           Member && !namedFrameSlot(*Stmt.StoreAddr)) {
         bool Overlayed = false;
         if (auto Overlay =
@@ -1889,10 +1901,29 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         const TypeRef MemberType =
             typedMemberType(*Stmt.StoreAddr, StoredType ? StoredType->Size : 0,
                             accessClassOf(Stmt.StoreVal.get()));
-        if (!Overlayed)
-          if (const auto Bits =
-                  reinterpretedBits(MemberType, StoredType, Value))
+        // Prefer decimal for small values in ordinary word-sized members.
+        // Narrow tags, masks and symbolic addresses keep their spelling.
+        if (!Overlayed && MemberType && MemberType->Kind == NdTypeKind::Int &&
+            !MemberType->IsEnum && StoredType &&
+            StoredType->Kind == NdTypeKind::Int &&
+            (StoredType->Size == 4 || StoredType->Size == 8) &&
+            MemberType->Size == StoredType->Size &&
+            Stmt.StoreVal->Kind == ExprKind::Const &&
+            (Stmt.StoreVal->ConstProvenance ==
+                 ConstantAddressProvenance::Scalar ||
+             Stmt.StoreVal->ConstProvenance ==
+                 ConstantAddressProvenance::Unknown) &&
+            Stmt.StoreVal->ConstVal <= limits::kDecimalConstThreshold &&
+            !llvm::isShiftedMask_64(Stmt.StoreVal->ConstVal) &&
+            Value == "0x" + llvm::utohexstr(Stmt.StoreVal->ConstVal))
+          Value = std::to_string(Stmt.StoreVal->ConstVal);
+        if (!Overlayed) {
+          if (const auto Number = storedNumber(*Stmt.StoreVal, MemberType))
+            Value = *Number;
+          else if (const auto Bits =
+                       reinterpretedBits(MemberType, StoredType, Value))
             Value = *Bits;
+        }
         // A constant stored to an enumeration names its enumerator.
         if (MemberType && MemberType->Kind == NdTypeKind::Struct &&
             MemberType->IsEnum)
@@ -2023,6 +2054,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                   printsPointerElement(*Stmt.StoreVal, ValueText)))
           OS << "(" << typeToC(ProjectedDestType) << ")(uintptr_t)("
              << ValueText << ")";
+        else if (const auto Number =
+                     storedNumber(*Stmt.StoreVal, ProjectedDestType))
+          OS << *Number;
         else if (const auto Bits = reinterpretedBits(
                      ProjectedDestType, Stmt.StoreVal->Type, ValueText))
           OS << *Bits;
@@ -4385,7 +4419,7 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
     return *Member + Op + Imm;
   if (!Ty)
     return {};
-  return "*(" + memoryTypeName(Ty) + " *)(" + addrStr(Addr) + ")" + Op + Imm;
+  return "*(" + accessTypeName(Ty) + " *)(" + addrStr(Addr) + ")" + Op + Imm;
 }
 
 void HighCWriter::hideIncrementOnlyLoads(const HighFunc &Func) {

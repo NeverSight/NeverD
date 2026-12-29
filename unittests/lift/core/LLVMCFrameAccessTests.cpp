@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "FrameObjects.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
@@ -482,6 +483,7 @@ TEST(LLVMCFrameAccess, AWideStoreToARecordIsItsBytesOrItsBits) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 128), nullptr, "frame");
   auto *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 96), "frame_end");
+  stateFrameObjects(Frame, 96, {{-64, -48}, {-48, -8}});
   auto *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
   const auto At = [&](int64_t Offset) {
     return Builder.CreateIntToPtr(
@@ -603,6 +605,7 @@ TEST(LLVMCFrameAccess, ACallTypedRecordWithoutDefinitionsIsItsBytes) {
       Builder.CreateAlloca(llvm::ArrayType::get(I8, 128), nullptr, "frame");
   auto *End = Builder.CreateInBoundsGEP(
       I8, Frame, llvm::ConstantInt::get(I64, 96), "frame_end");
+  stateFrameObjects(Frame, 96, {{-64, -56}, {-48, -8}});
   auto *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
   const auto At = [&](int64_t Offset) {
     return Builder.CreateIntToPtr(

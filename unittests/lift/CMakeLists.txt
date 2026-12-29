@@ -1755,6 +1755,7 @@ add_neverd_unittest(NeverDJumpTableTests
   core/JumpTableAddressTests.cpp
   core/JumpTableCOFFBaseTests.cpp
   core/JumpTableCOFFNarrowGuardTests.cpp
+  core/JumpTableCOFFThreadedSwitchTests.cpp
   core/JumpTableCOFFJoinedTwoLevelTests.cpp
   core/GuardExpressionTests.cpp
   core/AffineFrameStateTests.cpp
@@ -3145,6 +3146,27 @@ add_neverd_unittest(NeverDMedPrologueSavesTests
 add_neverd_unittest(NeverDMedProbingLoadsTests
   core/MedProbingLoadsTests.cpp
   LINK_COMPONENTS IRMed
+)
+add_neverd_unittest(NeverDMedFrameRegionsTests
+  core/MedFrameRegionsTests.cpp
+  LINK_COMPONENTS IRMed
+)
+add_neverd_unittest(NeverDFrameSizeTests
+  core/DebugFrameNameTests.cpp
+  core/FrameSizeTests.cpp
+  LINK_COMPONENTS Support
+)
+target_include_directories(NeverDFrameSizeTests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(NeverDFrameSizeTests PRIVATE
+  TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+add_dependencies(NeverDFrameSizeTests neverd)
+add_neverd_unittest(NeverDLLVMFrameRegionsTests
+  core/LLVMPrivateFrameRegionsTests.cpp
+  LINK_COMPONENTS BackendC LLVMMemoryAnalysis
+  LINK_LIBS LLVMAsmParser
 )
 add_neverd_unittest(NeverDAArch64ReturnProtectionTests
   aarch64/AArch64ReturnProtectionTests.cpp
@@ -6097,6 +6119,15 @@ add_neverd_unittest(NeverDDebugCallReceiverTests
   core/DebugCallReceiverTests.cpp LINK_COMPONENTS Pipeline)
 add_neverd_unittest(NeverDCDisplayFrameRecordTests
   core/CDisplayFrameRecordTests.cpp LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDHighCFrameStorageTests
+  core/CFrameRecordTests.cpp
+  core/HighCFrameStorageTests.cpp
+  core/HighCResultNamesTests.cpp
+  LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDCMemberCallTests
+  core/CMemberCallTests.cpp
+  LINK_COMPONENTS BackendC
+  LINK_LIBS LLVMAsmParser)
 
 add_neverd_unittest(NeverDCOFFOrdinalImportTests
   format/COFFOrdinalImportTests.cpp

@@ -418,10 +418,6 @@ SemanticRoundTripFixture::FuncResult SemanticRoundTripFixture::emulateFunction(
   uc_reg_write(UC, SPReg, &SP);
 
   if (IsARM32) {
-    uint32_t CPSR;
-    uc_reg_read(UC, UC_ARM_REG_CPSR, &CPSR);
-    CPSR |= (0xFu << 20);
-    uc_reg_write(UC, UC_ARM_REG_CPSR, &CPSR);
     uint32_t CPACR = 0x00F00000;
     uc_reg_write(UC, UC_ARM_REG_C1_C0_2, &CPACR);
     uint32_t FPEXC = 0x40000000;

@@ -216,6 +216,122 @@ int main(void) {
   }
 }
 
+TEST(WasmRecovery, LocalThrowsRequireAnUnambiguousHandler) {
+  auto Recover = [&](Bytes Code) {
+    const auto Module =
+        header() +
+        section(1, vec({{FuncType, 0, 1, I32}, {FuncType, 1, I32, 0}})) +
+        section(2, vec({name("env") + name("a") + Bytes{4, 0, 1},
+                        name("env") + name("b") + Bytes{4, 0, 1}})) +
+        section(3, vec({{0}})) + section(13, vec({{0, 1}})) +
+        section(10, vec({body({}, Code + Bytes{End})}));
+    return neverd::recoverWasmSource(Module);
+  };
+  auto Matched =
+      Recover({0x06, I32, Const32, 5, 0x08, 2, 0x07, 2, Const32, 2, 0x6a, End});
+  ASSERT_TRUE(bool(Matched)) << llvm::toString(Matched.takeError());
+  ASSERT_EQ(Matched->Functions.size(), 1u);
+  EXPECT_TRUE(Matched->Functions.front().Refusal.empty());
+  EXPECT_NE(Matched->Source.find("return 7;"), std::string::npos)
+      << Matched->Source;
+  auto Check = [&](Bytes Code, llvm::StringRef Reason) {
+    auto R = Recover(Code);
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    ASSERT_EQ(R->Functions.size(), 1u);
+    const auto &Why = R->Functions.front().Refusal;
+    EXPECT_NE(Why.find("offset 0x"), std::string::npos) << Why;
+    EXPECT_NE(Why.find(Reason.str()), std::string::npos) << Why;
+  };
+  Check({0x06, I32, Const32, 5, 0x08, 1, 0x07, 0, 0x19, Const32, 1, End},
+        "may alias");
+  Check({Const32, 5, 0x08, 2}, "escapes");
+  Check({0x06, I32, Const32, 5, 0x08, 2, 0x19, 0x09, 0, End},
+        "original exception");
+}
+
+TEST(WasmRecovery, ProtectedCallsKeepResultsCleanupAndOriginalException) {
+  // A live stack value below a typed try, a delegated call skipping an
+  // intervening handler, and a nested cleanup that catches another exception
+  // before rethrowing the first. The shim simulates only the carrier ABI.
+  const Bytes File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32}, {FuncType, 1, I32, 0}})) +
+      section(2, vec({name("env") + name("invoke_test") + Bytes{0, 0}})) +
+      section(3, vec({{0}, {0}, {0}, {0}})) + section(13, vec({{0, 1}})) +
+      section(7,
+              vec({name("typed") + Bytes{0, 1}, name("delegated") + Bytes{0, 2},
+                   name("cleanup") + Bytes{0, 3},
+                   name("forwarded") + Bytes{0, 4}})) +
+      section(10, vec({body({}, {Const32, 3, 0x06, I32, Get, 0, 0x10, 0, 0x07,
+                                 0, Const32, 2, 0x6A, 0x19, Const32, 6, End,
+                                 0x6A, End}),
+                       body({}, {0x06, I32,  0x06, I32,     0x06, I32,  Get,
+                                 0,    0x10, 0,    0x18,    1,    0x19, Const32,
+                                 8,    End,  0x19, Const32, 9,    End,  End}),
+                       body({}, {0x06, I32,     Get,     0,    0x10, 0,    0x19,
+                                 0x06, 0x40,    Const32, 2,    0x10, 0,    0x1A,
+                                 0x19, Const32, 0,       0x10, 0,    0x1A, End,
+                                 0x09, 0,       End,     End}),
+                       body({}, {0x06, I32, 0x06, I32, Get, 0, 0x10, 0, 0x19,
+                                 0x09, 0, End, 0x07, 0, End, End})}));
+  auto Result = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const std::string &C = Result->Source;
+  ASSERT_NE(C.find("__attribute__((noreturn)) void __nd_wasm_resume("),
+            std::string::npos)
+      << C;
+  ASSERT_EQ(C.find("__builtin_trap("), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <setjmp.h>
+static jmp_buf target;
+static int64_t pending, escaped;
+static int calls;
+int32_t invoke_test(int32_t a) {
+  calls = calls * 10 + a;
+  pending = a ? 0x100000000LL + a : 0;
+  return 17;
+}
+int64_t __nd_wasm_take_exception(void) {
+  int64_t e = pending;
+  pending = 0;
+  return e;
+}
+int32_t __nd_wasm_matches(int64_t e, int32_t tag) {
+  return e == 0x100000001LL && tag == 0;
+}
+int32_t __nd_wasm_payload_i32(int64_t e, int32_t index) {
+  return e == 0x100000001LL && !index ? 37 : -100;
+}
+_Noreturn void __nd_wasm_resume(int64_t e) {
+  escaped = e;
+  longjmp(target, 1);
+}
+int main(void) {
+  if (typed(0) != 20 || typed(1) != 42 || typed(2) != 9) return 1;
+  if (delegated(0) != 17 || delegated(1) != 9) return 2;
+  if (forwarded(0) != 17 || forwarded(1) != 37) return 3;
+  if (cleanup(0) != 17) return 4;
+  calls = 0;
+  if (!setjmp(target)) { cleanup(1); return 5; }
+  if (escaped != 0x100000001LL || calls != 120) return 6;
+  if (!setjmp(target)) { forwarded(2); return 7; }
+  if (escaped != 0x100000002LL) return 8;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << P.Error << C;
+  }
+}
+
 TEST(WasmRecovery, MinAndMaxPropagateNaNsAndOrderBothZeros) {
   const std::string Compiler = clang();
   if (Compiler.empty())
@@ -263,6 +379,204 @@ int main(void) {
     ASSERT_TRUE(P.build(Result->Source + Driver, Level))
         << P.Error << Result->Source;
     EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, VectorLanesSurviveBranchesAndLocalUpdates) {
+  const Bytes A{Get, 0, 0xFD, 0x11}, B{Get, 1, 0xFD, 0x11};
+  const Bytes First{0xFD, 0x1B, 0, End}, Last{0xFD, 0x1B, 3, End};
+  const Bytes Input = module(
+      {// Move the result down over a discarded value on the taken edge.
+       {0, NoLocals,
+        Bytes{0x02, 0x7B, Const32, 9} + A + Bytes{Get, 1, 0x0D, 0, 0x1A, 0x1A} +
+            B + Bytes{End} + Last},
+       // local.tee leaves a snapshot independent of the following set.
+       {0,
+        {1, 1, 0x7B},
+        A + Bytes{0x22, 2} + B + Bytes{Set, 2, Get, 2, 0xFD, 0xB1, 1} + First},
+       // Mixed-source byte shuffle followed by extraction.
+       {0, NoLocals,
+        A + B +
+            Bytes{0xFD, 0x0D, 31, 2, 16, 0, 0, 1, 2, 3, 8, 9, 10, 11, 12, 13,
+                  14, 15} +
+            First},
+       {0, NoLocals, A + Bytes{Get, 1, 0xFD, 0xAC, 1} + First},
+       {0, NoLocals, A + B + Bytes{0xFD, 0x37} + First},
+       {5, NoLocals, A + B + Bytes{Get, 2, 0xFD, 0x11, 0xFD, 0x52} + First},
+       {6, NoLocals, {Get,  0,    0xFD, 0x13, Get,  1, 0xFD, 0x20,
+                      3,    0xFD, 0xE0, 1,    Get,  0, 0xFD, 0x13,
+                      0xFD, 0xE6, 1,    0xFD, 0x1F, 3, End}}},
+      {"carry", "snapshot", "mixbytes", "shifted", "samebits", "pickbits",
+       "multiplied"});
+  auto Result = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  if (carry(17, 1) != 17 || carry(17, 0) != 0) return 1;
+  if (snapshot(17, 5) != 12 || snapshot(9, 22) != -13) return 2;
+  if (mixbytes(0x11223344, 0x55667788) != 0x44882255) return 3;
+  if (shifted(-32, 34) != -8 || shifted(13, 32) != 13) return 4;
+  if (samebits(7, 7) != -1 || samebits(-4, 0) != 0) return 5;
+  if (pickbits(0x76, 0x89, 0x0f) != 0x86) return 6;
+  if (multiplied(3.0f, -2.0f) != 6.0f) return 7;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, VectorArgumentsCrossTheRegisterLimitWithTheirType) {
+  // The last word of the second vector and the final scalar live on the
+  // stack. A function with ten plain i32s has the same C shape but must
+  // still fail the indirect call's original WebAssembly type check.
+  const Bytes Types = section(
+      1,
+      vec({Bytes{FuncType} + vec({{0x7B}, {I32}, {0x7B}, {I32}}) + vec({{I32}}),
+           Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
+           Bytes{FuncType, 10} + Bytes(10, I32) + vec({{I32}})}));
+  const Bytes Args = {Get, 0,       0xFD, 0x11, Const32, 7,    0xFD, 0x1C,
+                      3,   Const32, 11,   Get,  0,       0xFD, 0x11, Const32,
+                      13,  0xFD,    0x1C, 3,    Const32, 17};
+  // a0[0] + a0[3] + a1 - a2[3] + a3
+  const Bytes Sum = {Get,  0,    0xFD, 0x1B, 0,   Get,  0,    0xFD,
+                     0x1B, 3,    0x6A, Get,  1,   0x6A, Get,  2,
+                     0xFD, 0x1B, 3,    0x6B, Get, 3,    0x6A, End};
+  const Bytes Input =
+      header() + Types + section(3, vec({{0}, {1}, {1}, {2}})) +
+      section(4, vec({{0x70, 0, 2}})) +
+      section(7,
+              vec({name("sumwords") + Bytes{0, 0}, name("direct") + Bytes{0, 1},
+                   name("via") + Bytes{0, 2}, name("plain") + Bytes{0, 3}})) +
+      section(9, vec({Bytes{0, Const32, 0, End} + vec({{0}, {3}})})) +
+      section(10, vec({body({}, Sum), body({}, Args + Bytes{0x10, 0, End}),
+                       body({}, Args + Bytes{Get, 0, 0x11, 0, 0, End}),
+                       body({}, {Get, 0, End})}));
+  auto Result = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <signal.h>
+#include <stdlib.h>
+static void trap(int sig) { (void)sig; _Exit(99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trap);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trap);
+#endif
+  if (atoi(argv[1])) return via(1);
+  if (sumwords(1,2,3,4,5,6,7,8,9,10) != 11) return 1;
+  if (direct(5) != 27 || via(0) != 22) return 2;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run("0"), 0) << Result->Source;
+    EXPECT_EQ(P.run("1"), 99) << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, ZeroLoadsReadOnlyTheirLowWordsAndTrapBeforeStores) {
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({{I32}, {I32}}) + vec({{I32}})}));
+  auto copy = [](uint8_t Op, uint8_t Offset) {
+    // A hint of one byte and a nonzero immediate on both loads.
+    return body({}, {Get, 0, Get, 1, 0xFD, Op, 0, 1, 0xFD, 0x0B, 0, 0, Get, 0,
+                     0x28, 0, Offset, End});
+  };
+  const Bytes Module =
+      header() + Types + section(3, vec({{0}, {0}, {0}})) +
+      section(5, vec({{0, 2}})) +
+      section(7,
+              vec({name("zero32") + Bytes{0, 0}, name("zero64") + Bytes{0, 1},
+                   name("high") + Bytes{0, 2}})) +
+      section(10,
+              vec({copy(0x5C, 0), copy(0x5D, 4),
+                   body({}, {Get, 1, 0xFD, 0x5D, 0, 1, 0xFD, 0x1B, 3, End})}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  ASSERT_EQ(Result->Functions.size(), 3u);
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <signal.h>
+#include <stdlib.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
+static void trap(int sig) { (void)sig; _Exit(99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trap);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trap);
+#endif
+  switch (atoi(argv[1])) {
+  case 1: return zero32(0, 0x20000 - 4);
+  case 2: return zero64(0, 0x20000 - 8);
+  case 3: return high(0, -1);
+  }
+#if defined(__linux__) || defined(_WIN32)
+  unsigned char *m = 0;
+  for (uintptr_t p = 0x10000; p < 0x1000000; p += 0x10000) {
+#ifdef _WIN32
+    m = VirtualAlloc((void *)p, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    m = mmap((void *)p, 0x10000, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+    if (m == (unsigned char *)p) break;
+    m = 0;
+  }
+  if (!m) return 1;
+  int base = (int)(uintptr_t)m;
+  memory0_pages = (base >> 16) + 1;
+  for (int i = 0; i < 8; ++i) m[0xfff8 + i] = (unsigned char)(i + 1);
+  for (int i = 0; i < 32; ++i) m[i] = 0xff;
+  if (zero32(base, base + 0xfffb) != 0x08070605) return 2;
+  if (zero64(base + 16, base + 0xfff7) != 0x08070605) return 3;
+  if (high(0, base + 0xfff7)) return 4;
+  for (int i = 0; i < 16; ++i) {
+    if (m[i] != (i < 4 ? i + 5 : 0)) return 5;
+    if (m[16 + i] != (i < 8 ? i + 1 : 0)) return 6;
+  }
+  // The first destination word overlaps the second input word.
+  if (zero64(base + 20, base + 15) != 0x08070605) return 7;
+  for (int i = 0; i < 16; ++i)
+    if (m[20 + i] != (i < 8 ? i + 1 : 0)) return 8;
+#endif
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run("0"), 0) << P.Error << Result->Source;
+    for (auto Bad : {"1", "2", "3"})
+      EXPECT_EQ(P.run(Bad), 99) << Bad << Result->Source;
   }
 }
 
@@ -430,7 +744,7 @@ int main(int argc, char **argv) {
 /// A module whose `dispatch(i, x)` calls slot i of its table with x: slots
 /// 1 and 2 hold `inc` and `dbl` of the call's type, slot 3 `pair` of
 /// another, slots 0 and 4 nothing.
-Bytes indirect() {
+Bytes indirect(bool Protected = false) {
   const Bytes Types =
       section(1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
                       Bytes{FuncType} + vec({{I32}, {I32}}) + vec({{I32}})}));
@@ -443,10 +757,14 @@ Bytes indirect() {
                          name("pair") + Bytes{0x00, 0x02},
                          name("dispatch") + Bytes{0x00, 0x03}})) +
          Elements +
-         section(10, vec({body({}, {Get, 0, Const32, 1, 0x6A, End}),
-                          body({}, {Get, 0, Const32, 2, 0x6C, End}),
-                          body({}, {Get, 0, Get, 1, 0x6A, End}),
-                          body({}, {Get, 1, Get, 0, 0x11, 0x00, 0x00, End})}));
+         section(10,
+                 vec({body({}, {Get, 0, Const32, 1, 0x6A, End}),
+                      body({}, {Get, 0, Const32, 2, 0x6C, End}),
+                      body({}, {Get, 0, Get, 1, 0x6A, End}),
+                      body({}, Protected
+                                   ? Bytes{0x06, I32, Get, 1, Get, 0, 0x11, 0,
+                                           0, 0x19, Const32, 42, End, End}
+                                   : Bytes{Get, 1, Get, 0, 0x11, 0, 0, End})}));
 }
 
 TEST(WasmRecovery, AnIndirectCallChecksItsSlotAndCallsWithItsType) {
@@ -497,6 +815,44 @@ int main(int argc, char **argv) {
   }
 }
 
+TEST(WasmRecovery, ProtectedIndirectCallChecksBeforeExceptionDispatch) {
+  auto Result = neverd::recoverWasmSource(indirect(true));
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const auto &C = Result->Source;
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const auto Call = C.find("(int32_t (*)(int32_t))");
+  EXPECT_NE(Call, std::string::npos) << C;
+  EXPECT_NE(C.find("__nd_wasm_take_exception()", Call), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <signal.h>
+#include <stdlib.h>
+static int raised, checks;
+int64_t __nd_wasm_take_exception(void) { ++checks; return raised; }
+static void trapped(int sig) { (void)sig; _Exit(checks ? 98 : 99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trapped);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trapped);
+#endif
+  if (argc > 1 && *argv[1]) return dispatch(atoi(argv[1]), 5);
+  if (dispatch(1, 5) != 6) return 1;
+  raised = 1;
+  return dispatch(2, 5) != 42 || checks != 2;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << C;
+    for (auto Index : {"0", "3", "5"})
+      EXPECT_EQ(P.run(Index), 99) << C;
+  }
+}
+
 TEST(WasmRecovery, AnImportedTableIsAnotherModulesStorage) {
   // The same call through table `env.t`, which the host fills.
   const Bytes Types =
@@ -519,6 +875,53 @@ TEST(WasmRecovery, AnImportedTableIsAnotherModulesStorage) {
   EXPECT_NE(C.find("__asm__(\"t_size\")"), std::string::npos) << C;
   EXPECT_NE(C.find("__asm__(\"t_types\")"), std::string::npos) << C;
   EXPECT_NE(C.find("__asm__(\"t\")"), std::string::npos) << C;
+}
+
+TEST(WasmRecovery, ASelectedCallerUsesTheModulesOwnLibraryNames) {
+  const Bytes Input =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 0}, {FuncType, 0, 1, I32}})) +
+      section(3, vec({{0}, {1}, {0}, {1}})) +
+      section(7, vec({name("free") + Bytes{0, 0},
+                      name("pthread_self") + Bytes{0, 1},
+                      name("wasm_free") + Bytes{0, 2},
+                      name("caller") + Bytes{0, 3}})) +
+      section(10, vec({body({}, {End}), body({}, {Const32, 4, End}),
+                       body({}, {End}),
+                       body({}, {Const32, 7, 0x10, 0, 0x10, 1, End})}));
+  neverd::WasmRecoveryOptions Options;
+  Options.Named = {"caller"};
+  auto R = neverd::recoverWasmSource(Input, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  ASSERT_EQ(R->Functions.size(), 4u);
+  EXPECT_FALSE(R->Functions[0].Selected);
+  EXPECT_EQ(R->Functions[0].Name, "free");
+  EXPECT_EQ(R->Functions[2].Name, "wasm_free");
+  EXPECT_TRUE(R->Functions[3].Refusal.empty());
+  const auto &C = R->Source;
+  EXPECT_EQ(C.find("<stdlib.h>"), std::string::npos) << C;
+  EXPECT_EQ(C.find("<pthread.h>"), std::string::npos) << C;
+  EXPECT_NE(C.find("wasm_free_2("), std::string::npos) << C;
+  EXPECT_NE(C.find("wasm_pthread_self("), std::string::npos) << C;
+  Options.Named = {"free"};
+  auto Named = neverd::recoverWasmSource(Input, Options);
+  ASSERT_TRUE(bool(Named)) << llvm::toString(Named.takeError());
+  EXPECT_TRUE(Named->Functions[0].Selected);
+  EXPECT_FALSE(Named->Functions[2].Selected);
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+static int seen;
+void wasm_free_2(int32_t x) { seen=x; }
+int32_t wasm_pthread_self(void) { return 4; }
+int main(void) { return caller()!=4 || seen!=7; }
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << P.Error << C;
+  }
 }
 
 TEST(WasmRecovery, AnImportIsTheHostsFunctionOfItsType) {
@@ -608,6 +1011,91 @@ TEST(WasmRecovery, AnImportedMemoryHoldsOnlyTheSegmentsBytes) {
   EXPECT_EQ(C.find("byte_150"), std::string::npos) << C;
 }
 
+TEST(WasmRecovery, AtomicAccessesObserveOldBitsAndTrapBeforeWriting) {
+  const Bytes Types = section(1, vec({{FuncType, 2, I32, I32, 1, I32},
+                                      {FuncType, 3, I32, I32, I32, 1, I32},
+                                      {FuncType, 2, I32, I64, 1, I64}}));
+  const Bytes Pair{Get, 0, Get, 1};
+  const Bytes Input =
+      header() + Types + section(3, vec({{0}, {1}, {0}, {0}, {2}})) +
+      section(5, vec({{3, 2, 2}})) +
+      section(
+          7, vec({name("addbyte") + Bytes{0, 0}, name("casbyte") + Bytes{0, 1},
+                  name("halfword") + Bytes{0, 2}, name("subword") + Bytes{0, 3},
+                  name("swapword") + Bytes{0, 4}})) +
+      section(10, vec({body({}, Pair + Bytes{0xFE, 0x20, 0, 1, End}),
+                       body({}, Pair + Bytes{Get, 2, 0xFE, 0x4A, 0, 1, End}),
+                       body({}, Pair + Bytes{0xFE, 0x1A, 1, 2, Get, 0, 0xFE,
+                                             0x13, 1, 2, End}),
+                       body({}, Pair + Bytes{0xFE, 0x25, 2, 4, End}),
+                       body({}, Pair + Bytes{0xFE, 0x47, 2, 8, End})}));
+  auto Result = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  ASSERT_EQ(Result->Functions.size(), 5u);
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const auto &C = Result->Source;
+  for (auto Op : {"__atomic_load_n", "__atomic_store_n", "__atomic_fetch_add",
+                  "__atomic_exchange_n", "__atomic_compare_exchange_n"})
+    EXPECT_NE(C.find(Op), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <signal.h>
+#include <stdlib.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
+static void trapped(int sig) { (void)sig; _Exit(99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trapped);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trapped);
+#endif
+  switch (atoi(argv[1])) {
+  case 1: return subword(0x10001, 1);
+  case 2: return halfword(0x1fffe, 0);
+  case 3: return addbyte(-1, 1);
+  }
+#if defined(__linux__) || defined(_WIN32)
+  unsigned char *m = 0;
+  for (uintptr_t p = 0x10000; p < 0x1000000; p += 0x10000) {
+#ifdef _WIN32
+    m = VirtualAlloc((void *)p, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    m = mmap((void *)p, 0x10000, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+    if (m == (unsigned char *)p) break;
+    m = 0;
+  }
+  if (!m) return 1;
+  int base = (int)(uintptr_t)m;
+  memory0_pages = (base >> 16) + 1;
+  m[1]=254;
+  if (addbyte(base, 0x105)!=254 || m[1]!=3) return 2;
+  if (casbyte(base, 2, 0x1aa)!=3 || m[1]!=3) return 3;
+  if (casbyte(base, 0x103, 0x1aa)!=3 || m[1]!=170) return 4;
+  if (halfword(base, 0x1feed)!=0xfeed || m[2]!=0xed || m[3]!=0xfe) return 5;
+  if (subword(base, 1)!=0 || subword(base, -3)!=-1 || m[4]!=2) return 6;
+  if (swapword(base, -1)!=0 || swapword(base, 0x1000000a5LL)!=0xffffffffLL ||
+      m[8]!=0xa5 || m[9]!=0 || m[12]!=0) return 7;
+#endif
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run("0"), 0) << P.Error << C;
+    for (auto Arg : {"1", "2", "3"})
+      EXPECT_EQ(P.run(Arg), 99) << Arg << C;
+  }
+}
+
 TEST(WasmRecovery, MemoryGrowsWithinItsMaximum) {
   // A memory of one page, at most four; `size` and `grow` of it.
   const Bytes Types =
@@ -650,7 +1138,7 @@ TEST(WasmRecovery, BulkMemoryIsTheCLibrarysMoveAndSet) {
       section(1, vec({Bytes{FuncType} + vec({{I32}, {I32}, {I32}}) + vec({})}));
   const Bytes Module =
       header() + Types + section(3, vec({{0x00}, {0x00}})) +
-      section(5, vec({{0x00, 0x01}})) +
+      section(5, vec({{0x00, 0x02}})) +
       section(7, vec({name("copy") + Bytes{0x00, 0x00},
                       name("fill") + Bytes{0x00, 0x01}})) +
       section(
@@ -668,9 +1156,35 @@ TEST(WasmRecovery, BulkMemoryIsTheCLibrarysMoveAndSet) {
   const std::string Compiler = clang();
   if (Compiler.empty())
     GTEST_SKIP() << "clang is required";
-  Program P(Compiler);
+  const std::string Checks = R"(
+#include <signal.h>
+#include <stdlib.h>
+static void trap(int sig) { (void)sig; _Exit(99); }
+int main(int argc, char **argv) {
+  signal(SIGILL, trap);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trap);
+#endif
+  switch (atoi(argv[1])) {
+  case 1: fill(-1, 1, 2); break;
+  case 2: copy(0, 0x1ffff, 2); break;
+  case 3: copy(0x20001, 0, 0); break;
+  case 4: copy(0, 0x20001, 0); break;
+  case 5: fill(1, 1, -1); break;
+  default: fill(0x20000, 0, 0); copy(0, 0x20000, 0); break;
+  }
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + Checks, Level)) << P.Error << C;
+    EXPECT_EQ(P.run("0"), 0) << C;
+    for (auto Bad : {"1", "2", "3", "4", "5"})
+      EXPECT_EQ(P.run(Bad), 99) << Bad << C;
+  }
 #ifdef __linux__
-  // Linear memory where the C reads it: a page at 0x10000.
+  // Linear memory where the C reads it: the second page at 0x10000.
   const std::string Driver = R"(
 #include <sys/mman.h>
 int main(void) {
@@ -693,11 +1207,13 @@ int main(void) {
 }
 )";
   for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
     SCOPED_TRACE(Level.str());
     ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
     EXPECT_EQ(P.run(""), 0) << P.Error << C;
   }
 #else
+  Program P(Compiler);
   EXPECT_TRUE(P.build(C, "-O0", /*Link=*/false)) << P.Error << C;
 #endif
 }

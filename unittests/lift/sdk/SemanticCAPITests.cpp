@@ -296,6 +296,40 @@ TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
   EXPECT_FALSE(Invalid.get("profile"));
   EXPECT_FALSE(Invalid.get("evidence"));
 
+  // The implicit outer block does not shift the reported catch PCs.
+  Module = header() +
+           section(1, vec({{FuncType, 0, 1, I32}, {FuncType, 1, I32, 0}})) +
+           section(3, vec({{0}})) + section(13, vec({{0, 1}})) +
+           section(10, vec({body({}, {0x06, I32, 0x41, 5, 0x08, 0, 0x07, 0, End,
+                                      End})}));
+  const auto Caught = Read();
+  ASSERT_EQ(Caught.getString("status"), "reconstructed_source");
+  const auto *CaughtFunctions = Caught.getArray("functions");
+  ASSERT_TRUE(CaughtFunctions && CaughtFunctions->size() == 1);
+  const auto *Protected =
+      CaughtFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(Protected && Protected->size() == 6);
+  EXPECT_EQ(Protected->front().getAsObject()->getString("argument"),
+            "(result i32)");
+  EXPECT_EQ((*Protected)[2].getAsObject()->getString("opcode"), "throw");
+  EXPECT_EQ((*Protected)[3].getAsObject()->getInteger("operand"), 0);
+  EXPECT_EQ((*Protected)[3].getAsObject()->getInteger("pc"), 6);
+
+  // A try opens a label, a delegate closes only its own try, and a catch
+  // changes the arm without pushing a label.
+  Module =
+      header() + section(1, vec({{FuncType, 0, 0}})) + section(3, vec({{0}})) +
+      section(10,
+              vec({body({}, {0x02, 0x40, 0x06, 0x40, 0x06, 0x40, 0x18, 0, 0x41,
+                             0, 0x0e, 1, 0, 1, 0x19, End, End, End})}));
+  const auto Delegated = Read();
+  const auto *DefsWithTry = Delegated.getArray("functions");
+  ASSERT_TRUE(DefsWithTry && DefsWithTry->size() == 1);
+  const auto *OpsWithTry =
+      DefsWithTry->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(OpsWithTry && OpsWithTry->size() == 10);
+  EXPECT_EQ((*OpsWithTry)[5].getAsObject()->getString("argument"), "0 1");
+
   // A table contains label depths, not byte offsets or block indices.
   Module =
       header() + section(1, vec({Bytes{FuncType, 1, I32, 1, I32}})) +
@@ -309,6 +343,23 @@ TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
   const auto *Ops = Defs->front().getAsObject()->getArray("instructions");
   ASSERT_TRUE(Ops && Ops->size() == 8);
   EXPECT_EQ((*Ops)[3].getAsObject()->getString("argument"), "0 1 1");
+
+  // Keep both halves of the constant and the validated lane in the document.
+  Module = header() + section(1, vec({{FuncType, 0, 1, I32}})) +
+           section(3, vec({Bytes{0}})) +
+           section(10, vec({body({}, {0xfd, 0x0c, 0,    1,    2,  3,  4,  5,
+                                      6,    7,    8,    9,    10, 11, 12, 13,
+                                      14,   15,   0xfd, 0x1b, 3,  End})}));
+  const auto Vector = Read();
+  const auto *VectorFunctions = Vector.getArray("functions");
+  ASSERT_TRUE(VectorFunctions && VectorFunctions->size() == 1);
+  const auto *VectorOps =
+      VectorFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(VectorOps && VectorOps->size() == 3);
+  EXPECT_EQ(VectorOps->front().getAsObject()->getString("argument"),
+            "0x0f0e0d0c0b0a09080706050403020100");
+  EXPECT_EQ((*VectorOps)[1].getAsObject()->getInteger("operand"), 3);
+  EXPECT_EQ((*VectorOps)[1].getAsObject()->getInteger("pc"), 18);
 
   // These two exports would have the same C identifier. Only the document
   // carries their original names; the third, unnamed function keeps its label.
@@ -341,6 +392,22 @@ TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
   EXPECT_EQ(Names->front().getAsObject()->getString("name"), "a_b");
   EXPECT_EQ((*Names)[1].getAsObject()->getString("name"), "a_b_func1");
   EXPECT_EQ((*Names)[1].getAsObject()->getBoolean("selected"), false);
+
+  // A narrow atomic has its own immediate and access width.
+  Module = header() + section(1, vec({{FuncType, 1, I32, 1, I32}})) +
+           section(3, vec({Bytes{0}})) + section(5, vec({{3, 1, 1}})) +
+           section(10, vec({body({}, {0x20, 0, 0xFE, 0x13, 1, 12, End})}));
+  const auto Atomic = Read();
+  const auto *AtomicFunctions = Atomic.getArray("functions");
+  ASSERT_TRUE(AtomicFunctions && AtomicFunctions->size() == 1);
+  const auto *AtomicOps =
+      AtomicFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(AtomicOps && AtomicOps->size() == 3);
+  const auto &Access = *(*AtomicOps)[1].getAsObject();
+  EXPECT_EQ(Access.getString("opcode"), "i32.atomic.load16_u");
+  EXPECT_EQ(Access.getString("argument"), "offset=12 align=2");
+  EXPECT_EQ(Access.getString("memory_order"), "seq_cst");
+  EXPECT_EQ(Access.getInteger("access_bytes"), 2);
 
   // A complete, tiny on-disk module can still exceed the unpaged listing.
   // The reader must not hand an oversized body to lowering or publish a

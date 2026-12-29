@@ -11,6 +11,7 @@
 /// and defines nothing there: the storage is the other module's.
 //===----------------------------------------------------------------------===//
 
+#include "../LinkedObjects.h"
 #include "HighCWriter.h"
 
 #include "neverd/libc/LibCNames.h"
@@ -36,23 +37,11 @@ std::optional<std::pair<va_t, uint64_t>>
 HighCWriter::linkedObjectAt(va_t Addr) const {
   if (!Opts.Image || Opts.WholeProgram)
     return std::nullopt;
-  if (!LinkedObjects) {
-    LinkedObjects = collectLinkedDataObjects(*Opts.Image);
-    // An object a C library header declares is the header's, as `stdout`
-    // the loader copied.
-    std::erase_if(*LinkedObjects, [&](const auto &Entry) {
-      return libc::headerOfDataObject(cNameOfSymbol(
-                 Entry.second.Name, Opts.Image->Format, Opts.Image->Arch)) !=
-             nullptr;
-    });
-  }
-  auto It = LinkedObjects->upper_bound(Addr);
-  if (It == LinkedObjects->begin())
+  const auto *Object = linkedObjectHolding(
+      *Opts.Image, linkedObjects(*Opts.Image, Opts, OwnLinkedObjects), Addr);
+  if (!Object)
     return std::nullopt;
-  --It;
-  if (Addr - It->first >= It->second.Bytes)
-    return std::nullopt;
-  return std::pair(It->first, Addr - It->first);
+  return std::pair(Object->first, Addr - Object->first);
 }
 
 void HighCWriter::noteObjectExternAddress(va_t Addr) {
@@ -94,7 +83,8 @@ void HighCWriter::addObjectExternBackings() {
     Add(Slot, Extern.Name, Extern.Bytes);
   }
   for (va_t Base : ReachedLinkedObjects) {
-    const LinkedDataObject &Object = LinkedObjects->at(Base);
+    const LinkedDataObject &Object =
+        linkedObjects(*Opts.Image, Opts, OwnLinkedObjects).at(Base);
     Add(Base, Object.Name, Object.Bytes);
   }
 }
@@ -119,7 +109,7 @@ void HighCWriter::writeObjectExternDeclarations() {
   for (va_t Slot : ReachedObjectExterns)
     Declare(Opts.Image->ObjectExternDataSymbols.at(Slot).Name);
   for (va_t Base : ReachedLinkedObjects)
-    Declare(LinkedObjects->at(Base).Name);
+    Declare(linkedObjects(*Opts.Image, Opts, OwnLinkedObjects).at(Base).Name);
 }
 
 } // namespace neverd

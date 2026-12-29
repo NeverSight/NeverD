@@ -36,6 +36,7 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/box.hpp>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -57,6 +58,10 @@ QString statusLabel(const QString &status);
 QString reportText(const QVariantMap &report, const QVariantMap &profile = {});
 QString effortName(const QString &level);
 QString accessLabel(const QString &mode);
+int imageCount(const QVariantList &context);
+QString imageSummary(int count);
+QString inputSummary(const QVariantMap &row);
+struct ImagePreview;
 
 // Reuse the desktop catalog already loaded by installTranslations(). The
 // catalog check resolves these keys against all desktop translations.
@@ -73,6 +78,7 @@ enum class Page {
   Commands,
   Options,
   File,
+  Image,
   Confirm,
   Search,
   ProviderModels,
@@ -159,6 +165,8 @@ private:
       EvidenceId, EvidenceHistoryId;
   QTimer SaveDraft, FinishClose;
   qint64 Ticket = 0;
+  QString StoppingRun;
+  Action ResumeAfterStop;
   bool Pasting = false, BracketedPasteConfirmed = false, PasteAfterCR = false;
   QPointer<SideChatClient> ObservedSide;
 
@@ -331,7 +339,7 @@ private:
   QVariantMap ProviderConfig;
   QString ProviderMcp, AdvisorAnswer;
   bool CheckingConnection = false, CheckingContext = false,
-       SelectingAdvisor = false;
+       CheckingSubscription = false, SelectingAdvisor = false;
   bool ClearKey = false;
   int ContextId = 0;
   QString AdvisorRequest;
@@ -365,6 +373,7 @@ private:
   void showDirectory();
   void directoryActions();
   void finishPath(const QString &path = {});
+  QStringList localPaths(const QString &text);
   void reader(QString title, QString body);
   void reconnect();
   bool listPage() const {
@@ -397,7 +406,7 @@ private:
   void actions();
   Element sectionTabs(int width);
   void languages();
-  void provider();
+  void provider(QVariantMap settings = {});
   void editProvider(Event event);
   void browseModels();
   void stopModelList();
@@ -435,6 +444,8 @@ private:
   QVariantList attachments() const;
   QVariantList pending() const;
   bool paused() const;
+  bool stopping() const;
+  void chooseResume(QString label);
   int stashed() const;
   void stop();
   void watchSide();
@@ -514,7 +525,18 @@ private:
   void costReport(QVariantMap tariff = {});
   void usageAlert();
   void contextMenu();
+  void attachmentPicker(const QVariantMap &selected = {});
   void reference(QVariantMap row, bool draft, Action back);
+  void addImages(const QString &initial, Action back, bool preview = false);
+  void viewImage(const QVariantMap &row, bool draft, Action back,
+                 bool queued = false);
+  void selectImage(int index);
+  Element imageView(int width, int height);
+  QString imageHint(int width) const;
+  bool dragImage(const ftxui::Mouse &mouse);
+  void handleImage(const Event &event);
+  std::shared_ptr<ImagePreview> Picture;
+  Action PasteImage;
   void attachObject();
   void attachText();
   void previewReport(QVariantMap snapshot);

@@ -147,34 +147,19 @@ c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
   });
   if (!Flow.Complete)
     return FaultCare::InMemory;
-  std::vector<Names> Needs(Flow.Nodes.size());
-  std::vector<std::vector<size_t>> Before(Flow.Nodes.size());
+  std::vector<Names> Reads(Flow.Nodes.size());
   std::vector<std::optional<unsigned>> Defines(Flow.Nodes.size());
-  std::vector<size_t> Work;
   for (size_t N = 0; N < Flow.Nodes.size(); ++N) {
-    for (const size_t Next : Flow.Nodes[N].Successors)
-      Before[Next].push_back(N);
     const HighStmt *S = Flow.Nodes[N].Statement;
     if (!S || stmtHiddenFromC(*S))
       continue;
-    forEachRhsExpr(*S, [&](const ExprPtr &E) { Read(*E, Needs[N]); });
+    forEachRhsExpr(*S, [&](const ExprPtr &E) { Read(*E, Reads[N]); });
     if (S->Dst && S->Dst->Kind != ExprKind::Var &&
         S->Dst->Kind != ExprKind::Phi)
-      Read(*S->Dst, Needs[N]);
+      Read(*S->Dst, Reads[N]);
     Defines[N] = Written(*S);
-    Work.push_back(N);
   }
-  while (!Work.empty()) {
-    const size_t N = Work.back();
-    Work.pop_back();
-    for (const size_t P : Before[N]) {
-      Names Kept = Needs[N];
-      if (Defines[P])
-        Kept.reset(*Defines[P]);
-      if ((Needs[P] |= Kept))
-        Work.push_back(P);
-    }
-  }
+  const std::vector<Names> Needs = Flow.liveBefore(std::move(Reads), Defines);
 
   // Clang keeps in memory what a function apart shares with this one, and
   // what the `__try` itself touches.
@@ -197,27 +182,13 @@ c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
         Touch(S.EHClauseBodies[I], Shared);
     }
   });
-  // Where the code of clause \p I of \p Try begins.
-  const auto EntryOf = [&](const HighStmt &Try, size_t I) {
-    const std::vector<HighStmt> &Handler = Try.EHClauseBodies[I];
-    if (!Handler.empty()) {
-      const size_t Entry = Flow.NodeOf.at(&Handler.front());
-      // The label of a do-while enters its body.
-      return Handler.front().Kind == StmtKind::DoWhile
-                 ? Flow.Nodes[Entry].Successors.front()
-                 : Entry;
-    }
-    const auto Label = Flow.LabelAt.find(Try.EHClauses[I].HandlerVA);
-    return Label != Flow.LabelAt.end() ? Label->second
-                                       : Flow.ListNext.at(&Handler);
-  };
   if (llvm::any_of(Tries, [&](const HighStmt *Try) {
         Names InMemory = Shared;
         Touch(Try->Body, InMemory);
         for (size_t I = 0; I < Try->EHClauses.size(); ++I) {
           if (Try->EHClauses[I].Kind != HighEHClauseKind::SEHExcept)
             continue;
-          Names Lost = Needs[EntryOf(*Try, I)];
+          Names Lost = Needs[Flow.handlerEntry(*Try, I)];
           Lost.intersectWithComplement(InMemory);
           if (!Lost.empty())
             return true;
@@ -309,21 +280,21 @@ c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
     if (S->Kind == StmtKind::SEHTry &&
         S->EHClauses.size() == S->EHClauseBodies.size())
       for (size_t I = 0; I < S->EHClauses.size(); ++I) {
-        const size_t Entry = EntryOf(*S, I) + 1;
+        const size_t Entry = Flow.handlerEntry(*S, I) + 1;
         walkStmts(S->Body, [&](const HighStmt &Guarded) {
           Constants.go(Flow.NodeOf.at(&Guarded) + 1, Entry);
         });
       }
   }
-  return llvm::any_of(Tries,
-                      [&](const HighStmt *Try) {
-                        for (size_t I = 0; I < Try->EHClauses.size(); ++I)
-                          if (Try->EHClauses[I].Kind ==
-                                  HighEHClauseKind::SEHExcept &&
-                              Constants.spanFault(EntryOf(*Try, I) + 1))
-                            return true;
-                        return false;
-                      })
+  return llvm::any_of(
+             Tries,
+             [&](const HighStmt *Try) {
+               for (size_t I = 0; I < Try->EHClauses.size(); ++I)
+                 if (Try->EHClauses[I].Kind == HighEHClauseKind::SEHExcept &&
+                     Constants.spanFault(Flow.handlerEntry(*Try, I) + 1))
+                   return true;
+               return false;
+             })
              ? FaultCare::InMemory
              : FaultCare::NoInline;
 }

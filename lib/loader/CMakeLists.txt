@@ -51,6 +51,8 @@ add_neverd_component_library(NeverDLoader
   AArch64LinuxKernel.cpp
   LinuxKernelTypes.cpp
   X86LinuxPatchSites.cpp
+  AArch64/PrologueStack.cpp
+  FrameRegisters.cpp
   ItaniumVTable.cpp
   Cxx/CxxClasses.cpp
   Cxx/ItaniumRTTI.cpp
