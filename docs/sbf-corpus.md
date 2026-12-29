@@ -91,6 +91,61 @@ Each edge describes its invocation. Keep the producer's input, runtime profile
 and transaction outcome alongside the trace. The default and conditional static
 coverage reports have their own denominators. [LiteSVM trace format](https://github.com/LiteSVM/litesvm/blob/v0.14.0/crates/litesvm/src/register_tracing.rs)
 
+### Compare recorded entries with conditional targets
+
+Keep the [qualification output](sbf-callx-qualification.md#run-it) with
+`--retain-sources`. To compare it with one or more trusted `callx-trace`
+outputs, put each complete JSON object on its own line. For example:
+
+```sh
+python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)))' \
+  < observed-callx.json > entries.jsonl
+python3 scripts/summarize_sbf_callx.py \
+  --qualification /path/to/new-results/report.json \
+  --traces entries.jsonl --output comparison.json
+```
+
+Use the same `--manifest` as the batch. All images must have a passing
+qualification request and stage, a recorded duration within the deadline,
+and matching retained output. The comparison checks the manifest, image
+profiles, file digests and site partitions. It
+joins a receipt by **program ID and exact executable SHA-256**. A receipt for
+a different padded file cannot stand in for the pinned asset. Supply each
+register stream once per image. The trace ledger is read line by line
+(8 MiB per line, 512 MiB total). Choose a new output file.
+
+By default the report covers the entire archive. To restrict the counts
+to inputs that fit the current corpus budget, add `--within-input-budget`.
+Both modes report `over_input_budget_traces` and hash the **same** ledger.
+The reader charges the ELF, program ID, hexadecimal digest and 104 bytes
+per step (12 register words plus the instruction) against 64 MiB. An
+oversized receipt still undergoes validation but contributes no calls,
+terminal observations or outcomes in the restricted view. No prefix is
+substituted. This checks the corpus limit, not a custom limit used by a
+producer. Fitting this byte limit does not establish elapsed time or RSS.
+
+A bare receipt has unknown execution outcome. If the producer recorded an
+independent result for that invocation, a line may instead contain
+`{"trace": <receipt>, "outcome": "success"}` (or `"error"` or `"unknown"`).
+Passing the trace checker or a test suite is not an invocation outcome.
+The comparison does not replay or authenticate the producer, reconstruct
+runtime state, or change a static decision. The profile check binds the
+qualification to its manifest, not the invocation to a historical runtime.
+
+- `calls` and `sites_with_edge` count observed successors across **all** sites.
+  For conditional targets, `selected_sites` partitions sites into `matched`,
+  `other_only`, `terminal_only`, `not_observed` and `no_trace` (no included
+  receipt for that image). Only an immediate successor at the same CALLX counts.
+  A terminal CALLX has no observed successor. Absence is not unreachability.
+- `matched_calls` counts occurrences, not distinct sites. Per-site
+  `call_outcomes` and `match_outcomes` distinguish a successful invocation
+  that reached a site from one that took the selected edge. A site with no
+  selected target or no trace has no match count (`null`).
+- `selected_sites_on_success` and `sites_matched_on_success` count sites with
+  explicit success evidence. They are `null` if no selected call has a known
+  outcome. These counts are lower bounds when outcomes are missing.
+  `sites_with_unknown_matches` can overlap the successful matches.
+
 ### Check a path-conditional target
 
 Supply consecutive instruction slots from a single guest frame. The last slot
