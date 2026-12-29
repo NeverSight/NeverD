@@ -592,6 +592,42 @@ class ReviewedFpremHistoryTests(unittest.TestCase):
         self.assertIn("provenance-phrase", findings[0])
 
 
+class CollabPrivatePathFixtureTests(unittest.TestCase):
+    PATH = "tools/neverd-collab/tests/Agents.py"
+    ADDED = "2ebad180f34951dc12b70e4f0fc3992d6a7943ec"
+    LINES = (
+        '                answer("result", "Read /Users/example/private.txt"),',
+        '            self.assertFalse(action(c, "agentStart", objective="/home/test/secret.txt"))',
+    )
+
+    def test_reviewed_model_reply_and_rejected_objective(self) -> None:
+        source = (provenance.REPO_ROOT / self.PATH).read_text(encoding="utf-8")
+        for line in self.LINES:
+            self.assertIn(line, source.splitlines())
+            for commit in (None, self.ADDED):
+                with self.subTest(line=line, commit=commit):
+                    self.assertEqual(provenance._scan_text(
+                        self.PATH, line, provenance.RULES, history_commit=commit), [])
+
+    def test_other_paths_lines_commits_and_external_policy_still_report(self) -> None:
+        external = ProvenanceScanTests.term_rule("private-path", "txt")
+        for line in self.LINES:
+            for commit in (None, self.ADDED):
+                for path, text in (
+                    ("tools/neverd-collab/tests/Collab.py", line),
+                    (self.PATH, line.replace(".txt", ".log")),
+                    (self.PATH, line + "\n# /home/example/other.txt"),
+                ):
+                    with self.subTest(path=path, text=text, commit=commit):
+                        self.assertEqual(len(provenance._scan_text(
+                            path, text, provenance.RULES, history_commit=commit)), 1)
+                self.assertEqual(len(provenance._scan_text(
+                    self.PATH, line, (external,), history_commit=commit)), 1)
+            for commit in (self.ADDED[:12], "0" * 40):
+                self.assertEqual(len(provenance._scan_text(
+                    self.PATH, line, provenance.RULES, history_commit=commit)), 1)
+
+
 class CollabAttributionTests(unittest.TestCase):
     ADDED = "093cddbea4126e98ff81b89c394bfd17817385ac"
     CREDITS = (
