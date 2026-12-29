@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/ir/low/X86/RegistrationDisplayFrame.h"
+#include "../../../lib/pipeline/PipelineLLVMDetail.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -331,6 +332,51 @@ LowFunc displayFrameForRanges() {
   Entry.Ops.push_back(Install);
   Func.Blocks.push_back(std::move(Entry));
   return Func;
+}
+
+TEST(X86SEHDisplay, ADeferredFrameDoesNotBindTheWholeUnitToTheOriginalImage) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  std::vector<MedFunc> Unit(2);
+  auto &Guarded = Unit.front();
+  Guarded.AnalysisOnly = Guarded.CompleteLiftCoverage = true;
+  Guarded.ExceptionMetadata.emplace()
+      .Registration.emplace()
+      .Scopes.emplace_back();
+  Guarded.RegistrationStates.emplace().Display.emplace();
+  const auto NeedsImage = [&] {
+    return pipeline_detail::needsOriginalImageStorage(Image, Unit);
+  };
+  EXPECT_FALSE(NeedsImage());
+  Guarded.ExceptionMetadata->Cxx.emplace();
+  EXPECT_TRUE(NeedsImage());
+  Guarded.ExceptionMetadata->Cxx.reset();
+  Guarded.CompleteLiftCoverage = false;
+  EXPECT_TRUE(NeedsImage());
+  Guarded.CompleteLiftCoverage = true;
+  Guarded.UnsafeIndirectBranchAddresses.insert(kText);
+  EXPECT_TRUE(NeedsImage());
+  Guarded.UnsafeIndirectBranchAddresses.clear();
+  Guarded.HasUnresolvedSEHFrame = true;
+  EXPECT_TRUE(NeedsImage());
+  Guarded.HasUnresolvedSEHFrame = false;
+  EXPECT_FALSE(NeedsImage());
+
+  // An unrelated analysis body or an unbounded physical dispatch still
+  // needs the same original storage in every shard.
+  auto &Other = Unit.back();
+  Other.AnalysisOnly = Other.CompleteLiftCoverage = true;
+  EXPECT_TRUE(NeedsImage());
+  auto &Table = Other.JumpTables.emplace_back();
+  Table.AnalysisOnly = Table.HasBaseAddr = Table.HasDispatchSlotMap = true;
+  Table.Targets = {kText, kText + 8};
+  EXPECT_TRUE(NeedsImage());
+  Other.AnalysisOnly = false;
+  EXPECT_FALSE(NeedsImage());
+  Guarded.RegistrationStates->Display.reset();
+  EXPECT_TRUE(NeedsImage());
 }
 
 TEST(X86SEHDisplay, FinallyCallMembershipPreservesRangeUnions) {

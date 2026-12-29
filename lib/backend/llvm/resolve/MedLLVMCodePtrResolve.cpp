@@ -27,7 +27,9 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/MedAnalysisDispatch.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
@@ -1609,13 +1611,23 @@ MedLLVMEmitter::jumpTableForLoad(const MedOp &Load,
     // never needs its slots suppressed.
     const bool AmongCode =
         JT.HasBaseAddr && Img->DataInCode.count(JT.BaseAddr) != 0;
+    // Analysis never suppresses a relocation. A PE32 source switch can
+    // still consume its own immutable read once the exact branch, index
+    // and every use agree. A target comparison needs the original load.
+    const bool DisplayIndex =
+        RequireTerminalExclusive && AnalysisRecoveryForSource &&
+        TargetArch == Arch::X86 && TargetFormat == BinaryFormat::COFF &&
+        CurMedFunc->AnalysisOnly && CurMedFunc->CompleteLiftCoverage &&
+        !CurMedFunc->SkippedSSA && JT.AnalysisOnly &&
+        !usesOriginalImageStorage() && hasIndexedX86Dispatch(JT) &&
+        !CurMedFunc->UnsafeIndirectBranchAddresses.count(JT.InsnAddr);
     const bool CompactIndex =
         RequireTerminalExclusive && JT.TwoLevelIndex &&
         (Load.Output.Size == 1 || Load.Output.Size == 2) &&
         Load.Output.Size < JT.EntrySize;
     if ((!CompactIndex && JT.EntrySize != Load.Output.Size) ||
         JT.Targets.empty() || JT.MutatedUnsafe ||
-        (JT.SuppressibleRelocationSlots.empty() && !AmongCode))
+        (JT.SuppressibleRelocationSlots.empty() && !AmongCode && !DisplayIndex))
       continue;
 
     // The resolver authenticated a concrete Low LOAD occurrence.  Addr alone
@@ -1958,7 +1970,9 @@ MedLLVMEmitter::jumpTableForLoad(const MedOp &Load,
             continue;
 
           if (Op.Opcode == NdOp::INDIR_BR && Op.Addr == JT.InsnAddr) {
-            if (Item.MayReachTerminal && !CompactIndex) {
+            if (Item.MayReachTerminal && !CompactIndex &&
+                (!DisplayIndex ||
+                 directSwitchSelector(*CurMedFunc, JT, Block.Id))) {
               ReachesTerminalBranch = true;
               continue;
             }

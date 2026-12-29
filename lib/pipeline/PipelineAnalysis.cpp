@@ -13,6 +13,7 @@
 #include "PipelineAnalysis.h"
 
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -139,11 +140,8 @@ void prepareAnalysisBody(const BinaryImage &Image,
         if (Operation.X87ImportArguments)
           Function.AnalysisOnly = true;
   if (Function.AnalysisOnly)
-    for (auto &Table : Function.JumpTables) {
-      Table.AnalysisOnly = true;
-      Table.AuthenticatedTableLoads.clear();
-      Table.SuppressibleRelocationSlots.clear();
-    }
+    for (auto &Table : Function.JumpTables)
+      markX86AnalysisDispatch(Table);
 }
 
 } // namespace neverd::pipeline_detail

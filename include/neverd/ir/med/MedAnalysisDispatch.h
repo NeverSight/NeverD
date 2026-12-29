@@ -17,8 +17,22 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 
 namespace neverd {
+
+/// The index bound to this occurrence of the switch. Both the decision
+/// to consume a table read and the switch itself need the same binding.
+inline std::optional<MedVar>
+directSwitchSelector(const MedFunc &Func, const JumpTable &Table, int BlockId) {
+  const auto It = Func.SwitchSelectorPlans.find({Table.InsnAddr, BlockId});
+  if (It == Func.SwitchSelectorPlans.end() ||
+      It->second.PlanKind != MedSwitchSelectorPlan::Kind::Direct ||
+      !It->second.Selector.Size || It->second.Selector.isConst() ||
+      It->second.Selector.Size != It->second.ResultSize)
+    return std::nullopt;
+  return It->second.Selector;
+}
 
 inline bool hasAnalysisDispatchShape(bool AnalysisOnly, const MedOp &Branch,
                                      const JumpTable &Table) {

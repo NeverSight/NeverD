@@ -1,5 +1,4 @@
-//===- StackArgumentReach.h - Stack arguments reached by address -*- C++
-//-*-===//
+//===- StackArgumentReach.h - Addressed stack arguments ---------*- C++ -*-===//
 //
 // NeverD Decompiler
 //

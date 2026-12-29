@@ -319,13 +319,37 @@ TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
   }
 }
 
+/// Programs about one side of scopes each, on both machines: a table lists
+/// the scopes of an x64 function by its code, and x86 code links a record into
+/// a chain on the stack and numbers the scope it is in there.
+void expectBothMachinesRunAsOriginal(const std::string &File,
+                                     const std::string &LastLine) {
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{File}, LastLine, Level, For});
+    }
+}
+
 /// Filters that are more than a comparison: they change locals before they
 /// answer, call with a local's address, fill structures only they use, and read
 /// parts of registers. A filter printed as a function of its own keeps its
 /// locals in memory unless it is optimized like any other function.
 TEST(SEHSourceRuns, FiltersComputeWhatTheOriginalsDo) {
-  expectExportsRunAsOriginal(
-      {{"seh_filter_values.c"}, "seen 905 trace 4", "-O1"});
+  expectBothMachinesRunAsOriginal("seh_filter_values.c", "seen 905 trace 4");
+}
+
+/// Scopes of every kind, within each other and in loops, and exceptions a
+/// filter or a termination handler raises itself.
+TEST(SEHSourceRuns, ScopesOfEveryKindRunTheirHandlers) {
+  expectBothMachinesRunAsOriginal("seh_scopes.c", "raised 5525 4165");
+}
+
+/// Switches through tables in code only the runtime enters.
+TEST(SEHSourceRuns, HandlersSwitchThroughTables) {
+  expectBothMachinesRunAsOriginal("seh_table_handlers.c",
+                                  "looped 2158 44 trace 57");
 }
 
 /// What a call finds on the stack of an x86 program, where every argument is a

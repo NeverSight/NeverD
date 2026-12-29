@@ -21297,8 +21297,18 @@ the machine call as an ordinary C floating-point call. Malformed operands and
 non-analysis source conversions retain the adapter refusal.
 Native LLVM emission rejects either marker before module construction. Private
 LLVM-to-C projection has a separate analysis opt-in and retains the function
-marker, original image storage and an explicit unknown-target exit. Its source
-cache cannot satisfy a native LLVM request. Analysis-derived code
+marker. A tentative dispatch keeps original image storage and an explicit
+unknown-target exit. A deferred PE32 registration proof alone does not require
+the original image. When every analysis body is complete and has a displayed
+SEH frame or independently bounded switches, the unit can own its ordinary
+data. All shards make that decision together. An incomplete frame or a missing
+selector binding in any copy of a switch keeps the original storage.
+`markX86AnalysisDispatch` clears relocation suppression unconditionally.
+It retains the resolver's exact load occurrence for a direct, bounded table
+so the source emitter can check the final SSA uses. Only a read feeding that
+switch alone, with its selector still bound, can disappear. A call, store or
+return that also consumes the value keeps the read. The source cache cannot
+satisfy a native LLVM request. Analysis-derived code
 references are not published into the shared image. Unsupported instruction
 semantics and malformed decoder inputs retain the same strict IR failures in
 both modes.
