@@ -30,6 +30,7 @@
 #include <cstring>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace neverd::symbolic::detail {
 namespace {
@@ -2702,31 +2703,92 @@ struct PartitionIdentity {
   unsigned Width;
   size_t Words;
   unsigned MaxInputs;
-  // One 64-bit column enumerates every assignment to six variables.
-  llvm::SmallVector<SymRef, 6> Names;
-  // Two ordinary halves and a possible correction. The part where no
-  // column is set needs no coordinate; a later column can still expose it.
-  llvm::SmallVector<uint64_t, 3> Regions;
+
+  // The two halves of a second split can cross both original
+  // halves. No coordinate is needed where every word vanishes.
+  static constexpr size_t MaxRegions = 2 * 2;
+  // One residual factor can itself be an entire power.
+  static constexpr size_t MaxFactors = MaxDegree - 1 + MaxDegree;
+  static constexpr size_t MaxNodes =
+      MaxProducts * MaxDegree * limits::kMaxBooleanBoundaryNodes;
+  // A uint64_t enumerates all 2^6 Boolean assignments.
+  static constexpr unsigned ColumnAtoms = 6;
+  llvm::SmallVector<SymRef, ColumnAtoms> Names;
+  llvm::SmallVector<uint64_t, MaxRegions> Regions;
+  struct Factor {
+    uint64_t First, Second;
+    unsigned weight(uint64_t Region) const {
+      return unsigned((First & Region) != 0) + unsigned((Second & Region) != 0);
+    }
+  };
   struct Term {
-    SymRef Scale;
-    llvm::SmallVector<uint64_t, MaxDegree> Factors;
+    llvm::SmallVector<SymRef, MaxDegree + 1> Scales;
+    llvm::SmallVector<Factor, MaxFactors> Factors;
   };
   static constexpr size_t Capacity = 2 * (MaxProducts + 1);
   llvm::SmallVector<Term, Capacity> Terms;
-  // For degree D, order (i,j,D-i-j) by i+j, then i. There are
-  // (D+1)(D+2)/2 slots at this degree and D(D+1)(D+2)/6 before it.
-  static constexpr size_t layer(size_t D) { return D * (D + 1) * (D + 2) / 6; }
-  static constexpr size_t MaxLayer = (MaxDegree + 1) * (MaxDegree + 2) / 2;
-  static constexpr size_t Count = MaxLayer * (MaxDegree + 3) / 3;
-  std::array<std::optional<llvm::APInt>, Count> Sums;
-  std::array<unsigned, MaxLayer> Times;
+  struct Entry {
+    SymRef Key;
+    uint64_t Column;
+  };
+  std::array<Entry, limits::kMaxBooleanBoundaryNodes> Memo;
+  size_t Remaining = MaxNodes;
+
+  // Charge actual visits, not the size of the printed tree. A direct
+  // hit is valid only within this proof, whose binding order never changes.
+  bool visit() {
+    if (!Remaining || !Proof.consume())
+      return false;
+    --Remaining;
+    return true;
+  }
+
+  // A shift count can switch between a logical shift followed by
+  // a low mask and a zero-extended field during child simplification.
+  // Match the exact window, not merely the count's possible range.
+  bool sameCount(SymRef Masked, SymRef Extended) {
+    if (Ctx.op(Masked) == SymOp::ZExt)
+      std::swap(Masked, Extended);
+    if (Ctx.op(Extended) != SymOp::ZExt || Ctx.op(Masked) != SymOp::And ||
+        Ctx.numOperands(Masked) != 2 || Ctx.width(Masked) != Width ||
+        Ctx.width(Extended) != Width)
+      return false;
+    auto Field = Ctx.operand(Extended, 0);
+    auto Mask = Ctx.operand(Masked, 0);
+    auto Shift = Ctx.operand(Masked, 1);
+    if (Ctx.op(Field) != SymOp::Extract || !Ctx.isConst(Mask) ||
+        Ctx.op(Shift) != SymOp::LShr ||
+        Ctx.operand(Shift, 0) != Ctx.operand(Field, 0))
+      return false;
+    auto Offset = Ctx.operand(Shift, 1);
+    return Ctx.isConst(Offset) && Proof.consume(4 * Words) &&
+           Ctx.constValue(Offset) == Ctx.node(Field).Aux &&
+           Ctx.constValue(Mask).isMask(Ctx.width(Field));
+  }
 
   bool column(SymRef V, uint64_t &Bits, unsigned Depth = 0) {
-    if (Depth >= limits::kMaxBooleanBoundaryNodes || !Proof.consume() ||
+    if (Depth >= limits::kMaxBooleanBoundaryNodes || !visit() ||
         Ctx.width(V) != Width)
       return false;
-    if (Ctx.isVar(V)) {
-      auto I = size_t(llvm::find(Names, V) - Names.begin());
+    auto &Cache = Memo[V.index() % Memo.size()];
+    if (Cache.Key == V) {
+      Bits = Cache.Column;
+      return true;
+    }
+    const auto Op = Ctx.op(V);
+    // Treat each distinct view as an independent word. Only
+    // identical shifts can share a binding across count spellings.
+    if (Op == SymOp::Var || Op == SymOp::AShr || Op == SymOp::LShr ||
+        Op == SymOp::Shl || Op == SymOp::Extract || Op == SymOp::SExt ||
+        Op == SymOp::ZExt) {
+      auto Same = [&](SymRef X) {
+        if (X == V)
+          return true;
+        return (Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) &&
+               Ctx.op(X) == Op && Ctx.operand(X, 0) == Ctx.operand(V, 0) &&
+               sameCount(Ctx.operand(X, 1), Ctx.operand(V, 1));
+      };
+      const auto I = size_t(llvm::find_if(Names, Same) - Names.begin());
       if (I == Names.size()) {
         if (I >= MaxInputs)
           return false;
@@ -2734,35 +2796,33 @@ struct PartitionIdentity {
       }
       // Alternating runs of 2^I bits. All assignments occur together.
       Bits = UINT64_MAX / ((uint64_t(1) << (1u << I)) + 1);
-      return true;
-    }
-    const auto Op = Ctx.op(V);
-    if (Op == SymOp::Not) {
+    } else if (Op == SymOp::Not) {
       if (!column(Ctx.operand(V, 0), Bits, Depth + 1))
         return false;
       Bits = ~Bits;
-      return true;
-    }
-    if (Op != SymOp::And && Op != SymOp::Or && Op != SymOp::Xor)
-      return false;
-    Bits = Op == SymOp::And ? ~uint64_t{0} : 0;
-    for (auto X : Ctx.operands(V)) {
-      uint64_t B;
-      if (!column(X, B, Depth + 1))
+    } else {
+      if (Op != SymOp::And && Op != SymOp::Or && Op != SymOp::Xor)
         return false;
-      if (Op == SymOp::And)
-        Bits &= B;
-      else if (Op == SymOp::Or)
-        Bits |= B;
-      else
-        Bits ^= B;
+      Bits = Op == SymOp::And ? ~uint64_t{0} : 0;
+      for (auto X : Ctx.operands(V)) {
+        uint64_t B;
+        if (!column(X, B, Depth + 1))
+          return false;
+        if (Op == SymOp::And)
+          Bits &= B;
+        else if (Op == SymOp::Or)
+          Bits |= B;
+        else
+          Bits ^= B;
+      }
     }
+    Cache = {V, Bits};
     return true;
   }
 
   bool split(uint64_t Bits) {
     auto Append = [&](uint64_t Part) {
-      if (Regions.size() == 3)
+      if (Regions.size() == MaxRegions)
         return false;
       Regions.push_back(Part);
       return true;
@@ -2780,29 +2840,35 @@ struct PartitionIdentity {
     return !Bits || Append(Bits);
   }
 
-  // Accept at most one sum factor per product. Do not multiply two
-  // full-width literals or expand an unrestricted product of sums.
-  bool add(SymRef E, Term T, bool Nested = false) {
-    if (!Proof.consume())
+  // A sum of two words is a linear factor even when they overlap:
+  // a region on both sides contributes twice. Keep at most one
+  // other sum per product, so expansion branches only at that sum.
+  bool add(SymRef E, Term T, size_t Depth = 0) {
+    // Strip at most one sum for each level of a factored power.
+    if (Depth > MaxDegree || !visit())
       return false;
     SymRef Sum;
     auto Read = [&](SymRef V) {
       if (Ctx.isConst(V)) {
-        if (T.Scale)
+        if (T.Scales.size() == MaxDegree + 1)
           return false;
-        T.Scale = V;
+        T.Scales.push_back(V);
         return true;
       }
+      Factor F{};
       if (Ctx.op(V) == SymOp::Add) {
-        if (Nested || Sum)
-          return false;
-        Sum = V;
-        return true;
-      }
-      uint64_t C;
-      if (T.Factors.size() == MaxDegree || !column(V, C) || !split(C))
+        if (Ctx.numOperands(V) != 2 || !column(Ctx.operand(V, 0), F.First) ||
+            !column(Ctx.operand(V, 1), F.Second)) {
+          if (Sum)
+            return false;
+          Sum = V;
+          return true;
+        }
+      } else if (!column(V, F.First))
         return false;
-      T.Factors.push_back(C);
+      if (T.Factors.size() == MaxFactors || !split(F.First) || !split(F.Second))
+        return false;
+      T.Factors.push_back(F);
       return true;
     };
     if (Ctx.op(E) == SymOp::Mul) {
@@ -2813,7 +2879,7 @@ struct PartitionIdentity {
       return false;
     if (Sum) {
       for (auto V : Ctx.operands(Sum))
-        if (!add(V, T, true))
+        if (!add(V, T, Depth + 1))
           return false;
       return true;
     }
@@ -2832,76 +2898,153 @@ struct PartitionIdentity {
     return true;
   }
 
-  // Count products in the small basis with native integers. A coefficient
-  // occurs at most 3^8 times. Only the final updates need wide arithmetic.
-  bool accumulate(const Term &T, bool Subtract) {
-    Times.fill(0);
-    Times[0] = 1;
+  // Sort a homogeneous layer by partial degrees: x+y+z, then
+  // x+y, then x. The remaining exponent is implicit. With three
+  // regions or fewer the first of those indices is fixed.
+  static size_t row(size_t N) { return N * (N + 1) / 2; }
+  static size_t plane(size_t N) { return row(N) * (N + 2) / 3; }
+  size_t cells(size_t D) const {
+    return Regions.size() == MaxRegions ? plane(D + 1) : row(D + 1);
+  }
+
+  // Each linear factor contributes at most twice to each region.
+  // Even the sum of all multiplicities fits one native word.
+  static_assert(MaxRegions == 4 && 3 * MaxFactors < 64);
+  struct Cell {
+    uint64_t Count;
+    std::optional<llvm::APInt> Sum;
+  };
+
+  bool accumulate(const Term &T, bool Subtract,
+                  llvm::MutableArrayRef<Cell> Layer) {
+    const bool Four = Regions.size() == MaxRegions;
+    if (!Proof.consume(2 * Layer.size()))
+      return false;
+    for (auto &C : Layer)
+      C.Count = 0;
+    Layer[0].Count = 1;
     size_t D = 0;
-    for (auto Column : T.Factors) {
-      if (!Proof.consume((D + 1) * (D + 2) / 2))
+    for (auto F : T.Factors) {
+      if (!Proof.consume(cells(D)))
         return false;
-      const bool X = !Regions.empty() && (Regions[0] & Column);
-      const bool Y = Regions.size() > 1 && (Regions[1] & Column);
-      const bool Z = Regions.size() > 2 && (Regions[2] & Column);
-      // X and Y move to the next diagonal. Z raises the implicit
-      // exponent and stays in place. Visit high diagonals first.
-      for (size_t S = D + 1; S > 0; --S) {
-        const size_t Start = S * (S - 1) / 2;
-        for (size_t I = Start; I < Start + S; ++I) {
-          if (X)
-            Times[I + S + 1] += Times[I];
-          if (Y)
-            Times[I + S] += Times[I];
-          if (!Z)
-            Times[I] = 0;
+      const auto X = Regions.empty() ? 0 : F.weight(Regions[0]);
+      const auto Y = Regions.size() < 2 ? 0 : F.weight(Regions[1]);
+      const auto Z = Regions.size() < 3 ? 0 : F.weight(Regions[2]);
+      const auto Stay = Four ? F.weight(Regions[3]) : Z;
+      // Raise the explicit exponents first. Each such move goes
+      // to a later row or plane, so the counts can move in place.
+      for (size_t K = D + 1; K; --K) {
+        const auto Start = Four ? plane(K - 1) : 0;
+        const auto Next = Four ? plane(K) : 0;
+        for (size_t J = K; J; --J) {
+          const auto First = row(J - 1);
+          for (size_t I = First; I < First + J; ++I) {
+            auto &N = Layer[Start + I].Count;
+            if (!N)
+              continue;
+            Layer[Next + I + J + 1].Count += N * X;
+            Layer[Next + I + J].Count += N * Y;
+            if (Four)
+              Layer[Next + I].Count += N * Z;
+            N *= Stay;
+          }
         }
+        if (!Four)
+          break;
       }
       ++D;
     }
-    if (!Proof.consume(Words))
+    if (!Proof.consume((1 + size_t(Subtract)) * Words))
       return false;
-    auto K = T.Scale ? Ctx.constValue(T.Scale) : llvm::APInt(Width, 1);
+    auto K = T.Scales.empty() ? llvm::APInt(Width, 1)
+                              : Ctx.constValue(T.Scales.front());
+    for (size_t I = 1; I < T.Scales.size(); ++I) {
+      // Keep a native multiplier on the right, including a small
+      // negative literal. Only two wide magnitudes need quadratic work.
+      if (!Proof.consume(7 * Words))
+        return false;
+      auto V = Ctx.constValue(T.Scales[I]);
+      if (!V.isIntN(64) && !V.isSignedIntN(64))
+        std::swap(V, K);
+      if (V.isIntN(64))
+        K *= V.getZExtValue();
+      else if (V.isSignedIntN(64)) {
+        K *= -uint64_t(V.getSExtValue());
+        K.negate();
+      } else {
+        if (Words > Proof.available() / Words || !Proof.consume(Words * Words))
+          return false;
+        K *= V;
+      }
+    }
     if (Subtract)
       K.negate();
-    const auto Base = layer(D);
-    for (size_t I = 0; I < layer(D + 1) - Base; ++I) {
-      if (!Times[I])
+    for (auto &[Count, Sum] : Layer) {
+      if (!Count)
         continue;
       if (!Proof.consume(4 * Words))
         return false;
-      auto &Slot = Sums[Base + I];
-      auto V = Times[I] == 1 ? K : K * uint64_t(Times[I]);
-      if (Slot)
-        *Slot += V;
+      auto V = Count == 1 ? K : K * Count;
+      if (Sum)
+        *Sum += V;
       else
-        Slot = std::move(V);
+        Sum = std::move(V);
     }
     return true;
   }
 
-  bool equal() {
-    // At the sign scale only the low bit matters. A mixed product of
-    // disjoint words is even; a pure positive power has its base's parity.
+  bool equal(size_t Cut, size_t Bytes) {
+    size_t Largest = 0;
+    for (const auto &T : Terms)
+      Largest = std::max(Largest, T.Factors.size());
+    // Only one homogeneous layer and its temporary coefficients
+    // are live at a time. Reject the whole check if it won't fit.
+    const size_t PerWord = Words * sizeof(uint64_t);
+    if ((Bytes - 3 * PerWord) / (sizeof(Cell) + PerWord) < cells(Largest) ||
+        !Proof.consume(cells(Largest)))
+      return false;
+    std::vector<Cell> Data(cells(Largest));
     unsigned Parity = 0;
-    for (size_t D = 0; D <= MaxDegree; ++D) {
-      const auto Last = layer(D + 1) - 1;
-      for (size_t I = layer(D); I <= Last; ++I) {
-        const auto &V = Sums[I];
+    for (size_t D = 0; D <= Largest; ++D) {
+      auto Layer = llvm::MutableArrayRef(Data).take_front(cells(D));
+      bool Used = false;
+      for (auto [I, T] : llvm::enumerate(Terms))
+        if (T.Factors.size() == D) {
+          Used = true;
+          if (!accumulate(T, I >= Cut, Layer))
+            return false;
+        }
+      if (!Used)
+        continue;
+      if (!Proof.consume(Layer.size()))
+        return false;
+      const size_t Last = Layer.size() - 1;
+      for (size_t I = 0; I <= Last; ++I) {
+        auto &V = Layer[I].Sum;
         if (!V)
           continue;
         if (!Proof.consume(2 * Words))
           return false;
-        if (V->isZero())
-          continue;
-        if (!D || !V->isSignMask())
-          return false;
-        if (I == Last)
-          Parity ^= 1;
-        if (I == Last - D)
-          Parity ^= 2;
-        if (I == layer(D))
-          Parity ^= 4;
+        if (!V->isZero()) {
+          if (!D)
+            return false;
+          // At the sign scale only pure powers affect the result:
+          // disjoint words cannot both be odd. More generally a
+          // two-word product has at least min(i,j) trailing zeros.
+          if (!V->isSignMask() &&
+              (Regions.size() != 2 || I < Last - D ||
+               Width - V->countr_zero() > std::min(I - (Last - D), Last - I)))
+            return false;
+          if (I == Last)
+            Parity ^= 1;
+          if (I == Last - D)
+            Parity ^= 2;
+          if (I == 0)
+            Parity ^= 4;
+          if (Regions.size() == MaxRegions && I == plane(D))
+            Parity ^= 8;
+        }
+        V.reset();
       }
     }
     return !Parity;
@@ -2914,31 +3057,35 @@ bool provePartitionIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             const MBAOptions &Opts) {
   const unsigned W = Ctx.width(Before);
   if (W <= 64 || Ctx.width(After) != W || Opts.VerifySamples <= 1 ||
-      Ctx.op(Before) != SymOp::Add || Ctx.numOperands(Before) > MaxProducts + 1)
+      (Ctx.op(Before) != SymOp::Add && Ctx.op(Before) != SymOp::Mul) ||
+      Ctx.numOperands(Before) > MaxProducts + 1)
+    return false;
+  if (Opts.MaxTableBytes < sizeof(PartitionIdentity))
     return false;
   const size_t Words = llvm::APInt::getNumWords(W);
-  constexpr size_t MaxNodes =
-      MaxProducts * MaxDegree * limits::kMaxBooleanBoundaryNodes;
-  const size_t Nodes =
-      llvm::SaturatingAdd(readingCost(Ctx, Before), readingCost(Ctx, After));
-  if (Nodes > MaxNodes || Opts.MaxTableBytes < sizeof(PartitionIdentity) ||
-      (Opts.MaxTableBytes - sizeof(PartitionIdentity)) /
-              ((PartitionIdentity::Count + 3) * sizeof(uint64_t)) <
-          Words)
+  // Count comparisons can already materialize wide literals before
+  // we know the largest layer. Reserve the coefficient temporaries now.
+  const size_t Bytes = Opts.MaxTableBytes - sizeof(PartitionIdentity);
+  // Expanding a nested sum keeps its parent terms alive during
+  // the read. They have unwound before allocation of the layer.
+  constexpr auto Parents = (MaxDegree + 1) * sizeof(PartitionIdentity::Term);
+  if (Bytes < Parents + 3 * Words * sizeof(uint64_t))
     return false;
-  WorkBudget Proof(
-      llvm::SaturatingMultiply(Words * Nodes, size_t(Opts.VerifySamples - 1)));
-  const auto Max = std::min(6u, resolveLimits(Opts).MaxSynthesisAtoms);
-  PartitionIdentity Check{Ctx, Proof, W, Words, Max, {}, {}, {}, {}, {}};
+  const size_t Nodes = std::min(
+      PartitionIdentity::MaxNodes,
+      llvm::SaturatingAdd(readingCost(Ctx, Before), readingCost(Ctx, After)));
+  const size_t Work = llvm::SaturatingMultiply(
+      llvm::SaturatingMultiply(Words, Nodes), size_t(Opts.VerifySamples - 1));
+  WorkBudget Proof(std::min(Work, MBAOptions::UnlimitedWork - 1));
+  const auto Max = std::min(PartitionIdentity::ColumnAtoms,
+                            resolveLimits(Opts).MaxSynthesisAtoms);
+  PartitionIdentity Check{Ctx, Proof, W, Words, Max, {}, {}, {}, {}};
   if (!Check.read(Before))
     return false;
   const auto Cut = Check.Terms.size();
   if (!Check.read(After))
     return false;
-  for (auto [I, T] : llvm::enumerate(Check.Terms))
-    if (!Check.accumulate(T, I >= Cut))
-      return false;
-  return Check.equal();
+  return Check.equal(Cut, Bytes);
 }
 
 SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,

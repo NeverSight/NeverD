@@ -2924,17 +2924,16 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   }
   Result.Work = Budget.used() - WorkStart;
 
-  // Every layer refused to grow and every layer was checked on its own, but
-  // what the caller receives is the composition of all of them, and that is
-  // what its options were about.  Applying both gates once more over the whole
-  // rewrite costs a cached cost lookup and the sample count that was asked
-  // for, and it is the only place either gate sees the expression the caller
-  // actually handed over rather than a layer of it.
+  // The caller receives the composition, not an individual layer.
+  // Recheck the whole rewrite against the original root. An exact
+  // word identity covers every sample; otherwise use the requested
+  // assignments, as for individual product rewrites.
   bool Kept = Out != E;
   if (Kept && !Opts.AllowGrowth && !doesNotGrow(Ctx, Out, E))
     Kept = false;
   if (Kept) {
-    const bool Verified = agreeOnSamples(Ctx, E, Out, Opts.VerifySamples);
+    const bool Verified = provePartitionIdentity(Ctx, E, Out, Opts) ||
+                          agreeOnSamples(Ctx, E, Out, Opts.VerifySamples);
     assert(Verified && "a layered MBA rewrite disagreed with what it replaces");
     Kept = Verified;
   }

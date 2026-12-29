@@ -2579,6 +2579,126 @@ TEST(SymMBAHigherProduct, RechecksTheEmittedPolynomialAtTheOriginalWidth) {
   }
 }
 
+TEST(SymMBAHigherProduct, CountsOverlappingWordsAcrossFourRegions) {
+  constexpr unsigned W = 129;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  // Within X all four assignments of Y and Z occur. The overlap
+  // contributes twice to A + B, not once as it would to A | B.
+  auto A = C.mkAnd(X, Y), B = C.mkAnd(X, Z);
+  auto Either = C.mkOr(A, B), Sum = C.mkAdd(Either, C.mkAnd(A, B));
+  auto High = llvm::APInt::getOneBitSet(W, 64);
+  auto K = High + 3, H = High.shl(1) + 5;
+  auto Sign = C.mkConst(llvm::APInt::getSignMask(W));
+  auto Power = [&](SymRef V) {
+    llvm::SmallVector<SymRef, 13> Factors(13, V);
+    return C.mkMul(Factors);
+  };
+  auto Inner = C.mkAdd(C.mkMul(C.mkConst(H), B), X);
+  auto Tail = C.mkAdd(C.mkMul(A, Inner), X);
+  auto In = C.mkAdd(C.mkMul({C.mkConst(K), Power(C.mkAdd(A, B)), Tail}),
+                    C.mkMul({Sign, X, X, X}));
+  auto Proves = [&](SymRef Base, const llvm::APInt &Scale, SymRef Low) {
+    auto P = Power(Base);
+    auto Out = C.mkAdd({C.mkMul({C.mkConst(Scale), P, A, B}),
+                        C.mkMul({C.mkConst(K), P, A, X}),
+                        C.mkMul({C.mkConst(K), P, X}), C.mkMul(Sign, Low)});
+    return detail::provePartitionIdentity(C, In, Out, {});
+  };
+  EXPECT_TRUE(Proves(Sum, K * H, X));
+  // At X = Y = Z = 1 these mutations change bits 0 and 77 respectively.
+  EXPECT_FALSE(Proves(Either, K * H, X));
+  EXPECT_FALSE(Proves(Sum, (K * H) ^ High, X));
+  // X = 1, Y = Z = 0 distinguishes the sign term alone.
+  EXPECT_FALSE(Proves(Sum, K * H, Either));
+}
+
+TEST(SymMBAHigherProduct, RechecksVariableShiftsAsDistinctWholeWords) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), M = C.mkVar("m", W);
+  auto Mask = C.mkConst(W, 3), Half = C.mkLShr(Y, C.mkOne(W));
+  auto Count = C.mkAnd(Half, Mask), Bits = C.mkExtract(Y, 1, 2);
+  auto L = C.mkShl(X, Count), R = C.mkLShr(X, Count);
+  auto Projected = C.mkLShr(X, C.mkZExt(Bits, W));
+  ASSERT_NE(R, Projected);
+  auto Cube = [&](SymRef Right) {
+    auto V = C.mkXor(L, Right);
+    return C.mkMul({V, V, V});
+  };
+  // At Y = 13 the adjacent two-bit windows give 1, 2 and 3.
+  // The odd result preserves a sign-bit error through cubing.
+  std::array<llvm::APInt, 3> Args{llvm::APInt::getSignMask(W) |
+                                      llvm::APInt(W, 6),
+                                  llvm::APInt(W, 13), llvm::APInt(W, 3)};
+  auto Word = Args[0].shl(2) ^ Args[0].lshr(2);
+  auto Want = Word * Word * Word;
+  auto Low = C.mkAnd(X, C.mkConst(llvm::APInt::getLowBitsSet(W, 64)));
+  for (auto Right : {R, Projected}) {
+    SCOPED_TRACE(Right.index());
+    auto S = C.mkXor(L, Right);
+    auto Input = expandedPower(C, C.mkAnd(S, M), C.mkAnd(S, C.mkNot(M)),
+                               powerRow(3, llvm::APInt(W, 1)));
+    ASSERT_EQ(C.eval(Input, Args), Want);
+    for (auto Good : {Cube(R), Cube(Projected)}) {
+      EXPECT_EQ(C.eval(Good, Args), Want);
+      EXPECT_TRUE(detail::provePartitionIdentity(C, Input, Good, {}));
+    }
+    for (auto Bad : {L, C.mkLShr(X, C.mkAnd(Y, Mask)), C.mkLShr(M, Count),
+                     C.mkLShr(Low, Count), C.mkAShr(X, Count),
+                     C.mkLShr(X, C.mkZExt(C.mkExtract(M, 1, 2), W)),
+                     C.mkLShr(X, C.mkZExt(C.mkExtract(Y, 2, 2), W)),
+                     C.mkLShr(X, C.mkZExt(C.mkExtract(Y, 1, 1), W)),
+                     C.mkLShr(X, C.mkSExt(Bits, W)),
+                     C.mkLShr(X, C.mkAnd(Half, C.mkConst(W, 5)))}) {
+      SCOPED_TRACE(Bad.index());
+      auto Wrong = Cube(Bad);
+      ASSERT_NE(C.eval(Wrong, Args), Want);
+      EXPECT_FALSE(detail::provePartitionIdentity(C, Input, Wrong, {}));
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, RequiresEnoughLowZerosInEachDisjointProduct) {
+  constexpr unsigned W = 129;
+  SymContext C;
+  auto X = C.mkVar("x", W), M = C.mkVar("m", W);
+  auto Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto Shared = X;
+  for (unsigned I = 0; I != 13; ++I)
+    Shared = C.mkXor(C.mkAnd(Shared, Y), C.mkOr(Shared, Z));
+  // The printed tree exceeds the visit limit, but the shared DAG does not.
+  ASSERT_GT(C.readabilityCost(Shared), 32768u);
+  auto K = llvm::APInt::getOneBitSet(W, W - 3);
+  auto Sign = C.mkConst(llvm::APInt::getSignMask(W));
+  auto Zero = C.mkZero(W);
+  for (auto Word : {X, Shared}) {
+    SCOPED_TRACE(Word.index());
+    auto A = C.mkAnd(Word, M), B = C.mkAnd(Word, C.mkNot(M));
+    MBAOptions O;
+    auto Proves = [&](SymRef In, SymRef Out) {
+      return detail::provePartitionIdentity(C, In, Out, O);
+    };
+    // At least one factor is even. X = 3, M = 2, Y = Z = 0
+    // gives A = 2 and B = 1, so exactly three zeros are guaranteed.
+    auto Mixed = [&](const llvm::APInt &Scale) {
+      return C.mkMul({C.mkConst(Scale), A, A, A, B, B, B, B, B});
+    };
+    auto Product = Mixed(K);
+    EXPECT_TRUE(Proves(Product, Zero));
+    EXPECT_FALSE(Proves(Mixed(K.lshr(1)), Zero));
+    auto Layers =
+        C.mkAdd({Product, C.mkMul({Sign, A, A}), C.mkMul({Sign, B, B, B})});
+    EXPECT_TRUE(Proves(Layers, C.mkMul(Sign, Word)));
+    EXPECT_FALSE(Proves(Layers, C.mkMul(Sign, A)));
+    if (Word == X)
+      O.VerifySamples = 2;
+    else
+      O.MaxTableBytes = 0;
+    EXPECT_FALSE(Proves(Product, Zero));
+  }
+}
+
 TEST(SymMBAHigherProduct, PreservesTheOffsetWhenGroupingTwoPairsInOnePass) {
   constexpr unsigned W = 8193;
   SymContext C;
