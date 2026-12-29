@@ -34,6 +34,7 @@
 #include "neverd/pass/ir/simplify/ByteCellScalarizationPass.h"
 #include "neverd/pass/ir/simplify/ByteMemoryForwardingPass.h"
 #include "neverd/pass/ir/simplify/ControlFlowRecoveryPass.h"
+#include "neverd/pass/ir/simplify/EqualMergePass.h"
 #include "neverd/pass/ir/simplify/SymSimplifyPass.h"
 #include "neverd/pass/ir/simplify/WordIdentityPass.h"
 #include "neverd/pipeline/Limits.h"
@@ -226,6 +227,14 @@ runOptimizationPipeline(llvm::Module &Mod,
     PB.registerPeepholeEPCallback(
         [](llvm::FunctionPassManager &FPM, llvm::OptimizationLevel) {
           FPM.addPass(WordIdentityPass());
+        });
+
+  // A source view tells what a value is, as that an address is a member of a
+  // parameter's record. GVN merges copies of one such address.
+  if (!Options.Conservative && Options.KeepFunctionBoundaries)
+    PB.registerScalarOptimizerLateEPCallback(
+        [](llvm::FunctionPassManager &FPM, llvm::OptimizationLevel) {
+          FPM.addPass(EqualMergePass());
         });
 
   PB.registerModuleAnalyses(MAM);

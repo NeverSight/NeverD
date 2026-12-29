@@ -28,6 +28,9 @@ inline constexpr unsigned kSymSimplifyFiniteMaxEdges = 64;
 // lib/pass/ir/simplify/common/ByteMemoryForwardingPass.cpp
 inline constexpr int kByteMemoryForwardingPassAddressSizeLimit = 65536;
 
+// lib/pass/ir/simplify/common/EqualMergePass.cpp
+inline constexpr unsigned kMaxEqualMergeDepth = 6;
+
 // lib/pass/ir/simplify/common/SymSimplifyPredicates.cpp
 inline constexpr int kSymSimplifyPredicatesEnterDepthLimit = 128;
 

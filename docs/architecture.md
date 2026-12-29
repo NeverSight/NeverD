@@ -9710,6 +9710,13 @@ sets to an AND, OR or XOR of leaves nothing else writes (`HighSSAWords`), so
 an AND a register doubles in place or two identities share folds too.
 LLVM-to-C runs `WordIdentityPass` after each InstCombine of a source view,
 never of lifting or patching.
+A source view also computes a value where its ways meet instead of merging
+equal copies of it (`EqualMergePass`). GVN makes such copies: where one way
+into a block has computed an address the block needs, the others compute it
+too. Behind the merge nothing would tell that the address is a member of a
+parameter's record, so neither the member's name nor its type would print,
+and a call through it would not know how many arguments the member declares.
+Only computations of values move, no reads of memory, calls or freezes.
 
 The explicit source `symbolic` switch enables exact MBA derivations and
 proof-gated semantic synthesis in both HighC and LLVM-to-C. HighC tries

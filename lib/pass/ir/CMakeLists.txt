@@ -15,6 +15,7 @@ add_neverd_component_library(NeverDPassIR
   simplify/common/ByteCellScalarizationPass.cpp
   simplify/common/ByteMemoryForwardingPass.cpp
   simplify/common/ControlFlowRecoveryPass.cpp
+  simplify/common/EqualMergePass.cpp
   simplify/common/SymSimplifyPass.cpp
   simplify/common/SymSimplifyFinite.cpp
   simplify/common/SymSimplifyPredicates.cpp

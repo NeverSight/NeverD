@@ -3246,6 +3246,16 @@ target_compile_definitions(NeverDByteCellScalarizationTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
 )
 
+# Values a source view computes where their ways meet.
+add_neverd_unittest(NeverDEqualMergePassTests
+  pipeline/EqualMergePassTests.cpp
+  LINK_COMPONENTS Pipeline
+)
+target_include_directories(NeverDEqualMergePassTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${LLVM_INCLUDE_DIRS}
+)
+
 # The exact word identities a source view folds after InstCombine.
 add_neverd_unittest(NeverDWordIdentityPassTests
   pipeline/WordIdentityPassTests.cpp
