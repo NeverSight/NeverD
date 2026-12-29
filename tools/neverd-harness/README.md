@@ -3267,7 +3267,10 @@ NeverD sends only one, with the same output budget.
 
 If a Chat endpoint explicitly rejects the name before generation (HTTP 400
 or 422), the connection test and ordinary chat or analysis runs can try the
-other name once. The retry is subject to the run's limits and is accounted
+other name once. For a generic `invalid_request` or `invalid_request_error`
+code, the diagnostic must explicitly reject the field that was sent. A
+conflicting parameter name prevents the retry.
+The retry is subject to the run's limits and is accounted
 for separately. A successful correction is reused by the same runtime for
 that endpoint, credential, model and field preference. Testing an unsaved
 key is isolated. The correction does not edit saved settings.
@@ -3455,6 +3458,10 @@ sequence numbers for unnumbered streams, or deduplicate repeated words.
 Native DeepSeek Responses requests omit the unsupported `include` field;
 other Responses gateways retain their existing request format.
 
+Chat Completions can start with a `prompt_filter_results` preamble before
+the provider assigns a response ID. An empty ID is accepted on that preamble
+only with an empty choices array and no usage or error. This event does
+not count as response progress.
 When supplied, a response ID must be stable across events, including usage
 trailers. Chat Completions accepts one choice in a JSON reply or a stream
 content frame. Its index may be omitted; if present it must be a stable
@@ -5823,7 +5830,7 @@ done
 
 `ChatIntegrity` covers 162 cold preflight, structured continuation and stream
 framing cases. `ChatEvidence` adds 36 inline corrections (including edits,
-reopening and repeated compaction), 34 stream identity cases and 40 combined
+reopening and repeated compaction), 42 stream identity cases and 40 combined
 preflight failures followed by a separate 128-token text cutoff, plus 12
 running-total history checks. The 80 route boundary cases cross ten
 route/alias combinations with and without tools and four outcomes:

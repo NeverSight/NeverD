@@ -76,16 +76,19 @@ QString alternateChatField(const QString &sent, const QJsonObject &response) {
   const auto code = error["code"];
   const bool unsupported =
       code == "unsupported_parameter" || code == "unknown_parameter";
+  const bool generic = code.isUndefined() || code.isNull() ||
+                       code == "invalid_request" ||
+                       code == "invalid_request_error";
   if ((!param.isUndefined() && !param.isNull() && param != sent) ||
-      (!code.isUndefined() && !code.isNull() && !unsupported))
+      (!generic && !unsupported))
     return {};
   const auto other = sent == "max_tokens"
                          ? QStringLiteral("max_completion_tokens")
                          : QStringLiteral("max_tokens");
   if (unsupported && param == sent)
     return other;
-  // Some compatible gateways forward only the diagnostic. Don't infer
-  // a field rejection from a mention in a range or context limit error.
+  // A generic request error needs the exact field rejection. A mention
+  // in a range or context limit error cannot authorize a second POST.
   const auto message = error["message"].toString().simplified();
   if (message == QStringLiteral("Unsupported parameter: '%1' is not supported "
                                 "with this model. Use '%2' instead.")
