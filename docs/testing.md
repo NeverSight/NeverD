@@ -16543,8 +16543,10 @@ that three straight calls still test each bridge result but save the
 landing values and transfer only once. A jump into the second call
 must prevent that grouping. For a pair, check both sides of the gap
 limit and keep separate jumps when only the exception object is
-needed. Change the pad in the middle of a leading
-branch, then return to the first pad. The branch must keep its own
+needed. Guard the middle call with a test that must run exactly
+once after the first success. Change its landing and require separate
+transfers. Change the pad in the middle of a leading branch, then
+return to the first pad. The branch must keep its own
 transfers without splitting the straight calls after it. A missing
 argument should identify the call rather than the outer test.
 

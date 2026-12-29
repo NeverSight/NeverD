@@ -957,6 +957,35 @@ TEST(ItaniumHandlerBodies, ADifferentPadInTheFirstArmKeepsTheLaterGroup) {
   EXPECT_LT(C.find("cleanup("), C.find("L_401050:")) << C;
 }
 
+TEST(ItaniumHandlerBodies, AGuardedStepCanLeaveAStraightGroup) {
+  constexpr va_t Outer = kPad + 16;
+  auto Source = [&](va_t Middle) {
+    auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto B = statement(callAt("second", kRisky2, kOther, true), kOther);
+    auto C = statement(callAt("last", kRelease, kLater, true), kLater);
+    auto Sites =
+        cleanupSites({{kCall, Outer}, {kOther, Middle}, {kLater, Outer}});
+    auto Arm = branch(use(1), {A, branch(call("allowed", kDtor, {}), {B}), C});
+    auto F = cleanupFunction(std::move(Sites),
+                             {assign(1, constant(1)), Arm, ret(constant(0))},
+                             {statement(call("release", kBeginCatch, {}, true)),
+                              anchor(Outer), resume(exception())});
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  const auto C = Source(Outer);
+  const llvm::StringRef Code(C);
+  EXPECT_EQ(Code.count("neverd_eh_invoke("), 3u) << C;
+  EXPECT_EQ(Code.count("if (eh_landed) break;"), 3u) << C;
+  EXPECT_EQ(Code.count("goto L_401050;"), 1u) << C;
+  EXPECT_EQ(Code.count("allowed("), 1u) << C;
+  EXPECT_LT(C.find("if (eh_landed) break;"), C.find("allowed(")) << C;
+  EXPECT_LT(C.find("allowed("), C.rfind("if (eh_landed) break;")) << C;
+  const auto Other = Source(kPad);
+  EXPECT_EQ(llvm::StringRef(Other).count("goto L_401040;"), 1u) << Other;
+  EXPECT_EQ(llvm::StringRef(Other).count("goto L_401050;"), 2u) << Other;
+  EXPECT_EQ(Other.find("eh_landed"), std::string::npos) << Other;
+}
+
 TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
   constexpr va_t Outer = kPad + 16;
   auto Source = [&](bool ReadKind, unsigned Gap = 0) {

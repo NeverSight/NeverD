@@ -625,20 +625,34 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
     return false;
   llvm::SmallVector<ItaniumInvoke *, 4> Run;
   size_t Last = Index;
+  auto SingleEntry = [&](const HighStmt &T) {
+    return !T.AbnormalExit && !T.LeavesTry && !isLabelAddress(T.Addr) &&
+           T.CxxContinuationReturnTargets.empty() && !SEHLandings.count(&T) &&
+           !SEHLandingsBehind.count(&T);
+  };
   for (size_t I = Index; I < End; ++I) {
     const auto &T = Body[I];
-    if (!isItaniumStep(T) || T.AbnormalExit || T.LeavesTry ||
-        isLabelAddress(T.Addr) || isNoReturnCallStmt(T) ||
-        !T.CxxContinuationReturnTargets.empty() || SEHLandings.count(&T) ||
-        SEHLandingsBehind.count(&T))
+    if (!SingleEntry(T))
       break;
-    auto C = ItaniumInvokes.find(&T);
+    // A single guarded bridge can leave the same group. On a bypass
+    // the first, unconditional bridge has already reported success.
+    const auto *Step = &T;
+    if (!Run.empty() && T.Kind == StmtKind::If && T.Cond &&
+        T.Body.size() == 1 && T.ElseBody.empty() &&
+        !BitFieldStatements.count(&T)) {
+      Step = &T.Body.front();
+      if (!SingleEntry(*Step) || !ItaniumInvokes.count(Step))
+        break;
+    }
+    if (!isItaniumStep(*Step) || isNoReturnCallStmt(*Step))
+      break;
+    auto C = ItaniumInvokes.find(Step);
     if (C == ItaniumInvokes.end())
       continue;
     auto &Site = C->second;
-    if (!Site.Landing || Site.NormalExit || MsvcInvokes.count(&T) ||
-        EmittedLabels.count(Site.Landing) || stmtHiddenFromC(T) ||
-        stmtSuppressedAsDead(T) ||
+    if (!Site.Landing || Site.NormalExit || MsvcInvokes.count(Step) ||
+        EmittedLabels.count(Site.Landing) || stmtHiddenFromC(*Step) ||
+        stmtSuppressedAsDead(*Step) ||
         (!Run.empty() && Run.front()->Landing != Site.Landing))
       break;
     Run.push_back(&Site);
