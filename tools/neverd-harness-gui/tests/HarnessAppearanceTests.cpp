@@ -5777,6 +5777,8 @@ private:
         QVERIFY(!find("queuedInputs"));
         send("只保留三条。", Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(find("steerQueuedInput-0"));
+        // The row can appear before the queue receipt unlocks the editor.
+        QTRY_VERIFY(!editor->property("sending").toBool());
         // ListView can create the first delegate while the queue is still
         // 0 x 0. Track the rendered button across the subsequent draft edit,
         // not a provisional delegate from before the first layout.
