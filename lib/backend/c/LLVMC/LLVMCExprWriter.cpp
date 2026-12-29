@@ -1265,7 +1265,8 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
                        Type, Type);
       };
       return castStr(llvm::Instruction::Trunc,
-                     binopStr(CE->getOpcode(), Operand(0), Operand(1), Type),
+                     binopStr(CE->getOpcode(), Operand(0), Operand(1), Type,
+                              CE->getOperand(1)),
                      Type, Type);
     }
     std::string Detail;
@@ -4438,7 +4439,8 @@ std::string LLVMCWriter::blockLabel(const llvm::BasicBlock *BB) {
 }
 
 std::string LLVMCWriter::binopStr(unsigned Opcode, const std::string &LHS,
-                                  const std::string &RHS, llvm::Type *Ty) {
+                                  const std::string &RHS, llvm::Type *Ty,
+                                  const llvm::Value *Right) {
   auto Unsigned = [&](const std::string &Text) {
     const std::string Cast = "(" + typeToCLLVM(Ty) + ")";
     // Keep an existing cast at the operation's width. A generic unsigned
@@ -4485,6 +4487,14 @@ std::string LLVMCWriter::binopStr(unsigned Opcode, const std::string &LHS,
   case llvm::Instruction::FDiv:
     return Floating(" / ");
   case llvm::Instruction::Add:
+    // Spell a negative displacement as subtraction only when the operand
+    // is the bare literal and its magnitude still fits the signed carrier.
+    if (Ty->isIntegerTy(32) || Ty->isIntegerTy(64))
+      if (const auto *C = llvm::dyn_cast_or_null<llvm::ConstantInt>(Right);
+          C && C->getType() == Ty && C->isNegative() &&
+          !C->getValue().isMinSignedValue() &&
+          RHS == integerConstantText(C->getValue()))
+        return LHS + " - " + integerConstantText(-C->getValue());
     return Modular(" + ");
   case llvm::Instruction::Sub:
     return Modular(" - ");
@@ -5146,7 +5156,10 @@ std::string LLVMCWriter::renderInlineImpl(const llvm::Instruction &Inst) {
     const std::string RHS = NeedsIntegerPointerOperand
                                 ? argumentOperand(Inst, Inst.getOperand(1))
                                 : valueStr(Inst.getOperand(1));
-    return "(" + binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType()) + ")";
+    return "(" +
+           binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType(),
+                    Inst.getOperand(1)) +
+           ")";
   }
   if (const auto *Trunc = llvm::dyn_cast<llvm::TruncInst>(&Inst)) {
     // Widen, arithmetic, then trunc back to that width. At 32 bits or
@@ -5190,7 +5203,8 @@ std::string LLVMCWriter::renderInlineImpl(const llvm::Instruction &Inst) {
           operandIsUnsignedWidth(L, DestW) && operandIsUnsignedWidth(R, DestW))
         return "(" + valueStr(L) + Token + valueStr(R) + ")";
       if (L && R && (DestW == 32 || DestW == 64 || DestW == 128))
-        return "(" + binopStr(Op, valueStr(L), valueStr(R), Trunc->getType()) +
+        return "(" +
+               binopStr(Op, valueStr(L), valueStr(R), Trunc->getType(), R) +
                ")";
       if (L && R) {
         llvm::Type *CarrierTy = BinW >= 32

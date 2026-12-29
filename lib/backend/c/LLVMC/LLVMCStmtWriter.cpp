@@ -2364,7 +2364,9 @@ void LLVMCWriter::writeInstructionImpl(
                    ? argumentOperand(Inst, Inst.getOperand(1))
                    : valueStr(Inst.getOperand(1));
     emitIndent(Indent);
-    OS << Name << " = " << binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType())
+    OS << Name << " = "
+       << binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType(),
+                   Inst.getOperand(1))
        << ";\n";
     return;
   }

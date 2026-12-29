@@ -279,6 +279,41 @@ TEST(CSourcePresentation, ExternalCallAddressesSurviveCProjection) {
   }
 }
 
+TEST(CSourcePresentation, LLVMOffsetsUseSubtractionWithinTheSignedRange) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare void @use_offsets(i64, i64, i32)
+    define i64 @parent_frame(i64 %frame, i32 %index) {
+      %shared = add i64 %frame, -496
+      %local = add i64 %frame, -400
+      %earlier = add i32 %index, -24
+      call void @use_offsets(i64 %shared, i64 %local, i32 %earlier)
+      ret i64 %shared
+    }
+    define i32 @half_range(i32 %value) {
+      %next = add i32 %value, -2147483648
+      ret i32 %next
+    }
+    define i64 @wide_half_range(i64 %value) {
+      %next = add i64 %value, -9223372036854775808
+      ret i64 %next
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, CEmitterOptions{}));
+  const llvm::StringRef Code(Source);
+  EXPECT_TRUE(Code.contains(" = frame - 0x1F0;")) << Source;
+  EXPECT_TRUE(Code.contains("(frame - 400)")) << Source;
+  EXPECT_TRUE(Code.contains("(index - 0x18)")) << Source;
+  EXPECT_TRUE(Code.contains(" + (-2147483647 - 1)")) << Source;
+  EXPECT_TRUE(Code.contains(" + (-9223372036854775807LL - 1)")) << Source;
+}
+
 TEST(CSourcePresentation, IndexedDataSizesPreserveEveryContainingSymbol) {
   BinaryImage Image;
   const auto Add = [&](va_t Start, uint64_t Size) {

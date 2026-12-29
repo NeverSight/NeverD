@@ -1120,7 +1120,8 @@ public:
                               const llvm::Value *Operand);
   std::string blockLabel(const llvm::BasicBlock *BB);
   std::string binopStr(unsigned Opcode, const std::string &LHS,
-                       const std::string &RHS, llvm::Type *Ty);
+                       const std::string &RHS, llvm::Type *Ty,
+                       const llvm::Value *Right);
   std::string integerPointerOperandStr(const llvm::Value *Operand,
                                        const llvm::CallBase *Call = nullptr,
                                        unsigned ArgIdx = 0);
