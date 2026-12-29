@@ -2298,14 +2298,19 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     // An actual label or a replacement statement still needs its own line.
     // Only join the keywords: print the child through writeStmts as usual,
     // including source positions and facts local to that path.
-    auto CanJoin = [&](const std::vector<HighStmt> &Arm) {
+    auto PlainArm = [&](const std::vector<HighStmt> &Arm) {
       if (Arm.size() != 1 || GoLowered)
         return false;
-      const HighStmt &First = Arm.front();
+      const auto *S = &Arm.front();
+      return S != FinallyTest && !SEHLandings.count(S) &&
+             !SEHLandingsBehind.count(S) && !BitFieldStatements.count(S);
+    };
+    auto CanJoin = [&](const std::vector<HighStmt> &Arm) {
+      if (!PlainArm(Arm))
+        return false;
+      const auto &First = Arm.front();
       return (First.Kind == StmtKind::If || First.Kind == StmtKind::IfElse) &&
-             &First != FinallyTest && !GotoTargets.count(First.Addr) &&
-             !SEHLandings.count(&First) && !SEHLandingsBehind.count(&First) &&
-             !BitFieldStatements.count(&First);
+             !GotoTargets.count(First.Addr);
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
@@ -2346,9 +2351,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     const auto *Then = &Stmt.Body;
     const auto *Other = HasElse ? &Stmt.ElseBody : nullptr;
     std::string Condition;
-    if (!HasBody) {
+    // An empty wrapper can repeat the label just printed before the
+    // test. Do not reserve an arm for it. A distinct entry into the
+    // arm still needs its own line, as does the condition itself.
+    auto PrintedAnchor = [&](const std::vector<HighStmt> &Arm) {
+      if (!PlainArm(Arm) || &Stmt == FinallyTest)
+        return false;
+      const auto &S = Arm.front();
+      return S.Kind == StmtKind::Block && S.Addr == Stmt.Addr &&
+             EmittedLabels.count(S.Addr) && stmtHiddenFromC(S);
+    };
+    if (!HasBody || (HasElse && PrintedAnchor(*Then))) {
       Condition = invertCondStr(*Stmt.Cond);
       Then = Other;
+      Other = nullptr;
+    } else if (HasElse && PrintedAnchor(*Other)) {
       Other = nullptr;
     } else if (HasElse && !CanJoin(*Other)) {
       if (CanJoin(*Then)) {
@@ -3422,6 +3439,25 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       // not hold for an edge that jumps here.
       DeferredFlagsProvedOne.clear();
     };
+    // Adjacent landing pads can share the jump to a common cleanup.
+    // Keep both entry points and use the first label as the source span
+    // for its transfer. The second jump must still be visible.
+    if (S.Kind == StmtKind::Goto && FunctionBody && End == Stmts.size() &&
+        I + 1 < End && !ItaniumInvokes.empty() && !GoLowered && S.GotoTarget &&
+        S.GotoTarget != InvalidVA) {
+      const auto &Next = Stmts[I + 1];
+      auto VisiblePad = [&](const HighStmt &Jump) {
+        return IsGotoTarget(Jump.Addr) && LandingPadLabels.count(Jump.Addr) &&
+               !EmittedLabels.count(Jump.Addr) && !Jump.AbnormalExit &&
+               !Jump.LeavesTry && !stmtHiddenFromC(Jump);
+      };
+      if (Next.Kind == StmtKind::Goto && Next.Addr != S.Addr &&
+          Next.GotoTarget == S.GotoTarget && VisiblePad(S) &&
+          VisiblePad(Next)) {
+        writeMappedStmt(S, [&] { EmitLabel(S.Addr); });
+        continue;
+      }
+    }
     EmitLabel(S.Addr);
     if (EmittedLabel && !ItaniumInvokes.empty() && FunctionBody &&
         End == Stmts.size() && tryWriteItaniumRetry(I, Indent))

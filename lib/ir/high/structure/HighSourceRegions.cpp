@@ -20,15 +20,18 @@
 #include "neverd/ir/SourceRegions.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighSourceFlow.h"
+#include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/SourceUnwind.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -99,8 +102,23 @@ unsigned nesting(const Region::List &Code) {
   return Max;
 }
 
+// Only the part before the first implicit entry can change. If the
+// entries are inside the last loop, keep its header and re-enter it
+// explicitly instead of falling through into a handler.
+struct OrdinaryPrefix {
+  std::vector<HighStmt> &Body;
+  size_t End;
+  const HighStmt *Header = nullptr;
+
+  HighStmt Reset{};
+  bool Rotated = false;
+
+  bool isolate(HighSourceFlowGraph &G, HighFunc &Function);
+  bool includesPrologue() const { return Reset.Kind == StmtKind::Assign; }
+};
+
 class HighRegions {
-  const HighSourceFlowGraph &Graph;
+  HighSourceFlowGraph &Graph;
   const MovingBranchObserver &BeforeMove;
   std::vector<ExprPtr> Flags;
   struct Run {
@@ -260,11 +278,14 @@ class HighRegions {
   }
 
 public:
-  HighRegions(const HighSourceFlowGraph &Graph,
+  HighRegions(HighSourceFlowGraph &Graph,
               const MovingBranchObserver &BeforeMove)
       : Graph(Graph), BeforeMove(BeforeMove) {}
 
-  bool rewrite(HighFunc &Function, unsigned OriginalDepth = 0) {
+  bool rewrite(HighFunc &Function, unsigned OriginalDepth = 0,
+               OrdinaryPrefix *Prefix = nullptr) {
+    auto &Dest = Prefix ? Prefix->Body : Function.Body;
+    const size_t End = Prefix ? Prefix->End : Dest.size();
     if (!Graph.Diagnostics.Complete || !Graph.Entry)
       return false;
     // One node in the flow oracle is one statement. The planner needs
@@ -295,7 +316,16 @@ public:
         // every case, default and jump. Do not drop an entry anchor,
         // another statement, or the final return of the function.
         const auto &N = Graph.Nodes[I];
-        if (N.Statement && N.Statement != &Function.Body.back() &&
+        // A jump into a post-tested body can leave the empty entry
+        // unreachable. The body has another incoming edge. Preserve
+        // the separate latch, which still evaluates the real test.
+        if (N.Statement && N.Statement->Kind == StmtKind::DoWhile &&
+            !N.Statement->sourceAddress() && !N.Test &&
+            Incoming[N.Successors.front()] > 1) {
+          ++Covered;
+          continue;
+        }
+        if (N.Statement && N.Statement != &Dest[End - 1] &&
             isUnanchoredValueReturn(*N.Statement)) {
           ++Covered;
           continue;
@@ -312,7 +342,7 @@ public:
             return false;
           TrailingReturn.push_back(S);
           ++Covered;
-          if (S == &Function.Body.back() && S->Kind == StmtKind::Return)
+          if (S == &Dest[End - 1] && S->Kind == StmtKind::Return)
             break;
           if ((S->Kind != StmtKind::Nop && S->Kind != StmtKind::Block) ||
               !S->Body.empty() || Tail.Successors.size() != 1 ||
@@ -405,48 +435,258 @@ public:
       if (Planned >= OriginalDepth || Planned + Plan->Flags > OriginalDepth)
         return false;
     }
-    if (!allocateFlags(Function, Plan->Flags))
+    const bool FirstTrip = Prefix && Prefix->includesPrologue();
+    if (!allocateFlags(Function, Plan->Flags + FirstTrip))
       return false;
+    if (FirstTrip) {
+      // The extra test belongs to the new entry, not a source branch.
+      // Choose its name with all the other temporaries, only on success.
+      Prefix->Reset.Dst = Graph.Nodes[Graph.Entry].Test = Flags.back();
+    }
     auto Body = materialize(Plan->Code);
     for (const auto *S : TrailingReturn)
       Body.push_back(*S);
-    Function.Body = std::move(Body);
+    if (Prefix && Prefix->Header && Fallthrough)
+      Body.emplace_back().Kind = StmtKind::Continue;
+    for (size_t I = End; I < Dest.size(); ++I)
+      Body.push_back(std::move(Dest[I]));
+    Dest = std::move(Body);
+    if (Prefix && Prefix->Rotated)
+      Function.Body.erase(Function.Body.end() - 2);
+    if (FirstTrip) {
+      // Reset has already been copied into the loop. Initialize it once
+      // outside, without moving the original header across a landing pad.
+      auto Outer = std::move(Function.Body.back());
+      Prefix->Reset.Val = HighExpr::makeConst(1, 1);
+      Function.Body.clear();
+      Function.Body.push_back(std::move(Prefix->Reset));
+      Function.Body.push_back(std::move(Outer));
+    }
     return true;
   }
 };
+
+// A record of calls to the panic runtime need not describe a handler
+// in this frame. Keep all calls and metadata; only the ordinary graph
+// can change, and only if the frame itself has no language dispatch.
+bool panicCallsOnly(const ExceptionFunction &EH) {
+  if (!EH.Rust || EH.Rust->UsesMSVCTables || EH.Rust->Panics.empty() ||
+      !EH.Rust->LandingPads.empty() || EH.hasLanguageTable())
+    return false;
+  ExceptionFunction Frame = EH;
+  Frame.Rust.reset();
+  return isPlainSourceUnwind(Frame);
+}
+
+// Check every edge before narrowing the graph. A prefix at function
+// scope must be closed in both directions. Inside an endless loop
+// the only allowed crossing is through its original header.
+bool OrdinaryPrefix::isolate(HighSourceFlowGraph &G, HighFunc &Function) {
+  if (!G.Diagnostics.Complete || !G.Entry)
+    return false;
+  llvm::SmallPtrSet<const HighStmt *, 32> Inside;
+  bool HasJump = false;
+  for (size_t I = 0; I < End; ++I)
+    walkStmt(Body[I], [&](const HighStmt &S) {
+      Inside.insert(&S);
+      HasJump |= S.Kind == StmtKind::Goto && S.GotoTarget != InvalidVA;
+    });
+  if (!HasJump)
+    return false;
+
+  // A jump from the prologue can skip the start of the loop on the
+  // first trip. If the prologue ends with that jump, rotate a loop
+  // with an unlabelled header instead of moving initialization under
+  // a flag. Otherwise the retry work can look reachable before its
+  // inputs have been set.
+  size_t Bypass = 0;
+  bool Entered = false;
+  if (Header) {
+    for (size_t I = 1; I < G.Nodes.size(); ++I) {
+      const auto &N = G.Nodes[I];
+      if (!N.Statement || N.Statement->Kind != StmtKind::Goto ||
+          Inside.contains(N.Statement) || N.Successors.size() != 1 ||
+          !Inside.contains(G.Nodes[N.Successors.front()].Statement))
+        continue;
+      Entered = true;
+      if (!Header->sourceAddress() && !Header->LoopHeaderAddr &&
+          Function.Body.size() > 1 &&
+          N.Statement == &Function.Body[Function.Body.size() - 2]) {
+        Bypass = I;
+        break;
+      }
+    }
+  }
+  llvm::SmallPtrSet<const HighStmt *, 32> Prologue;
+  if (Entered && !Bypass) {
+    for (size_t I = 0; I + 1 < Function.Body.size(); ++I)
+      walkStmt(Function.Body[I],
+               [&](const HighStmt &S) { Prologue.insert(&S); });
+    if (!Prologue.contains(G.Nodes[G.Entry].Statement))
+      return false;
+    Reset.Kind = StmtKind::Assign;
+    Reset.KeepsName = true;
+    Reset.Val = HighExpr::makeConst(0, 1);
+  }
+
+  std::vector<size_t> Map(G.Nodes.size());
+  size_t Size = 1, Loop = 0;
+  for (size_t I = 1; I < G.Nodes.size(); ++I) {
+    const auto *S = G.Nodes[I].Statement;
+    if (!S)
+      return false;
+    if (S == Header)
+      Loop = I;
+    if (Inside.contains(S) || Prologue.contains(S)) {
+      if (S->Kind == StmtKind::ItaniumTry)
+        return false;
+      Map[I] = Size++;
+    }
+  }
+  size_t Start = 0;
+  const size_t Pivot = Bypass ? G.Nodes[Bypass].Successors.front() : 0;
+  if (Header) {
+    if (!Loop || G.Nodes[Loop].Successors.size() != 1)
+      return false;
+    Start = G.Nodes[Loop].Successors.front();
+    if (!Map[Start] || !Inside.contains(G.Nodes[Start].Statement))
+      return false;
+    if (!includesPrologue()) {
+      if (Map[G.Entry])
+        return false;
+      G.Entry = Bypass ? Pivot : Start;
+    }
+  }
+  G.Entry = Map[G.Entry];
+  if (!G.Entry)
+    return false;
+  for (size_t I = 1; I < G.Nodes.size(); ++I) {
+    auto &N = G.Nodes[I];
+    for (auto &To : N.Successors) {
+      if (!Map[I]) {
+        // Apart from the old header and its initial bypass there is
+        // no way in. In particular, a handler cannot enter a rotated
+        // loop at the old header or need the removed jump as a label.
+        if (Map[To] && I != Loop && I != Bypass)
+          return false;
+        if (Bypass && (To == Loop ||
+                       (To == Bypass && N.Statement->Kind == StmtKind::Goto)))
+          return false;
+        continue;
+      }
+      if (!Map[To]) {
+        // A break or a fallthrough to a landing pad is not a retry.
+        if (!Loop || To != Loop)
+          return false;
+        if (Bypass || Prologue.contains(N.Statement))
+          To = Start;
+      }
+      // After rotation a retry does its original work before reaching
+      // the new head. Only that last edge ends the current iteration.
+      if (Bypass && To == Pivot)
+        To = Loop;
+      To = Map[To];
+    }
+    if (Map[I] && Map[I] != I)
+      G.Nodes[Map[I]] = std::move(N);
+  }
+  Rotated = Bypass != 0;
+  G.Nodes.resize(Size);
+  if (includesPrologue()) {
+    // First time: clear the fresh decision before taking any original
+    // branch. On every retry go directly to the original loop body.
+    const size_t Initial = G.Nodes.size();
+    G.Nodes.push_back({&Reset, {}, {G.Entry}, {std::nullopt}});
+    G.Entry = G.Nodes.size();
+    G.Nodes.push_back({nullptr, {}, {Initial, Map[Start]}, {true, false}});
+  }
+  return true;
+}
 } // namespace
 
 bool recoverHighSourceRegions(HighFunc &Function,
-                              const MovingBranchObserver &BeforeMove) {
-  // A plain frame description adds no handler edge to the statement graph.
-  // Leave the record attached; both output and navigation still need it.
+                              const MovingBranchObserver &BeforeMove,
+                              const std::set<va_t> &Dispatchers) {
   if (Function.Body.size() >= limits::ir::kHighSourceFlowMaxNodes ||
-      (Function.ExceptionMetadata &&
-       !isPlainSourceUnwind(*Function.ExceptionMetadata)) ||
       Function.HasUnresolvedSEHFrame ||
       !Function.CxxContinuationTargets.empty() ||
       !Function.ConversionFailure.empty())
     return false;
-  size_t Count = 0;
-  bool HasCopies = false;
-  bool HasJump = false, HasSwitch = false, HasLoop = false, Supported = true;
-  walkStmts(Function.Body, [&](const HighStmt &S) {
-    ++Count;
-    HasCopies |= S.IsPhiCopy;
-    HasJump |= S.Kind == StmtKind::Goto && S.GotoTarget != InvalidVA;
-    HasSwitch |= S.Kind == StmtKind::Switch;
-    HasLoop |= S.Kind == StmtKind::While;
-    Supported &= S.Kind != StmtKind::SEHTry && S.Kind != StmtKind::CxxTry &&
-                 S.Kind != StmtKind::ItaniumTry && !S.AbnormalExit &&
-                 !S.LeavesTry && S.CxxContinuationReturnTargets.empty();
-  });
-  if (!Supported)
+
+  const auto &EH = Function.ExceptionMetadata;
+  const bool Plain = !EH || isPlainSourceUnwind(*EH);
+  std::set<va_t> Entries;
+  if (!Dispatchers.empty()) {
+    if (!EH || !EH->Itanium || !EH->Itanium->IsCallSiteAddressForm ||
+        EH->ParseStatus != ExceptionParseStatus::Complete ||
+        EH->Itanium->ParseStatus != ExceptionParseStatus::Complete ||
+        (Function.StructuredExceptionRegions &&
+         Function.UnstructuredExceptionRegions) ||
+        (EH->Personality != ExceptionPersonality::GxxPersonalityV0 &&
+         EH->Personality != ExceptionPersonality::GccPersonalityV0 &&
+         EH->Personality != ExceptionPersonality::RustEhPersonality))
+      return false;
+    Entries = Dispatchers;
+    // The normalized table can name additional entries even if no
+    // remaining call has an explicit exceptional edge to them.
+    visitExceptionEntryPoints(
+        *EH, [&](va_t Entry, ExceptionEntryKind) { Entries.insert(Entry); });
+  } else if (!Plain && !panicCallsOnly(*EH)) {
     return false;
+  }
+
+  const HighStmt *First = nullptr;
+  size_t Count = 0, End = Function.Body.size();
+  bool HasCopies = false, HasTry = false;
+  bool HasJump = false, HasSwitch = false, HasLoop = false, Supported = true;
+  for (size_t I = 0; I < Function.Body.size(); ++I) {
+    walkStmt(Function.Body[I], [&](const HighStmt &S) {
+      ++Count;
+      HasCopies |= S.IsPhiCopy;
+      HasTry |= S.Kind == StmtKind::ItaniumTry;
+      HasJump |= S.Kind == StmtKind::Goto && S.GotoTarget != InvalidVA;
+      HasSwitch |= S.Kind == StmtKind::Switch;
+      HasLoop |= S.Kind == StmtKind::While;
+      Supported &= S.Kind != StmtKind::SEHTry && S.Kind != StmtKind::CxxTry &&
+                   !S.AbnormalExit && !S.LeavesTry &&
+                   S.CxxContinuationReturnTargets.empty();
+      if (!Entries.empty() &&
+          (Entries.erase(S.Addr) || Entries.count(S.LoopHeaderAddr) ||
+           Entries.count(S.NonEntryInstruction)) &&
+          !First) {
+        First = &S;
+        End = I;
+      }
+    });
+  }
+  if (!Supported || !Entries.empty() || (HasTry && !First) ||
+      (Function.StructuredExceptionRegions && !HasTry))
+    return false;
+  if (!Plain) {
+    if (!HasJump || Count >= limits::ir::kHighSourceFlowMaxNodes)
+      return false;
+    auto G = buildHighRegionGraph(Function);
+    HighRegions Regions(G, BeforeMove);
+    if (!First)
+      return Regions.rewrite(Function);
+    auto Recover = [&](OrdinaryPrefix Prefix) {
+      return Prefix.isolate(G, Function) &&
+             Regions.rewrite(Function, 0, &Prefix);
+    };
+    auto &Outer = Function.Body[End];
+    if (End + 1 == Function.Body.size() && Outer.Kind == StmtKind::While &&
+        isEndlessLoop(Outer)) {
+      for (size_t I = 0; I < Outer.Body.size(); ++I)
+        if (&Outer.Body[I] == First)
+          return Recover({Outer.Body, I, &Outer});
+    }
+    return Recover({Function.Body, End});
+  }
   auto Layout = [&] {
     if (HasJump) {
       if (Count >= limits::ir::kHighSourceFlowMaxNodes)
         return false;
-      const auto Graph = buildHighRegionGraph(Function);
+      auto Graph = buildHighRegionGraph(Function);
       return HighRegions(Graph, BeforeMove).rewrite(Function);
     }
     // Local loop tests need no control graph, even for long runs
@@ -468,7 +708,7 @@ bool recoverHighSourceRegions(HighFunc &Function,
       return Changed;
     if (Depth <= limits::ir::kSourceRegionSectionDepth)
       return Changed;
-    const auto Graph = buildHighRegionGraph(Function);
+    auto Graph = buildHighRegionGraph(Function);
     return HighRegions(Graph, BeforeMove).rewrite(Function, Depth) || Changed;
   };
   bool Changed = Layout();

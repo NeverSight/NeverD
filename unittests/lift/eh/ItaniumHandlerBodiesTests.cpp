@@ -16,6 +16,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/dialect/SourceDialect.h"
 #include "neverd/debug/DebugContext.h"
@@ -600,6 +601,49 @@ HighFunc cleanupFunction(ItaniumEHInfo LSDA, std::vector<HighStmt> Body,
   return Func;
 }
 
+TEST(ItaniumHandlerBodies, APadLabelBeforeATestDoesNotOccupyAnArm) {
+  for (bool First : {false, true}) {
+    auto Test = branch(call("again", kDtor, {}), {anchor(kPad)});
+    Test.Kind = StmtKind::IfElse;
+    Test.Addr = kPad;
+    Test.ElseBody = {statement(call("drop", kRelease, {}, true))};
+    if (!First)
+      std::swap(Test.Body, Test.ElseBody);
+    auto Risk = assign(1, callAt("make", kRisky, kCall), kCall);
+    auto F = cleanupFunction(cleanupSites({{kCall, kPad}}), {Risk, ret(use(1))},
+                             {resume(exception())});
+    F.Body[2] = Test;
+    const auto C = body(emit(located(F), false));
+    auto Pad = C.find("L_401040:");
+    ASSERT_NE(Pad, std::string::npos) << C;
+    EXPECT_EQ(C.find("L_401040:", Pad + 1), std::string::npos) << C;
+    EXPECT_EQ(C.find("else", Pad), std::string::npos) << C;
+    EXPECT_EQ(C.find('!', Pad) < C.find("again("), First) << C;
+    EXPECT_LT(Pad, C.find("again(")) << C;
+    EXPECT_LT(C.find("again("), C.find("drop(")) << C;
+    EXPECT_NE(C.find("drop("), std::string::npos) << C;
+  }
+}
+
+TEST(ItaniumHandlerBodies, AnUnlabelledCallStillOwnsItsOperandDiagnostic) {
+  // Include a local read so the operand has to be evaluated by the
+  // caller when it fills the record, rather than inside the thunk.
+  auto Arg = HighExpr::makeBinop(NdOp::INT_ADD, use(7), HighExpr::makeUndef(8));
+  auto Risk = call("risky", kRisky, {Arg}, true);
+  Risk->CallSiteAddr = kCall;
+  auto Test = branch(use(7), {statement(Risk)});
+  Test.Addr = kEntry + 1;
+  auto F = cleanupFunction(
+      cleanupSites({{kCall, kPad}}),
+      {assign(7, call("seed", kDtor, {}), kEntry), Test, ret(constant(5))});
+  const std::string C = body(emit(located(F), false));
+  ASSERT_NE(C.find("neverd_eh_invoke("), std::string::npos) << C;
+  EXPECT_NE(C.find("no recovered semantics at 0x401004"), std::string::npos)
+      << C;
+  EXPECT_EQ(C.find("no recovered semantics at 0x401001"), std::string::npos)
+      << C;
+}
+
 TEST(ItaniumHandlerBodies, OnlyTheNormalEntryCopiesItsValueIntoASharedPad) {
   for (bool Entered : {false, true}) {
     SCOPED_TRACE(Entered);
@@ -1021,6 +1065,72 @@ TEST(ItaniumHandlerBodies, GuardedReturnAndStoppingCallBothEndTheNormalPath) {
   EXPECT_NE(Entered.find("goto L_401040;"), std::string::npos) << Entered;
   EXPECT_LT(Entered.find("L_401020:"), Entered.find("return 9;")) << Entered;
   EXPECT_EQ(Entered.find("} while (0);"), std::string::npos) << Entered;
+}
+
+TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
+  constexpr va_t Middle = kPad + 0x10;
+  constexpr va_t Last = kPad + 0x20;
+  for (bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    auto First = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto Next = statement(callAt("next", kRisky2, kOther, true), kOther);
+    auto Third = assign(1, callAt("third", kRelease, kLater), kLater);
+    auto Sites =
+        cleanupSites({{kCall, kPad}, {kOther, Middle}, {kLater, Last}});
+    auto F =
+        cleanupFunction(std::move(Sites), {First, Next, Third, ret(use(1))},
+                        {anchor(Middle), anchor(Last)});
+    auto &A = F.Body[4];
+    auto &B = F.Body[5];
+    A.Kind = B.Kind = StmtKind::Goto;
+    A.GotoTarget = kPad + 0x30;
+    B.GotoTarget = Shared ? A.GotoTarget : Last;
+    const HighSourceMap Locations{
+        observeHighStatement(F.Entry, {kPad, 0}, A),
+        observeHighStatement(F.Entry, {Middle, 0}, B)};
+    F.Body.push_back(statement(call("drop", kDtor, {}, true)));
+    F.Body.push_back(anchor(kPad + 0x30));
+    F.Body.push_back(resume(exception()));
+    F = located(F);
+    const auto C = emit(F, /*Structured=*/false);
+    EXPECT_EQ(llvm::StringRef(body(C)).count("neverd_eh_invoke("), 3u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("goto L_401070;"), 1u) << C;
+    const auto FirstLabel = C.find("L_401040:");
+    const auto SecondLabel = C.find("L_401050:");
+    const auto LastLabel = C.find("L_401060:");
+    const auto Jump = C.find("goto L_401070;");
+    ASSERT_NE(LastLabel, std::string::npos) << C;
+    EXPECT_LT(FirstLabel, SecondLabel) << C;
+    EXPECT_LT(SecondLabel, LastLabel) << C;
+    EXPECT_NE(C.find("drop(", LastLabel), std::string::npos) << C;
+    EXPECT_LT(FirstLabel, Jump) << C;
+    EXPECT_LT(Jump, LastLabel) << C;
+    if (!Shared) {
+      EXPECT_LT(Jump, SecondLabel) << C;
+      continue;
+    }
+    EXPECT_LT(SecondLabel, Jump) << C;
+    CSourceMap Map;
+    Map.HighSources = &Locations;
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    Options.EmitComments = false;
+    Options.StructuredExceptionSyntax = false;
+    Options.Format = BinaryFormat::ELF;
+    Options.SourceMap = &Map;
+    std::string Mapped;
+    llvm::raw_string_ostream Out(Mapped);
+    ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options));
+    Out.flush();
+    EXPECT_EQ(C, Mapped);
+    ASSERT_EQ(Map.Anchors.size(), 2u);
+    const auto Span = [&](size_t I) {
+      const auto &A = Map.Anchors[I];
+      return llvm::StringRef(Mapped).slice(A.Span.Begin, A.Span.End);
+    };
+    EXPECT_TRUE(Span(0).contains("L_401040:"));
+    EXPECT_TRUE(Span(1).contains("goto L_401070;"));
+  }
 }
 
 TEST(ItaniumHandlerBodies, AnEmptyPadCanPointAcrossOtherEmptyEntries) {

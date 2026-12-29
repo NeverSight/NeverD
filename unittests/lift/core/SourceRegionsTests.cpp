@@ -162,6 +162,182 @@ void compare(const std::vector<Block> &Graph, const Plan &P) {
   }
 }
 
+unsigned constantWrites(const Region::List &Code) {
+  unsigned Count = 0;
+  for (const auto &R : Code) {
+    if (R.K == Region::Set &&
+        R.Condition.K == neverd::source_regions::Test::Constant)
+      ++Count;
+    for (const auto &Arm : R.Arms)
+      Count += constantWrites(Arm);
+  }
+  return Count;
+}
+
+TEST(SourceRegions, TwoEntryCopiesUseASingleSavedDecision) {
+  // Enter at 1 or skip directly to 2. Every retry must visit 1.
+  // Saving the choice once must not move either transfer to the join.
+  for (unsigned Order = 0; Order != 4; ++Order) {
+    SCOPED_TRACE(Order);
+    std::vector<Block> G(4);
+    G[0].Edges = {{1, true}, {2, true}};
+    G[1].Edges = {{2, true}};
+    G[2].Edges = {{1, true}, {3, true}};
+    if (Order & 1)
+      std::swap(G[0].Edges[0], G[0].Edges[1]);
+    if (Order & 2)
+      std::swap(G[2].Edges[0], G[2].Edges[1]);
+    for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+      auto P = build(G, 0, Scope);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+      // Only the retry can need an unconditional assignment.
+      EXPECT_LE(constantWrites(P->Code), 1u);
+    }
+  }
+}
+
+// A consumer of the value computed in either body must not appear
+// reachable past two independent tests that skip both definitions.
+bool complementaryBodies(const Region::List &Code, unsigned A, unsigned B) {
+  auto Has = [](const Region::List &Arm, unsigned Id) {
+    return std::any_of(Arm.begin(), Arm.end(), [&](const Region &R) {
+      return R.K == Region::Body && R.Index == Id;
+    });
+  };
+  for (const Region &R : Code) {
+    if (R.K == Region::If)
+      for (unsigned Side : {0u, 1u})
+        if (Has(R.Arms[Side], A) && Has(R.Arms[!Side], B))
+          return true;
+    for (const auto &Arm : R.Arms)
+      if (complementaryBodies(Arm, A, B))
+        return true;
+  }
+  return false;
+}
+
+TEST(SourceRegions, BypassAndExplicitChoiceSupplyOneJoin) {
+  // A direct bypass and the path through 4 both compute the result
+  // in 5. The only alternative is 3. Keep all three edge effects.
+  for (bool Copies : {false, true})
+    for (unsigned Order = 0; Order < 4; ++Order) {
+      SCOPED_TRACE(Copies);
+      SCOPED_TRACE(Order);
+      std::vector<Block> G(7);
+      G[0].Edges = {{1, Copies}, {2, Copies}};
+      G[1].Edges = {{3, Copies}, {4, Copies}};
+      G[2].Edges = {{5, Copies}};
+      G[3].Edges = {{6, Copies}};
+      G[4].Edges = {{5, Copies}};
+      G[5].Edges = {{6, Copies}};
+      if (Order & 1)
+        std::swap(G[0].Edges[0], G[0].Edges[1]);
+      if (Order & 2)
+        std::swap(G[1].Edges[0], G[1].Edges[1]);
+      auto P = build(G, 0);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+      EXPECT_TRUE(complementaryBodies(P->Code, 3, 5));
+    }
+}
+
+TEST(SourceRegions, ASharedUseCannotBypassBothGuardedReaders) {
+  // Each reader has two entrances. Both supply 8, either immediately
+  // or after their own value transfers. The only path around the two
+  // readers also bypasses 8. Save one choice, not a test per reader.
+  for (bool Indirect : {false, true})
+    for (unsigned Order = 0; Order < 16; ++Order) {
+      SCOPED_TRACE(Indirect);
+      SCOPED_TRACE(Order);
+      std::vector<Block> G(Indirect ? 13 : 11);
+      G[0].Edges = {{1, true}, {2, true}};
+      G[1].Edges = {{3, true}, {10, true}};
+      const bool DirectCopies = Order & 8;
+      G[2].Edges = {{6, true}, {7, DirectCopies}};
+      G[3].Edges = {{4, true}, {5, DirectCopies}};
+      G[4].Edges = {{5, true}};
+      G[5].KeepGuard = G[7].KeepGuard = true;
+      G[5].Edges = {{8, true}, {9, true}};
+      G[6].Edges = {{7, true}};
+      G[7].Edges = {{8, true}};
+      G[8].Edges = {{10, true}};
+      G[9].Edges = {{8, true}};
+      if (Indirect) {
+        G[7].Edges = {{11, true}, {12, true}};
+        G[11].Edges = {{8, true}, {12, true}};
+        G[12].Edges = {{8, true}};
+      }
+      if (Order & 1)
+        std::swap(G[0].Edges[0], G[0].Edges[1]);
+      if (Order & 2)
+        std::swap(G[1].Edges[0], G[1].Edges[1]);
+      if (Order & 4)
+        std::swap(G[5].Edges[0], G[5].Edges[1]);
+      for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+        auto P = build(G, 0, Scope);
+        ASSERT_TRUE(P);
+        compare(G, *P);
+        EXPECT_TRUE(complementaryBodies(P->Code, 5, 7));
+        // The two entrances to each reader agree on the selected
+        // arm. Keep one write even if only one entrance has copies.
+        EXPECT_LE(constantWrites(P->Code), Indirect ? 4u : 3u);
+      }
+    }
+}
+
+TEST(SourceRegions, SingleEntryReadersDoNotNeedASecondChoice) {
+  // Each guarded read has just one entrance. The existing decision
+  // suffices even when one outcome bypasses the transfer to 3.
+  // Either side of 4 may reach the join directly or via a copy block.
+  for (bool Via : {false, true})
+    for (unsigned Order = 0; Order < 8; ++Order) {
+      SCOPED_TRACE(Via);
+      SCOPED_TRACE(Order);
+      std::vector<Block> G(Via ? 7 : 6);
+      G[0].Edges = {{1, true}, {2, true}};
+      G[1].KeepGuard = G[4].KeepGuard = true;
+      G[1].Edges = {{3, true}};
+      G[2].Edges = {{5, true}, {4, true}};
+      G[3].Edges = {{5, true}};
+      G[4].Edges = {{5, true}, {Via ? 6u : 3u, true}};
+      if (Via)
+        G[6].Edges = {{3, true}};
+      if (Order & 1)
+        std::swap(G[0].Edges[0], G[0].Edges[1]);
+      if (Order & 2)
+        std::swap(G[2].Edges[0], G[2].Edges[1]);
+      if (Order & 4)
+        std::swap(G[4].Edges[0], G[4].Edges[1]);
+      for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+        auto P = build(G, 0, Scope);
+        ASSERT_TRUE(P);
+        compare(G, *P);
+        EXPECT_LE(P->Flags, 1u);
+      }
+    }
+}
+
+TEST(SourceRegions, ConsecutiveDiamondsReuseOneDecisionAfterItsLastTest) {
+  // Each pair chooses the following pair. Edge-specific copies must
+  // still use the current choice, even with the same local reused.
+  for (bool Copies : {false, true})
+    for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+      SCOPED_TRACE(Copies);
+      std::vector<Block> G(10);
+      G[0].Edges = {{1, Copies}, {2, Copies}};
+      for (unsigned First : {1u, 3u, 5u})
+        for (unsigned I : {First, First + 1})
+          G[I].Edges = {{First + 2, Copies}, {First + 3, Copies}};
+      G[7].Edges = {{9, Copies}};
+      G[8].Edges = {{9, Copies}};
+      auto P = build(G, 0, Scope);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+      EXPECT_EQ(P->Flags, 1u);
+    }
+}
+
 TEST(SourceRegions, ALeadingExitTestsEveryEntryAndRetry) {
   // Block 3 is shared with the bypass. Only a trip around 1/2 may
   // perform the backedge copies, even on the first failed header test.
@@ -434,20 +610,27 @@ TEST(SourceRegions, ABypassNeedsOnlyOneDefaultPerIteration) {
         // An actual transfer on the short edge is not just a default.
         if (Copy)
           continue;
-        unsigned Defaults = 0;
-        auto Count = [&](auto &&Self, const Region::List &Code) -> void {
-          for (const auto &R : Code) {
-            if (R.K == Region::Set &&
-                R.Condition.K == neverd::source_regions::Test::Constant)
-              ++Defaults;
-            for (const auto &Arm : R.Arms)
-              Self(Self, Arm);
-          }
-        };
-        Count(Count, P->Code);
-        EXPECT_LE(Defaults, 1u);
+        EXPECT_LE(constantWrites(P->Code), 1u);
       }
     }
+  }
+}
+
+TEST(SourceRegions, OnlyOneCaseNeedsToClearTheOuterExit) {
+  // The first three cases leave the loop. Only the last one reaches
+  // a test that can retry it. Keep edge copies on both sides.
+  std::vector<Block> G(6);
+  G[0].Switch = true;
+  G[0].Edges = {{1, true}, {2, true}, {3, true}, {4, true}};
+  for (unsigned I : {1u, 2u, 3u})
+    G[I].Edges = {{5, true}};
+  G[4].Edges = {{0, true}, {5, true}};
+  for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+    auto P = build(G, 0, Scope);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    // One default before the switch and at most one exception.
+    EXPECT_LE(constantWrites(P->Code), 2u);
   }
 }
 
@@ -545,6 +728,47 @@ unsigned depth(const Region::List &Code) {
     for (const auto &Arm : Op.Arms)
       Result = std::max(Result, 1 + depth(Arm));
   return Result;
+}
+
+TEST(SourceRegions, KnownExitDoesNotBuryTheOtherRetryLoop) {
+  // Enter 4 from 3 or 9. Its first edge leads back to 2, while
+  // the other enters the nested retries at 5. A guard shared with
+  // other exits must not add another level around those retries.
+  std::vector<Block> G(10);
+  G[0].Edges = {{1}};
+  G[1].Edges = {{9}, {2}};
+  G[2].Edges = {{3}, {9}};
+  G[3].Edges = {{4}, {1}};
+  G[4].Edges = {{2}, {5}};
+  G[5].Edges = {{5, true}, {6}};
+  G[6].Edges = {{5}, {7}};
+  G[7].Edges = {{8}, {9}};
+  G[8].KeepGuard = true;
+  G[8].Edges = {{6}, {4}};
+  G[9].Edges = {{4}, {3}};
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+  EXPECT_LE(depth(P->Code), 8u);
+}
+
+TEST(SourceRegions, APrivateLoopExitDoesNotNeedAnotherSavedTest) {
+  // The first pass can start at 1 or 3. Inside the cycle, 2 can
+  // retry 1 directly. Keep the outgoing test at its definition, not
+  // a second test of a shared temporary after both arms.
+  std::vector<Block> G(5);
+  G[0].Edges = {{1}, {3}};
+  G[1].Edges = {{4}, {2}};
+  G[2].Edges = {{3}, {1}};
+  G[3].Edges = {{4}};
+  G[4].Edges = {{1}};
+  for (auto Scope : {LocalScope::Block, LocalScope::Function}) {
+    auto P = build(G, 0, Scope);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    EXPECT_LE(P->Flags, 2u);
+    EXPECT_LE(depth(P->Code), 4u);
+  }
 }
 
 TEST(SourceRegions, TheSavedDecisionChoosesBothIncomingCopies) {
@@ -735,6 +959,32 @@ TEST(SourceRegions, SimpleLaddersNeedNoSavedChoices) {
   compare(G, *P);
 }
 
+TEST(SourceRegions, APostTestAtTheEndOfALadderNeedsNoSavedChoice) {
+  // Each test can leave for the same join. The long path has a private
+  // retry followed by a choice of returning or reaching that join.
+  // Vary the order of every exit so the trace check also reaches the retry.
+  constexpr unsigned Retry = 5, Join = 9;
+  for (unsigned Order = 0; Order < (1u << Retry); ++Order) {
+    SCOPED_TRACE(Order);
+    std::vector<Block> G(Join + 1);
+    for (unsigned I = 0; I < Retry; ++I) {
+      G[I].Edges = {{I + 1, true}, {Join, true}};
+      if (Order & (1u << I))
+        std::swap(G[I].Edges[0], G[I].Edges[1]);
+    }
+    G[Retry].Edges = {{Retry}, {6}};
+    G[6].Edges = {{7, true}, {8}};
+    G[8].Edges = {{Join, true}};
+    for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+      auto P = build(G, 0, Scope);
+      ASSERT_TRUE(P);
+      EXPECT_EQ(P->Flags, 0u);
+      EXPECT_LE(depth(P->Code), 3u);
+      compare(G, *P);
+    }
+  }
+}
+
 TEST(SourceRegions, AnOptionalInnerLoopDoesNotRepeatTheOuterDecision) {
   // With copies on retry, the inner loop needs an explicit exit.
   // Without them, its post-test must not run if the loop was skipped.
@@ -852,6 +1102,28 @@ TEST(SourceRegions, SelfRetryCanPrecedeTwoOtherSwitchExits) {
   auto P = build(G, 0);
   ASSERT_TRUE(P);
   compare(G, *P);
+}
+
+TEST(SourceRegions, TwoSwitchesShareActionsOnlyOnTheFirstTrip) {
+  // The first dispatch can enter an action directly. After its copies
+  // a retry always evaluates the second switch, never another shortcut.
+  for (unsigned Count : {2u, 3u, 4u}) {
+    SCOPED_TRACE(Count);
+    const unsigned Finish = Count + 2;
+    std::vector<Block> G(Finish + 1);
+    for (unsigned Head : {0u, 1u}) {
+      G[Head].Switch = true;
+      for (unsigned I = 1; I < Finish; ++I)
+        G[Head].Edges.push_back({I, true});
+    }
+    for (unsigned I = 2; I < Finish; ++I)
+      G[I].Edges = {{1, true}, {Finish, true}};
+    for (auto Scope : {LocalScope::Block, LocalScope::Function}) {
+      auto P = build(G, 0, Scope);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+    }
+  }
 }
 
 TEST(SourceRegions, InnerLoopOwnsItsPrivateExitTest) {

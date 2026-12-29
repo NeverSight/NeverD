@@ -19,9 +19,12 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceRegions.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
+#include <algorithm>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -104,28 +107,241 @@ const llvm::ICmpInst *argumentBitTest(const llvm::BasicBlock &BB) {
     return nullptr;
   return Cmp;
 }
+
+// A read that may trap can make all definitions of a later use look
+// unreachable in a sibling arm. Keep those entries explicit instead of
+// routing live values across them with saved decisions.
+struct LabeledSection {
+  std::vector<unsigned> Layout;
+  unsigned Size = 0;
+  source_regions::Plan Control;
+  unsigned Incoming = 0;
+};
+
+// Start at the function entry and each guarded read. Two owners reaching
+// the same block make that join another entry. At the fixed point no edge
+// from outside can enter the middle of a section.
+bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
+                         std::vector<LabeledSection> &Sections) {
+  const unsigned N = Blocks.size();
+  std::vector<bool> Entry(N);
+  Entry[0] = true;
+  std::vector<unsigned> Owner(N), Queue;
+  size_t Work = 0;
+  bool Changed;
+  do {
+    std::fill(Owner.begin(), Owner.end(), N);
+    Owner[0] = 0;
+    Queue.assign(1, 0);
+    Changed = false;
+    Work += N;
+    for (size_t K = 0; K < Queue.size(); ++K) {
+      unsigned I = Queue[K];
+      if (Entry[I] && Owner[I] != I)
+        continue;
+      for (auto E : Blocks[I].Edges) {
+        if (++Work > limits::ir::kSourceRegionWork)
+          return false;
+        unsigned T = E.Target;
+        if (Owner[T] == N) {
+          if (Blocks[T].KeepGuard)
+            Entry[T] = true;
+          Owner[T] = Entry[T] ? T : Owner[I];
+          Queue.push_back(T);
+        } else if (!Entry[T] && Owner[T] != Owner[I]) {
+          Entry[T] = true;
+          Changed = true;
+        }
+      }
+    }
+  } while (Changed);
+  if (Queue.size() != N)
+    return false;
+
+  std::vector<unsigned> Which(N), Position(N);
+  for (unsigned I = 0; I < N; ++I)
+    if (Entry[I]) {
+      Which[I] = Sections.size();
+      Sections.emplace_back().Layout.push_back(I);
+    }
+  if (Sections.size() == 1 || Sections.size() - 1 >= LabelBudget)
+    return false;
+  for (unsigned I = 0; I < N; ++I)
+    if (!Entry[I]) {
+      auto &Layout = Sections[Which[Owner[I]]].Layout;
+      Position[I] = Layout.size();
+      Layout.push_back(I);
+    }
+
+  // Each external destination gets one terminal, not a copy of the
+  // destination's body. Edge copies still refer to the real successor.
+  llvm::DenseMap<unsigned, unsigned> Exits;
+  for (auto &S : Sections) {
+    const unsigned Root = S.Layout.front();
+    S.Size = S.Layout.size();
+    std::vector<Block> Local;
+    Local.reserve(S.Size);
+    Exits.clear();
+    for (unsigned I = 0; I < S.Size; ++I) {
+      auto &B = Local.emplace_back(Blocks[S.Layout[I]]);
+      for (auto &E : B.Edges) {
+        unsigned T = E.Target;
+        if (Owner[T] == Root) {
+          E.Target = Position[T];
+          continue;
+        }
+        if (!T || !Entry[T])
+          return false;
+        auto [It, New] = Exits.try_emplace(T, S.Layout.size());
+        E.Target = It->second;
+        if (New) {
+          S.Layout.push_back(T);
+          ++Sections[Which[T]].Incoming;
+        }
+      }
+    }
+    // Prefer ordinary labels unless even the old label count alone
+    // exceeds the number of explicit jumps this plan needs.
+    if (Exits.size() >= LabelBudget)
+      return false;
+    LabelBudget -= Exits.size();
+    Local.resize(S.Layout.size());
+    auto Plan = source_regions::build(Local, 0);
+    if (!Plan)
+      return false;
+    S.Control = std::move(*Plan);
+  }
+
+  // The last jump can fall through when the destination is next. Form
+  // chains from their heads first, without moving a branch or edge copy.
+  // If chains meet, keep a jump on the later one. A cycle always keeps
+  // its backedge. No edge can lead back to the function's entry section.
+  const unsigned Count = Sections.size();
+  std::vector<unsigned> Next(Count, Count);
+  std::vector<bool> Follows(Count), Placed(Count);
+  for (unsigned I = 0; I < Count; ++I) {
+    const auto &S = Sections[I];
+    const auto &Code = S.Control.Code;
+    if (Code.empty() || Code.back().K != Region::Body ||
+        Code.back().Index < S.Size)
+      continue;
+    const unsigned To = Which[S.Layout[Code.back().Index]];
+    Next[I] = To;
+    Follows[To] = true;
+  }
+  // The preferred successor may already have been printed. When
+  // the final choice has two exits, let its other arm fall through
+  // instead, provided no chain already leads there. Only edge copies
+  // may move under the test, on the very path that already ran them.
+  auto Alternate = [&](LabeledSection &S) {
+    auto &Code = S.Control.Code;
+    auto Else = std::prev(Code.end());
+    while (Else != Code.begin() && std::prev(Else)->K == Region::Copies)
+      --Else;
+    if (Else == Code.begin())
+      return Count;
+    auto &Choice = *std::prev(Else);
+    if (Choice.K != Region::If || !Choice.Arms.back().empty())
+      return Count;
+    auto &Arm = Choice.Arms.front();
+    if (Arm.empty() || Arm.back().K != Region::Body ||
+        Arm.back().Index < S.Size)
+      return Count;
+    const unsigned To = Which[S.Layout[Arm.back().Index]];
+    if (Placed[To] || Follows[To])
+      return Count;
+    Region::List Tail;
+    Tail.splice(Tail.end(), Code, Else, Code.end());
+    Code.splice(Code.end(), Arm);
+    Arm.swap(Tail);
+    Choice.Condition = Choice.Condition.inverted();
+    return To;
+  };
+  std::vector<LabeledSection> Order;
+  Order.reserve(Count);
+  for (bool Cycles : {false, true})
+    for (unsigned I = 0; I < Count; ++I) {
+      if (Follows[I] != Cycles || Placed[I])
+        continue;
+      for (unsigned At = I;; At = Next[At]) {
+        Placed[At] = true;
+        auto &S = Order.emplace_back(std::move(Sections[At]));
+        auto &To = Next[At];
+        if (To != Count && Placed[To])
+          To = Alternate(S);
+        if (To == Count)
+          break;
+        S.Control.Code.pop_back();
+        --Sections[To].Incoming;
+      }
+    }
+  Sections = std::move(Order);
+  return true;
+}
 } // namespace
 
 bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
+  // For a name alone, or whole integer arguments in their original
+  // order, changing the statement layout needs no ABI reconstruction.
+  // Leave implicit results, split values and source prototypes to their
+  // existing projection.
+  auto SimpleSignature = [&] {
+    if (!DebugFn)
+      return true;
+    const auto &D = *DebugFn;
+    if (D.IsVariadic || D.NoReturn || D.CallConv != DebugCallConv::Unknown ||
+        D.ExplicitEntryDeclaration || !D.PrototypeDeclaration.empty())
+      return false;
+    if (!D.ReturnType && D.Params.empty())
+      return true;
+    auto Integer = [](const TypeRef &T, llvm::Type *Value) {
+      return T && T->Kind == NdTypeKind::Int && Value->isIntegerTy() &&
+             T->Size && T->Size <= Value->getIntegerBitWidth() / 8;
+    };
+    if (!D.takesParamsInOrder() || !Integer(D.ReturnType, Fn.getReturnType()) ||
+        Fn.arg_size() != D.Params.size() || Fn.isVarArg())
+      return false;
+    for (auto &Arg : Fn.args()) {
+      unsigned I = Arg.getArgNo();
+      if (debugParamIndexOf(I, -1) != I ||
+          !Integer(D.Params[I].second, Arg.getType()))
+        return false;
+    }
+    return true;
+  };
   // Do not claim scopes with alternate entries, an addressable label or a
   // layout-specific join/cursor projection. They have separate owners.
-  if ((!Opts.Image && !FunctionEntry) || DebugFn || Fn.hasPersonalityFn() ||
-      !AddressLabelBlocks.empty() || !JoinCallArgAllocas.empty() ||
-      !ForwardedFieldArgs.empty() || !InlinedFallthroughBlocks.empty() ||
-      !FoldedJoinArms.empty() || Fn.size() > limits::ir::kSourceRegionBlocks ||
+  if ((!Opts.Image && !FunctionEntry) || !SimpleSignature() ||
+      Fn.hasPersonalityFn() || !AddressLabelBlocks.empty() ||
+      !JoinCallArgAllocas.empty() || !ForwardedFieldArgs.empty() ||
+      !InlinedFallthroughBlocks.empty() || !FoldedJoinArms.empty() ||
+      Fn.size() > limits::ir::kSourceRegionBlocks)
+    return false;
+  const bool EdgesOnly =
       Fn.getInstructionCount() >
-          limits::backend::kLLVMCScalarRegionsBuildInstructionsLimit)
+      limits::backend::kLLVMCScalarRegionsBuildInstructionsLimit;
+
+  // Without scanning operands we cannot tell whether a debug local
+  // crosses a trapping read. Keep its existing projection. Also avoid
+  // replanning a purely inline return with no referenced labels.
+  if (EdgesOnly && (DebugFn || ReferencedBlocks.empty()))
     return false;
 
-  // The layout scan can predict that a common return will be inlined.
-  // With a PHI fed by calls or loads, the ordinary writer may still need
-  // a jump after emitting the transfers. Plan those return edges too.
-  if (ReferencedBlocks.empty() &&
-      llvm::none_of(Fn, [](const llvm::BasicBlock &BB) {
-        return llvm::isa<llvm::ReturnInst>(BB.getTerminator()) &&
-               !BB.phis().empty() &&
-               BB.phis().begin()->getNumIncomingValues() > 1;
-      }))
+  // The layout scan can predict an inline return, yet the ordinary
+  // writer may still need a jump after PHI transfers or when a split
+  // return retains unused state markers. Plan those edges too.
+  auto NeedsReturnPlan = [](const llvm::BasicBlock &BB) {
+    const auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(BB.getTerminator());
+    if (!Ret)
+      return false;
+    if (!BB.phis().empty())
+      return BB.phis().begin()->getNumIncomingValues() > 1;
+    return BB.size() > 1 && llvm::all_of(BB, [&](const auto &I) {
+             return &I == Ret ||
+                    (I.use_empty() && llvm_source_unknown::isValue(&I));
+           });
+  };
+  if (ReferencedBlocks.empty() && llvm::none_of(Fn, NeedsReturnPlan))
     return false;
 
   std::vector<Block> Blocks(Fn.size());
@@ -145,6 +361,21 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         !llvm::isa<llvm::UncondBrInst, llvm::CondBrInst, llvm::SwitchInst,
                    llvm::ReturnInst, llvm::UnreachableInst>(Term))
       return false;
+    // A few large basic blocks need not hide an ordinary loop. Beyond
+    // the scalar scan budget, look only at the terminators. Preserve
+    // every body and guard, and ask the writer to handle every PHI edge.
+    // Do not scan call users, inspect expressions or group switch cases.
+    if (EdgesOnly) {
+      if (llvm::isa<llvm::SwitchInst>(Term))
+        return false;
+      B.KeepGuard = true;
+      for (unsigned I = 0; I < Term->getNumSuccessors(); ++I) {
+        auto *To = Term->getSuccessor(I);
+        B.Edges.push_back({static_cast<unsigned>(BlockLayout.lookup(To)),
+                           !To->phis().empty()});
+      }
+      continue;
+    }
     // A direct read of missing machine state prints a trapping expression.
     // Preserve its guard. A PHI, deferred copy or omitted conversion
     // transports availability instead of observing the value here.
@@ -160,17 +391,18 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
           Blocks[BlockLayout.lookup(Read->getParent())].KeepGuard = true;
       }
     }
-    // An edge split can retain a missing-state seed after the last use
-    // disappeared. Just as in writeInstructionImpl, the marker is not a
-    // call to emit. Do not build a guard for it or skip a real call.
-    // A value inlined into its consumer needs no Body, but does not
-    // turn a return prefix into an empty, freely duplicable transfer.
+    // Like an inlined value, a missing-state marker has no statement
+    // of its own. Consumers still own the read (including PHI edges).
+    // A live value does not make a return prefix freely duplicable.
     bool PureEdge = true;
     B.Empty = llvm::isa<llvm::CondBrInst, llvm::UncondBrInst>(Term) &&
               llvm::all_of(BB, [&](const auto &I) {
-                if (&I == Term || llvm::isa<llvm::PHINode>(I) ||
-                    (I.use_empty() && llvm_source_unknown::isValue(&I)))
+                if (&I == Term || llvm::isa<llvm::PHINode>(I))
                   return true;
+                if (llvm_source_unknown::isValue(&I)) {
+                  PureEdge &= I.use_empty();
+                  return true;
+                }
                 PureEdge = false;
                 return Analysis.Inlinable.count(&I) && !instructionIsPrinted(I);
               });
@@ -237,22 +469,23 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     }
   }
   llvm::DenseMap<const llvm::BasicBlock *, PhiGuard> Guards;
-  for (auto &BB : Fn)
-    if (auto Guard = guardedJoin(BB);
-        Guard && !Analysis.DeadFrameStores.count(Guard->Value) &&
-        !DeferredUnknownFlags.count(Guard->Value) &&
-        llvm::all_of(Guard->Value->incoming_values(), [&](llvm::Value *V) {
-          return phiIncomingIsPrinted(Guard->Value, V,
-                                      /*ForceMaterialized=*/true);
-        })) {
-      auto &Test = Blocks[BlockLayout.lookup(Guard->Branch->getParent())];
-      Test.Edges = {{static_cast<unsigned>(BlockLayout.lookup(&BB)), true}};
-      // The continuation is reached through either the guarded block
-      // or the original bypass. Both edges' transfers now belong inside
-      // the guarded region, not on the plan's unconditional fallthrough.
-      Blocks[BlockLayout.lookup(&BB)].Edges.front().HasCopies = false;
-      Guards.try_emplace(&BB, *Guard);
-    }
+  if (!EdgesOnly)
+    for (auto &BB : Fn)
+      if (auto Guard = guardedJoin(BB);
+          Guard && !Analysis.DeadFrameStores.count(Guard->Value) &&
+          !DeferredUnknownFlags.count(Guard->Value) &&
+          llvm::all_of(Guard->Value->incoming_values(), [&](llvm::Value *V) {
+            return phiIncomingIsPrinted(Guard->Value, V,
+                                        /*ForceMaterialized=*/true);
+          })) {
+        auto &Test = Blocks[BlockLayout.lookup(Guard->Branch->getParent())];
+        Test.Edges = {{static_cast<unsigned>(BlockLayout.lookup(&BB)), true}};
+        // The continuation is reached through either the guarded block
+        // or the original bypass. Both edges' transfers now belong inside
+        // the guarded region, not on the plan's unconditional fallthrough.
+        Blocks[BlockLayout.lookup(&BB)].Edges.front().HasCopies = false;
+        Guards.try_emplace(&BB, *Guard);
+      }
 
   // A sequence of optional operations can have two copies of every
   // following test, one after the call and one on its bypass. Reuse
@@ -291,18 +524,39 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     Y.Edges = {{A, false}};
   }
 
-  auto Plan = source_regions::build(Blocks, 0);
-  if (!Plan)
+  // A named function may have a typed local whose only apparent
+  // definition lies beyond a trap. Keep these joins visible. For a
+  // plain image, try the same split if the whole graph did not fit.
+  const bool Guarded = !EdgesOnly && llvm::any_of(Blocks, [](const Block &B) {
+    return B.KeepGuard;
+  });
+  std::vector<LabeledSection> Sections;
+  if (!DebugFn || !Guarded) {
+    if (auto Plan = source_regions::build(Blocks, 0)) {
+      // With opaque statements, accept only direct control. Never
+      // transport a possibly missing value across saved decisions.
+      if (EdgesOnly && Plan->Flags)
+        return false;
+      Sections.push_back(
+          {{}, static_cast<unsigned>(Blocks.size()), std::move(*Plan)});
+    }
+  }
+  if (Sections.empty() &&
+      (!Guarded ||
+       !planGuardedSections(Blocks, ReferencedBlocks.size(), Sections)))
     return false;
 
-  if (FirstSwitch && tryWriteReturnSwitch(Fn, *FirstSwitch, Indent))
+  if (!DebugFn && FirstSwitch && tryWriteReturnSwitch(Fn, *FirstSwitch, Indent))
     return true;
+  unsigned Count = 0;
+  for (const auto &S : Sections)
+    Count += S.Control.Flags;
   std::vector<std::string> Flags;
-  if (Plan->Flags) {
+  if (Count) {
     reserveRegionNames(Fn);
     // Number local decisions independently of register and temporary names.
     llvm::SaveAndRestore<int> Number(NextVar, 0);
-    for (unsigned I = 0; I < Plan->Flags; ++I)
+    for (unsigned I = 0; I < Count; ++I)
       Flags.push_back(freshVar("guard"));
   }
   // The region replaces the terminator, not just a subexpression.
@@ -314,13 +568,19 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         Text =
             SourceRecorder->begin(*Event) + Text + SourceRecorder->end(*Event);
   };
+  const LabeledSection *Active = nullptr;
+  unsigned Offset = 0;
+  auto Original = [&](unsigned I) {
+    return Active->Layout.empty() ? I : Active->Layout[I];
+  };
   auto Condition = [&](Test T) -> std::string {
     if (T.K == Test::Constant)
       return T.Invert ? "0" : "1";
     if (T.K == Test::Flag)
-      return T.Invert ? "!" + Flags[T.Index] : Flags[T.Index];
+      return T.Invert ? "!" + Flags[Offset + T.Index] : Flags[Offset + T.Index];
     // An inline test no longer needs a Body operation, but starts a
     // distinct path just as it did when Body visited its instructions.
+    T.Index = Original(T.Index);
     if (Blocks[T.Index].Empty)
       clearRegionPath();
     const auto *Br =
@@ -353,7 +613,8 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
   auto Simple = [&](Test T) {
     if (T.K != Test::Branch)
       return T.K == Test::Flag;
-    auto *Br = llvm::cast<llvm::CondBrInst>(Layout[T.Index]->getTerminator());
+    auto *Br = llvm::cast<llvm::CondBrInst>(
+        Layout[Original(T.Index)]->getTerminator());
     const auto *V = Br->getCondition();
     if (llvm::isa<llvm::Argument>(V))
       return true;
@@ -413,7 +674,12 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       switch (R.K) {
       case Region::Body: {
         clearRegionPath();
-        auto *BB = Layout[R.Index];
+        auto *BB = Layout[Original(R.Index)];
+        if (R.Index >= Active->Size) {
+          emitIndent(Level);
+          OS << "goto " << blockLabel(BB) << ";\n";
+          break;
+        }
         const auto It = Guards.find(BB);
         if (It != Guards.end()) {
           const auto &G = It->second;
@@ -463,12 +729,13 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       }
       case Region::Copies: {
         auto Next = std::next(Pos);
-        if (Next != Code.end() && Next->K == Region::Body &&
-            Next->Index == R.Target &&
-            ReturnCopy(Layout[R.Index], Layout[R.Target], Level))
+        if (!EdgesOnly && Next != Code.end() && Next->K == Region::Body &&
+            Next->Index == R.Target && R.Target < Active->Size &&
+            ReturnCopy(Layout[Original(R.Index)], Layout[Original(R.Target)],
+                       Level))
           ++Pos;
         else
-          Copies(Layout[R.Index], Layout[R.Target], Level);
+          Copies(Layout[Original(R.Index)], Layout[Original(R.Target)], Level);
         break;
       }
       case Region::If: {
@@ -522,9 +789,9 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         break;
       }
       case Region::Switch: {
-        auto *SW =
-            llvm::cast<llvm::SwitchInst>(Layout[R.Index]->getTerminator());
-        const auto &Groups = Switches.find(R.Index)->second;
+        auto *SW = llvm::cast<llvm::SwitchInst>(
+            Layout[Original(R.Index)]->getTerminator());
+        const auto &Groups = Switches.find(Original(R.Index))->second;
         llvm::SaveAndRestore<const llvm::Instruction *> Context(
             EmittingInstruction, SW);
         auto Selector = switchSelector(*SW);
@@ -572,7 +839,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         emitIndent(Level);
         // condStr may spell an i1 comparison as the original wide operand.
         // Conversion to bool tests all its bits, not just the lowest byte.
-        OS << "bool " << Flags[R.Index];
+        OS << "bool " << Flags[Offset + R.Index];
         if (auto Next = std::next(Pos); Next != Code.end() &&
                                         Next->K == Region::Set &&
                                         Next->Index == R.Index) {
@@ -583,12 +850,26 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         break;
       case Region::Set:
         emitIndent(Level);
-        OS << Flags[R.Index] << " = " << Condition(R.Condition) << ";\n";
+        OS << Flags[Offset + R.Index] << " = " << Condition(R.Condition)
+           << ";\n";
         break;
       }
     }
   };
-  Write(Write, Plan->Code, Indent);
+  for (const auto &S : Sections) {
+    Active = &S;
+    const auto &Code = S.Control.Code;
+    const bool Label = S.Incoming != 0;
+    // A label must be followed by a statement, not a declaration.
+    const bool Wrap =
+        Label && (Code.empty() || Code.front().K == Region::Declare);
+    if (Label)
+      OS << blockLabel(Layout[Original(0)]) << (Wrap ? ": {\n" : ":\n");
+    Write(Write, Code, Indent + Wrap);
+    if (Wrap)
+      OS << "}\n";
+    Offset += S.Control.Flags;
+  }
   clearRegionPath();
   return true;
 }

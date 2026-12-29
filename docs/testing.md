@@ -1052,6 +1052,8 @@ on/off and independently compiled O0/O2 code under ASan/UBSan.
 
 `NeverDSourceEntryBindingTests` runs source ABI, typed call, runtime entry and
 incoming stack binding regressions without the full mobile fixture inventory.
+For a Darwin runtime alias, check the emitted prototype with a known
+termination contract, an explicit direct-call proof and neither.
 It also includes `SourceParameterPlacementTests`: AAPCS64 indirect objects use
 X8 without shifting ordinary parameters, while small HFAs and unknown record
 layouts keep their own rules. Return-field fixtures cover shared epilogues,
@@ -16476,12 +16478,39 @@ non-byte decisions, Boolean return edges, a switch-local continuation that
 bypasses the trailing test, and unresolved or ambiguous transfers.
 Pair the same branch with a complete plain frame record and with a
 personality, a language table, an LSDA or an incomplete record: only the
-plain frame permits the rewrite. Check both directions of a loop branch
+plain frame permits the whole-body rewrite. Also test a plain frame with
+panic calls but no language dispatch. For a complete Itanium table, test
+a closed prefix separately: enter each pad directly and reject ordinary
+edges in either direction across the boundary. Trace a retry in the
+enclosing loop, including a first trip that skips part of the body.
+Check that a retry can use a value that does not exist on that first
+trip and that initialization stays outside the rotated loop.
+In `ItaniumHandlerBodies`, check both source spans when adjacent pads
+share a jump and keep separate jumps for different destinations. A
+missing argument should identify the call rather than the outer test.
+
+Check both directions of a loop branch
 whose bypass copies coalesce, and keep a real observer on the other path.
 Check a split bypass too: neither a dead PHI cycle nor an unused missing-state
 marker should produce an empty guard. In both projections, test a switch
 case that retries before a shared latch. The retry must skip the latch but
 keep its own assignments; a normal case must still reach the latch.
+For two switches sharing actions, compare the first trip and retries
+under both local-scope rules. Count flag writes when most cases leave
+the loop and check that a private exit test restores the original
+branch. Trace an explicit bypass and a use supplied by either of two
+guarded reads. Compare the order of the transfers as well as the chosen
+body. Count saved decisions across adjacent choices, check the depth of
+a retry after a known exit and keep a final post-test in the ladder.
+When one successor has already been printed, check both paths through
+the last choice, including each arm's PHI inputs and the fallthrough.
+
+`LLVMCImageRegions` runs shared-PHI control traces with a name
+alone and with a matching integer signature in the debug data. Check
+two distinct trapping paths without executing either one. Exceed the
+scalar scan budget with inert IR markers and check the zero-trip,
+retry and exit copies of successive loops. Also check a return behind
+an unused state marker and a live marker forwarded through a PHI.
 When checking implied guards, test both orders of the low-word and full-width
 views, including a value with only bit 32 set. Check that the other arm is
 still reachable. Test both possible first iterations of a two-entry cycle,
