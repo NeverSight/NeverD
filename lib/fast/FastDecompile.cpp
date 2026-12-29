@@ -1392,7 +1392,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     Evaluator.setAssumptions(&Given);
     return true;
   };
-  for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
+  unsigned TableRounds = 0;
+  while (Function.Refusal.empty()) {
     Graph.build(Function, CaseTargets);
     // A register stack's registers named in the order control reaches
     // them, as they are read; and what it holds where the function leaves,
@@ -1721,7 +1722,9 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         Names.Fixed->mark(Values, Body);
       return true;
     }
-    if (Round == fast::limits::kMaxJumpTableRounds) {
+    // Re-evaluating the same edges to prove a transfer does not expose
+    // another table. Only a new set of targets consumes a table round.
+    if (TableRounds++ == fast::limits::kMaxJumpTableRounds) {
       Function.Refusal = "its jump tables kept naming new code";
       break;
     }

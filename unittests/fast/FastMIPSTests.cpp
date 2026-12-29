@@ -1538,6 +1538,62 @@ TEST(FastMIPS, ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons) {
       << Text;
 }
 
+// Each table reveals one more jump. Proving the call that supplies the
+// index must leave the full number of table discoveries available.
+TEST(FastMIPS, CountsOnlyNewTableEdgesAgainstTheTableLimit) {
+  const auto Read = [](unsigned Count) {
+    std::vector<uint32_t> Words = {
+        0x27bdffe0, 0xafbf001c, 0x273c2000, 0xafbc0010,
+        0x8f990018, 0x0320f809, 0,          // getppid()
+        0x10000001, 0,          0x8fbc0010, // reload gp
+        0x8f990010, 0x0320f809, 0,          // getpid()
+    };
+    std::vector<uint8_t> Table;
+    const auto Address = [&] {
+      return 0x401000u + 4 * static_cast<uint32_t>(Words.size());
+    };
+    constexpr unsigned JumpWords = 8;
+    const uint32_t Other = Address() + Count * JumpWords * 4 + 12;
+    for (unsigned I = 0; I < Count; ++I) {
+      const uint32_t Jump[] = {
+          0x30440001, 0x00042080,          // a0 = (v0 & 1) << 2
+          0x3c030040, 0x24632000u + 8 * I, // this table
+          0x00832021, 0x8c830000,          0x00600008, 0,
+      };
+      static_assert(std::size(Jump) == JumpWords);
+      Words.insert(Words.end(), std::begin(Jump), std::end(Jump));
+      for (uint32_t Target : {Address(), Other})
+        for (unsigned K = 0; K < 4; ++K)
+          Table.push_back(uint8_t(Target >> (8 * K)));
+    }
+    const uint32_t Exit[] = {
+        0x24020001, 0x10000002, 0, // return 1
+        0x24020000,                // other: return 0
+        0x8fbf001c, 0x03e00008, 0x27bd0020,
+    };
+    Words.insert(Words.end(), std::begin(Exit), std::end(Exit));
+    auto Image = classicImage(Arch::MIPS32EL, Words);
+    Image.LoadsAtLinkAddress = true;
+    fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                       Table.data(), Table.data() + Table.size());
+    const uint8_t Slots[32] = {};
+    fasttest::mapBytes(Image, ".got", 0x403000,
+                       SegmentFlags::Readable | SegmentFlags::Writable,
+                       std::begin(Slots), std::end(Slots));
+    fasttest::bindImport(Image, "getpid", 0x403010);
+    fasttest::bindImport(Image, "getppid", 0x403018);
+    return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+  };
+  const auto Full = Read(fast::limits::kMaxJumpTableRounds);
+  EXPECT_NE(Full.find("getpid()"), std::string::npos) << Full;
+  EXPECT_NE(Full.find("switch ("), std::string::npos) << Full;
+  EXPECT_EQ(Full.find("runtime target"), std::string::npos) << Full;
+  const auto TooMany = Read(fast::limits::kMaxJumpTableRounds + 1);
+  EXPECT_NE(TooMany.find("its jump tables kept naming new code"),
+            std::string::npos)
+      << TooMany;
+}
+
 // Each predecessor bounds its own choice of index. A zero test of the
 // joined register carries that predicate. The larger bound must fit.
 TEST(FastMIPS, ReadsJumpTableBoundsFromBothIncomingPredicates) {
