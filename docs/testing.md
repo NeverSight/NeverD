@@ -16556,7 +16556,9 @@ a return to require the jump again, and put a label at the
 first call to check that it still labels a statement. When success
 returns before the pad, require one direct test per call and a
 single copy of the exception after the last break, with no saved
-status.
+status. Put a different cleanup between the calls and their pad.
+The final pair should share one jump over that cleanup. Change only
+the last call to use the nearer cleanup and keep its own edge.
 
 In `HighControlFlowSemantics`, jump over a return to the original test
 of a nested loop. Drop the intervening store but keep the branch that

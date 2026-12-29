@@ -975,7 +975,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   const size_t Pad =
       SkipsPad ? Index + 2 : Terminal(Body, Index + 1, End, Group);
   const bool Several = Group && Calls.size() > 1;
-  if (Several && NextGroup <= Index)
+  const bool OnePad = Several && NextGroup <= Index;
+  if (OnePad)
     NextGroup = LastSite;
   const bool CheckPads = Several || (TryScope && Calls.size() > 1);
   if (!Pad || Pad >= End || (!CheckPads && Body[Pad].Addr != Landing))
@@ -1022,8 +1023,13 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       });
     };
     const auto Targets = TargetsAt(Pad);
-    if (!llvm::binary_search(Targets, Landing))
+    if (!llvm::binary_search(Targets, Landing)) {
+      // No suffix with the same landing can reach it by falling
+      // through. Include the last call in the out-of-line group.
+      if (OnePad)
+        NextGroup = LastSite + 1;
       return false;
+    }
     // A separate first pad belongs to the first call alone. Put it
     // immediately after that record and let success skip it. This is
     // safe only if the pad cannot fall through into the next one.

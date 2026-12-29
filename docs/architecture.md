@@ -25195,6 +25195,9 @@ the calls. This limits extra indentation to the number of operations
 saved: two assignments and a jump. After the first unconditional
 call, a guard around one call to the same pad can stay in the group.
 If the guard skips the call, the last bridge already reported success.
+When all calls name the same pad and the next entry cannot reach it
+by falling through, the last call can share the jump too. Keep a
+suffix that might still reach a different pad on its own.
 Give each call its own record but use one set of bridge outputs.
 Test the bridge's return before reading each result. On the first
 failure, leave the sequence, save the exception and selector once

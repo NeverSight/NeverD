@@ -1026,6 +1026,39 @@ TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
   EXPECT_EQ(Object.find("eh_landed"), std::string::npos) << Object;
 }
 
+TEST(ItaniumHandlerBodies, TheLastCallCanAlsoNeedTheFarLanding) {
+  constexpr va_t Outer = kPad + 16;
+  auto Source = [&](va_t Last) {
+    auto Early = statement(callAt("early", kRisky, kCall, true), kCall);
+    auto Read = assign(2, callAt("read_part", kRisky2, kOther), kOther);
+    auto Next = callAt("use_part", kRelease, kLater);
+    Next->Operands.push_back(use(2));
+    auto Use = assign(3, Next, kLater);
+    auto Sites = cleanupSites({{kCall, kPad}, {kOther, Outer}, {kLater, Last}});
+    auto F = cleanupFunction(
+        std::move(Sites),
+        {assign(1, call("seed", kDtor, {})), branch(use(1), {Early}), Read, Use,
+         ret(use(3))},
+        {statement(call("clean_first", kBeginCatch, {}, true)), anchor(Outer),
+         ret(call("recover", kDtor, {exception(), selector()}))});
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  const auto Far = Source(Outer);
+  const llvm::StringRef Code(Far);
+  EXPECT_EQ(Code.count("neverd_eh_invoke("), 3u) << Far;
+  EXPECT_EQ(Code.count("if (eh_landed) break;"), 2u) << Far;
+  EXPECT_EQ(Code.count("goto L_401050;"), 1u) << Far;
+  EXPECT_LT(Far.rfind("neverd_eh_invoke("), Far.find("goto L_401050;")) << Far;
+  EXPECT_LT(Far.find("goto L_401050;"), Far.find("clean_first(")) << Far;
+  EXPECT_LT(Far.find("clean_first("), Far.find("L_401050:")) << Far;
+  const auto Near = Source(kPad);
+  EXPECT_EQ(Near.find("eh_landed"), std::string::npos) << Near;
+  EXPECT_LT(Near.find("goto L_401050;"), Near.rfind("neverd_eh_invoke("))
+      << Near;
+  EXPECT_LT(Near.rfind("neverd_eh_invoke("), Near.find("clean_first(")) << Near;
+  EXPECT_NE(Near.find("clean_first("), std::string::npos) << Near;
+}
+
 TEST(ItaniumHandlerBodies, StraightCallsShareOnlyTheFailureTransfer) {
   constexpr va_t Outer = kPad + 16, Final = kLater + 8;
   auto Source = [&](bool Entered) {
