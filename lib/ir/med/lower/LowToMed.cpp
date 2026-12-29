@@ -2369,6 +2369,8 @@ MedFunc LowToMedConverter::convertFunction(
           : std::nullopt;
   if (SEHPhysical)
     Physical = std::move(SEHPhysical->Function);
+  llvm::SmallVector<std::pair<ImportedCallSlotFacts::Operation, va_t>, 0>
+      MIPSImports;
   if (Image && isMIPS(TheArch) && Image->Arch == TheArch &&
       Fmt == BinaryFormat::ELF) {
     // The source ABI needs the imported signature before SSA, while
@@ -2379,19 +2381,27 @@ MedFunc LowToMedConverter::convertFunction(
         (isMIPSO32(TheArch) || isMIPSN32(TheArch) || isMIPSN64(TheArch)) &&
         CallEntryFloatingArguments && !CallEntryFloatingArguments->empty() &&
         !Image->IsRelocatable && !Image->functionHasBytePatch(SourceLow.Entry);
-    const auto CallSlot = [&](va_t Slot) {
-      if (StaticAllocatorSlots && (StaticAllocatorSlots->contains(Slot) ||
-                                   StaticReleaseSlots->contains(Slot)))
-        return true;
+    const auto TypedSlot = [&](va_t Slot) {
       return TypedImports && CallEntryFloatingArguments->contains(Slot) &&
              !Image->hasBytePatchIn(Slot, Image->getPointerSize()) &&
              !importCalleeName(*Image, Slot).empty();
+    };
+    const auto CallSlot = [&](va_t Slot) {
+      return (StaticAllocatorSlots && (StaticAllocatorSlots->contains(Slot) ||
+                                       StaticReleaseSlots->contains(Slot))) ||
+             TypedSlot(Slot);
     };
     Physical = projectMIPSPICGlobalPointer(
         SourceLow, *Image,
         StaticAllocatorSlots || TypedImports
             ? llvm::function_ref<bool(va_t)>(CallSlot)
-            : nullptr);
+            : nullptr,
+        [&](int Block, size_t Index, va_t Slot) {
+          if (TypedSlot(Slot) &&
+              !importOwnRoutine(*Image, CallArgumentSources, Slot))
+            MIPSImports.emplace_back(
+                ImportedCallSlotFacts::Operation{Block, Index}, Slot);
+        });
   }
   if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
       SourceReturnProjectionEnabled && !BoundEntry)
@@ -2816,6 +2826,7 @@ MedFunc LowToMedConverter::convertFunction(
           }
           return importBytePointerCount(*Image, Slot, N) ? N * Word : 0;
         });
+    CachedImports.Calls.insert(MIPSImports.begin(), MIPSImports.end());
   }
   const auto PopAt = [&](va_t Target) -> uint32_t {
     if (CalleePopMap)

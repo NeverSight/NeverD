@@ -18,9 +18,11 @@ namespace neverd {
 struct BinaryImage;
 
 /// Bind the completed entry-relative GP calculation in a linked PIC function.
+/// Report the slot of a captured call target only after all paths agree.
 std::optional<LowFunc> projectMIPSPICGlobalPointer(
     const LowFunc &Function, const BinaryImage &Image,
-    llvm::function_ref<bool(va_t)> StaticSlot = nullptr);
+    llvm::function_ref<bool(va_t)> StaticSlot,
+    llvm::function_ref<void(int, size_t, va_t)> RecordCall);
 
 } // namespace neverd
 

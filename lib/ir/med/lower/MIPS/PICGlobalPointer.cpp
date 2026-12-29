@@ -25,8 +25,8 @@
 namespace neverd {
 namespace {
 
-/// A scalar displacement or the entry $t9 plus a scalar displacement.
-enum class Origin { Scalar, Entry, AdjustedEntry };
+/// A loaded target carries the address of its slot, never its runtime bits.
+enum class Origin { Scalar, Entry, AdjustedEntry, LoadedTarget };
 struct Value {
   uint64_t Bits;
   Origin Base;
@@ -73,6 +73,14 @@ class EntryValues {
       return std::nullopt;
     if (Op.Opcode == NdOp::COPY && Op.Output.Size == Op.Inputs[0].Size)
       return A;
+    if (A->Base == Origin::LoadedTarget) {
+      // LW in n32 sign extends the pointer, not the slot key. LWU and
+      // arithmetic on the loaded value cannot prove the same target.
+      if (WordPointers && Op.Opcode == NdOp::INT_SEXT && Op.NumInputs == 1 &&
+          Op.Inputs[0].Size == 4 && Op.Output.Size == 8)
+        return Value{A->Bits, Origin::LoadedTarget, true};
+      return std::nullopt;
+    }
     if (Op.Opcode == NdOp::INT_SEXT && Op.Inputs[0].Size == 4 &&
         Op.Output.Size == 8 && (WordPointers || A->Base == Origin::Scalar))
       return Value{uint64_t(llvm::SignExtend64<32>(A->Bits)), A->Base, true};
@@ -86,7 +94,8 @@ class EntryValues {
         (Op.Output.Size != 8 && Op.Output.Size != 4))
       return std::nullopt;
     const auto B = read(Op.Inputs[1]);
-    if (!B || (A->Base != Origin::Scalar && B->Base != Origin::Scalar))
+    if (!B || B->Base == Origin::LoadedTarget ||
+        (A->Base != Origin::Scalar && B->Base != Origin::Scalar))
       return std::nullopt;
     const bool Relative =
         A->Base != Origin::Scalar || B->Base != Origin::Scalar;
@@ -110,15 +119,18 @@ public:
   const Registers &registers() const { return GPRs; }
   void nextInstruction() { Temps.clear(); }
 
-  bool resumeCall(Arch Target, va_t Resume) {
+  bool linksTo(Arch Target, va_t Resume) const {
     const auto Link = read(NdVar::reg(mipsreg::RA, isMIPS64(Target) ? 8 : 4));
-    if (!Link || Link->Base != Origin::Scalar || Link->Bits != Resume)
-      return false;
+    return Link && Link->Base == Origin::Scalar && Link->Bits == Resume;
+  }
+
+  bool resumeCall(Arch Target) {
     const auto &TRI = getTargetRegInfo(Target);
     bool HasEntry = false;
     for (auto It = GPRs.begin(); It != GPRs.end();) {
       const auto Reg = It++;
-      if (TRI.isCallPreserved(Reg->first, Reg->second.Size, BinaryFormat::ELF))
+      if (Reg->second.Base != Origin::LoadedTarget &&
+          TRI.isCallPreserved(Reg->first, Reg->second.Size, BinaryFormat::ELF))
         HasEntry |= Reg->second.Base != Origin::Scalar;
       else
         GPRs.erase(Reg);
@@ -126,8 +138,8 @@ public:
     return HasEntry;
   }
 
-  std::optional<Value> write(const LowOp &Op) {
-    auto V = result(Op);
+  std::optional<Value> write(const LowOp &Op, std::optional<va_t> Slot) {
+    auto V = Slot ? Value{*Slot, Origin::LoadedTarget, false} : result(Op);
     auto &Values = Op.Output.isReg() ? GPRs : Temps;
     if (V) {
       V->Size = Op.Output.Size;
@@ -140,8 +152,17 @@ public:
 
   std::optional<uint64_t> knownWord(const NdVar &V) const {
     auto A = read(V);
-    if (A && A->Base != Origin::Scalar && A->SignedWord)
+    if (A && (A->Base == Origin::Entry || A->Base == Origin::AdjustedEntry) &&
+        A->SignedWord)
       return A->Bits;
+    return std::nullopt;
+  }
+
+  std::optional<va_t> calledSlot(const NdVar &Target) const {
+    const auto V = read(Target);
+    if (V && V->Base == Origin::LoadedTarget &&
+        (!WordPointers || Target.Size == 4 || V->SignedWord))
+      return V->Bits;
     return std::nullopt;
   }
 
@@ -175,6 +196,7 @@ struct BlockProof {
   llvm::SmallVector<std::pair<size_t, uint64_t>, 4> Words;
   llvm::SmallVector<size_t, 1> Writes;
   llvm::SmallVector<std::pair<size_t, va_t>, 0> StaticSlotLoads;
+  llvm::SmallVector<std::pair<size_t, va_t>, 0> StaticSlotCalls;
   size_t RequiredWords = 0;
   bool ReadsUnmappedGOTPage = false;
   // Each edge records how many checks can execute before taking it.
@@ -227,7 +249,15 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
         const va_t Resume =
             serializeCodePointer(Insn.Address + Insn.Size, Target, Insn.Mode);
         if (!Call || !WritesLink || I + 1 != End ||
-            !Values.resumeCall(Target, Resume))
+            !Values.linksTo(Target, Resume))
+          return false;
+        // The JALR snapshot belongs to this call, even when there is no
+        // surviving entry-relative register after it (notably o32 GP).
+        if (StaticSlot && Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
+            Op.Inputs[0].Size == GPRBytes)
+          if (auto Slot = Values.calledSlot(Op.Inputs[0]))
+            Proof.StaticSlotCalls.emplace_back(I, *Slot);
+        if (!Values.resumeCall(Target))
           return false;
         continue;
       }
@@ -257,15 +287,20 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
       }
       if (!Op.Output.isReg() && !Op.Output.isTemp())
         continue;
-      if (StaticSlot && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1)
-        if (const auto Slot = Values.linkedSlot(Op.Inputs[0], Op.Output.Size);
-            Slot && StaticSlot(*Slot))
-          Proof.StaticSlotLoads.emplace_back(I, *Slot);
+      std::optional<va_t> Slot;
+      if (StaticSlot && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+          Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        if (const auto Key = Values.linkedSlot(Op.Inputs[0], Op.Output.Size);
+            Key && StaticSlot(*Key)) {
+          Slot = *Key;
+          Proof.StaticSlotLoads.emplace_back(I, *Key);
+        }
       if (Op.Opcode == NdOp::LOAD && !UnmappedGOTPageSlots.empty() &&
           Values.readsGOTPage(Op.Inputs[0], Op.Output.Size,
                               UnmappedGOTPageSlots))
         Proof.ReadsUnmappedGOTPage = true;
-      auto V = Values.write(Op);
+      auto V = Values.write(Op, Slot);
       if (Call && Op.Output.isReg() && Op.Output.Offset == mipsreg::RA &&
           Op.Output.Size == GPRBytes &&
           (!Insn.DelaySlot || I < Insn.FirstOp + Insn.DelaySlot->FirstOp))
@@ -286,9 +321,10 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
 
 } // namespace
 
-std::optional<LowFunc>
-projectMIPSPICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
-                            llvm::function_ref<bool(va_t)> StaticSlot) {
+std::optional<LowFunc> projectMIPSPICGlobalPointer(
+    const LowFunc &Function, const BinaryImage &Image,
+    llvm::function_ref<bool(va_t)> StaticSlot,
+    llvm::function_ref<void(int, size_t, va_t)> RecordCall) {
   if (!Image.MIPS || !Image.MIPS->PICGP || Function.Blocks.empty())
     return std::nullopt;
   const LowBlock &Entry = Function.Blocks.front();
@@ -425,7 +461,7 @@ projectMIPSPICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
   // Keep the runtime load. Only its address follows from the same entry t9
   // and preserved GP provenance admitted on every predecessor above.
   if (StaticSlot)
-    for (const auto &[Id, State] : Inputs)
+    for (const auto &[Id, State] : Inputs) {
       for (const auto &[Index, Slot] : State.Proof.StaticSlotLoads) {
         auto &Address = Projected.Blocks[Id].Ops[Index].Inputs[0];
         const uint64_t Bits = WordPointers && Address.Size == 8
@@ -433,6 +469,10 @@ projectMIPSPICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
                                   : Slot;
         Address = NdVar::dataAddress(Bits, Address.Size, Slot);
       }
+      if (Complete && RecordCall)
+        for (const auto &[Index, Slot] : State.Proof.StaticSlotCalls)
+          RecordCall(Function.Blocks[Id].Id, Index, Slot);
+    }
   return Projected;
 }
 

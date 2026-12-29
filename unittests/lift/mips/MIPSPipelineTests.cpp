@@ -1626,6 +1626,14 @@ TEST(MIPSScalarCalls, TypedPICImportsUseTheFullLinkedSlotAddress) {
   using namespace llvm::ELF;
   enum class Path {
     Exact,
+    BeforeBranch,
+    DelaySlot,
+    SameSlot,
+    DifferentSlots,
+    Bypass,
+    Annulled,
+    Overwrite,
+    AfterSnapshot,
     Clobber,
     WrongSlot,
     WrongWidth,
@@ -1633,49 +1641,76 @@ TEST(MIPSScalarCalls, TypedPICImportsUseTheFullLinkedSlotAddress) {
     PatchSlot,
     PatchCode
   };
-  for (Arch Target :
-       {Arch::MIPS64, Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64,
+                      Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
     for (Path Via :
-         {Path::Exact, Path::Clobber, Path::WrongSlot, Path::WrongWidth,
+         {Path::Exact, Path::BeforeBranch, Path::DelaySlot, Path::SameSlot,
+          Path::DifferentSlots, Path::Bypass, Path::Annulled, Path::Overwrite,
+          Path::AfterSnapshot, Path::Clobber, Path::WrongSlot, Path::WrongWidth,
           Path::ZeroExtend, Path::PatchSlot, Path::PatchCode}) {
       SCOPED_TRACE(getArchName(Target));
       SCOPED_TRACE(int(Via));
+      const bool O32 = !isMIPS64(Target);
       const bool N32 = isMIPSN32(Target);
+      const bool ELF32 = O32 || N32;
+      const unsigned GPRBytes = O32 ? 4 : 8;
+      if (O32 && Via == Path::ZeroExtend)
+        continue; // LWU needs a 64-bit GPR.
       mips_test::ELFBytes File(
           N32 ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
               : Target);
       File.Bytes.resize(0x180);
-      const unsigned Width = N32 ? 4 : 8;
-      const va_t Base = N32 ? 0x80010000 : 0x180010000;
+      const unsigned Width = ELF32 ? 4 : 8;
+      const va_t Base = ELF32 ? 0x80010000 : 0x180010000;
       const va_t Slot = Base + 0x10000;
       const va_t GP = Slot + 0x100;
       File.put(24, Base + 0x100, Width);
-      File.put(N32 ? 36 : 48,
-               EF_MIPS_ARCH_64R2 | EF_MIPS_PIC | (N32 ? EF_MIPS_ABI2 : 0), 4);
-      const unsigned P = N32 ? 52 : 64;
+      File.put(ELF32 ? 36 : 48,
+               (O32 ? EF_MIPS_ARCH_32R2 : EF_MIPS_ARCH_64R2) | EF_MIPS_PIC |
+                   (N32   ? EF_MIPS_ABI2
+                    : O32 ? EF_MIPS_ABI_O32
+                          : 0),
+               4);
+      const unsigned P = ELF32 ? 52 : 64;
       File.put(P + 2 * Width, Base, Width);
       File.put(P + 3 * Width, Base, Width);
       File.put(P + 4 * Width, File.Bytes.size(), Width);
       File.put(P + 5 * Width, File.Bytes.size(), Width);
-      const bool LoadWord = N32 != (Via == Path::WrongWidth);
-      const uint32_t Load = Via == Path::ZeroExtend ? 0x9f99ff00u
-                            : LoadWord              ? 0x8f99ff00u
-                                                    : 0xdf99ff00u;
-      const uint32_t Caller[] = {0x3c1c0001, // lui gp,1
-                                 N32 ? 0x0399e021u
-                                     : 0x0399e02du, // gp = t9 + 0x10000
-                                 0x10800002,
-                                 0, // beqz a0,join
-                                 Via == Path::Clobber ? 0x0000e025u : 0u,
-                                 0x67bdffe0,
-                                 0xffbf0018, // frame and saved link
-                                 0x24040009,
-                                 Load, // lwu, lw or ld t9,-256(gp)
-                                 0x0320f809,
-                                 0, // jalr t9
-                                 0xdfbf0018,
-                                 0x03e00008,
-                                 0x67bd0020};
+      const bool LoadWord = ELF32 != (Via == Path::WrongWidth);
+      const uint32_t Load = O32 && Via == Path::WrongWidth ? 0x8799ff00u
+                            : Via == Path::ZeroExtend      ? 0x9f99ff00u
+                            : LoadWord                     ? 0x8f99ff00u
+                                                           : 0xdf99ff00u;
+      const bool Before = Via == Path::BeforeBranch;
+      const bool Delay = Via == Path::DelaySlot || Via == Path::Annulled ||
+                         Via == Path::Overwrite || Via == Path::AfterSnapshot;
+      const bool Split = Via == Path::SameSlot || Via == Path::DifferentSlots ||
+                         Via == Path::Bypass;
+      const uint32_t Other = Load + 8;
+      const uint32_t Caller[] = {
+          0x3c1c0001,                        // lui gp,1
+          ELF32 ? 0x0399e021u : 0x0399e02du, // gp = t9 + 0x10000
+          Before ? Load : 0u,
+          Via == Path::Annulled ? 0x50800004u : 0x10800004u, // beqz[l] a0,alt
+          Delay ? Load : 0u,
+          Split                    ? Load
+          : Via == Path::Clobber   ? 0x0000e025u
+          : Via == Path::Overwrite ? 0x00e0c825u
+                                   : 0u,
+          0x10000002, // b join
+          0,
+          Via == Path::SameSlot         ? Load
+          : Via == Path::DifferentSlots ? Other
+                                        : 0u, // alt
+          O32 ? 0x27bdffe0u : 0x67bdffe0u,
+          O32 ? 0xafbf0018u : 0xffbf0018u, // frame and saved link
+          0x24040009,
+          Before || Delay || Split ? 0u : Load,
+          0x0320f809,
+          Via == Path::AfterSnapshot ? Other : 0u, // jalr t9
+          O32 ? 0x8fbf0018u : 0xdfbf0018u,
+          0x03e00008,
+          O32 ? 0x27bd0020u : 0x67bd0020u};
       for (unsigned I = 0; I < std::size(Caller); ++I)
         File.put(0x100 + I * 4, Caller[I], 4);
       auto Image = ELFLoader().loadBuffer(File.buffer());
@@ -1685,9 +1720,16 @@ TEST(MIPSScalarCalls, TypedPICImportsUseTheFullLinkedSlotAddress) {
       Image->MIPS->PICGP = N32 ? uint64_t(llvm::SignExtend64<32>(GP)) : GP;
       Import Routine;
       Routine.Name = "lookup_value";
-      Routine.IATAddr =
-          Via == Path::WrongSlot ? (N32 ? Slot + Width : uint32_t(Slot)) : Slot;
+      Routine.IATAddr = Via == Path::WrongSlot
+                            ? (ELF32 ? Slot + Width : uint32_t(Slot))
+                            : Slot;
       Image->Imports.push_back(Routine);
+      if (Via == Path::DifferentSlots || Via == Path::AfterSnapshot) {
+        auto Alternate = Routine;
+        Alternate.Name = "lookup_other";
+        Alternate.IATAddr = Slot + 8;
+        Image->Imports.push_back(Alternate);
+      }
       if (Via == Path::PatchSlot)
         Image->BytePatchRanges.emplace_back(Slot + Width - 1, 1);
       if (Via == Path::PatchCode)
@@ -1696,42 +1738,58 @@ TEST(MIPSScalarCalls, TypedPICImportsUseTheFullLinkedSlotAddress) {
       ASSERT_TRUE(Decode.init(*Image));
       auto Low = CFGBuilder().build(*Image, Decode, Image->Entry, "lookup");
       ASSERT_TRUE(Low.hasCompleteLiftCoverage());
-      const auto Word = NdType::makeInt(8);
+      const auto Word = NdType::makeInt(GPRBytes);
       const std::vector<TypeRef> Args{Word};
       const auto Signature =
           floatingCallArguments(Target, BinaryFormat::ELF, Word, Args);
       ASSERT_TRUE(Signature);
-      const std::map<va_t, FloatingCallArguments> Calls{
+      std::map<va_t, FloatingCallArguments> Calls{
           {Routine.IATAddr, *Signature}};
+      if (Image->Imports.size() == 2) {
+        const auto Alternate = floatingCallArguments(Target, BinaryFormat::ELF,
+                                                     Word, {Word, Word});
+        ASSERT_TRUE(Alternate);
+        Calls.emplace(Slot + 8, *Alternate);
+      }
       LowToMedConverter Convert;
       Convert.setBinaryImage(&*Image);
       Convert.setCallEntryFloatingArguments(&Calls);
       const auto Med = Convert.convert(Low, Target, BinaryFormat::ELF);
-      unsigned BoundLoads = 0, Transfers = 0;
+      unsigned BoundLoads = 0, AlternateLoads = 0, Transfers = 0;
       for (const auto &Block : Med.Blocks)
         for (const auto &Op : Block.Ops) {
           if (Op.Opcode == NdOp::LOAD && Op.Inputs[0].isConst()) {
-            ++BoundLoads;
             EXPECT_EQ(Op.Output.Size, Width);
-            EXPECT_EQ(Op.Inputs[0].ConstVal,
-                      N32 ? uint64_t(llvm::SignExtend64<32>(Slot)) : Slot);
+            const va_t Address = Op.Inputs[0].ConstVal;
+            const va_t Key = N32 ? uint32_t(Address) : Address;
+            EXPECT_TRUE(Calls.contains(Key));
+            BoundLoads += Key == Slot;
+            AlternateLoads += Key == Slot + 8;
+            if (N32)
+              EXPECT_EQ(Address, uint64_t(llvm::SignExtend64<32>(Key)));
             EXPECT_EQ(Op.Inputs[0].Provenance,
                       ConstantAddressProvenance::DataAddress);
           }
           if (Op.Opcode != NdOp::INDIR_CALL)
             continue;
           ++Transfers;
-          EXPECT_EQ(bool(Op.ScalarCallSignature), Via == Path::Exact);
+          EXPECT_EQ(bool(Op.ScalarCallSignature),
+                    Via == Path::Exact || Before || Via == Path::DelaySlot ||
+                        Via == Path::SameSlot || Via == Path::AfterSnapshot);
           if (Op.ScalarCallSignature) {
             EXPECT_EQ(Op.NumInputs, 2u);
-            EXPECT_EQ(Op.Inputs[1].Size, 8);
-            EXPECT_EQ(Op.Output.Size, 8);
+            EXPECT_EQ(Op.Inputs[1].Size, GPRBytes);
+            EXPECT_EQ(Op.Output.Size, GPRBytes);
           }
         }
       // lwu still reads the n32 slot, but is not the sign-extended callable.
-      const bool Linked =
-          Via == Path::Exact || (N32 && Via == Path::ZeroExtend);
-      EXPECT_EQ(BoundLoads, Linked ? 1u : 0u);
+      const bool Linked = Via == Path::Exact || Before || Delay || Split ||
+                          (N32 && Via == Path::ZeroExtend);
+      EXPECT_EQ(BoundLoads, Via == Path::SameSlot ? 2u : Linked ? 1u : 0u);
+      // In the JALR delay slot the second value is dead. If retained it
+      // must not supply the two-argument signature to the captured call.
+      if (Via != Path::AfterSnapshot)
+        EXPECT_EQ(AlternateLoads, Via == Path::DifferentSlots ? 1u : 0u);
       EXPECT_EQ(Transfers, 1u);
     }
 }
