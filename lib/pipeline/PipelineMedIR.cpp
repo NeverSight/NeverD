@@ -1220,22 +1220,40 @@ void collectUnobservedArguments(
 /// bodies and their calls any more.
 void settleObjectRegions(
     const BinaryImage &Image, PipelineResult &Result,
-    const std::map<va_t, llvm::ArrayRef<LowBlock>> &Originals) {
+    const std::map<va_t, llvm::ArrayRef<LowBlock>> &Originals,
+    std::map<va_t, const MedFunc *> Callees) {
   markProbingLoads(Result.MedFuncs, Image);
   const auto CallbackReads = callbackFrameReads(Result.MedFuncs, Image);
   std::vector<uint64_t> Weights(Result.MedFuncs.size(), 1);
   for (size_t I = 0; I < Result.MedFuncs.size(); ++I)
     for (const auto &Block : Result.MedFuncs[I].Blocks)
       Weights[I] += Block.Ops.size();
+  // Classify calls while the bodies they read are still immutable. Each
+  // worker writes only its caller's summary. Settling even a single body
+  // may rewrite a load another caller still needs to see.
+  std::vector<std::vector<FrameBorrow>> Borrows;
+  if (Image.Arch == Arch::X64 && Image.abiFormat() == BinaryFormat::COFF) {
+    if (Result.OmittedCallees)
+      for (const auto &Body : Result.OmittedCallees->FrameBorrowers)
+        Callees.try_emplace(Body->Entry, Body.get());
+    Borrows.resize(Result.MedFuncs.size());
+    parallelForEachWeighted(Weights, [&](auto Claim, size_t N) {
+      for (size_t I; (I = Claim()) < N;)
+        Borrows[I] = collectFrameBorrows(Result.MedFuncs[I], Image, Callees);
+    });
+  }
   parallelForEachWeighted(Weights, [&](auto Claim, size_t N) {
     for (size_t I; (I = Claim()) < N;) {
       MedFunc &Func = Result.MedFuncs[I];
       const auto Original = Originals.find(Func.Entry);
-      Func.ObjectRegions = settleFrameRegions(Func,
-                                              Original == Originals.end()
-                                                  ? llvm::ArrayRef<LowBlock>()
-                                                  : Original->second,
-                                              Image, CallbackReads);
+      Func.ObjectRegions = settleFrameRegions(
+          Func,
+          Original == Originals.end() ? llvm::ArrayRef<LowBlock>()
+                                      : Original->second,
+          Image, CallbackReads,
+          Borrows.empty() ? llvm::ArrayRef<FrameBorrow>()
+                          : llvm::ArrayRef<FrameBorrow>(Borrows[I]),
+          Result.CallUserPrototypes.get());
     }
   });
 }
@@ -1364,7 +1382,7 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     for (auto &F : Result.MedFuncs)
       recoverX64LinuxVaList(F, Image);
   if (!HasCallerBatch) {
-    settleObjectRegions(Image, Result, OriginalBlocks);
+    settleObjectRegions(Image, Result, OriginalBlocks, std::move(Callees));
     return;
   }
   // What preparation reads of each callee it may follow: kept with the
@@ -1578,7 +1596,7 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
                         Emitted);
     }
   });
-  settleObjectRegions(Image, Result, OriginalBlocks);
+  settleObjectRegions(Image, Result, OriginalBlocks, std::move(Callees));
 }
 
 void omitRefusedFunctions(PipelineResult &Result,
