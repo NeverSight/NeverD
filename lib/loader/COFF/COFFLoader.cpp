@@ -33,6 +33,7 @@
 #include "neverd/loader/ObjC/ObjCEH.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/Rust/RustEH.h"
+#include "neverd/object/COFFThumbMove.h"
 #include "neverd/object/PELayout.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -540,6 +541,15 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             Img.Arch == Arch::ARM &&
             (RType == IMAGE_REL_ARM_BRANCH20T ||
              RType == IMAGE_REL_ARM_BRANCH24T || RType == IMAGE_REL_ARM_BLX23T);
+        const bool ThumbMove =
+            Img.Arch == Arch::ARM && RType == IMAGE_REL_ARM_MOV32T;
+        if (ThumbMove &&
+            (!rangeInBounds(RAddr, COFFThumbMove::Size,
+                            ApplySeg->Data.size()) ||
+             ApplyVA > UINT32_MAX || RAddr > UINT32_MAX - ApplyVA ||
+             ((ApplyVA + RAddr) & 1)))
+          return llvm::createStringError(
+              "coff: unaligned or truncated Thumb MOV32T relocation");
         if (ThumbBranch &&
             (!rangeInBounds(RAddr, 4, ApplySeg->Data.size()) ||
              ApplyVA > UINT32_MAX || RAddr > UINT32_MAX - ApplyVA))
@@ -547,6 +557,9 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
               "coff: Thumb branch relocation field is out of bounds");
         auto SymIt = Reloc.getSymbol();
         if (SymIt == Obj.symbol_end()) {
+          if (ThumbMove)
+            return llvm::createStringError(
+                "coff: Thumb MOV32T relocation has no symbol");
           if (ThumbBranch)
             return llvm::createStringError(
                 "coff: Thumb branch relocation has no symbol");
@@ -1034,44 +1047,20 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             if (!Val)
               continue;
             std::memcpy(ApplySeg->Data.data() + RAddr, &*Val, 4);
-          } else if (RType == IMAGE_REL_ARM_MOV32T) {
-            if (RAddr + 8 > ApplySeg->Data.size())
-              continue;
-            uint16_t MovWHi = 0, MovWLo = 0, MovTHi = 0, MovTLo = 0;
-            std::memcpy(&MovWHi, ApplySeg->Data.data() + RAddr, 2);
-            std::memcpy(&MovWLo, ApplySeg->Data.data() + RAddr + 2, 2);
-            std::memcpy(&MovTHi, ApplySeg->Data.data() + RAddr + 4, 2);
-            std::memcpy(&MovTLo, ApplySeg->Data.data() + RAddr + 6, 2);
-            if ((MovWHi & 0xfbf0u) != 0xf240u || (MovTHi & 0xfbf0u) != 0xf2c0u)
-              continue;
-            auto DecodeThumbImm16 = [](uint16_t Hi, uint16_t Lo) {
-              return static_cast<uint32_t>(
-                  ((Hi & 0x000fu) << 12) | ((Hi & 0x0400u) << 1) |
-                  ((Lo & 0x7000u) >> 4) | (Lo & 0x00ffu));
-            };
-            const uint32_t Encoded = DecodeThumbImm16(MovWHi, MovWLo) |
-                                     (DecodeThumbImm16(MovTHi, MovTLo) << 16);
-            auto Target = AddSignedAddend(S, static_cast<int32_t>(Encoded));
+          } else if (ThumbMove) {
+            auto *Code = ApplySeg->Data.data() + RAddr;
+            const auto Move = COFFThumbMove::read(Code);
+            if (!Move)
+              return llvm::createStringError(
+                  "coff: MOV32T needs a matching Thumb MOVW/MOVT pair");
+            auto Target = AddSignedAddend(S, static_cast<int32_t>(Move->Value));
             if (!Target || *Target > UINT32_MAX)
-              continue;
-            auto EncodeThumbImm16 = [](uint16_t &Hi, uint16_t &Lo,
-                                       uint16_t Value) {
-              Hi = static_cast<uint16_t>((Hi & ~0x040fu) |
-                                         ((Value >> 12) & 0x000fu) |
-                                         ((Value >> 1) & 0x0400u));
-              Lo = static_cast<uint16_t>((Lo & ~0x70ffu) |
-                                         ((Value << 4) & 0x7000u) |
-                                         (Value & 0x00ffu));
-            };
-            EncodeThumbImm16(MovWHi, MovWLo, static_cast<uint16_t>(*Target));
-            EncodeThumbImm16(MovTHi, MovTLo,
-                             static_cast<uint16_t>(*Target >> 16));
-            std::memcpy(ApplySeg->Data.data() + RAddr, &MovWHi, 2);
-            std::memcpy(ApplySeg->Data.data() + RAddr + 2, &MovWLo, 2);
-            std::memcpy(ApplySeg->Data.data() + RAddr + 4, &MovTHi, 2);
-            std::memcpy(ApplySeg->Data.data() + RAddr + 6, &MovTLo, 2);
+              return llvm::createStringError(
+                  "coff: Thumb MOV32T address overflows");
+            COFFThumbMove::write(Code, static_cast<uint32_t>(*Target));
             RecordMaterializedTarget(*Target, SymOwnerVA, true);
-            recordUpperAddressPart(Img, P + 4, *Target, SymOwnerVA);
+            recordUpperAddressPart(Img, P + COFFThumbMove::TopOffset, *Target,
+                                   SymOwnerVA);
           } else if (RType == IMAGE_REL_ARM_MOV32A) {
             if (RAddr + 8 > ApplySeg->Data.size())
               continue;

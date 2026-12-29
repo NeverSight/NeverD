@@ -11,6 +11,7 @@
 #include "neverd/backend/codegen/PatchStorage.h"
 #include "neverd/backend/codegen/SourcePatchPreparation.h"
 #include "neverd/loader/FunctionDiscovery.h"
+#include "neverd/object/COFFThumbMove.h"
 #include "neverd/object/PELayout.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/TargetCodegenInfo.h"
@@ -403,7 +404,7 @@ relocate(NativeCOFF &Object, const BinaryImage &Original,
     if (!Absolute64 && !Absolute32 && !RVA && !Mov && !Rel32 && !Branch &&
         !Page && !LowAdd && !LowLoad)
       return fail("unsupported native relocation " + llvm::Twine(R.Type));
-    const unsigned Width = Absolute64 || Mov ? 8 : 4;
+    const unsigned Width = Mov ? COFFThumbMove::Size : Absolute64 ? 8 : 4;
     if (!rangeInBounds(R.Offset, Width, Section.Size))
       return fail("native relocation exceeds its section");
     const uint64_t P = Section.VA + R.Offset;
@@ -459,29 +460,17 @@ relocate(NativeCOFF &Object, const BinaryImage &Original,
         return D.takeError();
       writeLE<uint32_t>(Out, uint32_t(*D));
     } else if (Mov) {
-      const uint16_t L1 = readLE<uint16_t>(Out), L2 = readLE<uint16_t>(Out + 2),
-                     H1 = readLE<uint16_t>(Out + 4),
-                     H2 = readLE<uint16_t>(Out + 6);
-      if ((L1 & 0xfbf0) != 0xf240 || (H1 & 0xfbf0) != 0xf2c0 || (L2 & 0x8000) ||
-          (H2 & 0x8000) || (L2 & 0x0f00) != (H2 & 0x0f00))
+      const auto Move = COFFThumbMove::read(Out);
+      if ((P & 1) || !Move)
         return fail("MOV32T is not an exact MOVW/MOVT register pair");
-      auto Imm = [](uint16_t A, uint16_t B) {
-        return ((A & 0xf) << 12) | ((A & 0x400) << 1) | ((B & 0x7000) >> 4) |
-               (B & 0xff);
-      };
-      V += llvm::APInt(128, uint32_t(Imm(L1, L2) | (Imm(H1, H2) << 16)));
+      // Like the object loader, interpret the scattered in-place addend
+      // at its signed field width before adding it to the symbol.
+      V += llvm::APInt(32, Move->Value).sext(128);
       if (!V.isIntN(32))
         return fail("MOV32T address overflows");
-      const uint32_t Value = V.getLoBits(32).getZExtValue();
-      auto Encode = [](uint8_t *P, uint16_t A, uint16_t B, uint16_t I) {
-        writeLE<uint16_t>(P, (A & 0xfbf0) | (I >> 12) | ((I & 0x800) >> 1));
-        writeLE<uint16_t>(P + 2,
-                          (B & 0x8f00) | ((I & 0x700) << 4) | (I & 0xff));
-      };
-      Encode(Out, L1, L2, Value);
-      Encode(Out + 4, H1, H2, Value >> 16);
+      COFFThumbMove::write(Out, V.getLoBits(32).getZExtValue());
       Object.Evidence.BaseRelocations.push_back(
-          {P, llvm::COFF::IMAGE_REL_BASED_ARM_MOV32T, 8});
+          {P, llvm::COFF::IMAGE_REL_BASED_ARM_MOV32T, COFFThumbMove::Size});
     } else if (A == Arch::ARM) {
       const uint16_t H = readLE<uint16_t>(Out), L = readLE<uint16_t>(Out + 2);
       if ((H & 0xf800) != 0xf000 || (L & 0xd000) != 0xd000 || !(*Target & 1))

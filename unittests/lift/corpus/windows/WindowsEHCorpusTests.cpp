@@ -580,6 +580,32 @@ TEST(WindowsEHCorpus, Arm64CatchRejectsClobberedObjectRegister) {
   }
 }
 
+// MSVC's optimized __local_stdio_printf_options returns the address whose
+// two halves a MOV32T fixes up. Recompilation moves the options object.
+TEST(WindowsEHCorpus, ThumbStdioOptionsFollowTheirDataObject) {
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                    "seh_probe-msvc-arm-native-gs-o2.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Path.string(), {}, LLVM, Source));
+    const StringRef C(Source);
+    const auto Body = C.split(LLVM ? "sub_401000() {" : "sub_401000(void) {")
+                          .second.split('}')
+                          .first;
+    ASSERT_TRUE(Body.contains("return ")) << Body.str();
+    EXPECT_FALSE(Body.contains_insensitive("0x4030c8")) << Body.str();
+    if (LLVM) {
+      EXPECT_TRUE(Body.contains("unk_403000")) << Body.str();
+      EXPECT_TRUE(Body.contains_insensitive("+ 0xc8")) << Body.str();
+    } else {
+      EXPECT_TRUE(Body.contains("&g_403000_bytes[200]")) << Body.str();
+    }
+  }
+}
+
 // The ARM32 C++ frame has no dispatcher that can invoke its catches yet.
 // Its readable projection must still fail to compile after removing comments.
 // An ordinary SEH scope from the same compiler keeps its guarded C form.
