@@ -2007,6 +2007,13 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
                                          llvm::function_ref<void()> RunDCE) {
   if (Func.Body.size() > limits::kMaxLateGotoReductionStmts)
     return;
+  // No late rewrite can start without a branch, a jump or a nested list.
+  if (llvm::all_of(Func.Body, [](const HighStmt &S) {
+        return S.Kind == StmtKind::Assign || S.Kind == StmtKind::ExprStmt ||
+               S.Kind == StmtKind::Store || S.Kind == StmtKind::Call ||
+               S.Kind == StmtKind::Return;
+      }))
+    return;
   // The join-default sink models Win64 register joins (structureIfElse).
   const bool LateJoinSink = !CurMed || CurMed->CC == CallingConv::Win64;
   // The dispatcher enters a landing pad without a jump, so one jump to a pad
