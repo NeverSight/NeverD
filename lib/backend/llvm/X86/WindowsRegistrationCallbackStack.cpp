@@ -57,6 +57,9 @@ llvm::Error checkPrivateStack(
     bool Write;
   };
   std::map<llvm::Instruction *, ScratchAccess> Accesses;
+  const bool SourceFilter = SourceProjection && Frame.InferStackBounds;
+  std::set<llvm::StoreInst *> Spills;
+  std::map<llvm::CallInst *, int64_t> Arguments;
   bool Invalid = false;
   bool Exhausted = false;
   int64_t MinOffset = 0;
@@ -194,6 +197,14 @@ llvm::Error checkPrivateStack(
           continue;
         auto *Slot =
             llvm::dyn_cast<llvm::AllocaInst>(Store->getPointerOperand());
+        // A source call can keep both the physical argument push and
+        // the recovered operand. Check the pair after solving offsets,
+        // when the destination of the push must also be private.
+        if (!Slot && SourceFilter && Store->isSimple() &&
+            Value->getType()->isIntegerTy(32)) {
+          Spills.insert(Store);
+          continue;
+        }
         if (!Slot || !Slot->isStaticAlloca() ||
             (!Slot->getAllocatedType()->isIntegerTy(32) &&
              !Slot->getAllocatedType()->isIntegerTy(64) &&
@@ -237,6 +248,12 @@ llvm::Error checkPrivateStack(
         PrivateSlots.insert(Slot);
         continue;
       }
+      if (auto *Call = llvm::dyn_cast<llvm::CallInst>(User);
+          SourceFilter && Call && Call->arg_size() == 1 &&
+          Call->isArgOperand(&Use) && Call->getArgOperand(0) == Value) {
+        Arguments.emplace(Call, Offset);
+        continue;
+      }
       return reject("private callback stack address has an observable use");
     }
   }
@@ -247,6 +264,32 @@ llvm::Error checkPrivateStack(
     return reject("private callback stack values exceed the work budget");
   if (Invalid)
     return reject("private callback stack has inconsistent SSA offsets");
+  std::set<int64_t> AddressBytes;
+  for (const auto &[Call, Base] : Arguments) {
+    auto *Before = Call->getPrevNode();
+    if (Before && Before == Call->getArgOperand(0) &&
+        llvm::isa<llvm::LoadInst>(Before))
+      Before = Before->getPrevNode();
+    auto *Push = llvm::dyn_cast_or_null<llvm::StoreInst>(Before);
+    const auto It = Accesses.find(Push);
+    constexpr int64_t Word = sizeof(uint32_t);
+    if (!Push || !Spills.erase(Push) || It == Accesses.end() ||
+        !It->second.Write || It->second.Size != Word ||
+        It->second.Offset + Word != Base ||
+        Offsets.at(Push->getValueOperand()) != Base)
+      return reject("private callback argument lacks a matching stack push");
+    const auto Bytes = privateStackArgumentBytes(*Call, WorkUsed);
+    if (!Bytes || Base >= 0 || Base < -int64_t(*Frame.StackPointerOffset) ||
+        *Bytes > uint64_t(-Base))
+      return reject("private callback argument has an unproved callee access");
+    for (int64_t I = 0; I < Word; ++I)
+      AddressBytes.insert(It->second.Offset + I);
+    // Require every byte the callee might observe to be initialized on
+    // every path. Never rely on a helper store to initialize a byte.
+    Accesses.emplace(Call, ScratchAccess{Base, *Bytes, false});
+  }
+  if (!Spills.empty())
+    return reject("private callback stack address is stored externally");
   if (Frame.InferStackBounds) {
     const uint64_t Bytes = llvm::alignTo(uint64_t(-MinOffset), uint64_t(16));
     if (Bytes > limits::kMaxRegistrationEHStateWork)
@@ -265,6 +308,8 @@ llvm::Error checkPrivateStack(
     for (uint64_t I = 0; I < Access.Size; ++I) {
       if (++WorkUsed > limits::kMaxRegistrationEHStateWork)
         return reject("private callback scratch proof exceeds the work budget");
+      if (!Access.Write && AddressBytes.count(Access.Offset + I))
+        return reject("private callback reads a spilled stack address");
       Universe.insert(Access.Offset + I);
     }
   std::vector<llvm::BasicBlock *> OrderedBlocks;

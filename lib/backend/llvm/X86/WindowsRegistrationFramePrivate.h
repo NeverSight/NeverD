@@ -11,11 +11,14 @@
 #include "neverd/backend/llvm/X86/X86RegistrationCatchStack.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace llvm {
 class Argument;
+class CallInst;
 class DataLayout;
 class Instruction;
 class IRBuilderBase;
@@ -64,6 +67,10 @@ llvm::Error validateRegistrationStackCopies(
     const std::map<llvm::AllocaInst *, RegistrationStackCopy> &Copies,
     const std::map<llvm::Value *, int64_t> &Offsets, size_t &Work,
     llvm::ArrayRef<X86RegistrationCatchStackResume> Resumes);
+/// Bound the bytes a direct source helper may access through its sole
+/// argument. Reject every other observable use of the argument address.
+std::optional<uint64_t> privateStackArgumentBytes(const llvm::CallInst &Call,
+                                                  size_t &Work);
 llvm::Error checkPrivateStack(
     const llvm::DataLayout &Layout, llvm::BasicBlock &Entry,
     const std::set<llvm::BasicBlock *> &Body,
