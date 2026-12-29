@@ -755,6 +755,70 @@ TEST(ItaniumHandlerBodies, AGuardAndTheNormalPathSkipTheSameHandler) {
   }
 }
 
+TEST(ItaniumHandlerBodies, SuccessWorkInTheTryIsNotPartOfTheCallRecord) {
+  for (bool Labelled : {false, true}) {
+    SCOPED_TRACE(Labelled);
+    auto F = function({}, {assign(6, exception()), resume(use(6))}, {0});
+    auto &Try = F.Body.front();
+    Try.Body.front().Val = callAt("risky", kRisky, kCall);
+    Try.Body.push_back(
+        statement(call("on_success", kRelease, {use(1)}, true), kLater));
+    if (Labelled) {
+      HighStmt Leave;
+      Leave.Kind = StmtKind::Goto;
+      Leave.GotoTarget = kLater;
+      F.Body.insert(
+          F.Body.begin(),
+          {assign(1, constant(9)), branch(call("bypass", kDtor, {}), {Leave})});
+    }
+    const auto C = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 1u) << C;
+    EXPECT_EQ(Text.count("on_success("), 1u) << C;
+    if (Labelled) {
+      EXPECT_EQ(Text.count("goto L_401040;"), 1u) << C;
+      EXPECT_EQ(Text.count("break;"), 0u) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("goto "), 0u) << C;
+    EXPECT_EQ(Text.count("break;"), 1u) << C;
+    EXPECT_LT(C.find("eh_exception = "), C.find("break;")) << C;
+    EXPECT_LT(C.find("break;"), C.find("neverd_eh_call.result;")) << C;
+    EXPECT_LT(C.find("}", C.find("neverd_eh_call.result;")),
+              C.find("on_success("))
+        << C;
+    EXPECT_LT(C.find("on_success("), C.find("return ")) << C;
+    EXPECT_LT(C.find("return "), C.find("} while (0);")) << C;
+    EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+  }
+}
+
+TEST(ItaniumHandlerBodies, AContinuationDoesNotInheritTheTryAddress) {
+  for (bool Work : {false, true}) {
+    SCOPED_TRACE(Work);
+    for (va_t Address : {va_t{0}, kLater}) {
+      SCOPED_TRACE(Address);
+      auto F = function({}, {assign(6, exception()), resume(use(6))}, {0});
+      auto &Try = F.Body.front();
+      Try.Body.front().Val = callAt("risky", kRisky, kCall);
+      if (Work)
+        Try.Body.push_back(statement(
+            call("inside", kRelease, {HighExpr::makeUndef(8)}, true)));
+      F.Body[1] = ret(call("outside", kDtor, {HighExpr::makeUndef(8)}));
+      F.Body[1].Addr = Address;
+      const auto C = body(emit(located(F), /*Structured=*/false));
+      const llvm::StringRef Text(C);
+      EXPECT_EQ(Text.count("no recovered semantics at 0x401004"),
+                Work ? 1u : 0u)
+          << C;
+      EXPECT_EQ(Text.count(Address ? "no recovered semantics at 0x401020"
+                                   : "no recovered semantics at 0x0"),
+                1u)
+          << C;
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, OneBridgedCallNeedsOnlyItsRecordScope) {
   auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
   Func.Body.front().Body.front().Val = callAt("risky", kRisky, kCall);

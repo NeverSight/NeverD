@@ -2940,6 +2940,12 @@ static bool loopHeaderInBody(const HighStmt &Loop) {
 void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                              size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
+  // A top-level continuation can print inside a call's success arm
+  // or a try scope. Its unlocated steps still have no enclosing
+  // instruction. Only a real child inherits the parent's address.
+  const bool FunctionBody = CurrentFunc && &Stmts == &CurrentFunc->Body;
+  llvm::SaveAndRestore<va_t> Site(EmittingAddr,
+                                  FunctionBody ? 0 : EmittingAddr);
   if (End > Stmts.size())
     End = Stmts.size();
   const HighStmt *CheckedStore = nullptr;
@@ -2992,8 +2998,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
   };
   size_t Start = First;
   if (!First && (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
-      Opts.Format == BinaryFormat::ELF && CurrentFunc &&
-      &Stmts == &CurrentFunc->Body && End >= 2) {
+      Opts.Format == BinaryFormat::ELF && FunctionBody && End >= 2) {
     llvm::SmallVector<X86EntryWord, X86EntryWord::Registers> Words;
     for (const auto &S : llvm::ArrayRef(Stmts).take_front(End)) {
       if (S.Kind != StmtKind::Assign || !S.KeepsName || !S.Dst || !S.Val ||
@@ -3380,9 +3385,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       DeferredFlagsProvedOne.clear();
     };
     EmitLabel(S.Addr);
-    if (EmittedLabel && !ItaniumInvokes.empty() && CurrentFunc &&
-        &Stmts == &CurrentFunc->Body && End == Stmts.size() &&
-        tryWriteItaniumRetry(I, Indent))
+    if (EmittedLabel && !ItaniumInvokes.empty() && FunctionBody &&
+        End == Stmts.size() && tryWriteItaniumRetry(I, Indent))
       continue;
     if (S.Kind == StmtKind::While && S.LoopHeaderAddr != S.Addr &&
         IsGotoTarget(S.LoopHeaderAddr) && !loopHeaderInBody(S))
@@ -3543,8 +3547,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         Stmts[I + 1].Kind == StmtKind::Store &&
         !IsGotoTarget(Stmts[I + 1].Addr);
     const auto Before = Observe ? OS.tell() : 0;
-    if (ItaniumInvokes.empty() || !CurrentFunc ||
-        &Stmts != &CurrentFunc->Body ||
+    if (ItaniumInvokes.empty() || !FunctionBody ||
         !tryWriteItaniumExit(I, End, Indent, NextItaniumGroup))
       writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))

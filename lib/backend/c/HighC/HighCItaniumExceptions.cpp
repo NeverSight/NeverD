@@ -791,10 +791,12 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
            !LandingPadLabels.count(T.GotoTarget) && !isFallthroughTryExit(T) &&
            !stmtHiddenFromC(T) && !stmtSuppressedAsDead(T);
   };
-  const bool SkipsPad = Try && S.Body.size() > 1 && !GoLowered &&
-                        Index + 1 < End && NormalJump(Body[Index + 1]);
-  if (Try && S.Body.size() > 1) {
-    // Reuse the existing try scope for several exits to the same pad.
+  const bool TryScope = Try && S.Body.size() > 1;
+  const bool SkipsPad =
+      TryScope && !GoLowered && Index + 1 < End && NormalJump(Body[Index + 1]);
+  if (TryScope) {
+    // The try already owns a scope around the call and its success
+    // work, even if no second call needs to leave for the same pad.
     for (const auto &T : llvm::drop_begin(S.Body)) {
       if (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse) {
         if (SkipsPad && PlainGuard(T) && !BitFieldStatements.count(&T) &&
@@ -812,8 +814,6 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       if (!Straight(T) || Ends(T) || !IncludeSite(T, Index, true))
         return false;
     }
-    if (Calls.size() == 1)
-      return false;
   }
   auto Terminal = [&](const auto &List, size_t From, size_t Limit,
                       bool Group = false) {
@@ -970,8 +970,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     return true;
   }
   ItaniumExit Exit{Body, Index + 1, Pad,
-                   Calls.size() > 1 ? ItaniumExit::OnFailure
-                                    : ItaniumExit::Neither};
+                   TryScope ? ItaniumExit::OnFailure : ItaniumExit::Neither};
   WithExit(Exit, [&] { writeStmt(S, Indent); });
   if (Exit.Printed)
     Index = Pad - 1;

@@ -24448,8 +24448,15 @@ The same rule applies inside a recovered Itanium try. A guarded call
 can leave an existing group for that try's pad. If normal flow already
 jumps over the adjacent pad, keep that jump and any single-entry guard
 to the same continuation. Only the failure edges turn into breaks.
-The group does not cross a different pad, another entry, an unrelated
-conditional or a loop or switch that would take ownership of the break.
+Even a single call can leave the try this way when its result feeds
+more work in the same scope. The group does not cross a different pad,
+another entry, an unrelated conditional or a loop or switch that would
+take ownership of the break.
+
+A continuation taken from the function body remains a top-level sequence
+for source addresses, even when printed inside a success arm or try.
+An unlocated step there does not acquire the call's address. A child of
+the try still inherits the enclosing address if it has none of its own.
 When a selector's other path ends in a return or a resume, that path
 can end first. The selected arm then returns on success and falls
 through to its own pad only on failure. If it ends in a non-returning
