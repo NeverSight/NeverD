@@ -1736,6 +1736,17 @@ public:
   std::string truthOperandStr(const HighExpr &E);
   std::string condStrImpl(const HighExpr &E);
   std::string invertCondStrImpl(const HighExpr &E);
+  /// \p E, a choice between a condition and a constant one, as the condition
+  /// it is, or as that one's inverse: `a && b == c` for `a ? b == c : 0`. C
+  /// evaluates the second operand only where the choice takes it either way.
+  /// \p Tested says that only whether \p E is zero matters. None for any other
+  /// expression.
+  std::optional<std::string> logicalChoiceStr(const HighExpr &E, bool Inverted,
+                                              bool Tested, int ParentPrec = 0);
+  /// What is known to be set inside the arm of the choice \p E that its
+  /// condition takes, or with \p Taken false inside the other.
+  std::optional<c_availability::Predicate> availabilityInArm(const HighExpr &E,
+                                                             bool Taken) const;
   /// The logical inverse of \p Test as the rendering of \p Node. A value is 0
   /// or 1 and keeps its grouping; only the node a condition is currently
   /// testing may read `!(x == 0)` as plain `x`.

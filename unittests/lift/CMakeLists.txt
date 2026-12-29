@@ -630,6 +630,7 @@ add_neverd_unittest(NeverDLiftTests
   core/LiftCommonTests.cpp
   core/LinuxSyscallTests.cpp
   core/SmcccCallTests.cpp
+  core/FlagConditionTextTests.cpp
   core/RegisterPairCallTests.cpp
   core/TargetRegInfoSubRegTests.cpp
   core/MedSSACallClobberTests.cpp

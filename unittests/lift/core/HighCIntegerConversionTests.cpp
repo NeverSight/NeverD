@@ -1169,6 +1169,79 @@ int main(void) {
 )");
 }
 
+TEST(HighCIntegerConversion, AChoiceOfAConditionOrAConstantIsOneCondition) {
+  // `c ? x : 0` is `c && x` and `c ? 1 : x` is `c || x`; the other two ask for
+  // the inverse of c. A number that is only tested stands beside c as well.
+  const TypeRef U8 = integer(1, false), U64 = integer(8, false);
+  enum { Returned, Tested, TestedInverse, TestedNumber, Uses };
+  const auto Choice = [&](bool FixedFirst, bool Fixed, ExprPtr Open) {
+    const auto IsOdd =
+        op(NdOp::INT_NOTEQUAL, op(NdOp::INT_AND, input(), constant(1), U64),
+           constant(0), U8);
+    const auto Constant = constant(Fixed, 1);
+    auto Result = op(NdOp::SELECT, IsOdd, FixedFirst ? Constant : Open, U8);
+    Result->Operands.push_back(FixedFirst ? Open : Constant);
+    return Result;
+  };
+  std::vector<HighFunc> Functions;
+  std::string Checks;
+  for (const bool FixedFirst : {false, true})
+    for (const bool Fixed : {false, true})
+      for (int Use = 0; Use < Uses; ++Use) {
+        const bool IsNumber = Use == TestedNumber;
+        const auto Value =
+            Choice(FixedFirst, Fixed,
+                   IsNumber ? lowPart(input(), U8)
+                            : op(NdOp::INT_LESS, input(), constant(100), U8));
+        std::vector<HighStmt> Body;
+        if (Use == Returned) {
+          Body = {result(extend(NdOp::INT_ZEXT, Value, U64))};
+        } else {
+          HighStmt If;
+          If.Kind = StmtKind::If;
+          If.Cond = Use == TestedInverse
+                        ? typed(HighExpr::makeUnary(NdOp::BOOL_NOT, Value), U8)
+                        : Value;
+          If.Body = {result(constant(1))};
+          Body = {If, result(constant(0))};
+        }
+        const std::string Name = "choice" + std::to_string(Functions.size());
+        Functions.push_back(function(Name, U64, std::move(Body)));
+        Functions.back().Entry += Functions.size() * 0x100;
+        const std::string Open = IsNumber ? "(uint8_t)x" : "x < 100";
+        const std::string Constant = Fixed ? "1" : "0";
+        Checks +=
+            "    if (" + Name +
+            "(x) != " + (Use == TestedInverse ? "!" : "!!") + "(x & 1 ? " +
+            (FixedFirst ? Constant + " : " + Open : Open + " : " + Constant) +
+            ")) return " + std::to_string(Functions.size()) + ";\n";
+      }
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit(Functions, Out, Options));
+  EXPECT_EQ(Source.find('?', Source.find("choice0")), std::string::npos)
+      << Source;
+  compileAndRun(Source +
+                "int main(void) {\n"
+                "  for (uint64_t x = 0; x < 1024; ++x) {\n" +
+                Checks + "  }\n  return 0;\n}\n");
+
+  // As a value, a number chosen against a constant is no condition.
+  const std::string Number = emit(function(
+      "number", U64,
+      {result(extend(NdOp::INT_ZEXT, Choice(false, false, lowPart(input(), U8)),
+                     U64))}));
+  compileAndRun(Number + R"(
+int main(void) {
+  for (uint64_t x = 0; x < 1024; ++x)
+    if (number(x) != (x & 1 ? (uint8_t)x : 0)) return 1;
+  return 0;
+}
+)");
+}
+
 TEST(HighCIntegerConversion, ALandingPadDeclaresWhatTheUnwinderSets) {
   // A landing pad reads the exception object the unwinder hands it; no C
   // statement assigns it, and the name is declared all the same.

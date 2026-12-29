@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CDeferredValue.h"
+#include "../CLogicalCondition.h"
 #include "../UnalignedMemory.h"
 #include "../render/X86/X86AtomicRmw.h"
 #include "HighCWriter.h"
@@ -175,6 +176,69 @@ bool countBelow(const HighExpr &Count, uint64_t Limit, unsigned Depth = 0) {
 }
 
 } // anonymous namespace
+
+std::optional<c_availability::Predicate>
+HighCWriter::availabilityInArm(const HighExpr &E, bool Taken) const {
+  const auto Test = SelectTests.find(&E);
+  if (Test == SelectTests.end())
+    return SelectedArm;
+  c_availability::Predicate Known = Test->second;
+  if (!Taken)
+    Known.Allowed ^= c_availability::Any;
+  return Known;
+}
+
+std::optional<std::string> HighCWriter::logicalChoiceStr(const HighExpr &E,
+                                                         bool Inverted,
+                                                         bool Tested,
+                                                         int ParentPrec) {
+  const auto IsChoice = [](const HighExpr &Value) {
+    return Value.Kind == ExprKind::BinOp && Value.Op == NdOp::SELECT &&
+           Value.Operands.size() == 3 && Value.Operands[0] &&
+           Value.Operands[1] && Value.Operands[2] && Value.Type &&
+           Value.Type->Kind == NdTypeKind::Int && !Value.Type->IsEnum;
+  };
+  const auto IsFixed = [](const HighExpr &Value) {
+    return Value.Kind == ExprKind::Const && Value.Operands.empty() &&
+           Value.ConstVal <= 1;
+  };
+  // Whether C yields 0 or 1 for a value, which a choice of such ones does too.
+  const auto YieldsTruth = [&](auto &&Self, const HighExpr &Value,
+                               unsigned Depth) -> bool {
+    const HighExpr *Inner = truthTestedValue(&Value);
+    if (!Inner || Depth > limits::kMaxIntegerViewUnwrapDepth)
+      return false;
+    return IsFixed(*Inner) || printsTruthValue(*Inner) ||
+           (IsChoice(*Inner) && Self(Self, *Inner->Operands[1], Depth + 1) &&
+            Self(Self, *Inner->Operands[2], Depth + 1));
+  };
+  if (!IsChoice(E))
+    return std::nullopt;
+  for (const unsigned Fixed : {2u, 1u}) {
+    const HighExpr &Open = *E.Operands[3 - Fixed];
+    if (!IsFixed(*E.Operands[Fixed]) || Open.Kind == ExprKind::Const ||
+        !(YieldsTruth(YieldsTruth, Open, 0) ||
+          (Tested && Open.Type && Open.Type->Kind == NdTypeKind::Int &&
+           Open.Type->Size == E.Type->Size)))
+      continue;
+    // Both `c ? x : 0` and `c ? 1 : x` ask for c, the other two for its
+    // inverse, and the inverse of either for the inverse of both conditions.
+    const bool Holds = E.Operands[Fixed]->ConstVal != 0;
+    const bool Direct = Holds == (Fixed == 1);
+    std::string Test = Direct != Inverted ? condStr(*E.Operands[0])
+                                          : invertCondStr(*E.Operands[0]);
+    llvm::SaveAndRestore<std::optional<c_availability::Predicate>> Scope(
+        SelectedArm, availabilityInArm(E, /*Taken=*/Fixed == 2));
+    std::string Rest = Inverted ? invertCondStr(Open) : condStr(Open);
+    const bool IsAnd = Holds == Inverted;
+    std::string Text =
+        joinLogicalConditions(std::move(Test), std::move(Rest), IsAnd);
+    if (getOpPrecedence(IsAnd ? NdOp::BOOL_AND : NdOp::BOOL_OR) <= ParentPrec)
+      Text = "(" + std::move(Text) + ")";
+    return Text;
+  }
+  return std::nullopt;
+}
 
 std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
   // Integer arithmetic and bitwise operators cannot take an array operand;
@@ -404,15 +468,13 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     return Result + ")";
   }
   if (E.Op == NdOp::SELECT && E.Operands.size() == 3) {
+    if (std::optional<std::string> Logical = logicalChoiceStr(
+            E, /*Inverted=*/false, /*Tested=*/&E == TruthTested, ParentPrec))
+      return typedText(E, std::move(*Logical), sizeof(int32_t), true);
     const std::string Condition = condStr(*E.Operands[0]);
     auto Arm = [&](bool Taken, bool Integer) {
       llvm::SaveAndRestore<std::optional<c_availability::Predicate>> Scope(
-          SelectedArm);
-      if (auto Test = SelectTests.find(&E); Test != SelectTests.end()) {
-        SelectedArm = Test->second;
-        if (!Taken)
-          SelectedArm->Allowed ^= c_availability::Any;
-      }
+          SelectedArm, availabilityInArm(E, Taken));
       const auto &Value = *E.Operands[Taken ? 1 : 2];
       return Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
     };

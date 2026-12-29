@@ -4905,7 +4905,9 @@ needs no overflow builtin. Flags that a condition chose become a selection
 between the two comparisons, or between one and the constant the flags
 otherwise hold; conditions of one block that test the same choice share one
 selection. A condition that needs flags of two different comparisons, or both a
-signed and an unsigned order, stays as it is.
+signed and an unsigned order, stays as it is. HighC prints a choice between a
+condition and a constant as `&&` or `||` (`HighCWriter::logicalChoiceStr`):
+`cmp x0, #3; ccmp x1, #5, #0, eq; b.ne` reads `arg0 == 3 && arg1 == 5`.
 
 A selection a dominating conditional branch decides takes its arm right
 after SSA, before ABI discovery (`foldDominatedSelects`). A branch decides its

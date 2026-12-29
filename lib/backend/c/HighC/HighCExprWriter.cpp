@@ -12944,6 +12944,10 @@ std::string HighCWriter::condStrImpl(const HighExpr &E) {
       ValueForward.empty())
     return truthOperandStr(E);
   const HighExpr *Cur = truthTestedValue(&E);
+  if (Cur)
+    if (auto Logical =
+            logicalChoiceStr(*Cur, /*Inverted=*/false, /*Tested=*/true))
+      return std::move(*Logical);
   auto IsZeroLike = [this](const ExprPtr &Op) {
     if (!Op)
       return false;
@@ -13133,6 +13137,8 @@ std::string HighCWriter::invertCondStrImpl(const HighExpr &E) {
   if (Cur->Kind == ExprKind::UnaryOp && Cur->Op == NdOp::BOOL_NOT &&
       !Cur->Operands.empty() && Cur->Operands[0])
     return condStr(*Cur->Operands[0]);
+  if (auto Logical = logicalChoiceStr(*Cur, /*Inverted=*/true, /*Tested=*/true))
+    return std::move(*Logical);
 
   auto IsZeroLike = [this](const ExprPtr &Op) {
     if (!Op)
