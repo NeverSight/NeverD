@@ -147,8 +147,16 @@ TEST_P(MIPSPipeline, ConditionalTrapKeepsItsNormalContinuation) {
         std::string Text;
         llvm::raw_string_ostream Out(Text);
         ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+        EXPECT_EQ(Text.find("neverd_mips_trap_if"), std::string::npos) << Text;
+        EXPECT_NE(Text.find("if (arg"), std::string::npos) << Text;
         EXPECT_NE(Text.find("__builtin_trap()"), std::string::npos) << Text;
         EXPECT_NE(Text.find("return "), std::string::npos) << Text;
+        if (Code.front() == 0x0085001a) {
+          EXPECT_EQ(Text.find("neverd_mips_div_word"), std::string::npos)
+              << Text;
+          EXPECT_LT(Text.find("if (arg"), Text.find(" / ")) << Text;
+          EXPECT_NE(Text.find(" / "), std::string::npos) << Text;
+        }
       }
     }
 }

@@ -224,11 +224,9 @@ void writeMIPSScalarHelpers(
          << "(uint8_t taken) { if (!taken) __builtin_trap(); }\n\n";
       continue;
     }
-    if (Id == Intrinsic::MIPSTrapIf) {
-      OS << "static inline void " << Name
-         << "(uint8_t condition) { if (condition) __builtin_trap(); }\n\n";
+    // The conditional trap is a statement at its point of use.
+    if (Id == Intrinsic::MIPSTrapIf)
       continue;
-    }
     if (Id == Intrinsic::MIPSExtractResult ||
         Id == Intrinsic::MIPSRelease6DivideResult) {
       const auto *Type = Id == Intrinsic::MIPSExtractResult && Selector == 4
@@ -310,7 +308,8 @@ template <typename Render>
 std::string
 renderMIPSScalar(const HighExpr &E, Arch Target, const std::string &Name,
                  std::optional<uint64_t> GuestAddress, Render &&Expression) {
-  if (!mipsScalarHighShapeIsValid(E, Target))
+  if (E.IntrinsicId == Intrinsic::MIPSTrapIf ||
+      !mipsScalarHighShapeIsValid(E, Target))
     throw std::runtime_error(mips::kMalformedScalar);
   if (mips::isMSAControl(E.IntrinsicId) ||
       mips::isScalarFPControl(E.IntrinsicId)) {
