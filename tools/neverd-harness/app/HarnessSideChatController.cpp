@@ -47,10 +47,11 @@ void HarnessController::connectSideChat(SideChat *chat,
   chat->ImportObject = objectImportFor(session, chat->id());
   chat->ForkThread = threadForkFor(session, chat->id());
   chat->AutomaticTitles = AutomaticTitles;
-  connect(chat, &SideChat::memorySource, this,
-          [this, projectId](const QJsonObject &source) {
-            queueMemory(projectId, source);
-          });
+  connect(
+      chat, &SideChat::memorySource, this,
+      [this, projectId](const QJsonObject &source, const QJsonObject &reads) {
+        queueMemory(projectId, source, reads);
+      });
   connect(chat->chatRuntime(), &ResearchRuntime::expertFinished, chat,
           [this, projectId] {
             if (projectId == ActiveId)

@@ -1558,10 +1558,6 @@
         <translation>إرسال · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>خيارات الإرسال</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>إضافة إلى المهمة الحالية</translation>
     </message>
@@ -2237,6 +2233,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Images (%1)</source>
         <translation>الصور (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>إلى الطابور</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>أضف الآن</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>اضغط Enter للإدراج في قائمة الانتظار للجولة التالية · Shift+Enter لسطر جديد</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>اضغط Enter للإرسال · Shift+Enter لسطر جديد</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>خيارات الإرسال</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>إضافة إلى المهمة الحالية</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>إدراج في قائمة الانتظار للجولة التالية</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>توجيهات غير محفوظة: %1</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>مفتاح Enter أثناء تنفيذ مهمة</translation>
     </message>
 </context>
 <context>

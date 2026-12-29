@@ -1558,10 +1558,6 @@
         <translation>Invia · Invio</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Opzioni di invio</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Aggiungi all’attività in corso</translation>
     </message>
@@ -2237,6 +2233,14 @@ Revisione dell’analisi %3 · %4</translation>
     <message>
         <source>Images (%1)</source>
         <translation>Immagini (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>In coda</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Aggiungi</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ Durante l’analisi puoi chiedere ridenominazioni, commenti o tipi più precisi.
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Invio per accodare al turno successivo · Shift+Invio per andare a capo</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Invio per inviare · Shift+Invio per andare a capo</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Opzioni di invio</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Aggiungi all’attività in corso</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>Accoda al turno successivo</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>Istruzioni non salvate: %1</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Invio durante un’attività</translation>
     </message>
 </context>
 <context>

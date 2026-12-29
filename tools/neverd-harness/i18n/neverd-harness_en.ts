@@ -1558,10 +1558,6 @@
         <translation>Send · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Send options</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Add to the current task</translation>
     </message>
@@ -2237,6 +2233,14 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Images (%1)</source>
         <translation>Images (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>Queue</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Add now</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ During analysis, you can ask for renames, comments or refined types.</translatio
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Enter to queue for the next round · Shift+Enter for a new line</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Enter to send · Shift+Enter for a new line</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Send options</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Add to the current task</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>Queue for the next round</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>Unsaved prompts: %1</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Enter while a task is running</translation>
     </message>
 </context>
 <context>

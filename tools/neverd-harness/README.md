@@ -1408,9 +1408,15 @@ reset only the selected layer and save. The plugin cannot edit global
 instructions or browse another project's prompts. These preferences are
 private to the Harness home, not files beside the open input.
 
-While a reply is running, press **Ctrl+Shift+Enter** (or **Ctrl+Enter**)
-to queue another question, or **Alt+Enter** to guide the current task.
-Plain Enter does neither. A live update appears immediately, then the
+While a reply is running, **Enter** activates the button marked **↵**
+above the draft. It queues the question by default. To make Enter guide
+the current task instead, choose **⋯ → Enter while a task is running**.
+The workbench remembers this separately from standalone Harness.
+Click either button or use **Ctrl+Shift+Enter** (also **Ctrl+Enter**) to
+queue or **Alt+Enter** to guide just once. Images can only be queued
+during a reply. **Shift+Enter** adds a line.
+
+A live update appears immediately, then the
 same model interprets it in context. The receipt isn't a model reply.
 Use **Stop** or `/stop` to cancel directly and pause the queue.
 Open the queue to reorder, edit or remove a pending question.
@@ -3129,30 +3135,56 @@ an incorrect inference from real evidence. All automatic discoveries remain
 historical leads requiring current ND verification. Exact duplicates are
 ignored; different text under the same topic key is marked **Conflict needs confirmation** and
 excluded from automatic recall until the user edits/confirms a version. The
-other versions remain visible as superseded notes.
+other versions remain visible as superseded notes. A queued exchange dated
+at or before that confirmation cannot reopen the same conflict. A newer
+contradictory exchange still goes to review.
 
-At task start, deterministic lexical/API/CJK matching injects a small relevant
-index, rather than entire conversation histories. `search_memory` retrieves
-matching records and `read_memory` returns a selected note with its attribution.
-Project decisions are available within that project; object notes are restricted
-by object identity, with optional same-hash shared notes. This first version
-does not use embeddings, semantic similarity deduplication or automatic proof
-of contradictions under different topic keys.
+Harness searches the **whole note** before choosing a short excerpt. For example,
+asking about `GetMessageW` can surface a call site at the end of a long note,
+even when the API name touches Chinese text. When possible, one passage
+shows all the terms found in the body, even if a symbol was mentioned
+earlier in isolation. Otherwise it shows the earliest longest hit, never
+splicing separate passages together. The initial memory block fits within
+6,000 UTF-8 bytes including instructions and JSON. Standing preferences
+can fill space left after matches. A targeted `search_memory` returns only matches;
+`read_memory` opens a note by ID with its original quote and evidence identities
+when available. These are historical leads, not fresh ND evidence. Project
+decisions stay in that project; object notes require the matching object or
+opt-in sharing for identical bytes.
+
+If recall and generation are both on, opening the same ID repeatedly during
+a successful run counts once. Among equally relevant hits, Harness prefers
+notes opened more often, then more recently. A preview or search alone earns
+no credit. Popularity cannot make an unrelated note match or establish its
+truth. The counts and timestamps stay in the local notebook, outside model
+requests, shared records and exports. Editing or forgetting a note clears
+its ranking history. No extra model call is made.
+
+Idle organization uses the same search to find active notes related to the
+completed exchange. It receives whole index rows, not the foreground prompt
+or a transcript. Under context pressure it drops lower-ranked rows before
+shortening the source. There are no embeddings, semantic deduplication or
+automatic contradiction checks across different topic keys.
 
 Open the **Memory** sidebar to inspect project/object notes, view source quotes and
 ND evidence, add/edit/confirm or forget notes, import/export object notes and
 run maintenance immediately. Forgetting removes the record and stores local
-topic/text exclusion keys, preventing an in-flight extraction or later import
-from silently reinstating that same note. Existing raw run logs and completed
+ID, topic and text exclusion keys. They block a late extraction or import and hide
+matching notes from other projects sharing the same binary, both in the
+sidebar and during analysis. The source project keeps its own notes.
+Existing raw run logs and completed
 source packets are diagnostic history, not deleted by forgetting a note.
 Credentials are redacted before completed exchanges enter memory storage; never
 intentionally put secrets into notes or exports. Review an export before sharing.
 
-The background-extraction and independent use/generation controls follow the
+The background extractor and separate read/write controls follow the
 documented [Codex memory behavior](https://learn.chatgpt.com/docs/customization/memories).
-This is an independent implementation using the existing NeverD model client,
-project persistence and evidence store; it does not read Codex private memories
-or copy a Codex runtime/storage format.
+Like the [Codex read path](https://github.com/openai/codex/tree/60f833706f78dd3b923817d27484e6c6b1d79684/codex-rs/ext/memories),
+Harness separates the small index from its sources. Where
+[Codex](https://github.com/openai/codex/blob/60f833706f78dd3b923817d27484e6c6b1d79684/codex-rs/core/src/stream_events_utils.rs#L215-L227)
+tracks citations to source threads for later consolidation, Harness counts
+observed note opens only to break retrieval ties. It uses its own model
+client, project persistence and evidence store, not Codex files or services.
 
 **Global sharing** defaults off. Enabling it builds an index of objects in
 successfully bound projects and displays matching memories from other projects
@@ -4938,9 +4970,19 @@ and **Change review**, in addition to files, object progress, memory and side ch
 - **Execution records:** expand a reply's execution row to inspect actual tool
   requests, results, object/delegation identity, duration and skipped calls.
   Completed records are read from the saved run JSONL after restarting.
-- **Follow-ups:** press Enter or click Send in the main or side chat to
-  add a message to the running task. Follow-ups supplement the original
-  request by default. Asking for progress does not end the task. A correction
+- **Follow-ups:** while a task runs, type a message in the main or side
+  chat. Two actions appear above the composer. **Queue for the next round**
+  keeps the message out of the current task and sends it after earlier
+  work finishes. **Add to the current task** (Alt+Enter, Option+Return on
+  macOS) sends a correction now. The square button still stops the task.
+  When idle, Enter sends as usual. Shift+Enter inserts a new line.
+- **Enter during a task:** the return symbol marks the default action,
+  initially **Queue for the next round**. Change it in **Workspace settings
+  → General → Enter while a task is running**. The desktop and terminal
+  share this preference in the same Harness home. Clicking an action or
+  using its shortcut affects only that message.
+- **Corrections:** adding a message supplements the original request.
+  Asking for progress does not end the task. A correction
   replaces only conflicting requirements unless you explicitly cancel or
   replace the task. Completed tool results and unfinished plan steps stay
   available. Interrupting the first reply does not turn an ordinary chat
@@ -4955,8 +4997,8 @@ and **Change review**, in addition to files, object progress, memory and side ch
   The provider may still charge for the interrupted request. An active tool
   finishes first; unstarted calls receive explicit skipped results to keep
   each call paired with a result. Corrections survive context compression.
-  A different object scope, a text-only recovery or a task that cannot accept
-  corrections uses the queue instead (clock icon).
+  Images, a different object scope, a text-only recovery or a task that
+  cannot accept corrections use the queue instead.
 - **Stop:** click the square button or use `/stop` to cancel the run and
   pause queued messages. Words sent in an ordinary update are not commands.
   The model decides what they mean in context. For example, a request to

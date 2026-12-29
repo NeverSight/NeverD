@@ -146,9 +146,9 @@ Esc      뒤로</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    대화에서 전송 또는 대기열에 추가, 목록에서 선택
+      <translation>Enter    전송(작업 실행 중: %1), 목록에서 선택
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      뒤로</translation>
       <translation>Ctrl-P 명령</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 전송/대기</translation>
+      <source>Send</source>
+      <translation>전송</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      종료
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   메시지 전송 또는 대기열에 추가</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 전송/대기</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

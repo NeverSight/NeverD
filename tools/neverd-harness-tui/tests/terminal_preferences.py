@@ -64,6 +64,13 @@ def exercise(tui, cli, root, server):
         view.write(b"y")
         view.expect("Working notes", "untouched draft")
         command(view, "settings", "Workspace settings", "Appearance")
+        view.write(b"General\r")
+        view.expect("Enter while a task is running", "Queue for the next round")
+        view.write(b"Enter while\rAdd to the current task\r")
+        view.expect("Add to the current task", "F5 Save settings")
+        view.write(F5)
+        view.expect("Working notes", "untouched draft")
+        command(view, "settings", "Workspace settings", "Appearance")
         view.write(b"Appearance\r")
         view.expect("GUI / TUI", "Language", "Dark")
         view.write(b"\rfr\r")
@@ -71,7 +78,19 @@ def exercise(tui, cli, root, server):
         view.write(F5)
         view.expect("appearance.json", "untouched draft")
         view.quit()
-    assert json.loads(appearance.read_text(encoding="utf-8")) == {**old, "language": "fr"}
+    assert json.loads(appearance.read_text(encoding="utf-8")) == {
+        **old, "language": "fr", "followUp": "steer"
+    }
+    with terminal(tui, root) as view:
+        view.expect("Working notes", "untouched draft")
+        command(view, "settings", "Workspace settings", "General")
+        view.write(b"General\r")
+        view.expect("Enter while a task is running", "Add to the current task")
+        view.write(ESC)
+        view.expect("Workspace settings", "Appearance")
+        view.write(ESC)
+        view.expect("Working notes", "untouched draft")
+        view.quit()
     assert not server.requests
     try:
         ws.open()

@@ -1258,6 +1258,17 @@ void WorkspaceScreen::actions() {
   buildSections();
 }
 
+QString WorkspaceScreen::steeringIssue(const QVariantMap &run) const {
+  if (!running() || field(run, "id").isEmpty() ||
+      !run.value("canSteer").toBool() || imageCount(attachments()))
+    return TerminalText::tr(
+        "This turn cannot accept steering now. F5 queues the draft.");
+  if (!isSide() && field(run, "objectId") != Client.selectedObjectId())
+    return TerminalText::tr(
+        "The current run uses another object scope. F5 queues the draft.");
+  return {};
+}
+
 void WorkspaceScreen::send(bool steer) {
   const bool images = imageCount(attachments()) > 0;
   if (Ticket || (!images && QString::fromStdString(Draft).trimmed().isEmpty()))
@@ -1279,19 +1290,13 @@ void WorkspaceScreen::send(bool steer) {
     Feedback = "Ctrl-P   /advanced   ·   /attachments";
     return;
   }
-  const auto run = usage().value("run").toMap();
-  const auto target = steer ? field(run, "id") : QString{};
-  if (steer && (images || !running() || target.isEmpty() ||
-                !run.value("canSteer").toBool())) {
-    Feedback = TerminalText::tr(
-        "This turn cannot accept steering now. F5 queues the draft.");
-    return;
-  }
-  if (steer && !isSide() &&
-      field(run, "objectId") != Client.selectedObjectId()) {
-    Feedback = TerminalText::tr(
-        "The current run uses another object scope. F5 queues the draft.");
-    return;
+  QString target;
+  if (steer) {
+    const auto run = usage().value("run").toMap();
+    Feedback = steeringIssue(run);
+    if (!Feedback.isEmpty())
+      return;
+    target = field(run, "id");
   }
   saveDraft();
   Ticket = Client.postInput(isSide() ? QString{} : Client.selectedObjectId(),
@@ -2568,8 +2573,21 @@ Element WorkspaceScreen::render() {
       break;
     }
     QStringList keys;
-    keys << (BracketedPasteConfirmed ? TerminalText::tr("Enter Send/Queue")
-                                     : TerminalText::tr("F5 Send/Queue"));
+    if (running() || !pending().isEmpty()) {
+      const bool canSteer =
+          running() && steeringIssue(usage().value("run").toMap()).isEmpty();
+      const auto enter =
+          BracketedPasteConfirmed ? QStringLiteral(" (Enter)") : QString{};
+      const bool steer = State.steerOnEnter && canSteer;
+      keys << "F5 " + guiText("InputQueue", "Queue") +
+                  (steer ? QString{} : enter);
+      if (canSteer)
+        keys << "F6 " + guiText("InputQueue", "Add now") +
+                    (steer ? enter : QString{});
+    } else {
+      keys << (BracketedPasteConfirmed ? "Enter " : "F5 ") +
+                  TerminalText::tr("Send");
+    }
     if (running())
       keys << TerminalText::tr("F7 Stop");
     if (isSide())
@@ -2622,7 +2640,10 @@ Element WorkspaceScreen::render() {
     break;
   case Page::Workspace:
   case Page::Picker:
+  case Page::Queue:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Back");
+    if (Current == Page::Queue && hasDetails)
+      hint = "F6 " + guiText("InputQueue", "Steer") + "   " + hint;
     if (Current == Page::Workspace && Filter.isEmpty())
       hint += "   Ctrl-K " + guiText("ProjectSidebar", "Conversations");
     if (Browsing)
@@ -2694,8 +2715,7 @@ Element WorkspaceScreen::render() {
   }
   case Page::Activity:
     if (!pending().isEmpty())
-      hint = "Enter " + guiText("InputQueue", "Edit queued message") + "   " +
-             hint;
+      hint = "Enter " + guiText("InputQueue", "Queue") + "   " + hint;
     break;
   case Page::Reader: {
     if (Mark) {
@@ -2875,7 +2895,8 @@ bool WorkspaceScreen::handleList(Event event) {
   if (count == 0)
     return true;
   Selected = std::clamp(Selected, 0, count - 1);
-  if (ListedFiles && event == Event::F6 && !Ticket) {
+  if ((ListedFiles || Current == Page::Queue) && event == Event::F6 &&
+      !Ticket) {
     auto show = Choices[matching[Selected]].Details;
     if (show)
       show();
@@ -3318,7 +3339,9 @@ bool WorkspaceScreen::handle(Event event) {
     scrollTranscript(event == Event::PageUp ? -PageRows : PageRows);
   } else if (event == Event::F5 || event == Event::F6 ||
              (BracketedPasteConfirmed && event == Event::Return)) {
-    send(event == Event::F6);
+    send(event == Event::F6 ||
+         (event == Event::Return && State.steerOnEnter && running() &&
+          steeringIssue(usage().value("run").toMap()).isEmpty()));
   } else if (!Ticket && !ProjectId.isEmpty()) {
     editDraft(event == Event::CtrlN ? Event::Return : event);
   }

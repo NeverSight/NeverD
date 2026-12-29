@@ -1558,10 +1558,6 @@
         <translation>傳送 · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>傳送選項</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>補充到目前工作</translation>
     </message>
@@ -2237,6 +2233,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Images (%1)</source>
         <translation>圖片（%1）</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>排隊</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>立即補充</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>按 Enter 排入下一輪 · Shift+Enter 換行</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>按 Enter 傳送 · Shift+Enter 換行</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>傳送選項</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>補充到目前工作</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>排入下一輪</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>%1 處提示詞尚未儲存</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>工作執行時按 Enter</translation>
     </message>
 </context>
 <context>

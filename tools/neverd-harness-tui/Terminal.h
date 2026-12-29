@@ -37,6 +37,7 @@ struct TerminalState {
   QMap<QString, OpenFile> files;
   bool reconnect = false;
   bool mouse = false;
+  bool steerOnEnter = false;
   QString installUpdate, updateProgram;
   QString directory, project, session, side;
   QMap<std::tuple<QString, QString, QString>, QStringList> interruptedDrafts;

@@ -146,9 +146,9 @@ Esc      Retour</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    Envoi ou mise en attente dans le chat, sélection dans une liste
+      <translation>Enter    Envoyer (tâche en cours : %1) ; sélectionner dans les listes
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      Retour</translation>
       <translation>Ctrl-P Commandes</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Envoyer/File</translation>
+      <source>Send</source>
+      <translation>Envoyer</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      Quitter
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Envoyer ou mettre le message en attente</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Envoyer/File</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

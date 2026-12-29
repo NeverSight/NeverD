@@ -1558,10 +1558,6 @@
         <translation>送信 · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>送信オプション</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>現在のタスクに追加</translation>
     </message>
@@ -2237,6 +2233,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Images (%1)</source>
         <translation>画像（%1）</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>予約</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>すぐに追加</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Enter で次のラウンドに回す · Shift+Enter で改行</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Enter で送信 · Shift+Enter で改行</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>送信オプション</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>現在のタスクに追加</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>次のラウンドに回す</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>未保存のプロンプト：%1 件</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>タスク実行中に Enter を押したとき</translation>
     </message>
 </context>
 <context>

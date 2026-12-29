@@ -1558,10 +1558,6 @@
         <translation>Отправить · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Способ отправки</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Добавить в текущую задачу</translation>
     </message>
@@ -2237,6 +2233,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Images (%1)</source>
         <translation>Изображения (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>В очередь</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Добавить</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Enter — в очередь на следующий раунд · Shift+Enter — новая строка</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Enter — отправка · Shift+Enter — новая строка</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Способ отправки</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Добавить в текущую задачу</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>В очередь на следующий раунд</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>Несохранённых промптов: %1</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Клавиша Enter во время задачи</translation>
     </message>
 </context>
 <context>

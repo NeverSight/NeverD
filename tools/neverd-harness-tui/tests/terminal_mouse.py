@@ -67,14 +67,14 @@ def exercise(tui, cli, root, server):
     reply += f"\n依据 [1](nd-evidence://{evidence}) and [12](nd-evidence://{evidence})."
     server.plan.append(stream(reply))
     with terminal(tui, root, columns=112, rows=22, mouse=True) as view:
-        view.expect("unchanged", "Send/Queue")
-        send = point(view, "Send/Queue")
+        view.expect("unchanged", "Send")
+        send = point(view, "Send")
         other = point(view, "F4 Evidence")
         view.write(mouse(send) + mouse(other, 32) + mouse(send, release=True))
         view.write(b" draft")
-        view.expect("unchanged draft", "Send/Queue")
+        view.expect("unchanged draft", "Send")
         assert len(server.requests) == 1
-        click(view, "Send/Queue")
+        click(view, "Send")
         screen = view.expect("Marker 47", "READY")
         assert "依据 [1] and [12]." in screen and "nd-evidence://" not in screen, screen
         assert "instruction." in screen and "\ufffd" not in screen, screen

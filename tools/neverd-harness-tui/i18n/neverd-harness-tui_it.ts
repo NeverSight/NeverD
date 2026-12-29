@@ -146,9 +146,9 @@ Esc      Indietro</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    Invia o accoda in chat, seleziona negli elenchi
+      <translation>Enter    Invia (durante un’attività: %1); seleziona negli elenchi
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      Indietro</translation>
       <translation>Ctrl-P Comandi</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Invia/Accoda</translation>
+      <source>Send</source>
+      <translation>Invia</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      Esci
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Invia o accoda il messaggio</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Invia/Accoda</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

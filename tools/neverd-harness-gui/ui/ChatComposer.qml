@@ -142,21 +142,17 @@ TextArea {
     property var posting: null
     readonly property bool sending: posting !== null
     readOnly: sending
-    function postInput() {
+    function postInput(steer = steerOnEnter) {
         if (!canSubmit) return
-        const owner = transcript.owner
-        // An empty queue starts a new turn even after Stop. Only an
-        // actual backlog (or a busy turn) routes text to the queue.
-        if (!canSteer && (chatRunning || owner.pendingInputs.length)) {
-            queueRequested()
-            return
-        }
-        const run = canSteer ? runId : ""
+        const run = steer && canSteer ? runId : ""
+        // The CLI owns dispatch. A queued draft belongs in the queue,
+        // never in the live transcript, even while waiting for its receipt.
+        const queued = !run && (chatRunning || transcript.owner.pendingInputs.length)
         const ticket = transcript.backend.postInput(targetObjectId, run, transcript.sideContext)
         if (!ticket) return
         posting = {ticket, text, cursor: cursorPosition,
                    anchor: cursorPosition === selectionStart ? selectionEnd : selectionStart}
-        transcript.stage(ticket, posting.text.trim(), run, transcript.owner?.draftContext || [])
+        if (!queued) transcript.stage(ticket, posting.text.trim(), run, transcript.owner?.draftContext || [])
         text = ""
     }
     function finishPosting(accepted = true) {
@@ -179,11 +175,13 @@ TextArea {
             if (ticket === composer.posting?.ticket) composer.finishPosting(accepted)
         }
     }
+    readonly property bool hasPrompt: !localCommand && (text.trim().length > 0 || hasImages)
     readonly property bool canSubmit: enabled && !sending && !inputMethodComposing && !history.visible && !replyPicker.visible
-                                      && !localCommand && !imageBlocked && (text.trim().length > 0 || hasImages)
+                                      && hasPrompt && !imageBlocked
     property string targetObjectId: ""
     readonly property bool canSteer: !hasImages && chatRunning && !!contextUsage.run?.canSteer
                                      && contextUsage.run.objectId === targetObjectId
+    readonly property bool steerOnEnter: canSteer && appearance.preferences.followUp === "steer"
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
     onTextEdited: commandMenu.edited()
@@ -242,7 +240,6 @@ TextArea {
         }
     }
     signal submitRequested()
-    signal queueRequested()
     signal exportRequested(string fileName)
     signal renameRequested(string suggestion)
     signal compactRequested()
@@ -482,11 +479,14 @@ TextArea {
         }
         if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
         if (inputMethodComposing) return
-        if (chatRunning && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier)) {
-            event.accepted = true
-            if (!event.isAutoRepeat && canSubmit) queueRequested()
-            return
+        if (chatRunning && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            const modifiers = event.modifiers & ~Qt.KeypadModifier
+            const steer = modifiers === Qt.AltModifier
+            if (steer || modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+                event.accepted = true
+                if (!event.isAutoRepeat && (!steer || canSteer)) postInput(steer)
+                return
+            }
         }
         if (commands.length && event.key === Qt.Key_P && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true

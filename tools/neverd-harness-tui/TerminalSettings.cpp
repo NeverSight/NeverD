@@ -18,6 +18,34 @@
 #include <QSaveFile>
 
 namespace neverd::harness::terminal {
+namespace {
+// Both the General and Appearance forms share the desktop preferences.
+QString savePreferences(const QString &path, const QJsonObject &original,
+                        const QJsonObject &changed) {
+  // Do not erase a malformed file or a newer desktop layout.
+  QFile source(path);
+  if (source.exists()) {
+    if (!source.open(QIODevice::ReadOnly))
+      return source.errorString();
+    const auto saved = QJsonDocument::fromJson(source.readAll());
+    auto prefs = original.toVariantMap();
+    prefs.insert(saved.object().toVariantMap());
+    if (!saved.isObject() || QJsonObject::fromVariantMap(prefs) != original ||
+        QJsonObject::fromVariantMap(appearance::read(path)) != original)
+      return guiText("neverd::harness::ProjectDocument",
+                     "The file changed on disk. Reload or copy your "
+                     "edits before continuing.");
+    source.close();
+  }
+  QSaveFile out(path);
+  const auto bytes = QJsonDocument(changed).toJson();
+  if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() ||
+      !out.commit())
+    return out.errorString();
+  return {};
+}
+} // namespace
+
 void WorkspaceScreen::toolAccess() {
   picker(TerminalText::tr("Tool access · All chats"));
   const std::array modes{
@@ -84,13 +112,16 @@ void WorkspaceScreen::workspaceSettings() {
 }
 
 void WorkspaceScreen::workspaceAccess() {
+  const auto prefsPath = appearance::filePath(Client.dataDirectory());
+  const auto prefs = QJsonObject::fromVariantMap(appearance::read(prefsPath));
   options(
       {guiText("WorkspaceSettings", "General"),
        {{"sharing", Client.sharing()},
         {"objects", Client.autoAddAnalysisObjects()},
         {"path", Client.guiPath()},
         {"use", Client.useMemory()},
-        {"generate", Client.generateMemory()}},
+        {"generate", Client.generateMemory()},
+        {"followUp", prefs["followUp"].toString()}},
        {{"sharing", guiText("WorkspaceSettings",
                             "Share analysis object memory across projects")},
         {"use",
@@ -101,6 +132,11 @@ void WorkspaceScreen::workspaceAccess() {
         {"objects",
          guiText("WorkspaceSettings", "Analysis objects added by AI") +
              "  ·  " + guiText("WorkspaceSettings", "Allow automatically")},
+        {"followUp",
+         guiText("WorkspaceSettings", "Enter while a task is running"),
+         {"queue", "steer"},
+         {guiText("Conversation", "Queue for the next round"),
+          guiText("Conversation", "Add to the current task")}},
         {"path",
          guiText("WorkspaceSettings", "NeverD workbench executable"),
          {},
@@ -108,13 +144,15 @@ void WorkspaceScreen::workspaceAccess() {
          false,
          PathKind::File}},
        guiText("WorkspaceSettings", "Save settings"),
-       [this](const QVariantMap &data) {
+       [this, prefsPath, prefs](const QVariantMap &data) {
          const auto sharing = data.value("sharing").toBool(),
                     objects = data.value("objects").toBool();
          const auto use = data.value("use").toBool(),
                     generate = data.value("generate").toBool();
          const auto path = field(data, "path");
-         auto apply = [this, sharing, objects, use, generate, path] {
+         const auto followUp = field(data, "followUp");
+         auto apply = [this, sharing, objects, use, generate, path, prefsPath,
+                       prefs, followUp] {
            if ((sharing != Client.sharing() ||
                 objects != Client.autoAddAnalysisObjects() ||
                 path != Client.guiPath()) &&
@@ -125,6 +163,14 @@ void WorkspaceScreen::workspaceAccess() {
                 generate != Client.generateMemory()) &&
                !Client.updateMemorySettings(use, generate))
              return;
+           if (followUp != prefs["followUp"].toString()) {
+             auto changed = prefs;
+             changed["followUp"] = followUp;
+             Feedback = savePreferences(prefsPath, prefs, changed);
+             if (!Feedback.isEmpty())
+               return;
+           }
+           State.steerOnEnter = followUp == "steer";
            chat();
          };
          QStringList changes;
@@ -185,34 +231,10 @@ void WorkspaceScreen::guiPreferences() {
                                    .arg(appearance::LastPixelSize));
            return;
          }
-         // Do not erase a malformed file or a newer desktop layout.
-         QFile source(path);
-         if (source.exists()) {
-           if (!source.open(QIODevice::ReadOnly)) {
-             Feedback = source.errorString();
-             return;
-           }
-           const auto saved = QJsonDocument::fromJson(source.readAll());
-           auto prefs = original.toVariantMap();
-           prefs.insert(saved.object().toVariantMap());
-           if (!saved.isObject() ||
-               QJsonObject::fromVariantMap(prefs) != original ||
-               QJsonObject::fromVariantMap(appearance::read(path)) !=
-                   original) {
-             Feedback = guiText("neverd::harness::ProjectDocument",
-                                "The file changed on disk. Reload or copy your "
-                                "edits before continuing.");
-             return;
-           }
-           source.close();
-         }
-         QSaveFile out(path);
-         const auto bytes = QJsonDocument(changed).toJson();
-         if (!out.open(QIODevice::WriteOnly) ||
-             out.write(bytes) != bytes.size() || !out.commit()) {
-           Feedback = out.errorString();
+         Feedback = savePreferences(path, original, changed);
+         if (!Feedback.isEmpty())
            return;
-         }
+         State.steerOnEnter = field(data, "followUp") == "steer";
          TerminalText::installLanguage(appearance::language(data));
          Client.setLanguage(interfaceLanguage());
          TranscriptWidth = 0;

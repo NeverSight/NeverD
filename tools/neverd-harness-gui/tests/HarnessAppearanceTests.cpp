@@ -3835,6 +3835,7 @@ ChatComposer {
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void memoryEditorStartsInTheNote() { checkMainWindow(WindowCheck::Memory); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
+  void queueFromBothComposers() { checkMainWindow(WindowCheck::Queue); }
   void steerFromBothComposers() { checkMainWindow(WindowCheck::Steering); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
   void exportCommandsUseTheFocusedConversation() {
@@ -3885,6 +3886,7 @@ private:
     NestedRepository,
     Source,
     Selection,
+    Queue,
     Steering,
     Repeat
   };
@@ -5453,6 +5455,8 @@ private:
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    const bool liveChat =
+        check == WindowCheck::Steering || check == WindowCheck::Queue;
     if (check == WindowCheck::Source) {
       QFETCH(QString, language);
       QFETCH(QString, theme);
@@ -5460,7 +5464,7 @@ private:
       preferences["language"] = language;
       preferences["theme"] = theme;
       QCOMPARE(appearance.save(preferences), QString{});
-    } else if (check == WindowCheck::Steering) {
+    } else if (liveChat) {
       auto preferences = appearance.preferences();
       preferences["language"] = "zh-CN";
       QCOMPARE(appearance.save(preferences), QString{});
@@ -5471,14 +5475,13 @@ private:
     QString error;
     QVERIFY2(workspace.initialize({}, error), qPrintable(error));
     QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
-    workspace.setDraft(check == WindowCheck::Steering ? "每周例会"
-                                                      : "Before the fork");
+    workspace.setDraft(liveChat ? "每周例会" : "Before the fork");
     QVERIFY(workspace.saveRequest(""));
     if (check != WindowCheck::SideChat)
       QVERIFY(workspace.createSideChat());
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
-    if (check == WindowCheck::Steering)
+    if (liveChat)
       QCoreApplication::processEvents(); // Flush setup notices before showing
                                          // the chat.
     if (check == WindowCheck::ModelForm || check == WindowCheck::Caption ||
@@ -5588,7 +5591,7 @@ private:
       QTRY_VERIFY(!sheet->property("visible").toBool());
       return;
     }
-    if (check == WindowCheck::Steering) {
+    if (liveChat) {
       // Hold each request open on loopback while the actual workspace CLI
       // processes the two ways to steer. No credentials or model needed.
       test::ModelServer model;
@@ -5602,6 +5605,149 @@ private:
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
       };
+      if (check == WindowCheck::Queue) {
+        for (const bool side : {false, true}) {
+          auto *chat = side ? workspace.sideChat() : nullptr;
+          auto *editor = find(side ? "sideChatComposer" : "requestComposer");
+          const auto send = [&] {
+            return find(side ? "sideSend" : "requestSend");
+          };
+          const auto steer = [&] {
+            return find(side ? "sideSteer" : "requestSteer");
+          };
+          const auto queue = [&] {
+            return find(side ? "sideQueue" : "requestQueue");
+          };
+          const auto stop = [&] {
+            return find(side ? "sideStop" : "requestStop");
+          };
+          const auto pending = [&] {
+            return chat ? chat->pendingInputs() : workspace.pendingInputs();
+          };
+          const auto click = [&](QQuickItem *item) {
+            QVERIFY(waitForFrame(*window));
+            QVERIFY(item && item->isEnabled());
+            QTest::mouseClick(
+                window, Qt::LeftButton, {},
+                item->mapToScene(item->boundingRect().center()).toPoint());
+          };
+          QVERIFY(editor && send() && !queue() && !steer() && !stop());
+          const auto before = model.Requests.size();
+          editor->forceActiveFocus();
+          editor->setProperty("text", "整理这周的工作笔记。");
+          QTest::keyClick(window, Qt::Key_Return);
+          QTRY_COMPARE(model.Requests.size(), before + 1);
+          QTRY_VERIFY(editor->property("canSteer").toBool() &&
+                      !editor->property("sending").toBool());
+          const auto run = editor->property("runId").toString();
+          const QString later = "再写一份下周的会议邀请。";
+          const QString correction = "按日期排序。";
+          const QString draft = "每条只写一句。";
+          editor->setProperty("text", "第一行");
+          QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+          QTRY_COMPARE(editor->property("lineCount").toInt(), 2);
+          QVERIFY(pending().isEmpty() && !editor->property("sending").toBool());
+          editor->setProperty("text", later);
+          captureSheet(*window, engine, appearance,
+                       side ? "side-send" : "main-send");
+          QVERIFY(queue() && steer() && stop() && !send());
+          QVERIFY(stop()->property("primary").toBool());
+          QCOMPARE(queue()->property("text").toString(), "排到下一轮");
+          QCOMPARE(steer()->property("text").toString(), "补充当前任务");
+          QVERIFY(queue()->property("enterAction").toBool());
+          QVERIFY(!steer()->property("enterAction").toBool());
+          auto *box = editor->property("commandAnchor").value<QQuickItem *>();
+          QVERIFY(box);
+          QVERIFY(waitForFrame(*window));
+          const auto left =
+              steer()->mapRectToItem(box, steer()->boundingRect());
+          const auto right =
+              queue()->mapRectToItem(box, queue()->boundingRect());
+          QCOMPARE(left.center().y(), right.center().y());
+          QVERIFY(left.left() >= 0 && left.right() <= right.left());
+          QVERIFY(right.bottom() < 0 && right.right() <= box->width());
+          QCOMPARE(right.right(), box->width());
+          if (side) {
+            // Keep both verbs usable in the smallest rail with a large
+            // interface font, even for substantially longer translations.
+            const auto original = appearance.preferences();
+            auto compact = original;
+            compact["interfacePx"] = 20;
+            compact["detailsWidth"] = 312;
+            compact["language"] = "de";
+            compact["theme"] = "light";
+            QCOMPARE(appearance.save(compact), QString{});
+            engine.retranslate();
+            QVERIFY(waitForFrame(*window));
+            QVERIFY(waitForFrame(*window));
+            for (auto *button : {queue(), steer()}) {
+              QVERIFY(button && !button->property("text").toString().isEmpty());
+              const auto rect =
+                  button->mapRectToItem(box, button->boundingRect());
+              QVERIFY(rect.left() >= 0 && rect.right() <= box->width());
+            }
+            const auto path =
+                qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+            if (!path.isEmpty())
+              QVERIFY(window->grabWindow().save(path + "/side-narrow-de.png"));
+            QCOMPARE(appearance.save(original), QString{});
+            engine.retranslate();
+            QVERIFY(waitForFrame(*window));
+          }
+          if (side)
+            click(queue());
+          else
+            QTest::keyClick(window, Qt::Key_Return);
+          QTRY_COMPARE(pending().size(), 1);
+          QTRY_VERIFY(!editor->property("sending").toBool());
+          QCOMPARE(editor->property("text").toString(), QString{});
+          QVERIFY(editor->hasActiveFocus());
+          QVERIFY(!queue() && !steer() && stop());
+          QCOMPARE(pending().first().toMap()["text"], later);
+          editor->setProperty("text", correction);
+          QTest::keyClick(window, Qt::Key_Return);
+          QTRY_COMPARE(pending().size(), 2);
+          QTRY_VERIFY(!editor->property("sending").toBool());
+          QCOMPARE(model.Requests.size(), before + 1);
+          editor->setProperty("text", draft);
+          QTRY_VERIFY(queue() && queue()->property("enterAction").toBool());
+          captureSheet(*window, engine, appearance,
+                       side ? "side-queue" : "main-queue");
+          QTRY_VERIFY(find("steerQueuedInput-1"));
+          click(find("steerQueuedInput-1"));
+          QTRY_COMPARE(model.Requests.size(), before + 2);
+          QCOMPARE(editor->property("runId").toString(), run);
+          QCOMPARE(editor->property("text"), draft);
+          QCOMPARE(pending().size(), 1);
+          const auto active = QJsonDocument(model.Requests.last()).toJson();
+          QVERIFY(active.contains(correction.toUtf8()));
+          QVERIFY(!active.contains(later.toUtf8()));
+          QVERIFY(!active.contains(draft.toUtf8()));
+          model.respond(before + 1, test::answer("已按日期整理。"));
+          QTRY_COMPARE(model.Requests.size(), before + 3);
+          QTRY_VERIFY(editor->property("runId").toString() != run);
+          QVERIFY(QJsonDocument(model.Requests.last())
+                      .toJson()
+                      .contains(later.toUtf8()));
+          model.respond(before + 2, test::answer("会议邀请已写好。"));
+          QTRY_VERIFY(!editor->property("chatRunning").toBool());
+          QVERIFY(pending().isEmpty() && !queue() && !steer() && send() &&
+                  !stop());
+          QCOMPARE(editor->property("text"), draft);
+        }
+        if (!qEnvironmentVariableIsEmpty("NEVERD_HARNESS_UI_CAPTURES")) {
+          auto *editor = find("requestComposer");
+          editor->forceActiveFocus();
+          editor->setProperty("text", "/settings");
+          QTest::keyClick(window, Qt::Key_Return);
+          QTRY_VERIFY(find("settingsFollowUp"));
+          captureSheet(*window, engine, appearance, "enter-settings");
+        }
+        return;
+      }
+      auto prefs = appearance.preferences();
+      prefs["followUp"] = "steer";
+      QCOMPARE(appearance.save(prefs), QString{});
       for (const bool side : {false, true}) {
         auto *chat = side ? workspace.sideChat() : nullptr;
         auto *editor = find(side ? "sideChatComposer" : "requestComposer");
@@ -5644,9 +5790,12 @@ private:
         QCOMPARE(messages().size(), count + 2);
         QCOMPARE(messages().last().toMap()["inputKind"], "steer");
         QVERIFY(waitForFrame(*window));
-        auto *primary = find(side ? "sideSend" : "requestSend");
+        auto *primary = find(side ? "sideSteer" : "requestSteer");
         QVERIFY(primary);
-        QCOMPARE(primary->property("glyph"), "send");
+        QCOMPARE(primary->property("glyph"), "comment");
+        QVERIFY(primary->property("enterAction").toBool());
+        if (!side)
+          captureSheet(*window, engine, appearance, "enter-steer");
         QTest::mouseClick(
             window, Qt::LeftButton, {},
             primary->mapToScene(primary->boundingRect().center()).toPoint());
@@ -5659,6 +5808,9 @@ private:
       // request can answer it. Keep the neighbouring conversation busy.
       const QString change = "别查了";
       const QString reply = "好的，已停止。";
+      // Explicit overrides must not become the next Enter action.
+      prefs["followUp"] = "queue";
+      QCOMPARE(appearance.save(prefs), QString{});
       for (const bool mouse : {false, true}) {
         if (mouse) {
           for (auto *name : {"requestComposer", "sideChatComposer"}) {
@@ -5695,15 +5847,16 @@ private:
           timer.start();
           if (mouse) {
             QVERIFY(waitForFrame(*window));
-            auto *button = find(side ? "sideSend" : "requestSend");
+            auto *button = find(side ? "sideSteer" : "requestSteer");
             QVERIFY(button && button->isEnabled());
-            QCOMPARE(button->property("glyph"), "send");
+            QCOMPARE(button->property("glyph"), "comment");
+            QVERIFY(!button->property("enterAction").toBool());
             timer.restart();
             QTest::mouseClick(
                 window, Qt::LeftButton, {},
                 button->mapToScene(button->boundingRect().center()).toPoint());
           } else {
-            QTest::keyClick(window, Qt::Key_Return);
+            QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
           }
           QCOMPARE(editor->property("text").toString(), QString{});
           const auto list = engine.newQObject(transcript);
@@ -5757,6 +5910,13 @@ private:
       }
       captureSheet(*window, engine, appearance, "stopped-composers");
 
+      // Images must wait for a new turn even when the saved action is Steer.
+      prefs["followUp"] = "steer";
+      QCOMPARE(appearance.save(prefs), QString{});
+      QImage image(8, 8, QImage::Format_RGB32);
+      image.fill(Qt::blue);
+      const auto file = directory.filePath("draft.png");
+      QVERIFY(image.save(file));
       // A command is a real interrupt. It must not be delivered to the
       // model as another update, even while a response is held open.
       for (const bool side : {false, true}) {
@@ -5770,7 +5930,32 @@ private:
         QTRY_COMPARE(model.Requests.size(), before + 1);
         QTRY_VERIFY(editor->property("canSteer").toBool() &&
                     !editor->property("sending").toBool());
+        QVERIFY(images.files({QUrl::fromLocalFile(file)}, side));
+        // The CLI updates the draft before the deferred QML notification.
+        QTRY_VERIFY(editor->property("hasImages").toBool());
+        auto *queue = find(side ? "sideQueue" : "requestQueue");
+        QVERIFY(queue && queue->isEnabled() &&
+                queue->property("enterAction").toBool());
+        QVERIFY(!find(side ? "sideSteer" : "requestSteer"));
+        QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
+        QVERIFY(!editor->property("sending").toBool());
+        QVERIFY(editor->property("hasImages").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        const auto pending = [&] {
+          return chat ? chat->pendingInputs() : workspace.pendingInputs();
+        };
+        QTRY_COMPARE(pending().size(), 1);
+        QTRY_VERIFY(!editor->property("sending").toBool());
+        QVERIFY(!find("steerQueuedInput-0"));
+        QCOMPARE(model.Requests.size(), before + 1);
+        const auto id = pending().first().toMap()["id"].toString();
+        if (chat)
+          chat->discardQueuedInput(id);
+        else
+          workspace.discardQueuedInput(id);
+        QTRY_VERIFY(pending().isEmpty());
         editor->setProperty("text", "/stop");
+        QVERIFY(!find(side ? "sideQueue" : "requestQueue"));
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!editor->property("chatRunning").toBool());
         const auto items = chat ? chat->messages() : workspace.messages();
@@ -13747,6 +13932,32 @@ ApplicationWindow {
       QCoreApplication::processEvents();
     };
     QTRY_VERIFY(find("settingsSearch"));
+    auto *followUp = find("settingsFollowUp");
+    QVERIFY(followUp);
+    QCOMPARE(followUp->property("currentIndex").toInt(), 0);
+    QCOMPARE(appearance.preferences()["followUp"], "queue");
+    QVERIFY(followUp->setProperty("currentIndex", 1));
+    QVERIFY(find("saveWorkspaceSettings")->isEnabled());
+    click("cancelWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    QCOMPARE(appearance.preferences()["followUp"], "queue");
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+    QTRY_COMPARE(followUp->property("currentIndex").toInt(), 0);
+    // The popup can already be visible while the choices still have zero width.
+    QVERIFY(waitForFrame(*view));
+    QVERIFY(followUp->width() > 0);
+    click("settingsFollowUp");
+    QTest::keyClick(view, Qt::Key_End);
+    QTRY_COMPARE(followUp->property("highlightedIndex").toInt(), 1);
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_COMPARE(followUp->property("currentIndex").toInt(), 1);
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    HarnessAppearance reopened(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(reopened.preferences()["followUp"], "steer");
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+    QTRY_VERIFY(find("settingsSearch"));
+    QCOMPARE(followUp->property("currentIndex").toInt(), 1);
     auto *access = find("toolAccessButton");
     auto *backend = window->findChild<QObject *>("generalBackend");
     QVERIFY(access && backend);
@@ -16521,6 +16732,9 @@ ApplicationWindow {
     appearance.refresh();
     const auto valid = appearance.preferences();
     auto values = valid;
+    values["followUp"] = "unknown";
+    QVERIFY(!appearance.save(values).isEmpty());
+    values = valid;
     values["language"] = "unsupported";
     QVERIFY(!appearance.save(values).isEmpty());
     values["language"] = "de";

@@ -31,6 +31,9 @@ bool valid(const QJsonObject &values) {
   if (theme != "workbench" && theme != "system" && theme != "dark" &&
       theme != "light" && theme != "hc-dark" && theme != "hc-light")
     return false;
+  const auto followUp = values["followUp"].toString();
+  if (followUp != "queue" && followUp != "steer")
+    return false;
   for (const auto *key : {"interfacePx", "conversationPx", "codePx"}) {
     const int size = values[key].toInt(-1);
     if (size != 0 && (size < FirstPixelSize || size > LastPixelSize))
@@ -41,11 +44,9 @@ bool valid(const QJsonObject &values) {
 
 QVariantMap read(const QString &path) {
   // Zero keeps the desktop-derived reading size for that role.
-  const QVariantMap defaults{{"language", "workbench"},
-                             {"theme", "workbench"},
-                             {"interfacePx", 0},
-                             {"conversationPx", 0},
-                             {"codePx", 0}};
+  const QVariantMap defaults{{"language", "workbench"}, {"theme", "workbench"},
+                             {"followUp", "queue"},     {"interfacePx", 0},
+                             {"conversationPx", 0},     {"codePx", 0}};
   QFile file(path);
   if (!file.exists())
     return defaults;

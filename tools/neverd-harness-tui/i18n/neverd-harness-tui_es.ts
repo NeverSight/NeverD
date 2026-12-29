@@ -146,9 +146,9 @@ Esc      Volver</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    Enviar o poner en cola en el chat, seleccionar en listas
+      <translation>Enter    Enviar (durante una tarea: %1); seleccionar en listas
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      Volver</translation>
       <translation>Ctrl-P Comandos</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Enviar/Cola</translation>
+      <source>Send</source>
+      <translation>Enviar</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      Salir
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Enviar mensaje o ponerlo en cola</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Enviar/Cola</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

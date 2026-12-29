@@ -146,9 +146,9 @@ Esc      返回</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    发送或排队，在列表中选择
+      <translation>Enter    发送（任务运行时：%1），在列表中选择
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      返回</translation>
       <translation>Ctrl-P 命令</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 发送/排队</translation>
+      <source>Send</source>
+      <translation>发送</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      退出
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   发送或排队</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 发送/排队</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

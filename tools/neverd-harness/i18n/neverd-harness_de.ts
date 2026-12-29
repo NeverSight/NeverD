@@ -1558,10 +1558,6 @@
         <translation>Senden · Eingabe</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Sendeoptionen</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Zur aktuellen Aufgabe hinzufügen</translation>
     </message>
@@ -2237,6 +2233,14 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>Images (%1)</source>
         <translation>Bilder (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>Einreihen</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Ergänzen</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Eingabe zum Einreihen für die nächste Runde · Umschalt+Eingabe für neue Zeile</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Eingabe zum Senden · Umschalt+Eingabe für neue Zeile</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Sendeoptionen</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Zur aktuellen Aufgabe hinzufügen</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>Für die nächste Runde einreihen</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>Ungespeicherte Prompts: %1</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Eingabetaste bei laufender Aufgabe</translation>
     </message>
 </context>
 <context>

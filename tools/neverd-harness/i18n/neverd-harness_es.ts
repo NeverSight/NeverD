@@ -1558,10 +1558,6 @@
         <translation>Enviar · Intro</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Opciones de envío</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Añadir a la tarea actual</translation>
     </message>
@@ -2237,6 +2233,14 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Images (%1)</source>
         <translation>Imágenes (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>Encolar</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Añadir</translation>
     </message>
 </context>
 <context>
@@ -3480,22 +3484,6 @@ Durante el análisis puede pedir cambios de nombre, comentarios o tipos más pre
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Intro para poner en cola para la siguiente ronda · Mayús+Intro para nueva línea</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Intro para enviar · Mayús+Intro para nueva línea</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Opciones de envío</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Añadir a la tarea actual</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>Poner en cola para la siguiente ronda</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6533,6 +6521,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>Instrucciones sin guardar: %1</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Intro durante una tarea</translation>
     </message>
 </context>
 <context>
