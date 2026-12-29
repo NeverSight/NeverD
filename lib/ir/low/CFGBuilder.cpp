@@ -18,6 +18,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 
 #include "AArch64/UnsignedGuard.h"
+#include "ConstantSlotCalls.h"
 #include "InstructionConstants.h"
 #include "LowStackOffsets.h"
 #include "MachO/DarwinThreadLocalCalls.h"
@@ -2412,6 +2413,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   canonicalizePrologueStackAllocation(Img, Func, StackProbes);
   canonicalizeStackClashProbeLoops(Img, Func);
   liftDarwinThreadLocalCalls(Img, Func);
+  callConstantSlotsDirectly(Img, Func);
   return Func;
 }
 

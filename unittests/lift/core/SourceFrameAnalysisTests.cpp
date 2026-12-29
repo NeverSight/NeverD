@@ -662,6 +662,69 @@ TEST(SourceFrameAnalysis, ObservationGuardsPreserveChecksAndOriginalQueries) {
   }
 }
 
+TEST(SourceFrameAnalysis, ADirectCallNeedsOneExactOrdinaryPointerLoad) {
+  for (const uint16_t Width : {4, 8}) {
+    SCOPED_TRACE(Width);
+    LowFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(2);
+    auto &Def = F.Blocks.front();
+    auto &Use = F.Blocks.back();
+    Def.Id = 4;
+    Use.Id = 6;
+    Def.StartAddr = F.Entry;
+    Use.StartAddr = F.Entry + 0x10;
+    Def.Succs = {Use.Id};
+    Use.Preds = {Def.Id};
+    const auto Pointer = NdVar::reg(x86reg::RAX, Width);
+    const auto Called = NdVar::reg(x86reg::RCX, Width);
+    const auto Base = NdVar::reg(x86reg::RDX, Width);
+    Def.Ops = {op(NdOp::INT_ADD, Base,
+                  {NdVar::dataAddress(0x8000, Width), NdVar::scalar(8, Width)},
+                  F.Entry),
+               op(NdOp::LOAD, Pointer, {Base}, F.Entry + 4)};
+    Use.Ops = {op(NdOp::COPY, Called, {Pointer}, Use.StartAddr),
+               op(NdOp::INDIR_CALL, {}, {Called}, Use.StartAddr + 4)};
+    LoadedCallSlotProof Proof;
+    Proof.DirectCallBody = &F;
+    const auto Find = [&] { return loadedCallSlot(F, Use, 1, Called, &Proof); };
+    ASSERT_EQ(Find(), 0x8008u);
+    auto &Load = Def.Ops.back();
+    Load.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+    EXPECT_FALSE(Find());
+    Load.MemoryAddressSpace = NdMemoryAddressSpace::Default;
+    Load.MemoryOrdering = NdMemoryOrdering::Acquire;
+    EXPECT_FALSE(Find());
+    Load.MemoryOrdering = NdMemoryOrdering::None;
+    Load.Output.Size = Use.Ops.front().Inputs[0].Size = Width / 2;
+    EXPECT_FALSE(Find());
+    Load.Output.Size = Use.Ops.front().Inputs[0].Size = Width;
+    Use.ExceptionalPreds.emplace_back();
+    EXPECT_FALSE(Find());
+    Use.ExceptionalPreds.clear();
+    F.ModuleAnalysisRoots.insert(Use.StartAddr);
+    EXPECT_FALSE(Find());
+    F.ModuleAnalysisRoots.clear();
+    F.Entry = Use.StartAddr;
+    EXPECT_FALSE(Find());
+    F.Entry = Def.StartAddr;
+    EXPECT_EQ(Find(), 0x8008u);
+    size_t Work = 1;
+    Proof.WorkRemaining = &Work;
+    EXPECT_FALSE(Find());
+    EXPECT_EQ(Work, 0u);
+    Proof.WorkRemaining = nullptr;
+    auto &Address = Def.Ops.front().Inputs[0];
+    const uint64_t Last = Width == 4 ? UINT32_MAX : UINT64_MAX;
+    Address.Offset = Last - 7;
+    EXPECT_FALSE(Find());
+    Address.Offset = Last - 8;
+    EXPECT_FALSE(Find());
+    Address.Offset = Last - 7 - Width;
+    EXPECT_EQ(Find(), Last - Width + 1);
+  }
+}
+
 TEST(SourceFrameAnalysis, DisplayBytesAuthenticateWholeImmutableLoads) {
   for (const auto Architecture : {Arch::X64, Arch::AArch64}) {
     for (const auto Format :

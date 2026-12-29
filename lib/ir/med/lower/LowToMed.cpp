@@ -3273,8 +3273,6 @@ MedFunc LowToMedConverter::convertFunction(
         ++ShadowAccess;
         continue;
       }
-      // A call through a slot that always holds one of the image's own
-      // functions calls that function (BinaryImage::ConstantCodeSlots).
       std::optional<LowOp> ResolvedCall;
       std::optional<MedCallTarget> CachedTarget;
       if (const auto &Call = LB.Ops[LowOpIndex];
@@ -3345,10 +3343,11 @@ MedFunc LowToMedConverter::convertFunction(
               NdVar::cst(CachedTarget->Address, Call.Inputs[0].Size);
         }
       }
+      // A MIPS target also requires the call instruction's mode contract.
+      // The normalized slot address alone cannot authorize a mode change.
       if (const LowOp &Call = LB.Ops[LowOpIndex];
-          Image && !isPowerPC64ELFv1(TheArch) &&
-          Call.Opcode == NdOp::INDIR_CALL && Call.NumInputs >= 1 &&
-          Call.Inputs[0].isConst())
+          Image && isMIPS(TheArch) && Call.Opcode == NdOp::INDIR_CALL &&
+          Call.NumInputs >= 1 && Call.Inputs[0].isConst())
         if (auto It = Image->ConstantCodeSlots.find(Call.Inputs[0].Offset);
             It != Image->ConstantCodeSlots.end()) {
           const auto Target =

@@ -146,6 +146,7 @@ add_neverd_component_library(NeverDLoader
   DWARF/ItaniumEH.cpp
   DWARF/LSDA.cpp
   CodePointerSources.cpp
+  ConstantCodeSlots.cpp
   DataSymbolBinding.cpp
   DirectBranch.cpp
   ELF/ARMEHABI.cpp

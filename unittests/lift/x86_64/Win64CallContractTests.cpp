@@ -11564,6 +11564,91 @@ int main(void) {
   }
 }
 
+TEST(Win64CallContract, ACallThroughAConstantSlotCallsItsRoutine) {
+  // `static int (*const step)(int) = next`: the slot always holds `next`,
+  // called in place or from the register it was loaded into.  Both views call
+  // the routine.  A number nothing relocates may be no address, and the loader
+  // stores a routine of its own in a slot of the load configuration.
+  constexpr va_t Slots = 0x140005000;
+  constexpr va_t Next = Text, Constant = Text + 0x10, Loaded = Text + 0x30,
+                 Number = Text + 0x50, Guard = Text + 0x70,
+                 Segmented = Text + 0x90;
+  std::vector<uint8_t> Code(0xb0, 0xCC);
+  put(Code, Next, {0x8D, 0x41, 0x01, 0xC3}); // lea eax, [rcx+1]; ret
+  Segment Data;
+  Data.Name = ".rdata";
+  Data.VA = Slots;
+  Data.Flags = SegmentFlags::Readable;
+  for (const va_t At : {Constant, Loaded, Number, Guard, Segmented}) {
+    // sub rsp, 28h; mov ecx, 4; call [slot]; add rsp, 28h; ret
+    std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x28, 0xB9, 4, 0, 0, 0};
+    const va_t Slot = Slots + Data.Data.size();
+    if (At == Loaded || At == Segmented) {
+      // mov rax, [slot]; call rax
+      if (At == Segmented)
+        Body.push_back(
+            0x65); // GS changes the address, even with this RIP offset.
+      const uint32_t Distance =
+          static_cast<uint32_t>(Slot - (At + Body.size() + 7));
+      Body.insert(Body.end(), {0x48, 0x8B, 0x05});
+      for (unsigned B = 0; B < 4; ++B)
+        Body.push_back(static_cast<uint8_t>(Distance >> (8 * B)));
+      Body.insert(Body.end(), {0xFF, 0xD0});
+    } else {
+      const auto Call = throughSlot(At + Body.size(), Slot);
+      Body.insert(Body.end(), Call.begin(), Call.end());
+    }
+    Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+    put(Code, At, Body);
+    for (unsigned B = 0; B < 8; ++B)
+      Data.Data.push_back(static_cast<uint8_t>(Next >> (8 * B)));
+  }
+  Data.Size = Data.FileSz = Data.Data.size();
+  BinaryImage Img = makeImage(Code,
+                              {{Next, "next"},
+                               {Constant, "constant"},
+                               {Loaded, "loaded"},
+                               {Number, "number"},
+                               {Segmented, "segmented"},
+                               {Guard, "guard"}},
+                              {});
+  Img.Segments.push_back(Data);
+  Img.LoadsAtLinkAddress = false;
+  Img.CodePtrRelocSlots = {Slots, Slots + 8, Slots + 24, Slots + 32};
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      Slots + 24, RuntimeCallablePointerSlotKind::GuardCFCheck));
+  for (const auto &[View, Source] :
+       bothViews(Img, {Next, Constant, Loaded, Guard})) {
+    SCOPED_TRACE(View);
+    for (const char *Direct : {"constant", "loaded"})
+      EXPECT_NE(body(Source, Direct).find("next("), std::string::npos)
+          << Source;
+    EXPECT_EQ(body(Source, "guard").find("next("), std::string::npos) << Source;
+  }
+  // LLVM C refuses the call of a number that may be no address.
+  const auto Callee = [&](va_t Entry) {
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Entry};
+    Options.SourceProjection = true;
+    const auto Result = Pipeline().run(Img, Context, Options);
+    EXPECT_TRUE(Result.Success) << Result.Error;
+    std::optional<va_t> Target;
+    for (const auto &Function : Result.LowFuncs)
+      if (Function.Entry == Entry)
+        for (const auto &Block : Function.Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL)
+              Target = Op.Inputs[0].Offset;
+    return Target;
+  };
+  EXPECT_EQ(Callee(Constant), Next);
+  EXPECT_EQ(Callee(Loaded), Next);
+  EXPECT_EQ(Callee(Number), std::nullopt);
+  EXPECT_EQ(Callee(Segmented), std::nullopt);
+}
+
 TEST(Win64CallContract, ADirectCallPassesTheVectorOfASharedPosition) {
   // An argument's position names an integer and a vector register.  The
   // routine takes a double there, while the integer register still holds a

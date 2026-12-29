@@ -667,6 +667,11 @@ constexpr int kCallArgStoreAddressDepth = 32;
 /// followed back to the slot it was loaded from.
 constexpr int kCallTargetSlotDepth = 16;
 
+/// Total predecessor and definition search work for rewriting register
+/// calls through immutable slots in one function. Keep remaining calls
+/// indirect on exhaustion.
+constexpr size_t kCallTargetSlotWork = 262144;
+
 /// A call that fills every integer argument register (AArch64 x0-x7, ARM
 /// r0-r3) can have an integer argument at [sp]. Materializing each value may
 /// expand into several MedIR ops per register, so keep a larger but finite

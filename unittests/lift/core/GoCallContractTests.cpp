@@ -2878,6 +2878,57 @@ TEST(GoInternalABI, AStaticClosureTakesNoContext) {
   EXPECT_TRUE(HandsOver(Var(MedVar::Reg, a64reg::X0, 100, 0)));
 }
 
+TEST(GoInternalABI, ACallThroughAStaticClosureCallsItsFunction) {
+  // The word of a closure that captures nothing always holds its code, so a
+  // call of what it holds is one of that function: it passes Go's argument
+  // registers and returns its results.  Taken for a call through a pointer,
+  // it passed the platform's registers, and the argument in RAX was lost.
+  //   main.f: lea rax, [rax+rbx*2]; ret
+  //   main.g: mov eax, 5; mov ebx, 6; mov rcx, [closure]; lea rdx, [closure]
+  //           call rcx; ret
+  constexpr va_t F = kTextVA + 0x100;
+  constexpr va_t G = kTextVA + 0x180;
+  GoTestImage T;
+  T.writeText(F, {0x48, 0x8D, 0x04, 0x58, 0xC3});
+  std::vector<uint8_t> Word;
+  for (unsigned B = 0; B < 8; ++B)
+    Word.push_back(static_cast<uint8_t>(F >> (8 * B)));
+  const va_t Closure = T.addPayload(Word);
+  T.Img.ConstantCodeSlots = {{Closure, F}};
+  std::vector<uint8_t> Code = {0xB8, 5, 0, 0, 0, 0xBB, 6, 0, 0, 0};
+  for (const uint8_t Opcode : {0x8B, 0x8D}) {
+    Code.insert(Code.end(),
+                {0x48, Opcode, static_cast<uint8_t>(Opcode == 0x8B ? 13 : 21)});
+    const auto Rel = static_cast<uint32_t>(Closure - (G + Code.size() + 4));
+    for (unsigned B = 0; B < 4; ++B)
+      Code.push_back(static_cast<uint8_t>(Rel >> (8 * B)));
+  }
+  Code.insert(Code.end(), {0xFF, 0xD1, 0xC3});
+  T.writeText(G, Code);
+  for (const auto &[Entry, Name] :
+       {std::pair{F, "main.f"}, std::pair{G, "main.g"}}) {
+    Symbol Function = Symbol::makeFunc(Entry);
+    Function.Name = Name;
+    T.Img.Symbols.push_back(std::move(Function));
+  }
+  GoModuleInfo Module;
+  Module.PclnTabMagic = 0xFFFFFFF1u;
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kTextVA, kTextVA + 0x400}};
+  T.Img.ExceptionMetadata.GoModule = std::move(Module);
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  const PipelineResult R = Pipeline().run(T.Img, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  EXPECT_EQ(R.MedIRVerifierFailures, 0u);
+  for (const std::string &Text :
+       {highCBody(R, T.Img, "main_g"), llvmCBody(T.Img, "main_g")}) {
+    ASSERT_FALSE(Text.empty());
+    EXPECT_NE(Text.find("main_f(5, 6)"), std::string::npos) << Text;
+  }
+}
+
 TEST(GoInternalABI, ARegisterReadAfterACallIsNoContext) {
   // The context is the register's incoming value.  Where a function reads
   // the register only after a call that writes it, the first version of it is

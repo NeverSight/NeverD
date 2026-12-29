@@ -1294,18 +1294,30 @@ An ELF image's pointer slot that a single RELATIVE relocation starts at one
 of its function entries, inside PT_GNU_RELRO, holds that function once the
 dynamic linker has relocated it, and no instruction of the image can change
 it: `elf_loader::recordConstantCodeSlots` adds it to
-`BinaryImage::ConstantCodeSlots`, beside MinGW's `__imp_` variables. CFG
-construction lifts an x86 call through such a slot (`call *f@GOTPCREL(%rip)`)
-as the direct call of the function (`rewriteConstantCodeSlotCall`), before
-the no-return proof, its function's register summary or the conversion to
-MedIR reads the call; LowToMed's own rewrite of such calls came after the
-summaries had taken them for unknown ones. Rust calls its crates' routines
+`BinaryImage::ConstantCodeSlots`, beside MinGW's `__imp_` variables.
+`constantCodeSlotTarget` also recognizes a read-only pointer to a function
+entry when the loader can prove the relocated value or the image loads
+at its link address. Imports and runtime-owned slots keep their own bindings.
+
+On x86 the decoder resolves `call *f@GOTPCREL(%rip)` before the no-return
+proof (`rewriteConstantCodeSlotCall`). After block construction,
+`callConstantSlotsDirectly` can also resolve `mov rax, [slot]` followed by
+`call rax` before computing register summaries and return contracts. It
+requires an ordinary, full-width load. The reaching definition must be in
+the same block or on a chain of single predecessors without intervening
+calls or independent entries (`loadedCallSlot`). Mode-tagged transfers,
+PowerPC64 ELFv1 descriptors and Apple AArch64 calls retain their existing
+target proofs.
+
+`static const struct ops table = {pair, wide}` called so
+returned one register of the struct or `__int128` its routine returns, and Go
+lost the argument in RAX of a call through a closure that captures nothing,
+whose register was not the platform's. Rust calls its crates' routines
 through these slots: gimli's `Object::search_symtab` was refused for the
 high half of the record its forwarded call returns, in all eight Rust Linux
 images, and 2,952 placeholders went over the corpus (150 came, where a
 callee's contract now asks for an argument its caller cannot name). A slot
-outside RELRO or one another relocation also names stays a variable, as does
-a pointer loaded from a slot and called through a register.
+outside RELRO or one another relocation also names stays a variable.
 The no-return screen also sends to the proof a callee whose every return
 follows, in straight-line code no branch enters, a call that cannot come
 back: into a routine stated or known by name never to return, or into a
@@ -6422,10 +6434,10 @@ calls through it. Such a variable of an x86 or x64 image's symbol table that
 holds one of the image's function entries is constant when nothing changes or
 lets it escape: every instruction a linear sweep of the code finds naming it,
 resynchronized at the entries the metadata gives, reads it, and no pointer in
-data or export names it (`recordConstantCodeSlots`, `ConstantCodeSlots`).
-LowToMed then lowers a call through it as a call to that function, which both
-C routes print. A lazy binding, which the function it starts at rewrites,
-stays a variable the call loads.
+data or export names it (`recordConstantCodeSlots`, `ConstantCodeSlots`). A
+call through it is then a call of that function (`constantCodeSlotTarget`),
+which both C routes print. A lazy binding, which the function it starts at
+rewrites, stays a variable the call loads.
 
 Whole-module LLVM C is one translation unit a C compiler builds. Every
 definition is declared before the bodies, one an unwind record marks for
