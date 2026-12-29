@@ -1517,6 +1517,11 @@ remains the default for r19 and r20 inputs.
   stay private across calls. An untyped result passed to another opaque call
   can carry a frame address. Replacing that argument before the call, including
   in its executed delay slot, removes the earlier value from the proof.
+  On o32, n32 and n64, a final store of the result in `v0` or its low
+  bytes to an independently proved external destination cannot expose the
+  frame to an earlier call. The remainder of that block must return without
+  another call, store or external read. The saved link still needs an exact
+  reload from private storage.
   On n32/n64 a full-GPR comparison can prove that an opaque result equals
   a literal or an independently known non-frame word. Separate comparisons
   can establish the same fact when the low and high 32-bit patterns both

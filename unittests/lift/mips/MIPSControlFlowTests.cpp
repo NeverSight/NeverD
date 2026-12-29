@@ -1151,34 +1151,48 @@ TEST(MIPSReturnTargets, PartialStoresMustLeaveTheSavedLinkAndFramePrivate) {
 
 TEST(MIPSReturnTargets, FinalResultStoreCannotAffectAnEarlierCall) {
   enum class Case { Output, Link, LaterCall, LaterRead, PublishedSP };
-  for (Arch A :
-       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
     SCOPED_TRACE(getArchName(A));
-    for (auto C : {Case::Output, Case::Link, Case::LaterCall, Case::LaterRead,
-                   Case::PublishedSP}) {
-      SCOPED_TRACE(static_cast<int>(C));
-      std::vector<uint32_t> Code{
-          0x67bdffe0, 0xffbf0018, 0xffb00010, // save ra and s0
-          0x0320f809, 0x00c08025,             // jalr t9; move s0,a2
-          0xfe020000,                         // sd v0,0(s0)
-          0xdfb00010, 0xdfbf0018, 0x03e00008, 0x67bd0020};
-      if (C == Case::Link)
-        Code[5] = 0xffa20018;
-      if (C == Case::PublishedSP)
-        Code[5] = 0xfe1d0000;
-      if (C == Case::LaterCall)
-        Code.insert(Code.begin() + 6, {0x0320f809, 0});
-      if (C == Case::LaterRead)
-        Code.insert(Code.begin() + 6, 0xde030000); // ld v1,0(s0)
-      auto Image = image(Code, A);
-      auto Low = build(Image);
-      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
-      LowToMedConverter Convert;
-      if (C == Case::Output)
-        EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
-      else
-        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
-                     LowToMedConversionError);
+    const bool Wide = isMIPS64(A);
+    const uint32_t SaveLink = Wide ? 0xffbf0018 : 0xafbf0018;
+    const uint32_t SaveS0 = Wide ? 0xffb00010 : 0xafb00010;
+    for (uint32_t Store :
+         {0xa2020000u, 0xa6020000u, 0xae020000u, 0xfe020000u}) {
+      if (!Wide && Store == 0xfe020000)
+        continue;
+      SCOPED_TRACE(Store);
+      for (auto C : {Case::Output, Case::Link, Case::LaterCall, Case::LaterRead,
+                     Case::PublishedSP}) {
+        SCOPED_TRACE(static_cast<int>(C));
+        std::vector<uint32_t> Code{Wide ? 0x67bdffe0u : 0x27bdffe0u,
+                                   SaveLink,
+                                   SaveS0,
+                                   0x0320f809,
+                                   0x00c08025, // jalr t9; move s0,a2
+                                   Store,      // sb/sh/sw/sd v0,0(s0)
+                                   Wide ? 0xdfb00010u : 0x8fb00010u,
+                                   Wide ? 0xdfbf0018u : 0x8fbf0018u,
+                                   0x03e00008,
+                                   Wide ? 0x67bd0020u : 0x27bd0020u};
+        if (C == Case::Link)
+          Code[5] = (Store & 0xfc000000) | 0x03a20018; // write into saved ra
+        if (C == Case::PublishedSP)
+          Code[5] = (Store & 0xfc000000) | 0x021d0000;
+        if (C == Case::LaterCall)
+          Code.insert(Code.begin() + 6, {0x0320f809, 0});
+        if (C == Case::LaterRead)
+          Code.insert(Code.begin() + 6, 0x92030000); // lbu v1,0(s0)
+        auto Image = image(Code, A);
+        auto Low = build(Image);
+        ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+        LowToMedConverter Convert;
+        if (C == Case::Output)
+          EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+        else
+          EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                       LowToMedConversionError);
+      }
     }
   }
 }

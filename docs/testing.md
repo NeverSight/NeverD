@@ -1667,8 +1667,10 @@ an early exit can supply the other word of a proven pair, but cannot
 widen a projected low byte into a full return word.
 `MIPSReturnTargets.ImportedDestination*` checks both byte orders and both
 64-bit register ABIs with a write ending at the link or one byte beyond.
-`MIPSReturnTargets.FinalResultStore*` distinguishes a terminal output
-from an escape followed by another call or an external read.
+`MIPSReturnTargets.FinalResultStore*` checks byte, halfword, word and
+available doubleword stores on o32, n32 and n64 in both byte orders.
+It distinguishes terminal output from a saved-link overwrite, a published
+stack pointer and an escape followed by another call or an external read.
 `MIPSReturnTargets.SpilledGPAndCount*` checks PIC calls with a spilled
 GP, input and length on o32, n32 and n64. Pair it with
 `MedCachedCallTarget.HighIRNamesOnlyImports*` to check that the original

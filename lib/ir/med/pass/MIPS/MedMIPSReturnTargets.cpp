@@ -22,6 +22,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/ir/med/MedScalarShapes.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
@@ -1088,15 +1089,22 @@ bool hasMIPSSourceReturnTargets(
   // terminal suffix that cannot observe the publication. The reaching-store
   // walk still checks the actual address of every write to the saved link.
   const auto TerminalResultStore = [&](const MedBlock &Block, const MedOp &Op) {
-    const auto &V = Op.Inputs[1];
-    if (!MayForward || !QualifiedMemory || !MergeStores.empty() ||
-        PrivateStores || !SavedFPRs.empty() || !Calls.empty() ||
-        !Block.Succs.empty() || Block.Ops.back().Opcode != NdOp::RETURN ||
-        V.Kind != MedVar::Reg || V.RegOff != TRI.IntReturnReg ||
-        V.Size != TRI.addressRegisterBytes())
+    if ((!MayForward && !isMIPSO32(Target)) || !QualifiedMemory ||
+        !MergeStores.empty() || PrivateStores || !SavedFPRs.empty() ||
+        !Calls.empty() || !Block.Succs.empty() ||
+        Block.Ops.back().Opcode != NdOp::RETURN)
       return false;
-    const auto D = Definitions.find(V);
-    if (D.Ambiguous || !D.Op ||
+    // SB, SH and a word store from a wide GPR take the low bytes of v0.
+    // Follow the value sampled by the store, never a later write to v0.
+    const MedVar *Result = &Op.Inputs[1];
+    auto D = Definitions.find(*Result);
+    if (!D.Ambiguous && D.Op && D.Op->Opcode == NdOp::SUBBYTES &&
+        medScalarByteProjectionIsValid(*D.Op) && !D.Op->Inputs[1].ConstVal) {
+      Result = &D.Op->Inputs[0];
+      D = Definitions.find(*Result);
+    }
+    if (Result->Kind != MedVar::Reg || Result->RegOff != TRI.IntReturnReg ||
+        Result->Size != TRI.addressRegisterBytes() || D.Ambiguous || !D.Op ||
         (D.Op->Opcode != NdOp::CALL && D.Op->Opcode != NdOp::INDIR_CALL) ||
         !IsNonFrame(Op.Inputs[0]))
       return false;
