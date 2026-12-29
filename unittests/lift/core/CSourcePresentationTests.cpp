@@ -608,7 +608,9 @@ TEST(CSourcePresentation, AnEscapingTableAndTextCanShareOneAddressExpression) {
           EXPECT_EQ(Source.find("_bytes["), std::string::npos) << Source;
           continue;
         }
-        EXPECT_NE(Source.find("_bytes[16]"), std::string::npos) << Source;
+        EXPECT_NE(Source.find("const unsigned char g_2000_bytes[16]"),
+                  std::string::npos)
+            << Source;
         EXPECT_NE(Source.find("_bytes[" + std::to_string(Offset) + "]"),
                   std::string::npos)
             << Source;

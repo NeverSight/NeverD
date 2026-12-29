@@ -5977,6 +5977,11 @@ void HighCWriter::writeImageObjects() {
         Backing.Base, Backing.End - Backing.Base);
     if (Authenticated)
       OS << "extern ";
+    // Passing an address to a callee that tries a write must still fault
+    // when the entire mapped array is read-only after relocation.
+    else if (Opts.Image->readOnlyAfterRelocations(Backing.Base,
+                                                 Backing.End - Backing.Base))
+      OS << "const ";
     OS << "unsigned char " << Backing.Name << "["
        << Backing.Pad + (Backing.End - Backing.Base) << "]";
     if (!Authenticated)
