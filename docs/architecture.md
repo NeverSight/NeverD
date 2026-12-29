@@ -26702,6 +26702,13 @@ returns a retryable stop or deadline after discarding speculative CPU/RAM
 effects; a genuine host, capture or guest fault retains priority. It never
 implies a completed instruction.
 
+WHP and ARM64 HVF use `RunDeadline`. An entry may reuse the wake time of
+an already scheduled stop poll, never the previous token. Disarm clears
+the borrowed pointer under the same lock that guards cancellation. A new
+entry wakes the worker for an earlier deadline, a requested stop, or when
+no bounded stop poll is pending. The worker checks the current entry after
+waking; the old wake time is not a reason to cancel it.
+
 KVM gives each vCPU a private execution thread. Only this thread enters
 `KVM_RUN`; it blocks signals in host userspace and uses `KVM_SET_SIGNAL_MASK`
 to temporarily unblock one non-ignored realtime signal during guest entry.

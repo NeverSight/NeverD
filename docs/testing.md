@@ -16969,7 +16969,12 @@ ctest --test-dir build-cpu -L '^NeverD(IntegerABI|ExecutionBudget)Tests$' --outp
 `NeverDRunControlTests` runs with or without Unicorn and without a hypervisor.
 It checks cancellation before host entry, repeated requests until acknowledgement,
 stop tokens with distant deadlines, cancellation versus a new entry, and worker
-teardown before resource retirement. Injected x64/ARM64 machine entries also
+teardown before resource retirement.
+`RunControl.TokenPollingResumesAfterATokenlessWait` switches from a stop
+token to a distant deadline alone and back to a different token. It checks
+that the old token cannot interrupt the wait, the new stop still triggers
+repeated requests, and a subsequent entry starts with no outstanding interrupt.
+Injected x64/ARM64 machine entries also
 check CPU-to-transport stop propagation and terminal failures retaining elapsed
 deadline facts. `NeverDKvmRunTests` intercepts only its own `ioctl` calls to check
 entry/retry admission, active-entry cancellation, initialization failure,

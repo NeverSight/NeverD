@@ -112,6 +112,35 @@ TEST(RunControl, OldStopTokenCannotInterruptTheNextGeneration) {
   EXPECT_TRUE(Control.disarm());
 }
 
+TEST(RunControl, TokenPollingResumesAfterATokenlessWait) {
+  InterruptTarget Target;
+  std::atomic<bool> First{false}, Second{false};
+  Controller Control(Interrupt{Target});
+  const auto Distant = Clock::time_point::max();
+  Control.arm({Distant, &First});
+  EXPECT_FALSE(Target.waitFor(1, Quiet));
+  EXPECT_FALSE(Control.disarm());
+
+  // A deadline-only entry must not keep polling the old token or leave
+  // its next check scheduled across the unbounded wait.
+  Control.arm({Distant});
+  First = true;
+  EXPECT_FALSE(Target.waitFor(1, Quiet));
+  EXPECT_FALSE(Control.disarm());
+
+  Control.arm({Distant, &Second});
+  EXPECT_FALSE(Target.waitFor(1, Quiet));
+  Second = true;
+  EXPECT_TRUE(Target.waitFor(RepeatedRequests));
+  EXPECT_TRUE(Control.disarm());
+
+  const unsigned Acknowledged = Target.count();
+  First = false;
+  Control.arm({Distant, &First});
+  EXPECT_FALSE(Target.waitFor(Acknowledged + 1, Quiet));
+  EXPECT_FALSE(Control.disarm());
+}
+
 TEST(RunControl, AcknowledgedExpiryDoesNotCancelANewEntry) {
   InterruptTarget Target;
   Controller Control(Interrupt{Target});
