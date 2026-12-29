@@ -104,6 +104,7 @@ struct Option {
   QStringList Values = {}, Names = {};
   bool Multiline = false;
   PathKind Path = PathKind::None;
+  QString VisibleIf = {}; // Boolean field in the same form.
 };
 
 struct Options {
@@ -499,6 +500,8 @@ private:
   QVariantMap SharedSnapshot;
   bool InSharing = false;
   bool ChannelFromPeers = false;
+  QString CollaborationConnection;
+  QVariantMap CollaborationDefaults;
   struct ChannelRef {
     QString Project, Session, Connection, Grant;
   };
@@ -509,8 +512,8 @@ private:
     Action Restore;
   };
   std::optional<ReviewedPost> Outgoing;
-  void projectChannel();
-  void connectChannel(QVariantMap settings);
+  void projectChannel(QString profile = {});
+  void connectChannel(QVariantMap settings, QVariantMap defaults = {});
   bool channelRequest(const ChannelRef &target, const QString &action,
                       QVariantMap fields = {});
   void channelMessage(ChannelRef target, QVariantMap row);
@@ -518,7 +521,7 @@ private:
                    QString draft = {});
   void channelAgent();
   void enableAgent(ChannelRef target, QVariantMap settings);
-  void divideWork(ChannelRef target, QString objective = {});
+  void divideWork(ChannelRef target, bool direct, QString objective = {});
 
   // Message actions, history, reply navigation and copy.
   void messagePicker(QString mode = {}, QString query = {});

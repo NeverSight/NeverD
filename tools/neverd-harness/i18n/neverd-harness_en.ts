@@ -1784,6 +1784,14 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 rounds · No spending limit · %3 pending · %4 completed</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>Set a local spending limit (unlimited by default)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</translation>
     </message>
@@ -1808,12 +1816,24 @@ Analysis revision %3 · %4</translation>
         <translation>Ask %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>Assign as written</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>Awaiting pickup</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>Cannot read this server. Check the address and refresh.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>Channel</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>Check the chat model, peer and round limit.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1848,16 @@ Analysis revision %3 · %4</translation>
         <translation>Cross-machine collaboration</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>Divide work</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>Enable for this chat</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1888,10 @@ Analysis revision %3 · %4</translation>
         <translation>NeverD Collab server</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>Next task</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>No messages</translation>
     </message>
@@ -1892,12 +1916,20 @@ Analysis revision %3 · %4</translation>
         <translation>Open questions</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>Peer accepted</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>Peer agent</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>Personal or agent token</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>Previous task</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +1988,24 @@ Analysis revision %3 · %4</translation>
         <translation>The channel changed. Refresh before sending.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>The peer did not start listening. The queued task was not sent.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>Update the collaboration server to wait for a peer.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>Wait for the peer to listen before starting a task</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>Waiting for %1 to listen before sending</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -4778,6 +4826,14 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>Exit collab listen after one completed task.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>Incompatible or repeated NeverD Harness CLI initialization.</translation>

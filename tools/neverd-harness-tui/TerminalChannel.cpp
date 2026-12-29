@@ -9,6 +9,7 @@
 
 #include "CollaborationPrice.h"
 #include "TerminalScreen.h"
+#include "client/CollaborationProfile.h"
 
 namespace neverd::harness::terminal {
 namespace {
@@ -53,7 +54,10 @@ QString badPost() {
                  "Check the settings or message (up to 8192 UTF-8 bytes).");
 }
 
-QString badGrant() {
+QString badGrant(bool limited = false) {
+  if (!limited)
+    return guiText("CollaborationDialog",
+                   "Check the chat model, peer and round limit.");
   return guiText("CollaborationDialog",
                  "Check the chat model, peer, limits and price.");
 }
@@ -71,7 +75,7 @@ bool WorkspaceScreen::channelRequest(const ChannelRef &target,
   return Client.collaboration(target.Project, target.Session, fields);
 }
 
-void WorkspaceScreen::projectChannel() {
+void WorkspaceScreen::projectChannel(QString profile) {
   const auto project = Client.activeProject();
   if (!project.contains("coordination") || isSide()) {
     chat();
@@ -80,7 +84,13 @@ void WorkspaceScreen::projectChannel() {
   InSharing = true;
   const auto room = project.value("collaboration").toMap();
   if (room.isEmpty()) {
-    connectChannel({{"channel", "general"}});
+    if (profile.isEmpty()) {
+      connectChannel({{"channel", "general"}});
+    } else if (auto loaded = CollaborationProfile::load(profile)) {
+      connectChannel(loaded->Channel, loaded->Agent);
+    } else {
+      Feedback = TerminalText::tr("Cannot read the collaboration profile.");
+    }
     return;
   }
   const auto actor = field(room, "actor");
@@ -184,7 +194,8 @@ void WorkspaceScreen::projectChannel() {
   });
 }
 
-void WorkspaceScreen::connectChannel(QVariantMap settings) {
+void WorkspaceScreen::connectChannel(QVariantMap settings,
+                                     QVariantMap defaults) {
   const auto label =
       guiText("CollaborationDialog", "Cross-machine collaboration");
   const auto server = guiText("CollaborationDialog", "NeverD Collab server");
@@ -196,9 +207,17 @@ void WorkspaceScreen::connectChannel(QVariantMap settings) {
   options(
       {label,
        settings,
-       {{"server", server}, {"channel", name}},
+       {{"server", server},
+        {"channel", name},
+        {"tokenFile",
+         TerminalText::tr("Token file"),
+         {},
+         {},
+         false,
+         PathKind::File}},
        join,
-       [this, target, join, server, name, example](const QVariantMap &data) {
+       [this, target, join, server, name, example,
+        defaults](const QVariantMap &data) {
          const bool missingServer = field(data, "server").isEmpty();
          if (missingServer || field(data, "channel").isEmpty()) {
            Filter.clear();
@@ -207,29 +226,49 @@ void WorkspaceScreen::connectChannel(QVariantMap settings) {
                                     : name + "  ·  general";
            return;
          }
-         const auto back = [this, data] { connectChannel(data); };
+         const auto back = [this, data, defaults] {
+           connectChannel(data, defaults);
+         };
+         const auto file = field(data, "tokenFile");
+         auto preview = destination(data);
+         if (!file.isEmpty())
+           preview +=
+               "\n" + TerminalText::tr("Token file") + "  ·  " + plain(file);
          confirm(
              join,
-             destination(data) + "\n\n" +
+             preview + "\n\n" +
                  guiText(
                      "CollaborationDialog",
                      "Off by default. The token is not saved. An agent token "
                      "enables a separate choice to collaborate automatically."),
-             [this, target, data, back] {
-               // Ask for the token last. It never enters the settings
-               // sheet, a preview, a saved draft or a command line.
+             [this, target, data, back, file, defaults] {
+               // Read the token only after reviewing the destination. Neither
+               // input method puts the token in a settings sheet or a draft.
+               const auto connect = [this, target, back,
+                                     defaults](QVariantMap request) {
+                 if (!request.isEmpty() &&
+                     channelRequest(target, "connect", std::move(request))) {
+                   CollaborationDefaults = defaults;
+                   CollaborationConnection = field(
+                       Client.activeProject().value("collaboration").toMap(),
+                       "connection");
+                   projectChannel();
+                 } else {
+                   back();
+                   Feedback =
+                       guiText("CollaborationDialog",
+                               "Access denied. Check the channel and token.");
+                 }
+               };
+               if (!file.isEmpty()) {
+                 connect(CollaborationProfile::connection(data));
+                 return;
+               }
                ask(guiText("CollaborationDialog", "Personal or agent token"),
-                   {}, [this, target, data](const QString &token) {
-                     if (!token.isEmpty() &&
-                         channelRequest(target, "connect",
-                                        {{"server", field(data, "server")},
-                                         {"channel", field(data, "channel")},
-                                         {"token", token}})) {
-                       projectChannel();
-                     } else {
-                       connectChannel(data);
-                       Feedback = badPost();
-                     }
+                   {}, [connect, data](const QString &token) {
+                     connect({{"server", field(data, "server")},
+                              {"channel", field(data, "channel")},
+                              {"token", token}});
                      return false;
                    });
                SecretField = true;
@@ -318,6 +357,18 @@ QString dollars(qint64 micros) {
   return fraction.isEmpty() ? units : units + '.' + fraction;
 }
 
+QString taskState(const QString &state) {
+  if (state == "completed")
+    return guiText("GoalStrip", "Completed");
+  if (state == "sent")
+    return guiText("CollaborationDialog", "Awaiting pickup");
+  if (state == "accepted")
+    return guiText("CollaborationDialog", "Peer accepted");
+  if (state == "working")
+    return guiText("GoalStrip", "In progress");
+  return guiText("ExecutionView", "Stopped");
+}
+
 QString agentReason(const QString &reason) {
   if (reason == "stopped")
     return guiText("CollaborationDialog", "Agent collaboration is off.");
@@ -326,6 +377,13 @@ QString agentReason(const QString &reason) {
                    "Stopped: not enough budget for another request.");
   if (reason == "rounds")
     return guiText("CollaborationDialog", "Stopped: round limit reached.");
+  if (reason == "absent")
+    return guiText(
+        "CollaborationDialog",
+        "The peer did not start listening. The queued task was not sent.");
+  if (reason == "upgrade")
+    return guiText("CollaborationDialog",
+                   "Update the collaboration server to wait for a peer.");
   if (reason == "private")
     return guiText("CollaborationDialog",
                    "Stopped: the text contains a local path or credential.");
@@ -373,20 +431,31 @@ void WorkspaceScreen::channelAgent() {
     const auto peer = field(agent, "peer");
     const auto status =
         !enabled ? agentReason(field(agent, "issue"))
+        : agent.value("waitingForPeer").toBool()
+            ? guiText("CollaborationDialog",
+                      "Waiting for %1 to listen before sending")
+                  .arg(peer)
         : field(agent, "phase") == "listening"
             ? guiText("CollaborationDialog", "Listening for %1").arg(peer)
             : guiText("ExecutionView", "Running") + " · " + peer;
     const auto held = agent.value("heldMicros").toLongLong();
+    const auto budget = agent.value("budgetMicros").toLongLong();
     const auto totals =
-        guiText("CollaborationDialog",
-                "%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed")
-            .arg(field(agent, "rounds"), field(agent, "maxRounds"),
-                 dollars(agent.value("usedMicros").toLongLong() + held),
-                 dollars(agent.value("budgetMicros").toLongLong()),
-                 field(agent, "waiting"), field(agent, "completed"));
-    const auto detail =
-        status + "  ·  " + field(agent, "model") + "\n" + totals + "\n" +
-        reserveText(agent.value("reserveMicros").toLongLong(), held);
+        budget
+            ? guiText("CollaborationDialog",
+                      "%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed")
+                  .arg(field(agent, "rounds"), field(agent, "maxRounds"),
+                       dollars(agent.value("usedMicros").toLongLong() + held),
+                       dollars(budget), field(agent, "waiting"),
+                       field(agent, "completed"))
+            : guiText("CollaborationDialog", "%1/%2 rounds · No spending limit "
+                                             "· %3 pending · %4 completed")
+                  .arg(field(agent, "rounds"), field(agent, "maxRounds"),
+                       field(agent, "waiting"), field(agent, "completed"));
+    auto detail = status + "  ·  " + field(agent, "model") + "\n" + totals;
+    if (budget)
+      detail +=
+          "\n" + reserveText(agent.value("reserveMicros").toLongLong(), held);
     choose(status + "  ·  " + totals, [this, title, detail] {
       reader(title, detail);
       Back = [this] { channelAgent(); };
@@ -400,9 +469,12 @@ void WorkspaceScreen::channelAgent() {
              });
       return;
     }
-    if (agent.value("canStart").toBool())
+    if (agent.value("canStart").toBool()) {
       choose(guiText("CollaborationDialog", "Divide work"),
-             [this, target] { divideWork(target); });
+             [this, target] { divideWork(target, false); });
+      choose(guiText("CollaborationDialog", "Assign as written"),
+             [this, target] { divideWork(target, true); });
+    }
     choose(guiText("CollaborationDialog", "Stop local agent"), [this, target] {
       const bool stopped = channelRequest(target, "agentStop");
       channelAgent();
@@ -412,33 +484,70 @@ void WorkspaceScreen::channelAgent() {
   } else if (Feedback.isEmpty() && !running()) {
     choose(guiText("CollaborationDialog", "Enable for this chat"),
            [this, target, room] {
-             enableAgent(target,
-                         {{"maxRounds", room.value("defaultRounds").toInt()},
-                          {"budgetUsd", field(room, "defaultBudgetUsd")},
-                          {"structured", false}});
+             auto data = target.Connection == CollaborationConnection
+                             ? CollaborationDefaults
+                             : QVariantMap{};
+             data["maxRounds"] =
+                 data.value("maxRounds", room.value("defaultRounds")).toInt();
+             data["waitForPeer"] = data.value("waitForPeer", true);
+             data["structured"] = data.value("structured", false);
+             data["limited"] =
+                 data.contains("budgetUsd") || data.contains("rateUsd");
+             enableAgent(target, data);
            });
   } else if (Feedback.isEmpty()) {
     Feedback = guiText("ExecutionView", "Running");
+  }
+  if (field(agent, "session") == SessionId) {
+    for (const auto &value : agent.value("tasks").toList()) {
+      const auto task = value.toMap();
+      const auto name =
+          "#" + field(task, "root") + "  ·  " + taskState(field(task, "state"));
+      choose(name + "  ·  " + plain(field(task, "brief")).left(100),
+             [this, task, name] {
+               auto body = field(task, "from") + "\n" +
+                           plain(field(task, "brief"), true);
+               if (!field(task, "result").isEmpty())
+                 body += "\n\n#" + field(task, "messageId") + "  ·  " +
+                         field(task, "author") + "\n" +
+                         plain(field(task, "result"), true);
+               reader(name, body);
+               Back = [this] { channelAgent(); };
+             });
+    }
   }
 }
 
 void WorkspaceScreen::enableAgent(ChannelRef target, QVariantMap settings) {
   const auto room = Client.activeProject().value("collaboration").toMap();
   const auto title = guiText("CollaborationDialog", "Enable for this chat");
-  const auto peer = guiText("CollaborationDialog", "Peer agent");
-  const auto rounds = guiText("GoalEditor", "Maximum rounds");
-  const auto budget = guiText("CollaborationDialog", "Local budget · USD");
-  const auto rate =
-      guiText("CollaborationDialog", "Max USD per million tokens");
-  const auto structured =
-      guiText("CollaborationDialog",
-              "Require JSON Schema replies (compatible servers only)");
-  QList<Option> rows{{"peer", peer},
-                     {"maxRounds", rounds},
-                     {"budgetUsd", budget},
-                     {"rateUsd", rate}};
+  QList<Option> rows{
+      {"peer", guiText("CollaborationDialog", "Peer agent")},
+      {"maxRounds", guiText("GoalEditor", "Maximum rounds")},
+      {"waitForPeer",
+       guiText("CollaborationDialog",
+               "Wait for the peer to listen before starting a task")},
+      {"limited", guiText("CollaborationDialog",
+                          "Set a local spending limit (unlimited by default)")},
+      {"budgetUsd",
+       guiText("CollaborationDialog", "Local budget · USD"),
+       {},
+       {},
+       false,
+       PathKind::None,
+       "limited"},
+      {"rateUsd",
+       guiText("CollaborationDialog", "Max USD per million tokens"),
+       {},
+       {},
+       false,
+       PathKind::None,
+       "limited"}};
   if (room.value("chatCompletions").toBool())
-    rows.append({"structured", structured});
+    rows.append(
+        {"structured",
+         guiText("CollaborationDialog",
+                 "Require JSON Schema replies (compatible servers only)")});
   const auto model = field(sessionModel(), "model");
   options(
       {guiText("CollaborationDialog", "Agent collaboration"), settings, rows,
@@ -446,69 +555,96 @@ void WorkspaceScreen::enableAgent(ChannelRef target, QVariantMap settings) {
        [this, target, room, title, model, rows](const QVariantMap &data) {
          const auto peer = field(data, "peer");
          const auto rounds = data.value("maxRounds").toLongLong();
-         const auto price = CollaborationPrice::from(data);
+         auto request = data;
+         const bool limited = request.take("limited").toBool();
+         if (limited) {
+           request["budgetUsd"] = field(data, "budgetUsd").trimmed();
+           request["rateUsd"] = field(data, "rateUsd").trimmed();
+         } else {
+           request.remove("budgetUsd");
+           request.remove("rateUsd");
+         }
+         const auto price = CollaborationPrice::from(request);
          if (peer.isEmpty() || peer == field(room, "actor") || rounds <= 0 ||
-             rounds > room.value("maxRounds").toLongLong() || !price.valid()) {
-           Feedback = badGrant();
+             rounds > room.value("maxRounds").toLongLong() ||
+             (limited && !price.valid())) {
+           Feedback = badGrant(limited);
            return;
          }
-         QStringList body{destination(room),
+         QStringList body{destination(room) + "  ·  " + field(room, "actor"),
                           guiText("SessionModelDialog", "Model for this chat") +
                               " · " + model};
          for (const auto &row : rows) {
-           if (row.Key == "structured") {
-             if (data.value(row.Key).toBool())
-               body << row.Label;
+           if (!row.VisibleIf.isEmpty() && !data.value(row.VisibleIf).toBool())
+             continue;
+           if (data.value(row.Key).typeId() == QMetaType::Bool) {
+             body << (data.value(row.Key).toBool() ? "[✓] " : "[ ] ") +
+                         row.Label;
            } else {
-             body << row.Label + "  ·  " + data.value(row.Key).toString();
+             body << row.Label + "  ·  " + request.value(row.Key).toString();
            }
          }
-         const auto reserve = CollaborationPrice::charge(
-             room.value("reserveTokens").toLongLong(), price.RateMillis);
-         body << reserveText(reserve, 0) << QString{}
+         if (limited) {
+           const auto reserve = CollaborationPrice::charge(
+               room.value("reserveTokens").toLongLong(), price.RateMillis);
+           body << reserveText(reserve, 0);
+         }
+         body << QString{}
               << guiText(
                      "CollaborationDialog",
                      "Off by default. Enable both agents with each other’s "
                      "name. This chat can delegate text tasks. New tasks from "
                      "that peer wake a tool-free model, even with this panel "
-                     "closed. Everyone in the channel can read the exchanges.")
-              << QString{}
-              << guiText(
-                     "CollaborationDialog",
-                     "Use the highest input, output or cache price. Only "
-                     "automatic calls here count against this budget. Ordinary "
-                     "chat and the other machine are billed separately.");
+                     "closed. Everyone in the channel can read the exchanges.");
+         if (limited)
+           body << QString{}
+                << guiText("CollaborationDialog",
+                           "Use the highest input, output or cache price. Only "
+                           "automatic calls here count against this budget. "
+                           "Ordinary "
+                           "chat and the other machine are billed separately.");
          const auto back = [this, target, data] { enableAgent(target, data); };
          confirm(
              title, body.join('\n'),
-             [this, target, data, model, back] {
+             [this, target, request, model, back, limited] {
                if (!running() && field(sessionModel(), "model") == model &&
-                   channelRequest(target, "agentEnable", data)) {
+                   channelRequest(target, "agentEnable", request)) {
+                 CollaborationConnection = target.Connection;
+                 CollaborationDefaults = request;
                  channelAgent();
                  return;
                }
                back();
-               Feedback = badGrant();
+               Feedback = badGrant(limited);
              },
              back);
        },
        [this] { channelAgent(); }});
 }
 
-void WorkspaceScreen::divideWork(ChannelRef target, QString objective) {
+void WorkspaceScreen::divideWork(ChannelRef target, bool direct,
+                                 QString objective) {
   const auto room = Client.activeProject().value("collaboration").toMap();
   const auto peer = field(room.value("agent").toMap(), "peer");
-  edit(guiText("CollaborationDialog", "Shared goal"), objective,
-       [this, target, room, peer](const QString &text) {
+  const auto title = direct
+                         ? guiText("CollaborationDialog", "Assign as written")
+                         : guiText("CollaborationDialog", "Divide work");
+  edit(direct ? title : guiText("CollaborationDialog", "Shared goal"),
+       objective,
+       [this, target, room, peer, direct, title](const QString &text) {
          if (text.trimmed().isEmpty())
            return false;
-         const auto back = [this, target, text] { divideWork(target, text); };
+         const auto back = [this, target, text, direct] {
+           divideWork(target, direct, text);
+         };
          confirm(
-             guiText("CollaborationDialog", "Divide work"),
+             title,
              destination(room) + "   → " + peer + "\n\n" + plain(text, true),
-             [this, target, text, back] {
-               if (channelRequest(target, "agentStart",
-                                  {{"objective", text.trimmed()}})) {
+             [this, target, text, back, direct] {
+               if (channelRequest(
+                       target, "agentStart",
+                       {{"direct", direct},
+                        {"objective", direct ? text : text.trimmed()}})) {
                  channelAgent();
                  return;
                }

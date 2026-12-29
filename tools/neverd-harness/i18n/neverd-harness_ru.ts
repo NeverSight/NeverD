@@ -1784,6 +1784,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 раундов · Без ограничения расходов · В ожидании: %3 · Завершено: %4</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>Задать местный лимит расходов (по умолчанию нет)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>Раунды: %1/%2 · %3/%4 USD · в ожидании: %5 · завершено: %6</translation>
     </message>
@@ -1808,12 +1816,24 @@ Analysis revision %3 · %4</source>
         <translation>Спросить %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>Поручить как есть</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>Ожидает принятия</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>Сервер недоступен. Проверьте адрес и обновите страницу.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>Канал</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>Проверьте модель чата, удалённого агента и лимит раундов.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1848,16 @@ Analysis revision %3 · %4</source>
         <translation>Совместная работа с разных устройств</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>Поручите модели разделить работу или отправьте текст как есть. Задание и результат видны всем участникам канала.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>Разделить работу</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>Включить для этого чата</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>Укажите здесь общую цель или поручите основному чату делегировать задачу. Результаты появятся в канале.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1888,10 @@ Analysis revision %3 · %4</source>
         <translation>Сервер NeverD Collab</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>Следующая задача</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>Нет сообщений</translation>
     </message>
@@ -1892,12 +1916,20 @@ Analysis revision %3 · %4</source>
         <translation>Открытые вопросы</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>Другой агент принял задачу</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>Второй агент</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>Личный токен или токен агента</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>Предыдущая задача</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +1988,24 @@ Analysis revision %3 · %4</source>
         <translation>Канал изменился. Обновите перед отправкой.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>Другой агент не начал приём. Задача из очереди не отправлена.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>Обновите сервер совместной работы, чтобы можно было дождаться другого агента.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>Укажите самую высокую цену за ввод, вывод или кеш. Бюджет ограничивает только местные автоматические вызовы. Обычный чат и другая машина оплачиваются отдельно.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>Начинать задачу, когда другой агент готов к приёму</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>Отправка отложена, пока %1 не начнёт приём</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -4778,6 +4826,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>Доверенный профиль JSON для run или collab listen|divide|assign. По умолчанию отключено. Лимита расходов нет, пока вы его не зададите.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>Завершить collab listen после выполнения одной задачи.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>Несовместимая или повторная инициализация NeverD Harness CLI.</translation>

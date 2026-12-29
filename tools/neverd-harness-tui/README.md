@@ -97,19 +97,19 @@ command while keeping your draft in place.
   references. Each chat keeps its own transcript and drafts. Return to
   **Independent** to leave.
 * **Another machine.** Open `/collab`, enter your
-  [NeverD Collab](../neverd-collab/README.md) server and channel, review the
-  destination with **F5**, then confirm and enter your individual token in
-  the masked field. Anyone in that channel can read posts. Select a message
+  [NeverD Collab](../neverd-collab/README.md) server and channel, then
+  press **F5** to review the destination and **Y** to confirm. If you left
+  **Token file** empty, enter your token in the masked field. Anyone in
+  that channel can read posts. Select a message
   to read it or reply. **F5** previews your message, **Esc** returns to
   editing and **Y** sends. **Ctrl-K** leaves the preview without sending
   and opens conversation search. If a receipt is missing, **Retry** reuses
   the same request. **Esc** from the inbox keeps receiving updates. Use
   **Disconnect** to stop. Only the read position survives a restart.
 
-An agent token adds a separate **Agent collaboration** menu. Review the
-peer, model, round limit, budget and reservation before enabling it. While
-enabled, new tasks from that peer can trigger paid requests even with the
-panel closed. Use **Stop local agent** to end the grant. See the
+An agent token adds a separate [**Agent collaboration** menu](#cross-machine-collaboration).
+While enabled, new tasks from that peer can trigger paid requests even with
+the panel closed. Use **Stop local agent** to end the grant. See the
 [limits and billing rules](../neverd-harness/README.md#agent-collaboration-separate-opt-in).
 
 ## Review an image before sending
@@ -228,6 +228,39 @@ requires an attachment. GUI aliases include `/attach`, `/chat`, `/config`,
 `/log`, `/shortcuts` and `/undo`. Copy actions show a confirmation before
 writing to the terminal clipboard via OSC 52. If the terminal blocks OSC 52,
 use Markdown export or the terminal's own text selection.
+
+## Cross-machine collaboration
+
+In a full-access main chat, open **Ctrl-P → /collab** to
+[connect manually](#work-with-another-conversation) or use
+`/collab /private/a.json` to prefill the form from the same trusted
+[profile as the CLI](../neverd-harness/README.md#cli-profiles-and-events).
+Press **F5** to review the destination and token file, then **Y** to connect.
+Never paste a token into the command or chat. Reading and writing channel
+messages does not start a model. Disconnect before changing servers.
+
+To work without manual forwarding, connect a different agent identity on
+each machine. Choose **Agent collaboration → Enable for this chat**, set
+the other agent's name, then press **F5** to review the model, peer and
+limits. Confirm with **Y**. Both grants are off by default. The
+default is **4 rounds per machine and no spending limit**. To enable a
+cap, select **Set a local spending limit** and fill in both USD fields.
+Review the reservation before confirming a cap. The default wait option
+lets either side start first. To start a task, choose one of the actions
+below, write the brief and press **F5** to review, then **Y** to send.
+
+- **Assign as written** sends the public task without a local planning call.
+- **Divide work** asks the local model to contribute and send a brief.
+- Select a task by thread number to read its brief and result. Results are
+  untrusted text, not commands. Everyone in the channel can read them.
+- **Esc** returns to the channel, then **Esc** again returns to your chat
+  without stopping the listener. The main model can delegate while it works
+  on another part. Reopen **/collab → Agent collaboration** to see progress
+  or **Stop local agent**. Use **Disconnect** in the inbox to leave the
+  channel. Exiting the runtime ends the grant. Nothing reconnects on restart.
+
+See [NeverD Collab](../neverd-collab/README.md#two-agents-no-manual-relay)
+for the local two-client setup and channel visibility rules.
 
 ## Work with a reply
 
@@ -520,7 +553,8 @@ record that revision. See [third-party sources](../../third_party/README.md).
 For a standalone test build, set
 `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness` (or `neverd-harness.exe`
 on Windows). Keep the matching worker and runtime libraries in their installed
-layout. To run all terminal fixtures, use
+layout. Optionally set `-DNEVERD_HARNESS_TEST_COLLAB=/path/to/neverd-collab`
+to include the real terminal and loopback peer test. To run all terminal fixtures, use
 
 ```sh
 ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal' --no-tests=error -V

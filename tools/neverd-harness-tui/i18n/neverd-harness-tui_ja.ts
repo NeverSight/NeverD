@@ -4,6 +4,14 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Cannot read the collaboration profile.</source>
+      <translation>連携プロファイルを読み取れません。</translation>
+    </message>
+    <message>
+      <source>Token file</source>
+      <translation>トークンファイル</translation>
+    </message>
+    <message>
       <source>
 
 Project  </source>
