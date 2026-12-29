@@ -2588,6 +2588,54 @@ TEST(SymMBAHigherProduct, CountsGuardedInteriorRunsBeforeAnEndpointFallback) {
   }
 }
 
+TEST(SymMBAHigherProduct, KeepsTheSignBitInAnOverlappingQuadratic) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkVar("x", W), M = C.mkVar("m", W), N = C.mkVar("n", W);
+  auto A = C.mkAnd(X, M), B = C.mkAnd(X, N);
+  // (A+B)^4 * (2A+3B) * (5A-7B) has quadratic core 10A^2+AB-21B^2.
+  auto Row = powerRow(6, llvm::APInt(W, 10), 2);
+  auto Cross = powerRow(6, llvm::APInt(W, 1), 1, 1);
+  auto Right = powerRow(6, llvm::APInt(W, -21, true), 0, 2);
+  for (unsigned I = 0; I <= 6; ++I)
+    Row[I] += Cross[I] + Right[I];
+  std::array Args{llvm::APInt(W, 1), llvm::APInt(W, 1), llvm::APInt(W, 1)};
+  for (bool Flip : {false, true}) {
+    if (Flip)
+      Row[2].flipBit(W - 1);
+    auto In = expandedPower(C, A, B, Row);
+    auto Out = foldPowerRow(C, In, 88);
+    llvm::APInt Expected(W, -160, true);
+    if (Flip)
+      Expected.flipBit(W - 1);
+    ASSERT_EQ(C.eval(In, Args), Expected);
+    EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(In));
+    EXPECT_EQ(C.eval(Out, Args), Expected);
+  }
+}
+
+TEST(SymMBAHigherProduct, RecoversWrappedSmallLinearFactors) {
+  for (unsigned W : {8u, 19u}) {
+    SymContext C;
+    auto S = C.mkXor({C.mkVar("x", W), C.mkVar("y", W), C.mkVar("z", W)});
+    auto A = C.mkAnd(S, C.mkVar("m", W)), B = C.mkAnd(S, C.mkVar("n", W));
+    auto K = [&](int V) { return llvm::APInt(W, V, true, true); };
+    // (A+B)(3A+B)(R*A-19B). The leading coefficient wraps past
+    // the sign bit, so the signed representatives do not factor.
+    const int R = W == 8 ? 47 : 152911;
+    auto In =
+        expandedPower(C, A, B, {K(3 * R), K(4 * R - 57), K(R - 76), K(-19)});
+    auto L = C.mkAdd(C.mkMul(C.mkConst(K(3)), A), B);
+    auto H =
+        C.mkAdd(C.mkMul(C.mkConst(K(R)), A), C.mkMul(C.mkConst(K(-19)), B));
+    auto Expected = C.mkMul({C.mkAdd(A, B), L, H});
+    auto Out = foldPowerRow(C, In, 88);
+    EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Expected));
+    detail::WorkBudget Proof(1u << 20);
+    EXPECT_TRUE(detail::proveArithmeticIdentity(C, Out, Expected, Proof));
+  }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

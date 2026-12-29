@@ -1827,13 +1827,15 @@ struct PowerExpansion {
   bool split(const llvm::APInt &U, const llvm::APInt &V, const llvm::APInt &T) {
     constexpr unsigned Bits = (std::numeric_limits<int64_t>::digits - 3) / 2;
     const auto S = Row.Inputs.Source;
-    const size_t Build = 4 * Units + Row.Degree + 8;
+    const size_t Build = 4 * Units + Row.Degree + 8 + (Row.Mask ? 0 : 3);
     // Preserve the mask's own pending optimization: the two factors each
     // contain the selected arm, so refining the selector can save more.
-    if (!Row.Mask || Row.Remainder || W != Width || Width < Bits ||
-        Budget.unlimited() || Ctx.op(S) == SymOp::Add ||
-        Ctx.op(S) == SymOp::LShr || !Budget.canConsume(3 * Units + 8 + Build) ||
-        !simpleInput(Ctx, Row.Mask))
+    if (OddProduct || Row.Remainder || W != Width || Budget.unlimited() ||
+        Ctx.op(S) == SymOp::Add || Ctx.op(S) == SymOp::LShr ||
+        !Budget.canConsume(3 * Units + 8 + Build) ||
+        (Row.Mask ? !simpleInput(Ctx, Row.Mask)
+                  : (!simpleInput(Ctx, Row.Inputs.First) ||
+                     !simpleInput(Ctx, Row.Inputs.Second))))
       return false;
     // Let word synthesis go first when all three forms fit. Previously
     // read columns still incur the cost of emitting wide ternary gates.
@@ -1841,8 +1843,16 @@ struct PowerExpansion {
                             ? (FullWords - 1) / limits::kSynthesisMaskBlockLimbs
                             : 0;
     const auto Free = Budget.available();
-    if (readingCost(Ctx, S) <=
-        (Free - std::min(Free, Wide * bitwiseSynthesisWork(3))) / 3)
+    // For overlapping selectors keep A and B separate, including
+    // the copies in A+B. The overlap has no reusable truth columns.
+    const size_t Size = Row.Mask ? readingCost(Ctx, S)
+                                 : llvm::SaturatingAdd(readingCost(Ctx, Row.A),
+                                                       readingCost(Ctx, Row.B));
+    // Until a column has been proved, read the source itself
+    // as well as the three forms which may reach word synthesis.
+    const auto Passes = Row.Mask ? 3 + unsigned(!Row.Verified.active()) : 6;
+    if (Size <=
+        (Free - std::min(Free, Wide * bitwiseSynthesisWork(3))) / Passes)
       return false;
     Budget.consume(3 * Units);
     if (!U.isSignedIntN(Bits) || !V.isSignedIntN(Bits) || !T.isSignedIntN(Bits))
@@ -1850,18 +1860,42 @@ struct PowerExpansion {
     Budget.consume(8);
     const int64_t A = U.getSExtValue(), B = V.getSExtValue();
     const int64_t C = A + B + T.getSExtValue();
-    const int64_t D = C * C - 4 * A * B;
-    if (D < 0)
-      return false;
-    const int64_t R = llvm::APInt(64, D).sqrt().getZExtValue();
-    if (R * R != D)
-      return false;
-    const int64_t H = (C + R) / 2;
-    if (!H)
-      return false;
-    const auto K = std::gcd(A, H), X = A / K, Y = H / K, Z = B / Y;
-    if (X * Z + Y * K != C || Y * Z != B)
-      return false;
+    int64_t X, Y, K, Z;
+    auto Integer = [&] {
+      const int64_t D = C * C - 4 * A * B;
+      if (D < 0)
+        return false;
+      const int64_t R = llvm::APInt(64, D).sqrt().getZExtValue();
+      const int64_t H = (C + R) / 2;
+      if (R * R != D || !H)
+        return false;
+      K = std::gcd(A, H);
+      X = A / K;
+      Y = H / K;
+      Z = B / Y;
+      return X * Z + Y * K == C && Y * Z == B;
+    };
+    if (!Integer()) {
+      // On a narrow word the signed representatives may already
+      // have wrapped. Try a unit coefficient: (X*a+b)(K*a+B*b).
+      // K=C-X*B fixes the cross term. Check the remaining endpoint
+      // at the actual width and never spend more than one source read.
+      if (Width >= Bits)
+        return false;
+      const int64_t Mask = llvm::maskTrailingOnes<uint64_t>(Width);
+      size_t Probe = std::min(Size, Budget.available() - Build);
+      Y = 1;
+      Z = B;
+      for (X = 1;; X += 1 + (A & 1)) {
+        if (X > Mask || Probe < 3)
+          return false;
+        Probe -= 3;
+        Budget.consume(3);
+        K = (C - X * B) & Mask;
+        if (!((X * K - A) & Mask))
+          break;
+      }
+    }
     Budget.consume(Build);
     const bool Left = readingCost(Ctx, Row.A) <= readingCost(Ctx, Row.B);
     auto Scale = [&](int64_t Value, SymRef Word) {
@@ -1869,11 +1903,14 @@ struct PowerExpansion {
                        Word);
     };
     auto Pair = [&](int64_t P, int64_t Q) {
+      if (!Row.Mask)
+        return Ctx.mkAdd(Scale(P, Row.A), Scale(Q, Row.B));
       if (!Left)
         std::swap(P, Q);
       return Ctx.mkAdd(Scale(Q, S), Scale(P - Q, Left ? Row.A : Row.B));
     };
-    llvm::SmallVector<SymRef, MaxDegree> Terms(Span - 2, S);
+    auto Sum = Row.Mask ? S : Ctx.mkAdd(Row.A, Row.B);
+    llvm::SmallVector<SymRef, MaxDegree> Terms(Span - 2, Sum);
     Terms.append(Row.Degree - Row.Last, Row.A);
     Terms.append(Row.First, Row.B);
     Terms.push_back(Pair(X, Y));
@@ -3097,7 +3134,16 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
             (Free < llvm::SaturatingAdd(readingCost(Ctx, V),
                                         2 * bitwiseSynthesisWork(3)) ||
              readingCost(Ctx, V) > Free / (2 + ExtraBlocks));
-        if (Covers || (ShortParity && V == Row.Mask))
+        // A wide parity of products lies outside the small parity
+        // walk. Reuse the root's literal pairing with its column check
+        // when this source alone would dominate all three views.
+        const auto Body = Ctx.op(V) == SymOp::Not ? Ctx.operand(V, 0) : V;
+        if (Shared && !Separate && V == In.Source && !Row.Verified.active() &&
+            Cost > Free / 3 && Ctx.op(Body) == SymOp::Xor &&
+            Ctx.numOperands(Body) > MaxDegree) {
+          unsigned Inputs = 0;
+          W.To = Boundary.fold(V, Limits, Child, &Inputs);
+        } else if (Covers || (ShortParity && V == Row.Mask))
           W.To =
               foldCover(Ctx, V, Limits.MaxTableBytes - sizeof(Boundary), Child);
         else if (Local || ShortParity || (Staged && !Allowance)) {
