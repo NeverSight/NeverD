@@ -13,7 +13,6 @@
 
 #include "neverd/ir/RegistrationState.h"
 #include "neverd/ir/TargetRegInfo.h"
-#include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -29,7 +28,6 @@
 #include <map>
 #include <optional>
 #include <set>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -149,24 +147,16 @@ std::set<va_t> integerHighWordReads(const LowFunc &F,
   return Reads;
 }
 
-std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func) {
-  return armUnreadHighResultSites(Func, [](const LowOp &) { return false; });
-}
-
-std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func,
-                                            const MedFunc &Med) {
-  if (Med.CallUnreadRegisters.empty() || Med.Entry != Func.Entry)
-    return armCallsWithUnreadHighResult(Func);
-  // Rewrites can remove or retarget a call. Only bind the observation to
-  // the same operation in both representations.
-  std::set<std::tuple<va_t, int, va_t>> Overwrites;
-  for (const auto &Block : Med.Blocks)
-    for (const auto &Op : Block.Ops)
-      if (armUnreadArgumentWords(Med, Op) & kARMHighWordArgument)
-        Overwrites.emplace(Op.Addr, Op.OriginSeq, Op.Inputs[0].ConstVal);
-  return armUnreadHighResultSites(Func, [&](const LowOp &Op) {
-    return Overwrites.count({Op.Addr, Op.Seq, Op.Inputs[0].Offset}) != 0;
-  });
+std::set<va_t> callsWithoutPairResult(
+    Arch TheArch, const LowFunc &Low, const MedFunc &Func,
+    llvm::function_ref<std::optional<bool>(const LowOp &)> TakesHigh) {
+  // Elsewhere the lift renames the registers of a call (SPARC and Xtensa
+  // windows), or splits a word over two of them (AVR).
+  if (Low.Entry != Func.Entry ||
+      (TheArch != Arch::ARM && TheArch != Arch::X86 && !isMIPSO32(TheArch) &&
+       (!isPowerPC(TheArch) || isPowerPC64(TheArch)) && !isRISCV32(TheArch)))
+    return {};
+  return unreadPairResultSites(TheArch, Low, TakesHigh);
 }
 
 // A common i386 unsigned comparison spills or moves the low result and
@@ -223,7 +213,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
 
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees,
-                            const LowFunc *SourceLow) {
+                            const LowFunc *SourceLow, bool RegisterArguments) {
   const auto &TRI = getTargetRegInfo(TheArch);
   // Only 32-bit targets that return a 64-bit integer in a register pair (i386
   // EDX:EAX, ARM32 R1:R0), and the AVR, which returns a 32-bit one in two
@@ -268,7 +258,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       HighReads.emplace(integerHighWordReads(*SourceLow, TRI));
     return HighReads->contains(At);
   };
-  std::optional<std::set<va_t>> UnreadHighResults;
+  std::optional<std::set<va_t>> WithoutPair;
   // A byte write such as SETNE DL reads EDX to preserve its upper
   // bytes. Only a consumer of those bytes is evidence for a high result.
   // Settle demand once, and only for functions with such a candidate.
@@ -517,18 +507,21 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       bool LoopCarried = !ReadLo && !ReadHi && !RedefLo && !RedefHi &&
                          succHasRegPhi(ExitId, LoReg) &&
                          succHasRegPhi(ExitId, HiReg);
-      // A dead EDX merge at a loop join is not a high return word.
-      // Check the original operations, before propagation can remove
+      // A dead merge of either register at a loop join carries no word of a
+      // result. Check the original operations, before propagation can remove
       // the full overwrite or turn a copy into an apparent register use.
-      if (LoopCarried && SourceLow &&
-          (TheArch == Arch::ARM ||
-           (TheArch == Arch::X86 && Op.Opcode == NdOp::CALL))) {
-        if (!UnreadHighResults)
-          UnreadHighResults =
-              TheArch == Arch::ARM
-                  ? armCallsWithUnreadHighResult(*SourceLow, Func)
-                  : i386UnreadHighResultSites(*SourceLow);
-        LoopCarried = !UnreadHighResults->count(Op.Addr);
+      // The i386 convention passes nothing in EDX. The pipeline asks the bodies
+      // whether a function of the module's own takes an argument there.
+      if (LoopCarried && SourceLow) {
+        const auto takesHigh = [&](const LowOp &) -> std::optional<bool> {
+          if (TheArch == Arch::X86 && !RegisterArguments)
+            return false;
+          return std::nullopt;
+        };
+        if (!WithoutPair)
+          WithoutPair =
+              callsWithoutPairResult(TheArch, *SourceLow, Func, takesHigh);
+        LoopCarried = !WithoutPair->count(Op.Addr);
       }
       bool ForcedI64 = callForced(Op);
       if (!(StraightLine || JoinedPair || LoopCarried || ForcedI64))

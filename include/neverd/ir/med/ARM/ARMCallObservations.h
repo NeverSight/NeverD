@@ -35,11 +35,6 @@ inline uint32_t armUnreadArgumentWords(const MedFunc &Func, const MedOp &Op) {
   return It->second.Families;
 }
 
-/// Direct calls whose physical continuation discards R1 before any use,
-/// including an implicit argument of a later call.
-std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func,
-                                            const MedFunc &Med);
-
 } // namespace neverd
 
 #endif // NEVERD_IR_MED_ARM_ARMCALLOBSERVATIONS_H

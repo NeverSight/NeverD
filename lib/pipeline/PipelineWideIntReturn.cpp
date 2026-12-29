@@ -515,18 +515,18 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     // callee qualifies, and its body must still return the pair on every
     // path (below): a callee that leaves the register alone, as
     // __aeabi_read_tp leaves r1, fails that.
+    std::map<va_t, const MedFunc *> InModule;
+    for (const auto &MF : Result.MedFuncs)
+      InModule.emplace(MF.Entry, &MF);
+    const auto takesHighRegister = [&](va_t Entry) {
+      const auto It = InModule.find(Entry);
+      return It != InModule.end() &&
+             llvm::any_of(It->second->Params, [&](const MedVar &Param) {
+               return Param.Kind == MedVar::Param &&
+                      Param.RegOff == TRI.IntReturnReg2;
+             });
+    };
     {
-      std::map<va_t, const MedFunc *> InModule;
-      for (const auto &MF : Result.MedFuncs)
-        InModule.emplace(MF.Entry, &MF);
-      auto takesHighRegister = [&](va_t Entry) {
-        const auto It = InModule.find(Entry);
-        return It != InModule.end() &&
-               llvm::any_of(It->second->Params, [&](const MedVar &Param) {
-                 return Param.Kind == MedVar::Param &&
-                        Param.RegOff == TRI.IntReturnReg2;
-               });
-      };
       auto directTarget = [](const MedOp &Op) -> std::optional<va_t> {
         if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 ||
             !Op.Inputs[0].isConst())
@@ -667,7 +667,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       // quadratic in a 12k-block function.
       struct CarriedResultIndex {
         std::map<int, const MedBlock *> ById;
-        std::optional<std::set<va_t>> UnreadHighResults;
+        std::optional<std::set<va_t>> WithoutPair;
         std::map<std::tuple<int, int, int>, std::set<int>> PhiBlocksByArg;
       };
       std::map<const MedFunc *, CarriedResultIndex> CarriedResultIndexes;
@@ -691,6 +691,32 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         }
         return It->second;
       };
+      // A function takes the high word where it reads that register, or hands
+      // it on untouched to one that does.
+      std::optional<std::set<va_t>> HighTakers;
+      const auto takesHighWord = [&](va_t Entry) {
+        if (!HighTakers) {
+          HighTakers.emplace();
+          std::vector<va_t> Work;
+          std::map<va_t, std::vector<va_t>> HandedBy;
+          for (const auto &[Index, F] : llvm::enumerate(Result.MedFuncs))
+            if (takesHighRegister(F.Entry))
+              Work.push_back(F.Entry);
+            else if (Index < Result.LowFuncs.size() &&
+                     Result.LowFuncs[Index].Entry == F.Entry)
+              for (va_t Callee :
+                   callsHandedHighWord(Img.Arch, Result.LowFuncs[Index]))
+                HandedBy[Callee].push_back(F.Entry);
+          while (!Work.empty()) {
+            const va_t Taker = Work.back();
+            Work.pop_back();
+            if (HighTakers->insert(Taker).second)
+              if (const auto It = HandedBy.find(Taker); It != HandedBy.end())
+                Work.insert(Work.end(), It->second.begin(), It->second.end());
+          }
+        }
+        return HighTakers->count(Entry) != 0;
+      };
       auto lowResultLoopCarried = [&](size_t FunctionIndex, const MedFunc &MF,
                                       const MedBlock &B,
                                       const MedOp &Call) -> bool {
@@ -704,17 +730,30 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                                        Call.Output.Id, Call.Output.SSAVer});
         if (PhiBlocks == Index.PhiBlocksByArg.end())
           return false;
-        if ((Img.Arch == Arch::ARM ||
-             (Img.Arch == Arch::X86 && Call.Opcode == NdOp::CALL)) &&
-            FunctionIndex < Result.LowFuncs.size() &&
-            Result.LowFuncs[FunctionIndex].Entry == MF.Entry) {
-          if (!Index.UnreadHighResults) {
-            const auto &Low = Result.LowFuncs[FunctionIndex];
-            Index.UnreadHighResults =
-                Img.Arch == Arch::ARM ? armCallsWithUnreadHighResult(Low, MF)
-                                      : i386UnreadHighResultSites(Low);
+        if (FunctionIndex < Result.LowFuncs.size()) {
+          if (!Index.WithoutPair) {
+            std::map<va_t, const MedVar *> Pointers;
+            for (const MedBlock &Block : MF.Blocks)
+              for (const MedOp &Op : Block.Ops)
+                if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs)
+                  Pointers.emplace(Op.Addr, &Op.Inputs[0]);
+            Index.WithoutPair = callsWithoutPairResult(
+                Img.Arch, Result.LowFuncs[FunctionIndex], MF,
+                [&](const LowOp &Op) -> std::optional<bool> {
+                  if (Op.Opcode == NdOp::CALL && Op.NumInputs &&
+                      Op.Inputs[0].isConst())
+                    return takesHighWord(Op.Inputs[0].Offset);
+                  const auto It = Pointers.find(Op.Addr);
+                  if (It != Pointers.end())
+                    if (auto Entry = resolveCalledEntry(MF, Img, *It->second))
+                      return takesHighWord(*Entry);
+                  // Only a kernel's convention passes an argument in EDX.
+                  if (Img.Arch == Arch::X86 && !LinuxCalls)
+                    return false;
+                  return std::nullopt;
+                });
           }
-          if (Index.UnreadHighResults->count(Call.Addr))
+          if (Index.WithoutPair->count(Call.Addr))
             return false;
         }
 

@@ -38,3 +38,28 @@ pair_callback_loop:
 .Lpair_callback:
         .word pair_callback_step
         .size pair_callback_loop, .-pair_callback_loop
+
+// The pair goes around in registers that a call keeps, and r0 with it unread.
+        .globl kept_pair_loop
+        .type kept_pair_loop, %function
+        .thumb_func
+kept_pair_loop:
+        push {r4, r5, r6, r7, r8, lr}
+        mov r4, r2
+        mov r5, r0
+        mov r6, r1
+        ldr r7, .Lkept_pair_callback
+.Lkept_pair_call:
+        mov r0, r5
+        mov r1, r6
+        blx r7
+        mov r5, r0
+        mov r6, r1
+        subs r4, r4, #1
+        bne .Lkept_pair_call
+        eor r0, r5, r6
+        pop {r4, r5, r6, r7, r8, pc}
+        .p2align 2
+.Lkept_pair_callback:
+        .word pair_callback_step
+        .size kept_pair_loop, .-kept_pair_loop

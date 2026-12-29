@@ -40,12 +40,6 @@ void addARMHighWordOverwrites(
     llvm::ArrayRef<LowFunc> Functions, std::map<va_t, GPRFamilyMask> &Unread,
     llvm::function_ref<LowFunc(va_t)> ReadOmitted = nullptr);
 
-/// Direct calls whose continuations overwrite their R1 result on all paths.
-/// Overwrites checks an implicit use at the next direct call.
-std::set<va_t>
-armUnreadHighResultSites(const LowFunc &F,
-                         llvm::function_ref<bool(const LowOp &)> Overwrites);
-
 } // namespace neverd
 
 #endif // NEVERD_IR_LOW_ARMCALLREGISTERS_H

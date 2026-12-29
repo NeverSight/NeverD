@@ -17825,17 +17825,33 @@ A caller proposes a pair in three ways:
 - it passes the high register unchanged to the next call, whose callee takes
   it as a parameter (ARM's `add64(add64(a, b), c)`).
 
-An ARM32 loop can merge R0 and R1 and discard R1 on every path. To
-recognize this case, `ARMHighWordFlow` starts from complete, unconditional
-writes of R1. A branch requires a proof on every successor. A direct call
-can supply one through its callee's entry, even across another call. A
-read, a return that might forward R1, an opaque transfer or an unresolved
-cycle leaves the word live. The two stages that propose loop-carried pairs
-use the same physical continuation and check the instruction, operation,
-call site and target before accepting callee evidence. This only removes a
-loop merge as evidence. An explicit high-word use still counts. Restricted
-runs can inspect each omitted direct target once for this proof without
-following a new chain of callees or emitting the extra bodies.
+A pair can also come around a loop: `x = step(x)` hands both result registers
+to the next call without a move. The head of any loop with a call merges
+whatever the two registers hold, read or not, so that merge alone is no
+evidence. `unreadPairResultSites` follows both words of each call's result
+through the original LowIR (`ResultWordFlow`). A call hands back no pair a
+loop could carry where every path overwrites the low word before any read;
+where every path overwrites one of the two words before a return can hand
+both on; or where every path does so before a further call can take both. Any
+read of the high word speaks against the last two. An overwrite must be
+complete and unconditional. An opaque transfer and a path without a known
+continuation count as reads, while one that goes round for ever reads
+nothing. An alignment check reads only the address it checks, and a MIPS
+delay slot runs on both ways of its branch. A further call takes the high word
+where its callee reads that register, or hands it on untouched to a function
+that does. An i386 function takes nothing in EDX outside a kernel, which
+passes its arguments in registers. ARM, i386, MIPS O32, 32-bit PowerPC and
+RISC-V share the proof, and so do the two stages that propose loop-carried
+pairs. It only removes a loop merge as evidence. An explicit high-word use
+still counts.
+
+On ARM a direct call can also prove R1 overwritten through its callee's entry,
+even across another call (`addARMHighWordOverwrites`). Restricted runs can
+inspect each omitted direct target once for this proof without following a new
+chain of callees or emitting the extra bodies. An indirect call names a Thumb
+function by its pointer, whose low bit is not part of the entry, so the pair
+evidence of a resolved target is looked up by the entry
+(`resolveCalledEntry`).
 
 For pair-aligned arguments on ARM ELF, a call to a PLT stub may leave
 R1 unspecified before R2 and R3. The same import binding used by argument

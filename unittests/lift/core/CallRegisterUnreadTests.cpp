@@ -17,10 +17,14 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/DirectTailCall.h"
 #include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -45,6 +49,7 @@ bool unread(const std::map<va_t, GPRFamilyMask> &Proof, va_t Entry) {
 TEST(CallRegisterUnread, I386HighResultNeedsAFullWriteOnEveryPath) {
   // Branch after a call. Both arms write EDX, but neither a DX write nor
   // a read of the high byte on the other arm proves the incoming word dead.
+  // Nor does a call of a function that takes an argument in EDX.
   LowFunc F;
   F.Entry = 0x1000;
   F.Blocks.resize(3);
@@ -79,19 +84,289 @@ TEST(CallRegisterUnread, I386HighResultNeedsAFullWriteOnEveryPath) {
     Arm.InstructionBoundaries = {
         {Copy.Addr, 2, 0, 1, InstructionMode::Default}};
   }
-  EXPECT_TRUE(i386UnreadHighResultSites(F).contains(F.Entry));
+  EXPECT_TRUE(unreadPairResultSites(Arch::X86, F).contains(F.Entry));
   auto &Last = F.Blocks.back().Ops.front();
   Last.Output.Size = 2;
-  EXPECT_TRUE(i386UnreadHighResultSites(F).empty());
+  EXPECT_TRUE(unreadPairResultSites(Arch::X86, F).empty());
   Last.Output.Size = 4;
   Last.Opcode = NdOp::INT_ZEXT;
   Last.Inputs[0] = NdVar::reg(x86reg::RDX + 1, 1);
-  EXPECT_TRUE(i386UnreadHighResultSites(F).empty());
+  EXPECT_TRUE(unreadPairResultSites(Arch::X86, F).empty());
   Last = Call;
   Last.Addr = F.Blocks.back().StartAddr;
   F.Blocks.back().InstructionBoundaries.front().Control =
       LowInstructionControl::Call;
-  EXPECT_TRUE(i386UnreadHighResultSites(F).empty());
+  EXPECT_TRUE(unreadPairResultSites(Arch::X86, F).contains(F.Entry));
+  EXPECT_TRUE(unreadPairResultSites(Arch::X86, F, [&](const LowOp &Op) {
+                return Op.Addr == Last.Addr;
+              }).empty());
+}
+
+/// Blocks 0, 1, … of one function, each instruction one operation of 4 bytes
+/// from 0x1000 on, except that an address check belongs to the load behind it.
+struct TestBlock {
+  std::vector<LowOp> Ops;
+  std::vector<int> Succs;
+};
+LowFunc functionOf(llvm::ArrayRef<TestBlock> Blocks) {
+  LowFunc F;
+  F.Entry = 0x1000;
+  va_t At = F.Entry;
+  for (const TestBlock &Given : Blocks) {
+    LowBlock &B = F.Blocks.emplace_back();
+    B.Id = F.Blocks.size() - 1;
+    B.StartAddr = At;
+    B.Succs = Given.Succs;
+    for (size_t I = 0; I < Given.Ops.size(); ++I) {
+      LowInstructionBoundary Boundary;
+      Boundary.Address = At;
+      Boundary.Size = 4;
+      Boundary.FirstOp = I;
+      Boundary.OpCount = 1;
+      if (Given.Ops[I].Opcode == NdOp::INTRINSIC) {
+        B.Ops.push_back(Given.Ops[I++]);
+        B.Ops.back().Addr = At;
+        ++Boundary.OpCount;
+      }
+      B.Ops.push_back(Given.Ops[I]);
+      B.Ops.back().Addr = At;
+      switch (Given.Ops[I].Opcode) {
+      case NdOp::CALL:
+      case NdOp::INDIR_CALL:
+        Boundary.Control = LowInstructionControl::Call;
+        break;
+      case NdOp::COND_BR:
+        Boundary.Control = LowInstructionControl::Branch;
+        Boundary.ControlFlags = LowInstructionControlFlag::Conditional;
+        break;
+      case NdOp::RETURN:
+        Boundary.Control = LowInstructionControl::Return;
+        break;
+      default:
+        break;
+      }
+      B.InstructionBoundaries.push_back(Boundary);
+      At += 4;
+    }
+  }
+  return F;
+}
+
+LowOp operation(NdOp Opcode, NdVar Output, llvm::ArrayRef<NdVar> Inputs) {
+  LowOp Op;
+  Op.Opcode = Opcode;
+  Op.Output = Output;
+  for (const NdVar &Input : Inputs)
+    Op.addInput(Input);
+  return Op;
+}
+LowOp callOf(NdVar Target) {
+  return operation(Target.isReg() ? NdOp::INDIR_CALL : NdOp::CALL, {}, Target);
+}
+
+/// A register that hands over neither arguments nor results.
+constexpr uint64_t OtherRegister = 0x80;
+/// The registers of a pair result, and what can happen to them.
+struct ResultPair {
+  const Arch A;
+  const NdVar Low = NdVar::reg(getTargetRegInfo(A).IntReturnReg, 4);
+  const NdVar High = NdVar::reg(getTargetRegInfo(A).IntReturnReg2, 4);
+  const NdVar Other = NdVar::reg(OtherRegister, 4);
+  const LowOp Call = callOf(NdVar::address(0x2000, 4));
+  const LowOp Test = operation(
+      NdOp::COND_BR, {}, {NdVar::address(0x1000, 4), NdVar::tmp(0x10000, 1)});
+  const LowOp Return = operation(NdOp::RETURN, {}, {});
+  const LowOp Join = operation(NdOp::INT_OR, Other, {Low, High});
+
+  static LowOp write(NdVar Register) {
+    return operation(NdOp::COPY, Register, NdVar::cst(5, 4));
+  }
+  LowOp read(NdVar Register) const {
+    return operation(NdOp::COPY, Other, Register);
+  }
+  static LowOp change(NdVar Register) {
+    return operation(NdOp::INT_ADD, Register, {Register, NdVar::cst(5, 4)});
+  }
+};
+/// The machines whose calls the proof covers. Only MIPS passes no argument in
+/// its result registers.
+constexpr Arch PairMachines[] = {Arch::ARM, Arch::X86, Arch::MIPS32EL,
+                                 Arch::PPC32, Arch::RISCV32};
+
+TEST(CallRegisterUnread, APairEndsWhereNothingCanTakeBothWords) {
+  // f(); Between; g(); return;
+  constexpr va_t First = 0x1000, Second = 0x1008;
+  for (const Arch A : PairMachines) {
+    SCOPED_TRACE(getArchName(A));
+    const ResultPair P{A};
+    for (const NdVar Target : {P.Call.Inputs[0], P.Other}) {
+      const auto ends = [&](LowOp Between, NdVar Next) {
+        const auto Sites = unreadPairResultSites(
+            A, functionOf(
+                   {{{callOf(Target), Between, callOf(Next), P.Return}, {}}}));
+        // The last result may be the function's own, but goes around no loop.
+        EXPECT_TRUE(Sites.count(Second));
+        return Sites.count(First) != 0;
+      };
+      // Nobody can tell a result handed on without a move from one that is
+      // dropped, so a further call takes none.
+      const NdVar Direct = P.Call.Inputs[0];
+      EXPECT_TRUE(ends(P.read(P.Other), Direct));
+      EXPECT_TRUE(ends(P.read(P.Low), Direct));
+      EXPECT_TRUE(ends(P.change(P.Low), Direct));
+      EXPECT_TRUE(ends(P.write(P.Low), Direct));
+      EXPECT_TRUE(ends(P.write(P.High), Direct));
+      // Both words are read, one of them for where to go on.
+      EXPECT_FALSE(ends(P.Join, Direct));
+      EXPECT_FALSE(ends(P.read(P.Low), P.High));
+
+      // The next call is known to take the high word.
+      const auto stays = [&](LowOp Between) {
+        return !unreadPairResultSites(
+                    A,
+                    functionOf(
+                        {{{callOf(Target), Between, P.Call, P.Return}, {}}}),
+                    [&](const LowOp &Op) { return Op.Addr == Second; })
+                    .count(First);
+      };
+      const bool Handed = A != Arch::MIPS32EL;
+      EXPECT_EQ(stays(P.read(P.Other)), Handed);
+      EXPECT_EQ(stays(P.read(P.Low)), Handed);
+      EXPECT_EQ(stays(P.change(P.Low)), Handed);
+      EXPECT_FALSE(stays(P.write(P.High)));
+      EXPECT_FALSE(stays(P.write(P.Low)));
+    }
+  }
+}
+
+TEST(CallRegisterUnread, ALoopCarriesAPairFromCallToCall) {
+  // do f(); while (z); return; where nothing moves what f leaves.
+  for (const Arch A : PairMachines) {
+    SCOPED_TRACE(getArchName(A));
+    const ResultPair P{A};
+    const LowFunc F =
+        functionOf({{{P.Call, P.Test}, {0, 1}}, {{P.Return}, {}}});
+    const auto takes = [&](std::optional<bool> High) {
+      return unreadPairResultSites(A, F, [&](const LowOp &) { return High; })
+          .empty();
+    };
+    // Where arguments go into the result registers, the next call may take
+    // both words and the return hand them on.
+    EXPECT_EQ(takes(std::nullopt), A != Arch::MIPS32EL);
+    EXPECT_EQ(takes(true), A != Arch::MIPS32EL);
+    EXPECT_FALSE(takes(false));
+  }
+}
+
+TEST(CallRegisterUnread, ADelaySlotIsRunOnBothWays) {
+  // f(); use the low word; bnez $s0, 1f; lw $v1, …; 1: use $v1; return;
+  // The operations of the slot stand in front of the branch, those of a
+  // likely one, which runs it only on the way there, behind the test.
+  constexpr va_t CallAt = 0x1000;
+  const ResultPair P{Arch::MIPS32EL};
+  const LowOp Slot = P.write(P.High);
+  const LowOp Skip =
+      operation(NdOp::COND_BR, {}, {NdVar::address(0x1010, 4), P.Other});
+  const LowOp Go = operation(NdOp::BRANCH, {}, NdVar::address(0x1010, 4));
+  const auto ends = [&](std::vector<LowOp> Branch, uint32_t FirstOfSlot) {
+    LowFunc F = functionOf({{{P.Call, P.read(P.Low), P.Test}, {1, 2}},
+                            {{P.read(P.High), P.Return}, {}},
+                            {{P.read(P.High), P.Return}, {}}});
+    LowBlock &Start = F.Blocks.front();
+    LowInstructionBoundary &Unit = Start.InstructionBoundaries.back();
+    Start.Ops.pop_back();
+    for (size_t I = 0; I < Branch.size(); ++I) {
+      Branch[I].Addr = Unit.Address + (I == FirstOfSlot ? 4 : 0);
+      Start.Ops.push_back(Branch[I]);
+    }
+    Unit.Size = 8;
+    Unit.OpCount = Branch.size();
+    Unit.DelaySlot = LowDelaySlot{4, 4, FirstOfSlot, 1};
+    return unreadPairResultSites(P.A, F).count(CallAt) != 0;
+  };
+  EXPECT_TRUE(ends({Slot, Skip}, 0));
+  EXPECT_FALSE(ends({Skip, Slot, Go}, 1));
+}
+
+TEST(CallRegisterUnread, AConditionalReturnShowsBothWays) {
+  // f(); poplt {pc}; the high word is overwritten, or read, further on.
+  constexpr va_t CallAt = 0x1000;
+  const ResultPair P{Arch::ARM};
+  const LowOp Skip =
+      operation(NdOp::COND_BR, {}, {NdVar::address(0x100C, 4), P.Other});
+  const auto ends = [&](LowOp Next) {
+    LowFunc F = functionOf({{{P.Call, P.read(P.Low), P.Return}, {1}},
+                            {{Next, P.read(P.High), P.Return}, {}}});
+    LowBlock &Start = F.Blocks.front();
+    LowInstructionBoundary &Leave = Start.InstructionBoundaries.back();
+    Leave.Control = LowInstructionControl::ConditionalReturn;
+    Leave.ControlFlags = LowInstructionControlFlag::Conditional;
+    Leave.OpCount = 2;
+    Start.Ops.insert(Start.Ops.end() - 1, Skip);
+    Start.Ops[Start.Ops.size() - 2].Addr = Leave.Address;
+    return unreadPairResultSites(P.A, F).count(CallAt) != 0;
+  };
+  EXPECT_TRUE(ends(P.write(P.High)));
+  EXPECT_FALSE(ends(P.write(P.Low)));
+}
+
+TEST(CallRegisterUnread, AnEndlessLoopReadsNothing) {
+  // f(); keep the low word; then a loop that touches neither register.
+  for (const Arch A : PairMachines) {
+    SCOPED_TRACE(getArchName(A));
+    const ResultPair P{A};
+    const std::vector<LowOp> Begin{P.Call, P.read(P.Low), P.write(P.Low)};
+    const auto ends = [&](std::vector<int> Succs, std::vector<LowOp> Loop) {
+      Loop.push_back(P.Test);
+      return !unreadPairResultSites(
+                  A, functionOf({{Begin, {1}},
+                                 {std::move(Loop), std::move(Succs)},
+                                 {{P.Return}, {}}}))
+                  .empty();
+    };
+    EXPECT_TRUE(ends({1, 2}, {}));
+    EXPECT_FALSE(ends({1, 2}, {P.read(P.High)}));
+    // Nobody knows what a block does that is not there.
+    EXPECT_FALSE(ends({1, 3}, {}));
+  }
+}
+
+TEST(CallRegisterUnread, TheHighWordGoesOnToTheFirstCallItReaches) {
+  // The caller's word reaches the first call, unless something overwrites it.
+  constexpr va_t First = 0x2000, Second = 0x3000;
+  const ResultPair P{Arch::ARM};
+  const auto handed = [&](NdVar Target, LowOp Ahead) {
+    return callsHandedHighWord(
+        P.A, functionOf({{{Ahead}, {1}},
+                         {{callOf(Target), callOf(NdVar::address(Second, 4)),
+                           P.Return},
+                          {}}}));
+  };
+  const NdVar Direct = NdVar::address(First, 4);
+  EXPECT_EQ(handed(Direct, P.read(P.Other)), std::set<va_t>{First});
+  EXPECT_EQ(handed(Direct, P.write(P.Low)), std::set<va_t>{First});
+  EXPECT_TRUE(handed(Direct, P.write(P.High)).empty());
+  EXPECT_TRUE(handed(P.Other, P.read(P.Low)).empty());
+}
+
+TEST(CallRegisterUnread, AnAlignmentCheckReadsOnlyItsAddress) {
+  // `lw $v1, 0($s0)` after a call: the lift checks the address first.
+  const ResultPair P{Arch::MIPS32EL};
+  const auto ends = [&](Intrinsic Check, NdVar Address) {
+    const LowOp Guard = operation(NdOp::INTRINSIC, {},
+                                  {NdVar::cst(static_cast<uint64_t>(Check), 2),
+                                   Address, NdVar::cst(4, 8)});
+    const LowOp Load = operation(NdOp::LOAD, P.High, P.Other);
+    return !unreadPairResultSites(
+                P.A,
+                functionOf(
+                    {{{P.Call, P.read(P.Low), Guard, Load, P.Return}, {}}}))
+                .empty();
+  };
+  EXPECT_TRUE(ends(Intrinsic::RequireAligned, NdVar::reg(OtherRegister, 8)));
+  // The high word is the address, or something unknown looks at the registers.
+  EXPECT_FALSE(ends(Intrinsic::RequireAligned, NdVar::reg(mipsreg::V1, 8)));
+  EXPECT_FALSE(ends(Intrinsic::Cpuid, NdVar::reg(OtherRegister, 8)));
 }
 
 TEST(CallRegisterUnread, ArmTailsRequireCompleteUnconditionalOverwrites) {
@@ -225,8 +500,8 @@ TEST(CallRegisterUnread, ARMHighWordMustDieOnEveryContinuation) {
       return Op;
     };
 
-    // Both continuations of the first call must
-    // overwrite R1. One reaches another call through a branch.
+    // Both continuations of the first call must overwrite R1. One reads it
+    // then, the other reaches another call through a branch.
     Caller.Blocks.resize(4);
     for (int I = 0; I < 4; ++I) {
       Caller.Blocks[I].Id = I;
@@ -247,9 +522,15 @@ TEST(CallRegisterUnread, ARMHighWordMustDieOnEveryContinuation) {
     if (V == MissingEdge)
       Start.Succs.pop_back();
     LowBlock &Left = Caller.Blocks[1];
-    Left.Ops = {Write(0x1010), Return(0x1012)};
+    LowOp Read;
+    Read.Addr = 0x1012;
+    Read.Opcode = NdOp::COPY;
+    Read.Output = NdVar::reg(armreg::R2, 4);
+    Read.addInput(NdVar::reg(armreg::R1, 4));
+    Left.Ops = {Write(0x1010), Read, Return(0x1014)};
     Left.InstructionBoundaries = {{0x1010, 2, 0, 1, InstructionMode::Thumb},
-                                  {0x1012, 2, 1, 1, InstructionMode::Thumb,
+                                  {0x1012, 2, 1, 1, InstructionMode::Thumb},
+                                  {0x1014, 2, 2, 1, InstructionMode::Thumb,
                                    LowInstructionControl::Return}};
     if (V == PartialWrite)
       Left.Ops[0].Output.Size = 2;
@@ -295,12 +576,14 @@ TEST(CallRegisterUnread, ARMHighWordMustDieOnEveryContinuation) {
 
     std::map<va_t, GPRFamilyMask> Unread;
     addARMHighWordOverwrites(Callee, Unread);
-    const auto Sites = armUnreadHighResultSites(Caller, [&](const LowOp &Op) {
-      const auto It = Unread.find(Op.Inputs[0].Offset);
-      return It != Unread.end() && (It->second & kARMHighWordArgument);
-    });
-    EXPECT_EQ(Sites.count(0x1000), V == BothOverwrite);
-    EXPECT_FALSE(Sites.count(0x1030));
+    const auto Sites =
+        unreadPairResultSites(Arch::ARM, Caller, [&](const LowOp &Op) {
+          const auto It = Unread.find(Op.Inputs[0].Offset);
+          return It == Unread.end() || !(It->second & kARMHighWordArgument);
+        });
+    // A function that only calls itself reads nothing.
+    EXPECT_EQ(Sites.count(0x1000), V == BothOverwrite || V == Recursive);
+    EXPECT_TRUE(Sites.count(0x1030));
 
     // A restricted run must find the same first write through a direct
     // target. A body returned for a different entry is not its proof.
@@ -310,7 +593,7 @@ TEST(CallRegisterUnread, ARMHighWordMustDieOnEveryContinuation) {
     EXPECT_FALSE(Restricted.count(0x4000));
     EXPECT_EQ(Restricted.count(Callee.Entry),
               V != MissingTarget && V != EarlyRead && V != GuardedCall &&
-                  V != Recursive && V != Forwarded && V != Exceptional);
+                  V != Forwarded && V != Exceptional);
   }
 }
 

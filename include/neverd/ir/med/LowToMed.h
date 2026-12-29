@@ -742,16 +742,22 @@ private:
 /// when the local straight-line/loop-carried heuristic cannot observe the high
 /// half because it is consumed as the next call's argument (recovered only
 /// later in the ABI pass).  Pass nullptr for the heuristic-only run during
-/// low->med conversion.
+/// low->med conversion.  \p RegisterArguments tells that i386 functions take
+/// arguments in EAX, EDX and ECX, as those of a kernel do.
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees = nullptr);
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees,
-                            const LowFunc *SourceLow);
+                            const LowFunc *SourceLow,
+                            bool RegisterArguments = false);
 
-/// ARM direct calls whose continuation overwrites R1 before any observed or
-/// implicit use. A loop merge alone cannot prove a pair at these sites.
-std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func);
+/// Calls of \p Func, lifted as \p Low, that hand back no register pair that
+/// anything takes. A loop merges whatever is left in both registers at its
+/// head, so that merge alone cannot prove a pair at these sites. \p TakesHigh
+/// tells whether a call takes the high word as an argument, if that is known.
+std::set<va_t> callsWithoutPairResult(
+    Arch TheArch, const LowFunc &Low, const MedFunc &Func,
+    llvm::function_ref<std::optional<bool>(const LowOp &)> TakesHigh = nullptr);
 
 /// Take each bit of a status image (an x86 PUSHF, an ARM MRS of APSR) whose
 /// modelled flag no instruction defined since its root was entered, or since

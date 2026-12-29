@@ -554,9 +554,23 @@ StackWordMask
 unreadStackWords(const LocalRegisterEffectRefs &Funcs, va_t Entry,
                  llvm::function_ref<StackWordMask(va_t)> HandlerReads);
 
-/// Direct calls whose i386 high result in EDX is completely overwritten
-/// on every path before a read, return or further call.
-std::set<va_t> i386UnreadHighResultSites(const LowFunc &F);
+/// Calls of \p F that hand back no pair a loop could carry in the two result
+/// registers of \p A. A carried pair goes on to a further call and is used in
+/// the end. Results nobody reads are common, and one that is handed on or
+/// returned without a move is not to be told from them by itself. So it is no
+/// pair where every path completely overwrites the low word before any read;
+/// where every path overwrites one of the two before a return can hand both
+/// on; or where every path does so before a further call can take both. Any
+/// read of the high word speaks against the last two. \p TakesHigh tells
+/// whether a call takes the high word as an argument, if that is known.
+std::set<va_t> unreadPairResultSites(
+    Arch A, const LowFunc &F,
+    llvm::function_ref<std::optional<bool>(const LowOp &)> TakesHigh = nullptr);
+
+/// The functions that \p F calls directly with the high word of a pair result
+/// as its own caller left it: some path from the entry reaches the call without
+/// a write of that register or another call.
+std::set<va_t> callsHandedHighWord(Arch A, const LowFunc &F);
 
 /// Incoming x0-x7 never observed by a complete AAPCS64 void function.
 /// The caller must establish the void result independently of this proof.

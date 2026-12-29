@@ -125,16 +125,36 @@ TEST_F(RegisterPairCall, ARMLoopMergeOfAnUnreadHighWordDoesNotProveAPair) {
   }
 }
 
+TEST_F(RegisterPairCall, ALoopThatDropsTheResultsOfAStepProvesNoPair) {
+  // Whatever a call leaves behind comes around a loop. The step writes the
+  // high register before it returns, but no one takes the low one.
+  for (const char *Fixture : {"test_register_pair_returns_arm.o",
+                              "test_register_pair_returns_i386.o"})
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(std::string(Fixture) + (LLVM ? " LLVM C" : " HighC"));
+      const auto C = source(fs::path(TEST_OBJ_DIR) / Fixture, LLVM);
+      const auto Step = definition(C, "effect_step");
+      ASSERT_FALSE(Step.empty()) << C;
+      EXPECT_FALSE(returnsPair(Step)) << Step;
+      EXPECT_NE(definition(C, "effect_loop").find("effect_step("),
+                std::string::npos)
+          << C;
+    }
+}
+
 TEST_F(RegisterPairCall, ARMIndirectLoopKeepsTheHighWordForTheNextCall) {
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
     const auto C = source(
         fs::path(TEST_OBJ_DIR) / "test_register_pair_callback_arm.o", LLVM);
-    const auto Loop = definition(C, "pair_callback_loop");
-    ASSERT_FALSE(Loop.empty()) << C;
     EXPECT_TRUE(returnsPair(definition(C, "pair_callback_step"))) << C;
-    EXPECT_NE(Loop.find(">> "), std::string::npos) << Loop;
-    EXPECT_EQ(Loop.find("__builtin_trap"), std::string::npos) << Loop;
+    // In the result registers themselves, or in others that a call keeps.
+    for (const char *Name : {"pair_callback_loop", "kept_pair_loop"}) {
+      const auto Loop = definition(C, Name);
+      ASSERT_FALSE(Loop.empty()) << Name << "\n" << C;
+      EXPECT_NE(Loop.find(">> "), std::string::npos) << Loop;
+      EXPECT_EQ(Loop.find("__builtin_trap"), std::string::npos) << Loop;
+    }
   }
 }
 
