@@ -35,6 +35,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/RegistrationDisplay.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/libc/LibCNames.h"
@@ -2010,8 +2011,12 @@ private:
   }
 
   /// \returns whether it added a reload, and whether each register a body
-  /// changes that is read past a call of the body has one.
+  /// changes that is read past a call of the body has a reload or an
+  /// explicit clobber bound to the normal return of that call.
   std::pair<bool, bool> reloadFinallyRegistersOnce(bool FirstPass) {
+    // An inner body's new reload can resolve an outer return on the next
+    // pass. Only publish the clobbers that remain after propagation.
+    Facts.FinallyClobbers.clear();
     bool Changed = false;
     bool Complete = true;
     const std::array<uint64_t, 6> Registers = {x86reg::RAX, x86reg::RCX,
@@ -2079,8 +2084,22 @@ private:
               valuesLeftBy(Call, Body, Reg, heldValues(*Site, Index, Reg));
           if (After && !After->empty())
             SetTo(Reloads, Reg, *After->begin());
-          else if (After && !isScratch(Reg))
-            Complete = false;
+          else if (After && !isScratch(Reg)) {
+            // Keeping the normal i386 convention here would present the
+            // caller's stale value as the result of the finally.
+            const auto Family = gprFamilyOf(Arch::X86, Offset);
+            if (!Family || !Facts.NoValueCalls.count(Call.Addr)) {
+              Complete = false;
+              continue;
+            }
+            auto [It, Inserted] = Facts.FinallyClobbers.try_emplace(
+                std::pair{Call.Addr, Call.Seq},
+                RegistrationDisplayFacts::FinallyClobber{Call.Inputs[0].Offset,
+                                                         0});
+            if (!Inserted && It->second.Target != Call.Inputs[0].Offset)
+              Complete = false;
+            It->second.Families |= uint8_t(1U << *Family);
+          }
         }
         if (Capture) {
           const auto &[Reg, Word] = *Capture;

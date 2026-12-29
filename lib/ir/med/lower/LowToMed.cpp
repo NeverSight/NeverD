@@ -3485,6 +3485,20 @@ MedFunc LowToMedConverter::convertFunction(
       }
       if (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) {
         MOp.CallSiteId = NextCallSiteId++;
+        if (TheArch == Arch::X86 && Low.AnalysisOnly &&
+            Low.RegistrationStates && Low.RegistrationStates->Display) {
+          const auto &Display = *Low.RegistrationStates->Display;
+          if (const auto It = Display.FinallyClobbers.find({LOp.Addr, LOp.Seq});
+              It != Display.FinallyClobbers.end()) {
+            if (LOp.Opcode != NdOp::CALL || LOp.NumInputs != 1 ||
+                !LOp.Inputs[0].isConst() ||
+                LOp.Inputs[0].Offset != It->second.Target ||
+                !Display.NoValueCalls.count(LOp.Addr))
+              throw LowToMedConversionError(
+                  "mismatched i386 finally call register effects");
+            MOp.FinallyClobberedGPRs = It->second.Families;
+          }
+        }
         if (Image)
           MOp.RegisterContract = callRegisterContractOf(
               *Image, Low.Entry,

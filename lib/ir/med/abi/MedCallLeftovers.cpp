@@ -73,6 +73,12 @@ bool callClobbersRegister(const MedOp &Call, uint64_t RegOff, uint16_t Size,
   if ((Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL) ||
       Call.PreservesCallerSaved)
     return false;
+  if (Call.FinallyClobberedGPRs && TRI.TheArch == Arch::X86 && Size &&
+      Call.Opcode == NdOp::CALL) {
+    if (const auto Family = gprFamilyOf(Arch::X86, RegOff);
+        Family && ((Call.FinallyClobberedGPRs >> *Family) & 1))
+      return true;
+  }
   // The ordinary x86 ABI keeps DF clear. Arithmetic flags have no such
   // promise and participate in the same SSA clobbers as volatile registers.
   if (TRI.FlagDF && RegOff == TRI.FlagDF && TRI.isFlag(RegOff, Size))

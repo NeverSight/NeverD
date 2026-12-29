@@ -295,6 +295,9 @@ struct MedOp {
   /// Which registers this call keeps where that is not the platform
   /// convention's (CallRegisterContract, decided by callRegisterContractOf).
   CallRegisterContract RegisterContract = CallRegisterContract::Platform;
+  /// Register families changed by a direct call to an i386 finally body
+  /// with no proved value on normal return. Source projection only.
+  uint8_t FinallyClobberedGPRs = 0;
   /// GPR families (see CallRegisterEffects.h) the direct callee provably
   /// never writes, so SSA keeps their pre-call values across this call.
   uint32_t CallPreservedGPRs = 0;

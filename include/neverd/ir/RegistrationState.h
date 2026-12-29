@@ -491,6 +491,16 @@ struct RegistrationDisplayFacts {
     bool operator==(const BoundInteriorCall &) const = default;
   };
   std::map<va_t, BoundInteriorCall> BoundInteriorCalls;
+  /// A local finally can change a register that an ordinary i386 callee
+  /// would preserve. When there is no single value to reload at the normal
+  /// return, invalidate its whole register family at this call occurrence.
+  struct FinallyClobber {
+    va_t Target;
+    uint8_t Families;
+
+    bool operator==(const FinallyClobber &) const = default;
+  };
+  std::map<std::pair<va_t, int>, FinallyClobber> FinallyClobbers;
   /// Where the code reads and writes each word of the frame, by its distance
   /// from the frame pointer, and the words whose address it takes.
   std::map<int32_t, std::vector<va_t>> FrameReads;

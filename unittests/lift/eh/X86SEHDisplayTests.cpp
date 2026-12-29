@@ -20,6 +20,11 @@
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -477,6 +482,92 @@ TEST(X86SEHDisplay, SingleBlockFinallyKeepsHalfOpenMembership) {
     x86_registration::prepareRegistrationDisplayFrame(Func, nullptr);
     ASSERT_TRUE(Func.RegistrationStates->Display);
     EXPECT_EQ(Func.RegistrationStates->Display->NoValueCalls, ExpectedCalls);
+  }
+}
+
+TEST(X86SEHDisplay, AFinallyInvalidatesOnlyItsUnprovedReturnRegisters) {
+  constexpr va_t Root = kText + 0x100;
+  constexpr va_t CallVA = kText + 0x200;
+  const auto Family = gprFamilyOf(Arch::X86, x86reg::RSI);
+  ASSERT_TRUE(Family);
+  for (unsigned Width : {1, 2, 4}) {
+    for (bool Known : {false, true}) {
+      SCOPED_TRACE(Width);
+      SCOPED_TRACE(Known);
+      LowFunc F = displayFrameForRanges();
+      F.AnalysisOnly = true;
+      F.ExceptionMetadata->Registration->Scopes.push_back({-1, 0, Root, true});
+      auto &Handler = F.Blocks.emplace_back();
+      Handler.Id = 1;
+      Handler.StartAddr = Root;
+      Handler.EndAddr = Root + 8;
+      auto &Change = Handler.Ops.emplace_back();
+      Change.Opcode = Known ? NdOp::COPY : NdOp::INT_ADD;
+      Change.Addr = Root;
+      Change.Output = NdVar::reg(x86reg::RSI, 4);
+      if (!Known)
+        Change.addInput(Change.Output);
+      Change.addInput(NdVar::scalar(7, 4));
+      auto &Back = Handler.Ops.emplace_back();
+      Back.Opcode = NdOp::RETURN;
+      Back.Addr = Root + 4;
+      auto &Site = F.Blocks.emplace_back();
+      Site.Id = 2;
+      Site.StartAddr = CallVA;
+      Site.EndAddr = CallVA + 12;
+      Site.Preds = {0};
+      F.Blocks[0].Succs = {Site.Id};
+      auto &Call = Site.Ops.emplace_back();
+      Call.Opcode = NdOp::CALL;
+      Call.Addr = CallVA;
+      Call.addInput(NdVar::scalar(Root, 4));
+      auto &Read = Site.Ops.emplace_back();
+      Read.Opcode = NdOp::STORE;
+      Read.Addr = CallVA + 5;
+      Read.addInput(NdVar::dataAddress(kText + 0x1000, 4));
+      Read.addInput(NdVar::reg(x86reg::RSI, Width));
+      auto &Return = Site.Ops.emplace_back();
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = CallVA + 11;
+      x86_registration::prepareRegistrationDisplayFrame(F, nullptr);
+      ASSERT_TRUE(F.RegistrationStates->Display);
+      auto &Facts = *F.RegistrationStates->Display;
+      ASSERT_TRUE(Facts.NoValueCalls.count(CallVA));
+      if (Known) {
+        EXPECT_TRUE(Facts.FinallyClobbers.empty());
+        EXPECT_TRUE(llvm::any_of(Site.Ops, [](const LowOp &Op) {
+          return Op.Addr == CallVA && Op.Opcode == NdOp::COPY &&
+                 Op.Output == NdVar::reg(x86reg::RSI, 4) &&
+                 Op.Inputs[0] == NdVar::scalar(7, 4);
+        }));
+        continue;
+      }
+      ASSERT_EQ(Facts.FinallyClobbers.size(), 1U);
+      auto &Changed = Facts.FinallyClobbers.at({CallVA, 0});
+      EXPECT_EQ(Changed.Target, Root);
+      EXPECT_EQ(Changed.Families, 1U << *Family);
+      LowToMedConverter Convert;
+      Convert.setSEHSourceProjectionEnabled(true);
+      auto Med = Convert.convert(F, Arch::X86, BinaryFormat::COFF);
+      const auto &TRI = getTargetRegInfo(Arch::X86);
+      const MedOp *Found = nullptr;
+      for (const auto &Block : Med.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.Addr == CallVA)
+            Found = &Op;
+      ASSERT_NE(Found, nullptr);
+      EXPECT_TRUE(callClobbersRegister(*Found, x86reg::RSI, Width, TRI,
+                                       BinaryFormat::COFF));
+      EXPECT_FALSE(callClobbersRegister(*Found, x86reg::RDI, Width, TRI,
+                                        BinaryFormat::COFF));
+      EXPECT_TRUE(llvm::any_of(Med.CallClobbers, [&](const auto &C) {
+        return C.CallSiteId == Found->CallSiteId &&
+               C.Value.RegOff == x86reg::RSI && !C.PreservedPrefixSize;
+      }));
+      Changed.Target += 4;
+      EXPECT_THROW((void)Convert.convert(F, Arch::X86, BinaryFormat::COFF),
+                   LowToMedConversionError);
+    }
   }
 }
 
