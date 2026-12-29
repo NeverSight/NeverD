@@ -369,6 +369,19 @@ IntrinsicMeaning readConditionCodes(ValueGraph &Values,
 
 IntrinsicMeaning readIntrinsic(ValueGraph &Values, const IntrinsicUse &Use,
                                bool Saturates) {
+  // After MTHI or MTLO the next half-write has no unread product to
+  // invalidate. Its companion is exactly the register just written.
+  if (Use.Which == uint64_t(Intrinsic::MIPSAccumulatorAfterWrite) &&
+      Use.Operands.size() == 2 &&
+      (Use.OutputBytes == 4 || Use.OutputBytes == 8) &&
+      Values.node(Use.Operands[0]).Size == 1 &&
+      Values.node(Use.Operands[1]).Size == Use.OutputBytes &&
+      Values.asConstant(Use.Operands[0]) == 0) {
+    IntrinsicMeaning Meaning;
+    Meaning.Kind = IntrinsicMeaning::IsValue;
+    Meaning.V = Use.Operands[1];
+    return Meaning;
+  }
   if (mips::isWordDivision(static_cast<Intrinsic>(Use.Which)))
     return readWordDivision(Values, Use);
   if (const IntrinsicMeaning Codes = readConditionCodes(Values, Use);

@@ -634,6 +634,33 @@ TEST(FastMIPS, KeepsANonReturningImportAcrossADisjointDelayStore) {
   }
 }
 
+TEST(FastMIPS, PairedMultiplyRegisterWritesReplaceAllIncomingBits) {
+  for (Arch A : ClassicProfiles) {
+    SCOPED_TRACE(getArchName(A));
+    // MTHI a2 and MTLO a3 supply the entire accumulator. Neither its old
+    // contents nor the history of its last producer can reach this MSUB.
+    for (uint32_t Read : {0x00001010, 0x00001012}) {
+      const auto Text = classicBody(
+          A, {0x00c00011, 0x00e00013, 0x70850004, Read, 0x03e00008, 0});
+      ASSERT_NE(Text.find("return "), std::string::npos) << Text;
+      EXPECT_NE(Text.find("a3"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("unknown_mips_register"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("accumulator_after_write"), std::string::npos)
+          << Text;
+    }
+    // MTHI alone cannot establish whether the old LO is usable.
+    const auto Partial =
+        classicBody(A, {0x00c00011, 0x00001012, 0x03e00008, 0});
+    EXPECT_NE(Partial.find("accumulator_after_write"), std::string::npos)
+        << Partial;
+    // An unread MULT product makes the companion unpredictable.
+    const auto Pending =
+        classicBody(A, {0x00850018, 0x00c00011, 0x00001012, 0x03e00008, 0});
+    EXPECT_NE(Pending.find("accumulator_after_write"), std::string::npos)
+        << Pending;
+  }
+}
+
 TEST(FastMIPS, ShowsTheTrapBeforeTheEffectOnTheContinuingPath) {
   for (Arch A : ClassicProfiles) {
     SCOPED_TRACE(getArchName(A));
