@@ -7885,6 +7885,10 @@ until the held response arrives. In the standalone window,
 In both UI tests check the cursor and selection on rejection. Replay a
 chat starting with the same question in the plugin, and switch chats
 before the receipt in the standalone window.
+`NeverDHarness.ScaledSteering` runs `queueFromBothComposers` followed by
+`steerFromBothComposers` at 2× with software rendering. Once the CLI
+unlocks the composer and the queue has rendered, typing a new draft must
+keep the same Steer button. Clicking it must preserve the draft.
 Run `steerUsesTheSameTurn` for ordered, nonblocking input and
 `stopWinsOverSteering` for direct cancellation. In
 `pendingPlanPreventsEarlyCompletion`, check the model can cancel after a
@@ -16531,8 +16535,14 @@ enclosing loop, including a first trip that skips part of the body.
 Check that a retry can use a value that does not exist on that first
 trip and that initialization stays outside the rotated loop.
 In `ItaniumHandlerBodies`, check both source spans when adjacent pads
-share a jump and keep separate jumps for different destinations. A
+share a jump, with and without a no-op at each entry. Keep both jumps
+for different destinations and for cleanup work on just one path. A
 missing argument should identify the call rather than the outer test.
+
+In `HighControlFlowSemantics`, jump over a return to the original test
+of a nested loop. Drop the intervening store but keep the branch that
+contains the test. Check the same entry after an unconditional jump and
+remove the branch only when the jump bypasses it.
 
 Check both directions of a loop branch
 whose bypass copies coalesce, and keep a real observer on the other path.
@@ -16549,6 +16559,9 @@ body. Count saved decisions across adjacent choices, check the depth of
 a retry after a known exit and keep a final post-test in the ladder.
 When one successor has already been printed, check both paths through
 the last choice, including each arm's PHI inputs and the fallthrough.
+Repeat with a call on one edge, both before a local return and before
+an already placed join. Keep that call on its edge and check the same
+two failing reads and the traces of every ordinary path.
 
 `LLVMCImageRegions` runs shared-PHI control traces with a name
 alone and with a matching integer signature in the debug data. Check
@@ -16565,6 +16578,12 @@ then compares LLVM and C against independent result and call-order oracles
 at O0 and O2. Check both sides of the sign boundary and the maximum selector
 when folding return trees; a side effect or differing range defaults must
 prevent the value-only fold.
+In both writers, compare the second guard against a literal and against
+a parameter. Check that a false first guard skips the second test and
+its work. Keep both addresses on a shared line. An intervening call or
+an entry at the second test must prevent the join. In HighC check both
+orders of a short exit, the location of the following test, a store
+before a jump and a nested `else if` that must keep its continuation.
 `CSourcePresentation.AtomicRetryTestsOnlyTheOriginalExpectedWord` runs both
 outcomes of a strong exchange, distinguishes a test of the original expected
 word from a comparison with another value and checks the resulting memory.
@@ -25899,7 +25918,9 @@ block jumped to from outside its scope, from a block printed after it or from
 its own `__except` clause opens a try of its own, that a split leaves no other
 jump inside a try it is not in, and that the normal-exit flag is set only by
 the jumps and the return that leave a `__finally` try and cleared only where a
-block can be reached with it set. With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
+block can be reached with it set. Consecutive calls in the same nested
+tries need no intervening jump or private label. On retry, check that
+the back edge still sets the flag and the entry still clears it. With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside
 `fixtures/seh_layout_runtime.c`, which raises from every subset of the calls
@@ -30023,6 +30044,10 @@ Retained frame joins exercise unknown resets in straight-line code, branches
 and labelled statements, with path proofs enabled and disabled. Native checks
 require the unknown observations to trap, keep valid sibling paths working,
 and verify that a label does not omit a known join assignment.
+Compile a read after a cleared flag with uninitialized reads treated as
+errors, including when the only definition returns on another path.
+Also jump into an arm past the prefix assignment. Check a valid return
+and a trap in both orders of the two assignments at -O0 and -O2.
 Run this target with `NeverDHighControlFlowTests`, `NeverDSourceEntryBindingTests`
 and `NeverDSourceAnchorTests` after changing HighC's projection or path adapter.
 

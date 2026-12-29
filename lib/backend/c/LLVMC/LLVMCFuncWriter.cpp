@@ -13770,6 +13770,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       size_t FlagLength = 0;
       /// Where the line of the jump begins.
       size_t LineAt = 0;
+
+      /// A jump in a branch arm or switch still has a closing brace.
+      bool endsBody(llvm::StringRef Body) const {
+        return Body.substr(At + Length) == ";\n";
+      }
     };
     struct PrintedBlock {
       const llvm::BasicBlock *BB = nullptr;
@@ -14348,7 +14353,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         if (Block.OnlyJump || Block.BodyJumps.empty())
           continue;
         const JumpSite &Last = Block.BodyJumps.back();
-        if (llvm::StringRef(Block.Body).substr(Last.At + Last.Length) != ";\n")
+        if (!Last.endsBody(Block.Body))
           continue;
         const size_t Closes =
             Place + 1 < Layout.size() ? Shared[Place] : size_t(0);
@@ -14435,19 +14440,28 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                                    Exits, Depth);
         writeSEHTryOpen(Clause.Dispatch ? Chain[Level] : nullptr, Depth);
       }
+      const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
       std::string Text = Block.Body;
       // From the last jump back, so that the places before it still hold.
       for (const JumpSite &Site : llvm::reverse(Block.BodyJumps)) {
         const llvm::BasicBlock *To = LandsAt(Site.To);
-        if (To != Site.To)
-          Text.replace(Site.At, Site.Length, blockLabel(To));
-        if (&Site == &Block.BodyJumps.back() && BehindTry[Place] != InBody)
+        // After layout, the normal edge may lead straight to the next
+        // label without leaving any try. Keep its PHI copies and the
+        // state analysis above. Only the transfer itself is redundant.
+        if (EveryJumpLands && Stay == Chain.size() &&
+            Place + 1 < Layout.size() && Layout[Place + 1]->BB == To &&
+            Site.endsBody(Block.Body)) {
           Text.resize(Site.LineAt);
+          EHFallthroughLabelCandidates.insert(To);
+        } else if (&Site == &Block.BodyJumps.back() &&
+                   BehindTry[Place] != InBody)
+          Text.resize(Site.LineAt);
+        else if (To != Site.To)
+          Text.replace(Site.At, Site.Length, blockLabel(To));
         if (Site.FlagLength && !LeavesFinally(Place, Chain.size(), To))
           Text.erase(Site.FlagAt, Site.FlagLength);
       }
       OS << Text;
-      const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
       for (size_t Level = Chain.size(); Level > Stay; --Level) {
         const llvm::BasicBlock *Entry = Chain[Level - 1];
         const auto &Clause = BlockScopes->Clauses.at(Entry);

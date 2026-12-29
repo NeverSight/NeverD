@@ -9212,9 +9212,13 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
   if (!ReadingDeferredPayload)
     if (auto Flag = DeferredUnknownFlags.find(Name);
         Flag != DeferredUnknownFlags.end()) {
-      // The flag is 1 on every path that reaches this observation.
-      if (DeferredFlagsProvedOne.count(Flag->second) ||
-          deferredValueAvailable(Name))
+      // A cleared flag makes this observation a trap. Even mentioning
+      // the uninitialized payload in an untaken arm can mislead a C
+      // reader when the only assignment was on a terminating path.
+      if (const auto It = DeferredFlagConstants.find(Flag->second);
+          It != DeferredFlagConstants.end())
+        return It->second ? Name : unknownValueText(E, "value");
+      if (deferredValueAvailable(Name))
         return Name;
       return "(" + deferredReadTest(Name, Bytes) + " ? " + Name + " : " +
              unknownValueText(E, "value") + ")";

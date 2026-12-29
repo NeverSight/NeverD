@@ -2737,15 +2737,19 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // Structure the remaining explicit edges only after copy coalescing and
   // naming. The final flow oracle must see precisely the new control scopes.
   if (!Startup.Exit && Dispatchers.empty()) {
-    // Late loop recovery can turn the last falling path into a retry.
+    // A late return or endless retry can cut the last falling edge.
     // Reuse the entry-aware cleanup: a jump into the following statements
     // still keeps its destination, including nested labels.
+    auto CutsFallthrough = [&](const HighStmt &S) {
+      return isEndlessLoop(S) ||
+             (S.Kind == StmtKind::Return && &S != &Func.Body.back());
+    };
     if (!Func.StructuredExceptionRegions &&
         !Func.UnstructuredExceptionRegions && !Func.HasUnresolvedSEHFrame &&
         Func.CxxContinuationTargets.empty() &&
         (!Func.ExceptionMetadata ||
          isPlainSourceUnwind(*Func.ExceptionMetadata)) &&
-        llvm::any_of(Func.Body, isEndlessLoop) &&
+        llvm::any_of(Func.Body, CutsFallthrough) &&
         !gotoTargets(Func.Body).empty())
       removeUnreachableCode(Func.Body);
     recoverHighSourceRegions(Func, MovingBranchObserver);

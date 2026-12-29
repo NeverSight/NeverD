@@ -1084,6 +1084,97 @@ TEST(CSourcePresentation, AHiddenChoiceStillSuppliesItsFrameAddress) {
   EXPECT_NE(Different.find("t12 ="), std::string::npos) << Different;
 }
 
+TEST(CSourcePresentation, AShortExitGuardsTheNestedWorkButNotAnElseIf) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Name = "guard";
+  F.Entry = 0x1000;
+  F.ReturnType = Word;
+  F.Params = {{"failed", Word}, {"ready", Word}, {"skip", Word}};
+  HighStmt Choose, Next, Work, Stop, Done;
+  Choose.Kind = StmtKind::IfElse;
+  Choose.Cond = flowWord(0, 8, true);
+  Next.Kind = StmtKind::If;
+  Next.Cond = flowWord(1, 8, true);
+  Next.Addr = 0x1020;
+  Work.Kind = StmtKind::Call;
+  Work.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Next.Body = {Work};
+  Stop.Kind = Done.Kind = StmtKind::Return;
+  Stop.RetVal = HighExpr::makeConst(3, 8);
+  Done.RetVal = HighExpr::makeConst(8, 8);
+  Choose.Body = {Stop};
+  Choose.ElseBody = {Work, Next};
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {Next.Addr, 0}, Next)};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    F.Body = {Choose, Done};
+    if (Reverse) {
+      F.Body.front().Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Choose.Cond);
+      F.Body.front().Body.swap(F.Body.front().ElseBody);
+    }
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    const auto Text = Emit(&Map);
+    EXPECT_EQ(Text, Emit());
+    EXPECT_EQ(Text.find("else"), std::string::npos) << Text;
+    const auto Guard = Text.find("if (failed)");
+    const auto Nested = Text.find("if (ready)");
+    ASSERT_NE(Guard, std::string::npos) << Text;
+    ASSERT_NE(Nested, std::string::npos) << Text;
+    const auto Exit = Text.find("return 3", Guard);
+    const auto Call = Text.find("observe(", Guard);
+    EXPECT_LT(Exit, Call);
+    EXPECT_LT(Call, Nested);
+    EXPECT_EQ(Guard - Text.rfind('\n', Guard),
+              Nested - Text.rfind('\n', Nested));
+    ASSERT_EQ(Map.Anchors.size(), 1u);
+    const auto &Span = Map.Anchors.front().Span;
+    EXPECT_EQ(Text.find_first_not_of(" \t", Span.Begin), Nested);
+    EXPECT_GT(Span.End, Nested);
+  }
+
+  // Keep the write and the jump on the failure edge. The common return
+  // still has a label, and the nested test is not part of that edge.
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = Done.Addr = 0x1040;
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr = flowWord(2, 8, true);
+  Store.StoreVal = HighExpr::makeConst(5, 8);
+  F.Body = {Choose, Done};
+  F.Body.front().Body = {Store, Jump};
+  const auto Joined = Emit();
+  const auto Go = Joined.find("goto L_1040;");
+  ASSERT_NE(Go, std::string::npos) << Joined;
+  EXPECT_LT(Joined.find(" = 5;"), Go) << Joined;
+  EXPECT_LT(Go, Joined.find("if (ready)")) << Joined;
+  EXPECT_LT(Joined.find("if (ready)"), Joined.find("L_1040:")) << Joined;
+  EXPECT_EQ(Joined.find("else"), std::string::npos) << Joined;
+
+  // An unbraced else-if cannot release its continuation into the parent.
+  HighStmt Outer;
+  Outer.Kind = StmtKind::IfElse;
+  Outer.Cond = flowWord(2, 8, true);
+  Outer.Body = {Work};
+  Outer.ElseBody = {Choose};
+  F.Body = {Outer, Done};
+  const auto Text = Emit();
+  const auto Inner = Text.find("} else if (failed)");
+  ASSERT_NE(Inner, std::string::npos) << Text;
+  EXPECT_LT(Text.find("} else {", Inner), Text.find("if (ready)", Inner))
+      << Text;
+}
+
 TEST(CSourcePresentation, PairedGuardsKeepBothTestsOnTheHeader) {
   HighFunc F;
   F.Name = "paired";
@@ -1124,6 +1215,22 @@ TEST(CSourcePresentation, PairedGuardsKeepBothTestsOnTheHeader) {
   EXPECT_EQ(Map.Anchors.front().Span.Begin, Text.find("second", Line));
   ASSERT_EQ(Map.Anchors.front().Occurrences.size(), 1u);
   EXPECT_EQ(Map.Anchors.front().Occurrences.front().Address, Inner.Addr);
+
+  // Two named operands are just as short as a comparison with a literal.
+  Inner.Cond = HighExpr::makeBinop(NdOp::INT_LESS, flowWord(1, 8, true),
+                                   flowWord(0, 8, true));
+  F.Body.front().Body.front() = Inner;
+  HighSourceMap Names = {observeHighStatement(F.Entry, {Inner.Addr, 0}, Inner)};
+  CSourceMap NewMap;
+  NewMap.HighSources = &Names;
+  const auto Compare = Emit(&NewMap);
+  EXPECT_EQ(Compare, Emit());
+  const auto Join = Compare.find("if (first && ");
+  ASSERT_NE(Join, std::string::npos) << Compare;
+  ASSERT_EQ(NewMap.Anchors.size(), 1u);
+  EXPECT_EQ(NewMap.Anchors.front().Span.Begin,
+            Join + llvm::StringRef("if (first && ").size());
+  EXPECT_LT(Compare.find("second", Join), Compare.find('{', Join)) << Compare;
 
   // Both a real action and a jump into the second test require a new line.
   F.Body.front().Body.insert(F.Body.front().Body.begin(), Call);

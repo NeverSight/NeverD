@@ -199,7 +199,10 @@ if(BUILD_TESTING)
     LABELS "NeverDHarness" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(NAME NeverDHarness.ScaledForm COMMAND NeverDHarnessAppearanceTests
     modelFormKeepsToolsVisible subscriptionSignInNeedsApprovalAndSave memorySourcesStayWithTheirEntry)
-  set_tests_properties(NeverDHarness.ScaledForm PROPERTIES LABELS "NeverDHarness"
+  add_test(NAME NeverDHarness.ScaledSteering COMMAND NeverDHarnessAppearanceTests
+    queueFromBothComposers steerFromBothComposers)
+  set_tests_properties(NeverDHarness.ScaledForm NeverDHarness.ScaledSteering PROPERTIES
+    LABELS "NeverDHarness"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=2")
   qt_add_executable(NeverDHarnessMarkdownTests tests/MarkdownTests.cpp ${harness_document_sources})
   target_compile_features(NeverDHarnessMarkdownTests PRIVATE cxx_std_20)

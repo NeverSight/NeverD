@@ -138,5 +138,19 @@
       "da86c26586fdabb1e8ba252c49829e18af7c95ed64bbaa33c2b39a9ea15a50cb",
       "ef57ed01da15e51c21e0cd8fee1ee15556af56354cb14b58cae72eca751d72c3"
     ]
+  },
+  {
+    "path": "tools/neverd-collab/tests/Agents.py",
+    "rule": "private-path",
+    "commits": [
+      "2ebad180f34951dc12b70e4f0fc3992d6a7943ec"
+    ],
+    "line": "",
+    "reason": "The text-only Collab fixture must reject a simulated model reply containing a macOS home path and an objective containing a Linux home path. Both inputs use fictitious users. Only the two reviewed test lines are covered.",
+    "line_sha256": [
+      "81d134bc695c3afc5e166cbf885b9dd9b78a2be4a96a95d97e32e7d8bd0ce10b",
+      "c334f1f8ac91c79861e4ac3227099570fc0ad3f6f5fbb830e95207b8101fb1f7"
+    ],
+    "also_current": true
   }
 ]
