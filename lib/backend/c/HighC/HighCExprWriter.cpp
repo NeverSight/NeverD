@@ -2272,17 +2272,20 @@ HighCWriter::variadicOwnRoutineOfStub(const HighFunc &Func) const {
 }
 
 const HighFunc *HighCWriter::calledDefinition(const HighExpr &E) const {
-  if (E.IntrinsicId != Intrinsic::None || E.CallTarget.empty())
+  if (E.IntrinsicId != Intrinsic::None)
     return nullptr;
   auto It = DefinedFuncs.find(E.CallTarget);
-  if (It == DefinedFuncs.end() || !It->second)
+  const HighFunc *ByName =
+      E.CallTarget.empty() || It == DefinedFuncs.end() ? nullptr : It->second;
+  if (!ByName && (E.IsIndirectCall || !E.CallAddr || E.CallAddr == InvalidVA ||
+                  !DefinedFunctionsByAddress.count(E.CallAddr)))
     return nullptr;
   const std::string Identifier = callIdentifier(E);
-  if (functionIdentifier(*It->second) == Identifier)
-    return It->second;
-  // The name holds one of the definitions that share it, such as the second
-  // of two static `helper`s; a call to another is the one that took the
-  // call's identifier at its address.
+  if (ByName && functionIdentifier(*ByName) == Identifier)
+    return ByName;
+  // A direct call may still have an automatic name or none when the image
+  // names its definition. As with two static functions of one name, use
+  // the definition only when both the printed identifier and entry agree.
   const auto Named = DefinedFunctionsByIdentifier.find(Identifier);
   return Named != DefinedFunctionsByIdentifier.end() && Named->second &&
                  Named->second->Entry && Named->second->Entry == E.CallAddr
