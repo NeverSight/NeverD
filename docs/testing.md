@@ -22409,7 +22409,8 @@ fails the run, while compilation and tests still report.
 Each platform gets two hosted jobs so a cold LLVM build and the full test
 inventory do not share a six-hour deadline. `Prebuild and test core` checks the
 CLI packaging fixture and update channel, then builds the pipeline and exercises
-the host-linked call contracts. It publishes only sccache entries for that
+the host-linked call contracts. Windows also compiles the pinned x86 backend
+early to check its C code under MSVC. The job publishes only sccache entries for that
 platform and workflow run, retained for one day. `Build and test` configures a
 fresh Release tree from the same sources. It consults the restored disk cache
 before the shared GitHub cache. A miss means compiling from source; neither the

@@ -533,6 +533,17 @@ jobs:
           BUILD_PARALLEL: ${{ matrix.parallel }}
           PYTHON: ${{ matrix.python }}
 
+      # Catch MSVC C layout-check failures before the full LLVM build.
+      - name: Compile the pinned x86 backend on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          "$PYTHON" scripts/build.py build-ci --config Release --parallel "$BUILD_PARALLEL" \
+            --target x86_64-softmmu
+        env:
+          BUILD_PARALLEL: ${{ matrix.parallel }}
+          PYTHON: ${{ matrix.python }}
+
       - name: Compile the shared pipeline and source call contracts
         id: core
         shell: bash
