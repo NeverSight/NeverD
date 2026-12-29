@@ -7,7 +7,7 @@
 /// \file
 /// The frame bytes a function reaches through an address that two ways choose
 /// between, or a loop moves. MedIR finds the frame's objects by them, and LLVM
-/// IR checks each address against its object.
+/// IR and HighC check each address against its object.
 ///
 //===----------------------------------------------------------------------===//
 

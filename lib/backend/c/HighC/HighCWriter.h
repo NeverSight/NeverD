@@ -466,6 +466,9 @@ public:
   void writeRegistrationAnnotation(const HighFunc &Func, int Indent = 0);
   void emitLocalDecls(const HighFunc &Func,
                       const std::set<std::string> &ParamNames);
+  /// Finds the names that hold one address of the frame wherever they are read
+  /// (FrameAliases), and those that hold several (AmbiguousFrameAliases).
+  void collectFrameAliases(const HighFunc &Func);
   void collectNamedFrameSlots(const HighFunc &Func);
   void invalidateJoinPhiFrameAliases(const HighFunc &Func);
   /// The statements that assign each variable, by its name.
@@ -1651,7 +1654,7 @@ public:
   certifiedFrameStorageDisplacement(const HighExpr &E) const;
   /// Whether the ABI or the projected frame layout proves the alignment
   /// precondition \p Call without observing a C object's address.
-  bool frameStorageAlignmentHolds(const HighExpr &Call);
+  bool frameStorageAlignmentHolds(const HighExpr &Call) const;
   /// Whether the alignment precondition \p Call tests a fixed address of a
   /// linked image that is aligned there, and so wherever the image is loaded.
   bool imageAddressAlignmentHolds(const HighExpr &Call) const;
@@ -2450,6 +2453,17 @@ public:
   void splitFrameStorage(llvm::ArrayRef<FrameRegion> Regions,
                          llvm::ArrayRef<uint64_t> Alignments,
                          uint64_t FrameBaseOffset, bool NamesBase);
+  /// Whether every byte \p Func goes to from a frame address through its
+  /// variables lies in the one of \p Runs the address points into. The
+  /// frame's regions hold that for each address that has several places.
+  /// Where the function showed that one has a single place, the address says
+  /// so itself: one that a variable still carries here is none the storage can
+  /// be divided under. Nor is one that moves by what nothing here follows,
+  /// unless the regions are \p Indexed: one of them then holds all it reaches.
+  /// \p Prints says whether a statement's text appears.
+  bool frameAddressesKeepTheirRuns(
+      const HighFunc &Func, llvm::ArrayRef<FrameRegion> Runs, bool Indexed,
+      llvm::function_ref<bool(const HighStmt &)> Prints) const;
   /// Writes the record of the storage's members in \p Pieces, \p Size bytes.
   /// Up to the closing brace, and aligned to \p Alignment bytes.
   void writeFrameRecord(llvm::StringRef Tag, llvm::ArrayRef<FramePiece> Pieces,

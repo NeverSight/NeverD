@@ -119,6 +119,27 @@ struct Function {
     return add(std::move(S));
   }
 
+  Function &decides(ExprPtr If, Function Then, Function Else = {}) {
+    HighStmt S;
+    S.Kind = Else.F.Body.empty() ? StmtKind::If : StmtKind::IfElse;
+    S.Cond = std::move(If);
+    S.Body = std::move(Then.F.Body);
+    S.ElseBody = std::move(Else.F.Body);
+    return add(std::move(S));
+  }
+
+  /// Runs the one of \p Cases that \p On counts to, or \p Default.
+  Function &switches(ExprPtr On, std::vector<Function> Cases,
+                     Function Default = {}) {
+    HighStmt S;
+    S.Kind = StmtKind::Switch;
+    S.SwitchExpr = std::move(On);
+    for (Function &Case : Cases)
+      S.Cases.push_back({S.Cases.size(), std::move(Case.F.Body)});
+    S.DefaultBody = std::move(Default.F.Body);
+    return add(std::move(S));
+  }
+
   Function &tries(Function Body, ExprPtr Filter, Function Handler) {
     HighStmt S;
     S.Kind = StmtKind::SEHTry;

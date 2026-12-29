@@ -16431,12 +16431,19 @@ becomes a local.
 
 HighC prints the objects of a region that no address leaves as separate locals,
 without the region's idle bytes, and the other regions as one record,
-`stack_storage`. An array or a record of the debug information prints under its
-name in either. A function that still names its frame by the original's layout
-keeps the record laid out exactly like the frame's bytes: one whose filter gets
-`frame_base - N`, a Microsoft C++ establisher frame, a Go activation with
-defers, and one with a rounded frame address. LLVM C splits the `frame`
-allocation the emitter made in the optimizer, before SROA
+`stack_storage`. A variable that holds one address wherever it is set prints as
+that place (`collectFrameAliases`), also where a loop sets it from itself: each
+handler of a `__try` sets the stack pointer anew, and a loop around the `__try`
+joins that with what it was. Through any other variable HighC follows the
+address to what the function reaches with it (`frameAddressesKeepTheirRuns`).
+It keeps the whole frame where that lies outside the region the address points
+into, and where the address moves by a distance it cannot follow, unless the
+regions are already indexed ones. An array or a record of the debug information
+prints under its name in either. A function that still names its frame by the
+original's layout keeps the record laid out exactly like the frame's bytes: one
+whose filter gets `frame_base - N`, a Microsoft C++ establisher frame, a Go
+activation with defers, and one with a rounded frame address. LLVM C splits the
+`frame` allocation the emitter made in the optimizer, before SROA
 (`SplitPrivateFramePass`): one allocation holds the regions whose address goes
 somewhere, each other object gets its own, and a frame with a use the regions do
 not explain stays whole. `frame0` prints the first. An allocation of its own

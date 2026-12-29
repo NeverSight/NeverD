@@ -1991,102 +1991,140 @@ void HighCWriter::indexFrameSlotNames() {
     Index[Slot.Name].push_back(Offset);
 }
 
+void HighCWriter::collectFrameAliases(const HighFunc &Func) {
+  FrameAliases.clear();
+  AmbiguousFrameAliases.clear();
+  // Each assignment to a name, and the assigned names its value reads. A name
+  // is an alias of one place of the frame where every assignment gives it that
+  // place. A loop reads a name before the assignment that says what it holds:
+  // what depends on it waits until that is known.
+  struct Assignment {
+    unsigned Name;
+    const HighExpr *Value;
+    bool InHandler;
+    llvm::SmallVector<unsigned, 2> Reads = {};
+    bool Waits = true;
+  };
+  struct AssignedName {
+    std::string Text;
+    /// The assignments that read it.
+    llvm::SmallVector<unsigned, 2> Readers = {};
+    /// Whether some assignment gives it a value that is no frame address.
+    bool Other = false;
+  };
+  std::vector<Assignment> Assignments;
+  std::vector<AssignedName> Names;
+  llvm::StringMap<unsigned> Numbers;
+  const std::function<void(const std::vector<HighStmt> &, bool)> Collect =
+      [&](const std::vector<HighStmt> &Stmts, bool InHandler) {
+        for (const HighStmt &S : Stmts) {
+          if (!Analysis.DeadStmts.count(&S) && S.Kind == StmtKind::Assign &&
+              S.Dst && S.Val && isNamedValueExpr(*S.Dst) &&
+              S.Dst->Var.Kind != MedVar::Param)
+            if (std::string Name = varName(S.Dst->Var); !Name.empty()) {
+              const auto [It, New] = Numbers.try_emplace(
+                  Name, static_cast<unsigned>(Names.size()));
+              if (New)
+                Names.push_back({std::move(Name)});
+              Assignments.push_back({It->second, S.Val.get(), InHandler});
+            }
+          Collect(S.Body, InHandler);
+          Collect(S.ElseBody, InHandler);
+          for (const SwitchCase &C : S.Cases)
+            Collect(C.Body, InHandler);
+          Collect(S.DefaultBody, InHandler);
+          // A cleanup's registers are its own.
+          for (size_t I = 0; I < S.EHClauseBodies.size(); ++I)
+            if (I >= S.EHClauses.size() ||
+                S.EHClauses[I].Kind != HighEHClauseKind::CxxCleanup)
+              Collect(S.EHClauseBodies[I], true);
+        }
+      };
+  Collect(Func.Body, false);
+  for (unsigned At = 0; At < Assignments.size(); ++At) {
+    const std::function<void(const HighExpr &)> Read = [&](const HighExpr &E) {
+      if (isNamedValueExpr(E))
+        if (const auto It = Numbers.find(varName(E.Var)); It != Numbers.end())
+          if (!llvm::is_contained(Assignments[At].Reads, It->second)) {
+            Assignments[At].Reads.push_back(It->second);
+            Names[It->second].Readers.push_back(At);
+          }
+      E.forEachChildExpr([&](const ExprPtr &Child) {
+        if (Child)
+          Read(*Child);
+      });
+    };
+    Read(*Assignments[At].Value);
+  }
+  const auto IsKnown = [&](const AssignedName &Name) {
+    return Name.Other || FrameAliases.count(Name.Text) ||
+           AmbiguousFrameAliases.count(Name.Text);
+  };
+  // Tells what the assignment makes of its name. Returns whether the name
+  // changed: from an unknown one to an alias, and from that to none.
+  const auto Settle = [&](const Assignment &A) {
+    AssignedName &Name = Names[A.Name];
+    if (Name.Other)
+      return false;
+    const bool ReadsOther =
+        llvm::any_of(A.Reads, [&](unsigned Read) { return Names[Read].Other; });
+    if (!ReadsOther) {
+      if (llvm::any_of(A.Reads,
+                       [&](unsigned Read) { return !IsKnown(Names[Read]); }))
+        return false;
+      const llvm::SaveAndRestore Handler(InEHClauseBody, A.InHandler);
+      if (const auto Disp = frameDisplacement(*A.Value)) {
+        if (AmbiguousFrameAliases.count(Name.Text))
+          return false;
+        const auto [It, New] = FrameAliases.try_emplace(Name.Text, *Disp);
+        if (New || It->second == *Disp)
+          return New;
+        FrameAliases.erase(It);
+        AmbiguousFrameAliases.insert(Name.Text);
+        return true;
+      }
+      if (typedMemberAccess(*A.Value)) {
+        FrameAliases.erase(Name.Text);
+        return AmbiguousFrameAliases.insert(Name.Text).second;
+      }
+    }
+    Name.Other = true;
+    FrameAliases.erase(Name.Text);
+    return true;
+  };
+  std::vector<unsigned> Work;
+  const auto Wait = [&](unsigned At) {
+    if (!Assignments[At].Waits) {
+      Assignments[At].Waits = true;
+      Work.push_back(At);
+    }
+  };
+  for (unsigned At = Assignments.size(); At-- > 0;)
+    Work.push_back(At);
+  const auto Run = [&] {
+    while (!Work.empty()) {
+      const unsigned At = Work.back();
+      Work.pop_back();
+      Assignments[At].Waits = false;
+      if (Settle(Assignments[At]))
+        llvm::for_each(Names[Assignments[At].Name].Readers, Wait);
+    }
+  };
+  Run();
+  // What only its own assignments say starts nowhere.
+  for (AssignedName &Name : Names)
+    if (!IsKnown(Name)) {
+      Name.Other = true;
+      llvm::for_each(Name.Readers, Wait);
+    }
+  Run();
+}
+
 void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   FrameSlotOffsetsByName.reset();
   FrameSlots.clear();
   FrameAddressEscapes = false;
-  FrameAliases.clear();
-  AmbiguousFrameAliases.clear();
-  const bool SavedHandler = InEHClauseBody;
-  // Names this walk assigns a value that is no frame address: one derived
-  // from an alias a later assignment proved ambiguous no longer is one.
-  // Nearly every name ends up here, and the walk repeats to a fixed point.
-  llvm::StringSet<> NotFrameAddresses;
-  std::function<bool(const HighExpr &, unsigned)> ReadsNotFrame =
-      [&](const HighExpr &E, unsigned Depth) {
-        if (NotFrameAddresses.empty() ||
-            Depth > limits::kMaxIntegerViewUnwrapDepth * 4)
-          return Depth > limits::kMaxIntegerViewUnwrapDepth * 4;
-        if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-            NotFrameAddresses.count(varName(E.Var)))
-          return true;
-        bool Reads = false;
-        E.forEachChildExpr([&](const ExprPtr &Child) {
-          Reads = Reads || (Child && ReadsNotFrame(*Child, Depth + 1));
-        });
-        return Reads;
-      };
-  std::function<void(const std::vector<HighStmt> &, bool, bool)> WalkAliases;
-  WalkAliases = [&](const std::vector<HighStmt> &Stmts, bool InHandler,
-                    bool InCleanup) {
-    const bool Saved = InEHClauseBody;
-    InEHClauseBody = InHandler;
-    for (const HighStmt &S : Stmts) {
-      if (!Analysis.DeadStmts.count(&S) && S.Kind == StmtKind::Assign &&
-          S.Dst && S.Val &&
-          (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi) &&
-          S.Dst->Var.Kind != MedVar::Param) {
-        const std::string Name = varName(S.Dst->Var);
-        // A value read from a name assigned a non-frame value anywhere is no
-        // frame address either, though the alias that name had when first
-        // seen still gives it a displacement (`v10 = v9 - 4` with v9 a loop
-        // cursor whose first value is `frame_base - 20`).
-        const bool FromNotFrame =
-            NotFrameAddresses.count(Name) || ReadsNotFrame(*S.Val, 0);
-        if (!Name.empty() && !InCleanup) {
-          if (FromNotFrame) {
-            FrameAliases.erase(Name);
-            NotFrameAddresses.insert(Name);
-          } else if (const auto Disp = frameDisplacement(*S.Val)) {
-            if (AmbiguousFrameAliases.count(Name)) {
-              FrameAliases.erase(Name);
-            } else if (auto It = FrameAliases.find(Name);
-                       It == FrameAliases.end()) {
-              FrameAliases[Name] = *Disp;
-            } else if (It->second != *Disp) {
-              FrameAliases.erase(Name);
-              AmbiguousFrameAliases.insert(Name);
-            }
-          } else if (typedMemberAccess(*S.Val)) {
-            FrameAliases.erase(Name);
-            AmbiguousFrameAliases.insert(Name);
-          } else {
-            FrameAliases.erase(Name);
-            NotFrameAddresses.insert(Name);
-          }
-        }
-      }
-      WalkAliases(S.Body, InHandler, InCleanup);
-      WalkAliases(S.ElseBody, InHandler, InCleanup);
-      for (const auto &C : S.Cases)
-        WalkAliases(C.Body, InHandler, InCleanup);
-      WalkAliases(S.DefaultBody, InHandler, InCleanup);
-      for (size_t I = 0; I < S.EHClauseBodies.size(); ++I) {
-        const bool Cleanup =
-            I < S.EHClauses.size() &&
-            S.EHClauses[I].Kind == HighEHClauseKind::CxxCleanup;
-        WalkAliases(S.EHClauseBodies[I], true, Cleanup);
-      }
-    }
-    InEHClauseBody = Saved;
-  };
-  auto CollectAliases = [&]() {
-    FrameAliases.clear();
-    AmbiguousFrameAliases.clear();
-    NotFrameAddresses.clear();
-    bool Grew = true;
-    unsigned Guard = 0;
-    while (Grew && Guard++ < limits::kMaxFrameAliasFixedPoint) {
-      const auto Before = FrameAliases;
-      const size_t NotBefore = NotFrameAddresses.size();
-      WalkAliases(Func.Body, false, false);
-      for (auto It = FrameAliases.begin(); It != FrameAliases.end();)
-        It = NotFrameAddresses.contains(It->first) ? FrameAliases.erase(It)
-                                                   : std::next(It);
-      Grew = FrameAliases != Before || NotFrameAddresses.size() != NotBefore;
-    }
-  };
-  CollectAliases();
+  collectFrameAliases(Func);
   std::map<int64_t, TypeRef> InferredSlotTypes;
   auto Note = [&](const HighExpr *Addr, const TypeRef &Ty,
                   bool AddressTaken = false, bool IsStore = false,
@@ -2313,14 +2351,14 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     InEHClauseBody = Saved;
   };
   WalkNotes(Func.Body, false);
-  InEHClauseBody = SavedHandler;
   // Variables of several scopes can have one name, which one object keeps.
   // The others go by their places.
   std::set<std::string> SlotNames;
   for (auto &[Disp, Slot] : FrameSlots)
     if (!SlotNames.insert(Slot.Name).second)
       Slot.Name = frameSlotName(Disp);
-  CollectAliases();
+  // The names of the slots tell what more of the values are.
+  collectFrameAliases(Func);
   for (auto &[Disp, Slot] : FrameSlots)
     if (!Slot.Type)
       Slot.Type = NdType::makeInt(4);
@@ -2549,14 +2587,12 @@ void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
         const std::string Name = varName(S.Dst->Var);
         if (!Name.empty()) {
           ++AssignCount[Name];
-          const bool Frame = frameDisplacement(*S.Val).has_value();
-          if (Frame)
-            HasFrame.insert(Name);
           // Any other value the name takes moves it off the slot, not only
           // address arithmetic: a copy of the pointer a loop advances
-          // (`lo = t89`) is neither a member access nor an addition.
-          if (typedMemberAccess(*S.Val) || !Frame)
-            HasOtherAddr.insert(Name);
+          // (`lo = t89`) is neither a member access nor an addition. An
+          // address inside a record of the frame is a place like any other: a
+          // frame pointer goes from there to objects outside the record.
+          (frameDisplacement(*S.Val) ? HasFrame : HasOtherAddr).insert(Name);
         }
       }
       Walk(S.Body);

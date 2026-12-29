@@ -725,18 +725,19 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   // being read prints nor another that reads its variable.
   const HighStmt *Reading = nullptr;
   std::optional<std::set<std::string>> Read;
-  const auto Prints = [&] {
+  const auto StatementPrints = [&](const HighStmt &Statement) {
     const auto OnlyDefines = [&](const HighStmt &S) {
       return S.Kind == StmtKind::Assign && S.Dst && isNamedValueExpr(*S.Dst) &&
              stmtHiddenFromC(S);
     };
-    if (!OnlyDefines(*Reading))
+    if (!OnlyDefines(Statement))
       return true;
     if (!Read)
       Read = namesRead(Func, definitionsByName(Func),
                        [&](const HighStmt &S) { return !OnlyDefines(S); });
-    return Read->count(varName(Reading->Dst->Var)) != 0;
+    return Read->count(varName(Statement.Dst->Var)) != 0;
   };
+  const auto Prints = [&] { return StatementPrints(*Reading); };
   // A va_start forwarder's va_list, register save area and overflow homes
   // are C's va_start's: recognizeVaStartForwarder proved nothing else uses
   // them, and no member holds them.
@@ -967,9 +968,12 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       llvm::all_of(
           Addresses,
           [&](int64_t Disp) { return RunOfAddress(Disp) != Runs.end(); }) &&
-      llvm::all_of(Transfers, [&](const auto &Bytes) {
-        return RunHolding(Bytes.first, Bytes.second) != Runs.end();
-      });
+      llvm::all_of(Transfers,
+                   [&](const auto &Bytes) {
+                     return RunHolding(Bytes.first, Bytes.second) != Runs.end();
+                   }) &&
+      frameAddressesKeepTheirRuns(Func, Runs, Regions->Indexed,
+                                  StatementPrints);
   if (!Splits)
     for (const std::vector<int64_t> *Kept :
          {&Numbers, &LowBits, &AlignedAddresses})
@@ -10401,7 +10405,7 @@ HighCWriter::certifiedFrameStorageDisplacement(const HighExpr &E) const {
   return frameDisplacement(E, /*RequireKnownRoot=*/true);
 }
 
-bool HighCWriter::frameStorageAlignmentHolds(const HighExpr &Call) {
+bool HighCWriter::frameStorageAlignmentHolds(const HighExpr &Call) const {
   if (!CurrentFunc || Call.IntrinsicId != Intrinsic::RequireAligned ||
       Call.Operands.size() != 2 || !Call.Operands[0] || !Call.Operands[1] ||
       Call.Operands[1]->Kind != ExprKind::Const ||
