@@ -665,7 +665,16 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
        (!ItaniumException || !ItaniumSelector ||
         Last - Index - 1 > limits::backend::kHighCItaniumPairGap)))
     return false;
-  ItaniumExit Exit{Body, 0, 0, ItaniumExit::OnFailure};
+  writeItaniumRun(Run, Indent, Run.front()->Landing,
+                  [&] { writeStmts(Body, Indent + 1, Last + 1, Index); });
+  Index = Last;
+  return true;
+}
+
+void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
+                                  int Indent, va_t Target,
+                                  llvm::function_ref<void()> Write) {
+  ItaniumExit Exit{CurrentFunc->Body, 0, 0, ItaniumExit::OnFailure};
   const ItaniumLanding Landing{MemoryIdentifiers.allocate("eh_landed"),
                                MemoryIdentifiers.allocate("eh_object"),
                                MemoryIdentifiers.allocate("eh_kind")};
@@ -684,18 +693,18 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
   OS << "intptr_t " << Landing.Selector << ";\n";
   emitIndent(Indent);
   OS << "do {\n";
-  writeStmts(Body, Indent + 1, Last + 1, Index);
+  Write();
   emitIndent(Indent);
   OS << "} while (0);\n";
   emitIndent(Indent);
   OS << "if (" << Landing.Status << ") {\n";
   writeItaniumLandingValues(Indent + 1, Landing.Object, Landing.Selector);
-  emitIndent(Indent + 1);
-  OS << "goto L_" << llvm::utohexstr(Run.front()->Landing) << ";\n";
+  if (Target) {
+    emitIndent(Indent + 1);
+    OS << "goto L_" << llvm::utohexstr(Target) << ";\n";
+  }
   emitIndent(Indent);
   OS << "}\n";
-  Index = Last;
-  return true;
 }
 
 // Keep the original statements: their identities own their observations,
@@ -920,20 +929,19 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
         return false;
     }
   }
+  bool NormalPad = false;
   auto Terminal = [&](const auto &List, size_t From, size_t Limit,
                       bool Group = false) {
     for (size_t J = From; J < Limit; ++J) {
       const auto &T = List[J];
       // If ordinary flow goes on to the same pad, it needs no
       // terminal statement. Success alone runs the edge copies.
+      if (Group && Calls.size() > 1 &&
+          (T.Addr == Landing || LandingPadLabels.count(T.Addr))) {
+        NormalPad = true;
+        return J;
+      }
       if (Group && T.Addr == Landing) {
-        if (Calls.size() > 1)
-          return llvm::all_of(Calls,
-                              [&](const ItaniumInvoke *I) {
-                                return I->Landing == Landing;
-                              })
-                     ? J
-                     : size_t{0};
         if (J > From && std::all_of(List.begin() + From, List.begin() + J,
                                     [](const HighStmt &U) {
                                       return U.Kind == StmtKind::Assign &&
@@ -1017,7 +1025,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     if (!Rest(Targets)) {
       // A try or a leading branch already groups the calls. No
       // separate cleanup can go between those records.
-      if (TryScope || Leading)
+      // A normal fallthrough must still reach the first entry.
+      if (TryScope || Leading || NormalPad)
         return false;
       bool Stops = false;
       for (; After < End; ++After) {
@@ -1033,6 +1042,18 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       if (!Stops || After == End || !Rest(TargetsAt(After)))
         return false;
     }
+  }
+  // All paths already reach the pad. Share the bridge outputs too:
+  // normal flow must not copy the failure values over its own.
+  // A label at the first call needs a statement, not a declaration.
+  if (NormalPad && !Leading && !isLabelAddress(S.Addr) &&
+      (ItaniumException || ItaniumSelector)) {
+    writeItaniumRun(Calls, Indent, /*Target=*/0, [&] {
+      writeStmt(S, Indent + 1);
+      writeStmts(Body, Indent + 1, Pad, Index + 1);
+    });
+    Index = Pad - 1;
+    return true;
   }
   if (Several) {
     ItaniumExit Leave{Body, 0, 0, ItaniumExit::OnFailure};

@@ -16549,6 +16549,11 @@ transfers. Change the pad in the middle of a leading branch, then
 return to the first pad. The branch must keep its own
 transfers without splitting the straight calls after it. A missing
 argument should identify the call rather than the outer test.
+Let normal flow perform its edge copies and reach a pair of
+adjacent landing labels. Check both label orders. Only failure
+may save the exception and selector. Separate the entries with
+a return to require the jump again, and put a label at the
+first call to check that it still labels a statement.
 
 In `HighControlFlowSemantics`, jump over a return to the original test
 of a nested loop. Drop the intervening store but keep the branch that

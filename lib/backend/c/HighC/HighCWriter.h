@@ -765,6 +765,8 @@ public:
                            size_t &NextGroup);
   bool tryWriteItaniumRun(const std::vector<HighStmt> &Body, size_t &Index,
                           size_t End, int Indent);
+  void writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run, int Indent,
+                       va_t Target, llvm::function_ref<void()> Write);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
   /// \p FreshEntry starts from no proved flag. A handler did not run the

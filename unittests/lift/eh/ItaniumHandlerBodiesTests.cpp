@@ -1181,6 +1181,86 @@ TEST(ItaniumHandlerBodies, AdjacentPadNamesShareOnlyAnEmptyLanding) {
   }
 }
 
+TEST(ItaniumHandlerBodies, OnlyFailureSavesTheSharedExceptionAtTheNextPad) {
+  constexpr va_t Later = kPad + 0x10;
+  auto First = statement(callAt("open", kRisky, kCall, true), kCall);
+  auto Second = statement(callAt("read", kRisky2, kOther, true), kOther);
+  auto Save = assign(7, constant(9));
+  Save.IsPhiCopy = true;
+  auto F = cleanupFunction(
+      cleanupSites({{kCall, kPad}, {kOther, Later}}),
+      {assign(7, call("seed", kDtor, {}), kEntry), First, Second, Save},
+      {anchor(Later), statement(call("release", kRelease, {use(7)}, true)),
+       resume(exception())});
+  const auto C = body(emit(located(F), /*Structured=*/false));
+  const llvm::StringRef Code(C);
+  EXPECT_EQ(Code.count("goto "), 0u) << C;
+  EXPECT_EQ(Code.count("if (eh_landed) break;"), 2u) << C;
+  EXPECT_EQ(Code.count("if (eh_landed) {"), 1u) << C;
+  EXPECT_LT(C.rfind("break;"), C.find(" = 9;")) << C;
+  EXPECT_LT(C.find(" = 9;"), C.find("} while (0);")) << C;
+  EXPECT_LT(C.find("} while (0);"), C.find("if (eh_landed) {")) << C;
+  EXPECT_LT(C.find("if (eh_landed) {"), C.find("L_401040:")) << C;
+  EXPECT_LT(C.find("L_401050:"), C.find("release(")) << C;
+}
+
+TEST(ItaniumHandlerBodies, ALabelBeforeTheFirstCallKeepsAStatement) {
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = kCall;
+  auto First = statement(callAt("open_part", kRisky, kCall, true), kCall);
+  auto Second = statement(callAt("read_part", kRisky2, kOther, true), kOther);
+  auto F = cleanupFunction(
+      cleanupSites({{kCall, kPad}, {kOther, kPad}}),
+      {assign(7, call("seed", kDtor, {}), kEntry), branch(use(7), {Jump}),
+       statement(call("prepare_part", kDtor, {}, true)), First, Second},
+      {resume(exception())});
+  const auto C = body(emit(located(F), /*Structured=*/false));
+  EXPECT_LT(C.find("goto L_401004;"), C.find("prepare_part(")) << C;
+  EXPECT_LT(C.find("prepare_part("), C.find("L_401004:")) << C;
+  EXPECT_NE(C.find("L_401004:\n    do {"), std::string::npos) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 2u) << C;
+}
+
+TEST(ItaniumHandlerBodies, NormalCopiesCanFallThroughAdjacentPadNames) {
+  constexpr va_t Later = kPad + 0x10;
+  auto Source = [&](bool Reversed, bool Separate) {
+    auto First = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto Second = statement(callAt("next", kRisky2, kOther, true), kOther);
+    auto Save = assign(7, constant(9));
+    Save.IsPhiCopy = true;
+    auto Table = cleanupSites(
+        {{kCall, Reversed ? Later : kPad}, {kOther, Reversed ? kPad : Later}});
+    std::vector<HighStmt> Pad;
+    if (Separate)
+      Pad.push_back(ret(constant(3)));
+    Pad.push_back(anchor(Later));
+    Pad.push_back(ret(use(7)));
+    auto F = cleanupFunction(
+        std::move(Table),
+        {assign(7, call("seed", kDtor, {}), kEntry), First, Second, Save},
+        std::move(Pad));
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  for (bool Reversed : {false, true}) {
+    const auto C = Source(Reversed, false);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("break;"), 2u) << C;
+    EXPECT_LT(C.rfind("break;"), C.find(" = 9;")) << C;
+    EXPECT_LT(C.find(" = 9;"), C.find("} while (0);")) << C;
+    EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+    EXPECT_LT(C.find("L_401040:"), C.find("L_401050:")) << C;
+
+    const auto Other = Source(Reversed, true);
+    EXPECT_NE(Other.find("goto L_401050;"), std::string::npos) << Other;
+    EXPECT_LT(Other.find(" = 9;"), Other.find("L_401040:")) << Other;
+    EXPECT_LT(Other.find("L_401040:"), Other.find("return 3;")) << Other;
+    EXPECT_LT(Other.find("return 3;"), Other.find("L_401050:")) << Other;
+    EXPECT_EQ(Other.find("} while (0);"), std::string::npos) << Other;
+  }
+}
+
 TEST(ItaniumHandlerBodies, GuardedReturnAndStoppingCallBothEndTheNormalPath) {
   auto Source = [&](bool OtherEntry) {
     auto First = assign(1, callAt("first", kRisky, kCall), kCall);

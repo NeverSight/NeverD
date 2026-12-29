@@ -25168,6 +25168,13 @@ more work in the same scope. The group does not cross a different pad,
 another entry, an unrelated conditional or a loop or switch that would
 take ownership of the break.
 
+If normal flow also reaches the pad, keep the normal edge copies
+before the end of the group. Only a failing bridge saves the
+exception and selector. Consecutive empty entries can name the
+same cleanup, but the first entry cannot run any separate work.
+Leave a statement after a label at the first call rather than
+placing a declaration there.
+
 When a pad is not adjacent, three or more straight calls to it can
 share one failure edge. A pair can do the same if both landing values
 are needed and at most `kHighCItaniumPairGap` statements separate
