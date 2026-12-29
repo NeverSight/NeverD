@@ -42,6 +42,7 @@
 #include "neverd/ir/RegistrationDisplay.h"
 #include "neverd/ir/RegistrationState.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionInfo.h"
@@ -642,6 +643,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   std::set<va_t> ClaimedBodies;
   struct FilterPlan {
     X86RegistrationCallbackRequest Request;
+    std::optional<X86RegistrationRootSeed> Stack;
     std::optional<x86_registration::SourceFilterPlan> Outline;
     std::optional<uint32_t> Constant;
     llvm::Function *Function = nullptr;
@@ -853,6 +855,34 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
               return false;
             Request.Frame.SyntheticFrame = FrameAlloca;
             Request.Frame.ExceptionPointersOffset = static_cast<uint64_t>(Cell);
+          }
+          // The filter starts on the dispatcher's stack. EBP can name the
+          // parent, but the entry ESP and all of its spills are private to
+          // this invocation, even when they fit in the parent allocation.
+          for (const MedOp &Op : Filter->second->Ops) {
+            using Root = MedOp::RegistrationRootKind;
+            if (Op.RegistrationRoot == Root::None ||
+                Op.Output.RegOff != x86reg::RSP)
+              continue;
+            // The display projection assigns the called filter a coordinate
+            // just below the saved frame. It is a stand-in for the same ESP.
+            if (Op.RegistrationRoot != Root::CallbackStackPointer &&
+                (Op.RegistrationRoot != Root::RestoredStackPointer ||
+                 Facts.StackFromEntry != Op.RegistrationStackOffset))
+              return false;
+            const auto Slot = VarAllocs.find({Op.Output.Id, Op.Output.SSAVer});
+            if (It->second.Stack || Op.Addr != Scope.FilterVA ||
+                !hasValidRegistrationRootShape(Op) || Op.Output.SSAVer <= 0 ||
+                Slot == VarAllocs.end())
+              return false;
+            auto *Definition = x86_registration::rootStore(
+                *Slot->second, *Request.Entry, FilterWork.Used);
+            if (!Definition)
+              return false;
+            It->second.Stack = {Definition,
+                                X86RegistrationRootKind::StackPointer};
+            Request.Frame.RootSeeds = *It->second.Stack;
+            Request.Frame.InferStackBounds = true;
           }
           auto Prepared = x86_registration::prepareSourceFilter(Parent, Request,
                                                                 FilterWork);

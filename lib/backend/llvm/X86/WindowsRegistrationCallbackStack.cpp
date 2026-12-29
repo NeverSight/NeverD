@@ -7,6 +7,7 @@
 #include "WindowsRegistrationFramePrivate.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/llvm/RegistrationFrameAddress.h"
 
 #include "llvm/IR/CFG.h"
@@ -20,16 +21,19 @@
 namespace neverd::x86_registration {
 
 bool isPrivateSlotInitializer(const llvm::User *User,
-                              const llvm::AllocaInst &Slot) {
+                              const llvm::AllocaInst &Slot,
+                              bool SourceProjection) {
   const auto *Store = llvm::dyn_cast<llvm::StoreInst>(User);
-  const auto *Zero =
-      Store ? llvm::dyn_cast<llvm::ConstantInt>(Store->getValueOperand())
-            : nullptr;
-  return Store && Zero && Zero->isZero() &&
-         Store->getPointerOperand() == &Slot &&
-         Store->getValueOperand()->getType() == Slot.getAllocatedType() &&
-         !Store->isAtomic() && !Store->isVolatile() &&
-         Store->getParent() == &Slot.getFunction()->getEntryBlock();
+  if (!Store || !Store->isSimple() || Store->getPointerOperand() != &Slot ||
+      Store->getValueOperand()->getType() != Slot.getAllocatedType() ||
+      Store->getParent() != &Slot.getFunction()->getEntryBlock())
+    return false;
+  // Source mode initializes SSA storage with an explicit unknown. The
+  // callback definition must still dominate every read in the clone.
+  const auto *Value = Store->getValueOperand();
+  if (const auto *Zero = llvm::dyn_cast<llvm::ConstantInt>(Value))
+    return Zero->isZero();
+  return SourceProjection && llvm_source_unknown::isValue(Value);
 }
 
 // A private stack is valid only for bounded scratch cells below entry ESP.
@@ -44,7 +48,7 @@ llvm::Error checkPrivateStack(
     std::set<llvm::AllocaInst *> &PrivateSlots, size_t &WorkUsed,
     const std::set<llvm::StoreInst *> *SourceStores,
     llvm::ArrayRef<X86RegistrationCatchStackResume> Resumes,
-    std::set<const llvm::StoreInst *> *PrivateStores) {
+    std::set<const llvm::StoreInst *> *PrivateStores, bool SourceProjection) {
   std::map<llvm::Value *, int64_t> Offsets;
   std::vector<llvm::Value *> Work;
   struct ScratchAccess {
@@ -209,7 +213,7 @@ llvm::Error checkPrivateStack(
           if (!Charge(1))
             return reject(
                 "private callback stack SSA uses exceed the work budget");
-          if (isPrivateSlotInitializer(SlotUser, *Slot))
+          if (isPrivateSlotInitializer(SlotUser, *Slot, SourceProjection))
             continue;
           if (auto *Definition = llvm::dyn_cast<llvm::StoreInst>(SlotUser)) {
             if (Definition->getPointerOperand() != Slot ||

@@ -220,7 +220,8 @@ prepareCallback(llvm::Function &Parent,
     for (llvm::User *User : Slot->users()) {
       if (++WorkUsed > limits::kMaxRegistrationEHStateWork)
         return reject("callback runtime seed uses exceed the work budget");
-      if (User == Definition || isPrivateSlotInitializer(User, *Slot))
+      if (User == Definition ||
+          isPrivateSlotInitializer(User, *Slot, SourceProjection))
         continue;
       auto *Load = llvm::dyn_cast<llvm::LoadInst>(User);
       if (!Load || Load->getType() != Slot->getAllocatedType() ||
@@ -277,8 +278,9 @@ prepareCallback(llvm::Function &Parent,
       return reject("source EBP lies outside the synthetic frame");
   }
   if (NeedsSP)
-    if (llvm::Error Error = checkPrivateStack(Layout, Entry, Body, Seeds, Frame,
-                                              PrivateSlots, WorkUsed))
+    if (llvm::Error Error =
+            checkPrivateStack(Layout, Entry, Body, Seeds, Frame, PrivateSlots,
+                              WorkUsed, nullptr, {}, nullptr, SourceProjection))
       return std::move(Error);
 
   std::set<llvm::AllocaInst *> Needed;

@@ -40,6 +40,9 @@ prepareSourceFilter(llvm::Function &Parent,
                     const X86RegistrationCallbackRequest &Request,
                     SourceFilterWork &Work) {
   size_t &WorkUsed = Work.Used;
+  for (const auto &Seed : Request.Frame.RootSeeds)
+    if (Seed.Kind != X86RegistrationRootKind::StackPointer)
+      return reject("source filter has an unsupported runtime seed");
   auto Prepared = prepareCallback(Parent, Request, WorkUsed, true);
   if (!Prepared)
     return Prepared.takeError();
@@ -177,6 +180,7 @@ SourceFilter commitSourceFilter(llvm::Function &Parent,
     auto *Copy = Builder.CreateStore(Value, Values[Store->getPointerOperand()]);
     Copy->setAlignment(Store->getAlign());
   }
+  auto *SP = createPrivateStack(Callback.Frame, Builder);
   if (Callback.Frame.ExceptionPointersOffset) {
     auto *Cell = Builder.CreateInBoundsGEP(
         Builder.getInt8Ty(), Values[Callback.Frame.SyntheticFrame],
@@ -194,6 +198,10 @@ SourceFilter commitSourceFilter(llvm::Function &Parent,
   }
   for (auto *Block : Request.Blocks)
     Values[Block] = llvm::CloneBasicBlock(Block, Values, ".filter", Function);
+  // Replace the exact ESP seed before remapping. Its original parent-frame
+  // value has no meaning in the outlined function.
+  for (const auto &[Definition, Kind] : Callback.Seeds)
+    llvm::cast<llvm::StoreInst>(Values[Definition])->setOperand(0, SP);
   for (auto *Block : Request.Blocks) {
     auto *Copy = llvm::cast<llvm::BasicBlock>(Values[Block]);
     for (auto &Instruction : *Copy) {

@@ -20,6 +20,39 @@
 #include "llvm/Transforms/Utils/ValueMapper.h"
 
 namespace neverd {
+
+llvm::StoreInst *x86_registration::rootStore(llvm::AllocaInst &Slot,
+                                             llvm::BasicBlock &Entry,
+                                             size_t &WorkUsed) {
+  llvm::StoreInst *Definition = nullptr;
+  for (llvm::User *User : Slot.users()) {
+    if (++WorkUsed > limits::kMaxRegistrationEHStateWork)
+      return nullptr;
+    if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(User);
+        Store && Store->getPointerOperand() == &Slot &&
+        Store->getParent() == &Entry) {
+      if (Definition)
+        return nullptr;
+      Definition = Store;
+    }
+  }
+  return Definition;
+}
+
+llvm::Value *
+x86_registration::createPrivateStack(const X86RegistrationCallbackFrame &Frame,
+                                     llvm::IRBuilderBase &Builder) {
+  if (!Frame.StackBytes)
+    return nullptr;
+  auto *I8Ty = Builder.getInt8Ty();
+  auto *Stack = Builder.CreateAlloca(
+      llvm::ArrayType::get(I8Ty, Frame.StackBytes), nullptr, "callback.stack");
+  Stack->setAlignment(llvm::Align(16));
+  auto *Top = Builder.CreateInBoundsGEP(
+      I8Ty, Stack, Builder.getInt32(*Frame.StackPointerOffset), "callback.sp");
+  return Builder.CreatePtrToInt(Top, Builder.getInt32Ty());
+}
+
 namespace {
 using x86_registration::CallbackPlan;
 using x86_registration::filterResult;
@@ -113,17 +146,7 @@ commitCallback(llvm::Function &Parent, const CallbackPlan &Plan,
       Values[&Argument] =
           Builder.CreateLoad(Argument.getType(), Address, Argument.getName());
     }
-  llvm::Value *SP = nullptr;
-  if (Frame.StackBytes) {
-    auto *Stack =
-        Builder.CreateAlloca(llvm::ArrayType::get(I8Ty, Frame.StackBytes),
-                             nullptr, "callback.stack");
-    Stack->setAlignment(llvm::Align(16));
-    llvm::Value *Top = Builder.CreateInBoundsGEP(
-        I8Ty, Stack, Builder.getInt32(*Frame.StackPointerOffset),
-        "callback.sp");
-    SP = Builder.CreatePtrToInt(Top, I32Ty);
-  }
+  auto *SP = x86_registration::createPrivateStack(Frame, Builder);
   llvm::Value *FP = nullptr;
   if (Frame.EstablishedFramePointerOffset) {
     llvm::Value *Address = Builder.CreateInBoundsGEP(

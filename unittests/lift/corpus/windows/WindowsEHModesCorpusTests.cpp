@@ -717,24 +717,48 @@ TEST(WindowsEHModesCorpus, RegistrationFilterPrivateStack) {
           "o2/windows-seh-tests/nested_collided-clang-cl-x86-native-gs-o2.exe",
       "sub_4010F0_seh_filter_4198784", true);
 
-  // An unfamiliar push at the same address must keep its diagnostic.
+  // The pushed register is immaterial when the word is fully overwritten.
+  // Conversely a missing argument, a read below the reservation and a write
+  // to the return address must never be justified by the parent's frame.
   auto File = MemoryBuffer::getFile(Probe.string());
   ASSERT_TRUE(File);
-  std::string Bytes = (*File)->getBuffer().str();
-  size_t At = StringRef(Bytes).find(
-      StringRef("\x55\x89\xe5\x50\x89\xe8\x8b\x00\xba", 9));
+  const auto Original = (*File)->getBuffer();
+  const StringRef Prefix("\x55\x89\xe5\x50\x89\xe8\x8b\x00\xba", 9);
+  const size_t At = Original.find(Prefix);
   ASSERT_NE(At, StringRef::npos);
-  Bytes[At + 3] = '\x51';
-  SmallString<128> Path;
-  int FD;
-  ASSERT_FALSE(
-      sys::fs::createTemporaryFile("neverd-filter-stack", "exe", FD, Path));
-  FileRemover Remove(Path);
-  raw_fd_ostream OS(FD, true);
-  OS << Bytes;
-  OS.close();
-  ASSERT_FALSE(OS.has_error());
-  Check(Path.str().str(), "sub_4010A0_seh_filter_4199008", false);
+  ASSERT_EQ(Original.substr(At + 35, 3), StringRef("\x89\x04\x24", 3));
+  enum class Result { Private, MissingArgument, Rejected };
+  const auto Changed = [&](StringRef Push, StringRef Pass, Result Expected) {
+    SCOPED_TRACE(static_cast<int>(Expected));
+    auto Bytes = Original.str();
+    Bytes.replace(At + 3, 1, Push.str());
+    Bytes.replace(At + 35, 3, Pass.str());
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-filter-stack", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    if (Expected != Result::Rejected) {
+      Check(Path.str().str(), "sub_4010A0_seh_filter_4199008",
+            Expected == Result::Private);
+      return;
+    }
+    auto Source = decompileToSource(Path.str().str(), 240, {}, true);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Code(*Source);
+    EXPECT_FALSE(Code.contains("sub_4010A0_seh_filter_4199008("));
+    const auto Parent =
+        Code.split("sub_4010A0(uint32_t arg0) {").second.split("\n}\n").first;
+    EXPECT_TRUE(Parent.contains("neverd.seh: not lowered"));
+  };
+  Changed("\x51", "\x89\x04\x24", Result::Private);         // push ecx
+  Changed("\x50", "\x8b\x45\xfc", Result::MissingArgument); // no argument store
+  Changed("\x50", "\x8b\x45\xf4", Result::Rejected);        // read [ebp - 12]
+  Changed("\x50", "\x89\x45\x04", Result::Rejected);        // write [ebp + 4]
 }
 
 TEST(WindowsEHModesCorpus, ObservedStoreAcrossPointerRoundTrip) {

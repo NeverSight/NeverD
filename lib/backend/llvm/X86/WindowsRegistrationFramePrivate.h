@@ -18,6 +18,7 @@ namespace llvm {
 class Argument;
 class DataLayout;
 class Instruction;
+class IRBuilderBase;
 class LoadInst;
 class ReturnInst;
 class Value;
@@ -39,12 +40,19 @@ struct CallbackPlan {
 };
 
 llvm::Error reject(llvm::StringRef Detail);
+/// The unique definition of a runtime register in the callback entry.
+llvm::StoreInst *rootStore(llvm::AllocaInst &Slot, llvm::BasicBlock &Entry,
+                           size_t &WorkUsed);
+/// Materialize the ESP of a callback after checkPrivateStack succeeds.
+llvm::Value *createPrivateStack(const X86RegistrationCallbackFrame &Frame,
+                                llvm::IRBuilderBase &Builder);
 llvm::Value *filterResult(const llvm::ReturnInst &Return,
                           bool SourceProjection = false);
 bool isStaticEntryAlloca(const llvm::AllocaInst &Slot,
                          const llvm::Function &Parent);
 bool isPrivateSlotInitializer(const llvm::User *User,
-                              const llvm::AllocaInst &Slot);
+                              const llvm::AllocaInst &Slot,
+                              bool SourceProjection = false);
 /// Emitter-private SSA transport for one exact callback stack displacement.
 struct RegistrationStackCopy {
   int64_t Offset = 0;
@@ -64,7 +72,8 @@ llvm::Error checkPrivateStack(
     std::set<llvm::AllocaInst *> &PrivateSlots, size_t &WorkUsed,
     const std::set<llvm::StoreInst *> *SourceStores = nullptr,
     llvm::ArrayRef<X86RegistrationCatchStackResume> Resumes = {},
-    std::set<const llvm::StoreInst *> *PrivateStores = nullptr);
+    std::set<const llvm::StoreInst *> *PrivateStores = nullptr,
+    bool SourceProjection = false);
 llvm::Expected<CallbackPlan>
 prepareCallback(llvm::Function &Parent,
                 const X86RegistrationCallbackRequest &Request, size_t &WorkUsed,
