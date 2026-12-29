@@ -251,6 +251,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds, 256 turns; serial → combined.** Exact 38/56 → 55/56, strict 35/56 → 51/56, P90 11857 → 13535 ms. One control lacked complete usage; 55 metered pairs used 184932 → 159843 tokens. Shared IDs: strict 12/20 → 17/20, P90 7365 → 6836 ms. With short reads fixed, the new answer prompt reduced draft reasoning from 5676 to 4500 tokens. Three correct replies cited the wrong record. Four strict regressions and higher overall P90 rule out enabling it.
 
+**CSV record numbers and read latency (off by default).** [`--record-read-study`](../tools/neverd-harness/README.md#csv-record-numbers-and-read-latency) tests two changes separately and together. A local index pairs every source key with its original CSV record number, counting the header as 1. It neither singles out a match nor supplies the result column. When the next read is unambiguous, Auto can request `low` for that step alone. The model still requests each file in order. The answer and any recheck keep their usual effort. A wrong record still fails strict grading; only a proven conflict permits a recheck.
+
+**Offline calibration.** Both controls reproduced all 88 requests from the earlier file tasks. Only the effort changed on 28 pending reads. Seven drafts received a full index. In separate tests, all 48 valid references passed and all 384 damaged or unsupported references failed. These are not live-model speed or accuracy measurements.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Optional cross-machine channels

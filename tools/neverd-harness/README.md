@@ -9332,6 +9332,118 @@ In the other two, requests before the draft took 15,633 of 18,971 ms
 and 9,405 of 13,535 ms. Reducing final reasoning alone does not address
 these waits. These results do not establish a general latency improvement.
 
+### CSV record numbers and read latency
+
+`--record-read-study` is a paid, opt-in comparison. It does not change
+Auto defaults, manual levels, model settings or tool access. Use the saved Morph
+Responses profile and a new output file:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --record-read-study --paired-rounds 4 \
+  --samples read-records.jsonl
+```
+
+**Why these two changes?** In the preceding trial three correct answers
+failed the record check. The source key and the record number come from
+the same CSV receipt. Separately, in 44 explicit file turns, 112 model
+requests before the draft took 188,141 ms. Of that time, 163,488 ms
+passed before the first observed progress. That includes transport and
+provider work, not just queueing. Across all 48 file turns, the tools
+themselves took 91 ms. Skipping a read would weaken the evidence chain
+without addressing most of the wait.
+
+| Arm | Local source index | Lower effort on pending reads |
+| --- | --- | --- |
+| `serial` | No; original serial reads only | No |
+| `onePass` | No; previous `shortNew` | No |
+| `indexed` | Yes | No |
+| `quick` | No | Yes |
+| `combined` | Yes | Yes |
+
+The last four arms use the same short instructions, directed evidence
+graph and one-pass citation contract. Both switches require explicit
+JSON booleans on the same read-only Auto profile with serial reads,
+`readLean`, `readRoles`, `readOnePass` and the short reading prompt.
+Neither enables the study by itself. An effort receipt records a switch
+only on the request that actually used it.
+
+- **`readRecordIndex`:** For a verified lookup with an explicit key, the
+  local graph pairs *every* key in the source column with its original
+  CSV record number (header = 1). The draft sees this list in file order
+  as untrusted data, not as system instructions. It does not identify
+  the selected row or include the target column. The original tool
+  receipt is unchanged. Duplicates, a list that exceeds the shared
+  character budget, or context pressure omit the **whole** list. Drop
+  this extra input before dropping the citation prompt. Never copy a
+  record number into the model's reply or fix a bad citation.
+- **`readQuickRoute`:** Only when the full request parses and a single
+  requested read is pending can the study ask for `low` on a supported
+  Auto ladder. The model still chooses and requests every file, one
+  step at a time. Check the exact path and receipt before admitting
+  another step. No prefetch, shorter timeout, extra classifier, retry
+  race or change to answer effort. Discovery, broken chains, manually
+  set levels and tool-free rechecks do not use this shortcut.
+
+For example, consider a lookup from `origin` to `destination`:
+
+```csv
+destination,note,origin
+D04,"first
+leg",D20
+D20,return,D04
+```
+
+The index contains `2:"D20"` and `3:"D04"` for column 3. The line break
+inside quotes is part of record 2. For origin `D04`, citing record 2
+is still wrong: `D04` occurs there as a **destination**. A projection
+based on physical lines or on both columns would be misleading.
+
+**Scoring.** Keep the same public answer digest and strict rules as the
+previous study. A wrong record, direction, key, value or unsupported
+reference still fails strict grading even when the answer is right.
+An omitted citation is not a verified citation. Only a proven conflict
+permits one tool-free recheck. Its evidence input must be identical to
+the draft's, including any full index. It never sees the rejected answer.
+
+**Calibration and scope.** At the study lock (`dev` `f6ba7a35fd7`),
+all project compiler inputs matched the offline calibration build.
+On the previous 12 file turns, the Release CLI reproduced all 88
+requests of the serial and one-pass controls on
+loopback. Routing changed only the effort on 28 requests. The index
+added one data message to seven drafts, mapping 43 keys. In 432 more
+loopback cases, 48 valid references passed and all 384 damaged or
+unsupported references failed. They covered six column orders, both
+lookup directions, shared and separate ID sets, leading zeros, English
+and Chinese, quoted fields and shifted records. No live calls were
+used for calibration.
+
+**New panel.** After freezing the policy we checked 14 new questions
+and 31 new files against 610 earlier tasks for repeated prompts, names,
+paths or file contents. The new CSVs include quoted line breaks. Each
+round runs 12 file questions in all five arms and two untreated text
+controls in just `serial` and `combined`. Follow-ups stay in their own
+temporary project. Five first turns with shared IDs count even if a
+read fails. Each pair of arms goes first twice per task over the four
+rounds. The 256 attempts are not 256 independent problems.
+
+Exact and strict rates and end-to-end P90 include every attempt. P90 is
+the observation at rank ⌈0.9 × count⌉. Token counts add input and output,
+including any judge or recheck. Missing usage earns no strict pass and
+is never priced as zero. Compare complete pairs for the main result and
+complete five-arm blocks for file contrasts. On direct requests, add up
+the model calls before each draft, then take P90 across those sums.
+That measurement excludes tools, assessments, drafts and rechecks.
+
+**Decision rule.** Only `combined` is a candidate. Keep every previous
+gate, including a verified cited correction of a missed answer. Reject
+missing usage, stage timing or reasoning counts, a lost exact or strict
+pair on either axis, missing role cues or expected exposures, an
+unverified or wrong record, or no drop in correct replies with wrong
+records. For both files and shared IDs, require lower total and P90
+pre-draft request time, lower end-to-end P90 and fewer tokens than
+`onePass`. The main comparison must also improve on `serial`.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

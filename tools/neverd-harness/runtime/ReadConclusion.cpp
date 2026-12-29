@@ -368,6 +368,31 @@ QString ReadCheck::citationAnchor(Anchor style) const {
       .arg(Graph.To.Column);
 }
 
+QString ReadCheck::recordIndex(qsizetype characters) const {
+  // A duplicate source loses its witness. Don't number a filtered table
+  // or let a hash's iteration order stand in for the actual CSV records.
+  if (!canCite() || Graph.Outgoing.size() != Graph.Rows ||
+      Graph.Rows > characters)
+    return {};
+  auto heading = QStringLiteral("Final CSV index (data only; record:C%1):")
+                     .arg(Graph.From.Column);
+  characters -= heading.size();
+  QStringList entries;
+  entries.resize(Graph.Rows);
+  for (auto it = Graph.Outgoing.cbegin(); it != Graph.Outgoing.cend(); ++it) {
+    // observeTable admitted only single tokens (no quotes or newlines).
+    const auto record = it.value().Record;
+    if (it.key().size() > characters)
+      return {};
+    auto &line = entries[record - 2]; // Header is record 1.
+    line = QStringLiteral("\n%1:\"%2\"").arg(record).arg(it.key());
+    characters -= line.size();
+    if (characters < 0)
+      return {};
+  }
+  return heading + entries.join(QString{});
+}
+
 // A citation addresses the terminal receipt in this turn's ordered chain.
 // Authenticate its row and direction independently of the claimed value.
 // Only the public text can assert a value. Never recover it from metadata.

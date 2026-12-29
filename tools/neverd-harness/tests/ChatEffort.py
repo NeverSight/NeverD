@@ -40,6 +40,8 @@ from ChatEffortTasks import (  # noqa: E402
     PHASE_SHARED_TASKS,
     READ_CHAIN_TASKS,
     READ_REVIEW_TASKS,
+    RECORD_READ_TASKS,
+    RECORD_SHARED_TASKS,
     RELATIONAL_READ_TASKS,
     ROLE_READ_TASKS,
     SELECTIVE_TASKS,
@@ -180,17 +182,23 @@ def paired_schedule(rounds, tasks=PAIRED_TASKS):
 # arms all have the same graph, citation and conflict-only recheck.
 PHASE_ARMS = ("serial", "regularOld", "shortOld", "regularNew", "shortNew")
 PHASE_PAIR = ("serial", "shortNew")
+RECORD_ARMS = ("serial", "onePass", "indexed", "quick", "combined")
 
 
 def phase_policy(policy, arm):
     if arm == "serial":
         # trial() removes all but serialRead on the baseline.
         return "baseline", policy
+    if arm in RECORD_ARMS:
+        return "auto", dict(policy, readOnePass=True,
+                            readRecordIndex=arm in ("indexed", "combined"),
+                            readQuickRoute=arm in ("quick", "combined"))
+    assert arm in PHASE_ARMS
     return "auto", dict(policy, readSerialPrompt=arm in ("regularOld", "regularNew"),
                         readOnePass=arm in ("regularNew", "shortNew"))
 
 
-def phase_schedule(tasks):
+def phase_schedule(tasks, arms=PHASE_ARMS):
     # Cycle by one, then by two, reversing each order on the next pass.
     # Over five file tasks each arm occupies each slot once per round and
     # every ordered pair occurs as neighbours equally often over four rounds.
@@ -198,10 +206,11 @@ def phase_schedule(tasks):
         for i, task in enumerate(tasks):
             if task.turns[0].reads:
                 stride = 1 + n // 2
-                arms = [PHASE_ARMS[(i + j * stride) % 5] for j in range(5)]
+                order = [arms[(i + j * stride) % 5] for j in range(5)]
             else:
-                arms = PHASE_PAIR if i % 2 == 0 else PHASE_PAIR[::-1]
-            for slot, arm in enumerate(arms if n % 2 == 0 else reversed(arms)):
+                pair = (arms[0], arms[-1])
+                order = pair if i % 2 == 0 else pair[::-1]
+            for slot, arm in enumerate(order if n % 2 == 0 else reversed(order)):
                 yield task, arm, slot, n + 1
 
 
@@ -550,6 +559,17 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             step = event["effort"]
             live.check(step["readOnePass"] is True and step.get("readGuidance") == "answer")
             live.check(step.get("readCitation") and c.effort_budget.get("readOnePass") is True)
+        if event["kind"] == "model_request" and "readQuickRoute" in event["effort"]:
+            step = event["effort"]
+            live.check(step["readQuickRoute"] is True and step.get("readGuidance") == "next")
+            live.check(c.effort_budget.get("readQuickRoute") is True and step["level"] == "low")
+            live.check(step["reason"] == "read" and c.effort_budget.get("readOnePass") is True)
+        if event["kind"] == "model_request" and "readRecordIndex" in event["effort"]:
+            step = event["effort"]
+            live.check(step["readRecordIndex"] is True and step.get("readOnePass") is True)
+            live.check(c.effort_budget.get("readRecordIndex") is True)
+            note = event["request"]["input"][-1]
+            live.check(note["role"] == "user" and note["content"].startswith("Final CSV index (data only;"))
         if event["kind"] == "model_request" and event["effort"].get("serialRead"):
             live.check(
                 mode in ("auto", "baseline") and c.workspace and c.effort_budget.get("serialRead")
@@ -1304,13 +1324,43 @@ def read_attempts(arm):
     )
 
 
-def phase_effects(rows):
+def record_metrics(group):
+    # Only serial turns have per-request wait receipts. Count every model
+    # request before the draft (even an extra read), not the recheck. Time
+    # to first progress is part of request time, never an extra charge.
+    direct = [r for r in group if r["steps"] and r["steps"][0].get("serialRead")]
+    waits = []
+    for row in direct:
+        timing = row.get("readWaits", [])
+        if len(timing) != len(row["steps"]):
+            continue
+        draft = len(timing) - 1 - bool(row["steps"][-1].get("readRecheck"))
+        waits.append(timing[:draft])
+    times = sorted(sum(w[1] for w in turn) for turn in waits)
+    complete = bool(waits) and len(waits) == len(direct)
+    steps = [s for row in group for s in row["steps"]]
+    return dict(
+        serialTurns=len(direct), timedTurns=len(waits),
+        routeP90Ms=times[ceil(.9 * len(times)) - 1] if complete else None,
+        routeMs=sum(times) if complete else None,
+        routeFirstMs=sum(w[0] for turn in waits for w in turn) if complete else None,
+        nextReads=sum(s.get("readGuidance") == "next" for s in steps),
+        quickReads=sum(bool(s.get("readQuickRoute")) for s in steps),
+        indexes=sum(bool(s.get("readRecordIndex")) for s in steps),
+        cited=sum(r.get("localForm") == "cited_claim" for r in group),
+        wrongRecords=sum(r.get("citationIssue") == "record" for r in group),
+        correctWithWrongRecord=sum(r["answerCorrect"] and r.get("citationIssue") == "record"
+                                   for r in group),
+    )
+
+
+def phase_effects(rows, *, records=False):
     # Use the same complete blocks for all contrasts. Keep failures in
     # the attempt counts and end-to-end P90, even for a missed lookup.
     excluded = {(r["repeat"], r["case"]) for r in rows if r.get("usageIssue")}
     matched = [r for r in rows if (r["repeat"], r["case"]) not in excluded]
     groups = {}
-    for arm in PHASE_ARMS:
+    for arm in RECORD_ARMS if records else PHASE_ARMS:
         attempts = [r for r in rows if r["arm"] == arm]
         group = [r for r in matched if r["arm"] == arm]
         groups[arm] = dict(
@@ -1322,16 +1372,52 @@ def phase_effects(rows):
             onePass=sum(any(s.get("readOnePass") for s in r["steps"]) for r in attempts),
             roleCues=sum(bool(r.get("roleCue")) for r in attempts),
         )
+        if records:
+            groups[arm].update(record_metrics(group))
     contrasts = {}
-    for name, left, right in (
+    comparisons = (
+        ("index", "onePass", "indexed"), ("indexQuick", "quick", "combined"),
+        ("route", "onePass", "quick"), ("routeIndexed", "indexed", "combined"),
+        ("both", "onePass", "combined"),
+    ) if records else (
         ("readsOld", "regularOld", "shortOld"), ("readsNew", "regularNew", "shortNew"),
         ("answerRegular", "regularOld", "regularNew"), ("answerShort", "shortOld", "shortNew"),
-    ):
+    )
+    for name, left, right in comparisons:
         # Reuse paired loss accounting without changing actual arm or slot.
         pair = [dict(r, mode="baseline" if r["arm"] == left else "auto")
                 for r in matched if r["arm"] in (left, right)]
         contrasts[name] = paired_changes(pair) if pair else None
     return dict(arms=groups, effects=contrasts, excludedBlocks=len(excluded))
+
+
+def record_checks(section, *, shared):
+    if section["excludedBlocks"]:
+        return False
+    groups = section["arms"]
+    old, new = groups["onePass"], groups["combined"]
+    if any(c["lostAnswers"] or c["lostCorrect"] for c in section["effects"].values()):
+        return False
+    for arm, g in groups.items():
+        if (g["routeP90Ms"] is None or g["serialTurns"] != old["serialTurns"]
+                or g["draftReasoning"] is None or g["readReasoning"] is None):
+            return False
+        if arm == "serial":
+            continue
+        if shared and (g["roleCues"] != g["metered"] or g["onePass"] != g["metered"]):
+            return False
+        if not g["nextReads"] or not g["onePass"]:
+            return False
+        if g["quickReads"] != (g["nextReads"] if arm in ("quick", "combined") else 0):
+            return False
+        if g["indexes"] != (g["onePass"] if arm in ("indexed", "combined") else 0):
+            return False
+    # Omitted references are not evidence that record selection improved.
+    return (new["cited"] == new["onePass"] and not new["wrongRecords"]
+            and new["correctWithWrongRecord"] < old["correctWithWrongRecord"]
+            and new["routeP90Ms"] < old["routeP90Ms"] and new["routeMs"] < old["routeMs"]
+            and new["allAttempts"]["p90Ms"] < old["allAttempts"]["p90Ms"]
+            and new["tokens"] < old["tokens"])
 
 
 def phase_checks(section, *, shared):
@@ -1360,7 +1446,7 @@ def phase_checks(section, *, shared):
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
                        choice=False, graph=False, binding=False, citation=False, anchor=False, roles=False,
-                       lean=False, phases=False):
+                       lean=False, phases=False, records=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
@@ -1389,9 +1475,10 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     if roles:
                         tasks = LEAN_READ_TASKS if lean else ROLE_READ_TASKS
         local = True
+    arms = RECORD_ARMS if records else PHASE_ARMS
     if phases:
-        tasks = PHASE_READ_TASKS
-    plan = phase_schedule(tasks) if phases else paired_schedule(rounds, tasks)
+        tasks = RECORD_READ_TASKS if records else PHASE_READ_TASKS
+    plan = phase_schedule(tasks, arms) if phases else paired_schedule(rounds, tasks)
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
         for t, m, slot, n in plan
@@ -1404,7 +1491,7 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
         live.check(lean and rounds == 4 and len(rows) == 256)
         live.check(all(r["mode"] == ("baseline" if r["arm"] == "serial" else "auto") for r in rows))
         phase_files = [r for r in rows if r["workspace"]]
-        rows = [r for r in rows if r["arm"] in PHASE_PAIR]
+        rows = [r for r in rows if r["arm"] in (arms[0], arms[-1])]
     excluded = {(r["repeat"], r["case"]) for r in rows if r.get("usageIssue")}
     matched = [r for r in rows if (r["repeat"], r["case"]) not in excluded]
     report = summarize(
@@ -1537,7 +1624,9 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
         # Fix the slice from the fixtures, never from successful reads,
         # actual hints or verdicts. Keep failures in the denominator.
         shared_tasks = LEAN_SHARED_TASKS if lean else SHARED_ROLE_TASKS
-        shared = {task.name for task in (PHASE_SHARED_TASKS if phases else shared_tasks)}
+        if phases:
+            shared_tasks = RECORD_SHARED_TASKS if records else PHASE_SHARED_TASKS
+        shared = {task.name for task in shared_tasks}
         pairs = [r for r in matched if r["case"] in shared]
         for mode, group in report.items():
             arm = [r for r in rows if r["mode"] == mode and r["case"] in shared]
@@ -1561,10 +1650,11 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     or old["guidance"] or not new["guidance"]["next"] or not new["guidance"]["answer"]):
                 report["auto"]["minimumChecksPassed"] = False
         if phases:
-            full = phase_effects(phase_files)
-            overlap = phase_effects([r for r in phase_files if r["case"] in shared])
+            full = phase_effects(phase_files, records=records)
+            overlap = phase_effects([r for r in phase_files if r["case"] in shared], records=records)
             report["phases"] = dict(files=full, sharedRoles=overlap)
-            if not phase_checks(full, shared=False) or not phase_checks(overlap, shared=True):
+            checks = record_checks if records else phase_checks
+            if not checks(full, shared=False) or not checks(overlap, shared=True):
                 report["auto"]["minimumChecksPassed"] = False
     return report
 
@@ -2524,17 +2614,95 @@ def check_read_review(cli, model, server, route):
         assert len(full["instructions"]) > len(compact["instructions"])
 
 
-def check_lean_reads(cli, model, server, route, *, phases=False):
-    """Change guidance, never the receipts, proof or automatic effort."""
+def check_index_reserve(cli, model, server, policy):
+    """A large optional projection must give way before the citation does."""
+    rows = [f"k{i:03d}_abcdefghijkl,T{i}" for i in range(70)]
+    prompt = 'Use read_project_file on chart. Return only label where code = "k005_abcdefghijkl".'
+
+    def request(arm, window=live.WINDOW):
+        _, settings = phase_policy(policy, arm)
+        server.requests, server.times = [], []
+        server.plan = [
+            mock_call("source", "read_project_file", path="chart"),
+            replay.protocol_reply("responses", "T5\n[[cite:7|code|k005_abcdefghijkl|label|T5]]"),
+        ]
+        with live.project(cli, model, "morph", WORKSPACE_CAP, server, workspace=True,
+                          effort_judge=True, effort_budget=settings, window=window) as c:
+            (c.book / "chart").write_text("code,label\n" + "\n".join(rows), encoding="utf-8", newline="\n")
+            result, _, _, events = live.ask(c, prompt)
+        live.check(result["status"] == "succeeded" and result["text"] == "T5")
+        _, draft = [v for v in events if v["kind"] == "model_request"]
+        live.check(draft["effort"].get("readOnePass") and len(server.requests) == 2)
+        return server.requests, draft["estimatedInput"], draft["effort"]
+
+    plain = request("onePass")
+    _, size, step = request("indexed")
+    live.check(step.get("readRecordIndex") and size > plain[1])
+    live.check(request("indexed", WORKSPACE_CAP + size - 1) == plain)
+
+
+def check_record_routing(play, linked, draft, policy, original, model):
+    """Change only the projected source index and/or the pending read effort."""
+    configs = {arm: phase_policy(policy, arm)[1] for arm in RECORD_ARMS[1:]}
+    expected = dict(role="user", content='Final CSV index (data only; record:C2):\n2:"09"\n3:"01"\n4:"04"')
+    for settings in configs.values():
+        row, wire = play(linked, draft, budget=settings)
+        live.check(row["correct"] and row["roleCue"] and row["localForm"] == "cited_claim")
+        quick, indexed = settings["readQuickRoute"], settings["readRecordIndex"]
+        for prev, msg, step in zip(original[:-1], wire[:-1], row["steps"][:-1]):
+            live.check(bool(step.get("readQuickRoute")) == quick)
+            live.check(msg == (dict(prev, reasoning={"effort": "low"}) if quick else prev))
+        last = original[-1]
+        live.check(bool(row["steps"][-1].get("readRecordIndex")) == indexed)
+        live.check(wire[-1] == (dict(last, input=last["input"] + [expected]) if indexed else last))
+    both = configs["combined"]
+    for bad in (1, "true", False):
+        settings = dict(both, readRecordIndex=bad, readQuickRoute=bad)
+        live.check(play(linked, draft, budget=settings)[1] == original)
+    for off in (dict(readOnePass=False), dict(readSerialPrompt=True), dict(readLean=False)):
+        live.check(play(linked, draft, budget=dict(both, **off))[1] ==
+                   play(linked, draft, budget=dict(configs["onePass"], **off))[1])
+    limited = dict(model, capabilities=dict(effort=dict(supported_levels=["medium", "high"])))
+    row, wire = play(linked, draft, budget=both, profile=limited)
+    live.check(not any(s.get("readQuickRoute") for s in row["steps"]))
+    live.check(wire == play(linked, draft, budget=configs["indexed"], profile=limited)[1])
+    first, (name, body) = linked.reads
+    broken = Turn(linked.prompt, "unknown", (first, (name, body + "\n03,01")))
+    row, wire = play(broken, budget=both)
+    live.check("localVerdict" not in row and "readGuidance" not in row["steps"][-1])
+    live.check(wire[-1] == play(broken, budget=configs["onePass"])[1][-1])
+    # Do not replace a false record, invert the relation or repair an
+    # unsupported claim. Only a proven public conflict permits a recheck.
+    for cite, issue in (("2|origin|01|end|04", "record"), ("3|end|01|origin|04", "fields")):
+        row, _ = play(linked, f"04\n[[cite:{cite}]]", budget=both)
+        live.check(row["answerCorrect"] and not row["correct"] and row["citationIssue"] == issue)
+        live.check("recheckVerdict" not in row)
+    wrong = "09\n[[cite:3|origin|01|end|09]]"
+    row, wire = play(linked, wrong, "04", budget=both)
+    live.check(row["correct"] and row["recheckVerdict"] == "match")
+    plain = play(linked, wrong, "04", budget=configs["onePass"])[1][-1]
+    live.check(wire[-1] == dict(plain, input=plain["input"] + [expected]))
+    live.check(wire[-1]["input"] == wire[-2]["input"])
+    # Duplicates elsewhere or an oversized index: keep the full citation
+    # contract and evidence, never supply a partial or ambiguous legend.
+    for tail in ("\n03,04", "\n03," + "z" * 2048):
+        extra = Turn(linked.prompt, linked.answer, (first, (name, body + tail)))
+        row, wire = play(extra, draft, budget=both)
+        live.check(row["correct"] and row["steps"][-1].get("readOnePass"))
+        live.check(wire == play(extra, draft, budget=configs["quick"])[1])
+
+
+def check_lean_reads(cli, model, server, route, *, phases=False, records=False):
+    """Keep the evidence chain and proof unchanged across all treatments."""
     # A missing usage receipt isn't priced or given strict credit. It
     # still counts when the control passed on the same scheduled attempt.
-    records = [
+    misses = [
         dict(repeat=1, case=key, mode=mode, correct=ok, **details)
         for key, details in (("uncounted", dict(usageIssue="unverified_request_shape")),
                              ("search", dict(verified=False, otherTools=1)))
         for mode, ok in (("baseline", True), ("auto", None))
     ]
-    live.check(read_attempt_changes(records) == dict(
+    live.check(read_attempt_changes(misses) == dict(
         gainedCorrect=0, lostCorrect=2, lostByReceipt=dict(unverified_request_shape=1, extra_tool=1)
     ))
     roles = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
@@ -2543,7 +2711,7 @@ def check_lean_reads(cli, model, server, route, *, phases=False):
                  readCitation=True, readAnchor=True, readRoles=True)
     policy = dict(roles, readLean=True)
 
-    def play(turn, draft=None, repair=None, budget=policy):
+    def play(turn, draft=None, repair=None, budget=policy, profile=model):
         server.requests, server.times = [], []
         server.plan = [mock_call(f"read{i}", "read_project_file", path=p)
                        for i, (p, _) in enumerate(turn.reads)]
@@ -2560,7 +2728,7 @@ def check_lean_reads(cli, model, server, route, *, phases=False):
                         usage=dict(input_tokens=112, output_tokens=30,
                                    output_tokens_details=dict(reasoning_tokens=tokens)),
                     )
-        row, = trial(cli, model, Task("focus", (turn,)), "auto", server, policy=budget)
+        row, = trial(cli, profile, Task("focus", (turn,)), "auto", server, policy=budget)
         live.check(row["verified"] and row["requests"] == len(server.requests) == len(server.plan))
         return row, server.requests
 
@@ -2600,6 +2768,9 @@ def check_lean_reads(cli, model, server, route, *, phases=False):
         live.check('C1(end)=answer, C2(origin)="01"' in text and "header=1" in text)
         live.check("04" not in text and "09" not in text)
         live.check(text.endswith("[[cite:<record>|origin|01|end|<value>]]"))
+        if records:
+            check_record_routing(play, linked, draft, policy, new, model)
+            check_index_reserve(cli, model, server, policy)
         _, crossed = phase_policy(policy, "regularNew")
         row, both = play(linked, draft, budget=crossed)
         live.check(both == before[:-1] + new[-1:] and row["correct"] and row["roleCue"])
@@ -2787,7 +2958,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                     serial_read=False, review=False, local=False, relations=False,
                     conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
                     choice=False, graph=False, binding=False, citation=False, anchor=False, roles=False,
-                    lean=False, phases=False):
+                    lean=False, phases=False, records=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -2807,7 +2978,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         try:
             if serial_read:
                 if lean:
-                    check_lean_reads(cli, model, server, route, phases=phases)
+                    check_lean_reads(cli, model, server, route, phases=phases, records=records)
                 roles = roles or lean
                 anchor = anchor or roles
                 citation = citation or anchor
@@ -4040,27 +4211,61 @@ def check_calculation_gains():
     assert budget.count_allowance([complete] * 3 + [complete[:1]] * 3, 1200) == 450
 
 
-def check_phase_plan():
-    tasks = PHASE_READ_TASKS
+def check_phase_schedule(tasks, shared_tasks, arms, previous):
     assert len(tasks) == len({t.name for t in tasks}) == 12
     assert sum(len(t.turns) for t in tasks) == 14
     assert sum(bool(u.reads) for t in tasks for u in t.turns) == 12
     assert {u.prompt for t in tasks for u in t.turns}.isdisjoint(
-        u.prompt for t in LEAN_READ_TASKS for u in t.turns
+        u.prompt for t in previous for u in t.turns
     )
-    plan = list(phase_schedule(tasks))
+    plan = list(phase_schedule(tasks, arms))
     assert Counter(arm for t, arm, _, _ in plan for _turn in t.turns) == {
-        arm: 56 if arm in PHASE_PAIR else 48 for arm in PHASE_ARMS
+        arm: 56 if arm in (arms[0], arms[-1]) else 48 for arm in arms
     }
     # A follow-up is still in its own arm, but not another shared lookup.
-    shared = [p for p in plan if p[0] in PHASE_SHARED_TASKS]
+    shared = [p for p in plan if p[0] in shared_tasks]
     assert len(shared) == 100
     assert Counter((arm, slot, n) for _, arm, slot, n in shared) == Counter(
-        (arm, slot, n) for arm in PHASE_ARMS for slot in range(5) for n in range(1, 5)
+        (arm, slot, n) for arm in arms for slot in range(5) for n in range(1, 5)
     )
     edges = Counter((a[1], b[1]) for a, b in zip(shared, shared[1:]) if b[2])
     assert len(edges) == 20 and set(edges.values()) == {4}
 
+
+def check_record_plan():
+    check_phase_schedule(RECORD_READ_TASKS, RECORD_SHARED_TASKS, RECORD_ARMS, PHASE_READ_TASKS)
+    rows = []
+    for arm in RECORD_ARMS:
+        quick = arm in ("quick", "combined")
+        indexed = arm in ("indexed", "combined")
+        one = arm != "serial"
+        rows.append(dict(
+            arm=arm, case="probe", repeat=1, requests=2, answerCorrect=True, correct=not one or indexed,
+            roleCue=one, steps=[
+                dict(serialRead=True, readQuickRoute=quick, readGuidance="next" if one else None),
+                dict(readOnePass=one, readRecordIndex=indexed),
+            ],
+            localForm="cited_claim" if indexed else None,
+            citationIssue="record" if one and not indexed else None,
+            input=100, output=3 if quick else 8, elapsedMs=18 if quick else 29,
+            readReasoningTokens=2, draftReasoningTokens=1,
+            readWaits=[[2, 4 if quick else 9, False], [3, 7, False]],
+        ))
+
+    def passes(**change):
+        data = phase_effects(rows[:-1] + [dict(rows[-1], **change)], records=True)
+        return record_checks(data, shared=True)
+
+    assert passes()
+    for change in (dict(correct=False), dict(answerCorrect=False), dict(roleCue=False),
+                   dict(localForm=None), dict(citationIssue="record"), dict(elapsedMs=30),
+                   dict(readWaits=rows[1]["readWaits"]), dict(readWaits=[]), dict(output=9),
+                   dict(usageIssue="incomplete_answer_receipt", input=None, output=None, correct=None)):
+        assert not passes(**change)
+
+
+def check_phase_plan():
+    check_phase_schedule(PHASE_READ_TASKS, PHASE_SHARED_TASKS, PHASE_ARMS, LEAN_READ_TASKS)
     # Synthetic receipts only. One missing measurement removes the entire
     # block from token comparisons, but never from the quality denominator.
     rows = []
@@ -4087,6 +4292,7 @@ def check_phase_plan():
 
 def check_comparison_inputs(cli):
     check_phase_plan()
+    check_record_plan()
     check_calculation_gains()
     trial_preflight(cli)
     trial_preflight(cli, savings=CAP - 1)
@@ -4177,7 +4383,7 @@ def self_test(cli, shard=None):
                 check_trial_guards(cli, model, server, policy["route"])
                 check_serial_reads(cli, model, server, policy["route"])
                 check_read_scope(cli, model, server, policy["route"])
-                check_lean_reads(cli, model, server, policy["route"], phases=True)
+                check_lean_reads(cli, model, server, policy["route"], phases=True, records=True)
             if shard in (None, "evidence", "claims"):
                 print("RUN effort.claims", flush=True)
                 check_read_review(cli, model, server, policy["route"])
@@ -4560,6 +4766,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--record-read-study", action="store_true",
+        help="billable serial control and crossed record index/read effort (4 rounds, 256 turns)",
+    )
+    comparison.add_argument(
         "--phase-read-study", action="store_true",
         help="billable serial control and crossed read/answer prompts (4 rounds, 256 turns)",
     )
@@ -4712,9 +4922,11 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    phases = args.phase_read_study
+    records = args.record_read_study
+    phases = args.phase_read_study or records
     if phases and args.paired_rounds != 4:
-        parser.error("--phase-read-study requires --paired-rounds 4")
+        flag = "--record-read-study" if records else "--phase-read-study"
+        parser.error(f"{flag} requires --paired-rounds 4")
     lean = args.lean_read_study or phases
     use_roles = args.role_read_study or lean
     use_anchor = args.anchor_read_study or use_roles
@@ -4819,7 +5031,7 @@ def main():
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
             graph=use_graph, binding=use_binding, citation=use_citation, anchor=use_anchor,
-            roles=use_roles, lean=lean, phases=phases,
+            roles=use_roles, lean=lean, phases=phases, records=records,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
@@ -4861,6 +5073,8 @@ def main():
             if lean:
                 policy["readLean"] = True
                 tasks = PHASE_READ_TASKS if phases else LEAN_READ_TASKS
+                if records:
+                    tasks = RECORD_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -4869,7 +5083,7 @@ def main():
             tasks = LOCAL_READ_TASKS
         if phases:
             phase_base = policy
-            plan = list(phase_schedule(tasks))
+            plan = list(phase_schedule(tasks, RECORD_ARMS if records else PHASE_ARMS))
             planned = sum(len(t.turns) for t, *_ in plan)
             live.check(planned == 256)
         else:
@@ -4993,7 +5207,7 @@ def main():
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
             graph=use_graph, binding=use_binding, citation=use_citation, anchor=use_anchor,
-            roles=use_roles, lean=lean, phases=phases,
+            roles=use_roles, lean=lean, phases=phases, records=records,
         )
         print(json.dumps(report, indent=2))
         if (report["baseline"]["allAttempts"]["excludedPairs"]

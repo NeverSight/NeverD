@@ -517,6 +517,11 @@ void HarnessLoop::configureReadTrial() {
     // are collected, or when the verifier may request a correction.
     ReadSerialPrompt = policy["readSerialPrompt"] == true;
     ReadOnePass = policy["readOnePass"] == true;
+    if (ReadOnePass && !ReadSerialPrompt && SerialReadTrial) {
+      ReadRecordIndex = policy["readRecordIndex"] == true;
+      ReadQuickRoute = policy["readQuickRoute"] == true &&
+                       judgeLevels(Profile).contains("low");
+    }
     // Only the opted-in profile needs a second role. Keep the original
     // trust rules, approvals, scope and literal preferences on both.
     ReadSystem = System;
@@ -525,6 +530,22 @@ void HarnessLoop::configureReadTrial() {
         "Project files only. No execution, emulation, debugging, "
         "downloads, installs or reimplementation.\n");
   }
+}
+
+void HarnessLoop::applyReadEffort(TurnProfile &turn) const {
+  // Only route a known next read, after normal tool resolution. Re-evaluate
+  // after each receipt; never downgrade a draft, correction or deep request.
+  if (!ReadQuickRoute || readGuidance() != ReadGuidance::Next ||
+      Budget->Turn.Incomplete || Budget->Turn.Estimated || Budget->TokenLimit ||
+      BeforeHandoff || !Checkpoint.isEmpty() ||
+      (turn.Reason != "chat" && turn.Reason != "tool" &&
+       turn.Reason != "tools"))
+    return;
+  turn.QuickRoute = true;
+  turn.NeedsJudge = false;
+  turn.Reason = "read";
+  turn.Preferred = "low";
+  turn.Request.ReasoningEffort = "low";
 }
 
 bool HarnessLoop::startReadJudge(ModelTurn &turn, const char *initialForm) {

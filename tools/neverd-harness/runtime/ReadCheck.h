@@ -102,6 +102,9 @@ public:
   /// Optionally distinguish shared IDs by physical column.
   enum class Anchor { Query, Roles, Lean, OnePass };
   QString citationAnchor(Anchor style = Anchor::Query) const;
+  /// All source keys in receipt order or nothing. Untrusted file data;
+  /// never include a target column or identify the selected record.
+  QString recordIndex(qsizetype characters) const;
   Comparison citedConclusion(const QString &answer,
                              const QString &citation) const;
   static QString previousValue(const QString &answer);

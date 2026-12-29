@@ -226,6 +226,8 @@ private:
     ModelProfile Request;
     QString Reason, Preferred;
     bool NeedsJudge = false;
+    bool QuickRoute = false;
+    bool RecordIndex = false;
     int ReviewTokens = 0;
     bool VerifyCalculation = false;
     bool GuardCalculation = false;
@@ -241,6 +243,7 @@ private:
   TurnProfile profileForTurn() const;
   QString previousReadAnswer() const;
   void configureReadTrial();
+  void applyReadEffort(TurnProfile &turn) const;
   enum class ReadGuidance { Normal, Paths, Next, Answer };
   ReadGuidance readGuidance() const;
   bool reviewingReads() const { return SerialReadTrial && ReadReview; }
@@ -376,6 +379,8 @@ private:
   bool ReadRoles = false;
   bool ReadSerialPrompt = false;
   bool ReadOnePass = false;
+  bool ReadQuickRoute = false;
+  bool ReadRecordIndex = false;
   QString ReadSystem;
   bool CitingRead = false;
   enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };

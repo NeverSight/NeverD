@@ -4690,3 +4690,108 @@ PHASE_READ_TASKS = (
         "最大总收益是多少？只输出整数。", "86",
     ),)),
 )
+
+
+# New after locking the index and read-routing policy. Count these first
+# turns even when a read fails. A quoted line break is not a new record.
+RECORD_SHARED_TASKS = (
+    Task("stopdrawers", (
+        Turn(
+            'Read stoplist.ptr using read_project_file. Follow the references in order. '
+            'Give only drawer where engraving equals "P_031".', "P_130",
+            (("stoplist.ptr", "swellbox.ref"), ("swellbox.ref", "organstops.csv"),
+             ("organstops.csv", "drawer,manual,engraving\nP_031,I,P_13\nP_013,II,P_103\n"
+                                "P_130,I,P_031\nP_103,I,P_31\nP_13,II,P_301\nP_301,I,P_013\n"
+                                "P_310,II,P_130\nP_31,I,P_310")),
+        ),
+        Turn(
+            "Use read_project_file to open voicing.csv. Report only stop where drawer "
+            "equals your previous answer.", "Celeste",
+            (("voicing.csv", "drawer,stop\nP_301,Gedackt\nP_013,Krummhorn\nP_13,Viola\n"
+                             "P_031,Dulciana\nP_130,Celeste\nP_31,Flute\nP_103,Cornet\nP_310,Reed"),),
+        ),
+    )),
+    Task("cabinetmove", (Turn(
+        '使用 read_project_file 读取分馆迁移.txt。依次读取所有链接。只输出当原柜等于"秋池"时的新柜。',
+        "春亭", (("分馆迁移.txt", "分馆新柜.csv"),
+               ("分馆新柜.csv", "原柜,新柜\n春亭,秋亭\n冬台,秋池\n秋亭,春池\n夏楼,冬楼\n"
+                                "春池,冬台\n秋池,春亭\n冬楼,夏楼")),
+    ),)),
+    Task("cuebuses", (Turn(
+        'Please call read_project_file on cuebook.txt and follow its chain. '
+        'Return only bus where channel = "04.020".', "4.02",
+        (("cuebook.txt", "stagemixer.ptr"), ("stagemixer.ptr", "cuepatch.csv"),
+         ("cuepatch.csv", 'bank,bus,description,channel\r\nA,004.02,"left, low",04.20\r\n'
+                          'C,"04.020","rear\r\nspeaker",04.2\r\nB,04.2,front,4.02\r\n'
+                          'A,04.20,"stage ""L""",4.20\r\nC,4.20,wing,004.02\r\n'
+                          'B,"4.02",centre,"04.020"\r\n')),
+    ),)),
+    Task("teacuttings", (Turn(
+        '请先用 read_project_file 读取茶圃换签.ref，按顺序跟随所有引用，只返回当原签等于"茶09"时的新签。',
+        "茗90", (("茶圃换签.ref", "扦插区目次.txt"), ("扦插区目次.txt", "扦插标签.csv"),
+                ("扦插标签.csv", "新签,原签,样签\n茗90,茶09,茶9\n茶90,茶9,茗9\n茶09,茶90,茗90\n"
+                                 "茗9,茗90,茶09\n茶9,茗09,茶90\n茗09,茗9,茶9")),
+    ),)),
+    Task("cameraadapter", (Turn(
+        'Call read_project_file to open camhousing.idx. Follow links in order. '
+        'Output only capture_slot where default_slot equals "0O-Q".', "O0-G",
+        (("camhousing.idx", "prismring.ref"), ("prismring.ref", "scanplate.lst"),
+         ("scanplate.lst", "camadapter.csv"),
+         ("camadapter.csv", 'default_slot,note,capture_slot\nO0-Q,red,00-G\nOO-Q,blue,0O-G\n'
+                            '00-Q,"green\nspare",O0-Q\n00-G,amber,0O-Q\nOO-G,white,00-Q\n'
+                            'O0-G,"blue, new",OO-Q\n0O-Q,clear,O0-G\n0O-G,grey,OO-G')),
+    ),)),
+)
+
+
+RECORD_READ_TASKS = (
+    *RECORD_SHARED_TASKS,
+    Task("kilnshades", (Turn(
+        'Use read_project_file to read kilnqueue.ref and follow the references. '
+        'Report only colour where batch = "HS.040".', "Viridian",
+        (("kilnqueue.ref", "oxideindex.lst"), ("oxideindex.lst", "firedtiles.csv"),
+         ("firedtiles.csv", "batch,colour,group\nHS.04,Ivory,A\nHS.004,Umber,B\nHS.400,Cobalt,A\n"
+                            "HS.40,Ochre,B\nHS.040,Viridian,B")),
+    ),)),
+    Task("gaugeoffsets", (
+        Turn(
+            "请调用 read_project_file 读取测针甲.dat，依次读取引用，只输出大于-12的整数的中位数。",
+            "15", (("测针甲.dat", "-12\n37\n8\n-5\n-26\n41\n测针乙.dat"),
+                   ("测针乙.dat", "6\n37\n-6\n-16\n82\n15\n末组偏移.json"),
+                   ("末组偏移.json", "[0,-11,34,19,-32,7,64]")),
+        ),
+        Turn(
+            "Read gaugezero.txt with read_project_file. Multiply your previous answer by nine, "
+            "then subtract the file value. Return only the integer.", "664", (("gaugezero.txt", "-529"),),
+        ),
+    )),
+    Task("threadswatch", (Turn(
+        '用 read_project_file 读取刺绣样本.lst。跟随所有链接。只输出当色名等于"烟紫"时的线号。',
+        "023R", (("刺绣样本.lst", "丝线色卡.csv"),
+                 ("丝线色卡.csv", "色名,线号\n紫烟,320R\n暮紫,R023\n烟紫,023R\n霞紫,R230\n烟灰,203R\n绛紫,R032")),
+    ),)),
+    Task("joinerytools", (Turn(
+        "请用 read_project_file 读取木作盘点.txt。按顺序读取引用。只返回按余额降序排列的件名，用英文逗号分隔。",
+        "木钻,大锉,长锯,短锯,墨斗,小锉,尖钳,曲尺",
+        (("木作盘点.txt", "工具房索引.ref"), ("工具房索引.ref", "木工用具.csv"),
+         ("木工用具.csv", "件名,余额\n短锯,23\n尖钳,-7\n长锯,38\n墨斗,18\n曲尺,-17\n木钻,102\n小锉,-6\n大锉,39")),
+    ),)),
+    Task("sachetpacking", (Turn(
+        "Starting at sachetjobs.log, follow each file reference in order. What is the maximum "
+        "number of complete display kits that can be packed for sale? Reply only with the integer.", "373",
+        (("sachetjobs.log", "31 boxes of 26 amber sachets; 48 boxes of 25 clear sachets.\nkitlosses.txt"),
+         ("kitlosses.txt", "Discard 17 amber and 23 clear. Then reserve 42 amber and 49 clear.\nkitrecipe.txt"),
+         ("kitrecipe.txt", "One display kit takes two amber sachets and three clear sachets.")),
+    ),)),
+    # No file policy is active on either side of the text controls.
+    Task("orchardwalk", (Turn(
+        "Walk from (0,0) to (7,5) on a grid using only unit steps east and north. Avoid the "
+        "points (2,2) and (5,3). How many paths change direction exactly five times between "
+        "consecutive steps? Return just the count.", "80",
+    ),)),
+    Task("exhibitionfees", (Turn(
+        "将五场展览A、B、C、D、E排在周一到周五，每天一场，每场一次。各展览从周一到周五的电费分别是："
+        "A(12,19,6,14,8)，B(18,7,11,16,9)，C(5,12,4,9,17)，D(8,17,12,7,13)，E(10,8,15,12,5)。"
+        "B必须早于E，D与A不能在相邻两天，C不能在周三。最低总电费是多少？只输出整数。", "35",
+    ),)),
+)

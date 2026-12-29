@@ -2955,6 +2955,18 @@ void HarnessLoop::next() {
                !VisibleTools.isEmpty() && !Budget->Turn.Incomplete &&
                !Budget->Turn.Estimated && !Budget->TokenLimit &&
                Prompt.size() <= model_limits::kEffortJudgeCharacters;
+  applyReadEffort(turn);
+  // Like the notes projection, this is data, not a system instruction.
+  // Project it only onto the admitted input. A blind recheck must reuse
+  // that exact input, never a rejected draft. Current stays unchanged.
+  if (ReadRecordIndex && CitingRead && readGuidance() == ReadGuidance::Answer) {
+    const auto index = LocalRead->recordIndex(
+        model_limits::kEffortJudgeCharacters - Prompt.size());
+    if (!index.isEmpty()) {
+      History.append(ProviderCodec::message("user", index));
+      turn.RecordIndex = true;
+    }
+  }
   auto instructions = requestInstructions();
   auto request = ProviderCodec::request(requestProfile, instructions, History,
                                         VisibleTools);
@@ -2990,10 +3002,19 @@ void HarnessLoop::next() {
   auto local = Usage.prepare(request, BeforeHandoff.has_value());
   // Drop the optional hint before it could cause compaction or take space
   // from the user's prompt or full answer reserve.
-  if ((ReviewTokens || CitingRead) &&
-      (std::max(local, Usage.Tokens) >= Profile.compactionThreshold() ||
-       Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
-       local > allowance)) {
+  const auto tight = [&] {
+    return std::max(local, Usage.Tokens) >= Profile.compactionThreshold() ||
+           Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
+           local > allowance;
+  };
+  if (turn.RecordIndex && tight()) {
+    turn.RecordIndex = false;
+    History.removeLast();
+    request = ProviderCodec::request(requestProfile, instructions, History,
+                                     VisibleTools);
+    local = Usage.prepare(request, BeforeHandoff.has_value());
+  }
+  if ((ReviewTokens || CitingRead) && tight()) {
     ReviewTokens = 0;
     CitingRead = false;
     instructions = requestInstructions();
@@ -3248,6 +3269,10 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
   if (SerialReadTrial && !tools.isEmpty())
     receipt["serialRead"] = true;
+  if (turn.QuickRoute)
+    receipt["readQuickRoute"] = true;
+  if (turn.RecordIndex)
+    receipt["readRecordIndex"] = true;
   switch (readGuidance()) {
   case ReadGuidance::Normal:
     break;
