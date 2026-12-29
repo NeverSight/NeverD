@@ -661,8 +661,8 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
       !ordinaryBody(Func) || !supportedABI(Func, Image) ||
       Func.CC != CallingConv::Win64)
     return std::nullopt;
-  const auto [Begin, End] = Func.ObjectRegions->Regions.front();
-  if (End > 0 || Begin >= End || Begin < -Func.FrameSize)
+  const auto &[Begin, End, KeepsLowBits] = Func.ObjectRegions->Regions.front();
+  if (KeepsLowBits || End > 0 || Begin >= End || Begin < -Func.FrameSize)
     return std::nullopt;
   const auto Format = Image.abiFormat();
   const auto &TRI = getTargetRegInfo(Image.Arch);
@@ -785,8 +785,9 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
       !supportedABI(Func, Image))
     return std::nullopt;
 
-  const auto [Begin, End] = Func.ObjectRegions->Regions.front();
-  if (End > 0 || Begin >= End)
+  // A separate array would no longer inherit the original stack residue.
+  const auto &[Begin, End, KeepsLowBits] = Func.ObjectRegions->Regions.front();
+  if (KeepsLowBits || End > 0 || Begin >= End)
     return std::nullopt;
   size_t Work = limits::ir::kSourceFrameBorrowWork;
   const auto &TRI = getTargetRegInfo(Image.Arch);

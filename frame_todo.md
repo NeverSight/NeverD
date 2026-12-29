@@ -1,5 +1,152 @@
 # 栈帧与调用恢复：临时交接
 
+## 当前交接：HighC 和 LLVMC 的栈对象、短调用和共享显示
+
+这是 `codex/frame-storage-bounds`（`9d6f96d34a`）与主线的集成。先在 `2a3f59afb4` 上验证引擎变更（`e3dfc265d3`），再接入 `67040ea1fc` 的 CLI / F5 共享显示。比较这次共享显示修复时用 `67040ea1fc` 作对照；不要把旧分支的结果当成这个版本的基线。
+
+分支原先用一个连续对象裁边；主线现在先在 MedIR 确定 `FrameObjects::Regions`，HighC 与 LLVMC 再按各自需要组织成员。**不要把旧版 `sourceFrameStorage` 或单记录的布局规则移植回来。** 下方各阶段的数字和函数名只对应当时的实现。
+
+当前规则见下方“普通 F5 和 CLI 的栈布局规则（跨机器协作）”。复验要分别编译默认 CLI、`--stack-layout` 和 F5 展开头文件与常规折叠后的文本，逐项比对成员偏移、对齐和外传地址覆盖的字节。全选复制得到的是原文，不能代替显示文本。
+
+### 已完成
+
+- `Win64Forwarder.SelectOfAFrameAddressUsesItsIntegerValue` 现在对两路输出编译并运行合成用例。局部地址可以指向记录成员，不能靠匹配 `&var_` 判断类型。检查指针与整数混用的编译诊断，分别走本地和外部地址分支，并核对写入位置、宽度及相邻数据。
+- 能否拆分、最低对齐、能否把内部填充改成字段对齐是三个不同的问题。若被调者可能观察地址低位，不能拆分，也不能降低整个对象的对齐。共享的 [StackLayout.cpp](tools/common/reading/StackLayout.cpp) 同时检查下一字段和记录末端；定宽整数数组按元素宽度和数量计算，但不因此成为可改写的字节区。末端未知或可能被补齐时，必要的填充紧跟上一字段。复验 `NeverDMCP`、`NeverDGuiLibraryView` 和下列引擎及 worker 测试。
+- 栈实参转发后，若 HighC 在无形参类型的位置用较宽的 C 变量代替了窄读取，先恢复读取宽度，再由 C 提升。不能靠保留旧的临时栈槽实现截断。复验 `HighCSourceCalls.AnOpenCallKeepsEachWidthOfAForwardedWord` 和两路的 `AAPCS64CallContract.AVectorStackCopyForwardsBothScalarArguments`，后者在 Windows 和 ELF 输入上检查后续参数没有错位。
+- 入口在 [PipelineMedIR.cpp](lib/pipeline/PipelineMedIR.cpp) 的 `settleObjectRegions`。并行修改函数之前先检查本批次中的被调方。传参槽可能还有第二个读者：有时是从寄存器传入的指针，有时指针本身也在栈上传入。只知道参数个数，不能排除这种读取。
+- [MedFrameRegions.cpp](lib/ir/med/pass/MedFrameRegions.cpp) 在认定保存区和实参区可以省略之前检查完整访问区间。两个数组共用游标时，[MedStackRecurrence.cpp](lib/ir/med/pass/MedStackRecurrence.cpp) 要确认同一来源、宽度、步长和计数；把指针起点当作读取宽度，或把最后一个起点当成末字节，都会分错区间。
+- 同一个实参可能同时出现在原始操作数和恢复的列表里。位置、值和宽度一致才共用证据。无符号的 Win64 叶函数若已有原生读写摘要，可检查它如何使用借入的指针；这不代表恢复了原型，也不沿该函数继续扩展。能观察地址数值时，两路都要保留地址相对栈对齐的余数，即便只读一个字节。
+- 对固定长度的导入复制，源和目标都要保留完整的传输区间。只有所有外传的地址都能限定范围，才按最后一个真实访问收紧末端。无恢复列表时检查完整寄存器摘要；间接调用需确认加载的是绑定的槽。不能按名字、形参数量或局部读取的宽度猜测范围。
+- 若两端直接读写的字段都比整次复制短，保留同一记录中的字段及其余被复制的字节。不能把字段拆成独立变量，也不能退化为只显示整个栈的字节数组。复验 `CDisplayFrameRecord.OnlyConfinedImportedTransfersCanUseScalarLocals`。
+
+### 测量口径与复验入口
+
+逐函数命令见下方“本轮复验入口”。在有共享显示的版本，脚本不传参数测默认 CLI，另开空目录传 `--stack-layout` 测完整布局。两次均要核对所有入口。整文件单独比较，另跑 `NeverDHighControlFlowTests`、`NeverDLLVMCPhiTests`、`NeverDCSourcePresentationTests` 和 `NeverDAArch64SourceRegions`，防止循环重排改变访问路径。
+
+以下是 `5c1f99737a` 对 `1bcd5ba7e7` 的历史测量。后续 dev 又合入了 F5 数组对齐和 C 控制流结构化，不能把旧版数字当作新版的预期栈大小。
+
+- 在已有分区模型的 dev（从 `fa74c851e1` 起核对）和集成版，原例 47 个入口的两路独立导出均可用 Clang 22 面向 Windows x64 回编。按相同目标比 `-O2`，两路均未增栈。旧分支最大的残差 `0x12270` 从 504 变为 392 字节，**未修改的 dev 已是 392**，与原始 PE 相同。集成版两路为 280 局部 + 40 调用区 + 8 对齐 + 64 压栈。
+- 在 `1bcd5ba7e7`，`0x12270`、`0x12360` 两路原始导出分别为 392、408 字节，普通 F5 完整展开文本为 376、392。缺少分离证明时必须保留共享记录。把内部填充改成字段对齐前，还要证明记录末端不会被补齐；这两处的 280 字节不能因此变成 288。
+- 与上述对照相比，`0x12D30` 的局部记录从 24 收到 16 字节，另少了 8 字节对齐，两路总栈均由 120 降至 104，与 PE 相同。另外 46 个入口的独立回编栈不变。再查整文件，`0x11D70` 两路均为 152：已验证的导入跳板即使也被列为函数，也不是新的读者。
+- Windows GNU 目标还有 8 个入口的 13 份输出高于 PE（HighC 5、LLVMC 8）。逐项核对后，局部与调用区之和均未超过原始固定分配。比如 `0x111E0` 的 312 与 328 之差在压栈（8 与 24），不是局部前缀。不能拿压栈、寄存器溢出和对齐的差额去削减对象。这些数字也不能证明每个局部的每个字节都必需。
+- `0x126D0` 两路正文都是短调用，`-O2` 均为 0 字节。界面可显示 Intel 注释；完整 C 导出保留编译器适配。不要只截取正文作为翻译单元。
+- 除下方分支测试外，增加 `NeverDMedFrameRegionsTests`、`NeverDHighCFrameStorageTests`、`NeverDLLVMFrameRegionsTests`、`NeverDFrameSizeTests`、`NeverDSysVCallContractTests`，尤其是 `FrameSize.AnUnlistedLeafCanAlsoReadTheAddress` 和 `MedFrameRegions.TheSameOperandHasOnlyOneBorrow`。大小测试需要跨目标 Clang 和 `lld-link`。前后使用相同的目标三元组、头文件和优化选项。全模块、独立函数、内联关闭三组分开看。
+- 重点复验 `Win64CallContract.FrameStorageIsIndependentOfListingAnImportStub` 和 `Win64CallContract.AByteTransferCanEndBeforeTheTopOfTheFrame`。若另一端只读半个字段，仍要覆盖整次传输；即使先打印地址，也不能把已证明宽度的字段扩大为指针宽度。另查 `MedFrameRegions` 的原始操作数、导入槽、结果别名和第二读者反例。
+
+```sh
+python3 scripts/build.py build-release --parallel 4 --target \
+  neverd neverd-worker neverd_shared NeverDMedFrameRegionsTests \
+  NeverDMedEntryFrameTests NeverDWin64CallContractTests
+ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
+  -LE '^NeverDLiftTests$' \
+  -R '^(NeverDWorker(CLI)?StackFrame$|SourceFrame(Suffix|Alignment)\.|MedFrameRegions\.|Win64Forwarder\.SelectOfAFrameAddress|Win64CallContract\.(FrameStorageIsIndependent|AByteTransfer))'
+```
+
+### 未做和下一步
+
+- 真实输入只做离线分析和对象编译，不测试驱动链接、加载或硬件行为。用独立算术夹具验证回读、按地址取低位和写入结果，不能据此声称真实驱动行为等价。
+- 起点和次数各自的上界不是两者的联合上界。若要继续收紧，先补有联合约束和无联合约束的成对测试，再做路径相关证明。未证实的借用、未绑定的实参或其他读者仍需保留其可能观察的空间。
+
+## 分支对照：栈实参、动态边界与 x86 短调用（2026-12-28）
+
+来源分支 `codex/frame-storage-bounds`，本轮对照点 `9770243e9d`。下方数字为分支对照结果，历史阶段的分支状态和待办以当时为准。
+
+**集成到 dev 时的取舍：** `MedABIPass.cpp` 保留主线的 `NamedRegisters()`，它还处理 Darwin 可变参数的栈起点；这里只叠加导入跳板的实测槽位。两个方向的测试都要保留：`DarwinVariadicPointersUseTheNamedRegisterPrefix` 与 `VariadicPointersDoNotTurnAnOpenArityIntoInputs`。不要按调用者写入的寄存器数量重新推断命名参数数量。
+
+### 现在做到了什么
+
+- [调用恢复](lib/ir/med/abi/MedABIPass.cpp) 区分调用点实际传值与声明中的固定参数。直接导入跳板的实测槽位不变成全局原型；可写函数指针的寄存器传值个数也不改变可变参数的固定前缀。
+- [Win64 外部调用声明](lib/backend/c/HighC/COFF/HighCWin64OpenCall.h) 在 C23 之前按实际属性支持选择写法。不要求 NeverC 等前端自称 Clang，不为只有名字的整数调用猜测固定参数数目。已有类型的声明不变。
+- [共享源代码栈分析](lib/ir/med/pass/MedPrologueSaves.cpp) 在实际调用 SP 处核对位置、宽度、值和同块到达的唯一写。逐一检查所有路径上的重叠访问、指针借用、保存槽及调用信息，证明只有传参用途后才抑制重复写。传参和产生实参的副作用仍在。没有依据就保留原写，不能按 `gap` 名字或 ABI 常数裁剪。物理帧不动。
+- HighC 和 LLVMC 在共享边界内各自复核实际访问。动态上界必须包含最后一次访问的**所有字节**；未证明借用范围或有回绕风险就保留上端。取中间地址不等于读取一个指针宽度，展开后的重叠访问也不能拆成不相干的对象。
+- [x86 标量输出](lib/backend/c/render/X86/X86ScalarSystem.h) 在函数体内只写一次 `__inbyte(port)` 这样的短调用，按需生成适配定义；复制回编请用完整导出单元。界面仅在来源唯一且操作和位宽匹配时追加 Intel 或 AT&T 指令注释，保留可编辑实参。汇编方言切换不改变原始 C。REP 的 C 内联汇编也接受两种方言。只有标量调用时，两路不再额外引入 SIMD 头文件；COFF 保留微软声明，混合使用其他指令时仍按需收集头文件。
+
+### 如何复验
+
+接下方的 Release 构建与逐函数脚本。用同一套 Clang 22、头文件和输入，对照点与待验版本**分别导出**，比较 `-O2` 的独立函数；整模块、关闭内联、其他优化级别分别统计。可另加 `-masm=intel` 和 `-masm=att` 检查两条导出路径。
+
+```sh
+python3 scripts/build.py build-release --parallel 4 --target neverd neverd-worker neverd_shared \
+  NeverDMedPrologueSavesTests NeverDWin64CallContractTests NeverDCallArgumentRecoveryTests \
+  NeverDX86VirtualizationSourceTests NeverDX86PortSourceTests NeverDX86RepStateTests NeverDSessionCAPITests
+ctest --test-dir build-release -C Release --no-tests=error --output-on-failure -LE '^NeverDLiftTests$' \
+  -R 'SourceFrameBorrows\.(OnlyTheActual|AccountForEvery)|OnlyUnobservedMatchingSaves|FrameStorageDoesNotImplement|LastIndexedByte|OpenCallsUseAttributes|CallArgumentRecovery\.|X86ScalarSystemSource\.|BothAssemblerDialectsAccept|ConstantWritesDoNotNeedAFrame|ScalarX86Display'
+```
+
+### 结果与下一步
+
+- 该 x64 PE 共 47 个入口，双路 94 份独立回编；相对上述对照点，`-O2` 下 HighC 8 份、LLVMC 7 份栈减小，其余不变。原有 95 对已确认的局部与实参重复写不再出现。重复写对数不是峰值字节数。
+- 不要只用 `-O2` 验收短调用：普通内联可能保留额外的调用区，强制内联也可能让 `-O0` 给形参单独留栈。GNU 回退改为直接绑定操作数后，Clang 22 的 Windows GNU 和 MSVC 目标在两档优化下都没有增栈。双路共 80 处使用短调用，76 处可唯一定位并附加指令注释。另 4 处保留短调用，不猜地址。
+- 最大残差项两路均从 520 降至 504 字节，原始为 392。入口上侧及保存区的 112 字节没有充分证据可删。下一步若能从控制流证明起点与计数的**联合上界**，再连同被调方完整访问范围复核；不能只看单次传输或相邻函数。其他残差先分开看 Clang 保存寄存器、溢出槽和对齐，不拿它们抵扣局部对象。
+- 这里只在离线目标文件上核对驱动；运行级回归用独立合成夹具，不代表在内核运行过。复验主线时用该版本的 LLVM 子模块与构建回执，不复用分支的预编译 LLVM。长期规则见[架构说明](docs/architecture.md)；本文件仅供临时交接。
+
+---
+
+## 上一阶段交接：C 输出的局部栈边界（2026-12-27）
+
+分支 `codex/frame-storage-bounds`，起点是本轮抓取的 `origin/dev`（`1dc1ec0206`）。**本轮未合并到主线**。下方旧交接里的“已合入”只指上一轮。工作台和原始输入没有改动。
+
+### 已完成，接手时先看这里
+
+- 两条输出路径不再把整个物理活动记录照搬成 C 局部对象。`sourceFrameStorage` 使用入口 SP 坐标检查固定分配、每个调用的 SP、目标 ABI 以及实际访问。若调用者自己使用了参数保留区，仍要保留相应字节。只有完整的展开信息和实际隐藏的保存指令都确认，才能把紧邻入口 SP 的连续保存区排除；有可见读写就不能排除。
+- HighC 和 LLVMC 各自复核最终成员、原始读写、取址与传输长度。**仍是一整块连续对象**，不拆散跨成员的缓冲区，不删除槽内的局部写入。保留地址低位和相对偏移。索引只证明下界就只收下界；不能证明时沿用原布局。物理 LLVM 栈、Fast 和栈信息不靠这个结果改写。
+- 指定 x64 PE：47 个入口分别导出、分别编译。修复前后各 192 次 Clang 22 对象编译（47 × 两种输出 × 两档优化，再加 4 次整文件），`.su`、COFF 展开信息和单独 `-S` 计数的函数序言逐项一致。两条路径在 `-O0`、`-O2` 下均为 12 个变小、35 个不变、0 个增大。整文件另有两个调用者因内联受益，关内联后这两个不再变化。
+- 12 个对象的新首字节均有实际引用。HighC 无多余首部；LLVMC 仍有 6 个 `gap0`，第 0 字节就是原始访存的目标，不能按字段名再删。原例的字符串结构和 256 字节缓冲区完整保留：记录 328 → 272 字节，Clang 回编栈 392 → 328 字节。在 `-O2` 下，原始和回编的固定分配同为 304 字节；保存寄存器各需 8 和 24 字节，所以原机器栈为 312 字节，回编为 328 字节。不要用 `sizeof` 推算回编栈。
+- 选定 28 个测试目标，CTest 合计 1,530 通过、21 跳过、0 失败，包括 8 个新增用例。23 个目标组合的 1,116 项合成检查通过；macOS 和 Linux 各 120 组 × 1,024 个输入通过（arm64 原生、x86-64 转译）。另用 14 个 ABI 布局验证对齐与读写；x86-64 ELF 和 Mach-O 的 16 字节空前缀缩到 0，20 字节仅留 4 字节。480 个异常语料入口 × 两种输出与基线逐字节一致。
+
+### 代码从哪里接手
+
+1. [MedIR 的边界证明](lib/ir/med/pass/MedPrologueSaves.cpp)：查 `sourceFrameStorage`。索引递推见 [MedStackRecurrence.cpp](lib/ir/med/pass/MedStackRecurrence.cpp)。
+2. [共同的区间与对齐](lib/backend/c/CFrameMemory.h)：查 `frameStorageBounds`。坐标仍以入口 SP 为准；LLVM 元数据必须属于同一入口、同一分配大小和同一基准偏移。
+3. [HighC](lib/backend/c/HighC/HighCExprWriter.cpp) 的 `collectFrameRecordMembers` 和 [LLVMC](lib/backend/c/LLVMC/LLVMCFuncWriter.cpp) 的 `privateFrameRecordBounds`：最后复核实际访问，再决定能否改变起点。
+
+### 本轮复验入口
+
+使用 [Release 测试构建](CONTRIBUTING.md#choose-a-build-profile)，在同一平台、同一编译器版本对比同一输入。macOS 测试夹具遵循编译器的符号前缀；该改动与产品改动分开提交。
+
+```sh
+python3 scripts/build.py build-release --parallel 4 --target neverd_shared neverd neverd-worker \
+  NeverDMedPrologueSavesTests NeverDCDisplayFrameRecordTests \
+  NeverDWin64CallContractTests NeverDSysVCallContractTests
+ctest --test-dir build-release -C Release --output-on-failure --no-tests=error \
+  -R '^(MedSourceStackAccesses\.OnlyUnobservedMatchingSaves|CDisplayFrameRecord\.(FrameStorage|OnlyBoundedUses)|Win64CallContract\.FrameStorage|SysVCallContract\.FrameStorage)'
+```
+
+对同一输入，在两个独立的空目录分别运行以下脚本（`sh`）。`N` 为对应版本的 CLI，`IMAGE` 为输入，`MINGW_INCLUDE` 为 x64 MinGW 头文件目录。对 `funcs` 列出的**全部**入口逐一验证，不以整文件是否保留跳板为准。按符号匹配 `.su` 与 `.unwind`：取这个函数的 `ALLOC` 字节数加上每条 `PUSH_NONVOL` 的 8 字节。不要累计整个对象文件，同一文件可能含有独立的编译辅助函数。叶函数可以是 `.su` 为 0 且没有展开记录。下列脚本只回编单个入口、保留 C 和报告，不链接或运行驱动。整文件对照则去掉 `--func`，在相同参数下各回编两次。
+
+```sh
+set -eu
+"$N" funcs --no-debug "$IMAGE" > funcs.txt
+awk '$1 ~ /^0x[[:xdigit:]]+$/ { print $1 }' funcs.txt > entries.txt
+test -s entries.txt
+while read -r ea; do
+  "$N" decompile --no-debug "$@" --func="$ea" "$IMAGE" -o "$ea-high.c"
+  "$N" decompile --no-debug "$@" --llvm --func="$ea" "$IMAGE" -o "$ea-llvm.c"
+  for mode in high llvm; do
+    for opt in 0 2; do
+      base="$ea-$mode-O$opt"
+      clang --target=x86_64-w64-windows-gnu -isystem "$MINGW_INCLUDE" \
+        -std=c17 -ffreestanding -fno-strict-aliasing -funwind-tables -Werror \
+        -O"$opt" -fstack-usage -c "$ea-$mode.c" -o "$base.obj"
+      llvm-readobj --unwind "$base.obj" > "$base.unwind"
+      test -s "$base.su"
+      rm "$base.obj"
+    done
+  done
+done < entries.txt
+```
+
+### 未做和下一步
+
+1. 这是离线代码生成和回编验证，不是 Windows 内核执行证明。需要运行级验收时另用可运行的自有源码夹具；不要从反编译 C 的编译成功推断功能等价。
+2. 非默认 LLVM 优化配置另有两处原有的原始数组和四个原有的显式保护输出，本轮没有把这些当成默认路径的 12 处，也没有消掉诊断。下一步先查这些数组的读取来源，再决定是否能收缩。
+3. 异常语料在 Clang 23 下有 29 份原有输出未通过语法检查：24 份 ARM64 仍缺 Microsoft C++ 异常分发桥接，5 份 Thumb 为匿名 `volatile` 结构赋值。Clang 22 还不支持其中 80 份的 `__try`。不能把输出未变算成回编通过。CTest 的跳过项中，20 个受宿主系统或架构限制，另一个需要用真实 MSVC 库生成的 PE32 夹具。
+4. 若要集成，先比较本分支与届时的 `dev`。保留两边新增的用例再跑上面的检查和完整回归。本文件只作临时交接，长期规则见[架构说明](docs/architecture.md)和[测试指南](docs/testing.md)。
+
+---
+
+## 上一轮交接记录（以下为当时状态）
+
 分支：`codex/frame-recovery-handoff`，交接基线为指定的 `origin/dev` 快照 `874b06243f`。**2026-12-24 已按要求合入 `dev`，后面列出的未完成项直接在 `dev` 上继续。** 这份文件单独提交，全部做完后删除。长期的判定规则与回归入口见 [架构说明](docs/architecture.md) 和 [测试指南](docs/testing.md)。
 
 ## 普通 F5 和 CLI 的栈布局规则（跨机器协作）
@@ -13,7 +160,7 @@
 **以当前引擎为准，不把旧驱动的布局写死。** `settleFrameRegions`、HighC 的 `splitFrameStorage` 和 LLVM C 的 `SplitPrivateFramePass` 负责分离对象。`CFrameRecordMembers` 用位置命名的连续字节（例如 `uint8_t var_m30[24];`）即使没有直接引用也不是 `gap`，不能丢掉这些字节或据此扩大原变量的恢复类型。编译器可能自行填充字节；遇到未证实的对齐，停止推算偏移。
 
 - 固定宽度读写的全部字节都能由原始声明证明在同一成员内时，可以改写成成员地址加剩余字节偏移。例如 `0x12270` 的 LLVM C 字段起于 16，读 `[18, 20)` 就是该字段内偏移 2 的两字节。不能按最近的变量或 `var_mNN` 名字猜。同一函数如果还把成员地址传出去，不能因为这次读有界就把整帧拆开。
-- **能用标准对齐语法准确表达的空洞，不单列 `gap`。** 例如 `uint16_t` 后的 14 字节纯填充：把对象已有的 `_Alignas(16)`（C++ 为 `alignas(16)`）移到下一个整数字段，字段仍在 +16。要能证明整个前缀、字段偏移和对象对齐不变；局部类型可能多尾部填充，故有 `sizeof`、整帧或类型被使用、填充直接被访问时不能这样做。开启布局和原始导出始终保留精确布局。
+- **能用标准对齐语法准确表达的空洞，不单列 `gap`。** 例如 `uint16_t` 后的 14 字节纯填充：把对象已有的 `_Alignas(16)`（C++ 为 `alignas(16)`）移到下一个整数字段，字段仍在 +16。但还要证明记录末端也在对齐边界上，不能只核对前缀。若末端未知或会增加尾部填充，保留原对齐，必要的 `gap` 紧跟上一字段显示。比如 280 字节的记录若补到 288，两路显示文本在 Windows x64 下都可能多占 16 字节栈。若有 `sizeof`、整帧或类型被使用、填充直接被访问，仍不移动对齐。开启布局和原始导出始终保留精确布局。
 - **`&frame.成员` 和数组退化也可能暴露相邻字节。** 分区前 `0x120D0` 的 LLVM C 从 8 字节字段的地址复制 32 字节，后面 24 字节不是可删的空洞。若只作为无类型地址使用，且尾部是无直接引用的 `gap` 而非命名对象，可按原始声明证明的完整区间显示带正确对齐的 `uint8_t var_m38[32]`。这表示存储范围而非推断出的源程序类型。不得根据调用长度猜数组大小，也不能把它变成孤立的 `uint64_t`。
 - **同一片内存可以有多个局部视图，但不能拆成碰巧相邻的独立变量。** HighC 和 LLVMC 共用 `tools/common/reading/StackLayout.cpp` 中的 `StackViews`：能证明完整范围、显式对齐和全部读写时，用首个整数的类型声明覆盖整个记录的数组，其余访问点用常量指针指向原偏移。包括前缀、内部间隔和命名尾部；没有证据时不能假定被调者只向高地址访问。数组长度表示可用存储，不是对源码数组的推断。
 - **先判断能否用下标，再判断能否拆分存储。** 后段只有一个取址起点、所有访问的类型和边界都匹配时，将同一数组里的相邻值写成 `p[0]`、`p[1]`，不要多声明一个指针。只有读出后立即转为同宽无符号类型，才可把对应的有符号读合并到无符号数组；保留真正的有符号比较。若只证明了下标，`p` 仍指向覆盖整个区域的数组，不能顺手拆掉前缀。

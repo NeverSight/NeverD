@@ -712,6 +712,23 @@ TEST(HighCFrameStorage, AnObjectIsAsAlignedAsItsUsesNeed) {
             "__int128 var_m18; } stack_storage;");
 }
 
+TEST(HighCFrameStorage, ACallCanObserveTheLowBitsOfASmallObject) {
+  Printed C({{-16, -8, true}});
+  C.store(P::at(-16), P::parameter(0))
+      .call("change", {P::at(-16)})
+      .returns(word(-16));
+  EXPECT_EQ(C.declares(),
+            "_Alignas(16) struct frame_1000 { uint8_t gap0[8]; uint64_t "
+            "var_m10; } stack_storage;");
+  C.runs(R"(
+    int change(uintptr_t p) {
+      *(uint64_t *)p += p & 15;
+      return 0;
+    }
+    int main(void) { return f(5, 7) != 13; }
+  )");
+}
+
 TEST(HighCFrameStorage, AMembersTypeAsksForItsAlignment) {
   // The function takes the low half of a number of sixteen bytes, which no
   // compiler put at the other place.
