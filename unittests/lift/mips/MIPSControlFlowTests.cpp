@@ -144,6 +144,30 @@ TEST_P(MIPSControl,
   }
 }
 
+TEST_P(MIPSControl, UnsizedProcedureHasAnAuditEvenWhenItsBodyCannotLift) {
+  for (bool Guess : {false, true}) {
+    SCOPED_TRACE(Guess);
+    // A procedure record names a start, not a length. An unsupported
+    // instruction still belongs in the body's lift diagnostic.
+    auto Image = image({0x03e00008, 0, 0, 0, 0x42000020, 0x03e00008, 0},
+                       GetParam()); // wait; jr ra; nop
+    Image.MIPS.emplace();
+    Image.MIPS->ABI = isMIPS64(GetParam()) ? MIPSABI::N64 : MIPSABI::O32;
+    Image.Symbols.push_back(Symbol::makeFunc(0x1010));
+    Image.Symbols.back().IsBoundaryGuess = Guess;
+    Decoder Decode;
+    ASSERT_TRUE(Decode.init(Image));
+    FuncDetector Detector;
+    const auto Functions = Detector.detect(Image, Decode);
+    EXPECT_EQ(std::any_of(Functions.begin(), Functions.end(),
+                          [](const auto &F) { return F.first == 0x1010; }),
+              !Guess);
+    const auto Body = CFGBuilder().build(Image, Decode, 0x1010, "waiting");
+    EXPECT_FALSE(Body.hasCompleteLiftCoverage());
+    EXPECT_EQ(Body.UnsupportedInstructionAddresses, std::vector<va_t>{0x1010});
+  }
+}
+
 TEST_P(MIPSControl, DetailOffSnapshotsNeverReadStaleOperandCounts) {
   const auto Code = encode({0x03e00008, 0x24820001}, GetParam());
   Decoder Decode;

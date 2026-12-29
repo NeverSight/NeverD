@@ -29111,8 +29111,12 @@ A call-site declaration binds each argument to its original LowIR
 occurrence and preserves a runtime indirect target. Narrow integer returns
 extend into v0 and double-word integer returns use v0/v1 in target byte order.
 [SGI n32 and n64 subprogram interface](https://techpubs.jurassic.nl/library/manuals/2000/007-2816-005/sgi_html/ch02.html). Linked ELF admission is owned by `ELFMIPSProfile`; dynamic GOT and
-PLT interpretation belongs to the ELF loader. `lib/lift/MIPS` owns integer
-semantics. A `DecodedExecutionUnit` captures a delayed transfer and its slot,
+PLT interpretation belongs to the ELF loader. `ELFMIPSProcedures` checks
+linked classic `.pdr` tables and records unsized function entries. The
+descriptor's frame size says nothing about the code extent. `FuncDetector`
+retains independent entries for lift diagnostics even when a trial decode
+cannot recognize the body. `lib/lift/MIPS` owns integer semantics.
+A `DecodedExecutionUnit` captures a delayed transfer and its slot,
 while normal disassembly consumes one physical instruction. Classic instructions
 occupy four bytes and compressed instructions occupy two or four. LowIR records
 byte ownership and execution order. MedIR expands predicated effects before SSA.

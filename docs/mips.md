@@ -14,6 +14,15 @@ slice, with version-specific instruction checks described below.
 The selected ELF profile determines register width, byte order, stack layout
 and the LLVM target triple. MIPS64 and AArch64 are different instruction sets.
 
+Linked classic ELF images can retain procedure entries in `.pdr` after
+ordinary symbols are removed. Each descriptor starts with a 32-bit address
+in the target byte order, including on n64. NeverD checks that a complete
+instruction fits in executable file-backed code. Existing names and sized
+function bodies take precedence. A retained entry has no inferred size or
+prototype. An unsupported body still appears in the lift diagnostics.
+Mixed-mode images, the R5900, tables with pending relocations and executable
+mappings above the 32-bit address range require other entry evidence.
+
 DWARF 2/3 bit-field layouts use the target byte order when converting offsets
 within a storage unit. A struct inside a union keeps its member declaration
 order in both MIPS byte orders, including fields that span bytes.

@@ -197,6 +197,12 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
                                   llvm::ArrayRef<typename ELFT::Shdr> Sections,
                                   BinaryImage &Img);
 
+/// Recover linked classic MIPS procedure starts absent from the symbol table.
+template <typename ELFT>
+llvm::Error collectMIPSProcedures(const llvm::object::ELFFile<ELFT> &ELF,
+                                  llvm::ArrayRef<typename ELFT::Shdr> Sections,
+                                  llvm::StringRef ShStrTab, BinaryImage &Img);
+
 /// Record the defined symbols of every SHT_SYMTAB / SHT_DYNSYM section in
 /// `Img.Symbols`, and every global or weak function among them in
 /// `Img.Exports`.
