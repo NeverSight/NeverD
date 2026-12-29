@@ -27459,6 +27459,9 @@ deadline beyond the range of 32-bit nanoseconds.
 `ppoll` after a competing reader consumes the event and its descriptor is
 reused for a readable connection. The watched alias waits until the original
 deadline; neither output changes while the call is still pending.
+`LinuxPoll.ReconnectingToSamePeerStartsNewSendAndQuietWindows` reuses the
+same FD and peer across a success, a refusal and another success. Only the
+last stream's bytes and absolute quiet deadline apply after reconnecting.
 
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,
