@@ -1696,6 +1696,81 @@ TEST(HighSymSimplify, EmitsThePackedParityOfAFullWordProduct) {
   }
 }
 
+TEST(HighSymSimplify, ReusesLiveWordsAcrossRewrittenBooleanProducts) {
+  auto Local = [](int Id, uint16_t Size) {
+    return HighExpr::makeVar(tempOfSize(Id, Size));
+  };
+  const auto X = Local(1, 4), Y = Local(2, 4), Z = Local(3, 4), T = Local(4, 4);
+  const auto S = Local(5, 8), A = Local(6, 8), B = Local(7, 8);
+  auto Bin = HighExpr::makeBinop;
+  auto Not = [](ExprPtr V) { return HighExpr::makeUnary(NdOp::INT_NOT, V); };
+  const auto Swap = Bin(NdOp::INT_AND, Z, Bin(NdOp::INT_OR, X, Y));
+  const auto Word =
+      Bin(NdOp::INT_XOR,
+          Bin(NdOp::INT_AND, Not(T),
+              Bin(NdOp::INT_XOR, Bin(NdOp::INT_XOR, X, Y), Swap)),
+          Bin(NdOp::INT_AND, T,
+              Bin(NdOp::INT_XOR, Bin(NdOp::INT_AND, X, Y), Swap)));
+  const auto Mask = Bin(NdOp::INT_XOR, X, Z);
+  // A later SSA version can denote the same emitted local.
+  const auto Next = Local(5, 8);
+  ++Next->Var.SSAVer;
+  S->Var.RenameTag = Next->Var.RenameTag = 5;
+  // This differs on just one of the 16 joint Boolean assignments. In the
+  // near case the stored word differs from the actual base of the powers.
+  const auto Rare =
+      Bin(NdOp::INT_AND, X, Not(Bin(NdOp::INT_OR, Y, Bin(NdOp::INT_OR, Z, T))));
+  enum Mode { Live, Overwrite, Near };
+  for (uint32_t Delta : {0u, 13u})
+    for (const auto Kind : {Live, Overwrite, Near}) {
+      SCOPED_TRACE(Delta);
+      SCOPED_TRACE(Kind);
+      auto Toggle = [&](ExprPtr V) {
+        return Kind == Near ? Bin(NdOp::INT_XOR, V, Rare) : V;
+      };
+      const auto Low = Toggle(integerCast(S, 4));
+      std::vector<HighStmt> Body{
+          assignValue(S, extendInteger(Toggle(Word), 8, Delta != 0)),
+          assignValue(A, extendInteger(Bin(NdOp::INT_AND, Low, Mask), 8)),
+          assignValue(B, extendInteger(Bin(NdOp::INT_AND, Low, Not(Mask)), 8))};
+      if (Kind == Overwrite)
+        Body.push_back(assignValue(Next, extendInteger(X, 8)));
+      const uint32_t Weights[] = {1, 12 + Delta, 31, 31, 12, 1};
+      ExprPtr Sum;
+      for (unsigned I = 0; I <= 5; ++I) {
+        auto Term = HighExpr::makeConst(Weights[I], 4);
+        for (unsigned J = 0; J != 5; ++J)
+          Term = Bin(NdOp::INT_MULT, Term, integerCast(J < I ? B : A, 4));
+        Sum = Sum ? Bin(NdOp::INT_ADD, Sum, Term) : Term;
+      }
+      Body.push_back(returnValue(Sum));
+      simplifyExprSemantics(Body);
+      const auto &Result = Body.back().RetVal;
+      if (Kind == Overwrite)
+        EXPECT_FALSE(containsNode(Result, S)) << Result->str();
+      if (Kind == Live) {
+        EXPECT_TRUE(containsNode(Result, S)) << Result->str();
+        EXPECT_TRUE(containsNode(Result, A) && containsNode(Result, B));
+        EXPECT_LE(llvm::StringRef(Result->str()).count('*'), Delta ? 12u : 6u);
+      }
+      for (uint32_t I = 0; I < 128; ++I) {
+        // (1,2,0,0) distinguishes both the residual term and the near word.
+        const uint32_t Xv = 1 + I * 0x9e3779b9u, Yv = 2 + I * 0x85ebca77u;
+        const uint32_t Zv = I * 0x27d4eb2fu, Tv = I * 0x165667b1u;
+        const uint32_t W = (Xv ^ Yv) ^ ((Xv | Yv) & (Zv ^ Tv));
+        const uint32_t P = W & (Xv ^ Zv), Q = W & ~(Xv ^ Zv);
+        std::unordered_map<int, uint64_t> Values{
+            {1, Xv}, {2, Yv}, {3, Zv}, {4, Tv}};
+        for (const auto &Stmt : Body)
+          if (Stmt.Kind == StmtKind::Assign)
+            Values[Stmt.Dst->Var.Id] =
+                integerValue(Stmt.Val, 0, 0, &Values).getZExtValue();
+        EXPECT_EQ(integerValue(Result, 0, 0, &Values).getZExtValue(),
+                  W * W * W * (W * W + 7u * P * Q) + Delta * P * P * P * P * Q);
+      }
+    }
+}
+
 TEST(HighSymSimplify, ReusesLiveAffineWordInNonzeroResidueLookups) {
   constexpr uint64_t Units[] = {0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D, 0x27D4EB2F,
                                 0x165667B1, 0xD3A2646D, 0xA24BAED5, 0x9FB21C65};
