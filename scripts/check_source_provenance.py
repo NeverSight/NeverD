@@ -421,9 +421,34 @@ class HistoryAllowance:
     # Exact UTF-8 line hashes let a reviewed cleanup avoid republishing private
     # text in this table. Path and full commit restrictions still apply.
     line_sha256: frozenset[str] = frozenset()
+    # Retained credits can also appear in the current source. Never infer
+    # this from a history review of a deleted or redacted line.
+    also_current: bool = False
 
 
 HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
+    HistoryAllowance(
+        path="tools/neverd-collab/NOTICE",
+        rule="provenance-phrase",
+        commits=frozenset({"093cddbea4126e98ff81b89c394bfd17817385ac"}),
+        line="Adapted from huggingface/msgboard by Hugging Face and contributors:",
+        reason=(
+            "The next line pins msgboard at 5180cfec173cfc3224d4461b9f18e0fe63bf0295. "
+            "The notice identifies the Rust changes and bundled Apache-2.0 license."
+        ),
+        also_current=True,
+    ),
+    HistoryAllowance(
+        path="tools/neverd-collab/src/accounts.rs",
+        rule="provenance-phrase",
+        commits=frozenset({"093cddbea4126e98ff81b89c394bfd17817385ac"}),
+        line="// Adapted from msgboard auth.py and store.py (Apache-2.0); see NOTICE.",
+        reason=(
+            "The source credit names the two upstream files and refers to the "
+            "pinned msgboard revision and MSGBOARD-LICENSE in the port notice."
+        ),
+        also_current=True,
+    ),
     HistoryAllowance(
         path="THIRD_PARTY_NOTICES.md",
         rule="provenance-phrase",
@@ -1610,7 +1635,7 @@ def is_allowed_history_line(
     # External policy rules remain authoritative even when their names match.
     return rule in RULES and any(
         a.rule == rule.name
-        and history_commit in a.commits
+        and (history_commit in a.commits or (history_commit is None and a.also_current))
         and path == a.path
         and (
             line == a.line
