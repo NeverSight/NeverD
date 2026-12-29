@@ -1360,7 +1360,9 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
                      : "(" + UTy + ")" + Text;
         // Arithmetic of no known printed type compares as C converts its
         // operands, not as its IR type says, like a forwarded variable's.
-        if (printsIntegerArithmetic(*Op))
+        // An address read as a number is unsigned.
+        if (printsIntegerArithmetic(*Op) ||
+            (NeedsSignedCast && AddressNumberTexts.count(Op)))
           return "(" + UTy + ")" + Text;
       }
       if (Op->Type && Op->Type->Kind == NdTypeKind::Int &&

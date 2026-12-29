@@ -1908,6 +1908,9 @@ public:
   /// Variables printed as forwarded integer arithmetic of no known C type:
   /// their own types do not decide how the text reads.
   std::unordered_set<const HighExpr *> UntypedArithmeticTexts;
+  /// Addresses printed as the `uintptr_t` of a 32-bit target: unsigned
+  /// whatever their own types say, and as wide as the host's pointers.
+  std::unordered_set<const HighExpr *> AddressNumberTexts;
   /// See signedCarrierResult: the carrier text and its precedence.
   std::unordered_map<const HighExpr *, std::pair<std::string, int>>
       UnsignedCarrierTexts;

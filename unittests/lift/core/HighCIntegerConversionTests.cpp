@@ -780,6 +780,49 @@ int main(void) {
 )");
 }
 
+TEST(HighCIntegerConversion, AnAddressOf32BitsComparesWithItsSign) {
+  // `cmp ecx, edx; jl` of a parameter that is also read through: as a number
+  // the pointer is a `uintptr_t`, which is unsigned and may be wider.
+  const TypeRef I32 = integer(4, true);
+  const auto parameter = [&](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Param;
+    V.Id = Id;
+    V.Size = 4;
+    V.TheArch = Arch::X86;
+    return HighExpr::makeVar(V, I32);
+  };
+  const auto Less = [&](const char *Name, TypeRef Second) {
+    HighFunc F = function(Name, I32,
+                          {result(extend(NdOp::INT_ZEXT,
+                                         op(NdOp::INT_SLESS, parameter(0),
+                                            parameter(1), integer(1, false)),
+                                         I32))});
+    F.Params = {{"arg0", NdType::makePtr()}, {"arg1", std::move(Second)}};
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Less("below_number", I32), Less("below_address", NdType::makePtr())},
+      Out, Options));
+  compileAndRun(Source + R"(
+int main(void) {
+  const uint32_t xs[] = {0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFF000, 0xFFFFFFFF};
+  for (unsigned i = 0; i < 6; ++i)
+    for (unsigned j = 0; j < 6; ++j) {
+      const int less = (int32_t)xs[i] < (int32_t)xs[j];
+      void *const p = (void *)(uintptr_t)xs[i], *const q = (void *)(uintptr_t)xs[j];
+      if (below_number(p, (int32_t)xs[j]) != less || below_address(p, q) != less)
+        return 1;
+    }
+  return 0;
+}
+)");
+}
+
 TEST(HighCIntegerConversion, UnprototypedImmediatesKeepTheirCompleteWord) {
   const TypeRef U64 = integer(8, false), I64 = integer(8, true);
   const TypeRef U32 = integer(4, false), I32 = integer(4, true);

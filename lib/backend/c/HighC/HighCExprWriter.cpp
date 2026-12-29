@@ -10575,6 +10575,7 @@ std::string HighCWriter::exprStr(const HighExpr &E, int ParentPrec,
              msvcThrowDescriptor(Throw->second) + ")";
   PrintedIntegerTypes.erase(&E);
   UntypedArithmeticTexts.erase(&E);
+  AddressNumberTexts.erase(&E);
   UnsignedCarrierTexts.erase(&E);
   WiderMemberTexts.erase(&E);
   DeclaredResultTexts.erase(&E);
@@ -10592,6 +10593,8 @@ std::string HighCWriter::exprStr(const HighExpr &E, int ParentPrec,
     Text = "(uintptr_t)" + castOperand(Text);
     if (getTargetRegInfo(Opts.TheArch).PointerSize == sizeof(uint64_t))
       PrintedIntegerTypes[&E] = {sizeof(uint64_t), false};
+    else
+      AddressNumberTexts.insert(&E);
     return SourceRecorder && CurrentFunc
                ? SourceRecorder->expression(CurrentFunc->Entry, E,
                                             std::move(Text))
@@ -10700,8 +10703,10 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
   // On a 64-bit target the source is built on a 64-bit host, where a
   // pointer converted to uintptr_t is the unsigned 64-bit integer already.
   auto PointerInteger = [&](std::string Text) {
-    if (getTargetRegInfo(Opts.TheArch).PointerSize != sizeof(uint64_t))
+    if (getTargetRegInfo(Opts.TheArch).PointerSize != sizeof(uint64_t)) {
+      AddressNumberTexts.insert(&E);
       return Text;
+    }
     return typedText(E, std::move(Text), sizeof(uint64_t), /*IsSigned=*/false);
   };
   static thread_local int Depth = 0;
@@ -10778,6 +10783,8 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           PrintedIntegerTypes[&E] = *Typed;
         else if (printsIntegerArithmetic(*Forwarded))
           UntypedArithmeticTexts.insert(&E);
+        else if (AddressNumberTexts.count(Forwarded))
+          AddressNumberTexts.insert(&E);
       }
       return Printed;
     }
