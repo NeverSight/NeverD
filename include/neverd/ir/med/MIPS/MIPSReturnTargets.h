@@ -54,6 +54,8 @@ void recoverMIPSTransferSpills(
 /// before removing these temporary proof operands.
 /// IsByteTransferSlot identifies fixed imported byte routines with a bounded
 /// destination. It does not establish the actual destination or count.
+/// IsLocalEntry authenticates an independent classic procedure entry for
+/// a direct transfer that supplies the unchanged caller link and stack.
 bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,
@@ -61,7 +63,8 @@ bool hasMIPSSourceReturnTargets(
     bool *UsedAllocator = nullptr, bool *PrivateStores = nullptr,
     llvm::ArrayRef<uint64_t> SavedFPRs = {},
     llvm::function_ref<bool(va_t)> IsByteTransferSlot = nullptr,
-    MIPSReturnFrameFacts *Frames = nullptr);
+    MIPSReturnFrameFacts *Frames = nullptr,
+    llvm::function_ref<bool(va_t)> IsLocalEntry = nullptr);
 
 } // namespace neverd
 

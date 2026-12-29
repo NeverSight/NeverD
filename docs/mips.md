@@ -3761,6 +3761,14 @@ call types, aggregate results and general saved-FPR restoration require
 additional evidence. The register assignments follow the
 [SGI n32/n64 calling convention](https://techpubs.jurassic.nl/library/manuals/2000/007-2816-005/sgi_html/ch02.html).
 
+An unframed classic ELF function can also return the integer result of a
+direct jump to another independently identified procedure without a prototype.
+The proof checks the incoming link and stack pointer on every path, including
+delay slots. It keeps loads and their possible faults. An earlier call, store,
+opaque effect, write to either register, or patch in either procedure prevents
+this inference. The final return must use the exact value produced by the
+transfer. A guessed entry or a synthetic fallthrough cannot establish it.
+
 Natural C record transport for o32, n32 and n64 is classified in
 `neverd/ir/MIPS/SourceRecordABI.h`. Each piece records its offset in the object,
 its register or stack slot, and its position in the carrier. On o32 every

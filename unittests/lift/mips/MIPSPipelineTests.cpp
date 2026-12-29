@@ -1440,6 +1440,113 @@ TEST(MIPSScalarCalls, IntegerCallsDoNotRequireFloatingPointProfiles) {
   }
 }
 
+TEST(MIPSScalarCalls, UnframedDirectTailPreservesThePhysicalLink) {
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                      Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (bool Conditional : {false, true}) {
+      SCOPED_TRACE(getArchName(Target));
+      SCOPED_TRACE(Conditional);
+      mips_test::ELFBytes File(
+          isMIPSN32(Target)
+              ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+              : Target);
+      if (isMIPSN32(Target))
+        File.put(36, 0x80000020, 4);
+      File.Bytes.resize(0x148);
+      const unsigned Load = File.Is64 ? 64 : 52;
+      for (unsigned I : {0u, 1u})
+        File.put(Load + (File.Is64 ? 32 + 8 * I : 16 + 4 * I),
+                 File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(0x100, 0x8c820000, 4);                   // lw v0,0(a0)
+      File.put(0x104, Conditional ? 0x10400003 : 0, 4); // beqz v0,0x10114
+      File.put(0x108, 0, 4);
+      File.put(0x10c, 0x08004050, 4); // j callee
+      File.put(0x110, 0x00402025, 4); // move a0,v0
+      File.put(0x114, 0x03e00008, 4); // jr ra
+      File.put(0x118, 0, 4);
+      File.put(0x140, 0x03e00008, 4); // jr ra
+      File.put(0x144, 0x24820001, 4); // addiu v0,a0,1
+      const auto Check = [&](const mips_test::ELFBytes &F, bool Valid) {
+        auto Image = ELFLoader().loadBuffer(F.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        ASSERT_EQ(Image->Arch, Target);
+        Image->MIPS->FPABI = isMIPS64(Target) ? 1 : 6;
+        Image->Symbols.push_back({"wrapper", Image->Entry, 28, true});
+        Image->Symbols.push_back(Symbol::makeFunc(0x10140));
+        Decoder Decode;
+        ASSERT_TRUE(Decode.init(*Image));
+        auto Low = CFGBuilder().build(*Image, Decode, Image->Entry, "wrapper");
+        ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+        LowToMedConverter Convert;
+        Convert.setBinaryImage(&*Image);
+        const auto Lower = [&] {
+          return Convert.convert(Low, Target, BinaryFormat::ELF);
+        };
+        if (!Valid) {
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          return;
+        }
+        MedFunc Med;
+        ASSERT_NO_THROW(Med = Lower());
+        unsigned Tails = 0;
+        for (const auto &Block : Med.Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.IsTailCall && Op.Opcode == NdOp::CALL) {
+              ++Tails;
+              ASSERT_GE(Op.NumInputs, 1u);
+              EXPECT_TRUE(Op.Inputs[0].isConst());
+              EXPECT_EQ(Op.Inputs[0].ConstVal, 0x10140u);
+            }
+        EXPECT_EQ(Tails, 1u);
+        for (auto &Block : Low.Blocks) {
+          if (Block.InstructionBoundaries.empty() ||
+              Block.InstructionBoundaries.back().Control !=
+                  LowInstructionControl::TailCall)
+            continue;
+          SCOPED_TRACE("stale direct transfer");
+          auto &Tail = Block.InstructionBoundaries.back();
+          const auto Original = Tail;
+          Tail.Immediate = 0x10144;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Tail = Original;
+          Tail.ControlFlags =
+              Tail.ControlFlags | LowInstructionControlFlag::Indirect;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Tail = Original;
+          Tail.TargetMode = LowInstructionTargetMode::MicroMIPS;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Tail = Original;
+          ++Block.Ops.back().Seq;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          --Block.Ops.back().Seq;
+        }
+        for (va_t Changed : {0x10100u, 0x10140u}) {
+          Image->BytePatchRanges.emplace_back(Changed, 1);
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Image->BytePatchRanges.clear();
+        }
+        Image->Symbols.back().IsBoundaryGuess = true;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Image->Symbols.pop_back();
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+      };
+      Check(File, true);
+      // A preceding call also writes the link, even with an empty slot.
+      if (!Conditional) {
+        auto Modified = File;
+        Modified.put(0x100, 0x0c004050, 4); // jal callee
+        Check(Modified, false);
+      }
+      // Zero ra or sp, or publish a value to memory before the transfer.
+      for (uint32_t Change : {0x0000f825u, 0x0000e825u, 0xac820000u})
+        for (size_t At : {0x108, 0x110}) {
+          auto Modified = File;
+          Modified.put(At, Change, 4);
+          Check(Modified, false);
+        }
+    }
+}
+
 TEST(MIPSScalarCalls, TailTransfersPreserveTheCompleteIntegerResultCarrier) {
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                       Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})

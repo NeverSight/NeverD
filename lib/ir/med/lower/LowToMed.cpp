@@ -103,6 +103,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -4931,6 +4932,14 @@ MedFunc LowToMedConverter::convertFunction(
         }
       }
       bool PrivateSaves = false;
+      const auto IsLocalMIPSEntry = [&](va_t Entry) {
+        return Image && mips::hasClassicProcedureMode(*Image) &&
+               !Image->functionHasBytePatch(Func.Entry) &&
+               !Image->functionHasBytePatch(Entry) &&
+               Image->isFunctionEntryCandidateAt(Entry) &&
+               Image->hasFunctionSymbolAt(Entry, nullptr,
+                                          /*IncludeBoundaryGuesses=*/false);
+      };
       MIPSReturnsQualified = hasMIPSSourceReturnTargets(
           Low, Func, TheArch, Fmt, ResultInputs, StaticAllocatorCalls,
           &Func.UsesStaticAllocatorBinding,
@@ -4938,7 +4947,7 @@ MedFunc LowToMedConverter::convertFunction(
                   (StaticAllocatorSlots && AllStaticCallsBound)
               ? &PrivateSaves
               : nullptr,
-          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames);
+          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames, IsLocalMIPSEntry);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {

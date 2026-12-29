@@ -17,6 +17,9 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/LowAlignmentGuard.h"
+#include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
 #include "neverd/ir/med/MedABIPass.h"
@@ -339,6 +342,72 @@ bool usesOnlySavedFPRSpills(
   }
   return true;
 }
+
+bool writesReturnContext(const NdVar &Out, unsigned Width) {
+  if (!Out.isReg() || !Out.Size)
+    return false;
+  for (uint64_t Reg : {mipsreg::RA, mipsreg::SP})
+    if (Out.Offset <= Reg ? Reg - Out.Offset < Out.Size
+                          : Out.Offset - Reg < Width)
+      return true;
+  return false;
+}
+
+// A native tail transfer supplies the caller's physical RA and SP to its
+// target. Check every path including delay slots. A plain load and its
+// alignment check can fault, but on continuation neither writes a register
+// other than its explicit destination. Leave all of those effects in place.
+bool preservesTailContext(const LowFunc &Low, Arch Target) {
+  const unsigned Width = getTargetRegInfo(Target).FullRegWidth;
+  for (const auto &Block : Low.Blocks) {
+    for (const auto &I : Block.InstructionBoundaries) {
+      // A fixed-mode image records Default on its ordinary instructions.
+      if (I.Mode != InstructionMode::Default &&
+          I.Mode != InstructionMode::MIPSClassic)
+        return false;
+      const bool Tail = I.Control == LowInstructionControl::TailCall;
+      if (Tail && (I.OpCount < 2 || I.FirstOp + I.OpCount != Block.Ops.size()))
+        return false;
+      const auto Ops = llvm::ArrayRef(Block.Ops).slice(I.FirstOp, I.OpCount);
+      for (const LowOp &Op : Ops.drop_back(Tail ? 2 : 0)) {
+        if (writesReturnContext(Op.Output, Width) || Op.Opcode == NdOp::CALL ||
+            Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INDIR_BR ||
+            safety::detail::isStackMemoryWrite(Op.Opcode) ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        if (Op.Opcode == NdOp::INTRINSIC &&
+            !isDefaultAddressAlignmentGuard(Op) &&
+            !(mipsScalarLowShapeIsValid(Op, Target) &&
+              (Op.Inputs[0].Offset == uint64_t(Intrinsic::MIPSRequireWord) ||
+               Op.Inputs[0].Offset == uint64_t(Intrinsic::MIPSTrapIf))))
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool forwardsTailResult(const MedBlock &Block, const MedOp &Call, va_t Target,
+                        Arch Architecture) {
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const unsigned Width = TRI.integerReturnWordBytes();
+  if (Block.Ops.size() < 2 || &Call != &Block.Ops[Block.Ops.size() - 2] ||
+      Call.Opcode != NdOp::CALL || Call.SourceCallHint ||
+      Call.ScalarCallSignature || !Call.CallSiteId || Call.DoesNotReturn ||
+      !Call.NumInputs || !Call.Inputs[0].isConst() ||
+      Call.Inputs[0].ConstVal != Target ||
+      Call.Inputs[0].Size != TRI.addressRegisterBytes() ||
+      Call.Output.Kind != MedVar::Reg ||
+      Call.Output.RegOff != TRI.IntReturnReg || Call.Output.Size != Width)
+    return false;
+  const auto &Ret = Block.Ops.back();
+  return Ret.Opcode == NdOp::RETURN && Ret.IsTailCall &&
+         Ret.Addr == Call.Addr && Ret.NumInputs == 1 &&
+         Ret.Inputs[0] == Call.Output && Ret.Inputs[0].Size == Width &&
+         Ret.Inputs[0].RegOff == TRI.IntReturnReg;
+}
+
 } // namespace
 
 void recoverMIPSTransferSpills(
@@ -500,7 +569,7 @@ bool hasMIPSSourceReturnTargets(
     llvm::ArrayRef<uint32_t> StaticAllocatorCalls, bool *UsedAllocator,
     bool *PrivateStores, llvm::ArrayRef<uint64_t> SavedFPRs,
     llvm::function_ref<bool(va_t)> IsByteTransferSlot,
-    MIPSReturnFrameFacts *Frames) {
+    MIPSReturnFrameFacts *Frames, llvm::function_ref<bool(va_t)> IsLocalEntry) {
   if (Frames) {
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
@@ -519,14 +588,16 @@ bool hasMIPSSourceReturnTargets(
   using Site = std::pair<va_t, int>;
   std::set<Site> Required;
   std::map<Site, Site> TailReturns;
+  std::map<Site, va_t> DirectTails;
+  std::optional<bool> Unframed;
   for (const auto &Block : Low.Blocks)
     for (const auto &Boundary : Block.InstructionBoundaries) {
       if (Boundary.Control == LowInstructionControl::TailCall) {
         // CFG lowering appends a synthetic result return. Its value is not
         // the physical link. First establish a complete, unframed leaf tail:
-        // no earlier call, memory, opaque effect, or write of RA/SP can have
+        // no earlier call, store, opaque effect, or write of RA/SP can have
         // changed the incoming return context before the terminal transfer.
-        if (Low.Blocks.size() != 1 || Boundary.OpCount < 2 ||
+        if (Boundary.OpCount < 2 ||
             Boundary.FirstOp + Boundary.OpCount != Block.Ops.size())
           return false;
         const auto &Call = Block.Ops[Block.Ops.size() - 2];
@@ -534,14 +605,40 @@ bool hasMIPSSourceReturnTargets(
         if ((Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL) ||
             Return.Opcode != NdOp::RETURN)
           return false;
-        const unsigned Width = isMIPS64(Target) ? 8 : 4;
+        const Site Origin{Call.Addr, Call.Seq};
+        if (Call.Opcode == NdOp::CALL && Call.Seq >= 0 && Boundary.Immediate &&
+            *Boundary.Immediate != Low.Entry && IsLocalEntry &&
+            Format == BinaryFormat::ELF && !SourceResultOperands &&
+            SavedFPRs.empty() && IsLocalEntry(*Boundary.Immediate)) {
+          if (!Unframed)
+            Unframed = preservesTailContext(Low, Target);
+          if (*Unframed) {
+            auto Expected = directTailCallOperations(Target, Boundary.Address,
+                                                     *Boundary.Immediate);
+            Expected[0].Seq = Call.Seq;
+            Expected[1].Seq = Return.Seq;
+            if (hasLowInstructionControlFlag(
+                    Boundary.ControlFlags,
+                    LowInstructionControlFlag::Indirect) ||
+                (Boundary.TargetMode != LowInstructionTargetMode::Preserve &&
+                 Boundary.TargetMode !=
+                     LowInstructionTargetMode::MIPSClassic) ||
+                Return.Seq <= Call.Seq || Return.Seq - Call.Seq != 1 ||
+                Call != Expected[0] || Return != Expected[1] ||
+                !DirectTails.emplace(Origin, *Boundary.Immediate).second ||
+                !TailReturns.emplace(Site{Return.Addr, Return.Seq}, Origin)
+                     .second)
+              return false;
+            continue;
+          }
+        }
+        if (Low.Blocks.size() != 1)
+          return false;
+        const unsigned Width = getTargetRegInfo(Target).FullRegWidth;
         for (size_t I = 0; I < Block.Ops.size(); ++I) {
           const auto &Op = Block.Ops[I];
-          if (Op.Output.isReg() && Op.Output.Size)
-            for (uint64_t Register : {mipsreg::RA, mipsreg::SP})
-              if (Op.Output.Offset < Register + Width &&
-                  Register < Op.Output.Offset + Op.Output.Size)
-                return false;
+          if (writesReturnContext(Op.Output, Width))
+            return false;
           if (I + 2 >= Block.Ops.size())
             continue;
           if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
@@ -645,8 +742,16 @@ bool hasMIPSSourceReturnTargets(
         } else {
           NativeCalls[&Block].push_back(&Op - Block.Ops.data());
         }
-        if (Op.IsTailCall && Calls.contains(&Op))
-          QualifiedTails.emplace(Op.Addr, Op.OriginSeq);
+        if (Op.IsTailCall) {
+          const Site Origin{Op.Addr, Op.OriginSeq};
+          auto Direct = DirectTails.find(Origin);
+          if (!Calls.contains(&Op) &&
+              (Direct == DirectTails.end() ||
+               !forwardsTailResult(Block, Op, Direct->second, Target)))
+            return false;
+          if (!QualifiedTails.insert(Origin).second)
+            return false;
+        }
       }
       if (Op.Opcode == NdOp::INTRINSIC && !NoDataWrite &&
           (Op.NumInputs != 3 || !Op.Inputs[0].isConst() ||
