@@ -19,7 +19,7 @@ Item {
     implicitHeight: visible ? (removable ? 78 : 120) : 0
     function preview(ref, thumbnail) {
         return ref && typeof imageInput !== "undefined"
-            ? imageInput.preview(rootPath, ref, thumbnail) : ({})
+            ? imageInput.preview(rootPath, ref, thumbnail) : null
     }
     onRootPathChanged: if (viewer?.visible) viewer.close()
     ListView {
@@ -153,6 +153,7 @@ Item {
                     request: strip.preview(viewer.ref, false)
                 }
                 Label {
+                    objectName: "imagePreviewUnavailable"
                     anchors.centerIn: parent
                     visible: !fullImage.loading && !fullImage.ready
                     textFormat: Text.PlainText

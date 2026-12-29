@@ -7360,7 +7360,7 @@ private:
       auto *main = visibleItem(window->contentItem(), "requestComposer");
       auto *side = visibleItem(window->contentItem(), "sideChatComposer");
       QVERIFY(main && side);
-      QImage image(64, 32, QImage::Format_ARGB32);
+      QImage image(640, 320, QImage::Format_ARGB32);
       image.fill(Qt::red);
       QGuiApplication::clipboard()->setImage(image);
       const auto paste = [&](QQuickItem *editor) {
@@ -7400,6 +7400,16 @@ private:
       QTRY_VERIFY(find("attachmentViewerImage") &&
                   find("attachmentViewerImage")->property("ready").toBool());
       QTRY_VERIFY(showsRedImage("attachmentViewerImage"));
+      const auto *viewport = find("imageViewer");
+      const auto center =
+          viewport->mapToScene(viewport->boundingRect().center()).toPoint();
+      QWheelEvent zoom(center, window->mapToGlobal(center), {}, {0, 120},
+                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+      QCoreApplication::sendEvent(window, &zoom);
+      QTRY_VERIFY(viewport->property("contentWidth").toReal() >
+                  viewport->width());
+      QVERIFY(waitForFrame(*window));
+      QVERIFY(showsRedImage("imageViewer"));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("imageViewer"));
       const auto imageRoot =
@@ -7407,6 +7417,13 @@ private:
       const auto ref = workspace.draftContext().first().toMap();
       const auto bytes = storedImagePng(imageRoot, ref);
       QVERIFY(!bytes.isEmpty());
+      // A map with the right values is not a request issued by the composer.
+      AttachmentPreview preview;
+      QVERIFY(preview.setProperty("request", QVariantMap{{"root", imageRoot},
+                                                         {"reference", ref},
+                                                         {"thumbnail", true}}));
+      QVERIFY(!preview.loading() && !preview.ready());
+      QVERIFY(!images.preview(imageRoot + "/other", ref, true).isValid());
       auto changed = ref;
       changed["width"] = image.width() + 1;
       QVERIFY(storedImagePng(imageRoot, changed).isEmpty());
@@ -7428,6 +7445,15 @@ private:
         QVERIFY(!images.reuse(imageRoot, ref, false));
       }
       QCOMPARE(workspace.draftContext().size(), 1);
+      // Reopen with a valid but different PNG while the original thumbnail
+      // is still visible. The viewer must verify the saved bytes again.
+      QImage replacement(image.size(), image.format());
+      replacement.fill(Qt::blue);
+      QVERIFY(replacement.save(stored.fileName()));
+      clickImageControl("imagePreview:0");
+      QTRY_VERIFY(find("imagePreviewUnavailable"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("imageViewer"));
       QVERIFY(stored.open(QIODevice::WriteOnly | QIODevice::Truncate));
       QCOMPARE(stored.write(bytes), bytes.size());
       stored.close();

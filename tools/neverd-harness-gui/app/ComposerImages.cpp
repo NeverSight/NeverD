@@ -11,16 +11,19 @@
 #include "client/ImageInput.h"
 #include "client/WorkspaceClient.h"
 
+#include <QBuffer>
 #include <QClipboard>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QMimeData>
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <QSGTexture>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::harness {
 ComposerImages::ComposerImages(WorkspaceClient &client) : Client(client) {}
@@ -89,12 +92,40 @@ bool ComposerImages::paste(bool side) {
   files(mime->urls(), side);
   return true;
 }
-QVariantMap ComposerImages::preview(const QString &root, const QVariantMap &ref,
-                                    bool thumbnail) const {
+
+namespace {
+// Only the active project's composer can issue a preview. Keep the complete
+// reference for the same checks as Attach again and the terminal.
+struct Preview {
+  QString Root;
+  QVariantMap Reference;
+  bool Thumbnail;
+  bool operator==(const Preview &) const = default;
+};
+
+QImage decode(const Preview &preview) {
+  auto png = storedImagePng(preview.Root, preview.Reference);
+  if (png.isEmpty())
+    return {};
+  QBuffer source(&png);
+  source.open(QIODevice::ReadOnly);
+  QImageReader reader(&source, "png");
+  reader.setAutoDetectImageFormat(false);
+  const auto size = reader.size();
+  const QSize thumbnail(320, 240);
+  if (preview.Thumbnail && size.boundedTo(thumbnail) != size)
+    reader.setScaledSize(
+        size.scaled(thumbnail, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+  return reader.read();
+}
+} // namespace
+
+QVariant ComposerImages::preview(const QString &root, const QVariantMap &ref,
+                                 bool thumbnail) const {
   if (root.isEmpty() ||
       Client.activeProject().value("imageRoot").toString() != root)
     return {};
-  return {{"root", root}, {"reference", ref}, {"thumbnail", thumbnail}};
+  return QVariant::fromValue(Preview{root, ref, thumbnail});
 }
 bool ComposerImages::reuse(const QString &root, const QVariantMap &ref,
                            bool side) {
@@ -123,11 +154,13 @@ void AttachmentPreview::reload() {
   const auto generation = ++Generation;
   Image = {};
   Replace = true;
-  Loading = !Request.isEmpty();
+  const auto *preview = get_if<Preview>(&std::as_const(Request));
+  Loading = preview != nullptr;
   update();
-  emit statusChanged();
-  if (!Loading)
+  if (!preview) {
+    emit statusChanged();
     return;
+  }
   auto *watcher = new QFutureWatcher<QImage>(this);
   connect(watcher, &QFutureWatcherBase::finished, this,
           [this, watcher, generation] {
@@ -141,18 +174,15 @@ void AttachmentPreview::reload() {
             update();
             emit statusChanged();
           });
-  watcher->setFuture(QtConcurrent::run(imageDecodePool(), [request = Request] {
-    const auto png = storedImagePng(request.value("root").toString(),
-                                    request.value("reference").toMap());
-    if (png.isEmpty())
-      return QImage{};
-    auto image = QImage::fromData(png, "PNG");
-    if (request.value("thumbnail").toBool() &&
-        (image.width() > 320 || image.height() > 240))
-      image =
-          image.scaled(320, 240, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    return image;
-  }));
+  watcher->setFuture(QtConcurrent::run(imageDecodePool(), decode, *preview));
+  emit statusChanged();
+}
+
+void AttachmentPreview::geometryChange(const QRectF &geometry,
+                                       const QRectF &old) {
+  QQuickItem::geometryChange(geometry, old);
+  if (geometry.size() != old.size())
+    update();
 }
 
 QSGNode *AttachmentPreview::updatePaintNode(QSGNode *old,

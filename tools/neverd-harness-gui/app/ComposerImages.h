@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QUrl>
+#include <QVariant>
 #include <QVariantMap>
 
 namespace neverd::harness {
@@ -27,8 +28,8 @@ public:
   Q_INVOKABLE bool canPaste() const;
   Q_INVOKABLE bool paste(bool side);
   Q_INVOKABLE bool files(const QList<QUrl> &urls, bool side);
-  Q_INVOKABLE QVariantMap preview(const QString &root, const QVariantMap &ref,
-                                  bool thumbnail) const;
+  Q_INVOKABLE QVariant preview(const QString &root, const QVariantMap &ref,
+                               bool thumbnail) const;
   Q_INVOKABLE bool reuse(const QString &root, const QVariantMap &ref,
                          bool side);
 
@@ -42,7 +43,7 @@ private:
 /// handed to the QML engine, even when the attachment is unavailable.
 class AttachmentPreview : public QQuickItem {
   Q_OBJECT
-  Q_PROPERTY(QVariantMap request MEMBER Request NOTIFY requestChanged)
+  Q_PROPERTY(QVariant request MEMBER Request NOTIFY requestChanged)
   Q_PROPERTY(bool ready READ ready NOTIFY statusChanged)
   Q_PROPERTY(bool loading READ loading NOTIFY statusChanged)
 public:
@@ -57,7 +58,8 @@ signals:
 private:
   void reload();
   QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
-  QVariantMap Request;
+  void geometryChange(const QRectF &geometry, const QRectF &old) override;
+  QVariant Request;
   quint64 Generation = 0;
   QImage Image;
   bool Loading = false, Replace = false;
