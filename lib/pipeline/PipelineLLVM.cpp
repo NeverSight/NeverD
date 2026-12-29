@@ -12,6 +12,7 @@
 #include "PipelineLLVMDetail.h"
 
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/LLVMC/Win32RuntimeStorage.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
@@ -168,6 +169,10 @@ bool pipeline_detail::needsOriginalImageStorage(
     };
     if (llvm::any_of(Funcs, DisplayedSEH))
       return llvm::any_of(Funcs, [&](const MedFunc &F) {
+        // A runtime routine may be complete in its own right and still
+        // observe the shared layout of several fields through one pointer.
+        if (c_detail::needsWin32RuntimeStorage(Img, F.Entry))
+          return true;
         if (!F.AnalysisOnly)
           return false;
         if (!F.CompleteLiftCoverage || F.SkippedSSA ||

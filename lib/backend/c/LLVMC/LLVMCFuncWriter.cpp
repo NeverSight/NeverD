@@ -55,6 +55,7 @@
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
 #include "neverd/backend/ParameterSites.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/LLVMC/Win32RuntimeStorage.h"
 #include "neverd/backend/c/MsvcCallee.h"
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
@@ -10947,6 +10948,26 @@ static bool isRegisterTailTransfer(
     Last = Next();
   auto *Return = llvm::dyn_cast_or_null<llvm::ReturnInst>(Last);
   return Return && Return->getReturnValue() == Call && I == End;
+}
+
+bool c_detail::needsWin32RuntimeStorage(const BinaryImage &Image, va_t Entry) {
+  if (!Entry || Image.Arch != Arch::X86 || !Image.isCOFF() ||
+      Image.Bits != Bitness::Bits32 || Image.IsRelocatable)
+    return false;
+  if (c_stub::Win32StackReport::read(Image, Entry) ||
+      c_stub::Win32RegistrationPrologue::read(Image, Entry) ||
+      c_stub::Win32Onexit::read(Image, Entry))
+    return true;
+  // A split prologue owns the report even if its tail, not the prologue,
+  // performs the stores. Check the complete layout at the original entry.
+  for (unsigned Args : {0u, 1u, 3u})
+    if (c_stub::Win32ContextReport::read(Image, Entry, Args))
+      return true;
+  for (unsigned Args : {0u, 1u})
+    if (auto Body = c_stub::win32CxxBody(Image, Entry, Args);
+        Body && Body->Word)
+      return true;
+  return false;
 }
 
 bool LLVMCWriter::writeWin32ContextReport(llvm::Function &Fn, va_t Entry) {

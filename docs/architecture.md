@@ -21314,6 +21314,12 @@ the original image. When every analysis body is complete and has a displayed
 SEH frame or independently bounded switches, the unit can own its ordinary
 data. All shards make that decision together. An incomplete frame or a missing
 selector binding in any copy of a switch keeps the original storage.
+A verified Win32 context report, stack report, registration prologue,
+onexit initializer or C++ body with an image word can also require that
+storage. The pipeline asks the C backend before sharding, using the same
+instruction and import checks as the corresponding writers. A context
+record addressed from one of its fields needs all its fields at their
+original relative offsets.
 `markX86AnalysisDispatch` clears relocation suppression unconditionally.
 It retains the resolver's exact load occurrence for a direct, bounded table
 so the source emitter can check the final SSA uses. Only a read feeding that
