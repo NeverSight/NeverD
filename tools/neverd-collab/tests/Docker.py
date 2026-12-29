@@ -20,8 +20,10 @@ def docker(*args, env=None):
     ).strip()
 
 
-def call(port, path, body=None, token=None):
+def call(port, path, body=None, token=None, board=None):
     headers = {}
+    if board:
+        headers["If-Match"] = f'"{board}"'
     if token:
         headers["Authorization"] = "Bearer " + token
     if body:
@@ -41,6 +43,8 @@ def trial(directory, space):
     # Use a unique throwaway volume path, no production config or port.
     accounts = (directory / "accounts.json").read_text()
     token = (directory / "person.token").read_text()
+    agent_a = (directory / "writer.token").read_text()
+    agent_b = (directory / "reviewer.token").read_text()
     storage = directory / ("bucket" if space else "persistent")
     storage.mkdir()
     args = [
@@ -84,18 +88,48 @@ def trial(directory, space):
                         raise
                     time.sleep(0.25)
             source = call(port, "/source")
-            for name in ("Cargo.lock", "src/main.rs", "src/snapshot.rs", "Dockerfile"):
+            for name in (
+                "Cargo.lock",
+                "src/main.rs",
+                "src/snapshot.rs",
+                "src/agents.sql",
+                "src/store.rs",
+                "Dockerfile",
+            ):
                 assert source[name] == (SOURCE / name).read_text()
             assert token not in json.dumps(source)
             path = "/v1/channels/general/messages"
             message = call(port, path, '{"body":"test"}', token)
             assert message["id"] == 1
             page = call(port, path, token=token)
-            assert page["messages"] == [message]
             if not run:
                 board = page["board"]
+                assert page["messages"] == [message]
+                task = call(
+                    port,
+                    path,
+                    json.dumps(
+                        dict(body="Check text", recipient="reviewer", dispatch="task")
+                    ),
+                    agent_a,
+                    board,
+                )
+                pending = call(port, path + "?peer=writer&after=1", token=agent_b)
+                assert pending["messages"] == [task]
+                claim = call(
+                    port,
+                    "/v1/channels/general/claims",
+                    json.dumps(dict(id=task["id"], peer="writer")),
+                    agent_b,
+                    board,
+                )
+                assert claim == dict(id=task["id"], board=board)
             else:
                 assert page["board"] == board
+                assert page["messages"] == [message, task]
+                assert not call(port, path + "?peer=writer&after=1", token=agent_b)[
+                    "messages"
+                ]
         except BaseException:
             docker("logs", container)
             raise
@@ -130,6 +164,10 @@ if __name__ == "__main__":
             "/data",
             "--person",
             "person",
+            "--agent",
+            "writer:person",
+            "--agent",
+            "reviewer:person",
         )
         trial(directory, False)
         trial(directory, True)

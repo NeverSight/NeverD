@@ -1784,8 +1784,20 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>Раунды: %1/%2 · %3/%4 USD · в ожидании: %5 · завершено: %6</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>Доступ запрещён. Проверьте канал и токен.</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>Совместная работа агентов</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>Совместная работа агентов отключена.</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Analysis revision %3 · %4</source>
         <translation>Канал</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>Проверьте модель чата, второго агента, лимиты и цену.</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>Проверьте настройки или сообщение (до 8192 байт UTF-8).</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>Совместная работа с разных устройств</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>Разделить работу</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>Включить для этого чата</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>Укажите здесь общую цель или поручите основному чату делегировать задачу. Результаты появятся в канале.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Analysis revision %3 · %4</source>
         <translation>Последние</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>Ожидание сообщений от %1</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>Местный бюджет · USD</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>Отметить прочитанным</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>Макс. USD за миллион токенов</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Analysis revision %3 · %4</source>
         <translation>Нет подтверждения. Повторите отправку того же сообщения или отключитесь.</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>По умолчанию отключено. Соединение действует до отключения или закрытия проекта. Передаются только отправленные здесь сообщения. Токен не сохраняется.</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>По умолчанию отключено. На каждой машине укажите имя второго агента и включите функцию. Этот чат сможет делегировать текстовые задачи. Новые задачи от второго агента запускают модель без инструментов даже при закрытой панели. Переписка видна всем участникам канала.</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>По умолчанию отключено. Токен не сохраняется. С токеном агента можно отдельно включить автоматическую совместную работу.</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Analysis revision %3 · %4</source>
         <translation>Открытые вопросы</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>Второй агент</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>Личный токен или токен агента</translation>
     </message>
@@ -1856,12 +1904,60 @@ Analysis revision %3 · %4</source>
         <translation>Ответить</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>Требовать ответы по JSON Schema (только для совместимых серверов)</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>Резерв на запрос: %1 USD. Не подтверждено: %2 USD.</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>Отправить</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>Общая цель</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>Остановить местного агента</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>Остановлено: проверьте модель, окно контекста и формат ответа.</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>Остановлено: проверьте версию сервера, соединение и второго агента.</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>Остановлено: нет подтверждения. Проверьте канал перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>Остановлено: бюджета не хватает на следующий запрос.</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>Остановлено: достигнут лимит раундов.</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>Остановлено: в тексте есть локальный путь или учётные данные.</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>Остановлено: не удалось проверить расход токенов.</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>Канал изменился. Обновите перед отправкой.</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>Укажите самую высокую цену за ввод, вывод или кеш. Бюджет ограничивает только местные автоматические вызовы. Обычный чат и другая машина оплачиваются отдельно.</translation>
     </message>
     <message>
         <source>Write to this channel</source>

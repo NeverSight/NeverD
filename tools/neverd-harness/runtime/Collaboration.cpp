@@ -6,6 +6,7 @@
 
 #include "Collaboration.h"
 
+#include "CollaborationAgent.h"
 #include "Config.h"
 #include "project/ProjectStore.h"
 
@@ -20,36 +21,68 @@
 #include <QUuid>
 
 namespace neverd::harness {
-namespace {
 
-bool validName(const QString &name) {
+bool Collaboration::validName(const QString &name) {
   static const QRegularExpression rule(R"(\A[A-Za-z0-9_-]{1,64}\z)");
   return rule.match(name).hasMatch();
 }
 
-bool validBody(const QString &body) {
+bool Collaboration::validBody(const QString &body) {
   return !body.trimmed().isEmpty() && !body.contains(QChar::Null) &&
          body.toUtf8().size() <= kCollabMessageBytes;
 }
 
-QNetworkRequest requestFor(const QUrl &url, const QByteArray &token) {
+QNetworkRequest Collaboration::requestFor(const QUrl &url) const {
   QNetworkRequest request(url);
   request.setTransferTimeout(kCollabTimeoutMs);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::ManualRedirectPolicy);
-  request.setRawHeader("Authorization", "Bearer " + token);
+  request.setRawHeader("Authorization", "Bearer " + Token);
   request.setRawHeader("Accept", "application/json");
   return request;
 }
-
-} // namespace
 
 Collaboration::Collaboration(QObject *parent) : QObject(parent) {
   Poll.setSingleShot(true);
   connect(&Poll, &QTimer::timeout, this, [this] { fetch("poll"); });
 }
 
-Collaboration::~Collaboration() { cancel(); }
+Collaboration::~Collaboration() {
+  delete Agent;
+  cancel();
+}
+
+bool Collaboration::enableAgent(const QVariantMap &request,
+                                const QString &session,
+                                const ModelProfile &profile, const QString &key,
+                                SessionUsage &usage) {
+  if (Owner.isEmpty() || !Issue.isEmpty() ||
+      (Agent && (Agent->enabled() || !Agent->matches(request))))
+    return false;
+  auto *next = new CollaborationAgent(*this);
+  if (!next->enable(request, session, profile, key, usage)) {
+    delete next;
+    return false;
+  }
+  delete Agent;
+  Agent = next;
+  emit changed();
+  return true;
+}
+
+CollaborationAgent *Collaboration::agentFor(const QString &session) const {
+  return Agent && Agent->belongsTo(session) ? Agent : nullptr;
+}
+
+void Collaboration::stopAgent() {
+  if (Agent)
+    Agent->stop("stopped");
+}
+
+void Collaboration::leave(const QString &session) {
+  if (Agent && Agent->belongsTo(session))
+    stopAgent();
+}
 
 bool Collaboration::start(const QVariantMap &request, const QString &directory,
                           const QString &project) {
@@ -83,21 +116,29 @@ bool Collaboration::matches(const QVariantMap &request) const {
   return request.value("connection").toString() == Connection;
 }
 
-QVariantMap Collaboration::view() const {
-  return {{"connection", Connection},
-          {"server", Server},
-          {"channel", Channel},
-          {"actor", Actor},
-          {"owner", Owner},
-          {"mode", Mode},
-          {"busy", Busy},
-          {"messages", Messages},
-          {"unread", Latest > Seen},
-          {"latest", Latest},
-          {"more", More},
-          {"issue", Issue},
-          {"sent", Sent},
-          {"retry", !Pending.isEmpty() && !Busy}};
+QVariantMap Collaboration::view(const ModelProfile &profile) const {
+  return {
+      {"connection", Connection},
+      {"server", Server},
+      {"channel", Channel},
+      {"actor", Actor},
+      {"agent", Agent ? Agent->view() : QVariantMap{}},
+      {"chatCompletions", profile.Protocol == ModelProtocol::ChatCompletions},
+      {"reserveTokens", qint64(profile.ContextTokens) +
+                            CollaborationAgent::outputLimit(profile)},
+      {"defaultRounds", kCollabDefaultRounds},
+      {"maxRounds", kCollabMaxRounds},
+      {"defaultBudgetUsd", kCollabDefaultBudgetUsd},
+      {"owner", Owner},
+      {"mode", Mode},
+      {"busy", Busy},
+      {"messages", Messages},
+      {"unread", Latest > Seen},
+      {"latest", Latest},
+      {"more", More},
+      {"issue", Issue},
+      {"sent", Sent},
+      {"retry", !Pending.isEmpty() && !Busy}};
 }
 
 void Collaboration::cancel() {
@@ -174,7 +215,7 @@ bool Collaboration::prepare(const QVariantMap &request) {
 
 void Collaboration::submit() {
   cancel();
-  auto request = requestFor(Endpoint, Token);
+  auto request = requestFor(Endpoint);
   request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request.setRawHeader("Idempotency-Key", Key);
   request.setRawHeader("If-Match", '"' + Board.toLatin1() + '"');
@@ -194,7 +235,15 @@ void Collaboration::fetch(const QString &mode, qint64 before) {
     query.addQueryItem("wait", QString::number(kCollabPollSeconds));
   }
   url.setQuery(query);
-  handle(Network.get(requestFor(url, Token)), mode, before);
+  handle(Network.get(requestFor(url)), mode, before);
+}
+
+void Collaboration::limit(QNetworkReply *reply) {
+  reply->setReadBufferSize(kCollabPageBytes + 1);
+  connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+    if (reply->bytesAvailable() > kCollabPageBytes)
+      reply->abort();
+  });
 }
 
 void Collaboration::handle(QNetworkReply *reply, const QString &mode,
@@ -202,11 +251,7 @@ void Collaboration::handle(QNetworkReply *reply, const QString &mode,
   Active = reply;
   Busy = mode != "poll";
   Issue.clear();
-  reply->setReadBufferSize(kCollabPageBytes + 1);
-  connect(reply, &QNetworkReply::readyRead, this, [reply] {
-    if (reply->bytesAvailable() > kCollabPageBytes)
-      reply->abort();
-  });
+  limit(reply);
   connect(reply, &QNetworkReply::finished, this, [this, reply, mode, cursor] {
     Active = nullptr;
     Busy = false;
@@ -238,6 +283,8 @@ void Collaboration::handle(QNetworkReply *reply, const QString &mode,
         emit changed();
       return;
     }
+    if (status == 401 || status == 403 || status == 404 || status == 409)
+      stopAgent();
     Issue = status == 401 || status == 403 || status == 404 ? "access"
             : status == 409                                 ? "conflict"
                                                             : "offline";

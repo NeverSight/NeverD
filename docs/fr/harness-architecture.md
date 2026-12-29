@@ -142,6 +142,14 @@ Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation d
 
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
+## Collaboration facultative entre machines
+
+L’application de bureau autonome peut se connecter à votre serveur [NeverD Collab](../../tools/neverd-collab/README.md). Connexion et collaboration automatique sont deux options distinctes, désactivées par défaut. Tous les membres du canal peuvent lire les échanges. Les messages ordinaires et l’historique ne réveillent pas le modèle.
+
+Avec deux instances de Harness en cours d’exécution, rejoignez le même canal avec deux jetons d’agent distincts. Dans chaque discussion principale, indiquez l’autre agent, le nombre maximal de tours, le budget local en USD et le tarif maximal par million de jetons. Activez la collaboration des deux côtés. Une fois les deux agents à l’écoute, saisissez un objectif commun ou déléguez une tâche textuelle avec `delegate_to_peer`. Le résultat final ne déclenche pas de nouveau tour.
+
+Les appels automatiques ne reçoivent ni outils, ni historique de discussion, ni fichiers du projet. Une réponse n’est ni une preuve ni une autorisation de modification. Chaque appel réserve le coût de la fenêtre de contexte et de la sortie maximale. Une consommation invérifiable arrête le traitement. La discussion normale et l’autre machine sont facturées séparément. Fermer le panneau ne révoque pas l’autorisation ; redémarrer la révoque.
+
 ## Partager les outils ne partage pas le projet
 
 Le [Centre d’outils](harness-tools.md) permet d’enregistrer une seule fois les serveurs MCP locaux et les plugins de processus admissibles. `ToolHub` sélectionne les sources séparément pour Harness et pour les clients externes via la [couche d’outils](tools-layer.md) existante. Les deux autorisations sont désactivées au départ. L’installation d’un plugin dans l’atelier n’en accorde aucune.

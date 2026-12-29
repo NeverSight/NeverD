@@ -1784,8 +1784,20 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 回合 · %3/%4 美元 · %5 項待回覆 · 已完成 %6 項</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>存取遭拒，請檢查頻道和權杖。</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>智慧代理自主協作</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>智慧代理自主協作已關閉。</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Analysis revision %3 · %4</source>
         <translation>頻道</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>請檢查目前對話的模型、對端代理、上限和單價。</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>請檢查設定或訊息（上限為 8192 個 UTF-8 位元組）。</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>跨機協作</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>開始分工</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>為本對話開啟</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>在此輸入一個共同目標，或讓主對話委派任務。結果會顯示在頻道中。</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Analysis revision %3 · %4</source>
         <translation>最新訊息</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>正在等候 %1 的訊息</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>本機預算（美元）</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>標為已讀</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>每百萬權杖最高單價（美元）</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Analysis revision %3 · %4</source>
         <translation>未收到回執。請重試相同訊息或中斷連線。</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>預設關閉。僅連線此專案，直到中斷連線或關閉專案。只分享你在此送出的訊息，不會儲存權杖。</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>預設關閉。兩端分別填入對方的代理名稱並開啟。本對話可委派文字任務。即使關閉面板，對方的新任務也會喚醒不使用工具的模型。頻道成員都能看到協作訊息。</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>預設關閉，不儲存權杖。使用代理權杖連線後，可另外開啟自主協作。</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Analysis revision %3 · %4</source>
         <translation>待答問題</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>對端代理</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>個人或代理程式權杖</translation>
     </message>
@@ -1856,12 +1904,60 @@ Analysis revision %3 · %4</source>
         <translation>回覆</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>要求依 JSON Schema 回覆（僅限相容的模型服務）</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>每次請求預留 %1 美元，待核實 %2 美元。</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>傳送</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>共同目標</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>停止本機協作</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>已停止：請檢查模型、上下文視窗和回覆格式。</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>已停止：請檢查伺服器版本、連線和對端代理。</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>已停止：未收到確認。請先查看頻道，再決定是否重試。</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>已停止：剩餘預算不足以發出下一次請求。</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>已停止：已達回合上限。</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>已停止：文字中包含本機路徑或憑證。</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>已停止：無法核實權杖用量。</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>頻道已變更，請重新整理後傳送。</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>請填入輸入、輸出和快取中的最高單價。預算只約束本機的自動呼叫，一般對話和對端電腦另外計費。</translation>
     </message>
     <message>
         <source>Write to this channel</source>

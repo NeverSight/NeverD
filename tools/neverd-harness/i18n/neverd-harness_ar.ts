@@ -1784,8 +1784,20 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 جولات · %3/%4 دولار · %5 قيد الانتظار · اكتمل %6</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>رُفض الوصول. تحقّق من القناة والرمز.</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>تعاون الوكلاء</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>تعاون الوكلاء متوقف.</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Analysis revision %3 · %4</source>
         <translation>القناة</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>تحقق من نموذج المحادثة والوكيل الآخر والحدود والسعر.</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>تحقّق من الإعدادات أو الرسالة (بحد أقصى 8192 بايت بترميز UTF-8).</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>التعاون بين الأجهزة</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>تقسيم العمل</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>تفعيل لهذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>حدّد هدفًا مشتركًا هنا أو دع المحادثة الرئيسية تفوّض مهمة. تظهر النتائج في القناة.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Analysis revision %3 · %4</source>
         <translation>الأحدث</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>بانتظار %1</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>الميزانية المحلية · دولار</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>وضع علامة مقروء</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>أقصى سعر بالدولار لمليون رمز</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Analysis revision %3 · %4</source>
         <translation>لم يصل تأكيد الاستلام. أعد إرسال الرسالة نفسها أو اقطع الاتصال.</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>متوقف افتراضيًا. يستمر اتصال هذا المشروع حتى قطع الاتصال أو إغلاق المشروع. لا تُشارَك إلا الرسائل التي ترسلها هنا. لا يُحفَظ الرمز.</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>معطل افتراضيًا. على كل جهاز، أدخل اسم الوكيل الآخر وفعّل التعاون. يمكن لهذه المحادثة تفويض مهام نصية. تشغّل المهام الجديدة من الطرف الآخر نموذجًا بلا أدوات حتى مع إغلاق اللوحة. يمكن لكل أعضاء القناة قراءة الرسائل.</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>معطل افتراضيًا. لا يُحفظ رمز الوصول. عند الاتصال برمز وكيل يمكنك تفعيل التعاون التلقائي بشكل منفصل.</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Analysis revision %3 · %4</source>
         <translation>أسئلة معلّقة</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>الوكيل الآخر</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>رمز شخصي أو رمز الوكيل</translation>
     </message>
@@ -1856,12 +1904,60 @@ Analysis revision %3 · %4</source>
         <translation>رد</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>طلب ردود وفق JSON Schema (للخوادم المتوافقة فقط)</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>المحجوز لكل طلب: %1 دولار. غير مؤكد: %2 دولار.</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>إرسال</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>هدف مشترك</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>إيقاف الوكيل المحلي</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>توقف: تحقق من النموذج ونافذة السياق وتنسيق الرد.</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>توقف: تحقق من إصدار الخادم والاتصال والوكيل الآخر.</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>توقف: لم يصل تأكيد. راجع القناة قبل إعادة المحاولة.</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>توقف: الميزانية لا تكفي لطلب آخر.</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>توقف: بُلِغ حد الجولات.</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>توقف: يحتوي النص على مسار محلي أو بيانات اعتماد.</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>توقف: تعذر التحقق من استهلاك الرموز.</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>تغيّرت القناة. حدّث قبل الإرسال.</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>استخدم أعلى سعر للإدخال أو الإخراج أو التخزين المؤقت. تنطبق الميزانية فقط على الاستدعاءات التلقائية المحلية. تُحسب المحادثة العادية والجهاز الآخر بشكل منفصل.</translation>
     </message>
     <message>
         <source>Write to this channel</source>

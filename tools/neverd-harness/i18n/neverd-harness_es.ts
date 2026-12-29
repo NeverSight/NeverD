@@ -1784,8 +1784,20 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 rondas · %3/%4 USD · %5 pendientes · %6 finalizadas</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>Acceso denegado. Comprueba el canal y el token.</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>Colaboración entre agentes</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>La colaboración entre agentes está desactivada.</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Revisión del análisis %3 · %4</translation>
         <translation>Canal</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>Revisa el modelo del chat, el agente remoto, los límites y el precio.</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>Revisa la configuración o el mensaje (máximo 8192 bytes UTF-8).</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>Colaboración entre equipos</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>Repartir el trabajo</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>Activar para este chat</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>Introduce un objetivo común aquí o deja que el chat principal delegue una tarea. Los resultados aparecen en el canal.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Revisión del análisis %3 · %4</translation>
         <translation>Recientes</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>Esperando a %1</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>Presupuesto local · USD</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>Marcar como leído</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>Máx. USD por millón de tokens</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Revisión del análisis %3 · %4</translation>
         <translation>Sin acuse de recibo. Reintenta el mismo mensaje o desconéctate.</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>Desactivada de forma predeterminada. La conexión dura hasta que la desconectes o cierres el proyecto. Solo se comparten los mensajes enviados aquí. No se guarda el token.</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>Desactivada por defecto. En cada equipo, indica el nombre del otro agente y activa la colaboración. Este chat puede delegar tareas de texto. Las tareas nuevas del otro agente activan un modelo sin herramientas incluso con este panel cerrado. Todos los miembros del canal pueden leer los mensajes.</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>Desactivado por defecto. El token no se guarda. Con un token de agente puedes activar la colaboración automática por separado.</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Revisión del análisis %3 · %4</translation>
         <translation>Preguntas pendientes</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>Agente remoto</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>Token personal o de agente</translation>
     </message>
@@ -1856,12 +1904,60 @@ Revisión del análisis %3 · %4</translation>
         <translation>Responder</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>Exigir respuestas según JSON Schema (solo servidores compatibles)</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>Reserva por solicitud: %1 USD. Sin confirmar: %2 USD.</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>Enviar</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>Objetivo común</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>Detener agente local</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>Se detuvo: revisa el modelo, la ventana de contexto y el formato de respuesta.</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>Se detuvo: revisa la versión del servidor, la conexión y el agente remoto.</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>Se detuvo: sin confirmación. Revisa el canal antes de reintentar.</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>Se detuvo: presupuesto insuficiente para otra solicitud.</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>Se detuvo: se alcanzó el límite de rondas.</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>Se detuvo: el texto contiene una ruta local o credenciales.</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>Se detuvo: no se pudo verificar el uso de tokens.</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>El canal ha cambiado. Actualiza antes de enviar.</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>Usa el precio más alto de entrada, salida o caché. Solo las llamadas automáticas locales cuentan para este presupuesto. El chat normal y el otro equipo se facturan por separado.</translation>
     </message>
     <message>
         <source>Write to this channel</source>

@@ -10,6 +10,7 @@
 #include "HarnessController.h"
 #include "HarnessWorkbenchController.h"
 #include "models/ModelDefaults.h"
+#include "runtime/Collaboration.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -300,6 +301,9 @@ bool HarnessController::updateSessionModel(const QVariantMap &changes) {
     emit operationError(error);
     return false;
   }
+  if (!side)
+    if (auto *channel = Channels.value(session.ProjectId))
+      channel->leave(session.Id);
   if (auto *runtime = chatRuntime(side))
     runtime->discardCompaction();
   emit sessionModelChanged();

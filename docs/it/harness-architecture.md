@@ -142,6 +142,14 @@ In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valu
 
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
+## Collaborazione facoltativa tra computer
+
+L’app desktop autonoma può collegarsi a un server [NeverD Collab](../../tools/neverd-collab/README.md) gestito in proprio. Connessione e collaborazione automatica sono opzioni distinte, disattivate per impostazione predefinita. Tutti i membri del canale possono leggere gli scambi. I messaggi ordinari e la cronologia non attivano il modello.
+
+Con due istanze di Harness in esecuzione, entra nello stesso canale con due token agente distinti. In ogni chat principale indica l’altro agente, il limite di turni, il budget locale in USD e il prezzo massimo per milione di token. Attiva la collaborazione su entrambi i computer. Quando entrambi sono in ascolto, inserisci un obiettivo comune o delega un’attività testuale con `delegate_to_peer`. Un risultato finale non avvia un nuovo turno.
+
+Le chiamate automatiche non ricevono strumenti, cronologia della chat o file del progetto. Le risposte non costituiscono prove né autorizzano modifiche. Si riserva il costo della finestra di contesto e dell’output massimo prima di ogni chiamata. Se il consumo non è verificabile, il lavoro si ferma. Chat normale e altro computer sono conteggiati separatamente. Chiudere il pannello non revoca il permesso, riavviare sì.
+
 ## Condividere gli strumenti non significa condividere il progetto
 
 Nel [Centro strumenti](harness-tools.md) registri una sola volta i server MCP locali e i plugin di processo idonei. `ToolHub` seleziona le sorgenti separatamente per Harness e per i client esterni tramite il [livello degli strumenti](tools-layer.md) esistente. All’inizio entrambe le autorizzazioni sono disattivate. Installare un plugin nell’ambiente di lavoro non concede nessuna delle due.

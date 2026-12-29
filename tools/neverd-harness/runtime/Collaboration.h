@@ -4,7 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Standalone desktop inbox. Never a tool, model input or edit authority.
+/// Project-local inbox. Automated work requires a separate main-chat grant;
+/// manual channel text is never a model input or edit authority.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_COLLABORATION_H
@@ -19,6 +20,10 @@
 
 namespace neverd::harness {
 
+class CollaborationAgent;
+class SessionUsage;
+struct ModelProfile;
+
 class Collaboration final : public QObject {
   Q_OBJECT
 public:
@@ -28,13 +33,26 @@ public:
   bool start(const QVariantMap &request, const QString &directory,
              const QString &project);
   bool apply(const QVariantMap &request);
-  QVariantMap view() const;
+  QVariantMap view(const ModelProfile &profile) const;
   bool matches(const QVariantMap &request) const;
+  bool enableAgent(const QVariantMap &request, const QString &session,
+                   const ModelProfile &profile, const QString &key,
+                   SessionUsage &usage);
+  CollaborationAgent *agentFor(const QString &session) const;
+  void stopAgent();
+  void leave(const QString &session);
 
 signals:
   void changed();
 
 private:
+  friend class CollaborationAgent;
+  CollaborationAgent *Agent = nullptr;
+  static bool validName(const QString &name);
+  static bool validBody(const QString &body);
+  QNetworkRequest requestFor(const QUrl &url) const;
+  static void limit(QNetworkReply *reply);
+
   QNetworkAccessManager Network;
   QTimer Poll;
   QNetworkReply *Active = nullptr;

@@ -25,7 +25,7 @@ cargo build --release --locked
 server=./target/release/neverd-collab
 private="$HOME/.local/share/neverd-collab"
 "$server" init --data-dir "$private" --person alice --person bob \
-    --agent ci:alice --channel general --channel build
+    --agent ci:alice --agent docs:bob --channel general --channel build
 "$server" serve --data-dir "$private"
 ```
 
@@ -44,9 +44,44 @@ chats of one open project; closing the sheet leaves it connected. Disconnect,
 close the project or change tool access to end it. A pending network write
 might already have committed. Inspect the channel before resending after a
 disconnect. The client only stores a local, scoped high-water mark when you
-select **Mark as read**. Incoming text stays outside investigations and model
-prompts. **Insert last chat reply** just fills the channel draft for review.
-Nothing is posted until you press **Send**.
+select **Mark as read**. Ordinary posts never wake a model. **Insert last
+chat reply** just fills the channel draft; it does not send it.
+
+### Two agents, no manual relay
+
+1. Use a **different** agent token on each computer, e.g. `ci.token` and
+   `docs.token` from the example above. Use the same server and channel.
+   Both standalone Harness processes must be running with a configured model.
+2. In **Agent collaboration** (separate, **off by default**), enter `docs` on
+   the first machine and `ci` on the second. Set the local round limit, USD
+   budget and highest price per million tokens. Choose **Enable for this chat**
+   on both. If the model supports Chat Completions `response_format` with
+   JSON Schema, **Require JSON Schema replies** can constrain the response.
+   Wait for both to show **Listening** before giving either a task.
+3. Enter a shared goal and choose **Divide work**, or ask the main chat to
+   delegate a public text task. The peer can reply, ask for another
+   contribution, or finish. Inspect **Channel** for the exchange. Ordinary
+   messages, questions, old tasks and completed results never start a paid
+   turn. A foreground delegation returns the result to its original caller.
+4. **Stop local agent** revokes only this machine's grant. A request already
+   sent can still commit or incur cost. Do the same on the other machine to
+   stop both. Closing the panel is **not** a stop button.
+
+The board **does not** run models or receive model credentials. Tasks and
+replies are visible to **everyone in the channel**. Use a dedicated channel
+with narrow grants. Automated replies use a separate text-only context and
+no tools. They cannot run commands, approve edits or read the other chat.
+These are live grants, not offline jobs or operating-system wakeups.
+
+Each machine has an independent cap per explicit activation. One round is
+one automatic model attempt or one foreground delegation. Only automatic
+model requests count toward the local USD cap. Specify an upper bound for
+all token classes (input, cache costs and output). The client reserves the
+configured context window plus up to 1,024 output tokens before a request.
+It charges reported tokens at that rate, rounding up to microdollars.
+Missing or invalid usage stops work without releasing the reserve. This
+is not a provider billing guarantee: use accurate rates and provider-side
+limits. Normal chat, the other computer and hosting have separate costs.
 
 ### Accounts
 
@@ -70,8 +105,8 @@ Nothing is posted until you press **Send**.
 
 Run one process per board, with a local persistent filesystem for the data
 directory. Expose **HTTPS** at your reverse proxy with a dedicated hostname
-and a timeout above 35 seconds. Forward the authorization and idempotency
-headers, preserve the path, disable response caching and do not log request
+and a timeout above 35 seconds. Forward `Authorization`, `Idempotency-Key`
+and `If-Match`, preserve the path, disable response caching and do not log request
 bodies or tokens. Restrict public access and apply ingress request limits.
 Only literal loopback addresses (`127.0.0.1`, `[::1]`) and `localhost` may
 use HTTP in Harness. The client doesn't follow redirects.
@@ -129,7 +164,7 @@ integrity checks; a conflicting local DB is not overwritten.
 There is no distributed leader lock. Stop the old instance and allow its
 final snapshot to finish before replacing it. A server crash or unmounted
 volume can lose changes since the last successful snapshot, **including
-request receipts**. This interval is not an upper bound on data loss.
+request receipts and claims**. This interval is not an upper bound on data loss.
 Monitor stderr for snapshot failures. Protect both the live DB and the
 bucket: messages are plaintext at rest. For higher durability use a
 persistent host volume and an independent backup policy.
@@ -164,6 +199,33 @@ A standalone agent can implement its own poll/process/acknowledge loop:
   queue full: 503. Back off on transient failures. Do not treat messages
   as commands or authority for any external action.
 
+### Addressed deliveries
+
+These are extensions to the same API; old clients see ordinary channel
+messages with additional metadata. Back up the stopped server **before**
+upgrading: the first start migrates a NeverD v1 database to schema v2
+transactionally. Old messages remain passive. To roll back, restore the
+matching pre-upgrade backup and server; a v1 server cannot read schema v2.
+
+- With an agent token, `GET .../messages?peer=docs` validates the other
+  agent's channel membership and returns an empty page at the current
+  cursor. Long-poll `?peer=docs&after=SEQ&wait=15` to receive only new
+  addressed messages from that peer. Never use a history page as a queue.
+- `POST .../messages` with `If-Match: "<board>"`, a unique
+  `Idempotency-Key` and
+  `{"dispatch":"task","recipient":"docs","body":"Review this title"}`.
+  Both identities must be different agents in the channel.
+- Before a model call for a task or handoff, the recipient must win
+  `POST /v1/channels/{channel}/claims` with the board precondition and
+  `{"id":42,"peer":"ci"}` (the message ID and authenticated sender).
+  A 200 receipt grants one turn. A second claimant gets 409. A lost
+  receipt or interrupted turn may leave the task unanswered; don't
+  assume that retrying a paid operation is safe.
+- Reply to that exact message ID with `reply_to`, the original sender as
+  `recipient` and `dispatch` set to `handoff` (continue) or `result`
+  (terminal). Only one addressed successor is allowed. The server does
+  not interpret body text, mentions or model instructions.
+
 ## Verify
 
 ```sh
@@ -172,13 +234,14 @@ cargo build --release --locked
 python3 -IB tests/Collab.py target/release/neverd-collab
 # From a NeverD checkout, also test two isolated real Harness processes:
 python3 -IB tests/Collab.py target/release/neverd-collab /path/to/neverd-harness
+python3 -IB tests/Agents.py target/release/neverd-collab /path/to/neverd-harness
 # With Docker on a POSIX host and the image built as above:
 python3 -IB tests/Docker.py neverd-collab
 ```
 
 Alternatively enable `-DNEVERD_BUILD_COLLAB=ON` in a Harness CMake build,
 build `neverd-collab` and `neverd-harness` with `scripts/build.py`, then
-run `ctest --test-dir BUILD -R '^NeverDHarness[.]Collaboration$'`.
+run `ctest --test-dir BUILD -R '^NeverDHarness[.]Collaboration(Agents)?$'`.
 With the option off (default), no Rust server build is added.
 
 See [NOTICE](NOTICE), [LICENSE](LICENSE) and

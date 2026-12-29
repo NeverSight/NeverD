@@ -1784,8 +1784,20 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2라운드 · USD %3/%4 · 응답 대기 %5건 · 완료 %6건</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>접근이 거부되었습니다. 채널과 토큰을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>에이전트 협업</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>에이전트 협업이 꺼졌습니다.</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Analysis revision %3 · %4</source>
         <translation>채널</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>채팅 모델, 상대 에이전트, 한도와 단가를 확인하세요.</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>설정이나 메시지를 확인하세요(UTF-8 최대 8192바이트).</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>기기 간 협업</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>작업 분담</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>이 채팅에서 켜기</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>여기에 공동 목표를 입력하거나 기본 채팅에서 작업을 위임하세요. 결과는 채널에 표시됩니다.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Analysis revision %3 · %4</source>
         <translation>최신</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>%1의 메시지 기다리는 중</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>이 기기의 예산 · USD</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>읽음으로 표시</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>토큰 백만 개당 최고가 · USD</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Analysis revision %3 · %4</source>
         <translation>수신 확인이 없습니다. 같은 메시지를 다시 보내거나 연결을 끊으세요.</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>기본적으로 꺼져 있습니다. 이 프로젝트를 닫거나 연결을 끊을 때까지 연결합니다. 여기에서 보낸 메시지만 공유하며 토큰은 저장하지 않습니다.</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>기본값은 꺼짐입니다. 양쪽에 각각 상대 에이전트 이름을 입력하고 켜세요. 이 채팅에서 텍스트 작업을 위임할 수 있습니다. 패널을 닫아도 상대가 새 작업을 보내면 도구 없는 모델이 실행됩니다. 채널의 모든 구성원이 메시지를 볼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>기본값은 꺼짐입니다. 토큰은 저장되지 않습니다. 에이전트 토큰으로 연결한 후 자동 협업을 별도로 켤 수 있습니다.</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Analysis revision %3 · %4</source>
         <translation>미답변 질문</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>상대 에이전트</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>개인 또는 에이전트 토큰</translation>
     </message>
@@ -1856,12 +1904,60 @@ Analysis revision %3 · %4</source>
         <translation>답글</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>JSON Schema에 맞는 응답 요구(지원 서버만 해당)</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>요청당 USD %1 예약. 미확인 금액 USD %2.</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>보내기</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>공동 목표</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>로컬 협업 중지</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>중지됨: 모델, 컨텍스트 크기, 응답 형식을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>중지됨: 서버 버전, 연결, 상대 에이전트를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>중지됨: 확인 응답이 없습니다. 다시 시도하기 전에 채널을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>중지됨: 다음 요청에 필요한 예산이 부족합니다.</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>중지됨: 최대 라운드 수에 도달했습니다.</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>중지됨: 텍스트에 로컬 경로 또는 자격 증명이 포함되어 있습니다.</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>중지됨: 토큰 사용량을 확인할 수 없습니다.</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>채널이 변경되었습니다. 새로 고친 후 보내세요.</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>입력, 출력, 캐시 중 가장 높은 단가를 사용하세요. 이 예산은 이 기기의 자동 호출에만 적용되며 일반 채팅과 상대 기기는 별도로 계산됩니다.</translation>
     </message>
     <message>
         <source>Write to this channel</source>

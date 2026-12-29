@@ -18,6 +18,7 @@
 #include "project/ImageStore.h"
 #include "project/MemoryStore.h"
 #include "runtime/Collaboration.h"
+#include "runtime/CollaborationAgent.h"
 #include "runtime/ProjectWork.h"
 
 #include <QCoreApplication>
@@ -616,7 +617,8 @@ QVariantMap HarnessController::activeProject() const {
       board && Access == ToolAccess::Full) {
     view["coordination"] = board->view(index.Active);
     if (const auto *channel = Channels.value(project->Id))
-      view["collaboration"] = channel->view();
+      view["collaboration"] =
+          channel->view(effectiveModel({project->Id, index.Active}));
   }
   view["sessionTitle"] = conversationTitle(activeConversation());
   if (activeConversation().contains("branchOrigin"))
@@ -666,6 +668,8 @@ bool HarnessController::flush(QString &error) {
 }
 
 ShutdownStatus HarnessController::prepareShutdown() {
+  for (auto *channel : std::as_const(Channels))
+    channel->stopAgent();
   cancelSubscriptionLogin();
   cancelAdvisor(AdvisorId);
   discardInactiveCompactions(true);
@@ -849,6 +853,8 @@ void HarnessController::releaseSessions(const QString &projectId) {
 }
 
 void HarnessController::releaseSession(const SessionKey &session) {
+  if (auto *channel = Channels.value(session.ProjectId))
+    channel->leave(session.Id);
   if (auto *board = WorkBoards.value(session.ProjectId))
     board->leave(session.Id);
   delete Runtimes.take(session);
@@ -1242,6 +1248,9 @@ bool HarnessController::commitSessionIndex(const Project &project,
   if (auto *board = WorkBoards.value(project.Id))
     for (const auto &id : std::as_const(index.Archived))
       board->leave(id);
+  if (auto *channel = Channels.value(project.Id))
+    for (const auto &id : std::as_const(index.Archived))
+      channel->leave(id);
   SessionIndexes[project.Id] = std::move(index);
   if (!targets.isEmpty())
     images::collectUnused(project);
@@ -2167,12 +2176,35 @@ bool HarnessController::collaboration(const QString &projectId,
       return false;
     }
     Channels.insert(projectId, channel);
+    connect(this, &HarnessController::credentialChanged, channel,
+            &Collaboration::stopAgent);
+    connect(this, &HarnessController::modelSettingsSaved, channel,
+            &Collaboration::stopAgent);
     connect(channel, &Collaboration::changed, this,
             &HarnessController::workspaceChanged);
   } else if (!channel || !channel->matches(request)) {
     return false;
   } else if (action == "disconnect") {
     delete Channels.take(projectId);
+  } else if (action == "agentEnable") {
+    const auto session = activeSession();
+    if (sessionBusy(session, true) || credentialBusy())
+      return false;
+    const auto profile = effectiveModel(session);
+    QString key, error;
+    if (!profile.validate(error) || !profile.carriesKeysSafely() ||
+        !readModelKey(key, error))
+      return false;
+    auto *runtime = ensureRuntime(session);
+    if (!runtime->openConversation(*project, sessionId, error)) {
+      emit operationError(error);
+      return false;
+    }
+    return channel->enableAgent(request, sessionId, profile, key,
+                                runtime->sessionUsage());
+  } else if (action == "agentStop" || action == "agentStart") {
+    auto *agent = channel->agentFor(sessionId);
+    return agent && agent->apply(request);
   } else {
     return channel->apply(request);
   }

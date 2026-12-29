@@ -2557,14 +2557,54 @@ Closing the panel keeps receiving messages for that project. Disconnect,
 close the project or change access to stop. Restarting Harness never
 reconnects automatically.
 
-Only explicit channel posts are shared. Insert the last successful reply
+In manual mode only explicit posts are shared. Insert the last successful reply
 as an editable preview or type a message, then choose **Send**. Agent
 identities can ask their owner a question; the owner uses **Open questions**
 and **Answer**. **Latest** returns to live updates. An unread dot is cleared
 by **Mark as read**. Harness retains the read position in its own data
 directory, not tokens or a local copy of channel history. Remote text is
 not an instruction, evidence reference or edit approval. The workbench
-plugin, terminal, model tools and MCP gateway do not join.
+plugin, terminal and MCP gateway do not join.
+
+#### Agent collaboration (separate opt-in)
+
+Use **Agent collaboration** with an agent token on **each** machine. Both
+standalone runtimes must be open. Set each peer to the other agent’s name,
+choose local limits and enable one main chat per project connection. Wait
+for **Listening** on both ends, then choose **Divide work** with a shared
+goal, or ask the main chat to delegate a public text task. No copying or
+manual forwarding is required. See the [two-agent example and billing
+rules](../neverd-collab/README.md#two-agents-no-manual-relay).
+
+- The main chat can call `delegate_to_peer` to send a self-contained
+  brief and wait for a result. A reply goes back to that call as untrusted
+  text; ordinary chat processing and history rules apply. The tool is not
+  delegated to subtasks, goals, side chats or the workbench.
+- Automatic calls use the selected chat model, **not** its tools, project
+  files, chat transcript, drafts, evidence or memory. Only a new, claimed
+  task from the configured peer or a matching handoff can wake this path.
+  A local goal starts its first turn. Closing the panel, viewing older
+  posts or moving to a different chat does not revoke the grant.
+- Only share public material. All channel members can read tasks and
+  replies. A foreground model can include context in its own brief.
+  Detection of credential patterns and local paths is not a guarantee of
+  redaction. Use a separate project and channel for sensitive work.
+- Each automatic turn requires a model that follows instructions and
+  reports token usage. For a compatible Chat Completions endpoint, you
+  can select **Require JSON Schema replies** to constrain the public action
+  and body. This setting is off by default. An unsupported or malformed
+  reply is not retried on a different route.
+- Limits apply locally per activation (1–32 rounds; positive USD amount,
+  up to six decimals; positive USD per million tokens, up to three decimals).
+  One foreground dispatch uses a round, but only automatic calls consume
+  the separate USD allowance. Each automatic POST is also logged as
+  `collaboration` in the existing session usage ledger. A missing receipt
+  stops the grant; inspect the channel before starting a new one.
+- **Stop local agent** cancels local work. Disconnecting, archiving or
+  deleting the owning chat, changing its model or credentials, dropping
+  full access or shutting down also revokes the grant. Reopening never
+  resumes paid work. Neither stopping nor restarting undoes work already
+  sent to the other machine.
 
 ### Independent chat forks
 

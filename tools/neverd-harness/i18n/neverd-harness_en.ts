@@ -1784,8 +1784,20 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>Access denied. Check the channel and token.</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>Agent collaboration</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>Agent collaboration is off.</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Analysis revision %3 · %4</translation>
         <translation>Channel</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>Check the chat model, peer, limits and price.</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>Check the settings or message (up to 8192 UTF-8 bytes).</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>Cross-machine collaboration</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>Divide work</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>Enable for this chat</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Analysis revision %3 · %4</translation>
         <translation>Latest</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>Listening for %1</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>Local budget · USD</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>Mark as read</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>Max USD per million tokens</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Analysis revision %3 · %4</translation>
         <translation>No receipt. Retry the same message or disconnect.</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Analysis revision %3 · %4</translation>
         <translation>Open questions</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>Peer agent</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>Personal or agent token</translation>
     </message>
@@ -1856,12 +1904,60 @@ Analysis revision %3 · %4</translation>
         <translation>Reply</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>Require JSON Schema replies (compatible servers only)</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>Reserved per request: USD %1. Unconfirmed: USD %2.</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>Send</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>Shared goal</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>Stop local agent</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>Stopped: check the model, context window and reply format.</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>Stopped: check the server version, connection and peer.</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>Stopped: no confirmation. Check the channel before retrying.</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>Stopped: not enough budget for another request.</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>Stopped: round limit reached.</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>Stopped: the text contains a local path or credential.</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>Stopped: token usage could not be verified.</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>The channel changed. Refresh before sending.</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</translation>
     </message>
     <message>
         <source>Write to this channel</source>

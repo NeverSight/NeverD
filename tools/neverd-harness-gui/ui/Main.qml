@@ -679,6 +679,7 @@ ApplicationWindow {
                             visible: titleActions.inProject && !!work
                             glyph: "chats"
                             hint: qsTranslate("CoordinationDialog", "Chat coordination")
+                                + (room?.agent?.enabled ? " · " + room.actor + " ↔ " + room.agent.peer : "")
                             Accessible.name: hint
                             checked: !!room || (!!work && work.mode !== "off")
                             focusPolicy: Qt.TabFocus

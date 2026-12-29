@@ -42,7 +42,13 @@ fn read_only(path: &Path) -> Result<Connection> {
 }
 
 fn generation(db: &Connection) -> Result<i64> {
-    Ok(db.query_row("SELECT coalesce(max(id),0) FROM messages", [], |r| r.get(0))?)
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let sql = if version == 1 {
+        "SELECT coalesce(max(id),0) FROM messages"
+    } else {
+        "SELECT generation FROM board"
+    };
+    Ok(db.query_row(sql, [], |r| r.get(0))?)
 }
 
 pub fn restore(path: &Path, root: &Path) -> Result<()> {

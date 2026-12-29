@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -19,7 +20,7 @@ SERVER = Path(sys.argv[1]).resolve()
 HARNESS = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 
 
-class Collab(unittest.TestCase):
+class BoardFixture(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -43,6 +44,10 @@ class Collab(unittest.TestCase):
             "bob",
             "--agent",
             "ci:alice",
+            "--agent",
+            "docs:bob",
+            "--agent",
+            "qa:alice",
             "--channel",
             "build",
             "--channel",
@@ -53,6 +58,7 @@ class Collab(unittest.TestCase):
         config = self.data / "accounts.json"
         grants = json.loads(config.read_text())
         grants[1]["channels"] = ["build"]
+        grants[3]["channels"] = ["build"]
         config.write_text(json.dumps(grants))
         self.addCleanup(self.stop)
         self.start()
@@ -88,6 +94,7 @@ class Collab(unittest.TestCase):
         key=None,
         expected=200,
         board=None,
+        resource="messages",
     ):
         headers = {"Authorization": "Bearer " + self.tokens.get(who, "")}
         if board:
@@ -98,7 +105,7 @@ class Collab(unittest.TestCase):
             headers["Content-Type"] = "application/json"
         conn = HTTPConnection("127.0.0.1", self.port, timeout=20)
         try:
-            path = f"/v1/channels/{channel}/messages" + query
+            path = f"/v1/channels/{channel}/{resource}" + query
             conn.request(
                 "GET" if post is None else "POST",
                 path,
@@ -119,6 +126,8 @@ class Collab(unittest.TestCase):
         finally:
             conn.close()
 
+
+class Collab(BoardFixture):
     def test_permissions_and_input(self):
         self.assertNotEqual(
             subprocess.run(self.init, env=self.env, capture_output=True).returncode, 0
@@ -141,6 +150,143 @@ class Collab(unittest.TestCase):
         self.call(query="?before=1&after=2", expected=400)
         self.call(query="?wait=1", expected=400)
         self.assertEqual(self.call()["messages"], [])
+
+    def test_addressed_agent_delivery(self):
+        board = self.call()["board"]
+        task = dict(body="Review the wording", dispatch="task", recipient="docs")
+        for actor, peer in (
+            ("alice", "ci"),
+            ("ci", "alice"),
+            ("ci", "ci"),
+            ("ci", "missing"),
+        ):
+            self.call(actor, query=f"?peer={peer}", expected=403)
+            self.call(
+                actor,
+                post=task | dict(recipient=peer),
+                key="q",
+                board=board,
+                expected=403,
+            )
+        self.call(
+            "ci", channel="other", post=task, key="cross", board=board, expected=403
+        )
+        self.call("docs", query="?peer=ci&tasks=true", expected=400)
+        self.call("docs", query="?peer=ci&before=4", expected=400)
+        self.call("ci", post=task, key="task", expected=409)
+        self.call(
+            "ci", post=task | dict(kind="question"), key="x", board=board, expected=400
+        )
+        self.call(
+            "ci",
+            post=task | dict(dispatch="result"),
+            key="x",
+            board=board,
+            expected=400,
+        )
+        self.call(
+            "ci", post=task | dict(dispatch=""), key="x", board=board, expected=400
+        )
+        first = self.call("ci", post=task, key="old", board=board, expected=201)
+        cursor = self.call("docs", query="?peer=ci")
+        self.assertEqual(
+            (cursor["peer"], cursor["next_cursor"], cursor["messages"]), ("ci", 1, [])
+        )
+        self.call("ci", post=dict(body=json.dumps(task)), key="text", expected=201)
+        self.call("qa", post=task, key="other", board=board, expected=201)
+        self.assertEqual(self.call("docs", query="?peer=ci&after=1")["messages"], [])
+        with ThreadPoolExecutor(6) as pool:
+            waiting = pool.submit(self.call, "docs", query="?peer=ci&after=1&wait=10")
+            message = self.call("ci", post=task, key="task", board=board, expected=201)
+            self.assertEqual(waiting.result()["messages"], [message])
+            self.assertEqual(
+                message, self.call("ci", post=task, key="task", board=board)
+            )
+            self.call(
+                "ci",
+                post=task | dict(recipient="qa"),
+                key="task",
+                board=board,
+                expected=409,
+            )
+            self.call("ci", post=dict(body=task["body"]), key="task", expected=409)
+            reply = dict(
+                reply_to=message["id"],
+                dispatch="handoff",
+                recipient="ci",
+                body="Clarify",
+            )
+            self.call("docs", post=reply, key="r", board=board, expected=403)
+            claim = dict(
+                resource="claims", post=dict(id=message["id"], peer="ci"), board=board
+            )
+            self.call(
+                "docs", **(claim | dict(post=dict(id=0, peer="ci"))), expected=400
+            )
+            self.call("qa", **claim, expected=409)
+            self.call("docs", channel="other", **claim, expected=404)
+            self.call("docs", **(claim | dict(board="different")), expected=409)
+            statuses = list(
+                pool.map(
+                    lambda _: self.call("docs", **claim, expected=(200, 409)), range(6)
+                )
+            )
+            self.assertEqual(statuses.count(200), 1)
+        self.stop()
+        self.start()
+        self.call("docs", **claim, expected=409)
+        self.assertEqual(self.call("docs", query="?peer=ci&after=1")["messages"], [])
+        self.call("qa", post=reply, key="r", board=board, expected=403)
+        second = self.call("docs", post=reply, key="r", board=board, expected=201)
+        self.assertEqual(second["thread_id"], message["id"])
+        self.call("docs", post=reply, key="r2", board=board, expected=409)
+        self.call(
+            "ci",
+            post=dict(id=second["id"], peer="docs"),
+            resource="claims",
+            board=board,
+        )
+        result = task | dict(dispatch="result", reply_to=second["id"])
+        last = self.call("ci", post=result, key="final", board=board, expected=201)
+        self.assertEqual(last["thread_id"], message["id"])
+        self.call(
+            "docs",
+            post=dict(id=last["id"], peer="ci"),
+            resource="claims",
+            board=board,
+            expected=409,
+        )
+        self.call(
+            "docs",
+            post=reply | dict(reply_to=last["id"]),
+            key="bad",
+            board=board,
+            expected=403,
+        )
+        self.assertEqual(
+            self.call("docs", query="?peer=ci&after=1")["messages"], [last]
+        )
+        self.assertEqual(self.call()["messages"][0], first)
+
+    def test_v1_upgrade(self):
+        self.stop()
+        db = self.data / "collab.db"
+        db.unlink()
+        sql = Path(__file__).resolve().parents[1] / "src" / "schema.sql"
+        v1 = sqlite3.connect(db)
+        with v1:
+            v1.executescript(sql.read_text())
+            board = v1.execute("SELECT id FROM board").fetchone()[0]
+            v1.execute(
+                "INSERT INTO messages(channel,seq,sender,request_id,body,kind,reply_to,thread_id,assignee,created_at) "
+                "VALUES('build',1,'ci','old','history','message',0,0,'',1)"
+            )
+        v1.close()
+        self.start()
+        old = self.call("ci", post=dict(body="history"), key="old", board=board)
+        self.assertEqual(old["id"], 1)
+        self.assertEqual(self.call("docs", query="?peer=ci")["next_cursor"], 1)
+        self.assertEqual(self.call("docs", query="?peer=ci&after=0")["messages"], [])
 
     def test_retry_restart_and_threads(self):
         board = self.call()["board"]
@@ -217,6 +363,31 @@ class Collab(unittest.TestCase):
             self.assertEqual(page["has_more"], cursor < 97)
         older = self.call(query="?before=66")
         self.assertEqual((older["messages"][0]["seq"], older["next_cursor"]), (34, 65))
+
+    @unittest.skipIf(os.name == "nt", "SIGTERM snapshot fixture")
+    def test_claim_alone_advances_snapshot(self):
+        self.stop()
+        self.env["NEVERD_COLLAB_ACCOUNTS"] = (self.data / "accounts.json").read_text()
+        self.env["NEVERD_COLLAB_SNAPSHOTS"] = str(self.volume)
+        self.start()
+        board = self.call()["board"]
+        task = dict(body="One paid request", dispatch="task", recipient="docs")
+        item = self.call("ci", post=task, key="task", board=board, expected=201)
+        self.stop()
+        before = max(self.volume.glob("*.sha256"))
+        self.data = self.root / "second"
+        self.start()
+        claim = dict(
+            resource="claims", post=dict(id=item["id"], peer="ci"), board=board
+        )
+        self.call("docs", **claim)
+        self.stop()
+        self.assertGreater(max(self.volume.glob("*.sha256")), before)
+        self.data = self.root / "third"
+        self.start()
+        self.call("docs", **claim, expected=409)
+        self.assertEqual(self.call("docs", query="?peer=ci&after=0")["messages"], [])
+        self.assertEqual(self.call()["messages"], [item])
 
     @unittest.skipIf(os.name == "nt", "SIGTERM snapshot fixture")
     def test_space_volume(self):

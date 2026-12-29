@@ -261,9 +261,21 @@ server. This does not start a server, join local peer coordination or
 change the default entry point. The runtime owns the in-memory token and
 HTTP requests. A disabled project creates no network client. The server
 owns accounts, channel history, thread links and question receipts, not
-investigation state. Incoming text is shown in a separate plain-text
-inbox and is never supplied to a model or dispatched as a tool action.
-Workbench attachments and restricted access cannot connect.
+investigation state. Ordinary incoming text is shown in a separate plain-text
+inbox, never dispatched as a model or tool action. Workbench attachments
+and restricted access cannot connect.
+
+A second, default-off [agent grant](../tools/neverd-harness/README.md#agent-collaboration-separate-opt-in)
+binds one main chat, one remote agent, one model and local round and USD
+limits. It starts at a fresh cursor and verifies the board, channel, sender
+and recipient independently of the manual inbox. The server atomically
+claims new addressed work before a model call. Each handoff must extend an
+open exchange. Terminal results never wake an idle chat. A foreground
+`delegate_to_peer` call can receive its own result as untrusted advice.
+The separate automatic client has no tools or access to chat history.
+It reserves the entire configured token window and capped output before
+each request, records usage in the owning session and stops on uncertain
+billing. No grant or pending call is restored from disk.
 
 ## Tool sharing is not project sharing
 

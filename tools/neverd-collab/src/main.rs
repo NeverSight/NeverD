@@ -11,7 +11,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
@@ -109,6 +109,29 @@ impl Board {
         }
         Ok(actor)
     }
+
+    fn peer(&self, actor: &Account, channel: &str, name: &str) -> ApiResult<()> {
+        if actor.owner.is_empty()
+            || actor.name == name
+            || !self
+                .accounts
+                .values()
+                .any(|a| a.name == name && !a.owner.is_empty() && a.allows(channel))
+        {
+            return Err(ApiError::Forbidden);
+        }
+        Ok(())
+    }
+
+    fn check_board(&self, headers: &HeaderMap) -> ApiResult<()> {
+        if headers
+            .get("if-match")
+            .is_none_or(|v| v.as_bytes() != format!("\"{}\"", self.db.board).as_bytes())
+        {
+            return Err(ApiError::Conflict);
+        }
+        Ok(())
+    }
 }
 
 async fn read(
@@ -121,10 +144,32 @@ async fn read(
     if q.after.is_some_and(|n| n < 0)
         || q.before.is_some_and(|n| n <= 0)
         || (q.after.is_some() && (q.before.is_some() || q.tasks))
+        || (q.peer.is_some() && (q.before.is_some() || q.tasks))
         || q.wait > MAX_WAIT
         || (q.wait > 0 && q.after.is_none())
     {
         return Err(ApiError::Invalid);
+    }
+    if let Some(peer) = &q.peer {
+        board.peer(actor, &channel, peer)?;
+        if q.after.is_none() {
+            // A new authorization starts now, never by replaying old channel history.
+            let name = channel.clone();
+            let cursor: i64 = board
+                .db
+                .call(move |db| {
+                    Ok(db.query_row(
+                        "SELECT coalesce(max(seq),0) FROM messages WHERE channel=?",
+                        [name],
+                        |r| r.get(0),
+                    )?)
+                })
+                .await?;
+            return Ok(Json(
+                json!({"board":board.db.board,"channel":channel,"actor":actor.name,
+                "owner":actor.owner,"peer":peer,"messages":[],"next_cursor":cursor,"has_more":false}),
+            ));
+        }
     }
     // Subscribe before reading: a commit between SELECT and wait must not be lost.
     let mut changes = board.changes[&channel].subscribe();
@@ -132,7 +177,10 @@ async fn read(
     let page = || {
         let name = channel.clone();
         let actor = actor.clone();
-        board.db.call(move |db| store::page(db, &name, &actor, q))
+        let query = q.clone();
+        board
+            .db
+            .call(move |db| store::page(db, &name, &actor, &query))
     };
     let mut messages = page().await?;
     if messages.is_empty() && q.wait > 0 && !*stop.borrow() {
@@ -150,10 +198,12 @@ async fn read(
         messages.reverse();
     }
     let cursor = messages.last().map(|m| m.seq).or(q.after).unwrap_or(0);
-    Ok(Json(
-        json!({"board":board.db.board,"channel":channel,"actor":actor.name,
-        "owner":actor.owner,"messages":messages,"next_cursor":cursor,"has_more":more}),
-    ))
+    let mut response = json!({"board":board.db.board,"channel":channel,"actor":actor.name,
+        "owner":actor.owner,"messages":messages,"next_cursor":cursor,"has_more":more});
+    if let Some(peer) = q.peer {
+        response["peer"] = json!(peer);
+    }
+    Ok(Json(response))
 }
 
 async fn send(
@@ -175,11 +225,11 @@ async fn send(
         })
         .ok_or(ApiError::Invalid)?
         .to_string();
-    if headers
-        .get("if-match")
-        .is_some_and(|v| v.as_bytes() != format!("\"{}\"", board.db.board).as_bytes())
-    {
-        return Err(ApiError::Conflict);
+    if !post.dispatch.is_empty() {
+        board.peer(&actor, &channel, &post.recipient)?;
+    }
+    if !post.dispatch.is_empty() || headers.contains_key("if-match") {
+        board.check_board(&headers)?;
     }
     let wake = board.changes[&channel].clone();
     let (message, created) = board
@@ -204,6 +254,26 @@ async fn send(
         .into_response())
 }
 
+async fn claim(
+    State(board): State<Arc<Board>>,
+    Path(channel): Path<String>,
+    headers: HeaderMap,
+    Json(request): Json<store::Claim>,
+) -> ApiResult<Json<Value>> {
+    let actor = board.authorize(&headers, &channel)?.clone();
+    board.peer(&actor, &channel, &request.peer)?;
+    board.check_board(&headers)?;
+    let id = request.id;
+    if id <= 0 {
+        return Err(ApiError::Invalid);
+    }
+    board
+        .db
+        .call(move |db| store::claim(db, &channel, &actor, &request))
+        .await?;
+    Ok(Json(json!({"id":id,"board":board.db.board})))
+}
+
 // Offer the exact build inputs, not a filesystem browser or a mutable branch.
 // No runtime files or deployment variables enter the source offer.
 async fn source() -> Json<Value> {
@@ -218,6 +288,7 @@ async fn source() -> Json<Value> {
         "src/accounts.rs": include_str!("accounts.rs"),
         "src/store.rs": include_str!("store.rs"),
         "src/schema.sql": include_str!("schema.sql"),
+        "src/agents.sql": include_str!("agents.sql"),
         "src/snapshot.rs": include_str!("snapshot.rs"),
     }))
 }
@@ -304,6 +375,7 @@ async fn main() -> Result<()> {
             get(|| async { Json(json!({"status":"ready"})) }),
         )
         .route("/v1/channels/{channel}/messages", get(read).post(send))
+        .route("/v1/channels/{channel}/claims", post(claim))
         .layer(DefaultBodyLimit::max(store::MAX_BODY * 6 + 1024))
         .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind(listen).await?;

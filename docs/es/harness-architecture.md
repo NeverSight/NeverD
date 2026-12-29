@@ -142,6 +142,14 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
+## Colaboración opcional entre equipos
+
+La aplicación de escritorio independiente puede conectarse a un servidor [NeverD Collab](../../tools/neverd-collab/README.md) propio. La conexión y la colaboración automática son opciones separadas, desactivadas por defecto. El canal es visible para todos sus miembros. Los mensajes normales y el historial no activan el modelo.
+
+Con ambos Harness en ejecución, entra en el mismo canal con dos tokens de agente distintos. En cada chat principal indica el otro agente, las rondas máximas, el presupuesto local en USD y el precio máximo por millón de tokens. Activa la colaboración en ambos equipos. Cuando estén a la escucha, introduce un objetivo común o delega una tarea de texto con `delegate_to_peer`. Un resultado final no inicia otro turno.
+
+Las llamadas automáticas no reciben herramientas, historial del chat ni archivos del proyecto. Las respuestas no son pruebas ni autorizan cambios. Se reserva el coste de la ventana de contexto y el límite de salida antes de cada llamada. Si no se verifica el consumo, la colaboración se detiene. El chat normal y el otro equipo se facturan por separado. Cerrar el panel no revoca el permiso; reiniciar sí.
+
 ## Compartir herramientas no implica compartir proyectos
 
 En el [Centro de herramientas](harness-tools.md) se registran una sola vez los servidores MCP locales y los complementos de proceso que cumplen los requisitos. `ToolHub` usa la [capa Tools](tools-layer.md) existente para seleccionar las fuentes por separado para Harness y para los clientes externos. Ambos permisos están desactivados de forma predeterminada. Instalar un complemento en el banco de trabajo no otorga ninguno de ellos.

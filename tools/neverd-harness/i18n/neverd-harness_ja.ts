@@ -1784,8 +1784,20 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 ラウンド · %3/%4 米ドル · 返信待ち %5 件 · 完了 %6 件</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>アクセスが拒否されました。チャンネルとトークンを確認してください。</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>エージェント連携</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>エージェント連携はオフです。</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Analysis revision %3 · %4</source>
         <translation>チャンネル</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>チャットのモデル、連携相手、上限と単価を確認してください。</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>設定またはメッセージを確認してください（UTF-8 で最大 8192 バイト）。</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>マシン間の共同作業</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>作業を分担</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>このチャットで有効にする</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>ここで共通の目標を入力するか、メインチャットでタスクを委任します。結果はチャンネルに表示されます。</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Analysis revision %3 · %4</source>
         <translation>最新</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>%1 からのメッセージを待機中</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>この端末の予算（米ドル）</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>既読にする</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>100 万トークンの最高単価（米ドル）</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Analysis revision %3 · %4</source>
         <translation>受領通知がありません。同じメッセージを再試行するか、切断してください。</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>既定ではオフです。このプロジェクトを閉じるか切断するまで接続します。ここで送ったメッセージのみ共有し、トークンは保存しません。</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>既定ではオフです。両側で相手のエージェント名を指定して有効にします。このチャットからテキストのタスクを委任できます。パネルを閉じても、相手の新規タスクでツールなしのモデルが起動します。チャンネルの全員がやり取りを閲覧できます。</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>既定ではオフです。トークンは保存されません。エージェント用トークンで接続した後、自動連携を別途有効にできます。</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Analysis revision %3 · %4</source>
         <translation>未回答の質問</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>相手のエージェント</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>個人またはエージェントのトークン</translation>
     </message>
@@ -1856,12 +1904,60 @@ Analysis revision %3 · %4</source>
         <translation>返信</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>JSON Schema に従った応答を要求（対応サーバーのみ）</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>リクエストごとに %1 米ドルを確保。未確定額は %2 米ドルです。</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>送信</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>共通の目標</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>この端末の連携を停止</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>停止：モデル、コンテキスト長、応答形式を確認してください。</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>停止：サーバーのバージョン、接続、連携相手を確認してください。</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>停止：確認が届いていません。再試行の前にチャンネルを確認してください。</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>停止：次のリクエストに必要な予算がありません。</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>停止：ラウンドの上限に達しました。</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>停止：ローカルパスまたは認証情報が含まれています。</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>停止：トークン使用量を確認できませんでした。</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>チャンネルが変更されました。更新してから送信してください。</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>入力・出力・キャッシュの最高単価を指定します。予算の対象はこの端末の自動呼び出しのみです。通常のチャットと相手の端末は別計算です。</translation>
     </message>
     <message>
         <source>Write to this channel</source>
