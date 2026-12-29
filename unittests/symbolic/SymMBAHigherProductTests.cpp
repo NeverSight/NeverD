@@ -2636,6 +2636,37 @@ TEST(SymMBAHigherProduct, RecoversWrappedSmallLinearFactors) {
   }
 }
 
+TEST(SymMBAHigherProduct, ReusesOnlyTheProvedLiteralShiftWindows) {
+  constexpr unsigned W = 17;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Z = C.mkVar("z", W), U = C.mkVar("u", W);
+  auto Count = [&](SymRef V, unsigned K, unsigned Mask) {
+    return C.mkAnd(C.mkLShr(V, C.mkConst(W, K)), C.mkConst(W, Mask));
+  };
+  auto A = C.mkSExt(C.mkExtract(X, 2, 6), W);
+  auto B = C.mkZExt(C.mkExtract(C.mkLShr(Y, C.mkConst(W, 2)), 0, 5), W);
+  auto D = C.mkAShr(Z, Count(X, 2, 7));
+  auto F = C.mkShl(U, Count(Y, 1, 3));
+  auto E = C.mkXor(C.mkAnd(A, B), C.mkOr(D, F));
+  MBAOptions Opts;
+  Opts.MaxWork = 1024;
+  Opts.VerifySamples = 0;
+  auto R = simplifyMBADeep(C, E, Opts);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  EXPECT_LT(C.readabilityCost(R.Expr), C.readabilityCost(E));
+  EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+  for (unsigned I = 0; I < 64; ++I) {
+    std::array<llvm::APInt, 4> Args{
+        llvm::APInt(W, 37 * I), llvm::APInt(W, 13 * I),
+        llvm::APInt(W, 0x10021 + I), llvm::APInt(W, 0x213 * I)};
+    auto P = Args[0].extractBits(6, 2).sext(W);
+    auto Q = Args[1].extractBits(5, 2).zext(W);
+    auto T = Args[2].ashr((37 * I >> 2) & 7) | Args[3].shl((13 * I >> 1) & 3);
+    EXPECT_EQ(C.eval(R.Expr, Args), (P & Q) ^ T);
+  }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

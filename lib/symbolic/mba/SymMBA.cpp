@@ -1279,6 +1279,43 @@ bool hasBitwiseProductSum(const SymContext &Ctx, SymRef R) {
   return false;
 }
 
+// The window pass has already proved the rewrite. An extraction of a
+// literal right shift still names one opaque input, even as the count
+// of an otherwise unchanged shift. Do not look through arithmetic,
+// variable counts or a changed Boolean gate to establish that fact.
+bool projectedWord(const SymContext &Ctx, SymRef Before, SymRef After,
+                   bool SameChildren, WorkBudget &Budget) {
+  const auto Op = Ctx.op(Before);
+  if (Op != Ctx.op(After))
+    return false;
+  const bool Count = Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr;
+  if (Count) {
+    if (Ctx.operand(Before, 0) != Ctx.operand(After, 0))
+      return false;
+    Before = Ctx.operand(Before, 1);
+    After = Ctx.operand(After, 1);
+    if (Ctx.op(Before) != SymOp::And || Ctx.numOperands(Before) != 2 ||
+        !Ctx.isConst(Ctx.operand(Before, 0)) || Ctx.op(After) != SymOp::ZExt)
+      return false;
+    Before = Ctx.operand(Before, 1);
+    After = Ctx.operand(After, 0);
+  } else if (Op == SymOp::Extract || Op == SymOp::SExt || Op == SymOp::ZExt) {
+    Before = Ctx.operand(Before, 0);
+    if (SameChildren && !canMeasureAtRoot(Ctx, Before))
+      return Budget.canConsume(1) && Budget.consume();
+    if (Op != SymOp::Extract)
+      return false;
+  } else
+    return false;
+  // Count the outer operation, old shift and new slice. A count
+  // projection also inspects the original mask and new extension.
+  const size_t Price = Count ? 5 : 3;
+  return Ctx.op(Before) == SymOp::LShr && Ctx.isConst(Ctx.operand(Before, 1)) &&
+         Ctx.isVar(Ctx.operand(Before, 0)) && Ctx.op(After) == SymOp::Extract &&
+         Ctx.operand(Before, 0) == Ctx.operand(After, 0) &&
+         Budget.canConsume(Price) && Budget.consume(Price);
+}
+
 // Boolean rewrites over the very same opaque words preserve the surrounding
 // MBA abstraction. A second reading of the old spelling is useful when an
 // arithmetic/opaque boundary changes, but not for these already proved local
@@ -2755,10 +2792,16 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     Rebuilt = foldConditionalControls(Ctx, Rebuilt, Budget, RefinementStorage);
     PreservedChildren &= Rebuilt == RebuiltInput;
     if (!canMeasureAtRoot(Ctx, Rebuilt)) {
-      // Rewriting an opaque word changes its abstraction identity even when
-      // only children changed. Parents still need their original reading.
+      // Opaque rewrites normally need the original reading. Only forward
+      // an exact window through unchanged views; a different Boolean
+      // spelling must still compete with the original at its parent.
       Remember(Index, Rebuilt, !Skipped && !Budget.exhausted(),
                /*PreserveBoundary=*/false);
+      if (R != E && R != Rebuilt && !Skipped && RefinementStorage >= 64 &&
+          projectedWord(Ctx, R, Rebuilt, PreservedChildren, Budget)) {
+        RefinementStorage -= 64;
+        PreservedReadings[Index] = true;
+      }
       continue;
     }
     if (Rebuilt == R && hasCompletedResidueReading(Ctx, R, Budget)) {
