@@ -16538,8 +16538,11 @@ share a jump, with and without a no-op at each entry. Keep both jumps
 for different destinations and for cleanup work on just one path.
 Inside a try, give a conditional call either of two adjacent landing
 labels, then separate the labels with real cleanup work. Only the
-adjacent entries may share a break. A missing argument should identify
-the call rather than the outer test.
+adjacent entries may share a break. With a pad farther away, check
+that three straight calls still test each bridge result but save the
+landing values and transfer only once. A jump into the second call
+must prevent that grouping. A missing argument should identify the
+call rather than the outer test.
 
 In `HighControlFlowSemantics`, jump over a return to the original test
 of a nested loop. Drop the intervening store but keep the branch that

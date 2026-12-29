@@ -703,6 +703,12 @@ public:
     bool Cleanup = false;
     std::vector<ItaniumClause> Clauses;
   };
+  // One set of bridge outputs for calls with the same failure edge.
+  struct ItaniumLanding {
+    std::string Status, Object, Selector;
+  };
+  void writeItaniumLandingValues(int Indent, llvm::StringRef Object,
+                                 llvm::StringRef Selector);
   // The normal path ends just before a pad, or a break already
   // reaches it. Print the original statements, not copies of them.
   struct ItaniumExit {
@@ -713,6 +719,7 @@ public:
     enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
     bool Printed = false;
     bool InOwnArm = false;
+    const ItaniumLanding *Shared = nullptr;
   };
   struct ItaniumInvoke {
     std::string Thunk;
@@ -756,6 +763,8 @@ public:
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
   bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
                            size_t &NextGroup);
+  bool tryWriteItaniumRun(const std::vector<HighStmt> &Body, size_t &Index,
+                          size_t End, int Indent);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
   /// \p FreshEntry starts from no proved flag. A handler did not run the

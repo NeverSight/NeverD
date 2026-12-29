@@ -25152,6 +25152,13 @@ more work in the same scope. The group does not cross a different pad,
 another entry, an unrelated conditional or a loop or switch that would
 take ownership of the break.
 
+When a pad is not adjacent, three or more straight calls to it can
+share one failure edge. Give each call its own record, but use one set
+of bridge outputs. Test the bridge's actual return before reading each
+result. The first failure leaves the sequence, saves the exception and
+selector once and jumps to the pad. A second entry, a different pad
+or a non-returning call ends the sequence.
+
 A continuation taken from the function body remains a top-level sequence
 for source addresses, even when printed inside a success arm or try.
 An unlocated step there does not acquire the call's address. A child of

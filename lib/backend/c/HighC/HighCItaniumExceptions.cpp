@@ -590,6 +590,96 @@ bool HighCWriter::tryWriteItaniumRetry(size_t &Index, int Indent) {
   return false;
 }
 
+void HighCWriter::writeItaniumLandingValues(int Indent, llvm::StringRef Object,
+                                            llvm::StringRef Selector) {
+  if (ItaniumException) {
+    emitIndent(Indent);
+    // The exception's pointer converts to the variable's type as an
+    // assignment converts it. The code may pass it on as a record's
+    // `this` (an empty class's destructor at -O2 takes whatever X0
+    // holds), which declares the variable that record's pointer: an
+    // object pointer takes the void pointer as it is.
+    const std::string Name = varName(*ItaniumException);
+    const TypeRef Declared = declaredTypeNamed(Name);
+    OS << Name << " = ";
+    if (!Declared || Declared->Kind != NdTypeKind::Ptr)
+      OS << "(intptr_t)";
+    else if (Declared->Pointee && Declared->Pointee->Kind == NdTypeKind::Func)
+      OS << "(" << typeToC(Declared) << ")";
+    OS << Object << ";\n";
+  }
+  if (ItaniumSelector) {
+    emitIndent(Indent);
+    OS << varName(*ItaniumSelector) << " = " << Selector << ";\n";
+  }
+}
+
+// Calls to the same out-of-line pad need not repeat the transfer after
+// every record. Each record is reached only after the previous success.
+// The bridge's actual return, not an inferred property of the exception
+// object, selects the common failure edge.
+bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
+                                     size_t &Index, size_t End, int Indent) {
+  if (GoLowered || Index >= End || !ItaniumInvokes.count(&Body[Index]))
+    return false;
+  llvm::SmallVector<ItaniumInvoke *, 4> Run;
+  size_t Last = Index;
+  for (size_t I = Index; I < End; ++I) {
+    const auto &T = Body[I];
+    if (!isItaniumStep(T) || T.AbnormalExit || T.LeavesTry ||
+        isLabelAddress(T.Addr) || isNoReturnCallStmt(T) ||
+        !T.CxxContinuationReturnTargets.empty() || SEHLandings.count(&T) ||
+        SEHLandingsBehind.count(&T))
+      break;
+    auto C = ItaniumInvokes.find(&T);
+    if (C == ItaniumInvokes.end())
+      continue;
+    auto &Site = C->second;
+    if (!Site.Landing || Site.NormalExit || MsvcInvokes.count(&T) ||
+        EmittedLabels.count(Site.Landing) || stmtHiddenFromC(T) ||
+        stmtSuppressedAsDead(T) ||
+        (!Run.empty() && Run.front()->Landing != Site.Landing))
+      break;
+    Run.push_back(&Site);
+    Last = I;
+  }
+  // With just two calls a loop and an extra test cost as much as
+  // keeping their direct transfers.
+  if (Run.size() <= 2)
+    return false;
+  ItaniumExit Exit{Body, 0, 0, ItaniumExit::OnFailure};
+  const ItaniumLanding Landing{MemoryIdentifiers.allocate("eh_landed"),
+                               MemoryIdentifiers.allocate("eh_object"),
+                               MemoryIdentifiers.allocate("eh_kind")};
+  Exit.Shared = &Landing;
+  for (auto *Call : Run)
+    Call->NormalExit = &Exit;
+  llvm::scope_exit Clear([&] {
+    for (auto *Call : Run)
+      Call->NormalExit = nullptr;
+  });
+  emitIndent(Indent);
+  OS << "uint32_t " << Landing.Status << ";\n";
+  emitIndent(Indent);
+  OS << "void *" << Landing.Object << ";\n";
+  emitIndent(Indent);
+  OS << "intptr_t " << Landing.Selector << ";\n";
+  emitIndent(Indent);
+  OS << "do {\n";
+  writeStmts(Body, Indent + 1, Last + 1, Index);
+  emitIndent(Indent);
+  OS << "} while (0);\n";
+  emitIndent(Indent);
+  OS << "if (" << Landing.Status << ") {\n";
+  writeItaniumLandingValues(Indent + 1, Landing.Object, Landing.Selector);
+  emitIndent(Indent + 1);
+  OS << "goto L_" << llvm::utohexstr(Run.front()->Landing) << ";\n";
+  emitIndent(Indent);
+  OS << "}\n";
+  Index = Last;
+  return true;
+}
+
 // Keep the original statements: their identities own their observations,
 // variable bindings and visibility decisions. Never move a pad into a
 // call record, or step across another possible entry.
@@ -990,8 +1080,12 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
            " prints twice");
   // An arm ending with its only bridge can close the record's scope.
-  // Any saved landing value precedes the record's declaration.
-  const bool Braced = Invoke.NormalExit && Invoke.NormalExit->InOwnArm;
+  // A run already owns one scope, with distinct names for its records.
+  const auto *Shared = Invoke.NormalExit ? Invoke.NormalExit->Shared : nullptr;
+  const bool Braced =
+      Shared || (Invoke.NormalExit && Invoke.NormalExit->InOwnArm);
+  const auto Record = Shared ? MemoryIdentifiers.allocate("eh_call")
+                             : std::string("neverd_eh_call");
   if (Braced)
     --Indent;
   else {
@@ -999,7 +1093,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     OS << "{\n";
   }
   emitIndent(Indent + 1);
-  OS << "struct " << Invoke.Thunk << " neverd_eh_call = {";
+  OS << "struct " << Invoke.Thunk << " " << Record << " = {";
   // Each operand converts to its field as an argument converts to its
   // parameter: a variable the debug information declares a pointer passes
   // to an integer field through uintptr_t.
@@ -1040,10 +1134,17 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   if (MsvcInvokes.count(&Stmt)) {
     writeMsvcInvokeCall(Stmt, Invoke.Thunk, Indent + 1);
   } else {
-    emitIndent(Indent + 1);
-    OS << "void *neverd_eh_exception;\n";
-    emitIndent(Indent + 1);
-    OS << "intptr_t neverd_eh_selector;\n";
+    llvm::StringRef Object = "neverd_eh_exception";
+    llvm::StringRef Selector = "neverd_eh_selector";
+    if (Shared) {
+      Object = Shared->Object;
+      Selector = Shared->Selector;
+    } else {
+      emitIndent(Indent + 1);
+      OS << "void *" << Object << ";\n";
+      emitIndent(Indent + 1);
+      OS << "intptr_t " << Selector << ";\n";
+    }
     emitIndent(Indent + 1);
     // A direct return must still run only after success. The pad stays
     // outside the record's scope, available to every other incoming edge.
@@ -1070,35 +1171,19 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
         !Invoke.Landing ||
         (!NormalArm && ((NextPad && !Capture) || isNoreturnCallExpr(Made)));
     const bool SuccessOnly = NormalArm && !Capture;
-    OS << (Direct        ? "(void)"
-           : SuccessOnly ? "if (!"
-                         : "if (")
-       << "neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
-       << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)"
-       << (Direct ? ";\n" : ") {\n");
-    if (Invoke.Landing && !SuccessOnly) {
+    if (Shared)
+      OS << Shared->Status << " = ";
+    else
+      OS << (Direct ? "(void)" : SuccessOnly ? "if (!" : "if (");
+    OS << "neverd_eh_invoke(" << Invoke.Thunk << ", &" << Record << ", &"
+       << Invoke.Pad << ", &" << Object << ", &" << Selector
+       << (Shared || Direct ? ");\n" : ")) {\n");
+    if (Shared) {
+      emitIndent(Indent + 1);
+      OS << "if (" << Shared->Status << ") break;\n";
+    } else if (Invoke.Landing && !SuccessOnly) {
       const int Failure = Indent + (Direct ? 1 : 2);
-      if (ItaniumException) {
-        emitIndent(Failure);
-        // The exception's pointer converts to the variable's type as an
-        // assignment converts it. The code may pass it on as a record's
-        // `this` (an empty class's destructor at -O2 takes whatever X0
-        // holds), which declares the variable that record's pointer: an
-        // object pointer takes the void pointer as it is.
-        const std::string Name = varName(*ItaniumException);
-        const TypeRef Declared = declaredTypeNamed(Name);
-        OS << Name << " = ";
-        if (!Declared || Declared->Kind != NdTypeKind::Ptr)
-          OS << "(intptr_t)";
-        else if (Declared->Pointee &&
-                 Declared->Pointee->Kind == NdTypeKind::Func)
-          OS << "(" << typeToC(Declared) << ")";
-        OS << "neverd_eh_exception;\n";
-      }
-      if (ItaniumSelector) {
-        emitIndent(Failure);
-        OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
-      }
+      writeItaniumLandingValues(Failure, Object, Selector);
       if (!NextPad && !NormalArm) {
         emitIndent(Failure);
         if (Leave)
@@ -1125,7 +1210,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
       Returned.Kind = MedVar::Temp;
       Returned.Id = FirstSubstitutedVarId + 1;
       Returned.Size = Invoke.Result->Size;
-      SubstitutedVarNames[Returned.Id] = "neverd_eh_call.result";
+      SubstitutedVarNames[Returned.Id] = Record + ".result";
       Copy.RetVal = HighExpr::makeVar(Returned, Invoke.Result);
     }
     writeStmt(Copy, Success);
@@ -1135,7 +1220,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     Returned.Kind = MedVar::Temp;
     Returned.Id = FirstSubstitutedVarId + 1;
     Returned.Size = Invoke.Result->Size;
-    SubstitutedVarNames[Returned.Id] = "neverd_eh_call.result";
+    SubstitutedVarNames[Returned.Id] = Record + ".result";
     llvm::scope_exit ForgetNames([this] { SubstitutedVarNames.clear(); });
     HighStmt Copy = Stmt;
     Copy.Val = HighExpr::makeVar(Returned, Invoke.Result);

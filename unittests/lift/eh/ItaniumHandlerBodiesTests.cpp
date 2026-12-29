@@ -923,6 +923,56 @@ TEST(ItaniumHandlerBodies, ACompletedCallCanResumeAnEarlierUnwind) {
   EXPECT_EQ(llvm::StringRef(C).count("_Unwind_Resume("), 2u) << C;
 }
 
+TEST(ItaniumHandlerBodies, StraightCallsShareOnlyTheFailureTransfer) {
+  constexpr va_t Outer = kPad + 16, Final = kLater + 8;
+  auto Source = [&](bool Entered) {
+    auto Open = statement(callAt("open_part", kRisky, kCall, true), kCall);
+    auto Read = assign(1, callAt("read_part", kRisky2, kOther), kOther);
+    auto Next = callAt("use_part", kRelease, kLater);
+    Next->Operands.push_back(use(1));
+    auto Use = assign(2, Next, kLater);
+    auto Finalize = statement(callAt("done", kDtor, Final, true), Final);
+    auto Table = cleanupSites(
+        {{kCall, Outer}, {kOther, Outer}, {kLater, Outer}, {Final, kPad}});
+    std::vector<HighStmt> Body;
+    if (Entered) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kOther;
+      Body = {assign(3, constant(0)), branch(use(3), {Jump})};
+    }
+    Body.push_back(assign(4, constant(1)));
+    Body.insert(Body.end(),
+                {assign(2, constant(0)), branch(use(4), {Open, Read, Use}),
+                 Finalize, ret(use(2))});
+    auto Pad = statement(call("release_final", kBeginCatch, {}, true));
+    auto F = cleanupFunction(std::move(Table), std::move(Body),
+                             {Pad, anchor(Outer), resume(exception())});
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  const auto C = Source(false);
+  const llvm::StringRef Text(C);
+  EXPECT_EQ(Text.count("neverd_eh_invoke("), 4u) << C;
+  EXPECT_EQ(Text.count("goto L_401050;"), 1u) << C;
+  EXPECT_EQ(Text.count("break;"), 3u) << C;
+  EXPECT_EQ(C.find("__builtin_trap("), std::string::npos) << C;
+  EXPECT_EQ(Text.count("if (eh_landed) break;"), 3u) << C;
+  EXPECT_EQ(Text.count("eh_landed = neverd_eh_invoke("), 3u) << C;
+  EXPECT_EQ(Text.count(", &eh_object, &eh_kind);"), 3u) << C;
+  EXPECT_EQ(Text.count("if (eh_landed) {"), 1u) << C;
+  EXPECT_EQ(Text.count(" = (intptr_t)eh_object;"), 1u) << C;
+  EXPECT_LT(C.find("} while (0);"), C.find(" = (intptr_t)eh_object;")) << C;
+  EXPECT_LT(C.find(" = (intptr_t)eh_object;"), C.find("goto L_401050;")) << C;
+  EXPECT_LT(C.find("} while (0);"), C.find("goto L_401050;")) << C;
+  EXPECT_LT(C.find("goto L_401050;"), C.rfind("neverd_eh_invoke(")) << C;
+  EXPECT_LT(C.find("L_401040:"), C.find("release_final(")) << C;
+  EXPECT_LT(C.find("release_final("), C.find("L_401050:")) << C;
+  EXPECT_NE(C.find("L_401050:"), std::string::npos) << C;
+  const auto Entered = Source(true);
+  EXPECT_EQ(llvm::StringRef(Entered).count("goto L_401050;"), 3u) << Entered;
+  EXPECT_EQ(Entered.find("eh_landed"), std::string::npos) << Entered;
+}
+
 TEST(ItaniumHandlerBodies, LaterFailuresSkipOnlyTheEarlierCleanup) {
   constexpr va_t Outer = kPad + 0x10;
   auto Source = [&](va_t Second, va_t Third, bool Resumes = true) {

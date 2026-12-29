@@ -3702,8 +3702,18 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         Stmts[I + 1].Kind == StmtKind::Store &&
         !IsGotoTarget(Stmts[I + 1].Addr);
     const auto Before = Observe ? OS.tell() : 0;
-    if (ItaniumInvokes.empty() || !FunctionBody ||
-        !tryWriteItaniumExit(I, End, Indent, NextItaniumGroup))
+    bool Printed = false;
+    if (!ItaniumInvokes.empty()) {
+      if (FunctionBody)
+        Printed = tryWriteItaniumExit(I, End, Indent, NextItaniumGroup);
+      // Don't consume the start of a group that may already be able
+      // to fall through to its landing pad.
+      if (!Printed && (!FunctionBody || I < NextItaniumGroup))
+        Printed = tryWriteItaniumRun(
+            Stmts, I, FunctionBody ? std::min(End, NextItaniumGroup) : End,
+            Indent);
+    }
+    if (!Printed)
       writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);
