@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -177,6 +178,36 @@ def execute(command, directory, timeout, memory_bytes, cancellation=None):
             "stages": stages, "events_path": str(stdout), "stderr_path": str(stderr)}
 
 
+def compile_native_object(kind, compiler, source, timeout, memory_bytes, cancellation):
+    # A killed compiler can leave sibling object fragments and metadata
+    # directories. Own that whole output directory, not the source or logs.
+    with tempfile.TemporaryDirectory(dir=source.parent, prefix=kind + "-objects-") as scratch:
+        obj = Path(scratch) / (kind + ".native.o")
+        if kind == "c":
+            cmd = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O0", "-c"]
+        else:
+            cmd = [compiler, "--edition=2021", "--crate-name=neverd_sbf_qualified",
+                   "-D", "warnings", "--crate-type=lib", "--emit=obj", "-C", "opt-level=0"]
+        cmd.extend([str(source), "-o", str(obj)])
+        compiled = execute(cmd, source.parent / (kind + "-compile"), timeout, memory_bytes, cancellation)
+        compiled["state"] = compiled["stop_reason"] or ("passed" if compiled["exit_code"] == 0 else "failed")
+        # A hash is evidence of output, not of on-time completion.
+        if compiled["exit_code"] == 0 and obj.is_file():
+            compiled["object_bytes"] = obj.stat().st_size
+            if compiled["object_bytes"] <= LIMITS.max_output_bytes:
+                compiled["object_sha256"] = sha256(obj)
+            elif compiled["state"] == "passed":
+                compiled["state"] = "budget_exhausted"
+                compiled["stop_reason"] = "native object output byte budget exceeded"
+        if compiled["state"] == "passed" and not compiled.get("object_bytes"):
+            compiled["state"] = "failed"
+            compiled["stop_reason"] = "compiler returned success without a nonempty object"
+    compiled["compiler_version"] = subprocess.check_output([compiler, "--version"], text=True).splitlines()[0]
+    compiled["kind"] = "native_object"
+    compiled["source_sha256"] = sha256(source)
+    return compiled
+
+
 def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
             retain_sources=False, compile_sources=False, cancellation=None, *,
             assume_valid_contiguous_input=False, assume_zero_heap_word=False,
@@ -222,7 +253,6 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
             command.append("--assume-never-returning-syscalls")
         if kind != "analysis":
             command.append("--output=" + str(destination))
-        object_path = directory / (kind + ".native.o")
         probe_path = directory / "rust-native-probe.rs"
         try:
             request = execute(command, directory / kind, timeout, memory_bytes, cancellation)
@@ -244,43 +274,18 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
                 else:
                     source = destination
                     if kind == "rust":
-                        source = directory / "rust-native-probe.rs"
+                        source = probe_path
                         shutil.copyfile(destination, source)
                         probe = Path(__file__).with_name("sbf_corpus_native_probe.rs")
                         with source.open("a") as stream:
                             stream.write("\n" + probe.read_text())
-                    cmd = ([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O0", "-c",
-                            str(source), "-o", str(object_path)]
-                           if kind == "c" else [compiler, "--edition=2021", "--crate-name=neverd_sbf_qualified",
-                                                "-D", "warnings", "--crate-type=lib", "--emit=obj",
-                                                "-C", "opt-level=0", str(source), "-o", str(object_path)])
-                    compiled = execute(cmd, directory / (kind + "-compile"), timeout, memory_bytes, cancellation)
-                    compiled["state"] = (compiled["stop_reason"] or
-                                         ("passed" if compiled["exit_code"] == 0 else "failed"))
-                    compiled["compiler_version"] = subprocess.check_output([compiler, "--version"], text=True).splitlines()[0]
-                    compiled["kind"] = "native_object"
-                    compiled["source_sha256"] = sha256(source)
+                    compiled = compile_native_object(kind, compiler, source, timeout, memory_bytes, cancellation)
                     if kind == "rust":
                         compiled["host_contract"] = "opaque unresolved Rust-ABI symbols; compile-only v2 instantiation"
                         compiled["probe_template_sha256"] = sha256(probe)
-                    # Retain the receipt even for a late, clean exit. A hash
-                    # is evidence of output, not of on-time completion.
-                    if compiled["exit_code"] == 0 and object_path.is_file():
-                        compiled["object_bytes"] = object_path.stat().st_size
-                        if compiled["object_bytes"] <= LIMITS.max_output_bytes:
-                            compiled["object_sha256"] = sha256(object_path)
-                        elif compiled["state"] == "passed":
-                            compiled["state"] = "budget_exhausted"
-                            compiled["stop_reason"] = "native object output byte budget exceeded"
-                    if compiled["state"] == "passed" and not compiled.get("object_bytes"):
-                        compiled["state"] = "failed"
-                        compiled["stop_reason"] = "compiler returned success without a nonempty object"
                     request["compilation"] = compiled
             atomic_json(directory / "result.json", result)
         finally:
-            # Object hashes are the evidence. Source audits do not consume the
-            # objects, including when recording the compiler result failed.
-            object_path.unlink(missing_ok=True)
             if not retain_sources:
                 destination.unlink(missing_ok=True)
                 if kind == "rust":

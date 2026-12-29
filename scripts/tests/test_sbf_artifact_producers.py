@@ -50,9 +50,22 @@ print(json.dumps(dict(stage=kind,state='passed')))
 import sys
 from pathlib import Path
 if '--version' in sys.argv: print('fixture compiler 1')
-else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
+else:
+    output = Path(sys.argv[sys.argv.index('-o')+1])
+    output.write_bytes(b'object'*1024)
+    output.with_suffix('.o.tmp').touch()
+    output.with_suffix('.rcgu.o').touch()
+    metadata = output.parent / 'rmeta-fixture'
+    metadata.mkdir(exist_ok=True)
+    (metadata / 'full.rmeta').write_bytes(b'metadata')
 ''')
         self.compiler.chmod(0o755)
+
+    def assert_no_compiler_products(self, *retained_tmp):
+        directory = self.root / 'out/fixture'
+        self.assertEqual(list(directory.rglob('*.tmp')), list(retained_tmp))
+        for pattern in ('*.o', 'rmeta-fixture', '*-objects-*'):
+            self.assertEqual(list(directory.rglob(pattern)), [])
 
     def test_native_objects_are_deleted_even_when_sources_are_retained(self):
         with patch('scripts.run_sbf_corpus.shutil.which', return_value=str(self.compiler)):
@@ -62,8 +75,30 @@ else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
         for kind in ['c', 'rust']:
             self.assertEqual(result['requests'][kind]['compilation']['state'], 'passed')
             self.assertEqual(result['requests'][kind]['compilation']['object_bytes'], 6144)
-        self.assertEqual(list((self.root / 'out').rglob('*.o')), [])
+        self.assert_no_compiler_products()
         self.assertTrue((self.root / 'out/fixture/output.c').exists())
+
+    def test_compiler_timeout_removes_only_its_own_intermediates(self):
+        with self.compiler.open('a') as stream:
+            stream.write("if '--version' not in sys.argv:\n"
+                         "    import time\n"
+                         "    print('side products created', file=sys.stderr, flush=True)\n"
+                         "    time.sleep(60)\n")
+        directory = self.root / 'out/fixture'
+        directory.mkdir(parents=True)
+        sibling = directory / 'unrelated.o.tmp'
+        sibling.write_bytes(b'keep')
+        with patch('scripts.run_sbf_corpus.shutil.which', return_value=str(self.compiler)):
+            result = qualify(self.row, self.manifest, self.worker, self.cache,
+                             self.root / 'out', ['rust'], 2, 1024**3,
+                             retain_sources=True, compile_sources=True)
+        receipt = result['requests']['rust']['compilation']
+        self.assertEqual(receipt['state'], 'timeout')
+        self.assertIn('side products created', Path(receipt['stderr_path']).read_text())
+        self.assertTrue((directory / 'output.rs').is_file())
+        self.assertTrue((directory / 'rust-native-probe.rs').is_file())
+        self.assertEqual(sibling.read_bytes(), b'keep')
+        self.assert_no_compiler_products(sibling)
 
     def test_compiler_receipt_failure_also_removes_object(self):
         with patch('scripts.run_sbf_corpus.shutil.which', return_value=str(self.compiler)), \
@@ -72,7 +107,7 @@ else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
                 qualify(self.row, self.manifest, self.worker, self.cache,
                         self.root / 'out', ['c'], 5, 1024**3,
                         retain_sources=True, compile_sources=True)
-        self.assertEqual(list((self.root / 'out').rglob('*.o')), [])
+        self.assert_no_compiler_products()
 
     def test_actual_manifest_driver_rotates_bounded_results_and_preserves_reader(self):
         args = SimpleNamespace(manifest=self.root / 'manifest.json', kinds=['c'],

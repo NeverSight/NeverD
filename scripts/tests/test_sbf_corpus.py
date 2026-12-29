@@ -160,7 +160,7 @@ class SbfCorpusTests(unittest.TestCase):
                 self.assertEqual(compiled["state"], expected)
                 self.assertEqual(compiled["object_sha256"], hashlib.sha256(payload).hexdigest())
                 self.assertEqual(summarize([row])["native_compilation"]["c"], {expected: 1})
-                self.assertFalse((self.root / "reports/fixture/c.native.o").exists())
+                self.assertEqual(list((self.root / "reports").rglob("*.o")), [])
 
     def test_cpu_observation_retains_only_live_owned_children(self):
         with patch("scripts.run_sbf_corpus.subprocess.run",

@@ -44,9 +44,12 @@ native objects from older syntax-only/metadata checks and retain source/probe
 and object hashes. Emission or compilation alone does not establish behavioral
 verification.
 
-Native objects are removed after recording their size and hash, including with
-`--retain-sources` and when compiler result collection fails. Sources and Rust
-probe inputs are kept only when explicitly requested.
+Each compiler writes to a private temporary directory. After the parent
+records the object size and hash, it removes that directory, including any
+object fragments and metadata left by a timed-out compiler. This cleanup
+also applies with `--retain-sources` or if result collection fails. Logs
+stay outside the directory. Sources and Rust probes are kept only when
+explicitly requested.
 
 ### Qualify CALLX sites without a trace
 
