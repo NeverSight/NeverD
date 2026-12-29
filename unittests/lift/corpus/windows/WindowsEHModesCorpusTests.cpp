@@ -1857,10 +1857,19 @@ TEST(WindowsEHModesCorpus, Win32FinallyArgumentsAndIndirectTargetsSurvive) {
                            .first;
   EXPECT_TRUE(Handler.contains("RaiseException(0x4001, 0, 0, 0);"));
   EXPECT_EQ(Code.count("RaiseException(0x4001, 0, 0, 0);"), 2u);
-  // The whole image reads the puts import slot at 0x4030bc in both arms.
-  EXPECT_EQ(Code.count("= *(int32_t *)(uintptr_t)(&g_403000_bytes.b[188]);"),
-            2u);
-  EXPECT_TRUE(Code.contains(")(\"PASSED.\");"));
+  // Both arms read the loader's puts slot, not its on-disk name RVA. The
+  // indirect argument keeps the address of the text in the same section.
+  EXPECT_EQ(Code.count("= (int32_t)_imp__puts;"), 2u);
+  EXPECT_FALSE(
+      Code.contains("*(int32_t *)(uintptr_t)(&g_403000_bytes.b[188])"));
+  StringRef Words = Code.split("g_403000_bytes = { .w = {").second;
+  for (unsigned I = 0; I < 284 / sizeof(uint32_t); ++I)
+    Words = Words.split(',').second;
+  EXPECT_EQ(Words.split(',').first.trim(), "0x53534150u");
+  EXPECT_EQ(Words.split(',').second.split(',').first.trim(), "0x2E4445u");
+  EXPECT_EQ(Code.count("))((uint32_t)(uintptr_t)&g_403000_bytes.b[284]"
+                       " /* \"PASSED.\" */);"),
+            1u);
 }
 
 TEST(WindowsEHModesCorpus,

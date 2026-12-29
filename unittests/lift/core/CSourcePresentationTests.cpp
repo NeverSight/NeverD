@@ -245,6 +245,35 @@ TEST(CSourcePresentation, AnImportSlotsPrototypeDeclaresItsRecords) {
   const size_t Record = Text.find("typedef struct _CONTEXT _CONTEXT;");
   EXPECT_LT(Record, Slots) << Text;
   source_call_execution_test::checkSyntax(Text);
+
+  // Another object can require a backing for the entire section. The IAT
+  // word is a loader binding even then. Its on-disk value is only an RVA.
+  Segment Data;
+  Data.VA = Slot;
+  Data.Data = {0x50, 0x31, 0, 0, 0, 0, 0, 0, 'a', 'b', 0, 0, 5, 0, 0, 0};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Section Storage;
+  Storage.VA = Data.VA;
+  Storage.Flags = Data.Flags;
+  Storage.Size = Storage.FileSz = Data.Size;
+  Image.Sections.push_back(Storage);
+  Image.Segments.push_back(std::move(Data));
+  Options.WholeProgram = true;
+  HighStmt Escape;
+  Escape.Kind = StmtKind::Call;
+  Escape.CallExpr = HighExpr::makeCall(
+      "consume_records", 0x1500,
+      {HighExpr::makeConst(Slot + 8, 8, ConstantAddressProvenance::DataAddress,
+                           Slot + 8)});
+  Function.Body.push_back(Escape);
+  std::string Backed;
+  llvm::raw_string_ostream WithBacking(Backed);
+  ASSERT_TRUE(HighCEmitter().emit({Function}, WithBacking, Options, &Debug));
+  EXPECT_NE(Backed.find("g_3000_bytes"), std::string::npos) << Backed;
+  EXPECT_NE(Backed.find("(uint64_t)__imp_GetThreadContext"), std::string::npos)
+      << Backed;
+  source_call_execution_test::checkSyntax(Backed);
 }
 
 TEST(CSourcePresentation, ExternalCallAddressesSurviveCProjection) {

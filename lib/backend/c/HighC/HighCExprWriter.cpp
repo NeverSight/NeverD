@@ -11143,7 +11143,13 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       return "(" + typeToC(E.Type) + ")" + *Address;
     if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       if (auto VA = constAddress(*E.Operands[0])) {
-        if (imageBackingAddress(*VA)) {
+        // A section backing contains the on-disk import lookup word. Keep
+        // an ordinary full slot read on the named loader binding below.
+        const bool ImportRead = E.MemoryOrdering == NdMemoryOrdering::None &&
+                                E.Type && Opts.Image &&
+                                E.Type->Size == Opts.Image->getPointerSize() &&
+                                ImportDataSlotNames.count(*VA);
+        if (!ImportRead && imageBackingAddress(*VA)) {
           // A plain read of the image's read-only data is its value whether
           // a backing holds the bytes or none does, as a read no backing
           // covers folds below.  Instruction bytes are no image data, so a
