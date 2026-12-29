@@ -8525,6 +8525,44 @@ TEST(HighControlFlowSemantics,
   }
 }
 
+TEST(HighControlFlowSemantics, AJumpCanEnterTheLoopTestAfterAReturn) {
+  // The loop's statement and original test have distinct addresses.
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Addr = 0x1100;
+  Loop.LoopHeaderAddr = 0x1110;
+  Loop.Cond = local(1);
+  Loop.Body = {result(0x1114, local(0))};
+  HighStmt Branch;
+  Branch.Kind = StmtKind::If;
+  Branch.Addr = 0x1080;
+  Branch.Cond = local(0);
+  Branch.Body = {Loop};
+  for (bool Enter : {false, true}) {
+    SCOPED_TRACE(Enter);
+    const va_t Target = Enter ? Loop.LoopHeaderAddr : 0x1200;
+    std::vector<HighStmt> Body{conditional(0x1000, Target),
+                               result(0x1004, local(0)), assign(0x1008, 1, 42),
+                               Branch, result(0x1200, local(1))};
+    removeUnreachableCode(Body);
+    ASSERT_EQ(Body.size(), Enter ? 4u : 3u);
+    EXPECT_EQ(Body.back().Addr, 0x1200u);
+    if (Enter) {
+      ASSERT_EQ(Body[2].Body.size(), 1u);
+      EXPECT_EQ(Body[2].Body.front().LoopHeaderAddr, Loop.LoopHeaderAddr);
+    }
+
+    // A later cleanup can discard a closed branch after a jump.
+    // The nested test is also an external entry for that decision.
+    Body = {jump(0x1000, Target), Branch, result(0x1200, local(1))};
+    removeUnreachableCode(Body);
+    ASSERT_EQ(Body.size(), Enter ? 3u : 2u);
+    EXPECT_EQ(Body.back().Addr, 0x1200u);
+    if (Enter)
+      EXPECT_EQ(Body[1].Addr, Branch.Addr);
+  }
+}
+
 TEST(HighControlFlowSemantics,
      UnreachableCleanupPreservesIncomingTailBranches) {
   HighFunc F;

@@ -7279,7 +7279,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   CapturedEntryRegisters.clear();
   DeferredUnknownFlags.clear();
   DeferredPartialWidths.clear();
-  DeferredFlagsProvedOne.clear();
+  DeferredFlagConstants.clear();
   ReadingDeferredPayload = false;
   EmittingStmt = nullptr;
   AvailabilityFlow.reset();

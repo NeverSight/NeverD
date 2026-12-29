@@ -1858,6 +1858,11 @@ sequence), and the form that prints each block in its own `__try` marks a call
 that became an invoke, the terminator of its block, as the instruction writer
 marks any other call. A call a `__finally` clause prints is the clause itself
 and names no instruction.
+
+Once LLVM C has laid out the SEH scopes, a final unconditional jump can
+fall through to the next block if no enclosing try ends on the way.
+This removes only the transfer. PHI copies and normal-exit bookkeeping
+stay on their edges, and any other jump keeps its destination label.
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 
@@ -24882,11 +24887,13 @@ section at the read. Where two sections meet, the join is a new entry.
 Branches may leave, but never enter the middle of a section. Plan each
 section with one terminal per outside target, keeping PHI transfers
 on their original edges. A final transfer can fall through into the next
-section, never back to one already printed. If one arm ends at an
-earlier section, the other can still fall through to a free successor.
-Invert the test once and keep both sets of copies on their original
-paths. Use this layout only when
-it needs fewer jumps than the original number of referenced labels.
+section, never back to one already printed. Form the chains that need
+no extra nesting first. At a chain's end, one arm may return or lead to
+a section already printed. The other can then fall through to a free
+chain head. Invert the test once and keep the former continuation (at
+most one ordinary block) and both sets of PHI copies on their original
+paths. Use this layout only when it needs fewer jumps than the original
+number of referenced labels.
 
 Even above the scalar instruction budget, a function with no debug
 projection can have just a few loops. Inspect only basic block exits.
@@ -25034,7 +25041,13 @@ inner condition still runs only on its original path; its source anchor
 belongs to its own `if`. Two small, one-armed tests with a common bypass
 can use one short-circuit `&&` header. The right operand still runs only
 on the left operand's true path. Each test keeps its own address; an
-entry, operation or transfer between them keeps separate statements.
+entry, operation or transfer between them keeps separate statements. A
+comparison of two names is short even when an integer cast is needed.
+Keep the casts in the output.
+
+HighC can put a short exit before nested work instead of enclosing the
+work in an `else`. A write on the exit path stays before the transfer.
+If the test is itself an unbraced `else if`, keep both arms inside it.
 
 An optional operation and its bypass can each end in the same bit test.
 The LLVM image writer can use a single test after the operation if both
@@ -25050,6 +25063,12 @@ DWARF or compact-unwind record classified by
 structure its ordinary branches. A list of Rust panic calls alone adds no
 handler to an otherwise plain frame. An unresolved frame or a structured
 exception scope prevents the rewrite.
+
+After a return or an endless loop cuts the last fallthrough, HighIR's
+unreachable-code pass can drop statements up to the next live entry.
+Count a jump to the original loop test even if its address differs from
+that of the loop statement. This applies inside a branch as well. The
+region builder does not discard disconnected work on its own.
 
 With a complete Itanium call-site table, HighIR can instead isolate an
 ordinary prefix before all dispatch entries. Check the full graph first:
@@ -25069,7 +25088,9 @@ In the region graph only, copies of a return tail can share a target if
 the operations, addresses, expression identities and store observations
 match all the way to the return. Adjacent landing pads that jump to the
 same cleanup can print one jump under both original labels. Each entry
-keeps its source location. An empty block that repeats the label of
+keeps its source location. A no-op marking a jump at the same address
+does not separate the entries. Cleanup work or an exception-state
+change still does. An empty block that repeats the label of
 its enclosing test need not occupy an arm of that test. Preserve any
 independent entry. Attribute a missing argument in a bridge record to
 its call site, not to a surrounding branch.
@@ -33591,6 +33612,13 @@ Expressions moved by a statement-list rewrite have no observation point of
 their own and cannot borrow the enclosing statement's proof. A MedIR path
 certificate is not a HighC guard exemption. The shared structured flow graph
 also follows an empty final switch case into the default body printed after it.
+
+On a straight-line HighC path, a flag just set to zero proves that the
+payload is absent. Trap at the observation, not at the assignment. Do
+not mention an uninitialized payload in a dead arm of the expression.
+A partial write or a missing proof does not establish absence. A label
+inside an arm can bypass the prefix before the arm, so neither constant
+flag value is safe to restore at the join.
 
 AArch64 return-field candidates use exact call-clobber SSA identities across
 block boundaries. Reading a later floating field can propose the preceding

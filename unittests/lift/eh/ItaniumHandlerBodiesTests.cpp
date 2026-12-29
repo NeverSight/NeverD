@@ -1070,7 +1070,9 @@ TEST(ItaniumHandlerBodies, GuardedReturnAndStoppingCallBothEndTheNormalPath) {
 TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
   constexpr va_t Middle = kPad + 0x10;
   constexpr va_t Last = kPad + 0x20;
-  for (bool Shared : {false, true}) {
+  auto Check = [&](bool Shared, bool Marked, bool Work) {
+    SCOPED_TRACE(Marked);
+    SCOPED_TRACE(Work);
     SCOPED_TRACE(Shared);
     auto First = statement(callAt("first", kRisky, kCall, true), kCall);
     auto Next = statement(callAt("next", kRisky2, kOther, true), kOther);
@@ -1088,13 +1090,24 @@ TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
     const HighSourceMap Locations{
         observeHighStatement(F.Entry, {kPad, 0}, A),
         observeHighStatement(F.Entry, {Middle, 0}, B)};
+    if (Marked) {
+      // A label-only no-op and its jump may share the landing address.
+      auto Marker = anchor(Middle);
+      Marker.Kind = StmtKind::Nop;
+      F.Body.insert(F.Body.begin() + 5, Marker);
+      if (Work)
+        F.Body.insert(F.Body.begin() + 6,
+                      statement(call("extra", kDtor, {}, true), Middle));
+      Marker.Addr = kPad;
+      F.Body.insert(F.Body.begin() + 4, Marker);
+    }
     F.Body.push_back(statement(call("drop", kDtor, {}, true)));
     F.Body.push_back(anchor(kPad + 0x30));
     F.Body.push_back(resume(exception()));
     F = located(F);
     const auto C = emit(F, /*Structured=*/false);
     EXPECT_EQ(llvm::StringRef(body(C)).count("neverd_eh_invoke("), 3u) << C;
-    EXPECT_EQ(llvm::StringRef(C).count("goto L_401070;"), 1u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("goto L_401070;"), Work ? 2u : 1u) << C;
     const auto FirstLabel = C.find("L_401040:");
     const auto SecondLabel = C.find("L_401050:");
     const auto LastLabel = C.find("L_401060:");
@@ -1105,9 +1118,14 @@ TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
     EXPECT_NE(C.find("drop(", LastLabel), std::string::npos) << C;
     EXPECT_LT(FirstLabel, Jump) << C;
     EXPECT_LT(Jump, LastLabel) << C;
-    if (!Shared) {
+    if (!Shared || Work) {
       EXPECT_LT(Jump, SecondLabel) << C;
-      continue;
+      if (Work) {
+        EXPECT_LT(SecondLabel, C.find("extra(", SecondLabel)) << C;
+        EXPECT_LT(C.find("extra(", SecondLabel), C.rfind("goto L_401070;"))
+            << C;
+      }
+      return;
     }
     EXPECT_LT(SecondLabel, Jump) << C;
     CSourceMap Map;
@@ -1130,7 +1148,12 @@ TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
     };
     EXPECT_TRUE(Span(0).contains("L_401040:"));
     EXPECT_TRUE(Span(1).contains("goto L_401070;"));
+  };
+  for (bool Marked : {false, true}) {
+    Check(false, Marked, false);
+    Check(true, Marked, false);
   }
+  Check(true, true, true);
 }
 
 TEST(ItaniumHandlerBodies, AnEmptyPadCanPointAcrossOtherEmptyEntries) {
