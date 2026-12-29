@@ -22,12 +22,14 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace neverd::libc {
 
 /// Scalar ABI types for GNU imports without a selected header declaration.
-/// size_t and the original off_t have the target's word width. The large-file
-/// offset is always 64 bits, including on ABIs with 32-bit pointers.
+/// On GNU ILP32 and LP64 targets, long, size_t, ssize_t and the original
+/// off_t follow the pointer width. Large file offsets, long long and
+/// intmax_t remain 64 bits on both data models.
 inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
                                                      LibCVariant Variant,
                                                      uint16_t PointerBytes) {
@@ -35,6 +37,9 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
       (PointerBytes != sizeof(uint32_t) && PointerBytes != sizeof(uint64_t)))
     return std::nullopt;
   const auto Integer = [] { return NdType::makeInt(sizeof(int32_t)); };
+  const auto Size = [PointerBytes] {
+    return NdType::makeInt(PointerBytes, /*Signed=*/false);
+  };
   const auto Pointer = [PointerBytes] {
     auto Type = NdType::makePtr();
     Type->Size = PointerBytes;
@@ -47,17 +52,45 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
     Function.Params.emplace_back("fd", Integer());
     Function.Params.emplace_back("offset", NdType::makeInt(Bytes));
     Function.Params.emplace_back("whence", Integer());
-  } else if (Name == "strcmp" || Name == "strcasecmp") {
+  } else if (Name == "strcmp" || Name == "strcasecmp" || Name == "strncmp" ||
+             Name == "strncasecmp" || Name == "memcmp") {
     Function.ReturnType = Integer();
     Function.Params.emplace_back("s1", Pointer());
     Function.Params.emplace_back("s2", Pointer());
-  } else if (Name == "strlen") {
-    Function.ReturnType = NdType::makeInt(PointerBytes, /*Signed=*/false);
+    if (Name != "strcmp" && Name != "strcasecmp")
+      Function.Params.emplace_back("n", Size());
+  } else if (Name == "strlen" || Name == "strnlen" || Name == "mblen") {
+    Function.ReturnType = Name == "mblen" ? Integer() : Size();
     Function.Params.emplace_back("s", Pointer());
+    if (Name != "strlen")
+      Function.Params.emplace_back("n", Size());
+  } else if (Name == "strtol" || Name == "strtoul" || Name == "strtoll" ||
+             Name == "strtoull" || Name == "strtoimax" || Name == "strtoumax") {
+    const auto Bytes =
+        Name == "strtol" || Name == "strtoul" ? PointerBytes : sizeof(int64_t);
+    Function.ReturnType = NdType::makeInt(Bytes, !Name.starts_with("strtou"));
+    Function.Params.emplace_back("nptr", Pointer());
+    auto End = Pointer();
+    End->Pointee = Pointer();
+    Function.Params.emplace_back("endptr", std::move(End));
+    Function.Params.emplace_back("base", Integer());
+  } else if (Name == "read" || Name == "write") {
+    Function.ReturnType = NdType::makeInt(PointerBytes);
+    Function.Params.emplace_back("fd", Integer());
+    Function.Params.emplace_back("buf", Pointer());
+    Function.Params.emplace_back("count", Size());
+  } else if (Name == "sysconf") {
+    Function.ReturnType = NdType::makeInt(PointerBytes);
+    Function.Params.emplace_back("name", Integer());
+  } else if (Name == "isatty") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("fd", Integer());
+  } else if (Name == "__ctype_get_mb_cur_max") {
+    Function.ReturnType = Size();
   } else if (Name == "fileno") {
     Function.ReturnType = Integer();
     Function.Params.emplace_back("stream", Pointer());
-  } else if (Name == "getpid") {
+  } else if (Name == "getpid" || Name == "getppid" || Name == "getpgrp") {
     Function.ReturnType = Integer();
   } else {
     return std::nullopt;

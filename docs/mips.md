@@ -3755,11 +3755,19 @@ code means the same under either mode, and an instruction that names an
 odd-numbered FPR is then not lifted. The default pipeline does not ask, so
 FPXX establishes no FPR mode for it.
 
-An explicit import declaration takes precedence. For GNU ELF imports of
-`strlen`, `strcmp`, `strcasecmp`, `fileno`, `getpid`, `lseek` and `lseek64`,
-the default scalar declarations retain the argument and result widths.
-`size_t` and the original `off_t` use the pointer width. The offset and
-result of `lseek64` are signed 64-bit values in all three ABIs.
+An explicit import declaration takes precedence. For selected GNU ELF
+imports, `gnuScalarPrototype` supplies argument and result widths when
+no declaration was selected. In particular, `strlen` and `strnlen` return
+unsigned `size_t`, while `read` and `write` take a `size_t` count and return
+signed `ssize_t`. These types, `long` and the original `off_t` all have the
+pointer width. The distinction matters on n32, where registers are wider
+than pointers. Comparisons such as `memcmp` still return a signed `int`.
+
+The six integer conversions from `strtol` through `strtoumax` take a
+string, a pointer to the end pointer and an `int` base. The result of
+`strtol` or `strtoul` has the width of `long`. The signed and unsigned
+`long long` and `intmax_t` variants return 64 bits in all three ABIs.
+The offset and result of `lseek64` are both signed 64-bit values.
 
 On o32, `lseek64` takes a file descriptor in a0, an offset in a2/a3 in
 target word order and an origin at sp+16. The a1 slot is padding. The

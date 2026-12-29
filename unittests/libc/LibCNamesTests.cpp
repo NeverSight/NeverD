@@ -709,8 +709,31 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
     ASSERT_EQ(Length->Params.size(), 1u);
     EXPECT_EQ(Length->Params[0].second->Kind, NdTypeKind::Ptr);
     EXPECT_EQ(Length->Params[0].second->Size, Bytes);
-    for (const char *Name : {"strcmp", "strcasecmp", "fileno", "getpid",
-                             "lseek", "lseek64", "strlen"}) {
+    for (const char *Name : {"strcmp",
+                             "strcasecmp",
+                             "fileno",
+                             "getpid",
+                             "lseek",
+                             "lseek64",
+                             "strlen",
+                             "strnlen",
+                             "strncmp",
+                             "strncasecmp",
+                             "memcmp",
+                             "strtol",
+                             "strtoul",
+                             "strtoll",
+                             "strtoull",
+                             "strtoimax",
+                             "strtoumax",
+                             "mblen",
+                             "__ctype_get_mb_cur_max",
+                             "sysconf",
+                             "getppid",
+                             "getpgrp",
+                             "isatty",
+                             "read",
+                             "write"}) {
       SCOPED_TRACE(Name);
       const auto Function = Prototype(Name);
       ASSERT_TRUE(Function);
@@ -726,15 +749,47 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
       EXPECT_FALSE(Function->IsVariadic);
       EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
       EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
-      if (Function->Params.size() == 3) {
+      if (Function->Name == "lseek" || Function->Name == "lseek64") {
         EXPECT_TRUE(Function->ReturnType->IsSigned);
         EXPECT_EQ(Function->ReturnType->Size,
                   Function->Name == "lseek64" ? 8 : Bytes);
         EXPECT_EQ(Function->Params[1].second->Size, Function->ReturnType->Size);
       }
+      if (Function->Name.starts_with("strto")) {
+        const bool Wide =
+            Function->Name != "strtol" && Function->Name != "strtoul";
+        EXPECT_EQ(Function->ReturnType->Size, Wide ? 8 : Bytes);
+        EXPECT_EQ(Function->ReturnType->IsSigned,
+                  !Function->Name.starts_with("strtou"));
+        ASSERT_EQ(Function->Params.size(), 3u);
+        EXPECT_EQ(Function->Params[0].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Function->Params[1].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Function->Params[2].second->Size, 4);
+        EXPECT_TRUE(Function->Params[2].second->IsSigned);
+      }
+      if (Function->Name == "read" || Function->Name == "write" ||
+          Function->Name == "sysconf") {
+        EXPECT_EQ(Function->ReturnType->Size, Bytes);
+        EXPECT_TRUE(Function->ReturnType->IsSigned);
+      }
+      if (Function->Name == "strnlen" ||
+          Function->Name == "__ctype_get_mb_cur_max") {
+        EXPECT_EQ(Function->ReturnType->Size, Bytes);
+        EXPECT_FALSE(Function->ReturnType->IsSigned);
+      }
+      if (Function->Name == "strnlen" || Function->Name == "mblen" ||
+          Function->Name == "memcmp" || Function->Name == "strncmp" ||
+          Function->Name == "strncasecmp" || Function->Name == "read" ||
+          Function->Name == "write") {
+        ASSERT_FALSE(Function->Params.empty());
+        EXPECT_EQ(Function->Params.back().second->Size, Bytes);
+        EXPECT_FALSE(Function->Params.back().second->IsSigned);
+      }
     }
     EXPECT_FALSE(Prototype("strcpy"));
     EXPECT_FALSE(Prototype("strlen_helper"));
+    EXPECT_FALSE(Prototype("strtol_l"));
+    EXPECT_FALSE(Prototype("strtoul_alias"));
     EXPECT_FALSE(Prototype("__strlen_chk"));
   }
   EXPECT_FALSE(gnuScalarPrototype("strlen", LibCVariant::GNU, 0));
