@@ -102,6 +102,18 @@ the images. Older runtimes without image storage omit the attachment action.
 
 ## Keyboard shortcuts
 
+While a task runs, **F5** queues the next request without changing the
+current task. **F6** adds a correction now. The shortcut bar marks the
+Enter action when the terminal supports it. To change the default, open
+**/settings → General → Enter while a task is running**, choose an action
+and press **F5** to save. The GUI and TUI use the same preference in the
+same Harness home. F5 and F6 in chat work independently of that choice.
+
+To use an already queued message as a correction, open **/queue** (or
+**F3**, then **Enter**), select the message and press **F6**. This sends
+the selected message and its saved context, not the draft in the editor.
+Other messages keep their order. Stopping a task pauses the queue.
+
 | Key | Action |
 | --- | --- |
 | F1 | Search shortcuts and common commands. Press Esc or F1 again to return. |
@@ -111,7 +123,7 @@ the images. Older runtimes without image storage omit the attachment action.
 | Ctrl-S | Stash or swap a chat draft. In the file editor, save to disk. |
 | Up / Down | Move between visible rows of a draft or multiline field. Up with an empty draft opens earlier questions. |
 | F2 | Find a conversation, switch projects or objects, or configure a provider. You can filter the list while a send is pending. Press Enter to switch once Harness acknowledges the input. |
-| Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
+| Enter | With confirmed bracketed paste, send when idle or use the selected follow-up action (queue by default) during a task. On other terminals, insert a newline. In a picker, select the highlighted row. |
 | Ctrl-F | Search the current conversation, including long replies. Choose an occurrence and press Enter. Ctrl-G and Alt-G move between matches. F4 opens that turn’s evidence. Esc returns to the latest message. |
 | Ctrl-L | Choose the interface language for this session. |
 | Ctrl-N | Insert a newline in the draft. |

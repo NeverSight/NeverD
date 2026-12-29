@@ -117,7 +117,7 @@ def run(tui, cli, root, server):
             # ConPTY enables bracketed paste directly. This POSIX fixture
             # withholds DECRQM, so Enter edits the draft there.
             send = "Enter" if os.name == "nt" else "F5"
-            narrow.expect("就绪", f"{send} 发送/排队", "中文模型-备用")
+            narrow.expect("就绪", f"{send} 发送", "中文模型-备用")
             narrow.quit()
         try:
             workspace.open()

@@ -1408,9 +1408,15 @@ reset only the selected layer and save. The plugin cannot edit global
 instructions or browse another project's prompts. These preferences are
 private to the Harness home, not files beside the open input.
 
-While a reply is running, press **Ctrl+Shift+Enter** (or **Ctrl+Enter**)
-to queue another question, or **Alt+Enter** to guide the current task.
-Plain Enter does neither. A live update appears immediately, then the
+While a reply is running, **Enter** activates the button marked **↵**
+above the draft. It queues the question by default. To make Enter guide
+the current task instead, choose **⋯ → Enter while a task is running**.
+The workbench remembers this separately from standalone Harness.
+Click either button or use **Ctrl+Shift+Enter** (also **Ctrl+Enter**) to
+queue or **Alt+Enter** to guide just once. Images can only be queued
+during a reply. **Shift+Enter** adds a line.
+
+A live update appears immediately, then the
 same model interprets it in context. The receipt isn't a model reply.
 Use **Stop** or `/stop` to cancel directly and pause the queue.
 Open the queue to reorder, edit or remove a pending question.
@@ -4876,9 +4882,19 @@ and **Change review**, in addition to files, object progress, memory and side ch
 - **Execution records:** expand a reply's execution row to inspect actual tool
   requests, results, object/delegation identity, duration and skipped calls.
   Completed records are read from the saved run JSONL after restarting.
-- **Follow-ups:** press Enter or click Send in the main or side chat to
-  add a message to the running task. Follow-ups supplement the original
-  request by default. Asking for progress does not end the task. A correction
+- **Follow-ups:** while a task runs, type a message in the main or side
+  chat. Two actions appear above the composer. **Queue for the next round**
+  keeps the message out of the current task and sends it after earlier
+  work finishes. **Add to the current task** (Alt+Enter, Option+Return on
+  macOS) sends a correction now. The square button still stops the task.
+  When idle, Enter sends as usual. Shift+Enter inserts a new line.
+- **Enter during a task:** the return symbol marks the default action,
+  initially **Queue for the next round**. Change it in **Workspace settings
+  → General → Enter while a task is running**. The desktop and terminal
+  share this preference in the same Harness home. Clicking an action or
+  using its shortcut affects only that message.
+- **Corrections:** adding a message supplements the original request.
+  Asking for progress does not end the task. A correction
   replaces only conflicting requirements unless you explicitly cancel or
   replace the task. Completed tool results and unfinished plan steps stay
   available. Interrupting the first reply does not turn an ordinary chat
@@ -4893,8 +4909,8 @@ and **Change review**, in addition to files, object progress, memory and side ch
   The provider may still charge for the interrupted request. An active tool
   finishes first; unstarted calls receive explicit skipped results to keep
   each call paired with a result. Corrections survive context compression.
-  A different object scope, a text-only recovery or a task that cannot accept
-  corrections uses the queue instead (clock icon).
+  Images, a different object scope, a text-only recovery or a task that
+  cannot accept corrections use the queue instead.
 - **Stop:** click the square button or use `/stop` to cancel the run and
   pause queued messages. Words sent in an ordinary update are not commands.
   The model decides what they mean in context. For example, a request to

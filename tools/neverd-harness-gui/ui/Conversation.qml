@@ -469,6 +469,11 @@ Surface {
             request: conversation.objectApproval
             onDecision: (id, allow) => conversation.backend.resolveAnalysisObjectApproval(id, allow)
         }
+        FollowUpActions {
+            id: followUps
+            editor: composer
+            Layout.bottomMargin: Theme.spaceSmall - Theme.spaceMedium
+        }
         ComposerSurface {
             id: composerBox
             editor: composer
@@ -572,7 +577,6 @@ Surface {
                         onCompactRequested: conversation.backend.compactSession(false)
                         targetObjectId: scope.currentIndex > 0 ? scope.currentValue : ""
                         onSubmitRequested: postInput()
-                        onQueueRequested: conversation.backend.sendRequest(targetObjectId)
                     }
                 }
                 GridLayout {
@@ -707,42 +711,10 @@ Surface {
                             onQuoteRequested: text => composer.insertPrompt(text)
                             onSourceRequested: id => messageList.jumpToPrompt(id)
                         }
-                        ActionButton {
-                            visible: conversation.backend.running
-                            glyphColor: Theme.workspaceInk(glyph)
-                            glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")
-                            onClicked: conversation.backend.cancelRun()
-                        }
-                        ActionButton {
-                            objectName: "requestSend"
-                            glyph: inputQueue.queueing && !composer.canSteer ? "clock" : "send"
-                            hint: composer.canSteer ? qsTr("Add to the current task")
-                                  : inputQueue.queueing ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
-                            primary: true
-                            round: true
-                            enabled: composer.canSubmit
-                            onClicked: composer.submitRequested()
-                        }
-                        ActionButton {
-                            visible: conversation.backend.running
-                            glyph: "chevron_down"; hint: qsTr("Send options")
-                            enabled: composer.canSubmit
-                            onClicked: sendMode.open()
-                            ThemedMenu {
-                                id: sendMode
-                                y: -height - 8
-                                ThemedMenuItem {
-                                    text: qsTr("Add to the current task")
-                                    keyHint: conversation.backend.shortcutText("Return")
-                                    enabled: composer.canSteer && composer.canSubmit
-                                    onTriggered: composer.submitRequested()
-                                }
-                                ThemedMenuItem {
-                                    text: qsTr("Queue for the next round")
-                                    keyHint: conversation.backend.shortcutText("Ctrl+Shift+Return")
-                                    onTriggered: composer.queueRequested()
-                                }
-                            }
+                        ComposerButtons {
+                            editor: composer
+                            queueing: inputQueue.queueing
+                            onStopRequested: conversation.backend.cancelRun()
                         }
                     }
                 }
@@ -795,12 +767,14 @@ Surface {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                visible: !messageList.navigationWidth && !composer.localCommand && (composerStatus.visible ? composerStatus.implicitWidth : 0)
+                visible: !messageList.navigationWidth && !composer.localCommand && !followUps.visible
+                         && (composerStatus.visible ? composerStatus.implicitWidth : 0)
                          + (parked.visible ? parked.implicitWidth : 0) + implicitWidth + 2 * Theme.spaceSmall <= parent.width
-                text: composer.canSteer ? qsTr("Add to the current task") + " " + conversation.backend.shortcutText("Return")
-                                         + " · " + qsTr("Queue for the next round") + " " + conversation.backend.shortcutText("Ctrl+Shift+Return")
+                text: composer.chatRunning
+                      ? (composer.steerOnEnter ? qsTr("Add to the current task") : qsTr("Queue for the next round"))
+                        + " · " + conversation.backend.shortcutText("Return")
                       : inputQueue.queueing ? qsTranslate("SideChatView", "Enter to queue for the next round · Shift+Enter for a new line")
-                                          : qsTr("Enter to send · Shift+Enter for a new line")
+                                            : qsTr("Enter to send · Shift+Enter for a new line")
                 color: Theme.quiet; font.pointSize: Theme.smallPointSize
             }
         }

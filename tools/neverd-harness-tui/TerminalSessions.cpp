@@ -494,6 +494,8 @@ void WorkspaceScreen::queue(QString selected) {
     reader(Title, TerminalText::tr("No active tasks or queued messages."));
     return;
   }
+  Current = Page::Queue;
+  const auto run = usage().value("run").toMap();
   for (const auto &item : inputs) {
     const auto row = item.toMap();
     if (field(row, "id") == selected)
@@ -501,6 +503,7 @@ void WorkspaceScreen::queue(QString selected) {
     choose(QString::number(Choices.size() + 1) + "  " +
                inputSummary(row).simplified(),
            [this, row] { queueItem(row); });
+    Choices.back().Details = promoteQueued(row, run);
   }
   if (paused())
     chooseResume(guiText("InputQueue", "Resume queue"));
@@ -510,6 +513,22 @@ void WorkspaceScreen::queue(QString selected) {
              if (Client.updateQueuedInput(id, "pause", {}, isSide()))
                queue();
            });
+}
+
+WorkspaceScreen::Action WorkspaceScreen::promoteQueued(const QVariantMap &row,
+                                                       const QVariantMap &run) {
+  if (!run.value("canSteer").toBool() || row.value("textRecovery").toBool() ||
+      imageCount(row.value("context").toList()) ||
+      field(row, "objectId") != field(run, "objectId"))
+    return {};
+  // The list can outlive both the row and the turn. Use the identities
+  // shown to the user; never redirect a replacement run or send the draft.
+  return [this, id = field(row, "id"), target = field(run, "id")] {
+    if (Client.steerQueuedInput(id, target, isSide()))
+      chat();
+    else
+      queue(id);
+  };
 }
 
 void WorkspaceScreen::queueItem(QVariantMap row) {
@@ -541,7 +560,6 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
                 });
            Back = [this, id] { queue(id); };
          });
-  const auto run = usage().value("run").toMap();
   const auto context = row.value("context").toList();
   for (const auto &item : context) {
     const auto ref = item.toMap();
@@ -552,13 +570,9 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
                viewImage(ref, false, [this, row] { queueItem(row); }, true);
              });
   }
-  if (!imageCount(context) && run.value("canSteer").toBool() &&
-      !row.value("textRecovery").toBool() &&
-      field(row, "objectId") == field(run, "objectId"))
-    choose(guiText("Conversation", "Add to the current task"), [this, id, run] {
-      if (Client.steerQueuedInput(id, field(run, "id"), isSide()))
-        chat();
-    });
+  if (auto promote = promoteQueued(row, usage().value("run").toMap()))
+    choose(guiText("Conversation", "Add to the current task"),
+           std::move(promote));
   if (index > 0)
     choose(guiText("InputQueue", "Move up"), [this, id] {
       if (Client.updateQueuedInput(id, "up", {}, isSide()))

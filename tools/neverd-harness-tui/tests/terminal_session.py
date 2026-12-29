@@ -244,7 +244,7 @@ def exercise(tui, cli, root, server):
         if os.name != "nt":
             assert view.paste_query, "The TUI did not query bracketed-paste support"
             view.write(b"\x1b[?2004;1$y")
-            view.expect("Enter Send/Queue")
+            view.expect("Enter Send")
         view.submit(question)
         view.expect(reply, "READY")
         resumed_messages = server.requests[1]["messages"]
@@ -338,7 +338,7 @@ def exercise(tui, cli, root, server):
                 reopened.write(b"Saved\x0eline two.")
             else:
                 # This POSIX PTY withheld DECRQM. Return must edit the draft.
-                reopened.expect("F5 发送/排队")
+                reopened.expect("F5 发送")
                 reopened.write(b"Saved\rline two.")
             reopened.expect("line two.")
             reopened.quit()

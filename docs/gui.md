@@ -1367,10 +1367,15 @@ effort beside the ID and click **✓** to apply both to this chat only.
 **Esc** closes the list first, then cancels the edit. Type `/effort`
 and a space to see the available levels without opening the editor.
 
-During a reply, **Alt+Enter** sends a live update. You see the message
-immediately. The model interprets it in context; receipt is not a reply.
+During a reply, **Enter** uses the action marked **↵** above the draft.
+It queues the message by default. Change this in **⋯ → Enter while a task
+is running**. Click either action for one message, or press **Alt+Enter**
+to guide the current task and **Ctrl+Shift+Enter** to queue. Images wait
+for the next turn. **Shift+Enter** inserts a new line.
+
+A live update appears immediately. The model interprets it in context;
+receipt is not a reply.
 Use **Stop** or `/stop` to cancel directly and pause queued questions.
-**Ctrl+Shift+Enter** queues text for later instead.
 
 Use **⋯ → Drafts → Save draft locally…** to keep a text-only copy for
 this chat after closing the workbench. **Ctrl+S** only swaps in memory.

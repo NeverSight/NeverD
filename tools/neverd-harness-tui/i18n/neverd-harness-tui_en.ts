@@ -146,9 +146,9 @@ Esc      Go back</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    Send or queue in chat; select in lists
+      <translation>Enter    Send (during a task: %1); select in lists
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      Go back</translation>
       <translation>Ctrl-P Commands</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Send/Queue</translation>
+      <source>Send</source>
+      <translation>Send</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      Quit
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Send or queue message</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Send/Queue</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

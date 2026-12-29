@@ -173,6 +173,10 @@ ColumnLayout {
         request: view.objectApproval
         onDecision: (id, allow) => view.backend.resolveAnalysisObjectApproval(id, allow)
     }
+    FollowUpActions {
+        editor: composer
+        Layout.bottomMargin: Theme.spaceSmall - view.spacing
+    }
     ComposerSurface {
         id: composerBox
         editor: composer
@@ -246,7 +250,6 @@ ColumnLayout {
                     onBranchBeforeRequested: messageList.previewBranch("")
                     onCompactRequested: view.backend.compactSession(true)
                     onSubmitRequested: postInput()
-                    onQueueRequested: view.backend.sendSideRequest()
                 }
             }
             GridLayout {
@@ -332,42 +335,10 @@ ColumnLayout {
                             Qt.callLater(() => messageList.jumpToPrompt(id))
                         }
                     }
-                    ActionButton {
-                        visible: view.chat && view.chat.running
-                        glyph: "stop"
-                        glyphColor: Theme.workspaceInk(glyph)
-                        hint: qsTr("Stop and pause the queue")
-                        onClicked: view.chat.cancel()
-                    }
-                    ActionButton {
-                        primary: true
-                        round: true
-                        objectName: "sideSend"
-                        glyph: inputQueue.queueing && !composer.canSteer ? "clock" : "send"
-                        hint: composer.canSteer ? qsTr("Add to the current task") : inputQueue.queueing
-                              ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")
-                              : qsTr("Enter to send · Shift+Enter for a new line")
-                        enabled: composer.canSubmit
-                        onClicked: composer.submitRequested()
-                    }
-                    ActionButton {
-                        visible: view.chat && view.chat.running
-                        glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.canSubmit
-                        onClicked: sideSendMode.open()
-                        ThemedMenu {
-                            id: sideSendMode; y: -height - 8
-                            ThemedMenuItem {
-                                text: qsTr("Add to the current task")
-                                keyHint: view.backend.shortcutText("Return")
-                                enabled: composer.canSteer && composer.canSubmit
-                                onTriggered: composer.submitRequested()
-                            }
-                            ThemedMenuItem {
-                                text: qsTr("Queue for the next round")
-                                keyHint: view.backend.shortcutText("Ctrl+Shift+Return")
-                                onTriggered: composer.queueRequested()
-                            }
-                        }
+                    ComposerButtons {
+                        editor: composer
+                        queueing: inputQueue.queueing
+                        onStopRequested: view.chat.cancel()
                     }
                 }
             }

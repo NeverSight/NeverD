@@ -146,9 +146,9 @@ Esc      戻る</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    会話では送信またはキューに追加、一覧では選択
+      <translation>Enter    送信（タスク実行中：%1）、一覧では選択
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      戻る</translation>
       <translation>Ctrl-P コマンド</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 送信/待機</translation>
+      <source>Send</source>
+      <translation>送信</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      終了
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   メッセージを送信またはキューに追加</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 送信/待機</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

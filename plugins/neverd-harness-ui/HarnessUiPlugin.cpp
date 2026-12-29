@@ -148,6 +148,7 @@ constexpr auto LauncherDockedKey =
 constexpr auto ChatPlaceKey = "guiPlugins/neverd.harness-ui/chatPlace";
 constexpr auto ChatSizeKey = "guiPlugins/neverd.harness-ui/chatSize";
 constexpr auto ChatWindowKey = "guiPlugins/neverd.harness-ui/chatWindow";
+constexpr auto FollowUpKey = "guiPlugins/neverd.harness-ui/followUp";
 constexpr auto TeachingKey = "guiPlugins/neverd.harness-ui/teachingShown";
 constexpr auto OpenShortcut = "Ctrl+Alt+I";
 
@@ -364,11 +365,11 @@ QWidget#NeverDHarnessFollowUps QToolButton {
   padding: 4px 5px; border-radius: 7px; min-height: 17px; min-width: 17px;
   border: 1px solid %9; background: transparent; color: %4;
 }
-QWidget#NeverDHarnessFollowUps QToolButton#NeverDHarnessEnqueue {
+QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"] {
   background: %5; color: %13;
 }
 QWidget#NeverDHarnessFollowUps QToolButton:hover,
-QWidget#NeverDHarnessFollowUps QToolButton#NeverDHarnessEnqueue:hover {
+QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"]:hover {
   background: %14; color: %17;
 }
 QWidget#NeverDHarnessFollowUps QToolButton:focus { border-color: %15; }
@@ -2457,12 +2458,6 @@ private:
     Prompt->setHint(!EditingKey.isEmpty() ? tr("Edit message")
                     : Document            ? tr("Ask about this code…")
                                           : tr("Ask about this function…"));
-    Prompt->setToolTip(
-        !EditingKey.isEmpty() ? tr("Enter to save · Esc to cancel")
-        : canFollowUp() ? tr("%1 to queue · Shift+Enter for a new line")
-                              .arg(QKeySequence("Ctrl+Shift+Return")
-                                       .toString(QKeySequence::NativeText))
-                        : tr("Enter to send · Shift+Enter for a new line"));
   }
 
   void messageCommand(Tool action, const QString &id, const QString &source) {
@@ -2771,7 +2766,7 @@ private:
         if (key->key() != Qt::Key_Return && key->key() != Qt::Key_Enter)
           break;
         // Keep the original workbench chord as an alias for the shared
-        // next-turn shortcut. Plain Return must not interrupt a reply.
+        // next-turn shortcut. Return must never activate the Stop button.
         const bool enqueue =
             modifiers == Qt::ControlModifier ||
             (canFollowUp() &&
@@ -2784,6 +2779,8 @@ private:
           return true;
         if (modifiers != Qt::NoModifier)
           followUp(enqueue ? "queue" : "steer");
+        else if (EditingKey.isEmpty() && canFollowUp())
+          Queue->submitDefault();
         else if (!Running || EditingQueue)
           sendOrStop();
         return true;
@@ -3950,6 +3947,28 @@ private:
     action("larger", sizes);
     action("smaller", sizes);
     action("resetzoom", sizes);
+    if (QueueControls) {
+      auto *enter = MoreMenu->addMenu(
+          chatIcon("keyboard", color("SecondaryText")),
+          QCoreApplication::translate("WorkspaceSettings",
+                                      "Enter while a task is running"));
+      enter->setObjectName("NeverDHarnessEnterMenu");
+      const auto choice = [this, enter](const QString &mode,
+                                        const QString &title) {
+        auto *item = enter->addAction(title, this, [this, mode] {
+          QSettings().setValue(FollowUpKey, mode);
+          SteerOnEnter = mode == "steer";
+          updateControls();
+        });
+        item->setObjectName("NeverDHarnessEnter:" + mode);
+        item->setCheckable(true);
+        item->setChecked(SteerOnEnter == (mode == "steer"));
+      };
+      choice("queue", QCoreApplication::translate("Conversation",
+                                                  "Queue for the next round"));
+      choice("steer", QCoreApplication::translate("Conversation",
+                                                  "Add to the current task"));
+    }
     action("help");
     if (PromptControls)
       action("prompt");
@@ -4525,10 +4544,17 @@ private:
     const auto text = Prompt->toPlainText().trimmed();
     const bool stop = Running && !editing;
     const bool hasInput = Images->empty() ? !text.isEmpty() : supportsImages;
-    Queue->display(Running && canFollowUp(),
-                   canFollowUp() && !editing && hasInput &&
-                       !ChatPicker::isCommand(text),
-                   !pending && !editing && !renaming, Images->empty());
+    const bool followUp = canFollowUp();
+    Queue->display(
+        Running && followUp,
+        followUp && !editing && hasInput && !ChatPicker::isCommand(text),
+        !pending && !editing && !renaming, Images->empty(), SteerOnEnter);
+    Prompt->setToolTip(editing ? tr("Enter to save · Esc to cancel")
+                       : followUp && !Queue->enterSteers()
+                           ? tr("%1 to queue · Shift+Enter for a new line")
+                                 .arg(QKeySequence("Return").toString(
+                                     QKeySequence::NativeText))
+                           : tr("Enter to send · Shift+Enter for a new line"));
     Send->setAction(stop, editing);
     Send->setText(stop ? tr("Stop") : editing ? tr("Save") : tr("Send"));
     Send->setToolTip(stop ? tr("Stop the current response")
@@ -5233,6 +5259,7 @@ private:
   ChatQueue *Queue = nullptr;
   bool QueueControls = false;
   bool SteeringControls = false;
+  bool SteerOnEnter = QSettings().value(FollowUpKey).toString() == "steer";
   qint64 QueueRequest = 0;
   QString QueueOperation, PausingToEdit;
   bool EditingQueue = false;

@@ -108,6 +108,7 @@ SheetDialog {
         binding(composer, qsTranslate("PromptHistory", "Search prompts in this chat"), "Ctrl+R"),
         binding(composer, qsTranslate("PromptHistory", "Jump to question"), "Ctrl+Shift+O"),
         binding(composer, qsTr("Stash or restore draft"), "Ctrl+S"),
+        binding(composer, qsTranslate("Conversation", "Add to the current task"), "Alt+Return"),
         binding(composer, qsTranslate("Conversation", "Queue for the next round"), "Ctrl+Shift+Return"),
         binding(composer, qsTranslate("ChatComposer", "Copy latest reply"), "Ctrl+Shift+C"),
         binding(composer, qsTranslate("ModelSettings", "Reasoning effort"), physical + "Shift+M"),
