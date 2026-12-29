@@ -24,12 +24,21 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 
 namespace neverd {
 namespace {
+
+bool supportedABI(const MedFunc &F, const BinaryImage &Image) {
+  return Image.Arch == Arch::X64 && !Image.ExceptionMetadata.GoModule &&
+         F.CC == (Image.abiFormat() == BinaryFormat::COFF
+                      ? CallingConv::Win64
+                      : CallingConv::SysV_AMD64);
+}
 
 bool ordinaryBody(const MedFunc &F) {
   return !F.Blocks.empty() && !F.SkippedSSA && !F.AnalystStackFrame &&
@@ -50,6 +59,26 @@ bool transfersAddress(const MedOp &Op) {
           Op.Opcode == NdOp::INT_SUB) &&
          (Op.Output.Kind == MedVar::Reg || Op.Output.Kind == MedVar::Temp);
 }
+
+// A base alignment can satisfy a scalar access only when both the constant
+// displacement and every index step preserve that alignment. A zero result
+// leaves the original guarantee alone, independently of the bounds proof.
+struct BufferAccess {
+  unsigned Alignment = 1;
+  bool Indexed = false;
+
+  // A fixed-width borrow can keep its ordinary C spelling. Only change an
+  // indexed borrower whose stride and all other accesses were understood.
+  bool needsByteCopies() const { return Indexed && Alignment; }
+
+  void note(unsigned Width, uint64_t Multiple) {
+    if (!llvm::isPowerOf2_64(Width) || Width > sizeof(uint64_t) ||
+        Multiple % Width)
+      Alignment = 0;
+    else if (Alignment)
+      Alignment = std::max(Alignment, Width);
+  }
+};
 
 /// Follow a pointer even through arithmetic for which its displacement is
 /// unknown. A missing displacement is not evidence of a non-frame access.
@@ -262,7 +291,8 @@ public:
     return true;
   }
 
-  bool within(const MedVar &Address, const MedVar &Base, uint64_t Last) {
+  bool within(const MedVar &Address, const MedVar &Base, uint64_t Last,
+              unsigned Width, BufferAccess &Access) {
     // A register-backed parameter may be consumed as the incoming register.
     // Version zero alone is not proof: a first real write can use it too.
     const auto IsBase = [&](const MedVar &V) {
@@ -279,14 +309,18 @@ public:
               D->Op->Opcode == NdOp::COPY && D->Op->Inputs[0] == V);
     };
     const auto Ptr = lowWord(Address, TRI.PointerSize);
-    if (IsBase(Ptr))
+    if (IsBase(Ptr)) {
+      Access.note(Width, 0);
       return true;
+    }
     const auto *Add = pointerArithmetic(Ptr, NdOp::INT_ADD);
     if (!Add || !IsBase(lowWord(Add->Inputs[0], TRI.PointerSize)))
       return false;
     const auto &Offset = Add->Inputs[1];
-    if (scalar(Offset))
+    if (scalar(Offset)) {
+      Access.note(Width, Offset.ConstVal);
       return Offset.ConstVal <= Last;
+    }
     const auto *Mul = operation(Offset, NdOp::INT_MULT);
     if (Mul) {
       if (!scalar(Mul->Inputs[1]) || !Mul->Inputs[1].ConstVal)
@@ -295,7 +329,13 @@ public:
     }
     const auto *Extend =
         operation(Mul ? Mul->Inputs[0] : Offset, NdOp::INT_ZEXT);
-    return Extend && boundedIndex(Extend->Inputs[0], Last);
+    if (!Extend || !boundedIndex(Extend->Inputs[0], Last))
+      return false;
+    const auto &Index = Extend->Inputs[0];
+    const uint64_t Step = Mul ? Mul->Inputs[1].ConstVal : 1;
+    Access.note(Width, scalar(Index) ? Step * Index.ConstVal : Step);
+    Access.Indexed |= Width > 1 && !scalar(Index);
+    return true;
   }
 
   // (B - p) + cursor, where cursor starts at p + zext(i) and advances
@@ -340,7 +380,8 @@ public:
 
 unsigned memoryBytes(const MedOp &Op) {
   if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      Op.SourceObserved || Op.ReturnAddressRead)
+      Op.MemoryOrdering != NdMemoryOrdering::None || Op.SourceObserved ||
+      Op.ReturnAddressRead)
     return 0;
   if (Op.Opcode == NdOp::LOAD)
     return Op.Output.Size;
@@ -351,11 +392,10 @@ unsigned memoryBytes(const MedOp &Op) {
 
 /// A leaf's formal must be the actual recovered argument. In particular a
 /// missing Param or an unbound read of its incoming slot proves nothing.
-bool borrowsSuffix(const MedFunc &Body, const MedCallInfo &Call, unsigned Arg,
-                   int64_t Bytes, const TargetRegInfo &TRI, BinaryFormat Format,
-                   size_t &Work) {
-  if (!ordinaryBody(Body) || Body.Entry != Call.TargetAddr ||
-      !Body.CallInfos.empty() || Body.Params.size() != Call.Args.size())
+bool borrowsSuffix(const MedFunc &Body, unsigned Arg, int64_t Bytes,
+                   const TargetRegInfo &TRI, BinaryFormat Format, size_t &Work,
+                   BufferAccess &Access) {
+  if (!ordinaryBody(Body) || !Body.CallInfos.empty())
     return false;
   const auto &Param = Body.Params[Arg];
   const auto Layout = TRI.integerArgumentLayout(Format);
@@ -393,12 +433,49 @@ bool borrowsSuffix(const MedFunc &Body, const MedCallInfo &Call, unsigned Arg,
         if (I || !Width || Width > Bytes)
           return false;
         Seen = true;
-        return Uses.within(Op.Inputs[0], Param, Bytes - Width);
+        return Uses.within(Op.Inputs[0], Param, Bytes - Width, Width, Access);
       });
   return Safe && Seen && Work;
 }
 
+// Choose the same formal when the borrower is opened on its own. Do not
+// depend on a previously displayed caller or guess between possible inputs.
+std::optional<unsigned> solePointerInput(const MedFunc &Func,
+                                         const TargetRegInfo &TRI) {
+  std::optional<unsigned> Arg;
+  for (unsigned I = 0; I < Func.Params.size(); ++I) {
+    const auto &P = Func.Params[I];
+    if (P.Id < 0 || P.Size != TRI.PointerSize)
+      continue;
+    if (Arg)
+      return std::nullopt;
+    Arg = I;
+  }
+  return Arg;
+}
+
 } // namespace
+
+bool sourceBufferByteCopies(const MedFunc &Func, const BinaryImage &Image) {
+  // The bounded nonconstant index below requires a PHI. Most functions
+  // need no def-use index at all, particularly callers with their own frames.
+  if (!supportedABI(Func, Image) || !Func.CallInfos.empty() ||
+      Func.Params.empty() || llvm::none_of(Func.Blocks, [](const MedBlock &B) {
+        return !B.Phis.empty();
+      }))
+    return false;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Arg = solePointerInput(Func, TRI);
+  if (!Arg)
+    return false;
+  // This selection is about the spelling of raw memory operations only.
+  // The caller separately checks the *actual* extent on the same accesses.
+  size_t Work = limits::ir::kSourceFrameBorrowWork;
+  BufferAccess Access;
+  return borrowsSuffix(Func, *Arg, std::numeric_limits<int64_t>::max(), TRI,
+                       Image.abiFormat(), Work, Access) &&
+         Access.needsByteCopies();
+}
 
 std::optional<SourceFrameSuffix>
 sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
@@ -407,9 +484,7 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
   if (!Func.ObjectRegions || Func.ObjectRegions->Regions.size() != 1 ||
       Func.ObjectRegions->ByNumber || Func.ObjectRegions->ReturnsAgain ||
       Func.CallInfos.empty() || !ordinaryBody(Func) ||
-      Image.Arch != Arch::X64 || Image.ExceptionMetadata.GoModule ||
-      (Format == BinaryFormat::COFF ? Func.CC != CallingConv::Win64
-                                    : Func.CC != CallingConv::SysV_AMD64))
+      !supportedABI(Func, Image))
     return std::nullopt;
 
   const auto [Begin, End] = Func.ObjectRegions->Regions.front();
@@ -426,6 +501,7 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
   const MedBlock *Passing = nullptr;
   const MedVar *Buffer = nullptr;
   std::optional<int64_t> Slot;
+  BufferAccess Access;
   int64_t Base = 0;
   for (const auto &Call : Func.CallInfos) {
     for (unsigned I = 0; I < Call.Args.size(); ++I) {
@@ -470,9 +546,14 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
         Slot = *Stack + Offset;
       }
       const auto *Body = Lookup(Call.TargetAddr);
-      if (!Body || Body->CC != Func.CC ||
-          !borrowsSuffix(*Body, Call, I, End - Base, TRI, Format, Work))
+      if (!Body || Body->CC != Func.CC || Body->Entry != Call.TargetAddr ||
+          Body->Params.size() != Call.Args.size() ||
+          !borrowsSuffix(*Body, I, End - Base, TRI, Format, Work, Access))
         return std::nullopt;
+      // Both full C routes emit exact byte copies for this indexed leaf.
+      // A plain typed dereference, in contrast, still needs its alignment.
+      if (Access.needsByteCopies() && solePointerInput(*Body, TRI) == I)
+        Access.Alignment = 1;
     }
   }
   if (!Borrow)
@@ -498,13 +579,20 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
         if (!Width)
           return false;
         const auto At = Entry.offset(Op.Inputs[0]);
-        if (!At)
+        if (!At) {
+          // The forward cursor proves direction, not a multiple of its width.
+          Access.note(Width, 1);
           return Op.Opcode == NdOp::LOAD &&
                  Uses.forwardRead(Block, Op.Inputs[0], Entry, Base, End - Base);
+        }
         if (Op.PrologueSave)
           return *At <= Begin - Width || *At >= End;
-        if (*At != Begin)
-          return *At >= Base && *At <= End - Width;
+        if (*At != Begin) {
+          if (*At < Base || *At > End - Width)
+            return false;
+          Access.note(Width, *At - Base);
+          return true;
+        }
         if (Scalar && Width != Scalar)
           return false;
         Scalar = Width;
@@ -515,7 +603,7 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
   if (!Safe || !Work || !Read || !Written || Base - Begin <= Scalar ||
       (Base - Begin) % Scalar || (End - Base) % Scalar)
     return std::nullopt;
-  return SourceFrameSuffix{End - Begin, Scalar, Base - Begin};
+  return SourceFrameSuffix{End - Begin, Scalar, Base - Begin, Access.Alignment};
 }
 
 } // namespace neverd

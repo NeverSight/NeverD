@@ -7,7 +7,10 @@ pointer can refer into a shared array. Its element type and the array's
 length describe a way to access the storage, not a new project type.
 Subscripts may replace adjacent member names. A separate scalar before
 the array requires proof that neither caller nor callee can use the array
-to reach it. Turn on the layout to see the original member names.
+to reach it. The alignment of the original stack slot can be stronger than
+the accesses require. F5 omits a redundant `_Alignas` or shows the smaller
+proven requirement. Turn on the layout to see the original member names
+and alignment.
 
 In a native x64 or AArch64 function, **Edit → Stack variables** (`Ctrl+K`)
 lists observed stack accesses by their signed offset from SP at function entry.

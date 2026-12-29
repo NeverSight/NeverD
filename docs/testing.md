@@ -8474,16 +8474,25 @@ unknown prefix or `sizeof` of the record. Check member widths, offsets and
 object alignment; only unobserved tail padding may grow in that case.
 For real samples, compare the compiler's record layouts (e.g. Clang
 `-Xclang -fdump-record-layouts`) and the extents of any standalone buffers.
-For an array view, verify alignment and size against the **original**
-object, not a simplified record with extra tail padding. Check pointer
-arguments, loads and stores at their original byte offsets in optimized
-IR. Run cross-view write/read tests on synthetic input only.
+For an array view, verify size against the **original** object, not a
+simplified record with extra tail padding. Check the required alignment
+against actual accesses, not one compiler's choice of a stack address.
+Check pointer arguments, loads and stores at their original byte offsets
+in optimized IR. Run cross-view write/read tests on synthetic input only.
 `SourceFrameSuffix.*` in `NeverDMedFrameRegionsTests` exercises direct
 register and stack borrows, guarded index bounds, forward scans and
 counterexamples (capture, backward access, different bases and missing
 evidence). `indexedSuffix` checks both writers' subscript spellings,
 compiles the result with and without separation evidence and rejects
-stale layout coordinates. `stackSuffixKeepsTheOriginalMemberAndRow`
+stale layout coordinates. It also checks absent, malformed, natural and
+stronger alignment facts. `NeverDWorkerStackFrame` opens the indexed leaf
+first and checks that both views report the caller's minimum alignment.
+With a GNU-style C compiler it runs the synthetic leaf's 32-bit stores on
+a two-byte aligned buffer, checking the values and guard words. A backward
+store rules out the split. A successful compile alone does not prove the
+absence of an implicit alignment requirement.
+`alignmentOfDirectByteAccessesIsNotObservable` separates byte subscripts
+from escaping addresses. `stackSuffixKeepsTheOriginalMemberAndRow`
 checks the projected subscript through the worker and both workbench
 panes, including navigation and revealing a hidden name.
 `stackLayoutSwitchKeepsBothSourcesAndCursor` switches both workbench

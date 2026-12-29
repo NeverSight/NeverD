@@ -11,10 +11,66 @@ from transport_test import Client
 from source_variable_types_test import ok, source
 from source_variable_edits_test import fixture
 from source_synthesis_test import ENTRY
+from call_site_types_test import pe
+
+
+def indexed_buffer(executable, directory, compiler):
+    # Win64 caller: save a halfword, pass the address 16 bytes beyond it
+    # to fill(p, n), then test the first two halfwords there.
+    entry = 0x140001000
+    caller = bytes.fromhex(
+        "4881ec88000000 89ca 6689542420 488d4c2430 e82c000000 "
+        "0fb74c2420 83c10a 31d2 66837c24320c 0f42ca 66837c243063 "
+        "0f43ca 85c0 0f45c1 4881c488000000 c3 cccccc")
+    # for (unsigned i = 0; i < 15; ++i) store32(p + 4*i, n);
+    fill = bytes.fromhex("31c0 4189c0 42891481 83c001 83f80f 72f1 c3")
+    path = Path(directory) / "indexed.exe"
+    path.write_bytes(pe(caller + fill))
+    with Client(executable) as client:
+        ok(client, "open", {"path": str(path), "analysis": False})
+        for rep in ("c", "llvmc"):
+            # The leaf must select its memory spelling without seeing a caller.
+            text = source(client, rep, entry + len(caller))["text"]
+            assert text.count("__builtin_memcpy(") == 1, text
+            view = source(client, rep, entry)
+            assert view.get("frame_suffix") == {
+                "bytes": 104, "scalar_bytes": 2, "offset": 16, "alignment": 2}, view
+            assert "_Alignas(16) struct" in view["text"], view
+            if not compiler or Path(compiler).stem.lower() in ("cl", "clang-cl"):
+                continue
+            # Give the callee a two-byte aligned address and check both ends.
+            harness = """
+int main(void) {
+    _Alignas(16) uint16_t words[32] = {0};
+    words[0] = words[31] = 123;
+    if (sub_140001044(&words[1], 0x12340567) != 15) return 1;
+    for (unsigned i = 0; i < 15; ++i) {
+        uint32_t x;
+        __builtin_memcpy(&x, words + 1 + 2*i, sizeof x);
+        if (x != 0x12340567) return 2;
+    }
+    return words[0] != 123 || words[31] != 123;
+}
+"""
+            c_file = Path(directory) / f"indexed-{rep}.c"
+            program = c_file.with_suffix(".exe")
+            c_file.write_text(text + harness, encoding="utf-8")
+            subprocess.run([compiler, "-std=c11", "-O2", str(c_file), "-o", str(program)],
+                           cwd=directory, check=True, timeout=60)
+            subprocess.run([str(program)], cwd=directory, check=True, timeout=10)
+
+    # A single extra store to p - 16 reaches the saved scalar.
+    path = Path(directory) / "backward.exe"
+    path.write_bytes(pe(caller + bytes.fromhex("668951f0") + fill))
+    with Client(executable) as client:
+        ok(client, "open", {"path": str(path), "analysis": False})
+        for rep in ("c", "llvmc"):
+            assert not source(client, rep, entry).get("frame_suffix")
 
 
 def run(executable, compiler=None):
     with tempfile.TemporaryDirectory(prefix="neverd-stack-frame-") as directory, ExitStack() as stack:
+        indexed_buffer(executable, directory, compiler)
         binary = Path(directory) / "frame.elf"
         binary.write_bytes(fixture())
         client = stack.enter_context(Client(executable))

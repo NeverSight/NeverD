@@ -1588,6 +1588,8 @@ TEST(SourceFrameSuffix, OnlyCompleteDirectBorrowsLetTheObjectMove) {
   EXPECT_EQ(Proof->Bytes, 96);
   EXPECT_EQ(Proof->ScalarBytes, 4);
   EXPECT_EQ(Proof->Offset, 32);
+  EXPECT_EQ(Proof->Alignment, 8u);
+  EXPECT_FALSE(sourceBufferByteCopies(F.Callee.Func, image()));
 
   auto &Call = F.Caller.Func.CallInfos.front();
   Call.IsIndirect = true;
@@ -1635,6 +1637,41 @@ TEST(SourceFrameSuffix, RejectsBackwardOverrunOrObservableAddresses) {
   Bad = F;
   Bad.Caller.load(Bad.Caller.place(-112), 8);
   EXPECT_FALSE(Bad.proof());
+}
+
+TEST(SourceFrameSuffix, OrderedMemoryIsNotAnOrdinaryBuffer) {
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, number(0));
+  ASSERT_TRUE(F.proof());
+  auto &Store = F.Callee.Func.Blocks.front().Ops.back();
+  Store.MemoryOrdering = NdMemoryOrdering::Release;
+  EXPECT_FALSE(F.proof());
+  Store.MemoryOrdering = NdMemoryOrdering::None;
+  Store.SourceObserved = true;
+  EXPECT_FALSE(F.proof());
+  Store.SourceObserved = false;
+  F.Caller.load(F.Buffer, 4);
+  F.Caller.Func.Blocks.front().Ops.back().MemoryOrdering =
+      NdMemoryOrdering::Acquire;
+  EXPECT_FALSE(F.proof());
+}
+
+TEST(SourceFrameSuffix, MinimumAlsoAccountsForTheCallerAndDisplacements) {
+  BorrowedSuffix F;
+  F.Callee.store(F.Parameter, MedVar::makeConst(1, 2));
+  ASSERT_TRUE(F.proof());
+  EXPECT_EQ(F.proof()->Alignment, 4u);
+  F.Caller.load(F.Caller.place(-48), 8);
+  ASSERT_TRUE(F.proof());
+  EXPECT_EQ(F.proof()->Alignment, 8u);
+  // Moving the suffix can still be safe without proving a new alignment.
+  auto Other = F;
+  Other.Caller.load(Other.Caller.place(-78), 4);
+  ASSERT_TRUE(Other.proof());
+  EXPECT_EQ(Other.proof()->Alignment, 0u);
+  F.Callee.store(F.Callee.plus(F.Parameter, number(4)), number(1));
+  ASSERT_TRUE(F.proof());
+  EXPECT_EQ(F.proof()->Alignment, 0u);
 }
 
 TEST(SourceFrameSuffix, RequiresTheBoundSlotAndNoReload) {
@@ -1707,6 +1744,39 @@ TEST(SourceFrameSuffix, EveryIncomingIndexMustFitIncludingTheStoreWidth) {
   const int Exit = B.block({Loop});
   B.add(NdOp::RETURN, none(), {});
   ASSERT_TRUE(F.proof());
+  // The borrower alone must select the very same memory spelling, even
+  // before any caller has been rendered. Its writes stay eight bytes wide.
+  EXPECT_TRUE(sourceBufferByteCopies(B.Func, image()));
+  EXPECT_FALSE(sourceBufferByteCopies(B.Func, image(BinaryFormat::ELF)));
+  EXPECT_EQ(F.proof()->Alignment, 4u);
+  auto Ordered = F;
+  auto &Write = Ordered.Callee.Func.Blocks[Loop].Ops[3];
+  ASSERT_EQ(Write.Opcode, NdOp::STORE);
+  Write.MemoryOrdering = NdMemoryOrdering::Release;
+  EXPECT_FALSE(sourceBufferByteCopies(Ordered.Callee.Func, image()));
+  EXPECT_FALSE(Ordered.proof());
+  auto Ambiguous = F;
+  auto Other = Second;
+  Other.Kind = MedVar::Param;
+  Ambiguous.Callee.Func.Params.push_back(Other);
+  auto &Caller = Ambiguous.Caller.Func;
+  auto &Call = Caller.CallInfos.front();
+  Call.Args.push_back(number(0));
+  Caller.Blocks.front().Ops[Call.OpIdx].addInput(number(0));
+  EXPECT_FALSE(sourceBufferByteCopies(Ambiguous.Callee.Func, image()));
+  ASSERT_TRUE(Ambiguous.proof());
+  EXPECT_EQ(Ambiguous.proof()->Alignment, 8u);
+  auto Straddles = F;
+  auto &Scale = Straddles.Callee.Func.Blocks[Loop].Ops[1];
+  ASSERT_EQ(Scale.Opcode, NdOp::INT_MULT);
+  Scale.Inputs[1] = number(6);
+  EXPECT_FALSE(sourceBufferByteCopies(Straddles.Callee.Func, image()));
+  ASSERT_TRUE(Straddles.proof());
+  EXPECT_EQ(Straddles.proof()->Alignment, 0u);
+  auto Captures = F;
+  Captures.Callee.store(number(Variables), Captures.Parameter);
+  EXPECT_FALSE(sourceBufferByteCopies(Captures.Callee.Func, image()));
+  EXPECT_FALSE(Captures.proof());
   auto &Ops = B.Func.Blocks[Loop].Ops;
   auto &Guard = Ops[Ops.size() - 2];
   Guard.Inputs[1].ConstVal = 9;
@@ -1714,6 +1784,7 @@ TEST(SourceFrameSuffix, EveryIncomingIndexMustFitIncludingTheStoreWidth) {
   Guard.Inputs[1].ConstVal = 8;
   Guard.Inputs[0] = B.Func.Blocks[Loop].Phis.front().Output;
   EXPECT_FALSE(F.proof());
+  EXPECT_FALSE(sourceBufferByteCopies(B.Func, image()));
   Guard.Inputs[0] = Low;
   Ops.back().Inputs[0] = number(B.Func.Blocks[Exit].StartAddr);
   EXPECT_FALSE(F.proof());
@@ -1740,6 +1811,14 @@ TEST(SourceFrameSuffix, AForwardScanMustCancelTheSameBaseOnEachAccess) {
   B.block({Loop});
   B.add(NdOp::RETURN, none(), {});
   ASSERT_TRUE(F.proof());
+  EXPECT_EQ(F.proof()->Alignment, 8u);
+  // Direction alone does not prove that the initial offset is even.
+  auto Wider = F;
+  auto &Read = Wider.Caller.Func.Blocks[Loop].Ops[1];
+  ASSERT_EQ(Read.Opcode, NdOp::LOAD);
+  Read.Output.Size = 2;
+  ASSERT_TRUE(Wider.proof());
+  EXPECT_EQ(Wider.proof()->Alignment, 0u);
   auto &Step = B.Func.Blocks[Loop].Ops[2];
   Step.Inputs[1] = number(-2);
   EXPECT_FALSE(F.proof());

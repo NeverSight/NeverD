@@ -621,8 +621,36 @@ private slots:
                (std::optional{QVector<int>{row - 1, row + 1}}));
     view.setStackLayoutVisible(false);
     QCOMPARE(view.text(), shown);
+    // An older page can prove separation without saying how the borrower
+    // accesses the buffer. Only a stronger proof can relax its alignment.
+    auto aligned = proof;
+    const QString prefix = header.left(header.indexOf("struct"));
+    for (const int bytes : {1, 2, 4, 8, 16, 32}) {
+      aligned["alignment"] = bytes;
+      view.reset(source, rows, {}, 0, false, true, aligned);
+      QString expected = shown;
+      QString reduced;
+      if (bytes > 4)
+        reduced = QString(prefix).replace("32", QString::number(bytes));
+      expected.replace(prefix, reduced);
+      QCOMPARE(view.text(), expected);
+      compileSource(expected, header.startsWith("alignas"));
+      QCOMPARE(view.originalSelection(0, expected.size()), source);
+      QCOMPARE(view.sourceLineAt(int(expected.indexOf("var_D[1]"))), row);
+      view.setStackLayoutVisible(true);
+      QCOMPARE(view.text(), source);
+      QCOMPARE(view.mappings(), rows);
+      view.setStackLayoutVisible(false);
+      QCOMPARE(view.text(), expected);
+    }
+    for (const QJsonValue bad : QJsonArray{0, -2, 3, 64, 1.5, "4", true, {}}) {
+      aligned["alignment"] = bad;
+      view.reset(source, {}, {}, 0, false, true, aligned);
+      QCOMPARE(view.text(), shown);
+    }
     for (const auto &key : proof.keys()) {
       auto stale = proof;
+      stale["alignment"] = 1;
       stale[key] = proof[key].toInt() + 1;
       view.reset(source, {}, {}, 0, false, true, stale);
       QCOMPARE(view.text(), shared);
@@ -940,6 +968,36 @@ private slots:
       view.setStackLayoutVisible(false);
       view.reset(taken, {}, {}, 0, false, true);
       QCOMPARE(view.text(), taken);
+    }
+  }
+
+  void alignmentOfDirectByteAccessesIsNotObservable() {
+    for (const auto &storage : {"stack_storage", "frame3"}) {
+      const QString source = QStringLiteral("#include <stdint.h>\n"
+                                            "uint8_t f(uint8_t x) {\n"
+                                            "  _Alignas(16) uint8_t %1[72];\n"
+                                            "  %1[17] = x;\n"
+                                            "  return %1[17];\n"
+                                            "}\n")
+                                 .arg(storage);
+      LibraryCodeView view;
+      view.reset(source, {}, {}, 0, false, true);
+      QCOMPARE(
+          view.text(),
+          QString(source).replace(storage, "frame").remove("_Alignas(16) "));
+      compileSource(view.text(), false);
+      QCOMPARE(view.originalSelection(0, view.text().size()), source);
+      view.setStackLayoutVisible(true);
+      QCOMPARE(view.text(), source);
+      view.setStackLayoutVisible(false);
+      for (const auto &escape : {"&%1[17]", "%1 + 17", "%1"}) {
+        QString other = source;
+        other.replace("  return",
+                      QStringLiteral("  x = (uintptr_t)(%1);\n  return")
+                          .arg(QString::fromLatin1(escape).arg(storage)));
+        view.reset(other, {}, {}, 0, false, true);
+        QCOMPARE(view.text(), QString(other).replace(storage, "frame"));
+      }
     }
   }
 

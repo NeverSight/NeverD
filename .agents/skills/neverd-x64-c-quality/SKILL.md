@@ -102,6 +102,23 @@ display choice, not Fast mode, a source option or a new analysis.
   evidence, a possible backward access, capture or observable address
   difference must leave shared storage. Test those failures and check
   that a subscript still navigates to its original member and instruction.
+- **Prove alignment separately from separation.** A record's original
+  alignment is not the requirement of a detached array. Use the optional
+  `frame_suffix.alignment` only after matching the entire split proof.
+  Omit `_Alignas` / `alignas` when the element's natural alignment suffices;
+  otherwise show the proved minimum. Missing or invalid alignment evidence
+  keeps the original qualifier. Never strip one that places a member, protects
+  an escaping pointer or belongs to a global or an analyst's declaration.
+  For a bare byte array, check every use: direct element reads and writes
+  need no extra alignment, but `&buffer[i]` and array decay expose addresses.
+- Account for the accesses in **both generated C functions**, not just the
+  machine's tolerance of unaligned loads. Check widths, displacements and
+  strides. A cast to a wider pointer can promise more alignment even with
+  `-fno-strict-aliasing`. The checked indexed borrower uses the writers'
+  exact-width byte copies; never narrow a transaction or move a guarded read.
+  Verify the borrower independently of view order. Ordered, observed, special
+  or unproven accesses are not candidates for that substitution. Exercise
+  `SourceFrameSuffix.*`, `NeverDWorkerStackFrame` and `NeverDGuiLibraryView`.
 - If these proofs fail, retain the C `struct`, alignment, `frame.member`
   accesses and offsets. Examples include a typed pointer escape, arithmetic
   before pointer erasure, mixed-width value uses, indexing a named tail,

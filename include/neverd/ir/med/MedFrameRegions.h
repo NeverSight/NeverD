@@ -50,7 +50,14 @@ struct SourceFrameSuffix {
   int64_t Bytes;
   int64_t ScalarBytes;
   int64_t Offset;
+  /// Minimum proved for the projected array, in bytes. Zero keeps the
+  /// original record's alignment even when its scalar can be separated.
+  unsigned Alignment = 0;
 };
+
+/// Whether a leaf's ordinary indexed accesses must be emitted as byte copies
+/// so that its C does not impose an extra alignment on a borrowed buffer.
+bool sourceBufferByteCopies(const MedFunc &Func, const BinaryImage &Image);
 
 /// Read-only. Lookup supplies complete, current direct callee bodies, never
 /// declarations. Absence of proof leaves the common backing storage intact.

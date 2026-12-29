@@ -9517,7 +9517,7 @@ private slots:
       code->setCursorLine(2);
       QCOMPARE(code->cursorLineText(), "  uint32_t var_m50;");
       code->setCursorLine(3);
-      QCOMPARE(code->cursorLineText(), "  _Alignas(8) uint32_t var_m48[2];");
+      QCOMPARE(code->cursorLineText(), "  uint32_t var_m48[2];");
       const QString line = "  return var_m48[0] + var_m48[1] + var_m50;";
       code->setCursorLine(6, int(line.indexOf("[1]")) + 1);
       QCOMPARE(code->cursorLineText(), line);
@@ -9531,6 +9531,7 @@ private slots:
       QCOMPARE(code->cursorLineText(), line);
       QCOMPARE(code->currentToken(), "var_m48");
       const auto original = code->allText();
+      QVERIFY(original.contains("_Alignas(8) struct"));
       code->selectAll();
       QCOMPARE(code->selectedText(), original);
       // A search for a hidden identity must reveal the real declaration.

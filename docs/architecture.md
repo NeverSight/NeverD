@@ -16420,12 +16420,29 @@ trigger another lift.
 
 Full C and LLVM C pages from `neverd_ir_view_json` can carry an optional
 `frame_suffix` (`bytes`, `scalar_bytes` and `offset`, all in bytes).
-The workbench checks those coordinates against the complete declarations,
-including alignment.
-Only then can it show a scalar and an aligned array of
+The workbench checks those coordinates and the alignment against the complete
+declarations before showing a scalar and an array of
 `(bytes - offset) / scalar_bytes` elements. Each subscript maps back to
 its original member or byte access. The complete emitted source and row
 map remain the only copy, edit and navigation coordinates.
+
+The optional `frame_suffix.alignment` is a separate requirement in bytes,
+not the offset or the alignment of the original region. For an ordinary
+x64 scalar access through a typed pointer, both the displacement and the
+index stride must preserve the required alignment. A forward byte scan
+does not impose word alignment. Ordered and observed accesses cannot be
+treated as ordinary transfers. When evidence is missing, keep the original
+alignment. Otherwise omit the qualifier if the element type suffices, or
+show just the proved minimum. A raw byte array used only by direct element
+loads and stores needs no stronger alignment either.
+
+An untyped leaf can access an indexed buffer in wider units than its
+caller. For a proved noncapturing indexed borrow with one possible pointer
+input, the two C views select the emitters' existing exact-width byte
+copies rather than promising alignment through a pointer cast. The leaf
+must select this spelling even when displayed first. The caller separately
+proves every access fits its actual buffer. Neither decision edits MedIR
+or depends on which function the user opened previously.
 
 Machine recompilation goes through `Pipeline::runPatchLiftMode` and
 `Codegen::compile` on the LLVM module. The separate source replacement

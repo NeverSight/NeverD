@@ -3470,7 +3470,7 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
         {"source_names", Json::array()}};
     if (suffix)
       page["frame_suffix"] = {
-          {"bytes", 16}, {"scalar_bytes", 4}, {"offset", 8}};
+          {"bytes", 16}, {"scalar_bytes", 4}, {"offset", 8}, {"alignment", 4}};
     return copy(page.dump());
   }
   if (session(s)->path.ends_with("virtual-target-names.bin") ||

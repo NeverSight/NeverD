@@ -1014,6 +1014,32 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
   return prepareFunction(Sess, FuncEntry, viewDepth(Stage));
 }
 
+/// Buffer projection belongs to the two full C views, not to an analyst's
+/// replacement types, inferred machine alignment or a particular caller.
+static bool frameBufferView(Session::SourceRoute Route,
+                            const SourceViewOptions &Options) {
+  return (Route == Session::SourceRoute::ImageViewC ||
+          Route == Session::SourceRoute::LLVMC) &&
+         Options.StackFrame.empty() && Options.VariableTypes.empty() &&
+         Options.VariableEdits.empty() && Options.CallTypes.empty();
+}
+
+static bool completeFrameBody(const LowFunc *F) {
+  return F && F->hasCompleteLiftCoverage() &&
+         F->UnsafeIndirectBranchAddresses.empty();
+}
+
+static void applyBufferAccess(CEmitterOptions &Opts, const Session &S,
+                              va_t Entry, Session::SourceRoute Route) {
+  if (S.Img.Arch != Arch::X64 || !frameBufferView(Route, S.SourceOptions) ||
+      S.PipeResult.CallPrototypeArguments.count(Entry))
+    return;
+  const auto *Body = S.findMedFunc(Entry);
+  if (Body && sourceBufferByteCopies(*Body, S.Img) &&
+      completeFrameBody(S.findLowFunc(Entry)))
+    Opts.UseUnalignedPointers = false;
+}
+
 static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
                                   CSourceMap *SourceMap,
                                   Session::SourceRoute Route) {
@@ -1263,6 +1289,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   Opts.FrameVariables = &FrameVariables;
   Opts.StructuredExceptionSyntax = !PlainC;
   Opts.AllowMappedImageReferences = Route == Session::SourceRoute::ImageViewC;
+  applyBufferAccess(Opts, *S, FuncEntry, Route);
   Opts.TheArch = S->Img.Arch;
   Opts.Format = S->Img.abiFormat();
   Opts.Image = &S->Img;
@@ -1490,6 +1517,7 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
     return S->linkedObjects();
   };
   Opts.LLVMSources = Native->Sources.get();
+  applyBufferAccess(Opts, *S, FuncEntry, Route);
   if (SourceMap) {
     SourceMap->Recognitions = &S->PipeResult.LibraryRecognitions;
     Opts.SourceMap = SourceMap;
@@ -1732,16 +1760,7 @@ static void writeCallSites(llvm::json::OStream &J, const LowFunc *Low,
 std::optional<SourceFrameSuffix>
 frameSuffix(const Session &S, const Session::FunctionSource &Source,
             const LowFunc *Low) {
-  using Route = Session::SourceRoute;
-  const auto &Options = Source.Options;
-  const auto Complete = [](const LowFunc *F) {
-    return F && F->hasCompleteLiftCoverage() &&
-           F->UnsafeIndirectBranchAddresses.empty();
-  };
-  if ((Source.Route != Route::ImageViewC && Source.Route != Route::LLVMC) ||
-      !Options.StackFrame.empty() || !Options.VariableTypes.empty() ||
-      !Options.VariableEdits.empty() || !Options.CallTypes.empty() ||
-      !Complete(Low))
+  if (!frameBufferView(Source.Route, Source.Options) || !completeFrameBody(Low))
     return std::nullopt;
   const auto *Func = S.findMedFunc(Low->Entry);
   if (!Func || Func->CallInfos.empty())
@@ -1750,7 +1769,7 @@ frameSuffix(const Session &S, const Session::FunctionSource &Source,
     if (S.PipeResult.CallPrototypeArguments.count(Target))
       return nullptr;
     if (const auto *Body = S.findMedFunc(Target))
-      return Complete(S.findLowFunc(Target)) ? Body : nullptr;
+      return completeFrameBody(S.findLowFunc(Target)) ? Body : nullptr;
     const auto &Omitted = S.PipeResult.OmittedCallees;
     if (Omitted && Omitted->SourceOriginalBlocks.count(Target))
       for (const auto &Body : Omitted->Bodies)
@@ -1913,6 +1932,8 @@ sourceFunctionView(Session &S, va_t Entry,
             J.attribute("bytes", Suffix->Bytes);
             J.attribute("scalar_bytes", Suffix->ScalarBytes);
             J.attribute("offset", Suffix->Offset);
+            if (Suffix->Alignment)
+              J.attribute("alignment", Suffix->Alignment);
           });
       writeCallSites(J, Low, CallSnapshot, Slim);
       J.attributeArray("virtual_calls", [&] {

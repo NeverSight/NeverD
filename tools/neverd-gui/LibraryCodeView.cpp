@@ -373,15 +373,18 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
 
 void LibraryCodeView::readStackArray(const QVector<Span> &names) {
   // If no typed slot could be recovered, the byte array itself is live.
-  // Keep its extent and every index. Shorten only its generated name.
+  // Keep its extent and every index. A byte subscript alone is not proof
+  // of a byte access: &a[i] can expose the address to a wider operation.
   static const QRegularExpression array(
       QStringLiteral(
-          R"(^[ \t]+(?:_Alignas|alignas)\([0-9]+\) uint8_t (stack_storage|frame[0-9]+)\[[0-9]+\];$)"),
+          R"(^[ \t]+((?:_Alignas|alignas)\([0-9]+\) )uint8_t (stack_storage|frame[0-9]+)\[[0-9]+\];$)"),
       QRegularExpression::MultilineOption);
+  static const QRegularExpression byteAccess(QStringLiteral(
+      R"(^[ \t]*([a-zA-Z_]\w* = |return )?(\w+)\[[0-9]+\](;| = .+;)$)"));
   const auto match = array.match(original_);
   if (!match.hasMatch())
     return;
-  const int at = int(match.capturedStart(1));
+  const int at = int(match.capturedStart(2));
   const auto owner = std::find_if(
       regions_.cbegin(), regions_.cend(), [at](const Region &block) {
         return block.header >= 0 && block.header < at &&
@@ -390,8 +393,9 @@ void LibraryCodeView::readStackArray(const QVector<Span> &names) {
   if (owner == regions_.cend())
     return;
   Frame frame;
-  frame.storage = match.captured(1);
+  frame.storage = match.captured(2);
   frame.keepStorage = true;
+  bool bytesOnly = true;
   const int signature = declarationStart(original_, owner->header);
   for (const auto &name : names) {
     if (name.begin < signature)
@@ -407,11 +411,27 @@ void LibraryCodeView::readStackArray(const QVector<Span> &names) {
           original_[name.begin - 1] == '.' || original_[name.end] == '.' ||
           QStringView(original_).mid(name.begin - 2, 2) == u"->")
         return;
+      if (bytesOnly && name.begin != at) {
+        const auto next = std::upper_bound(sourceLines_.cbegin(),
+                                           sourceLines_.cend(), name.begin);
+        const int start = *(next - 1);
+        const int end =
+            next == sourceLines_.cend() ? original_.size() : *next - 1;
+        const auto use = byteAccess.matchView(
+            QStringView(original_).mid(start, end - start));
+        bytesOnly = use.hasMatch() &&
+                    start + use.capturedStart(2) == name.begin &&
+                    use.hasCaptured(1) == (use.capturedView(3) == u";");
+      }
       frame.edits.push_back({name, QStringLiteral("frame")});
     }
   }
-  if (!frame.edits.isEmpty())
-    frame_ = std::move(frame);
+  if (frame.edits.isEmpty())
+    return;
+  if (bytesOnly)
+    frame.edits.prepend(
+        {{int(match.capturedStart(1)), int(match.capturedEnd(1))}, {}});
+  frame_ = std::move(frame);
 }
 
 namespace {
@@ -898,6 +918,20 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
       (unboundedBase || (memberAddress && members.size() > 1 && !singleBuffer));
   const bool split = sharedArray && views.project(frame, fields, *offset,
                                                   alignment, frameSuffix);
+  // The old record's alignment is a guarantee, not necessarily a requirement.
+  // Only the detached array has a separately proved minimum. Older source
+  // pages, shared storage and padding that fixes an offset keep the original.
+  QString arrayAlignment = open.captured(2);
+  if (split) {
+    const qint64 required = frameSuffix.value("alignment").toInteger();
+    if (required > 0 && required <= alignment &&
+        std::has_single_bit(quint64(required)))
+      arrayAlignment = quint64(required) <= fields.front().size
+                           ? QString{}
+                           : QStringLiteral("%1(%2) ")
+                                 .arg(arrayAlignment.section('(', 0, 0))
+                                 .arg(required);
+  }
   if (frame.keepStorage) {
     // The whole record is needed. Keep the qualifications and preserve
     // the offsets even of accesses before the first escaping address.
@@ -944,7 +978,7 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
         continue;
       }
       if (!element.index || split) {
-        prefix = open.captured(2) + base.type + ' ';
+        prefix = arrayAlignment + base.type + ' ';
         suffix =
             QStringLiteral("[%1];").arg(*offset / base.size - element.index);
       } else {
