@@ -1197,10 +1197,20 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
   const size_t PairCost = N + Price(D - 1);
   // On an overlapped row at least one coefficient merge
   // and three distinct mask columns are unavoidable.
+  // A full double row can have more than two disjoint pairs.
+  // On a tight allowance, prefer the endpoint scan when the
+  // average product alone is larger than the remaining column
+  // search. The estimate only selects a path: actual endpoints
+  // and all tail builders must still fit and agree by identity.
+  const auto Groups = (N / 2) * Price(D - 1);
   const bool Ends =
       Partial && Overlap &&
-      !Budget.canConsume(Scan + MorePairs +
-                         std::max(PairCost, N + Expand + 3 * Blocks + 9));
+      (!Budget.canConsume(Scan + MorePairs +
+                          std::max(PairCost, N + Expand + 3 * Blocks + 9)) ||
+       (N == 2 * (D + 1) &&
+        !Budget.canConsume(Scan + MorePairs + Expand + N + Groups) &&
+        Budget.canConsume(N * 5 + 2 * Price(D - 1)) &&
+        readingCost(Ctx, E) / N > Budget.available() - Scan - PairCost));
   // An endpoint probe reads the first and last two factors. Even
   // an unprobed addend needs one shape check before we can copy it.
   // Reserve the final sum and a pair, then probe as many terms as fit.

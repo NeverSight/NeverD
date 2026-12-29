@@ -3642,6 +3642,50 @@ TEST(SymMBAHigherProduct, ExtractsSharedRunsWithoutAssumingForeignAliases) {
   }
 }
 
+TEST(SymMBAHigherProduct, GroupsIndependentSquaresOnDenseCubicRows) {
+  for (unsigned W : {65u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Z = C.mkVar("z", W), U = C.mkVar("u", W);
+    auto M = C.mkVar("m", W);
+    auto Word = [&](SymRef P) {
+      return C.mkXor({C.mkAnd(X, Y), C.mkAnd(Z, U), C.mkOr(X, Z), C.mkOr(Y, U),
+                      C.mkAnd(X, U), C.mkOr(Y, Z), P});
+    };
+    auto L = Word(X), R = Word(Y);
+    std::array<SymRef, 4> Axes{C.mkAnd(L, M), C.mkAnd(L, C.mkNot(M)),
+                               C.mkAnd(R, M), C.mkAnd(R, C.mkNot(M))};
+    llvm::SmallVector<SymRef, 8> Terms, Groups;
+    for (unsigned I = 0; I < Axes.size(); ++I) {
+      auto A = Axes[I], B = Axes[(I + 1) % Axes.size()];
+      auto K = C.mkConst(W, I + 2);
+      Terms.push_back(C.mkMul({A, A, A}));
+      Terms.push_back(C.mkMul({K, A, A, B}));
+      Groups.push_back(C.mkMul({A, A, C.mkAdd(A, C.mkMul(K, B))}));
+    }
+    auto Bias = C.mkConst(W, 11);
+    auto In = C.mkAdd(Bias, C.mkAdd(Terms));
+    auto Out = foldPowerRow(C, In, 128);
+    EXPECT_EQ(Out, C.mkAdd(Bias, C.mkAdd(Groups)));
+    expectBooleanColumns(C, In, Out);
+    // A distinct mixed tail has no squared factor. It cannot be
+    // silently absorbed by the other three groups.
+    Terms.back() = C.mkMul({Axes[0], Axes[1], Axes[3]});
+    auto Near = C.mkAdd(Bias, C.mkAdd(Terms));
+    auto Partial = foldPowerRow(C, Near, 128);
+    Groups.pop_back();
+    Groups.push_back(Terms[6]);
+    Groups.push_back(Terms.back());
+    EXPECT_EQ(Partial, C.mkAdd(Bias, C.mkAdd(Groups)));
+    expectBooleanColumns(C, Near, Partial);
+    std::array<llvm::APInt, 5> Values{llvm::APInt(W, 5), llvm::APInt(W, 13),
+                                      llvm::APInt(W, 7), llvm::APInt(W, 9),
+                                      llvm::APInt(W, 6)};
+    EXPECT_EQ(C.eval(Near, Values), C.eval(Partial, Values));
+  }
+}
+
 TEST(SymMBAHigherProduct, TracksAllDisjointEndsInOneBoundedScan) {
   constexpr unsigned W = 65;
   for (bool Reopen : {false, true}) {
