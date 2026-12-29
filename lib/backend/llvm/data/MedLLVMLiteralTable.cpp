@@ -19,6 +19,7 @@
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Instructions.h"
@@ -1351,6 +1352,31 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
       bool SawBaseArm = false;
       bool SawScalarArm = false;
       bool SawCycleArm = false;
+      // Both the normal edge of a guarded call and a handler's restore
+      // can bring the very same PHI here. Each such join otherwise doubles
+      // the walk around a loop. Share only within this parent, whose active
+      // ancestors are the same. A constant copied into a register can have a
+      // different relocation from a direct PHI constant.
+      llvm::SmallPtrSet<const PhiNode *, 4> VisitedInputs;
+      const auto incomingPhi = [&](const MedVar &Arg) -> const PhiNode * {
+        const MedVar *Source = &Arg;
+        if (const MedOp *Copy = findDef(Arg)) {
+          if (Copy->Opcode != NdOp::COPY || !pointerPreservingInput(*Copy) ||
+              addressProvenanceVarKey(Copy->Output) !=
+                  addressProvenanceVarKey(Arg) ||
+              Copy->Inputs[0].Size != Arg.Size || Copy->Inputs[0].isConst() ||
+              Copy->Inputs[0].TheArch != Arg.TheArch ||
+              varIsFrameDerived(Arg) ||
+              Seen.count({static_cast<int>(Arg.Kind), Arg.Id, Arg.SSAVer}))
+            return nullptr;
+          Source = &Copy->Inputs[0];
+        }
+        const PhiNode *P = findPhi(*Source);
+        return P && addressProvenanceVarKey(P->Output) ==
+                           addressProvenanceVarKey(*Source)
+                   ? P
+                   : nullptr;
+      };
       for (const auto &[Pred, Arg] : Phi->Args) {
         if (!phiIncomingEdgeFeasible(*Phi, Pred))
           continue;
@@ -1380,6 +1406,9 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
           SawBaseArm = true;
           continue;
         }
+        if (const PhiNode *Input = incomingPhi(Arg);
+            Input && !VisitedInputs.insert(Input).second)
+          continue;
         BaseProof Arm = walk(Arg, Depth + 1, Seen);
         if (Arm == BaseProof::Invalid)
           return BaseProof::Invalid;

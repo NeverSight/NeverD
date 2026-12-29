@@ -1333,6 +1333,111 @@ TEST(MedLLVMDirectData, ANodeDisplacementMayShareAMergeWithAStaticSentinel) {
   }
 }
 
+// A nonvolatile register carries one address around a loop. At each
+// guarded call the normal edge supplies the register itself and the
+// handler supplies a copy. The number of paths doubles at every join.
+TEST(MedLLVMDirectData, AHandlerCopyKeepsTheSameLoopAddress) {
+  enum class Shape { NormalFirst, HandlerFirst, Changed, Exhausted };
+  for (Shape S : {Shape::NormalFirst, Shape::HandlerFirst, Shape::Changed,
+                  Shape::Exhausted}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Image = image(Arch::X64, BinaryFormat::COFF, false);
+    Image.CodePtrRelocSlots.clear();
+    Image.LoadsAtLinkAddress = false;
+    Image.addSection(".rdata", DataVA, 0x80, SegmentFlags::Readable).FileSz =
+        0x80;
+    MedFunc F = function(Image);
+    F.ReturnType = NdType::makeInt(1, false);
+    constexpr int Joins = 8;
+    constexpr int Latch = 2 * Joins + 1;
+    F.Blocks.resize(Latch + 2);
+    for (int I = 0; I <= Latch + 1; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = CodeVA + I * 0x20;
+      F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 0x20;
+    }
+    int Id = 0;
+    const auto Value = [&](unsigned Size = 8) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Image.Arch;
+      V.Id = Id++;
+      V.SSAVer = 1;
+      V.Size = Size;
+      return V;
+    };
+    const auto Add = [&](int I, NdOp Opcode, MedVar Output,
+                         std::initializer_list<MedVar> Inputs) {
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = F.Blocks[I].StartAddr + F.Blocks[I].Ops.size();
+      for (const MedVar &Input : Inputs)
+        Op.addInput(Input);
+      F.Blocks[I].Ops.push_back(Op);
+    };
+    const auto Edge = [&](int From, int To) {
+      F.Blocks[From].Succs.push_back(To);
+      F.Blocks[To].Preds.push_back(From);
+      return MedVar::makeConst(F.Blocks[To].StartAddr, 8);
+    };
+    MedVar Flag = Value();
+    Flag.Kind = MedVar::Param;
+    Flag.RegOff =
+        getTargetRegInfo(Image.Arch).integerParamRegs(Image.Format)[0];
+    F.Params = {Flag};
+    Add(0, NdOp::BRANCH, {}, {Edge(0, 1)});
+    const MedVar First = Value();
+    MedVar Current = First;
+    for (int I = 1; I < Latch; I += 2) {
+      const MedVar Condition = Value(1);
+      Add(I, NdOp::INT_NOTEQUAL, Condition, {Flag, MedVar::makeConst(I, 8)});
+      Add(I, NdOp::COND_BR, {}, {Edge(I, I + 2), Condition});
+      Edge(I, I + 1);
+      const MedVar Copy = Value();
+      if (S == Shape::Changed && I == 1)
+        Add(I + 1, NdOp::INT_AND, Copy, {Current, MedVar::makeConst(0xff, 8)});
+      else
+        Add(I + 1, NdOp::COPY, Copy, {Current});
+      Add(I + 1, NdOp::BRANCH, {}, {Edge(I + 1, I + 2)});
+      const MedVar Next = Value();
+      F.Blocks[I + 2].Phis.push_back({Next, {{I, Current}, {I + 1, Copy}}});
+      if (S == Shape::HandlerFirst) {
+        auto &Args = F.Blocks[I + 2].Phis.back().Args;
+        std::reverse(Args.begin(), Args.end());
+      }
+      Current = Next;
+    }
+    F.Blocks[1].Phis.push_back(
+        {First, {{0, address(Image, DataVA)}, {Latch, Current}}});
+    const MedVar Byte = Value(1);
+    Add(Latch, NdOp::LOAD, Byte, {Current});
+    const MedVar More = Value(1);
+    Add(Latch, NdOp::INT_NOTEQUAL, More, {Byte, MedVar::makeConst(0, 1)});
+    Add(Latch, NdOp::COND_BR, {}, {Edge(Latch, 1), More});
+    Edge(Latch, Latch + 1);
+    Add(Latch + 1, NdOp::RETURN, {}, {Byte});
+
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    MedLLVMEmitterTestPeer::limitLiteralAudit(
+        Emitter, S == Shape::Exhausted ? 1 : 4 * Joins);
+    testing::internal::CaptureStderr();
+    auto Module = Emitter.emit({F}, Context, "direct-data", Image.Arch, {},
+                               &Image, Image.Format);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (S == Shape::Changed || S == Shape::Exhausted) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("ambiguous reachable read-only table-base"),
+                std::string::npos)
+          << Diagnostic;
+    } else {
+      ASSERT_NE(Module, nullptr) << Diagnostic;
+      EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    }
+  }
+}
+
 TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {
   // libzstd's match finders read through a cursor, loaded from the caller's
   // record, that loop phis and selections merge many times over. Where only
