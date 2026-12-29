@@ -496,14 +496,25 @@ static bool eliminateDeadAssigns(std::vector<HighStmt> &Stmts,
 // Phase 0: Remove unreachable code after terminators
 //===----------------------------------------------------------------------===//
 
+// A jump to the original test enters the while even when recovery
+// gave its enclosing statement a different address.
+template <typename Predicate>
+static bool hasStatementEntry(const HighStmt &S, Predicate Matches) {
+  return Matches(S.Addr) ||
+         (S.Kind == StmtKind::While && Matches(S.LoopHeaderAddr));
+}
+
 static bool removeUnreachableCode(std::vector<HighStmt> &Stmts,
                                   const std::unordered_set<va_t> &Entries) {
+  auto Entered = [&](const HighStmt &S) {
+    return hasStatementEntry(S, [&](va_t Addr) { return Entries.count(Addr); });
+  };
   bool HasEntries = false;
   bool FallsThrough = true;
   size_t Kept = 0;
   for (size_t I = 0; I < Stmts.size(); ++I) {
     auto &S = Stmts[I];
-    bool HasEntry = Entries.count(S.Addr) != 0;
+    bool HasEntry = Entered(S);
     HasEntry |= removeUnreachableCode(S.Body, Entries);
     HasEntry |= removeUnreachableCode(S.ElseBody, Entries);
     for (auto &C : S.Cases)
@@ -512,9 +523,8 @@ static bool removeUnreachableCode(std::vector<HighStmt> &Stmts,
     // Exception bodies retain their existing cleanup policy, but an entry
     // inside one still makes the containing statement reachable.
     for (const auto &Clause : S.EHClauseBodies)
-      walkStmts(Clause, [&](const HighStmt &Nested) {
-        HasEntry |= Entries.count(Nested.Addr) != 0;
-      });
+      walkStmts(Clause,
+                [&](const HighStmt &Nested) { HasEntry |= Entered(Nested); });
     HasEntries |= HasEntry;
 
     // A terminator ends fallthrough, not incoming branches. Resume at the
@@ -580,8 +590,10 @@ static void removeClosedBranches(std::vector<HighStmt> &Stmts) {
     auto &Root = Stmts[I];
     bool External = false;
     walkStmt(Root, [&](const HighStmt &S) {
-      auto It = Owner.find(S.Addr);
-      External |= It != Owner.end() && It->second != &Root;
+      External |= hasStatementEntry(S, [&](va_t Addr) {
+        auto It = Owner.find(Addr);
+        return It != Owner.end() && It->second != &Root;
+      });
     });
     if (!External)
       Closed.push_back(I);

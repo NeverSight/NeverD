@@ -1460,10 +1460,7 @@ public:
   /// after the call: its deferred availability flag clears, or a declared
   /// destination takes an unknown value.
   void writeVoidCallDestination(const HighStmt &Stmt, int Indent);
-  /// Record whether \p Flag was just printed as the constant 1.
-  void noteDeferredFlag(const std::string &Flag, llvm::StringRef Available);
-  /// Drop proved flags this region assigns, so a later path cannot keep a 1
-  /// that this region may have cleared.
+  /// A join cannot rely on the old value of a flag written in an arm.
   void forgetProvedFlagsWrittenIn(const std::vector<HighStmt> &Stmts);
   void collectCtorSourceNames(const HighFunc &Func);
   bool isUnknownCallOperand(const HighExpr *Op) const;
@@ -2599,10 +2596,9 @@ public:
   std::map<std::string, unsigned> DeferredPartialWidths;
   std::string deferredReadTest(const std::string &Name,
                                unsigned Bytes = 0) const;
-  /// Flags of DeferredUnknownFlags printed as the constant 1 on the path
-  /// being written. The observation prints the value. A join, a loop-carried
-  /// write, and a handler entry drop the fact.
-  std::set<std::string> DeferredFlagsProvedOne;
+  /// Constant availability on this path: true for a complete payload,
+  /// false for none. A partial write, join or new entry loses the fact.
+  std::map<std::string, bool> DeferredFlagConstants;
   bool ReadingDeferredPayload = false;
   /// FS/GS operands are offsets, not addresses in the flat image. Only the
   /// arithmetic producing the offset inherits this context.

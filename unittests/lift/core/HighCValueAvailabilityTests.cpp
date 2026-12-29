@@ -145,6 +145,57 @@ TEST(HighCValueAvailability, AllReachingComparisonsDischargeTheUnknownArm) {
   }
 }
 
+TEST(HighCValueAvailability, AClearedFlagTrapsWithoutReadingItsPayload) {
+  auto F = diamond();
+  const auto X = local(100);
+  // Only the returning arm publishes X. The other arm reaches an
+  // observation with a cleared flag and no initialized payload.
+  F.Body = {
+      condition(param(0), {assign(X, HighExpr::makeConst(37, 1)), result(X)}),
+      assign(X, HighExpr::makeUndef(1)), result(X, 0x1010)};
+  const auto Source = emit(F);
+  ASSERT_TRUE(hasGuard(Source)) << Source;
+  const auto Last = Source.rfind("return ");
+  ASSERT_NE(Last, std::string::npos);
+  const auto Read = Source.substr(Last, Source.find(';', Last) - Last);
+  EXPECT_NE(Read.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_EQ(Read.find("_known"), std::string::npos) << Source;
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source + trapHarness("0, 1", "1, 0"),
+                  {Level, "-Werror=uninitialized"});
+}
+
+TEST(HighCValueAvailability, NestedEntryBypassesAFlagWriteBeforeTheIf) {
+  for (const bool JumpHasValue : {true, false}) {
+    auto F = diamond();
+    const auto X = local(100);
+    const auto Value = HighExpr::makeConst(37, 1),
+               Missing = HighExpr::makeUndef(1);
+    HighStmt Jump;
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = 0x1020;
+    auto Inner = condition(param(1), {result(HighExpr::makeConst(7, 1))});
+    Inner.Addr = Jump.GotoTarget;
+    // Both paths can reach the final return. Entering the nested test
+    // directly bypasses the last assignment before the outer test.
+    F.Body = {
+        condition(param(0),
+                  {assign(X, JumpHasValue ? Value : Missing, 0x1000), Jump}),
+        assign(X, JumpHasValue ? Missing : Value, 0x1010),
+        condition(HighExpr::makeBinop(NdOp::INT_LESS, param(0), param(1)),
+                  {Inner}),
+        result(X, 0x1030)};
+    const auto Source = emit(F);
+    SCOPED_TRACE(Source);
+    ASSERT_TRUE(hasGuard(Source));
+    ASSERT_NE(Source.find("_known ?"), std::string::npos);
+    const auto Harness = JumpHasValue ? trapHarness("0, 0", "1, 0")
+                                      : trapHarness("1, 0", "0, 0");
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(Source + Harness, {Level, "-Werror=uninitialized"});
+  }
+}
+
 TEST(HighCValueAvailability, PartialCopiesKeepJustTheBytesEachPathDefines) {
   HighFunc F;
   F.Name = "observed";

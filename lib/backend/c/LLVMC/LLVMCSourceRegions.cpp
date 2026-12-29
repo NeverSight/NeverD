@@ -231,13 +231,37 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   }
   // The preferred successor may already have been printed. When
   // the final choice has two exits, let its other arm fall through
-  // instead, provided no chain already leads there. Only edge copies
-  // may move under the test, on the very path that already ran them.
-  auto Alternate = [&](LabeledSection &S) {
+  // instead, provided no chain already leads there. The old continuation
+  // may include one straight-line block. Keep the whole path and its
+  // copies together under the inverted test.
+  auto Alternate = [&](LabeledSection &S, bool AllowBody) {
     auto &Code = S.Control.Code;
+    if (Code.empty() || Code.back().K != Region::Body)
+      return Count;
     auto Else = std::prev(Code.end());
-    while (Else != Code.begin() && std::prev(Else)->K == Region::Copies)
+    const bool Local = Else->Index < S.Size;
+    if (Local) {
+      if (!AllowBody)
+        return Count;
+      const auto &Last = Blocks[S.Layout[Else->Index]];
+      if (!Last.Edges.empty() || Last.MustBeLast || Last.KeepGuard)
+        return Count;
+    }
+    auto IncludeCopies = [&] {
+      while (Else != Code.begin() && std::prev(Else)->K == Region::Copies)
+        --Else;
+    };
+    IncludeCopies();
+    if (AllowBody && !Local && Else != Code.begin() &&
+        std::prev(Else)->K == Region::Body) {
       --Else;
+      if (Else->Index >= S.Size)
+        return Count;
+      const auto &Work = Blocks[S.Layout[Else->Index]];
+      if (Work.Edges.size() != 1 || Work.Switch || Work.KeepGuard)
+        return Count;
+      IncludeCopies();
+    }
     if (Else == Code.begin())
       return Count;
     auto &Choice = *std::prev(Else);
@@ -257,24 +281,42 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
     Choice.Condition = Choice.Condition.inverted();
     return To;
   };
-  std::vector<LabeledSection> Order;
-  Order.reserve(Count);
+  // Reserve the fallthroughs that need no extra nested work first.
+  // Taking another chain's head too soon can cost more jumps downstream.
+  std::vector<unsigned> Heads;
   for (bool Cycles : {false, true})
     for (unsigned I = 0; I < Count; ++I) {
       if (Follows[I] != Cycles || Placed[I])
         continue;
-      for (unsigned At = I;; At = Next[At]) {
+      Heads.push_back(I);
+      for (unsigned At = I; At != Count; At = Next[At]) {
         Placed[At] = true;
-        auto &S = Order.emplace_back(std::move(Sections[At]));
         auto &To = Next[At];
         if (To != Count && Placed[To])
-          To = Alternate(S);
-        if (To == Count)
-          break;
-        S.Control.Code.pop_back();
-        --Sections[To].Incoming;
+          To = Alternate(Sections[At], false);
       }
     }
+
+  // Only an unplaced chain head can be joined to another chain's end.
+  for (unsigned I : Heads)
+    Placed[I] = false;
+  std::vector<LabeledSection> Order;
+  Order.reserve(Count);
+  for (unsigned I : Heads) {
+    if (Placed[I])
+      continue;
+    for (unsigned At = I;; At = Next[At]) {
+      Placed[At] = true;
+      auto &S = Order.emplace_back(std::move(Sections[At]));
+      auto &To = Next[At];
+      if (To == Count)
+        To = Alternate(S, true);
+      if (To == Count)
+        break;
+      S.Control.Code.pop_back();
+      --Sections[To].Incoming;
+    }
+  }
   Sections = std::move(Order);
   return true;
 }
@@ -616,11 +658,23 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     auto *Br = llvm::cast<llvm::CondBrInst>(
         Layout[Original(T.Index)]->getTerminator());
     const auto *V = Br->getCondition();
-    if (llvm::isa<llvm::Argument>(V))
+    // A value already printed on its path is as short as an
+    // argument. Do not expand a deferred read or an inline definition.
+    auto Name = [&](const llvm::Value *X) {
+      return llvm::isa<llvm::Argument, llvm::ConstantInt>(X) ||
+             (ValNames.count(X) && !Analysis.Inlinable.count(X) &&
+              !ValueTexts.count(X) && !DeferredUnknownFlags.count(X));
+    };
+    if (Name(V))
       return true;
-    auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(V);
-    return Cmp && llvm::isa<llvm::Argument>(Cmp->getOperand(0)) &&
-           llvm::isa<llvm::ConstantInt>(Cmp->getOperand(1));
+    auto Operand = [&](const llvm::Value *X) {
+      if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(X))
+        if (Cast->isIntegerCast() && Analysis.Inlinable.count(Cast))
+          X = Cast->getOperand(0);
+      return Name(X);
+    };
+    const auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(V);
+    return Cmp && Operand(Cmp->getOperand(0)) && Operand(Cmp->getOperand(1));
   };
   auto Copies = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
                     int Level) {
