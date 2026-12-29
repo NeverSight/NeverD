@@ -5000,6 +5000,39 @@ int main(void) {
             std::string::npos);
 }
 
+TEST(HighCSourceCalls, DarwinAliasKeepsTheDirectCallsTermination) {
+  for (const char *Name : {"abort", "notify_observer"}) {
+    for (bool Proved : {false, true}) {
+      SCOPED_TRACE(Name);
+      SCOPED_TRACE(Proved);
+      // No effect annotation on the SDK prototype. The call itself may
+      // still end the path, either by contract or by an independent proof.
+      auto Hint = native(Name, NdType::makeVoid(), {});
+      Hint.CallKind = SourceCallTypeHint::Kind::DarwinRuntimeCall;
+      Hint.Signature.Origin = SourceFunctionTypeHint::OriginKind::DarwinSDK;
+      std::string Error;
+      ASSERT_TRUE(assignDarwinFixedSourceABI(Hint.Signature, Arch::X64, Error));
+      HighStmt Notify;
+      Notify.Kind = StmtKind::Call;
+      Notify.CallExpr = call(Hint, NdType::makeVoid());
+      Notify.CallExpr->DoesNotReturn = Proved;
+      auto Function = returning("notify", HighExpr::makeConst(1, 4));
+      Function.Body.insert(Function.Body.begin(), Notify);
+      const auto Source = emit({Function});
+      const auto Alias = std::string("neverd_darwin_") + Name;
+      const auto Decl = Source.find(Alias + "(void)");
+      ASSERT_NE(Decl, std::string::npos) << Source;
+      const auto Start = Source.rfind("extern ", Decl);
+      ASSERT_NE(Start, std::string::npos) << Source;
+      const auto Prototype = Source.substr(Start, Decl - Start);
+      EXPECT_EQ(Prototype.find("__attribute__((noreturn))") !=
+                    std::string::npos,
+                Proved || llvm::StringRef(Name) == "abort")
+          << Source;
+    }
+  }
+}
+
 TEST(HighCSourceCalls, DarwinWeakImportsRemainOptionalInDeclarations) {
   const auto U8 = NdType::makeInt(1, false);
   const auto U32 = NdType::makeInt(4, false);

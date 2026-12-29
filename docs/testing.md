@@ -1052,6 +1052,8 @@ on/off and independently compiled O0/O2 code under ASan/UBSan.
 
 `NeverDSourceEntryBindingTests` runs source ABI, typed call, runtime entry and
 incoming stack binding regressions without the full mobile fixture inventory.
+For a Darwin runtime alias, check the emitted prototype with a known
+termination contract, an explicit direct-call proof and neither.
 It also includes `SourceParameterPlacementTests`: AAPCS64 indirect objects use
 X8 without shifting ordinary parameters, while small HFAs and unknown record
 layouts keep their own rules. Return-field fixtures cover shared epilogues,
@@ -16496,7 +16498,14 @@ keep its own assignments; a normal case must still reach the latch.
 For two switches sharing actions, compare the first trip and retries
 under both local-scope rules. Count flag writes when most cases leave
 the loop and check that a private exit test restores the original
-branch. `LLVMCImageRegions` runs shared-PHI control traces with a name
+branch. Trace an explicit bypass and a use supplied by either of two
+guarded reads. Compare the order of the transfers as well as the chosen
+body. Count saved decisions across adjacent choices, check the depth of
+a retry after a known exit and keep a final post-test in the ladder.
+When one successor has already been printed, check both paths through
+the last choice, including each arm's PHI inputs and the fallthrough.
+
+`LLVMCImageRegions` runs shared-PHI control traces with a name
 alone and with a matching integer signature in the debug data. Check
 two distinct trapping paths without executing either one. Exceed the
 scalar scan budget with inert IR markers and check the zero-trip,

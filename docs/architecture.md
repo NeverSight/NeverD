@@ -24617,7 +24617,10 @@ section at the read. Where two sections meet, the join is a new entry.
 Branches may leave, but never enter the middle of a section. Plan each
 section with one terminal per outside target, keeping PHI transfers
 on their original edges. A final transfer can fall through into the next
-section, never back to one already printed. Use this layout only when
+section, never back to one already printed. If one arm ends at an
+earlier section, the other can still fall through to a free successor.
+Invert the test once and keep both sets of copies on their original
+paths. Use this layout only when
 it needs fewer jumps than the original number of referenced labels.
 
 Even above the scalar instruction budget, a function with no debug
@@ -24629,6 +24632,9 @@ block, depth and work limits still apply.
 HighIR counts maximal straight-line runs, not individual assignments,
 toward the planner's block limit. Joins and branch tests keep their entry
 points. A proven non-returning call cannot fall through to a shared join.
+When HighC uses a local name for a Darwin SDK import, its declaration
+keeps the direct call's termination proof. Taking a function address
+does not establish that proof.
 Falling off the function, on the other hand, is not a return instruction:
 that path must reach the end of the outermost sequence. A detached final
 return stays there with its empty source anchors. No edge can enter in
@@ -24670,6 +24676,17 @@ join or retry, or introduce an initializer that nests an `else if`.
 When that default excludes a final transfer on the bypass, the next test
 of the same saved decision can own the transfer instead. Keep it nested
 for block-local values or inputs that can stop before the transfer.
+If the bypass writes the same literal explicitly, a single choice
+can still show the two definitions on complementary paths. Neither arm
+may change the saved decision between its tests.
+
+Two reads that can each trap may also supply one use. Keep a reader
+with a single entrance under its existing guard. For shared readers,
+check that every path reaches the same value transfer before rejoining
+ordinary flow. Select the reader after the incoming copies. Either read
+can still fail. Keep any path around both readers and never insert a
+default value at the join. If both arms end by saving the same truth
+value, write it once at the join rather than once per arm.
 
 An outside switch can enter a loop at its head or directly in one of
 its cases. After simpler joins fail, allow several starts if removing
@@ -24681,6 +24698,13 @@ case's final assignment. When a private decision merely joins two
 ways to leave a loop, put the unconditional exit in its own arm and
 test the original branch once on the remaining path. Only constant
 writes to other private flags can be copied with the exit.
+If the flag has more readers, a literal that takes a following break
+or continue can expose that exit without removing the flag. Keep its
+write and retain the test on the other path. Adjacent pairs of arms
+that each choose the next pair may reuse one local after its last test.
+Each pair must write it on both paths in the same scope. A straight-line
+post-tested loop at the end of an else-if chain can stay in the final
+arm without saving another decision.
 If the head can skip an action on its way to a common latch, prefer to
 guard the action at the latch on a tie. Closing the short cycle back to
 the head first can make one loop look like two nested loops.

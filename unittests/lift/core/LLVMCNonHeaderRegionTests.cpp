@@ -1711,6 +1711,45 @@ uint32_t missing(void) { __builtin_trap(); }
   }
 }
 
+TEST(LLVMCImageRegions, APlacedJoinDoesNotForceBothArmsToJump) {
+  // The normal path already fell into join. At first, invert the
+  // decision so its other arm can fall through to second. Keep the
+  // two edge transfers and both potentially failing reads in place.
+  auto IR = guardedReadProgram("i32", "", R"(  %result = phi i32
+    [ %n, %first ], [ %seed, %second ], [ %seed, %start ], [ %v, %s0 ])");
+  replaceAll(IR, "label %join, label %start", R"(label %first, label %start
+first:
+  %one = call i32 @missing()
+  call void @observe(i32 8, i32 %one)
+  %again = icmp eq i32 %n, 1
+  br i1 %again, label %second, label %join
+second:
+  %two = call i32 @missing()
+  call void @observe(i32 9, i32 %two)
+  br label %join)");
+  replaceAll(IR, "ret i32 %seed", "ret i32 %result");
+  neverd::BinaryImage Image;
+  ExerciseSymbols Debug;
+  const auto C = emit(IR, &Image, &Debug);
+  EXPECT_LE(llvm::StringRef(C).count("goto "), 3u) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 2u) << C;
+  auto H = harness(R"(
+      if (n < 7) continue;
+      if (n > 9) {
+        if (n > 17) expect(1, n+1);
+        for (int i = 5; i >= 0; --i)
+          if (!i || n > 11 + i) expect(i+2, n);
+      }
+      expect(14,seed);
+      expected = n > 9 ? n+1 : seed;
+  )");
+  H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
+uint32_t missing(void) { __builtin_trap(); }
+)";
+  runOracle(IR, C, H);
+}
+
 TEST(LLVMCImageRegions, SimpleDebugEntriesKeepTheirSharedPhiEdges) {
   ExerciseSymbols Debug;
   const std::string IR = R"(

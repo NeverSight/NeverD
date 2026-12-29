@@ -229,6 +229,34 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
     Next[I] = To;
     Follows[To] = true;
   }
+  // The preferred successor may already have been printed. When
+  // the final choice has two exits, let its other arm fall through
+  // instead, provided no chain already leads there. Only edge copies
+  // may move under the test, on the very path that already ran them.
+  auto Alternate = [&](LabeledSection &S) {
+    auto &Code = S.Control.Code;
+    auto Else = std::prev(Code.end());
+    while (Else != Code.begin() && std::prev(Else)->K == Region::Copies)
+      --Else;
+    if (Else == Code.begin())
+      return Count;
+    auto &Choice = *std::prev(Else);
+    if (Choice.K != Region::If || !Choice.Arms.back().empty())
+      return Count;
+    auto &Arm = Choice.Arms.front();
+    if (Arm.empty() || Arm.back().K != Region::Body ||
+        Arm.back().Index < S.Size)
+      return Count;
+    const unsigned To = Which[S.Layout[Arm.back().Index]];
+    if (Placed[To] || Follows[To])
+      return Count;
+    Region::List Tail;
+    Tail.splice(Tail.end(), Code, Else, Code.end());
+    Code.splice(Code.end(), Arm);
+    Arm.swap(Tail);
+    Choice.Condition = Choice.Condition.inverted();
+    return To;
+  };
   std::vector<LabeledSection> Order;
   Order.reserve(Count);
   for (bool Cycles : {false, true})
@@ -238,8 +266,10 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
       for (unsigned At = I;; At = Next[At]) {
         Placed[At] = true;
         auto &S = Order.emplace_back(std::move(Sections[At]));
-        const unsigned To = Next[At];
-        if (To == Count || Placed[To])
+        auto &To = Next[At];
+        if (To != Count && Placed[To])
+          To = Alternate(S);
+        if (To == Count)
           break;
         S.Control.Code.pop_back();
         --Sections[To].Incoming;

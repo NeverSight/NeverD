@@ -1589,6 +1589,14 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
             Name = cNameOfSymbol(Name, Opts.Format, Opts.TheArch);
           if (!Name.empty()) {
             if (Runtime) {
+              // A Darwin SDK alias need not spell the symbol seen by
+              // the statement writer. Carry its direct-call proof just
+              // like an ordinary import, without changing the ABI hints
+              // checked here or treating an address as a call.
+              if (Hint.CallKind ==
+                      SourceCallTypeHint::Kind::DarwinRuntimeCall &&
+                  !Ex.IsIndirectCall && isNoreturnCallExpr(Ex))
+                NoReturnCallTargets.insert(Name.str());
               const auto [Effect, Fresh] =
                   SourceCallTermination.emplace(Name.str(), Hint.DoesNotReturn);
               if (!Fresh && Effect->second != Hint.DoesNotReturn)
@@ -3180,11 +3188,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       if (Declaration.WeakImport)
         OS << "__attribute__((weak_import)) ";
       OS << sourceConventionAttribute(Signature.Convention);
+      const auto Link = SourceRuntimeLinkNames.find(Name);
       if (auto Effect = SourceCallTermination.find(Name);
-          Effect != SourceCallTermination.end() && Effect->second)
+          (Effect != SourceCallTermination.end() && Effect->second) ||
+          (Link != SourceRuntimeLinkNames.end() &&
+           NoReturnCallTargets.count(Name)))
         OS << "__attribute__((noreturn)) ";
       OS << declarationToC(Signature.ReturnType, Declarator + ")");
-      const auto Link = SourceRuntimeLinkNames.find(Name);
       if (Link == SourceRuntimeLinkNames.end())
         OS << LinkLabel;
       else if (Link->second != Identifier) {
