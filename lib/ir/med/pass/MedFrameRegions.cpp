@@ -207,13 +207,13 @@ private:
   void collectUse(const MedOp &Op, unsigned Input);
   void follow(const MedVar &V, int64_t Source);
   bool addressesByNumber();
-  bool reachesPassingCall(const MedBlock &Block, size_t Index, int64_t Disp,
-                          uint64_t Bytes);
+  bool callsTell(const MedBlock &Block, size_t Index, int64_t Disp,
+                 uint64_t Bytes);
   struct ArgumentWord;
   void collectArgumentWords();
   bool findPassedValue(ArgumentWord &Load);
-  bool isCallees(const ArgumentWord &Word) const;
-  void settleArgumentWords();
+  bool calleesTake(int64_t Begin, int64_t End) const;
+  std::vector<FrameRegion> settleArgumentWords();
   bool isGuard(const MedVar &V) const;
   bool readsGuard(const MedOp &Mix, unsigned Address);
   void collectGuards();
@@ -279,6 +279,8 @@ private:
     int64_t Stack;
     int64_t Home;
     int64_t End;
+    /// Whether that is all the callee takes.
+    bool Counted = false;
   };
   std::map<const MedOp *, Outgoing> Passed;
   /// How far the bytes reach, by stack pointer, that callees are known to
@@ -651,6 +653,7 @@ bool RegionFinder::collectReserved() {
       int64_t &Taken = Counted.try_emplace(Area.Stack, Area.Home).first->second;
       if (Known)
         Taken = std::max(Taken, Area.End);
+      Area.Counted = Known;
       Passed.emplace(&Op, Area);
     }
   // Its areas are as large as the stack is aligned, and its objects start
@@ -686,9 +689,11 @@ bool RegionFinder::madeByMicrosoft() const {
          pointsFrameBelowStack(Original.front());
 }
 
-/// Whether a store at \p Disp comes before a call that passes the word there.
-bool RegionFinder::reachesPassingCall(const MedBlock &Block, size_t Index,
-                                      int64_t Disp, uint64_t Bytes) {
+/// Whether it is certain what the calls behind a store at \p Disp do with the
+/// word there: one takes it, or none does.
+bool RegionFinder::callsTell(const MedBlock &Block, size_t Index, int64_t Disp,
+                             uint64_t Bytes) {
+  bool Certain = true;
   std::set<int> Seen;
   std::vector<std::pair<const MedBlock *, size_t>> Work{{&Block, Index + 1}};
   while (!Work.empty()) {
@@ -698,17 +703,19 @@ bool RegionFinder::reachesPassingCall(const MedBlock &Block, size_t Index,
       if (!Budget)
         return false;
       --Budget;
-      if (const auto Call = Passed.find(&At->Ops[I]);
-          Call != Passed.end() && Disp >= Call->second.Home &&
-          Disp + int64_t(Bytes) <= Call->second.End)
+      const auto Call = Passed.find(&At->Ops[I]);
+      if (Call == Passed.end() || Disp < Call->second.Home)
+        continue;
+      if (Disp + int64_t(Bytes) <= Call->second.End)
         return true;
+      Certain &= Call->second.Counted;
     }
     for (const int Next : At->Succs)
       if (Seen.insert(Next).second)
         if (const auto Found = BlockIndex.find(Next); Found != BlockIndex.end())
           Work.push_back({&Func.Blocks[Found->second], 0});
   }
-  return false;
+  return Certain;
 }
 
 /// An address that two ways choose between, or a loop moves, points into the
@@ -881,7 +888,8 @@ bool RegionFinder::addressesByNumber() {
 }
 
 /// Finds the words arguments travel in: each store that a call takes for one,
-/// and each read that stands before a call for the callee's.
+/// or that no call takes where others find theirs, and each read that stands
+/// before a call for the callee's.
 void RegionFinder::collectArgumentWords() {
   std::vector<FrameRegion> Taken;
   for (const auto &[Call, Area] : Passed)
@@ -904,8 +912,9 @@ void RegionFinder::collectArgumentWords() {
           Op.Inputs[1].Size) {
         const auto Slot = at(Op.Inputs[0]);
         const int64_t Bytes = Op.Inputs[1].Size;
-        if (Slot && *Slot < 0 && MayPass(*Slot, *Slot + Bytes) &&
-            reachesPassingCall(Block, I, *Slot, Op.Inputs[1].Size))
+        if (!Slot || *Slot >= 0 || !MayPass(*Slot, *Slot + Bytes))
+          continue;
+        if (callsTell(Block, I, *Slot, Op.Inputs[1].Size))
           ArgumentWords.push_back({&Op, &Block, I, *Slot, *Slot + Bytes});
         continue;
       }
@@ -989,22 +998,22 @@ bool RegionFinder::findPassedValue(ArgumentWord &Load) {
   return Load.Value.has_value();
 }
 
-/// Whether no object of the function's lies where \p Word does: a callee is
-/// known to take those bytes, or the store itself takes them from the stack.
-bool RegionFinder::isCallees(const ArgumentWord &Word) const {
-  if (Word.Op->Opcode == NdOp::STORE && pushes(*Word.Op))
-    return true;
+/// Whether a callee is known to take the bytes from \p Begin to \p End: no
+/// object of the function's lies there.
+bool RegionFinder::calleesTake(int64_t Begin, int64_t End) const {
   return llvm::any_of(Counted, [&](const auto &Area) {
-    return Word.Begin >= Area.first + int64_t(Layout.CallStackBase) &&
-           Word.End <= Area.second;
+    return Begin >= Area.first + int64_t(Layout.CallStackBase) &&
+           End <= Area.second;
   });
 }
 
 /// An argument's word nothing else reaches belongs to the call, which names
 /// what it passes. The others are bytes of the frame like any: those of a
 /// record a call seems to pass whose address goes to it, or that an index
-/// picks one of.
-void RegionFinder::settleArgumentWords() {
+/// picks one of. Returns those among them that no object spans and no address
+/// leads to, which the function no longer touches: each is an object of its
+/// own.
+std::vector<FrameRegion> RegionFinder::settleArgumentWords() {
   const std::vector<FrameRegion> Kept = joined(Reserved);
   std::vector<int64_t> Handed;
   for (const Touch &T : Touches)
@@ -1035,8 +1044,12 @@ void RegionFinder::settleArgumentWords() {
       End = std::max(End, ArgumentWords[Last].End);
     const auto Words =
         llvm::MutableArrayRef(ArgumentWords).slice(First, Last - First);
-    const bool Callees = llvm::all_of(
-        Words, [&](const ArgumentWord &Word) { return isCallees(Word); });
+    // Whether no object lies there: a callee is known to take those bytes, or
+    // the store itself takes them from the stack.
+    const bool Callees = llvm::all_of(Words, [&](const ArgumentWord &Word) {
+      return (Word.Op->Opcode == NdOp::STORE && pushes(*Word.Op)) ||
+             calleesTake(Word.Begin, Word.End);
+    });
     if (!HandlerReads || touches(Begin, End) || (Indexed && !Callees) ||
         Leads(Begin, End, Callees) ||
         !llvm::all_of(Words, [&](ArgumentWord &Word) {
@@ -1071,6 +1084,32 @@ void RegionFinder::settleArgumentWords() {
       }
     }
   }
+  const auto IsIn = [](const Touch &T, const FrameRegion &R) {
+    return R.Begin <= T.Begin && T.End <= R.End;
+  };
+  std::vector<FrameRegion> Own;
+  for (const auto &[Stack, End] : Counted) {
+    // Above a stack pointer that moves on, a later object can lie over what a
+    // call passed before.
+    const bool Lowest = Stack == LowestStack;
+    const FrameRegion Area{Stack + (Lowest ? 0 : Layout.CallStackBase), End};
+    std::vector<FrameRegion> Words;
+    // An address at the end of a word is that of the next one.
+    for (const Touch &T : Touches)
+      if (!T.Address && IsIn(T, Area))
+        Words.push_back({T.Begin, T.End});
+    for (const FrameRegion &Run : joined(std::move(Words)))
+      if (!Leads(Run.Begin, Run.End, Lowest) &&
+          llvm::none_of(Touches, [&](const Touch &T) {
+            return T.Begin < Run.End && Run.Begin < T.End && !IsIn(T, Run);
+          }))
+        Own.push_back(Run);
+    llvm::erase_if(Touches, [&](const Touch &T) {
+      return llvm::any_of(Own,
+                          [&](const FrameRegion &R) { return IsIn(T, R); });
+    });
+  }
+  return Own;
 }
 
 /// Whether \p V is the image's security cookie mixed with a frame address,
@@ -1488,9 +1527,9 @@ bool RegionFinder::pointsOutside() const {
 
 /// Divides the frame where reserved bytes lie between its objects.
 std::vector<FrameRegion> RegionFinder::partition() {
-  settleArgumentWords();
-  const std::vector<FrameRegion> Guarding = takeGuardWords();
-  llvm::append_range(Reserved, Guarding);
+  std::vector<FrameRegion> Own = settleArgumentWords();
+  llvm::append_range(Own, takeGuardWords());
+  llvm::append_range(Reserved, Own);
   std::vector<FrameRegion> Regions;
   if (!Touches.empty()) {
     llvm::sort(Touches);
@@ -1514,7 +1553,7 @@ std::vector<FrameRegion> RegionFinder::partition() {
     if (Indexed && Regions.size() > 1)
       Regions = {{Regions.front().Begin, Regions.back().End}};
   }
-  for (const FrameRegion &Word : Guarding)
+  for (const FrameRegion &Word : Own)
     if (llvm::none_of(Regions, [&](const FrameRegion &R) {
           return R.Begin < Word.End && Word.Begin < R.End;
         }))

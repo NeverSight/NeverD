@@ -686,6 +686,9 @@ TEST(MedFrameRegions, AWordACallPassesIsNoObject) {
     ByPosition,
     Overwritten,
     Reused,
+    ReusedByGuess,
+    ReusedLater,
+    ReusedAsHome,
     Reads,
     Returns,
     ReturnsEither,
@@ -720,9 +723,17 @@ TEST(MedFrameRegions, AWordACallPassesIsNoObject) {
     F.Func.ReturnsNoValue = K != Returns && K != ReturnsEither;
     if (K == Returns)
       F.add(NdOp::LOAD, Result, {Word});
-    if (K == Reused)
+    if (K >= Reused && K <= ReusedAsHome)
       F.store(Word, number(6));
-    F.pass({F.place(-0x10)});
+    if (K == ReusedLater)
+      F.block({0});
+    if (K == ReusedAsHome) {
+      F.moveStack(-0x40);
+      F.pass({First});
+      F.moveStack(-0x48);
+    }
+    F.pass({F.place(-0x10)}, 0, "sub_140009000",
+           K < ReusedByGuess || K > ReusedAsHome);
     if (K == ReturnsEither) {
       const MedVar Read = F.load(Word);
       const int Then = F.block({0});
@@ -741,18 +752,93 @@ TEST(MedFrameRegions, AWordACallPassesIsNoObject) {
   EXPECT_EQ(Built(Passes), "[-32,0) hidden");
   EXPECT_EQ(Built(ByPosition), "[-32,0) hidden");
   EXPECT_EQ(Built(Overwritten), "[-32,0) hidden hidden");
-  // Not where the function goes on to use the word.
-  EXPECT_EQ(Built(Reads), "[-40,0) kept");
-  EXPECT_EQ(Built(Returns), "[-40,0) kept");
-  EXPECT_EQ(Built(ReturnsEither), "[-40,0) kept");
-  // Nor once the call is over, where a store reaches no other that passes it.
-  EXPECT_EQ(Built(Reused), "[-40,0) kept kept");
+  // Nor does a store matter there that reaches no call which takes the word,
+  // as far as the calls say what they take.
+  EXPECT_EQ(Built(Reused), "[-32,0) hidden hidden");
+  // Where the function goes on to use the word, it is an object of its own.
+  EXPECT_EQ(Built(ReusedByGuess), "[-40,-32)[-32,0) kept kept");
+  EXPECT_EQ(Built(ReusedLater), "[-40,-32)[-32,0) kept kept");
+  // The home slots of a callee are no words it takes.
+  EXPECT_EQ(Built(ReusedAsHome), "[-40,-32)[-32,0) kept kept");
+  EXPECT_EQ(Built(Reads), "[-40,-32)[-32,0) kept");
+  EXPECT_EQ(Built(Returns), "[-40,-32)[-32,0) kept");
+  EXPECT_EQ(Built(ReturnsEither), "[-40,-32)[-32,0) kept");
   // A handler no one knows may read the frame, one that only tests the stack
   // guard does not, and of a filter it is known.
   EXPECT_EQ(Built(CookieHandler), "[-32,0) hidden");
-  EXPECT_EQ(Built(UnknownHandler), "[-40,0) kept");
+  EXPECT_EQ(Built(UnknownHandler), "[-40,-32)[-32,0) kept");
   EXPECT_EQ(Built(Filter), "[-32,0) hidden");
-  EXPECT_EQ(Built(ReadingFilter), "[-40,0) kept");
+  EXPECT_EQ(Built(ReadingFilter), "[-40,-32)[-32,0) kept");
+}
+
+TEST(MedFrameRegions, WhatStaysWhereACalleeTakesWordsStandsAlone) {
+  // The function reads the fifth argument back, or part of it: a word that
+  // stays in memory, and that nothing else is part of.
+  enum Kind {
+    Alone,
+    Indexes,
+    Part,
+    Pair,
+    Across,
+    HandsIt,
+    HandsBelow,
+    HandsNext,
+    Later,
+    LaterHome,
+    LaterHands,
+    Guessed
+  };
+  const auto Regions = [](Kind K) {
+    Frame F;
+    F.moveStack(-0x48);
+    const MedVar Word = F.place(-0x28);
+    if (K == Part)
+      F.store(Word, MedVar::makeConst(5, 1));
+    else
+      F.store(Word, number(5));
+    if (K == Pair)
+      F.store(F.place(-0x20), number(6));
+    if (K == Across)
+      F.store(F.place(-0x24), number(6));
+    F.pass({First, Second, number(3), number(4), number(5)},
+           K == Pair || K == HandsNext ? 2 : 1, "sub_140009000", K != Guessed);
+    F.store(number(Variables), F.load(Word));
+    if (K == Pair)
+      F.store(number(Variables), F.load(F.place(-0x20)));
+    if (K == HandsIt || K == HandsBelow)
+      F.pass({F.place(K == HandsIt ? -0x28 : -0x48)});
+    if (K == HandsNext)
+      F.pass({F.place(-0x20)});
+    // More room may be an object's that reaches over the words of before.
+    if (K == Later || K == LaterHome || K == LaterHands)
+      F.moveStack(-0x68);
+    if (K == LaterHome)
+      F.store(number(Variables), F.load(F.place(-0x40)));
+    if (K == Later || K == LaterHome)
+      F.pass({First});
+    else
+      F.pass({F.place(-0x10)});
+    if (K == Indexes)
+      F.store(F.plus(F.place(-0x10), Second), number(1));
+    return regions(F);
+  };
+  EXPECT_EQ(Regions(Alone), "[-40,-32)[-32,0)");
+  EXPECT_EQ(Regions(Part), "[-40,-32)[-32,0)");
+  EXPECT_EQ(Regions(Pair), "[-40,-24)[-24,0)");
+  // No index leads there either.
+  EXPECT_EQ(Regions(Indexes), "[-40,-32)[-32,0)");
+  // Not a word that reaches past what the callee takes, or that an address
+  // may lead to.
+  EXPECT_EQ(Regions(Across), "[-40,0)");
+  EXPECT_EQ(Regions(HandsIt), "[-40,0)");
+  EXPECT_EQ(Regions(HandsBelow), "[-72,0)");
+  // The address of the next word is no address of this one.
+  EXPECT_EQ(Regions(HandsNext), "[-40,-32)[-32,0)");
+  EXPECT_EQ(Regions(Later), "[-40,-32)");
+  // Nor what the callee may have left below it.
+  EXPECT_EQ(Regions(LaterHome), "[-64,-40)[-40,-32)");
+  EXPECT_EQ(Regions(LaterHands), "[-40,0)");
+  EXPECT_EQ(Regions(Guessed), "[-40,0)");
 }
 
 TEST(MedFrameRegions, WhatAHandlerReadsIsAnObject) {
@@ -904,12 +990,13 @@ TEST(MedFrameRegions, ACallsReadOfAWordFindsWhatEveryWayStoredThere) {
   EXPECT_EQ(Built(Once), "[-32,0) copies the first");
   EXPECT_EQ(Built(Narrow), "[-32,0) cuts the first");
   EXPECT_EQ(Built(SameEachWay), "[-32,0) copies the first");
-  EXPECT_EQ(Built(OtherEachWay), "[-40,0) loads");
-  EXPECT_EQ(Built(Part), "[-40,0) loads");
+  // A word that stays in memory is an object of its own.
+  EXPECT_EQ(Built(OtherEachWay), "[-40,-32)[-32,0) loads");
+  EXPECT_EQ(Built(Part), "[-40,-32)[-32,0) loads");
   // The callee owns the word it was passed.
-  EXPECT_EQ(Built(Called), "[-40,0) loads");
+  EXPECT_EQ(Built(Called), "[-40,-32)[-32,0) loads");
   // Which stores a throwing call left behind no one says.
-  EXPECT_EQ(Built(Pad), "[-40,0) loads");
+  EXPECT_EQ(Built(Pad), "[-40,-32)[-32,0) loads");
 }
 
 TEST(MedFrameRegions, TheStackGuardIsNoNeighbourOfTheBufferItGuards) {
@@ -1177,12 +1264,13 @@ TEST(MedFrameRegions, APredicatedEpilogueLeavesTheFrameItsPlaces) {
 }
 
 TEST(MedFrameRegions, AFenceLocksAWordOfItsOwn) {
-  // `lock or dword ptr [rsp], 0` changes nothing there. One whose flags are
-  // read is an intrinsic, any other an atomic addition.
+  // `lock or dword ptr [rsp + 20h], 0` changes nothing there. One whose flags
+  // are read is an intrinsic, any other an atomic addition.
   const auto Regions = [](std::optional<Intrinsic> Logic, uint64_t Value,
-                          int64_t Disp = -0x48, bool Returning = false) {
+                          int64_t Disp = -0x28, bool Returning = false) {
     Frame F;
     F.moveStack(-0x48);
+    F.save(x86reg::RBX, -0x20);
     F.pass({F.place(-0x10)});
     const MedVar Address = F.place(Disp), By = MedVar::makeConst(Value, 4);
     if (Logic)
@@ -1194,17 +1282,21 @@ TEST(MedFrameRegions, AFenceLocksAWordOfItsOwn) {
       F.Func.Blocks[0].Ops.back().SourceReturnSlotOffset = 0;
     return regions(F);
   };
-  const std::string Own = "[-72,-68)[-40,0)", Object = "[-72,0)";
+  const std::string Own = "[-40,-36)[-24,0)", Object = "[-40,-32)[-24,0)";
   EXPECT_EQ(Regions(std::nullopt, 0), Own);
   EXPECT_EQ(Regions(std::nullopt, 1), Object);
   EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 0), Own);
   EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 1), Object);
   EXPECT_EQ(Regions(Intrinsic::X86LockedAnd, 0xFFFFFFFF), Own);
   EXPECT_EQ(Regions(Intrinsic::X86LockedAnd, 0), Object);
+  // Where the stack pointer is, a callee keeps what it wants, and no object
+  // lies: Microsoft's compiler takes any register that holds zero.
+  EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 0, -0x48), "[-72,-68)[-24,0)");
+  EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 1, -0x48), "[-72,-68)[-24,0)");
   // An object's bytes serve, and those of the return address are the compiled
   // function's.
-  EXPECT_EQ(Regions(std::nullopt, 0, -0x10), "[-40,0)");
-  EXPECT_EQ(Regions(std::nullopt, 0, 0, true), "[-40,0)");
+  EXPECT_EQ(Regions(std::nullopt, 0, -0x10), "[-24,0)");
+  EXPECT_EQ(Regions(std::nullopt, 0, 0, true), "[-24,0)");
 }
 
 TEST(MedFrameRegions, OnlyAReadCountsAsOne) {

@@ -16356,7 +16356,10 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   a format. Behind that, and for a pointer that may lead anywhere, they are the
   words the caller stored where a callee would look, and one may be a local's.
   It stays an object where an address the function hands on leads to it with no
-  reserved byte between, or an index may pick it.
+  reserved byte between, or an index may pick it. A word of the known ones that
+  has to stay in memory, because the function reads it too, stores only a part
+  of it, or brings the call another value on each way, is a region of its own:
+  what lies beside it still separates the objects above from it.
 - What counts is what something reads: a call, the caller, or an operation with
   an effect. A computation that ends nowhere hands no address on, whatever it is
   made of. ARM's predicated epilogues leave such computations: `cmp; addeq sp;
@@ -16398,13 +16401,13 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   one argument partly in registers and gives those no words of their own (ARM32,
   RISC-V, MIPS n64): the callee stores that part right below the rest.
 - A run-time index can reach every object, so an indexed frame keeps one region
-  for all but the stack guard's and a fence's word. The whole frame stays where
-  its layout is not fixed or something else describes it: a stack pointer that
-  moves by an unknown amount, an address outside the frame, from which a
-  compiler's index leads back to some object in it, the register save area of a
-  System V or Darwin variadic function, an interrupt or trap entry, a function
-  whose Microsoft C++ handlers run in it, and an analysis that runs past its
-  budget (`kFrameRegionWork`).
+  for all but the stack guard's word, a fence's and those of a call's arguments.
+  The whole frame stays where its layout is not fixed or something else
+  describes it: a stack pointer that moves by an unknown amount, an address
+  outside the frame, from which a compiler's index leads back to some object in
+  it, the register save area of a System V or Darwin variadic function, an
+  interrupt or trap entry, a function whose Microsoft C++ handlers run in it,
+  and an analysis that runs past its budget (`kFrameRegionWork`).
 
 `layOutFrameStorage` puts the regions behind each other. Each keeps the distance
 the original had from a multiple of its alignment, which is no more than an
