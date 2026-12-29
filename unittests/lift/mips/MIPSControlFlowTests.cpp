@@ -59,8 +59,9 @@ BinaryImage image(llvm::ArrayRef<uint32_t> Words, Arch Target) {
   return Image;
 }
 
-LowFunc build(const BinaryImage &Image) {
+LowFunc build(const BinaryImage &Image, bool TimingMarks = false) {
   Decoder Decode;
+  Decode.setMIPSTimingMarks(TimingMarks);
   EXPECT_TRUE(Decode.init(Image));
   CFGBuilder Builder;
   auto Func = Builder.build(Image, Decode, Image.Entry, "delayed");
@@ -2468,7 +2469,7 @@ TEST_P(MIPSControl, HistoricalRetirementKeepsPhysicalAndGuardedBoundaries) {
   Image.MIPS->ISARevision = 0;
   Image.MIPS->HistoricalISA = isMIPS64(GetParam()) ? 3 : 2;
   Image.MIPS->ABI = isMIPS64(GetParam()) ? MIPSABI::N64 : MIPSABI::O32;
-  const auto Func = build(Image);
+  const auto Func = build(Image, /*TimingMarks=*/true);
   ASSERT_FALSE(Func.Blocks.empty());
   unsigned Begins = 0, Retires = 0;
   for (const auto &Block : Func.Blocks)

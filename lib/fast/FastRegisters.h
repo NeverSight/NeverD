@@ -583,13 +583,14 @@ struct RegisterModel {
   bool (*KeepsConvention)(const ExploredFunction &Function,
                           llvm::StringRef Name, const BinaryImage &Image,
                           std::string &Why) = nullptr;
-  /// Lifts again as one operation the instructions of a block of \p Graph
-  /// that are one operation on the machine's register pairs, as the AVR's
-  /// byte instructions are: called with each round's graph before the
-  /// function is evaluated. False, with \p Why, where a jump a later round
-  /// found enters a run fused before.
-  bool (*FuseRuns)(ExploredFunction &Function, const FunctionGraph &Graph,
-                   const BinaryImage &Image, std::string &Why) = nullptr;
+  /// Settles what only the graph shows of a function's instructions, called
+  /// with each round's graph before the function is evaluated: lifts again
+  /// as one operation the instructions of a block that are one operation on
+  /// the machine's register pairs, as the AVR's byte instructions are, or
+  /// checks that code for an early MIPS processor keeps to its pipeline.
+  /// False, with \p Why, for a function that cannot be read so.
+  bool (*SettleGraph)(ExploredFunction &Function, const FunctionGraph &Graph,
+                      const BinaryImage &Image, std::string &Why) = nullptr;
   /// Where 32-bit SEH's runtime puts the frame pointer it enters an
   /// __except body with: these bytes above the registration record the
   /// function put in fs:[0]. Zero where the platform has no such runtime.

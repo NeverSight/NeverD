@@ -38,6 +38,7 @@
 #include "neverd/ir/low/ImportedMemoryCopy.h"
 #include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -1061,11 +1062,22 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
     std::shared_ptr<detail::ResolverPrefixCache> &Prefix;
     ~PrefixRelease() { Prefix.reset(); }
   } ReleasePrefix{TwoTablePrefix};
-  // A `bsr` the code reaches only with a nonzero source writes its result:
-  // the kept destination is no read of it.  Every body a build gives is
-  // folded so (foldGuardedZeroSelects), the published functions' and those
-  // of the callees whose summaries and signatures a run reads alike: an
-  // unfolded callee would read a register its callers never pass.
+  // The code of an early MIPS processor is lifted without the marks of its
+  // timing: a function that depends on it is not read (Settle).
+  Dec.readsWholeFunctions();
+  const auto Settle = [&](LowFunc &Func) {
+    // A `bsr` the code reaches only with a nonzero source writes its result:
+    // the kept destination is no read of it.  Every body a build gives is
+    // folded so, the published functions' and those of the callees whose
+    // summaries and signatures a run reads alike: an unfolded callee would
+    // read a register its callers never pass.
+    foldGuardedZeroSelects(Func);
+    fuseAVRPairs(Img, Dec, Func);
+    if (const auto Hazard = mips::findTimingHazard(Img, Func);
+        Hazard &&
+        !llvm::is_contained(Func.UnsupportedInstructionAddresses, *Hazard))
+      Func.UnsupportedInstructionAddresses.push_back(*Hazard);
+  };
   for (;;) {
     LowFunc Func = buildOnce(Img, Dec, EntryAddr, FuncName);
     // Standalone builders have no pipeline callee index. A kernel call
@@ -1114,8 +1126,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
         continue;
     }
     if (OwnInteriorCallSites.empty()) {
-      foldGuardedZeroSelects(Func);
-      fuseAVRPairs(Img, Dec, Func);
+      Settle(Func);
       return Func;
     }
     OwnInteriorCallVerdict Verdict = classifyOwnInteriorCalls(Img, Func);
@@ -1147,8 +1158,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
                               *Verdict.Unproven))
         Func.UnsupportedInstructionAddresses.push_back(*Verdict.Unproven);
     }
-    foldGuardedZeroSelects(Func);
-    fuseAVRPairs(Img, Dec, Func);
+    Settle(Func);
     return Func;
   }
 }

@@ -157,23 +157,46 @@ TEST(PSXLoader, MapsTheProgramAndTheZeroFill) {
   EXPECT_EQ(Start->Name, "start");
 }
 
-TEST(PSXLoader, TheFastRouteReadsTheProgram) {
-  llvm::Expected<BinaryImage> Img = load(executable());
-  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+/// The fast text of the two functions of the program in \p File.
+std::string fastText(const Bytes &File) {
+  llvm::Expected<BinaryImage> Img = load(File);
+  if (!Img) {
+    ADD_FAILURE() << llvm::toString(Img.takeError());
+    return {};
+  }
   std::string Text;
   llvm::raw_string_ostream OS(Text);
   llvm::Error Failure =
       fast::fastDecompile(*Img, {{kProgram, "start"}, {kHelper, "helper"}}, OS);
-  ASSERT_FALSE(static_cast<bool>(Failure))
-      << llvm::toString(std::move(Failure));
-  // The call made in the delay slot's wake passes the argument the slot
-  // set, and its result is returned. Each instruction of a MIPS I program
-  // keeps the marks of its place in the processor's timing.
-  EXPECT_NE(Text.find(" = helper(0x2a);"), std::string::npos) << Text;
-  EXPECT_NE(Text.find("__neverd_mips_historical_begin(0x2404002a, 0, 1);"),
+  if (Failure)
+    ADD_FAILURE() << llvm::toString(std::move(Failure));
+  return Text;
+}
+
+// The call made in the delay slot's wake passes the argument the slot set,
+// and its result is returned. The code waits for its loads, so its text says
+// nothing of the processor's timing.
+TEST(PSXLoader, TheFastRouteReadsTheProgram) {
+  const std::string Text = fastText(executable());
+  EXPECT_NE(Text.find("    return helper(0x2a);\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("    return a0 + 1;\n"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__neverd"), std::string::npos) << Text;
+}
+
+// The processor has no value for the instruction right behind a load. A
+// function that uses it there is left out alone.
+TEST(PSXLoader, AFunctionThatIsAheadOfItsLoadIsLeftOut) {
+  Bytes File = executable();
+  // start: ...; lw ra, 20(sp); jr ra
+  put32(File, kProgramOffset + 0x14, 0x03E00008);
+  put32(File, kProgramOffset + 0x18, 0x27BD0018);
+  const std::string Text = fastText(File);
+  EXPECT_NE(Text.find("start at 0x80010000 is left out: the instruction at "
+                      "0x80010014 uses a register before the processor has "
+                      "delivered it"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Text.find("    return u2;\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("    return a0 + 1;\n"), std::string::npos) << Text;
 }
 
 TEST(PSXLoader, IdentifyNamesTheRegionAndALoadPicksTheLoader) {

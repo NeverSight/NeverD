@@ -1405,8 +1405,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
                                      Function.Refusal))
         break;
     }
-    if (Registers.FuseRuns &&
-        !Registers.FuseRuns(Function, Graph, Image, Function.Refusal))
+    if (Registers.SettleGraph &&
+        !Registers.SettleGraph(Function, Graph, Image, Function.Refusal))
       break;
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
                             Use == Purpose::Listing)) {

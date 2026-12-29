@@ -408,6 +408,17 @@ bool Decoder::initAVR() {
   return true;
 }
 
+void Decoder::setMIPSTimingMarks(bool On) {
+  MIPSTimingMarks = KeepMIPSTimingMarks = On;
+  if (MIPS)
+    MIPS->setTimingMarks(On);
+}
+
+void Decoder::readsWholeFunctions() {
+  if (!KeepMIPSTimingMarks && MIPSTimingMarks)
+    setMIPSTimingMarks(false);
+}
+
 void Decoder::configureFor(const BinaryImage &Img) {
   RISCV = Img.RISCV;
   if (isAVR(TargetArch) && Img.AVR)
@@ -428,6 +439,7 @@ void Decoder::configureFor(const BinaryImage &Img) {
       MIPSR5900 = R5900;
     }
     MIPS->setR5900Enabled(R5900);
+    MIPS->setTimingMarks(MIPSTimingMarks);
     MIPS->setMIPS16Enabled(Img.MIPS && Img.MIPS->HasMIPS16);
     MIPS->setMTEnabled(Img.MIPS && Img.MIPS->HasMT);
     MIPS->setMIPS16E2Enabled(Img.MIPS && Img.MIPS->HasMIPS16 &&

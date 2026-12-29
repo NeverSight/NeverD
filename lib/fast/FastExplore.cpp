@@ -236,6 +236,9 @@ bool FunctionExplorer::initDecoder() {
   // The route keeps a floating register in one cell of eight bytes, as FR=1
   // has it, and reads FPXX code so, which means the same under either mode.
   Dec.setMIPSFPXXAsFR1(true);
+  // The register model of an early MIPS processor checks what depends on its
+  // timing (RegisterModel::SettleGraph).
+  Dec.readsWholeFunctions();
   return Dec.init(Image);
 }
 

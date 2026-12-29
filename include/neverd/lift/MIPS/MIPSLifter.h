@@ -83,6 +83,12 @@ public:
     if (Enabled)
       TimedInstructions = false;
   }
+  /// Mark where each instruction of a MIPS I to III processor starts and
+  /// retires (Decoder::setMIPSTimingMarks).
+  void setTimingMarks(bool Enabled) {
+    TimedInstructions =
+        Enabled && !R5900 && HistoricalISA >= 1 && HistoricalISA <= 3;
+  }
 
 private:
   struct State : LiftStateBase {

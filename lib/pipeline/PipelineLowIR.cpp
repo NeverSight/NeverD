@@ -33,6 +33,7 @@
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
 #include "neverd/ir/low/SEHFrameProof.h"
@@ -7774,6 +7775,9 @@ void Pipeline::buildLowIR(
       AuditIt->LiftedInstructions = Low.LiftedInstructionCount;
       AuditIt->DecodeFailures = Low.DecodeFailureAddresses;
       AuditIt->UnsupportedInstructions = Low.UnsupportedInstructionAddresses;
+      if (!Low.UnsupportedInstructionAddresses.empty())
+        if (const auto Hazard = mips::findTimingHazard(Img, Low))
+          AuditIt->Diagnostic = mips::timingHazardText(*Hazard);
       AuditIt->UnprovenReturns = Low.UnprovenReturnAddresses;
       AuditIt->TruncatedPaths = Low.TruncatedPathAddresses;
       // A failed path need not be the last one in address order. Keep

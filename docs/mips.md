@@ -2992,11 +2992,26 @@ instruction takes the reserved-instruction exception before writing its GPR.
 Without CP0, an o32 caller can bind `HistoricalO32DoublewordEnabled` for an
 independently observed execution mode.
 
-Each admitted I–III instruction carries ordered begin/retire operations in
-LowIR and MedIR. A branch and its executed delay slot retire separately; a
-branch-likely annulled slot does not age the schedule. Physical register reads
-survive lowering even when their computed result is discarded. Call-site
-argument inference does not introduce physical dependencies.
+On these processors some results are there late: a MIPS I load's register one
+instruction after the load. A compiler fills the gap, and then the code means
+what it means on a later processor, which waits. Whoever reads a whole
+function, the CFG builder and the fast route, takes it that way and checks its
+graph for the rest (`mips::findTimingHazard`): on no way through the function
+may an instruction use a result that is not there yet, by the schedule below.
+A delay slot counts for the ways that run it, and what a call's slot loads
+counts for the first instructions of a callee at a known address. Results are
+taken as delivered where a function starts and where a call comes back, since
+functions hand values over so by convention. C, LLVM IR and the fast text of a
+function that passes say nothing of the timing. A function that fails is left
+out, with the address of the instruction that comes too early.
+
+For an evaluator that follows the processor, a decoder gives each admitted
+I–III instruction ordered begin/retire operations, which stay in LowIR and
+MedIR (`Decoder::setMIPSTimingMarks`). A branch and its executed delay slot
+retire separately; a branch-likely annulled slot does not age the schedule.
+Physical register reads survive lowering even when their computed result is
+discarded. Call-site argument inference does not introduce physical
+dependencies.
 
 Execution requires a caller-bound `MIPSSystemContext::Historical` snapshot.
 The same state can continue across basic blocks, calls and distinct emulator
@@ -3009,10 +3024,10 @@ MTLO after an unread product makes the companion accumulator unavailable.
 Failed attempts do not retire or consume a delay period.
 
 Unbound execution, including lenient constant recovery, refuses these ordered
-operations. HighC and LLVM source reconstruction also refuse to erase the
-scheduling contract. Floating arithmetic additionally requires an executor
-that explicitly declares the historical ISA; the modern pre-R6 FPU does not
-claim R3000/R4000 floating-point exception, NaN or subnormal behavior.
+operations, and HighC and LLVM source refuse to leave them out. Floating
+arithmetic additionally requires an executor that explicitly declares the
+historical ISA; the modern pre-R6 FPU does not claim R3000/R4000
+floating-point exception, NaN or subnormal behavior.
 
 For a raw historical code span, `neverd-mips-bench` accepts `mips1`, `mips2`
 and `mips3`. Append `el` for little-endian bytes. The `capstone` and `decode`

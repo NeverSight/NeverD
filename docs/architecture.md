@@ -28750,8 +28750,8 @@ at the address the header names, in memory the code may write, the region the
 system fills with zeros, and the entry and starting global pointer the header
 gives (`MIPSImageMetadata::EntryGP`). The processor is the R3000A, so the
 image is little-endian MIPS I under the o32 conventions (`HistoricalISA` 1),
-and its instructions are lifted with the marks of their place in the
-processor's timing. `psx::readPSX` refuses an executable whose program the
+whose loads deliver a register one instruction late: functions that use one
+too early are left out (`mips::findTimingHazard`). `psx::readPSX` refuses an executable whose program the
 file does not hold, whose entry is no instruction of the program, or whose
 zero-filled region lies over the program; `identify` names the region text
 the header carries.
@@ -29075,7 +29075,7 @@ moved by a constant into the stack pointer moved alike
 stack analysis, and folds a chain of narrow additions, subtractions,
 comparisons or shifts over the halves of wide values into the wide
 operation (`MedCarryChains.cpp`). The fast route fuses the same runs with
-each round's graph (`RegisterModel::FuseRuns`), in place where the run's
+each round's graph (`RegisterModel::SettleGraph`), in place where the run's
 operations lie side by side, and leaves out a function a later round finds
 a jump into a fused run in. Both run before ABI recovery reads the
 frame. Stack arguments start past the return address, two bytes on most
@@ -29128,9 +29128,13 @@ entry/call without its separate carrier and defined-value proofs.
 
 `MIPSImageMetadata::HistoricalISA` separates MIPS I–V architecture levels
 from modern releases. `MIPSHistoricalISA.def` owns physical instruction
-availability; decoding and direct lifting use the same catalog. Only classic
-IV/V n32/n64 profiles are admitted until earlier scheduling semantics are
-qualified. The scalar computational owner is shared with pre-R6; IV reads
+availability; decoding and direct lifting use the same catalog. The levels up
+to III deliver some results late, and `HistoricalSchedule` owns when each is
+there. An evaluator follows it through the operations a decoder marks each
+instruction with; the CFG builder and the fast route read whole functions
+without those marks (`Decoder::readsWholeFunctions`) and run the schedule over
+the finished graph (`mips::findTimingHazard`), which refuses a function that
+uses a result too early on some way. The scalar computational owner is shared with pre-R6; IV reads
 conditions through FCSR rather than the later FCCR alias. Native FP helpers
 and bound scalar evaluation also check historical operation/control availability.
 `MIPSPairedSingleDecode.def` supplies scalar operand templates for PS forms

@@ -465,7 +465,7 @@ struct ExploredFunction : WalkMarks, WalkPlaces {
   /// before the text is written.
   WalkOperations Ops;
   /// The runs of instructions a model fused into their first one
-  /// (RegisterModel::FuseRuns): its address and how many instructions.
+  /// (RegisterModel::SettleGraph): its address and how many instructions.
   struct FusedRun {
     va_t Head;
     uint8_t Taken;

@@ -114,28 +114,19 @@ leaf:
     run([*assembler, "leaf.s", "-o", "original.o"])
     run([*linker, "-e", "leaf", "original.o", "-o", "input.elf"])
     entry, digest, diagnostic = lift_object(api, work)
-    variants = [("original", "leaf")]
-    if mode in ("mips1", "mips2", "mips3"):
-        # Function entry cannot establish the incoming I–III pipeline state.
-        context_error = "requires an authenticated execution context"
-        if entry or context_error not in (diagnostic or ""):
-            raise RuntimeError(
-                f"{abi}/{mode}: expected historical execution context diagnostic, got {diagnostic!r}"
-            )
-    elif not entry:
+    if not entry:
         raise RuntimeError(f"{abi}/{mode}: {diagnostic}")
-    else:
-        variants.append(("rebuilt", entry))
-        if mode in ("r1", "r3", "r5"):
-            # e_flags alone cannot distinguish R3 and R5 from R2.
-            expected_isa = ("MIPS64" if wide else "MIPS32") + ("" if mode == "r1" else mode)
-            for filename in ("input.elf", "rebuilt.o"):
-                attrs = subprocess.check_output(
-                    [prefix + "readelf", "-A", filename], cwd=work,
-                    env={**os.environ, "LC_ALL": "C"}, text=True, timeout=30,
-                )
-                if f"ISA: {expected_isa}" not in attrs.splitlines():
-                    raise ValueError(f"{abi}/{mode}: wrong ISA in {filename}\n{attrs}")
+    variants = [("original", "leaf"), ("rebuilt", entry)]
+    if mode in ("r1", "r3", "r5"):
+        # e_flags alone cannot distinguish R3 and R5 from R2.
+        expected_isa = ("MIPS64" if wide else "MIPS32") + ("" if mode == "r1" else mode)
+        for filename in ("input.elf", "rebuilt.o"):
+            attrs = subprocess.check_output(
+                [prefix + "readelf", "-A", filename], cwd=work,
+                env={**os.environ, "LC_ALL": "C"}, text=True, timeout=30,
+            )
+            if f"ISA: {expected_isa}" not in attrs.splitlines():
+                raise ValueError(f"{abi}/{mode}: wrong ISA in {filename}\n{attrs}")
     if clang and mode in ("classic", "r1", "r3", "r5"):
         clang_abi = {"o32": "32", "n32": "n32", "n64": "64"}[abi]
         for name, source in decompile_entry(api, work).items():
@@ -174,12 +165,8 @@ failed:
         if result.returncode != 37:
             raise RuntimeError(f"{abi} {suffix or 'be'} {mode} {variant}: exit {result.returncode}")
         outcomes[variant] = result.returncode
-    row = dict(abi=abi, endian="little" if little else "big", mode=mode, cpu=cpu, **outcomes)
-    if entry:
-        row.update(entry=entry, object_sha256=digest)
-    else:
-        row["diagnostic"] = diagnostic
-    return row
+    return dict(abi=abi, endian="little" if little else "big", mode=mode, cpu=cpu,
+                entry=entry, object_sha256=digest, **outcomes)
 
 
 def main():
@@ -200,9 +187,7 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="neverd-mips-native-") as directory:
                     rows.append(execute_profile(api, Path(directory), abi, little, mode, args.clang))
     args.output.write_text(json.dumps(rows, indent=2) + "\n")
-    rebuilt = sum("rebuilt" in row for row in rows)
-    print(f"{len(rows)} GNU originals, {rebuilt} SDK objects and "
-          f"{len(rows) - rebuilt} historical context diagnostics passed")
+    print(f"{len(rows)} GNU originals and their SDK objects passed")
 
 
 if __name__ == "__main__":

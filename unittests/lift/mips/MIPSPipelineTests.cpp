@@ -40,7 +40,9 @@
 #include "llvm/Transforms/InstCombine/InstCombine.h"
 #include "llvm/Transforms/Utils/Mem2Reg.h"
 
+#include <array>
 #include <stdexcept>
+#include <vector>
 
 using namespace neverd;
 
@@ -48,62 +50,62 @@ namespace {
 
 class MIPSPipeline : public ::testing::TestWithParam<Arch> {};
 
-TEST_P(MIPSPipeline, HistoricalTimingCannotDisappearIntoUnboundSource) {
+// A MIPS I to III processor delivers some results late. Code that waits for
+// them is source like any other. A function that uses one too early is none:
+// it is left out with the instruction that comes too soon.
+TEST_P(MIPSPipeline, HistoricalTimingIsCheckedBeforeSourceLeavesItOut) {
   const unsigned Level = isMIPS64(GetParam()) ? 3 : 1;
-  mips_test::ELFBytes File(GetParam());
-  File.put(File.Is64 ? 48 : 36,
-           ((Level - 1) << 28) | (File.Is64 ? 0u : 0x1000u), 4);
-  // Even a dead load result retains its physical instruction period. The
-  // lifted trace needs caller-bound incoming state; C cannot assume it empty.
-  const uint32_t Words[] = {0x8c820000, 0x24020007, 0x03e00008, 0};
-  for (unsigned I = 0; I != 4; ++I)
-    File.put(0x100 + 4 * I, Words[I], 4);
-  ELFLoader Loader;
-  auto Image = Loader.loadBuffer(File.buffer());
-  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-  for (bool LLVM : {false, true}) {
-    llvm::LLVMContext Context;
-    PipelineOptions Options;
-    Options.OnlyFunctionEntries = {Image->Entry};
-    Options.LiftMode = LLVM;
-    Options.EmitDumpOutput = false;
-    auto Result = Pipeline().run(*Image, Context, Options);
-    if (LLVM) {
-      EXPECT_FALSE(Result.Success);
-      EXPECT_NE(Result.Error.find(mips::kStatefulSourceUnsupported),
-                std::string::npos)
-          << Result.Error;
-      continue;
+  using Words = std::array<uint32_t, 4>;
+  // lw v0,0(a0); addiu v0,zero,7; jr ra; nop: nothing reads the load.
+  constexpr Words Waits = {0x8c820000, 0x24020007, 0x03e00008, 0};
+  // MIPS I: lw v0,0(a0); addiu v0,v0,7. MIPS III: mflo v0; mult a0,a1.
+  const Words TooEarly = Level == 1
+                             ? Words{0x8c820000, 0x24420007, 0x03e00008, 0}
+                             : Words{0x00001012, 0x00850018, 0x03e00008, 0};
+  for (const Words &Code : {Waits, TooEarly})
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(testing::Message() << (Code == Waits ? "waits" : "too early")
+                                      << (LLVM ? ", LLVM" : ", HighC"));
+      mips_test::ELFBytes File(GetParam());
+      File.put(File.Is64 ? 48 : 36,
+               ((Level - 1) << 28) | (File.Is64 ? 0u : 0x1000u), 4);
+      for (unsigned I = 0; I != Code.size(); ++I)
+        File.put(0x100 + 4 * I, Code[I], 4);
+      ELFLoader Loader;
+      auto Image = Loader.loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Image->Entry};
+      Options.LiftMode = LLVM;
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_EQ(Result.FunctionAudits.size(), 1u) << Result.Error;
+      const PipelineFunctionAudit &Audit = Result.FunctionAudits.front();
+      if (Code == TooEarly) {
+        EXPECT_TRUE(Result.MedFuncs.empty());
+        EXPECT_EQ(Audit.UnsupportedInstructions,
+                  std::vector<va_t>{Image->Entry + 4});
+        EXPECT_NE(Audit.Diagnostic.find("before the processor has delivered"),
+                  std::string::npos)
+            << Audit.Diagnostic;
+        continue;
+      }
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      EXPECT_TRUE(Audit.UnsupportedInstructions.empty());
+      if (LLVM)
+        continue;
+      EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+      CEmitterOptions Emit;
+      Emit.TheArch = GetParam();
+      Emit.Format = BinaryFormat::ELF;
+      Emit.Image = &*Image;
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+      EXPECT_NE(Text.find("return 7;"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("historical"), std::string::npos) << Text;
     }
-    ASSERT_TRUE(Result.Success) << Result.Error;
-    EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
-    unsigned Begins = 0, Retires = 0;
-    for (const auto &Function : Result.MedFuncs)
-      for (const auto &Block : Function.Blocks)
-        for (const auto &Op : Block.Ops)
-          if (Op.Opcode == NdOp::INTRINSIC) {
-            Begins += Op.Inputs[0].ConstVal ==
-                      unsigned(Intrinsic::MIPSHistoricalBegin);
-            Retires += Op.Inputs[0].ConstVal ==
-                       unsigned(Intrinsic::MIPSHistoricalRetire);
-          }
-    EXPECT_EQ(Begins, 4u);
-    EXPECT_EQ(Retires, 4u);
-    CEmitterOptions Emit;
-    Emit.TheArch = GetParam();
-    Emit.Format = BinaryFormat::ELF;
-    Emit.Image = &*Image;
-    std::string Text;
-    llvm::raw_string_ostream Out(Text);
-    try {
-      (void)HighCEmitter().emit(Result.HighFuncs, Out, Emit);
-      FAIL() << "historical scheduling emitted without a bound processor";
-    } catch (const std::runtime_error &Error) {
-      EXPECT_NE(
-          std::string(Error.what()).find(mips::kStatefulSourceUnsupported),
-          std::string::npos);
-    }
-  }
 }
 
 TEST(MIPSEntryGP, AnExplicitWriteReachesLaterReadsAtRegisterWidth) {

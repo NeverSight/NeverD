@@ -15979,7 +15979,7 @@
         "docs/architecture.md"
       ],
       "limitations": [
-        "MIPS I code is lifted with the marks of its place in the processor's timing, which model its hazards: the fast route writes them, and the default route refuses such code rather than lower them.",
+        "A MIPS I load delivers its register one instruction late: a function that uses one sooner on some way through it is left out, with the address of the instruction.",
         "The BIOS routines a program reaches through the dispatchers at 0xA0, 0xB0 and 0xC0 are not named, and the GTE's coprocessor-2 instructions are not lifted.",
         "An executable whose program the file does not hold, whose entry lies outside the program or whose zero-filled region lies over it does not load and says why."
       ],

@@ -41,6 +41,7 @@ add_neverd_unittest(NeverDMIPSFlowTests
   mips/MIPS16FlowTests.cpp
   mips/MicroMIPSFlowTests.cpp
   mips/MIPSControlFlowTests.cpp
+  mips/MIPSTimingCheckTests.cpp
   LINK_COMPONENTS IRMed IRLow Lift Decode)
 
 add_neverd_unittest(NeverDMIPSTests

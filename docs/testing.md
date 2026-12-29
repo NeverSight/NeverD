@@ -30950,12 +30950,10 @@ The native object roundtrip runs a GNU-assembled function and the object from
 `neverd_lift_to_obj` with the same caller under QEMU. Its 50 profiles cover
 classic Releases 1, 2, 3, 5 and 6 o32/n32/n64, MIPS16 and microMIPS o32,
 historical MIPS I/II o32, and historical MIPS III/IV/V n32/n64, each in both
-byte orders. All 50 GNU originals run on compatible QEMU CPUs. The SDK objects
-run for 42 profiles. GNU readelf verifies the precise Release 1, 3 and 5
-revision in the original and rebuilt ELF ABI records. The other eight verify
-the missing historical execution context diagnostic and an empty object for
-I–III inputs. On Linux it uses `qemu-user` and GNU binutils for
-`mips-linux-gnu`, `mipsel-linux-gnu`, `mips64-linux-gnuabi64` and
+byte orders. The GNU originals and the SDK objects run on compatible QEMU
+CPUs. GNU readelf verifies the precise Release 1, 3 and 5 revision in the
+original and rebuilt ELF ABI records. On Linux it uses `qemu-user` and GNU
+binutils for `mips-linux-gnu`, `mipsel-linux-gnu`, `mips64-linux-gnuabi64` and
 `mips64el-linux-gnuabi64`. Each case removes its temporary ELF files after
 execution.
 
@@ -31991,7 +31989,10 @@ decoder/architecture reuse and all eight FCSR condition bits.
 `MIPSHistoricalFP.*` executes 84 IV and 109 V scalar/paired arithmetic forms
 against compatible original machine instructions, including rounding, FCSR and
 faulting write suppression.
-The I–III profiles use the separate bound scheduling contract above.
+An evaluation of I–III code uses the separate bound scheduling contract above.
+`MIPSTimingCheck.*` checks what is read of such code without it: loads, HI/LO
+reads, joins, loops, likely branches and calls, each where the late result is
+waited for and where it is used too early.
 
 Run `unittests/lift/mips/profile-roundtrip.py` with `--historical-isa 4` or `5`
 and `--historical-abi n32` or `n64`, plus the ordinary assembler, linker,
