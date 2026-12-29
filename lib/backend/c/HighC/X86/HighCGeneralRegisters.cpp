@@ -29,7 +29,8 @@ llvm::StringSet<> HighCWriter::calledRoutines(const HighFunc &Func) const {
       Routines.insert(callIdentifier(*E));
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Func.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+  walkStmts(Func.Body,
+            [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   return Routines;
 }
 
@@ -67,7 +68,8 @@ bool HighCWriter::fitsGeneralRegisters(
     }
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Func.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+  walkStmts(Func.Body,
+            [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   return Fits &&
          c_stub::fitsGeneralRegisters(Tokens, [&](llvm::StringRef Name) {
            return Routines.contains(Name);

@@ -469,7 +469,7 @@ void HighCWriter::prepareFunctionIdentifiers(
   };
   for (const auto &Func : Funcs)
     walkStmts(Func.Body,
-              [&](const HighStmt &Stmt) { forEachExpr(Stmt, Visit); });
+              [&](const HighStmt &Stmt) { forEachExprAndFilter(Stmt, Visit); });
   for (const auto &Name : LinkedRuntimeNames) {
     llvm::StringRef RenderedName(Name);
     // Darwin's underscored C runtime APIs already carry their source-level
@@ -612,8 +612,9 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     SourcesBySymbol[Symbol].insert(SourceName);
   };
   for (const auto &Func : Funcs)
-    walkStmts(Func.Body,
-              [&](const HighStmt &Stmt) { forEachExpr(Stmt, VisitCall); });
+    walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+      forEachExprAndFilter(Stmt, VisitCall);
+    });
   // A vtable may take the address of other instances of the function a
   // direct call reaches. Include those symbols when assigning the called
   // stem, so neither their slots nor the call bind to a different instance.
@@ -1046,7 +1047,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
           AtomicStoreTypes.insert(
               {Type, Stmt.Dst->MemoryOrdering, Stmt.Dst->MemoryAddressSpace});
       }
-      forEachExpr(Stmt, [&](const ExprPtr &E) {
+      forEachExprAndFilter(Stmt, [&](const ExprPtr &E) {
         if (E)
           Visit(*E);
       });
@@ -1953,14 +1954,11 @@ void HighCWriter::collectCallTargets(const std::vector<HighStmt> &Stmts,
         collectCallTargets(ClauseBody, Targets);
       continue;
     }
-    forEachExpr(S, [&](const ExprPtr &Ex) {
+    // A filter folded into its `__except` expression calls what it called.
+    forEachExprAndFilter(S, [&](const ExprPtr &Ex) {
       if (Ex)
         collectCallTargetsExpr(*Ex, Targets);
     });
-    // A filter folded into its `__except` expression calls what it called.
-    for (const HighEHClause &Clause : S.EHClauses)
-      if (Clause.FilterValue)
-        collectCallTargetsExpr(*Clause.FilterValue, Targets);
     if (S.Kind == StmtKind::SEHTry && S.EHIsReducible &&
         S.EHClauses.size() == 1 && S.EHClauseBodies.size() == 1)
       if (const std::string Filter = sehFilterName(S.EHClauses.front());
@@ -2119,7 +2117,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     if (Function.AArch64SVEContextRestore)
       continue;
     walkStmts(Function.Body, [&](const HighStmt &Statement) {
-      forEachExpr(Statement, CheckExpr);
+      forEachExprAndFilter(Statement, CheckExpr);
     });
   }
   // Compiler helpers belong to the emitted unit even when its caller
@@ -2621,7 +2619,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         }
         E.forEachChildExpr([&](const ExprPtr &Child) { Visit(*Child); });
       };
-      forEachExpr(S, [&](const ExprPtr &E) { Visit(*E); });
+      forEachExprAndFilter(S, [&](const ExprPtr &E) { Visit(*E); });
     });
   }
   if (!Disagreeing.empty())
@@ -3660,7 +3658,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
               else
                 SingleDefinitions.erase(Key);
             }
-            forEachExpr(S, [&](const ExprPtr &E) {
+            forEachExprAndFilter(S, [&](const ExprPtr &E) {
               if (E)
                 NoteAddresses(*E);
             });
@@ -4033,7 +4031,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (S.Kind == StmtKind::Store && S.StoreAddr &&
           S.MemoryAddressSpace == NdMemoryAddressSpace::Default)
         Pending.push_back({S.StoreAddr.get(), false, true});
-      forEachExpr(S, [&](const ExprPtr &E) {
+      forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (E)
           Expressions.push_back(E.get());
       });
@@ -4084,7 +4082,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     if (!Comparisons.empty()) {
       llvm::SmallVector<const HighExpr *, 16> Taken;
       walkStmts(Func.Body, [&](const HighStmt &S) {
-        forEachExpr(S, [&](const ExprPtr &E) {
+        forEachExprAndFilter(S, [&](const ExprPtr &E) {
           if (E)
             Taken.push_back(E.get());
         });
@@ -4455,7 +4453,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           };
       walkStmts(Func.Body, [&](const HighStmt &Statement) {
         Seen.clear();
-        forEachRhsExpr(Statement, [&](const ExprPtr &Expression) {
+        forEachRhsExprAndFilter(Statement, [&](const ExprPtr &Expression) {
           NoteUses(*Expression);
         });
       });
@@ -4576,7 +4574,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           });
         };
     walkStmts(Func.Body, [&](const HighStmt &S) {
-      forEachExpr(S, [&](const ExprPtr &Expression) {
+      forEachExprAndFilter(S, [&](const ExprPtr &Expression) {
         if (Expression)
           NoteAddedBack(*Expression);
       });
@@ -5040,7 +5038,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           NoteWhole(Base->ConstVal, S.StoreVal ? S.StoreVal->Type : nullptr,
                     true, S.StoreAddr.get());
       }
-      forEachExpr(S, [&](const ExprPtr &E) {
+      forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (E)
           Visit(*E);
       });
@@ -5232,7 +5230,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (BareReturns && S.Kind == StmtKind::Return && S.RetVal &&
           !highCExpressionHasEffect(*S.RetVal))
         return;
-      forEachExpr(S, [&](const ExprPtr &E) {
+      forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (E)
           NoteValues(*E, AccessOperands.count(&E));
       });
@@ -6732,7 +6730,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     for (const auto &P : Func.Params)
       RecordType(P.Type);
     walkStmts(Func.Body,
-              [&](const HighStmt &Stmt) { forEachExpr(Stmt, Visit); });
+              [&](const HighStmt &Stmt) { forEachExprAndFilter(Stmt, Visit); });
   }
   writeX87CHelpers(OS, UsesX87Extended, X87Helpers);
   if (!NeedsWin64CallStackInput)
@@ -7223,9 +7221,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       walkStmts(Func.Body, [&](const HighStmt &Stmt) {
         RequirementStatement = &Stmt;
         Seen.clear();
-        forEachExpr(Stmt, CheckRequirement);
-        for (const auto &Clause : Stmt.EHClauses)
-          CheckRequirement(Clause.FilterValue);
+        forEachExprAndFilter(Stmt, CheckRequirement);
       });
     });
   }

@@ -82,7 +82,7 @@ bool hasImmutableReachingStores(const HighCAnalysisState &State,
     } else if (Stmt.Kind == StmtKind::Return ||
                Stmt.Kind == StmtKind::ExprStmt) {
       bool Valid = true;
-      forEachRhsExpr(Stmt, [&](const ExprPtr &Expr) {
+      forEachRhsExprAndFilter(Stmt, [&](const ExprPtr &Expr) {
         if (Expr)
           Valid &= CheckValue(*Expr, 0);
       });
@@ -111,7 +111,7 @@ void analyzeStoreForwarding(HighCAnalysisState &State, const HighFunc &Func,
     if (S.MemoryOrdering != NdMemoryOrdering::None ||
         S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
       HasOrderedMemory = true;
-    forEachExpr(S, [&](const ExprPtr &E) {
+    forEachExprAndFilter(S, [&](const ExprPtr &E) {
       if (!E)
         return;
       std::set<const HighExpr *> Seen;
@@ -176,7 +176,7 @@ void analyzeStoreForwarding(HighCAnalysisState &State, const HighFunc &Func,
       for (const ExprPtr &AddressOperand : S.Dst->Operands)
         if (AddressOperand)
           ScanValueLoads(*AddressOperand);
-    forEachRhsExpr(S, [&](const ExprPtr &E) {
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
       if (E)
         ScanValueLoads(*E);
     });
@@ -514,7 +514,7 @@ void analyzeStoreForwarding(HighCAnalysisState &State, const HighFunc &Func,
         for (const ExprPtr &AddressOperand : S.Dst->Operands)
           if (AddressOperand)
             CollectAliveSkipFwd(*AddressOperand, Alive);
-      forEachRhsExpr(S, [&](const ExprPtr &E) {
+      forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
         if (E)
           CollectAliveSkipFwd(*E, Alive);
       });

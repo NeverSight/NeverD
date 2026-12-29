@@ -52,6 +52,7 @@ add_neverd_component_library(NeverDIRHigh
   structure/CxxObjectActions.cpp
   structure/SEHFilterValues.cpp
   structure/SEHFinallyBodies.cpp
+  structure/SEHFrameTouches.cpp
   structure/ARM/ARMSEHFinallyBodies.cpp
   structure/X86/X64SEHFinallyBodies.cpp
   structure/HighEHStructurer.cpp

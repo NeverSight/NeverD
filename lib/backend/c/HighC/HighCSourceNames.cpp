@@ -187,7 +187,7 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
     for (const HighLocal &Local : Function.Locals)
       Visit(Local.Type);
     walkStmts(Function.Body, [&](const HighStmt &Statement) {
-      forEachExpr(Statement, [&](const ExprPtr &E) { VisitExpr(*E); });
+      forEachExprAndFilter(Statement, [&](const ExprPtr &E) { VisitExpr(*E); });
     });
     if (Dbg)
       if (auto Found = debugFunction(Function)) {
@@ -361,7 +361,7 @@ void HighCWriter::writeSourceRecordDeclarations(
     for (const HighParam &Param : Function.Params)
       Visit(Param.Type);
     walkStmts(Function.Body, [&](const HighStmt &Statement) {
-      forEachExpr(Statement, VisitCalls);
+      forEachExprAndFilter(Statement, VisitCalls);
     });
     if (Dbg)
       if (auto Found = debugFunction(Function))

@@ -373,7 +373,9 @@ static bool actsItself(const HighExpr &E) {
     return isSideeffectIntrinsic(E.IntrinsicId) ||
            !intrinsicCName(E.IntrinsicId);
   return E.CallTarget != "__builtin_return_address" &&
-         E.CallTarget != "AbnormalTermination";
+         E.CallTarget != "AbnormalTermination" &&
+         E.CallTarget != "GetExceptionCode" &&
+         E.CallTarget != "GetExceptionInformation";
 }
 
 bool highEvaluationActs(const HighExpr &E) {

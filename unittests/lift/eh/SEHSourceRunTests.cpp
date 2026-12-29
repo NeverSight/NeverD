@@ -284,6 +284,15 @@ TEST(SEHSourceRuns, FiltersReadTheFrameOfTheirFunction) {
   }
 }
 
+/// A filter can change a parameter that only another filter or a clean-up
+/// reads. A clean-up may in turn share a local with a filter of its own.
+TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"seh_shared_values.c"}, "unwind 3 12", Level});
+  }
+}
+
 /// Arguments on the stack of functions whose handlers go on in a loop: there
 /// the frame's address joins the one the handler starts with. Unoptimized code
 /// reaches the frame through its frame register.

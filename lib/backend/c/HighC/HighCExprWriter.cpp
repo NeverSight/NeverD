@@ -3929,7 +3929,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     bool Reads = false;
     HighExprSet Seen;
     walkStmts(Callee.Body, [&](const HighStmt &Stmt) {
-      forEachExpr(Stmt, [&](const ExprPtr &Root) {
+      forEachExprAndFilter(Stmt, [&](const ExprPtr &Root) {
         std::vector<const HighExpr *> Pending{Root.get()};
         while (!Reads && !Pending.empty()) {
           const HighExpr *Value = Pending.back();
@@ -5250,7 +5250,8 @@ HighPointerTypeFacts HighCWriter::pointerTypeFacts(
     }
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Function.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+  walkStmts(Function.Body,
+            [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   auto Found = inferHighPointerLocations(Function, Opts.TheArch, Parameters,
                                          Origins, Uses);
   HighPointerTypeFacts Types;
@@ -9089,7 +9090,7 @@ void HighCWriter::collectEntryVectorSpills(const HighFunc &Func) {
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Store)
       Mark(S.StoreVal.get());
-    forEachExpr(S, [&](const ExprPtr &E) { Walk(Walk, E.get()); });
+    forEachExprAndFilter(S, [&](const ExprPtr &E) { Walk(Walk, E.get()); });
   });
 }
 
@@ -10494,7 +10495,7 @@ bool HighCWriter::vaStartJunkPassed(const HighFunc &Func) const {
     });
   };
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExpr(S, [&](const ExprPtr &E) {
+    forEachExprAndFilter(S, [&](const ExprPtr &E) {
       if (E)
         Visit(*E);
     });
@@ -12792,6 +12793,13 @@ bool HighCWriter::isAddressTakenSlot(llvm::StringRef Name) const {
     if (Slot.AddressTaken && Slot.Name == Name)
       return true;
   return false;
+}
+
+bool HighCWriter::slotChangesUnseen(llvm::StringRef Name) const {
+  return !Name.empty() && llvm::any_of(FrameSlots, [&](const auto &Entry) {
+    const NamedFrameSlot &Slot = Entry.second;
+    return (Slot.AddressTaken || Slot.FilterWrites) && Slot.Name == Name;
+  });
 }
 
 bool HighCWriter::hidesAddressTakenParamHome(llvm::StringRef Slot,

@@ -17,6 +17,7 @@
 #include "HighCFSimplifyDetail.h"
 #include "SEHFilterValues.h"
 #include "SEHFinallyBodiesDetail.h"
+#include "SEHFrameTouches.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -95,9 +96,7 @@ void mapExprs(std::vector<HighStmt> &Stmts,
     return Fn(std::move(E));
   };
   walkStmts(Stmts, [&](HighStmt &S) {
-    forEachExpr(S, [&](ExprPtr &E) { E = Visit(E); });
-    for (HighEHClause &Clause : S.EHClauses)
-      Clause.FilterValue = Visit(Clause.FilterValue);
+    forEachExprAndFilter(S, [&](ExprPtr &E) { E = Visit(E); });
   });
 }
 
@@ -180,7 +179,7 @@ countDefinitions(const std::vector<HighStmt> &Stmts) {
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (S.Dst && S.Dst->Kind == ExprKind::Var)
       ++Defs[keyOf(S.Dst->Var)];
-    forEachExpr(S, [&](const ExprPtr &Root) {
+    forEachExprAndFilter(S, [&](const ExprPtr &Root) {
       std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
         if (!E)
           return;
@@ -290,15 +289,12 @@ private:
         return foldExpr(std::move(E));
       });
     };
-    forEachExpr(S, [&](ExprPtr &Root) {
+    forEachExprAndFilter(S, [&](ExprPtr &Root) {
       // The variable an assignment defines is not a use.
       if (&Root == &S.Dst && Root && Root->Kind == ExprKind::Var)
         return;
       Rewrite(Root);
     });
-    for (HighEHClause &Clause : S.EHClauses)
-      if (Clause.FilterValue)
-        Rewrite(Clause.FilterValue);
   }
 };
 
@@ -482,7 +478,7 @@ bool funcletVariablesMovable(
     if (S.Dst && S.Dst->Kind == ExprKind::Var &&
         S.Dst->Var.Kind == MedVar::Param)
       OK = false;
-    forEachExpr(S, [&](const ExprPtr &Root) {
+    forEachExprAndFilter(S, [&](const ExprPtr &Root) {
       std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
         if (!E || !OK)
           return;
@@ -515,11 +511,7 @@ std::set<int> usedIds(const std::vector<HighStmt> &Stmts) {
         Used.insert(Out.Id);
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    forEachExpr(S, Visit);
-    for (const HighEHClause &Clause : S.EHClauses)
-      Visit(Clause.FilterValue);
-  });
+  walkStmts(Stmts, [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   return Used;
 }
 
@@ -567,7 +559,7 @@ bool renameFuncletLocals(std::vector<HighStmt> &Body, FuncletNames &Names) {
   auto ForEachVar = [&](std::vector<HighStmt> &Stmts, auto &&Fn) {
     std::set<const HighExpr *> Seen;
     walkStmts(Stmts, [&](HighStmt &S) {
-      forEachExpr(S, [&](ExprPtr &Root) {
+      forEachExprAndFilter(S, [&](ExprPtr &Root) {
         std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
           if (!E || !Seen.insert(E.get()).second)
             return;
@@ -692,7 +684,8 @@ MedVar entryStackPointer(const HighFunc &Parent, Arch TargetArch,
     }
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Parent.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+  walkStmts(Parent.Body,
+            [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   if (Found)
     return *Found;
   const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
@@ -720,7 +713,7 @@ FuncletNames firstFreeNames(const std::vector<HighStmt> &Stmts) {
           std::max(Names.ExceptionCodeVersion, E->Var.SSAVer);
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Stmts, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+  walkStmts(Stmts, [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   return Names;
 }
 
@@ -742,11 +735,7 @@ int maxRenameTag(const std::vector<HighStmt> &Stmts) {
       Max = std::max<int>(Max, Out.RenameTag);
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    forEachExpr(S, Visit);
-    for (const HighEHClause &Clause : S.EHClauses)
-      Visit(Clause.FilterValue);
-  });
+  walkStmts(Stmts, [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   return Max;
 }
 
@@ -1620,13 +1609,11 @@ void dropUnreadValues(std::vector<HighStmt> &Body) {
       E->forEachChildExpr(Visit);
     };
     walkStmts(Body, [&](const HighStmt &S) {
-      forEachExpr(S, [&](const ExprPtr &Root) {
+      forEachExprAndFilter(S, [&](const ExprPtr &Root) {
         if (&Root == &S.Dst && Root->Kind == ExprKind::Var)
           return;
         Visit(Root);
       });
-      for (const HighEHClause &Clause : S.EHClauses)
-        Visit(Clause.FilterValue);
     });
     Changed = dropUnreadIn(Body, Reads, Labels);
   }
@@ -1683,6 +1670,10 @@ bool localizeHandlerFrame(std::vector<HighStmt> &Body, Arch TargetArch) {
         Note(*Offset, E->Type->Size, E->Type, /*Read=*/true);
         return;
       }
+    // A filter value's write, which only memory takes.
+    if (E->Kind == ExprKind::Store && !E->Operands.empty() &&
+        SlotOffset(E->Operands[0].get()))
+      Consistent = false;
     E->forEachChildExpr(NoteReads);
   };
   walkStmts(Body, [&](const HighStmt &S) {
@@ -1702,7 +1693,7 @@ bool localizeHandlerFrame(std::vector<HighStmt> &Body, Arch TargetArch) {
         return;
       }
     }
-    forEachExpr(S, NoteReads);
+    forEachExprAndFilter(S, NoteReads);
   });
   if (!Consistent)
     return false;
@@ -1759,7 +1750,7 @@ bool localizeHandlerFrame(std::vector<HighStmt> &Body, Arch TargetArch) {
             ++I;
             continue;
           }
-          forEachExpr(S, [&](ExprPtr &Root) { Root = Rewrite(Root); });
+          forEachExprAndFilter(S, [&](ExprPtr &Root) { Root = Rewrite(Root); });
           Walk(S.Body);
           Walk(S.ElseBody);
           for (SwitchCase &Case : S.Cases)
@@ -2450,235 +2441,6 @@ private:
   const MedVar &Flag;
 };
 
-/// What statements touch of their function's frame: the bytes they read or
-/// write directly, by entry-SP displacement and width, and whether the frame's
-/// address goes anywhere a load or a store does not take it straight to, such
-/// as a variable, a call or memory, where any of it may be read or written.
-struct FrameTouches {
-  /// A frame address a store keeps in a word of the frame, which leaves for
-  /// anywhere else only where something reads that word (foldFilterLists).
-  struct Kept {
-    int64_t Address;
-    int64_t Word;
-    uint64_t Size;
-  };
-  std::vector<std::pair<int64_t, uint64_t>> Bytes;
-  /// Those of \ref Bytes that are read.
-  std::vector<std::pair<int64_t, uint64_t>> Reads;
-  /// The displacements of the frame addresses that go anywhere else.
-  std::vector<int64_t> Addresses;
-  std::vector<Kept> KeptAddresses;
-  /// The frame is reached where this cannot follow.
-  bool Lost = false;
-
-  bool escapes() const { return Lost || !Addresses.empty(); }
-
-  bool reads(int64_t At, uint64_t Size) const {
-    return llvm::any_of(Reads, [&](const auto &Read) {
-      return Read.first < At + static_cast<int64_t>(Size) &&
-             At < Read.first + static_cast<int64_t>(Read.second);
-    });
-  }
-
-  /// Whether this takes the frame address at \p At, kept in a word or not.
-  bool takes(int64_t At) const {
-    return llvm::is_contained(Addresses, At) ||
-           llvm::any_of(KeptAddresses,
-                        [&](const Kept &K) { return K.Address == At; });
-  }
-
-  bool overlaps(int64_t At, uint64_t Size) const {
-    return escapes() || llvm::any_of(Bytes, [&](const auto &Touched) {
-             return Touched.first < At + static_cast<int64_t>(Size) &&
-                    At < Touched.first + static_cast<int64_t>(Touched.second);
-           });
-  }
-};
-
-/// The variable a HighIR name prints as (HighCWriter::rawVarName): a renamed
-/// name is its number's, whichever register or temporary it came from, kept
-/// apart from every identity varKey gives.
-VarKey printedVar(const MedVar &V) {
-  return V.RenameTag >= 0 ? VarKey{std::numeric_limits<int>::min(), V.RenameTag}
-                          : varKey(V);
-}
-
-/// The distance of \p E from the entry stack pointer, the stack pointer's
-/// name the projections spell the parent's frame from (entryStackPointer), or
-/// from a variable \p Aliases gives a fixed distance (by printedVar): past
-/// views, by constants added or taken away.
-std::optional<int64_t> entryDistance(const HighExpr *E, uint64_t StackPointer,
-                                     const std::map<VarKey, int64_t> &Aliases) {
-  E = seh_filter::peelViews(E);
-  if (!E)
-    return std::nullopt;
-  if (E->Kind == ExprKind::Var) {
-    if (E->Var.Kind == MedVar::Reg && E->Var.RegOff == StackPointer &&
-        E->Var.SSAVer == 0 && E->Var.RenameTag < 0)
-      return 0;
-    const auto It = Aliases.find(printedVar(E->Var));
-    return It == Aliases.end() ? std::nullopt
-                               : std::optional<int64_t>(It->second);
-  }
-  if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2 ||
-      (E->Op != NdOp::INT_ADD && E->Op != NdOp::INT_SUB))
-    return std::nullopt;
-  const HighExpr *Step = seh_filter::peelViews(E->Operands[1].get());
-  const HighExpr *From = E->Operands[0].get();
-  if (E->Op == NdOp::INT_ADD && (!Step || Step->Kind != ExprKind::Const)) {
-    From = E->Operands[1].get();
-    Step = seh_filter::peelViews(E->Operands[0].get());
-  }
-  if (!Step || Step->Kind != ExprKind::Const)
-    return std::nullopt;
-  const auto Base = entryDistance(From, StackPointer, Aliases);
-  if (!Base)
-    return std::nullopt;
-  const int64_t Delta = llvm::SignExtend64<32>(Step->ConstVal);
-  return E->Op == NdOp::INT_ADD ? *Base + Delta : *Base - Delta;
-}
-
-/// The variables a function gives frame addresses (`v0 = RSP - 0x38`), as the
-/// writer's frame aliases: pointer-width variables, as they print, whose every
-/// assignment is the same address of the frame, perhaps through another such
-/// variable.  The stack pointer the prologue leaves is one, whichever of its
-/// names a use reads, also where a copied tail assigns it again.  A variable
-/// assigned anything else is none, and each value it is assigned counts where
-/// it is assigned.  \p Definitions receives the aliases' assignments.
-std::map<VarKey, int64_t>
-frameAliases(const std::vector<HighStmt> &Body, Arch TargetArch,
-             std::set<const HighStmt *> &Definitions) {
-  const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
-  std::map<VarKey, std::vector<const HighStmt *>> Assignments;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
-      Assignments[printedVar(S.Dst->Var)].push_back(&S);
-  });
-  std::map<VarKey, int64_t> Aliases;
-  // A variable defined from another resolves once that one has.
-  for (bool Grew = true; Grew;) {
-    Grew = false;
-    for (const auto &[Key, Stmts] : Assignments) {
-      if (Aliases.count(Key))
-        continue;
-      std::optional<int64_t> Same;
-      for (const HighStmt *S : Stmts) {
-        const auto At =
-            S->Val && S->Dst->Var.Size == TRI.PointerSize
-                ? entryDistance(S->Val.get(), TRI.StackPointer, Aliases)
-                : std::nullopt;
-        if (!At || (Same && *Same != *At)) {
-          Same.reset();
-          break;
-        }
-        Same = At;
-      }
-      if (!Same)
-        continue;
-      Aliases.emplace(Key, *Same);
-      Definitions.insert(Stmts.begin(), Stmts.end());
-      Grew = true;
-    }
-  }
-  return Aliases;
-}
-
-/// What \p Stmts, their clauses' filter values included, touch of their
-/// function's frame, in the coordinates the filter folder reads it in, reading
-/// \p Aliases' names as the addresses they hold and leaving out their
-/// \p Definitions.  Any other name of the stack pointer, such as one a move
-/// renamed, reaches the frame where this cannot follow, as does running out of
-/// \p Budget, one expression node each.
-FrameTouches frameTouches(const std::vector<HighStmt> &Stmts, Arch TargetArch,
-                          const std::map<VarKey, int64_t> &Aliases,
-                          const std::set<const HighStmt *> &Definitions,
-                          size_t &Budget) {
-  FrameTouches Touches;
-  const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
-  auto Width = [&](const TypeRef &Type) -> uint64_t {
-    return Type && Type->Size ? Type->Size : TRI.PointerSize;
-  };
-  auto Offset = [&](const ExprPtr &Address) {
-    return entryDistance(Address.get(), TRI.StackPointer, Aliases);
-  };
-  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E)
-      return;
-    if (!Budget) {
-      Touches.Lost = true;
-      return;
-    }
-    --Budget;
-    if (E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Reg &&
-        E->Var.RegOff == TRI.StackPointer && !Offset(E)) {
-      Touches.Lost = true;
-      return;
-    }
-    if (E->Kind == ExprKind::Load && !E->Operands.empty()) {
-      if (const auto At = Offset(E->Operands[0])) {
-        Touches.Bytes.emplace_back(*At, Width(E->Type));
-        Touches.Reads.emplace_back(*At, Width(E->Type));
-        return;
-      }
-    } else if (E->Kind == ExprKind::Store && E->Operands.size() == 2) {
-      // A filter value's write (seh_filter::foldFilterBody).
-      if (const auto At = Offset(E->Operands[0])) {
-        Touches.Bytes.emplace_back(*At, Width(E->Type));
-        if (const auto Kept = Offset(E->Operands[1]))
-          Touches.KeptAddresses.push_back({*Kept, *At, Width(E->Type)});
-        else
-          Visit(E->Operands[1]);
-        return;
-      }
-    } else if (const auto At = Offset(E)) {
-      Touches.Addresses.push_back(*At);
-      return;
-    }
-    E->forEachChildExpr(Visit);
-  };
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    if (Definitions.count(&S))
-      return;
-    bool KeptValue = false;
-    if (S.Kind == StmtKind::Store && S.StoreAddr) {
-      if (const auto At = Offset(S.StoreAddr)) {
-        const uint64_t Size =
-            Width(S.StoreVal ? S.StoreVal->Type : S.StoreAddr->Type);
-        Touches.Bytes.emplace_back(*At, Size);
-        if (const auto Kept = Offset(S.StoreVal)) {
-          Touches.KeptAddresses.push_back({*Kept, *At, Size});
-          KeptValue = true;
-        }
-      } else
-        Visit(S.StoreAddr);
-    }
-    forEachExpr(S, [&](const ExprPtr &E) {
-      if (&E != &S.StoreAddr && !(KeptValue && &E == &S.StoreVal))
-        Visit(E);
-    });
-    for (const HighEHClause &Clause : S.EHClauses)
-      Visit(Clause.FilterValue);
-  });
-  return Touches;
-}
-
-/// Whether a termination handler of \p Stmts still runs out of line, as a call
-/// or from the runtime alone, where what it reads of the frame is not in them.
-bool runsHandlerOutOfLine(const std::vector<HighStmt> &Stmts) {
-  bool Found = false;
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    if (S.Kind != StmtKind::SEHTry)
-      return;
-    if (!S.EHIsReducible)
-      Found = true;
-    for (const HighEHClause &Clause : S.EHClauses)
-      if (Clause.Kind == HighEHClauseKind::SEHFinally &&
-          Clause.FinallyKind == HighEHClause::FinallyBody::OutOfLine)
-        Found = true;
-  });
-  return Found;
-}
-
 /// Fills the `__finally` clauses of one function, outermost first: a local
 /// unwind's handler calls leave the exit in the order of the clauses that take
 /// them.
@@ -2711,8 +2473,6 @@ public:
       shortenExitTests(Parent.Body, *ExitFlag, false);
       AbandonedExits(*ExitFlag).run(Parent.Body, false);
     }
-    // Once every `__finally` holds its handler, what the parent's statements
-    // touch of its frame is all there is to know.
     if (!Filters.empty())
       foldFilterLists(Parent.Body);
   }
@@ -2832,24 +2592,35 @@ private:
     std::vector<HighStmt> Body;
   };
 
-  void collectFilters(std::vector<HighStmt> &List,
+  /// Collect the filters we can project and report whether all callbacks'
+  /// frame accesses are visible in the parent or in these bodies. A filter
+  /// that stays out of line can read a write by another filter, even during
+  /// the same exception search.
+  bool collectFilters(std::vector<HighStmt> &List,
                       std::vector<PendingFilter> &Pending) {
-    for (HighStmt &S : List) {
-      if (S.Kind == StmtKind::SEHTry && S.EHIsReducible &&
-          S.EHClauses.size() == 1 &&
-          S.EHClauses.front().Kind == HighEHClauseKind::SEHExcept &&
-          !S.EHClauses.front().FilterValue)
-        if (std::optional<std::vector<HighStmt>> Body =
-                projectFilter(S.EHClauses.front()))
-          Pending.push_back({&S.EHClauses.front(), std::move(*Body)});
-      collectFilters(S.Body, Pending);
-      collectFilters(S.ElseBody, Pending);
-      for (SwitchCase &Case : S.Cases)
-        collectFilters(Case.Body, Pending);
-      collectFilters(S.DefaultBody, Pending);
-      for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
-        collectFilters(Clause, Pending);
-    }
+    bool Complete = true;
+    walkStmts(List, [&](HighStmt &S) {
+      if (S.Kind != StmtKind::SEHTry)
+        return;
+      if (!S.EHIsReducible || S.EHClauses.size() != 1) {
+        Complete = false;
+        return;
+      }
+      HighEHClause &Clause = S.EHClauses.front();
+      if (Clause.Kind == HighEHClauseKind::SEHFinally) {
+        if (Clause.FinallyKind == HighEHClause::FinallyBody::OutOfLine)
+          Complete = false;
+        return;
+      }
+      if (Clause.Kind != HighEHClauseKind::SEHExcept || Clause.FilterValue ||
+          !Clause.FilterOrActionVA)
+        return;
+      if (auto Body = projectFilter(Clause))
+        Pending.push_back({&Clause, std::move(*Body)});
+      else
+        Complete = false;
+    });
+    return Complete;
   }
 
   /// \p Clause's filter callback spelled in the parent: its body, with the
@@ -2899,11 +2670,11 @@ private:
   /// its expression would read what C cannot give it (spelledInParent).
   void foldFilterLists(std::vector<HighStmt> &Body) {
     std::vector<PendingFilter> Pending;
-    collectFilters(Body, Pending);
+    const bool Complete = collectFilters(Body, Pending);
     if (Pending.empty())
       return;
     const bool Framed = Parent.FrameSize > 0 || Parent.FrameHeadroom > 0;
-    const bool Knowable = Framed && !runsHandlerOutOfLine(Body);
+    const bool Knowable = Framed && Complete;
     size_t Budget = limits::ir::kSEHFilterFrameScanWork;
     FrameTouches Own;
     Own.Lost = !Framed;
@@ -2959,11 +2730,8 @@ private:
   /// returns none, and reaching the frame only as the parent's own code does
   /// (\p Own, whose direct accesses witness each word even where the rest of
   /// its frame is lost), each word it reads one the parent's statements read
-  /// at that width, and each address it takes one the parent takes.  A word it
-  /// only writes the writer names as it names the parent's.  A word the
-  /// parent only writes, as an argument a compiler spills for its callbacks
-  /// while the parent's code reads the register, may print as nothing the C
-  /// program writes.
+  /// or write at that width, and each address it takes one the parent takes.
+  /// A word it only writes the writer names as it names the parent's.
   bool spelledInParent(const ExprPtr &Value, const FrameTouches &Own,
                        const std::map<VarKey, int64_t> &Aliases,
                        size_t &Budget) const {
@@ -2979,7 +2747,7 @@ private:
     if (Used.Lost)
       return false;
     for (const auto &Read : Used.Reads)
-      if (!llvm::is_contained(Own.Reads, Read))
+      if (!llvm::is_contained(Own.Bytes, Read))
         return false;
     for (const int64_t At : Used.Addresses)
       if (!Own.takes(At))
@@ -3176,6 +2944,9 @@ private:
         Whole = projectHandler(Handler, makeAbnormalTermination(), WholeNames);
     }
 
+    const bool CallsHandler = Abnormal->size() == 1 &&
+                              Abnormal->front().CallExpr &&
+                              Abnormal->front().CallExpr->CallAddr == FuncletVA;
     // A later attach takes fresh names past the ones this one takes.
     const std::set<const HighStmt *> Ran = Exits.runInClause(Stmt, FuncletVA);
     if (Whole) {
@@ -3191,7 +2962,7 @@ private:
       Clause.FinallyKind = HighEHClause::FinallyBody::AbnormalWork;
       Names = AbnormalNames;
     }
-    if (Merged)
+    if (Merged && !CallsHandler)
       Merged->insert(FuncletVA);
     // Taking the handler's calls out moved the statements after them.
     routeExits(List, I, Continuation,
@@ -3322,13 +3093,16 @@ void attachSEHFinallyBodies(std::vector<HighFunc> &Funcs, Arch TargetArch,
   auto OutOfLineFinally = [&](const HighFunc &Func, const SEHScopeRecord &S) {
     return S.Kind == SEHScopeKind::Finally && OutOfLine(Func, S);
   };
-  for (const HighFunc &Func : Funcs)
-    if (Func.ExceptionMetadata && Func.ExceptionMetadata->SEH)
-      for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes)
-        if (OutOfLineFinally(Func, Scope))
-          ByEntry.emplace(Scope.FilterOrFinallyVA, nullptr);
-        else if (Scope.Kind == SEHScopeKind::Filter && OutOfLine(Func, Scope))
-          Filters.emplace(Scope.FilterOrFinallyVA, nullptr);
+  for (const HighFunc &Func : Funcs) {
+    if (!Func.ExceptionMetadata || !Func.ExceptionMetadata->SEH)
+      continue;
+    for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes) {
+      if (OutOfLineFinally(Func, Scope))
+        ByEntry.emplace(Scope.FilterOrFinallyVA, nullptr);
+      else if (Scope.Kind == SEHScopeKind::Filter && OutOfLine(Func, Scope))
+        Filters.emplace(Scope.FilterOrFinallyVA, nullptr);
+    }
+  }
   if (ByEntry.empty() && Filters.empty())
     return;
   std::map<va_t, const HighFunc *> Units;
@@ -3340,6 +3114,13 @@ void attachSEHFinallyBodies(std::vector<HighFunc> &Funcs, Arch TargetArch,
     if (!Filters.empty())
       Units.emplace(Func.Entry, &Func);
   }
+
+  const CallbackLookup Callback = [&](va_t Entry) -> const HighFunc * {
+    for (const std::map<va_t, HighFunc *> *Named : {&ByEntry, &Filters})
+      if (const auto It = Named->find(Entry); It != Named->end() && It->second)
+        return It->second;
+    return nullptr;
+  };
 
   // A handler's own `__finally` clauses fill before a parent takes its body,
   // whichever order the unit holds them in.
@@ -3354,7 +3135,7 @@ void attachSEHFinallyBodies(std::vector<HighFunc> &Funcs, Arch TargetArch,
             It != ByEntry.end() && It->second)
           Fill(*It->second);
     ParentFill(Func, ByEntry, Filters, Units, TargetArch, Merged,
-               TargetArch == Arch::X64 ? makeX64Projection(Func)
+               TargetArch == Arch::X64 ? makeX64Projection(Func, Callback)
                                        : makeARMProjection(Func, TargetArch))
         .run();
   };
@@ -3398,11 +3179,8 @@ void spellSEHCallbackFrames(std::vector<HighFunc> &Funcs, Arch TargetArch) {
     E->forEachChildExpr(Visit);
   };
   for (const HighFunc &Func : Funcs)
-    walkStmts(Func.Body, [&](const HighStmt &S) {
-      forEachExpr(S, Visit);
-      for (const HighEHClause &Clause : S.EHClauses)
-        Visit(Clause.FilterValue);
-    });
+    walkStmts(Func.Body,
+              [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   for (HighFunc &Func : Funcs)
     if (const auto It = Parents.find(Func.Entry);
         It != Parents.end() && It->second && It->second != &Func &&

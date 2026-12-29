@@ -21,6 +21,7 @@
 
 #include "neverd/ir/high/HighIR.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -54,6 +55,12 @@ ExprPtr keepViewValid(ExprPtr E);
 /// Whether \p E names the stack pointer the function was entered with, as what
 /// the function's frame accesses are written from.
 bool isEntryStackPointer(const HighExpr &E, Arch TargetArch);
+
+/// As for a function's statements, with \p Resolve giving the names of
+/// the stack pointer and its aliases in a callback or its parent.
+std::optional<int64_t> frameDistanceFrom(
+    const HighExpr *E, Arch TargetArch,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> Resolve);
 
 /// The distance of \p E from the function's entry stack pointer, directly or
 /// through a name \p Frames gives a fixed distance.

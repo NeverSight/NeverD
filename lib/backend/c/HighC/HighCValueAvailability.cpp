@@ -307,7 +307,7 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
       if (S.Kind == StmtKind::CxxTry || S.LeavesTry || S.AbnormalExit ||
           !S.CxxContinuationReturnTargets.empty())
         Flow.Complete = false;
-      forEachExpr(S, [&](const ExprPtr &E) {
+      forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (E)
           InspectExpr(*E, false);
       });
@@ -670,7 +670,7 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
     }
     // Multi-output intrinsics write ordinary scalar locals too. No
     // previously tested comparison about those locals survives the write.
-    forEachRhsExpr(S, [&](const ExprPtr &Root) {
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &Root) {
       std::function<void(const HighExpr &)> Outputs = [&](const HighExpr &E) {
         for (const MedVar &Output : E.IntrinsicOutputs) {
           const auto ID = AvailabilityValues.find(varName(Output));

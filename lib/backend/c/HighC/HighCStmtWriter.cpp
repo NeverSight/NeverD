@@ -1371,7 +1371,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         if (&Use == &Stmt || Analysis.DeadStmts.count(&Use) ||
             (InferredVoid && Use.Kind == StmtKind::Return))
           return;
-        forEachRhsExpr(Use, [&](const ExprPtr &E) {
+        forEachRhsExprAndFilter(Use, [&](const ExprPtr &E) {
           if (E)
             FindUse(*E);
         });
@@ -4084,7 +4084,7 @@ void HighCWriter::collectCopyForward(const HighFunc &Func) {
         };
         Rec(*E);
       };
-      forEachRhsExpr(Stmt, NoteLoads);
+      forEachRhsExprAndFilter(Stmt, NoteLoads);
 
       auto ApplyNamedSlot = [&](const std::optional<std::string> &Slot,
                                 const HighExpr &Val) {
@@ -4095,7 +4095,7 @@ void HighCWriter::collectCopyForward(const HighFunc &Func) {
         // integer load would drop a bitcast (`return arg0` for float→int).
         if (Nested || SharedFrameStorage.count(*Slot) ||
             SeenLoad.count(*Slot) || SlotStores[*Slot] != 1 ||
-            isAddressTakenSlot(*Slot) || !isParamCopy(Val) || !Val.Type ||
+            slotChangesUnseen(*Slot) || !isParamCopy(Val) || !Val.Type ||
             Val.Type->Kind != NdTypeKind::Int) {
           CopyForward.erase(*Slot);
           Analysis.DeadVars.erase(*Slot);
@@ -4270,6 +4270,9 @@ void HighCWriter::collectCopyForward(const HighFunc &Func) {
       FindEscapes(*Stmt.CallExpr, false);
     if (Stmt.SwitchExpr)
       FindEscapes(*Stmt.SwitchExpr, false);
+    for (const HighEHClause &Clause : Stmt.EHClauses)
+      if (Clause.FilterValue)
+        FindEscapes(*Clause.FilterValue, false);
   });
   // `if (p) v = member; else v = 0` is a join, not a copy. Other
   // multi-assigns (GS return PHI, unknown-only zeros) still forward.
@@ -4619,7 +4622,8 @@ void HighCWriter::hideIncrementOnlyLoads(const HighFunc &Func) {
   walkStmts(Func.Body, [&](const HighStmt &S) {
     std::set<std::string> Names;
     VarNames Collect{this, &Names};
-    forEachRhsExpr(S, [&](const ExprPtr &E) { Collect.visit(E.get()); });
+    forEachRhsExprAndFilter(S,
+                            [&](const ExprPtr &E) { Collect.visit(E.get()); });
     if (S.Kind == StmtKind::Assign && S.Dst)
       Collect.visit(S.Dst.get());
     for (const std::string &Name : Names)
@@ -4771,7 +4775,8 @@ void HighCWriter::hideBitClearSlotCopies(const HighFunc &Func) {
     for (const HighStmt &S : Stmts) {
       std::set<std::string> Names;
       VarNames Collect{this, &Names};
-      forEachRhsExpr(S, [&](const ExprPtr &E) { Collect.visit(E.get()); });
+      forEachRhsExprAndFilter(
+          S, [&](const ExprPtr &E) { Collect.visit(E.get()); });
       if (S.Kind == StmtKind::Assign && S.Dst)
         Collect.visit(S.Dst.get());
       for (const std::string &Name : Names)
@@ -4976,7 +4981,7 @@ void HighCWriter::hideCleanupSlotCopyIntoCall(const HighFunc &Func) {
               continue;
             }
             bool Hit = false;
-            forEachRhsExpr(S, [&](const ExprPtr &E) {
+            forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
               if (UsesName(E.get(), Name))
                 Hit = true;
             });

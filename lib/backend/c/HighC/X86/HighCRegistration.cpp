@@ -196,7 +196,7 @@ void HighCWriter::writeRegistrationEntryDeclarations(
     if (x86UnwindActionParent(Func.Entry) == InvalidVA || FrameUsed)
       continue;
     walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-      forEachExpr(Stmt, [&](const ExprPtr &E) {
+      forEachExprAndFilter(Stmt, [&](const ExprPtr &E) {
         std::vector<const HighExpr *> Work{E.get()};
         while (!Work.empty() && !FrameUsed) {
           const HighExpr *Current = Work.back();
@@ -251,7 +251,7 @@ void HighCWriter::writeRegistrationEntryDeclarations(
     walkStmts(Func.Body, [&](const HighStmt &Stmt) {
       HighExprSet Seen;
       std::vector<ExprPtr> Work;
-      forEachExpr(Stmt, [&](const ExprPtr &E) { Work.push_back(E); });
+      forEachExprAndFilter(Stmt, [&](const ExprPtr &E) { Work.push_back(E); });
       while (!Work.empty()) {
         const auto E = Work.back();
         Work.pop_back();

@@ -13,6 +13,7 @@
 #ifndef NEVERD_IR_HIGH_STRUCTURE_SEHFINALLYBODIESDETAIL_H
 #define NEVERD_IR_HIGH_STRUCTURE_SEHFINALLYBODIESDETAIL_H
 
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighIR.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -292,9 +293,14 @@ public:
                 FuncletNames &Names) = 0;
 };
 
+/// The unit's function that starts at an address some scope table names as a
+/// callback; null when the unit does not hold it.
+using CallbackLookup = std::function<const HighFunc *(va_t)>;
+
 /// Each architecture's projection (X86/X64SEHFinallyBodies.cpp,
-/// ARM/ARMSEHFinallyBodies.cpp).
-std::unique_ptr<HandlerProjection> makeX64Projection(HighFunc &Parent);
+/// ARM/ARMSEHFinallyBodies.cpp).  \p Callback outlives the projection.
+std::unique_ptr<HandlerProjection>
+makeX64Projection(HighFunc &Parent, const CallbackLookup &Callback);
 std::unique_ptr<HandlerProjection> makeARMProjection(HighFunc &Parent,
                                                      Arch TargetArch);
 

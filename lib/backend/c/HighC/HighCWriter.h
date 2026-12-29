@@ -521,8 +521,9 @@ public:
   /// defines, else one of CEmitterOptions::KnownCallees.
   const HighFunc *calleeFormAt(va_t Entry) const;
   std::optional<int64_t> sehFilterFrameOffset(const HighEHClause &Clause) const;
-  /// Whether the text of \p Func hands its frame to a filter's function.
-  bool sehFilterReadsFrame(const HighFunc &Func) const;
+  /// An out-of-line filter or termination handler reads the original layout.
+  bool sehCallbackReadsFrame(const HighStmt &Stmt) const;
+  bool sehCallbackReadsFrame(const HighFunc &Func) const;
   /// Whether the filter of \p Clause, a function of the unit, takes more than
   /// its call can pass: the frame of a function whose storage does not stand
   /// for it.
@@ -1808,6 +1809,9 @@ public:
   mutable va_t FileScopeNamesEntry = 0;
   mutable llvm::StringSet<> FileScopeNames;
   bool isAddressTakenSlot(llvm::StringRef Name) const;
+  /// Whether the slot \p Name may change where no statement writes it: through
+  /// its address, or in a filter.
+  bool slotChangesUnseen(llvm::StringRef Name) const;
   bool hidesAddressTakenParamHome(llvm::StringRef Slot,
                                   const HighExpr &Val) const;
   /// `item = result` / `item = v24` is register-home reuse, not a C
@@ -2376,6 +2380,8 @@ public:
     uint64_t BorrowedBytes = 0;
     bool AddressTaken = false;
     bool UsedAsMemory = false;
+    /// An `__except` expression writes it, whenever the body it guards raises.
+    bool FilterWrites = false;
     /// A run-time choice (`(p & m) | (&slot & ~m)`, `csel` between slots)
     /// picks this slot's address for accesses of the slot's width: it stays a
     /// named local whose address the choice takes, and its writes are kept.

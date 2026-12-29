@@ -2485,6 +2485,8 @@ target_compile_definitions(NeverDCOFFExceptionIRTests PRIVATE
 # bodies the C routes print from them.
 add_neverd_unittest(NeverDSEHTerminationHandlerTests
   eh/SEHTerminationHandlerTests.cpp
+  eh/SEHFilterValueTests.cpp
+  eh/SEHCallbackMemoryTests.cpp
   eh/SEHExitRoutingTests.cpp
   eh/ARMSEHFinallyBodyTests.cpp
   eh/ARM64SEHLocalUnwindTests.cpp

@@ -3,6 +3,30 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## What an SEH callback can see (2026-12-29)
+
+A filter runs before the unwind. When one filter writes a local and resumes
+the search, the next filter and any termination handler can read the new
+value. A saved argument is interchangeable with the parameter only while
+both keep the same bytes. A store through an alias, including a partial
+store, can separate them. Where a callback stays out of line, the original
+frame layout must survive. A filter nested inside a termination handler may
+need that handler's own frame. In that case keep the handler call when its
+parent frame is known and the unwind introduces no jump across the call.
+
+The expression in an `__except` clause evaluates each effect once. Folding a
+load through a temporary needs the same address, width and memory state as
+the write. A register holding a pointer into the frame is distinct from a
+pointer loaded from the frame, which can lead to shared memory. The x86
+registration may put the exception pointers below its saved stack pointer.
+Only the exact runtime slot can justify the exception-information intrinsic.
+
+Run `SEHFilterFolding.*`, `SEHCallbackMemory.*` and
+`X86SEHDisplay.AFrameWithItsRecordInSlotsPrintsItsTry` in
+`NeverDSEHTerminationHandlerTests`. The Wine check
+`SEHSourceRuns.ACallbackReadsWhatAnotherCallbackWrote` rebuilds
+`seh_shared_values.c` in HighC and LLVM C.
+
 ## Whole x64 images rebuilt from their exports (2026-12-23)
 
 Every x64 image of the Windows EH corpus was exported whole in both views,

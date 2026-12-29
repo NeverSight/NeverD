@@ -563,10 +563,19 @@ HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
       Filter.Params[1].RegOff != Regs[1])
     return std::nullopt;
 
-  // Windows ARM passes entry SP. On ARM64 the parent must have a
-  // consistent frame pointer across all protected ranges of this filter.
-  if (Opts.TheArch == Arch::ARM)
+  // Windows ARM passes the entry SP of the function whose scope table names
+  // the filter, which a clean-up's own function had before the clean-up moved
+  // here. On ARM64 the parent must have a consistent frame pointer across all
+  // protected ranges of this filter.
+  if (Opts.TheArch == Arch::ARM) {
+    const auto &EH = CurrentFunc->ExceptionMetadata;
+    if (!EH || !EH->SEH ||
+        llvm::none_of(EH->SEH->Scopes, [&](const SEHScopeRecord &Scope) {
+          return Scope.FilterOrFinallyVA == Clause.FilterOrActionVA;
+        }))
+      return std::nullopt;
     return 0;
+  }
   const auto &FrameType = Filter.Params[1].Type;
   // A Win64 leaf can use its caller's home slots without adjusting RSP.
   // Require the same per-filter proof, including an explicit zero offset.
@@ -598,12 +607,20 @@ HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
   return std::nullopt;
 }
 
-bool HighCWriter::sehFilterReadsFrame(const HighFunc &Func) const {
+bool HighCWriter::sehCallbackReadsFrame(const HighStmt &Stmt) const {
+  if (Opts.TheArch == Arch::X64 && CurrentFunc && Stmt.Kind == StmtKind::Call &&
+      Stmt.CallExpr && Stmt.CallExpr->Operands.size() == 2 &&
+      CurrentFunc->SEHTerminationFrameBytes.count(Stmt.CallExpr->CallAddr))
+    return true;
+  return llvm::any_of(Stmt.EHClauses, [&](const HighEHClause &Clause) {
+    return sehFilterFrameOffset(Clause).has_value();
+  });
+}
+
+bool HighCWriter::sehCallbackReadsFrame(const HighFunc &Func) const {
   bool Reads = false;
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-    Reads |= llvm::any_of(Stmt.EHClauses, [&](const HighEHClause &Clause) {
-      return sehFilterFrameOffset(Clause).has_value();
-    });
+    Reads |= sehCallbackReadsFrame(Stmt);
   });
   return Reads;
 }

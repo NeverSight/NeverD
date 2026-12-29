@@ -62,8 +62,9 @@ HighCEmitter::emitPortableX87(const PreparedPortableX87Function &Prepared,
       }
       Expr->forEachChildExpr(Bind);
     };
-    walkStmts(Function.Body,
-              [&](const HighStmt &Statement) { forEachExpr(Statement, Bind); });
+    walkStmts(Function.Body, [&](const HighStmt &Statement) {
+      forEachExprAndFilter(Statement, Bind);
+    });
     HighCEmitter Emitter;
     Emitter.PortableBody = &Function;
     Emitter.PortableInterface = &Prepared;

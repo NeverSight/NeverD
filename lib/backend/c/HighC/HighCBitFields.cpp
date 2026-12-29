@@ -364,7 +364,8 @@ void HighCWriter::collectBitFieldStatements(const HighFunc &Function) {
       E->forEachChildExpr(
           [&](const ExprPtr &Child) { Visit(Visit, Child.get()); });
     };
-    forEachRhsExpr(S, [&](const ExprPtr &E) { Visit(Visit, E.get()); });
+    forEachRhsExprAndFilter(S,
+                            [&](const ExprPtr &E) { Visit(Visit, E.get()); });
     if (S.Dst && S.Dst->Kind != ExprKind::Var)
       Visit(Visit, S.Dst.get());
   };
