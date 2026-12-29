@@ -133,6 +133,30 @@ def concurrent_reads(server, path):
         assert not mixed[2]["isError"] and mixed[3]["isError"]
         metadata, batches = wave([{}] * 22, "project_metadata")
         assert sum(batches) == 22 and all(not r["isError"] for r in metadata)
+        # Each name and its exact index page travel together. The host sees
+        # one request per stdio call, never a second wave for the same read.
+        named = {"address": "loc_400079", "source": "index", "direction": "from"}
+        labels, batches = wave([named] * 22, "list_xrefs")
+        assert not labels[0]["isError"] and labels == [labels[0]] * 22, labels
+        assert sum(batches) < 22 and all(n == 1 for n in batches), batches
+        print(f"22 indexed label reads: {sum(batches)} engine call(s)")
+        again, batches = wave([named], "list_xrefs")
+        assert batches == [1] and again == labels[:1], batches
+        numeric = dict(named, address="0x400079")
+        exact, _ = wave([numeric], "list_xrefs")
+        assert exact == again, exact
+        stale = dict(named, expected_revision="999")
+        unknown = dict(named, address="no_such_label")
+        errors, batches = wave([stale, unknown] * 11, "list_xrefs")
+        assert sum(batches) == 22 and all(r["isError"] for r in errors), errors
+        assert errors[:2] * 11 == errors and errors[0] != errors[1], errors
+        paged, batches = wave(
+            [named, dict(named, offset=1), dict(named, direction="to")] * 7,
+            "list_xrefs",
+        )
+        assert paged[:3] * 7 == paged and paged[0] == labels[0], paged
+        assert json.loads(paged[1]["content"][0]["text"])["offset"] == 1
+        assert json.loads(paged[2]["content"][0]["text"])["columns"][0] == "from"
         # Also verify the implicit first page independently of dispatch counts.
         page = clients[0].request(
             "tools/call", name="read_decompilation", arguments=dict(full, limit=1)
@@ -186,6 +210,15 @@ def inventory(server, path):
             "list_xrefs", address="0x400079", direction="from", source="index"
         )
         assert not inside["rows"], inside
+        label = b.call(
+            "list_xrefs", address="loc_400079", direction="from", source="index"
+        )
+        assert label == inside, (label, inside)
+        missing = a.request(
+            "tools/call", name="list_xrefs",
+            arguments={"address": "no_such_label", "source": "index"},
+        )
+        assert missing["isError"], missing
         regular = a.call("list_xrefs", address=ENTRY, direction="from")
         assert regular["rows"][0][0] == "0x40007e", regular
 
@@ -198,6 +231,11 @@ def entry_references(server, directory):
         c.start()
         first = c.call("list_xrefs", address=ENTRY, direction="from")
         assert first["total"] == 0 and not first["rows"], first
+        assert c.call("list_xrefs", address=ENTRY, direction="from") == first
+        metadata = c.request("resources/read", uri="neverd://project/metadata")
+        raw = json.loads(metadata["contents"][0]["text"])
+        scans = raw["payload"]["browse_cache"].get("entry_reference_scans")
+        assert scans == 1, f"two entry reads must share one SDK scan: {scans}"
         second = c.call("list_xrefs", address="0x400079", direction="from")
         assert second["rows"][0][:2] == ["0x40007f", "call"], second
         # Decoding the body must leave the first answer unchanged.

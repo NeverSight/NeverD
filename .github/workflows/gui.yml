@@ -126,6 +126,7 @@ jobs:
           cmake -S third_party/llvm-project/llvm -B build-gui-llvm -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=Native \
             -DLLVM_ENABLE_RTTI=ON -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_TOOLS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
             -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF
           python scripts/build.py build-gui-llvm --parallel 3 --target LLVMSupport LLVMTargetParser
           cmake -S tools/neverd-gui -B build-gui -G Ninja \
@@ -365,6 +366,20 @@ jobs:
             exit "$ctest_status"
           fi
           ctest --test-dir build-gui --output-on-failure
+      - name: Check consecutive Windows native UI runs
+        if: ${{ success() && runner.os == 'Windows' }}
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -eo pipefail
+          # The full run was the first pass. Never retry a failure or
+          # overwrite its QtTest report when CTest gets no console output.
+          for round in 2 3; do
+            mv build-gui/NativeUi-qtest.txt "build-gui/ci-diagnostics/native-ui-$((round-1)).txt"
+            ctest --test-dir build-gui --no-tests=error --output-on-failure -R '^NeverDGuiNativeUi$'
+            grep -E 'PASS +: NativeUiTests::cleanupTestCase\(\)' build-gui/NativeUi-qtest.txt
+          done
       - name: Retain desktop GUI contract diagnostics
         id: gui_diagnostics
         if: ${{ always() && runner.os != 'Linux' }}
@@ -383,6 +398,9 @@ jobs:
           limit = 4 * 1024 * 1024
           files = {
               "units.txt": "ci-diagnostics/units.txt",
+              "update.txt": "ci-diagnostics/update.txt",
+              "signature-download.txt": "ci-diagnostics/signature-download.txt",
+              "native-ui.txt": "NativeUi-qtest.txt",
               "controller.txt": "ci-diagnostics/controller.txt",
               "controller.xml": "ci-diagnostics/controller.xml",
               "harness-appearance.txt": "HarnessAppearance-qtest.txt",
@@ -398,6 +416,10 @@ jobs:
               "LastTest.log": "Testing/Temporary/LastTest.log",
               "LastTestsFailed.log": "Testing/Temporary/LastTestsFailed.log",
           }
+          for n in (1, 2):
+              report = f"ci-diagnostics/native-ui-{n}.txt"
+              if (build / report).exists():
+                  files[f"native-ui-{n}.txt"] = report
           records = []
           for name, relative in files.items():
               source = build / relative
@@ -619,7 +641,8 @@ jobs:
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF -DBUILD_TESTING=ON \
             -DNEVERD_BUILD_GUI=ON -DNEVERD_BUILD_HARNESS=ON -DNEVERD_WORKER_REAL_ENGINE_TESTS=ON
           python scripts/build.py build-handoff --parallel 4 --target \
-            NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui
+            NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui \
+            neverd-gui-native-ui-tests neverd-mcp-tests neverd-mcp-process-tests
       - name: Verify real handoff, review history and gateway isolation (no skips)
         run: |
           set -eo pipefail
@@ -627,17 +650,31 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
           export NEVERD_HARNESS_ND_WORKER="$GITHUB_WORKSPACE/build-handoff/bin/neverd-worker$suffix"
           export NEVERD_HARNESS_FIXTURE="$GITHUB_WORKSPACE/codec.dll"
+          # The process harness uses posix_spawn. AnalysisQueries checks the
+          # no-image solver through both providers on every platform.
+          desktop=(NeverDGuiNativeUi NeverDMCP NeverDMCPSharedFile NeverDMCPAnalysisQueries)
+          desktop+=(NeverDWorkerKeptReads NeverDWorkerDeclaredRender
+                    NeverDWorkerSourceVariableTypes NeverDWorkerNativeMapping)
+          if [ "$RUNNER_OS" != Windows ]; then desktop+=(NeverDMCPProcess); fi
+          selection=$(IFS='|'; echo "${desktop[*]}")
           # On Windows CTest can report success without forwarding QtTest
-          # output. Read the two logs from those same invocations, not a retry.
+          # output. Read the logs from those same invocations, not a retry.
           status=0
           ctest --test-dir build-handoff -C Release --no-tests=error --output-on-failure \
-            -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$' | tee handoff.log || status=$?
-          cat build-handoff/{Handoff,ChangeReview}-qtest.txt | tee -a handoff.log
+            -R "^(NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)|$selection)$" | tee handoff.log || status=$?
+          cat build-handoff/{Handoff,ChangeReview,NativeUi}-qtest.txt | tee -a handoff.log
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           # Check the named tests, not CTest's version-dependent summary.
           for suite in Handoff HandoffStudy ChangeReview gateway_protocol; do
             grep -E "Test +#[0-9]+: NeverDHarness[.]$suite +[. ]*Passed" handoff.log
           done
+          for suite in "${desktop[@]}"; do
+            grep -E "Test +#[0-9]+: $suite +[. ]*Passed" handoff.log
+          done
+          for route in attached-worker external-mcp; do
+            grep -E "PASS +: NativeUiTests::harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding\($route\)" handoff.log
+          done
+          grep -E 'PASS +: NativeUiTests::cleanupTestCase\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::evidenceRouting\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::roundTrip\(\)' handoff.log
           grep -E 'PASS +: ChangeReviewTests::unavailableWriterNeverReceivesTheRequest\(\)' handoff.log
@@ -645,5 +682,10 @@ jobs:
           if grep -E 'SKIP +:|\*\*\*Skipped|Not Run' handoff.log; then exit 1; fi
       - name: Verify Harness terminal workspace
         run: |
+          set -eo pipefail
           ctest --test-dir build-handoff -C Release --no-tests=error --output-on-failure \
-            -R '^NeverDHarness[.]Terminal'
+            -R '^NeverDHarness[.]Terminal' | tee terminal.log
+          # These sessions require real object identity and instruction evidence.
+          for suite in Session Inspection Mouse History EvidencePages; do
+            grep -E "Test +#[0-9]+: NeverDHarness[.]Terminal$suite +[. ]*Passed" terminal.log
+          done

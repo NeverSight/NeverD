@@ -2,6 +2,7 @@
 
 #include "ResourceLimits.h"
 
+#include "neverd/support/HighCValueNumber.h"
 #include "neverd/support/IntegerLiterals.h"
 
 #include <algorithm>
@@ -1179,6 +1180,9 @@ respelling(const std::string &text, std::size_t bodyStart,
     const auto global = std::find_if(globals.begin(), globals.end(), isIt);
     if (global == globals.end() || !global->plain ||
         std::count_if(globals.begin(), globals.end(), isIt) != 1 ||
+        // Taking or releasing a number can move later values even when
+        // no token elsewhere on this page spells the name itself.
+        highCValueNumber(global->name) || highCValueNumber(name) ||
         others.contains(global->name) || numberedAfter(global->name) ||
         numbered(global->name) || !identifier(name) || spells(name) ||
         others.contains(name) || numberedAfter(name) ||

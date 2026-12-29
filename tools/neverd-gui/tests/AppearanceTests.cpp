@@ -2877,6 +2877,10 @@ private slots:
     const auto previous = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
     theme.setMode(Theme::Mode(mode));
+    // A row icon is not a filter hit, even at high contrast.
+    for (auto role : {"RowIconList", "RowIconSearch", "RowIconNavigation"})
+      QVERIFY(!withinTolerance(theme.chrome(role), theme.chrome("FilterMatch"),
+                               12));
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
     const QString full =
@@ -5537,11 +5541,16 @@ private slots:
     AddressSpace space;
     space.reset({QJsonObject{
         {"start", "0x1000"}, {"end", "0x2000"}, {"name", ".text"}}});
-    NavigationBand band(session, space);
+    // Cocoa can constrain a top-level window to the scaled screen. Grab
+    // the wide child so the legend has room for the address on every host.
+    QWidget host;
+    NavigationBand band(session, space, &host);
     band.setCurrent(0x1100);
     band.resize(1500, band.sizeHint().height());
-    band.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&band));
+    host.resize(band.sizeHint());
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+    QCOMPARE(band.width(), 1500);
     QSignalSpy jumps(&band, &NavigationBand::navigateRequested);
     for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
       band.setLayoutDirection(direction);

@@ -7773,6 +7773,19 @@ missing, truncated or modified source artifacts.
 <!-- i18n-section: desktop-gui-workflow -->
 ## Desktop GUI checks on Windows, Linux and macOS
 
+If a QtTest suite fails without console output, see the Windows or macOS
+desktop diagnostics artifact. For `NeverDGuiUpdate`,
+`NeverDGuiSignatureDownload` and `NeverDGuiNativeUi` the per-case reports
+are `update.txt`, `signature-download.txt` and `native-ui.txt`, respectively.
+After a successful Windows run, two more native UI passes must succeed in
+sequence. The artifact keeps the last run and any preceding
+`native-ui-1.txt` and `native-ui-2.txt` reports. A failure stops the sequence.
+
+The linked Harness handoff job also requires `NeverDWorkerKeptReads`,
+`NeverDWorkerDeclaredRender`, `NeverDWorkerSourceVariableTypes` and
+`NeverDWorkerNativeMapping` with the SDK built from the checkout. It checks
+each CTest result, so a missing or skipped real-engine test cannot qualify.
+
 With GUI tests and `NEVERD_WORKER_REAL_ENGINE_TESTS` enabled, build
 `neverd-gui-bytecode-tests` and run `ctest -R '^NeverDGuiBytecode$'`.
 The test drops local Lua, LuaJIT, Java and Python fixtures on Quick Start
@@ -7808,7 +7821,10 @@ Run CTest with
 Use a disposable home and the local fixtures. The native UI test includes
 the attached-worker row when `NEVERD_HARNESS_ND_WORKER` and
 `NEVERD_HARNESS_FIXTURE` name the built worker and the compiled message
-codec fixture. Set `NEVERD_HARNESS_UI_CAPTURES` to an empty directory to
+codec fixture. With the real worker and Harness handoff enabled, the full
+NativeUi suite shares Handoff's CTest time budget for document and chat
+round trips. The fixture SDK retains its 60-second limit. Individual QtTest
+waits are unchanged. Set `NEVERD_HARNESS_UI_CAPTURES` to an empty directory to
 inspect the panel and menus, including the separate window. Repeat with
 `QT_SCALE_FACTOR=2` in a different directory. Exercise the ⋯ menu from
 both window modes. Check the initial 560 × 640 size, host clamping,
@@ -8975,7 +8991,20 @@ discovery has published it, with eight already known call targets nearby.
 Each source, IR and CFG route must prepare one pipeline invocation, without
 first analyzing neighboring owners. This counts actual work instead of imposing
 a timing threshold; the same suite retains x64/AArch64 navigation and mapping
-checks under both discovery orders.
+checks under both discovery orders. Both cold and read-ahead FAST pages must
+show `uint32_t start()` and map the return statement to the two instructions,
+not to the header or braces. To check a pre-typed-header SDK independently,
+run `python3 tools/neverd-worker/tests/native_mapping_test.py /path/to/neverd-worker --legacy-fast`
+with that SDK. This explicitly requires `start()` instead. The two snapshots
+can report the same engine version; CTest always requires the typed header.
+
+`NeverDWorkerSourceVariableTypes` selects the local receiving the fixture
+call by its source token and variable ID. Restoring the stack pointer at
+the end of a function does not require another local; its removal can
+renumber temporaries without changing the value being edited.
+`NeverDWorkerKeptReads` compares renamed pages to a fresh replica, including
+renames that take or release a number reserved by HighC. `NeverDWorkerDeclaredRender`
+reads hit counts in request order rather than from a queued heartbeat.
 
 `PipelineOutcome.ArbitrationRebuildsUnderUnchangedInputsKeepTheirBodies`
 exhausts the module jump-table evidence budget, so the fallback rebuilds every
@@ -13208,10 +13237,18 @@ protocol, tool, result-shape, reading-view and workbench-attachment cases
 against a recording backend and a stand-in workbench socket, and
 `NeverDMCPProcess`, which launches the executable on the test's own binary with
 the real engine and skips on Windows. `NeverDMCPSharedFile` runs 22 stdio
-sessions, checks their shared file engine, inventory snapshots, direct entry
-references before and after decoding, indexed references, idle recovery and
-file replacement, and on POSIX counts simultaneous
-reads. When measuring memory, sum the PSS of the engine PID and all frontends
+sessions, checks their shared file engine, inventory snapshots, entry scan
+reuse, exact indexed label reads, idle recovery and file replacement.
+On POSIX it pauses its own host to check that 22 identical indexed label
+reads use one request per client and one execution per batch. It compares
+numeric and named pages, checks direction and offset, and requires fresh
+reads for later requests and separate refusals for stale or missing names.
+`NeverDWorkerEmbeddedReferences` checks outgoing pagination and reverse-only
+string aliases in the reference index.
+With a real engine, `NeverDMCP` also checks that an entry proof does not hide
+later virtual references or survive a rebuilt inventory, and that label
+resolution for indexed reads does not decode its owner.
+When measuring memory, sum the PSS of the engine PID and all frontends
 on Linux. `NeverDMCP` checks cgroup v2 limits on Linux and cache ceilings on
 all platforms. With a real engine, `NeverDMCP`
 also opens the `entry_notype_elf_x64` fixture to check idle quiescence,

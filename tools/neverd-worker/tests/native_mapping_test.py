@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Real native C ABI mapped pages through worker IPC; old engines skip explicitly."""
+import argparse
 from pathlib import Path
 import os
 import re
 import struct
-import sys
 import tempfile
 from unittest.mock import patch
 from transport_test import Client
@@ -81,7 +81,26 @@ def paged_view(client, entry, stage):
         offset = page["next_offset"]
 
 
-def fast_display_alias(executable, directory):
+def fast_entry_page(page, entry, legacy):
+    # SDK snapshots on either side of typed FAST headers report the same
+    # engine_version. Select the contract explicitly, never from the output.
+    header = "start()" if legacy else "uint32_t start()"
+    assert page["text"].splitlines() == [
+        f"// {hex(entry)}", header, "{", "    return 7;", "}"
+    ], page
+    assert page["mapping_status"] == "instruction_anchors", page
+    assert [row["line"] for row in page["rows"]] == list(range(5)), page
+    for row in page["rows"]:
+        if row["line"] == 3:
+            assert row["kind"] == "statement", row
+            assert row["mapping_status"] == "instruction_anchor", row
+            assert row["addresses"] == [hex(entry + 4), hex(entry)], row
+        else:
+            assert row["kind"] == "text" and row["mapping_status"] == "unmapped", row
+            assert row["addresses"] == [], row
+
+
+def fast_display_alias(executable, directory, legacy):
     data, entry = native_elf(True, 0x400000)
     binary = Path(directory) / "fast-display-alias.elf"
     binary.write_bytes(data)
@@ -98,12 +117,14 @@ def fast_display_alias(executable, directory):
         function = client.call("functions")["payload"]["items"][0]
         assert function["address"] == hex(entry) and function["name"] == "start", function
         assert function["engine_name"].startswith("sub_"), function
-        assert "\nstart(" in page["text"], page
+        if legacy:
+            assert "\nstart(" in page["text"], page
+        fast_entry_page(page, entry, legacy)
         assert hex(entry + 4) in {address for row in page["rows"]
                                    for address in row["addresses"]}, page
 
 
-def fast_view_read_ahead(executable, directory):
+def fast_view_read_ahead(executable, directory, legacy):
     data, entry = native_elf(True, 0x400000)
     binary = Path(directory) / "fast-read-ahead.elf"
     binary.write_bytes(data)
@@ -123,11 +144,13 @@ def fast_view_read_ahead(executable, directory):
         reply = client.call("decompile", {"address": hex(entry), "representation": "fast",
                                           "limit": 20, "bounded_fast": True})
         assert reply["status"] == "ok", reply
-        assert "\nstart(" in reply["payload"]["text"], reply
+        if legacy:
+            assert "\nstart(" in reply["payload"]["text"], reply
+        fast_entry_page(reply["payload"], entry, legacy)
         assert reply["payload"]["mapping_status"] == "instruction_anchors", reply
 
 
-def run(executable):
+def run(executable, legacy=False):
     with tempfile.TemporaryDirectory(prefix="neverd-native-map-") as directory:
         for arm64, discover_first in ((False, False), (True, False),
                                       (False, True), (True, True)):
@@ -234,11 +257,16 @@ def run(executable):
             finally:
                 client.close()
         discovered_entry(executable, directory)
-        fast_display_alias(executable, directory)
-        fast_view_read_ahead(executable, directory)
+        fast_display_alias(executable, directory, legacy)
+        fast_view_read_ahead(executable, directory, legacy)
         print("real native x86/AArch64: recovered function navigation, high-VA Low/Med/High instruction anchors, stable paged rows and explicit C/High/LLVM mapping status passed")
         return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable")
+    parser.add_argument("--legacy-fast", action="store_true",
+                        help="require the untyped FAST header from an older external SDK")
+    args = parser.parse_args()
+    raise SystemExit(run(args.executable, args.legacy_fast))

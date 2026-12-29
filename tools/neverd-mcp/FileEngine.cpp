@@ -174,6 +174,22 @@ public:
                  {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
   }
 
+  Json namedIndexPage(Json &Payload,
+                      const std::optional<std::string> &Revision) override {
+    if (Private)
+      return Private->namedIndexPage(Payload, Revision);
+    auto Reply =
+        call({{"op", "xrefs"},
+              {"payload", Payload},
+              {"named", true},
+              {"revision", Revision ? Json(*Revision) : Json(nullptr)}});
+    if (auto It = Reply.find("resolved_address"); It != Reply.end()) {
+      Payload["address"] = std::move(*It);
+      Reply.erase(It);
+    }
+    return Reply;
+  }
+
   Json sampleFunctions(const Json &Payload,
                        const std::optional<std::string> &Revision) override {
     if (Private)
@@ -200,11 +216,16 @@ public:
   bool idleStep() override { return Private && Private->idleStep(); }
 };
 
-// Merge only successful decompilation reads. Formatting, temporary names,
-// resource snapshots, cancellation and all request IDs stay in the frontend.
+// Only completed, successful reads. Formatting, temporary names, resource
+// snapshots, cancellation and all request IDs stay in the frontend.
 bool shareable(const Json &Request, const Json &Result) {
+  if (member(Result, "status") != "ok")
+    return false;
+  if (member(Request, "op") == "xrefs")
+    return member(Request, "named") == true &&
+           member(member(Result, "payload"), "source") == "index";
   return member(Request, "op") == "decompile" &&
-         member(Request, "text") == true && member(Result, "status") == "ok";
+         member(Request, "text") == true;
 }
 
 class Host {
@@ -265,6 +286,15 @@ class Host {
       std::optional<std::string> Revision;
       if (!Request.at("revision").is_null())
         Revision = Request.at("revision").get<std::string>();
+      if (Op == "xrefs" && Request.value("named", false)) {
+        if (member(Payload, "source") != "index")
+          throw std::runtime_error("Named reads require the reference index");
+        auto Page = Payload;
+        auto Reply = Engine->namedIndexPage(Page, Revision);
+        if (member(Reply, "status") == "ok")
+          Reply["resolved_address"] = std::move(Page.at("address"));
+        return Reply;
+      }
       if (Op == "decompile" && Request.value("text", false))
         return Engine->decompileText(Payload, Revision);
       if (Op == "functions" && Request.value("sample", false))
@@ -304,12 +334,22 @@ class Host {
       std::size_t End;
     };
     std::map<std::string, Reply> Replies;
+    auto Named = Replies.end();
     std::size_t Remaining = kEngineBatchBytes, Executed = 0, Shared = 0;
     for (std::size_t Pos = 0; Pos < Ready.size(); ++Pos) {
       const auto Index = Ready[Pos];
       const auto &Peer = Clients[Index];
       try {
         auto Key = receiveBytes(Peer, transport::MaxJsonBytes);
+        // A different read can publish new virtual references without
+        // changing the project revision. Only adjacent, already admitted
+        // identical reads can share this page.
+        if (Named != Replies.end() &&
+            (Named->first != Key || Pos >= Named->second.End)) {
+          Remaining += Named->first.size() + Named->second.Bytes.size();
+          Replies.erase(Named);
+          Named = Replies.end();
+        }
         if (const auto It = Replies.find(Key);
             It != Replies.end() && Pos < It->second.End) {
           ++Shared;
@@ -334,6 +374,8 @@ class Host {
                     .insert_or_assign(std::move(Key),
                                       Reply{std::move(Bytes), Ready.size()})
                     .first;
+            if (member(Request, "op") == "xrefs")
+              Named = It;
             sendBytes(Peer, It->second.Bytes);
             continue;
           }

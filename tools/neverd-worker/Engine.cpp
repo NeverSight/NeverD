@@ -3603,6 +3603,7 @@ Json Engine::metadata() const {
           {"named_view_documents_taken", documentsTaken_},
           {"store_keeps_settled", storeKeepsSettled_},
           {"named_view_renders", namedViewRenders_},
+          {"declared_render_hits", declaredRenderHits_},
           {"view_store_name_reads", viewStoreNameReads_},
           {"local_type_names_prepared", localTypeNamesPrepared_},
           {"names_prepared", namesPrepared_},
@@ -6808,18 +6809,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const auto query = stringField(p, "query");
     if (query.empty())
       throw Error("invalid_request", "query is required");
+    if (p.contains("address_only") && !p.at("address_only").is_boolean())
+      throw Error("invalid_request", "address_only must be a boolean");
     int index = -1;
     std::uint64_t address = 0;
     if (query.starts_with("0x") || query.starts_with("0X")) {
       address = parseAddress(query);
-      index = functionIndex(address);
     } else if (const auto named = resolvedName(query)) {
       std::tie(index, address) = *named;
-      // A listing symbol can precede discovery of its function. Use the
-      // same ownership lookup as the numeric query before reporting the
-      // reviewed name; a later reread must not discover a different owner.
-      if (index < 0)
-        index = functionIndex(address);
     } else {
       // Digits alone are a name here. Say so, because a caller who meant an
       // address would otherwise look for the fault in the address.
@@ -6831,6 +6828,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                            "address starts with 0x."
                          : "No function or name matches that symbol");
     }
+    if (p.value("address_only", false))
+      return {{"address", hexAddress(address)}};
+    // A listing symbol can precede discovery of its function. Use the
+    // same ownership lookup as the numeric query before reporting the
+    // reviewed name; a later reread must not discover a different owner.
+    if (index < 0)
+      index = functionIndex(address);
     auto result =
         index < 0
             ? Json::object()
@@ -9339,7 +9343,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (stringField(p, "source", "direct",
                     ::neverd::limits::worker::
                         kEngineExecuteImplXrefsSourceStringFieldMax) != "ir")
-      return listing().references(address, p);
+      return listing().references(address, p, cacheLimits_.reuseEntryScans);
     analyze();
     const auto arch = folded(ownedString(neverd_session_arch_name(session_)));
     if (arch == "evm" || arch == "sbf")

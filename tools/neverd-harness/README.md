@@ -5160,8 +5160,10 @@ gh workflow run gui.yml --ref BRANCH -f handoff_only=true
 ```
 
 One run tests the real engine and worker on Windows, Linux and macOS instead
-of the default fixture SDK. Each host builds the same PE input without
-executing it. No model, key or paid request is required. Link the run in
+of the default fixture SDK. It checks both floating chat routes and the
+[MCP tests](../neverd-mcp/README.md#verification), including the solver
+through both providers on every host. Each host builds the same PE input
+without executing it. No model, key or paid request is required. Link the run in
 the PR and check all three hosts before merging.
 
 For a local Release desktop build with Harness and
