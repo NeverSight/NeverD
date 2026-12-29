@@ -1995,8 +1995,8 @@ Analysis revision %3 · %4</source>
         <translation>個別に作業 · 共有しない</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>ほかに共有された作業はありません。別のメインチャットで連携を有効にすると、ここに表示されます。</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>別のメインチャットで連携を有効にしてから、そこで質問してください。</translation>
     </message>
     <message>
         <source>Open chat</source>

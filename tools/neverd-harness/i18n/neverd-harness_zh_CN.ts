@@ -1995,8 +1995,8 @@ Analysis revision %3 · %4</source>
         <translation>独立处理 · 不共享</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>暂无其他共享任务。在同一项目的另一个主会话中开启协作，即可在此查看进度。</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>在同一项目的另一个主会话中开启协作并提问，这里就会显示进度。</translation>
     </message>
     <message>
         <source>Open chat</source>

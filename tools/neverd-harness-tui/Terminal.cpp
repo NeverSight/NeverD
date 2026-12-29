@@ -383,6 +383,7 @@ WorkspaceScreen::WorkspaceScreen(WorkspaceClient &client, App &screen,
 
   InputOption dialog;
   dialog.transform = editStyle;
+  dialog.password = &SecretField;
   dialog.multiline = &Multiline;
   dialog.cursor_position = &FieldCursor;
   Entry = Input(&FieldValue, "", dialog);
@@ -424,6 +425,8 @@ WorkspaceScreen::WorkspaceScreen(WorkspaceClient &client, App &screen,
     syncSession();
     repaint();
   });
+  connect(&client, &WorkspaceClient::workspaceChanged, this,
+          &WorkspaceScreen::refreshSharing, Qt::QueuedConnection);
   connect(&client, &WorkspaceClient::sideChatChanged, this, [this, repaint] {
     watchSide();
     syncSession();
@@ -611,10 +614,13 @@ void WorkspaceScreen::syncSession() {
   SideId.clear();
   ProjectId = Client.activeId();
   SessionId = id;
-  // Drop a pending read as soon as its destination leaves the screen.
-  // The worker only holds a weak reference to this preview.
-  if (Picture || PasteImage) {
+  Outgoing.reset();
+  // Previews and sharing actions belong to the previous destination.
+  // In particular, never carry a channel confirmation into another chat.
+  if (Picture || PasteImage || InSharing) {
     resetActions();
+    InSharing = false;
+    Sheet = {};
     Current = Page::Chat;
     FieldValue.clear();
   }
@@ -638,6 +644,7 @@ void WorkspaceScreen::syncSession() {
   refreshMessages();
 }
 void WorkspaceScreen::chat() {
+  InSharing = false;
   stopModelList();
   syncSession();
   if (Current == Page::Search) {
@@ -940,9 +947,11 @@ void WorkspaceScreen::saveProvider() {
     ProviderInputs[endpoint.isEmpty() ? 1 : 2]->TakeFocus();
     return;
   }
-  const bool changed = field(settings, "protocol") != protocol ||
-                       field(settings, "url") != endpoint ||
-                       field(settings, "model") != model;
+  const bool changed =
+      settings.value("autoProtocol").toBool() !=
+          Client.modelSettings().value("autoProtocol").toBool() ||
+      field(settings, "protocol") != protocol ||
+      field(settings, "url") != endpoint || field(settings, "model") != model;
   if (changed)
     settings.remove("capabilities");
   const auto capabilities = PickedModel.value("capabilities").toMap();
@@ -1722,9 +1731,12 @@ Element WorkspaceScreen::home(int width, int height) {
 }
 
 Element WorkspaceScreen::providerView(int width, int height) {
+  const bool automatic = ProviderConfig.value("autoProtocol").toBool();
   const std::array names{
-      TerminalText::tr("Protocol"), TerminalText::tr("API URL"),
-      TerminalText::tr("Model ID"), TerminalText::tr("API key")};
+      automatic ? guiText("ModelSettings", "Fallback protocol")
+                : TerminalText::tr("Protocol"),
+      TerminalText::tr("API URL"), TerminalText::tr("Model ID"),
+      TerminalText::tr("API key")};
   // Give up the outer margins before clipping a translated field label,
   // the URL caret or the first eight cells of a short address.
   static const int suggestedWidth = columns(ModelProfile{}.BaseUrl) + 1;
@@ -1772,7 +1784,10 @@ Element WorkspaceScreen::providerView(int width, int height) {
                                                    : "opencode.ai")) |
         bold);
   else if (height > fieldRows)
-    form.push_back(label(TerminalText::tr("Model provider")) | bold);
+    form.push_back(label(automatic
+                             ? guiText("ModelSettings", "Automatic (by model)")
+                             : TerminalText::tr("Model provider")) |
+                   bold);
   if (height >= fieldRows + 2)
     form.push_back(separator() | color(Rule));
   for (size_t i = 0; i < names.size(); ++i) {
@@ -1902,6 +1917,38 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
                14 <=
            column;
   };
+  if (!isSide()) {
+    const auto project = Client.activeProject();
+    const auto work = project.value("coordination").toMap();
+    const auto room = project.value("collaboration").toMap();
+    const auto agent = room.value("agent").toMap();
+    if (!room.isEmpty()) {
+      QString name = "#" + field(room, "channel");
+      const bool alert =
+          room.value("unread").toBool() || !field(room, "issue").isEmpty();
+      if (alert)
+        name.prepend("● ");
+      if (agent.value("enabled").toBool())
+        name += " ↔ " + field(agent, "peer");
+      if (fits(name))
+        badges.append({name, "collab"});
+      else if (alert && column >= 42)
+        badges.append(Badge{"●", "collab"});
+    }
+    auto peer = field(work, "peer");
+    for (const auto &entry : work.value("peers").toList()) {
+      const auto card = entry.toMap();
+      if (!field(card, "signal").isEmpty() ||
+          (card.value("related").toBool() &&
+           (field(card, "phase") == "running" ||
+            field(card.value("batch").toMap(), "status") == "running"))) {
+        peer.prepend("● ");
+        break;
+      }
+    }
+    if (!peer.isEmpty() && fits(peer))
+      badges.append({peer, "coordination"});
+  }
   // Match the desktop meter: the denominator is the compaction threshold,
   // not the total model window. Never crowd out attachment or queue status.
   const auto meter = usage();
@@ -3062,9 +3109,19 @@ bool WorkspaceScreen::handle(Event event) {
     searchOptions();
     return true;
   }
-  if (event == Event::Escape) {
+  // A search starting with Y or N must not confirm a post, answer an
+  // approval or discard unsaved edits. Cancel a pending update on exit too.
+  const bool searchFromPrompt =
+      event == Event::CtrlK &&
+      (Current == Page::Confirm || Current == Page::Approval ||
+       Current == Page::Quit);
+  if (event == Event::Escape || searchFromPrompt) {
     State.installUpdate.clear();
     FinishClose.stop();
+  }
+  if (searchFromPrompt)
+    chat();
+  if (event == Event::Escape) {
     if (Current == Page::ProviderModels) {
       returnToProvider();
       return true;
@@ -3144,6 +3201,8 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (event == Event::CtrlK && !Ticket) {
+    if (InSharing && (Current == Page::Picker || Current == Page::Reader))
+      chat();
     if (Current == Page::Chat) {
       saveDraft();
       sessions();

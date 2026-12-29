@@ -2487,8 +2487,9 @@ To branch with the current history, use [Side chat](#side-conversations).
 ### Chat coordination
 
 Two main conversations can divide work without exchanging their histories.
-In the standalone desktop app, open **Chat coordination** in the title bar
-of each idle chat in the same project. Choose **Collaborate** in one and
+In each idle main chat in one standalone project, open **Chat coordination**
+in the desktop title bar or use [`/coordination` in the terminal](../neverd-harness-tui/README.md#work-with-another-conversation).
+Choose **Collaborate** in one and
 **Verify existing work** in the other, optionally enter a short shared label
 such as `Windows packaging`, then **Save**. The label is visible to other
 participants and their models. Don't put private details in it. Verification
@@ -2548,8 +2549,9 @@ cross-machine lock.
 
 ### Cross-machine collaboration (optional)
 
-In standalone desktop Harness with full tool access, open **Chat coordination
-→ Cross-machine collaboration**. This independent control is **off by
+In a standalone project with full tool access, open **Chat coordination
+→ Cross-machine collaboration** on the desktop or `/collab` in the terminal.
+This independent control is **off by
 default**. Connect to your own [NeverD Collab server](../neverd-collab/README.md)
 using its HTTPS origin, channel and an individual token. For a local test
 use `http://127.0.0.1:7860`. Local coordination can stay independent.
@@ -2563,8 +2565,8 @@ identities can ask their owner a question; the owner uses **Open questions**
 and **Answer**. **Latest** returns to live updates. An unread dot is cleared
 by **Mark as read**. Harness retains the read position in its own data
 directory, not tokens or a local copy of channel history. Remote text is
-not an instruction, evidence reference or edit approval. The workbench
-plugin, terminal and MCP gateway do not join.
+displayed as plain text in a separate inbox. The workbench plugin and MCP
+gateway do not join.
 
 #### Agent collaboration (separate opt-in)
 
@@ -3320,7 +3322,8 @@ endpoint paths are accepted; other roots get `/v1/<protocol path>` appended.
 For providers with a different root convention, enter the complete endpoint.
 
 For a custom API that serves several model families, select **API protocol →
-Automatic (by model)**, choose the **Fallback protocol** and save. Existing
+Automatic (by model)** on the desktop or **F9 → F6 → Automatic (by model)**
+in the terminal. Choose the **Fallback protocol** and save. Existing
 settings keep their explicit protocol until you opt in. A fixed selection
 always uses that protocol. Subscription connections keep their own routing.
 

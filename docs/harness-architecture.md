@@ -255,7 +255,7 @@ In the main and side chats, look under the reply for the level sent on the lates
 
 ## Optional cross-machine channels
 
-The standalone desktop can explicitly connect one open project to an
+Standalone desktop and terminal clients can explicitly connect an open project to an
 independently deployed [NeverD Collab](../tools/neverd-collab/README.md)
 server. This does not start a server, join local peer coordination or
 change the default entry point. The runtime owns the in-memory token and

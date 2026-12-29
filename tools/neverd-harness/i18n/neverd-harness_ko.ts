@@ -1995,8 +1995,8 @@ Analysis revision %3 · %4</source>
         <translation>독립 작업 · 공유 안 함</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>아직 공유된 다른 작업이 없습니다. 다른 기본 채팅에서 협업을 켜면 여기에 표시됩니다.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>다른 기본 채팅에서 협업을 켠 다음 그곳에서 질문하세요.</translation>
     </message>
     <message>
         <source>Open chat</source>
