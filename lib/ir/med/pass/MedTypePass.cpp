@@ -1591,20 +1591,54 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       ReturnWrites.emplace(Func, TRI, Defs);
     return ReturnWrites->computed(Load);
   };
-  // The values an operation other than a merge or a return reads.  A result
-  // the function computes is read by nothing else before it returns.
-  std::optional<std::set<ValueKey>> BodyInputs;
-  auto ReadInBody = [&](const MedVar &Value) {
-    if (!BodyInputs) {
-      BodyInputs.emplace();
+  // How many operations other than a merge or a return read a value.  A
+  // result the function computes is read by nothing else before it returns.
+  std::optional<std::map<ValueKey, unsigned>> BodyReaders;
+  auto ReadersInBody = [&](const MedVar &Value) -> unsigned {
+    if (!BodyReaders) {
+      BodyReaders.emplace();
       for (const auto &Blk : Func.Blocks)
-        for (const auto &Op : Blk.Ops)
-          if (Op.Opcode != NdOp::RETURN)
-            for (uint8_t I = 0; I < Op.NumInputs; ++I)
-              if (!Op.Inputs[I].isConst())
-                BodyInputs->insert({Op.Inputs[I].Id, Op.Inputs[I].SSAVer});
+        for (const auto &Op : Blk.Ops) {
+          if (Op.Opcode == NdOp::RETURN)
+            continue;
+          std::set<ValueKey> Read;
+          for (uint8_t I = 0; I < Op.NumInputs; ++I)
+            if (!Op.Inputs[I].isConst())
+              Read.insert({Op.Inputs[I].Id, Op.Inputs[I].SSAVer});
+          for (const ValueKey &Key : Read)
+            ++(*BodyReaders)[Key];
+        }
     }
-    return BodyInputs->contains({Value.Id, Value.SSAVer});
+    const auto Found = BodyReaders->find({Value.Id, Value.SSAVer});
+    return Found == BodyReaders->end() ? 0 : Found->second;
+  };
+  auto ReadInBody = [&](const MedVar &Value) {
+    return ReadersInBody(Value) != 0;
+  };
+  // Whether the body reads the scalar that \p Write leaves in the low lane of
+  // its register: from the register, or before the write joins it with the
+  // other lanes, as `minss xmm0, [rsi]; movss [rsi], xmm0` stores it.
+  auto ScalarReadInBody = [&](const MedOp &Write) {
+    if (ReadInBody(Write.Output))
+      return true;
+    const MedOp *Op = &Write;
+    for (int Depth = 0; Depth < limits::ir::kMedTypePassViewRootDLimit;
+         ++Depth) {
+      const bool Joins = Op->Opcode == NdOp::CONCAT && Op->NumInputs == 2;
+      if (!Joins && (Op->Opcode != NdOp::COPY || Op->NumInputs != 1))
+        break;
+      const MedVar &Scalar = Op->Inputs[Joins ? 1 : 0];
+      if (Scalar.isConst())
+        break;
+      // The operation followed here is one of the readers.
+      if (ReadersInBody(Scalar) > 1)
+        return true;
+      const auto Def = Defs.find({Scalar.Id, Scalar.SSAVer});
+      if (Def == Defs.end())
+        break;
+      Op = Def->second;
+    }
+    return false;
   };
   // Whether a merged epilogue's integer-return PHI takes, on every edge, the
   // predecessor's last integer-return write, made after the value the
@@ -2021,7 +2055,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       if (FirstFloat && IntWrite) {
         const bool IntTested = TestedByBranch(*IntWrite);
         const bool FloatTested = TestedByBranch(*FirstFloat);
-        if (IntTested && !FloatTested && !ReadInBody(FirstFloat->Output))
+        if (IntTested && !FloatTested && !ScalarReadInBody(*FirstFloat))
           UseFloat = true;
         else if (FloatTested && !IntTested && !ReadInBody(IntWrite->Output))
           UseFloat = false;

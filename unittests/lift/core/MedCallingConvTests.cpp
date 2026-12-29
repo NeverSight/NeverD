@@ -7418,11 +7418,15 @@ TEST(MedTypePass, FloatJoinsPropagateUnknownBytesAroundCycles) {
     }
 }
 
+/// How a loop also stores the sum it computes: not at all, as the register
+/// that holds it, or as the scalar before that joins the register's rest.
+enum class SumStore { None, Register, Scalar };
+
 /// `for (n = 8; n; n--) s = s * a + b;` lowered with the accumulator in
 /// XMM0 and the counter in \p CounterReg: the loop block computes both, and
-/// the exit block holds only the RETURN.  \p StoreSum also stores the sum in
-/// the loop, so the body reads it.
-MedFunc floatLoopWithCounter(uint64_t CounterReg, bool StoreSum) {
+/// the exit block holds only the RETURN.  \p Stored says whether the loop
+/// stores the sum too, so that the body reads it.
+MedFunc floatLoopWithCounter(uint64_t CounterReg, SumStore Stored) {
   constexpr Arch TheArch = Arch::X64;
   const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
   MedFunc Func;
@@ -7467,11 +7471,11 @@ MedFunc floatLoopWithCounter(uint64_t CounterReg, bool StoreSum) {
   Loop.Ops.push_back(
       binary(NdOp::SUBBYTES, High, SumPhi.Output, MedVar::makeConst(8, 4)));
   Loop.Ops.push_back(binary(NdOp::CONCAT, Sum, High, Added));
-  if (StoreSum) {
+  if (Stored != SumStore::None) {
     MedOp Store;
     Store.Opcode = NdOp::STORE;
     Store.addInput(EntryRDI);
-    Store.addInput(Sum);
+    Store.addInput(Stored == SumStore::Register ? Sum : Added);
     Loop.Ops.push_back(Store);
   }
   Loop.Ops.push_back(
@@ -7495,7 +7499,7 @@ MedFunc floatLoopWithCounter(uint64_t CounterReg, bool StoreSum) {
 
 TEST(MedTypePass, AFloatSummedAcrossALoopExitIsTheResult) {
   // The exit block holds only `ret`; the sum reaches it from the loop.
-  MedFunc Func = floatLoopWithCounter(x86reg::RCX, /*StoreSum=*/false);
+  MedFunc Func = floatLoopWithCounter(x86reg::RCX, SumStore::None);
   inferMedTypes(Func, Arch::X64);
   ASSERT_TRUE(Func.ReturnType);
   EXPECT_EQ(Func.ReturnType->Kind, NdTypeKind::Float);
@@ -7505,7 +7509,7 @@ TEST(MedTypePass, AFloatSummedAcrossALoopExitIsTheResult) {
 TEST(MedTypePass, ALoopCounterBesideAFloatResultIsNotTheResult) {
   // `dec eax; jne` is the closest write before `ret`, but the branch tests
   // it and nothing else reads the sum: the sum is the result.
-  MedFunc Func = floatLoopWithCounter(x86reg::RAX, /*StoreSum=*/false);
+  MedFunc Func = floatLoopWithCounter(x86reg::RAX, SumStore::None);
   inferMedTypes(Func, Arch::X64);
   ASSERT_TRUE(Func.ReturnType);
   EXPECT_EQ(Func.ReturnType->Kind, NdTypeKind::Float);
@@ -7516,10 +7520,13 @@ TEST(MedTypePass, AFloatTheBodyReadsLeavesABranchTestedIntegerTheResult) {
   // The loop stores the float it computes: a value read before the return
   // is no evidence against the integer the branch tests, which an
   // `int r = g(); if (r) ...; return r;` returns as well.
-  MedFunc Func = floatLoopWithCounter(x86reg::RAX, /*StoreSum=*/true);
-  inferMedTypes(Func, Arch::X64);
-  ASSERT_TRUE(Func.ReturnType);
-  EXPECT_EQ(Func.ReturnType->Kind, NdTypeKind::Int);
+  for (SumStore Stored : {SumStore::Register, SumStore::Scalar}) {
+    SCOPED_TRACE(static_cast<int>(Stored));
+    MedFunc Func = floatLoopWithCounter(x86reg::RAX, Stored);
+    inferMedTypes(Func, Arch::X64);
+    ASSERT_TRUE(Func.ReturnType);
+    EXPECT_EQ(Func.ReturnType->Kind, NdTypeKind::Int);
+  }
 }
 
 TEST(MedTypePass, TheMaximumOfTwoFloatsIsAFloatResult) {

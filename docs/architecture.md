@@ -7244,10 +7244,14 @@ when the original branch executes its slot.
 The same demand (`MedByteDemand`) settles which register holds the result of
 a function whose returns leave a floating value in the vector return
 register beside an integer in the integer one. The type pass chooses from
-the body first (`inferReturnType`); where something a direct caller does
-depends on the integer register after the call and nothing depends on the
-vector one, the integer is the result and the function is typed again
-without the float (`settleFloatReturnsByCallers`). A declaration settles
+the body first (`inferReturnType`). There an integer that a branch tests,
+such as a loop's counter, gives way to a float that none tests, unless the
+body reads the float itself: from its register, or as the scalar that an
+instruction then joins with the register's other lanes (`minss xmm0, [rsi];
+movss [rsi], xmm0`). Where something a direct caller does depends on the
+integer register after the call and nothing depends on the vector one, the
+integer is the result and the function is typed again without the float
+(`settleFloatReturnsByCallers`). A declaration settles
 it first (`settleFloatReturnsByDeclarations`): on an x64 COFF image, a
 function the debug information declares under the C convention returning an
 integer, a pointer, an enumeration or any record returns it in RAX. The
