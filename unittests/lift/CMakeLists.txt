@@ -366,6 +366,7 @@ add_neverd_unittest(NeverDMedPhiRecompositionTests
   core/MedPhiRecompositionTests.cpp
   core/MedConstantPropagationTests.cpp
   core/MedDominatedSelectsTests.cpp
+  core/MedFlagConditionsTests.cpp
   LINK_COMPONENTS IRMed)
 
 add_neverd_unittest(NeverDFPParameterMaskTests

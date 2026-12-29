@@ -4894,6 +4894,19 @@ temporary reaches only that arm of selections on the condition, through
 integer operations that cannot fault. A join, store, call, branch or division
 keeps the selection, so a value read on every path stays what it was.
 
+A jump may also test flags that an earlier block set (`cmp rdi, rsi; je; jle`),
+or flags that a condition chose (AArch64's `ccmp`, ARM's `cmpne`). Flag
+elimination matches the usual forms within one block. `foldFlagConditions`
+then reads what is left of a condition as a set of orders: which of less,
+equal and greater it holds for, of the one pair of numbers whose comparison
+set all its flags, signed or unsigned. It writes the condition as that one
+comparison where it stands, so an ordered jump two blocks below its `cmp`
+needs no overflow builtin. Flags that a condition chose become a selection
+between the two comparisons, or between one and the constant the flags
+otherwise hold; conditions of one block that test the same choice share one
+selection. A condition that needs flags of two different comparisons, or both a
+signed and an unsigned order, stays as it is.
+
 A selection a dominating conditional branch decides takes its arm right
 after SSA, before ABI discovery (`foldDominatedSelects`). A branch decides its
 condition in a successor that only its edge enters, exceptional edges

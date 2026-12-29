@@ -110,17 +110,31 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
       x86RepControl(Id, A, *Shape.Descriptor)->AddressBytes != Count.Size ||
       !nonemptyRep(Func, B, Count, BlockById))
     return;
-  auto Def = [&](const MedVar &V, NdOp Opcode) -> const MedOp * {
-    if (V.Kind != MedVar::Temp || V.Id < 0)
+  auto Definition = [&](const MedVar &V) -> const MedOp * {
+    if (V.Id < 0)
       return nullptr;
     const auto It = Defs.find({V.Id, V.SSAVer});
     if (It == Defs.end() || It->second.size() != 1)
       return nullptr;
     const auto *D = It->second.front();
-    return D->Addr == Op.Addr && D->Opcode == Opcode && D->Output == V &&
-                   D->Output.Size == V.Size
-               ? D
-               : nullptr;
+    return D->Output == V && D->Output.Size == V.Size ? D : nullptr;
+  };
+  auto Def = [&](const MedVar &V, NdOp Opcode) -> const MedOp * {
+    const auto *D = V.Kind == MedVar::Temp ? Definition(V) : nullptr;
+    return D && D->Addr == Op.Addr && D->Opcode == Opcode ? D : nullptr;
+  };
+  // A flag is 0 or 1, whether the pack tests it or reads the comparison that
+  // set it.
+  auto TruthValue = [&](MedVar V) {
+    for (unsigned Step = 0; Step < limits::ir::kMaxFlagValueSteps; ++Step) {
+      if (V.isConst())
+        return V.ConstVal <= 1;
+      const auto *D = Definition(V);
+      if (!D || D->Opcode != NdOp::COPY || D->NumInputs != 1)
+        return D && yieldsTruthValue(D->Opcode);
+      V = D->Inputs[0];
+    }
+    return false;
   };
   auto ArithmeticOnly = [&](const MedVar &V) {
     if (V.isConst())
@@ -130,7 +144,7 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
         !llvm::is_contained(X86RepFlagBits, Shift->Inputs[1].ConstVal))
       return false;
     const auto *Wide = Def(Shift->Inputs[0], NdOp::INT_ZEXT);
-    return Wide && Def(Wide->Inputs[0], NdOp::INT_NOTEQUAL);
+    return Wide && TruthValue(Wide->Inputs[0]);
   };
   auto &Status = Op.Inputs[4];
   for (unsigned I = 0; I != X86RepFlagBits.size(); ++I) {

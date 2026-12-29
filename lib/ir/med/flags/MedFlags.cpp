@@ -18,6 +18,8 @@
 ///   1. COND_BR -- simplify branch conditions
 ///   2. SETCC  -- simplify INT_ZEXT from flag expressions
 ///   3. SELECT -- simplify SELECT condition operands
+/// Then one over the function, for the conditions whose flags another block
+/// sets (MedFlagConditions.cpp).
 ///
 //===----------------------------------------------------------------------===//
 
@@ -1099,6 +1101,7 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
   // Earlier blocks must still expose their original reads to the first fold.
   for (auto &Blk : Func.Blocks)
     std::erase_if(Blk.Ops, [](const MedOp &Op) { return Op.Dead; });
+  foldFlagConditions(Func);
   readSelectedArms(Func);
 }
 

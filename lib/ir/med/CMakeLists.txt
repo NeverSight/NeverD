@@ -95,6 +95,7 @@ add_neverd_component_library(NeverDIRMed
   abi/AArch64/MedVariadicDarwin.cpp
   abi/X86/MedVariadicX86.cpp
   flags/MedFlags.cpp
+  flags/MedFlagConditions.cpp
   flags/ARM/MedFlagsARM.cpp
   flags/X86/MedFlagsX86.cpp
   lower/LowToMed.cpp

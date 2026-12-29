@@ -433,6 +433,12 @@ inline constexpr unsigned kMedFlagsSelectedArmUseDepth = 8;
 inline constexpr size_t kMedFlagsSelectedArmWork = 262144;
 inline constexpr unsigned kMedFlagsSelectedArmRounds = 4;
 
+// lib/ir/med/flags/MedFlagConditions.cpp
+// How many copies and extensions a compared number is followed through, and
+// how deep a condition on flags may be nested.
+inline constexpr unsigned kMaxFlagValueSteps = 8;
+inline constexpr unsigned kMaxFlagConditionDepth = 8;
+
 // lib/ir/med/lower/LowToMedCallReturnStruct.cpp
 inline constexpr size_t kLowToMedCallReturnStructWindow = 4;
 
