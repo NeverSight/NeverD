@@ -415,9 +415,15 @@ pad:
   EXPECT_NE(Function.find("neverd_seh_normal = 1;\n            goto L_head;"),
             std::string::npos)
       << Function;
-  // On to the block that returns: still inside it.
-  EXPECT_NE(Function.find("{\n            goto L_leave;"), std::string::npos)
-      << Function;
+  // Both forward edges stay inside the try. Drop the retry's else
+  // arm and invert the return test; the exit flag belongs to the other
+  // edge, not to the test or to the fallthrough.
+  EXPECT_EQ(Function.find("L_check"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("L_leave"), std::string::npos) << Function;
+  EXPECT_NE(Head.find("if (!(early)) {\n            neverd_seh_normal = 1;\n"
+                      "            goto L_done;"),
+            llvm::StringRef::npos)
+      << Head.str();
   EXPECT_NE(Function.find("neverd_seh_normal = 1;\n        return 1;"),
             std::string::npos)
       << Function;
@@ -426,6 +432,48 @@ pad:
       << Function;
   EXPECT_EQ(countOf(Function, "neverd_seh_normal = 0;"), 1u) << Function;
   EXPECT_EQ(countOf(Function, "neverd_seh_normal = 1;"), 3u) << Function;
+}
+
+// The label after a choice need not be the whole of the arm. One
+// edge carries its PHI copy; the other sets the same PHI after a call.
+TEST(SEHSharedTryLayout, AFallthroughArmKeepsItsIncomingValue) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @selected(i1 %direct, i1 %again) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %head unwind label %pad
+head:
+  invoke void @work(i32 1) to label %test unwind label %pad
+test:
+  br i1 %direct, label %join, label %other
+join:
+  %picked = phi i32 [ 5, %test ], [ 7, %retry ]
+  ret i32 %picked
+other:
+  invoke void @work(i32 2) to label %retry unwind label %pad
+retry:
+  br i1 %again, label %join, label %end
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  ret i32 0
+pad:
+  %cleanup = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %cleanup) ]
+  cleanupret from %cleanup unwind to caller
+}
+)ir",
+                                               "selected");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "} __finally {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "neverd_seh_normal = 0;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, " = 5;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, " = 7;"), 1u) << Function;
+  EXPECT_LT(Function.find("if (direct)"), Function.find(" = 5;")) << Function;
+  EXPECT_LT(Function.find(" = 5;"), Function.find("L_join:")) << Function;
+  EXPECT_LT(Function.find("work(2);"), Function.find(" = 7;")) << Function;
+  EXPECT_LT(Function.find(" = 7;"), Function.rfind("goto L_join;")) << Function;
 }
 
 // An `__except` inside a `__finally` whose handler goes on under the

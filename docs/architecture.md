@@ -1861,8 +1861,10 @@ and names no instruction.
 
 Once LLVM C has laid out the SEH scopes, a final unconditional jump can
 fall through to the next block if no enclosing try ends on the way.
-This removes only the transfer. PHI copies and normal-exit bookkeeping
-stay on their edges, and any other jump keeps its destination label.
+If one arm of a conditional contains only that transfer, print a guard
+for the other arm. Test the original condition once, inverting it when
+the true arm falls through. Keep PHI copies and normal-exit bookkeeping
+on their edges, and keep the label for any remaining jump.
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 

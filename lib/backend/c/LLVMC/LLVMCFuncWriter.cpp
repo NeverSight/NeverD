@@ -13724,6 +13724,26 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return Body.substr(At + Length) == ";\n";
       }
     };
+    // Only an arm made entirely of the normal-edge transfer can go
+    // away. Save the ranges as they print, including any PHI copies.
+    struct PrintedBranch {
+      size_t TestAt, TestEnd, ThenAt, ThenEnd, ElseAt, ElseEnd;
+
+      bool omitArm(const JumpSite &Site, std::string &Text) const {
+        const size_t First = Site.FlagLength ? Site.FlagAt : Site.LineAt;
+        if (First == ElseAt) {
+          Text.erase(ThenEnd, ElseEnd - ThenEnd);
+          return true;
+        }
+        if (First != ThenAt)
+          return false;
+        // Keep the other edge, evaluating the original test just once.
+        Text.erase(ThenAt, ElseAt - ThenAt);
+        Text.insert(TestEnd, ")");
+        Text.insert(TestAt, "!(");
+        return true;
+      }
+    };
     struct PrintedBlock {
       const llvm::BasicBlock *BB = nullptr;
       const SEHBlockScopes::Scope *Scopes = nullptr;
@@ -13733,6 +13753,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       /// print.
       std::string Body;
       std::vector<JumpSite> BodyJumps;
+      std::optional<PrintedBranch> Branch;
       /// Where the body jumps when it prints nothing else.
       const llvm::BasicBlock *OnlyJump = nullptr;
     };
@@ -13741,6 +13762,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // was printed before it.
     std::vector<JumpSite> *PartJumps = nullptr;
     size_t PartBase = 0;
+    auto Position = [&] {
+      return PartBase + static_cast<size_t>(OS.stream().tell());
+    };
     auto PrintApart = [&](llvm::function_ref<void()> Print) {
       std::string Text;
       llvm::raw_string_ostream TextOS(Text);
@@ -13761,17 +13785,16 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       JumpSite Site;
       Site.To = To;
       if (InCleanup) {
-        Site.FlagAt = PartBase + static_cast<size_t>(OS.stream().tell());
+        Site.FlagAt = Position();
         emitIndent(Indent);
         OS << NormalExit << " = 1;\n";
-        Site.FlagLength =
-            PartBase + static_cast<size_t>(OS.stream().tell()) - Site.FlagAt;
+        Site.FlagLength = Position() - Site.FlagAt;
       }
-      Site.LineAt = PartBase + static_cast<size_t>(OS.stream().tell());
+      Site.LineAt = Position();
       emitIndent(Indent);
       OS << "goto ";
       const std::string Label = blockLabel(To);
-      Site.At = PartBase + static_cast<size_t>(OS.stream().tell());
+      Site.At = Position();
       Site.Length = Label.size();
       PartJumps->push_back(Site);
       OS << Label << ";\n";
@@ -14061,11 +14084,20 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         } else if (const auto *Branch =
                        llvm::dyn_cast<llvm::CondBrInst>(Term)) {
           emitIndent(Indent);
-          OS << "if (" << valueStr(Branch->getCondition()) << ") {\n";
+          OS << "if (";
+          auto &Arms = Block.Branch.emplace();
+          Arms.TestAt = Position();
+          OS << valueStr(Branch->getCondition());
+          Arms.TestEnd = Position();
+          OS << ") {\n";
+          Arms.ThenAt = Position();
           Edge(&BB, Branch->getSuccessor(0), Indent + 1);
+          Arms.ThenEnd = Position();
           emitIndent(Indent);
           OS << "} else {\n";
+          Arms.ElseAt = Position();
           Edge(&BB, Branch->getSuccessor(1), Indent + 1);
+          Arms.ElseEnd = Position();
           emitIndent(Indent);
           OS << "}\n";
         } else if (const auto *Switch =
@@ -14390,6 +14422,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         OS << "__try {\n";
       }
       const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
+      const llvm::BasicBlock *Next =
+          EveryJumpLands && Stay == Chain.size() && Place + 1 < Layout.size()
+              ? Layout[Place + 1]->BB
+              : nullptr;
+      const PrintedBranch *Arms = Block.Branch ? &*Block.Branch : nullptr;
       std::string Text = Block.Body;
       // From the last jump back, so that the places before it still hold.
       for (const JumpSite &Site : llvm::reverse(Block.BodyJumps)) {
@@ -14397,9 +14434,12 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         // After layout, the normal edge may lead straight to the next
         // label without leaving any try. Keep its PHI copies and the
         // state analysis above. Only the transfer itself is redundant.
-        if (EveryJumpLands && Stay == Chain.size() &&
-            Place + 1 < Layout.size() && Layout[Place + 1]->BB == To &&
-            Site.endsBody(Block.Body)) {
+        if (To == Next && Arms && Arms->omitArm(Site, Text)) {
+          Arms = nullptr;
+          EHFallthroughLabelCandidates.insert(To);
+          continue;
+        }
+        if (To == Next && Site.endsBody(Block.Body)) {
           Text.resize(Site.LineAt);
           EHFallthroughLabelCandidates.insert(To);
         } else if (&Site == &Block.BodyJumps.back() &&
