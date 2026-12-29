@@ -2697,6 +2697,81 @@ TEST(SymMBAHigherProduct, PreservesTheOriginalJoinAcrossAComplementedWindow) {
   }
 }
 
+TEST(SymMBAHigherProduct, KeepsAnUnboundedSumInsideThePower) {
+  constexpr unsigned N = 256;
+  enum Shape { NoCarry, Shared, Carry };
+  for (auto Kind : {NoCarry, Shared, Carry})
+    for (bool Squared : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << Kind << '/' << Squared);
+      const unsigned W = Kind == Shared ? 4 : 3;
+      SymContext C;
+      std::array<SymRef, N> Inputs;
+      for (unsigned I = 0; I < N; ++I)
+        Inputs[I] = C.mkVar("x" + std::to_string(I), W);
+      auto S = C.mkAdd(Inputs), M = C.mkVar("m", W);
+      auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+      auto K = C.mkConst(W, W == 3 ? 2 : 4);
+      // S^3 can reduce to S, but joining S to another column would
+      // flatten all N terms. Only the first row can discard the carry.
+      auto T = [&](llvm::ArrayRef<SymRef> P) {
+        llvm::SmallVector<SymRef, 8> F(P);
+        if (W == 4)
+          F.push_back(A);
+        return C.mkMul(F);
+      };
+      auto Row =
+          Kind == Carry
+              ? C.mkAdd(
+                    {T({A, A, A, A, A}), T({C.mkConst(W, 4), A, A, A, A, B}),
+                     T({C.mkConst(W, 3), A, A, A, B, B}), T({A, A, B, B, B})})
+              : C.mkAdd({T({A, A, A, A, B}), T({K, A, A, A, B, B}),
+                         T({K, A, A, B, B, B}), T({A, B, B, B, B})});
+      auto E = Squared ? C.mkMul(Row, Row) : Row;
+      const auto First = C.numNodes();
+      auto Out = foldPowerRow(C, E, 128);
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(E));
+      for (size_t I = First; I < C.numNodes(); ++I)
+        EXPECT_LT(C.numOperands(SymRef(I)), N);
+      std::array<llvm::APInt, N + 1> Args;
+      Args.fill(llvm::APInt(W, 0));
+      Args.front() = 3;
+      Args.back() = 1;
+      // A=1, B=2: replacing 3+2 with 3^2 in the last row would give 1.
+      auto Expected = llvm::APInt(W, Kind == Carry ? 5 : 2);
+      EXPECT_EQ(C.eval(Out, Args), Squared ? Expected * Expected : Expected);
+    }
+}
+
+TEST(SymMBAHigherProduct, RechecksParityOnlyAfterJoiningTheRowScales) {
+  for (unsigned W : {8u, 129u})
+    for (bool Extra : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << W << '/' << Extra);
+      SymContext C;
+      auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+      auto M = C.mkVar("m", W), N = C.mkVar("n", W);
+      auto Square = [&](SymRef S, SymRef Mask, const llvm::APInt &Scale) {
+        auto A = C.mkAnd(S, Mask), B = C.mkAnd(S, C.mkNot(Mask));
+        auto K = C.mkConst(Scale), Twice = C.mkConst(Scale.shl(1));
+        return C.mkAdd(
+            {C.mkMul({K, A, A}), C.mkMul({Twice, A, B}), C.mkMul({K, B, B})});
+      };
+      auto U = llvm::APInt::getOneBitSet(W, (W - 1) / 2);
+      auto V = llvm::APInt::getOneBitSet(W, W / 2);
+      if (Extra)
+        ++V; // At 129 bits, only the middle limb of U*V changes.
+      auto E = C.mkMul(Square(X, M, U), Square(Y, N, V));
+      auto Out = foldPowerRow(C, E, 512);
+      auto Sign = C.mkConst(llvm::APInt::getSignMask(W));
+      auto Target = C.mkMul(Sign, C.mkAnd(X, Y));
+      EXPECT_EQ(Out == Target, !Extra);
+      std::array<llvm::APInt, 4> Args{llvm::APInt(W, 2), llvm::APInt(W, 3),
+                                      llvm::APInt(W, 1), llvm::APInt(W, 2)};
+      EXPECT_EQ(C.eval(Out, Args), (U * V) * 36);
+      Args[0] = 1;
+      EXPECT_EQ(C.eval(Out, Args), (U * V) * 9);
+    }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

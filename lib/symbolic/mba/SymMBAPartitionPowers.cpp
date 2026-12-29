@@ -577,16 +577,31 @@ struct PartitionPowers {
 
   // Repeated copies cost more than a single shared edge in a printed
   // expression. Pull all common copies out of the two products at once.
-  static SymRef join(SymContext &Ctx, SymRef L, SymRef R, SymRef Factor) {
+  static SymRef join(SymContext &Ctx, SymRef L, SymRef R, SymRef Factor,
+                     bool NoCarry = false) {
     if (!L || !R)
       return L ? L : R;
+    // A reduced power may be a single n-ary sum S. Treat this as
+    // one copy of the factor too: S + S*P should never flatten S.
+    const bool Sum = (L == Factor || R == Factor) &&
+                     Ctx.op(Factor) == SymOp::Add &&
+                     Ctx.numOperands(Factor) > 2;
     auto Count = [&](SymRef V) -> size_t {
-      return Ctx.op(V) == SymOp::Mul ? llvm::count(Ctx.operands(V), Factor) : 0;
+      return Ctx.op(V) == SymOp::Mul ? llvm::count(Ctx.operands(V), Factor)
+                                     : Sum && V == Factor;
     };
     const size_t Copies = std::min(Count(L), Count(R));
-    if (!Copies)
-      return Ctx.mkAdd(L, R);
+    if (!Copies) {
+      if (!Sum)
+        return Ctx.mkAdd(L, R);
+      // Negation keeps both operands opaque when a carry can survive.
+      if (NoCarry)
+        return Ctx.mkXor(L, R);
+      return Ctx.mkNeg(Ctx.mkAdd(Ctx.mkNeg(L), Ctx.mkNeg(R)));
+    }
     auto Drop = [&](SymRef V) {
+      if (V == Factor)
+        return Ctx.mkOne(Ctx.width(V));
       llvm::SmallVector<SymRef, MaxDegree + 1> P;
       size_t Left = Copies;
       for (auto X : Ctx.operands(V)) {
@@ -2260,7 +2275,9 @@ struct PowerExpansion {
     // A parity or short-period projection can have the same effect.
     // Restore the original power instead of exposing that single shift.
     if (!Paired && H > L + 1 && Factors.size() == 1 && Factors.front() == S &&
-        !Scale.isOne() && Ctx.op(S) == SymOp::LShr)
+        ((!Scale.isOne() && Ctx.op(S) == SymOp::LShr) ||
+         (Width == 1 && Row.Remainder && Ctx.op(S) == SymOp::Add &&
+          Ctx.numOperands(S) > 2)))
       Factors.append(H - L - 1, S);
     if (Paired) {
       Factors.push_back(A);
@@ -2329,8 +2346,13 @@ struct PowerExpansion {
             V = Other;
         }
         Answer = V;
-      } else
-        Answer = PartitionPowers::join(Ctx, Columns[I - 1], Answer, S);
+      } else {
+        // The exterior product contributes at least M low zeros.
+        // Answer contains AB, so the carry 2*(S&Answer) has two more.
+        const size_t M = std::min(Row.First, Row.Degree - Row.Last) + I - 1;
+        Answer = PartitionPowers::join(Ctx, Columns[I - 1], Answer, S,
+                                       Row.Mask && Width <= M + 2);
+      }
     }
     if (!Answer)
       Answer = Ctx.mkZero(Width);
@@ -3454,6 +3476,25 @@ SymRef foldPowerFactors(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
     return E;
   Budget.consume(Reserve);
   auto Out = Ctx.mkMul(Factors);
+  // Joining scales can leave just the sign bit even if neither
+  // row alone observed parity. Only the full parity pass may fold it.
+  if (Closed && Scaled && Ctx.op(Out) == SymOp::Mul) {
+    const auto K = Ctx.operand(Out, 0);
+    if (Ctx.isConst(K) &&
+        Ctx.constWords(K).back() == (uint64_t{1} << ((Width - 1) % 64)) &&
+        (Words == 1 || !Ctx.constWords(K).front())) {
+      const auto Low = Ctx.constWords(K).drop_back();
+      Closed = Budget.canConsume(Low.size());
+      if (Closed && Budget.consume(Low.size()) &&
+          llvm::all_of(Low, [](uint64_t V) { return !V; })) {
+        size_t Storage = Opts.MaxTableBytes - Live;
+        const auto T = foldProductParity(Ctx, Out, Budget, Storage);
+        Closed = T != Out;
+        if (readingScore(Ctx, T) < readingScore(Ctx, Out))
+          Out = T;
+      }
+    }
+  }
   if (readingScore(Ctx, Out) >= readingScore(Ctx, E))
     return E;
   if (Closed)

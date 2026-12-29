@@ -2824,7 +2824,8 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       // spelling must still compete with the original at its parent.
       Remember(Index, Rebuilt, !Skipped && !Budget.exhausted(),
                /*PreserveBoundary=*/false);
-      if (R != E && R != Rebuilt && !Skipped && RefinementStorage >= 64 &&
+      if (R != WalkRoot && R != Rebuilt && !Skipped &&
+          RefinementStorage >= 64 &&
           projectedWord(Ctx, R, Rebuilt, PreservedChildren, Budget)) {
         RefinementStorage -= 64;
         PreservedReadings[Index] = Reading::Projected;
