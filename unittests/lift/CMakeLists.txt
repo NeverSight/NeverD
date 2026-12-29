@@ -1923,6 +1923,10 @@ target_include_directories(NeverDSysVCallContractTests PRIVATE
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi")
 target_compile_definitions(NeverDSysVCallContractTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+if(APPLE OR WIN32)
+  target_compile_definitions(NeverDSysVCallContractTests PRIVATE
+    NEVERD_TEST_GETTEXT_INCLUDE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/host-gettext")
+endif()
 
 add_neverd_unittest(NeverDIntegerCallArgumentsTests
   core/IntegerCallArgumentsTests.cpp

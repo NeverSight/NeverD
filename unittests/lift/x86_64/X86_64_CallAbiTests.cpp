@@ -1139,6 +1139,10 @@ int main(void) {
 }
 )C";
       std::vector<std::string> HostArgs = HostFlags;
+      // Apple's implicit stack guard loads the canary into RAX before the
+      // first statement. This oracle needs the registers exactly as enter
+      // left them, without an instrumented prologue.
+      HostArgs.push_back("-fno-stack-protector");
       HostArgs.insert(HostArgs.end(),
                       {"-O1", "-w", "-fno-strict-aliasing", Output.string(),
                        Driver.string(), "-o", Program.string()});
