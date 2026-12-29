@@ -13080,7 +13080,10 @@ TEST(HighCPointerAddresses, APartialWriteDoesNotLinkARegistration) {
   const std::string Source = emitFunctions({Func}, Arch::X86);
   const size_t Body = Source.rfind("probe(");
   ASSERT_NE(Body, std::string::npos) << Source;
-  EXPECT_NE(Source.find("77", Body), std::string::npos) << Source;
+  const size_t Write = Source.find("neverd_mem_store_fs_u8(", Body);
+  ASSERT_NE(Write, std::string::npos) << Source;
+  const auto Call = llvm::StringRef(Source).drop_front(Write).split(';').first;
+  EXPECT_TRUE(Call.ends_with(", 77)") || Call.ends_with(", 0x4D)")) << Source;
 }
 
 TEST(HighCPointerAddresses, X86StdcallPushesBecomeCallArgs) {
