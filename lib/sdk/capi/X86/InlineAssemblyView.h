@@ -13,6 +13,7 @@
 
 #include "neverd/Common.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <capstone/capstone.h>
@@ -37,7 +38,8 @@ public:
   InlineAssemblyView &operator=(const InlineAssemblyView &) = delete;
   ~InlineAssemblyView();
 
-  std::optional<AssemblySpelling> spell(Session &S, va_t Address,
+  std::optional<AssemblySpelling> spell(Session &S,
+                                        llvm::ArrayRef<va_t> Addresses,
                                         llvm::StringRef Line, bool Partial);
 
 private:

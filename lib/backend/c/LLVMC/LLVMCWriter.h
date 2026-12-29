@@ -67,6 +67,7 @@
 namespace neverd {
 
 class RelocationProvenanceIndex;
+class X86ScalarSystemUses;
 
 namespace c_detail {
 struct WindowsPrintfCall;
@@ -196,7 +197,7 @@ public:
   /// (cNameOfLLVMName), but a declaration of an import by the name its
   /// import entry lists, which is already the C name on some formats.
   llvm::StringRef cNameOfGlobal(llvm::StringRef Name, bool Declaration) const;
-  void writeIncludes(llvm::Module &Mod);
+  void writeIncludes(llvm::Module &Mod, X86ScalarSystemUses &ScalarSystem);
   /// What writeModule writes after the includes.
   void writeModuleBody(llvm::Module &Mod);
   /// The program's records \p Text names, as its local types define them
@@ -1560,6 +1561,9 @@ public:
   /// Makes the objects whose addresses leave the frame locals, and each word
   /// the function keeps beside them. False if something needs them together.
   bool separateFrameObjects();
+  /// Name a transfer-only range in a retained record as its bytes.
+  /// A transfer spanning other fields still uses the record's address.
+  void placeFrameTransfers(const std::map<uint64_t, uint64_t> &Borrows);
   /// In a frame record, the record that some bytes of the frame are by the
   /// parameter of a callee their address goes to, by the place of the first.
   /// What the function itself reads and writes there are its fields.
@@ -1649,8 +1653,8 @@ public:
   /// full access, not the pointer, transfer length or a narrow update. A word
   /// beside the objects whose addresses leave the frame is one too.
   std::map<uint64_t, uint16_t> FrameScalarWidths;
-  /// Different overlapping memory extents cannot become independent scalar
-  /// locals. Keep unnamed views of those bytes in the shared backing frame.
+  /// Overlapping accesses and a transfer not covered by a scalar
+  /// need byte views of the same backing frame, not invented words.
   std::set<uint64_t> OverlappingFrameAccessOffsets;
   /// The byte ranges [begin, end) of the synthetic frame the function's
   /// loads and stores access, sorted.

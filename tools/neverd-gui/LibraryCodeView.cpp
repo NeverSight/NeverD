@@ -45,7 +45,7 @@ void LibraryCodeView::reset(const QString &original,
     if (original_[i] == '\n')
       sourceLines_.push_back(i + 1);
   assembly_.clear();
-  if (sourceBlocks && original_.contains(QLatin1String("__asm"))) {
+  if (sourceBlocks && original_.contains(QLatin1String("__"))) {
     // A worker can decorate source with names and comments. Bind only
     // the exact fragment still present once on its original physical row.
     for (const auto &item : mappings) {
@@ -67,8 +67,16 @@ void LibraryCodeView::reset(const QString &original,
           source.contains('\n') || intel.isEmpty() || att.isEmpty() ||
           intel.contains('\n') || att.contains('\n'))
         continue;
-      assembly_.append(
-          {{first + at, first + at + int(source.size())}, intel, att});
+      // Bind the whole expression above, but project only its terminator
+      // for a trailing instruction comment. Identifiers and arguments keep
+      // their original positions and remain editable.
+      const int prefix = source.endsWith(';') && intel.startsWith(source) &&
+                                 att.startsWith(source)
+                             ? int(source.size()) - 1
+                             : 0;
+      assembly_.append({{first + at + prefix, first + at + int(source.size())},
+                        intel.mid(prefix),
+                        att.mid(prefix)});
     }
   }
   const QByteArray bytes = original.toUtf8();
@@ -717,14 +725,12 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
       QStringLiteral(R"(^var_m?[0-9A-Fa-f]+_*$)"));
   static const QRegularExpression padding(
       QStringLiteral(R"(^uint8_t gap[0-9A-Fa-f]+_*\[([1-9][0-9]*)\];$)"));
-  static const QRegularExpression scalar(
-      QStringLiteral(R"(^u?int(8|16|32|64)_t [A-Za-z_]\w*;$)"));
-  static const QRegularExpression bytesAtPlace(
-      QStringLiteral(R"(^uint8_t \w+\[([1-9][0-9]*)\];$)"));
+  static const QRegularExpression integerField(QStringLiteral(
+      R"(^u?int(8|16|32|64)_t [A-Za-z_]\w*(?:\[([1-9][0-9]*)\])?;$)"));
   // LLVM C omits _Alignas at natural alignment. Look for a generated
   // slot or padding in an anonymous record, not just a name like frame0.
   bool generated = open.hasCaptured(4);
-  bool generatedMembers = true;
+  bool viewMembers = true;
   bool memberAddress = false;
   QVector<QString> members;
   QSet<QString> arrays;
@@ -741,16 +747,16 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     const auto gap = padding.matchView(text);
     const bool atPlace = slot.match(member).hasMatch() || gap.hasMatch();
     generated |= atPlace;
-    generatedMembers &= atPlace;
+    viewMembers &= atPlace;
     if (frame.uses.contains(member))
       return;
     // An integer followed immediately by a byte gap may represent the
     // beginning of a larger address-only buffer. The two declarations
     // have no implicit padding between them, even after an opaque type.
     if (gap.hasMatch() && !members.isEmpty() && open.hasCaptured(2)) {
-      const auto previous = scalar.matchView(line(row - 1).trimmed());
+      const auto previous = integerField.matchView(line(row - 1).trimmed());
       const auto bytes = gap.capturedView(1).toUInt();
-      if (previous.hasMatch() && bytes &&
+      if (previous.hasMatch() && !previous.hasCaptured(2) && bytes &&
           slot.match(members.back()).hasMatch()) {
         const quint64 width = previous.capturedView(1).toUInt() / 8;
         if (bytes % width == 0)
@@ -767,25 +773,26 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     // bytes. A pointer, aggregate or unknown declaration ends that proof.
     if (!offset)
       continue;
-    // An address can reach a named byte tail even when its name never
-    // occurs again. Count its full extent, never just the scalar before it.
-    const auto run = bytesAtPlace.matchView(text);
-    if (run.hasMatch() && atPlace) {
-      const auto bytes = run.capturedView(1).toUInt();
-      if (bytes) {
-        if (!gap.hasMatch())
-          fields.push_back({*offset, bytes, member, {}});
-        *offset += bytes;
-      } else {
-        offset.reset();
-      }
-      continue;
-    }
-    const auto integer = scalar.matchView(text);
+    const auto integer = integerField.matchView(text);
     const auto bytes =
         integer.hasMatch() ? integer.capturedView(1).toUInt() / 8 : 0;
     if (!bytes || *offset % bytes) {
       offset.reset();
+      continue;
+    }
+    // An address may reach a named tail with no direct uses. Count the
+    // entire array. Only byte runs have the address-only view contract.
+    if (integer.hasCaptured(2)) {
+      const quint64 count = integer.capturedView(2).toUInt();
+      if (!count || !atPlace) {
+        offset.reset();
+        continue;
+      }
+      if (!text.startsWith(u"uint8_t "))
+        viewMembers = false;
+      else if (!gap.hasMatch())
+        fields.push_back({*offset, count, member, {}});
+      *offset += count * bytes;
       continue;
     }
     // The object's own alignment can produce exactly this member offset
@@ -803,8 +810,14 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
   if (!generated || members.isEmpty())
     return;
 
+  // Aligning the variable needn't round its size up, but aligning a
+  // member rounds the entire type up. Keep a gap explicit unless both
+  // the next field and the end of the record stay in place.
+  if (!offset || !alignment || *offset % alignment)
+    alignmentGaps.clear();
+
   StackViews views;
-  if (generatedMembers && offset)
+  if (viewMembers && offset)
     views.prepare(fields, *offset, alignment);
 
   // A later use of the base can require every earlier use to stay
@@ -977,8 +990,8 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     } else if (frame.keepStorage) {
       // CFrameRecordMembers gives reachable bytes their own name. Move
       // the explicit alignment onto the next integer only for an unused
-      // gap. This preserves every member offset and object alignment but
-      // can round up sizeof, so an observable record precludes the move.
+      // gap with a proven layout. A use of the type itself still precludes
+      // the move: its alignment would change.
       if (gap && !unboundedBase && alignmentGaps.contains(row) &&
           !buffers.contains(members[row - first])) {
         movedAlignment = true;
