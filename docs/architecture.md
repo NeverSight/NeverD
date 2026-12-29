@@ -1873,6 +1873,9 @@ or exits to the enclosing function on its original path.
 If both markers lead to the same destination, print the transfer once
 after the choice. A shared marker retains its own block.
 Preserve the normal-exit flag on edges that leave a finally scope.
+If a single straight-line finally closes before the next block, the
+last transfer to that block can fall through. The flag is still set
+inside the try, so normal completion skips the exceptional cleanup.
 The entry can fall through to the first protected block without losing
 its reset. After the last closing clause, the normal exit can continue
 at the next label. An exception handler can do the same only if no

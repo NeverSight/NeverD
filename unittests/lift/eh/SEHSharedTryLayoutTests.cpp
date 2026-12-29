@@ -493,6 +493,13 @@ pad:
   EXPECT_EQ(countOf(Function, "neverd_seh_normal = 0;"), 1u) << Function;
   EXPECT_EQ(countOf(Function, "neverd_seh_normal = 1;"), 2u) << Function;
   EXPECT_EQ(countOf(Function, "L_fast"), 0u) << Function;
+  // Only the early exit needs a jump. Both paths set the normal flag.
+  EXPECT_EQ(countOf(Function, "goto L_done;"), 1u) << Function;
+  EXPECT_LT(Function.find("goto L_done;"), Function.find("work(2);"))
+      << Function;
+  EXPECT_LT(Function.rfind("neverd_seh_normal = 1;"),
+            Function.find("} __finally {"))
+      << Function;
   const auto Set = Function.find("neverd_seh_normal = 1;");
   EXPECT_LT(Function.find(" = 5;"), Set) << Function;
   EXPECT_LT(Set, Function.find("work(2);")) << Function;

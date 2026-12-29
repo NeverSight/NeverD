@@ -13777,6 +13777,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       Print();
       return Text;
     };
+    auto PlainFinally = [](const SEHBlockClause &Clause) {
+      return Clause.Cleanup && Clause.LinearCleanup && !Clause.NestedBegin &&
+             !Clause.ResumeTo && Clause.Exits.empty();
+    };
     // An end marker with just one incoming branch arm can carry the
     // PHI copies for its normal exit. Keep them on that arm, under
     // the same clause. The edge still owns its normal-exit flag.
@@ -13796,8 +13800,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return nullptr;
       const auto &Clause = BlockScopes->Clauses.at(Here->second.front());
       // Keep a termination handler with its own transfer on its original path.
-      if (!Clause.Dispatch && (!Clause.LinearCleanup || Clause.NestedBegin ||
-                               Clause.ResumeTo || !Clause.Exits.empty()))
+      if (!Clause.Dispatch && !PlainFinally(Clause))
         return nullptr;
       // A source anchor is part of the marker, not work to move.
       for (auto &Inst : BB) {
@@ -14506,7 +14509,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           EHFallthroughLabelCandidates.insert(To);
           continue;
         }
-        if (To == Next && Site.endsBody(Block.Body)) {
+        // Finishing a single try also runs its finally. A normal
+        // exit must still set the flag before reaching the clause.
+        const bool FinishesTry =
+            To == Following && Stay == 0 && Chain.size() == 1 &&
+            Site.FlagLength &&
+            PlainFinally(BlockScopes->Clauses.at(Chain.front()));
+        if ((To == Next || FinishesTry) && Site.endsBody(Block.Body)) {
           Text.resize(Site.LineAt);
           EHFallthroughLabelCandidates.insert(To);
         } else if (&Site == &Block.BodyJumps.back() &&
