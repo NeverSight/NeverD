@@ -3373,6 +3373,52 @@ TEST(SymExpr, WideBitwiseVariablePairsShareTheVariadicIdentity) {
   }
 }
 
+TEST(SymExpr, DeferredMasksMatchExplicitIdentitiesAndComplements) {
+  for (unsigned W : {1u, 32u, 65u, 513u, 65535u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Zero = C.mkZero(W), Ones = C.mkOnes(W);
+    auto A = C.mkXor(C.mkNot(Y), Z), B = C.mkAnd(X, C.mkNot(Z));
+    auto G = C.mkOr(Y, X);
+    EXPECT_EQ(C.mkAnd(A, G), C.mkAnd({A, Ones, G}));
+    EXPECT_EQ(C.mkOr(A, B), C.mkOr({B, A, Zero}));
+    EXPECT_EQ(C.mkXor(B, G), C.mkXor({Zero, G, B}));
+    EXPECT_EQ(C.mkXor({X, Y, C.mkNot(X), Z}), C.mkNot(C.mkXor(Y, Z)));
+    EXPECT_EQ(C.mkXor({X, Y, C.mkNot(X), C.mkNot(Y)}), Zero);
+    EXPECT_EQ(C.mkXor({X, Y, X, Y}), Zero);
+    EXPECT_EQ(C.mkAnd(A, C.mkNot(A)), Zero);
+    EXPECT_EQ(C.mkOr(B, C.mkNot(B)), Ones);
+    if (W > 1) {
+      auto H = C.mkConst(llvm::APInt::getSignMask(W));
+      auto L = C.mkConst(W, 1);
+      EXPECT_EQ(C.mkXor(C.mkOr(X, H), C.mkOr(X, L)),
+                C.mkAnd(C.mkNot(X), C.mkXor(H, L)));
+      EXPECT_EQ(C.mkXor(C.mkOr(X, H), C.mkOr(Y, H)),
+                C.mkAnd(C.mkNot(H), C.mkXor(X, Y)));
+      EXPECT_EQ(C.mkAnd(C.mkOr(X, H), H), H);
+      EXPECT_EQ(C.mkOr(C.mkAnd(X, H), H), H);
+    }
+  }
+}
+
+TEST(SymExpr, ImplicitMasksKeepExtensionAndBytePackingSemantics) {
+  for (unsigned W : {65u, 1025u, 65536u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", 16), Y = C.mkVar("y", 16);
+    auto A = C.mkZExt(X, W), B = C.mkZExt(Y, W);
+    EXPECT_EQ(C.mkAnd(A, B), C.mkZExt(C.mkAnd(X, Y), W));
+    EXPECT_EQ(C.mkOr(A, B), C.mkZExt(C.mkOr(X, Y), W));
+    EXPECT_EQ(C.mkXor(A, B), C.mkZExt(C.mkXor(X, Y), W));
+    const auto Low = C.mkZExt(C.mkExtract(X, 0, 8), W);
+    const auto High =
+        C.mkShl(C.mkZExt(C.mkExtract(X, 8, 8), W), C.mkConst(W, 8));
+    EXPECT_EQ(C.mkOr(Low, High), A);
+    EXPECT_EQ(C.mkOr({High, C.mkZero(W), Low}), A);
+  }
+}
+
 TEST(SymExpr, WideMasklessGatesKeepVariadicOrderAndAbsorption) {
   for (unsigned W : {65u, 257u, 32769u}) {
     SCOPED_TRACE(W);
