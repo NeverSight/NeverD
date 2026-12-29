@@ -3603,6 +3603,7 @@ Json Engine::metadata() const {
           {"named_view_documents_taken", documentsTaken_},
           {"store_keeps_settled", storeKeepsSettled_},
           {"named_view_renders", namedViewRenders_},
+          {"declared_render_hits", declaredRenderHits_},
           {"view_store_name_reads", viewStoreNameReads_},
           {"local_type_names_prepared", localTypeNamesPrepared_},
           {"names_prepared", namesPrepared_},

@@ -28,7 +28,8 @@ def declared(name):
 
 
 def hits(replica):
-    return render_ahead(replica, lambda state: state is not None)["declared_hits"]
+    # A heartbeat queued during the preceding edit can predate the view.
+    return ok(replica, "metadata")["declared_render_hits"]
 
 
 def prepare(client, name):
@@ -55,6 +56,7 @@ def run(executable):
         reply = prepare(replica, "early_argument")
         assert reply["prepared"] and reply["rendered"], reply
         start = render_ahead(replica, done)["declared_hits"]
+        assert hits(replica) == start
         state(owner, replica, "early_argument")
         shown = page(replica, CALLER)
         assert "early_argument" in shown["text"], shown["text"]

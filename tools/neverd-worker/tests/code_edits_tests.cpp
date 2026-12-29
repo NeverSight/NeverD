@@ -533,6 +533,25 @@ void dataNames() {
   check(takesDataName(dataPage(body("int other_x = value;")), nullptr, "",
                       "total"),
         "A data's new name was not taken beside a name that numbers nothing");
+  // Reserving t3 moves t3 and later temporaries even if no token spells t3.
+  // Releasing it must let the emitter give those numbers back.
+  for (const auto *name : {"t3", "v1_0"}) {
+    const auto original = dataPage(body("int t4 = value;"));
+    auto renamed = original;
+    check(!CodeEdits::respell(renamed, dataRenamed(name)) && renamed == original,
+          "A rename moved HighC value numbers without rebuilding the page");
+    const std::string prelude =
+        std::string("/* neverd.image: 0x2000 */\nint ") + name + ";\n";
+    auto held = page(prelude + "int target(int value) {\n  int t4 = " + name +
+                     ";\n  return t4;\n}\n");
+    held["prelude"]["end_byte"] = prelude.size();
+    auto copy = held;
+    check(!CodeEdits::respell(copy, dataRenamed("total")) && copy == held,
+          "A rename released a HighC value number without a render");
+  }
+  check(takesDataName(engine, nullptr, "", "t03") &&
+            takesDataName(engine, nullptr, "", "v1_suffix"),
+        "A data name outside the value grammar stopped a safe rename");
   check(!takesDataName(dataPage(body("int counter_2 = value;")), nullptr, "",
                        "total"),
         "A data gave up a name another is numbered after");

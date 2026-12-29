@@ -1343,7 +1343,10 @@ answer the listing takes as the edit's revision is said.  Elsewhere the listing 
 those lines itself behind the reply, so that the pseudocode's page waits for none of
 them; either way they come ahead of the lines around them, which it reads behind the
 edit.  `metadata.named_view_renders` counts the
-documents the engine rendered a function for, rather than built from pages kept.  `metadata.view_store_name_reads` counts
+documents the engine rendered a function for, rather than built from pages kept.
+`metadata.declared_render_hits` reads the same counter as
+`background.render_ahead.declared_hits` in request order, without waiting for a
+heartbeat.  `metadata.view_store_name_reads` counts
 the times an owner's views read which store they are kept under, which an edit that
 keeps the stores for what it changed says as it takes it.  A declaration of types nothing
 has read moves what the stores are kept under by its declarations alone: the names the
