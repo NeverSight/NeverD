@@ -7866,6 +7866,10 @@ until the held response arrives. In the standalone window,
 In both UI tests check the cursor and selection on rejection. Replay a
 chat starting with the same question in the plugin, and switch chats
 before the receipt in the standalone window.
+`NeverDHarness.ScaledSteering` runs `queueFromBothComposers` followed by
+`steerFromBothComposers` at 2× with software rendering. Once the CLI
+unlocks the composer and the queue has rendered, typing a new draft must
+keep the same Steer button. Clicking it must preserve the draft.
 Run `steerUsesTheSameTurn` for ordered, nonblocking input and
 `stopWinsOverSteering` for direct cancellation. In
 `pendingPlanPreventsEarlyCompletion`, check the model can cancel after a

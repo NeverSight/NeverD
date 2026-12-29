@@ -5777,10 +5777,13 @@ private:
         QVERIFY(!find("queuedInputs"));
         send("只保留三条。", Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(find("steerQueuedInput-0"));
+        // The queue can appear before the CLI unlocks the editor. ListView
+        // can also replace a delegate created with an empty viewport.
+        QTRY_VERIFY(!editor->property("sending").toBool());
+        QVERIFY(waitForFrame(*window));
         QPointer<QQuickItem> button = find("steerQueuedInput-0");
         editor->setProperty("text", "用简短的句子。");
-        // A delegate exists before the new row is laid out. Click the
-        // rendered position both when the queue appears and when it folds.
+        // Typing can move the rendered row but must not replace its button.
         QVERIFY(waitForFrame(*window));
         QVERIFY(button && button == find("steerQueuedInput-0"));
         QTest::mouseClick(
