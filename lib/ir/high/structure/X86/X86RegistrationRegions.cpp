@@ -209,9 +209,11 @@ public:
     // A phi's copy carries the address of the jump it runs before, and
     // structuring can leave it in an arm with that jump after the `if`.  No
     // jump lands on it, and it names nothing: it runs right after the statement
-    // before it.
+    // before it.  But the runtime enters a handler with no jump, and the copies
+    // are all that is left of one that only sets what the code behind it reads.
     walkStmts(Stmts, [&](HighStmt &S) {
-      if (S.IsPhiCopy && !Targets.count(S.Addr))
+      if (S.IsPhiCopy && !Targets.count(S.Addr) &&
+          !In.ScopeOfRoot.count(S.Addr))
         S.Addr = 0;
     });
     std::vector<HighStmt> Function;

@@ -1087,6 +1087,30 @@ TEST(X86SEHDisplay, AnArmStartsAtItsHandler) {
   EXPECT_FALSE(has(Text, "while (1)")) << Text;
 }
 
+// An arm that only sets what the code behind the region reads.
+// int r; __try { r = *arg0; } __except (1) { r = 100; } return r;
+TEST(X86SEHDisplay, AnArmThatOnlySetsAValueSetsIt) {
+  Frame F;
+  F.prologue();
+  F.level(0);
+  F.bytes({0x8b, 0x45, 0x08, 0x8b, 0x08}); // mov eax, [ebp + 8]; mov ecx, [eax]
+  const size_t Past = F.jumpForward();
+  const va_t Filter = F.here();
+  F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+  const va_t Handler = F.here();
+  // mov esp, [ebp - 0x18]; mov ecx, 100
+  F.bytes({0x8b, 0x65, 0xe8, 0xb9, 100, 0, 0, 0});
+  F.landJump(Past);
+  F.level(-1);
+  F.bytes({0x8b, 0xc1}); // mov eax, ecx
+  F.epilogue();
+  F.scope(-1, Filter, Handler);
+  const std::string Text = decompileGuarded(F.build());
+  const size_t Arm = Text.find("__except (EXCEPTION_EXECUTE_HANDLER)");
+  ASSERT_NE(Arm, std::string::npos) << Text;
+  EXPECT_NE(Text.find(" = 100;", Arm), std::string::npos) << Text;
+}
+
 // The body of a call that never returns: nothing calls the clause, and the
 // handler follows it directly.
 // __try { *arg0 += 1; other(); } __finally { *arg0 += 2; }
