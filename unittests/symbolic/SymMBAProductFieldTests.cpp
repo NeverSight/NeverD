@@ -213,6 +213,99 @@ TEST(SymMBAProductField, SharedWordLeavesReducibleCoordinatesOpen) {
         C.mkMul(G, C.mkConst(8, 255)));
 }
 
+TEST(SymMBAProductField, RetainsTheDisagreementOfToggledSelectors) {
+  for (unsigned W : {8u, 129u, 65536u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), G = C.mkXor(X, Y);
+    auto S = C.mkVar("s", W), T = C.mkVar("t", W);
+    auto U = C.mkVar("u", W), V = C.mkVar("v", W);
+    auto Sum = [&](SymRef A, SymRef B) {
+      return C.mkAdd(C.mkMul(A, U), C.mkMul(B, V));
+    };
+    auto Fold = [&](SymRef In, bool Full = true) {
+      MBAOptions Opts;
+      Opts.VerifySamples = 0;
+      detail::WorkBudget Work(Full ? 128 : 4);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, In, Opts, Work, Status);
+      EXPECT_LE(Work.used(), Full ? 128u : 4u);
+      return Out;
+    };
+    auto P = C.mkMul(C.mkConst(llvm::APInt::getSignMask(W)), S);
+    for (auto A : {P, S}) {
+      for (bool Inverse : {false, true}) {
+        auto D = Inverse ? C.mkNot(T) : T;
+        auto Q = C.mkXor(A, T);
+        if (Inverse)
+          Q = C.mkNot(Q);
+        auto L = C.mkAnd(G, A), R = C.mkAnd(G, Q);
+        auto Verify = [&](SymRef Split, SymRef Reduced) {
+          for (bool Swap : {false, true}) {
+            auto Input = Swap ? Sum(G, Split) : Sum(Split, G);
+            auto Want = Swap ? Sum(G, Reduced) : Sum(Reduced, G);
+            ASSERT_NE(Want, Input);
+            EXPECT_EQ(Fold(Input, false), Input);
+            EXPECT_EQ(Fold(Input), Want);
+            // The most significant column must survive across the
+            // width boundary, including when only one copy is live.
+            auto Top = llvm::APInt::getSignMask(W);
+            llvm::APInt Zero(W, 0), One(W, 1);
+            for (unsigned I = 0; I < 8; ++I) {
+              std::array<llvm::APInt, 6> Values{I & 1 ? Top : Zero,
+                                                Zero,
+                                                I & 2 ? (A == S ? Top : One)
+                                                      : Zero,
+                                                I & 4 ? Top : Zero,
+                                                Swap ? Zero : One,
+                                                Swap ? One : Zero};
+              EXPECT_EQ(C.eval(Want, Values), C.eval(Input, Values));
+            }
+          }
+        };
+        Verify(C.mkOr(L, R), C.mkAnd(G, C.mkOr(A, D)));
+        Verify(C.mkXor(L, R), C.mkAnd(G, D));
+        Verify(C.mkAnd(C.mkOr(G, A), C.mkOr(G, Q)),
+               C.mkOr(G, C.mkAnd(A, C.mkNot(D))));
+      }
+    }
+    // Splitting the whole disturbed word is still an exact match.
+    auto H = C.mkOr(C.mkAnd(X, S), C.mkAnd(X, C.mkXor(S, T)));
+    auto Split = C.mkOr(C.mkAnd(H, Y), C.mkAnd(H, C.mkNot(Y)));
+    EXPECT_EQ(Fold(Sum(H, Split)), C.mkMul(H, C.mkAdd(U, V)));
+
+    // A disagreement that is itself an XOR input can be absorbed.
+    // Keep that inner reduction open to the rest of the optimizer.
+    auto R = C.mkXor(C.mkAnd(G, S), C.mkAnd(G, C.mkNot(C.mkXor(S, X))));
+    auto E = Sum(G, R);
+    detail::WorkBudget Work(128);
+    auto Status = detail::ProductFold::Partial;
+    EXPECT_NE(detail::foldProductSlices(C, E, {}, Work, Status), E);
+    EXPECT_EQ(Status, detail::ProductFold::Partial);
+  }
+}
+
+TEST(SymMBAProductField, IneligibleSelectorDoesNotHideTheOtherAxis) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  auto Toggle = [&](SymRef Word, SymRef S, SymRef T) {
+    return C.mkOr(C.mkAnd(Word, S), C.mkAnd(Word, C.mkXor(S, T)));
+  };
+  auto G = C.mkVar("g", W), S = C.mkVar("s", W), T = C.mkVar("t", W);
+  auto First = Toggle(G, S, T);
+  auto H = C.mkXor(C.mkVar("x", W), C.mkVar("y", W));
+  auto U = C.mkVar("u", W), V = C.mkVar("v", W);
+  auto Sum = [&](SymRef B) {
+    return C.mkAdd(C.mkMul(First, H), C.mkMul(G, B));
+  };
+  auto Input = Sum(Toggle(H, U, V));
+  auto Want = Sum(C.mkAnd(H, C.mkOr(U, V)));
+  auto Status = detail::ProductFold::Partial;
+  detail::WorkBudget Work(128);
+  ASSERT_NE(Input, Want);
+  EXPECT_EQ(detail::foldProductSlices(C, Input, {}, Work, Status), Want);
+}
+
 TEST(SymMBAProductField, MergingNarrowGatesReservesTheExposedShift) {
   SymContext C;
   auto K = [&](unsigned N) { return C.mkConst(8, N); };
