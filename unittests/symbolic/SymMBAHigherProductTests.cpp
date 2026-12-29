@@ -2396,6 +2396,52 @@ TEST(SymMBAHigherProduct, InterleavesSignResidualsOnDifferentSupports) {
   }
 }
 
+TEST(SymMBAHigherProduct, KeepsAnEndpointResidualBesideAMixedLayer) {
+  for (unsigned W : {8u, 65u, 513u})
+    for (bool Reverse : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << W << '/' << Reverse);
+      SymContext C;
+      auto X = C.mkVar("x", W), M = C.mkVar("m", W);
+      auto A = C.mkAnd(X, M), B = C.mkAnd(X, C.mkNot(M));
+      auto P = Reverse ? B : A, Q = Reverse ? A : B;
+      // X^4 * (X*(13P - 5Q) - 60PQ) has no P^5 Q term. The
+      // separate Q^6 residual must not change that missing column.
+      auto Row = powerRow(6, llvm::APInt(W, 13), 1);
+      auto Right = powerRow(6, -llvm::APInt(W, 5), 0, 1);
+      auto Inner = powerRow(6, -llvm::APInt(W, 60), 1, 1);
+      for (unsigned I = 0; I <= 6; ++I)
+        Row[I] += Right[I] + Inner[I];
+      ASSERT_TRUE(Row[1].isZero());
+      auto Delta = llvm::APInt::getOneBitSet(W, W - 4);
+      Row[6] -= Delta;
+      auto Root = expandedPower(C, P, Q, Row);
+      auto Linear = C.mkAdd(C.mkMul(C.mkConst(W, 13), P),
+                            C.mkMul(C.mkConst(-llvm::APInt(W, 5)), Q));
+      auto Layer = C.mkAdd(C.mkMul(X, Linear),
+                           C.mkMul({C.mkConst(-llvm::APInt(W, 60)), P, Q}));
+      auto Limit = C.mkAdd(C.mkMul({X, X, X, X, Layer}),
+                           C.mkMul({C.mkConst(-Delta), Q, Q, Q, Q, Q, Q}));
+      EXPECT_EQ(foldPowerRow(C, Root, 1), Root);
+      for (auto Cap : {128u, 65536u}) {
+        auto Out = foldPowerRow(C, Root, Cap);
+        EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Limit));
+        auto Expanded = C.substitute(
+            Out, {{A.index(), A}, {B.index(), B}, {X.index(), C.mkAdd(A, B)}});
+        detail::WorkBudget Proof(1u << 20);
+        EXPECT_TRUE(detail::proveArithmeticIdentity(C, Root, Expanded, Proof));
+      }
+
+      // P=2 and Q=1 keep the perturbation observable. On a wide
+      // word both the lowest and the highest limbs still agree.
+      Row[3].flipBit(W > 128 ? 64 : W - 4);
+      auto Near = expandedPower(C, P, Q, Row);
+      std::array<llvm::APInt, 2> V{llvm::APInt(W, 3),
+                                   llvm::APInt(W, Reverse ? 1 : 2)};
+      ASSERT_NE(C.eval(Root, V), C.eval(Near, V));
+      EXPECT_EQ(C.eval(foldPowerRow(C, Near, 65536), V), C.eval(Near, V));
+    }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

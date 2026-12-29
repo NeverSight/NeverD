@@ -1557,6 +1557,8 @@ struct PowerExpansion {
       return true;
     if (!Budget.canConsume(Peel))
       return false;
+    if (repairEndpoint(Peel))
+      return true;
     Budget.consume(Steps * Units);
     peel();
     return true;
@@ -1816,6 +1818,93 @@ struct PowerExpansion {
     emit(A, Row.First, Row.Last - 1);
     emit(B, Row.First + 1, Row.Last);
     return true;
+  }
+
+  // S^(n-2) * (S*(U*A + V*B) + T*A*B) may have an extra B^n.
+  // With U=c0 these two columns determine V and T without division:
+  //   c1 = (n-1)*U + V + T
+  //   c2 = choose(n-1,2)*U + (n-1)*V + (n-2)*T.
+  // Only try dense rows at the original width. The packed carry
+  // bounds cover the ordinary layers, not this elimination.
+  bool repairEndpoint(size_t Keep) {
+    const auto F = Row.First, L = Row.Last;
+    if (!Different || Span < 4 || !Row.Mask || Row.Entries < 5 || W != Width ||
+        same(F + 1, L - 1))
+      return false;
+    auto S = Row.Inputs.Source;
+    if (Ctx.op(S) == SymOp::Add || Ctx.op(S) == SymOp::LShr)
+      return false;
+    const uint64_t C = (Span - 1) * (Span - 2) / 2;
+    const auto Mask = llvm::maskTrailingOnes<uint64_t>(std::min(W, 64u));
+    const bool Left = readingCost(Ctx, Row.A) < readingCost(Ctx, Row.B);
+    // A column is one carry chain reading four digits per half limb.
+    // Only a match needs four full reads and nine scale operations.
+    const size_t Scan = llvm::divideCeil(8 * FullWords, PowerWindows::Block);
+    const size_t Build = 13 * Units;
+    for (bool Reverse : {Left, !Left}) {
+      if (!Budget.canConsume(Keep + Build + (Span - 3) * Scan))
+        return false;
+      auto Pos = [&](size_t I) { return Reverse ? L - I : F + I; };
+      const uint64_t Implicit[] = {0, 1};
+      auto Words = [&](size_t I) -> llvm::ArrayRef<uint64_t> {
+        auto J = Pos(I);
+        if (auto K = Row.literal(Ctx, J))
+          return Ctx.constWords(K);
+        return {Implicit + bool(Row.Weights[J]), 1};
+      };
+      // Check the far pair in the low limb before opening a wide row.
+      auto P = Words(0), Q = Words(1), R = Words(2);
+      const auto A = P.front(), X = Q.front(), Z = Words(Span - 1).front();
+      const auto B = R.front() + C * A - (Span - 2) * X;
+      if (((Z - X - (Span - 2) * (B - A)) & Mask) ||
+          ((Words(Span - 2).front() + C * B - (Span - 2) * Z - A) & Mask))
+        continue;
+
+      // Eliminate V and T: each remaining interior cell must equal
+      // a*c0 + b*c2 - d*c1. Through degree eight the absolute weight
+      // sum including the observed cell is at most 462.
+      auto Matches = [&](size_t I, int64_t A, int64_t B, int64_t D) {
+        Budget.consume(Scan);
+        auto Y = Words(I);
+        int64_t Carry = 0;
+        for (size_t Bit = 0; Bit < W; Bit += 32) {
+          auto Digit = [&](llvm::ArrayRef<uint64_t> V) -> int64_t {
+            if (Bit / 64 >= V.size())
+              return 0;
+            return uint32_t(V[Bit / 64] >> (Bit % 64));
+          };
+          Carry += A * Digit(P) + B * Digit(R) - D * Digit(Q) - Digit(Y);
+          if (uint32_t(Carry) &
+              llvm::maskTrailingOnes<uint32_t>(std::min<size_t>(32, W - Bit)))
+            return false;
+          Carry >>= 32;
+        }
+        return true;
+      };
+      uint64_t Prev = C, Inner = Span - 2;
+      size_t I = 3;
+      for (; I < Span; ++I) {
+        const auto H = Prev * (Span - I) / I;
+        Inner = Inner * (Span - I) / (I - 1);
+        const auto K = Prev - Inner;
+        if (!Matches(I, H + C * K - (Span - 1) * Inner, K,
+                     (Span - 2) * K - Inner))
+          break;
+        Prev = H;
+      }
+      if (I != Span)
+        continue;
+      Budget.consume(Build);
+      auto U = read(Pos(0)), First = read(Pos(1));
+      auto V = read(Pos(2)) + U * C - First * (Span - 2);
+      auto T = First - U * (Span - 1) - V;
+      emit(U, F, L);
+      emit(V - U, F + !Reverse, L - Reverse);
+      emit(T, F + 1, L - 1);
+      emit(read(Pos(Span)) - V, Pos(Span), Pos(Span));
+      return true;
+    }
+    return false;
   }
 
   // With a second symmetric layer, the adjacent cell no longer tells
