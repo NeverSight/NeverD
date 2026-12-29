@@ -19455,17 +19455,22 @@ counts for certain only where no path wrote it; the text lists what the callee
 takes, also where one path wrote the cell and another did not. So the first
 pass keeps, apart from the certain ones, the arguments that only some path
 leaves in their registers (`Summary::LaterPass::BySome`), as
-`FunctionFlow::keptIn` has them. The decisions about
-the whole image, as which functions return nothing, use the certain ones; just
-before any text is written, a second propagation adds the others, and every
-caller is told what the text will read. A function that is left out, or a stub
-of an import nothing is known of, is passed what the call itself shows, which
-only the text finds. So the second pass keeps what each function's text reads
-as passed, and where that is still more than its callers were told, they are
-told and written again, with the stubs that stand for the function, until every
-heading and every call of it agree. What a function takes only grows, so this
-ends. `FastDecompileStats::Rewritten` counts the texts written again: each
-costs what it did the first time, so what the first pass can tell belongs there.
+`FunctionFlow::keptIn` has them, and those the call's own block stored where
+the call passes words on the stack, since a push may as well be a save. A call
+of a function that takes a variable list, is left out, or is the stub of an
+import nothing is known of lists what the call itself shows. The first pass
+cannot tell yet which functions those are, so it keeps with each call the
+arguments it would list that way as they were passed
+(`FunctionFlow::forwardedAsShown`). The decisions about the whole image, as
+which functions return nothing, use the certain ones; just before any text is
+written, a second propagation adds the others, and every caller is told what
+the text will read. The rest only the text finds. So the second pass keeps what
+each function's text reads as passed, and where that is still more than its
+callers were told, they are told and written again, with the stubs that stand
+for the function, until every heading and every call of it agree. What a
+function takes only grows, so this ends. `FastDecompileStats::Rewritten` counts
+the texts written again: each costs what it did the first time, so what the
+first pass can tell belongs there.
 
 Heading and callers merge two counts of a function's arguments by one rule,
 `refineArguments`. A position that one of them counts anew, and that no text

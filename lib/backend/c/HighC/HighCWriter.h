@@ -2907,7 +2907,8 @@ public:
   /// and those whose identity the C++ ABI compares) by their symbols, as it
   /// does an object's undefined data symbols: by their base, those reached.
   std::set<va_t> ReachedLinkedObjects;
-  mutable std::optional<std::map<va_t, LinkedDataObject>> LinkedObjects;
+  /// The image's linked objects where the emission's caller keeps none.
+  mutable std::optional<std::map<va_t, LinkedDataObject>> OwnLinkedObjects;
   /// The linked object (above) that holds \p Addr, by its base, and the
   /// offset of \p Addr into it; none in a whole program's unit, which
   /// defines them.

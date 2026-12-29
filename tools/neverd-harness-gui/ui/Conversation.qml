@@ -490,6 +490,7 @@ Surface {
                 }
                 Label {
                     id: imageWarning
+                    textFormat: Text.PlainText
                     visible: composer.imageBlocked
                     Layout.fillWidth: true
                     color: Theme.attention

@@ -837,6 +837,14 @@ F10      종료
       <source>One absolute file path per line</source>
       <translation>한 줄에 파일 절대 경로 하나씩 입력</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>이미지 붙여넣기</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>클립보드에서 이미지를 가져올 수 없습니다. F3 키로 파일을 선택하세요.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

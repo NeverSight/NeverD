@@ -16,8 +16,13 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
-Both graphical clients share a Qt image decoder. The standalone composer
-uploads normalized PNGs to its workspace draft. The workbench keeps local
+The terminal and both graphical clients share a Qt image decoder. The
+standalone composers upload normalized PNGs to their workspace drafts.
+The GUI and terminal verify the saved size, dimensions and digest under
+the active project's image root before displaying an attachment. The
+terminal draws the preview in character cells. An explicit clipboard paste
+starts a short-lived Qt GUI process so ordinary sessions work headlessly.
+The workbench keeps local
 drafts in memory and checks the CLI's `imageInputs` capability. On send it
 stages one PNG per frame and commits the ordered batch with the question,
 session and selection. The CLI rejects stale, interrupted or incomplete
@@ -219,6 +224,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 **Lookups with shared IDs (off by default).** When the same ID occurs in both lookup columns, [`--role-read-study`](../tools/neverd-harness/README.md#separating-overlapping-lookup-roles) shows the columns in file order and identifies where to match the key and where to read the answer on the same row. The citation still runs from key to value. The model supplies the record number and value. A bad citation still fails strict scoring, and only a proven contradiction allows a recheck.
 
 **New tasks, 4 rounds (serial reads → column cues).** Over 256 turns: exact answers 106/128 → 115/128; strict passes 101/128 → 108/128; P90 12.311 → 11.209 s; 373,016 → 384,383 tokens across 126 comparable pairs. On shared IDs, strict passes 14/20 → 18/20. The experiment stays off: six paired strict losses and higher token use.
+
+**Step-specific file guidance (off by default).** [`--lean-read-study`](../tools/neverd-harness/README.md#step-specific-guidance-for-read-only-files) shortens the instructions for each read, not the evidence. It keeps discovery available for unknown paths. After the last verified read it reminds the model about filters, separators or the direction of a lookup. A correct answer cannot rescue an invalid citation. Only a proven conflict allows a recheck.
+
+**New tasks, 4 rounds (serial reads → step guidance).** In 256 turns: exact answers 107/128 → 120/128; strict passes 102/128 → 118/128 (21 gains, 5 losses); P90 11500 → 11629 ms; 362300 → 341452 tokens across 128 comparable pairs. Shared IDs: strict passes 16/20 → 17/20, P90 7247 → 7739 ms, 62032 → 60093 tokens. The adoption criteria were not met.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 

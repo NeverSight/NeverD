@@ -334,14 +334,15 @@ DebugInfoResult loadPDB(const std::filesystem::path &P, const BinaryImage &Img,
 
 DebugInfoResult
 loadDWARF(const std::filesystem::path &P, const BinaryImage &Img,
-          DWARFLoadTrust Trust,
+          const DebugInfoRequest &Req, DWARFLoadTrust Trust,
           std::span<const uint8_t> ExpectedImageBytes = {},
           std::optional<llvm::Triple::ArchType> RequiredArch = std::nullopt) {
   DebugInfoResult R;
   auto Ctx = DWARFDebugContext::load(P, Img.Format, Trust, ExpectedImageBytes,
                                      RequiredArch);
   if (Ctx && Ctx->hasInfo()) {
-    Ctx->readFrameRegisters(Img);
+    if (Req.FrameVariables)
+      Ctx->readFrameRegisters(Img);
     R.Context = std::move(Ctx);
     R.Kind = DebugInfoKind::DWARF;
     R.Path = P;
@@ -374,11 +375,12 @@ void adoptMap(MapRead Map, const std::filesystem::path &P,
   Result.Path = P;
 }
 
-/// Load the DWARF file \p Named the caller chose for \p Img: a companion
+/// Load the DWARF file the caller chose for \p Img in \p Req: a companion
 /// file, an unstripped copy of the image, or a .dSYM bundle.
-DebugInfoResult loadNamedDWARF(const std::filesystem::path &Named,
+DebugInfoResult loadNamedDWARF(const DebugInfoRequest &Req,
                                const std::filesystem::path &BinaryPath,
                                const BinaryImage &Img) {
+  const std::filesystem::path &Named = Req.DWARFPath;
   DebugInfoResult R;
   const std::string Shown = pathToUTF8(Named);
   if (Img.Format != BinaryFormat::ELF && Img.Format != BinaryFormat::MachO) {
@@ -431,7 +433,7 @@ DebugInfoResult loadNamedDWARF(const std::filesystem::path &Named,
               buildIdentityHex(Expected);
     return R;
   }
-  R = loadDWARF(File, Img, DWARFLoadTrust::UnauthenticatedCompanion, {},
+  R = loadDWARF(File, Img, Req, DWARFLoadTrust::UnauthenticatedCompanion, {},
                 Companion->Object->getArch());
   if (!R)
     R.Error = "no DWARF debug information in " + pathToUTF8(File);
@@ -472,7 +474,8 @@ DebugInfoResult discoverNativeDebugInfo(const std::filesystem::path &BinaryPath,
     // Covers in-image .debug_info and, for Mach-O, an adjacent .dSYM bundle,
     // in the order findDWARF reports.
     if (!Loaded || hasDWARFUnitSection(*Loaded)) {
-      Result = loadDWARF(BinaryPath, Img, DWARFLoadTrust::InImage, Img.Raw);
+      Result =
+          loadDWARF(BinaryPath, Img, Req, DWARFLoadTrust::InImage, Img.Raw);
       if (Result)
         return Result;
     }
@@ -484,7 +487,8 @@ DebugInfoResult discoverNativeDebugInfo(const std::filesystem::path &BinaryPath,
       // which build they are of, not that their extents are this image's.
       // dSYM discovery from the primary Mach-O is handled by DWARFDebugContext
       // and separately verifies LC_UUID.
-      Result = loadDWARF(C.Path, Img, DWARFLoadTrust::UnauthenticatedCompanion);
+      Result =
+          loadDWARF(C.Path, Img, Req, DWARFLoadTrust::UnauthenticatedCompanion);
       if (Result)
         return Result;
     }
@@ -605,7 +609,7 @@ loadDebugInfoImpl(const std::filesystem::path &BinaryPath,
       return Result;
     }
   } else if (!Req.DWARFPath.empty()) {
-    Result = loadNamedDWARF(Req.DWARFPath, BinaryPath, Img);
+    Result = loadNamedDWARF(Req, BinaryPath, Img);
     if (!Result.Error.empty())
       return Result;
   } else if (Searches) {

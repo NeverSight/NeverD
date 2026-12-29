@@ -837,6 +837,14 @@ F10      Salir
       <source>One absolute file path per line</source>
       <translation>Una ruta absoluta de archivo por línea</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Pegar imagen</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>No hay ninguna imagen disponible en el portapapeles. Elige un archivo con F3.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

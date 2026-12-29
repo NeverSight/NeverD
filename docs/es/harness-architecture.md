@@ -128,6 +128,10 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Tareas nuevas, 4 rondas (lectura secuencial → indicaciones de columna).** En 256 turnos: respuestas exactas 106/128 → 115/128, controles estrictos superados 101/128 → 108/128, P90 12,311 → 11,209 s y consumo de 373 016 → 384 383 tokens en 126 pares comparables. Con identificadores compartidos: controles estrictos superados 14/20 → 18/20. En seis pares solo el control superó la prueba estricta y aumentó el consumo total de tokens. La opción sigue desactivada por defecto.
 
+**Indicaciones por paso de lectura (desactivadas por defecto).** [`--lean-read-study`](../../tools/neverd-harness/README.md#step-specific-guidance-for-read-only-files) acorta las instrucciones sin recortar las pruebas de los archivos. La búsqueda sigue disponible si se desconoce la ruta. Tras verificar la última lectura, recuerda al modelo que compruebe los filtros, los separadores o la dirección de la consulta. Una cita no válida impide superar la prueba estricta aunque la respuesta sea correcta. Solo se pide una revisión si se demuestra una contradicción.
+
+**Tareas nuevas, 4 rondas (lectura secuencial → indicaciones por paso).** En 256 turnos: respuestas exactas 107/128 → 120/128; pruebas estrictas superadas 102/128 → 118/128 (21 mejoras y 5 retrocesos); P90 11500 → 11629 ms; 362300 → 341452 tokens en 128 pares comparables. Con identificadores compartidos: pruebas estrictas superadas 16/20 → 17/20, P90 7247 → 7739 ms y 62032 → 60093 tokens. No se cumplieron los criterios de activación por defecto.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

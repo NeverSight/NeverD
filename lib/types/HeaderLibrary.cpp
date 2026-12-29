@@ -268,7 +268,6 @@ bool TypeLibrary::shareHeaderDefinitions(const TypeLibrary &Headers) {
     return false;
   ByName = Headers.ByName;
   ByOrdinal = Headers.ByOrdinal;
-  ByCxxSpelling = Headers.ByCxxSpelling;
   return true;
 }
 

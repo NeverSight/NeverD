@@ -837,6 +837,14 @@ F10      終了
       <source>One absolute file path per line</source>
       <translation>ファイルの絶対パスを 1 行に 1 つ入力</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>画像を貼り付け</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>クリップボードの画像を取得できません。F3 でファイルを選択してください。</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

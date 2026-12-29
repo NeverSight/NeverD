@@ -239,13 +239,17 @@ TypeLibrary::Trial::~Trial() {
     Library.Prototypes = std::move(*PrototypesBefore);
   for (auto Change = Changed.rbegin(); Change != Changed.rend(); ++Change) {
     auto &Held = Library.ByOrdinal[Change->first - 1];
-    if (Held)
-      Library.indexCxxSpelling(Held->Name, Change->first, false);
-    if (Change->second)
-      Library.indexCxxSpelling(Change->second->Name, Change->first, true);
+    CxxSpellings &Cxx = Library.Cxx;
+    if (Change->first <= Cxx.Read) {
+      if (Held)
+        Cxx.note(Held->Name, Change->first, /*Add=*/false);
+      if (Change->second)
+        Cxx.note(Change->second->Name, Change->first, /*Add=*/true);
+    }
     if (!Change->second) {
       Library.ByName.erase(Held->Name);
       Library.ByOrdinal.pop_back();
+      Cxx.Read = std::min(Cxx.Read, Library.ByOrdinal.size());
       continue;
     }
     if (!Held)
@@ -281,7 +285,6 @@ uint32_t TypeLibrary::define(LocalType Type) {
   Type.Ordinal = Ordinal;
   if (Tried)
     Tried->Changed.emplace_back(Ordinal, nullptr);
-  indexCxxSpelling(Type.Name, Ordinal, true);
   ByOrdinal.push_back(std::make_shared<const LocalType>(std::move(Type)));
   return Ordinal;
 }
@@ -293,7 +296,8 @@ bool TypeLibrary::remove(llvm::StringRef Name) {
   auto &Held = ByOrdinal[Found->second - 1];
   if (Tried)
     Tried->Changed.emplace_back(Found->second, Held);
-  indexCxxSpelling(Name, Found->second, false);
+  if (Found->second <= Cxx.Read)
+    Cxx.note(Name, Found->second, /*Add=*/false);
   Held.reset();
   ByName.erase(Found);
   return true;
@@ -304,28 +308,39 @@ const LocalType *TypeLibrary::find(llvm::StringRef Name) const {
   return Found == ByName.end() ? nullptr : ByOrdinal[Found->second - 1].get();
 }
 
-void TypeLibrary::indexCxxSpelling(llvm::StringRef Name, uint32_t Ordinal,
-                                   bool Add) {
-  if (!Name.contains("::") && !Name.contains('<'))
+/// Whether \p Name is spelled as only C++ spells a type.
+static bool isCxxSpelling(llvm::StringRef Name) {
+  return Name.contains("::") || Name.contains('<');
+}
+
+void TypeLibrary::CxxSpellings::note(llvm::StringRef Name, uint32_t Ordinal,
+                                     bool Add) {
+  if (!isCxxSpelling(Name))
     return;
   const std::string Key = cTypeNameKey(Name);
   if (Key.empty())
     return;
   if (Add) {
-    ByCxxSpelling[Key].push_back(Ordinal);
-  } else if (auto It = ByCxxSpelling.find(Key); It != ByCxxSpelling.end()) {
+    Ordinals[Key].push_back(Ordinal);
+  } else if (auto It = Ordinals.find(Key); It != Ordinals.end()) {
     llvm::erase(It->second, Ordinal);
     if (It->second.empty())
-      ByCxxSpelling.erase(It);
+      Ordinals.erase(It);
   }
 }
 
 const LocalType *TypeLibrary::findCxxType(llvm::StringRef Name) const {
-  if (!Name.contains("::") && !Name.contains('<'))
+  if (!isCxxSpelling(Name))
     return find(Name);
-  auto It = ByCxxSpelling.find(cTypeNameKey(Name));
-  if (It != ByCxxSpelling.end())
-    return It->second.size() == 1 ? byOrdinal(It->second.front()) : nullptr;
+  {
+    const std::lock_guard<std::mutex> Lock(Cxx.Mutex);
+    for (; Cxx.Read < ByOrdinal.size(); ++Cxx.Read)
+      if (const LocalType *Type = ByOrdinal[Cxx.Read].get())
+        Cxx.note(Type->Name, static_cast<uint32_t>(Cxx.Read + 1), /*Add=*/true);
+    if (const auto It = Cxx.Ordinals.find(cTypeNameKey(Name));
+        It != Cxx.Ordinals.end())
+      return It->second.size() == 1 ? byOrdinal(It->second.front()) : nullptr;
+  }
   // ::Simple names the ordinary global type, which needs no extra index.
   if (Name.consume_front("::"))
     return find(Name.trim());

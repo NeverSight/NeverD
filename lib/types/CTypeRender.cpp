@@ -26,6 +26,7 @@
 #include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -1456,10 +1457,18 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
   for (const LocalType *Type : neededTypes(Library, Roots,
                                            /*ThroughPointers=*/false))
     All.push_back(Type);
-  // The typedefs and enumerations the closure names through pointers too.
-  for (const LocalType *Type : Library.types())
-    if (Defined.contains(Type->Name) && !llvm::is_contained(All, Type))
+  // The typedefs and enumerations the closure names through pointers too, in
+  // the library's order.  They are looked up by name: a program's library
+  // holds tens of thousands of types, and one function's unit a few.
+  const size_t HeldByValue = All.size();
+  for (llvm::StringRef Name : Defined.keys())
+    if (const LocalType *Type = Library.find(Name);
+        Type && !llvm::is_contained(All, Type))
       All.push_back(Type);
+  std::sort(All.begin() + HeldByValue, All.end(),
+            [](const LocalType *A, const LocalType *B) {
+              return A->Ordinal < B->Ordinal;
+            });
   // The system's own types, which a unit that includes its headers has from
   // them: the unit includes the headers and checks that they lay each type
   // out as the program does, and defines the rest.

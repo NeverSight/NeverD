@@ -6,6 +6,8 @@
 
 #include "neverd/types/PDBTypeImport.h"
 
+#include "PDBTypeRecords.h"
+
 #include "neverd/types/CodeViewCallingConvention.h"
 #include "neverd/types/CodeViewFunctionParameters.h"
 #include "neverd/types/Limits.h"
@@ -14,12 +16,9 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
-#include "llvm/DebugInfo/CodeView/CVTypeVisitor.h"
-#include "llvm/DebugInfo/CodeView/LazyRandomTypeCollection.h"
 #include "llvm/DebugInfo/CodeView/TypeDeserializer.h"
 #include "llvm/DebugInfo/CodeView/TypeIndex.h"
 #include "llvm/DebugInfo/CodeView/TypeRecord.h"
-#include "llvm/DebugInfo/CodeView/TypeVisitorCallbacks.h"
 #include "llvm/DebugInfo/PDB/IPDBSession.h"
 #include "llvm/DebugInfo/PDB/Native/DbiStream.h"
 #include "llvm/DebugInfo/PDB/Native/NativeSession.h"
@@ -96,60 +95,27 @@ bool isClassKind(cv::TypeLeafKind Kind) {
          Kind == cv::LF_INTERFACE;
 }
 
-/// What one field list holds, in order.
-class FieldCollector final : public cv::TypeVisitorCallbacks {
-public:
-  struct Data {
-    std::string Name;
-    cv::TypeIndex Type;
-    uint64_t Offset = 0;
-    /// A base class, or the pointer to the class's virtual functions: the
-    /// list names them before the members, whatever their offsets.
-    bool Base = false;
-  };
+using Named = PDBTypeRecords::Named;
+using Field = PDBTypeRecords::MemberList::Field;
 
-  llvm::Error visitKnownMember(cv::CVMemberRecord &,
-                               cv::DataMemberRecord &Record) override {
-    Fields.push_back(
-        {Record.getName().str(), Record.getType(), Record.getFieldOffset()});
-    return llvm::Error::success();
+/// The name \p Of has in its record: a base class and the pointer to the
+/// class's virtual functions have none of their own.
+std::string nameOf(const Field &Of) {
+  switch (Of.Is) {
+  case Field::Kind::Data:
+    return Of.Name.str();
+  case Field::Kind::Base:
+    return "baseclass_" + std::to_string(Of.Offset);
+  case Field::Kind::Functions:
+    return "__vftable";
   }
-  llvm::Error visitKnownMember(cv::CVMemberRecord &,
-                               cv::BaseClassRecord &Record) override {
-    Fields.push_back({"baseclass_" + std::to_string(Record.getBaseOffset()),
-                      Record.getBaseType(), Record.getBaseOffset(), true});
-    return llvm::Error::success();
-  }
-  llvm::Error visitKnownMember(cv::CVMemberRecord &,
-                               cv::VFPtrRecord &Record) override {
-    Fields.push_back({"__vftable", Record.getType(), 0, true});
-    return llvm::Error::success();
-  }
-  llvm::Error visitKnownMember(cv::CVMemberRecord &,
-                               cv::EnumeratorRecord &Record) override {
-    const llvm::APSInt &Value = Record.getValue();
-    Enumerators.push_back({Record.getName().str(),
-                           Value.isSigned()
-                               ? static_cast<uint64_t>(Value.getSExtValue())
-                               : Value.getZExtValue(),
-                           std::string()});
-    return llvm::Error::success();
-  }
-  llvm::Error visitKnownMember(cv::CVMemberRecord &,
-                               cv::ListContinuationRecord &Record) override {
-    Continuation = Record.getContinuationIndex();
-    return llvm::Error::success();
-  }
-
-  std::vector<Data> Fields;
-  std::vector<Enumerator> Enumerators;
-  std::optional<cv::TypeIndex> Continuation;
-};
+  return {};
+}
 
 class Importer {
 public:
-  Importer(llvm::pdb::TpiStream &Tpi, TypeLibrary &Library)
-      : Tpi(Tpi), Types(Tpi.typeCollection()), Library(Library) {}
+  Importer(const llvm::pdb::TpiStream &Tpi, TypeLibrary &Library)
+      : Types(Tpi), Library(Library) {}
 
   PDBTypeImportStats run();
 
@@ -195,18 +161,16 @@ private:
   /// The bytes of the member \p Fields[\p I] of a record of \p Size bytes.
   /// One of a type the stream only declares has those up to the next member,
   /// and one of a type that goes past the record those the record has left.
-  uint64_t extentOf(llvm::ArrayRef<FieldCollector::Data> Fields, size_t I,
-                    uint64_t Size);
+  uint64_t extentOf(llvm::ArrayRef<Field> Fields, size_t I, uint64_t Size);
   std::shared_ptr<const RecordDef> record(cv::TypeIndex Definition);
   std::shared_ptr<const EnumDef> enumeration(cv::TypeIndex Definition);
   std::shared_ptr<const FunctionDef> function(cv::TypeIndex Return,
                                               cv::CallingConvention Convention,
                                               cv::TypeIndex Arguments,
                                               unsigned ParameterCount);
-  /// The members of the field list \p List, its continuations included, of a
-  /// record of \p Size bytes: the bases that hold data first, in the order
-  /// they lie.
-  FieldCollector fields(cv::TypeIndex List, uint64_t Size = 0);
+  /// The members of the class or union \p Record: the bases that hold data
+  /// first, in the order they lie.
+  std::vector<Field> fields(const Named &Record);
 
   /// One more type read for another. A malformed stream may nest them without
   /// end, or in themselves.
@@ -224,8 +188,7 @@ private:
     unsigned &Depth;
   };
 
-  llvm::pdb::TpiStream &Tpi;
-  cv::LazyRandomTypeCollection &Types;
+  const PDBTypeRecords Types;
   TypeLibrary &Library;
   llvm::StringMap<cv::TypeIndex> ByUniqueName;
   llvm::StringMap<cv::TypeIndex> ByName;
@@ -252,56 +215,27 @@ private:
 };
 
 std::optional<cv::TypeIndex> Importer::definition(cv::TypeIndex Index) {
-  const cv::CVType Type = Types.getType(Index);
-  llvm::StringRef Name, Unique;
-  bool Forward = false;
-  if (isClassKind(Type.kind())) {
-    auto Record = deserialize<cv::ClassRecord>(Type);
-    if (!Record)
-      return std::nullopt;
-    Forward = Record->isForwardRef();
-    Name = Record->getName();
-    Unique = Record->hasUniqueName() ? Record->getUniqueName() : "";
-  } else if (Type.kind() == cv::LF_UNION) {
-    auto Record = deserialize<cv::UnionRecord>(Type);
-    if (!Record)
-      return std::nullopt;
-    Forward = Record->isForwardRef();
-    Name = Record->getName();
-    Unique = Record->hasUniqueName() ? Record->getUniqueName() : "";
-  } else if (Type.kind() == cv::LF_ENUM) {
-    auto Record = deserialize<cv::EnumRecord>(Type);
-    if (!Record)
-      return std::nullopt;
-    Forward = Record->isForwardRef();
-    Name = Record->getName();
-    Unique = Record->hasUniqueName() ? Record->getUniqueName() : "";
-  } else {
+  const Named *Type = Types.named(Index);
+  if (!Type)
     return std::nullopt;
-  }
-  if (!Forward)
+  if (!Type->Forward)
     return Index;
-  if (!Unique.empty())
-    if (auto Found = ByUniqueName.find(Unique); Found != ByUniqueName.end())
+  if (!Type->UniqueName.empty())
+    if (auto Found = ByUniqueName.find(Type->UniqueName);
+        Found != ByUniqueName.end())
       return Found->second;
-  if (auto Found = ByName.find(Name); Found != ByName.end())
+  if (auto Found = ByName.find(Type->Name); Found != ByName.end())
     return Found->second;
   return std::nullopt;
 }
 
 std::optional<cv::TypeIndex> Importer::smallerDefinition(cv::TypeIndex Index,
                                                          uint64_t Room) {
-  const cv::CVType Type = Types.getType(Index);
-  llvm::StringRef Key;
-  if (isClassKind(Type.kind())) {
-    if (auto Record = deserialize<cv::ClassRecord>(Type))
-      Key =
-          Record->hasUniqueName() ? Record->getUniqueName() : Record->getName();
-  } else if (Type.kind() == cv::LF_UNION) {
-    if (auto Record = deserialize<cv::UnionRecord>(Type))
-      Key =
-          Record->hasUniqueName() ? Record->getUniqueName() : Record->getName();
-  }
+  const Named *Type = Types.named(Index);
+  if (!Type || Type->isEnum())
+    return std::nullopt;
+  const llvm::StringRef Key =
+      Type->UniqueName.empty() ? Type->Name : Type->UniqueName;
   if (Key.empty())
     return std::nullopt;
   std::optional<cv::TypeIndex> Best;
@@ -317,20 +251,10 @@ bool Importer::ownsName(llvm::StringRef Name, cv::TypeIndex Definition) {
   const auto Chosen = ByName.find(Name);
   if (Chosen == ByName.end() || Chosen->second == Definition)
     return true;
-  const auto members =
-      [&](cv::TypeIndex Index) -> std::optional<cv::TypeIndex> {
-    const cv::CVType Type = Types.getType(Index);
-    if (Type.kind() == cv::LF_UNION) {
-      if (auto Record = deserialize<cv::UnionRecord>(Type))
-        return Record->getFieldList();
-    } else if (isClassKind(Type.kind())) {
-      if (auto Record = deserialize<cv::ClassRecord>(Type))
-        return Record->getFieldList();
-    }
-    return std::nullopt;
-  };
-  const auto List = members(Definition);
-  return List && List == members(Chosen->second) &&
+  const Named *Own = Types.named(Definition);
+  const Named *Other = Types.named(Chosen->second);
+  return Own && !Own->isEnum() && Other && !Other->isEnum() &&
+         Own->Members == Other->Members &&
          sizeOf(Definition) == sizeOf(Chosen->second);
 }
 
@@ -350,7 +274,7 @@ uint64_t Importer::sizeOf(cv::TypeIndex Index) {
   if (Inside.tooDeep())
     return Size;
   Sizes[Index.getIndex()] = Size;
-  const cv::CVType Type = Types.getType(Index);
+  const cv::CVType Type = Types.get(Index);
   switch (Type.kind()) {
   case cv::LF_POINTER:
     if (auto Record = deserialize<cv::PointerRecord>(Type))
@@ -371,20 +295,14 @@ uint64_t Importer::sizeOf(cv::TypeIndex Index) {
   case cv::LF_STRUCTURE:
   case cv::LF_CLASS:
   case cv::LF_INTERFACE:
-    if (auto Definition = definition(Index))
-      if (auto Record =
-              deserialize<cv::ClassRecord>(Types.getType(*Definition)))
-        Size = Record->getSize();
-    break;
   case cv::LF_UNION:
     if (auto Definition = definition(Index))
-      if (auto Record =
-              deserialize<cv::UnionRecord>(Types.getType(*Definition)))
-        Size = Record->getSize();
+      if (const Named *Record = Types.named(*Definition))
+        Size = Record->Size;
     break;
   case cv::LF_ENUM:
-    if (auto Record = deserialize<cv::EnumRecord>(Type))
-      Size = sizeOf(Record->getUnderlyingType());
+    if (const Named *Record = Types.named(Index))
+      Size = sizeOf(Record->Underlying);
     break;
   default:
     break;
@@ -405,7 +323,7 @@ uint32_t Importer::alignOf(cv::TypeIndex Index) {
   if (Inside.tooDeep())
     return Alignment;
   Alignments[Index.getIndex()] = Alignment;
-  const cv::CVType Type = Types.getType(Index);
+  const cv::CVType Type = Types.get(Index);
   switch (Type.kind()) {
   case cv::LF_POINTER:
     Alignment = static_cast<uint32_t>(std::max<uint64_t>(sizeOf(Index), 1));
@@ -427,8 +345,8 @@ uint32_t Importer::alignOf(cv::TypeIndex Index) {
       Alignment = alignOf(Record->getType());
     break;
   case cv::LF_ENUM:
-    if (auto Record = deserialize<cv::EnumRecord>(Type))
-      Alignment = alignOf(Record->getUnderlyingType());
+    if (const Named *Record = Types.named(Index))
+      Alignment = alignOf(Record->Underlying);
     break;
   case cv::LF_STRUCTURE:
   case cv::LF_CLASS:
@@ -447,18 +365,8 @@ uint32_t Importer::alignOf(cv::TypeIndex Index) {
 const Importer::RecordLayout &Importer::layoutOf(cv::TypeIndex Definition) {
   if (auto Found = Layouts.find(Definition.getIndex()); Found != Layouts.end())
     return Found->second;
-  const cv::CVType Type = Types.getType(Definition);
-  cv::TypeIndex List;
-  uint64_t Size = 0;
-  if (Type.kind() == cv::LF_UNION) {
-    if (auto Record = deserialize<cv::UnionRecord>(Type)) {
-      List = Record->getFieldList();
-      Size = Record->getSize();
-    }
-  } else if (auto Record = deserialize<cv::ClassRecord>(Type)) {
-    List = Record->getFieldList();
-    Size = Record->getSize();
-  }
+  const Named *Record = Types.named(Definition);
+  const uint64_t Size = Record ? Record->Size : 0;
   // The largest power of two that divides a value.
   const auto divisor = [](uint64_t Value) {
     return static_cast<uint32_t>(std::min<uint64_t>(Value & (~Value + 1), 16));
@@ -469,15 +377,16 @@ const Importer::RecordLayout &Importer::layoutOf(cv::TypeIndex Definition) {
   RecordLayout Layout;
   uint32_t Natural = 1;
   uint64_t End = 0;
-  const std::vector<FieldCollector::Data> Fields = fields(List, Size).Fields;
+  const std::vector<Field> Fields =
+      Record ? fields(*Record) : std::vector<Field>();
   for (size_t I = 0; I < Fields.size(); ++I) {
-    const FieldCollector::Data &Field = Fields[I];
-    const uint32_t Alignment = alignOf(Field.Type);
+    const Field &Held = Fields[I];
+    const uint32_t Alignment = alignOf(Held.Type);
     Natural = std::max(Natural, Alignment);
-    End = std::max(End, Field.Offset + extentOf(Fields, I, Size));
+    End = std::max(End, Held.Offset + extentOf(Fields, I, Size));
     // A member, or a bitfield's storage unit, below its alignment.
-    if (Alignment > 1 && Field.Offset % Alignment) {
-      const uint32_t Allowed = divisor(Field.Offset);
+    if (Alignment > 1 && Held.Offset % Alignment) {
+      const uint32_t Allowed = divisor(Held.Offset);
       if (!Layout.Pack || Allowed < Layout.Pack)
         Layout.Pack = Allowed;
     }
@@ -528,7 +437,7 @@ TypeExprRef Importer::exprUncached(cv::TypeIndex Index, bool Held) {
       return makePointer(std::move(Base), Bytes);
     return Base;
   }
-  const cv::CVType Type = Types.getType(Index);
+  const cv::CVType Type = Types.get(Index);
   switch (Type.kind()) {
   case cv::LF_POINTER: {
     auto Record = deserialize<cv::PointerRecord>(Type);
@@ -579,13 +488,8 @@ TypeExprRef Importer::exprUncached(cv::TypeIndex Index, bool Held) {
   case cv::LF_INTERFACE:
   case cv::LF_UNION: {
     const bool Union = Type.kind() == cv::LF_UNION;
-    llvm::StringRef Name;
-    if (Union) {
-      if (auto Record = deserialize<cv::UnionRecord>(Type))
-        Name = Record->getName();
-    } else if (auto Record = deserialize<cv::ClassRecord>(Type)) {
-      Name = Record->getName();
-    }
+    const Named *Record = Types.named(Index);
+    const llvm::StringRef Name = Record ? Record->Name : llvm::StringRef();
     const bool Unnamed = isUnnamedPDBRecord(Name);
     if (Unnamed || Held)
       if (const auto Definition = definition(Index);
@@ -601,13 +505,13 @@ TypeExprRef Importer::exprUncached(cv::TypeIndex Index, bool Held) {
     return makeNamed(Name.str(), Union ? TypeKind::Union : TypeKind::Struct);
   }
   case cv::LF_ENUM: {
-    auto Record = deserialize<cv::EnumRecord>(Type);
+    const Named *Record = Types.named(Index);
     if (!Record)
       break;
-    if (isUnnamedPDBRecord(Record->getName()))
+    if (isUnnamedPDBRecord(Record->Name))
       if (auto Definition = definition(Index))
         return makeEnum(enumeration(*Definition));
-    return makeNamed(Record->getName().str(), TypeKind::Enum);
+    return makeNamed(Record->Name.str(), TypeKind::Enum);
   }
   case cv::LF_PROCEDURE: {
     auto Record = deserialize<cv::ProcedureRecord>(Type);
@@ -638,50 +542,30 @@ TypeExprRef Importer::exprUncached(cv::TypeIndex Index, bool Held) {
               : makeBuiltin(Builtin::Void);
 }
 
-FieldCollector Importer::fields(cv::TypeIndex List, uint64_t Size) {
-  FieldCollector Collector;
-  std::optional<cv::TypeIndex> Next = List;
-  // A long field list continues in another, which a well-formed stream never
-  // loops back from; the bound guards a malformed one.
-  for (unsigned Lists = 0;
-       Next && !Next->isNoneType() &&
-       Lists < ::neverd::limits::types::kPDBTypeImportImporterFieldsListsLimit;
-       ++Lists) {
-    const cv::CVType Type = Types.getType(*Next);
-    Collector.Continuation.reset();
-    if (Type.kind() != cv::LF_FIELDLIST)
-      break;
-    auto Record = deserialize<cv::FieldListRecord>(Type);
-    if (!Record)
-      break;
-    if (auto Err = cv::visitMemberRecordStream(Record->Data, Collector)) {
-      llvm::consumeError(std::move(Err));
-      break;
-    }
-    Next = Collector.Continuation;
-  }
+std::vector<Field> Importer::fields(const Named &Record) {
+  std::vector<Field> Fields = Types.members(Record.Members).Fields;
   // The compiler lays the bases that have virtual functions out before the
   // others, and the class's own pointer to its functions before both.
-  std::vector<FieldCollector::Data> &Fields = Collector.Fields;
-  const auto Members =
-      llvm::find_if_not(Fields, [](const auto &Field) { return Field.Base; });
-  const auto Bases = std::stable_partition(
-      Fields.begin(), Members, [&](const FieldCollector::Data &Field) {
-        return !holdsNothing(Field.Type);
+  const auto Members = llvm::find_if(
+      Fields, [](const Field &Held) { return Held.Is == Field::Kind::Data; });
+  const auto Bases =
+      std::stable_partition(Fields.begin(), Members, [&](const Field &Held) {
+        return !holdsNothing(Held.Type);
       });
-  std::stable_sort(Fields.begin(), Bases, [](const auto &A, const auto &B) {
+  std::stable_sort(Fields.begin(), Bases, [](const Field &A, const Field &B) {
     return A.Offset < B.Offset;
   });
   Fields.erase(Bases, Members);
   // A name defined more than once takes its largest definition, which a
   // member that holds another of them has no room for.
-  for (FieldCollector::Data &Field : Fields)
-    if (Field.Offset < Size && !Field.Type.isSimple() &&
-        !Field.Type.isNoneType() && sizeOf(Field.Type) > Size - Field.Offset)
+  for (Field &Held : Fields)
+    if (Held.Offset < Record.Size && !Held.Type.isSimple() &&
+        !Held.Type.isNoneType() &&
+        sizeOf(Held.Type) > Record.Size - Held.Offset)
       if (const auto Smaller =
-              smallerDefinition(Field.Type, Size - Field.Offset))
-        Field.Type = *Smaller;
-  return Collector;
+              smallerDefinition(Held.Type, Record.Size - Held.Offset))
+        Held.Type = *Smaller;
+  return Fields;
 }
 
 bool Importer::holdsNothing(cv::TypeIndex Index) {
@@ -690,35 +574,32 @@ bool Importer::holdsNothing(cv::TypeIndex Index) {
   const auto Definition = definition(Index);
   if (!Definition)
     return false;
-  const cv::CVType Type = Types.getType(*Definition);
-  if (!isClassKind(Type.kind()))
+  const Named *Record = Types.named(*Definition);
+  if (!Record || !Record->isClass())
     return false;
   if (const auto [Known, New] =
           Empty.try_emplace(Definition->getIndex(), false);
       !New)
     return Known->second;
-  const auto Record = deserialize<cv::ClassRecord>(Type);
-  return Empty[Definition->getIndex()] =
-             Record &&
-             fields(Record->getFieldList(), Record->getSize()).Fields.empty();
+  return Empty[Definition->getIndex()] = fields(*Record).empty();
 }
 
-uint64_t Importer::extentOf(llvm::ArrayRef<FieldCollector::Data> Fields,
-                            size_t I, uint64_t Size) {
-  const FieldCollector::Data &Field = Fields[I];
-  const uint64_t Bytes = sizeOf(Field.Type);
-  if (Field.Type.isSimple() || Field.Type.isNoneType())
+uint64_t Importer::extentOf(llvm::ArrayRef<Field> Fields, size_t I,
+                            uint64_t Size) {
+  const Field &Held = Fields[I];
+  const uint64_t Bytes = sizeOf(Held.Type);
+  if (Held.Type.isSimple() || Held.Type.isNoneType())
     return Bytes;
-  const cv::TypeLeafKind Kind = Types.getType(Field.Type).kind();
+  const cv::TypeLeafKind Kind = Types.get(Held.Type).kind();
   if (!isClassKind(Kind) && Kind != cv::LF_UNION)
     return Bytes;
   if (Bytes)
-    return Field.Offset < Size ? std::min(Bytes, Size - Field.Offset) : Bytes;
+    return Held.Offset < Size ? std::min(Bytes, Size - Held.Offset) : Bytes;
   uint64_t End = Size;
-  for (const FieldCollector::Data &Other : Fields)
-    if (Other.Offset > Field.Offset)
+  for (const Field &Other : Fields)
+    if (Other.Offset > Held.Offset)
       End = std::min(End, Other.Offset);
-  return End > Field.Offset ? End - Field.Offset : 0;
+  return End > Held.Offset ? End - Held.Offset : 0;
 }
 
 TypeExprRef Importer::memberPointer(const cv::PointerRecord &Pointer) {
@@ -764,39 +645,27 @@ TypeExprRef Importer::memberPointer(const cv::PointerRecord &Pointer) {
 }
 
 std::shared_ptr<const RecordDef> Importer::record(cv::TypeIndex Definition) {
-  const cv::CVType Type = Types.getType(Definition);
+  const Named *Record = Types.named(Definition);
   auto Result = std::make_shared<RecordDef>();
-  cv::TypeIndex List;
-  if (Type.kind() == cv::LF_UNION) {
-    auto Record = deserialize<cv::UnionRecord>(Type);
-    if (!Record)
-      return Result;
-    Result->Union = true;
-    Result->Size = Record->getSize();
-    List = Record->getFieldList();
-  } else {
-    auto Record = deserialize<cv::ClassRecord>(Type);
-    if (!Record)
-      return Result;
-    Result->Size = Record->getSize();
-    List = Record->getFieldList();
-  }
+  if (!Record)
+    return Result;
+  Result->Union = Record->isUnion();
+  Result->Size = Record->Size;
   const RecordLayout &Layout = layoutOf(Definition);
   Result->Pack = Layout.Pack;
   Result->Alignment = Layout.Declared;
-  FieldCollector Collector = fields(List, Result->Size);
+  const std::vector<Field> Fields = fields(*Record);
   std::vector<FlatMember> Flat;
-  Flat.reserve(Collector.Fields.size());
-  for (size_t I = 0; I < Collector.Fields.size(); ++I) {
-    const FieldCollector::Data &Field = Collector.Fields[I];
+  Flat.reserve(Fields.size());
+  for (size_t I = 0; I < Fields.size(); ++I) {
+    const Field &Held = Fields[I];
     FlatMember Member;
-    Member.Name = Field.Name;
-    Member.BitOffset = Field.Offset * 8;
+    Member.Name = nameOf(Held);
+    Member.BitOffset = Held.Offset * 8;
     Member.StorageBitOffset = Member.BitOffset;
-    if (!Field.Type.isSimple() &&
-        Types.getType(Field.Type).kind() == cv::LF_BITFIELD) {
-      if (auto Bits =
-              deserialize<cv::BitFieldRecord>(Types.getType(Field.Type))) {
+    if (const cv::CVType Type = Types.get(Held.Type);
+        Type.kind() == cv::LF_BITFIELD) {
+      if (auto Bits = deserialize<cv::BitFieldRecord>(Type)) {
         Member.Type = expr(Bits->getType());
         Member.BitWidth = Bits->getBitSize();
         Member.BitOffset += Bits->getBitOffset();
@@ -805,12 +674,12 @@ std::shared_ptr<const RecordDef> Importer::record(cv::TypeIndex Definition) {
       }
     }
     if (!Member.BitWidth) {
-      const uint64_t Bytes = extentOf(Collector.Fields, I, Result->Size);
-      Member.Type = Bytes == sizeOf(Field.Type)
-                        ? expr(Field.Type, /*Held=*/true)
+      const uint64_t Bytes = extentOf(Fields, I, Result->Size);
+      Member.Type = Bytes == sizeOf(Held.Type)
+                        ? expr(Held.Type, /*Held=*/true)
                         : makeArray(makeBuiltin(Builtin::UChar), Bytes);
       Member.StorageBits = Bytes * 8;
-      Member.Alignment = alignOf(Field.Type);
+      Member.Alignment = alignOf(Held.Type);
     }
     if (Result->Pack)
       Member.Alignment = std::min(Member.Alignment, Result->Pack);
@@ -831,14 +700,15 @@ std::shared_ptr<const RecordDef> Importer::record(cv::TypeIndex Definition) {
 
 std::shared_ptr<const EnumDef> Importer::enumeration(cv::TypeIndex Definition) {
   auto Result = std::make_shared<EnumDef>();
-  auto Record = deserialize<cv::EnumRecord>(Types.getType(Definition));
-  if (!Record)
+  const Named *Record = Types.named(Definition);
+  if (!Record || !Record->isEnum())
     return Result;
-  const cv::TypeIndex Underlying = Record->getUnderlyingType();
+  const cv::TypeIndex Underlying = Record->Underlying;
   if (Underlying.isSimple())
     if (auto Kind = builtinOf(Underlying.getSimpleKind()))
       Result->Underlying = *Kind;
-  Result->Values = fields(Record->getFieldList()).Enumerators;
+  for (const auto &Value : Types.members(Record->Members).Values)
+    Result->Values.push_back({Value.Name.str(), Value.Bits, std::string()});
   // CodeView may spell -1 as 0xFFFFFFFF; a value takes the underlying
   // type's width and, when that type is signed, its sign.
   const unsigned Bits = Library.builtinBytes(Result->Underlying) * 8;
@@ -870,7 +740,7 @@ Importer::function(cv::TypeIndex Return, cv::CallingConvention Convention,
     return Result;
   if (Arguments.isSimple())
     return nullptr;
-  auto List = deserialize<cv::ArgListRecord>(Types.getType(Arguments));
+  auto List = deserialize<cv::ArgListRecord>(Types.get(Arguments));
   if (!List)
     return nullptr;
   const auto Parameters = codeViewFunctionParameters(
@@ -886,15 +756,14 @@ Importer::function(cv::TypeIndex Return, cv::CallingConvention Convention,
 
 PDBTypeImportStats Importer::run() {
   PDBTypeImportStats Stats;
-  const uint32_t First = Tpi.TypeIndexBegin();
-  const uint32_t Count = Tpi.getNumTypeRecords();
+  const uint32_t First = Types.first();
+  const uint32_t Count = Types.count();
   // Where each union, structure and enumeration is defined.  A name the
   // stream defines more than once, as the kernel defines the architectural
   // part of _KPRCB apart from the whole, takes its largest definition.
-  llvm::DenseMap<uint32_t, uint64_t> DefinedSizes;
   const auto choose = [&](llvm::StringMap<cv::TypeIndex> &Map,
                           llvm::StringRef Key, cv::TypeIndex Index,
-                          uint64_t Size, bool Identifies) {
+                          bool Identifies) {
     auto [It, Inserted] = Map.try_emplace(Key, Index);
     if (Inserted)
       return;
@@ -904,71 +773,38 @@ PDBTypeImportStats Importer::run() {
         Definitions.push_back(It->second);
       Definitions.push_back(Index);
     }
-    if (Size > DefinedSizes.lookup(It->second.getIndex()))
+    if (Types.named(Index)->Size > Types.named(It->second)->Size)
       It->second = Index;
   };
   for (uint32_t I = 0; I < Count; ++I) {
     const cv::TypeIndex Index(First + I);
-    const cv::CVType Type = Types.getType(Index);
-    llvm::StringRef Name, Unique;
-    bool Forward = true;
-    uint64_t Size = 0;
-    if (isClassKind(Type.kind())) {
-      if (auto Record = deserialize<cv::ClassRecord>(Type)) {
-        Forward = Record->isForwardRef();
-        Name = Record->getName();
-        Unique = Record->hasUniqueName() ? Record->getUniqueName() : "";
-        Size = Record->getSize();
-      }
-    } else if (Type.kind() == cv::LF_UNION) {
-      if (auto Record = deserialize<cv::UnionRecord>(Type)) {
-        Forward = Record->isForwardRef();
-        Name = Record->getName();
-        Unique = Record->hasUniqueName() ? Record->getUniqueName() : "";
-        Size = Record->getSize();
-      }
-    } else if (Type.kind() == cv::LF_ENUM) {
-      if (auto Record = deserialize<cv::EnumRecord>(Type)) {
-        Forward = Record->isForwardRef();
-        Name = Record->getName();
-        Unique = Record->hasUniqueName() ? Record->getUniqueName() : "";
-      }
-    }
-    if (Forward)
+    const Named *Type = Types.named(Index);
+    if (!Type || Type->Forward)
       continue;
-    DefinedSizes[Index.getIndex()] = Size;
+    const llvm::StringRef Unique = Type->UniqueName;
     if (!Unique.empty())
-      choose(ByUniqueName, Unique, Index, Size, /*Identifies=*/true);
-    choose(ByName, Name, Index, Size, /*Identifies=*/Unique.empty());
+      choose(ByUniqueName, Unique, Index, /*Identifies=*/true);
+    choose(ByName, Type->Name, Index, /*Identifies=*/Unique.empty());
   }
 
   // Every named type, in the order of its first record, defined once.
   for (uint32_t I = 0; I < Count; ++I) {
     const cv::TypeIndex Index(First + I);
-    const cv::CVType Type = Types.getType(Index);
-    const bool Class = isClassKind(Type.kind());
-    if (!Class && Type.kind() != cv::LF_UNION && Type.kind() != cv::LF_ENUM)
+    const Named *Type = Types.named(Index);
+    if (!Type)
       continue;
-    llvm::StringRef Name;
-    if (Class) {
-      if (auto Record = deserialize<cv::ClassRecord>(Type))
-        Name = Record->getName();
-    } else if (Type.kind() == cv::LF_UNION) {
-      if (auto Record = deserialize<cv::UnionRecord>(Type))
-        Name = Record->getName();
-    } else if (auto Record = deserialize<cv::EnumRecord>(Type)) {
-      Name = Record->getName();
-    }
+    const llvm::StringRef Name = Type->Name;
     if (isUnnamedPDBRecord(Name) || Library.find(Name))
       continue;
     LocalType Local;
     Local.Name = Name.str();
     Local.Origin = TypeOrigin::PDB;
     // The definition the name takes, wherever its first record is.
-    std::optional<cv::TypeIndex> Definition = definition(Index);
-    if (auto Chosen = ByName.find(Name); Chosen != ByName.end())
-      Definition = Chosen->second;
-    if (Type.kind() == cv::LF_ENUM) {
+    const auto Chosen = ByName.find(Name);
+    const auto Definition = Chosen != ByName.end()
+                                ? std::optional(Chosen->second)
+                                : definition(Index);
+    if (Type->isEnum()) {
       Local.Kind = TypeKind::Enum;
       if (!Definition) {
         ++Stats.DeclaredOnly;
@@ -980,6 +816,7 @@ PDBTypeImportStats Importer::run() {
       Library.define(std::move(Local));
       continue;
     }
+    const bool Class = Type->isClass();
     Local.Kind = Class ? TypeKind::Struct : TypeKind::Union;
     if (!Definition) {
       auto Declared = std::make_shared<RecordDef>();

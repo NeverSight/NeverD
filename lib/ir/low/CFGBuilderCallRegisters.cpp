@@ -45,9 +45,7 @@ std::optional<uint32_t> CFGBuilder::provedCalleePreservedGPRs(
     return false;
   };
   const BinaryImage &Image = *CurrentImg;
-  const auto *Names = NoReturnTargets && NoReturnTargets->isImageOnly()
-                          ? NoReturnTargets
-                          : nullptr;
+  const auto *Names = NoReturnTargets ? &NoReturnTargets->imageOnly() : nullptr;
   std::map<va_t, LocalRegisterEffect> Effects;
   std::map<va_t, unsigned> Depths{{Target, 0}};
   std::vector<va_t> Pending{Target};
@@ -58,7 +56,14 @@ std::optional<uint32_t> CFGBuilder::provedCalleePreservedGPRs(
     const va_t Entry = Pending[Next];
     if (Entry == CurrentFuncEntry || !Image.hasExecutableCodeOwnerAt(Entry))
       return std::nullopt;
-    const va_t End = Image.getFunctionMetadataEnd(Entry, ExecutableCodeOwners);
+    va_t End = Image.getFunctionMetadataEnd(Entry, ExecutableCodeOwners);
+    // Windows gives a leaf function no unwind record, so an image need not
+    // state where one ends. The end only bounds the work, as the proof follows
+    // the function's own control flow: the next function's start serves, too.
+    if (End == InvalidVA && KnownFuncEntries)
+      if (const auto After = KnownFuncEntries->upper_bound(Entry);
+          After != KnownFuncEntries->end())
+        End = *After;
     if (End == InvalidVA || End <= Entry ||
         End - Entry > limits::kMaxCFGCallRegisterProofBytes ||
         !Spend(End - Entry))
@@ -77,7 +82,9 @@ std::optional<uint32_t> CFGBuilder::provedCalleePreservedGPRs(
       Work += Block.Ops.size();
     if (!Spend(Work))
       return std::nullopt;
-    LocalRegisterEffect Effect = localRegisterEffect(Image, Body, Names);
+    LocalRegisterEffect Effect =
+        localRegisterEffect(Image, Body, Names, /*FixedCallReads=*/nullptr,
+                            /*ArgumentSources=*/nullptr, StackProbes);
     if (Effect.Unknown || Effect.Incomplete)
       return std::nullopt;
     for (va_t Callee : Effect.Callees) {

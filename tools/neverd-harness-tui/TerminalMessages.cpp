@@ -89,7 +89,7 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
       Selected = static_cast<int>(Choices.size());
     const auto name = speakerLabel(role);
     choose(name + QString(speakerWidth - columns(name) + 3, ' ') +
-               messageSummary(role, field(row, "text")),
+               messageSummary(role, inputSummary(row)),
            [this, row, mode] {
              if (mode.isEmpty())
                messageActions(row);
@@ -135,15 +135,21 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
              text = field(row, "text"), status = field(row, "status"),
              run = field(row, "runId");
   const bool reply = role == "assistant";
-  picker(speakerLabel(role) + "  ·  " + messageSummary(role, text));
+  const auto context = row.value("context").toList();
+  const bool photoOnly = text.isEmpty() && imageCount(context) > 0;
+  picker(speakerLabel(role) + "  ·  " +
+         messageSummary(role, inputSummary(row)));
   Back = [this] { messagePicker(); };
-  choose(guiText("ExecutionView", "Details"), [this, row, text, role] {
-    showMessageText(
-        row, speakerLabel(role) + "  ·  " + localStamp(field(row, "createdAt")),
-        text, role == "assistant" ? "markdown" : QString{});
-  });
-  choose(TerminalText::tr("Links and file locations"),
-         [this, row] { messageSource(row); });
+  if (!photoOnly) {
+    choose(guiText("ExecutionView", "Details"), [this, row, text, role] {
+      showMessageText(row,
+                      speakerLabel(role) + "  ·  " +
+                          localStamp(field(row, "createdAt")),
+                      text, role == "assistant" ? "markdown" : QString{});
+    });
+    choose(TerminalText::tr("Links and file locations"),
+           [this, row] { messageSource(row); });
+  }
   choose(reply ? guiText("ChatTranscript", "Start of reply")
                : guiText("PromptHistory", "Go to question"),
          [this, row] { jumpTo(row); });
@@ -156,9 +162,14 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
     choose(guiText("ExecutionView", "Execution"),
            [this, run] { execution(run); });
   }
-  for (const auto &item : row.value("context").toList()) {
+  for (const auto &item : context) {
     const auto value = item.toMap();
-    choose("↳  " + field(value, "title") + "  ·  " + field(value, "kind"),
+    if (photoOnly && !Selected && field(value, "kind") == "image")
+      Selected = static_cast<int>(Choices.size());
+    choose("↳  " + field(value, "title") + "  ·  " +
+               (field(value, "kind") == "image"
+                    ? guiText("ImageStrip", "View image")
+                    : field(value, "kind")),
            [this, value, row] {
              reference(value, false, [this, row] { messageActions(row); });
            });

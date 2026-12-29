@@ -20,6 +20,7 @@
 #include "../../AArch64LinuxAddress.h"
 #include "../CFloatConstant.h"
 #include "../LibraryPrototype.h"
+#include "../LinkedObjects.h"
 #include "../NativeIntegerTypes.h"
 #include "../OriginalImageSlotNotes.h"
 #include "../UnalignedMemory.h"
@@ -6826,6 +6827,10 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
   UnsignedCarrierTexts.clear();
   WiderMemberTexts.clear();
   DeclaredResultTexts.clear();
+  // The caller keeps the image's linked objects without a lock, collected on
+  // the first question: ask it before the threads do.
+  if (Opts.Image && !Opts.WholeProgram)
+    (void)linkedObjects(*Opts.Image, Opts, OwnLinkedObjects);
   parallelForEachWeighted(Weight, [&](auto Claim, size_t Total) {
     // The unit's declarations are written: each definition reads only what
     // they prepared and resets the rest, so a copy of this writer prints it

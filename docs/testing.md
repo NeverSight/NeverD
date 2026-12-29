@@ -6578,7 +6578,9 @@ them, and build again with `NEVERD_PROFILE_USE`:
 cmake -S . -B build-profile -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_PROFILE_GENERATE=ON
 cmake --build build-profile --target neverd neverd-worker
-LLVM_PROFILE_FILE="$PWD/profiles/%p-%m.profraw" build-profile/bin/neverd decompile <input> -o /dev/null
+export LLVM_PROFILE_FILE="$PWD/profiles/%p-%m.profraw"
+build-profile/bin/neverd decompile <input> -o /dev/null
+build-profile/bin/neverd fast-decompile <input> -o /dev/null
 llvm-profdata merge -output=neverd.profdata profiles/*.profraw
 cmake -S . -B build-optimized -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_PROFILE_USE="$PWD/neverd.profdata"

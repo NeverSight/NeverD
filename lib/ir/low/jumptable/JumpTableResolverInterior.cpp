@@ -198,7 +198,8 @@ bool CFGBuilder::isOwnedInteriorTarget(const BinaryImage &Img,
     return false;
   if ((Target % getInsnAlignment()) != 0 ||
       !Img.hasExecutableCodeOwnerAt(Target, ExecutableCodeOwners) ||
-      !Img.hasExecutableCodeOwnerRange(Target, getInsnAlignment()) ||
+      !hasExecutableCodeOwnerRange(Img, Target, getInsnAlignment(),
+                                   ExecutableCodeOwners) ||
       !Img.readVA(Target, 1))
     return false;
   // Never let an x86 data value that happens to point into an instruction

@@ -196,10 +196,18 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.Chat${suite} PROPERTIES
       LABELS "NeverDHarness" TIMEOUT 360)
   endforeach()
-  add_test(NAME NeverDHarness.ChatEffort
-    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatEffort.py"
-            "$<TARGET_FILE:neverd-harness>" --self-test)
-  set_tests_properties(NeverDHarness.ChatEffort PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  # Give each independent loopback phase its own deadline. Even the
+  # evidence checks alone start over 500 CLI processes on Windows.
+  function(add_harness_effort_test name shard)
+    add_test(NAME "NeverDHarness.${name}"
+      COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatEffort.py"
+              "$<TARGET_FILE:neverd-harness>" --self-test --shard "${shard}")
+    set_tests_properties("NeverDHarness.${name}" PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  endfunction()
+  add_harness_effort_test(ChatEffort trials)
+  add_harness_effort_test(ChatEffort.preflight preflight)
+  add_harness_effort_test(ChatEffort.evidence claims)
+  add_harness_effort_test(ChatEffort.judge judge)
   # Keep the original name for the provider grid. Each join protocol gets
   # a fresh fixture; a deadline failure must not hide results from other arms.
   foreach(shard providers context responses messages chat-completions deadlines)

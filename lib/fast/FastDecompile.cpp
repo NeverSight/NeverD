@@ -139,6 +139,9 @@ struct Summary {
     uint16_t Positions;
     /// It also passes on the address of a result it was passed.
     bool ResultAddress;
+    /// Where the destination's facts were still to come: the positions it
+    /// passes on should a call of it list what the call itself shows.
+    uint16_t Shown;
   };
   llvm::SmallVector<Forward, 0> Forwards;
   /// Each value it passes, in a register it set, to a function of the
@@ -147,6 +150,8 @@ struct Summary {
   /// function itself was passed, as FunctionFlow::laterFrom() numbers it.
   /// It reads that only where the function called takes the argument.
   struct LaterPass {
+    /// The first word passed on the stack, past the positions of registers.
+    static constexpr unsigned StackWord = 32;
     va_t Target;
     uint8_t Position;
     /// Not every path to the call set it for that: it is passed only to a
@@ -2301,7 +2306,38 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   const Statement *Only = nullptr;
   NamedTransfers.clear();
   OpaqueBody = false;
-  for (uint32_t Id : Graph.Order)
+  // The arguments it does not read itself that the block stored in its frame
+  // since the last call, as laterFromSome() numbers them, and where. The text
+  // of a call lists such a word where the function called takes it.
+  struct StoredArgument {
+    int64_t Offset;
+    uint32_t After;
+    uint32_t From;
+  };
+  llvm::SmallVector<StoredArgument, 8> Stored;
+  const bool ListsWords =
+      Registers.ListsStackArguments && !Registers.ArgumentsOnStack;
+  const int64_t Word = Registers.stackWord();
+  const auto StoresArgument = [&](const Statement &S, uint32_t Id) {
+    if (S.Kind != StatementKind::Store || S.Space != 0 ||
+        !Values.isStackRelative(S.A)) {
+      Stored.clear();
+      return;
+    }
+    const uint32_t From =
+        S.Size == Word ? Flow.laterFromSome(S.B, Id) : uint32_t(0);
+    if (!From && Stored.empty())
+      return;
+    const int64_t Offset = Values.stackOffset(S.A);
+    llvm::erase_if(Stored, [&](const StoredArgument &Before) {
+      return Before.Offset < Offset + S.Size && Offset < Before.Offset + Word;
+    });
+    if (From)
+      Stored.push_back({Offset, Values.stackAfter(S.A), From});
+  };
+  for (uint32_t Id : Graph.Order) {
+    Stored.clear();
+    const bool StoresWords = ListsWords && Flow.leavesAny(Id);
     for (const Statement &S : Body.statements(Body.Blocks[Id])) {
       // What readParameters() goes by.
       if (S.isNamedTransfer())
@@ -2342,12 +2378,15 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
         if (Leaves && !neverReturnsFrom(S))
           Out.MayReturn = true;
         if (S.A == NoValue) {
-          const uint16_t Positions = Flow.forwarded(S) & ~Floats;
+          const uint16_t Forwarded = Flow.forwarded(S);
+          const uint16_t Positions = Forwarded & ~Floats;
           const bool Address = Flow.forwardsResultAddress(S);
+          const bool Later = Flow.later(S);
           if (Positions || Address)
             Out.Forwards.push_back(
-                {S.Target, S.ThroughSlot, Positions, Address});
-          if (Flow.later(S)) {
+                {S.Target, S.ThroughSlot, Positions, Address,
+                 Later ? Flow.forwardedAsShown(S, Positions) : uint16_t(0)});
+          if (Later) {
             const auto Pass = [&](unsigned Position, bool BySome,
                                   uint32_t From) {
               if (From)
@@ -2359,12 +2398,23 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
                 const unsigned Position = llvm::countr_zero(Set);
                 Pass(Position, false, Flow.laterFrom(Body, S, Position));
               }
-            for (uint16_t Set = Flow.passedBySome(S); Set; Set &= Set - 1) {
-              const unsigned Position = llvm::countr_zero(Set);
-              uint32_t From = Flow.laterFromSome(Body, S, Position);
-              if (Position < 8)
-                From &= ~(uint32_t(1) << Position & Floats);
-              Pass(Position, true, From);
+            Flow.forEachPassedBySome(
+                Body, S, Forwarded, [&](unsigned Position, uint32_t From) {
+                  if (Position < 8)
+                    From &= ~(uint32_t(1) << Position & Floats);
+                  Pass(Position, true, From);
+                });
+            const fast::Value Top = Body.operands(S).back();
+            if (!Stored.empty() && Values.isStackRelative(Top)) {
+              const int64_t First = Values.stackOffset(Top) +
+                                    (Leaves ? Registers.StackArgumentsAtEntry
+                                            : Registers.StackArgumentsFrom);
+              for (const auto &[Offset, After, From] : Stored)
+                if (const int64_t Past = Offset - First;
+                    After == Values.stackAfter(Top) && Past >= 0 &&
+                    Past % Word == 0 &&
+                    Past / Word < fast::limits::kMaxStackArguments)
+                  Pass(Summary::LaterPass::StackWord + Past / Word, true, From);
             }
           }
         }
@@ -2372,7 +2422,10 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
       default:
         break;
       }
+      if (StoresWords && S.ChangesMemory)
+        StoresArgument(S, Id);
     }
+  }
   if (Count == 1 && Only->Kind == StatementKind::ComputedJump &&
       Only->Jump == JumpKind::Tail && Only->A == NoValue &&
       Names.Imports.count(Only->Target) && leavesArguments(*Only))
@@ -5768,6 +5821,10 @@ llvm::Error run(const BinaryImage &Image,
     return ((1u << std::min(Count, 8u)) - 1) & ~unsigned(Skipped);
   };
   const auto Takes = [&](const ArgumentShape &Of, unsigned Position) {
+    if (Position >= Summary::LaterPass::StackWord) {
+      const unsigned K = Position - Summary::LaterPass::StackWord;
+      return K < Of.Stack && !stackWordSkipped(Of, K);
+    }
     if (Position < Integers)
       return Position < Of.Integers && !((Of.Skipped >> Position) & 1);
     const unsigned P = Position - Integers;
@@ -5785,13 +5842,31 @@ llvm::Error run(const BinaryImage &Image,
     uint8_t Position;
   };
   std::vector<ResolvedLater> Laters;
-  // Those of what only some path to a call set for the function called.
+  // Those of what only some path to a call set for the function called, and
+  // what is left in its registers for one whose calls list what they show.
   std::vector<ResolvedLater> SomeLaters;
+  // A call lists what it shows where the function called is left out, takes a
+  // variable list or is the stub of an import nothing is known of, as the
+  // facts below have it.
+  const auto ListsWhatIsShown = [&](va_t Target) {
+    const size_t I = Defined(Target);
+    if (I == NoFunction || !HasArguments(I))
+      return true;
+    const va_t Slot = Summaries[I].ThunkSlot;
+    if (Prototype[I] || Slot == InvalidVA)
+      return SavesAll[I] != 0;
+    if (SameName[I] != NoFunction)
+      return SavesAll[SameName[I]] != 0;
+    return !Facts.find(Slot, true);
+  };
   const auto ResolveLater = [&] {
     Laters.reserve(LaterCount.load(std::memory_order_relaxed));
     for (size_t I = 0; I < Count; ++I) {
       if (SavesAll[I] || Declared[I])
         continue;
+      for (const Summary::Forward &F : Summaries[I].Forwards)
+        if (F.Shown && ListsWhatIsShown(F.Target))
+          SomeLaters.push_back({I, nullptr, F.Shown, 0});
       for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
         const ArgumentShape *Target = nullptr;
         const size_t Callee = Defined(L.Target);

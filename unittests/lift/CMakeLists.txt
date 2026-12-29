@@ -1755,6 +1755,7 @@ add_neverd_unittest(NeverDJumpTableTests
   core/JumpTableAddressTests.cpp
   core/JumpTableCOFFBaseTests.cpp
   core/JumpTableCOFFNarrowGuardTests.cpp
+  core/JumpTableCOFFThreadedSwitchTests.cpp
   core/JumpTableCOFFJoinedTwoLevelTests.cpp
   core/GuardExpressionTests.cpp
   core/AffineFrameStateTests.cpp

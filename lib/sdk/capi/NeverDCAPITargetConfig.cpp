@@ -17,13 +17,24 @@
 using namespace neverd;
 using namespace neverd::sdk;
 
+/// Gives \p Setting of \p S the value \p Choice.  What the session holds of
+/// the image stands where that is the one it has: a caller that states every
+/// setting, as the command line does, does not list a large program's
+/// functions again for each.
+template <typename T>
+static void choose(Session &S, T &Setting, const T &Choice) {
+  S.clearError();
+  if (Setting == Choice)
+    return;
+  Setting = Choice;
+  S.invalidatePipeline();
+}
+
 void neverd_evm_set_strict(neverd_session_t Sess, int Strict) {
   auto *S = static_cast<Session *>(Sess);
   if (!S)
     return;
-  S->clearError();
-  S->EVMStrict = Strict != 0;
-  S->invalidatePipeline();
+  choose(*S, S->EVMStrict, Strict != 0);
 }
 
 int neverd_evm_set_hardfork(neverd_session_t Sess, const char *Hardfork) {
@@ -35,9 +46,7 @@ int neverd_evm_set_hardfork(neverd_session_t Sess, const char *Hardfork) {
     S->setError("unknown EVM hardfork: " + std::string(Hardfork));
     return 0;
   }
-  S->clearError();
-  S->EVMFork = *Fork;
-  S->invalidatePipeline();
+  choose(*S, S->EVMFork, *Fork);
   return 1;
 }
 
@@ -45,9 +54,7 @@ void neverd_sbf_set_strict(neverd_session_t Sess, int Strict) {
   auto *S = static_cast<Session *>(Sess);
   if (!S)
     return;
-  S->clearError();
-  S->SBFStrict = Strict != 0;
-  S->invalidatePipeline();
+  choose(*S, S->SBFStrict, Strict != 0);
 }
 
 int neverd_sbf_set_version(neverd_session_t Sess, const char *Version) {
@@ -59,9 +66,7 @@ int neverd_sbf_set_version(neverd_session_t Sess, const char *Version) {
     S->setError("unknown SBF version: " + std::string(Version));
     return 0;
   }
-  S->clearError();
-  S->SBFVersion = *Parsed;
-  S->invalidatePipeline();
+  choose(*S, S->SBFVersion, *Parsed);
   return 1;
 }
 
@@ -74,9 +79,7 @@ int neverd_sbf_set_cluster(neverd_session_t Sess, const char *Cluster) {
     S->setError("unknown Solana cluster: " + std::string(Cluster));
     return 0;
   }
-  S->clearError();
-  S->SBFProfile.OnCluster = *Parsed;
-  S->invalidatePipeline();
+  choose(*S, S->SBFProfile.OnCluster, *Parsed);
   return 1;
 }
 
@@ -84,9 +87,7 @@ void neverd_sbf_set_slot(neverd_session_t Sess, neverd_slot_t Slot) {
   auto *S = static_cast<Session *>(Sess);
   if (!S)
     return;
-  S->clearError();
-  S->SBFProfile.Slot = Slot;
-  S->invalidatePipeline();
+  choose(*S, S->SBFProfile.Slot, uint64_t{Slot});
 }
 
 int neverd_sbf_set_loader(neverd_session_t Sess, const char *Loader) {
@@ -98,9 +99,7 @@ int neverd_sbf_set_loader(neverd_session_t Sess, const char *Loader) {
     S->setError("unknown Solana loader: " + std::string(Loader));
     return 0;
   }
-  S->clearError();
-  S->SBFProfile.OwningLoader = *Parsed;
-  S->invalidatePipeline();
+  choose(*S, S->SBFProfile.OwningLoader, *Parsed);
   return 1;
 }
 
@@ -113,9 +112,7 @@ int neverd_sbf_set_purpose(neverd_session_t Sess, const char *Purpose) {
     S->setError("unknown runtime purpose: " + std::string(Purpose));
     return 0;
   }
-  S->clearError();
-  S->SBFProfile.Purpose = *Parsed;
-  S->invalidatePipeline();
+  choose(*S, S->SBFProfile.Purpose, *Parsed);
   return 1;
 }
 

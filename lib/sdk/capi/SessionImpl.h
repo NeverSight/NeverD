@@ -650,6 +650,11 @@ struct Session {
   HighCEmitter CEmitter;
   const Symbol *CEmitterSymbols = nullptr;
   size_t CEmitterSymbolCount = 0;
+  /// The image's linked data objects (linkedObjects()), with the symbol
+  /// table they were read from; clearPipeline() drops them.
+  std::optional<std::map<va_t, LinkedDataObject>> LinkedObjects;
+  const Symbol *LinkedObjectSymbols = nullptr;
+  size_t LinkedObjectSymbolCount = 0;
 
   PatchResult LastPatch;
   std::string LastSourcePatchReport;
@@ -1197,6 +1202,7 @@ struct Session {
     RecoveredSizes.clear();
     CEmitterSymbols = nullptr;
     CEmitterSymbolCount = 0;
+    LinkedObjects.reset();
   }
 
   /// The emitter of this session's C.  It reads the image's function names
@@ -1210,6 +1216,19 @@ struct Session {
       CEmitterSymbolCount = Img.Symbols.size();
     }
     return CEmitter;
+  }
+
+  /// The objects one function's C names by their symbols
+  /// (collectLinkedDataObjects), kept from one view to the next as the
+  /// emitter keeps the function names.
+  const std::map<va_t, LinkedDataObject> &linkedObjects() {
+    if (!LinkedObjects || LinkedObjectSymbols != Img.Symbols.data() ||
+        LinkedObjectSymbolCount != Img.Symbols.size()) {
+      LinkedObjects.emplace(collectLinkedDataObjects(Img));
+      LinkedObjectSymbols = Img.Symbols.data();
+      LinkedObjectSymbolCount = Img.Symbols.size();
+    }
+    return *LinkedObjects;
   }
 
   /// Only navigation may keep immutable image facts. Edits, reloads and

@@ -14,6 +14,7 @@
 #include "app/ProjectGit.h"
 #include "app/QuickMarkdownDocument.h"
 #include "app/SourceSyntax.h"
+#include "client/ImageInput.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppearanceSettings.h"
 #include "platform/HarnessAppearance.h"
@@ -50,6 +51,7 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -210,6 +212,8 @@ private slots:
     QVERIFY(!theme.isEmpty());
     qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
                              "Theme");
+    qmlRegisterType<AttachmentPreview>("NeverD.Harness", 1, 0,
+                                       "AttachmentPreview");
     qmlRegisterType<ProjectGit>("NeverD.Harness", 1, 0, "ProjectGit");
     qmlRegisterType<ProjectDocument>("NeverD.Harness", 1, 0, "ProjectDocument");
     qmlRegisterType<PathDirectory>("NeverD.Harness", 1, 0, "PathDirectory");
@@ -3799,7 +3803,11 @@ ChatComposer {
   void editInWorkspace() { checkMainWindow(WindowCheck::Editor); }
   void reviewUnsavedFiles() { checkMainWindow(WindowCheck::UnsavedFiles); }
   void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
-  void dropAnalysisObjects() { checkMainWindow(WindowCheck::ObjectDrop); }
+  void dropAnalysisObjects() {
+    QTest::failOnWarning(
+        QRegularExpression("EvidenceView[.]qml:.*Binding loop"));
+    checkMainWindow(WindowCheck::ObjectDrop);
+  }
   void pasteAndDropImages() {
     if (QGuiApplication::platformName() != "offscreen")
       QSKIP("Do not replace the desktop clipboard");
@@ -7181,17 +7189,64 @@ private:
       const auto find = [&](const char *name) {
         return visibleItem(window->contentItem(), name);
       };
+      // An async decode can finish before the ListView has laid out its
+      // delegate. Check the rendered fixture at the actual click position.
+      const auto showsRedImage = [&](const char *name) {
+        const auto frame = window->grabWindow();
+        const auto *item = find(name);
+        if (!item || item->width() <= 0 || item->height() <= 0)
+          return false;
+        const auto point = item->mapToScene(item->boundingRect().center());
+        const auto pixel = (point * window->devicePixelRatio()).toPoint();
+        return frame.valid(pixel) && frame.pixelColor(pixel) == QColor(Qt::red);
+      };
       const auto clickImageControl = [&](const char *name) {
         QTRY_VERIFY(find(name) && find(name)->isEnabled());
+        QVERIFY(waitForFrame(*window));
         auto *control = find(name);
+        QVERIFY(control && control->isEnabled());
         QTest::mouseClick(
             window, Qt::LeftButton, {},
             control->mapToScene(control->boundingRect().center()).toPoint());
       };
+      QTRY_VERIFY(showsRedImage("imagePreview:0"));
       clickImageControl("imagePreview:0");
       QTRY_VERIFY(find("imageViewer"));
+      QTRY_VERIFY(find("attachmentViewerImage") &&
+                  find("attachmentViewerImage")->property("ready").toBool());
+      QTRY_VERIFY(showsRedImage("attachmentViewerImage"));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("imageViewer"));
+      const auto imageRoot =
+          workspace.activeProject().value("imageRoot").toString();
+      const auto ref = workspace.draftContext().first().toMap();
+      const auto bytes = storedImagePng(imageRoot, ref);
+      QVERIFY(!bytes.isEmpty());
+      auto changed = ref;
+      changed["width"] = image.width() + 1;
+      QVERIFY(storedImagePng(imageRoot, changed).isEmpty());
+      changed = ref;
+      changed["sha256"] = "../" + ref.value("sha256").toString();
+      QVERIFY(storedImagePng(imageRoot, changed).isEmpty());
+      // A replaced file can have the same size and PNG dimensions. Neither
+      // the full viewer nor Attach again can rely on the thumbnail's check.
+      QFile stored(QDir(imageRoot).filePath(
+          "attachments/images/" + ref.value("sha256").toString() + ".png"));
+      QVERIFY(stored.open(QIODevice::ReadWrite));
+      QVERIFY(stored.seek(bytes.size() - 1));
+      QVERIFY(stored.putChar(char(bytes.back() ^ 1)));
+      stored.close();
+      QVERIFY(storedImagePng(imageRoot, ref).isEmpty());
+      {
+        // Keep the workspace error dialog out of the remaining input checks.
+        const QSignalBlocker blockError(&workspace);
+        QVERIFY(!images.reuse(imageRoot, ref, false));
+      }
+      QCOMPARE(workspace.draftContext().size(), 1);
+      QVERIFY(stored.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      QCOMPARE(stored.write(bytes), bytes.size());
+      stored.close();
+      QCOMPARE(storedImagePng(imageRoot, ref), bytes);
       clickImageControl("removeImage:0");
       QTRY_VERIFY(workspace.draftContext().isEmpty());
       paste(main);
@@ -14030,6 +14085,8 @@ ApplicationWindow {
   }
 
   void scriptEvidenceStaysObjectBound() {
+    QTest::failOnWarning(
+        QRegularExpression("EvidenceView[.]qml:.*Binding loop"));
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QCOMPARE(useEnglish(appearance), QString{});
@@ -14762,6 +14819,7 @@ EvidenceView {
   }
 
   void evidenceShowsReferenceRows() {
+    QTest::failOnWarning(QRegularExpression("Binding loop"));
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QCOMPARE(useEnglish(appearance), QString{});
@@ -14791,12 +14849,17 @@ EvidenceView {
         property bool reviewBusy: false
         property var activeProject: ({objects: [{id: "one", name: "Gallery"}]})
         function openEvidenceInGui(id) { if (id === "snapshot") rail.opens++ }
-        property var evidence: ({
+        property var evidence: ({})
+    }
+    // Publish a complete snapshot like WorkspaceClient. The view reads it
+    // synchronously from evidenceChanged, including on page changes.
+    function publish() {
+        backend.evidence = {
             id: "snapshot", objectId: "one", objectName: "Gallery", address: "0x120",
             createdAt: "2026-01-30T12:00:00Z", revision: "1", representation: "xrefs",
             text: rail.body, issue: rail.issue, hasWorkbenchLocation: !rail.issue,
             offset: 0, nextOffset: rail.next
-        })
+        }
     }
 }
 )",
@@ -14808,7 +14871,12 @@ EvidenceView {
     std::unique_ptr<QObject> root(component.create());
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *rail = qobject_cast<QQuickItem *>(root.get());
+    const auto publish = [rail](const char *name, const QVariant &value) {
+      return rail->setProperty(name, value) &&
+             QMetaObject::invokeMethod(rail, "publish");
+    };
     rail->setParentItem(window.contentItem());
+    QVERIFY(QMetaObject::invokeMethod(rail, "publish"));
     window.show();
     QVERIFY(QTest::qWaitForWindowActive(&window));
     QVERIFY(waitForFrame(window));
@@ -14847,34 +14915,34 @@ EvidenceView {
              rail->property("body").toString());
     QVERIFY(!find("referenceAddress0"));
     QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
-    rail->setProperty("incoming", false);
+    QVERIFY(publish("incoming", false));
     QTRY_COMPARE(find("referenceHeading")->property("text").toString(),
                  "Outgoing references");
-    rail->setProperty("issue", "Historical");
+    QVERIFY(publish("issue", "Historical"));
     QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
-    rail->setProperty("issue", "");
-    rail->setProperty("next", 420);
+    QVERIFY(publish("issue", ""));
+    QVERIFY(publish("next", 420));
     QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
-    rail->setProperty("next", -1);
+    QVERIFY(publish("next", -1));
     QTRY_VERIFY(find("toggleRawReferences"));
     for (const auto malformed :
          {R"({"columns":["from","kind","location"],"rows":[[]]})",
           R"({"columns":["from","kind","location"],"rows":[],"revision":"2"})",
           R"({"columns":["from","kind","location"],"rows":[)"}) {
-      rail->setProperty("body", QString::fromLatin1(malformed));
+      QVERIFY(publish("body", QString::fromLatin1(malformed)));
       QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
     }
-    rail->setProperty(
+    QVERIFY(publish(
         "body",
         QStringLiteral(
-            R"({"columns":["kind","from","location"],"rows":[],"total":0})"));
+            R"({"columns":["kind","from","location"],"rows":[],"total":0})")));
     QTRY_VERIFY(find("referenceEmpty") && !find("referenceAddress0"));
     QJsonArray rows;
     for (int i = 0; i < 30; ++i)
       rows.append(QJsonArray{"call", QString::number(i), "frame"});
     const QJsonObject batch{{"columns", QJsonArray{"kind", "from", "location"}},
                             {"rows", rows}};
-    rail->setProperty("body", QString::fromUtf8(QJsonDocument(batch).toJson()));
+    QVERIFY(publish("body", QString::fromUtf8(QJsonDocument(batch).toJson())));
     QTRY_VERIFY(find("nextReferences") && find("referenceAddress0"));
     QVERIFY(!find("referenceAddress29"));
     // Neither end of a saved page should take a scroll to reach. A local

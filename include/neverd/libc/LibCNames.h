@@ -19,6 +19,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -567,6 +568,9 @@ public:
   /// Nested CFG proofs may reuse such an index without invoking a caller's
   /// resolver or declaration callback while that proof is in progress.
   bool isImageOnly() const { return !ResolveName && !Declared; }
+  /// This index without its callbacks, which such a proof may ask instead of
+  /// the live lookup: that one reads every symbol for each target.
+  const NoReturnTargetIndex &imageOnly() const;
 
 private:
   const BinaryImage *Image;
@@ -580,6 +584,8 @@ private:
   DeclaredNoReturn Declared;
   mutable std::mutex LazyMutex;
   mutable std::map<va_t, bool> LazyAnswers;
+  mutable std::once_flag ImageOnlyOnce;
+  mutable std::unique_ptr<NoReturnTargetIndex> ImageOnly;
 };
 
 /// isNoReturnTarget() answered through \p Index when one is available, so

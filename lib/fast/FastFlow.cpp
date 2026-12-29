@@ -470,18 +470,24 @@ bool FunctionFlow::later(const Statement &S) const {
 }
 
 template <typename VisitT>
-void FunctionFlow::forEachArgument(VisitT Visit) const {
+void FunctionFlow::forEachArgumentCell(VisitT Visit) const {
   const auto Argument = [&](uint32_t Cell, uint32_t Bit) {
-    if (Cell == UINT32_MAX)
-      return;
-    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
-      Visit(Bit, uint32_t(Index));
+    if (Cell != UINT32_MAX)
+      Visit(Bit, Cell);
   };
   for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I)
     Argument(Registers.IntegerArguments[I], I);
   for (unsigned I = 0; I < Registers.positionalFloats() && I < 8; ++I)
     Argument(Registers.FloatArguments[I], 8 + I);
   Argument(Registers.ResultAddress, 16);
+}
+
+template <typename VisitT>
+void FunctionFlow::forEachArgument(VisitT Visit) const {
+  forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
+      Visit(Bit, uint32_t(Index));
+  });
 }
 
 uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
@@ -500,35 +506,10 @@ uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
   return From & ~OwnReads;
 }
 
-uint64_t FunctionFlow::keptBySome(uint32_t Block) const {
-  return Block == EntryBlock ? LeftCells
-                             : LeftCells & KeptIn[Block] & ~Rebinds[EntryBlock];
-}
-
-uint16_t FunctionFlow::passedBySome(const Statement &S) const {
-  if (!keptBySome(S.Block))
-    return 0;
-  const unsigned Integers = Registers.IntegerArguments.size();
-  const uint16_t Alone = forwarded(S);
-  const uint32_t Counted =
-      passed(S) | (Alone & 0xff) | (uint32_t(Alone >> 8) << Integers);
-  return static_cast<uint16_t>(
-      lowWords(Integers + Registers.positionalFloats()) & ~Counted);
-}
-
-uint32_t FunctionFlow::laterFromSome(const FunctionBody &Body,
-                                     const Statement &S,
-                                     unsigned Position) const {
-  const llvm::ArrayRef<Value> Operands = Body.operands(S);
-  const uint64_t Kept = keptBySome(S.Block);
-  if (Position >= Operands.size() || !(Leaves[Operands[Position]] & Kept))
-    return 0;
-  const uint64_t Cell = movedCell(Operands[Position]) & Kept;
+uint32_t FunctionFlow::argumentsMoved(Value V, uint64_t Kept) const {
   uint32_t From = 0;
-  if (Cell)
-    forEachArgument([&](uint32_t Bit, uint32_t Index) {
-      From |= static_cast<uint32_t>((Cell >> Index) & 1) << Bit;
-    });
+  for (uint64_t Cells = movedCell(V) & Kept; Cells; Cells &= Cells - 1)
+    From |= uint32_t(1) << ArgumentOf[Tracked[llvm::countr_zero(Cells)]];
   return From;
 }
 
@@ -683,6 +664,20 @@ void FunctionFlow::findOwnReads(const FunctionGraph &Graph,
 
 uint16_t FunctionFlow::forwarded(const Statement &S) const {
   return leftAlone(S) & MayBePassed;
+}
+
+uint16_t FunctionFlow::forwardedAsShown(const Statement &S,
+                                        uint16_t Forwarded) const {
+  // Where each kind has registers of its own, what the block wrote is last.
+  if (!Forwarded || (!Registers.SharesArgumentPositions && !S.ArgumentsWritten))
+    return 0;
+  CalleeFacts Nothing;
+  Nothing.ArgumentsKnown = false;
+  const uint16_t Listed = listed(S, &Nothing);
+  const unsigned Integers = Registers.IntegerArguments.size();
+  return Forwarded &
+         static_cast<uint16_t>((Listed & lowWords(std::min(Integers, 8u))) |
+                               (uint32_t(Listed >> Integers) << 8));
 }
 
 uint16_t FunctionFlow::leftAlone(const Statement &S) const {
@@ -2797,8 +2792,14 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // Every cell the function before this one gave a place, or found no
   // place for, starts again as unread.
   forgetCells();
-  CellIndex.resize(Registers.CellCount, Unread);
-  WideIndex.resize(Registers.CellCount);
+  if (CellIndex.size() != Registers.CellCount) {
+    CellIndex.resize(Registers.CellCount, Unread);
+    WideIndex.resize(Registers.CellCount);
+    ArgumentOf.resize(Registers.CellCount);
+    forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+      ArgumentOf[Cell] = static_cast<uint8_t>(Bit);
+    });
+  }
   uint64_t Results = collectCells(Graph, Body);
   // One without a place counts as read where the function starts. Where the
   // function names more than the masks have bits for, as one that works in

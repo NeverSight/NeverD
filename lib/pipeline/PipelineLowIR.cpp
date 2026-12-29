@@ -5597,6 +5597,7 @@ bool computeCallRegisterEffects(
     CFGBuilder ExtraCFG;
     ExtraCFG.setKnownFuncEntries(&FuncEntries);
     ExtraCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    ExtraCFG.setStackProbeIndex(&StackProbes);
     ExtraCFG.setNoReturnCalleeProver(&NoReturnCallees);
     ExtraCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
     ExtraCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
@@ -6877,6 +6878,7 @@ void warmCalleeFacts(
         CFGBuilder Builder;
         Builder.setKnownFuncEntries(&Entries);
         Builder.setNoReturnTargetIndex(&Targets);
+        Builder.setStackProbeIndex(&StackProbes);
         Builder.setNoReturnCalleeProver(&Callees);
         Builder.setAbsoluteRelocationRootIndex(&Roots);
         Builder.setExecutableCodeOwnerIndex(&Owners);
@@ -7228,6 +7230,7 @@ void Pipeline::buildLowIR(
     LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
     LocalCFG.setKnownFuncEntries(&FuncEntries);
     LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
     LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
     LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
     LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
@@ -7443,6 +7446,7 @@ void Pipeline::buildLowIR(
       LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
       LocalCFG.setKnownFuncEntries(&FuncEntries);
       LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+      LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
       LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
       LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
       LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);

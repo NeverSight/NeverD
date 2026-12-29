@@ -4615,7 +4615,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // that object only where its provider is the image itself.
   if (ProjectionOnly)
     if (const BinaryImage *Image = Img ? Img : Opts.Image)
-      llvmc::nameLinkedImageObjects(*Projection, *Image);
+      llvmc::nameLinkedImageObjects(*Projection, *Image, Opts);
   if (HasVectors) {
     lowerCByteShuffles(*Projection);
     lowerCIntegerReductions(*Projection);

@@ -5,6 +5,7 @@ add_neverd_component_library(NeverDBackendC
   CValueAvailability.cpp
   CAnalysisDispatch.cpp
   DebugParamBinding.cpp
+  LinkedObjects.cpp
   COFFSEHFaults.cpp
   COFFSEHStates.cpp
   MsvcCallee.cpp

@@ -624,6 +624,67 @@ TEST(HighControlFlowSemantics, OutOfLinePadsKeepTheirImplicitEntryValues) {
   EXPECT_FALSE(eliminateHighDeadPhiCopies(F));
 }
 
+TEST(HighControlFlowSemantics, ACallWhoseResultNothingReadsStandsAlone) {
+  // A function that returns nothing still ends with what its last callee left
+  // in RAX, and that callee may return nothing either: the local both ways
+  // joined in has no value to take once nobody reads it.
+  for (unsigned Variant = 0; Variant != 4; ++Variant) {
+    SCOPED_TRACE(Variant);
+    auto Draw = assign(0x1004, 1, 0);
+    Draw.Val = HighExpr::makeCall("draw", 0x5000, {local(2)});
+    HighStmt Branch;
+    Branch.Kind = StmtKind::IfElse;
+    Branch.Cond = local(0);
+    Branch.Body = {Draw};
+    Branch.ElseBody = {assign(0x1008, 1, 0)};
+    HighFunc F;
+    F.Body = {assign(0x1000, 2, 5), Branch,
+              result(0x1010, HighExpr::makeConst(7, 8))};
+    bool Dead = true;
+    switch (Variant) {
+    case 1: {
+      // Only a copy that nobody reads either takes the result.
+      auto Copy = assign(0x100C, 3, 0);
+      Copy.Val = local(1);
+      Copy.IsPhiCopy = true;
+      F.Body.insert(F.Body.begin() + 2, Copy);
+      break;
+    }
+    case 2:
+      F.Body.back() = result(0x1010, local(1));
+      Dead = false;
+      break;
+    case 3: {
+      auto Address = std::make_shared<HighExpr>();
+      Address->Kind = ExprKind::Addr;
+      Address->Type = NdType::makePtr();
+      Address->Operands = {local(1)};
+      HighStmt Escape;
+      Escape.Kind = StmtKind::Call;
+      Escape.CallExpr = HighExpr::makeCall("observe", 0x5100, {Address});
+      F.Body.insert(F.Body.begin() + 2, Escape);
+      Dead = false;
+      break;
+    }
+    }
+    // Dropping dead copies alone leaves every result where it is.
+    auto Copies = F;
+    EXPECT_EQ(eliminateHighDeadPhiCopies(Copies), Variant == 1);
+    EXPECT_EQ(Copies.Body[1].Body.front().Kind, StmtKind::Assign);
+
+    EXPECT_EQ(eliminateHighDeadResults(F), Dead);
+    const HighStmt &Call = F.Body[1].Body.front();
+    EXPECT_EQ(Call.Kind, Dead ? StmtKind::ExprStmt : StmtKind::Assign);
+    EXPECT_EQ(bool(Call.Dst), !Dead);
+    ASSERT_TRUE(Call.Val);
+    EXPECT_EQ(Call.Val->CallTarget, "draw");
+    // The call reads its argument as before.
+    EXPECT_EQ(F.Body[0].Kind, StmtKind::Assign);
+    if (Variant == 1)
+      EXPECT_EQ(F.Body[2].Kind, StmtKind::Nop);
+  }
+}
+
 TEST(HighControlFlowSemantics, DeadIntegerViewPhiCopiesPreserveEffectBarriers) {
   for (unsigned Variant = 0; Variant != 8; ++Variant) {
     SCOPED_TRACE(Variant);

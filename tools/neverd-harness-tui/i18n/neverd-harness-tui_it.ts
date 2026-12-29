@@ -837,6 +837,14 @@ F10      Esci
       <source>One absolute file path per line</source>
       <translation>Un percorso assoluto di file per riga</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Incolla immagine</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>Nessuna immagine disponibile negli appunti. Scegli un file con F3.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

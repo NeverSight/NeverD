@@ -22,7 +22,7 @@ function(neverd_add_ftxui)
 endfunction()
 neverd_add_ftxui()
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Concurrent LinguistTools)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Concurrent Gui LinguistTools)
 qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
@@ -30,7 +30,8 @@ qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp Term
   TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp TerminalEvidence.cpp
   TerminalProjects.cpp TerminalDocument.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
   TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
-  TerminalNavigation.cpp TerminalPaths.cpp TerminalUpdates.cpp
+  TerminalNavigation.cpp TerminalPaths.cpp TerminalUpdates.cpp TerminalImages.cpp TerminalClipboard.cpp
+  "${harness_dir}/client/ImageInput.cpp"
   "${harness_dir}/client/SourceTokens.cpp"
   "${harness_dir}/client/ProjectText.cpp" "../neverd-harness-gui/app/ProjectGit.cpp"
   "../neverd-harness-gui/app/PathDirectory.cpp"
@@ -43,7 +44,7 @@ set_target_properties(neverd-harness-tui PROPERTIES WIN32_EXECUTABLE FALSE MACOS
 target_compile_features(neverd-harness-tui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
   "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
-target_link_libraries(neverd-harness-tui PRIVATE Qt6::Core Qt6::Concurrent ftxui::component)
+target_link_libraries(neverd-harness-tui PRIVATE Qt6::Core Qt6::Concurrent Qt6::Gui ftxui::component)
 # Native BiDi terminals want logical text. For cell renderers such as
 # xterm.js the system FriBidi library can shape read-only Arabic lines.
 find_package(PkgConfig QUIET)
@@ -125,6 +126,10 @@ if(BUILD_TESTING)
       endfunction()
       neverd_terminal_test(Session terminal_session.py 180)
       neverd_terminal_test(Inspection terminal_inspection.py 180)
+      if(TARGET neverd-harness)
+        # A separately installed runtime may predate image attachments.
+        neverd_terminal_test(Images terminal_images.py 180)
+      endif()
       if(TARGET neverd-harness AND TARGET neverd-worker AND NEVERD_WORKER_REAL_ENGINE_TESTS)
         # Installed runtimes may predate the document inspector.
         neverd_terminal_test(ScriptDocuments terminal_script_documents.py 180)

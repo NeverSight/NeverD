@@ -837,6 +837,14 @@ F10      خروج
       <source>One absolute file path per line</source>
       <translation>مسار ملف مطلق واحد في كل سطر</translation>
     </message>
+    <message>
+      <source>Paste image</source>
+      <translation>لصق صورة</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>لا توجد صورة متاحة في الحافظة. اضغط على F3 لاختيار ملف.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>
