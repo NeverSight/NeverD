@@ -213,6 +213,13 @@ bool returnsNamed(const std::string &Body, const std::string &Arg) {
          Body.find("= (uint64_t)" + Arg) != std::string::npos;
 }
 
+// Whether the return behind \p At has no value: it says so itself, or a flag
+// does where both ways share one return.
+bool lacksValueBehind(const std::string &Body, size_t At) {
+  return Body.find("_known = 0;", At) != std::string::npos ||
+         Body.find("return (__builtin_trap(), ", At) != std::string::npos;
+}
+
 // One side of the join calls. The other side never writes x0, so it returns
 // the argument that arrived there. A load on that side is the loaded value.
 // A 32-bit write on the other side stays that write. A declared void call
@@ -293,8 +300,7 @@ TEST(HighCReturnJoin, ArgumentSurvivesBesideACall) {
   EXPECT_NE(VoidBody.find("clobber_x0();"), std::string::npos) << VoidBody;
   EXPECT_EQ(VoidBody.find("return clobber_x0("), std::string::npos) << VoidBody;
   const auto CallAt = VoidBody.find("clobber_x0();");
-  EXPECT_NE(VoidBody.find("_known = 0;", CallAt), std::string::npos)
-      << VoidBody;
+  EXPECT_TRUE(lacksValueBehind(VoidBody, CallAt)) << VoidBody;
   EXPECT_NE(VoidBody.find("no recovered semantics", CallAt), std::string::npos)
       << VoidBody;
   EXPECT_EQ(VoidBody.find("unknown return value"), std::string::npos)
@@ -348,8 +354,7 @@ TEST(HighCReturnJoin, UnreadArgumentSurvivesBesideACall) {
   EXPECT_NE(VoidBody.find("clobber_x0();"), std::string::npos) << VoidBody;
   EXPECT_EQ(VoidBody.find("return clobber_x0("), std::string::npos) << VoidBody;
   const auto CallAt = VoidBody.find("clobber_x0();");
-  EXPECT_NE(VoidBody.find("_known = 0;", CallAt), std::string::npos)
-      << VoidBody;
+  EXPECT_TRUE(lacksValueBehind(VoidBody, CallAt)) << VoidBody;
   EXPECT_NE(VoidBody.find("no recovered semantics", CallAt), std::string::npos)
       << VoidBody;
   EXPECT_EQ(VoidBody.find("unknown return value"), std::string::npos)

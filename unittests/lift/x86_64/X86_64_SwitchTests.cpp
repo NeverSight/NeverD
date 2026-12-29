@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../core/SourceCallExecution.h"
 #include "NeverDLiftFixture.h"
 
 class X86_64_SwitchTest : public NeverDLiftTest {};
@@ -26,25 +27,52 @@ TEST_F(X86_64_SwitchTest, BreakOnlyCasesKeepTheDefaultArm) {
   const std::string C((std::istreambuf_iterator<char>(Input)),
                       std::istreambuf_iterator<char>());
   EXPECT_EQ(C.find("unresolved indirect branch"), std::string::npos) << C;
-  const size_t Default = C.find("default:");
-  ASSERT_NE(Default, std::string::npos) << C;
-  const size_t End = C.find('}', Default);
-  ASSERT_NE(End, std::string::npos) << C;
-  // The arm holds the source's error path, or jumps to it where the
-  // out-of-range check shares that block.
-  const std::string Arm = C.substr(Default, End - Default);
-  size_t Path = Arm.find("convert_error(") == std::string::npos ? End : Default;
-  if (Path == End) {
-    const size_t Goto = Arm.find("goto ");
-    ASSERT_NE(Goto, std::string::npos) << C;
-    const size_t Semicolon = Arm.find(';', Goto);
-    ASSERT_NE(Semicolon, std::string::npos) << C;
-    const std::string Label = Arm.substr(Goto + 5, Semicolon - Goto - 5) + ":";
-    Path = C.find(Label, End);
-    ASSERT_NE(Path, std::string::npos) << C;
-    EXPECT_NE(C.find("convert_error(", Path), std::string::npos) << C;
+  EXPECT_NE(C.find("default:"), std::string::npos) << C;
+  EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+
+  // The default arm may hold the source's error path or reach the one that
+  // the range check shares with it by a jump or a flag, so let every arm run.
+  const std::string Driver = tmpFile("driver.c").string();
+  std::ofstream(Driver) << R"C(
+struct value { signed char type; long long num; };
+int value_to_long(struct value *v);
+
+int convert_error(int code) { return code == 1531 ? -1 : -9; }
+int last_error(void) { return -3; }
+int parse_number(const struct value *v, long long *out) {
+  *out = v->num + 40;
+  return v->num != 5;
+}
+struct value *dereference(struct value *v, int flags) {
+  if (flags != 2 || v->num < 0)
+    return 0;
+  v->type = (signed char)v->num;
+  return v;
+}
+
+static const struct { struct value in; int result; struct value out; } rows[] = {
+    {{2, 7}, 0, {2, 7}},       {{3, 1}, 0, {2, 41}},
+    {{3, 5}, 0, {2, 0}},       {{4, 9}, 0, {2, 0}},
+    {{7, 9}, 0, {7, 9}},       {{8, 9}, 0, {8, -9}},
+    {{9, 9}, 0, {2, 9}},       {{10, 8}, 0, {8, -8}},
+    {{10, 6}, -1, {6, 6}},     {{10, -1}, -3, {10, -1}},
+    {{5, 1}, -1, {5, 1}},      {{6, 1}, -1, {6, 1}},
+    {{11, 1}, -1, {11, 1}},    {{1, 1}, -1, {1, 1}},
+    {{0, 1}, -1, {0, 1}},      {{-1, 1}, -1, {-1, 1}},
+};
+
+int main(void) {
+  int row;
+  for (row = 0; row < (int)(sizeof(rows) / sizeof(rows[0])); ++row) {
+    struct value v = rows[row].in;
+    if (value_to_long(&v) != rows[row].result ||
+        v.type != rows[row].out.type || v.num != rows[row].out.num)
+      return row + 1;
   }
-  EXPECT_EQ(Arm.find("__builtin_trap"), std::string::npos) << C;
+  return value_to_long(0) == -1 ? 0 : 100;
+}
+)C";
+  source_call_execution_test::compileAndRun(C, {Driver});
 }
 
 TEST_F(X86_64_SwitchTest, LowIRProduced) {
