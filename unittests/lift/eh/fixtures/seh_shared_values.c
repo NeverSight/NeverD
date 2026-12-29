@@ -5,6 +5,13 @@ int __cdecl _abnormal_termination(void);
 void *__cdecl _exception_info(void);
 
 static unsigned Observed;
+static unsigned Visits;
+
+/* At -O0 clang keeps the argument in the upper half of a push of RAX.
+   The filter observes this call's effect and ignores the popped value. */
+__declspec(noinline) static void visit(unsigned Value) {
+  Visits = Visits * 10 + Value;
+}
 
 __declspec(noinline) static unsigned read_word(volatile unsigned *P) {
   return *P;
@@ -21,7 +28,7 @@ __declspec(noinline) static unsigned count(volatile unsigned *P, unsigned Key) {
   __try {
     __try {
       Result = read_word(P);
-    } __except (++Key == 6) {
+    } __except (visit(Key), ++Key == 6) {
       Result = 100 + Key;
     }
   } __except (1) {
@@ -89,7 +96,8 @@ int main(void) {
   unsigned Good = 11;
   for (unsigned I = 0; I < 2; ++I) {
     volatile unsigned *P = I ? (volatile unsigned *)16 : &Good;
-    printf("count %u\n", count(P, 5));
+    unsigned Count = count(P, 5);
+    printf("count %u %u\n", Count, Visits);
     Observed = 0;
     unsigned Result = nested(P, 5);
     printf("nested %u %u\n", Result, Observed);

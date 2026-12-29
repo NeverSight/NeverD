@@ -284,6 +284,55 @@ TEST(ReturnContracts, TheRegisterAsTheFunctionEnteredItIsNoValue) {
       std::vector<bool>{true});
 }
 
+// Win64 clang at -O0 spills a four-byte argument in the upper half of
+// a push of RAX. The pop restores all of EAX, the inferred return width.
+TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
+  const auto Spill = [](unsigned At, unsigned Width = 4) {
+    const MedVar SP = inRegister(x86reg::RSP, 8, 10, 0);
+    const MedVar Slot = inRegister(x86reg::RSP, 8, 10, 1);
+    const MedVar Local = temporary(11);
+    MedFunc F = function(
+        CalleeEntry,
+        {block({
+            operation(NdOp::INT_SUB, Slot, {SP, MedVar::makeConst(8, 8)}),
+            operation(NdOp::STORE, {}, {Slot, rax(0)}),
+            operation(NdOp::INT_ADD, Local, {Slot, MedVar::makeConst(At, 8)}),
+            operation(NdOp::STORE, {}, {Local, MedVar::makeConst(42, 4)}),
+            operation(NdOp::LOAD, rax(1), {Slot}),
+            returning(rax(1)),
+        })});
+    F.CompleteLiftCoverage = true;
+    F.ReturnType = NdType::makeInt(Width);
+    return F;
+  };
+  const auto Ignored = [](MedFunc F) -> bool {
+    return settle({std::move(F), callerRunning({})}, BinaryFormat::COFF)
+        .front();
+  };
+  EXPECT_TRUE(Ignored(Spill(4)));
+  EXPECT_FALSE(Ignored(Spill(3)));
+  EXPECT_FALSE(Ignored(Spill(0)));
+  EXPECT_FALSE(Ignored(Spill(4, 8)));
+  EXPECT_FALSE(settle({Spill(4)}, BinaryFormat::COFF).front());
+
+  MedFunc Reader = callerRunning(
+      {operation(NdOp::STORE, {}, {MedVar::makeConst(0x8000, 8), rax(1)})});
+  EXPECT_FALSE(settle({Spill(4), Reader}, BinaryFormat::COFF).front());
+
+  MedFunc Escaped = Spill(4);
+  Escaped.CallInfos.emplace_back().Args.push_back(
+      Escaped.Blocks.front().Ops.front().Output);
+  EXPECT_FALSE(Ignored(std::move(Escaped)));
+  MedFunc Incomplete = Spill(4);
+  Incomplete.CompleteLiftCoverage = false;
+  EXPECT_FALSE(Ignored(std::move(Incomplete)));
+  const MedFunc Wrapper = function(
+      CallerEntry, {block({callTo(CalleeEntry, 1), returning(rax(1))})});
+  Reader.Entry = 0x3000;
+  Reader.Blocks.front().Ops.front() = callTo(CallerEntry, 1);
+  EXPECT_FALSE(settle({Spill(4), Wrapper, Reader}, BinaryFormat::COFF).front());
+}
+
 TEST(ReturnContracts, AArch64SEHLeafRequiresACompleteUnwrittenResult) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;
