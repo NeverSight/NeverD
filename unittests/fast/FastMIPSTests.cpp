@@ -19,6 +19,8 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/Limits.h"
+
 #include "llvm/ADT/ArrayRef.h"
 
 #include <cstdint>
@@ -998,6 +1000,55 @@ TEST(FastMIPS, RechecksACallThatWouldFallIntoTheNextProcedure) {
                               Read("puts", 0, std::nullopt, true),
                               Read("abort", 0xafa20010, std::nullopt, true),
                               Read("abort", 0, 0x0040e025)}) {
+      EXPECT_EQ(Other.find("abort(); // does not return"), std::string::npos)
+          << Other;
+      EXPECT_NE(Other.find("goto next"), std::string::npos) << Other;
+    }
+  }
+}
+
+// The loop writes gp. It has to reproduce the same address on every
+// back edge before a call through it can end the function.
+TEST(FastMIPS, ChecksTheEndingCallsBaseAroundALoop) {
+  for (Arch A : {Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](uint32_t Back, const char *Last = "abort",
+                          unsigned Loops = 1) {
+      std::vector<uint32_t> Words;
+      for (unsigned I = 0; I < Loops; ++I)
+        Words.insert(Words.end(), {
+                                      0x673c2000, // daddiu gp,t9,0x2000
+                                      0x10a00003,
+                                      0x64a5ffff, // loop: beqz a1,done; --a1
+                                      0x1000fffd,
+                                      Back, // b loop; set gp again
+                                  });
+      Words.insert(Words.end(), {0xdf990010, 0x0320f809, 0}); // jalr through gp
+      const va_t Next = 0x401000 + Words.size() * sizeof(uint32_t);
+      Words.insert(Words.end(), {0x03e00008, 0x64020004});
+      auto Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, Last, 0x403010);
+      fasttest::bindImport(Image, "other", 0x403018);
+      return fasttest::decompile(Image, {{0x401000, "check"}, {Next, "next"}});
+    };
+    const auto Same = Read(0x673c2000);
+    EXPECT_NE(Same.find("abort(); // does not return"), std::string::npos)
+        << Same;
+    EXPECT_EQ(Same.find("goto next"), std::string::npos) << Same;
+    // Exhausting the loop checks must keep both the fallthrough and the
+    // argument the function reads, including in the summary for callers.
+    const auto Exhausted =
+        Read(0x673c2008, "abort", fast::limits::kMaxGivenLoopRefusals + 1);
+    EXPECT_NE(Exhausted.find("check(uint64_t a0, uint64_t a1)"),
+              std::string::npos)
+        << Exhausted;
+    for (const auto &Other : {Read(0x673c2008), Read(0x0080e025),
+                              Read(0x673c2000, "puts"), Exhausted}) {
       EXPECT_EQ(Other.find("abort(); // does not return"), std::string::npos)
           << Other;
       EXPECT_NE(Other.find("goto next"), std::string::npos) << Other;

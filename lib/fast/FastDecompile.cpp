@@ -946,7 +946,7 @@ private:
   std::string Unassumed;
   /// Adds to Given the cells and frame slots \p Destination is computed
   /// from that may hold a constant there; false when there are none new.
-  bool assume(Value Destination, bool SlotsOnly);
+  bool assume(Value Destination, bool PreferSlots);
   bool WalkFailed = false;
   bool JumpLost = false;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
@@ -1377,11 +1377,17 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
   bool FollowEnds = true;
   // Whether each round found all that the ones before it did.
   bool Grows = true;
-  const auto RetryTarget = [&](Value Destination, bool SlotsOnly = false) {
+  // A call may keep its original fallthrough when its target cannot be
+  // proved. Keep those requests separate from a jump's required ones.
+  uint64_t ForCalls = 0;
+  const auto RetryTarget = [&](Value Destination, bool ForCall = false) {
+    const uint64_t Before = Given.Cells;
     if (Destination == NoValue ||
         AssumptionRounds >= fast::limits::kMaxAssumptionRounds ||
-        !assume(Destination, SlotsOnly))
+        !assume(Destination, /*PreferSlots=*/ForCall))
       return false;
+    if (ForCall)
+      ForCalls |= Given.Cells & ~Before;
     ++AssumptionRounds;
     Evaluator.setAssumptions(&Given);
     return true;
@@ -1430,6 +1436,11 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       // None of the assumptions about the transfer target held.
       if (Function.Refusal.empty()) {
         NotHeld.Cells |= Evaluator.droppedCells();
+        if (!Settled && (ForCalls & Evaluator.droppedCells())) {
+          Given = Assumptions();
+          Evaluator.setAssumptions(nullptr);
+          continue;
+        }
         Function.Refusal = Unassumed;
       }
       break;
@@ -1481,8 +1492,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
           // Padding after the call can put the fallthrough on a later
           // instruction in the same block.
           if (Next.Kind == StatementKind::RunsInto && Next.Block == S.Block)
-            RecheckFallthrough =
-                RetryTarget(S.A, /*SlotsOnly=*/Given.Slots.empty());
+            RecheckFallthrough = RetryTarget(S.A, /*ForCall=*/true);
         }
         continue;
       }
@@ -1537,8 +1547,10 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         // A loop the jump is read in gave up what it asked for, and nothing
         // more is there to ask for: as where nothing it asked for is left,
         // the function is read as it was before the jump asked.
-        if (Jump.Unmatched && (Evaluator.refusedGivenCells() & Given.Cells)) {
-          NotHeld.Cells |= Evaluator.refusedGivenCells() & Given.Cells;
+        if (const uint64_t Refused =
+                Evaluator.refusedGivenCells() & Given.Cells & ~ForCalls;
+            Jump.Unmatched && Refused) {
+          NotHeld.Cells |= Refused;
           Function.Refusal = Unassumed;
           break;
         }
@@ -2008,7 +2020,7 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   return false;
 }
 
-bool Worker::assume(Value Destination, bool SlotsOnly) {
+bool Worker::assume(Value Destination, bool PreferSlots) {
   const unsigned Word = Registers.AddressBytes;
   bool New = false;
   // The slot at \p Offset, where the stores of a constant to it are all
@@ -2047,12 +2059,12 @@ bool Worker::assume(Value Destination, bool SlotsOnly) {
   };
   // The cell \p Cell, where it held an address of the image as a loop
   // started and the loop writes it.
+  uint64_t Candidates = 0;
   const auto Cell = [&](uint32_t Cell) {
     if (Cell >= 64 || (((Given.Cells | NotHeld.Cells) >> Cell) & 1) ||
         !((Evaluator.lostAddresses() >> Cell) & 1))
       return;
-    Given.Cells |= uint64_t(1) << Cell;
-    New = true;
+    Candidates |= uint64_t(1) << Cell;
   };
   llvm::SmallVector<std::pair<Value, unsigned>, 16> Work;
   // What a cell holds where a block starts is what the blocks before it
@@ -2067,8 +2079,7 @@ bool Worker::assume(Value Destination, bool SlotsOnly) {
     const bool Deeper = Depth < fast::limits::kMaxAssumptionDepth;
     switch (N.Kind) {
     case ValueKind::Entry: {
-      if (!SlotsOnly)
-        Cell(N.A);
+      Cell(N.A);
       if (!Deeper)
         break;
       // A block that does not write the cell passes on what it was
@@ -2114,7 +2125,10 @@ bool Worker::assume(Value Destination, bool SlotsOnly) {
       break;
     }
   }
-  return New;
+  if (New && PreferSlots)
+    return true;
+  Given.Cells |= Candidates;
+  return New || Candidates;
 }
 
 bool Worker::computesWithLastFloat() const {
