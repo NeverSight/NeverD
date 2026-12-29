@@ -10,6 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "HighMemoryBoundary.h"
+
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -360,15 +362,6 @@ ExprPtr withMergedCallSites(const ExprPtr &Kept, const ExprPtr &Dropped) {
   return Forget(Kept);
 }
 
-static bool hasMemoryBoundary(const HighExpr &Expr) {
-  // A target address space is not itself an atomic ordering, but cleanup
-  // must also preserve FS/GS boundaries instead of treating their numeric
-  // offsets as ordinary address-space-zero memory.
-  return Expr.SourceObservedLoad ||
-         Expr.MemoryOrdering != NdMemoryOrdering::None ||
-         Expr.MemoryAddressSpace != NdMemoryAddressSpace::Default;
-}
-
 bool HighExpr::hasOrderedMemoryAccess() const {
   HighExprSet Seen;
   std::vector<const HighExpr *> Work{this};
@@ -377,7 +370,7 @@ bool HighExpr::hasOrderedMemoryAccess() const {
     Work.pop_back();
     if (!Expr || !Seen.insert(Expr).second)
       continue;
-    if (hasMemoryBoundary(*Expr))
+    if (high_detail::hasMemoryBoundary(*Expr))
       return true;
     Expr->forEachChildExpr(
         [&](const ExprPtr &Operand) { Work.push_back(Operand.get()); });
@@ -407,7 +400,7 @@ HighExprSet findOrderedMemoryAncestors(llvm::ArrayRef<const HighExpr *> Roots) {
     if (!Root)
       continue;
     if (!HasChildren(*Root)) {
-      if (hasMemoryBoundary(*Root))
+      if (high_detail::hasMemoryBoundary(*Root))
         Result.insert(Root);
     } else if (Parents.try_emplace(Root).second) {
       Nodes.push_back(Root);
@@ -417,10 +410,10 @@ HighExprSet findOrderedMemoryAncestors(llvm::ArrayRef<const HighExpr *> Roots) {
   // a shared cycle pure before discovering the ordered access it reaches.
   for (size_t I = 0; I < Nodes.size(); ++I) {
     const HighExpr *Expr = Nodes[I];
-    bool Boundary = hasMemoryBoundary(*Expr);
+    bool Boundary = high_detail::hasMemoryBoundary(*Expr);
     Expr->forEachChildExpr([&](const ExprPtr &Child) {
       if (!HasChildren(*Child)) {
-        if (hasMemoryBoundary(*Child)) {
+        if (high_detail::hasMemoryBoundary(*Child)) {
           Result.insert(Child.get());
           Boundary = true;
         }

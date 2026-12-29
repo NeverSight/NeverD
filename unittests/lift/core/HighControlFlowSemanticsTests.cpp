@@ -3690,6 +3690,48 @@ TEST(HighControlFlowSemantics, MemoryBoundaryLeavesRetainTheirAncestors) {
   }
 }
 
+TEST(HighControlFlowSemantics, BackEdgeSeesTheLaterOrderedOperand) {
+  auto Observed = HighExpr::makeLoad(local(0), NdType::makeInt(8),
+                                     NdMemoryOrdering::Acquire);
+  auto Parent = HighExpr::makeBinop(NdOp::INT_ADD, local(1), Observed);
+  auto Compare =
+      HighExpr::makeBinop(NdOp::INT_LESS, Parent, HighExpr::makeConst(0, 8));
+  // The comparison closes a cycle before traversal reaches the load.
+  Parent->Operands[0] = Compare;
+  HighFunc F;
+  F.Body = {result(0, Parent), result(1, Compare)};
+  EXPECT_FALSE(simplifyAllExprs(F.Body));
+  EXPECT_EQ(Parent->Operands[0], Compare);
+  EXPECT_EQ(F.Body.back().RetVal, Compare);
+  Parent->Operands.clear();
+}
+
+TEST(HighControlFlowSemantics, IndirectTargetsConstrainOnlyTheirAncestors) {
+  for (const bool Nested : {false, true}) {
+    auto Leaf = local(0);
+    Leaf->SourceObservedLoad = true;
+    auto Target = Nested ? HighExpr::makeUnary(NdOp::INT_NEGATE, Leaf) : Leaf;
+    auto Indirect = HighExpr::makeCall("indirect", 0x5000, {});
+    Indirect->IsIndirectCall = true;
+    Indirect->IndirectTarget = Target;
+    auto Compare = [](const ExprPtr &E) {
+      return HighExpr::makeBinop(NdOp::INT_LESS, E, HighExpr::makeConst(0, 8));
+    };
+    auto Ordered = Compare(Indirect);
+    auto Pure = Compare(local(1));
+    HighFunc F;
+    F.Body = {result(0, Pure), result(1, Ordered), result(2, Pure),
+              result(3, Ordered)};
+    EXPECT_TRUE(simplifyAllExprs(F.Body));
+    EXPECT_EQ(F.Body[0].RetVal->Kind, ExprKind::Const);
+    EXPECT_EQ(F.Body[2].RetVal, F.Body[0].RetVal);
+    EXPECT_EQ(F.Body[1].RetVal, Ordered);
+    EXPECT_EQ(F.Body[3].RetVal, Ordered);
+    EXPECT_EQ(Indirect->IndirectTarget, Target);
+    EXPECT_FALSE(simplifyAllExprs(F.Body));
+  }
+}
+
 TEST(HighControlFlowSemantics, SharedOrderedComparisonsRemainObservable) {
   for (const bool Reverse : {false, true}) {
     HighFunc F;
