@@ -289,6 +289,42 @@ constexpr auto TernaryReadings = [] {
   return Cost;
 }();
 
+// The low three inputs are distinct. A signed literal names the
+// same input as its positive spelling. Zero denotes a compound recipe.
+constexpr int ternaryLiteral(unsigned T) {
+  auto R = SmallRecipes3[T];
+  if (R.K == Recipe::Atom)
+    return int(R.A) + 1;
+  if (R.K == Recipe::Not && SmallRecipes3[R.A].K == Recipe::Atom)
+    return -1 - int(SmallRecipes3[R.A].A);
+  return 0;
+}
+
+// Count only builders that do not reach the wide accumulator:
+// NOT of a variable, AND/OR of distinct signed literals and
+// XOR of two different bare variables (wideLogicPair).
+struct TerminalPrice {
+  uint8_t Interns;
+  int8_t Literal;
+};
+constexpr auto TerminalPrices = [] {
+  auto Count = [](auto &Self, unsigned T) -> unsigned {
+    const auto &R = SmallRecipes3[T];
+    if (R.K == Recipe::Not)
+      return Self(Self, R.A) + (SmallRecipes3[R.A].K == Recipe::Atom);
+    if (R.K != Recipe::And && R.K != Recipe::Or && R.K != Recipe::Xor)
+      return 0;
+    const int L = ternaryLiteral(R.A), H = ternaryLiteral(R.B);
+    bool Direct =
+        L && H && L != H && L != -H && (R.K != Recipe::Xor || (L > 0 && H > 0));
+    return Self(Self, R.A) + Self(Self, R.B) + Direct;
+  };
+  std::array<TerminalPrice, std::size(SmallRecipes3)> Counts{};
+  for (unsigned T = 0; T != Counts.size(); ++T)
+    Counts[T] = {uint8_t(Count(Count, T)), int8_t(ternaryLiteral(T))};
+  return Counts;
+}();
+
 // Entries 2*i and 2*i+1 are a column and its complement. Each split
 // prices its low, high and difference columns once, in both polarities.
 // The largest tree has 1+3+9+27 states; only the winning joins are built.
@@ -311,8 +347,10 @@ struct WordPlan {
   };
   struct Step {
     unsigned Cost, Work;
-    Form Kind;
     unsigned A, B;
+    Form Kind;
+    uint8_t Interns;
+    int8_t Literal;
   };
   std::array<Step, 80> Steps;
 
@@ -332,7 +370,13 @@ struct WordPlan {
         // The column already is the recipe index. No atom packing or
         // dynamic table preparation: visit each node and incoming edge.
         unsigned Cost = TernaryReadings[T];
-        Steps[I + S] = {Cost, 2 * (Cost / WordLeaf) - 1, Terminal, T, 0};
+        Steps[I + S] = {Cost,
+                        2 * (Cost / WordLeaf) - 1,
+                        T,
+                        0,
+                        Terminal,
+                        TerminalPrices[T].Interns,
+                        TerminalPrices[T].Literal};
       }
       return 2;
     }
@@ -352,8 +396,17 @@ struct WordPlan {
                 ? 0u
                 : WordLeaf + ((K == AndNot || K == OrNot) ? 2 : 1) * WordOp;
         const auto &Child = Steps[J + S];
-        Steps[I + S] = {Child.Cost + Extra, Child.Work + Extra / WordLeaf, K,
-                        J + S, 0};
+        // An inverted edge also interns the selector's NOT.
+        const bool Inverted = K == AndNot || K == OrNot;
+        const bool Pair =
+            K == Parity ? Child.Literal > 0 : K != Pass && Child.Literal;
+        Steps[I + S] = {Child.Cost + Extra,
+                        Child.Work + Extra / WordLeaf,
+                        J + S,
+                        0,
+                        K,
+                        uint8_t(Child.Interns + Inverted + Pair),
+                        int8_t(K == Pass ? Child.Literal : 0)};
       }
       return Used;
     };
@@ -377,15 +430,20 @@ struct WordPlan {
     for (unsigned S = 0; S != 2; ++S) {
       const unsigned A = L + S, B = H + S;
       const unsigned Join = WordLeaf + 2 * WordOp;
-      Step Best = {Join + Steps[A].Cost + Steps[D].Cost, Join / WordLeaf,
-                   Positive, A, D};
+      Step Best = {Join + Steps[A].Cost + Steps[D].Cost,
+                   Join / WordLeaf,
+                   A,
+                   D,
+                   Positive,
+                   0,
+                   0};
       if (!Direct) {
         // F = L ^ (x & D) = H ^ (~x & D). Complementing both XOR
         // arguments exposes the OR duals without negating the result.
         auto Offer = [&](Form K, unsigned Extra, unsigned P, unsigned Q) {
           const unsigned Cost = Extra + Steps[P].Cost + Steps[Q].Cost;
           if (Cost < Best.Cost)
-            Best = {Cost, Extra / WordLeaf, K, P, Q};
+            Best = {Cost, Extra / WordLeaf, P, Q, K, 0, 0};
         };
         Offer(Negative, WordLeaf + 3 * WordOp, B, D);
         Offer(DualPositive, WordLeaf + 3 * WordOp, A ^ 1, D + 1);
@@ -401,6 +459,13 @@ struct WordPlan {
           Offer(Shannon, 2 * WordLeaf + 4 * WordOp, A, B);
       }
       Best.Work += Steps[Best.A].Work + Steps[Best.B].Work;
+      // Every join pairs its second child with a fresh literal.
+      // Shannon pairs both children. Count the selector NOT once.
+      const bool Neg = Best.Kind == Negative || Best.Kind == DualPositive ||
+                       Best.Kind == Falling || Best.Kind == Shannon;
+      Best.Interns = Steps[Best.A].Interns + Steps[Best.B].Interns +
+                     bool(Steps[Best.B].Literal) + Neg +
+                     (Best.Kind == Shannon && Steps[Best.A].Literal);
       Steps[I + S] = Best;
     }
     return Work;
@@ -1787,17 +1852,30 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
     if (Local != E)
       return Finish(Local);
   }
-  if (!Work.canConsume(Emit(Inv)))
+  size_t Emitted = Emit(Inv);
+  // A plan can fit but exhaust the allowance before verification.
+  // Estimate both read and score (one node and one incoming edge
+  // per occurrence on each pass). Pay the actual visits below.
+  const auto Checks = 4 * (Score(Inv) / WordLeaf);
+  const size_t Native = Plan.Steps[Inv].Interns * ExtraBlocks;
+  const bool Tight = Proof && !From && ExtraBlocks &&
+                     !Work.canConsume(Emitted + Checks) &&
+                     Work.canConsume(Emitted - Native + Checks);
+  // Projected views can change shape; keep their full price.
+  if (Tight)
+    Emitted -= Native;
+  else if (!Work.canConsume(Emitted))
     return Finish(E);
   // The low three inputs are identical in every leaf. Keep the
   // incoming edge charged on a memo hit, but omit the skipped
   // subtree's node, its internal edges and its wide builders.
   RecipeMemo Recipes;
-  size_t Emitted = Emit(Inv);
   auto Reuse = [&](unsigned T) {
     const auto Cost = TernaryReadings[T];
     const auto Saved =
-        2 * (Cost / WordLeaf) - 1 + (Cost % WordLeaf) * ExtraBlocks;
+        2 * (Cost / WordLeaf) - 1 +
+        (Cost % WordLeaf - (Tight ? TerminalPrices[T].Interns : 0)) *
+            ExtraBlocks;
     assert(Saved <= Emitted);
     Emitted -= Saved;
   };

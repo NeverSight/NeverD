@@ -1571,6 +1571,54 @@ TEST(SymMBAHigherProduct, RetainsTheFirstGateAtTheExactWideJoinBudget) {
   expectBooleanColumns(C, E, Out);
 }
 
+TEST(SymMBAHigherProduct, PricesLiteralPairsInsideAnExistingPartition) {
+  constexpr unsigned W = 65535;
+  SymContext C;
+  auto S = parseSymExpr(C, "((u&z)|(~u&y))^((z&y)|(z&x)|(y&x))^(u&x)", W);
+  ASSERT_TRUE(S.ok());
+  auto V = C.mkVar("v", W);
+  std::array<SymRef, 2> Words{C.mkAnd(S.Root, V), C.mkAnd(S.Root, C.mkNot(V))};
+  std::array<uint64_t, 2> Truth;
+  llvm::SmallVector<SymRef, 6> Atoms;
+  detail::BooleanColumns Proof;
+  detail::WorkBudget Read(1024);
+  ASSERT_TRUE(Proof.read(C, S.Root, Words, Truth, Atoms, {}, Read));
+  // This split fits only if direct variable pairs are priced without
+  // limb scans. The rebuilt word still needs a fresh read and score.
+  for (unsigned Limit : {128u, 768u, 2048u}) {
+    SCOPED_TRACE(Limit);
+    detail::WordBoundary Plan(C, &Proof);
+    detail::WorkBudget Work(Limit);
+    auto Out = Plan.fold(S.Root, {}, Work, nullptr);
+    EXPECT_LE(Work.used(), Limit);
+    if (Limit == 128)
+      EXPECT_EQ(Out, S.Root);
+    else
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(S.Root))
+          << C.toString(Out) << " work " << Work.used();
+    expectBooleanColumns(C, S.Root, Out);
+  }
+}
+
+TEST(SymMBAHigherProduct, LeavesVerificationRoomWhenOnlyEmissionFits) {
+  constexpr unsigned W = 65535;
+  for (unsigned Limit : {426u, 427u, 512u}) {
+    SCOPED_TRACE(Limit);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Z = C.mkVar("z", W), U = C.mkVar("u", W);
+    auto In = C.mkXor({X, Y, C.mkOr(X, Y), C.mkAnd(Z, U)});
+    auto Before = C.readabilityCost(In);
+    detail::BooleanColumns Columns;
+    detail::WordBoundary Plan(C, &Columns);
+    detail::WorkBudget Work(Limit);
+    auto Out = Plan.fold(In, {}, Work, nullptr);
+    EXPECT_LE(Work.used(), Limit);
+    EXPECT_LT(C.readabilityCost(Out), Before) << Work.used();
+    expectBooleanColumns(C, In, Out);
+  }
+}
+
 TEST(SymMBAHigherProduct, PricesProofAndScoreAtTheWordSearchBoundary) {
   for (unsigned W : {9217u, 3073u, 3585u}) {
     const bool Local = W == 9217;
