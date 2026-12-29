@@ -185,6 +185,10 @@ protected:
     auto Directory = Root / "native deployment";
     fs::create_directory(Directory);
     fs::copy_file(Binary, Directory / Binary.filename());
+    // On Linux the program that was named starts the whole one beside it.
+    if (const auto Whole = Binary.parent_path() / "neverd-cli";
+        Whole != Binary && fs::exists(Whole))
+      fs::copy_file(Whole, Directory / Whole.filename());
     // Executable-relative shared-library layouts differ between platforms and
     // build configurations. Copy only sibling native libraries, dereferencing
     // versioned .so aliases rather than depending on the old build directory.
