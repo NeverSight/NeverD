@@ -3755,10 +3755,16 @@ code means the same under either mode, and an instruction that names an
 odd-numbered FPR is then not lifted. The default pipeline does not ask, so
 FPXX establishes no FPR mode for it.
 
-For a GNU ELF o32 import of `lseek64`, the default declaration takes a file
-descriptor in a0, a signed 64-bit offset in a2/a3 in target word order and
-an origin at sp+16. The a1 slot is padding. The result occupies v0/v1.
-An explicit declaration takes precedence.
+An explicit import declaration takes precedence. For GNU ELF imports of
+`strlen`, `strcmp`, `strcasecmp`, `fileno`, `getpid`, `lseek` and `lseek64`,
+the default scalar declarations retain the argument and result widths.
+`size_t` and the original `off_t` use the pointer width. The offset and
+result of `lseek64` are signed 64-bit values in all three ABIs.
+
+On o32, `lseek64` takes a file descriptor in a0, an offset in a2/a3 in
+target word order and an origin at sp+16. The a1 slot is padding. The
+result occupies v0/v1. On n32 and n64 the three arguments occupy a0, a1
+and a2, and v0 holds the whole result.
 
 For a typed import loaded through the global pointer, the pipeline proves
 the linked slot address from the entry value of t9 on every incoming path.

@@ -273,8 +273,9 @@ fast::typedImportArguments(const BinaryImage &Image,
   if (!isMIPSO32(Image.Arch) || !Image.isELF() ||
       !Registers.ListsStackArguments)
     return std::nullopt;
-  const auto Prototype = libc::largeFileSeekPrototype(
-      std::string_view(Name.data(), Name.size()), libc::libcVariantOf(Image));
+  const auto Prototype = libc::gnuScalarPrototype(
+      std::string_view(Name.data(), Name.size()), libc::libcVariantOf(Image),
+      getTargetRegInfo(Image.Arch).PointerSize);
   if (!Prototype)
     return std::nullopt;
   llvm::SmallVector<TypeRef> Types;

@@ -1540,6 +1540,88 @@ TEST(MIPSScalarCalls, LargeFileSeekUsesAnAlignedPairAndAStackArgument) {
     }
 }
 
+TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const unsigned Pointer = isMIPSN64(A) ? 8 : 4;
+    struct Routine {
+      const char *Name;
+      unsigned Result;
+      std::vector<unsigned> Arguments;
+    };
+    for (const Routine &R : {
+             Routine{"strlen", Pointer, {Pointer}},
+             Routine{"strcmp", 4, {Pointer, Pointer}},
+             Routine{"strcasecmp", 4, {Pointer, Pointer}},
+             Routine{"fileno", 4, {Pointer}},
+             Routine{"getpid", 4, {}},
+             Routine{"lseek", Pointer, {4, Pointer, 4}},
+             Routine{"lseek64", 8, {4, 8, 4}},
+         }) {
+      SCOPED_TRACE(R.Name);
+      mips_test::ELFBytes File(
+          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                       : A);
+      if (isMIPSN32(A))
+        File.put(36, llvm::ELF::EF_MIPS_ARCH_64R2 | llvm::ELF::EF_MIPS_ABI2, 4);
+      const bool Wide = isMIPS64(A);
+      const uint32_t Caller[] = {Wide ? 0x67bdffd0u : 0x27bdffd0u,
+                                 Wide ? 0xffbf0028u : 0xafbf0028u,
+                                 0x24040007,
+                                 0x24050008,
+                                 0x24060009,
+                                 0x2407000a,
+                                 0xafa40010,
+                                 0x0c004058,
+                                 0, // jal import stub
+                                 Wide ? 0xdfbf0028u : 0x8fbf0028u,
+                                 0x03e00008,
+                                 Wide ? 0x67bd0030u : 0x27bd0030u};
+      File.Bytes.resize(0x180);
+      const unsigned PH = File.Is64 ? 64 : 52;
+      File.put(PH + 4 * Pointer, File.Bytes.size(), Pointer);
+      File.put(PH + 5 * Pointer, File.Bytes.size(), Pointer);
+      for (unsigned I = 0; I < std::size(Caller); ++I)
+        File.put(0x100 + I * 4, Caller[I], 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, A);
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, sizeof(Caller)));
+      Import Entry;
+      Entry.Name = R.Name;
+      Entry.IATAddr = 0x4000;
+      Image->Imports.push_back(Entry);
+      Image->ImportStubIndices[0x10160] = 0;
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Image->Entry};
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      unsigned Seen = 0;
+      for (const auto &Block : Result.MedFuncs.front().Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+            continue;
+          ++Seen;
+          EXPECT_TRUE(Op.ScalarCallSignature);
+          EXPECT_FALSE(Op.IntegerCallSignature);
+          if (!Op.ScalarCallSignature)
+            continue;
+          const auto &Signature = *Op.ScalarCallSignature;
+          EXPECT_EQ(Signature.ReturnKind, NdTypeKind::Int);
+          EXPECT_EQ(Signature.ReturnBytes, R.Result);
+          ASSERT_EQ(Signature.Scalars.size(), R.Arguments.size());
+          for (unsigned I = 0; I != R.Arguments.size(); ++I)
+            EXPECT_EQ(Signature.Scalars[I].Bytes, R.Arguments[I]);
+        }
+      EXPECT_EQ(Seen, 1u);
+    }
+  }
+}
+
 TEST(MIPSScalarCalls, TypedPICImportsUseTheFullLinkedSlotAddress) {
   using namespace llvm::ELF;
   enum class Path {

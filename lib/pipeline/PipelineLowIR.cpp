@@ -4851,11 +4851,11 @@ ImportPrototypeArguments importPrototypeArguments(
       // Every adapter reads this same declaration. Convert its type graph
       // once, including a missing declaration, before classifying its parts.
       std::optional<FunctionSym> Function = Declared(Name);
-      // An o32 seek skips a1, places the offset in a2:a3 and takes the
-      // origin from the stack. Give the scalar classifier the full type
-      // before any argument counts are inferred from the setup.
-      if (!Function && isMIPSO32(Img.Arch) && Img.isELF())
-        Function = libc::largeFileSeekPrototype(Name, libc::libcVariantOf(Img));
+      // MIPS needs the scalar widths before assigning physical arguments
+      // and proving which result bytes a subsequent spill can preserve.
+      if (!Function && isMIPS(Img.Arch) && Img.isELF())
+        Function = libc::gnuScalarPrototype(Name, libc::libcVariantOf(Img),
+                                            TRI.PointerSize);
       if (!Function)
         Function =
             libc::runtimeVariadicPrototype(Name, Img.Arch, Img.abiFormat());
@@ -4937,6 +4937,12 @@ ImportPrototypeArguments importPrototypeArguments(
                   isMIPS(Img.Arch) ? Img.instructionModeAt(Addr).value_or(
                                          InstructionMode::Default)
                                    : InstructionMode::Default)) {
+            // On MIPS a scalar layout also covers all-GPR calls. It owns
+            // the result kind and width as well as the argument locations.
+            // Binding the argument-only contract first would hide that
+            // result, or bind both contracts for a call with no arguments.
+            if (isMIPS(Img.Arch))
+              Result.IntegerArguments.erase(Addr);
             Result.FloatingArguments.emplace(Addr, std::move(*Floating));
             Result.PrototypeDeclared.insert(Addr);
             if (isUserFunctionDeclaration(*Function))

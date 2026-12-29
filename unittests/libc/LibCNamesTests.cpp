@@ -694,6 +694,52 @@ TEST(LibCArity, FloatAndDoubleMathAreOneShape) {
   }
 }
 
+TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
+  for (uint16_t Bytes : {4, 8}) {
+    SCOPED_TRACE(Bytes);
+    const auto Prototype = [&](const char *Name) {
+      return gnuScalarPrototype(Name, LibCVariant::GNU, Bytes);
+    };
+    const auto Length = Prototype("strlen");
+    ASSERT_TRUE(Length);
+    EXPECT_TRUE(Length->PrototypeFromCLibrary);
+    EXPECT_EQ(Length->ReturnType->Kind, NdTypeKind::Int);
+    EXPECT_FALSE(Length->ReturnType->IsSigned);
+    EXPECT_EQ(Length->ReturnType->Size, Bytes);
+    ASSERT_EQ(Length->Params.size(), 1u);
+    EXPECT_EQ(Length->Params[0].second->Kind, NdTypeKind::Ptr);
+    EXPECT_EQ(Length->Params[0].second->Size, Bytes);
+    for (const char *Name : {"strcmp", "strcasecmp", "fileno", "getpid",
+                             "lseek", "lseek64", "strlen"}) {
+      SCOPED_TRACE(Name);
+      const auto Function = Prototype(Name);
+      ASSERT_TRUE(Function);
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Bytes);
+      if (Bytes == 4 && Function->Name == "lseek64") {
+        // Its three arguments cannot be counted as three ABI words.
+        EXPECT_FALSE(Arity);
+        EXPECT_EQ(Function->Params.size(), 3u);
+      } else {
+        ASSERT_TRUE(Arity);
+        EXPECT_EQ(Function->Params.size(), Arity->IntArgs);
+      }
+      EXPECT_FALSE(Function->IsVariadic);
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
+      if (Function->Params.size() == 3) {
+        EXPECT_TRUE(Function->ReturnType->IsSigned);
+        EXPECT_EQ(Function->ReturnType->Size,
+                  Function->Name == "lseek64" ? 8 : Bytes);
+        EXPECT_EQ(Function->Params[1].second->Size, Function->ReturnType->Size);
+      }
+    }
+    EXPECT_FALSE(Prototype("strcpy"));
+    EXPECT_FALSE(Prototype("strlen_helper"));
+    EXPECT_FALSE(Prototype("__strlen_chk"));
+  }
+  EXPECT_FALSE(gnuScalarPrototype("strlen", LibCVariant::GNU, 0));
+}
+
 TEST(LibCArity, MathResultsFollowThePlatformsIntegerWidths) {
   const auto Prototype = [](const char *Name, LibCVariant Variant,
                             uint16_t PointerBytes) {

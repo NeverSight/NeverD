@@ -25,20 +25,46 @@
 
 namespace neverd::libc {
 
-/// The large-file seek offset occupies two words on a 32-bit ABI.
-/// Keep its type until the target assigns the argument and return registers.
-inline std::optional<FunctionSym> largeFileSeekPrototype(std::string_view Name,
-                                                         LibCVariant Variant) {
-  if (Variant != LibCVariant::GNU || Name != "lseek64")
+/// Scalar ABI types for GNU imports without a selected header declaration.
+/// size_t and the original off_t have the target's word width. The large-file
+/// offset is always 64 bits, including on ABIs with 32-bit pointers.
+inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
+                                                     LibCVariant Variant,
+                                                     uint16_t PointerBytes) {
+  if (Variant != LibCVariant::GNU ||
+      (PointerBytes != sizeof(uint32_t) && PointerBytes != sizeof(uint64_t)))
     return std::nullopt;
+  const auto Integer = [] { return NdType::makeInt(sizeof(int32_t)); };
+  const auto Pointer = [PointerBytes] {
+    auto Type = NdType::makePtr();
+    Type->Size = PointerBytes;
+    return Type;
+  };
   FunctionSym Function;
+  if (Name == "lseek" || Name == "lseek64") {
+    const auto Bytes = Name == "lseek64" ? sizeof(int64_t) : PointerBytes;
+    Function.ReturnType = NdType::makeInt(Bytes);
+    Function.Params.emplace_back("fd", Integer());
+    Function.Params.emplace_back("offset", NdType::makeInt(Bytes));
+    Function.Params.emplace_back("whence", Integer());
+  } else if (Name == "strcmp" || Name == "strcasecmp") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("s1", Pointer());
+    Function.Params.emplace_back("s2", Pointer());
+  } else if (Name == "strlen") {
+    Function.ReturnType = NdType::makeInt(PointerBytes, /*Signed=*/false);
+    Function.Params.emplace_back("s", Pointer());
+  } else if (Name == "fileno") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("stream", Pointer());
+  } else if (Name == "getpid") {
+    Function.ReturnType = Integer();
+  } else {
+    return std::nullopt;
+  }
   Function.Name = std::string(Name);
   Function.CallConv = DebugCallConv::Cdecl;
   Function.PrototypeFromCLibrary = true;
-  Function.ReturnType = NdType::makeInt(sizeof(int64_t), /*Signed=*/true);
-  for (auto Bytes : {sizeof(int32_t), sizeof(int64_t), sizeof(int32_t)})
-    Function.Params.emplace_back(std::string(),
-                                 NdType::makeInt(Bytes, /*Signed=*/true));
   return Function;
 }
 
