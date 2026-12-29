@@ -1122,6 +1122,38 @@ find() { return 0; }
         self.assertEqual(build_section.count(command), 1)
         self.assertNotIn("--target", build_section)
 
+    def test_prebuild_shares_only_this_runs_platform_compiler_cache(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        jobs = source.split("\n  build-and-test:\n", 1)[1].split("\n  native-cpu:\n", 1)[0]
+        prebuild, profile = jobs.split("\n  test-profiles:\n", 1)
+        self.assertIn("needs: repository-checks", prebuild)
+        self.assertIn("needs: [repository-checks, build-and-test]", profile)
+        self.assertIn("!cancelled() && needs.repository-checks.result == 'success'", profile)
+        for key in ("ci-platforms", "ci-build-env", "ci-configure", "ci-configure-env"):
+            self.assertRegex(prebuild, rf"&{key}(?: \|)?\n")
+            self.assertIn(f"*{key}\n", profile)
+        self.assertIn("SCCACHE_MULTILEVEL_CHAIN: disk,gha", prebuild)
+        self.assertIn("SCCACHE_IDLE_TIMEOUT: '0'", prebuild)
+        self.assertIn("SCCACHE_IGNORE_SERVER_IO_ERROR: '1'", prebuild)
+        backend = self.workflow_step_containing(prebuild, "--target x86_64-softmmu")
+        self.assertIn("if: runner.os == 'Windows'", backend)
+        self.assertLess(prebuild.index(backend), prebuild.index("Compile the shared pipeline"))
+        upload = self.workflow_step_containing(prebuild, "Share compiler entries")
+        restore = self.workflow_step_containing(profile, "Restore this platform's compiler entries")
+        artifact = "ci-objects-${{ matrix.test_profile }}"
+        self.assertIn(f"name: {artifact}\n", upload)
+        self.assertIn(f"pattern: {artifact}\n", restore)
+        for step in (upload, restore):
+            self.assertIn("path: ${{ runner.temp }}/neverd-objects\n", step)
+            self.assertNotIn("build-ci/", step)
+        for option in ("run-id:", "github-token:", "repository:"):
+            self.assertNotIn(option, restore)
+        self.assertLess(profile.index(restore), profile.index("      - *ci-cache\n"))
+        for step in ("Build default targets", "Run emulation regressions",
+                     "Run selected test profile", "Audit selected test outcomes"):
+            self.assertNotIn(f"- name: {step}\n", prebuild)
+            self.assertIn(f"- name: {step}\n", profile)
+
     def test_workflow_caches_but_still_source_builds_llvm(self):
         source = WORKFLOW.read_text(encoding="utf-8")
 

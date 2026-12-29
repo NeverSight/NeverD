@@ -22519,6 +22519,20 @@ execute only on Linux.
 and the native matrix does not wait for it. A private path in published content
 fails the run, while compilation and tests still report.
 
+Each platform gets two hosted jobs so a cold LLVM build and the full test
+inventory do not share a six-hour deadline. `Prebuild and test core` checks the
+CLI packaging fixture and update channel, then builds the pipeline and exercises
+the host-linked call contracts. Windows also compiles the pinned x86 backend
+early to check its C code under MSVC. The job publishes only sccache entries for that
+platform and workflow run, retained for one day. `Build and test` configures a
+fresh Release tree from the same sources. It consults the restored disk cache
+before the shared GitHub cache. A miss means compiling from source; neither the
+build completion stamp nor test results come from the prebuild. Compare the
+cache statistics immediately after each build. A long final compilation can
+outlast sccache's default idle timer, so the hosted job keeps the server alive.
+On a server connection error the same compiler runs directly; compiler errors
+still fail the build.
+
 The main build keeps going until 20 targets have failed, and the main profile runs
 past a failing test, so one failure does not hide what lies behind it.
 
