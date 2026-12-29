@@ -14128,17 +14128,64 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           auto *No = ArmEnd(*Branch->getSuccessor(1));
           const bool Shared =
               Yes && No && Yes->getNormalDest() == No->getNormalDest();
+          auto Marker = [&](llvm::InvokeInst &End) {
+            for (auto &Inst : *End.getParent())
+              if (&Inst != &End)
+                writeInstruction(Inst, Indent + 1);
+            llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
+                EmittingInstruction, &End);
+            writeInvokedCall(End, Indent + 1);
+          };
+          // Two normal edges may supply opposite values of one flag.
+          // Keep the test and the PHI's source span on a single assignment.
+          auto FlagChoice = [&]() -> llvm::PHINode * {
+            if (!Shared)
+              return nullptr;
+            auto Phis = Yes->getNormalDest()->phis();
+            if (!llvm::hasSingleElement(Phis))
+              return nullptr;
+            auto &Phi = *Phis.begin();
+            if (DeferredUnknownFlags.count(&Phi) || ValueTexts.count(&Phi))
+              return nullptr;
+            auto *A = llvm::dyn_cast<llvm::ConstantInt>(
+                Phi.getIncomingValueForBlock(Yes->getParent()));
+            auto *B = llvm::dyn_cast<llvm::ConstantInt>(
+                Phi.getIncomingValueForBlock(No->getParent()));
+            if (!A || !B ||
+                !((A->isOne() && B->isZero()) || (A->isZero() && B->isOne())) ||
+                !phiIncomingIsPrinted(&Phi, A, /*ForceMaterialized=*/true) ||
+                !phiIncomingIsPrinted(&Phi, B, /*ForceMaterialized=*/true))
+              return nullptr;
+            return &Phi;
+          };
+          if (auto *Phi = FlagChoice()) {
+            auto Bit = [&](llvm::InvokeInst &End) {
+              Marker(End);
+              OS << mergeOperandStr(
+                  *Phi, Phi->getIncomingValueForBlock(End.getParent()));
+            };
+            const auto Event = SourceRecorder
+                                   ? SourceRecorder->instruction(*Phi)
+                                   : std::nullopt;
+            if (Event)
+              OS << SourceRecorder->begin(*Event);
+            emitIndent(Indent);
+            OS << getName(Phi) << " = (" << valueStr(Branch->getCondition())
+               << ") ? ";
+            Bit(*Yes);
+            OS << " : ";
+            Bit(*No);
+            OS << ";\n";
+            if (Event)
+              OS << SourceRecorder->end(*Event);
+            KnownImmediates.clear();
+            return Jump(Yes->getNormalDest(), Indent);
+          }
           auto Arm = [&](unsigned Side, llvm::InvokeInst *End) {
             if (!End)
               return Edge(&BB, Branch->getSuccessor(Side), Indent + 1);
-            auto *To = End->getParent();
-            for (auto &Inst : *To)
-              if (&Inst != End)
-                writeInstruction(Inst, Indent + 1);
-            llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
-                EmittingInstruction, End);
-            writeInvokedCall(*End, Indent + 1);
-            Edge(To, End->getNormalDest(), Indent + 1, Shared);
+            Marker(*End);
+            Edge(End->getParent(), End->getNormalDest(), Indent + 1, Shared);
           };
           emitIndent(Indent);
           OS << "if (";

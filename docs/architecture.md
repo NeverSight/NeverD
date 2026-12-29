@@ -1871,7 +1871,9 @@ cleanup, keep the marker's source anchors and the normal destination's
 PHI copies on that arm. Keep a cleanup with a nested try, local resume
 or exits to the enclosing function on its original path.
 If both markers lead to the same destination, print the transfer once
-after the choice. A shared marker retains its own block.
+after the choice. When both incoming copies set a single flag to
+opposite bits, print one conditional assignment instead of two arms.
+A shared marker retains its own block.
 Preserve the normal-exit flag on edges that leave a finally scope.
 If a single straight-line finally closes before the next block, the
 last transfer to that block can fall through. The flag is still set

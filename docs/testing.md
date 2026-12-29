@@ -25933,8 +25933,10 @@ only the handler does. The latter must skip the normal exit's jump.
 Give two end markers distinct incoming values for one join. A private
 marker belongs with its branch arm, even with a source anchor. Keep
 a shared marker after both paths and test that two private markers
-can share a transfer without sharing their assignments. With a
-straight-line finally, check the normal-exit flag after both copies
+can share a transfer without sharing their assignments. For a single
+flag with opposite constant inputs, check that the conditional
+assignment keeps the right value on each path, inside the try.
+With a straight-line finally, check the normal-exit flag after both copies
 and the single reset before the first protected call. Only the early
 exit should need a jump if the join follows the clause.
 With `NEVERD_SEH_LAYOUT_OUTPUT` set to a

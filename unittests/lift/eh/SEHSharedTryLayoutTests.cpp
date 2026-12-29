@@ -461,6 +461,42 @@ catch:
       << Function;
 }
 
+TEST(SEHSharedTryLayout, TwoEndsCanSelectOneFlagWithoutNesting) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @flag_choice(i1 %take) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %choice unwind label %pad
+choice:
+  br i1 %take, label %left, label %right
+left:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+right:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  %flag = phi i32 [1, %right], [0, %left]
+  ret i32 %flag
+handler:
+  ret i32 7
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "flag_choice");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "if (take)"), 0u) << Function;
+  EXPECT_EQ(countOf(Function, " = (take) ? 0 : 1;"), 1u) << Function;
+  EXPECT_LT(Function.find("work(1);"), Function.find(" = (take)")) << Function;
+  EXPECT_LT(Function.find(" = (take)"), Function.find("} __except ("))
+      << Function;
+}
+
 TEST(SEHSharedTryLayout, AShortEndArmKeepsTheNormalCleanupFlag) {
   const std::string Function = printedFunction(R"ir(
 define i32 @short_cleanup(i1 %early) personality ptr @__C_specific_handler {
