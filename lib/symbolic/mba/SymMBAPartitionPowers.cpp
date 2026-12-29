@@ -3097,10 +3097,18 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
       Row.Independent && !Row.Verified.active() &&
       (Row.Entries ||
        Budget.canConsume(2 * (2 * bitwiseSynthesisWork(3) + 4 * ExtraBlocks)));
+  // A correction controlled by an independent literal can keep
+  // its outer gate. When a mask per source node is unaffordable,
+  // try the source alone before splitting both polarities. Hold
+  // room for two ternary leaves and a full-width join per arm.
+  const bool Single =
+      Row.Independent && !Row.Entries &&
+      Cost > Budget.available() / (ExtraBlocks + 1) &&
+      Budget.canConsume(2 * (2 * bitwiseSynthesisWork(3) + ExtraBlocks));
   // A simple switch need not be synthesized a second time in both
   // polarities when there is only room to read one copy of its source.
   const bool Shared = Words.size() == 1 && Words.front().From == In.Source &&
-                      (ReuseWord || Cost > Budget.available() / 6 ||
+                      (Single || ReuseWord || Cost > Budget.available() / 6 ||
                        !Budget.canConsume(6 * Cost + bitwiseSynthesisWork(3)));
   const bool Local = Cost > Budget.available() / 2;
   // Two parity networks can survive in three forms: S, S & M and

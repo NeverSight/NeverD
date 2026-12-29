@@ -1571,6 +1571,53 @@ TEST(SymMBAHigherProduct, RetainsTheFirstGateAtTheExactWideJoinBudget) {
   expectBooleanColumns(C, E, Out);
 }
 
+TEST(SymMBAHigherProduct, ReusesLiteralColumnsAtThePrefixBoundary) {
+  // Six singletons followed by all triples. No two supports can be
+  // joined along an axis. Reading one signed triple is still enough.
+  SymContext C;
+  constexpr unsigned W = 513;
+  std::array<SymRef, 6> X;
+  for (unsigned I = 0; I < X.size(); ++I) {
+    const auto V = C.mkVar("x" + std::to_string(I), W);
+    X[I] = I < 2 ? C.mkNot(V) : V;
+  }
+  llvm::SmallVector<SymRef, 26> Terms;
+  Terms.append(X.begin(), X.end());
+  for (unsigned I = 0; I < 4; ++I)
+    for (unsigned J = I + 1; J < 5; ++J)
+      for (unsigned K = J + 1; K < 6; ++K)
+        Terms.push_back(C.mkAnd({X[I], X[J], X[K]}));
+  const auto In = C.mkXor(Terms);
+  const auto Before = C.readabilityCost(In);
+  unsigned Inputs = 0;
+  detail::WorkBudget Work(100);
+  const auto Out = detail::foldBooleanWord(C, In, {}, Work, &Inputs);
+  EXPECT_EQ(Inputs, 6u);
+  EXPECT_LT(C.readabilityCost(Out), Before);
+  EXPECT_LT(Work.used(), 100u);
+  expectBooleanColumns(C, In, Out);
+}
+
+TEST(SymMBAHigherProduct, VerifiesWideConstantFreeGatesAtStructuralCost) {
+  // A fresh variable split and nonconstant ternary leaves need
+  // no copies of a zero or all-ones accumulator at the word width.
+  // The score and readback must still fit independently.
+  for (unsigned W : {8193u, 32769u, 65535u}) {
+    SymContext C;
+    auto S = parseSymExpr(C, "(u^(z&(x^u)))^((x&u)^((x^u)&y))^(z&y)", W);
+    ASSERT_TRUE(S.ok());
+    const auto Cost = C.readabilityCost(S.Root);
+    detail::BooleanColumns Columns;
+    detail::WordBoundary Plan(C, &Columns);
+    detail::WorkBudget Small(32), Work(256);
+    EXPECT_EQ(Plan.fold(S.Root, {}, Small, nullptr), S.Root);
+    const auto Out = Plan.fold(S.Root, {}, Work, nullptr);
+    EXPECT_LT(C.readabilityCost(Out), Cost);
+    EXPECT_LT(Work.used(), 256u);
+    expectBooleanColumns(C, S.Root, Out);
+  }
+}
+
 TEST(SymMBAHigherProduct, PricesLiteralPairsInsideAnExistingPartition) {
   constexpr unsigned W = 65535;
   SymContext C;

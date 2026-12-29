@@ -303,6 +303,22 @@ constexpr int ternaryLiteral(unsigned T) {
 // Count only builders that do not reach the wide accumulator:
 // NOT of a variable, AND/OR of distinct signed literals and
 // XOR of two different bare variables (wideLogicPair).
+// A nonconstant ternary recipe has no constant child. Each
+// nontrivial split introduces a fresh selector; only a constant
+// cofactor passed through a parity edge can reintroduce a mask.
+static_assert([] {
+  for (unsigned T = 1; T < 255; ++T) {
+    const auto &R = SmallRecipes3[T];
+    if (R.K == Recipe::Atom)
+      continue;
+    if (!R.A || R.A == 255)
+      return false;
+    if (R.K != Recipe::Not && (!R.B || R.B == 255))
+      return false;
+  }
+  return true;
+}());
+
 struct TerminalPrice {
   uint8_t Interns;
   int8_t Literal;
@@ -351,6 +367,7 @@ struct WordPlan {
     Form Kind;
     uint8_t Interns;
     int8_t Literal;
+    bool NoMask;
   };
   std::array<Step, 80> Steps;
 
@@ -376,7 +393,8 @@ struct WordPlan {
                         0,
                         Terminal,
                         TerminalPrices[T].Interns,
-                        TerminalPrices[T].Literal};
+                        TerminalPrices[T].Literal,
+                        T != 0 && T != 255};
       }
       return 2;
     }
@@ -406,7 +424,8 @@ struct WordPlan {
                         0,
                         K,
                         uint8_t(Child.Interns + Inverted + Pair),
-                        int8_t(K == Pass ? Child.Literal : 0)};
+                        int8_t(K == Pass ? Child.Literal : 0),
+                        Child.NoMask};
       }
       return Used;
     };
@@ -436,14 +455,15 @@ struct WordPlan {
                    D,
                    Positive,
                    0,
-                   0};
+                   0,
+                   false};
       if (!Direct) {
         // F = L ^ (x & D) = H ^ (~x & D). Complementing both XOR
         // arguments exposes the OR duals without negating the result.
         auto Offer = [&](Form K, unsigned Extra, unsigned P, unsigned Q) {
           const unsigned Cost = Extra + Steps[P].Cost + Steps[Q].Cost;
           if (Cost < Best.Cost)
-            Best = {Cost, Extra / WordLeaf, P, Q, K, 0, 0};
+            Best = {Cost, Extra / WordLeaf, P, Q, K, 0, 0, false};
         };
         Offer(Negative, WordLeaf + 3 * WordOp, B, D);
         Offer(DualPositive, WordLeaf + 3 * WordOp, A ^ 1, D + 1);
@@ -466,6 +486,7 @@ struct WordPlan {
       Best.Interns = Steps[Best.A].Interns + Steps[Best.B].Interns +
                      bool(Steps[Best.B].Literal) + Neg +
                      (Best.Kind == Shannon && Steps[Best.A].Literal);
+      Best.NoMask = Steps[Best.A].NoMask && Steps[Best.B].NoMask;
       Steps[I + S] = Best;
     }
     return Work;
@@ -645,10 +666,12 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   constexpr size_t Keys = size_t(1) << WordColumns.size();
   // There is at most one product per non-empty support.
   const auto Scan = 2 * N + 3 * Max + 5 * Blocks + 2;
+  const auto Local = Scan - 5 * (Blocks - 1);
   if (Ctx.op(Root) != SymOp::Xor || N < 2 || N >= Keys ||
-      !Work.canConsume(Scan))
+      !Work.canConsume(AllowPrefix ? Local : Scan))
     return E;
-  bool Prefix = detail::readingCost(Ctx, E) / 2 > Work.available() - Scan;
+  bool Prefix = !Work.canConsume(Scan) ||
+                detail::readingCost(Ctx, E) / 2 > Work.available() - Scan;
   if (Prefix && !AllowPrefix)
     return E;
   constexpr size_t CheckSplit = 2 * (3 + 4 + 1);
@@ -658,10 +681,12 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   // builders and both actual checks below still pay their own costs.
   // A flattened AND or an absorbed XOR can reopen one negative
   // literal per input: include the NOT and its incoming edge.
-  const size_t Held = AllowPrefix ? 2 * N + Max + (4 + Invert) * Blocks +
+  const size_t Unit = Prefix ? 1 : Blocks;
+  const size_t Held = AllowPrefix ? 2 * N + Max + (4 + Invert) * Unit +
                                         CheckSplit + 2 * (Invert + Max)
                                   : 0;
   WordAtoms Atoms;
+  WordMemo Memo;
   uint64_t Present = 0;
   std::array<SymRef, Keys> Terms;
   unsigned Positive = 0, Negative = 0;
@@ -682,9 +707,19 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     // A saturated binding set can still leave room for more
     // terms than for the final readback. Protect that readback
     // even when the initial tree estimate was optimistic.
+    // With no adjacent degrees there is no axis to search yet.
+    // For a single saved NOT, try one more product instead. The
+    // resulting group still has to pass the reserve check below.
+    const bool Look =
+        Prefix && Inversions == 2 && !Flip && !(Degrees & (Degrees >> 1));
+    const auto Axis = Look ? 0u : Max;
+    // The pivot and its NOT are already included in CheckSplit.
+    // Before finding a signed alternative we can spend that NOT
+    // and its edge on the scan, rather than reserve them twice.
+    const auto Hold = Prefix && !SignsWork ? Held - 2 : Held;
     const auto Reserve =
         (Prefix || Atoms.size() == Max)
-            ? std::max(Held, SignsWork ? SignsWork + Max + 1 : size_t(0))
+            ? std::max(Hold, SignsWork ? SignsWork + Axis + 1 : size_t(0))
             : 0;
     if (!Work.canConsume(Cost + Reserve)) {
       if (!AllowPrefix)
@@ -719,7 +754,13 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
         if (J == Max)
           return E;
         Atoms.push_back(U);
+        // The scan has already paid for this immutable variable
+        // and its literal. Read back only new nodes of the gate.
+        if (Prefix)
+          Memo.try_emplace(U.index(), WordColumns[J]);
       }
+      if (Prefix && Neg && !(Negative & (1u << J)))
+        Memo.try_emplace(T.index(), ~WordColumns[J]);
       (Neg ? Negative : Positive) |= 1u << J;
       Signs += Neg;
       Key |= 1u << J;
@@ -740,7 +781,7 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
       // (emission, edges and variables of the proof, scoring), the
       // entire XOR twice, and the OR, NOT, AND and XOR builders.
       const auto Price =
-          2 * N + 4 * Factors.size() + 13 + 2 * Invert + (4 + Invert) * Blocks;
+          2 * N + 4 * Factors.size() + 13 + 2 * Invert + (4 + Invert) * Unit;
       if (!SignedKey || (All && !Flip) || (All == Flip && Price < SignsWork)) {
         SignedKey = Key;
         SignsWork = Price;
@@ -752,9 +793,10 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   // P and P&q have consecutive degrees. Without such a pair,
   // do not pay for axis selection. If a single saved NOT would
   // use up the reserve, keep the ordinary per-term simplifier.
+  // The final arity probe, if any, was already charged above.
   const bool NoPair = Prefix && !(Degrees & (Degrees >> 1));
   if (NoPair && Inversions == 2 && !Flip &&
-      !Work.canConsume(SignsWork + Atoms.size() + 1))
+      !Work.canConsume(SignsWork + Atoms.size()))
     return E;
   if (!NoPair) {
     if (!Work.canConsume(Atoms.size()))
@@ -863,9 +905,14 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   // Keep unexamined terms opaque. A newly built gate can
   // cancel one other operand of the canonical XOR. Do not let
   // that expose a binary XOR that can reopen an entire mask.
-  if ((Opaque || Read != N) &&
-      (N <= 4 || N <= 2 * size_t(std::popcount(Pairs)) + 3))
+  const bool Small = N <= 4 || N <= 2 * size_t(std::popcount(Pairs)) + 3;
+  if ((Opaque || Read != N) && Small)
     return E;
+  // Literal products cannot introduce a constant. With at least
+  // three surviving operands neither cancellation nor the XOR of
+  // a value with its masked copy can expose a hidden wide mask.
+  const bool Maskless = Prefix && !Small;
+  const auto BuildBlocks = Maskless ? 1 : Blocks;
   auto CanCopy = [&](SymRef V) {
     // A root consisting only of zero extensions, for example,
     // can be flattened at another width after cancellation.
@@ -884,8 +931,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     // Two distinct variables go straight to a canonical OR.
     // Its complement needs no mask. A wholly negative product
     // has no positive factors to join, so omit that AND as well.
-    const auto Emit = N + F + (Inversions == 2 ? 1 : Blocks) + !Flip +
-                      (1 + (F != Inversions) + (Invert && !Flip)) * Blocks;
+    const auto Emit = N + F + (Inversions == 2 ? 1 : BuildBlocks) + !Flip +
+                      (1 + (F != Inversions) + (Invert && !Flip)) * BuildBlocks;
     if (!Work.canConsume(Emit + N + 2))
       return E;
     Work.consume(Emit);
@@ -904,9 +951,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
       Gate = Pos == 1 ? Rebuilt.front()
                       : Ctx.mkAnd(llvm::ArrayRef(Rebuilt).take_front(Pos));
     }
-    WordMemo Seen;
     auto Expected = Flip ? ~Columns[SignedKey] : Columns[SignedKey];
-    if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Seen) != Expected)
+    if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Memo) != Expected)
       return E;
     size_t Count = 0;
     for (auto V : Ctx.operands(Root)) {
@@ -928,12 +974,11 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   const size_t K = std::popcount(Pairs);
   const auto Untouched = Present & ~(Pairs | (Pairs << (1u << Pivot)));
   const size_t Emit = N - K +
-                      Blocks * (1 + Invert + !Negated + (K > 1) +
-                                (Untouched || Opaque || Read != N));
+                      BuildBlocks * (1 + Invert + !Negated + (K > 1) +
+                                     (Untouched || Opaque || Read != N));
   if (!Work.canConsume(Emit + N + 2))
     return E;
 
-  WordMemo Memo;
   std::array<SymRef, Keys> Args;
   static_assert(sizeof(Terms) + sizeof(Columns) + sizeof(Args) <=
                 sizeof(WordPlan) + sizeof(RecipeMemo));
@@ -948,7 +993,7 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
         if (Ctx.op(P) != SymOp::And ||
             !llvm::is_contained(Ctx.operands(P), Parts[1 - I]))
           continue;
-        const size_t Extra = (1 + size_t(Ctx.numOperands(P) > 2)) * Blocks;
+        const size_t Extra = (1 + size_t(Ctx.numOperands(P) > 2)) * BuildBlocks;
         if (!Work.canConsume(Extra))
           return {};
         Work.consume(Extra);
@@ -2003,7 +2048,14 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
   size_t Emitted = Emit(Inv);
   const auto Nodes = Score(Inv) / WordLeaf;
   const auto Gates = Score(Inv) % WordLeaf;
-  const size_t Native = Plan.Steps[Inv].Interns * ExtraBlocks;
+  const auto &Winner = Plan.Steps[Inv];
+  // The columns are over distinct variables. Nonconstant leaves
+  // and a fresh selector at each split keep intermediate gates
+  // nonconstant. In particular XOR cannot cancel a selector from
+  // the other branch. The bitwise builders can leave their neutral
+  // mask implicit. No such assumption is made about projected views.
+  const bool NoMask = Proof && !From && Winner.NoMask;
+  const size_t Native = (NoMask ? Gates : Winner.Interns) * ExtraBlocks;
   // Only distinct bare variables can take the direct gate prices.
   // Projected views can change shape; keep their full price.
   const auto Checks = 4 * Nodes;
@@ -2036,7 +2088,8 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
     const auto Cost = TernaryReadings[T];
     const auto Saved =
         2 * (Cost / WordLeaf) - 1 +
-        (Cost % WordLeaf - (Tight ? TerminalPrices[T].Interns : 0)) *
+        (Cost % WordLeaf -
+         (Tight ? (NoMask ? Cost % WordLeaf : TerminalPrices[T].Interns) : 0)) *
             ExtraBlocks;
     assert(Saved <= Emitted);
     Emitted -= Saved;
