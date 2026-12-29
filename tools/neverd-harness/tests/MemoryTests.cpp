@@ -3,6 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "Config.h"
 #include "app/HarnessController.h"
 #include "platform/Translation.h"
 #include "project/MemoryStore.h"
@@ -18,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
+#include <utility>
 
 using namespace neverd::harness;
 namespace {
@@ -73,6 +75,17 @@ QJsonObject response(const QString &text) {
                      {"content", QJsonArray{QJsonObject{{"type", "output_text"},
                                                         {"text", text}}}}}}},
       {"usage", QJsonObject{{"input_tokens", 12}, {"output_tokens", 7}}}};
+}
+QJsonObject callMemory(const QString &name, const QString &callId,
+                       const QJsonObject &args) {
+  return {
+      {"status", "completed"},
+      {"output", QJsonArray{QJsonObject{
+                     {"type", "function_call"},
+                     {"call_id", callId},
+                     {"name", name},
+                     {"arguments", QString::fromUtf8(QJsonDocument(args).toJson(
+                                       QJsonDocument::Compact))}}}}};
 }
 struct Workspace {
   QTemporaryDir Directory;
@@ -284,6 +297,150 @@ private slots:
     QVERIFY(MemoryStore::read(workspace.Value, {}, records, error));
     QVERIFY(records.isEmpty());
   }
+  void lateExtractionCannotDisplaceAConfirmedPreference() {
+    Workspace workspace;
+    const auto &project = workspace.Value;
+    auto source = sourceFor(project);
+    auto note = preference("Use npm for Atlas.");
+    note["key"] = "atlas-package-manager";
+    note["title"] = "Atlas package manager";
+    source["request"] = "Use npm for Atlas.";
+    note["quote"] = source["request"];
+    int added = 0;
+    QString error;
+    QVERIFY(MemoryStore::consolidate(project, source, {note}, added, error));
+    QJsonArray rows;
+    QVERIFY(MemoryStore::read(project, {}, rows, error));
+    QCOMPARE(rows.size(), 1);
+    const auto id = rows.first().toObject()["id"].toString();
+    QVERIFY(MemoryStore::edit(project, {}, id, "Use pnpm for Atlas.", error));
+    QVERIFY(MemoryStore::read(project, {}, rows, error));
+    const auto confirmed = QDateTime::fromString(
+        rows.first().toObject()["editedAt"].toString(), Qt::ISODateWithMs);
+    QVERIFY(confirmed.isValid());
+
+    // Cancelling a request is insufficient: its pending packet may be
+    // retried after reopening the project. User confirmation wins a tie.
+    for (auto time : {confirmed.addMSecs(-1), confirmed}) {
+      source["agentId"] = uid();
+      source["createdAt"] = time.toString(Qt::ISODateWithMs);
+      QVERIFY(MemoryStore::consolidate(project, source, {note}, added, error));
+      QCOMPARE(added, 0);
+      bool applied = false;
+      QVERIFY(MemoryStore::sourceApplied(project, source, applied, error));
+      QVERIFY(applied);
+      QVERIFY(MemoryStore::read(project, {}, rows, error));
+      QCOMPARE(rows.size(), 1);
+      QCOMPARE(rows.first().toObject()["text"], "Use pnpm for Atlas.");
+    }
+    // A genuinely newer contradictory request still needs review.
+    source["agentId"] = uid();
+    source["createdAt"] = confirmed.addMSecs(1).toString(Qt::ISODateWithMs);
+    QVERIFY(MemoryStore::consolidate(project, source, {note}, added, error));
+    QCOMPARE(added, 1);
+    QVERIFY(MemoryStore::read(project, {}, rows, error));
+    QVERIFY(rows.isEmpty());
+    QVERIFY(MemoryStore::read(project, {}, rows, error, true));
+    QCOMPARE(rows.size(), 2);
+    for (const auto &row : std::as_const(rows))
+      QCOMPARE(row.toObject()["state"], "needs_review");
+  }
+  void forgottenObjectNotesStayOutOfSharedRecall() {
+    Workspace workspace;
+    QVERIFY2(workspace.Error.isEmpty(), qPrintable(workspace.Error));
+    const auto &project = workspace.Value;
+    const auto &object = project.Objects[0];
+    const auto source = sourceFor(project, true);
+    int added = 0;
+    QString error;
+    QVERIFY(MemoryStore::consolidate(project, source, {finding(source)}, added,
+                                     error));
+    QJsonArray rows;
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error));
+    QCOMPARE(rows.size(), 1);
+    auto original = rows.first().toObject();
+    original["sha256"] = object.Sha256;
+    original["sourceProject"] = "peer";
+    auto sameKey = original;
+    sameKey["id"] = uid();
+    sameKey["text"] = "An older version of this finding.";
+    auto sameText = original;
+    sameText["id"] = uid();
+    sameText["key"] = "different-topic";
+    auto unrelated = sameText;
+    unrelated["id"] = uid();
+    unrelated["text"] = "A different finding.";
+    auto otherVersion = unrelated;
+    otherVersion["id"] = uid();
+    otherVersion["sha256"] = QString(64, 'f');
+    auto pending = unrelated;
+    pending["id"] = uid();
+    pending["state"] = "needs_review";
+    QJsonArray shared{original, sameKey,   sameText, otherVersion,
+                      pending,  unrelated, unrelated};
+    QVERIFY(MemoryStore::forget(project, object.Id, original["id"].toString(),
+                                error));
+    QVERIFY(MemoryStore::collect(project, object.Id, shared, rows, error));
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().toObject()["id"], unrelated["id"]);
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error, false, &shared));
+    QVERIFY(rows.isEmpty());
+    QCOMPARE(shared, QJsonArray{unrelated});
+  }
+  void forgettingAnEditedNoteAlsoExcludesItsPortableId() {
+    Workspace workspace;
+    QVERIFY2(workspace.Error.isEmpty(), qPrintable(workspace.Error));
+    const auto &project = workspace.Value;
+    const auto &object = project.Objects[0];
+    const auto path = workspace.Directory.filePath("before-edit.json");
+    QString error;
+    QVERIFY(MemoryStore::append(project, object.Id, "Old wording", error));
+    QVERIFY(MemoryStore::exportFile(project, object.Id, path, error));
+    QJsonArray rows;
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error));
+    auto copy = rows.first().toObject();
+    const auto id = copy["id"].toString();
+    copy["sha256"] = object.Sha256;
+    QVERIFY(MemoryStore::edit(project, object.Id, id, "Corrected", error));
+    QVERIFY(MemoryStore::forget(project, object.Id, id, error));
+
+    // An old copy need not have the same topic or text as the forgotten one.
+    QJsonArray shared{copy};
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error, false, &shared));
+    QVERIFY(rows.isEmpty());
+    QVERIFY(shared.isEmpty());
+    QVERIFY(MemoryStore::importFile(project, object.Id, path, error));
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error));
+    QVERIFY(rows.isEmpty());
+  }
+  void forgettingIsLocalEvenWithSharedMemoryEnabled() {
+    Workspace local, peer;
+    QVERIFY2(local.Error.isEmpty(), qPrintable(local.Error));
+    QVERIFY2(peer.Error.isEmpty(), qPrintable(peer.Error));
+    const auto &id = local.Value.Objects[0].Id;
+    const auto &other = peer.Value.Objects[0].Id;
+    QString error;
+    QVERIFY(MemoryStore::append(peer.Value, other, "Codec entry", error));
+    QVERIFY(MemoryStore::append(peer.Value, other, "Keep this", error));
+    HarnessController controller(local.Directory.filePath("global"));
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.openProject(peer.Value.Directory));
+    QVERIFY(controller.openProject(local.Value.Directory));
+    controller.selectObject(id);
+    QVERIFY(controller.updateSettings(true, false, ""));
+    QCOMPARE(controller.sharedMemory().size(), 2);
+    QVERIFY(controller.addMemory(id, "CODEC  entry"));
+    QCOMPARE(controller.memory().size(), 1);
+    const auto note = controller.memory().first().toMap()["id"].toString();
+    QVERIFY(controller.forgetMemory(id, note));
+    QVERIFY(controller.memory().isEmpty());
+    QCOMPARE(controller.sharedMemory().size(), 1);
+    QCOMPARE(controller.sharedMemory().first().toMap()["text"].toString(),
+             "Keep this");
+    QJsonArray original;
+    QVERIFY(MemoryStore::read(peer.Value, other, original, error));
+    QCOMPARE(original.size(), 2);
+  }
   void automaticRecordsRemainPortableAndBoundToExactBytes() {
     Workspace workspace;
     QVERIFY(workspace.Error.isEmpty());
@@ -342,6 +499,217 @@ private slots:
     QVERIFY(
         MemoryStore::collect(workspace.Value, id, {foreign}, records, error));
     QVERIFY(!QJsonDocument(records).toJson().contains("Different binary note"));
+  }
+  void matchingUsesTheEntireNoteButOnlyShowsTheRelevantWindow() {
+    const auto needle = QStringLiteral("GetMessageW");
+    const auto body = QStringLiteral("Not in the preview: ") +
+                      QString(2000, 'a') + " " + needle +
+                      QStringLiteral(" 返回值要区分。") + QString(1000, 'b');
+    const auto id = uid();
+    QJsonObject note{{"id", id},
+                     {"text", body},
+                     {"source", QJsonObject{{"quote", "full source only"}}}};
+    const QJsonObject noise{{"id", uid()}, {"text", "ordinary message"}};
+    const auto query = QStringLiteral("请查GetMessageW的返回值");
+    const QJsonArray notes{noise, note};
+    const auto index = MemoryStore::recall(notes, query, 1024);
+    QVERIFY(index.contains(needle));
+    QVERIFY(index.contains("返回值"));
+    QVERIFY(!index.contains("Not in the preview"));
+    QVERIFY(!index.contains("ordinary message"));
+    QVERIFY(!index.contains("full source only"));
+    const auto results = MemoryStore::search(notes, query, 1024);
+    QCOMPARE(results.size(), 1);
+    const auto hit = results.first().toObject();
+    QCOMPARE(hit["id"], id);
+    QVERIFY(hit["text"].toString().contains(needle));
+    QVERIFY(hit["text"].toString().size() <= kMemoryIndexExcerptCharacters);
+    QVERIFY(!hit.contains("source"));
+    QCOMPARE(note["text"], body);
+  }
+  void preferAWindowContainingAllMatchedBodyTerms() {
+    const QString gap(500, 'z');
+    const QString isolated = "GetMessageW in another example";
+    const QString pair = "Atlas checks GetMessageW 返回值";
+    const QJsonObject note{{"id", uid()},
+                           {"title", "GetMessageW"},
+                           {"text", isolated + gap + " Atlas " + gap + pair}};
+    const QString query = "Atlas GetMessageW返回值";
+    const auto hits = MemoryStore::search({note}, query, 2048);
+    QCOMPARE(hits.size(), 1);
+    const auto window = hits.first().toObject()["text"].toString();
+    QVERIFY(window.contains(pair));
+    QVERIFY(!window.contains(isolated));
+    QVERIFY(window.size() <= kMemoryIndexExcerptCharacters);
+    QVERIFY(MemoryStore::recall({note}, query, 2048).contains(pair));
+
+    // Adding terms already present in the preview should not crop a
+    // different passage (or unexpectedly spend more of the byte budget).
+    auto together = note;
+    together["text"] =
+        gap + "GetMessageW " + QString(80, 'x') + " Atlas 返回值" + gap;
+    const auto one = MemoryStore::search({together}, "GetMessageW", 2048);
+    QCOMPARE(MemoryStore::search({together}, query, 2048), one);
+
+    // With no common window keep the earliest longest match. Do not join
+    // distant passages into a sentence the source never contained.
+    auto apart = note;
+    apart["text"] = isolated + gap + "Atlas 返回值";
+    const auto fallback = MemoryStore::search({apart}, query, 2048);
+    QCOMPARE(fallback.size(), 1);
+    QVERIFY(
+        fallback.first().toObject()["text"].toString().startsWith(isolated));
+  }
+  void overlappingHitsCountOnceAndKeepTheirOriginalCase() {
+    // Five overlapping body terms outrank one title term, even when that
+    // title repeats in the body and scope. Repeated occurrences score once.
+    const QJsonArray notes{
+        QJsonObject{{"id", "repeat"}, {"text", QString("AB ").repeated(300)}},
+        QJsonObject{{"id", "title"},
+                    {"title", "BC"},
+                    {"scopeName", "bc"},
+                    {"text", QString(400, 'z') + "bC"}},
+        QJsonObject{{"id", "body"}, {"text", QString(400, 'z') + "aBcDef"}}};
+    const auto index = MemoryStore::search(notes, "ab BC cd de ef AB", 2048);
+    QCOMPARE(index.size(), 3);
+    QCOMPARE(index.at(0).toObject()["id"], "body");
+    QVERIFY(index.at(0).toObject()["text"].toString().endsWith("aBcDef"));
+    QCOMPARE(index.at(1).toObject()["id"], "title");
+    QVERIFY(index.at(1).toObject()["text"].toString().endsWith("bC"));
+    QCOMPARE(index.at(2).toObject()["id"], "repeat");
+  }
+  void recallAndSearchRespectStateAndHaveDifferentPreferencePolicies() {
+    auto pref = preference();
+    pref["id"] = uid();
+    auto disputed = pref;
+    disputed["id"] = uid();
+    disputed["text"] = "disputed sample";
+    disputed["state"] = "needs_review";
+    auto old = disputed;
+    old["id"] = uid();
+    old["text"] = "obsolete sample";
+    old["state"] = "superseded";
+    const QJsonArray records{pref, disputed, old};
+    const auto index = MemoryStore::recall(records, "sample", 1800);
+    QVERIFY(index.contains(pref["text"].toString()));
+    QVERIFY(!index.contains("disputed"));
+    QVERIFY(!index.contains("obsolete"));
+    QVERIFY(MemoryStore::search(records, "sample", 1800).isEmpty());
+    QCOMPARE(MemoryStore::search(records, "导出函数", 1800).size(), 1);
+    // A standing preference is a fallback, not a match that can displace
+    // the actual topic, even if it comes first in the notebook.
+    const QJsonObject hit{{"id", uid()}, {"text", "GetMessageW 🧩"}};
+    const auto ranked = MemoryStore::recall({pref, hit}, "GetMessageW", 1800);
+    QVERIFY(ranked.contains("GetMessageW"));
+    QVERIFY(ranked.indexOf("GetMessageW") < ranked.indexOf("导出函数"));
+    QCOMPARE(MemoryStore::search({pref, hit}, "🧩", 1800).size(), 1);
+    QVERIFY(MemoryStore::search({pref, hit}, "⚙", 1800).isEmpty());
+    QCOMPARE(MemoryStore::search({pref, hit}, {}, 1800).size(), 2);
+  }
+  void recallBudgetsIncludeJsonEscapesAndInstructions() {
+    const QJsonArray records{
+        QJsonObject{{"id", uid()}, {"text", QStringLiteral("消息 \"😀\"")}},
+        QJsonObject{{"id", uid()}, {"text", QStringLiteral("消息 🧭")}}};
+    const auto hits = MemoryStore::search(records, "消息", 2048);
+    QCOMPARE(hits.size(), 2);
+    const auto bytes =
+        QJsonDocument(hits).toJson(QJsonDocument::Compact).size();
+    QCOMPARE(MemoryStore::search(records, "消息", bytes), hits);
+    QCOMPARE(MemoryStore::search(records, "消息", bytes - 1).size(), 1);
+    const auto both = MemoryStore::recall(records, "消息", 2048);
+    QVERIFY(!both.isEmpty());
+    QCOMPARE(MemoryStore::recall(records, "消息", both.toUtf8().size()), both);
+    const auto smaller =
+        MemoryStore::recall(records, "消息", both.toUtf8().size() - 1);
+    QVERIFY(!smaller.isEmpty());
+    QVERIFY(smaller.toUtf8().size() < both.toUtf8().size());
+    QVERIFY(MemoryStore::recall(records, "消息", bytes).isEmpty());
+  }
+  void extractionReceivesRelevantRowsNotForegroundInstructions() {
+    Workspace workspace;
+    QVERIFY(workspace.Error.isEmpty());
+    QString error;
+    for (int i = 0; i < 30; ++i)
+      QVERIFY(MemoryStore::append(
+          workspace.Value, {}, QString::number(i) + QString(240, 'z'), error));
+    QVERIFY(MemoryStore::append(workspace.Value, {}, "GetMessageW 对照笔记",
+                                error));
+    auto source = sourceFor(workspace.Value);
+    QVERIFY(MemoryLearner::enqueue(workspace.Value, source, {}, error));
+    Server server;
+    MemoryLearner learner;
+    QSignalSpy finished(&learner, &MemoryLearner::finished);
+    QVERIFY(learner.start(workspace.Value,
+                          MemoryLearner::pending(workspace.Value, error),
+                          server.profile(), {}, error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto content = server.Requests.first()["input"]
+                             .toArray()
+                             .first()
+                             .toObject()["content"]
+                             .toString();
+    const auto input = QJsonDocument::fromJson(content.toUtf8()).object();
+    const auto rows = input["existing_index"].toArray();
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().toObject()["text"], "GetMessageW 对照笔记");
+    QVERIFY(!content.contains("read_memory"));
+    server.respond(0, response(R"({"memories":[]})"));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][2].toString().isEmpty(),
+             qPrintable(finished[0][2].toString()));
+  }
+  void tightExtractionBudgetPreservesQuotesAndWholeEvidence() {
+    Workspace workspace;
+    QVERIFY(workspace.Error.isEmpty());
+    const auto &project = workspace.Value;
+    auto source = sourceFor(project, true);
+    source["request"] = "Check GetMessageW first.";
+    // An odd leading unit puts a surrogate pair across the packet limit.
+    source["answer"] =
+        "X" + QStringLiteral("🧩").repeated(kMemorySourceCharacters / 2);
+    QJsonArray evidence;
+    for (int i = 0; i < 32; ++i)
+      evidence.append(sourceFor(project, true)["evidence"].toArray().first());
+    source["evidence"] = evidence;
+    QString error;
+    QVERIFY(MemoryStore::append(project, project.Objects[0].Id,
+                                "GetMessageW note", error));
+    QVERIFY(MemoryLearner::enqueue(project, source, {}, error));
+    const auto pending = MemoryLearner::pending(project, error);
+    const auto answer = pending["answer"].toString();
+    QCOMPARE(answer.size(), kMemorySourceCharacters - 1);
+    QVERIFY(answer.isValidUtf16());
+    QVERIFY(pending["input_truncated"].toBool());
+    Server server;
+    auto profile = server.profile();
+    profile.ContextTokens = 4096;
+    profile.OutputTokens = 512;
+    MemoryLearner learner;
+    QSignalSpy finished(&learner, &MemoryLearner::finished);
+    QVERIFY2(learner.start(project, pending, profile, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto content = server.Requests.first()["input"]
+                             .toArray()
+                             .first()
+                             .toObject()["content"]
+                             .toString();
+    const auto input = QJsonDocument::fromJson(content.toUtf8()).object();
+    QVERIFY(input["input_truncated"].toBool());
+    QVERIFY(input["existing_index"].isArray());
+    QVERIFY(input["existing_index"].toArray().isEmpty());
+    QCOMPARE(input["request"], source["request"]);
+    const auto kept = input["answer"].toString();
+    QVERIFY(!kept.isEmpty() && kept.size() < answer.size());
+    QVERIFY(kept.isValidUtf16() && answer.startsWith(kept));
+    const auto retained = input["evidence"].toArray();
+    QVERIFY(!retained.isEmpty() && retained.size() < evidence.size());
+    for (qsizetype i = 0; i < retained.size(); ++i)
+      QCOMPARE(retained[i], evidence.at(i));
+    server.respond(0, response(R"({"memories":[]})"));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][2].toString().isEmpty(),
+             qPrintable(finished[0][2].toString()));
   }
   void sourcesRedactSecretsAndResumeAfterCancellation() {
     Workspace workspace;
@@ -521,6 +889,213 @@ private slots:
     QCOMPARE(records.size(), 1);
     QCOMPARE(records[0].toObject()["source"].toObject()["agentId"],
              source["agentId"]);
+  }
+  void readFeedbackStaysLocalAndDoesNotOutliveItsRevision() {
+    Workspace workspace;
+    QVERIFY(workspace.Error.isEmpty());
+    auto &project = workspace.Value;
+    const auto &object = project.Objects.first();
+    const auto path = QDir(ProjectStore::objectDirectory(project, object))
+                          .filePath("memory.json");
+    QString error;
+    QVERIFY(MemoryStore::append(project, object.Id, "Codec first", error));
+    QVERIFY(MemoryStore::append(project, object.Id, "Codec second", error));
+    const QJsonObject foreign{{"id", uid()},
+                              {"sha256", object.Sha256},
+                              {"sourceProject", "other"},
+                              {"text", "Codec shared"}};
+    QJsonArray rows;
+    QVERIFY(MemoryStore::collect(project, object.Id, {foreign}, rows, error));
+    QCOMPARE(rows.size(), 3);
+    const auto first = rows[0].toObject();
+    const auto second = rows[1].toObject();
+    const auto id = second["id"].toString();
+    QJsonObject reads;
+    MemoryStore::noteRead(reads, rows[2].toObject());
+    MemoryStore::noteRead(reads, second);
+    QVERIFY(MemoryStore::commitReads(project, reads, error));
+    QVERIFY(MemoryStore::commitReads(project, reads, error));
+    reads = {};
+    MemoryStore::noteRead(reads, first);
+    QVERIFY(MemoryStore::commitReads(project, reads, error));
+    QJsonObject doc;
+    QVERIFY(ProjectStore::readJson(path, doc, error));
+    const auto counts = doc["readUsage"].toObject();
+    QCOMPARE(counts.size(), 2);
+    QCOMPARE(counts[id].toObject()["count"].toInteger(), 2);
+    QVERIFY(MemoryStore::collect(project, object.Id, {}, rows, error));
+    QCOMPARE(MemoryStore::search(rows, "Codec", 2048).first().toObject()["id"],
+             id);
+
+    const auto portable = workspace.Directory.filePath("export.ndmemory.json");
+    QVERIFY(MemoryStore::exportFile(project, object.Id, portable, error));
+    QJsonObject exported;
+    QVERIFY(ProjectStore::readJson(portable, exported, error));
+    QVERIFY(!exported.contains("readUsage"));
+    QCOMPARE(exported["records"], doc["records"]);
+    QVERIFY(MemoryStore::importFile(project, object.Id, portable, error));
+    QVERIFY(ProjectStore::readJson(path, doc, error));
+    QCOMPARE(doc["readUsage"].toObject(), counts);
+
+    // With equal counts the more recent open wins, not insertion order.
+    doc["readUsage"] = QJsonObject{
+        {first["id"].toString(),
+         QJsonObject{{"count", 2}, {"lastReadAt", "2025-01-01T12:00:00.000Z"}}},
+        {id, QJsonObject{{"count", 2},
+                         {"lastReadAt", "2025-01-01T12:00:01.000Z"}}}};
+    QVERIFY(ProjectStore::writeJson(path, doc, error));
+    QVERIFY(MemoryStore::collect(project, object.Id, {}, rows, error));
+    QCOMPARE(MemoryStore::search(rows, "Codec", 2048).first().toObject()["id"],
+             id);
+
+    reads = {};
+    MemoryStore::noteRead(reads, second);
+    MemoryStore::noteRead(reads, first);
+    QVERIFY(
+        MemoryStore::edit(project, object.Id, id, "Codec corrected", error));
+    QVERIFY(
+        MemoryStore::forget(project, object.Id, first["id"].toString(), error));
+    QVERIFY(MemoryStore::commitReads(project, reads, error));
+    QVERIFY(ProjectStore::readJson(path, doc, error));
+    QVERIFY(doc["readUsage"].toObject().isEmpty());
+    QCOMPARE(doc["records"].toArray().size(), 1);
+
+    doc["readUsage"] = QJsonObject{{id, QJsonObject{{"count", -1}}}};
+    QVERIFY(ProjectStore::writeJson(path, doc, error));
+    QVERIFY(!MemoryStore::collect(project, object.Id, {}, rows, error));
+    QVERIFY(!error.isEmpty());
+  }
+  void onlyAnExplicitReadInACompletedRunImprovesRecall() {
+    QTemporaryDir directory;
+    Server server;
+    HarnessController controller(directory.filePath("global"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(
+        controller.createProject("research", directory.filePath("project")));
+    QVERIFY(controller.updateModelSettings(
+        server.profile().toJson().toVariantMap(), {}, false, {}));
+    QVERIFY(controller.updateMemorySettings(true, true));
+    QVERIFY(controller.addMemory({}, "Dispatch first"));
+    QVERIFY(controller.addMemory({}, "Dispatch second"));
+    const auto project =
+        ProjectStore::open(directory.filePath("project"), error);
+    QVERIFY(project);
+    QJsonArray original;
+    QVERIFY(MemoryStore::read(*project, {}, original, error));
+    const auto first = original.first().toObject().value("id");
+    const auto second = original.last().toObject().value("id");
+    const auto path = QDir(ProjectStore::stateDirectory(*project))
+                          .filePath("router/memory.json");
+    QJsonObject before;
+    QVERIFY(ProjectStore::readJson(path, before, error));
+    QSignalSpy finished(&controller, &HarnessController::runFinished);
+    controller.setDraft("Dispatch");
+    QVERIFY(controller.sendRequest({}));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(
+        0, callMemory("search_memory", "search", {{"query", "Dispatch"}}));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto search =
+        QJsonDocument(server.Requests[1]["input"].toArray()).toJson();
+    QVERIFY(search.contains("Dispatch second"));
+    QVERIFY(!search.contains("originProjectId"));
+    server.respond(1, callMemory("read_memory", "open", {{"id", second}}));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    QVERIFY(QJsonDocument(server.Requests[2]["input"].toArray())
+                .toJson()
+                .contains("originProjectId"));
+    server.respond(2, callMemory("read_memory", "repeat", {{"id", second}}));
+    QTRY_COMPARE(server.Requests.size(), 4);
+    QJsonObject during;
+    QVERIFY(ProjectStore::readJson(path, during, error));
+    QCOMPARE(during, before);
+    server.respond(3, response("Reviewed."));
+    QTRY_COMPARE(finished.size(), 1);
+    QJsonObject after;
+    QVERIFY(ProjectStore::readJson(path, after, error));
+    const auto usage = after["readUsage"].toObject();
+    QCOMPARE(usage.size(), 1);
+    QCOMPARE(usage[second.toString()].toObject()["count"].toInteger(), 1);
+    QCOMPARE(after["records"].toArray(), original);
+    const auto pending = MemoryLearner::pending(*project, error);
+    QVERIFY(!pending.isEmpty());
+    QVERIFY(!pending.contains("memoryReads"));
+    QVERIFY(pending["evidence"].toArray().isEmpty());
+    const auto reopened = ProjectStore::open(project->Directory, error);
+    QVERIFY(reopened);
+    QJsonArray rows;
+    QVERIFY(MemoryStore::collect(*reopened, {}, {}, rows, error));
+    QCOMPARE(
+        MemoryStore::search(rows, "Dispatch", 2048).first().toObject()["id"],
+        second);
+    QCOMPARE(MemoryStore::search(rows, "Dispatch first", 2048)
+                 .first()
+                 .toObject()["id"],
+             first);
+    QVERIFY(MemoryStore::search(rows, "unrelated", 2048).isEmpty());
+    QVERIFY(!QJsonDocument(rows).toJson().contains("readUsage"));
+    QVERIFY(controller.updateMemorySettings(true, false));
+    QVERIFY(controller.createSession(project->Id));
+    controller.setDraft("Dispatch");
+    QVERIFY(controller.sendRequest({}));
+    QTRY_COMPARE(server.Requests.size(), 5);
+    const auto prompt = server.Requests[4]["instructions"].toString();
+    QVERIFY(prompt.contains("Dispatch second"));
+    QVERIFY(prompt.indexOf("Dispatch second") <
+            prompt.indexOf("Dispatch first"));
+    QVERIFY(!prompt.contains("readUsage"));
+    server.respond(4, callMemory("read_memory", "off", {{"id", first}}));
+    QTRY_COMPARE(server.Requests.size(), 6);
+    server.respond(5, response("Reviewed again."));
+    QTRY_COMPARE(finished.size(), 2);
+    QJsonObject disabled;
+    QVERIFY(ProjectStore::readJson(path, disabled, error));
+    QCOMPARE(disabled, after);
+    QVERIFY(controller.forgetMemory({}, second.toString()));
+    QVERIFY(ProjectStore::readJson(path, after, error));
+    QVERIFY(after["readUsage"].toObject().isEmpty());
+  }
+  void cancelledOpenDoesNotCarryOverToANewSession() {
+    QTemporaryDir directory;
+    Server server;
+    HarnessController controller(directory.filePath("global"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(
+        controller.createProject("research", directory.filePath("project")));
+    QVERIFY(controller.updateModelSettings(
+        server.profile().toJson().toVariantMap(), {}, false, {}));
+    QVERIFY(controller.updateMemorySettings(true, true));
+    QVERIFY(controller.addMemory({}, "Dispatch first"));
+    const auto project =
+        ProjectStore::open(directory.filePath("project"), error);
+    QVERIFY(project);
+    const auto path = QDir(ProjectStore::stateDirectory(*project))
+                          .filePath("router/memory.json");
+    QJsonObject before;
+    QVERIFY(ProjectStore::readJson(path, before, error));
+    const auto id = before["records"].toArray().first().toObject().value("id");
+    QSignalSpy finished(&controller, &HarnessController::runFinished);
+    controller.setDraft("Dispatch");
+    QVERIFY(controller.sendRequest({}));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0, callMemory("read_memory", "cancelled", {{"id", id}}));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    controller.cancelRun();
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY(MemoryLearner::pending(*project, error).isEmpty());
+    QVERIFY(controller.createSession(project->Id));
+    controller.setDraft("Dispatch");
+    QVERIFY(controller.sendRequest({}));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    server.respond(2, callMemory("read_memory", "missing", {{"id", uid()}}));
+    QTRY_COMPARE(server.Requests.size(), 4);
+    server.respond(3, response("No record for this ID."));
+    QTRY_COMPARE(finished.size(), 2);
+    QJsonObject after;
+    QVERIFY(ProjectStore::readJson(path, after, error));
+    QCOMPARE(after, before);
   }
   void foregroundAnalysisPreemptsMaintenanceAndTogglesStayIndependent() {
     QTemporaryDir directory;

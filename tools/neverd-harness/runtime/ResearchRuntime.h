@@ -171,7 +171,8 @@ signals:
   void textDelta(const QString &text);
   void steeringApplied(const QString &inputId);
   void artifactsChanged();
-  void memorySource(const QJsonObject &source);
+  // Local read feedback is not part of the replayable extraction source.
+  void memorySource(const QJsonObject &source, const QJsonObject &reads);
   void finished(const QString &text, const QString &error, bool cancelled);
 
 private:
@@ -284,6 +285,7 @@ private:
   void reviewGoal(const QString &answer, std::function<void()> finish);
   QJsonArray SharedMemory;
   QJsonArray MemoryEvidence;
+  QJsonObject MemoryReads;
   bool UseMemory = true, GenerateMemory = false;
   bool UseAnalysisRole = true;
   ToolAccess Access = ToolAccess::Full;

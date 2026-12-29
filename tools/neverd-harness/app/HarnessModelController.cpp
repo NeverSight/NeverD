@@ -1175,8 +1175,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
   auto *runtime = ensureRuntime(session);
   runtime->disconnect(this);
   connect(runtime, &ResearchRuntime::memorySource, this,
-          [this, session](const QJsonObject &source) {
-            queueMemory(session.ProjectId, source);
+          [this, session](const QJsonObject &source, const QJsonObject &reads) {
+            queueMemory(session.ProjectId, source, reads);
           });
   connect(runtime, &ResearchRuntime::artifactsChanged, this,
           &HarnessController::reviewChanged);

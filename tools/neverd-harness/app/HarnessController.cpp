@@ -2229,40 +2229,35 @@ void HarnessController::readMemoryViews() {
   ProjectMemory = records.toVariantList();
   if (!object)
     return;
-  if (!ProjectStore::readMemory(*project, *object, records, error)) {
+  // Read source projects, never trust a cached index as the memory contents.
+  QJsonArray shared;
+  if (Sharing) {
+    for (const auto &other : Projects) {
+      if (other.Id == project->Id)
+        continue;
+      for (const auto &candidate : other.Objects) {
+        if (candidate.Sha256 != object->Sha256)
+          continue;
+        QJsonArray notes;
+        if (!MemoryStore::read(other, candidate.Id, notes, error)) {
+          emit operationError(error);
+          continue;
+        }
+        for (const auto &entry : std::as_const(notes)) {
+          auto view = entry.toObject();
+          view["sourceProject"] = other.Name;
+          view["sha256"] = candidate.Sha256;
+          shared.append(view);
+        }
+      }
+    }
+  }
+  if (!MemoryStore::read(*project, object->Id, records, error, true, &shared)) {
     emit operationError(error);
     return;
   }
   Memory = records.toVariantList();
-  if (!Sharing)
-    return;
-  // Read source projects, never trust a cached index as the memory contents.
-  QSet<QString> seen;
-  for (const auto &entry : records)
-    seen.insert(entry.toObject().value("id").toString());
-  for (const auto &other : Projects) {
-    if (other.Id == project->Id)
-      continue;
-    for (const auto &candidate : other.Objects) {
-      if (candidate.Sha256 != object->Sha256)
-        continue;
-      QJsonArray shared;
-      if (!MemoryStore::read(other, candidate.Id, shared, error)) {
-        emit operationError(error);
-        continue;
-      }
-      for (const auto &entry : shared) {
-        const auto record = entry.toObject();
-        const QString id = record.value("id").toString();
-        if (seen.contains(id))
-          continue;
-        auto view = record.toVariantMap();
-        view["sourceProject"] = other.Name;
-        SharedMemory.append(view);
-        seen.insert(id);
-      }
-    }
-  }
+  SharedMemory = shared.toVariantList();
 }
 
 void HarnessController::refreshMemory() {
