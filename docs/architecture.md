@@ -9557,6 +9557,13 @@ decompilation takes symbolic simplification as an explicit session choice
 then simplify every function with whole-program evidence such as the wide
 returns its callers observe, which one function's view lacks. Source options
 never change the lifting, patching or general module optimizer defaults.
+Before pricing a rewritten HighC product, the translator can reuse an
+already live name for a repeated Boolean factor. Both spellings must
+have the same width and agree on every assignment of their joint inputs
+(up to six). Casts, shifts and non-Boolean expressions are opaque inputs;
+an unrelated definition or a different view cannot supply a name.
+This uses the existing CLI and workbench source options.
+
 Without the switch, both C routes still fold the exact word identities of
 one pair: (x ^ y) + 2 * (x & y) and (x | y) + (x & y) are x + y,
 (x | y) - (x & y) is x ^ y, (x | y) - (x ^ y) is x & y and
@@ -10334,7 +10341,11 @@ first padding or wrapped bit.
 Repeated long factor calls share a parse result after their complete spelling
 and the applicable nesting depth have been checked. Calls with the same short
 prefix keep separate complete spellings. A lookup stops at the longest spelling
-already parsed for that prefix. Inside a grouped operand, the same
+already parsed for that prefix. A complete parenthesized operand is
+eligible from the first multiplication, including after a coefficient.
+A Boolean factor can also start a run of repeated selectors. Neither
+case caches a partial product or changes the parser's depth checks.
+Inside a grouped operand, the same
 depth check applies to short, flat groups beginning with an identifier.
 The spelling scan stops at a nested opening parenthesis. Parenthesized
 decimal factors use the complete signed spelling through the closing
@@ -26881,6 +26892,18 @@ the common factor `A*B`. Unequal coefficients remain explicit unless
 another exact decomposition accounts for both. Overlapping masks keep
 the full sum. Only complementary selectors on a shared word allow
 substituting that word for `S` and using the trailing zeros of `A*B`.
+A product of expanded rows can be reduced one row at a time, including
+a quadratic row. The pass reserves the join and the full limb product
+of two wide scales. A row that does not fit stays in the product.
+
+An asymmetric row may contain a quadratic layer times `S^(d-2)` and a
+correction at one endpoint. Starting from the other endpoint, the first
+two interior columns determine the two unknown scales without dividing
+by a coefficient. Every other interior column must agree across the
+full width, including missing entries. Small quadratic layers can also
+factor into two linear forms. The middle coefficient and both endpoints
+must be reproduced, even when narrow coefficients wrap. Overlapping
+arms retain their actual sum.
 
 The degree is bounded by the product factor limit. If wide coefficients
 repeat pairs of bits, the solver can keep just transition windows and
@@ -26898,8 +26921,12 @@ whole inputs. The gates act independently at each bit, so agreement on
 every assignment proves equality at full width even when the inputs
 are related.
 
-Repeated factors nominate two axes, but the truth columns decide which
-ones match. A dense axis or its shared source can reuse a column only
+Repeated factors nominate two axes. A third spelling of one axis may
+have the form `(S ^ (U & ~M)) & M`. The extra term vanishes under
+`M`, but all other operands of the sorted XOR must agree. A shared
+prefix of two XORs can be read as a block only after exact comparison.
+Otherwise the pass uses the joint truth columns or declines the match.
+A dense axis or its shared source can reuse a column only
 for that exact input node and binding order. The pass snapshots the
 original axes before reading any alternate spelling, so extra inputs
 from a correction never change the source's table. Every rebuilt word
@@ -26925,7 +26952,10 @@ with `d-1` identical factors. A product can have only one such run.
 The pass reserves work for one pair per eligible axis before reusing
 an axis. Each term enters at most one pair. The pass rebuilds the sum
 once, preserving unpaired products and the leading constant. This
-partial improvement does not rely on mask equivalence.
+partial improvement does not rely on mask equivalence. A tighter budget
+can nominate a prefix of the terms while still checking the shape of
+every addend. A failed guard cannot spend the work reserved for pairs
+on the same axis.
 
 An unmatched factor `Z` can take the place of `P` only with an exact
 correction. For a common multiplier `K`, the remainder is `K*(Z-P)` or,
@@ -26940,7 +26970,12 @@ A coefficient equal to just the highest bit observes only parity.
 At that scale even a squared discrepancy contributes `Z XOR P` at bit
 zero. The remaining factors still gate the discrepancy: both disjoint
 axes together make it vanish, and a single surviving axis can leave
-a live correction. No other coefficient gets this shortcut.
+a live correction. For overlapping arms, a sign-bit discrepancy inside
+a power row contributes the parity of `A*B`; two such discrepancies
+cancel. The arithmetic verifier checks this independently: only
+sign-bit differences over the same set of opaque factors can cancel.
+The multiplicities must still be positive. A different factor or a
+different lower bit invalidates this proof.
 
 For four to six inputs the pass can shorten a surviving word by splitting
 its truth table down to three-input recipes. It skips unused branches,
@@ -26948,7 +26983,22 @@ prices the gates at the actual word width and checks the rebuilt word
 with fresh truth columns and the original input bindings. Both width
 and column must match. On a smaller budget, it can group literal products
 using `P ^ (P & q) = P & ~q`, check the changed group, and copy the
-remaining terms unchanged.
+remaining terms unchanged. It can refine the surviving groups under
+the remaining budget, keeping the first proved reduction if the next
+one does not fit. The final comparison uses the original bindings.
+A second split can skip an axis only after all of its compatible pairs
+have been removed. When a tight direct plan has several terminal
+recipes over the same three inputs, the builder can reuse already
+constructed subtrees. Only the skipped work is saved; the output still
+gets a fresh column check.
+
+For deep simplification, an exact slice of a literal right shift can
+also become the count of an otherwise unchanged shift. After the
+window rewrite, the pass can compare the projected Boolean inputs
+instead of resynthesizing their former spellings. A changed AND or OR
+under another join retains its original reading in case a different
+grouping of the complement is cheaper. This affects search only, not
+the final proof.
 
 When both the shared source and its selector are large, the pass can
 shorten them separately instead of solving both masked products and
@@ -26973,11 +27023,14 @@ alternative with `~M & S` when the larger table is affordable.
 
 For a wide result the verifier can reread both expression trees without
 using the candidate's axes, coefficients or cached columns. It enumerates
-the truth columns of pure bitwise factors over up to six variables. Their
-joint assignment patterns define up to three disjoint nonzero regions.
-Each factor is a sum of the words selecting its regions. The verifier
-expands products in this basis with small integer multiplicities, then
-compares coefficients modulo the original word width. At the sign scale
+the truth columns of bitwise factors over up to six opaque words.
+A variable shift can share an input with another spelling only if the
+operation, data and count agree; a masked count and a zero-extended
+slice must select exactly the same bits. The joint assignment patterns
+define up to four disjoint nonzero regions. Each factor is a sum of
+the words selecting its regions. The verifier expands one homogeneous
+degree at a time and compares coefficients modulo the original word
+width. It checks the entire composition against the original root. At the sign scale
 only parity matters: mixed products of disjoint words are even, and a
 positive power has its base's parity. Constant terms must match exactly.
 Unsupported trees, insufficient verification space or work, and any

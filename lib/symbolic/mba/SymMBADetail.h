@@ -546,14 +546,15 @@ bool provePolynomialIdentity(SymContext &Ctx, SymRef Before, SymRef After,
                              size_t MaxBytes = MBAOptions{}.MaxTableBytes);
 
 /// Certify modular arithmetic distribution with nonarithmetic words opaque.
-/// Normalize both sides independently; incomplete normalization is refusal.
+/// Compare normalized coefficients at full width. At sign scale only,
+/// positive powers share a parity bit. Incomplete normalization is refusal.
 bool proveArithmeticIdentity(SymContext &Ctx, SymRef Before, SymRef After,
                              WorkBudget &Budget,
                              size_t MaxBytes = MBAOptions{}.MaxTableBytes,
                              bool ExpandComplements = true);
 
-/// Expand pure Boolean factors in a common partition of bit assignments.
-/// Return true only on an independent, full-width polynomial identity.
+/// Independently compare all homogeneous layers in one common partition
+/// of bit assignments. Require a full-width identity across the whole root.
 bool provePartitionIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             const MBAOptions &Opts);
 
@@ -736,8 +737,9 @@ private:
   SymRef From, To;
 };
 
-/// Reassemble homogeneous products in two masked words as powers
-/// of their sum. A shared source replaces only complementary masks.
+/// Reassemble a homogeneous row or a product of such rows. Each row
+/// uses powers of the sum of two masked words. Only complementary
+/// selectors allow replacing their sum with a shared source.
 SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
                            WorkBudget &Budget, ProductFold &Status);
 
