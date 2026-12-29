@@ -2772,6 +2772,63 @@ TEST(SymMBAHigherProduct, RechecksParityOnlyAfterJoiningTheRowScales) {
     }
 }
 
+TEST(SymMBAHigherProduct, PrefersTheLargerTiedLiteralProducts) {
+  constexpr unsigned W = 4097;
+  for (unsigned Cap : {300u, 301u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto A = C.mkNot(X), B = C.mkNot(Y);
+    std::array<SymRef, 4> V;
+    for (unsigned I = 0; I < V.size(); ++I)
+      V[I] = C.mkNot(C.mkVar("v" + std::to_string(I), W));
+    llvm::SmallVector<SymRef, 20> T{A, B, C.mkAnd({A, B, V[0], V[1]}),
+                                    C.mkAnd({A, B, V[0], V[1], V[2], V[3]})};
+    auto Bound = T;
+    // Both pivots match four pairs. Folding Y removes four products
+    // of four literals, while X removes only two-literal products.
+    for (auto P : V)
+      T.append({P, C.mkAnd(A, P)});
+    if (Cap == 300)
+      Bound = T;
+    llvm::SmallVector<SymRef, 4> Triples;
+    for (unsigned I = 0; I < V.size(); ++I) {
+      auto P = C.mkAnd({V[I], V[(I + 1) % 4], V[(I + 2) % 4]});
+      Triples.push_back(P);
+      T.append({P, C.mkAnd(B, P)});
+    }
+    auto In = C.mkXor(T);
+    detail::WorkBudget Budget(Cap);
+    unsigned Inputs = 0;
+    auto Out = detail::foldBooleanWord(C, In, {}, Budget, &Inputs);
+    // The next unit must still unlock the second split.
+    if (Cap == 301)
+      Bound.push_back(C.mkAnd(X, C.mkXor(V)));
+    Bound.push_back(C.mkAnd(Y, C.mkXor(Triples)));
+    EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(C.mkXor(Bound)));
+    EXPECT_LE(Budget.used(), Cap);
+    expectBooleanColumns(C, In, Out);
+  }
+}
+
+TEST(SymMBAHigherProduct, KeepsNestedPairsOnAWidePivotTie) {
+  constexpr unsigned W = 4097;
+  SymContext C;
+  std::array<SymRef, 6> V;
+  for (unsigned I = 0; I < V.size(); ++I)
+    V[I] = C.mkNot(C.mkVar("v" + std::to_string(I), W));
+  // V[2] and V[4] each match eleven pairs. Switching to V[4] saves
+  // nine more nodes at the root, but leaves at most two pairs for
+  // the next inner split instead of three (179 nodes instead of 177).
+  auto In = booleanRow(C, V, 0x84dbecff09599e3aULL);
+  detail::WorkBudget Budget(487);
+  unsigned Inputs = 0;
+  auto Out = detail::foldBooleanWord(C, In, {}, Budget, &Inputs);
+  EXPECT_EQ(Inputs, 6u);
+  EXPECT_LE(C.readabilityCost(Out), 177u);
+  EXPECT_LE(Budget.used(), 487u);
+  expectBooleanColumns(C, In, Out);
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

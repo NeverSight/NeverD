@@ -622,15 +622,57 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     bool Negative;
   };
   auto Select = [&](uint64_t Mask, size_t Hold) {
+    // A support with just one literal is encoded at a power-of-two
+    // position. Larger supports cost at least one extra AND.
+    constexpr auto Singletons = [] {
+      uint64_t Bits = 0;
+      for (size_t I = 1; I < Keys; I *= 2)
+        Bits |= uint64_t{1} << I;
+      return Bits;
+    }();
+    const bool Wide = Inputs && !Hold && !(Positive & Negative) &&
+                      Blocks >= Atoms.size() && Work.canConsume(2 * Scan);
+    unsigned Best = 0;
     unsigned Pivot = 0;
     uint64_t Pairs = 0;
     bool Negated = false;
     for (unsigned J = 0; J < Atoms.size(); ++J) {
       const auto Bit = WordColumns[J];
       uint64_t Match = Mask & ((Mask & Bit) >> (1u << J));
-      if (std::popcount(Match) <= std::popcount(Pairs))
-        continue;
       bool Negate = Negative & (1u << J);
+      if (Wide) {
+        const unsigned Count = std::popcount(Match);
+        if (!Count || Count < Best)
+          continue;
+        if (Count == Best) {
+          if (Negate != Negated)
+            continue;
+          // Rename J to Pivot in the old bases. Each side now omits J,
+          // so common products have exactly the same reading cost.
+          const auto Step = 1u << Pivot;
+          const auto Old =
+              (Pairs & ~Bit) | (((Pairs & Bit) >> (1u << J)) << Step);
+          const auto Added = Match & ~Old;
+          if (Added & Singletons)
+            continue;
+          auto Released = Old & ~Match;
+          if (Old & ~Singletons) {
+            // Only promote a shared compound subgroup P -> P & Pivot,
+            // not an isolated product at the expense of a later split.
+            const auto Group = Released & ~Singletons;
+            if (!Group || std::has_single_bit(Group) ||
+                (Added & ~WordColumns[Pivot]))
+              continue;
+            Released &= ~(Added >> Step);
+          }
+          // At least one literal must actually give way to an unrelated
+          // product. Equal pair counts make this a strict local saving.
+          if (!Released || (Released & ~Singletons))
+            continue;
+        }
+        Best = Count;
+      } else if (std::popcount(Match) <= std::popcount(Pairs))
+        continue;
       if (Positive & Negative) {
         if (!Work.canConsume(Hold + std::popcount(Match)))
           break;
