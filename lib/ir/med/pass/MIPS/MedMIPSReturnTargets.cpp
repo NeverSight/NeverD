@@ -504,6 +504,8 @@ bool hasMIPSSourceReturnTargets(
   if (Frames) {
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
+    Frames->ReturnsArgumentExpression = false;
+    Frames->StoredResultTarget = InvalidVA;
   }
   if (auto Error = validateLowInstructionBoundaries(
           Low, LowInstructionBoundaryRequirement::Required)) {
@@ -817,6 +819,13 @@ bool hasMIPSSourceReturnTargets(
   std::optional<Key> AssumedPhi;
   std::map<int, std::set<int>> LoopEdges;
   size_t Cycles = 0;
+  // A caller can account for the physical integer arguments of a register-only
+  // leaf. Other live-ins, including the caller's saved registers, may carry a
+  // pointer to the caller's own frame. They cannot justify publishing v0.
+  const auto IntegerLayout = TRI.integerArgumentLayout(Format);
+  const bool CheckLeaf = Frames && !HasCalls && QualifiedMemory &&
+                         MemoryAddresses.empty() && !SourceResultOperands &&
+                         SavedFPRs.empty() && Function.Blocks.size() == 1;
   std::function<bool(const MedVar &, unsigned, unsigned)> NonFrameBytes;
   const auto IsNonFrame = [&](const MedVar &V) {
     return NonFrameBytes(V, 0, V.Size);
@@ -842,7 +851,9 @@ bool hasMIPSSourceReturnTargets(
     bool Safe = false;
     if (!D.Ambiguous && safety::detail::isAuthenticatedNonFrameEntryRegister(
                             Function, V, TRI.StackPointer, TRI.FramePointer)) {
-      Safe = true;
+      Safe =
+          !CheckLeaf || (V.Size == TRI.FullRegWidth &&
+                         llvm::is_contained(IntegerLayout.Registers, V.RegOff));
     } else if (!D.Ambiguous && D.Phi &&
                Graph.hasCompleteIncoming(BlockIndices.at(D.Block), *D.Phi)) {
       const size_t Before = Cycles;
@@ -1024,7 +1035,6 @@ bool hasMIPSSourceReturnTargets(
       return IsNonFrame(Op->Inputs[1]) && IsNonFrame(Op->Inputs[2]);
     });
   }
-  const auto IntegerLayout = TRI.integerArgumentLayout(Format);
   const auto CallPrivateStart =
       [&](const MedOp &Call) -> std::optional<int64_t> {
     const auto P = CallSP.find(&Call);
@@ -1083,16 +1093,13 @@ bool hasMIPSSourceReturnTargets(
     const auto Start = ConfinedStart ? ConfinedStart : SharedPrivateStart;
     return Start && At && *At >= *Start && *At + Op.Inputs[1].Size <= 0;
   };
-  // A caller may publish the last call's opaque result through an output
-  // parameter. That cannot expose this frame to an earlier call. Do not mark
-  // the value non-frame: prove the destination independently and require a
-  // terminal suffix that cannot observe the publication. The reaching-store
-  // walk still checks the actual address of every write to the saved link.
-  const auto TerminalResultStore = [&](const MedBlock &Block, const MedOp &Op) {
+  // Check the possible publication at the actual store. Neither this nor
+  // a callee's result proves that the saved link survived any given write.
+  const auto ResultStore = [&](const MedBlock &Block, const MedOp &Op,
+                               bool CheckAllArguments) {
     if ((!MayForward && !isMIPSO32(Target)) || !QualifiedMemory ||
         !MergeStores.empty() || PrivateStores || !SavedFPRs.empty() ||
-        !Calls.empty() || !Block.Succs.empty() ||
-        Block.Ops.back().Opcode != NdOp::RETURN)
+        !Calls.empty())
       return false;
     // SB, SH and a word store from a wide GPR take the low bytes of v0.
     // Follow the value sampled by the store, never a later write to v0.
@@ -1107,6 +1114,25 @@ bool hasMIPSSourceReturnTargets(
         Result->Size != TRI.addressRegisterBytes() || D.Ambiguous || !D.Op ||
         (D.Op->Opcode != NdOp::CALL && D.Op->Opcode != NdOp::INDIR_CALL) ||
         !IsNonFrame(Op.Inputs[0]))
+      return false;
+    // A completed direct leaf can return a word made only of literals and
+    // register arguments. Require the ordinary, unguarded argument walk for
+    // every call, including all writes in the executed delay slots.
+    const auto &Call = *D.Op;
+    if (CheckAllArguments && Frames && Call.Opcode == NdOp::CALL &&
+        Call.NumInputs == 1 && Call.Inputs[0].isConst() && Call.CallSiteId &&
+        !Call.SourceCallHint && !Call.IsTailCall && !Call.DoesNotReturn &&
+        Call.CalleeStackArgs <= 0 && Call.CalleeVariadicFrom < 0 &&
+        Call.CalleeVariadicRegisterFrom < 0) {
+      const auto TargetVA = Call.Inputs[0].ConstVal;
+      if (Frames->ArgumentResults &&
+          Frames->ArgumentResults->contains(TargetVA))
+        return true;
+      Frames->StoredResultTarget = TargetVA;
+    }
+    // A terminal publication cannot expose the frame to an earlier call.
+    // An opaque result still requires a suffix that cannot observe it.
+    if (!Block.Succs.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
       return false;
     for (const auto &After :
          llvm::ArrayRef(Block.Ops).drop_front(&Op - Block.Ops.data() + 1)) {
@@ -1159,7 +1185,7 @@ bool hasMIPSSourceReturnTargets(
         if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
             !PrivateFrameStore(Op) && !Guarded.Spills.contains(&Op) &&
             !IsNonFrame(Op.Inputs[1]) &&
-            (TransferEnd || !TerminalResultStore(Block, Op)))
+            (TransferEnd || !ResultStore(Block, Op, Guarded.Arguments.empty())))
           return false;
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
           continue;
@@ -1353,8 +1379,37 @@ bool hasMIPSSourceReturnTargets(
     return false;
   // BorrowEnd was set only after checking every call, every ordinary store
   // and the full link save. Do not expose this fact for unbounded effects.
-  if (Frames)
+  if (Frames) {
     Frames->NeedsCallees = false;
+    Frames->StoredResultTarget = InvalidVA;
+  }
+  if (CheckLeaf) {
+    const auto &B = Function.Blocks.front();
+    const MedVar *Result = nullptr;
+    if (B.Preds.empty() && B.Succs.empty() && B.Phis.empty() &&
+        !B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN &&
+        B.Ops.size() <= Remaining) {
+      Remaining -= B.Ops.size();
+      for (const auto &Op : llvm::ArrayRef(B.Ops).drop_back()) {
+        if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+            Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INDIR_BR ||
+            Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR ||
+            (Op.Opcode == NdOp::INTRINSIC &&
+             !isMemoryPreservingGuard(Op, Target))) {
+          Result = nullptr;
+          break;
+        }
+        const auto &Out = Op.Output;
+        if (Out.Kind == MedVar::Reg && Out.Size &&
+            Out.RegOff < TRI.IntReturnReg + TRI.FullRegWidth &&
+            TRI.IntReturnReg < Out.RegOff + Out.Size)
+          Result = &Out;
+      }
+      Frames->ReturnsArgumentExpression =
+          Result && Result->RegOff == TRI.IntReturnReg &&
+          Result->Size == TRI.FullRegWidth && IsNonFrame(*Result);
+    }
+  }
   if (Frames && BorrowEnd)
     Frames->WritesBelowEntry =
         llvm::all_of(Function.Blocks, [&](const MedBlock &B) {

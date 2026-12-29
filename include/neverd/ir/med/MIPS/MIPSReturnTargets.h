@@ -22,12 +22,16 @@ struct LowFunc;
 struct MedFunc;
 
 /// One conversion's physical evidence, before call or frame projection.
-/// A second pass may use only completed first-pass bodies. This is a
-/// write boundary, not a prototype or a promise about the result.
+/// A second pass may use only completed first-pass bodies. A write
+/// boundary and the provenance of a returned word are independent facts.
 struct MIPSReturnFrameFacts {
   const std::set<va_t> *ConfinedCallees = nullptr;
   bool WritesBelowEntry = false;
   bool NeedsCallees = false;
+  /// A leaf computed all of v0 from integer arguments and literals.
+  const std::set<va_t> *ArgumentResults = nullptr;
+  bool ReturnsArgumentExpression = false;
+  va_t StoredResultTarget = InvalidVA;
 };
 
 /// Recover the SSA operands of exact private reloads used in PIC call setup

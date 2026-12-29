@@ -1522,6 +1522,14 @@ remains the default for r19 and r20 inputs.
   frame to an earlier call. The remainder of that block must return without
   another call, store or external read. The saved link still needs an exact
   reload from private storage.
+  A store before another call can also qualify when the value comes from a
+  known direct leaf in the same linked ELF image. Its original, unpatched
+  body must complete conversion independently. In a single block without
+  memory access it must define all of `v0` from literals and integer argument
+  registers, including the effects of the return delay slot. The caller must
+  prove every possible argument free of frame pointers. This establishes
+  only the stored value's origin. A callee's write boundary remains a
+  separate check, and a retried caller supplies no facts to other callers.
   On n32/n64 a full-GPR comparison can prove that an opaque result equals
   a literal or an independently known non-frame word. Separate comparisons
   can establish the same fact when the low and high 32-bit patterns both

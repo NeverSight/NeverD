@@ -1676,7 +1676,10 @@ GP, input and length on o32, n32 and n64. Pair it with
 `MedCachedCallTarget.HighIRNamesOnlyImports*` to check that the original
 runtime observation still reaches the named call.
 `MIPSSourceReturnTargets.OutputReloadNeeds*` exercises the direct caller
-and callee together. `HighCIntegerWidths.GuardInsideImageBacking*` checks
+and callee together. `MIPSSourceReturnTargets.PublishedResultNeeds*`
+checks both C and LLVM conversion on o32, n32 and n64. Vary the leaf's
+result, the caller's argument in the delay slot and whether the leaf is
+available for analysis. `HighCIntegerWidths.GuardInsideImageBacking*` checks
 the alignment of the emitted image, not just the target address in IR.
 
 When comparing exception fixtures, select the same entry in each image

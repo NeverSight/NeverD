@@ -2272,10 +2272,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::vector<uint8_t> PendingStackProof(Total, 0);
   std::vector<MIPSReturnFrameFacts> MIPSFrames(
       Img.isELF() && !Img.IsRelocatable && !Opts.PatchMode &&
-              (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))
+              (isMIPSO32(Img.Arch) || isMIPSN32(Img.Arch) ||
+               isMIPSN64(Img.Arch))
           ? Total
           : 0);
-  std::set<va_t> ConfinedCallees;
+  std::set<va_t> ConfinedCallees, ArgumentResults;
   auto FallbackOne = [&](size_t I) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
@@ -2502,16 +2503,22 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   if (!MIPSFrames.empty()) {
     // Join before reading another slot. Only a completed, original body
     // can help its immediate callers. Never chain facts through retries.
-    for (size_t I = 0; I < Total; ++I)
-      if (Converted[I] && !ConversionErrors[I] &&
-          MIPSFrames[I].WritesBelowEntry)
+    for (size_t I = 0; I < Total; ++I) {
+      if (!Converted[I] || ConversionErrors[I])
+        continue;
+      if (MIPSFrames[I].WritesBelowEntry)
         ConfinedCallees.insert(Result.LowFuncs[I].Entry);
-    if (!ConfinedCallees.empty()) {
+      if (MIPSFrames[I].ReturnsArgumentExpression)
+        ArgumentResults.insert(Result.LowFuncs[I].Entry);
+    }
+    if (!ConfinedCallees.empty() || !ArgumentResults.empty()) {
       std::vector<size_t> Pending;
       for (size_t I = 0; I < Total; ++I)
         if (!Converted[I] && ConversionErrors[I] &&
-            MIPSFrames[I].NeedsCallees) {
+            ((!ConfinedCallees.empty() && MIPSFrames[I].NeedsCallees) ||
+             ArgumentResults.contains(MIPSFrames[I].StoredResultTarget))) {
           MIPSFrames[I].ConfinedCallees = &ConfinedCallees;
+          MIPSFrames[I].ArgumentResults = &ArgumentResults;
           Pending.push_back(I);
         }
       Reconvert(Pending);
