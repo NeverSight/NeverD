@@ -34,10 +34,12 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -769,11 +771,13 @@ public:
   /// unless another name holds it.
   std::string allocateVerbatim(llvm::StringRef Identifier) {
     const std::string_view View = Identifier;
-    const auto It = Used.lower_bound(View);
+    auto It = Used.lower_bound(View);
     if (It == Used.end() || It->first != View) {
       std::string Base = Identifier.str();
-      Used.emplace_hint(It, Base, 2);
-      return Base;
+      const auto *Next = inheritedSuffix(View);
+      It = Used.emplace_hint(It, Base, Next ? *Next : 2);
+      if (!Next)
+        return Base;
     }
     const std::string &Base = It->first;
     // Names never leave this allocator. Every suffix before this cursor is
@@ -783,24 +787,64 @@ public:
     unsigned Suffix = It->second;
     do {
       Candidate = Base + "_" + std::to_string(Suffix++);
-    } while (!Used.try_emplace(Candidate, 2).second);
+    } while (inheritedSuffix(Candidate) ||
+             !Used.try_emplace(Candidate, 2).second);
     It->second = Suffix;
     return Candidate;
   }
 
   /// Whether a name holds \p Identifier.
   bool holds(llvm::StringRef Identifier) const {
-    return Used.find(std::string_view(Identifier)) != Used.end();
+    return Used.find(std::string_view(Identifier)) != Used.end() ||
+           inheritedSuffix(std::string_view(Identifier));
+  }
+
+  /// Start with the names held now. Functions share the unit's immutable
+  /// prefix and advance their own suffixes. A later declaration in the unit
+  /// affects only subsequent scopes.
+  CProjectionIdentifierAllocator localScope() {
+    if (!Used.empty()) {
+      // A stem touched locally has the newer cursor. Keep a single level of
+      // inherited names even when taking a scope of a scope.
+      if (Inherited)
+        Used.insert(Inherited->begin(), Inherited->end());
+      Inherited = std::make_shared<const Names>(std::move(Used));
+      Used.clear();
+    }
+    CProjectionIdentifierAllocator Local;
+    Local.Inherited = Inherited;
+    return Local;
   }
 
   /// Calls \p Visit for each identifier a name holds.
   void forEach(llvm::function_ref<void(llvm::StringRef)> Visit) const {
-    for (const auto &[Identifier, Suffix] : Used)
-      Visit(Identifier);
+    auto Local = Used.begin();
+    if (Inherited) {
+      // Merge in lexical order and visit a shadowed stem only once.
+      for (const auto &[Identifier, Suffix] : *Inherited) {
+        while (Local != Used.end() && Local->first < Identifier)
+          Visit((Local++)->first);
+        if (Local != Used.end() && Local->first == Identifier)
+          ++Local;
+        Visit(Identifier);
+      }
+    }
+    for (; Local != Used.end(); ++Local)
+      Visit(Local->first);
   }
 
 private:
-  std::map<std::string, unsigned, std::less<>> Used;
+  using Names = std::map<std::string, unsigned, std::less<>>;
+
+  const unsigned *inheritedSuffix(std::string_view Identifier) const {
+    if (!Inherited)
+      return nullptr;
+    auto It = Inherited->find(Identifier);
+    return It == Inherited->end() ? nullptr : &It->second;
+  }
+
+  Names Used;
+  std::shared_ptr<const Names> Inherited;
 };
 
 } // namespace neverd

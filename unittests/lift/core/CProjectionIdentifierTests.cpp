@@ -13,7 +13,9 @@
 #include "../../../lib/backend/c/CIdentifier.h"
 #include "gtest/gtest.h"
 
+#include <string>
 #include <utility>
+#include <vector>
 
 using namespace neverd;
 
@@ -80,6 +82,57 @@ TEST(CProjectionIdentifiers, CopiesMovesAndResetKeepIndependentReservations) {
   Names = CProjectionIdentifierAllocator{};
   EXPECT_EQ(Names.allocateVerbatim("value"), "value");
   EXPECT_EQ(Names.allocateVerbatim("value"), "value_2");
+}
+
+TEST(CProjectionIdentifiers, LocalScopesKeepTheNamesAtTheirCreation) {
+  CProjectionIdentifierAllocator Unit;
+  Unit.allocateVerbatim("word_3");
+  Unit.allocateVerbatim("word");
+  Unit.allocateVerbatim("word");
+  auto First = Unit.localScope();
+  auto Second = Unit.localScope();
+  EXPECT_EQ(First.allocate("word"), "word_4");
+  EXPECT_EQ(First.allocate("word_4"), "word_4_2");
+  EXPECT_EQ(Second.allocate("word"), "word_4");
+  EXPECT_FALSE(Unit.holds("word_4"));
+  EXPECT_EQ(Unit.allocate("word"), "word_4");
+  EXPECT_EQ(Unit.allocate("late"), "late");
+  EXPECT_EQ(Second.allocate("late"), "late");
+  EXPECT_FALSE(First.holds("late"));
+  auto Later = Unit.localScope();
+  EXPECT_EQ(Later.allocate("late"), "late_2");
+  EXPECT_EQ(Later.allocate("word"), "word_5");
+  auto Child = First.localScope();
+  EXPECT_EQ(Child.allocate("word.4"), "word_4_3");
+  EXPECT_EQ(First.allocate("word.4"), "word_4_3");
+  EXPECT_FALSE(Second.holds("word_4_2"));
+  Unit = {};
+  EXPECT_FALSE(Unit.holds("word"));
+  EXPECT_EQ(Child.allocate("word"), "word_5");
+  EXPECT_TRUE(Later.holds("word_2"));
+}
+
+TEST(CProjectionIdentifiers, LocalScopeMatchesACopyIncludingEnumeration) {
+  CProjectionIdentifierAllocator Unit;
+  const auto List = [](const CProjectionIdentifierAllocator &Names) {
+    std::vector<std::string> Result;
+    Names.forEach([&](llvm::StringRef Name) { Result.push_back(Name.str()); });
+    return Result;
+  };
+  for (unsigned I = 1; I < 128; ++I)
+    Unit.allocateVerbatim("tmp_" + std::to_string(I * 2));
+  Unit.allocateVerbatim("tmp");
+  for (unsigned Pass = 0; Pass < 3; ++Pass) {
+    auto Copy = Unit;
+    auto Local = Unit.localScope();
+    for (unsigned I = 0; I < 128; ++I) {
+      const auto Raw = I % 3 ? "tmp" : "tmp." + std::to_string(I);
+      EXPECT_EQ(Local.allocate(Raw), Copy.allocate(Raw));
+    }
+    EXPECT_EQ(List(Local), List(Copy));
+    EXPECT_EQ(List(Local.localScope()), List(Copy));
+    Unit.allocateVerbatim("tmp");
+  }
 }
 
 TEST(CProjectionIdentifiers, DenseCollisionsPreserveEveryReservedName) {
