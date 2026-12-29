@@ -539,14 +539,14 @@ public:
   /// constant, the one the assumption names among them; a block that
   /// stores through a computed address, calls or runs an operation on
   /// memory starts and ends with the stack pointer a known address of the
-  /// frame; at no call is the slot below the stack pointer or among the
-  /// words the callee is passed, those the call lists and those the block
-  /// stored from the stack pointer up; and no frame address at or below
-  /// the slot is a value of its own. A callee and a store through any other
-  /// pointer are trusted to leave such a slot alone, as they are with the slot
-  /// of a saved register. For a body analyze() was given.
+  /// frame; at no call is the slot below the stack pointer, in the argument
+  /// home area or among the words the callee can take; and no frame address at
+  /// or below the slot is a value of its own. A callee and a store through any
+  /// other pointer are trusted to leave such a slot alone, as they are with the
+  /// slot of a saved register. For a body analyze() was given. Set
+  /// \p RecheckSlots on a refusal that may change when the callee is read.
   bool slotsHold(const FunctionGraph &Graph, const FunctionBody &Body,
-                 llvm::ArrayRef<Assumptions::Slot> Slots);
+                 llvm::ArrayRef<Assumptions::Slot> Slots, bool &RecheckSlots);
 
 private:
   static constexpr uint8_t Unread = 0xFF;

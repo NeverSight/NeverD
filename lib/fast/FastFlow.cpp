@@ -1785,12 +1785,14 @@ void FunctionFlow::secondResultsRead(
 
 bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
                              const FunctionBody &Body,
-                             llvm::ArrayRef<Assumptions::Slot> Slots) {
+                             llvm::ArrayRef<Assumptions::Slot> Slots,
+                             bool &RecheckSlots) {
   if (Slots.empty())
     return true;
   if (!Body.Unknowns.empty())
     return false;
   const unsigned Word = Registers.AddressBytes;
+  const unsigned ArgumentWord = Registers.stackWord();
   const auto Holds = [&](Value V, const Assumptions::Slot &Slot) {
     const ValueNode &N = Values.node(V);
     return N.Kind == ValueKind::Constant && N.Size == Word &&
@@ -1828,8 +1830,7 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
         const int64_t At = Values.stackOffset(S.A);
         for (size_t K = 0; K < Slots.size(); ++K) {
           const Assumptions::Slot &Slot = Slots[K];
-          if (At >= Slot.Offset + int64_t(Word) ||
-              Slot.Offset >= At + int64_t(S.Size))
+          if (!frameSlotsOverlap(At, S.Size, Slot.Offset, Word))
             continue;
           // Nothing else is stored to the slot, nor to a part of it.
           if (At != Slot.Offset || S.Size != Word || !Holds(S.B, Slot))
@@ -1839,7 +1840,7 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
               !llvm::is_contained(Found[K], S.Address))
             Found[K].push_back(S.Address);
         }
-        if (S.Size == Word)
+        if (S.Size == ArgumentWord)
           Stored.push_back(At);
         continue;
       }
@@ -1851,26 +1852,42 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
       if (S.Kind != StatementKind::Call)
         continue;
       // What lies below the stack pointer at a call is the callee's frame,
-      // and the words it is passed are the callee's own to change: those
-      // the call lists, and those the block stored from the stack pointer
-      // up without a gap, which is all that is known of a callee whose
-      // facts are still to come. So the two passes ask the same of a slot
-      // wherever a call shows what it passes.
+      // as is any room the convention reserves for register arguments.
+      // The words the call lists and those the block stored consecutively
+      // start above that room. A stack word need not be pointer-sized.
       const llvm::ArrayRef<Value> Operands = Body.operands(S);
       const Value Top = Operands[Operands.size() - S.StackArguments - 1];
       if (!Values.isStack(Top))
         return false;
       unsigned Words = S.StackArguments;
-      for (unsigned K = 0; K < fast::limits::kMaxStackArguments; ++K) {
-        if (!llvm::is_contained(Stored,
-                                Values.stackOffset(Top) + int64_t(K) * Word))
-          break;
-        Words = std::max(Words, K + 1);
+      const auto SP = Values.stackOffset(Top);
+      const unsigned Limit =
+          std::max<unsigned>(Words, fast::limits::kMaxStackArguments);
+      if (SP > INT64_MAX - Registers.StackArgumentsFrom -
+                   int64_t(Limit) * ArgumentWord)
+        return false;
+      const int64_t First = SP + Registers.StackArgumentsFrom;
+      // With a fixed outgoing area, its lowest unused word can hold a
+      // local. Count consecutive stores as possible arguments only while
+      // the call's shape leaves the number of words open.
+      const auto *Callee =
+          Registers.ListsStackArguments ? calleeOf(S) : nullptr;
+      if (Registers.ArgumentsOnStack || !Callee || !Callee->ArgumentsKnown ||
+          Callee->Variadic || Callee->Counted)
+        for (unsigned K = 0; K < fast::limits::kMaxStackArguments; ++K) {
+          if (!llvm::is_contained(Stored, First + int64_t(K) * ArgumentWord))
+            break;
+          Words = std::max(Words, K + 1);
+        }
+      const int64_t Base = First + int64_t(Words) * ArgumentWord;
+      for (const Assumptions::Slot &Slot : Slots) {
+        if (Slot.Offset >= Base)
+          continue;
+        if (Slot.Offset >= First && !Callee && S.A == NoValue &&
+            !S.ThroughSlot && Facts && Facts->Later && Facts->Later(S.Target))
+          RecheckSlots = true;
+        return false;
       }
-      const int64_t Base = Values.stackOffset(Top) + int64_t(Words) * Word;
-      for (const Assumptions::Slot &Slot : Slots)
-        if (Slot.Offset < Base)
-          return false;
       Stored.clear();
     }
   }
@@ -1881,11 +1898,14 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
   // is a value of its own.
   int64_t Highest = INT64_MIN;
   for (const Assumptions::Slot &Slot : Slots)
-    Highest = std::max(Highest, Slot.Offset + int64_t(Word) - 1);
+    Highest = std::max(Highest, Slot.Offset);
   markUses(Graph, Body);
   for (Value V = 1; V < Values.size(); ++V)
-    if ((Used[V] & 1) && Values.isStack(V) && Values.stackOffset(V) <= Highest)
-      return false;
+    if ((Used[V] & 1) && Values.isStack(V)) {
+      const int64_t At = Values.stackOffset(V);
+      if (At <= Highest || frameSlotsOverlap(At, 1, Highest, Word))
+        return false;
+    }
   return true;
 }
 

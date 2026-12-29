@@ -19863,19 +19863,23 @@ and the function evaluated again. A slot has to pass
 `FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
 whole slot and of that constant; a block that stores through a computed
 address, calls, or runs an operation on memory starts and ends with the
-stack pointer a known address of the frame; at no call does the slot lie
-below the stack pointer or among the words the callee is passed, which are
-those the call lists and those the block stored from the stack pointer up
-without a gap; and no frame address at or below the slot is a value of its
-own, since an address reaches up from where it points. Past that, a callee and a store through a
-pointer are trusted to leave the slot alone, as they are with the slot a
-register is saved in. The forwarding of a store to a load within a block
-trusts neither, so this is the one place where the route carries what
-memory holds from block to block, and it does so only for a jump it could
-not read otherwise: no function that was read without it is read
-differently. What fails its check is not assumed again, a function is
-evaluated again on this account a bounded number of times, and a jump that
-is still not read leaves the function out as before. The walk records the
+stack pointer a known address of the frame. At each call the slot must lie
+above the callee's frame, the home area for register arguments and the
+outgoing stack words. The calling convention supplies their start and word
+size. On o32 the first such word is at `sp + 16`. For pushed arguments or
+an open argument count, consecutive stores from the first word count too.
+The next reading can recheck a slot once the callee's shape is available.
+No frame address at or below the slot can be used as a value in its own
+right. With those checks, the reader trusts a callee and stores through
+other pointers to leave the slot alone, as for a saved register.
+
+The same bounded checks apply to an indirect call that would fall through
+into the next procedure, and to one that appeared to end a path before
+the jump table revealed more predecessors. A saved base may cross a loop
+only if every back edge agrees. Only a target known to never return lets
+the walk drop the fallthrough. An earlier finding that a call ends a path
+must hold after the function has been read with all its cases. If it
+fails the reader reports the inconsistent call. The walk records the
 constants taken, and the walk check compares them with where a 32-bit x86
 image says its table of addresses lies.
 

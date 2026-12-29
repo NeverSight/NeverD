@@ -854,6 +854,146 @@ TEST(FastMIPS, N32ReturnsItsFullWidthFifthArgument) {
   EXPECT_NE(Text.find("return a4 + 1;"), std::string::npos) << Text;
 }
 
+// The default path reaches abort before the switch has been followed.
+// One case calls getpid and reloads gp from the frame before that same
+// call. Its target must still be proved after all the cases have joined.
+TEST(FastMIPS, RechecksAnEndingCallThroughTheSavedGP) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](uint32_t BeforeReload, unsigned Save = 16,
+                          const char *Called = "getpid", uint32_t Delay = 0) {
+      std::vector<uint32_t> Words = {
+          0x27bdffe0,
+          0xafbf001c,
+          0x3c1c0040,
+          0xafbc0000u + Save, // save ra and gp
+          0x2c820004,
+          0x10400013,
+          0x00042080, // default to 0x401064
+          0x3c020040,
+          0x24422000,
+          0x00822021,
+          0x8c820000,
+          0x00400008,
+          0x00000000, // jr v0
+          0x8f993014,
+          Called ? 0x0320f809u : 0x0411000du,
+          Delay, // returning call
+          BeforeReload,
+          0x8fbc0000u + Save,
+          0x10000006,
+          0, // reload gp, join
+          0x03e00008,
+          0x27bd0020,
+          0x03e00008,
+          0x27bd0020,
+          0,
+          0x8f993010,
+          0x0320f809,
+          0, // abort()
+      };
+      if (!Called)
+        Words.insert(Words.end(), {0x03e00008, 0x24020001}); // a local leaf
+      BinaryImage Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      std::vector<uint8_t> Table;
+      for (uint32_t Target : {0x401034, 0x401050, 0x401058, 0x401050})
+        for (unsigned K = 0; K < 4; ++K)
+          Table.push_back(
+              uint8_t(Target >> (8 * (archLittleEndian(A) ? K : 3 - K))));
+      fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                         Table.data(), Table.data() + Table.size());
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "abort", 0x403010);
+      if (!Called)
+        return fasttest::decompile(Image,
+                                   {{0x401000, "pick"}, {0x401070, "leaf"}});
+      fasttest::bindImport(Image, Called, 0x403014);
+      return fasttest::decompile(Image, {{0x401000, "pick"}});
+    };
+    for (uint32_t Word : {0u, 0xafa20014u}) {
+      const auto Out = Read(Word); // an unrelated store at 20(sp) is harmless
+      const auto Text = functionText(Out, "pick");
+      EXPECT_NE(Text.find("switch ("), std::string::npos) << Out;
+      EXPECT_NE(Text.find("getpid()"), std::string::npos) << Out;
+      EXPECT_NE(Text.find("abort(); // does not return"), std::string::npos)
+          << Out;
+    }
+    const auto Reject = [](const std::string &Out) {
+      EXPECT_EQ(Out.find("abort(); // does not return"), std::string::npos)
+          << Out;
+      EXPECT_NE(Out.find("is left out"), std::string::npos) << Out;
+    };
+    for (uint32_t Word : {0xafa20010u, 0xa7a20012u, 0xafa40010u})
+      Reject(Read(Word));           // replace all or part of the saved gp
+    Reject(Read(0, 12));            // the callee owns the register home area
+    Reject(Read(0, 16, "lseek64")); // the fifth argument word
+    Reject(Read(0, 16, "puts", 0x27a40010)); // pass the address of the slot
+    // A store immediately before an unknown call may pass a fifth word.
+    // A fixed prototype or the local callee's body rules that out.
+    Reject(Read(0, 16, "other", 0xafbc0010));
+    for (const char *Called : {"getpid", static_cast<const char *>(nullptr)}) {
+      const auto Out = Read(0, 16, Called, 0xafbc0010);
+      EXPECT_NE(Out.find("abort(); // does not return"), std::string::npos)
+          << Out;
+    }
+  }
+}
+
+TEST(FastMIPS, RechecksACallThatWouldFallIntoTheNextProcedure) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](const char *Last, uint32_t BeforeLoad,
+                          std::optional<uint32_t> Back = std::nullopt) {
+      std::vector<uint32_t> Words = {
+          0x27bdffe0, 0xafbf001c, 0x273c2000, 0xafbc0010, // gp = t9 + 0x2000
+          0x8f990014, 0x0320f809, 0,                      // getpid()
+          0x10000001, BeforeLoad, 0x8fbc0010,             // reload gp
+      };
+      if (Back) {
+        const uint32_t Loop[] = {
+            0x10a00008, 0,             // loop: beqz a1,exit
+            0x10c0fffd, 0,             // beqz a2,loop
+            0x8f990014, 0x0320f809, 0, // getpid()
+            0x1000fff8, *Back,         // b loop, reload or change gp
+        };
+        Words.insert(Words.end(), std::begin(Loop), std::end(Loop));
+      }
+      Words.insert(Words.end(), {0x8f990010, 0x0320f809, 0}); // exit
+      const va_t Next = 0x401000 + Words.size() * sizeof(uint32_t);
+      Words.insert(Words.end(),
+                   {0x03e00008, 0x8fa20010}); // next reads its fifth word
+      BinaryImage Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, Last, 0x403010);
+      fasttest::bindImport(Image, "getpid", 0x403014);
+      return fasttest::decompile(Image, {{0x401000, "check"}, {Next, "next"}});
+    };
+    const auto Out = Read("abort", 0);
+    const auto Body = functionText(Out, "check");
+    EXPECT_NE(Body.find("abort(); // does not return"), std::string::npos)
+        << Out;
+    EXPECT_EQ(Body.find("goto next"), std::string::npos) << Out;
+    EXPECT_EQ(Body.find("stack_10"), std::string::npos) << Out;
+    const auto Loop = Read("abort", 0, 0x8fbc0010);
+    EXPECT_NE(Loop.find("abort(); // does not return"), std::string::npos)
+        << Loop;
+    for (const auto &Other : {Read("puts", 0), Read("abort", 0xafa20010),
+                              Read("abort", 0, 0x0040e025)}) {
+      EXPECT_EQ(Other.find("abort(); // does not return"), std::string::npos)
+          << Other;
+      EXPECT_NE(Other.find("goto next"), std::string::npos) << Other;
+    }
+  }
+}
+
 // The last function's call through a register is the last code of the image:
 // nothing lies where it would come back to. The function's values show that it
 // goes to abort, which ends its path. With one that comes back in the slot

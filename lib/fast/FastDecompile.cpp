@@ -561,6 +561,10 @@ public:
       return nullptr;
     auto Found = std::make_unique<JumpFindings>();
     Found->NotHeld = NotHeld;
+    // A first reading may have counted a local store as an argument to a
+    // callee not yet read. Its next reading must check the actual words.
+    if (RecheckSlots)
+      Found->NotHeld.Slots.clear();
     Found->LeavesTablesOpen = LeavesTablesOpen;
     if (Settled) {
       Found->Settled = true;
@@ -923,11 +927,12 @@ private:
   /// ends a path at, by the address of their instruction.
   std::vector<va_t> EndingCalls;
   /// What the function being read is evaluated as holding, for a computed
-  /// jump that is not read without it; what was assumed so and found not
+  /// transfer that is not read without it; what was assumed so and found not
   /// to hold, which is not assumed again; and how often the function was
   /// evaluated again for it.
   Assumptions Given;
   Refused NotHeld;
+  bool RecheckSlots = false;
   unsigned AssumptionRounds = 0;
   /// The function was read, and each round found all the earlier ones did.
   bool JumpsSettled = false;
@@ -936,12 +941,12 @@ private:
   /// whether such tables are left alone.
   bool ReadOpenTable = false;
   bool LeavesTablesOpen = false;
-  /// What the function is left out for where nothing assumed for the jump
+  /// What the function is left out for where nothing assumed for the transfer
   /// that asked is left.
   std::string Unassumed;
   /// Adds to Given the cells and frame slots \p Destination is computed
   /// from that may hold a constant there; false when there are none new.
-  bool assume(Value Destination);
+  bool assume(Value Destination, bool SlotsOnly);
   bool WalkFailed = false;
   bool JumpLost = false;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
@@ -1325,6 +1330,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
   CaseTargets.clear();
   Given = Assumptions();
   NotHeld = Known && Use != Purpose::Summary ? Known->NotHeld : Refused();
+  RecheckSlots = false;
   AssumptionRounds = 0;
   if (Settled) {
     EndingCalls = Settled->EndingCalls;
@@ -1371,6 +1377,15 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
   bool FollowEnds = true;
   // Whether each round found all that the ones before it did.
   bool Grows = true;
+  const auto RetryTarget = [&](Value Destination, bool SlotsOnly = false) {
+    if (Destination == NoValue ||
+        AssumptionRounds >= fast::limits::kMaxAssumptionRounds ||
+        !assume(Destination, SlotsOnly))
+      return false;
+    ++AssumptionRounds;
+    Evaluator.setAssumptions(&Given);
+    return true;
+  };
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
     // A register stack's registers named in the order control reaches
@@ -1412,8 +1427,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
                             Use == Purpose::Listing)) {
       FailedReturn = Evaluator.returnStackFailure();
       Function.UnprovedStackAt = Evaluator.unprovedStackAt();
-      // Nothing that was assumed for a computed jump was left: the
-      // function is what it was when the jump was not read.
+      // None of the assumptions about the transfer target held.
       if (Function.Refusal.empty()) {
         NotHeld.Cells |= Evaluator.droppedCells();
         Function.Refusal = Unassumed;
@@ -1432,7 +1446,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       Given.Cells &= ~NotHeld.Cells;
       if (!Given.Slots.empty()) {
         Flow.analyze(Graph, Body, &Facts);
-        if (!Flow.slotsHold(Graph, Body, Given.Slots)) {
+        if (!Flow.slotsHold(Graph, Body, Given.Slots, RecheckSlots)) {
           if (Settled)
             return false;
           for (const Assumptions::Slot &Slot : Given.Slots)
@@ -1450,13 +1464,32 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // A call the walk went on after, to the code the compiler put after
     // it, is one the walk knew of.
     const size_t Known = EndingCalls.size();
-    for (const Statement &S : Body.Statements)
-      if (S.Kind == StatementKind::Call && S.A == NoValue && !S.NeverReturns &&
-          (S.ThroughSlot
+    bool RecheckFallthrough = false;
+    for (const auto &[I, S] : llvm::enumerate(Body.Statements)) {
+      if (S.Kind != StatementKind::Call || S.NeverReturns)
+        continue;
+      if (S.A != NoValue) {
+        // A return into the next procedure can give this function all
+        // that procedure's parameters. Check a saved base of the call
+        // target before passing them on. Only a proved no-return target
+        // can remove the edge. Otherwise keep the fallthrough.
+        if (!Settled && !RecheckFallthrough && I + 1 < Body.Statements.size()) {
+          const Statement &Next = Body.Statements[I + 1];
+          // The saved address can itself cross a loop. Try the slot
+          // first so the walk can still use it if a back edge changes
+          // the register that held it.
+          if (Next.Kind == StatementKind::RunsInto && Next.Address == S.Address)
+            RecheckFallthrough =
+                RetryTarget(S.A, /*SlotsOnly=*/Given.Slots.empty());
+        }
+        continue;
+      }
+      if ((S.ThroughSlot
                ? Explorer.neverReturnsThrough(S.Target)
                : Explorer.neverReturnsFrom(S.Target, S.BoundModuleImport)) &&
           !llvm::is_contained(Function.FollowedCalls, S.Address))
         EndingCalls.push_back(S.Address);
+    }
     if (EndingCalls.size() != Known) {
       if (Settled)
         return false;
@@ -1473,6 +1506,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       CaseTargets.clear();
       continue;
     }
+    if (RecheckFallthrough)
+      continue;
     resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Function,
                          Jumps, &Facts, !LeavesTablesOpen);
     NewCases.clear();
@@ -1491,10 +1526,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         // a register whose constant was not followed around a loop, or
         // from a slot of the frame the constant was kept in: the function
         // is evaluated again with those taken to hold it.
-        if (Jump.Unmatched &&
-            AssumptionRounds < fast::limits::kMaxAssumptionRounds &&
-            assume(S.A)) {
-          ++AssumptionRounds;
+        if (Jump.Unmatched && RetryTarget(S.A)) {
           Unassumed = "the computed jump at 0x" + llvm::utohexstr(S.Address) +
                       ": " + Jump.Why;
           Again = true;
@@ -1565,10 +1597,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // By address: what a jump's cases add changes the order control reaches
     // the others in, and says nothing new of them.
     llvm::sort(NewCases, llvm::less_first());
-    if (Again) {
-      Evaluator.setAssumptions(&Given);
+    if (Again)
       continue;
-    }
     if (Settled) {
       if (NewCases != CaseTargets)
         return false;
@@ -1619,11 +1649,22 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
               (S.ThroughSlot ? Explorer.neverReturnsThrough(S.Target)
                              : Explorer.neverReturnsFrom(
                                    S.Target, S.BoundModuleImport)))) {
-          Function.Refusal = "the call at 0x" + llvm::utohexstr(S.Address) +
-                             " goes to different places by different paths";
+          // A switch case can restore the target's base from the frame.
+          // Recheck the saved value on every path, just as for a computed
+          // jump. The earlier finding alone cannot end this call.
+          std::string Why = "the call at 0x" + llvm::utohexstr(S.Address) +
+                            " goes to different places by different paths";
+          if (RetryTarget(S.A)) {
+            Unassumed = std::move(Why);
+            Again = true;
+            break;
+          }
+          Function.Refusal = std::move(Why);
           Confirmed = false;
           break;
         }
+      if (Again)
+        continue;
       if (!Confirmed)
         break;
       // ARM64EC passes a variadic call's integer arguments in four
@@ -1965,7 +2006,7 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   return false;
 }
 
-bool Worker::assume(Value Destination) {
+bool Worker::assume(Value Destination, bool SlotsOnly) {
   const unsigned Word = Registers.AddressBytes;
   bool New = false;
   // The slot at \p Offset, where the stores of a constant to it are all
@@ -2025,7 +2066,8 @@ bool Worker::assume(Value Destination) {
     const bool Deeper = Depth < fast::limits::kMaxAssumptionDepth;
     switch (N.Kind) {
     case ValueKind::Entry: {
-      Cell(N.A);
+      if (!SlotsOnly)
+        Cell(N.A);
       if (!Deeper)
         break;
       // A block that does not write the cell passes on what it was
