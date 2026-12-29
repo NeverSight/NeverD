@@ -4877,6 +4877,37 @@ bool directGate(const SymContext &Ctx, SymRef V) {
                      llvm::all_of(Ctx.operands(V), Atom));
 }
 
+// A sum of distinct unscaled terms needs no coefficient, mask
+// merge or wide literal. Count its edges without descending into
+// the data words. A flattened product or a repeated term would
+// require a different reservation.
+bool collectUnscaledSum(const SymContext &Ctx, SymRef U, SymRef V,
+                        llvm::SmallVectorImpl<SymRef> &Terms,
+                        bool *Independent = nullptr) {
+  for (auto R : {U, V}) {
+    const auto T =
+        Ctx.op(R) == SymOp::Add ? Ctx.operands(R) : llvm::ArrayRef(R);
+    if (T.size() > limits::kMaxSliceProductFactors - Terms.size())
+      return false;
+    for (auto F : T) {
+      if (Ctx.isConst(F) ||
+          ((Ctx.op(F) == SymOp::And || Ctx.op(F) == SymOp::Mul) &&
+           Ctx.isConst(Ctx.operand(F, 0))) ||
+          llvm::is_contained(Terms, F))
+        return false;
+      // AND and OR of the same pair still add to the sum of
+      // their inputs. Do not close such a product prematurely.
+      if (Independent && isBitwise(Ctx.op(F)) && Ctx.numOperands(F) == 2 &&
+          llvm::any_of(Terms, [&](SymRef T) {
+            return isBitwise(Ctx.op(T)) && Ctx.operands(F) == Ctx.operands(T);
+          }))
+        *Independent = false;
+      Terms.push_back(F);
+    }
+  }
+  return true;
+}
+
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
 SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -4924,34 +4955,11 @@ SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     if (!Common)
       return Root;
   }
-  // A sum of distinct unscaled terms needs no coefficient, mask
-  // merge or wide literal. Count its edges without descending into
-  // the data words. A flattened product or a repeated term would
-  // require a different reservation.
   const auto U = A[1 - I], V = B[1 - J];
   llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Terms;
   bool Independent = true;
-  for (auto R : {U, V}) {
-    const auto T =
-        Ctx.op(R) == SymOp::Add ? Ctx.operands(R) : llvm::ArrayRef(R);
-    if (T.size() > limits::kMaxSliceProductFactors - Terms.size())
-      return Root;
-    for (auto F : T) {
-      if (Ctx.isConst(F) ||
-          ((Ctx.op(F) == SymOp::And || Ctx.op(F) == SymOp::Mul) &&
-           Ctx.isConst(Ctx.operand(F, 0))) ||
-          llvm::is_contained(Terms, F))
-        return Root;
-      // AND and OR of the same pair still add to the sum of
-      // their inputs. Do not close such a product prematurely.
-      if (isBitwise(Ctx.op(F)) && Ctx.numOperands(F) == 2 &&
-          llvm::any_of(Terms, [&](SymRef T) {
-            return isBitwise(Ctx.op(T)) && Ctx.operands(F) == Ctx.operands(T);
-          }))
-        Independent = false;
-      Terms.push_back(F);
-    }
-  }
+  if (!collectUnscaledSum(Ctx, U, V, Terms, &Independent))
+    return Root;
   // The sum, two products, four possible partitions and final
   // product have at most 32 fixed edges. Include comparisons.
   auto Work = 32 + Terms.size() * (Terms.size() + 1);
@@ -4987,6 +4995,216 @@ SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
       }))
     Status = ProductFold::Complete;
   return Result;
+}
+
+// When two products remain after cancellation their common word
+// can be kept verbatim. Only open two factors per term. The bases
+// in the new sum must stay distinct and must not need a mask merge.
+SymRef addSurvivors(SymContext &Ctx, SymRef A, SymRef B, WorkBudget &Budget,
+                    size_t Bytes) {
+  auto Left = Ctx.operands(A), Right = Ctx.operands(B);
+  auto Scale = [&](auto &Ops) {
+    if (!Ctx.isConst(Ops.front()))
+      return SymRef();
+    auto K = Ops.front();
+    Ops = Ops.drop_front();
+    return K;
+  };
+  auto K = Scale(Left), J = Scale(Right);
+  auto Simple = [&](SymRef V) {
+    // Scaling a logical shift may recover a mask over its entire
+    // source; its peer can also turn it into a rotation.
+    return Ctx.op(V) != SymOp::Add && Ctx.op(V) != SymOp::Or &&
+           Ctx.op(V) != SymOp::LShr &&
+           !(Ctx.op(V) == SymOp::And && Ctx.isConst(Ctx.operand(V, 0)));
+  };
+  // Four alignments, at most two scales, one sum and one product.
+  constexpr size_t Work = 12;
+  if (Left.size() == 2 && Right.size() == 2 && Bytes / sizeof(SymRef) >= Work &&
+      Budget.canConsume(Work)) {
+    for (unsigned I = 0; I < 2; ++I)
+      for (unsigned N = 0; N < 2; ++N) {
+        const auto C = Left[I], X = Left[1 - I], Y = Right[1 - N];
+        if (C != Right[N] || X == Y || !Simple(X) || !Simple(Y))
+          continue;
+        Budget.consume(Work);
+        auto U = K ? Ctx.mkMul(K, X) : X;
+        auto V = J ? Ctx.mkMul(J, Y) : Y;
+        return Ctx.mkMul(C, Ctx.mkAdd(U, V));
+      }
+  }
+  return Ctx.mkAdd(A, B);
+}
+
+// On the four assignments to a pair of *words*, a bitwise gate
+// acts on each bit independently. Never split an arithmetic input.
+struct WeightedColumns {
+  const SymContext &Ctx;
+  SymRef X{}, Y{};
+  size_t Extra = 0;
+
+  // Low to high: neither input, X, Y, both.
+  static constexpr unsigned First = 0b1010, Second = 0b1100, All = 0b1111;
+
+  SymRef body(SymRef V) const {
+    return Ctx.op(V) == SymOp::Not ? Ctx.operand(V, 0) : V;
+  }
+
+  unsigned input(SymRef V) const {
+    if (V == X)
+      return First;
+    if (V == Y)
+      return Second;
+    if (isDirectComplement(Ctx, V, X))
+      return First ^ All;
+    if (isDirectComplement(Ctx, V, Y))
+      return Second ^ All;
+    return 0;
+  }
+
+  // One input may have merged into a like gate. Both lists are
+  // canonical. Removing one occurrence must recover the complete
+  // input, not just a matching prefix.
+  std::pair<SymRef, SymRef> split(SymRef Gate) {
+    const auto Ops = Ctx.operands(Gate);
+    if (Ops.size() == 2)
+      return {Ops.front(), Ops.back()};
+    for (auto V : {body(X), body(Y)}) {
+      if (Ctx.op(V) != Ctx.op(Gate) || Ctx.numOperands(V) + 1 != Ops.size())
+        continue;
+      const auto Terms = Ctx.operands(V);
+      Extra += Ops.size();
+      const size_t N =
+          std::mismatch(Terms.begin(), Terms.end(), Ops.begin()).second -
+          Ops.begin();
+      if (Terms.drop_front(N) == Ops.drop_front(N + 1) && input(Ops[N]))
+        return {V, Ops[N]};
+    }
+    return {};
+  }
+
+  std::optional<unsigned> column(SymRef V) {
+    const auto G = body(V);
+    const auto Op = Ctx.op(G);
+    if (!isBitwise(Op) || Ctx.numOperands(G) < 2 ||
+        Ctx.numOperands(G) > limits::kMaxSliceProductFactors)
+      return std::nullopt;
+    auto [U, T] = split(G);
+    if (!U)
+      return std::nullopt;
+    const auto A = input(U), B = input(T);
+    if (!A || !B)
+      return std::nullopt;
+    const unsigned Bits = Op == SymOp::Xor  ? A ^ B
+                          : Op == SymOp::Or ? A | B
+                                            : A & B;
+    return V == G ? Bits : Bits ^ All;
+  }
+
+  bool matches(SymRef L, SymRef R, bool Subtract) {
+    for (auto G : {body(L), body(R)}) {
+      if (!isBitwise(Ctx.op(G)) || Ctx.numOperands(G) != 2)
+        continue;
+      X = Ctx.operand(G, 0);
+      Y = Ctx.operand(G, 1);
+      const auto A = column(L), B = column(R);
+      if (!A || !B)
+        return false;
+      // Zero, or the two bit planes of X + Y (sum and carry).
+      return Subtract ? *A == *B
+                      : *A == (First ^ Second) && *B == (First & Second);
+    }
+    return false;
+  }
+};
+
+// Equality of the weighted columns is an integer identity at every
+// bit, so multiplying by the same word preserves carries as well.
+SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                         size_t Bytes, ProductFold &Status, bool Local) {
+  const auto Terms = Ctx.operands(Root);
+  const auto W = Ctx.width(Root);
+  // After cancelling two products only a binary sum may remain.
+  if (Terms.size() > 4 || W < 2 || W > 64)
+    return Root;
+  // Count merged lists even when an earlier pair did not match.
+  WeightedColumns Gates{Ctx};
+
+  for (auto Scaled : Terms) {
+    if (Ctx.op(Scaled) != SymOp::Mul || Ctx.numOperands(Scaled) != 3 ||
+        !Ctx.isConst(Ctx.operand(Scaled, 0)))
+      continue;
+    const auto Weight = Ctx.constWords(Ctx.operand(Scaled, 0)).front();
+    const bool Subtract = Weight == llvm::maskTrailingOnes<uint64_t>(W);
+    if (!Subtract && (Weight != 2 || Terms.size() != 2))
+      continue;
+    for (auto Product : Terms) {
+      if (Ctx.op(Product) != SymOp::Mul || Ctx.numOperands(Product) != 2 ||
+          Ctx.isConst(Ctx.operand(Product, 0)))
+        continue;
+      for (unsigned I = 0; I < 2; ++I) {
+        const auto Common = Ctx.operand(Product, I);
+        const auto J = Ctx.operand(Scaled, 1) == Common ? 2u : 1u;
+        if (Ctx.operand(Scaled, 3 - J) != Common)
+          continue;
+        const auto L = Ctx.operand(Product, 1 - I), R = Ctx.operand(Scaled, J);
+        if (!Gates.matches(L, R, Subtract))
+          continue;
+        // Keep a cancellation local. If two products survive,
+        // adding them can copy the factors under their coefficients.
+        llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Keep;
+        // Two factor positions for every pair; the matched products,
+        // gate columns (including complements) and the final join.
+        size_t Work = 24 + 2 * Terms.size() * Terms.size() + Gates.Extra;
+        if (Subtract) {
+          for (auto V : Terms)
+            if (V != Product && V != Scaled)
+              Keep.push_back(V);
+          if (Keep.size() == 2)
+            for (auto V : Keep) {
+              if (Ctx.op(V) != SymOp::Mul ||
+                  Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
+                return Root;
+              Work += Ctx.numOperands(V);
+            }
+        } else {
+          if (!collectUnscaledSum(Ctx, Gates.X, Gates.Y, Keep))
+            return Root;
+          Work += Keep.size() * (Keep.size() + 1);
+        }
+        if (!Budget.canConsume(Work) || Work > Bytes / sizeof(SymRef))
+          return Root;
+        Budget.consume(Work);
+        SymRef Out;
+        if (!Subtract)
+          Out = Ctx.mkMul(Common, Ctx.mkAdd(Keep));
+        else if (Keep.empty())
+          Out = Ctx.mkConst(W, 0);
+        else
+          Out = Keep.size() == 1 ? Keep[0]
+                                 : addSurvivors(Ctx, Keep[0], Keep[1], Budget,
+                                                Bytes - Work * sizeof(SymRef));
+        const auto Cost = readingCost(Ctx, Out);
+        if (Cost >= readingCost(Ctx, Root))
+          return Root;
+        // Revisit a newly formed product only when its structural
+        // pass fits. A lone survivor is an original input and still
+        // needs its own nested search.
+        if (Keep.size() > 1 && Ctx.op(Out) == SymOp::Mul &&
+            !Budget.unlimited() &&
+            (Local || Budget.available() / kFactorPasses < Cost)) {
+          for (auto F : Ctx.operands(Out))
+            if (isLogicalSelfShift(Ctx, F))
+              return Ctx.mkConst(W, 0);
+          Status = ProductFold::Local;
+          return product::finishProduct(Ctx, Out, Budget,
+                                        Bytes - Work * sizeof(SymRef));
+        }
+        return Out;
+      }
+    }
+  }
+  return Root;
 }
 
 bool isSliceFactor(const SymContext &Ctx, SymRef V) {
@@ -5690,7 +5908,7 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
     if (Joined != Root)
       return Joined;
   }
-  const auto Terms = Ctx.operands(Root);
+  auto Terms = Ctx.operands(Root);
   if (Terms.size() > limits::kMaxPolynomialCofactorTerms)
     return Root;
   // One masked residue mixed into unrelated arithmetic cannot telescope.
@@ -5748,6 +5966,9 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
     ProjectOnly = true;
   if ((!ProjectOnly && Partial.count() < 2) ||
       (ProjectOnly && Budget.unlimited())) {
+    if (!HasIsolated && (Partial.none() || Terms.size() > 2))
+      return joinWeightedGates(Ctx, Root, Budget, Opts.MaxTableBytes, Status,
+                               /*Local=*/false);
     if (Partial.count() == 1 && !HasIsolated && !Wrapped &&
         !Budget.unlimited() && Terms.size() == 2 && Ctx.width(Root) <= 64) {
       auto F =
@@ -5826,6 +6047,15 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
     return product::finishProduct(Ctx, Candidate, Budget, Sum.Bytes);
   };
   const bool Local = !CanSolve();
+  // Two surviving products can share a slice. Keep the local
+  // product finish when the whole slice group cannot be revisited.
+  if (!HasIsolated && Originals.size() > 2) {
+    auto Joined =
+        joinWeightedGates(Ctx, Root, Budget, Sum.Bytes, Status, Local);
+    if (Joined != Root)
+      return Joined;
+    Terms = Ctx.operands(Root);
+  }
   // A full structural pass will reconsider wide coordinates itself.
   // Without room for that pass, compact the digit inside its wrap.
   Sum.ProjectScales =

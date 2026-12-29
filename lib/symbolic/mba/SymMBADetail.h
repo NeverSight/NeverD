@@ -606,7 +606,8 @@ inline bool isLogicalSelfShift(const SymContext &Ctx, SymRef R) {
 
 /// Only the direct band fold can use general suffix expansion as an
 /// independent check. A result of that expansion must not verify itself.
-enum class ProductFold { Partial, Complete, Bands };
+/// A local finish is exact, but a larger budget can reopen its words.
+enum class ProductFold { Partial, Complete, Bands, Local };
 
 bool proveBandProduct(SymContext &Ctx, SymRef Before, SymRef After,
                       const MBAOptions &Opts);

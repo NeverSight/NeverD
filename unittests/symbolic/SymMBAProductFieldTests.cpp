@@ -149,6 +149,83 @@ TEST(SymMBAProductField, RepeatedVariableSliceKeepsItsBitOffset) {
   }
 }
 
+TEST(SymMBAProductField, JoinsWeightedGatesOnlyOnMatchingWordColumns) {
+  SymContext C;
+  auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3), Z = C.mkVar("z", 3);
+  auto U = C.mkAdd(X, Z), F = C.mkAdd(Y, Z);
+  auto Parity = C.mkXor(U, Y);
+  auto Check = [&](SymRef Input, SymRef Expected, auto Value) {
+    SCOPED_TRACE(C.toString(Input));
+    auto Run = [&](size_t Work, size_t Bytes) {
+      MBAOptions Opts;
+      Opts.VerifySamples = 0;
+      Opts.MaxTableBytes = Bytes;
+      detail::WorkBudget Budget(Work);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, Input, Opts, Budget, Status);
+      EXPECT_LE(Budget.used(), Work);
+      EXPECT_EQ(Status, detail::ProductFold::Partial);
+      if (Out != Input)
+        EXPECT_GT(Budget.used(), 0u);
+      return Out;
+    };
+    EXPECT_EQ(Run(1, 4096), Input);
+    EXPECT_EQ(Run(128, 1), Input);
+    auto Out = Run(128, 4096);
+    EXPECT_EQ(Out, Expected ? Expected : Input);
+    if (Expected)
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Input));
+    SymEvalPlan Plan(C, Out);
+    for (unsigned A = 0; A < 8; ++A)
+      for (unsigned B = 0; B < 8; ++B)
+        for (unsigned D = 0; D < 8; ++D)
+          ASSERT_EQ(Plan.evalU64({A, B, D}), Value(A, B, D) & 7u);
+  };
+  // The carry must come from exactly the same two words as the parity.
+  auto Sum = [&](SymRef Bit) {
+    auto Carry = C.mkMul({C.mkConst(3, 2), F, C.mkAnd(U, Bit)});
+    return C.mkAdd(C.mkMul(F, Parity), Carry);
+  };
+  Check(
+      Sum(Y), C.mkMul(F, C.mkAdd(U, Y)),
+      [](unsigned A, unsigned B, unsigned D) { return (B + D) * (A + D + B); });
+  Check(Sum(Z), {}, [](unsigned A, unsigned B, unsigned D) {
+    return (B + D) * (((A + D) ^ B) + 2 * ((A + D) & D));
+  });
+  // Moving a complement across XOR preserves every column. Dropping
+  // it does not. In either case the unrelated product must survive.
+  auto Tail = C.mkMul(X, Z);
+  auto Diff = [&](SymRef Gate) {
+    auto Left = C.mkMul(F, C.mkXor(U, C.mkNot(Y)));
+    return C.mkAdd({Tail, Left, C.mkNeg(C.mkMul(F, Gate))});
+  };
+  Check(Diff(C.mkNot(Parity)), Tail,
+        [](unsigned A, unsigned, unsigned D) { return A * D; });
+  Check(Diff(Parity), {}, [](unsigned A, unsigned B, unsigned D) {
+    return A * D + (B + D) * (((A + D) ^ ~B) - ((A + D) ^ B));
+  });
+}
+
+TEST(SymMBAProductField, GateJoinDoesNotOpenAnUnrelatedProduct) {
+  SymContext C;
+  auto Values = manyInputs(C);
+  auto X = Values[0], Y = Values[1], F = Values[2];
+  auto Scaled = C.mkMul(C.mkConst(8, 3), C.mkMul(Values));
+  auto U = C.mkAdd(X, Scaled);
+  auto Sum = C.mkAdd(C.mkMul(F, C.mkXor(U, Y)),
+                     C.mkMul({C.mkConst(8, 2), F, C.mkAnd(U, Y)}));
+  auto Diff =
+      C.mkAdd({Scaled, C.mkMul(X, Y), C.mkMul(F, C.mkXor(X, C.mkNot(Y))),
+               C.mkNeg(C.mkMul(F, C.mkNot(C.mkXor(X, Y))))});
+  for (auto Root : {Sum, Diff}) {
+    auto Status = detail::ProductFold::Partial;
+    detail::WorkBudget Budget(64);
+    auto Start = C.numNodes();
+    EXPECT_EQ(detail::foldProductSlices(C, Root, {}, Budget, Status), Root);
+    EXPECT_EQ(C.numNodes(), Start);
+  }
+}
+
 TEST(SymMBAProductField, RepeatedSquareReservesTheLowBitProjection) {
   SymContext C;
   auto K = [&](unsigned N) { return C.mkConst(8, N); };
@@ -1250,4 +1327,109 @@ TEST(SymMBAProductField, SharesParityOnlyWithClippedBooleanPeers) {
   Check(2, 2, 2, 1, true);  // Only one of the two shifts is paid.
   Check(1, 1, 8, 2, true);  // Bit one of the peer is still observable.
   Check(1, 1, 8, 1, false); // The gate no longer implies an odd X.
+}
+
+TEST(SymMBAProductField, RegroupsOneCompleteGateInsideAFourTermSum) {
+  SymContext C;
+  auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3), Z = C.mkVar("z", 3);
+  auto F = C.mkAdd(X, Y);
+  auto G = C.mkOr(X, Z);
+  auto Shared = C.mkXor(Y, Z);
+  auto Flat = C.mkNot(C.mkOr(G, Y));
+  auto Rem = C.mkMul(Shared, Y);
+  auto Alt = C.mkMul({C.mkConst(3, 3), Shared, X});
+  auto Expected = C.mkMul(Shared, C.mkAdd(Y, C.mkMul(C.mkConst(3, 3), X)));
+  auto Run = [&](SymRef Gate, bool Swap, bool Valid) {
+    auto A = C.mkMul(F, Flat), B = C.mkMul(F, Gate);
+    auto Before = C.mkAdd({Rem, Alt, Swap ? B : A, C.mkNeg(Swap ? A : B)});
+    auto Status = detail::ProductFold::Partial;
+    detail::WorkBudget Budget(128);
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    auto Out = detail::foldProductSlices(C, Before, Opts, Budget, Status);
+    EXPECT_EQ(Status, detail::ProductFold::Partial);
+    EXPECT_EQ(Out, Valid ? Expected : Before);
+    EXPECT_LE(Budget.used(), 128u);
+    SymEvalPlan Old(C, Before), New(C, Out), Target(C, Expected);
+    bool Different = false;
+    for (unsigned I = 0; I < 8; ++I)
+      for (unsigned J = 0; J < 8; ++J)
+        for (unsigned K = 0; K < 8; ++K) {
+          auto V = Old.evalU64({I, J, K});
+          ASSERT_EQ(New.evalU64({I, J, K}), V);
+          Different |= V != Target.evalU64({I, J, K});
+        }
+    EXPECT_NE(Different, Valid);
+  };
+  for (bool Reverse : {false, true}) {
+    Run(C.mkAnd(C.mkNot(G), C.mkNot(Y)), Reverse, true);
+    // The same last input cannot replace a missing member of G.
+    Run(C.mkAnd(C.mkNot(C.mkOr(X, Y)), C.mkNot(Y)), Reverse, false);
+  }
+}
+
+TEST(SymMBAProductField, LeavesTheScaledShiftInsideItsOriginalProduct) {
+  SymContext C;
+  auto Values = manyInputs(C);
+  auto X = Values[0], Y = Values[1], F = Values[2], W = Values[3];
+  auto Shift = C.mkLShr(C.mkAnd(Values), C.mkConst(8, 2));
+  auto Scaled = C.mkMul({C.mkConst(8, 4), W, Shift});
+  auto Other = C.mkMul(W, Values[4]);
+  auto In = C.mkAdd({Scaled, Other, C.mkMul(F, C.mkXor(X, C.mkNot(Y))),
+                     C.mkNeg(C.mkMul(F, C.mkNot(C.mkXor(X, Y))))});
+  auto Expected = C.mkAdd(Scaled, Other);
+  detail::WorkBudget Budget(128);
+  auto Status = detail::ProductFold::Partial;
+  auto Start = C.numNodes();
+  auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+  EXPECT_EQ(Out, Expected);
+  EXPECT_EQ(Status, detail::ProductFold::Partial);
+  // Rebuilding 4*(H>>2) in isolation would materialize the full mask.
+  for (size_t I = Start; I < C.numNodes(); ++I)
+    EXPECT_LT(C.numOperands(SymRef(I)), Values.size());
+}
+
+TEST(SymMBAProductField, ReopensTheSoleSurvivorOfACancelledField) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Z = C.mkVar("z", 8);
+  auto Field = C.mkAnd(X, C.mkConst(8, 15));
+  auto Tail = C.mkLShr(X, X);
+  auto In = C.mkAdd({Tail, C.mkMul(Field, C.mkXor(Y, C.mkNot(Z))),
+                     C.mkNeg(C.mkMul(Field, C.mkNot(C.mkXor(Y, Z))))});
+  detail::WorkBudget Budget(128);
+  auto Status = detail::ProductFold::Partial;
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  auto Out = detail::foldProductSlices(C, In, Opts, Budget, Status);
+  EXPECT_EQ(Out, Tail);
+  EXPECT_EQ(Status, detail::ProductFold::Partial);
+  auto Full = simplifyMBADeep(C, In, Opts);
+  EXPECT_TRUE(C.isConstZero(Full.Expr));
+  EXPECT_LE(Full.Work, Opts.MaxWork);
+}
+
+TEST(SymMBAProductField, LocalGateProofDoesNotHideWorkFromALargerRequest) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Z = C.mkVar("z", 8);
+  auto Scale = C.mkAdd(X, C.mkLShr(X, X));
+  auto In = C.mkAdd(C.mkMul(Scale, C.mkXor(Y, Z)),
+                    C.mkMul({C.mkConst(8, 2), Scale, C.mkAnd(Y, Z)}));
+  auto Sum = C.mkAdd(Y, Z);
+  MBARewriteCache Cache(C);
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 48;
+  auto First = simplifyMBADeep(C, In, Opts, Cache);
+  EXPECT_EQ(First.Expr, C.mkMul(Scale, Sum));
+  EXPECT_LT(First.Work, Opts.MaxWork);
+  auto Same = simplifyMBADeep(C, In, Opts, Cache);
+  EXPECT_EQ(Same.Expr, First.Expr);
+  EXPECT_EQ(Cache.reusedCompletions(), 1u);
+  Opts.MaxWork = 65536;
+  auto Cold = simplifyMBADeep(C, In, Opts);
+  auto Hot = simplifyMBADeep(C, In, Opts, Cache);
+  EXPECT_EQ(Cold.Expr, C.mkMul(X, Sum));
+  EXPECT_EQ(Hot.Expr, Cold.Expr);
+  EXPECT_EQ(Cache.reusedRoots(), 0u);
 }

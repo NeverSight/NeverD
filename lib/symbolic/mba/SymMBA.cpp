@@ -2248,7 +2248,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       Folded = foldProductSlices(Ctx, E, Opts, Budget, Product);
   }
   if (Folded != E) {
-    const bool CompleteProduct = Product != ProductFold::Partial;
+    const bool StopAtProduct = Product != ProductFold::Partial;
     auto Inner = Opts;
     Inner.MaxWork = Budget.unlimited()
                         ? Opts.MaxWork
@@ -2270,7 +2270,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     const bool WalkCarrier =
         WalkAnd || (!Budget.unlimited() && !View.Fields.empty());
     const auto Finished =
-        CompleteProduct
+        StopAtProduct
             ? MBAResult{.Expr = Folded}
             : run(Ctx, WalkCarrier ? Carrier : Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;
@@ -2293,7 +2293,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     const bool Verified = [&] {
       if (Power && provePartitionIdentity(Ctx, E, Result.Expr, Opts))
         return true;
-      if (!CompleteProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
+      if (!StopAtProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
         return agreesWithRoot(Result.Expr);
       if (Product == ProductFold::Bands)
         return proveBandProduct(Ctx, E, Result.Expr, Opts) ||
@@ -2322,8 +2322,14 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     if (Result.Evidence == MBAEvidence::Derivation &&
         Finished.Outcome != MBAOutcome::BudgetExhausted &&
         !Budget.exhausted() && Cache.Capacity &&
-        readingScore(Ctx, Result.Expr) < readingScore(Ctx, E))
-      remember(Cache, E.index(), Result.Expr);
+        readingScore(Ctx, Result.Expr) < readingScore(Ctx, E)) {
+      // A local finish can be reused with these same options. It must
+      // not short-circuit a later request with a larger allowance.
+      if (Product != ProductFold::Local)
+        remember(Cache, E.index(), Result.Expr);
+      else if (ReuseCompleted)
+        rememberCompletion(Cache, E.index(), Result);
+    }
     return Result;
   }
   SolveReport FastRep;
