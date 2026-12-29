@@ -101,6 +101,40 @@ TEST(ProcessReport, StreamKeepsCanonicalBytesAndNativeCallShapeAcrossProfiles) {
   }
 }
 
+TEST(ProcessReport, DisplayWritesKeepUTF8CodePointsWhole) {
+  struct Sink final : llvm::raw_ostream {
+    explicit Sink(bool Display)
+        : raw_ostream(/*unbuffered=*/true), Display(Display) {}
+    bool is_displayed() const override { return Display; }
+    uint64_t current_pos() const override { return Bytes.size(); }
+    void write_impl(const char *Data, size_t Size) override {
+      ++Writes;
+      if (Display)
+        ValidUTF8 &= llvm::json::isUTF8({Data, Size});
+      Bytes.append(Data, Size);
+    }
+    bool Display;
+    bool ValidUTF8 = true;
+    size_t Writes = 0;
+    std::string Bytes;
+  };
+
+  ProcessResult R{ProcessProfile::AndroidNativeAArch64,
+                  GuestArchitecture::AArch64,
+                  ExecutionBackendKind::Unicorn,
+                  {}};
+  R.Diagnostic = "quote \" \xc3\xa9 \xe4\xb8\xad \xf0\x9f\x8c\x8d\n";
+  const auto Expected = processResultJSON(R);
+  ASSERT_NE(Expected.find("\xf0\x9f\x8c\x8d"), std::string::npos);
+  Sink Display(true), Redirected(false);
+  writeProcessResultJSON(Display, R);
+  writeProcessResultJSON(Redirected, R);
+  EXPECT_TRUE(Display.ValidUTF8);
+  EXPECT_EQ(Display.Bytes, Expected);
+  EXPECT_EQ(Redirected.Bytes, Expected);
+  EXPECT_GT(Redirected.Writes, 1u);
+}
+
 TEST(ProcessReport, HexTraceKeepsEmptyArraysAndFullWidthWords) {
   ProcessResult R{ProcessProfile::AndroidNativeAArch64,
                   GuestArchitecture::AArch64,

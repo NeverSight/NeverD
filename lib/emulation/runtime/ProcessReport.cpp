@@ -314,10 +314,8 @@ void writeServices(llvm::json::OStream &J, const ProcessResult &Result) {
     }
   });
 }
-} // namespace
 
-void writeProcessResultJSON(llvm::raw_ostream &OS,
-                            const ProcessResult &Result) {
+void writeReport(llvm::raw_ostream &OS, const ProcessResult &Result) {
   llvm::json::OStream J(OS);
   // Keep the lexical key order of the original llvm::json::Object reports.
   J.object([&] {
@@ -372,11 +370,23 @@ void writeProcessResultJSON(llvm::raw_ostream &OS,
       });
   });
 }
+} // namespace
+
+void writeProcessResultJSON(llvm::raw_ostream &OS,
+                            const ProcessResult &Result) {
+  // LLVM quotes JSON one byte at a time. The Windows console decodes each
+  // unbuffered write as UTF-8. Give displays complete text, but keep files
+  // and pipes streaming.
+  if (OS.is_displayed())
+    OS << processResultJSON(Result);
+  else
+    writeReport(OS, Result);
+}
 
 std::string processResultJSON(const ProcessResult &Result) {
   std::string Text;
   llvm::raw_string_ostream OS(Text);
-  writeProcessResultJSON(OS, Result);
+  writeReport(OS, Result);
   return Text;
 }
 } // namespace neverd::emulation

@@ -6620,10 +6620,14 @@ compact hexadecimal array spelling shared by register captures, traces and
 call arguments. Empty arrays stay empty; zero, repeated words and all 64 bits
 must retain their order and lowercase digits. The cross-profile stream test
 also checks canonical JSON and escaping of names and diagnostics.
+`ProcessReport.DisplayWritesKeepUTF8CodePointsWhole` checks unbuffered
+display writes with two-, three- and four-byte UTF-8 characters. For a
+terminal, the writer publishes the whole document so that Windows decodes
+complete characters. Files and pipes receive the same bytes incrementally.
 
 `ProcessPublic.CLIResponsePreservesLargeJSONAndQuotedEnvironment` checks
-that `emulate` streams exactly the SDK's report and a single newline to
-stdout and to `-o`. A rejected request leaves a previous report intact.
+that `emulate` writes exactly the SDK's report and a single newline to
+redirected stdout and to `-o`. A rejected request leaves a previous report intact.
 Publishing to an occupied directory must return a CLI error, not the guest
 status, and discard the temporary file. The CLI selects its exit code from
 the typed process result, without building a second JSON tree to read the
