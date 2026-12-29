@@ -113,34 +113,6 @@ static bool isScalarLiteral(const ExprPtr &E) {
          !isAddressProvenance(E->ConstProvenance);
 }
 
-/// Whether \p Op yields a truth value: a comparison, a flag or a boolean
-/// operation, which is 0 or 1.
-static bool isTruthOp(NdOp Op) {
-  switch (Op) {
-  case NdOp::INT_EQUAL:
-  case NdOp::INT_NOTEQUAL:
-  case NdOp::INT_LESS:
-  case NdOp::INT_SLESS:
-  case NdOp::INT_LESSEQUAL:
-  case NdOp::INT_SLESSEQUAL:
-  case NdOp::INT_CARRY:
-  case NdOp::INT_SOVF:
-  case NdOp::INT_SBOR:
-  case NdOp::BOOL_AND:
-  case NdOp::BOOL_OR:
-  case NdOp::BOOL_XOR:
-  case NdOp::BOOL_NOT:
-  case NdOp::FLOAT_EQUAL:
-  case NdOp::FLOAT_NOTEQUAL:
-  case NdOp::FLOAT_LESS:
-  case NdOp::FLOAT_LESSEQUAL:
-  case NdOp::FLOAT_ISNAN:
-    return true;
-  default:
-    return false;
-  }
-}
-
 /// Whether integer \p E is 0 or 1, whatever it reads: a truth value, or an
 /// extension, a selection or a bitwise combination of such values.
 static bool zeroOrOne(const ExprPtr &E, unsigned Depth = 0) {
@@ -153,12 +125,12 @@ static bool zeroOrOne(const ExprPtr &E, unsigned Depth = 0) {
   case ExprKind::Cast:
     return E->Operands.size() == 1 && zeroOrOne(E->Operands[0], Depth + 1);
   case ExprKind::UnaryOp:
-    if (isTruthOp(E->Op))
+    if (yieldsTruthValue(E->Op))
       return true;
     return (E->Op == NdOp::INT_ZEXT || E->Op == NdOp::INT_SEXT) &&
            E->Operands.size() == 1 && zeroOrOne(E->Operands[0], Depth + 1);
   case ExprKind::BinOp:
-    if (isTruthOp(E->Op))
+    if (yieldsTruthValue(E->Op))
       return true;
     if (E->Op == NdOp::SELECT)
       return E->Operands.size() == 3 && zeroOrOne(E->Operands[1], Depth + 1) &&
