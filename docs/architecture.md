@@ -27006,12 +27006,17 @@ gates on all four assignments of two whole-word inputs. Matching
 columns cancel under opposite coefficients. Parity and carry columns
 with weights one and two give the sum of the inputs. The common factor
 may be nonlinear. When one input has merged into a like gate, removing
-one operand must recover its complete list.
+one operand must recover its complete list. For wider words the first
+and last limbs can rule out a coefficient, but cannot prove it. After
+matching the gates, the pass reserves work and scratch for the full
+width and checks every limb of the coefficient.
 
 A single remaining term stays open to nested search. For a newly
 formed product, a tight budget can permit only a local finish. The
 identity is exact, but the choice of reading is local to those options.
-A later request with more work can still simplify the retained words.
+When a parent reuses that result, it uses the shortened child rather
+than the original one. The same restriction applies to the parent:
+a later request with more work can still simplify the retained words.
 
 For four to six inputs the pass can shorten a surviving word by splitting
 its truth table down to three-input recipes. It skips unused branches,
