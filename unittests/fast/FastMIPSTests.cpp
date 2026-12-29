@@ -1412,6 +1412,71 @@ TEST(FastMIPS, ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons) {
       << Text;
 }
 
+// Each predecessor bounds its own choice of index. A zero test of the
+// joined register carries that predicate. The larger bound must fit.
+TEST(FastMIPS, ReadsJumpTableBoundsFromBothIncomingPredicates) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    const auto Read = [&](uint32_t Second) {
+      const uint32_t Words[] = {
+          0x10a00003,
+          0, // beqz a1,second
+          0x10000003,
+          0x2c820004, // b join; sltiu v0,a0,4
+          0x00c02025,
+          Second,                           // second: move a0,a2; sltiu v0,a0,4
+          0x1040000f,                       // join: beqz v0,other
+          Wide ? 0x000420f8u : 0x00042080u, // scale a0 in the slot
+          0x3c020040,
+          0x24422000,
+          Wide ? 0x0082202du : 0x00822021u,
+          Wide ? 0xdc820000u : 0x8c820000u,
+          0x00400008,
+          0,
+          0x03e00008,
+          0x2402000a, // 401038
+          0x03e00008,
+          0x2402000b,
+          0x03e00008,
+          0x2402000c,
+          0x03e00008,
+          0x2402000d,
+          0x03e00008,
+          0x24020000, // other
+      };
+      auto Image = classicImage(A, Words);
+      std::vector<uint8_t> Table;
+      const unsigned Width = Wide ? 8 : 4;
+      for (uint64_t Target : {0x401038, 0x401040, 0x401048, 0x401050})
+        for (unsigned K = 0; K < Width; ++K)
+          Table.push_back(uint8_t(
+              Target >> (8 * (archLittleEndian(A) ? K : Width - 1 - K))));
+      fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                         Table.data(), Table.data() + Table.size());
+      return fasttest::decompile(Image, {{0x401000, "pick"}});
+    };
+    for (uint32_t Limit : {0x2c820004u, 0x2c820002u}) {
+      const auto Exact = Read(Limit);
+      EXPECT_NE(Exact.find("switch ("), std::string::npos) << Exact;
+      EXPECT_NE(Exact.find("case 3:"), std::string::npos) << Exact;
+      EXPECT_EQ(Exact.find("runtime target"), std::string::npos) << Exact;
+    }
+    // Another register, a constant, and signed order.
+    for (uint32_t Other : {0x2ca20004u, 0x24020001u, 0x28820004u}) {
+      const auto Unproved = Read(Other);
+      EXPECT_EQ(Unproved.find("switch ("), std::string::npos) << Unproved;
+      EXPECT_NE(Unproved.find("runtime target"), std::string::npos) << Unproved;
+    }
+    const auto TooLarge = Read(0x2c820005);
+    EXPECT_EQ(TooLarge.find("switch ("), std::string::npos) << TooLarge;
+    EXPECT_NE(TooLarge.find(Wide ? "an entry of its jump table at 0x402020"
+                                 : "an entry of its jump table at 0x402010"),
+              std::string::npos)
+        << TooLarge;
+  }
+}
+
 // GCC fills the delay slot of the branch that guards a jump table with the
 // shift that scales the index: the jump's block adds the offset alone. The
 // table is read with the index the guard bounds, the offset over four.

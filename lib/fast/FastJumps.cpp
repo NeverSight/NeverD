@@ -1184,6 +1184,11 @@ bool Resolver::readGuard(const Guard &Test, Value Index,
     Side = C.B;
   if (!K)
     return true;
+  // A joined register tested against zero may carry a comparison made
+  // separately on each incoming edge. Read it there with that edge's
+  // choice of index before discarding it as an unrelated equality.
+  const bool MayCarryTest =
+      *K == 0 && Values.node(Side).Kind == ValueKind::Entry;
   const unsigned Bytes = Values.node(Side).Size;
   const uint64_t Mask =
       Bytes >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Bytes * 8)) - 1;
@@ -1197,15 +1202,17 @@ bool Resolver::readGuard(const Guard &Test, Value Index,
     // A value the index is not.
     if (const ValueNode &S = Values.node(Side);
         S.Kind != ValueKind::Operation || S.Opcode != NdOp::INT_AND)
-      if (AtMost(Side, *K) == std::optional<uint64_t>(*K))
+      if (AtMost(Side, *K) == std::optional<uint64_t>(*K)) {
         Excluded.push_back(*K);
-    return true;
+        return true;
+      }
+    return !MayCarryTest;
   }
   if (Tighten(AtMost(Side, *K)))
     return true;
   const ValueNode &S = Values.node(Side);
   if (S.Kind != ValueKind::Operation)
-    return true;
+    return !MayCarryTest;
   // Bits a mask keeps all clear: the value is no larger than the rest.
   if (S.Opcode == NdOp::INT_AND && *K == 0)
     if (const std::optional<uint64_t> Kept = Values.asConstant(S.B)) {
