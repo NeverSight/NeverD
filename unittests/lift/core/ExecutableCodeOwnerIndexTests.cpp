@@ -521,6 +521,17 @@ TEST(ExecutableCodeOwnerIndex, ArmLiteralsNeedNoMappingSymbols) {
     }
     Image.Relocations.clear();
   }
+  // Nor are the bytes behind a word that holds an address a pair of moves.
+  llvm::support::endian::write32le(Image.Segments[0].Data.data() + 0x3C, 0x120);
+  Image.BaseRelocations = {{0x13C, 0}};
+  EXPECT_FALSE(Reads(0x140, 4));
+  Image.DataPtrRelocSlots.insert(0x13C);
+  Image.DataPtrRelocTargetOwners[0x13C] = Text.VA;
+  EXPECT_EQ(Reads(0x140, 4), 0x12345678u);
+  EXPECT_FALSE(Reads(0x13C, 4));
+  Image.BaseRelocations.clear();
+  Image.DataPtrRelocSlots.clear();
+  Image.DataPtrRelocTargetOwners.clear();
   Image.Format = BinaryFormat::ELF;
   // Its relocations say of an object file what a linker has yet to do.
   Image.IsRelocatable = true;

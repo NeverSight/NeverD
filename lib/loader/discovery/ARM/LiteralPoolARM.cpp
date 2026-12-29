@@ -23,6 +23,25 @@ constexpr va_t kPEFieldBytes = 8;
 
 } // namespace
 
+bool mayBeRelocatedARM(const BinaryImage &Img, va_t Addr, uint16_t Size) {
+  const RelocationProvenanceIndex *Index = Img.ARMRelocations.get();
+  const auto Behind = [Addr](va_t Bytes) {
+    return Addr >= Bytes ? Addr - Bytes : 0;
+  };
+  if (hasRelocationProvenanceIn(Img, Behind(kFieldBytes - 1), Addr + Size,
+                                Index))
+    return true;
+  if (!Img.isCOFF())
+    return false;
+  // A pool keeps numbers right behind the words that hold addresses. One of
+  // these is no pair of moves.
+  for (va_t At = Behind(kPEFieldBytes - 1); At != Behind(kFieldBytes - 1); ++At)
+    if (hasRelocationProvenanceIn(Img, At, At + 1, Index) &&
+        !readARMAddressLiteral(Img, At))
+      return true;
+  return false;
+}
+
 void indexARMRelocations(BinaryImage &Img) {
   if (Img.Arch == Arch::ARM && !Img.IsRelocatable)
     Img.ARMRelocations = std::make_shared<const RelocationProvenanceIndex>(Img);
@@ -48,12 +67,8 @@ BinaryImage::readImmutableARMLiteral(va_t Addr, uint16_t Size) const {
     // writes, so a scalar outside it keeps its bytes even beside a fixup.
     if (!isUnrelocatedObjectField(Addr, Size))
       return std::nullopt;
-  } else {
-    // A field can begin before the scalar and end in it.
-    const va_t Before = (isCOFF() ? kPEFieldBytes : kFieldBytes) - 1;
-    if (hasRelocationProvenanceIn(*this, Addr > Before ? Addr - Before : 0,
-                                  Addr + Size, ARMRelocations.get()))
-      return std::nullopt;
+  } else if (mayBeRelocatedARM(*this, Addr, Size)) {
+    return std::nullopt;
   }
   uint64_t Value = 0;
   for (uint16_t I = 0; I < Size; ++I)

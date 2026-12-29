@@ -69,7 +69,8 @@ struct CodeLiteral {
 
 /// The \p Bytes bytes at \p At among the code of \p Image, where
 /// unrelocatedBytes() reads none: a relocation makes them an address of the
-/// image, or \p Image is an object file and its relocations leave them alone.
+/// image, or writes close by, or \p Image is an object file and its
+/// relocations leave them alone.
 std::optional<CodeLiteral> relocatedLiteral(const BinaryImage &Image, va_t At,
                                             unsigned Bytes);
 

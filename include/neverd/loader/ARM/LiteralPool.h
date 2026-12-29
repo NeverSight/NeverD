@@ -28,6 +28,10 @@ class ExecutableCodeOwnerIndex;
 /// (BinaryImage::ARMRelocations), whose records are complete.
 void indexARMRelocations(BinaryImage &Img);
 
+/// Whether a relocation may write one of the \p Size bytes at \p Addr of
+/// \p Img: one can begin before them and end in them.
+bool mayBeRelocatedARM(const BinaryImage &Img, va_t Addr, uint16_t Size);
+
 /// An address that a relocation put into a word of a literal pool.
 struct ARMAddressLiteral {
   /// The word itself. Bit 0 is set in the address of a Thumb function.

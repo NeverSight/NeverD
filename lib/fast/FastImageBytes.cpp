@@ -137,6 +137,10 @@ neverd::fast::relocatedLiteral(const BinaryImage &Image, va_t At,
     return std::nullopt;
   if (const std::optional<uint64_t> Number = objectNumber(Image, At, Bytes))
     return CodeLiteral{*Number, /*IsAddress=*/false};
+  if (Bytes <= sizeof(uint64_t))
+    if (const std::optional<uint64_t> Number =
+            Image.readImmutableARMLiteral(At, static_cast<uint16_t>(Bytes)))
+      return CodeLiteral{*Number, /*IsAddress=*/false};
   if (Bytes == sizeof(ARMAddressLiteral::Word))
     if (const std::optional<ARMAddressLiteral> Address =
             readARMAddressLiteral(Image, At))
