@@ -33608,6 +33608,13 @@ their own and cannot borrow the enclosing statement's proof. A MedIR path
 certificate is not a HighC guard exemption. The shared structured flow graph
 also follows an empty final switch case into the default body printed after it.
 
+On a straight-line HighC path, a flag just set to zero proves that the
+payload is absent. Trap at the observation, not at the assignment. Do
+not mention an uninitialized payload in a dead arm of the expression.
+A partial write or a missing proof does not establish absence. A label
+inside an arm can bypass the prefix before the arm, so neither constant
+flag value is safe to restore at the join.
+
 AArch64 return-field candidates use exact call-clobber SSA identities across
 block boundaries. Reading a later floating field can propose the preceding
 homogeneous fields, but the common complete-callee proof must establish every

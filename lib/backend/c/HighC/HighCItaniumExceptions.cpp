@@ -872,7 +872,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
       llvm::SaveAndRestore Ptrs(ReachingCatchPtrs);
       llvm::SaveAndRestore Fields(ReachingCatchFields);
-      llvm::SaveAndRestore Proved(DeferredFlagsProvedOne);
+      llvm::SaveAndRestore Proved(DeferredFlagConstants);
       writeStmts(Body, Indent + 1, Pad, Index + 1);
       emitIndent(Indent);
       OS << "}\n";

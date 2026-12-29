@@ -30029,6 +30029,10 @@ Retained frame joins exercise unknown resets in straight-line code, branches
 and labelled statements, with path proofs enabled and disabled. Native checks
 require the unknown observations to trap, keep valid sibling paths working,
 and verify that a label does not omit a known join assignment.
+Compile a read after a cleared flag with uninitialized reads treated as
+errors, including when the only definition returns on another path.
+Also jump into an arm past the prefix assignment. Check a valid return
+and a trap in both orders of the two assignments at -O0 and -O2.
 Run this target with `NeverDHighControlFlowTests`, `NeverDSourceEntryBindingTests`
 and `NeverDSourceAnchorTests` after changing HighC's projection or path adapter.
 

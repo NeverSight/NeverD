@@ -696,7 +696,7 @@ bool HighCWriter::hasItaniumHandlerBodies(const HighStmt &Stmt) {
 
 void HighCWriter::writeCxxTry(const HighStmt &Try, int Indent,
                               llvm::function_ref<void(int)> WriteBody) {
-  const auto ProvedAtTry = DeferredFlagsProvedOne;
+  const auto ProvedAtTry = DeferredFlagConstants;
   std::vector<size_t> Handlers;
   std::vector<size_t> Cleanups;
   std::vector<size_t> NativeCleanups;
@@ -719,7 +719,7 @@ void HighCWriter::writeCxxTry(const HighStmt &Try, int Indent,
   // The handler is a different entry. Assignments inside the protected body
   // are not facts there, and they are not facts after the try either: the
   // handler can skip them.
-  DeferredFlagsProvedOne = ProvedAtTry;
+  DeferredFlagConstants = ProvedAtTry;
   forgetProvedFlagsWrittenIn(Try.Body);
   if (!Cleanups.empty()) {
     const int At = Indent + (Nested ? 1 : 0);
@@ -822,7 +822,7 @@ void HighCWriter::writeVoidCallDestination(const HighStmt &Stmt, int Indent) {
       Flag != DeferredUnknownFlags.end()) {
     emitIndent(Indent);
     OS << Flag->second << " = 0;\n";
-    noteDeferredFlag(Flag->second, "0");
+    DeferredFlagConstants[Flag->second] = false;
     return;
   }
   const std::string Printed = printedForwardedVar(Dest, 0);
@@ -861,7 +861,7 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
   if (isDeferredScalarSelect(*Stmt.Val)) {
     // Each edge copies its own payload and flag. Evaluate the condition
     // once and leave effects in the chosen arm.
-    const auto Before = DeferredFlagsProvedOne;
+    const auto Before = DeferredFlagConstants;
     HighStmt Arm;
     Arm.Kind = StmtKind::Assign;
     Arm.Dst = Stmt.Dst;
@@ -869,14 +869,14 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
     OS << "if (" << exprStr(*Stmt.Val->Operands[0]) << ") {\n";
     Arm.Val = Stmt.Val->Operands[1];
     writeDeferredUnknownCopy(Arm, Indent + 1, Stmt.Val.get());
-    DeferredFlagsProvedOne = Before;
+    DeferredFlagConstants = Before;
     emitIndent(Indent);
     OS << "} else {\n";
     Arm.Val = Stmt.Val->Operands[2];
     writeDeferredUnknownCopy(Arm, Indent + 1, Stmt.Val.get());
     emitIndent(Indent);
     OS << "}\n";
-    DeferredFlagsProvedOne.erase(Flag->second);
+    DeferredFlagConstants.erase(Flag->second);
     return true;
   }
   const DeferredAssignment Transfer = deferredAssignment(*Stmt.Val);
@@ -895,14 +895,19 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
     }
     emitIndent(Indent);
     OS << Flag->second << " = " << Known << ";\n";
-    noteDeferredFlag(Flag->second, "0");
+    // A low byte can still be observed through a narrower view.
+    if (Known)
+      DeferredFlagConstants.erase(Flag->second);
+    else
+      DeferredFlagConstants[Flag->second] = false;
     return true;
   }
   std::string Available = "1";
   std::string Written = Bytes ? std::to_string(Bytes) : "1";
   if (Transfer.Availability == c_availability::FlagWrite::Copy) {
     const std::string &InputFlag = DeferredUnknownFlags.at(Transfer.Source);
-    if (!DeferredFlagsProvedOne.count(InputFlag)) {
+    const auto Proof = DeferredFlagConstants.find(InputFlag);
+    if (Proof == DeferredFlagConstants.end() || !Proof->second) {
       const auto InputWidth = DeferredPartialWidths.find(Transfer.Source);
       Available = deferredReadTest(Transfer.Source);
       Written = Bytes ? Available + " ? " + std::to_string(Bytes) + " : 0"
@@ -945,32 +950,35 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
   OS << ";\n";
   emitIndent(Indent);
   OS << Flag->second << " = " << Written << ";\n";
-  noteDeferredFlag(Flag->second, Available);
-  return true;
-}
-
-void HighCWriter::noteDeferredFlag(const std::string &Flag,
-                                   llvm::StringRef Available) {
   if (Available == "1")
-    DeferredFlagsProvedOne.insert(Flag);
+    DeferredFlagConstants[Flag->second] = true;
   else
-    DeferredFlagsProvedOne.erase(Flag);
+    DeferredFlagConstants.erase(Flag->second);
+  return true;
 }
 
 void HighCWriter::forgetProvedFlagsWrittenIn(
     const std::vector<HighStmt> &Stmts) {
   // Nothing proved, so no fact a write could invalidate. The walk is the
-  // whole region; skip it until a constant 1 actually exists.
-  if (DeferredFlagsProvedOne.empty() || DeferredUnknownFlags.empty())
+  // whole region; skip it until a constant flag actually exists.
+  if (DeferredFlagConstants.empty() || DeferredUnknownFlags.empty())
     return;
   walkStmts(Stmts, [&](const HighStmt &S) {
-    if (DeferredFlagsProvedOne.empty() || stmtSuppressedAsDead(S) ||
-        S.Kind != StmtKind::Assign || !S.Dst ||
+    if (DeferredFlagConstants.empty())
+      return;
+    // An edge into the region also bypasses the prefix before it.
+    // Even a read-only arm can leave with a different flag value.
+    if (isLabelAddress(S.Addr) ||
+        (S.Kind == StmtKind::While && isLabelAddress(S.LoopHeaderAddr))) {
+      DeferredFlagConstants.clear();
+      return;
+    }
+    if (stmtSuppressedAsDead(S) || S.Kind != StmtKind::Assign || !S.Dst ||
         (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi))
       return;
     const auto Flag = DeferredUnknownFlags.find(varName(S.Dst->Var));
     if (Flag != DeferredUnknownFlags.end())
-      DeferredFlagsProvedOne.erase(Flag->second);
+      DeferredFlagConstants.erase(Flag->second);
   });
 }
 
@@ -2972,7 +2980,7 @@ bool HighCWriter::tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts,
   auto WriteLabel = [&](const HighStmt &S) {
     if (Targeted(S)) {
       OS << blockLabel(S.Addr) + ":\n";
-      DeferredFlagsProvedOne.clear();
+      DeferredFlagConstants.clear();
     }
   };
   auto WriteAssignRhs = [&](const HighStmt &S) {
@@ -2993,11 +3001,11 @@ bool HighCWriter::tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts,
   }
   // The step assigns the cursor on the back edge, and the body can assign a
   // deferred flag. Neither fact from before the loop survives the header.
-  const auto AtLoop = DeferredFlagsProvedOne;
+  const auto AtLoop = DeferredFlagConstants;
   forgetProvedFlagsWrittenIn(Loop.Body);
   if (const auto Flag = DeferredUnknownFlags.find(varName(Init.Dst->Var));
       Flag != DeferredUnknownFlags.end())
-    DeferredFlagsProvedOne.erase(Flag->second);
+    DeferredFlagConstants.erase(Flag->second);
   emitIndent(Indent);
   OS << "for (" << Cursor;
   if (HeaderTargeted)
@@ -3028,11 +3036,11 @@ bool HighCWriter::tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts,
   }
   emitIndent(Indent);
   OS << "}\n";
-  DeferredFlagsProvedOne = AtLoop;
+  DeferredFlagConstants = AtLoop;
   forgetProvedFlagsWrittenIn(Loop.Body);
   if (const auto Flag = DeferredUnknownFlags.find(varName(Init.Dst->Var));
       Flag != DeferredUnknownFlags.end())
-    DeferredFlagsProvedOne.erase(Flag->second);
+    DeferredFlagConstants.erase(Flag->second);
   if (Fold) {
     emitIndent(Indent);
     OS << "return " << formatReturnExpr(*MissRet->RetVal) << ";\n";
@@ -3225,12 +3233,12 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
           writeStmt(N, Ind);
         };
         writeCxxTry(Try, Indent, [&](int Inner) {
-          const auto BeforeIf = DeferredFlagsProvedOne;
+          const auto BeforeIf = DeferredFlagConstants;
           emitIndent(Inner);
           OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
           for (size_t K = 0; K < LenIdx; ++K)
             WriteVisible(Try.Body[K], Inner + 1);
-          const auto BeforeInner = DeferredFlagsProvedOne;
+          const auto BeforeInner = DeferredFlagConstants;
           emitIndent(Inner + 1);
           OS << "if (" << condStr(*LenIf.Cond) << ") {\n";
           for (const HighStmt &B : LenIf.Body) {
@@ -3238,7 +3246,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
               continue;
             WriteVisible(B, Inner + 2);
           }
-          DeferredFlagsProvedOne = BeforeInner;
+          DeferredFlagConstants = BeforeInner;
           emitIndent(Inner + 1);
           OS << "} else {\n";
           if (Try.Body[NameIdx].Kind == StmtKind::Block) {
@@ -3247,19 +3255,19 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
           } else {
             WriteVisible(Try.Body[NameIdx], Inner + 2);
           }
-          DeferredFlagsProvedOne = BeforeInner;
+          DeferredFlagConstants = BeforeInner;
           emitIndent(Inner + 1);
           OS << "}\n";
           emitIndent(Inner);
           OS << "} else {\n";
-          DeferredFlagsProvedOne = BeforeIf;
+          DeferredFlagConstants = BeforeIf;
           if (Try.Body[NameIdx].Kind == StmtKind::Block) {
             for (const HighStmt &B : Try.Body[NameIdx].Body)
               WriteVisible(B, Inner + 1);
           } else {
             WriteVisible(Try.Body[NameIdx], Inner + 1);
           }
-          DeferredFlagsProvedOne = BeforeIf;
+          DeferredFlagConstants = BeforeIf;
           forgetProvedFlagsWrittenIn(Try.Body);
           emitIndent(Inner);
           OS << "}\n";
@@ -3268,7 +3276,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
             if (N.Addr && N.Addr != InvalidVA && N.Addr != NameAt &&
                 N.Addr != JoinAt && GotoTargets.count(N.Addr)) {
               OS << blockLabel(N.Addr) + ":\n";
-              DeferredFlagsProvedOne.clear();
+              DeferredFlagConstants.clear();
             }
             WriteVisible(N, Inner);
           }
@@ -3496,7 +3504,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       EmittedLabel = true;
       // A printed label is a join. Facts from the straight-line prefix do
       // not hold for an edge that jumps here.
-      DeferredFlagsProvedOne.clear();
+      DeferredFlagConstants.clear();
     };
     // Keep the jump as the source of a pad's label, even when a
     // no-op at the same address marks the entry. Only adjacent pads
@@ -3675,9 +3683,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     // through the entire guarded address can justify its immediately
     // following store, and only along the unbroken path between them.
     const bool Reuse = CheckedStore == &S && !EmittedLabel &&
-                       !DeferredFlagsProvedOne.count(CheckedFlag);
+                       !DeferredFlagConstants.count(CheckedFlag);
     if (Reuse)
-      DeferredFlagsProvedOne.insert(CheckedFlag);
+      DeferredFlagConstants[CheckedFlag] = true;
     const bool Observe =
         !DeferredUnknownFlags.empty() && !SourceRecorder &&
         !ReadingDeferredPayload && Opts.TheArch == Arch::X86 &&
@@ -3700,7 +3708,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     if (SEHLandingsBehind.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);
     if (Reuse)
-      DeferredFlagsProvedOne.erase(CheckedFlag);
+      DeferredFlagConstants.erase(CheckedFlag);
     CheckedStore = nullptr;
     if (Observe && OS.tell() != Before) {
       const auto Address = [](const ExprPtr &E) -> const HighExpr * {
@@ -3747,13 +3755,13 @@ void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,
                                      int Indent, bool FreshEntry, size_t End) {
   const auto SavedPtrs = ReachingCatchPtrs;
   const auto SavedFields = ReachingCatchFields;
-  const auto SavedProved = DeferredFlagsProvedOne;
+  const auto SavedProved = DeferredFlagConstants;
   if (FreshEntry)
-    DeferredFlagsProvedOne.clear();
+    DeferredFlagConstants.clear();
   writeStmts(Stmts, Indent, End);
   ReachingCatchPtrs = SavedPtrs;
   ReachingCatchFields = SavedFields;
-  DeferredFlagsProvedOne = SavedProved;
+  DeferredFlagConstants = SavedProved;
   forgetProvedFlagsWrittenIn(Stmts);
 }
 
@@ -3771,10 +3779,10 @@ void HighCWriter::writeLoopBody(const HighStmt &Loop, int Indent) {
 
 void HighCWriter::writeStmtsUnproved(const std::vector<HighStmt> &Stmts,
                                      int Indent) {
-  const auto SavedProved = DeferredFlagsProvedOne;
-  DeferredFlagsProvedOne.clear();
+  const auto SavedProved = DeferredFlagConstants;
+  DeferredFlagConstants.clear();
   writeStmts(Stmts, Indent);
-  DeferredFlagsProvedOne = SavedProved;
+  DeferredFlagConstants = SavedProved;
   forgetProvedFlagsWrittenIn(Stmts);
 }
 
@@ -3782,13 +3790,13 @@ void HighCWriter::writeTryBody(const std::vector<HighStmt> &Stmts, int Indent,
                                bool FreshEntry) {
   const auto SavedPtrs = ReachingCatchPtrs;
   const auto SavedFields = ReachingCatchFields;
-  const auto SavedProved = DeferredFlagsProvedOne;
+  const auto SavedProved = DeferredFlagConstants;
   if (FreshEntry)
-    DeferredFlagsProvedOne.clear();
+    DeferredFlagConstants.clear();
   writeTryBodyUnisolated(Stmts, Indent);
   ReachingCatchPtrs = SavedPtrs;
   ReachingCatchFields = SavedFields;
-  DeferredFlagsProvedOne = SavedProved;
+  DeferredFlagConstants = SavedProved;
   forgetProvedFlagsWrittenIn(Stmts);
 }
 
@@ -3814,7 +3822,7 @@ void HighCWriter::writeTryBodyUnisolated(const std::vector<HighStmt> &Stmts,
       if (CatchContinuationLabels.count(S.Addr))
         OS << " /* catch continuation: the runtime resumes here */";
       OS << "\n";
-      DeferredFlagsProvedOne.clear();
+      DeferredFlagConstants.clear();
       if (SEHLandings.count(&S))
         c_stub::writeSEHStateReset(OS, Indent);
       emitIndent(Indent);
