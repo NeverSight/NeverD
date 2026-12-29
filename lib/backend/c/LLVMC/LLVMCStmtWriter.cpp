@@ -7563,11 +7563,15 @@ LLVMCWriter::printfArguments(const llvm::CallBase &Call, llvm::StringRef Name,
         if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Arg);
             Pointer && Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
           Bits = Cast->getOperand(0);
-        const unsigned Bytes = T->isIntegerTy(32) ? 4 : 8;
+        const unsigned Bytes =
+            Pointer ? Img->getPointerSize() : (T->isIntegerTy(32) ? 4 : 8);
         std::optional<va_t> Immediate;
         if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(Bits);
             CI && CI->getBitWidth() == Bytes * 8)
           Immediate = CI->getZExtValue();
+        else if (llvm::isa<llvm::Constant>(Arg) &&
+                 Bytes == Img->getPointerSize())
+          Immediate = imageDataVA(Arg);
         return {Bytes, Pointer, Immediate};
       });
 }
@@ -8058,6 +8062,16 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     }
     if (const auto *Expected = Printf.argument(ArgIdx)) {
       const auto *Value = printfValue(Operand, *Expected);
+      // Only the proved text argument can end at its terminator. A %p
+      // passed beside it still names the original storage.
+      if (Expected->Type == "const char *" && llvm::isa<llvm::Constant>(Value))
+        if (const auto Address = imageDataVA(Value))
+          if (const auto Literal = imageStringLiteral(
+                  Img, *Address, /*AllowEmpty=*/true, /*Narrow=*/true,
+                  Relocations, &SymbolSizes)) {
+            Expr += *Literal;
+            continue;
+          }
       bool Pointer = false;
       const auto Text = callArgStr(Value, Call, ArgIdx, &Pointer);
       if (auto View = PrintfLoadTypes.find(Value);

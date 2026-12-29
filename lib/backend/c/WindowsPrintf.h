@@ -1,11 +1,11 @@
-//===- WindowsPrintf.h - Win64 printf call projection ----------*- C++ -*-===//
+//===- WindowsPrintf.h - Win32 and Win64 printf calls ----------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// C argument projection for Win64 printf calls.
+/// C argument projection for Win32 and Win64 printf calls.
 ///
 //===----------------------------------------------------------------------===//
 

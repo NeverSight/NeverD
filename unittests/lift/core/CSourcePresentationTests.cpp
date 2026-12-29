@@ -828,6 +828,95 @@ static BinaryImage windowsPrintfImage(std::u16string_view Format, bool Wide,
   return Image;
 }
 
+TEST(CSourcePresentation, WindowsPrintfSeparatesTextFromPointerArguments) {
+  for (const unsigned Width : {4u, 8u}) {
+    SCOPED_TRACE(Width);
+    auto Image = windowsPrintfImage(u"%d %s %p", false, SegmentFlags::None);
+    if (Width == 4) {
+      Image.Arch = Arch::X86;
+      Image.Bits = Bitness::Bits32;
+    }
+    for (va_t VA : {0x3000, 0x4000}) {
+      auto Data = Image.Segments.front();
+      Data.VA = VA;
+      Data.Data = {'t', 'e', 'x', 't', 0, 1, 2, 3};
+      Data.Size = Data.FileSz = Data.Data.size();
+      Image.Segments.push_back(Data);
+      auto Sec = Image.Sections.front();
+      Sec.VA = VA;
+      Sec.Size = Sec.FileSz = Data.Size;
+      Image.Sections.push_back(Sec);
+    }
+    const auto Address = [&](va_t VA) {
+      return HighExpr::makeConst(VA, Width,
+                                 ConstantAddressProvenance::DataAddress, VA);
+    };
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr =
+        HighExpr::makeCall("printf", 0x5000,
+                           {Address(0x2000), HighExpr::makeConst(7, 4),
+                            Address(0x3000), Address(0x4000)});
+    Function.Body.push_back(std::move(Statement));
+    const std::string Bits = std::to_string(Width * 8);
+    const std::string IR = "target datalayout = \"e-p:" + Bits + ":" + Bits +
+                           "\"\n"
+                           "declare i32 @printf(ptr, ...)\n"
+                           "define void @render() {\n"
+                           "call i32 (ptr, ...) @printf(ptr inttoptr (i" +
+                           Bits + " 8192 to ptr), i32 7, ptr inttoptr (i" +
+                           Bits + " 12288 to ptr), ptr inttoptr (i" + Bits +
+                           " 16384 to ptr))\n ret void\n}";
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      Options.EmitComments = false;
+      Options.WholeProgram = true;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+               : HighCEmitter().emit({Function}, Out, Options));
+      const auto Start = Source.rfind("printf(");
+      ASSERT_NE(Start, std::string::npos) << Source;
+      auto Call = llvm::StringRef(Source).drop_front(Start).split(';').first;
+      ASSERT_EQ(Call.count(','), 3u) << Call.str();
+      Call = Call.split(',').second.split(',').second;
+      EXPECT_TRUE(Call.split(',').first.contains("\"text\"")) << Call.str();
+      EXPECT_TRUE(Call.split(',').second.contains("g_4000_bytes"))
+          << Call.str();
+      EXPECT_EQ(Source.find("g_3000_bytes"), std::string::npos) << Source;
+
+      if (Width == 4) {
+        // Here the first two words together are one integer. A partial
+        // proof would mark its upper half as a string.
+        auto &Bytes = Image.Segments.front().Data;
+        const auto Saved = Bytes;
+        Bytes = {'%', 'I', '6', '4', 'u', ' ', '%', 's', 0};
+        std::string Rejected;
+        llvm::raw_string_ostream RejectedOut(Rejected);
+        ASSERT_TRUE(
+            LLVM ? LLVMCEmitter().emit(*Module, RejectedOut, Options, nullptr,
+                                       &Image)
+                 : HighCEmitter().emit({Function}, RejectedOut, Options));
+        EXPECT_NE(Rejected.find("g_3000_bytes"), std::string::npos) << Rejected;
+        Bytes = Saved;
+      }
+    }
+  }
+}
+
 TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
   auto Check = [](std::u16string_view Format, llvm::ArrayRef<uint64_t> Tail,
                   unsigned Printed, llvm::ArrayRef<llvm::StringRef> Casts,

@@ -85,11 +85,13 @@
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/backend/c/render/SyscallHelpers.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
+#include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/NdMemoryNames.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/MachO/DarwinRuntimeCalls.h"
 #include "neverd/loader/RelocationProvenance.h"
@@ -4950,14 +4952,27 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                  isExactAddressProvenance(Value->ConstProvenance);
         })) {
       const auto Name = callIdentifier(E);
-      const auto Header =
-          Callee && Callee->PrototypeFromCLibrary && Callee->Name == Name
-              ? llvm::StringRef(Name)
-              : headerDeclaredCallee(E);
-      const auto Printf =
-          Opts.Format == BinaryFormat::COFF && !userDeclaresCallee(Name)
-              ? printfArguments(E, Name, E.Operands.size())
-              : c_detail::WindowsPrintfCall{E.Operands.size()};
+      const bool WindowsCRT =
+          Opts.Format == BinaryFormat::COFF && !userDeclaresCallee(Name);
+      // A public PDB symbol can name the import without a prototype. At
+      // this point the unit has not yet collected its headers. Require the
+      // actual CRT slot before trusting the name of such a symbol.
+      const auto *Imported =
+          WindowsCRT && E.CallAddr && Callee && Callee->Params.empty() &&
+                  !Callee->ReturnType && !isUserFunctionDeclaration(*Callee)
+              ? Opts.Image->findImportAt(E.CallAddr)
+              : nullptr;
+      const bool CRTImport =
+          Imported && !Imported->IsDelayImport && Imported->Name == Name &&
+          (llvm::StringRef(Imported->Module).equals_insensitive("msvcrt.dll") ||
+           coff_loader::isUCRTStdioProvider(Imported->Module));
+      const auto Header = Callee && Callee->Name == Name &&
+                                  (Callee->PrototypeFromCLibrary || CRTImport)
+                              ? llvm::StringRef(Name)
+                              : headerDeclaredCallee(E);
+      const auto Printf = WindowsCRT
+                              ? printfArguments(E, Name, E.Operands.size())
+                              : c_detail::WindowsPrintfCall{E.Operands.size()};
       for (size_t I = 0; I < E.Operands.size(); ++I) {
         const auto &Arg = E.Operands[I];
         const auto *Expected = Printf.argument(I);

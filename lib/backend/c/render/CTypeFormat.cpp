@@ -802,7 +802,9 @@ c_detail::windowsPrintfCall(const BinaryImage *Image, llvm::StringRef Callee,
                             llvm::function_ref<PrintfOperand(size_t)> At) {
   WindowsPrintfCall Call{Count};
   if (!Image || Image->Format != BinaryFormat::COFF ||
-      Image->Arch != Arch::X64 || Callee.empty())
+      (Image->Arch != Arch::X64 && Image->Arch != Arch::X86) ||
+      Image->getPointerSize() != getTargetRegInfo(Image->Arch).PointerSize ||
+      Callee.empty())
     return Call;
   const auto *Routine = libc::windowsPrintfRoutine(Callee);
   if (!Routine || Count < Routine->FixedCount)
@@ -821,13 +823,25 @@ c_detail::windowsPrintfCall(const BinaryImage *Image, llvm::StringRef Callee,
     return Call;
   for (size_t I = 0; I < Tail->size(); ++I) {
     const auto Operand = At(Fixed + I);
-    const auto &Expected = (*Tail)[I];
+    auto &Expected = (*Tail)[I];
+    if (Image->Arch == Arch::X86) {
+      // The PE32 stack operands here each hold one word. A multiword
+      // conversion would shift every following argument, so do not use
+      // even a later %s in that case.
+      if (libc::isPointerType(Expected.Type))
+        Expected.Bytes = Image->getPointerSize();
+      if (Expected.Bytes != Image->getPointerSize() ||
+          Operand.Bytes != Expected.Bytes)
+        return Call;
+    }
     if (Operand.Bytes < Expected.Bytes || Operand.Bytes > 8 ||
         (Operand.Pointer && !libc::isPointerType(Expected.Type)))
       return Call;
   }
   Call.Fixed = Fixed;
   Call.Tail = std::move(*Tail);
+  if (Image->Arch == Arch::X86)
+    return Call;
   const size_t Read = Fixed + Call.Tail.size();
   // Initializing address-taken locals just above Win64's home space can
   // resemble a run of outgoing stack arguments. Only omit an entirely
