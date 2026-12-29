@@ -2103,6 +2103,23 @@ class CapabilitySchemaTests(unittest.TestCase):
             self.assertIn("TAIL-MARKER", diagnostics[0])
             self.assertLess(len(diagnostics[0]), 1400)
 
+    def test_evidence_runner_counts_the_final_write_at_exit(self) -> None:
+        with mock.patch.object(subprocess, "Popen") as start:
+            def exit_with_output() -> int:
+                for stream, size in (("stdout", 32), ("stderr", 33)):
+                    log = start.call_args.kwargs[stream]
+                    log.write(b"x" * size)
+                    log.flush()
+                return 0
+
+            start.return_value.poll.side_effect = exit_with_output
+            completed, error = capabilities._run_bounded_process(
+                ("fixture",), timeout=5, output_limit=64,
+            )
+
+        self.assertIsNone(completed)
+        self.assertEqual(error, "combined output exceeded 64-byte limit (65 bytes)")
+
     def test_evidence_runner_rejects_output_beyond_the_capture_limit(self) -> None:
         completed, error = capabilities._run_bounded_process(
             (
