@@ -1,5 +1,6 @@
 import hashlib
 import copy
+import io
 import json
 import itertools
 from pathlib import Path
@@ -13,9 +14,9 @@ import unittest
 from unittest.mock import patch
 
 from scripts.prepare_sbf_corpus import prepare
-from scripts.run_sbf_corpus import execute, qualify, read_events, sample_process_group_usage, summarize
+from scripts.run_sbf_corpus import execute, main, qualify, read_events, sample_process_group_usage, summarize
 from scripts.sbf_corpus_common import load_manifest, verify_artifact
-from scripts.summarize_sbf_corpus import comparable, make_contract_report
+from scripts.summarize_sbf_corpus import comparable, make_contract_report, make_report
 
 
 class SbfCorpusTests(unittest.TestCase):
@@ -110,6 +111,55 @@ class SbfCorpusTests(unittest.TestCase):
             self.assertEqual(sample_process_group_usage(1234)["rss_bytes"], 30 * 1024)
             self.assertIsNone(sample_process_group_usage(42))
 
+    def test_clean_exit_between_polls_still_has_a_deadline(self):
+        for elapsed, expected in ((60.0, "passed"), (60.089, "timeout")):
+            with self.subTest(elapsed=elapsed), patch("scripts.run_sbf_corpus.subprocess.Popen") as popen, \
+                    patch("scripts.run_sbf_corpus.time.monotonic", side_effect=[0.0, elapsed]):
+                popen.return_value.poll.return_value = 0
+                popen.return_value.wait.return_value = 0
+                result = execute(["fixture"], self.root / "exit", 60, 1024 ** 3)
+                self.assertEqual(result["exit_code"], 0)
+                self.assertEqual(result["elapsed_seconds"], elapsed)
+                self.assertEqual(result["process_state"], expected)
+                self.assertEqual(result["stop_reason"], None if expected == "passed" else "timeout")
+
+    def test_worker_deadline_keeps_output_but_does_not_start_compiler(self):
+        (self.root / self.row["file"]).write_bytes(self.payload)
+        def emitted(command, *args):
+            self.assertEqual(command[0], "worker", "must not compile an over-budget emission")
+            Path(command[-1].removeprefix("--output=")).write_bytes(b"source")
+            return {"process_state": "timeout", "exit_code": 0, "stop_reason": "timeout",
+                    "stages": {"c": {"state": "passed"}}}
+        with patch("scripts.run_sbf_corpus.execute", side_effect=emitted) as run, \
+                patch("scripts.run_sbf_corpus.shutil.which", return_value="compiler"):
+            row = qualify(self.row, self.manifest, Path("worker"), self.root,
+                          self.root / "results", ["c"], 60, 1024 ** 3, compile_sources=True)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(row["requests"]["c"]["output_bytes"], 6)
+        self.assertEqual(row["requests"]["c"]["compilation"]["state"], "not_run")
+
+    def test_native_object_needs_a_timely_exit_and_nonempty_output(self):
+        (self.root / self.row["file"]).write_bytes(self.payload)
+        def compile_or_emit(command, *args):
+            if command[0] == "compiler":
+                Path(command[-1]).write_bytes(payload)
+                return {"process_state": stop or "passed", "exit_code": 0, "stop_reason": stop}
+            Path(command[-1].removeprefix("--output=")).write_bytes(b"source")
+            return {"process_state": "passed", "stages": {"c": {"state": "passed"}}}
+        for payload, stop, expected in ((b"object", None, "passed"), (b"object", "timeout", "timeout"),
+                                        (b"", None, "failed")):
+            with self.subTest(expected=expected), \
+                    patch("scripts.run_sbf_corpus.execute", side_effect=compile_or_emit), \
+                    patch("scripts.run_sbf_corpus.shutil.which", return_value="compiler"), \
+                    patch("scripts.run_sbf_corpus.subprocess.check_output", return_value="fixture\n"):
+                row = qualify(self.row, self.manifest, Path("worker"), self.root,
+                              self.root / "reports", ["c"], 60, 1024 ** 3, compile_sources=True)
+                compiled = row["requests"]["c"]["compilation"]
+                self.assertEqual(compiled["state"], expected)
+                self.assertEqual(compiled["object_sha256"], hashlib.sha256(payload).hexdigest())
+                self.assertEqual(summarize([row])["native_compilation"]["c"], {expected: 1})
+                self.assertFalse((self.root / "reports/fixture/c.native.o").exists())
+
     def test_cpu_observation_retains_only_live_owned_children(self):
         with patch("scripts.run_sbf_corpus.subprocess.run",
                    return_value=SimpleNamespace(stdout="1234 10 0:00.01 clang\n1234 20 0:12.30 compiler child\n9999 9000 1:20.00 other\n")):
@@ -185,6 +235,36 @@ class SbfCorpusTests(unittest.TestCase):
             events = read_events(path)
         self.assertEqual(events, [{"stage": "decode", "state": "passed"}])
 
+    def test_final_poll_checks_report_size_and_preserves_completed_stages(self):
+        event = json.dumps({"stage": "decode", "state": "passed"}) + "\n"
+        limits = SimpleNamespace(max_report_bytes=len(event), max_output_bytes=1024)
+        def worker(*args, **kwargs):
+            kwargs["stdout"].buffer.write((event + "x").encode())
+            return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+        with patch("scripts.run_sbf_corpus.subprocess.Popen", side_effect=worker), \
+                patch("scripts.run_sbf_corpus.LIMITS", limits):
+            result = execute(["fixture"], self.root / "final-size", 60, 1024 ** 3)
+        self.assertEqual(result["stages"]["decode"]["state"], "passed")
+        self.assertEqual(result["process_state"], "report_budget_exhausted")
+
+    def test_nonfinite_timeout_is_not_a_budget(self):
+        for value in ("nan", "inf"):
+            argv = ["run", "--worker", "worker", "--cache", "cache", "--output", "out", "--timeout", value]
+            with self.subTest(value=value), patch.object(sys, "argv", argv), \
+                    patch.object(sys, "stderr", io.StringIO()) as message, self.assertRaises(SystemExit):
+                main()
+            self.assertIn("finite", message.getvalue())
+
+    def test_rss_samples_distinguish_zero_missing_and_unattempted(self):
+        rows = [{"integrity": "passed", "requests": {
+            "c": {"process_state": "passed", "peak_sampled_rss_bytes": 0,
+                  "compilation": {"state": "timeout", "peak_sampled_rss_bytes": 4096}},
+            "rust": {"process_state": "passed", "peak_sampled_rss_bytes": None,
+                     "compilation": {"state": "not_run"}},
+            "analysis": {"process_state": "cancelled"}}}]
+        self.assertEqual(summarize(rows)["rss_samples"], {
+            "c": {"zero": 1}, "rust": {"missing": 1}, "c-compile": {"positive": 1}})
+
     def test_each_callx_kind_receives_only_its_contracts(self):
         cache = self.root / "cache"
         cache.mkdir()
@@ -244,6 +324,76 @@ class SbfCorpusTests(unittest.TestCase):
         self.assertEqual(summary["requests"]["c"]["c"], {"passed": 1, "not_run": 1})
         self.assertEqual(summary["native_compilation"]["c"], {"timeout": 1, "not_run": 1})
         self.assertEqual(summary["native_compilation"]["rust"], {"passed": 1, "not_run": 1})
+
+    def report(self, requests):
+        budgets = {"jobs": 2, "timeout_seconds_per_request": 5,
+                   "sampled_rss_bytes_per_request": 8 << 30, "output_bytes": 512 << 20}
+        return {"identity": {"manifest_sha256": "manifest", "worker_sha256": "worker",
+                             "head": "rev", "expected_artifacts": 1, "budgets": budgets},
+                "artifacts": [{**self.row, "profile": self.manifest["profile"],
+                               "integrity": "passed", "requests": requests}]}
+
+    def test_compare_rechecks_old_clean_exits_without_rewriting_receipts(self):
+        before = self.report({"c": {
+            "process_state": "passed", "elapsed_seconds": 5, "peak_sampled_rss_bytes": None,
+            "stages": {"c": {"state": "passed"}},
+            "compilation": {"state": "passed", "exit_code": 0, "object_sha256": "kept",
+                            "elapsed_seconds": 5, "peak_sampled_rss_bytes": 0}}})
+        after = copy.deepcopy(before)
+        after["artifacts"][0]["requests"]["c"]["compilation"]["elapsed_seconds"] = 5.089
+        original = copy.deepcopy(after)
+        report, failed = make_report(before, after, "a", "b")
+        self.assertEqual(after, original)
+        self.assertEqual([f[:4] for f in failed],
+                         [("fixture", "c", "compilation", "elapsed_over_limit")])
+        self.assertIn("5.089", failed[0][4])
+        self.assertIn("| c 输出 | 1/1 | 1/1 |", report)
+        self.assertIn("| c-compile | 1/1 | 0/1 |", report)
+        self.assertIn("| c | 0 | 0 | 1 |", report)
+        self.assertIn("| c-compile | 0 | 1 | 0 |", report)
+        req = after["artifacts"][0]["requests"]["c"]
+        req["compilation"].update(state="timeout", stop_reason="timeout")
+        req.update(elapsed_seconds=6, stop_reason="cancelled")
+        _, failed = make_report(before, after, "a", "b")
+        self.assertEqual([f[3] for f in failed], ["cancelled", "timeout"])
+
+    def test_compare_keeps_zero_sites_distinct_from_late_query(self):
+        kind = "callx-qualification"
+        details = {"site_count": 0, "conditional_targets": 0, "conditional_exclusions": 0, "unresolved": 0}
+        before = self.report({kind: {"process_state": "passed", "elapsed_seconds": 4,
+                                     "stages": {kind: {"state": "passed", "details": details}}}})
+        after = copy.deepcopy(before)
+        after["artifacts"][0]["requests"][kind]["elapsed_seconds"] = 6
+        report, failed = make_report(before, after, "a", "b")
+        self.assertEqual([f[:4] for f in failed], [("fixture", kind, "process", "elapsed_over_limit")])
+        self.assertIn("| 修复前 | 1/1 | 0 | 0 | 0 | 0 |", report)
+        self.assertIn("| 修复后 | 0/1 | — | — | — | — |", report)
+        self.assertNotIn("c 输出 |", report)
+
+    def test_compare_rechecks_context_deadline_before_aggregating(self):
+        counts = {"sites": 3, "with_target": 2, "with_singleton": 2, "with_target_set": 0}
+        kind = "callx-contexts"
+        before = self.report({kind: {"process_state": "passed", "elapsed_seconds": 4,
+                                     "stages": {kind: {"state": "passed",
+                                                       "details": {"site_coverage": counts}}}}})
+        after = copy.deepcopy(before)
+        after["identity"]["callx_heap_precondition"] = "zero_initial_heap_word"
+        after["artifacts"][0]["requests"][kind]["elapsed_seconds"] = 6
+        text, failed = make_contract_report(before, after, "a", "b")
+        self.assertIn("| zero_initial_heap_word | 0 | 缺少测量 |", text)
+        self.assertEqual([f[3] for f in failed], ["elapsed_over_limit"])
+
+    def test_comparison_does_not_require_unrelated_details_or_count_skipped_compilers(self):
+        kind = "callx-contexts"
+        stage = {"state": "passed", "details": {"site_coverage": {"sites": 1, "with_target": 1}}}
+        before = self.report({kind: {"process_state": "passed", "stages": {kind: stage}},
+                              "rust": {"process_state": "passed", "stages": {"rust": {"state": "passed"}},
+                                       "compilation": {"state": "not_run"}}})
+        after = copy.deepcopy(before)
+        after["artifacts"][0]["requests"]["rust"]["compilation"]["state"] = "passed"
+        report, failed = make_report(before, after, "a", "b")
+        self.assertEqual(failed, [])
+        self.assertIn("| rust-compile | 未运行 | 1/1 |", report)
 
     def test_comparison_rejects_changed_inputs_profiles_and_budgets(self):
         report = {"identity": {"manifest_sha256": "pinned", "expected_artifacts": 1,

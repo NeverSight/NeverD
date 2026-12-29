@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -30,6 +31,7 @@ OPTIONAL_KINDS = ("callx-contexts", "callx-entry-closure", "callx-relocated-clos
 # The relocated closure and qualification query state their own premises.
 SYSCALL_CONTRACT_KINDS = ("callx-contexts", "callx-entry-closure")
 CALLX_SITE_COUNTS = ("sites", "with_target", "with_singleton", "with_target_set")
+QUALIFICATION_COUNTS = ("site_count", "conditional_targets", "conditional_exclusions", "unresolved")
 
 
 def git(root, *args):
@@ -88,6 +90,11 @@ def sample_process_group_usage(process_group):
             if processes else None)
 
 
+def report_too_large(stdout, stderr):
+    return (stdout.stat().st_size > LIMITS.max_report_bytes
+            or stderr.stat().st_size > LIMITS.max_output_bytes)
+
+
 def execute(command, directory, timeout, memory_bytes, cancellation=None):
     directory.mkdir(parents=True, exist_ok=True)
     stdout, stderr = directory / "events.jsonl", directory / "stderr.txt"
@@ -114,8 +121,7 @@ def execute(command, directory, timeout, memory_bytes, cancellation=None):
                                 stop_reason = "memory_budget_exhausted"
                     except (OSError, ValueError, subprocess.TimeoutExpired):
                         pass
-                if stop_reason is None and (stdout.stat().st_size > LIMITS.max_report_bytes or
-                                            stderr.stat().st_size > LIMITS.max_output_bytes):
+                if stop_reason is None and report_too_large(stdout, stderr):
                     stop_reason = "report_budget_exhausted"
                 if stop_reason:
                     if os.name == "posix":
@@ -128,6 +134,7 @@ def execute(command, directory, timeout, memory_bytes, cancellation=None):
                     break
                 time.sleep(0.05)
             code = process.wait()
+            elapsed = time.monotonic() - started
         except BaseException:
             if os.name == "posix":
                 try:
@@ -138,6 +145,13 @@ def execute(command, directory, timeout, memory_bytes, cancellation=None):
                 process.kill()
             process.wait()
             raise
+    # The child may have exited between polls. Charge through the observed
+    # exit, not through the later parsing of the event log.
+    if code == 0 and stop_reason is None:
+        if elapsed > timeout:
+            stop_reason = "timeout"
+        elif report_too_large(stdout, stderr):
+            stop_reason = "report_budget_exhausted"
     events = read_events(stdout)
     stages = {name: {"state": "not_run"} for name in STAGES}
     began = {}
@@ -148,13 +162,14 @@ def execute(command, directory, timeout, memory_bytes, cancellation=None):
         stages[name] = {"state": state, "details": event.get("details", {})}
         if state != "started" and name in began:
             stages[name]["duration_us"] = event.get("elapsed_us", 0) - began[name]
-    for name, stage in stages.items():
+    failure = stop_reason or ("crashed" if code < 0 else "failed")
+    for stage in stages.values():
         if stage["state"] == "started":
-            stage["state"] = stop_reason or ("crashed" if code < 0 else "failed")
+            stage["state"] = failure
     # A zero exit without a terminal record never supplies a stage pass.
     return {"command": command, "exit_code": code, "signal": -code if code < 0 else None,
-            "process_state": "passed" if code == 0 else stop_reason or ("crashed" if code < 0 else "failed"),
-            "stop_reason": stop_reason, "elapsed_seconds": time.monotonic() - started,
+            "process_state": "passed" if code == 0 and not stop_reason else failure,
+            "stop_reason": stop_reason, "elapsed_seconds": elapsed,
             "peak_sampled_rss_bytes": peak_rss,
             "last_process_group_sample": last_usage,
             "cpu_observation": "last live process sample only; raw ps CPU-time format; exited children are absent; not total request CPU or an exclusive-host measurement",
@@ -219,7 +234,8 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
                 request["output_bytes"] = destination.stat().st_size
                 request["output_sha256"] = sha256(destination)
             if compile_sources and kind in ("c", "rust"):
-                passed = request["stages"].get(kind, {}).get("state") == "passed"
+                passed = (request["process_state"] == "passed"
+                          and request["stages"].get(kind, {}).get("state") == "passed")
                 compiler = shutil.which("clang" if kind == "c" else "rustc")
                 if not passed:
                     request["compilation"] = {"state": "not_run", "reason": "emission did not pass"}
@@ -239,25 +255,26 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
                                                 "-D", "warnings", "--crate-type=lib", "--emit=obj",
                                                 "-C", "opt-level=0", str(source), "-o", str(object_path)])
                     compiled = execute(cmd, directory / (kind + "-compile"), timeout, memory_bytes, cancellation)
-                    compiled["state"] = ("passed" if compiled["exit_code"] == 0 else
-                                         compiled["stop_reason"] or "failed")
+                    compiled["state"] = (compiled["stop_reason"] or
+                                         ("passed" if compiled["exit_code"] == 0 else "failed"))
                     compiled["compiler_version"] = subprocess.check_output([compiler, "--version"], text=True).splitlines()[0]
                     compiled["kind"] = "native_object"
                     compiled["source_sha256"] = sha256(source)
                     if kind == "rust":
                         compiled["host_contract"] = "opaque unresolved Rust-ABI symbols; compile-only v2 instantiation"
                         compiled["probe_template_sha256"] = sha256(probe)
-                    if compiled["state"] == "passed":
-                        if not object_path.is_file():
-                            compiled["state"] = "failed"
-                            compiled["stop_reason"] = "compiler returned success without an object"
-                        else:
-                            compiled["object_bytes"] = object_path.stat().st_size
-                            if object_path.stat().st_size > LIMITS.max_output_bytes:
-                                compiled["state"] = "budget_exhausted"
-                                compiled["stop_reason"] = "native object output byte budget exceeded"
-                            else:
-                                compiled["object_sha256"] = sha256(object_path)
+                    # Retain the receipt even for a late, clean exit. A hash
+                    # is evidence of output, not of on-time completion.
+                    if compiled["exit_code"] == 0 and object_path.is_file():
+                        compiled["object_bytes"] = object_path.stat().st_size
+                        if compiled["object_bytes"] <= LIMITS.max_output_bytes:
+                            compiled["object_sha256"] = sha256(object_path)
+                        elif compiled["state"] == "passed":
+                            compiled["state"] = "budget_exhausted"
+                            compiled["stop_reason"] = "native object output byte budget exceeded"
+                    if compiled["state"] == "passed" and not compiled.get("object_bytes"):
+                        compiled["state"] = "failed"
+                        compiled["stop_reason"] = "compiler returned success without a nonempty object"
                     request["compilation"] = compiled
             atomic_json(directory / "result.json", result)
         finally:
@@ -274,13 +291,36 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
 def callx_details(row, kind):
     request = row["requests"].get(kind, {})
     stage = request.get("stages", {}).get(kind, {})
-    if request.get("process_state") == "passed" and stage.get("state") == "passed":
+    if (row["integrity"] == "passed" and request.get("process_state") == "passed"
+            and stage.get("state") == "passed"):
         return stage.get("details", {})
     return {}
 
 
 def callx_site_coverage(row):
     return callx_details(row, "callx-contexts").get("site_coverage")
+
+
+def rss_samples(rows):
+    counts = {}
+    for row in rows:
+        for kind, request in row["requests"].items():
+            for label, result in ((kind, request), (kind + "-compile", request.get("compilation", {}))):
+                if "peak_sampled_rss_bytes" not in result:
+                    continue
+                peak = result["peak_sampled_rss_bytes"]
+                sample = "missing" if peak is None else "zero" if peak == 0 else "positive"
+                bucket = counts.setdefault(label, {})
+                bucket[sample] = bucket.get(sample, 0) + 1
+    return counts
+
+
+def qualification_counts(rows):
+    # Only total the worker's partition. Never infer a decision from a
+    # trace, a previous result, a closure size or a missing request.
+    native = [details for row in rows if (details := callx_details(row, "callx-qualification"))]
+    return {"measured_queries": len(native),
+            **{key: sum(details[key] for details in native) for key in QUALIFICATION_COUNTS}}
 
 
 def summarize(rows):
@@ -300,6 +340,7 @@ def summarize(rows):
                 state = row["requests"].get(kind, {}).get("stages", {}).get(name, {}).get("state", "not_run")
                 counts[state] = counts.get(state, 0) + 1
             summary["requests"][kind][name] = counts
+    summary["rss_samples"] = rss_samples(rows)
     summary["native_compilation"] = {}
     for kind in ("c", "rust"):
         counts = {}
@@ -313,13 +354,7 @@ def summarize(rows):
             "measured_queries": len(measured),
             **{key: sum(counts[key] for counts in measured) for key in CALLX_SITE_COUNTS}}
     if "callx-qualification" in summary["requests"]:
-        # Only total the worker's partition. Never infer a decision from a
-        # trace, a previous result, a closure size or a missing request.
-        keys = ("site_count", "conditional_targets", "conditional_exclusions", "unresolved")
-        native = [details for row in rows if (details := callx_details(row, "callx-qualification"))]
-        summary["callx_qualification"] = {
-            "measured_queries": len(native),
-            **{key: sum(details[key] for details in native) for key in keys}}
+        summary["callx_qualification"] = qualification_counts(rows)
     return summary
 
 
@@ -352,8 +387,8 @@ def main():
                         help="protect a finished bundle until this audit explicitly releases it")
     parser.add_argument("--compile", action="store_true", dest="compile_sources")
     args = parser.parse_args()
-    if args.jobs < 1 or args.timeout <= 0 or args.memory_bytes <= 0:
-        parser.error("jobs, timeout and memory budget must be positive")
+    if args.jobs < 1 or not math.isfinite(args.timeout) or args.timeout <= 0 or args.memory_bytes <= 0:
+        parser.error("jobs, timeout and memory budget must be finite and positive")
     if args.pending_reader and not args.artifact_workspace:
         parser.error("--pending-reader requires --artifact-workspace")
     if args.scratch_flow_bytes is not None and args.scratch_flow_bytes < 0:

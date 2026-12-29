@@ -264,8 +264,18 @@ python3 -m unittest scripts.tests.test_sbf_artifacts \
 
 `summary.native_compilation` counts C and Rust object results independently
 from source emission. A successfully exported file with a compiler timeout is
-an emission pass and a native-compilation failure. Cancellation retains the
-full inventory with explicit cancelled/not-run entries.
+an emission pass and a native-compilation failure. Compilation requires both
+the emission stage and the worker process to pass; a compiler must produce
+a nonempty object. Cancellation retains the full inventory with explicit
+cancelled/not-run entries.
+
+The parent checks time and report sizes once more at process exit. The
+deadline includes the wait for the child, not event parsing. A zero exit
+after the deadline retains its exit code, completed stages and in-budget
+output hashes, but the request times out. In older reports
+`scripts/summarize_sbf_corpus.py` labels a previously successful exit beyond
+its recorded time budget `elapsed_over_limit`. This is not evidence that the
+child was killed. The comparison leaves both input reports unchanged.
 
 `--kinds callx-contexts --retain-sources` explicitly runs the optional
 caller-context query and retains `output.callx-contexts.json` for every sample.
@@ -513,6 +523,10 @@ On macOS `ps -g` selects the owned group before collecting usage, avoiding a
 full-machine process inspection for each sample. Other POSIX hosts retain the
 original all-process query and explicit group filter. The report records the
 observer implementation; RSS scope, thresholds and request budgets stay fixed.
+For each worker and compiler kind, `summary.rss_samples` distinguishes a
+positive peak, a zero sample and a missing observation (null). Unstarted
+requests and older records without the sampling field do not contribute.
+Neither a zero sample nor a missing observation establishes a zero peak.
 
 ## Stage meaning
 
