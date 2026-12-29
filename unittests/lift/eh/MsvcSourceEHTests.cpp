@@ -263,6 +263,11 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       const std::string Translated = (*Text)->getBuffer().str();
       ASSERT_FALSE(llvm::StringRef(Translated).contains("neverd.analysis-only"))
           << Translated;
+      // A successful cross-link alone cannot exercise an unavailable
+      // argument on just one edge of a catch continuation.
+      if (Steps.Target == Machine::Arm64)
+        EXPECT_FALSE(llvm::StringRef(Translated).contains("no recovered"))
+            << Translated;
       if (llvm::is_contained(F.Functions, Function))
         EXPECT_TRUE(llvm::StringRef(Translated)
                         .contains("/* neverd.support: neverd_eh_msvc.c "

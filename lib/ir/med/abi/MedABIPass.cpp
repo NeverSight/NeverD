@@ -350,8 +350,10 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
       return std::nullopt;
     Limit = std::min(Limit, Data->second - (Address - Data->first));
   }
-  if (SingleWord && Img.Arch == Arch::X64 &&
-      Img.abiFormat() == BinaryFormat::COFF) {
+  const bool WindowsWords =
+      SingleWord && Img.abiFormat() == BinaryFormat::COFF &&
+      (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64);
+  if (WindowsWords) {
     // A literal and its terminator must fit in the same immutable range.
     if (!Sec || !Sec->isReadable() || Sec->isExecutable() || Sec->IsImageHeader)
       return std::nullopt;
@@ -377,6 +379,11 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
   }
   if (Units.empty() || ((Kernel || SingleWord || KernelSymbols) &&
                         Img.hasBytePatchIn(Address, Units.size() + 1)))
+    return std::nullopt;
+  if (WindowsWords && Img.Arch == Arch::AArch64 &&
+      (Address < sizeof(va_t) || Address >= InvalidVA - Units.size() ||
+       hasRelocationProvenanceIn(Img, Address - sizeof(va_t) + 1,
+                                 Address + Units.size() + 1)))
     return std::nullopt;
   // Writable storage is never evidence of a fixed arity. Only recognize
   // initial text with no directive to rule out a known required argument
@@ -7068,11 +7075,25 @@ void recoverCallAbi(
       // A printf-family import reads no more either. After a loop that prints
       // with it, what the loop left in the registers past the format is known
       // on no path.
+      // A Windows ARM64 catch continuation can supply X1 where the ordinary
+      // predecessor left it clobbered. A CRT import with a proved literal
+      // format reads only its named words, independently of that merge.
+      const auto *Arm64Import = TheArch == Arch::AArch64 && Img &&
+                                        Fmt == BinaryFormat::COFF &&
+                                        (IsDirectImport || IsIndirectImport)
+                                    ? Img->findImportAt(CI.TargetAddr)
+                                    : nullptr;
+      const bool Arm64Print =
+          Arm64Import &&
+          (coff_loader::isUCRTStdioProvider(Arm64Import->Module) ||
+           coff_loader::isX86LegacyCRTProvider(Arm64Import->Module)) &&
+          libc::libcPrintfFormat(Arm64Import->Name);
       const auto *ImportedPrint =
-          TheArch == Arch::X64 && Fmt == BinaryFormat::COFF &&
+          (TheArch == Arch::X64 || Arm64Print) && Fmt == BinaryFormat::COFF &&
                   (IsDirectImport || IsIndirectImport) && !PatchedCallee &&
                   !PrototypeArguments && !Op.SourceCallHint
-              ? libc::libcPrintfFormat(CI.TargetName)
+              ? libc::libcPrintfFormat(Arm64Print ? Arm64Import->Name
+                                                  : CI.TargetName)
               : nullptr;
       const int Prefix = ExactPrefix     ? ExactPrefix
                          : ImportedPrint ? int(ImportedPrint->ParamCount)
@@ -7091,7 +7112,7 @@ void recoverCallAbi(
                      constantsHeld(IntPart[Prefix - 1], DefSites)) {
           for (const uint64_t Format : *Formats) {
             const auto Named =
-                formatIntegerArguments(*Img, Format, /*SingleWord=*/false,
+                formatIntegerArguments(*Img, Format, /*SingleWord=*/Arm64Print,
                                        /*PlainInitialText=*/false,
                                        KernelLog ? RelocationSymbols : nullptr);
             if (!Named) {
@@ -7118,7 +7139,7 @@ void recoverCallAbi(
           }
           return false;
         };
-        if (!Keep && !ExactPrefix)
+        if (!Keep && !ExactPrefix && !Arm64Print)
           for (size_t I = Prefix; I < IntPart.size(); ++I)
             if (!SetInBlock[IntPartSlots[I]] && MayHoldLeftover(IntPart[I])) {
               Keep = I;
