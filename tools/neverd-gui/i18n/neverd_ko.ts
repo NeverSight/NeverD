@@ -1487,8 +1487,8 @@
         <translation>오브젝트 파일 검사…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>열려 있는 파일의 디스크 내용 검사</translation>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>오브젝트 파일 또는 아티팩트 폴더 검사</translation>
     </message>
     <message>
         <source>Object Inspector</source>
@@ -1925,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>패치</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>검토 도구</translation>
     </message>
 </context>
 <context>
@@ -7223,12 +7227,6 @@ Byte order: %1</source>
     </message>
     <message>
         <source>
-Field %1</source>
-        <translation>
-필드 %1</translation>
-    </message>
-    <message>
-        <source>
 Field ID: %1</source>
         <translation>
 필드 ID %1</translation>
@@ -7238,12 +7236,6 @@ Field ID: %1</source>
 Raw bytes: %1</source>
         <translation>
 원시 바이트 %1</translation>
-    </message>
-    <message>
-        <source>
-Target %1</source>
-        <translation>
-대상 %1</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7266,14 +7258,6 @@ Target %1</source>
         <translation>취소됨</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>파일 메뉴에서 검사할 파일을 선택하세요.</translation>
-    </message>
-    <message>
-        <source>Clear staged plan</source>
-        <translation>스테이징된 계획 지우기</translation>
-    </message>
-    <message>
         <source>Copy original bytes</source>
         <translation>원본 바이트 복사</translation>
     </message>
@@ -7294,18 +7278,6 @@ Target %1</source>
         <translation>EVM 하드포크</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>편집 계획</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>편집 미리 보기</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>편집 계획이 준비되었습니다.</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>편집 가능</translation>
     </message>
@@ -7318,28 +7290,12 @@ Target %1</source>
         <translation>진입점 %1</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>버전 1 오브젝트 편집 계획이 필요합니다.</translation>
-    </message>
-    <message>
         <source>Export Artifacts to a New Directory</source>
         <translation>새 디렉터리로 산출물 내보내기</translation>
     </message>
     <message>
         <source>Export Artifacts…</source>
         <translation>산출물 내보내기…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>편집한 복사본 내보내기</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>복사본 내보내기…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>검증된 복사본을 내보냈습니다.</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7386,18 +7342,6 @@ Target %1</source>
         <translation>표 필터링</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>오브젝트 편집 계획 가져오기</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>계획 가져오기…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>입력 %1바이트 · 출력 %2바이트</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>입력 유형</translation>
     </message>
@@ -7406,16 +7350,8 @@ Target %1</source>
         <translation>입력 옵션…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>입력 범위 %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>검사기 워커가 중지되었습니다.</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>JSON 파일 (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7426,32 +7362,12 @@ Target %1</source>
         <translation>멤버 또는 패키지</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>새 GGUF 편집 계획</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>새 Web 편집 계획</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>새 편집 계획…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>%1의 새 16진수 바이트</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>새 템플릿 텍스트</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>다음</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>바이트가 변경되지 않습니다.</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7484,22 +7400,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>연산</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>출력 범위 %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>출력 0 패딩</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>계획 미리 보기</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>미리 보기가 준비되었습니다.</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7538,10 +7438,6 @@ Target %1</source>
         <translation>템플릿을 유지하며 재구성</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>스테이징된 편집 다시 실행</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>채팅 템플릿 제거</translation>
     </message>
@@ -7554,18 +7450,6 @@ Target %1</source>
         <translation>재작성 패스</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>오브젝트 편집 계획 저장</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>계획 저장…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>편집 계획을 저장했습니다.</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>디스크에서 필드를 인코딩하는 바이트 표시</translation>
     </message>
@@ -7574,28 +7458,12 @@ Target %1</source>
         <translation>필드가 참조하는 물리 바이트 표시</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>서명에 미치는 영향 %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>서명 있음, 미검증</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>슬라이스 %1 (%2)</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>필드 편집 스테이징</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>필드 편집 스테이징…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>필드 편집 %1건을 스테이징했습니다.</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7618,32 +7486,200 @@ Target %1</source>
         <translation>Tauri 초기화 함수 VA</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>계획에서 지정한 슬라이스가 없습니다.</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>이 필드가 구조 편집기의 바이트 한도를 초과합니다.</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>이 필드에 매핑된 명령어 위치가 없습니다</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>스테이징된 편집 실행 취소</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>재구성에서 생략한 참조되지 않은 입력 범위</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>값</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>검증된 텐서 페이로드 %1개</translation>
+        <source>Back to folder</source>
+        <translation>폴더로 돌아가기</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>두 번 클릭하거나 Enter 키를 눌러 열기</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>파일 및 폴더 필터링</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>폴더를 사용할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>수정한 날짜</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>이름</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>파일이나 폴더가 없습니다</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>일치하는 파일이나 폴더가 없습니다</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>크기</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>편집할 수 있는 필드 찾기</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>확인한 페이지에 편집할 수 있는 필드가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>현재 페이지와 표시된 각 표의 첫 페이지를 검색합니다.</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+필드: %1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+대상: %1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>손상됨</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>디코딩 후 오프셋</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>폴더</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>외부</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>파일 오프셋</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>링크</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>멤버 오프셋</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>슬라이스 오프셋</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>빅 엔디언</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>리틀 엔디언</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>값 적용</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>다른 파일 이름을 선택하세요. 기존 파일은 덮어쓰지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>값 복사</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>16진수로 편집</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>값 편집</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>수정됨</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>인쇄 가능한 ASCII 문자 %1개를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Enter a number from 0 to 65535.</source>
+        <translation>0부터 65535 사이의 숫자를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>수정한 필드: %1개</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>오브젝트 검사기</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>작업 공간에서 파일을 열면 파일 구조가 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>원래 값을 복원했습니다.</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>다시 실행</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>원래 값 복원</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>다른 이름으로 저장…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>원본을 변경하지 않고 새 파일로 저장</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>%1의 변경 내용을 새 파일로 저장하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>검증된 복사본을 저장했습니다: %1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>저장 중…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>실행 취소</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>0부터 65535 사이의 숫자 네 개를 입력하세요. 예: 1.0.0.0</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>따옴표와 역슬래시를 제외한 인쇄 가능한 ASCII 문자를 사용하세요.</translation>
     </message>
 </context>
 <context>
@@ -16694,6 +16730,257 @@ Install with: %2</source><translation>다운로드한 패키지: %1
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>파일이 변경되었습니다. 다른 구성 요소를 선택하기 전에 다시 불러오세요.</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>바로 가기 키</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>오디오 채널</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>번들 저장 영역</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>바이트코드 영역</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>캐시 매핑</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>캐시된 이미지</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>클래스</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>코드 범위</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>구성 요소</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>데이터 디렉터리</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>선언된 매핑</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>대화 상자</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>동적 항목</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>동적 라이브러리</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>항목</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>익스포트</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>파일 오버레이</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>파일 집합 이미지</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>파일</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>발견 항목</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>헤더</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>하이브리드 코드</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>임포트</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>명령어</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>키백</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>로드 명령</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>로컬 주석</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>로컬 산출물</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>매니페스트</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>매니페스트 목록</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>멤버</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>메뉴</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>메시지 테이블</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>메타데이터</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>메타데이터 트레일러</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>참고</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>ONNX 그래프</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>패키지</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>매개변수</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>페이로드</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>그림</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>PlayStation 미디어</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>프로그램 헤더</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>재배치</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>리소스</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>복원 정보</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>SBF 명령어</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>SBF 로더 재배치</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>SBF VM 영역</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>섹션 헤더</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>섹션</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>세그먼트</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>선택한 이미지의 섹션</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>선택한 이미지의 세그먼트</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>소리</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>문자열 테이블</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>구조 레코드</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>심볼</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>텐서</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>유니버설 바이너리 슬라이스</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>사용자 메타데이터</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>버전 정보</translation>
     </message>
 </context>
 </TS>

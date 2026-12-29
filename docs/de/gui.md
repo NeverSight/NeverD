@@ -92,7 +92,11 @@ Die Pluginaufgaben öffnen sich als Tab in derselben Gruppe. Die Suchergebnisse 
 
 ## Ansichten
 
-Den [Objektinspektor](object-inspector.md) über **Datei → Objektdatei untersuchen…** oder **Ansicht → Unteransichten öffnen** aufrufen. Datei-, Mitglieds- und virtuelle Bereiche sind vor der Analyse verfügbar. Das Menü für Bearbeitungspläne bietet Vorschau und Export.
+Der [Objektinspektor](object-inspector.md) zeigt das in der Workbench geöffnete Hauptprogramm oder Skript an. Beim Wiederherstellen des Layouts erscheint die aktuelle Datei. Ein Dateiwechsel aktualisiert die Ansicht, das Schließen des Projekts leert sie. Datei-, Mitglieds- und virtuelle Adressbereiche sind schon vor der Analyse sichtbar.
+
+Ohne geöffnetes Projekt können Sie eine einzelne Objektdatei oder einen Ordner auf den Tab ziehen. In der **Befehlspalette** stehen dafür auch **Objektdatei untersuchen…** und **Artefaktordner untersuchen…** zur Verfügung. Der Tab selbst hat keine Schaltflächen zur Datei- oder Ordnerauswahl.
+
+Klicken Sie mit der rechten Maustaste auf die gewünschte Zeile und wählen Sie **Wert bearbeiten**. Alternativ doppelklicken Sie auf die Zeile oder markieren sie und drücken F2 oder die Eingabetaste. Mit der Eingabetaste bestätigen Sie die Eingabe, mit Esc brechen Sie sie ab. **Speichern unter…** schreibt eine geprüfte Kopie in eine neue Datei, ohne das Original zu verändern.
 
 **Disassemblierung** ist das gesamte Image als ein nach Adressen geordnetes Listing im klassischen Format: Segmentköpfe, Funktionsköpfe mit ihren Attributen und Stackvariablen, `proc`/`endp`, `loc_`-Labels, Datenelemente, Ausrichtung und Querverweiskommentare sowie die klassische Schreibweise der Anweisungen (`retn`, `[rbp+var_30]`). Die Pfeilrinne zeichnet Verzweigungen, ein Klick auf einen Bezeichner hebt jedes Vorkommen hervor, und **Suchen → Hervorhebung sperren** hält bis zu acht Wörter hervorgehoben, jedes in einer eigenen Farbe. Drücken Sie **Shift+V** auf einer Anweisung, um den Anweisungsinspektor zu öffnen: Er erklärt, was die Anweisung tut, und zeigt bei einer nativen Anweisung ihre Bytes, ihre geordneten LowIR-Operationen und die daraus hervorgehenden MedIR-Operationen (siehe den [Leitfaden zur Anweisungsnavigation](../gui-instruction-navigation.md#inspect-one-instruction)). Die **Graphansicht** (Space) ordnet die aktuelle Funktion in Ebenen an, mit grünen und roten bedingten Kanten und einer Graphübersicht.
 

@@ -7,6 +7,9 @@
 /// Exercise the production session, window and views with a fixture worker.
 //===----------------------------------------------------------------------===//
 
+#ifdef TEST_REAL_WORKER
+#include "../../../unittests/object/ObjectInspectorFixture.h"
+#endif
 #include "../Config.h"
 #include "AddressSpace.h"
 #include "AnalysisPlugins.h"
@@ -3270,10 +3273,14 @@ private slots:
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
-    bench.window->openFile(writeFixture(directory, "floating-dialogs.bin"));
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
     auto *assembly = bench.window->disassembly();
-    QTRY_VERIFY(assembly->currentAddress().has_value());
+    // The standalone inspector pickers only apply without an open target.
+    if (ActionId(command) != ActionId::FileObjectInspector &&
+        ActionId(command) != ActionId::FileObjectInspectorDirectory) {
+      bench.window->openFile(writeFixture(directory, "floating-dialogs.bin"));
+      QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+      QTRY_VERIFY(assembly->currentAddress().has_value());
+    }
     auto *dock = bench.dockFor(assembly);
     QVERIFY(dock);
     dock->setFloating(true);
@@ -5007,22 +5014,30 @@ private slots:
   }
 
   void objectInspectorHasNoPagerWithoutATable() {
-    ObjectInspectorView view(QString::fromLocal8Bit(TEST_WORKER));
-    auto *previous = view.findChild<QPushButton *>("objectPreviousPage");
-    auto *next = view.findChild<QPushButton *>("objectNextPage");
-    auto *status = view.findChild<QLabel *>("objectStatus");
-    QVERIFY(previous && next && status);
-    auto *plan =
-        view.findChild<QToolButton *>(QString(), Qt::FindDirectChildrenOnly);
-    QVERIFY(plan && plan->menu());
-    QCOMPARE(plan->iconSize(), QSize(14, 14));
-    QVERIFY(plan->minimumHeight() >= 28);
-    view.show();
-    QTRY_VERIFY(status->isVisible() && !status->text().isEmpty());
-    QVERIFY(!previous->isVisible() && !next->isVisible());
-    for (const auto *button : {previous, next}) {
-      QVERIFY(button->isFlat());
-      QVERIFY(!button->icon().isNull());
+    Workbench bench;
+    bench.action(ActionId::ViewObjectInspector)->trigger();
+    auto *view = bench.window->findChild<ObjectInspectorView *>();
+    QVERIFY(view && !view->hasInput());
+    auto *hint = view->findChild<QLabel *>("objectEmptyHint");
+    auto *status = view->findChild<QLabel *>("objectStatus");
+    QVERIFY(hint && status && !hint->text().isEmpty());
+    QTRY_VERIFY(hint->isVisible());
+    // The empty page owns its hint. No drop prompt or commands in the footer.
+    QVERIFY(!status->isVisible());
+    for (auto *button : view->findChildren<QAbstractButton *>())
+      QVERIFY(!button->isVisible());
+    for (const auto *button :
+         {view->findChild<QToolButton *>("objectEditValueButton"),
+          view->findChild<QToolButton *>("objectSaveAsButton")}) {
+      QVERIFY(button && button->defaultAction() && !button->menu());
+      QVERIFY(!button->isEnabled() && !button->icon().isNull());
+      QCOMPARE(button->iconSize(), QSize(14, 14));
+      QVERIFY(button->minimumHeight() >= 28);
+    }
+    for (const auto *button :
+         {view->findChild<QPushButton *>("objectPreviousPage"),
+          view->findChild<QPushButton *>("objectNextPage")}) {
+      QVERIFY(button && button->isFlat() && !button->icon().isNull());
     }
   }
 
@@ -15039,6 +15054,140 @@ private slots:
     if (targetName == QLatin1String("command"))
       QVERIFY(static_cast<QLineEdit *>(target)->text().isEmpty());
   }
+
+  void objectInspectorFollowsHiddenAndClosedTargets() {
+    QTemporaryDir directory;
+    Workbench bench;
+    const auto first = writeFixture(directory, "first.bin");
+    const auto second = writeFixture(directory, "second.bin");
+    bench.action(ActionId::ViewObjectInspector)->trigger();
+    auto *view = bench.window->findChild<ObjectInspectorView *>();
+    QVERIFY(view && !view->hasInput());
+    auto *summary = view->findChild<QLabel *>("objectSummary");
+    auto *dock = bench.dockFor(view);
+    QVERIFY(summary && dock);
+    QVERIFY(dropFile(view, directory.path()));
+    QTRY_COMPARE(summary->accessibleDescription(),
+                 QDir::toNativeSeparators(directory.path()));
+    dock->forceClose();
+    bench.action(ActionId::ViewObjectInspector)->trigger();
+    QTRY_VERIFY(view->isVisible());
+    QCOMPARE(summary->accessibleDescription(),
+             QDir::toNativeSeparators(directory.path()));
+
+    // A real project takes precedence over standalone folder navigation.
+    bench.window->openFile(first);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QCOMPARE(summary->accessibleDescription(), QDir::toNativeSeparators(first));
+    dock->forceClose();
+    bench.window->openFile(second);
+    QTRY_COMPARE_WITH_TIMEOUT(bench.session.filePath(), second, OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QVERIFY(!dock->isOpen());
+    bench.action(ActionId::ViewObjectInspector)->trigger();
+    QTRY_VERIFY(view->isVisible());
+    QCOMPARE(summary->accessibleDescription(),
+             QDir::toNativeSeparators(second));
+    bench.action(ActionId::FileClose)->trigger();
+    QTRY_VERIFY(!view->hasInput());
+    QVERIFY(summary->accessibleDescription().isEmpty());
+    QVERIFY(bench.action(ActionId::FileObjectInspector)->isEnabled());
+    QVERIFY(bench.action(ActionId::FileObjectInspectorDirectory)->isEnabled());
+    QVERIFY(dropFile(view, first));
+    QTRY_COMPARE(summary->accessibleDescription(),
+                 QDir::toNativeSeparators(first));
+    QVERIFY(!bench.session.loaded());
+  }
+
+#ifdef TEST_REAL_WORKER
+  void objectInspectorRestoresTheCurrentProject_data() {
+    QTest::addColumn<bool>("startupLayout");
+    QTest::newRow("layout before input") << true;
+    QTest::newRow("input before project layout") << false;
+  }
+
+  void objectInspectorRestoresTheCurrentProject() {
+    QFETCH(bool, startupLayout);
+    QTemporaryDir directory;
+    const auto desktop = directory.filePath("layout.json");
+    const auto path = directory.filePath("sample.macho");
+    QFile image(path);
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    const auto bytes =
+        QByteArray::fromStdString(neverd::object::test::machoUserNote());
+    QCOMPARE(image.write(bytes), bytes.size());
+    image.close();
+
+    QPointer<ObjectInspectorView> previous;
+    {
+      Workbench first(QString::fromLocal8Bit(TEST_REAL_WORKER));
+      first.window->setAsksForDebugInfo(false);
+      first.window->setLayoutPath(desktop);
+      first.window->openFile(path);
+      QTRY_VERIFY_WITH_TIMEOUT(first.session.loaded(), NativeOpenTimeoutMs);
+      first.action(ActionId::ViewObjectInspector)->trigger();
+      previous = first.window->findChild<ObjectInspectorView *>();
+      QVERIFY(previous && previous->isVisible());
+      auto *fields = previous->findChild<QTableView *>("objectFields");
+      QVERIFY(fields && fields->model());
+      QTRY_VERIFY_WITH_TIMEOUT(fields->model()->rowCount(),
+                               NativeOpenTimeoutMs);
+      QVERIFY(first.window->close());
+      QVERIFY(QFile::exists(desktop));
+    }
+    QVERIFY(!previous);
+
+    // The app desktop may restore the tab before a target exists. Otherwise
+    // the project's own saved layout creates it inside Session::opened.
+    Workbench next(QString::fromLocal8Bit(TEST_REAL_WORKER), false);
+    next.window->setAsksForDebugInfo(false);
+    if (startupLayout)
+      next.window->setLayoutPath(desktop);
+    next.window->showWorkbench();
+    auto *initial = next.window->findChild<ObjectInspectorView *>();
+    QCOMPARE(initial != nullptr, startupLayout);
+    QVERIFY(!initial || !initial->hasInput());
+    next.window->openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(next.session.loaded(), NativeOpenTimeoutMs);
+    auto *view = next.window->findChild<ObjectInspectorView *>();
+    QVERIFY(view && (!initial || view == initial));
+    QVERIFY(next.dockFor(view) && next.dockFor(view)->isOpen());
+    auto *summary = view->findChild<QLabel *>("objectSummary");
+    auto *fields = view->findChild<QTableView *>("objectFields");
+    QVERIFY(summary && fields && fields->model());
+    QCOMPARE(summary->accessibleDescription(), QDir::toNativeSeparators(path));
+    QTRY_VERIFY_WITH_TIMEOUT(fields->model()->rowCount(), NativeOpenTimeoutMs);
+    QVERIFY(!view->findChild<QToolButton *>("inspectFile"));
+    QVERIFY(!view->findChild<QToolButton *>("inspectDirectory"));
+  }
+
+  void objectInspectorFollowsScriptReplacement() {
+    QTemporaryDir directory;
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    bench.window->setAsksForDebugInfo(false);
+    const auto script = writeFixture(directory, "hello.py");
+    const auto page = writeFixture(directory, "hello.js");
+    bench.window->openFile(script);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.window->windowTitle().contains(script),
+                             NativeOpenTimeoutMs);
+    bench.action(ActionId::ViewObjectInspector)->trigger();
+    auto *view = bench.window->findChild<ObjectInspectorView *>();
+    QVERIFY(view && view->isVisible());
+    auto *summary = view->findChild<QLabel *>("objectSummary");
+    QVERIFY(summary);
+    QCOMPARE(summary->accessibleDescription(),
+             QDir::toNativeSeparators(script));
+    QVERIFY(!bench.action(ActionId::FileObjectInspector)->isEnabled());
+    QVERIFY(!dropFile(view, page));
+    bench.window->openFile(page);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.window->windowTitle().contains(page),
+                             NativeOpenTimeoutMs);
+    QCOMPARE(summary->accessibleDescription(), QDir::toNativeSeparators(page));
+    bench.action(ActionId::FileClose)->trigger();
+    QTRY_VERIFY(!view->hasInput());
+  }
+
+#endif
 
   void fileDropRejectsInvalidInputs() {
     QTemporaryDir directory;

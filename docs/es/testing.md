@@ -501,7 +501,9 @@ Las pruebas de cancelación cubren plazos virtuales solo para transferencias y c
 
 ## Distribución de pruebas
 
-Las [pruebas del inspector de objetos](object-inspector.md#qualification) comprueban las coordenadas en disco, la exportación de planes y la coincidencia entre la CLI, la API C, el proceso de trabajo y Qt.
+Las [pruebas del inspector de objetos](object-inspector.md#qualification) comprueban las coordenadas en disco, la exportación de copias verificadas y la coincidencia entre la CLI, la API C, el proceso de trabajo y Qt.
+
+`findAndEditInWorkbench` comprueba la búsqueda de campos, la edición en la tabla y la cancelación. `rightClickEditsThePointedRow` comprueba que se edite la fila en la que se hizo clic con el botón derecho. `objectInspectorRestoresTheCurrentProject` verifica la restauración del inspector antes de abrir un archivo y durante la apertura. `objectInspectorFollowsScriptReplacement` comprueba que la vista se actualice al cambiar de script y se vacíe al cerrarlo.
 
 `add_neverd_unittest` crea un ejecutable GoogleTest y asigna a cada caso
 descubierto una etiqueta CTest igual al nombre de ese objetivo ejecutable.

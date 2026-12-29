@@ -501,7 +501,9 @@ I test di annullamento coprono scadenze virtuali riservate ai trasferimenti e ca
 
 ## Organizzazione dei test
 
-I [test dell’ispettore oggetti](object-inspector.md#qualification) verificano le coordinate su disco, l’esportazione dei piani e la corrispondenza fra CLI, API C, processo di lavoro e Qt.
+I [test dell’ispettore oggetti](object-inspector.md#qualification) verificano le coordinate su disco, l’esportazione di copie verificate e la corrispondenza fra CLI, API C, processo di lavoro e Qt.
+
+`findAndEditInWorkbench` verifica la ricerca dei campi, la modifica nella tabella e l’annullamento. `rightClickEditsThePointedRow` verifica che venga modificata la riga su cui si è fatto clic con il pulsante destro. `objectInspectorRestoresTheCurrentProject` verifica il ripristino dell’ispettore prima e durante l’apertura di un file. `objectInspectorFollowsScriptReplacement` verifica che la vista si aggiorni quando si cambia script e si svuoti alla chiusura dello script.
 
 `add_neverd_unittest` crea un eseguibile GoogleTest e assegna a ogni caso
 scoperto una label CTest uguale al nome del target eseguibile.

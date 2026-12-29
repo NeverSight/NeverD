@@ -18267,7 +18267,13 @@ text, but the jump does not list it.
 
 ## Test layout
 
-The [Object Inspector suite](object-inspector.md#qualification) covers stored coordinates, plan export, and parity among the CLI, C API, worker, and Qt.
+The [Object Inspector suite](object-inspector.md#qualification) covers stored
+coordinates, validated copy export, and parity among the CLI, C API, worker,
+and Qt. `findAndEditInWorkbench` and `rightClickEditsThePointedRow` check
+direct editing and cancellation. `objectInspectorRestoresTheCurrentProject`
+restores the inspector both before and during a real file open.
+`objectInspectorFollowsScriptReplacement` checks switching and closing
+script targets.
 
 For KVM guest exit, compare `funcs`, `disasm` and all three C projections.
 Verify that both PC-relative exception records point to the same fixup after

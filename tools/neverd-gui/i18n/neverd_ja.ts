@@ -1487,8 +1487,8 @@
         <translation>オブジェクトファイルを検査…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>開いているファイルのディスク上の内容を検査</translation>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>オブジェクトファイルまたは成果物フォルダーを調べる</translation>
     </message>
     <message>
         <source>Object Inspector</source>
@@ -1925,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>パッチ</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>レビューツール</translation>
     </message>
 </context>
 <context>
@@ -7223,12 +7227,6 @@ Byte order: %1</source>
     </message>
     <message>
         <source>
-Field %1</source>
-        <translation>
-フィールド %1</translation>
-    </message>
-    <message>
-        <source>
 Field ID: %1</source>
         <translation>
 フィールド ID %1</translation>
@@ -7238,12 +7236,6 @@ Field ID: %1</source>
 Raw bytes: %1</source>
         <translation>
 生バイト %1</translation>
-    </message>
-    <message>
-        <source>
-Target %1</source>
-        <translation>
-参照先 %1</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7266,14 +7258,6 @@ Target %1</source>
         <translation>キャンセル済み</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>ファイルメニューで検査するファイルを選択します。</translation>
-    </message>
-    <message>
-        <source>Clear staged plan</source>
-        <translation>ステージ済みプランを消去</translation>
-    </message>
-    <message>
         <source>Copy original bytes</source>
         <translation>元のバイトをコピー</translation>
     </message>
@@ -7294,18 +7278,6 @@ Target %1</source>
         <translation>EVM ハードフォーク</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>編集プラン</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>編集内容のプレビュー</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>編集プランの準備ができました。</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>編集可能</translation>
     </message>
@@ -7318,28 +7290,12 @@ Target %1</source>
         <translation>エントリ %1</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>バージョン 1 のオブジェクト編集プランが必要です。</translation>
-    </message>
-    <message>
         <source>Export Artifacts to a New Directory</source>
         <translation>成果物を新規ディレクトリへ書き出す</translation>
     </message>
     <message>
         <source>Export Artifacts…</source>
         <translation>成果物を書き出す…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>編集済みコピーを書き出す</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>コピーを書き出す…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>検証済みのコピーを書き出しました。</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7386,18 +7342,6 @@ Target %1</source>
         <translation>テーブルを絞り込む</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>オブジェクト編集プランをインポート</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>プランをインポート…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>入力 %1 バイト · 出力 %2 バイト</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>入力の種類</translation>
     </message>
@@ -7406,16 +7350,8 @@ Target %1</source>
         <translation>入力オプション…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>入力範囲 %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>インスペクターのワーカーが停止しました。</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>JSON ファイル (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7426,32 +7362,12 @@ Target %1</source>
         <translation>メンバーまたはパッケージ</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>新しい GGUF 編集プラン</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>新しい Web 編集プラン</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>新しい編集プラン…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>%1 の新しい十六進バイト</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>新しいテンプレートテキスト</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>次へ</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>変更されるバイトはありません。</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7484,22 +7400,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>操作</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>出力範囲 %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>出力のゼロパディング</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>プランをプレビュー</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>プレビューの準備ができました。</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7538,10 +7438,6 @@ Target %1</source>
         <translation>テンプレートを保持して再構築</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>ステージ済みの編集をやり直す</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>チャットテンプレートを削除</translation>
     </message>
@@ -7554,18 +7450,6 @@ Target %1</source>
         <translation>書き換えパス</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>オブジェクト編集プランを保存</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>プランを保存…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>編集プランを保存しました。</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>ディスク上のフィールドを格納するバイトを表示</translation>
     </message>
@@ -7574,28 +7458,12 @@ Target %1</source>
         <translation>フィールドが参照する物理バイトを表示</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>署名への影響 %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>署名あり、未検証</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>スライス %1（%2）</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>フィールドの編集をステージ</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>フィールドの編集をステージ…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>%1 件のフィールド編集をステージしました。</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7618,32 +7486,200 @@ Target %1</source>
         <translation>Tauri 初期化関数の VA</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>プランに指定されたスライスがありません。</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>このフィールドは構造エディターのバイト数制限を超えています。</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>このフィールドに対応する命令位置がありません</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>ステージ済みの編集を元に戻す</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>再構築で省略した未参照の入力範囲</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>値</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>%1 個のテンソルのペイロードを検証済み</translation>
+        <source>Back to folder</source>
+        <translation>フォルダーに戻る</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>ダブルクリックまたは Enter キーで開く</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>ファイルとフォルダーを絞り込む</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>フォルダーを利用できません</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>更新日時</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名前</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>ファイルやフォルダーはありません</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>一致するファイルやフォルダーはありません</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>サイズ</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>編集可能なフィールドを検索</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>確認したページには編集可能なフィールドがありません。</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>このページと表示中の各テーブルの先頭ページを検索します。</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+フィールド：%1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+対象：%1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>破損</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>デコード後のオフセット</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>フォルダー</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>外部</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>ファイルオフセット</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>リンク</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>メンバー内オフセット</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>スライス内オフセット</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>ビッグエンディアン</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>リトルエンディアン</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>値を適用</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>別のファイル名を指定してください。既存のファイルは上書きしません。</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>値をコピー</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>16 進数で編集</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>値を編集</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>変更済み</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>印字可能な ASCII 文字を %1 文字入力してください。</translation>
+    </message>
+    <message>
+        <source>Enter a number from 0 to 65535.</source>
+        <translation>0～65535 の数値を入力してください。</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>変更したフィールド数：%1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>オブジェクトインスペクター</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>ワークベンチでファイルを開くと、構造が表示されます。</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>元の値に戻しました。</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>やり直す</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>元の値に戻す</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>名前を付けて保存…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>元のファイルを変更せずに新しいファイルに保存</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>%1 の変更内容を新しいファイルに保存しますか？</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>検証済みのコピーを保存しました：%1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>保存中…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>元に戻す</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>0～65535 の数値を 4 つ入力してください（例：1.0.0.0）。</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>引用符とバックスラッシュを除く、印字可能な ASCII 文字を使用してください。</translation>
     </message>
 </context>
 <context>
@@ -16694,6 +16730,257 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>ファイルが変更されました。別のコンポーネントを選ぶ前に再読み込みしてください。</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>アクセラレータ</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>オーディオチャンネル</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>バンドルの格納領域</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>バイトコード領域</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>キャッシュのマッピング</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>キャッシュ内のイメージ</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>クラス</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>コード範囲</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>コンポーネント</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>データディレクトリ</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>宣言されたマッピング</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>ダイアログ</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>動的エントリ</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>動的ライブラリ</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>エントリ</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>エクスポート</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>ファイルのオーバーレイ</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>ファイルセットのイメージ</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>ファイル</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>検出結果</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>ヘッダー</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>ハイブリッドコード</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>インポート</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>命令</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>キーバッグ</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>ロードコマンド</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>ローカル注釈</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>ローカル成果物</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>マニフェスト</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>マニフェスト一覧</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>メンバー</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>メニュー</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>メッセージテーブル</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>メタデータ</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>末尾のメタデータ</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>補足</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>ONNX グラフ</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>パッケージ</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>パラメーター</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>ペイロード</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>画像</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>PlayStation メディア</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>プログラムヘッダー</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>再配置</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>リソース</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>復元情報</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>SBF 命令</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>SBF ローダーの再配置</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>SBF VM 領域</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>セクションヘッダー</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>セクション</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>セグメント</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>選択したイメージのセクション</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>選択したイメージのセグメント</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>サウンド</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>文字列テーブル</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>構造レコード</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>シンボル</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>テンソル</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>ユニバーサルバイナリのスライス</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>ユーザーメタデータ</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>バージョン情報</translation>
     </message>
 </context>
 </TS>

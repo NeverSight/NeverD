@@ -1487,8 +1487,8 @@
         <translation>Исследовать объектный файл…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>Исследовать открытый файл на диске</translation>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>Проверить объектный файл или папку артефактов</translation>
     </message>
     <message>
         <source>Object Inspector</source>
@@ -1925,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>Исправление</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>Инструменты проверки</translation>
     </message>
 </context>
 <context>
@@ -7235,12 +7239,6 @@ Byte order: %1</source>
     </message>
     <message>
         <source>
-Field %1</source>
-        <translation>
-Поле %1</translation>
-    </message>
-    <message>
-        <source>
 Field ID: %1</source>
         <translation>
 Идентификатор поля: %1</translation>
@@ -7250,12 +7248,6 @@ Field ID: %1</source>
 Raw bytes: %1</source>
         <translation>
 Необработанные байты: %1</translation>
-    </message>
-    <message>
-        <source>
-Target %1</source>
-        <translation>
-Цель %1</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7278,14 +7270,6 @@ Target %1</source>
         <translation>Отменено</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>Выберите файл для исследования в меню «Файл».</translation>
-    </message>
-    <message>
-        <source>Clear staged plan</source>
-        <translation>Очистить подготовленный план</translation>
-    </message>
-    <message>
         <source>Copy original bytes</source>
         <translation>Скопировать исходные байты</translation>
     </message>
@@ -7306,18 +7290,6 @@ Target %1</source>
         <translation>Хардфорк EVM</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>План изменений</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>Предпросмотр изменений</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>План изменений готов.</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>Доступно для правки</translation>
     </message>
@@ -7330,28 +7302,12 @@ Target %1</source>
         <translation>Запись %1</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>Ожидался план изменений объекта версии 1.</translation>
-    </message>
-    <message>
         <source>Export Artifacts to a New Directory</source>
         <translation>Экспортировать артефакты в новый каталог</translation>
     </message>
     <message>
         <source>Export Artifacts…</source>
         <translation>Экспортировать артефакты…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>Экспортировать изменённую копию</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>Экспортировать копию…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>Проверенная копия экспортирована.</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7398,18 +7354,6 @@ Target %1</source>
         <translation>Фильтровать таблицы</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>Импортировать план изменений объекта</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>Импортировать план…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>Вход: %1 байт · Выход: %2 байт</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>Тип входных данных</translation>
     </message>
@@ -7418,16 +7362,8 @@ Target %1</source>
         <translation>Параметры ввода…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>Диапазон входных данных %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>Процесс инспектора остановлен.</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>Файлы JSON (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7438,32 +7374,12 @@ Target %1</source>
         <translation>Элемент или пакет</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>Новый план изменений GGUF</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>Новый план изменений Web</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>Новый план изменений…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>Новые шестнадцатеричные байты для %1</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>Новый текст шаблона</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>Далее</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>Байты остаются без изменений.</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7496,22 +7412,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>Операция</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>Диапазон выходных данных %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>Заполнение выхода нулями</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>Показать предпросмотр плана</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>Предпросмотр готов.</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7550,10 +7450,6 @@ Target %1</source>
         <translation>Пересобрать с сохранением шаблонов</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>Повторить подготовленное изменение</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>Удалить шаблон чата</translation>
     </message>
@@ -7566,18 +7462,6 @@ Target %1</source>
         <translation>Проход перезаписи</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>Сохранить план изменений объекта</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>Сохранить план…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>План изменений сохранён.</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>Показать байты, кодирующие поле в файле</translation>
     </message>
@@ -7586,28 +7470,12 @@ Target %1</source>
         <translation>Показать физические байты, на которые ссылается поле</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>Влияние на подпись %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>Подпись есть, проверка не выполнена</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>Срез %1 (%2)</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>Подготовить изменение поля</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>Подготовить изменение поля…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>Подготовлено изменений полей: %1.</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7630,32 +7498,200 @@ Target %1</source>
         <translation>Виртуальный адрес инициализатора Tauri</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>В плане указан отсутствующий срез.</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>Поле превышает ограничение редактора структур на размер в байтах.</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>У этого поля нет соответствующей позиции инструкции</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>Отменить подготовленное изменение</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>Диапазоны входных данных без ссылок, пропущенные при пересборке</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>Значение</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>Проверено наборов данных тензоров: %1</translation>
+        <source>Back to folder</source>
+        <translation>Вернуться в папку</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>Чтобы открыть, дважды щёлкните или нажмите Enter</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>Фильтр файлов и папок</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>Папка недоступна</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Имя</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>Нет файлов и папок</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>Нет подходящих файлов и папок</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>Найти изменяемое поле</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>На проверенных страницах нет изменяемых полей.</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>Искать на этой странице и на первой странице каждой видимой таблицы.</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+Поле: %1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+Цель: %1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>Повреждено</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>Смещение после декодирования</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>Внешний</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>Смещение в файле</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>Ссылка</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>Смещение в элементе</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>Смещение в срезе</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>от старшего к младшему</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>от младшего к старшему</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>Применить значение</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>Выберите другое имя файла. Существующие файлы не перезаписываются.</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>Копировать значение</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>Изменить в HEX</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>Изменить значение</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>Введите печатные символы ASCII. Количество: %1.</translation>
+    </message>
+    <message>
+        <source>Enter a number from 0 to 65535.</source>
+        <translation>Введите число от 0 до 65535.</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>Изменено полей: %1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Инспектор объектов</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>Откройте файл в рабочей области, чтобы увидеть его структуру.</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>Исходные значения восстановлены.</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>Вернуть исходное значение</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>Сохранить как…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>Сохранить в новом файле, не изменяя оригинал</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>Сохранить изменённый файл %1 под новым именем?</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>Проверенная копия сохранена: %1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>Сохранение…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Отменить</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>Введите четыре числа от 0 до 65535, например 1.0.0.0.</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>Используйте печатные символы ASCII без кавычек и обратных косых черт.</translation>
     </message>
 </context>
 <context>
@@ -16768,6 +16804,257 @@ Install with: %2</source><translation>Загруженный пакет: %1
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>Файл изменился. Загрузите его заново, прежде чем выбрать другой компонент.</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>Горячие клавиши</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>Аудиоканалы</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>Области хранения пакета</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>Области байт-кода</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>Отображения кэша</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>Образы в кэше</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>Классы</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>Диапазоны кода</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Компоненты</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>Каталоги данных</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>Объявленное отображение</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>Диалоги</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>Динамические записи</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>Динамические библиотеки</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>Записи</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>Экспорт</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>Оверлей файла</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>Образы набора файлов</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Файлы</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>Результаты</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>Заголовки</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>Гибридный код</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>Импорт</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>Инструкции</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>Наборы ключей</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>Команды загрузки</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>Локальные аннотации</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>Локальные артефакты</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>Манифест</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>Манифесты</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>Поля</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>Меню</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>Таблицы сообщений</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>Метаданные</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>Концевые метаданные</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>Примечания</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>Графы ONNX</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>Пакеты</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>Параметры</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>Полезная нагрузка</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>Медиафайлы PlayStation</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>Программные заголовки</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>Релокации</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>Ресурсы</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>Сведения о восстановлении</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>Инструкции SBF</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>Релокации загрузчика SBF</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>Области ВМ SBF</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>Заголовки секций</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>Секции</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>Сегменты</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>Секции выбранного образа</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>Сегменты выбранного образа</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>Звуки</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>Таблицы строк</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>Записи структур</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>Символы</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>Тензоры</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>Срезы универсального файла</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>Метаданные пользователя</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>Сведения о версии</translation>
     </message>
 </context>
 </TS>

@@ -144,6 +144,7 @@
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
@@ -1156,9 +1157,19 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
       const auto path = urls.size() == 1 && urls.first().isLocalFile()
                             ? urls.first().toLocalFile()
                             : QString();
+      auto *hit = widget->childAt(drop->position().toPoint());
+      if (!hit)
+        hit = widget;
+      const bool inspector =
+          objectInspector_ && objectInspector_->isVisible() &&
+          hit->window() == objectInspector_->window() &&
+          (hit == objectInspector_ || objectInspector_->isAncestorOf(hit));
       // One session holds one file. Opening must never tell the source to
       // move/delete it, including when Shift proposes a move operation.
-      if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile() ||
+      const QFileInfo file(path);
+      if (!file.isAbsolute() ||
+          (!file.isFile() && !(inspector && file.isDir())) ||
+          (inspector && !canInspectOtherFiles()) ||
           !(drop->possibleActions() & (Qt::CopyAction | Qt::LinkAction))) {
         drop->ignore();
         return true;
@@ -1178,8 +1189,11 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
         const QPointer<QuickStartDialog> start =
             quickStart ? qobject_cast<QuickStartDialog *>(quickStart_.data())
                        : nullptr;
-        QTimer::singleShot(0, this, [this, path, start] {
-          if (start)
+        QTimer::singleShot(0, this, [this, path, start, inspector] {
+          if (inspector) {
+            if (canInspectOtherFiles())
+              objectInspector_->setInput(path);
+          } else if (start)
             start->startNew(path);
           else if (!openElsewhere(path, true))
             chooseLoader(path);
@@ -1440,6 +1454,22 @@ KDDockWidgets::Core::DockWidget *MainWindow::createDock(const QString &name) {
   return dock ? dock->dockWidget() : nullptr;
 }
 
+bool MainWindow::canInspectOtherFiles() const {
+  return !session_.loaded() && !session_.opening() && !hasBytecode();
+}
+
+void MainWindow::updateObjectInspector(bool reload) {
+  if (!objectInspector_)
+    return;
+  // A native input can be a database's working copy. A document has
+  // bytes to inspect but no native disassembly to navigate.
+  const auto native = session_.loaded() ? session_.filePath() : QString();
+  objectInspector_->setDisassemblyInput(native);
+  const auto target =
+      native.isEmpty() && hasBytecode() ? bytecode_->path() : native;
+  objectInspector_->followTarget(target, reload);
+}
+
 MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
   if (auto *existing = docks_.value(name))
     return existing;
@@ -1475,17 +1505,29 @@ MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
                     QStringLiteral("type_libraries"), typeLibraries_);
   }
   if (name == QLatin1String(ObjectInspectorDock)) {
-    objectInspector_ = new ObjectInspectorView(session_.workerPath());
-    objectInspector_->setDisassemblyInput(session_.filePath());
-    const auto updateInput = [this] {
-      objectInspector_->setDisassemblyInput(session_.filePath());
-    };
-    connect(&session_, &Session::opened, objectInspector_, updateInput);
-    connect(&session_, &Session::unloaded, objectInspector_, updateInput);
+    objectInspector_ =
+        new ObjectInspectorView(session_.workerPath(), this, &actions_);
+    // A saved project layout can create this dock during Session::opened.
+    // The application layout can also create it before any target exists.
+    updateObjectInspector();
     connect(objectInspector_, &ObjectInspectorView::disassemblyRequested, this,
             [this](Address address) { navigate(address); });
+    connect(
+        objectInspector_, &ObjectInspectorView::workbenchCloseReady, this,
+        [this] {
+          if (isVisible())
+            close();
+        },
+        Qt::QueuedConnection);
+    auto *viewport = new QScrollArea;
+    viewport->setFrameShape(QFrame::NoFrame);
+    viewport->setBackgroundRole(QPalette::Window);
+    viewport->setWidgetResizable(true);
+    viewport->setWidget(objectInspector_);
+    viewport->setFocusProxy(objectInspector_);
+    viewport->setAcceptDrops(true);
     return makeDock(name, QT_TR_NOOP("Object Inspector"),
-                    QStringLiteral("view_details"), objectInspector_);
+                    QStringLiteral("view_details"), viewport);
   }
   if (name == QLatin1String(PathfinderDock)) {
     pathfinder_ = new PathfinderView(session_, space_);
@@ -2121,6 +2163,7 @@ void MainWindow::connectSession() {
 
   connect(&session_, &Session::bytecodeOpened, this, &MainWindow::showBytecode);
   connect(&session_, &Session::opened, this, [this] {
+    updateObjectInspector(true);
     closeBytecode();
     pseudocodeAfterJump_.reset();
     disassembly_ = primaryDisassembly_;
@@ -2154,12 +2197,14 @@ void MainWindow::connectSession() {
   // What waited for a file that did not open is not for the next one. A link
   // waiting with a program open waits for that program's addresses.
   connect(&session_, &Session::openFailed, this, [this] {
+    updateObjectInspector();
     pendingCommands_.clear();
     if (!session_.loaded())
       pendingLink_.reset();
   });
   session_.setStateProvider([this] { return projectState(); });
   connect(&session_, &Session::unloaded, this, [this] {
+    updateObjectInspector();
     pseudocodeAfterJump_.reset();
     closeTransientDocks();
     ++searchSerial_;
@@ -3000,8 +3045,11 @@ void MainWindow::connectActions() {
   });
   on(ActionId::FileOpen, [this] { openDialog(); });
   const auto openObjectInspector = [this](const QString &Path) {
+    if (!Path.isEmpty() && !canInspectOtherFiles())
+      return;
     auto *dock = dockNamed(QString::fromLatin1(ObjectInspectorDock));
-    objectInspector_->setInput(Path);
+    if (!Path.isEmpty())
+      objectInspector_->setInput(Path);
     openDock(dock);
   };
   on(ActionId::FileObjectInspector, [this, openObjectInspector] {
@@ -3017,7 +3065,7 @@ void MainWindow::connectActions() {
       openObjectInspector(Path);
   });
   on(ActionId::ViewObjectInspector,
-     [this, openObjectInspector] { openObjectInspector(session_.filePath()); });
+     [this, openObjectInspector] { openObjectInspector({}); });
   on(ActionId::FileLineage, [this] {
     if (!lineage_)
       lineage_ = new LineageDialog(session_.workerPath(), this);
@@ -3101,11 +3149,16 @@ void MainWindow::connectActions() {
   on(ActionId::FileSave, [this] { session_.save(); });
   on(ActionId::FilePackDatabase, [this] { packDatabase(); });
   on(ActionId::FileClose, [this] {
+    if (objectInspector_ &&
+        !objectInspector_->requestTargetChange(
+            this, [this] { actions_.action(ActionId::FileClose)->trigger(); }))
+      return;
     if (!hasBytecode()) {
       session_.closeFile();
       return;
     }
     closeBytecode();
+    updateObjectInspector();
     updateTitle();
     updateStatusBar();
     updateActions();
@@ -3766,13 +3819,12 @@ void MainWindow::updateActions() {
                         name.startsWith(QStringLiteral("Help")) ||
                         name == QLatin1String("FileNewInstance") ||
                         name == QLatin1String("FileOpen") ||
-                        name == QLatin1String("FileObjectInspector") ||
-                        name == QLatin1String("FileObjectInspectorDirectory") ||
                         name == QLatin1String("FilePackageReview") ||
                         name == QLatin1String("FileLuaRecovery") ||
                         name == QLatin1String("FileJVMRecovery") ||
                         name == QLatin1String("FilePythonRecovery") ||
                         name == QLatin1String("FileCompare") ||
+                        name == QLatin1String("ViewObjectInspector") ||
                         name == QLatin1String("FileExit") ||
                         name == QLatin1String("FileQuickStart") ||
                         name.startsWith(QStringLiteral("ViewZoom")) ||
@@ -3782,6 +3834,11 @@ void MainWindow::updateActions() {
                         name == QLatin1String("ViewConnections");
     states[index] = always || loaded;
   }
+  // Keep the standalone commands and any assigned shortcuts, but never
+  // let them replace the target of the workbench's inspector.
+  const bool standalone = canInspectOtherFiles();
+  enable(ActionId::FileObjectInspector, standalone);
+  enable(ActionId::FileObjectInspectorDirectory, standalone);
   enable(ActionId::WindowsLayoutTypes, loaded);
   enable(ActionId::WindowsLayoutCompare, loaded);
   enable(ActionId::WindowsLayoutPrevious, !previousWorkspace_.panes.isEmpty());
@@ -3794,8 +3851,13 @@ void MainWindow::updateActions() {
                          : !disassembly_->graphMode() && location));
   enable(ActionId::JumpBack, loaded && disassembly_->canGoBack());
   enable(ActionId::JumpForward, loaded && disassembly_->canGoForward());
-  enable(ActionId::EditUndo, loaded && session_.canUndo());
-  enable(ActionId::EditRedo, loaded && session_.canRedo());
+  // The inspector owns its own history, even when no change has been made.
+  auto *focus = commandFocusWidget();
+  const bool nativeHistory =
+      loaded && !(objectInspector_ && (focus == objectInspector_ ||
+                                       objectInspector_->isAncestorOf(focus)));
+  enable(ActionId::EditUndo, nativeHistory && session_.canUndo());
+  enable(ActionId::EditRedo, nativeHistory && session_.canRedo());
   // Edits other than comments, and the debug files chosen, are kept as they
   // are made; a database the user opened is written back by Save.
   enable(ActionId::FileSave, loaded && session_.dirty());
@@ -4135,6 +4197,7 @@ void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
     });
   }
   bytecode_->showDocument(path, report);
+  updateObjectInspector(true);
   session_.pluginServices().setDocumentProvider(
       [this] { return bytecode_->context(); });
   showBytecodePanes();
@@ -4207,6 +4270,10 @@ void MainWindow::setAsksForDebugInfo(bool asks) {
 }
 
 void MainWindow::openNow(const QString &path, const LoadOptions &options) {
+  if (objectInspector_ &&
+      !objectInspector_->requestTargetChange(
+          this, [this, path, options] { openNow(path, options); }))
+    return;
   // A cached project restores its debug choices. Missing symbols in an old
   // project are loaded explicitly through File -> Load file, not offered again.
   microsoftSymbols_->setOffers(asksForDebugInfo_ &&
@@ -8445,7 +8512,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     event->ignore();
     return;
   }
-  if (!quitting_ && !session_.requestQuit()) {
+  if (!quitting_ &&
+      ((objectInspector_ && !objectInspector_->requestWorkbenchClose(this)) ||
+       !session_.requestQuit())) {
     event->ignore();
     return;
   }

@@ -6,7 +6,7 @@
 
 Object Inspector reads the stored structure of a local artifact before NeverD
 starts program analysis. The CLI, the version 1 C API (`neverd_object_inspector_json_v1`), and the workbench use
-the same queries, field IDs, coordinates, diagnostics, and edit plans.
+the same queries, field IDs, coordinates, diagnostics, and validation rules.
 
 ## Inspect an artifact
 
@@ -28,12 +28,42 @@ Use `--bytes=START:SIZE` to read a bounded physical file range.
 The JSON schema represents coordinates as hexadecimal strings to preserve
 their full precision.
 
-The workbench opens the dock from **File → Inspect object file…** or
-**View → Open subviews → Object Inspector**. Use **Filter tables** to narrow the
-tree. Choose a table, type a field filter and press Enter, or click a column
-header to sort. Ties between case-insensitive names or equal numeric
-values are resolved in ascending lexicographic order by field ID, even when
-the primary sort is descending. **Field Hex**
+**View → Review tools → Object Inspector** follows the open program or script.
+Restoring the tab and opening the file work in either order. Returning to a
+hidden tab preserves its table and filters. Switching targets refreshes the
+page; closing the project clears it. The layout never selects a recent file
+on its own.
+
+Without a project, drop a file or folder on the page or use **Inspect object
+file…** or **Inspect artifact folder…** in the command palette. While a
+project is open, another drop cannot replace the inspector's target.
+
+In an ordinary folder, the tab lists one level at a time. Filter by name
+and double-click or press Enter to open an item. **Back to folder**
+returns to the filtered list. An application bundle (`.app`) still opens
+as one artifact.
+
+Right-click a writable row and choose **Edit value**, double-click the row,
+or press **F2** or **Enter**. Edit the value in place. Enter confirms it;
+Esc cancels. For fixed-width text, keep the same number of printable ASCII
+characters. **Edit as hex** accepts byte pairs of the same total width.
+**Find editable field** checks the current page and the first page of each
+visible table. A miss does not rule out later pages.
+
+**Details** marks original bytes with `−` and changed bytes with `+`.
+**File Hex** still reads the file on disk. Use **Undo**, **Redo** or
+**Restore original value** to revise a change. **Save As…** validates
+and writes a new file, never over the source. A prompt protects unsaved
+changes even when the inspector tab is hidden.
+
+**Filter tables** accepts the displayed title, its English equivalent, or
+the table ID. For example, `Dynamic Libraries` and `dylibs` find the same
+Mach-O table in every interface language.
+
+Choose a table, type a field filter
+and press Enter, or click a column header to sort. Ties between case-insensitive
+names or equal numeric values are resolved in ascending lexicographic order
+by field ID, even when the primary sort is descending. **Field Hex**
 opens the field's encoding. **Target Hex** opens the file data referenced by a
 field. **Disassembly** requires a uniquely mapped instruction location in the
 workbench's loaded input. Select a different artifact, profile, member, or
@@ -154,7 +184,7 @@ A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.
 
-## Plans and export
+## CLI plans and export
 
 ```sh
 neverd objedit sample.o --new-plan > changes.json
@@ -166,10 +196,17 @@ neverd objdump library.a --member=0 --extract -o member.o --json
 A v1 plan binds to the original SHA-256 and profile, including any selected
 slice, EVM contract, and hardfork. A byte-preserving field operation includes
 the stable `field` ID and equal-width `old_bytes` and `new_bytes` in hexadecimal.
-In the workbench, stage a qualified field to populate these values. **Undo**
-and **Redo** govern staged operations. Importing a CLI plan requires a fresh
-preview before export. Exports require a new destination. The exporter reopens
-its temporary output before publication and leaves the input unchanged.
+In the workbench, editing a value supplies these details automatically.
+The CLI still accepts explicit plans. Exports require a new destination.
+The exporter reopens its temporary output before publication and leaves
+the input unchanged.
+
+In a supported unsigned PE, the optional header's `MajorImageVersion` and
+`MinorImageVersion` accept values from 0 to 65535. In eligible version
+resources, the fixed `FileVersion` and `ProductVersion` accept `a.b.c.d`
+with each part in the same range. This changes only the fixed numbers,
+not the similarly named strings. Header fields affecting loading remain
+read-only.
 
 The native structured writers admit an unsigned PE NeverD overlay record, a
 linker-removed COFF metadata section, a nonallocated ELF NeverD note, and an
@@ -327,8 +364,9 @@ The native reference harness compares stored fields and byte spans with
 `llvm-readobj` and `llvm-objdump`. It uses ELF JSON for the ELF comparison and
 format-specific text for PE and Mach-O. Go's `debug/elf`, `debug/pe`, and
 `debug/macho` reopen the changed artifacts. The harness compares the observed
-byte differences with the previewed spans, imports the CLI plans in the workbench,
-and replays the plans saved by Qt in the CLI. It checks PE32 and PE32+ on the qualified x86 and ARM profiles,
+byte differences with the previewed spans and replays CLI plans through
+the Qt worker client and back through the CLI. A separate workbench test
+compares a directly edited copy with the CLI output. It checks PE32 and PE32+ on the qualified x86 and ARM profiles,
 COFF on x86/x64/ARM/ARM64, all four ELF class and byte-order combinations,
 and unsigned x64 and ARM64 Mach-O. The universal Mach-O test changes one
 slice and checks that the outer headers and the other slice remain identical.

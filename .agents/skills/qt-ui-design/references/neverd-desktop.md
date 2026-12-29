@@ -274,6 +274,84 @@ empty and populated drafts.
   Repeat Return and Escape without taking a screenshot in between. The
   extra event loop used for a capture can mask a lost-focus race. Start
   typing a new filter while a different member is still being read.
+- Give the component and function pickers a temporary selection of their
+  own. Type a filter, move past the current choice and cancel: neither the
+  code nor its navigation history should change. Make identical names
+  distinguishable by their actual location. Check the full name with
+  keyboard focus and with an input method. Search across functions in one
+  member, then back to the first result. An inline Web excerpt is not a
+  second occurrence. Keep Find in this pane distinct from document search.
+- Keep long-lived tools beside the document, with a single tab title and
+  one set of window controls. Quick Start and View should share actions.
+  Shrink the dock first, then its host. Wrap the input row before clipping
+  a verb, leave space for the results and avoid nested vertical scrollbars.
+  Prefer a quiet glyph and one line of guidance over a second header.
+  With an input selected, keep the pickers reachable beside its name.
+  Check the empty, busy, populated and stopped states in every theme.
+- Let a comparison use the width of the document. Fold setup after
+  success, not while the worker might still reject it. Give each side a
+  short, unambiguous name. Keep the same row across the two listings,
+  including gaps. A selected row still needs to say what changed. Use a
+  quiet mark rather than replacing the selection color. Try two lines
+  that differ by one digit: mark the difference without changing what
+  the user copies. In a narrow dock, stack the inventory and reader
+  before squeezing the two listings.
+  Test the real scroll-area host at a short height. A table with its own
+  scrollbar should not set the height of the entire window to its preferred
+  row count. Retain the minimum height of wrapped controls. Open a review,
+  then another page from it. Use Back twice and check the origin of focus,
+  the draft and the selected pair. Open the pairing page, use Find,
+  press Return in the search field and back out without changing the pair.
+  Open it again from another row. Keep the draft, not a stale chooser.
+  Click a visible candidate in both directions; a row number alone does
+  not prove a click reaches the function in a mirrored viewport.
+  At short heights check the last button as well as the first row.
+  File pickers can still be dialogs.
+- In a saved version graph, compare the two ends of the selected report,
+  not the first two snapshots in the project. Switch source pages, then
+  come back from a detail tab. An empty report should clear both sides.
+- Translate known structure titles, not the names that came from the
+  inspected file. Search by the displayed name, the original title and
+  the table ID. All three should reach the same table.
+- A restored Object Inspector is a view of the workbench's current target.
+  Exercise both orders: restore the dock before the file loads, and create
+  the dock when the project layout is restored. Verify actual rows, not just
+  the title. Close the target and check for one quiet message, not a second
+  file picker. Switch files with the tab hidden and reopen it.
+- Check the inline confirmation mark on both light and dark fields. Use
+  the theme-colored edit tick, not the white tick of a filled checkbox.
+  Test a click as well as Return; neither should reopen the editor.
+- In a field table, right-click a row other than the selection. Edit the
+  value in that row, not in a separate dialog or workflow. Test Enter,
+  Escape, a rejected value, Undo and Save As. Keep read-only rows legible.
+  Mark original and changed bytes with minus and plus as well as comparison
+  colors. Switch themes with a byte run selected. Check that switching
+  targets cannot carry over changes or lose an unsaved value silently.
+- After a package assessment, leave a short list beside the selected
+  finding. Keep the full JSON one tab away, not as the introduction.
+  Give the distinguishing columns the spare space, not the status.
+  Check the trailing column once the vertical scrollbar appears, then
+  drag a text column and verify that resizing respects the new width.
+- Test a folder, one object file, two ordered inputs and a saved report.
+  Dropping two versions stages a comparison, not permission to run one.
+  Dropping on a specific input should change only that field. Show what
+  will happen before accepting a drop; never ask the source to move it.
+  Hide, float, redock and reopen a page. Check that its selection survives
+  and that Find, Save, Return and Escape still belong to the focused view.
+  Quit with an edited tab hidden; cancel the prompt and verify the edits.
+  Then quit with the clean tab visible. A dock may forward Close to its
+  guest: a dialog that ignores Escape must not veto the host's close.
+  Verify a plain folder and a recognized bundle separately. Return from
+  a child to the filtered row. A preview should show the next action,
+  not a page of disabled controls for evidence that has not been captured.
+  Keep a file's name, the preview counts and its confirmation together.
+  Maximize the host and check the spacing between the painted lines.
+  A label can fill all the spare height with its text stranded in the middle.
+  Put stretch outside the group, not between the title and the action.
+  Repeat with another file over an existing report; identify which file
+  each region describes. Check the bundled launcher over Stop, Export
+  and Copy at both ends of the width range. Reflow a default launcher
+  rather than shrinking the conversation or moving a user's custom position.
 - Find a name, a source line and an instruction in a narrow Harness rail.
   Test a second page: an excerpt is not a verified location. Read the hit,
   return to the same result and check that switching objects clears its
@@ -287,6 +365,9 @@ empty and populated drafts.
   Scroll the focused field out of sight, then repeat Find. Try a minified
   line longer than one preview page: copy and compare the original text
   across the page boundary, including non-ASCII characters.
+  Try a hit on a later page, including a CRLF boundary. Keep line labels
+  out of the copied text. Highlight only the actual hit, not a matching
+  name in a different member or a stale result from another project.
 - Give paired copy and save glyphs the same quiet toolbar ink. Reserve a
   success check for the button that just copied. Keep its width and its
   neighbors fixed. Repeat the copy, wait for its tooltip and icon to reset,

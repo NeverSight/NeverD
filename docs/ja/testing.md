@@ -483,7 +483,9 @@ V9 の schema テストは 8 種の名前の往復と共有最終状態検証を
 
 ## テスト構成
 
-[オブジェクトインスペクターのテスト](object-inspector.md#qualification)は、ディスク上の座標、プランの書き出し、CLI・C API・ワーカー・Qt の結果の一致を検証します。
+[オブジェクトインスペクターのテスト](object-inspector.md#qualification)は、ディスク上の座標、検証済みコピーの書き出し、CLI・C API・ワーカー・Qt の結果の一致を検証します。
+
+`findAndEditInWorkbench` はフィールドの検索、インライン編集、入力のキャンセルを、`rightClickEditsThePointedRow` は右クリックした行が編集対象になることを確認します。`objectInspectorRestoresTheCurrentProject` は、ファイルを開く前と読み込み中のどちらでレイアウトを復元しても現在のプロジェクトが表示されることを確認します。`objectInspectorFollowsScriptReplacement` は、スクリプトを切り替えると表示が更新され、閉じると空になることを確認します。
 
 `add_neverd_unittest` は GoogleTest 実行ファイルを 1 つ作り、検出した各ケースに
 その実行ターゲット名と同じ CTest ラベルを割り当てます。

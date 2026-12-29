@@ -13,10 +13,17 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "BidiText.h"
 #include "DiagnosticText.h"
+#include "ElidedLabel.h"
 #include "EmptyState.h"
 #include "FlowLayout.h"
+#include "IconLabel.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
+#include "SecondaryTextDelegate.h"
+#include "SingleLineText.h"
+#include "Theme.h"
 #include "WorkbenchStyle.h"
 
 #include <QAction>
@@ -24,31 +31,39 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QFile>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDatabase>
+#include <QFileSystemModel>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QJsonArray>
-#include <QJsonDocument>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPersistentModelIndex>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QSortFilterProxyModel>
 #include <QSplitter>
+#include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QToolButton>
+#include <QTreeView>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QtEndian>
 #include <algorithm>
 #include <utility>
 
@@ -68,15 +83,220 @@ QJsonObject location(const QJsonObject &Field, const char *Key,
   return {};
 }
 
-QString formatLocation(const QJsonObject &Loc) {
+QString coordinateLabel(const QString &Kind) {
+  if (Kind == "file")
+    return ObjectInspectorView::tr("File offset");
+  if (Kind == "slice")
+    return ObjectInspectorView::tr("Slice offset");
+  if (Kind == "member")
+    return ObjectInspectorView::tr("Member offset");
+  if (Kind == "decoded")
+    return ObjectInspectorView::tr("Decoded offset");
+  if (Kind == "va" || Kind == "rva" || Kind == "vm" || Kind == "pc")
+    return Kind.toUpper();
+  return Kind;
+}
+
+enum class LocationText { Display, Raw };
+
+QString formatRange(const QString &Kind, const QString &Start,
+                    const QString &Size,
+                    LocationText Form = LocationText::Display) {
+  const auto Range = QStringLiteral("%1 (+%2)").arg(Start, Size);
+  if (Form == LocationText::Raw)
+    return Kind + QLatin1Char(' ') + Range;
+  return coordinateLabel(Kind) + QLatin1Char(' ') + leftToRight(Range);
+}
+
+QString formatLocation(const QJsonObject &Loc,
+                       LocationText Form = LocationText::Display) {
   if (Loc.isEmpty())
     return {};
-  auto Text = QStringLiteral("%1 %2 (+%3)")
-                  .arg(Loc["kind"].toString(), Loc["start"].toString(),
-                       Loc["size"].toString());
+  auto Text = formatRange(Loc["kind"].toString(), Loc["start"].toString(),
+                          Loc["size"].toString(), Form);
   if (const auto Source = Loc["source"].toString(); !Source.isEmpty())
     Text += QStringLiteral(" · ") + Source;
   return Text;
+}
+
+quint64 editWidth(const QJsonObject &Row) {
+  if (!Row["editable"].toBool())
+    return 0;
+  const auto Size = location(Row, "encoding", QStringLiteral("file"))["size"]
+                        .toString()
+                        .toULongLong(nullptr, 0);
+  return Size <= 4096 ? Size : 0;
+}
+
+// Formatting a value belongs to the view. The worker still decides which
+// fields are writable and rechecks the original bytes before saving a copy.
+enum class ValueForm { Text, Hex, Number, Version };
+
+ValueForm valueForm(const QJsonObject &Row, const QString &Hex) {
+  const auto Format = Row["evidence"].toObject()["edit_format"].toString();
+  if (Format == "uint16")
+    return ValueForm::Number;
+  if (Format == "version")
+    return ValueForm::Version;
+  const auto Bytes = QByteArray::fromHex(Hex.toLatin1());
+  return std::all_of(Bytes.cbegin(), Bytes.cend(),
+                     [](char C) { return C >= ' ' && C <= '~'; })
+             ? ValueForm::Text
+             : ValueForm::Hex;
+}
+
+QString formatValue(ValueForm Form, const QString &Hex) {
+  const auto Bytes = QByteArray::fromHex(Hex.toLatin1());
+  switch (Form) {
+  case ValueForm::Text:
+    return QString::fromLatin1(Bytes);
+  case ValueForm::Hex:
+    return QString::fromLatin1(Bytes.toHex(' '));
+  case ValueForm::Number:
+    return QString::number(qFromLittleEndian<quint16>(Bytes.constData()));
+  case ValueForm::Version: {
+    // Each PE version DWORD holds the earlier component in the high word.
+    QStringList Parts;
+    for (int Offset : {2, 0, 6, 4})
+      Parts << QString::number(
+          qFromLittleEndian<quint16>(Bytes.constData() + Offset));
+    return Parts.join(QLatin1Char('.'));
+  }
+  }
+  Q_UNREACHABLE();
+}
+
+QString valueHint(ValueForm Form, qsizetype Width) {
+  switch (Form) {
+  case ValueForm::Text:
+    return ObjectInspectorView::tr("Enter %1 printable ASCII characters.")
+        .arg(Width);
+  case ValueForm::Hex:
+    return ObjectInspectorView::tr("Enter %1 hexadecimal byte pairs.")
+        .arg(Width);
+  case ValueForm::Number:
+    return ObjectInspectorView::tr("Enter a number from 0 to 65535.");
+  case ValueForm::Version:
+    return ObjectInspectorView::tr(
+        "Use four numbers from 0 to 65535, e.g. 1.0.0.0.");
+  }
+  Q_UNREACHABLE();
+}
+
+QString encodeValue(ValueForm Form, QString Text, qsizetype Width) {
+  switch (Form) {
+  case ValueForm::Hex:
+    Text.remove(QLatin1Char(' '));
+    if (Text.size() != Width * 2 ||
+        !std::all_of(Text.cbegin(), Text.cend(), [](QChar C) {
+          return (C >= '0' && C <= '9') || (C >= 'a' && C <= 'f') ||
+                 (C >= 'A' && C <= 'F');
+        }))
+      return {};
+    return Text.toLower();
+  case ValueForm::Text:
+    if (Text.size() != Width ||
+        !std::all_of(Text.cbegin(), Text.cend(),
+                     [](QChar C) { return C >= ' ' && C <= '~'; }))
+      return {};
+    return QString::fromLatin1(Text.toLatin1().toHex());
+  case ValueForm::Number:
+  case ValueForm::Version: {
+    const auto Parts = Text.trimmed().split(QLatin1Char('.'));
+    if (Parts.size() != (Form == ValueForm::Number ? 1 : 4))
+      return {};
+    QByteArray Bytes(Parts.size() * 2, Qt::Uninitialized);
+    for (int I = 0; I < Parts.size(); ++I) {
+      const auto &Part = Parts.at(I);
+      const int Base = Form == ValueForm::Number &&
+                               Part.startsWith("0x", Qt::CaseInsensitive)
+                           ? 16
+                           : 10;
+      bool OK = false;
+      const auto Word = Part.toUShort(&OK, Base);
+      if (!OK)
+        return {};
+      const int Index = Form == ValueForm::Number ? I : (I ^ 1);
+      qToLittleEndian<quint16>(Word, Bytes.data() + 2 * Index);
+    }
+    return QString::fromLatin1(Bytes.toHex());
+  }
+  }
+  Q_UNREACHABLE();
+}
+
+// Translate the worker's fixed table titles, never the artifact's field
+// names. A table ID is not a title: "segments" is "Program Headers" in
+// an ELF report but "Segments" in a Mach-O report.
+QString tableTitle(const QString &Name) {
+  static constexpr const char *Titles[] = {
+      QT_TRANSLATE_NOOP("ObjectStructure", "Accelerators"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Audio Channels"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Bundle Storage Regions"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Bytecode Regions"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Cache Mappings"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Cached Images"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Classes"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Code Ranges"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Components"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Data Directories"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Declared Mapping"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Dialogs"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Dynamic Entries"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Dynamic Libraries"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Entries"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Exports"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "File Overlay"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "File Set Images"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Files"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Findings"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Headers"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Hybrid Code"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Imports"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Instructions"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Keybags"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Load Commands"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Local Annotations"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Local Artifacts"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Manifest"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Manifests"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Members"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Menus"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Message Tables"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Metadata"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Metadata Trailers"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Notes"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "ONNX Graphs"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Packages"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Parameters"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Payload"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Pictures"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "PlayStation Media"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Program Headers"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Relocations"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Resources"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Restore Info"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "SBF Instructions"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "SBF Loader Relocations"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "SBF VM Regions"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Section Headers"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Sections"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Segments"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Selected Image Sections"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Selected Image Segments"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Sounds"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "String Tables"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Structure Records"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Symbols"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Tensors"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Universal Slices"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "User Metadata"),
+      QT_TRANSLATE_NOOP("ObjectStructure", "Version Information"),
+  };
+  for (const auto *Title : Titles)
+    if (Name == QLatin1StringView(Title))
+      return QCoreApplication::translate("ObjectStructure", Title);
+  return Name;
 }
 
 QString describeStatus(const QString &State) {
@@ -94,20 +314,423 @@ QString describeStatus(const QString &State) {
     return QObject::tr("Malformed");
   if (State == "unsupported_encoding")
     return QObject::tr("Unsupported encoding");
+  if (State == "external")
+    return ObjectInspectorView::tr("External");
+  if (State == "directory")
+    return ObjectInspectorView::tr("Directory");
+  if (State == "link")
+    return ObjectInspectorView::tr("Link");
+  if (State == "damaged")
+    return ObjectInspectorView::tr("Damaged");
   return State;
 }
+
+// Keep addresses and read-only labels behind the values. A modified row
+// already has a pencil on its name, so use the comparison ink, not a
+// second icon. Leave the active editor untouched on a theme change.
+void styleFieldLabels(QTableWidget &Fields, int Index) {
+  const auto &Colors = Theme::instance();
+  const auto Secondary = Colors.chrome("SecondaryText");
+  Fields.item(Index, 2)->setForeground(Secondary);
+  auto *State = Fields.item(Index, 3);
+  if (State->data(Qt::UserRole).toBool())
+    State->setForeground(Colors.color(ColorRole::DiffChanged));
+  else if (!Fields.item(Index, 1)->flags().testFlag(Qt::ItemIsEditable))
+    State->setForeground(Secondary);
+  else
+    State->setForeground({});
+}
+
+// Tag only rows we create from actual byte changes, never decoded field
+// names. Reapply their ink without moving the reader or
+// recreating a report when the user switches theme.
+void styleChangeBytes(QPlainTextEdit *View) {
+  const auto &Colors = Theme::instance();
+  QTextCursor Span(View->document());
+  Span.beginEditBlock();
+  const auto Font = codeColumnFont();
+  for (auto Row = View->document()->begin(); Row.isValid(); Row = Row.next()) {
+    const int Role = Row.userState();
+    if (Role != int(ColorRole::DiffAdded) &&
+        Role != int(ColorRole::DiffRemoved))
+      continue;
+    Span.setPosition(Row.position());
+    Span.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    QTextCharFormat Format;
+    Format.setFont(Font);
+    Format.setForeground(Colors.color(static_cast<ColorRole>(Role)));
+    Span.setCharFormat(Format);
+  }
+  Span.endEditBlock();
+}
+
+// Filter just the displayed level. Hiding an ancestor would also hide
+// matching entries below it, and recursive filtering would walk subfolders.
+class FolderMatches final : public QSortFilterProxyModel {
+public:
+  void setFolder(const QModelIndex &Index) {
+    beginFilterChange();
+    Root = Index;
+    endFilterChange(Direction::Rows);
+  }
+
+  bool isFolder(const QModelIndex &Index) const {
+    return Root.isValid() && Root == mapToSource(Index);
+  }
+
+  QVariant headerData(int Section, Qt::Orientation Orientation,
+                      int Role) const override {
+    if (Orientation == Qt::Horizontal && Role == Qt::DisplayRole) {
+      if (Section == 0)
+        return ObjectInspectorView::tr("Name");
+      if (Section == 1)
+        return ObjectInspectorView::tr("Size");
+      if (Section == 3)
+        return ObjectInspectorView::tr("Modified");
+    }
+    return QSortFilterProxyModel::headerData(Section, Orientation, Role);
+  }
+
+  QVariant data(const QModelIndex &Index, int Role) const override {
+    // Don't run the last digit of the size into the first digit of the date.
+    if (Index.column() == 1 && Role == Qt::TextAlignmentRole)
+      return int(Qt::AlignLeading | Qt::AlignVCenter);
+    if (Role == Qt::ToolTipRole)
+      return Qt::convertFromPlainText(QDir::toNativeSeparators(
+          Index.data(QFileSystemModel::FilePathRole).toString()));
+    return QSortFilterProxyModel::data(Index, Role);
+  }
+
+private:
+  bool filterAcceptsRow(int Row, const QModelIndex &Parent) const override {
+    return Root.isValid() &&
+           (Root != Parent ||
+            QSortFilterProxyModel::filterAcceptsRow(Row, Parent));
+  }
+
+  QPersistentModelIndex Root;
+};
 } // namespace
 
-ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
+struct ObjectInspectorView::FolderPage final : QWidget {
+  explicit FolderPage(ObjectInspectorView &Owner) : QWidget(&Owner) {
+    auto *Layout = new QVBoxLayout(this);
+    Layout->setContentsMargins(0, 0, 0, 0);
+    auto *Search = new QHBoxLayout;
+    Filter = makeFilterEdit(this);
+    Filter->setObjectName(QStringLiteral("objectFolderFilter"));
+    Filter->setPlaceholderText(
+        ObjectInspectorView::tr("Filter files and folders"));
+    Filter->setAccessibleName(Filter->placeholderText());
+    Search->addWidget(Filter, 1);
+    auto *Options = makeRowTool(this, icon(QStringLiteral("options")));
+    Options->setObjectName(QStringLiteral("objectFolderOptions"));
+    Options->setToolTip(ObjectInspectorView::tr("Input options…"));
+    Options->setAccessibleName(Options->toolTip());
+    connect(Options, &QToolButton::clicked, &Owner,
+            &ObjectInspectorView::changeOptions);
+    Search->addWidget(Options);
+    Layout->addLayout(Search);
+
+    Files.setReadOnly(true);
+    Files.setOption(QFileSystemModel::DontResolveSymlinks);
+    Files.setFilter(QDir::AllDirs | QDir::AllEntries | QDir::NoDotAndDotDot |
+                    QDir::NoSymLinks);
+    Files.setIconProvider(fileIcons());
+    Matches.setSourceModel(&Files);
+    Matches.setFilterCaseSensitivity(Qt::CaseInsensitive);
+    Entries = new QTreeView(this);
+    Entries->setObjectName(QStringLiteral("objectFolderEntries"));
+    Entries->setModel(&Matches);
+    Entries->setRootIsDecorated(false);
+    Entries->setItemsExpandable(false);
+    Entries->setExpandsOnDoubleClick(false);
+    Entries->setUniformRowHeights(true);
+    Entries->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    Entries->setTextElideMode(Qt::ElideMiddle);
+    Entries->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    Entries->hideColumn(2); // Keep name, size and modification date.
+    auto *Header = Entries->header();
+    Header->setStretchLastSection(false);
+    Header->setMinimumSectionSize(Header->defaultSectionSize());
+    Header->setSectionResizeMode(0, QHeaderView::Stretch);
+    Header->setResizeContentsPrecision(0); // Only measure visible rows.
+    Header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    Header->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    connect(Header, &QHeaderView::geometriesChanged, this, [this] {
+      namespace config = ::neverd::limits::gui_config;
+      const int Name =
+          config::kWorkbenchStyleFileNameDigits *
+              Entries->fontMetrics().horizontalAdvance(QLatin1Char('0')) +
+          config::kWorkbenchStyleSmallIconSize;
+      const int Room = Entries->viewport()->width() - Entries->columnWidth(1);
+      Entries->setColumnHidden(
+          3, Room < Name + config::kWorkbenchStyleFileColumnMaximumWidth);
+    });
+    Layout->addWidget(Entries, 1);
+    Hint = emptyStateLabel(*Entries, {}, rowIcon(QStringLiteral("folder")));
+    Hint->setObjectName(QStringLiteral("objectFolderHint"));
+    Help = new QLabel(this);
+    Help->setObjectName(QStringLiteral("objectFolderStatus"));
+    Help->setProperty("statusLine", true);
+    Help->setWordWrap(true);
+    Layout->addWidget(Help);
+
+    activateOnReturn(*Entries);
+    navigateFromFilter(*Filter, *Entries);
+    connect(Filter, &QLineEdit::textChanged, this, [this](const QString &Text) {
+      Matches.setFilterFixedString(Text);
+      refresh();
+    });
+    connect(&Matches, &QAbstractItemModel::rowsInserted, this,
+            &FolderPage::refresh);
+    connect(&Matches, &QAbstractItemModel::rowsRemoved, this,
+            &FolderPage::refresh);
+    connect(&Matches, &QAbstractItemModel::modelReset, this,
+            &FolderPage::refresh);
+    connect(&Files, &QFileSystemModel::directoryLoaded, this,
+            &FolderPage::refresh);
+    const auto Open = [this, &Owner](const QModelIndex &Index) {
+      if (!Entries->isVisible() || !Matches.isFolder(Index.parent()))
+        return;
+      const auto Source = Matches.mapToSource(Index.siblingAtColumn(0));
+      // Check the selected entry again: its type may have changed since
+      // QFileSystemModel populated this folder.
+      const QFileInfo Entry(Files.filePath(Source));
+      if (Entry.isSymLink() || Entry.isJunction() ||
+          (!Entry.isFile() && !Entry.isDir()))
+        return;
+      History.append(Visit{Owner.Input, Filter->text(), Source});
+      Owner.openInput(Entry.absoluteFilePath());
+    };
+    connect(Entries, &QTreeView::activated, this, Open);
+    connect(Filter, &QLineEdit::returnPressed, this,
+            [this, Open] { Open(Entries->currentIndex()); });
+  }
+
+  void showFolder(const QString &Path) {
+    // Remove the old query before mapping a new root, then restore the
+    // destination's own query on Back. An invalid root means "Computer"
+    // to a Qt file view; never substitute it for a missing folder.
+    Filter->clear();
+    const QFileInfo Info(Path);
+    QModelIndex Root;
+    if (!Info.isSymLink() && !Info.isJunction() && Info.isDir())
+      Root = Files.setRootPath(Info.absoluteFilePath());
+    if (Root.isValid() && QFileInfo(Files.rootPath()) != Info)
+      Root = {};
+    Matches.setFolder(Root);
+    Entries->setRootIndex(Matches.mapFromSource(Root));
+    refresh();
+  }
+
+  void back(ObjectInspectorView &Owner) {
+    const auto Previous = History.takeLast();
+    Owner.openInput(Previous.Path, /*BackToFolder=*/true);
+    Filter->setText(Previous.Query);
+    if (const auto Selected = Matches.mapFromSource(Previous.Entry);
+        Matches.isFolder(Selected.parent()))
+      Entries->setCurrentIndex(Selected);
+  }
+
+  void refresh() {
+    const auto Root = Entries->rootIndex();
+    const bool Available =
+        Matches.isFolder(Root) && QFileInfo(Files.rootPath()).isDir();
+    Entries->setVisible(Available);
+    if (!Available) {
+      Help->setText(ObjectInspectorView::tr("Folder unavailable"));
+      return;
+    }
+    const auto First = Matches.index(0, 0, Root);
+    Help->setText(First.isValid() ? ObjectInspectorView::tr(
+                                        "Double-click or press Enter to open")
+                                  : QString());
+    Hint->setText(
+        Filter->text().isEmpty()
+            ? ObjectInspectorView::tr("No files or folders")
+            : ObjectInspectorView::tr("No matching files or folders"));
+    Hint->setVisible(!First.isValid());
+    if (Entries->currentIndex().parent() != Root)
+      Entries->setCurrentIndex(First);
+  }
+
+  struct Visit {
+    QString Path, Query;
+    QPersistentModelIndex Entry;
+  };
+  QVector<Visit> History;
+  QFileSystemModel Files;
+  FolderMatches Matches;
+  QLineEdit *Filter;
+  QTreeView *Entries;
+  QLabel *Hint, *Help;
+};
+
+// Let the table own the editor, including scrolling, focus and Escape.
+// Never put an unchecked display string into the item model.
+struct ObjectInspectorView::ValueDelegate final : QStyledItemDelegate {
+  explicit ValueDelegate(ObjectInspectorView &View)
+      : QStyledItemDelegate(View.Table), View(View) {}
+
+  struct Editor final : QLineEdit {
+    Editor(QWidget *Parent, ValueForm Form, qsizetype Width, bool Annotation)
+        : QLineEdit(Parent), Form(Form), Width(Width), Annotation(Annotation) {}
+
+    void keyPressEvent(QKeyEvent *Key) override {
+      QLineEdit::keyPressEvent(Key);
+      // The delegate already queued this commit. Don't let Return propagate
+      // to the table's activation handler and reopen the same cell.
+      if (Key->key() == Qt::Key_Return || Key->key() == Qt::Key_Enter)
+        Key->accept();
+    }
+
+    QString bytes() const {
+      if (Annotation && (text().contains('"') || text().contains('\\')))
+        return {};
+      return encodeValue(Form, text(), Width);
+    }
+
+    const ValueForm Form;
+    const qsizetype Width;
+    const bool Annotation;
+    QString PreviousStatus;
+  };
+
+  QWidget *createEditor(QWidget *Parent, const QStyleOptionViewItem &,
+                        const QModelIndex &Index) const override {
+    const auto Row = Index.siblingAtColumn(0).data(Qt::UserRole).toJsonObject();
+    const auto Width = editWidth(Row);
+    const auto Current =
+        View.changeFor(Row)["new_bytes"].toString(Row["bytes"].toString());
+    if (!Width || Current.size() != qsizetype(Width * 2))
+      return nullptr;
+    const auto Form =
+        View.EditAsBytes ? ValueForm::Hex : valueForm(Row, Current);
+    auto *Value =
+        new Editor(Parent, Form, Width, Row["id"] == "evm.annotation.label");
+    Value->PreviousStatus = View.Status->text();
+    Value->setObjectName(QStringLiteral("objectValueEditor"));
+    Value->setAccessibleName(Row["name"].toString());
+    Value->setLayoutDirection(Qt::LeftToRight);
+    Value->setFrame(false);
+    Value->setAutoFillBackground(true);
+    Value->setFont(codeColumnFont());
+    const auto Hint = valueHint(Form, Width);
+    Value->setToolTip(Hint);
+    Value->setAccessibleDescription(Hint);
+    // Use the edit-colored tick, not the white glyph for a filled checkbox.
+    auto *Accept =
+        Value->addAction(icon("copied"), QLineEdit::TrailingPosition);
+    Accept->setText(ObjectInspectorView::tr("Apply value"));
+    connect(Accept, &QAction::triggered, Value,
+            [this] { View.Table->setFocus(Qt::OtherFocusReason); });
+    connect(Value, &QLineEdit::textChanged, Value, [this, Value, Accept, Hint] {
+      const bool Valid = !Value->bytes().isEmpty();
+      Accept->setEnabled(Valid);
+      View.Status->setText(
+          !Valid && Value->Annotation
+              ? ObjectInspectorView::tr(
+                    "Use printable ASCII without quotes or backslashes.")
+              : Hint);
+    });
+    return Value;
+  }
+
+  void setEditorData(QWidget *Widget, const QModelIndex &Index) const override {
+    auto *Value = static_cast<Editor *>(Widget);
+    const auto Row = Index.siblingAtColumn(0).data(Qt::UserRole).toJsonObject();
+    const auto Bytes =
+        View.changeFor(Row)["new_bytes"].toString(Row["bytes"].toString());
+    Value->setText(formatValue(Value->Form, Bytes));
+    Value->selectAll();
+  }
+
+  void setModelData(QWidget *Widget, QAbstractItemModel *,
+                    const QModelIndex &Index) const override {
+    const auto *Value = static_cast<Editor *>(Widget);
+    View.Status->setText(Value->PreviousStatus);
+    const auto Bytes = Value->bytes();
+    if (!Bytes.isEmpty())
+      View.commitValue(
+          Index.siblingAtColumn(0).data(Qt::UserRole).toJsonObject(), Bytes);
+  }
+
+  bool eventFilter(QObject *Object, QEvent *Event) override {
+    if (Event->type() == QEvent::KeyPress) {
+      const int Key = static_cast<QKeyEvent *>(Event)->key();
+      if (Key == Qt::Key_Escape)
+        View.Status->setText(static_cast<Editor *>(Object)->PreviousStatus);
+      if (Key == Qt::Key_Return || Key == Qt::Key_Enter || Key == Qt::Key_Tab ||
+          Key == Qt::Key_Backtab) {
+        auto *Value = static_cast<Editor *>(Object);
+        if (Value->bytes().isEmpty()) {
+          Value->selectAll();
+          return true;
+        }
+      }
+    }
+    return QStyledItemDelegate::eventFilter(Object, Event);
+  }
+
+  ObjectInspectorView &View;
+};
+
+ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
+                                         ActionRegistry *Registry)
     : QWidget(Parent) {
   setObjectName(QStringLiteral("objectInspector"));
   auto *Layout = new QVBoxLayout(this);
-  Summary = new QLabel(this);
+  Summary = new ElidedLabel(this);
   Summary->setObjectName(QStringLiteral("objectSummary"));
-  Summary->setTextFormat(Qt::PlainText);
   Summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  Summary->setWordWrap(true);
-  Layout->addWidget(Summary);
+  if (Registry) {
+    setAcceptDrops(true);
+    Layout->setContentsMargins(
+        ::neverd::limits::gui_config::kChooserViewCommandRowMargins);
+    InputBar = new QHBoxLayout;
+    auto TitleFont = font();
+    TitleFont.setWeight(QFont::DemiBold);
+    EmptyHint = new EmptyStateLabel(
+        tr("Open a file in the workbench to see its structure."),
+        rowIcon(QStringLiteral("view_details")), this);
+    EmptyHint->setObjectName(QStringLiteral("objectEmptyHint"));
+    EmptyHint->setProperty("emptyState", true);
+    EmptyHint->setAlignment(Qt::AlignCenter);
+    EmptyHint->setWordWrap(true);
+    EmptyHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+    Layout->addWidget(EmptyHint, 1);
+    FolderBack = makeRowTool(this, icon(isRightToLeft() ? "forward" : "back"));
+    FolderBack->setObjectName(QStringLiteral("objectFolderBack"));
+    FolderBack->setToolTip(tr("Back to folder"));
+    FolderBack->setAccessibleName(FolderBack->toolTip());
+    connect(FolderBack, &QToolButton::clicked, this, [this] {
+      if (!Folder || Folder->History.isEmpty())
+        return;
+      const auto Back = [this] { Folder->back(*this); };
+      if (requestTargetChange(this, Back))
+        Back();
+    });
+    InputBar->addWidget(FolderBack);
+    InputIcon = new IconLabel(icon("file"), this);
+    InputIcon->setObjectName(QStringLiteral("objectInputIcon"));
+    InputBar->addWidget(InputIcon);
+    Summary->setFont(TitleFont);
+    InputBar->addWidget(Summary, 1);
+    InputInfo = new ElidedLabel(this);
+    InputInfo->setObjectName(QStringLiteral("objectInputInfo"));
+    InputInfo->setProperty("statusLine", true);
+    InputInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    InputBar->addWidget(InputInfo, 1);
+    Layout->addLayout(InputBar);
+    ReportBody = new QWidget(this);
+    Layout->addWidget(ReportBody, 1);
+    Layout = new QVBoxLayout(ReportBody);
+    Layout->setContentsMargins(0, 0, 0, 0);
+    updateInputBar();
+  } else {
+    Layout->addWidget(Summary);
+  }
 
   auto *Controls = new FlowLayout;
   auto *Search = new QHBoxLayout;
@@ -123,18 +746,23 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Filter->setPlaceholderText(tr("Filter fields and press Enter"));
   Search->addWidget(Filter, 1);
   Controls->addLayout(Search);
-  PlanMenu = makeRowTool(this, icon(QStringLiteral("extensions_tasks")));
-  PlanMenu->setText(tr("Edit Plan"));
-  PlanMenu->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  PlanMenu->setPopupMode(QToolButton::InstantPopup);
-  setupPlanMenu();
-  Commands->addWidget(PlanMenu);
-  auto *Settings = new QPushButton(tr("Input options…"), this);
-  styleCommandButton(*Settings, "options");
-  connect(Settings, &QPushButton::clicked, this,
+  FindEditable = new QPushButton(tr("Find editable field"), this);
+  FindEditable->setObjectName(QStringLiteral("objectFindEditable"));
+  FindEditable->setToolTip(
+      tr("Search this page and the first page of each visible table."));
+  styleCommandButton(*FindEditable, "search_bytes_next");
+  connect(FindEditable, &QPushButton::clicked, this,
+          &ObjectInspectorView::findEditable);
+  Controls->addWidget(FindEditable);
+  setupEditCommands(Commands);
+  auto *Settings = makeRowTool(this, icon(QStringLiteral("options")));
+  Settings->setToolTip(tr("Input options…"));
+  Settings->setAccessibleName(Settings->toolTip());
+  connect(Settings, &QToolButton::clicked, this,
           &ObjectInspectorView::changeOptions);
   Commands->addWidget(Settings);
   Cancel = new QPushButton(tr("Cancel"), this);
+  Cancel->setObjectName(QStringLiteral("objectCancel"));
   styleCommandButton(*Cancel, "cancel");
   Commands->addWidget(Cancel);
   Controls->addLayout(Commands);
@@ -173,6 +801,8 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Table->setSelectionMode(QAbstractItemView::SingleSelection);
   Table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   Table->setAlternatingRowColors(true);
+  Table->setShowGrid(false);
+  Table->setWordWrap(false);
   Table->verticalHeader()->hide();
   // Scroll to the later columns rather than squeeze every field name
   // down to the width of the translated heading.
@@ -180,16 +810,43 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   auto *Header = Table->horizontalHeader();
   Header->setMinimumSectionSize(Header->defaultSectionSize());
   Header->setSectionResizeMode(0, QHeaderView::Stretch);
+  if (InputBar) {
+    // Reserve enough room for a full version plus the inline checkmark.
+    // The name takes the spare space; the user can still resize the value.
+    const auto Metrics = Table->fontMetrics();
+    Table->setColumnWidth(1, QFontMetrics(codeColumnFont())
+                                 .horizontalAdvance(QStringLiteral(
+                                     " 65535.65535.65535.65535    ")));
+    const auto Example =
+        formatRange(QStringLiteral("file"), QStringLiteral("0x00000000"),
+                    QStringLiteral("0x00"));
+    Table->setColumnWidth(
+        2, Metrics.horizontalAdvance(QStringLiteral("  %1  ").arg(Example)));
+  }
   Header->setSectionsClickable(true);
+  Table->setItemDelegateForColumn(1, new ValueDelegate(*this));
+  Table->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(Table, &QTableWidget::customContextMenuRequested, this,
+          &ObjectInspectorView::fieldMenu);
+  Edit->setShortcut(Qt::Key_F2);
+  Edit->setShortcutContext(Qt::WidgetShortcut);
+  Table->addAction(Edit);
+  activateOnReturn(*Table);
+  connect(Table, &QTableWidget::activated, this, [this] {
+    if (Edit->isEnabled())
+      focusEditor();
+  });
   auto *Copy = new QShortcut(QKeySequence::Copy, Table);
+  Copy->setContext(Qt::WidgetShortcut);
   connect(Copy, &QShortcut::activated, this, [this] {
     const auto Row = selection();
     if (!Row.isEmpty()) {
-      QStringList Cells{Row["name"].toString(), Row["value"].toString()};
+      QStringList Cells{Row["name"].toString(),
+                        Table->item(Table->currentRow(), 1)->text()};
       for (const auto &V : Row["encoding"].toArray())
-        Cells << formatLocation(V.toObject());
+        Cells << formatLocation(V.toObject(), LocationText::Raw);
       for (const auto &V : Row["target"].toArray())
-        Cells << formatLocation(V.toObject());
+        Cells << formatLocation(V.toObject(), LocationText::Raw);
       QApplication::clipboard()->setText(Cells.join(QLatin1Char('\t')));
     }
   });
@@ -200,21 +857,31 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   FieldDetails->setUndoRedoEnabled(false);
   Hex = new QPlainTextEdit(Details);
   Hex->setObjectName(QStringLiteral("objectFileHex"));
-  Hex->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+  Hex->setFont(codeColumnFont());
   Hex->setReadOnly(true);
   Hex->setLineWrapMode(QPlainTextEdit::NoWrap);
   // These are reading modes, not commands. Keep their translated names
   // visible side by side even when the structure pane takes some width.
   Details->addTab(FieldDetails, tr("Details"));
   Details->addTab(Hex, tr("File Hex"));
-  EditPreview = new QPlainTextEdit(Details);
-  EditPreview->setObjectName(QStringLiteral("objectEditPreview"));
-  EditPreview->setReadOnly(true);
-  Details->addTab(EditPreview, tr("Edit Preview"));
+  connect(&Theme::instance(), &Theme::changed, this, [this] {
+    Hex->setFont(codeColumnFont());
+    styleChangeBytes(FieldDetails);
+    for (int I = 0; I < Table->rowCount(); ++I)
+      styleFieldLabels(*Table, I);
+    if (InputInfo && !browsingFolder())
+      InputInfo->setFont(Hex->font());
+  });
   Body->setStretchFactor(0, 2);
   Body->setStretchFactor(1, 1);
   Split->setStretchFactor(0, 0);
   Split->setStretchFactor(1, 1);
+  if (InputBar) {
+    // The table and details already scroll independently. Don't let their
+    // combined preferred heights push the page controls below the dock.
+    Split->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    Split->setMinimumHeight(Split->minimumSizeHint().height());
+  }
   Layout->addWidget(Split, 1);
 
   auto *Footer = new FlowLayout;
@@ -263,13 +930,8 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Footer->setAlignment(Actions, Qt::AlignTrailing);
   Layout->addLayout(Footer);
 
-  connect(Slices, &QComboBox::currentIndexChanged, this, [this] {
-    if (!Populating) {
-      invalidatePreview();
-      Offset = 0;
-      requestPage();
-    }
-  });
+  connect(Slices, &QComboBox::currentIndexChanged, this,
+          &ObjectInspectorView::switchSlice);
   connect(Filter, &QLineEdit::returnPressed, this, [this] {
     Offset = 0;
     requestPage();
@@ -282,6 +944,15 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   });
   connect(Cancel, &QPushButton::clicked, this, [this] {
     if (!Active.isEmpty()) {
+      if (Pending == Reply::Apply || Pending == Reply::Extract) {
+        // A request to stop a write isn't proof that it stopped. Retain
+        // its terminal reply, but do not let it resume an earlier quit.
+        Stopping = true;
+        AfterRequest = {};
+        Client.request("cancel", {{"request_id", Active}});
+        Cancel->setEnabled(false);
+        return;
+      }
       clearRequest();
       Status->setText(tr("Cancelled"));
       updateActions();
@@ -294,7 +965,10 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
     requestPage();
   });
   connect(Table, &QTableWidget::currentCellChanged, this,
-          [this] { showField(); });
+          [this](int Row, int, int PreviousRow) {
+            if (Row != PreviousRow)
+              showField();
+          });
   connect(Table->horizontalHeader(), &QHeaderView::sectionClicked, this,
           [this](int Column) {
             if (Column > 1)
@@ -333,12 +1007,16 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   connect(&Client, &EngineClient::message, this, &ObjectInspectorView::receive);
   connect(&Client, &EngineClient::failure, this, [this](const QString &Error) {
     Ready = false;
+    AfterRequest = {};
+    Stopping = false;
     Active.clear();
     Status->setText(Error);
     updateActions();
   });
   connect(&Client, &EngineClient::stopped, this, [this] {
     Ready = false;
+    AfterRequest = {};
+    Stopping = false;
     Active.clear();
     Status->setText(tr("Inspector worker stopped."));
     updateActions();
@@ -348,16 +1026,181 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
 }
 
 void ObjectInspectorView::clearRequest() {
+  AfterRequest = {};
+  Stopping = false;
   if (!Active.isEmpty())
     Client.request("cancel", {{"request_id", Active}});
   Active.clear();
 }
 
-void ObjectInspectorView::setInput(QString Path) {
-  if (Path == Input)
+void ObjectInspectorView::updateInputBar(bool BackToFolder) {
+  const QFileInfo Info(Input);
+  const auto Path = QDir::toNativeSeparators(Input);
+  const auto Name = Info.isRoot() ? Path : Info.fileName();
+  // A short name gets its natural width. Long names share the line with
+  // the path or format, without imposing a minimum width on the dock.
+  if (InputBar && !Name.isEmpty())
+    Summary->setMaximumWidth(
+        Summary->fontMetrics()
+            .size(Qt::TextSingleLine, singleLineDisplayText(Name))
+            .width());
+  Summary->setFullText(Name);
+  Summary->setToolTip(Qt::convertFromPlainText(leftToRight(Path)));
+  Summary->setAccessibleDescription(Path);
+  if (!InputBar)
     return;
+  const bool Empty = Input.isEmpty();
+  EmptyHint->setVisible(Empty);
+  InputIcon->setVisible(!Empty);
+  Summary->setVisible(!Empty);
+  InputInfo->setVisible(!Empty);
+  // Directory-based artifacts and explicit profiles belong to the inspector.
+  // A plain folder is just a local picker, even before the worker says hello.
+  const auto Suffix = Info.suffix().toLower();
+  const bool Browse =
+      BackToFolder || (!Empty && InputOptions.isEmpty() && Info.isDir() &&
+                       Suffix != "app" && Suffix != "smali");
+  InputIcon->setIcon(Browse ? icon("folder") : fileIconForName(Info));
+  const auto Parent = Browse && !Info.isRoot()
+                          ? QDir::toNativeSeparators(Info.absolutePath())
+                          : QString();
+  InputInfo->setFont(Browse ? font() : codeColumnFont());
+  InputInfo->setFullText(leftToRight(Parent));
+  InputInfo->setToolTip(Qt::convertFromPlainText(leftToRight(Parent)));
+  if (Browse) {
+    clearRequest();
+    Status->clear();
+    if (!Folder) {
+      Folder = new FolderPage(*this);
+      layout()->addWidget(Folder);
+    }
+    Folder->showFolder(Input);
+  }
+  FolderBack->setVisible(Folder && !Folder->History.isEmpty());
+  ReportBody->setVisible(!Empty && !Browse);
+  if (Folder)
+    Folder->setVisible(Browse);
+  if (Browse && !Folder->Entries->isHidden())
+    Folder->Entries->setFocus(Qt::OtherFocusReason);
+  else if (Browse)
+    Folder->Filter->setFocus(Qt::OtherFocusReason);
+  else if (FolderBack->isVisible())
+    Filter->setFocus(Qt::OtherFocusReason);
+}
+
+bool ObjectInspectorView::browsingFolder() const {
+  return Folder && !Folder->isHidden();
+}
+
+bool ObjectInspectorView::event(QEvent *Event) {
+  // Native editor shortcuts have priority; remaining commands belong
+  // to this view, not to the native project behind it.
+  if (InputBar && (Event->type() == QEvent::ShortcutOverride ||
+                   Event->type() == QEvent::KeyPress)) {
+    auto *Key = static_cast<QKeyEvent *>(Event);
+    const bool Find = Key->matches(QKeySequence::Find);
+    auto *Command =
+        (Key->matches(QKeySequence::Save) || Key->matches(QKeySequence::SaveAs))
+            ? Save
+        : Key->matches(QKeySequence::Undo) ? Undo
+        : Key->matches(QKeySequence::Redo) ? Redo
+                                           : nullptr;
+    if (Find || Command) {
+      Key->accept();
+      if (Event->type() == QEvent::KeyPress && !Key->isAutoRepeat()) {
+        auto *Query = browsingFolder() ? Folder->Filter : Filter;
+        if (Find && Query->isVisible()) {
+          Query->setFocus(Qt::ShortcutFocusReason);
+          Query->selectAll();
+        } else if (Command && !browsingFolder() && Command->isEnabled()) {
+          Command->trigger();
+        }
+      }
+      return true;
+    }
+  }
+  return QWidget::event(Event);
+}
+
+bool ObjectInspectorView::editOrCopyPending() const {
+  return !Active.isEmpty() &&
+         (Pending == Reply::Prepare || Pending == Reply::Apply ||
+          Pending == Reply::Extract);
+}
+
+bool ObjectInspectorView::requestWorkbenchClose(QWidget *Owner) {
+  const auto Retry = [this] { emit workbenchCloseReady(); };
+  if (editOrCopyPending()) {
+    if (!Stopping)
+      AfterRequest = Retry;
+    return false;
+  }
+  return requestTargetChange(Owner, Retry);
+}
+
+bool ObjectInspectorView::requestTargetChange(QWidget *Owner,
+                                              std::function<void()> Resume) {
+  // Focus may still be in the value cell when the window closes.
+  if (Table->findChild<QLineEdit *>("objectValueEditor"))
+    Table->setFocus(Qt::OtherFocusReason);
+  if (editOrCopyPending()) {
+    if (!Stopping && !AfterRequest)
+      AfterRequest = [this, Owner, Resume] {
+        if (requestTargetChange(Owner, Resume))
+          Resume();
+      };
+    return false;
+  }
+  const auto &Edits = History.at(HistoryIndex);
+  if (Edits.isEmpty() || Edits == Saved)
+    return true;
+  // Closing a tab hides it. A different page may still veto a quit, so
+  // keep the edits until the workbench actually replaces this target.
+  QMessageBox Question(
+      QMessageBox::Question, tr("Object Inspector"),
+      tr("Save changes to %1 as a new file?")
+          .arg(leftToRight(QDir::toNativeSeparators(Input))),
+      QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, Owner);
+  Question.setTextFormat(Qt::PlainText);
+  Question.setDefaultButton(QMessageBox::Save);
+  const auto Choice = Question.exec();
+  if (Choice == QMessageBox::Save)
+    saveCopy(Owner, std::move(Resume));
+  return Choice == QMessageBox::Discard;
+}
+
+void ObjectInspectorView::followTarget(const QString &Path, bool Reload) {
+  // No project is different from closing a project: leaving the welcome
+  // screen or restoring the desktop must not erase a standalone folder.
+  if (Path.isEmpty() && !Following)
+    return;
+  if (Following && !Reload && Path == Input)
+    return;
+  Following = !Path.isEmpty();
+  if (Folder)
+    Folder->History.clear();
+  openInput(Path);
+}
+
+void ObjectInspectorView::setInput(QString Path) {
+  if (Following)
+    return;
+  if (InputBar && Path.endsWith(QLatin1Char('/')))
+    Path = QDir::cleanPath(Path);
+  if (Path == Input && !Active.isEmpty())
+    return;
+  const auto Open = [this, Path] {
+    if (Folder)
+      Folder->History.clear();
+    openInput(Path);
+  };
+  if (requestTargetChange(this, Open))
+    Open();
+}
+
+void ObjectInspectorView::openInput(QString Path, bool BackToFolder) {
   clearRequest();
-  invalidatePreview();
+  resetChanges();
   Input = std::move(Path);
   InputOptions = {};
   ArtifactSummary = {};
@@ -376,10 +1219,10 @@ void ObjectInspectorView::setInput(QString Path) {
   Populating = false;
   FieldDetails->clear();
   Hex->clear();
-  Summary->setText(QFileInfo(Input).fileName());
+  updateInputBar(BackToFolder);
   if (Ready)
     inspect();
-  else if (!Input.isEmpty())
+  else if (!Input.isEmpty() && !browsingFolder())
     Status->setText(tr("Starting inspector worker…"));
   updateActions();
 }
@@ -403,36 +1246,81 @@ void ObjectInspectorView::send(Reply Kind, const QJsonObject &Options) {
   Pending = Kind;
   Active =
       Client.request(kObjectOperation, {{"path", Input}, {"options", Options}});
-  Status->setText(tr("Reading…"));
+  auto Text = Kind == Reply::Apply ? tr("Saving…") : tr("Reading…");
+  if (Kind == Reply::FindEditable)
+    Text +=
+        QLatin1Char(' ') + Structure->topLevelItem(FindTables.first())->text(0);
+  Status->setText(Text);
   updateActions();
 }
 
 void ObjectInspectorView::inspect() {
+  if (browsingFolder())
+    return;
   if (!Input.isEmpty())
     send(Reply::Summary, options());
   else
-    Status->setText(tr("Choose a file to inspect from the File menu."));
+    Status->clear();
 }
 
-void ObjectInspectorView::requestPage() {
-  if (!Active.isEmpty() &&
-      (Pending == Reply::Apply || Pending == Reply::Extract))
-    return;
-  auto *Item = Structure->currentItem();
-  if (!Item)
-    return;
+QJsonObject ObjectInspectorView::pageOptions(int TableIndex,
+                                             qint64 From) const {
+  const auto *Item = Structure->topLevelItem(TableIndex);
   auto Request = options();
   Request["table"] = Item->data(0, Qt::UserRole).toString();
-  Request["search"] = Filter->text();
-  Request["offset"] = Offset;
+  Request["search"] = PageFilter;
+  Request["offset"] = From;
   Request["limit"] = kPageRows;
   Request["sort"] = Sort;
   Request["descending"] = Descending;
+  return Request;
+}
+
+void ObjectInspectorView::requestPage() {
+  if (editOrCopyPending())
+    return;
+  const int Index = Structure->indexOfTopLevelItem(Structure->currentItem());
+  if (Index < 0)
+    return;
+  // The field filter is applied on Return. An unfinished query shouldn't
+  // give a different search scope on the other tables than on this page.
+  PageFilter = Filter->text();
   Total = 0;
   const QSignalBlocker Block(Table);
   Table->setRowCount(0);
-  send(Reply::Page, Request);
+  send(Reply::Page, pageOptions(Index, Offset));
   showField();
+}
+
+void ObjectInspectorView::findEditable() {
+  // Only a returned row knows if it's editable. Check the displayed page
+  // first, then ask once per visible table, never walk a large table to EOF.
+  const int Rows = Table->rowCount();
+  for (int I = 1; I <= Rows; ++I) {
+    const int Row = (Table->currentRow() + I) % Rows;
+    const auto Field = Table->item(Row, 0)->data(Qt::UserRole).toJsonObject();
+    if (editWidth(Field)) {
+      Table->setCurrentCell(Row, 0);
+      focusEditor();
+      return;
+    }
+  }
+  FindTables.clear();
+  for (int I = 0; I < Structure->topLevelItemCount(); ++I) {
+    const auto *Item = Structure->topLevelItem(I);
+    if (!Item->isHidden() && (Item != Structure->currentItem() || Offset))
+      FindTables.append(I);
+  }
+  findInNextTable();
+}
+
+void ObjectInspectorView::findInNextTable() {
+  if (FindTables.isEmpty()) {
+    Status->setText(tr("No editable fields on the pages checked."));
+    updateActions();
+    return;
+  }
+  send(Reply::FindEditable, pageOptions(FindTables.first(), 0));
 }
 
 bool ObjectInspectorView::canReadBytes(const QJsonObject &Range) const {
@@ -494,8 +1382,12 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
       Message["status"] == "progress")
     return;
   Active.clear();
+  auto Finish = std::exchange(AfterRequest, {});
+  Stopping = false;
   const auto Report = Message["payload"].toObject();
   if (Message["status"] != "ok" || Report["status"] != "ok") {
+    Destination.clear();
+    PendingEdit = {};
     const auto fallback = tr("Object inspection failed.");
     Status->setText(
         Message["status"] == "ok"
@@ -509,28 +1401,71 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
   } else if (Pending == Reply::Page) {
     showPage(Report);
     return;
-  } else if (Pending == Reply::StageBytes) {
-    const auto Field = std::exchange(PendingField, {});
-    stageBytes(Field, Report["bytes"].toString());
-  } else if (Pending == Reply::Prepare) {
-    auto New = Report["plan"].toObject();
-    for (auto It = PlanOptions.begin(); It != PlanOptions.end(); ++It)
-      New[It.key()] = It.value();
-    PlanOptions = {};
-    resetPlan(New);
-    if (PendingEdit.isEmpty())
-      Status->setText(tr("Edit plan ready."));
-    else {
-      recordEdit(PendingEdit);
-      PendingEdit = {};
+  } else if (Pending == Reply::FindEditable) {
+    const auto Index = FindTables.takeFirst();
+    const auto Rows = Report["rows"].toArray();
+    for (int I = 0; I < Rows.size(); ++I) {
+      if (!editWidth(Rows.at(I).toObject()))
+        continue;
+      // A miss or cancellation must leave both panes untouched. Use the
+      // page that qualified the row instead of starting another request.
+      const QSignalBlocker Block(Structure);
+      Structure->setCurrentItem(Structure->topLevelItem(Index));
+      Offset = 0;
+      showPage(Report, I);
+      if (isAncestorOf(QApplication::focusWidget()))
+        focusEditor();
+      return;
     }
+    findInNextTable();
+    return;
+  } else if (Pending == Reply::ReadValue) {
+    const auto Bytes = Report["bytes"].toString();
+    auto Row = selection();
+    if (!editWidth(Row) || Bytes.size() != qsizetype(2 * editWidth(Row))) {
+      Status->setText(tr("Object inspection failed."));
+      updateActions();
+      return;
+    }
+    Row["bytes"] = Bytes;
+    Table->item(Table->currentRow(), 0)->setData(Qt::UserRole, Row);
+    renderValue(Table->currentRow());
+    Status->clear();
+    updateActions();
+    if (isAncestorOf(QApplication::focusWidget()))
+      focusEditor(EditAsBytes);
+    return;
+  } else if (Pending == Reply::Prepare) {
+    Binding = Report["plan"].toObject();
+    if (Binding.isEmpty()) {
+      Status->setText(tr("Object inspection failed."));
+      updateActions();
+      return;
+    }
+    if (!Destination.isEmpty()) {
+      for (auto It = PendingEdit.begin(); It != PendingEdit.end(); ++It)
+        Binding[It.key()] = It.value();
+      PendingEdit = {};
+      applyCopy();
+      AfterRequest = std::move(Finish);
+      return;
+    }
+    const auto Change = std::exchange(PendingEdit, {});
+    commitValue(Change, Change["new_bytes"].toString());
   } else if (Pending == Reply::Extract) {
     Status->setText(ArtifactSummary["can_export_artifacts"].toBool()
                         ? tr("Exported validated artifacts.")
                         : tr("Extracted a validated member copy."));
-  } else if (Pending == Reply::Preview || Pending == Reply::Apply) {
-    FreshPreview = Pending == Reply::Preview;
-    showPreview(Report);
+  } else if (Pending == Reply::Apply) {
+    if (!Report["published"].toBool()) {
+      Status->setText(tr("Object inspection failed."));
+      updateActions();
+      return;
+    }
+    Saved = History.at(HistoryIndex);
+    Status->setText(tr("Saved a validated copy: %1")
+                        .arg(leftToRight(QFileInfo(Destination).fileName())));
+    Destination.clear();
   } else {
     const auto Loc = Report["range"].toObject();
     auto At = Loc["start"].toString().toULongLong(nullptr, 0);
@@ -547,12 +1482,16 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
     Status->setText(formatLocation(Loc));
   }
   updateActions();
+  if (Finish)
+    Finish();
 }
 
 void ObjectInspectorView::showSummary(const QJsonObject &Report) {
   ArtifactSummary = Report["summary"].toObject();
   const auto &Source = ArtifactSummary;
-  QStringList Parts{QFileInfo(Input).fileName()};
+  QStringList Parts;
+  if (!InputBar)
+    Parts.append(QFileInfo(Input).fileName());
   for (const auto Key : {"format", "profile", "architecture"})
     if (const auto Value = Source[Key].toString(); !Value.isEmpty())
       Parts.append(Value);
@@ -564,7 +1503,13 @@ void ObjectInspectorView::showSummary(const QJsonObject &Report) {
   }
   if (Source["signature"] == "present_unverified")
     Parts.append(tr("Signature present, unverified"));
-  Summary->setText(Parts.join(QStringLiteral("  ·  ")));
+  auto *Description = InputBar ? InputInfo : Summary;
+  const auto Text = Parts.join(QStringLiteral("  ·  "));
+  Description->setFullText(Text);
+  Description->setToolTip(Qt::convertFromPlainText(
+      InputBar ? Text
+               : leftToRight(QDir::toNativeSeparators(Input)) +
+                     QLatin1Char('\n') + Text));
 
   if (!Structure->topLevelItemCount()) {
     Populating = true;
@@ -582,7 +1527,11 @@ void ObjectInspectorView::showSummary(const QJsonObject &Report) {
     const auto Tables = Report["tables"].toArray();
     for (const auto &V : Tables) {
       const auto Table = V.toObject();
-      auto *Item = new QTreeWidgetItem(Structure, {Table["name"].toString()});
+      const auto Name = Table["name"].toString();
+      const auto Title = tableTitle(Name);
+      auto *Item = new QTreeWidgetItem(Structure, {Title});
+      if (Title != Name)
+        Item->setToolTip(0, Name);
       Item->setData(0, Qt::UserRole, Table["id"].toString());
     }
     Populating = false;
@@ -598,6 +1547,7 @@ void ObjectInspectorView::filterStructure() {
   for (int I = 0; I < Structure->topLevelItemCount(); ++I) {
     auto *Item = Structure->topLevelItem(I);
     const bool Match = Item->text(0).contains(Text, Qt::CaseInsensitive) ||
+                       Item->toolTip(0).contains(Text, Qt::CaseInsensitive) ||
                        Item->data(0, Qt::UserRole)
                            .toString()
                            .contains(Text, Qt::CaseInsensitive);
@@ -623,7 +1573,7 @@ void ObjectInspectorView::filterStructure() {
   }
 }
 
-void ObjectInspectorView::showPage(const QJsonObject &Report) {
+void ObjectInspectorView::showPage(const QJsonObject &Report, int Current) {
   showSummary(Report);
   const auto Rows = Report["rows"].toArray();
   Total = Report["total"].toInteger();
@@ -635,27 +1585,29 @@ void ObjectInspectorView::showPage(const QJsonObject &Report) {
     const auto Target = location(Row, "target", QStringLiteral("file"));
     auto *Name = new QTableWidgetItem(Row["name"].toString());
     Name->setData(Qt::UserRole, Row);
+    Name->setFlags(Name->flags() & ~Qt::ItemIsEditable);
+    if (editWidth(Row))
+      Name->setIcon(icon(QStringLiteral("rename")));
     Table->setItem(I, 0, Name);
-    Table->setItem(I, 1, new QTableWidgetItem(Row["value"].toString()));
-    Table->setItem(
-        I, 2,
-        new QTableWidgetItem(formatLocation(File.isEmpty() ? Target : File)));
-    const auto State = Row["status"].toString();
-    Table->setItem(
-        I, 3,
-        new QTableWidgetItem(
-            State == "ok"
-                ? (Row["editable"].toBool() ? tr("Editable") : tr("Read-only"))
-                : describeStatus(State)));
+    Table->setItem(I, 1, new QTableWidgetItem);
+    auto *Location =
+        new QTableWidgetItem(formatLocation(File.isEmpty() ? Target : File));
+    Location->setToolTip(Qt::convertFromPlainText(Location->text()));
+    Location->setFlags(Location->flags() & ~Qt::ItemIsEditable);
+    Table->setItem(I, 2, Location);
+    auto *State = new QTableWidgetItem;
+    State->setFlags(State->flags() & ~Qt::ItemIsEditable);
+    Table->setItem(I, 3, State);
+    renderValue(I);
   }
   if (!Rows.isEmpty())
-    Table->setCurrentCell(0, 0);
-  auto Text = Rows.isEmpty() ? (Filter->text().isEmpty() ? tr("No items")
-                                                         : tr("No results"))
-                             : tr("%1–%2 of %3")
-                                   .arg(Offset + 1)
-                                   .arg(Offset + Rows.size())
-                                   .arg(Total);
+    Table->setCurrentCell(Current, 0);
+  auto Text = Rows.isEmpty()
+                  ? (PageFilter.isEmpty() ? tr("No items") : tr("No results"))
+                  : tr("%1–%2 of %3")
+                        .arg(Offset + 1)
+                        .arg(Offset + Rows.size())
+                        .arg(Total);
   const auto Diagnostics = Report["diagnostics"].toArray();
   if (!Diagnostics.isEmpty())
     Text += QStringLiteral("  ·  ") +
@@ -680,156 +1632,262 @@ bool ObjectInspectorView::canDisassemble() const {
 }
 
 void ObjectInspectorView::showField() {
+  // Both byte views belong to one row, including a pending full-width
+  // read for an editor. A late reply must not populate the next row.
+  if (!Active.isEmpty() &&
+      (Pending == Reply::Bytes || Pending == Reply::ReadValue)) {
+    clearRequest();
+    Status->setText(tr("Cancelled"));
+  }
+  Hex->clear();
+  if (Details->currentWidget() == Hex)
+    Details->setCurrentWidget(FieldDetails);
   const auto Row = selection();
   auto Text = Row["description"].toString();
+  if (!Row.isEmpty()) {
+    const auto State = !changeFor(Row).isEmpty() ? tr("Edited")
+                       : editWidth(Row)          ? tr("Editable")
+                                                 : tr("Read-only");
+    Text = Text.isEmpty() ? State : State + QStringLiteral("  ·  ") + Text;
+  }
   for (const auto &V : Row["encoding"].toArray())
-    Text += tr("\nField %1").arg(formatLocation(V.toObject()));
+    Text += tr("\nField: %1").arg(formatLocation(V.toObject()));
   for (const auto &V : Row["target"].toArray())
-    Text += tr("\nTarget %1").arg(formatLocation(V.toObject()));
-  if (const auto Order = Row["byte_order"].toString(); !Order.isEmpty())
-    Text += tr("\nByte order: %1").arg(Order);
-  if (const auto Bytes = Row["bytes"].toString(); !Bytes.isEmpty())
-    Text += tr("\nRaw bytes: %1").arg(Bytes);
+    Text += tr("\nTarget: %1").arg(formatLocation(V.toObject()));
+  if (const auto Order = Row["byte_order"].toString(); !Order.isEmpty()) {
+    const auto Label = Order == "little" ? tr("little-endian")
+                       : Order == "big"  ? tr("big-endian")
+                                         : Order;
+    Text += tr("\nByte order: %1").arg(Label);
+  }
+  const auto Change = changeFor(Row);
+  if (Change.isEmpty()) {
+    if (const auto Bytes = Row["bytes"].toString(); !Bytes.isEmpty())
+      Text += tr("\nRaw bytes: %1").arg(Bytes);
+  }
   if (Row["id"].isString())
     Text += tr("\nField ID: %1").arg(Row["id"].toString());
-  // Replace the read-only text in place without resetting the editor layout.
+  // Write the plain description first, then mark only real byte changes.
+  // A field name containing a newline must not be able to style a row.
   QTextCursor Cursor(FieldDetails->document());
   Cursor.select(QTextCursor::Document);
-  Cursor.insertText(Text.trimmed());
+  Cursor.insertText(Text.trimmed(), QTextCharFormat{});
+  Cursor.block().setUserState(-1);
+  if (!Change.isEmpty()) {
+    Cursor.insertBlock();
+    Cursor.insertText(QStringLiteral("−  ") + Change["old_bytes"].toString());
+    Cursor.block().setUserState(int(ColorRole::DiffRemoved));
+    Cursor.insertBlock();
+    Cursor.insertText(QStringLiteral("+  ") + Change["new_bytes"].toString());
+    Cursor.block().setUserState(int(ColorRole::DiffAdded));
+    styleChangeBytes(FieldDetails);
+  }
   Cursor.movePosition(QTextCursor::Start);
   FieldDetails->setTextCursor(Cursor);
   updateActions();
 }
 
-void ObjectInspectorView::setupPlanMenu() {
-  auto *Menu = new QMenu(PlanMenu);
-  PlanMenu->setMenu(Menu);
-  Stage =
-      Menu->addAction(icon(QStringLiteral("rename")), tr("Stage field edit…"),
-                      this, &ObjectInspectorView::stage);
-  Stage->setObjectName(QStringLiteral("objectStageEdit"));
-  Undo = Menu->addAction(icon(QStringLiteral("undo")), tr("Undo staged edit"),
-                         this, [this] {
-                           Plan["operations"] = History.at(--HistoryIndex);
-                           invalidatePreview();
-                           updateActions();
-                         });
-  Redo = Menu->addAction(icon(QStringLiteral("redo")), tr("Redo staged edit"),
-                         this, [this] {
-                           Plan["operations"] = History.at(++HistoryIndex);
-                           invalidatePreview();
-                           updateActions();
-                         });
-  Preview =
-      Menu->addAction(icon(QStringLiteral("text_view")), tr("Preview plan"),
-                      this, [this] { submitPlan(false); });
-  Preview->setObjectName(QStringLiteral("objectPreviewPlan"));
-  ApplyPlan =
-      Menu->addAction(icon(QStringLiteral("file_produce")), tr("Export copy…"),
-                      this, [this] { submitPlan(true); });
-  ApplyPlan->setObjectName(QStringLiteral("objectExportCopy"));
-  Menu->addSeparator();
-  ImportPlan =
-      Menu->addAction(icon(QStringLiteral("file_load")), tr("Import plan…"),
-                      this, &ObjectInspectorView::importPlan);
-  ImportPlan->setObjectName(QStringLiteral("objectImportPlan"));
-  SavePlan = Menu->addAction(icon(QStringLiteral("save")), tr("Save plan…"),
-                             this, &ObjectInspectorView::savePlan);
-  SavePlan->setObjectName(QStringLiteral("objectSavePlan"));
-  NewPlan = Menu->addAction(icon(QStringLiteral("function_create")),
-                            tr("New edit plan…"), this,
-                            &ObjectInspectorView::startPlan);
-  Menu->addAction(icon(QStringLiteral("output_clear")), tr("Clear staged plan"),
-                  this, [this] {
-                    resetPlan();
-                    updateActions();
-                  });
+void ObjectInspectorView::setupEditCommands(QHBoxLayout *Commands) {
+  const auto Add = [this, Commands](const char *Name, const char *Symbol,
+                                    const QString &Text, bool Caption) {
+    auto *Action = new QAction(icon(QString::fromLatin1(Symbol)), Text, this);
+    Action->setObjectName(QString::fromLatin1(Name));
+    auto *Button = makeRowTool(this, Action->icon());
+    Button->setObjectName(Action->objectName() + QStringLiteral("Button"));
+    Button->setDefaultAction(Action);
+    Button->setAccessibleName(Text);
+    if (Caption)
+      Button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    Commands->addWidget(Button);
+    return Action;
+  };
+  Edit = Add("objectEditValue", "rename", tr("Edit value"), true);
+  connect(Edit, &QAction::triggered, this, [this] { focusEditor(); });
+  Undo = Add("objectUndo", "undo", tr("Undo"), false);
+  connect(Undo, &QAction::triggered, this, [this] {
+    --HistoryIndex;
+    refreshChanges();
+  });
+  Redo = Add("objectRedo", "redo", tr("Redo"), false);
+  connect(Redo, &QAction::triggered, this, [this] {
+    ++HistoryIndex;
+    refreshChanges();
+  });
+  Save = Add("objectSaveAs", "save", tr("Save As…"), true);
+  Save->setToolTip(tr("Save a new file without changing the original"));
+  connect(Save, &QAction::triggered, this, [this] { saveCopy(this); });
 }
 
-bool ObjectInspectorView::matchesPlan() const {
-  if (Plan.isEmpty() || PlanInput != Input)
-    return false;
-  const auto Selected = options();
-  return Plan.value("slice") == Selected.value("slice") &&
-         (!Selected.contains("contract") ||
-          Plan.value("contract") == Selected.value("contract")) &&
-         (!Selected.contains("hardfork") ||
-          Plan.value("hardfork") == Selected.value("hardfork"));
-}
-
-void ObjectInspectorView::invalidatePreview() {
-  FreshPreview = false;
-  if (EditPreview)
-    EditPreview->clear();
-}
-
-void ObjectInspectorView::resetPlan(QJsonObject Value) {
-  Plan = std::move(Value);
-  PlanInput = Plan.isEmpty() ? QString() : Input;
-  History = {Plan.value("operations").toArray()};
-  HistoryIndex = 0;
-  invalidatePreview();
-}
-
-void ObjectInspectorView::stage() {
+void ObjectInspectorView::fieldMenu(const QPoint &Point) {
+  const bool Keyboard = Point == QPoint(-1, -1);
+  const auto Index = Keyboard ? Table->currentIndex() : Table->indexAt(Point);
+  if (!Index.isValid())
+    return;
+  Table->setCurrentIndex(Index);
   const auto Row = selection();
-  const auto Old = Row["bytes"].toString();
-  const auto Location = location(Row, "encoding", QStringLiteral("file"));
-  const auto Width = Location["size"].toString().toULongLong(nullptr, 0);
-  if (!Width || Width > 4096) {
-    Status->setText(
-        tr("This field exceeds the structured editor's byte limit."));
-    return;
+  const auto Change = changeFor(Row);
+  auto *Menu = new QMenu(Table);
+  Menu->setObjectName(QStringLiteral("objectFieldMenu"));
+  Menu->setAttribute(Qt::WA_DeleteOnClose);
+  Menu->addAction(Edit);
+  if (Edit->isEnabled()) {
+    const auto Bytes = Change["new_bytes"].toString(Row["bytes"].toString());
+    if (valueForm(Row, Bytes) == ValueForm::Text &&
+        Row["id"] != "evm.annotation.label")
+      Menu->addAction(icon("bytes"), tr("Edit as hex"), this,
+                      [this] { focusEditor(true); });
+    if (!Change.isEmpty())
+      Menu->addAction(icon("undo"), tr("Restore original value"), this,
+                      [this, Row, Change] {
+                        commitValue(Row, Change["old_bytes"].toString());
+                      });
+  } else if (FindEditable->isEnabled()) {
+    Menu->addAction(FindEditable->icon(), FindEditable->text(), FindEditable,
+                    &QPushButton::click);
   }
-  if (quint64(Old.size()) == Width * 2) {
-    stageBytes(Row, Old);
-    return;
-  }
-  PendingField = Row;
-  send(Reply::StageBytes, {{"action", "bytes"}, {"range", Location}});
+  Menu->addSeparator();
+  const auto Value = Table->item(Index.row(), 1)->text();
+  Menu->addAction(rowIcon("copy"), tr("Copy value"), this,
+                  [Value] { QApplication::clipboard()->setText(Value); });
+  if (ShowEncoding->isEnabled())
+    Menu->addAction(ShowEncoding->icon(), ShowEncoding->text(), ShowEncoding,
+                    &QPushButton::click);
+  // A delayed popup must not send an edit to a different page or target.
+  connect(Table->model(), &QAbstractItemModel::rowsAboutToBeRemoved, Menu,
+          &QMenu::close);
+  const auto At = Keyboard ? Table->visualRect(Index).center() : Point;
+  Menu->popup(Table->viewport()->mapToGlobal(At));
 }
 
-void ObjectInspectorView::stageBytes(const QJsonObject &Row,
-                                     const QString &Old) {
-  if (Old.isEmpty())
+void ObjectInspectorView::focusEditor(bool Bytes) {
+  if (!Edit->isEnabled() || !isVisible())
     return;
-  bool Accepted = false;
-  const auto Value =
-      QInputDialog::getText(
-          this, tr("Stage field edit"),
-          tr("New hexadecimal bytes for %1").arg(Row["name"].toString()),
-          QLineEdit::Normal, Old, &Accepted)
-          .trimmed();
-  if (!Accepted)
+  const auto Row = selection();
+  const auto Width = editWidth(Row);
+  if (!Width)
     return;
-  const QRegularExpression HexDigits(QStringLiteral("^[0-9a-fA-F]+$"));
-  if (Value.size() != Old.size() || !HexDigits.match(Value).hasMatch()) {
-    Status->setText(tr("Enter %1 hexadecimal byte pairs.").arg(Old.size() / 2));
+  EditAsBytes = Bytes;
+  Details->setCurrentWidget(FieldDetails);
+  Table->setFocus(Qt::OtherFocusReason);
+  const auto Change = changeFor(Row);
+  if (Change.isEmpty() &&
+      Row["bytes"].toString().size() != qsizetype(Width * 2)) {
+    // The report contains only a prefix for a large field. Fetch its full
+    // value once and invalidate the reply if selection or target changes.
+    const auto Range = location(Row, "encoding", QStringLiteral("file"));
+    send(Reply::ReadValue, {{"action", "bytes"}, {"range", Range}});
     return;
   }
+  Table->setCurrentCell(Table->currentRow(), 1);
+  Table->scrollToItem(Table->currentItem());
+  Table->editItem(Table->currentItem());
+}
+
+void ObjectInspectorView::commitValue(const QJsonObject &Row,
+                                      const QString &HexValue) {
+  if (!Active.isEmpty() || !editWidth(Row))
+    return;
+  const auto Current = changeFor(Row);
+  const auto Original = Current["old_bytes"].toString(Row["bytes"].toString());
+  if (HexValue == Current["new_bytes"].toString(Original))
+    return;
+  if (Binding.isEmpty()) {
+    // Bind the first change to this exact input, not to a path that may
+    // name a different file by the time the user decides to save.
+    PendingEdit = Row;
+    PendingEdit["new_bytes"] = HexValue;
+    auto Request = options();
+    Request["action"] = "prepare";
+    send(Reply::Prepare, Request);
+    return;
+  }
+  auto Edits = History.at(HistoryIndex);
   const QJsonObject Edit{
-      {"field", Row["id"]}, {"old_bytes", Old}, {"new_bytes", Value.toLower()}};
-  if (!Plan.isEmpty()) {
-    recordEdit(Edit);
-    return;
+      {"field", Row["id"]}, {"old_bytes", Original}, {"new_bytes", HexValue}};
+  if (Current.isEmpty())
+    Edits.append(Edit);
+  else {
+    for (qsizetype I = 0; I < Edits.size(); ++I) {
+      if (Edits.at(I).toObject()["field"] != Row["id"])
+        continue;
+      if (HexValue == Original)
+        Edits.removeAt(I);
+      else
+        Edits.replace(I, Edit);
+      break;
+    }
   }
-  PendingEdit = Edit;
-  PlanOptions = {};
-  auto Request = options();
-  Request["action"] = "prepare";
-  send(Reply::Prepare, Request);
+  History.resize(HistoryIndex + 1);
+  History.append(std::move(Edits));
+  ++HistoryIndex;
+  refreshChanges();
 }
 
-void ObjectInspectorView::startPlan() {
+void ObjectInspectorView::resetChanges() {
+  History = {QJsonArray{}};
+  HistoryIndex = 0;
+  Saved = {};
+  PendingEdit = {};
+  Binding = {};
+  Destination.clear();
+}
+
+QJsonObject ObjectInspectorView::changeFor(const QJsonObject &Row) const {
+  if (editWidth(Row))
+    for (const auto &Item : History.at(HistoryIndex)) {
+      const auto Edit = Item.toObject();
+      if (Edit["field"] == Row["id"])
+        return Edit;
+    }
+  return {};
+}
+
+void ObjectInspectorView::renderValue(int Index) {
+  const auto Row = Table->item(Index, 0)->data(Qt::UserRole).toJsonObject();
+  const auto Change = changeFor(Row);
+  const auto Width = editWidth(Row);
+  const auto Bytes = Change["new_bytes"].toString(Row["bytes"].toString());
+  auto *Value = Table->item(Index, 1);
+  // For a note, the wire value may describe the length rather than the
+  // contents. Show the same value on both sides of an edit or an undo.
+  Value->setText(Width && Bytes.size() == qsizetype(2 * Width)
+                     ? formatValue(valueForm(Row, Bytes), Bytes)
+                     : Row["value"].toString());
+  Value->setToolTip(Qt::convertFromPlainText(Value->text()));
+  Value->setFlags(Value->flags().setFlag(Qt::ItemIsEditable, Width > 0));
+  auto *State = Table->item(Index, 3);
+  const auto Status = Row["status"].toString();
+  State->setText(!Change.isEmpty() ? tr("Edited")
+                 : Status != "ok"  ? describeStatus(Status)
+                 : Width           ? tr("Editable")
+                                   : tr("Read-only"));
+  State->setData(Qt::UserRole, !Change.isEmpty());
+  styleFieldLabels(*Table, Index);
+}
+
+void ObjectInspectorView::refreshChanges() {
+  const QSignalBlocker Block(Table);
+  for (int Index = 0; Index < Table->rowCount(); ++Index)
+    renderValue(Index);
+  const auto Count = History.at(HistoryIndex).size();
+  Status->setText(Count ? tr("Modified fields: %1").arg(Count)
+                        : tr("Original values restored."));
+  showField();
+}
+
+void ObjectInspectorView::saveCopy(QWidget *Owner,
+                                   std::function<void()> Resume) {
+  if (!Save->isEnabled())
+    return;
+  const bool Special = History.at(HistoryIndex).isEmpty();
   QJsonObject Overrides;
-  if (ArtifactSummary["format"] == "model") {
+  if (Special && ArtifactSummary["format"] == "model") {
     bool Accepted = false;
     const QStringList Choices{
         tr("Copy original bytes"), tr("Reconstruct and keep templates"),
         tr("Remove chat template"), tr("Replace chat template")};
-    const auto Selected =
-        QInputDialog::getItem(this, tr("New GGUF edit plan"), tr("Operation"),
-                              Choices, 0, false, &Accepted);
+    const auto Selected = QInputDialog::getItem(
+        Owner, tr("Save As…"), tr("Operation"), Choices, 0, false, &Accepted);
     if (!Accepted)
       return;
     const auto Index = Choices.indexOf(Selected);
@@ -840,7 +1898,7 @@ void ObjectInspectorView::startPlan() {
                                                : "replace";
       if (Index == 3) {
         const auto Text = QInputDialog::getMultiLineText(
-            this, tr("Replace chat template"), tr("New template text"), {},
+            Owner, tr("Replace chat template"), tr("New template text"), {},
             &Accepted);
         if (!Accepted)
           return;
@@ -848,26 +1906,74 @@ void ObjectInspectorView::startPlan() {
       }
       Overrides = {{"mode", "gguf_reconstruction"}, {"policy", Policy}};
     }
-  }
-  if (ArtifactSummary["format"] == "web") {
+  } else if (Special && ArtifactSummary["format"] == "web") {
     bool Accepted = false;
     const QStringList Passes{"constant_folding", "string_recovery",
                              "scope_renaming", "boolean_branches"};
-    const auto Pass =
-        QInputDialog::getItem(this, tr("New Web edit plan"), tr("Rewrite pass"),
-                              Passes, 0, false, &Accepted);
+    const auto Pass = QInputDialog::getItem(
+        Owner, tr("Save As…"), tr("Rewrite pass"), Passes, 0, false, &Accepted);
     if (!Accepted)
       return;
     Overrides["pass"] = Pass;
   }
-  PendingEdit = {};
-  PlanOptions = std::move(Overrides);
+  const QFileInfo File(Input);
+  auto Name = File.completeBaseName() + QStringLiteral(".edited");
+  if (!File.suffix().isEmpty())
+    Name += QLatin1Char('.') + File.suffix();
+  Destination = QFileDialog::getSaveFileName(
+      Owner, tr("Save As…"), File.dir().filePath(Name), {}, nullptr,
+      QFileDialog::DontConfirmOverwrite);
+  if (Destination.isEmpty())
+    return;
+  if (QFileInfo::exists(Destination)) {
+    Status->setText(
+        tr("Choose a new filename. Existing files are not replaced."));
+    Destination.clear();
+    return;
+  }
+  if (Special) {
+    PendingEdit = std::move(Overrides);
+    auto Request = options();
+    Request["action"] = "prepare";
+    send(Reply::Prepare, Request);
+  } else {
+    applyCopy();
+  }
+  AfterRequest = std::move(Resume);
+}
+
+void ObjectInspectorView::applyCopy() {
   auto Request = options();
-  Request["action"] = "prepare";
-  send(Reply::Prepare, Request);
+  auto Changes = Binding;
+  Changes["operations"] = History.at(HistoryIndex);
+  Request["plan"] = Changes;
+  Request["action"] = "apply";
+  Request["output"] = Destination;
+  send(Reply::Apply, Request);
+}
+
+void ObjectInspectorView::switchSlice(int Index) {
+  if (Populating || Index < 0)
+    return;
+  const int Previous =
+      Slices->findData(ArtifactSummary["slice"].toObject()["index"].toInt(-1));
+  const QSignalBlocker Block(Slices);
+  if (Previous >= 0)
+    Slices->setCurrentIndex(Previous);
+  const auto Select = [this, Index] {
+    const QSignalBlocker Block(Slices);
+    Slices->setCurrentIndex(Index);
+    resetChanges();
+    Offset = 0;
+    requestPage();
+  };
+  if (requestTargetChange(this, Select))
+    Select();
 }
 
 void ObjectInspectorView::changeOptions() {
+  if (editOrCopyPending())
+    return;
   QDialog Dialog(this);
   Dialog.setWindowTitle(tr("Artifact input options"));
   Dialog.setWindowIcon(icon("options"));
@@ -913,35 +2019,43 @@ void ObjectInspectorView::changeOptions() {
       QSize(::neverd::limits::gui_config::kMainWindowInputDialogWidth, 0)));
   if (Dialog.exec() != QDialog::Accepted)
     return;
-  InputOptions = {};
+  QJsonObject Options;
   const auto Kind = Family.currentText();
   if (Kind != "auto")
-    InputOptions["input_kind"] = Kind;
+    Options["input_kind"] = Kind;
   for (const auto &[Key, Value] :
        {std::pair{"profile", Profile.text()},
         std::pair{"contract", Contract.text()},
         std::pair{"hardfork", Hardfork.text()},
         std::pair{"initializer", Initializer.text()}})
     if (!Value.isEmpty())
-      InputOptions[Key] = Value;
+      Options[Key] = Value;
   if (!Member.text().isEmpty()) {
     bool Number = false;
     const auto Index = Member.text().toInt(&Number);
-    InputOptions["member"] =
-        Number ? QJsonValue(Index) : QJsonValue(Member.text());
+    Options["member"] = Number ? QJsonValue(Index) : QJsonValue(Member.text());
   }
   if (Kind == "raw") {
-    InputOptions["mapping"] = QJsonObject{{"architecture", Architecture.text()},
-                                          {"base", Base.text()}};
-    auto Mapping = InputOptions["mapping"].toObject();
+    Options["mapping"] = QJsonObject{{"architecture", Architecture.text()},
+                                     {"base", Base.text()}};
+    auto Mapping = Options["mapping"].toObject();
     if (!Offset.text().isEmpty())
       Mapping["file_offset"] = Offset.text();
     if (!Size.text().isEmpty())
       Mapping["size"] = Size.text();
-    InputOptions["mapping"] = Mapping;
+    Options["mapping"] = Mapping;
   }
-  invalidatePreview();
-  this->Offset = Total = 0;
+  if (Options == InputOptions)
+    return;
+  if (requestTargetChange(this, [this, Options] { setOptions(Options); }))
+    setOptions(Options);
+}
+
+void ObjectInspectorView::setOptions(const QJsonObject &Options) {
+  resetChanges();
+  InputOptions = Options;
+  ArtifactSummary = {};
+  Offset = Total = 0;
   StructureHint->hide();
   Populating = true;
   Slices->clear();
@@ -949,172 +2063,40 @@ void ObjectInspectorView::changeOptions() {
   Structure->clear();
   Table->setRowCount(0);
   Populating = false;
+  showField();
+  updateInputBar();
   inspect();
-}
-
-void ObjectInspectorView::recordEdit(const QJsonObject &Edit) {
-  auto Edits = Plan.value("operations").toArray();
-  for (qsizetype I = Edits.size(); I > 0; --I) {
-    if (Edits.at(I - 1).toObject()["field"] == Edit["field"])
-      Edits.removeAt(I - 1);
-  }
-  Edits.append(Edit);
-  History.resize(HistoryIndex + 1);
-  History.push_back(Edits);
-  ++HistoryIndex;
-  Plan["operations"] = Edits;
-  invalidatePreview();
-  Status->setText(tr("Staged %1 field edit(s).").arg(Edits.size()));
   updateActions();
-}
-
-void ObjectInspectorView::importPlan() {
-  const auto Path = QFileDialog::getOpenFileName(
-      this, tr("Import Object Edit Plan"), {}, tr("JSON files (*.json)"));
-  if (Path.isEmpty())
-    return;
-  QFile File(Path);
-  if (!File.open(QIODevice::ReadOnly)) {
-    Status->setText(File.errorString());
-    return;
-  }
-  auto Parsed = QJsonDocument::fromJson(File.readAll()).object();
-  if (Parsed.value("status") == "ok" &&
-      Parsed.value("schema_version").toInt() == 1 && !Parsed.contains("mode") &&
-      Parsed.value("plan").isObject())
-    Parsed = Parsed.value("plan").toObject();
-  if (Parsed.value("schema_version").toInt() != 1 ||
-      !Parsed.value("operations").isArray()) {
-    Status->setText(tr("Expected a version 1 object edit plan."));
-    return;
-  }
-  if (Parsed.contains("slice")) {
-    const int Index = Slices->findData(Parsed.value("slice").toInt(-1));
-    if (Index < 0) {
-      Status->setText(tr("The plan names a missing slice."));
-      return;
-    }
-    Slices->setCurrentIndex(Index);
-  }
-  resetPlan(Parsed);
-  updateActions();
-  submitPlan(false);
-}
-
-void ObjectInspectorView::savePlan() {
-  const auto Path = QFileDialog::getSaveFileName(
-      this, tr("Save Object Edit Plan"), {}, tr("JSON files (*.json)"), nullptr,
-      QFileDialog::DontConfirmOverwrite);
-  if (Path.isEmpty())
-    return;
-  QFile File(Path);
-  if (!File.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-    Status->setText(File.errorString());
-    return;
-  }
-  const auto Text = QJsonDocument(Plan).toJson();
-  if (File.write(Text) != Text.size() || !File.flush()) {
-    Status->setText(File.errorString());
-    File.remove();
-    return;
-  }
-  Status->setText(tr("Saved edit plan."));
-}
-
-void ObjectInspectorView::submitPlan(bool Apply) {
-  if (!matchesPlan())
-    return;
-  auto Request = options();
-  Request["plan"] = Plan;
-  if (Apply) {
-    const auto Destination = QFileDialog::getSaveFileName(
-        this, tr("Export Edited Copy"), {}, {}, nullptr,
-        QFileDialog::DontConfirmOverwrite);
-    if (Destination.isEmpty())
-      return;
-    Request["action"] = "apply";
-    Request["output"] = Destination;
-  } else {
-    invalidatePreview();
-    Request["action"] = "preview";
-  }
-  send(Apply ? Reply::Apply : Reply::Preview, Request);
-}
-
-void ObjectInspectorView::showPreview(const QJsonObject &Report) {
-  QStringList Lines;
-  for (const auto &V : Report["changes"].toArray()) {
-    const auto Edit = V.toObject();
-    QStringList Change{Edit["field"].toString()};
-    const auto Original = Edit["range"].toObject();
-    const auto Revised = Edit["output_range"].toObject();
-    if (!Original.isEmpty())
-      Change << tr("Input range %1").arg(formatLocation(Original));
-    if (!Revised.isEmpty())
-      Change << tr("Output range %1").arg(formatLocation(Revised));
-    const auto Before = Edit["before"].toString();
-    const auto After = Edit["after"].toString();
-    if (!Before.isEmpty() || !After.isEmpty())
-      Change << QStringLiteral("%1 → %2").arg(Before, After);
-    Lines << Change.join(QLatin1Char('\n'));
-  }
-  const auto Audit = Report["audit"].toObject();
-  if (Audit.contains("input_bytes") && Audit.contains("output_bytes"))
-    Lines << tr("Input %1 bytes · Output %2 bytes")
-                 .arg(Audit["input_bytes"].toVariant().toString(),
-                      Audit["output_bytes"].toVariant().toString());
-  const auto AddRegions = [&](const QJsonArray &Ranges, const QString &Title) {
-    if (Ranges.isEmpty())
-      return;
-    QStringList Group{Title};
-    for (const auto &Value : Ranges) {
-      const auto Range = Value.toObject();
-      const auto At = Range["offset"].toVariant().toULongLong();
-      const auto Width = Range["length"].toVariant().toULongLong();
-      Group << QStringLiteral("file 0x%1 (+0x%2)")
-                   .arg(QString::number(At, 16), QString::number(Width, 16));
-    }
-    Lines << Group.join(QLatin1Char('\n'));
-  };
-  AddRegions(Audit["input_unreferenced_ranges"].toArray(),
-             tr("Unreferenced input ranges omitted during reconstruction"));
-  AddRegions(Audit["output_zero_padding"].toArray(), tr("Output zero padding"));
-  if (Audit.contains("tensor_count") && Report["published"].toBool())
-    Lines << tr("Verified tensor payloads %1")
-                 .arg(Audit["tensor_count"].toVariant().toString());
-  if (Lines.isEmpty())
-    Lines << tr("No bytes change.");
-  if (const auto Impact = Report["signature_impact"].toString();
-      !Impact.isEmpty())
-    Lines << tr("Signature impact %1").arg(Impact);
-  if (const auto Warning = Report["cleanup_warning"].toString();
-      !Warning.isEmpty())
-    Lines << Warning;
-  EditPreview->setPlainText(Lines.join(QStringLiteral("\n\n")));
-  Details->setCurrentWidget(EditPreview);
-  Status->setText(Report["published"].toBool()
-                      ? tr("Exported a validated copy.")
-                      : tr("Preview ready."));
 }
 
 void ObjectInspectorView::updateActions() {
   const bool Idle = Active.isEmpty();
+  // Keep the page and its selectors in sync while requestPage() is blocked.
+  const bool CanChangePage =
+      !editOrCopyPending() && (Idle || Pending != Reply::FindEditable);
+  Slices->setEnabled(CanChangePage);
+  Structure->setEnabled(CanChangePage);
+  StructureFilter->setEnabled(CanChangePage);
+  Filter->setEnabled(CanChangePage);
+  Table->horizontalHeader()->setSectionsClickable(CanChangePage);
+  if (InputBar)
+    FolderBack->setEnabled(CanChangePage);
   const auto Row = selection();
-  const bool Bound = matchesPlan();
   const bool HasInput = Ready && !Input.isEmpty();
-  Stage->setEnabled(HasInput && Idle && Row["editable"].toBool() &&
-                    (Plan.isEmpty() || Bound));
-  Preview->setEnabled(HasInput && Idle && Bound);
-  ApplyPlan->setEnabled(HasInput && Idle && Bound && FreshPreview);
-  ImportPlan->setEnabled(HasInput && Idle);
-  SavePlan->setEnabled(Idle && !Plan.isEmpty());
-  NewPlan->setEnabled(Idle && HasInput && !ArtifactSummary.isEmpty());
+  const bool HasTable = HasInput && Structure->currentItem();
+  FindEditable->setEnabled(Idle && HasTable);
+  Edit->setEnabled(HasInput && Idle && editWidth(Row));
+  Edit->setToolTip(Edit->isEnabled() ? tr("Edit value") : tr("Read-only"));
   Undo->setEnabled(Idle && HistoryIndex > 0);
   Redo->setEnabled(Idle && HistoryIndex + 1 < History.size());
-  Cancel->setEnabled(!Idle);
+  const auto Format = ArtifactSummary["format"].toString();
+  Save->setEnabled(HasInput && Idle &&
+                   (!History.at(HistoryIndex).isEmpty() || Format == "model" ||
+                    Format == "web"));
+  Cancel->setVisible(!Idle);
+  Cancel->setEnabled(!Idle && !Stopping);
   // A page request clears the rows before the new count arrives. Keep the
   // buttons in place, disabled, until we know whether the list still pages.
-  const bool HasTable = HasInput && Structure->currentItem();
   if (Idle || !HasTable) {
     const bool Paged = HasTable && (Offset > 0 || Total > kPageRows);
     Previous->setVisible(Paged);

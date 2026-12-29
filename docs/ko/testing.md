@@ -482,7 +482,9 @@ V9 schema 테스트는 여덟 부 기능 이름의 왕복과 공유 최종 상�
 
 ## 테스트 배치
 
-[오브젝트 검사기 테스트](object-inspector.md#qualification)는 디스크 좌표, 계획 내보내기, CLI·C API·워커·Qt의 결과 일치를 검증합니다.
+[오브젝트 검사기 테스트](object-inspector.md#qualification)는 디스크 좌표, 검증된 사본 내보내기, CLI·C API·워커·Qt의 결과 일치를 검증합니다.
+
+`findAndEditInWorkbench`는 필드 찾기, 인라인 편집, 입력 취소를 확인하고, `rightClickEditsThePointedRow`는 마우스 오른쪽 버튼으로 클릭한 행이 편집되는지 확인합니다. `objectInspectorRestoresTheCurrentProject`는 파일을 열기 전이나 여는 도중에 레이아웃을 복원해도 현재 프로젝트가 표시되는지 확인합니다. `objectInspectorFollowsScriptReplacement`는 스크립트를 전환하면 표시 내용이 갱신되고 닫으면 지워지는지 확인합니다.
 
 `add_neverd_unittest`는 GoogleTest 실행 파일 하나를 만들고 발견한 각 사례에 실행
 target 이름과 같은 CTest label을 지정합니다.

@@ -480,7 +480,9 @@ V9 schema 測試往返驗證八種次要功能名稱，並與生命週期完成�
 
 ## 測試配置
 
-[物件檢查器測試](object-inspector.md#qualification)涵蓋磁碟座標、編輯計畫匯出，以及 CLI、C API、工作程序與 Qt 的結果一致性。
+[物件檢查器測試](object-inspector.md#qualification)核對磁碟座標，驗證匯出的副本，並檢查 CLI、C API、工作程序與 Qt 的結果是否一致。
+
+`findAndEditInWorkbench` 驗證搜尋欄位、就地編輯和取消輸入，`rightClickEditsThePointedRow` 驗證編輯的是按下滑鼠右鍵的那一列。`objectInspectorRestoresTheCurrentProject` 驗證在開啟檔案前或開啟過程中還原版面配置時，檢查器都能顯示目前的專案。`objectInspectorFollowsScriptReplacement` 檢查切換指令碼後更新、關閉後清空。
 
 `add_neverd_unittest` 建立一個 GoogleTest 可執行檔，並為每個發現的案例指定
 與該可執行目標同名的 CTest 標籤。

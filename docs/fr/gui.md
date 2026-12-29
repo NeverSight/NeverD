@@ -92,7 +92,11 @@ Les tâches des plugins s’ouvrent dans un onglet du même groupe. Les résulta
 
 ## Vues
 
-Ouvrez l’[inspecteur d’objets](object-inspector.md) depuis **Fichier → Inspecter un fichier objet…** ou **Affichage → Ouvrir les sous-vues**. Les plages du fichier, des membres et de l’espace virtuel sont disponibles avant l’analyse. Le menu du plan d’édition permet de prévisualiser et d’exporter.
+L’[Inspecteur d’objets](object-inspector.md) affiche le programme principal ou le script ouvert dans l’atelier. La restauration de la disposition réaffiche le fichier courant. La vue s’actualise quand vous changez de fichier et se vide à la fermeture du projet. Les plages du fichier, des membres et de l’espace virtuel sont disponibles avant l’analyse.
+
+Si aucun projet n’est ouvert, déposez un fichier objet indépendant ou un dossier sur l’onglet. Vous pouvez aussi choisir **Inspecter un fichier objet…** ou **Inspecter un dossier d’artefacts…** dans la palette de commandes. L’onglet lui-même ne comporte pas de bouton de sélection de fichier ou de dossier.
+
+Faites un clic droit sur la ligne voulue et choisissez **Modifier la valeur**. Vous pouvez aussi double-cliquer sur la ligne ou la sélectionner et appuyer sur F2 ou Entrée. Entrée valide la saisie, Échap l’annule. **Enregistrer sous…** enregistre une copie vérifiée dans un nouveau fichier sans modifier l’original.
 
 **Désassemblage** est l’image entière en un seul listing ordonné par adresse, au format classique : en-têtes de segment, en-têtes de fonction avec leurs attributs et leurs variables de pile, `proc`/`endp`, étiquettes `loc_`, éléments de données, alignements et commentaires de références croisées, et l’écriture classique des instructions (`retn`, `[rbp+var_30]`). La gouttière à flèches trace les branches, un clic sur un identifiant en surligne toutes les occurrences, et **Recherche → Verrouiller la surbrillance** maintient jusqu’à huit mots en surbrillance, chacun dans sa couleur. Appuyez sur **Shift+V** sur une instruction pour ouvrir l’inspecteur d’instruction : il explique ce que fait l’instruction et, pour une instruction native, donne ses octets, ses opérations LowIR ordonnées et les opérations MedIR qui en descendent (voir le [guide de navigation par instruction](../gui-instruction-navigation.md#inspect-one-instruction)). La **vue en graphe** (Space) dispose la fonction courante en couches, avec des arêtes conditionnelles vertes et rouges et une vue d’ensemble du graphe.
 

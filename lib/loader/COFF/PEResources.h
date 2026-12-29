@@ -59,6 +59,8 @@ readResources(const llvm::object::COFFObjectFile &Obj, unsigned MaxEntries);
 
 /// The fixed part of version information (VS_FIXEDFILEINFO).
 struct FixedFileInfo {
+  // Relative to the start of the decoded version resource.
+  uint32_t FileVersionOffset = 0, ProductVersionOffset = 0;
   uint32_t FileVersionMS = 0, FileVersionLS = 0;
   uint32_t ProductVersionMS = 0, ProductVersionLS = 0;
   uint32_t FileFlagsMask = 0, FileFlags = 0, FileOS = 0, FileType = 0,

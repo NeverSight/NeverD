@@ -549,7 +549,16 @@ These commands leave named layouts alone.
 
 ## Views
 
-Open [Object Inspector](object-inspector.md) from **File → Inspect object file…** or **View → Open subviews**. Its tables use physical, member, and virtual ranges and work before analysis starts. Use its Edit Plan menu to preview and export a copy.
+Open [Object Inspector](object-inspector.md) from **View → Review tools**.
+The tab follows the current program or script, including when the workbench
+restores its layout before the file has finished loading. Closing the file
+clears the inspector. Without a project you can drop a file or folder on the
+empty tab or use **Inspect object file…** or **Inspect artifact folder…**
+in the command palette. The page has no file picker buttons.
+
+Right-click a writable row and choose **Edit value**, double-click it, or
+press **F2**. Enter accepts the value in the table; Escape cancels. **Save
+As…** writes a validated copy to a new path, never over the source.
 
 In a narrow inspector, commands move below the filter and the page range
 stays beside **Previous** and **Next**. Scroll the field table horizontally

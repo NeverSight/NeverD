@@ -92,7 +92,11 @@ Las tareas de plugins se abren en otra pestaña del mismo grupo. Los resultados 
 
 ## Vistas
 
-Abre el [inspector de objetos](object-inspector.md) desde **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas**. Los rangos de archivo, miembro y memoria virtual están disponibles antes del análisis. El menú de planes permite previsualizar y exportar una copia.
+El [Inspector de objetos](object-inspector.md) muestra el programa principal o el script abierto en el entorno de trabajo. Al restaurar la disposición se muestra el archivo actual. La vista se actualiza al cambiar de archivo y se vacía al cerrar el proyecto. Los rangos de archivo, miembro y memoria virtual están disponibles antes del análisis.
+
+Si no hay ningún proyecto abierto, se puede arrastrar un archivo objeto independiente o una carpeta a la pestaña. La paleta de comandos también ofrece las opciones **Inspeccionar archivo objeto…** e **Inspeccionar carpeta de artefactos…**. La pestaña no tiene botones de selección de archivos ni de carpetas.
+
+Haga clic con el botón derecho en la fila que quiere modificar y elija **Editar valor**. También puede hacer doble clic en la fila o seleccionarla y pulsar F2 o Intro. Pulse Intro para confirmar o Esc para cancelar. **Guardar como…** escribe una copia verificada en un archivo nuevo sin modificar el original.
 
 **Desensamblado** es la imagen completa como un único listado ordenado por dirección en el formato clásico: cabeceras de segmento, cabeceras de función con sus atributos y variables de pila, `proc`/`endp`, etiquetas `loc_`, elementos de datos, alineación y comentarios de referencias cruzadas, y la grafía clásica de las instrucciones (`retn`, `[rbp+var_30]`). La canaleta de flechas dibuja las ramas, hacer clic en un identificador resalta todas sus apariciones, y **Buscar → Bloquear resaltado** mantiene resaltadas hasta ocho palabras, cada una en su propio color. Pulse **Shift+V** sobre una instrucción para abrir el inspector de instrucciones: explica qué hace la instrucción y, en una instrucción nativa, muestra sus bytes, sus operaciones LowIR ordenadas y las operaciones MedIR que descienden de ellas (consulte la [guía de navegación por instrucciones](../gui-instruction-navigation.md#inspect-one-instruction)). La **vista de grafo** (Space) dispone la función actual en capas, con aristas condicionales verdes y rojas y una vista general del grafo.
 

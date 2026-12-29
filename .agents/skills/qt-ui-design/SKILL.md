@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.150"
+  version: "1.155"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Document the two standalone Harness dark backgrounds and preserve the shared palette."
+  changelog: "Restore the active target, edit a field in its own row and check paired listings across themes."
 ---
 # Qt UI Design
 
@@ -165,6 +165,14 @@ Open object approval at a large font and in a mirrored layout; measure
 both labels inside the expanded list, not just the collapsed field.
 Check Binary comparison with one path, expanded settings, a failed attempt
 and a result. The empty form should not resemble a report with zero rows.
+Restore Object Inspector before and after a project opens. Does it show
+the current file? Confirm a change with the keyboard and with the pointer,
+then switch targets with the tab in the background.
+Compare two files with the same name in different directories. Scroll from
+both sides, select a one-sided change, narrow the tab and check the row again.
+Open a detail from a detail. Back should retrace the two steps without
+losing the selection or submitting a draft. Repeat in the packaged app:
+a floating shortcut can cover a command that was visible in the test pane.
 Resize the command center with a long filename and a reassigned shortcut.
 Check the opening group for repeated warm icons. Keep search lighter
 than the command panel. Compare a single key with a chord and check the

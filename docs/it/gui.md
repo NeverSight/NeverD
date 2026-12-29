@@ -92,7 +92,11 @@ Le attività dei plugin si aprono in una scheda dello stesso gruppo. I risultati
 
 ## Viste
 
-Apri l’[ispettore oggetti](object-inspector.md) da **File → Ispeziona file oggetto…** o **Visualizza → Apri sottoviste**. Gli intervalli di file, membri e indirizzi virtuali sono disponibili prima dell’analisi. Il menu del piano di modifica consente di vedere l’anteprima ed esportare una copia.
+L’[Ispettore oggetti](object-inspector.md) mostra il programma principale o lo script aperto nell’ambiente di lavoro. Al ripristino della disposizione compare il file corrente. La vista si aggiorna quando cambi file e si svuota alla chiusura del progetto. Gli intervalli di file, membri e indirizzi virtuali sono disponibili prima dell’analisi.
+
+Se non ci sono progetti aperti, trascina sulla scheda un singolo file oggetto o una cartella. Puoi anche scegliere **Ispeziona file oggetto…** o **Ispeziona cartella di artefatti…** dalla palette dei comandi. La scheda non contiene pulsanti per scegliere file o cartelle.
+
+Fai clic con il pulsante destro sulla riga da modificare e scegli **Modifica valore**. Puoi anche fare doppio clic sulla riga o selezionarla e premere F2 o Invio. Premi Invio per confermare o Esc per annullare. **Salva con nome…** salva una copia verificata in un nuovo file senza modificare l’originale.
 
 **Disassemblato** è l’intera immagine come un unico listato ordinato per indirizzo nel formato classico: intestazioni dei segmenti, intestazioni delle funzioni con i loro attributi e le variabili dello stack, `proc`/`endp`, etichette `loc_`, elementi di dati, allineamento e commenti dei riferimenti incrociati, e la grafia classica delle istruzioni (`retn`, `[rbp+var_30]`). La barra delle frecce disegna i salti, un clic su un identificatore evidenzia ogni occorrenza e **Cerca → Blocca evidenziazione** mantiene evidenziate fino a otto parole, ciascuna con il proprio colore. Premere **Shift+V** su un’istruzione per aprire l’ispettore di istruzioni: spiega cosa fa l’istruzione e, per un’istruzione nativa, mostra i suoi byte, le sue operazioni LowIR ordinate e le operazioni MedIR che ne derivano (vedere la [guida alla navigazione per istruzioni](../gui-instruction-navigation.md#inspect-one-instruction)). La **vista a grafo** (Space) dispone la funzione corrente a livelli, con archi condizionali verdi e rossi e una panoramica del grafo.
 

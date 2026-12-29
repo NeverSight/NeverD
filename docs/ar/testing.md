@@ -487,7 +487,9 @@ ctest --test-dir build-release -L '^NeverDDriverEmulation' --output-on-failure
 
 ## توزيع الاختبارات
 
-تتحقق [اختبارات فاحص الكائنات](object-inspector.md#qualification) من إحداثيات القرص وتصدير الخطط وتطابق نتائج CLI وواجهة C وعملية العمل وQt.
+تتحقق [اختبارات فاحص الكائنات](object-inspector.md#qualification) من إحداثيات القرص وتصدير نسخ تم التحقق منها وتطابق نتائج CLI وواجهة C وعملية العمل وQt.
+
+يتحقق `findAndEditInWorkbench` من البحث عن حقل وتحريره في موضعه وإلغاء الإدخال. ويتحقق `rightClickEditsThePointedRow` من أن التعديل يخص الصف الذي نُقر عليه بالزر الأيمن. ويتحقق `objectInspectorRestoresTheCurrentProject` من استعادة الفاحص قبل فتح الملف وأثناء فتحه. ويتحقق `objectInspectorFollowsScriptReplacement` من تحديث العرض عند تبديل النص البرمجي وإفراغه عند إغلاقه.
 
 ينشئ `add_neverd_unittest` ملف GoogleTest تنفيذيًا واحدًا، ويمنح كل حالة مكتشفة
 وسم CTest يساوي اسم ذلك الهدف التنفيذي.

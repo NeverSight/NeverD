@@ -503,7 +503,9 @@ Les tests d’annulation couvrent les échéances virtuelles réservées aux tra
 
 ## Organisation des tests
 
-Les [tests de l’inspecteur d’objets](object-inspector.md#qualification) vérifient les coordonnées sur disque, l’exportation des plans et la concordance entre la CLI, l’API C, le processus de travail et Qt.
+Les [tests de l’inspecteur d’objets](object-inspector.md#qualification) vérifient les coordonnées sur disque, l’exportation de copies vérifiées et la concordance entre la CLI, l’API C, le processus de travail et Qt.
+
+`findAndEditInWorkbench` vérifie la recherche d’un champ, sa modification sur place et l’annulation de la saisie. `rightClickEditsThePointedRow` vérifie que la modification porte sur la ligne visée par le clic droit. `objectInspectorRestoresTheCurrentProject` vérifie la restauration de l’inspecteur avant et pendant l’ouverture d’un fichier. `objectInspectorFollowsScriptReplacement` vérifie que la vue s’actualise au changement de script et se vide à sa fermeture.
 
 `add_neverd_unittest` crée un exécutable GoogleTest et attribue à chaque cas
 découvert un label CTest identique au nom de cette cible.

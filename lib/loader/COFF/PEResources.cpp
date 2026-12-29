@@ -293,6 +293,8 @@ llvm::Expected<VersionInfo> decodeVersionInfo(llvm::ArrayRef<uint8_t> Bytes) {
     if (read32le(F) != 0xFEEF04BDu)
       return malformed("its fixed file information has no known signature");
     FixedFileInfo Fixed;
+    Fixed.FileVersionOffset = Root->ValueAt + 8;
+    Fixed.ProductVersionOffset = Root->ValueAt + 16;
     Fixed.FileVersionMS = read32le(F + 8);
     Fixed.FileVersionLS = read32le(F + 12);
     Fixed.ProductVersionMS = read32le(F + 16);
