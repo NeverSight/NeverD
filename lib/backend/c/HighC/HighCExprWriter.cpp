@@ -5042,8 +5042,10 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
   if (Inner->Kind == ExprKind::Const) {
     // A number is no address, and a literal shows its text itself.
     if (Inner->ConstProvenance == ConstantAddressProvenance::Scalar ||
-        Inner->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
-        stringLiteral(Inner->ConstVal))
+        Inner->ConstProvenance == ConstantAddressProvenance::AddressFragment)
+      return {};
+    if (auto Text = stringLiteral(Inner->ConstVal);
+        Text && !objectOutgrowsLiteral(Inner->ConstVal, *Text))
       return {};
     Target = Inner->ConstVal;
     if (Inner->Type && Inner->Type->Size == Opts.Image->getPointerSize())
@@ -12403,6 +12405,8 @@ bool HighCWriter::objectOutgrowsLiteral(va_t Addr,
   if (!Opts.Image || Object == ImageObjects.end() || Object->second.String)
     return false;
   const ImageObject &Held = Object->second;
+  if (Held.NeedsEnclosingStorage)
+    return true;
   uint64_t Extent =
       std::max<uint64_t>({Held.Type ? Held.Type->Size : uint64_t{0},
                           Held.ArrayBytes, Held.IndexedBytes});

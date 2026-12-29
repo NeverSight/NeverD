@@ -2754,6 +2754,9 @@ public:
     bool UsesOriginalAddress = false;
     /// The image relocates pointer slots inside it: each holds an address.
     bool HoldsPointers = false;
+    /// The code can walk from this address in either direction in a larger
+    /// object. Even the last text in the object must retain its offset.
+    bool NeedsEnclosingStorage = false;
     /// A string referenced by its address alone: declared as its array, with
     /// \ref ArrayBytes elements' bytes, initialized by the string.
     std::optional<ImageCString> String;

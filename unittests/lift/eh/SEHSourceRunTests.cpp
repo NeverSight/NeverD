@@ -404,6 +404,16 @@ TEST(SEHSourceRuns, AnAllocationOfAComputedSizeKeepsItsScopes) {
   }
 }
 
+/// A table beginning with printable text is still one object when passed,
+/// copied, stored or indexed beyond its first terminator.
+TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"image_text_tables.c"}, "held 850 850 850", Level});
+  }
+}
+
 /// Tables a function reaches at their distance from the base of the image,
 /// as MSVC's code does: with the index in the same operand, with the distance
 /// added to the index first, a table of bytes, a word at its distance alone,

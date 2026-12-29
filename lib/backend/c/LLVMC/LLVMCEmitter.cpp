@@ -67,6 +67,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/DataAccessWidths.h"
+#include "neverd/Limits.h"
 #include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
@@ -2779,10 +2780,11 @@ void LLVMCWriter::writeReferencedImageObjects(
     // the callee's identifier in the call does not establish a data use.
     if (Img && DeclaredCalleeNames.count(Name) && Img->findImportAt(Addr))
       return;
-    if (!Name.empty() &&
-        !stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true, Relocations,
-                         &SymbolSizes) &&
-        Spelled(Name))
+    if (!Name.empty() && Spelled(Name) &&
+        (!stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true, Relocations,
+                          &SymbolSizes) ||
+         (isImageDataAddress(Addr) &&
+          !SymbolSizes.identifiesLiteral(*Img, Dbg, Addr))))
       Declare(Name, AddressType(Addr), /*Widen=*/false);
   };
   llvm::SmallPtrSet<const llvm::Constant *, 32> Seen;
@@ -2833,6 +2835,22 @@ void LLVMCWriter::writeReferencedImageObjects(
           EmittedGlobalNames.insert(Name);
           Declared = true;
         }
+  for (const auto &[Base, Array] : ImageTextArrays) {
+    if (Array.Bytes.empty() || !Spelled(Array.Name))
+      continue;
+    OS << "/* neverd.image: 0x" << llvm::utohexstr(Base) << " */\n"
+       << "_Alignas(" << limits::kMaxEmbeddedDataAlignment
+       << ") static const uint8_t " << Array.Name << "[" << Array.Bytes.size()
+       << "] = {";
+    std::string Elements;
+    for (const auto [I, Byte] : llvm::enumerate(Array.Bytes))
+      if (Byte)
+        Elements += (Elements.empty() ? "[" : ", [") + std::to_string(I) +
+                    "] = " + std::to_string(Byte);
+    OS << (Elements.empty() ? "0" : wrapInitializer(std::move(Elements)))
+       << "};\n";
+    Declared = true;
+  }
   for (const auto &[Name, Ty] : Objs) {
     OS << imageObjectSymbolLine(Name) << "extern " << typeToCLLVM(Ty) << " "
        << Name << ";\n";

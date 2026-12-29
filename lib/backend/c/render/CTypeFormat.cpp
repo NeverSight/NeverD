@@ -234,9 +234,19 @@ void CDataSymbolSizes::index(const BinaryImage &Image) {
     return;
   Indexed = nullptr;
   Objects.clear();
-  for (const Symbol &Sym : Image.Symbols)
-    if (!Sym.IsFunc && Sym.Size)
+  LiteralNames.clear();
+  for (const Symbol &Sym : Image.Symbols) {
+    if (Sym.IsFunc)
+      continue;
+    if (Sym.Size)
       Objects.push_back({Sym.Addr, Sym.Size, 0});
+    if (Image.isCOFF() && isStringLiteralName(Sym.Name))
+      LiteralNames.emplace_back(Sym.Addr, Sym.Name);
+  }
+  // At the same address prefer the first symbol, as stringLiteralSymbolAt.
+  llvm::stable_sort(LiteralNames, [](const auto &A, const auto &B) {
+    return A.first < B.first;
+  });
   // Equal aliases agree. Keep different extents at the same address, even
   // though only the largest matters to the image object's storage.
   const auto Before = [](const Object &A, const Object &B) {
@@ -271,6 +281,18 @@ uint64_t CDataSymbolSizes::largestAt(const BinaryImage &Image, va_t Address) {
   return It != Objects.end() && It->Start == Address ? It->Size : 0;
 }
 
+llvm::StringRef CDataSymbolSizes::literalNameAt(const BinaryImage &Image,
+                                                va_t Address) {
+  if (!Image.isCOFF())
+    return {};
+  index(Image);
+  const auto It = llvm::lower_bound(
+      LiteralNames, Address,
+      [](const auto &Entry, va_t Addr) { return Entry.first < Addr; });
+  return It != LiteralNames.end() && It->first == Address ? It->second
+                                                          : llvm::StringRef();
+}
+
 bool CDataSymbolSizes::permitsLiteral(const BinaryImage &Image, va_t Address,
                                       uint64_t Size) {
   const auto It = lowerBound(Image, Address);
@@ -283,10 +305,10 @@ bool CDataSymbolSizes::permitsLiteral(const BinaryImage &Image, va_t Address,
   return It->Size == Size && (Next == Objects.end() || Next->Start != Address);
 }
 
-std::optional<std::string>
-imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
-                   bool Narrow, const RelocationProvenanceIndex *Relocations,
-                   CDataSymbolSizes *Sizes) {
+static std::optional<std::string>
+readImageLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
+                 bool Narrow, const RelocationProvenanceIndex *Relocations,
+                 CDataSymbolSizes *Sizes, uint64_t RequiredBytes) {
   // The image's own headers describe the image that runs, not this file:
   // none of their bytes is a literal (BinaryImage::imageBaseOffset).
   if (!Img || Addr == 0 || Addr == InvalidVA || Img->imageBaseOffset(Addr))
@@ -330,7 +352,8 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
     return true;
   };
   auto HasStableBytes = [&](size_t Extent) {
-    if (Extent > InvalidVA - Addr || !IsOwnObject(Extent) ||
+    if ((RequiredBytes && Extent != RequiredBytes) ||
+        Extent > InvalidVA - Addr || !IsOwnObject(Extent) ||
         overlapsRuntimeCallablePointerSlot(*Img, Addr, Extent, Relocations))
       return false;
     // Pointer tables can look like short ASCII/UTF-16 strings at one load
@@ -409,6 +432,41 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
 }
 
 std::optional<std::string>
+imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
+                   bool Narrow, const RelocationProvenanceIndex *Relocations,
+                   CDataSymbolSizes *Sizes) {
+  return readImageLiteral(Img, Addr, AllowEmpty, Narrow, Relocations, Sizes,
+                          /*RequiredBytes=*/0);
+}
+
+bool CDataSymbolSizes::identifiesLiteral(const BinaryImage &Image,
+                                         const DebugContext *Dbg,
+                                         va_t Address) {
+  // A debug declaration of an ordinary object cannot turn into a literal
+  // just because some of its bytes read as text.
+  if (Dbg)
+    if (const auto Data = Dbg->resolveDataObject(Address);
+        Data && !Data->Name.empty())
+      return symbolStringLiteralAt(Image, Address, Data->Name).has_value();
+  if (largestAt(Image, Address))
+    return true;
+  const llvm::StringRef Name = literalNameAt(Image, Address);
+  if (!Name.empty())
+    return symbolStringLiteralAt(Image, Address, Name).has_value();
+  // A complete read-only section (or segment in a sectionless image)
+  // also bounds an unnamed object. A suffix ending at the same terminator
+  // is still an interior pointer. Use the same narrow / wide byte count
+  // as the literal reader, including the terminator and empty strings.
+  const auto *Section = Image.getSectionFor(Address);
+  const auto *Segment = Image.getSegmentFor(Address);
+  if (!Segment || (Section ? Section->VA : Segment->VA) != Address)
+    return false;
+  const uint64_t Size = Section ? Section->Size : Segment->Size;
+  return Size && readImageLiteral(&Image, Address, /*AllowEmpty=*/true,
+                                  /*Narrow=*/false, nullptr, this, Size);
+}
+
+std::optional<std::string>
 stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
                 bool AllowEmpty, const RelocationProvenanceIndex *Relocations,
                 CDataSymbolSizes *Sizes) {
@@ -428,7 +486,9 @@ stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
         Data && isStringLiteralName(Data->Name))
       Name = Data->Name;
   } else {
-    Name = stringLiteralSymbolAt(*Img, Addr).str();
+    Name = (Sizes ? Sizes->literalNameAt(*Img, Addr)
+                  : stringLiteralSymbolAt(*Img, Addr))
+               .str();
   }
   std::optional<SymbolStringLiteral> Literal;
   if (!Name.empty())

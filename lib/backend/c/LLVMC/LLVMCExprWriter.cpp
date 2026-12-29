@@ -505,6 +505,59 @@ LLVMCWriter::imageObjectSymbol(va_t Addr) const {
       std::pair<std::string, std::string>());
 }
 
+std::optional<std::string> LLVMCWriter::imageTextAddress(va_t Address) const {
+  if (!Img || !CurMod || OnlyFunction || Img->IsRelocatable ||
+      !synthesizedImageObject(Address))
+    return std::nullopt;
+  const auto *Seg = Img->getSegmentFor(Address);
+  if (!Seg || !Seg->isReadable() || Seg->isWritable() || Seg->isExecutable())
+    return std::nullopt;
+  const auto *Sec = Img->getSectionFor(Address);
+  if (Sec && (!Sec->isReadable() || Sec->isWritable() || Sec->isExecutable()))
+    return std::nullopt;
+  const va_t Base = Sec ? Sec->VA : Seg->VA;
+  const uint64_t Size = Sec ? Sec->Size : Seg->Size;
+  if (!Size || Size > limits::kMaxEmbeddedDataLen ||
+      Base % limits::kMaxEmbeddedDataAlignment || Size > InvalidVA - Base ||
+      Address < Base || Address - Base >= Size)
+    return std::nullopt;
+  auto [It, New] = ImageTextArrays.try_emplace(Base);
+  auto &Array = It->second;
+  if (New) {
+    // Do not give a memory access, an existing image global or a runtime
+    // fixup a second identity. An empty cache entry records a failed proof.
+    const auto *Bytes = Img->readVA(Base, Size);
+    const auto Use = ImageDataUses.lower_bound(Base);
+    const auto Width = Img->getPointerSize();
+    const auto First = Width && Base >= Width ? Base - (Width - 1) : 0;
+    if (!Bytes || !Width || !Img->readOnlyAfterRelocations(Base, Size) ||
+        Img->hasBytePatchIn(Base, Size) || Img->imageBaseOffset(Base) ||
+        (Use != ImageDataUses.end() && Use->first < Base + Size) ||
+        overlapsRuntimeCallablePointerSlot(*Img, Base, Size, Relocations) ||
+        hasRelocationProvenanceIn(*Img, First, Base + Size, Relocations))
+      return std::nullopt;
+    for (const auto &Global : CurMod->globals()) {
+      auto VA = parseNdDataSymbol(Global.getName());
+      if (!VA)
+        VA = parseNdCodePtrSymbol(Global.getName());
+      if (!VA || *VA >= Base + Size)
+        continue;
+      auto *Type = Global.getValueType();
+      if (*VA >= Base || !Type->isSized())
+        return std::nullopt;
+      const auto Extent = CurMod->getDataLayout().getTypeAllocSize(Type);
+      if (Extent.isScalable() || Extent.getFixedValue() > Base - *VA)
+        return std::nullopt;
+    }
+    Array.Name = ImageIdentifierAllocator.allocate(
+        "g_" + llvm::utohexstr(Base) + "_bytes", "g");
+    Array.Bytes = llvm::ArrayRef<uint8_t>(Bytes, Size);
+  }
+  if (Array.Bytes.size() != Size)
+    return std::nullopt;
+  return "(void *)&" + Array.Name + "[" + std::to_string(Address - Base) + "]";
+}
+
 std::string LLVMCWriter::namedImageObject(va_t Addr) const {
   if (auto It = ImageObjectNames.find(Addr); It != ImageObjectNames.end())
     return It->second;
@@ -1175,10 +1228,18 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
     if (CE->getOpcode() == llvm::Instruction::IntToPtr) {
       if (auto *CI = llvm::dyn_cast<llvm::ConstantInt>(CE->getOperand(0));
           CI && CI->getBitWidth() <= 64)
-        if (auto Lit =
-                stringLiteralAt(Img, Dbg, CI->getZExtValue(),
-                                /*AllowEmpty=*/true, Relocations, &SymbolSizes))
+        if (auto Lit = stringLiteralAt(Img, Dbg, CI->getZExtValue(),
+                                       /*AllowEmpty=*/true, Relocations,
+                                       &SymbolSizes)) {
+          const va_t Address = CI->getZExtValue();
+          if (isImageDataAddress(Address) &&
+              !SymbolSizes.identifiesLiteral(*Img, Dbg, Address)) {
+            if (auto Storage = imageTextAddress(Address))
+              return AddressText(*Storage);
+            return AddressText("&" + namedImageObject(Address));
+          }
           return AddressText(*Lit);
+        }
     }
     if (CE->getOpcode() == llvm::Instruction::BitCast ||
         CE->getOpcode() == llvm::Instruction::IntToPtr) {
@@ -4109,8 +4170,19 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
   // object: a later access may read bytes beyond the first terminator.
   if (auto VA = declaredImageDataVA(V))
     if (auto Lit = stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/true,
-                                   Relocations, &SymbolSizes))
-      return AddressText(*Lit);
+                                   Relocations, &SymbolSizes)) {
+      if (!isImageDataAddress(*VA) ||
+          SymbolSizes.identifiesLiteral(*Img, Dbg, *VA))
+        return AddressText(*Lit);
+      if (llvm::isa<llvm::Constant>(V) &&
+          (V->getType()->isPointerTy() ||
+           V->getType()->isIntegerTy(Img->getPointerSize() * 8))) {
+        if (auto Storage = imageTextAddress(*VA))
+          return AddressText(*Storage);
+        if (V->getType()->isPointerTy())
+          return AddressText("&" + namedImageObject(*VA));
+      }
+    }
   if (!llvm::isa<llvm::LoadInst>(V)) {
     if (auto Acc = frameSlotAccess(V, 0, /*AddressOf=*/true))
       return AddressText(Acc->Text);

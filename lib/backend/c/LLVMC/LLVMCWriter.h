@@ -1427,6 +1427,14 @@ public:
     return Header && IncludedHeaders.count(Header);
   }
   mutable CProjectionIdentifierAllocator ImageIdentifierAllocator;
+  // Raw inttoptr constants can address an unnamed read-only table when
+  // there is no LLVM global for it. All offsets share the same storage.
+  struct ImageTextStorage {
+    std::string Name;
+    llvm::ArrayRef<uint8_t> Bytes;
+  };
+  mutable std::map<va_t, ImageTextStorage> ImageTextArrays;
+  std::optional<std::string> imageTextAddress(va_t Address) const;
   mutable std::map<va_t, std::string> ImageObjectNames;
   /// The name the image's data symbol at \p Addr gives the object there, and
   /// the symbol as C spells it, which namedImageObject spells an identifier

@@ -92,6 +92,13 @@ public:
   uint64_t largestAt(const BinaryImage &Image, va_t Address);
   /// Every sized symbol containing Address must be the literal itself.
   bool permitsLiteral(const BinaryImage &Image, va_t Address, uint64_t Size);
+  /// Like stringLiteralSymbolAt, with a shared index of COFF literal names.
+  llvm::StringRef literalNameAt(const BinaryImage &Image, va_t Address);
+  /// Given a candidate validated by stringLiteralAt, does the object itself
+  /// identify the literal? An address used as a general pointer needs this
+  /// evidence. An argument known to read terminated text does not.
+  bool identifiesLiteral(const BinaryImage &Image, const DebugContext *Dbg,
+                         va_t Address);
 
 private:
   struct Object {
@@ -102,6 +109,7 @@ private:
   };
   const BinaryImage *Indexed = nullptr;
   std::vector<Object> Objects;
+  std::vector<std::pair<va_t, llvm::StringRef>> LiteralNames;
   void index(const BinaryImage &Image);
   std::vector<Object>::const_iterator lowerBound(const BinaryImage &Image,
                                                  va_t Address);

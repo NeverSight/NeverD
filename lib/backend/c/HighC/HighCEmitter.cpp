@@ -25,6 +25,7 @@
 #include "../OriginalImageSlotNotes.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
+#include "../WindowsPrintf.h"
 #include "../render/MIPS/MIPSScalar.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -4577,6 +4578,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // Record the operand slot, not its shared expression: the same constant
   // can address a load and also escape as a returned or stored value.
   std::set<const ExprPtr *> AccessOperands;
+  std::set<const ExprPtr *> TextOperands;
   std::vector<const HighExpr *> ImageConstants;
   HighExprSet SeenImageConstants;
   // The function each image constant is read in: the one an escape of it
@@ -4938,6 +4940,41 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         if (auto It = ImageObjects.find(*VA); It != ImageObjects.end())
           It->second.CallSlot = true;
     const auto Callee = debugCallee(E);
+    // Only direct text arguments can stop at the terminator. Even in
+    // printf("%s", names[i]) the base of the addition is still a table.
+    if (E.IntrinsicId == Intrinsic::None && !E.IsIndirectCall &&
+        !E.SourceCalleeType && !calledDefinition(E) &&
+        llvm::any_of(E.Operands, [&](const ExprPtr &Arg) {
+          const HighExpr *Value = unwrapIntegerView(Arg.get());
+          return Value && Value->Kind == ExprKind::Const &&
+                 isExactAddressProvenance(Value->ConstProvenance);
+        })) {
+      const auto Name = callIdentifier(E);
+      const auto Header =
+          Callee && Callee->PrototypeFromCLibrary && Callee->Name == Name
+              ? llvm::StringRef(Name)
+              : headerDeclaredCallee(E);
+      const auto Printf =
+          Opts.Format == BinaryFormat::COFF && !userDeclaresCallee(Name)
+              ? printfArguments(E, Name, E.Operands.size())
+              : c_detail::WindowsPrintfCall{E.Operands.size()};
+      for (size_t I = 0; I < E.Operands.size(); ++I) {
+        const auto &Arg = E.Operands[I];
+        const auto *Expected = Printf.argument(I);
+        const bool Text =
+            (!Header.empty() && libc::isCStringParameter(
+                                    Header.str(), static_cast<unsigned>(I))) ||
+            (Printf.Fixed && I + 1 == Printf.Fixed) ||
+            (Expected && (Expected->Type == "const char *" ||
+                          Expected->Type == "const wchar_t *"));
+        if (Text)
+          if (const HighExpr *Value = unwrapIntegerView(Arg.get());
+              Value && Value->Kind == ExprKind::Const &&
+              isExactAddressProvenance(Value->ConstProvenance) &&
+              stringLiteral(Value->ConstVal))
+            TextOperands.insert(&Arg);
+      }
+    }
     if (!Callee)
       return;
     for (size_t I = 0; I < E.Operands.size(); ++I) {
@@ -5177,7 +5214,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         }
         const auto Each = [&](bool Addresses) {
           E.forEachChildExpr([&](const ExprPtr &Child) {
-            if (Child)
+            if (Child && !TextOperands.count(&Child))
               NoteValues(*Child, Addresses || AccessOperands.count(&Child));
           });
         };
@@ -5313,6 +5350,19 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (const auto Object = sizedObjectAt(E.ConstVal);
           Object && Object->first != E.ConstVal)
         NoteWhole(E.ConstVal, nullptr, false);
+    // An unsized table can start like a complete string. Keep its
+    // enclosing bytes and the offset into them when the address escapes.
+    if (ValueExpressions.count(&E) && !SharedRustStorage &&
+        (E.ConstProvenance == ConstantAddressProvenance::Address ||
+         E.ConstProvenance == ConstantAddressProvenance::DataAddress) &&
+        isImageDataAddress(E.ConstVal) && stringLiteral(E.ConstVal) &&
+        !SymbolSizes.identifiesLiteral(*Opts.Image, Dbg, E.ConstVal)) {
+      noteImageAddress(E.ConstVal);
+      ImageObject &Obj = ImageObjects[E.ConstVal];
+      Obj.NeedsEnclosingStorage = true;
+      Obj.AddressTaken = true;
+      NoteEscapingStorage(E.ConstVal, Exposer);
+    }
     if (isImageDataAddress(E.ConstVal) && !stringLiteral(E.ConstVal)) {
       bool Named = Opts.userName(E.ConstVal) != nullptr;
       if (!Named && Dbg) {
@@ -5542,6 +5592,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       return String && (String->UnitBytes == 1 || Opts.EmitIncludes);
     };
     if (Obj.MemoryWidths.empty()) {
+      if (Obj.NeedsEnclosingStorage)
+        continue;
       auto String = imageCString(Opts.Image, Addr, SharedRelocations);
       if (!Declarable(String))
         continue;
@@ -5559,6 +5611,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           continue;
         Bytes = Declared;
       }
+      if (Obj.IndexedBytes > Bytes)
+        continue;
       Obj.String = std::move(String);
       Obj.ArrayBytes = Bytes;
     } else if (Obj.MemoryWidths.size() == 1 &&
