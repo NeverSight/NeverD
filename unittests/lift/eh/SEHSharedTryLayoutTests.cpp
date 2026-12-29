@@ -736,6 +736,58 @@ pad:
 
 // The label after a choice need not be the whole of the arm. One
 // edge carries its PHI copy; the other sets the same PHI after a call.
+TEST(SEHSharedTryLayout, AdjacentCasesShareOneCopyAndBreak) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @selected_case(i1 %upper, i1 %lower) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %head unwind label %pad
+head:
+  invoke void @work(i32 1) to label %test unwind label %pad
+test:
+  %hi = select i1 %upper, i32 2, i32 0
+  %lo = zext i1 %lower to i32
+  %key = or i32 %hi, %lo
+  switch i32 %key, label %end [
+    i32 0, label %join
+    i32 2, label %join
+    i32 1, label %other
+  ]
+join:
+  %picked = phi i32 [ 5, %test ], [ 5, %test ], [ 7, %retry ]
+  ret i32 %picked
+other:
+  invoke void @work(i32 2) to label %retry unwind label %pad
+retry:
+  br label %join
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  ret i32 0
+pad:
+  %cleanup = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %cleanup) ]
+  cleanupret from %cleanup unwind to caller
+}
+)ir",
+                                               "selected_case");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "} __finally {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, " = 5;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, " = 7;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "break;"), 1u) << Function;
+  EXPECT_LT(Function.find("case 0:"), Function.find("case 2:")) << Function;
+  EXPECT_LT(Function.find("case 2:"), Function.find(" = 5;")) << Function;
+  EXPECT_LT(Function.find(" = 5;"), Function.find("break;")) << Function;
+  EXPECT_LT(Function.find("break;"), Function.find("case 1:")) << Function;
+  EXPECT_LT(Function.find("case 1:"), Function.find("default:")) << Function;
+  EXPECT_LT(Function.find("default:"), Function.find("L_join:")) << Function;
+  EXPECT_EQ(countOf(Function, "goto L_join;"), 1u) << Function;
+  EXPECT_LT(Function.find("work(2);"), Function.find(" = 7;")) << Function;
+  EXPECT_LT(Function.find(" = 7;"), Function.find("goto L_join;")) << Function;
+}
+
 TEST(SEHSharedTryLayout, AFallthroughArmKeepsItsIncomingValue) {
   const std::string Function = printedFunction(R"ir(
 define i32 @selected(i1 %direct, i1 %again) personality ptr @__C_specific_handler {

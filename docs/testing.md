@@ -25951,7 +25951,10 @@ and the single reset before the first protected call. Only the early
 exit should need a jump if the join follows the clause. Give a
 range handler its own value at the join. Keep the copy inside the
 handler and require a jump only when another continuation would
-otherwise run first.
+otherwise run first. Give two adjacent switch cases the same
+incoming value and a later predecessor a different value. Keep
+the shared copy before a single break, and require the later
+predecessor to keep its own copy and jump back.
 With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside

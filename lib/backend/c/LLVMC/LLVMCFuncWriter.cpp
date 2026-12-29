@@ -13826,6 +13826,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       return End;
     };
     bool InCleanup = false;
+    constexpr llvm::StringLiteral JumpWord("goto ");
     auto Jump = [&](const llvm::BasicBlock *To, int Indent) {
       JumpSite Site;
       Site.To = To;
@@ -13837,7 +13838,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       }
       Site.LineAt = Position();
       emitIndent(Indent);
-      OS << "goto ";
+      OS << JumpWord;
       const std::string Label = blockLabel(To);
       Site.At = Position();
       Site.Length = Label.size();
@@ -14227,13 +14228,22 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                        llvm::dyn_cast<llvm::SwitchInst>(Term)) {
           emitIndent(Indent);
           OS << "switch (" << valueStr(Switch->getCondition()) << ") {\n";
+          // Adjacent cases entering the same block also have the same
+          // incoming PHI values. Keep all labels, but print the edge once.
+          const llvm::BasicBlock *Pending = nullptr;
+          auto Finish = [&](const llvm::BasicBlock *Next) {
+            if (Pending && Pending != Next)
+              Edge(&BB, Pending, Indent + 1);
+            Pending = Next;
+          };
           for (const auto &Case : Switch->cases()) {
+            Finish(Case.getCaseSuccessor());
             emitIndent(Indent);
             OS << "case "
                << switchLabel(*Switch, Case.getCaseValue(), /*Normalize=*/false)
                << ":\n";
-            Edge(&BB, Case.getCaseSuccessor(), Indent + 1);
           }
+          Finish(Switch->getDefaultDest());
           emitIndent(Indent);
           OS << "default:\n";
           Edge(&BB, Switch->getDefaultDest(), Indent + 1);
@@ -14575,7 +14585,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
             To == Following && Stay == 0 && Chain.size() == 1 &&
             Site.FlagLength &&
             PlainFinally(BlockScopes->Clauses.at(Chain.front()));
-        if ((To == Next || FinishesTry) && Site.endsBody(Block.Body)) {
+        if (To == Next &&
+            llvm::isa<llvm::SwitchInst>(Block.BB->getTerminator())) {
+          // A switch arm must still skip the remaining cases. Replace
+          // only its transfer; the arm keeps its edge copies.
+          Text.replace(Site.At - JumpWord.size(), JumpWord.size() + Site.Length,
+                       "break");
+          EHFallthroughLabelCandidates.insert(To);
+        } else if ((To == Next || FinishesTry) && Site.endsBody(Block.Body)) {
           Text.resize(Site.LineAt);
           EHFallthroughLabelCandidates.insert(To);
         } else if (&Site == &Block.BodyJumps.back() &&

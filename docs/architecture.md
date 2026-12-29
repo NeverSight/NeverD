@@ -1886,6 +1886,10 @@ the protected body. Its last unconditional branch can fall through
 to the continuation printed just after the clause, even when that
 block moved out of the try. The handler still makes its own edge
 copies before the closing brace.
+In a switch in a protected body, adjacent cases with the same
+successor share their edge copies and transfer. When that
+successor prints immediately after the switch in the same try,
+a break skips the remaining cases without a jump to a label.
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 
