@@ -1712,13 +1712,19 @@ remainder to HI. In the signed case, MIN64/-1 produces MIN64 and zero.
 Division by zero leaves both results unknown. The 32-bit microMIPS
 encodings of `MFHI` and `MFLO` can read either result on n32 and n64.
 
-Generated source has an explicitly narrower domain: **every retained division
-that executes requires a nonzero divisor**. Its runtime domain check is not a
-MIPS exception. A fully dead division can disappear; checking the divisor after
-a live division does not extend the source domain to zero, even when that path
-never reads HI/LO. C and LLVM use unsigned word magnitudes and wrap signs, so
-MIN32/-1 causes neither signed overflow nor a 64-bit runtime division helper on
-o32. Word division's pure value effect is shared by DCE and leaf stack-return
+Both C routes use `/` and `%` for live halves of a word division when the
+next effect is a conditional trap on that divisor being zero. Only the
+extractions of HI and LO and their sign extensions may intervene. A check
+of a wide register must also have the word-input proof for that same SSA
+value. The trap precedes the C arithmetic. For MIN32/-1 a divisor of +1
+gives the required quotient and remainder without signed overflow.
+
+Generated source requires a nonzero divisor for every retained division that
+executes. A fully dead division can disappear. An unmatched live division
+keeps its own domain check even if the program checks the divisor later.
+The packed implementation uses unsigned word magnitudes and wraps signs.
+Neither form needs a 64-bit runtime division helper on o32.
+Word division's pure value effect is shared by DCE and leaf stack-return
 proofs; fresh unknown results remain ineligible for common-subexpression reuse.
 Inferred MIPS integer parameters retain their full o32/n64 register carrier.
 Reading only a low byte or halfword does not prove that incoming upper bits

@@ -153,6 +153,79 @@ TEST_P(MIPSPipeline, ConditionalTrapKeepsItsNormalContinuation) {
     }
 }
 
+TEST_P(MIPSPipeline, CheckedDivisionNeedsItsOwnDivisorAndSourceView) {
+  enum class Case {
+    Checked,
+    Both,
+    OtherInput,
+    NewValue,
+    Nonzero,
+    InterveningStore,
+    Machine
+  };
+  for (auto C : {Case::Checked, Case::Both, Case::OtherInput, Case::NewValue,
+                 Case::Nonzero, Case::InterveningStore, Case::Machine})
+    for (bool Unsigned : {false, true})
+      for (bool Remainder : {false, true}) {
+        SCOPED_TRACE(testing::Message() << int(C) << Unsigned << Remainder);
+        mips_test::ELFBytes File(GetParam());
+        std::vector<uint32_t> Code{
+            Unsigned ? 0x0085001bu : 0x0085001au,   // div[u] a0,a1
+            0x00a001f4, 0x03e00008,                 // teq a1,zero,7; jr ra
+            Remainder ? 0x00001010u : 0x00001012u}; // mfhi/mflo v0
+        if (C == Case::Both) {
+          Code[1] = 0x000501f4; // teq zero,a1,7
+          Code.insert(Code.begin() + 2, {Remainder ? 0x00001012u : 0x00001010u,
+                                         0xacc20000u}); // sw v0,0(a2)
+        }
+        if (C == Case::OtherInput)
+          Code[1] = 0x008001f4; // teq a0,zero,7
+        if (C == Case::NewValue)
+          Code.insert(Code.begin() + 1, 0x38a50001); // xori a1,a1,1
+        if (C == Case::Nonzero)
+          Code[1] = 0x00a001f6; // tne a1,zero,7
+        if (C == Case::InterveningStore)
+          Code.insert(Code.begin() + 1, 0xa0c40000); // sb a0,0(a2)
+        for (unsigned I = 0; I != Code.size(); ++I)
+          File.put(0x100 + 4 * I, Code[I], 4);
+        auto Image = ELFLoader().loadBuffer(File.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.LiftMode = C == Case::Machine;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+        const auto Wanted = Remainder
+                                ? (Unsigned ? NdOp::INT_REM : NdOp::INT_SREM)
+                                : (Unsigned ? NdOp::INT_DIV : NdOp::INT_SDIV);
+        bool Packed = false, Check = false, Plain = false;
+        unsigned Results = 0;
+        for (const auto &Block : Result.MedFuncs.front().Blocks)
+          for (const auto &Op : Block.Ops) {
+            if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+                Op.Inputs[0].isConst()) {
+              const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+              Packed |= mips::isWordDivision(Id);
+              Check |= Id == Intrinsic::MIPSTrapIf;
+            }
+            if (Op.Opcode == (Unsigned ? NdOp::INT_DIV : NdOp::INT_SDIV) ||
+                Op.Opcode == (Unsigned ? NdOp::INT_REM : NdOp::INT_SREM)) {
+              EXPECT_TRUE(Check);
+              Plain |= Op.Opcode == Wanted;
+              ++Results;
+            }
+          }
+        EXPECT_TRUE(Check);
+        EXPECT_EQ(Packed, C != Case::Checked && C != Case::Both);
+        EXPECT_EQ(Plain, C == Case::Checked || C == Case::Both);
+        EXPECT_EQ(Results, C == Case::Both ? 2u : unsigned(C == Case::Checked));
+      }
+}
+
 TEST(MIPSEntryGP, AnExplicitWriteReachesLaterReadsAtRegisterWidth) {
   for (bool N32 : {false, true})
     for (bool Little : {false, true}) {

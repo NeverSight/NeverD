@@ -14,12 +14,16 @@
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSSourceAccumulators.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedScalarShapes.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <initializer_list>
 #include <utility>
+#include <vector>
 
 namespace neverd {
 
@@ -82,6 +86,180 @@ void requireMIPSSourceAccumulators(const MedFunc &Function) {
           Pending.push_back(Input);
       }
   }
+}
+
+namespace {
+
+bool plainTemporary(const MedOp &Op) {
+  return !Op.Dead && !Op.DoesNotReturn && Op.Output.Kind == MedVar::Temp &&
+         Op.NumInputs <= Op.Inputs.size() &&
+         Op.MemoryOrdering == NdMemoryOrdering::None &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
+         Op.IntrinsicOutputs.empty() && !Op.SourceCallHint;
+}
+
+bool wordSlice(const MedOp &Op) {
+  return Op.Opcode == NdOp::SUBBYTES && plainTemporary(Op) &&
+         medScalarByteProjectionIsValid(Op) && Op.Output.Size == 4 &&
+         Op.Inputs[0].Size == 8;
+}
+
+// On n32 and n64 the trap tests the entire register. Its zero test covers
+// the low word only after the word-input check for this very version.
+bool testsDivisor(const MedVar &Tested, const MedVar &Divisor,
+                  llvm::ArrayRef<MedOp> Before, Arch Target) {
+  if (Tested.Size == Divisor.Size)
+    return Tested == Divisor;
+  if (Tested.Size != 8 || !isMIPS64(Target))
+    return false;
+  bool LowWord = false;
+  while (!Before.empty() && wordSlice(Before.back())) {
+    const auto &Slice = Before.back();
+    LowWord |= Slice.Output == Divisor && Slice.Inputs[0] == Tested &&
+               Slice.Inputs[1].ConstVal == 0;
+    Before = Before.drop_back();
+  }
+  while (LowWord && !Before.empty()) {
+    const auto &Check = Before.back();
+    if (Check.Dead || !mipsScalarMedShapeIsValid(Check, Target) ||
+        Check.Inputs[0].ConstVal != uint64_t(Intrinsic::MIPSRequireWord))
+      break;
+    if (Check.Inputs[1] == Tested)
+      return true;
+    Before = Before.drop_back();
+  }
+  return false;
+}
+
+// Only the lifter's pure extractions and their extensions may precede the
+// check. In particular, never move a trap past a memory access or call.
+size_t guardedHalves(llvm::ArrayRef<MedOp> Ops, size_t I, Arch Target) {
+  const auto &Div = Ops[I];
+  size_t End = I + 1;
+  const MedVar *Low = nullptr, *High = nullptr;
+  while (End < Ops.size()) {
+    const auto &Op = Ops[End];
+    if (wordSlice(Op) && Op.Inputs[0] == Div.Output) {
+      const auto Offset = Op.Inputs[1].ConstVal;
+      if (Offset == 0 && !Low)
+        Low = &Op.Output;
+      else if (Offset == 4 && !High)
+        High = &Op.Output;
+      else
+        return 0;
+    } else if (Op.Opcode != NdOp::INT_SEXT || !plainTemporary(Op) ||
+               Op.NumInputs != 1 || Op.Inputs[0].Size != 4 ||
+               Op.Output.Size != 8 ||
+               ((!Low || Op.Inputs[0] != *Low) &&
+                (!High || Op.Inputs[0] != *High))) {
+      break;
+    }
+    ++End;
+  }
+  if (End == I + 1 || Ops.size() - End < 2)
+    return 0;
+  const auto &Equal = Ops[End], &Trap = Ops[End + 1];
+  if (Equal.Opcode != NdOp::INT_EQUAL || !plainTemporary(Equal) ||
+      Equal.Output.Size != 1 || Equal.NumInputs != 2 || Trap.Dead ||
+      Trap.DoesNotReturn || Trap.SourceCallHint ||
+      !mipsScalarMedShapeIsValid(Trap, Target) ||
+      Trap.Inputs[0].ConstVal != uint64_t(Intrinsic::MIPSTrapIf) ||
+      Trap.Inputs[1] != Equal.Output)
+    return 0;
+  const unsigned Zero = Equal.Inputs[1].isConst() ? 1 : 0;
+  const auto &Tested = Equal.Inputs[1 - Zero];
+  if (!Equal.Inputs[Zero].isConst() || Equal.Inputs[Zero].ConstVal ||
+      Equal.Inputs[Zero].Size != Tested.Size ||
+      !testsDivisor(Tested, Div.Inputs[2], Ops.take_front(I), Target))
+    return 0;
+  return End;
+}
+
+// Like State::divide, use MIN / +1 for the one overflowing signed pair.
+// Both the wrapped quotient and the zero remainder agree, even on o32.
+MedVar safeSignedDivisor(std::vector<MedOp> &Ops, const MedOp &Div,
+                         llvm::function_ref<int()> NewTempId) {
+  const auto Emit = [&](NdOp Opcode, uint16_t Size,
+                        std::initializer_list<MedVar> Inputs) {
+    MedOp &Op = Ops.emplace_back();
+    Op.Opcode = Opcode;
+    Op.Addr = Div.Addr;
+    Op.Output.TheArch = Div.Output.TheArch;
+    Op.Output.Id = NewTempId();
+    Op.Output.SSAVer = 1;
+    Op.Output.Size = Size;
+    for (const auto &Input : Inputs)
+      Op.addInput(Input);
+    return Op.Output;
+  };
+  const auto Word = [](uint32_t Value) {
+    return MedVar::makeConst(Value, 4, ConstantAddressProvenance::Scalar);
+  };
+  const auto Min = Emit(NdOp::INT_EQUAL, 1, {Div.Inputs[1], Word(0x80000000)});
+  const auto MinusOne =
+      Emit(NdOp::INT_EQUAL, 1, {Div.Inputs[2], Word(UINT32_MAX)});
+  const auto Overflow = Emit(NdOp::BOOL_AND, 1, {Min, MinusOne});
+  return Emit(NdOp::SELECT, 4, {Overflow, Word(1), Div.Inputs[2]});
+}
+
+} // namespace
+
+bool recoverGuardedMIPSWordDivisions(MedFunc &Function, Arch Target,
+                                     llvm::function_ref<int()> NewTempId) {
+  if (Function.SkippedSSA || !isMIPS(Target))
+    return false;
+  bool Changed = false;
+  for (auto &Block : Function.Blocks) {
+    auto &Ops = Block.Ops;
+    std::vector<MedOp> Result;
+    size_t Start = 0;
+    for (size_t I = 0; I < Ops.size(); ++I) {
+      const auto &Div = Ops[I];
+      if (!mipsScalarMedShapeIsValid(Div, Target) || !plainTemporary(Div))
+        continue;
+      const auto Id = static_cast<Intrinsic>(Div.Inputs[0].ConstVal);
+      if (!mips::isWordDivision(Id))
+        continue;
+      const size_t End = guardedHalves(Ops, I, Target);
+      if (!End)
+        continue;
+      const bool Signed = Id == Intrinsic::MIPSDivWord;
+      const auto Dividend = Div.Inputs[1];
+      auto Divisor = Div.Inputs[2];
+      if (Result.empty())
+        Result.reserve(Ops.size() + (Signed ? 4 : 0));
+      for (; Start < I; ++Start)
+        Result.push_back(std::move(Ops[Start]));
+      Result.push_back(std::move(Ops[End]));
+      Result.push_back(std::move(Ops[End + 1]));
+      if (Signed)
+        Divisor = safeSignedDivisor(Result, Div, NewTempId);
+      // Keep any independent use of the packed value. DCE handles the
+      // usual case where only the quotient or remainder is live.
+      Result.push_back(std::move(Ops[I]));
+      for (size_t J = I + 1; J < End; ++J) {
+        auto &Op = Ops[J];
+        if (Op.Opcode == NdOp::SUBBYTES) {
+          Op.Opcode = Op.Inputs[1].ConstVal
+                          ? (Signed ? NdOp::INT_SREM : NdOp::INT_REM)
+                          : (Signed ? NdOp::INT_SDIV : NdOp::INT_DIV);
+          Op.Inputs[0] = Dividend;
+          Op.Inputs[1] = Divisor;
+        }
+        Result.push_back(std::move(Op));
+      }
+      I = End + 1;
+      Start = I + 1;
+    }
+    if (Start) {
+      for (; Start < Ops.size(); ++Start)
+        Result.push_back(std::move(Ops[Start]));
+      Ops = std::move(Result);
+      Changed = true;
+    }
+  }
+  return Changed;
 }
 
 } // namespace neverd

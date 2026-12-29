@@ -2436,6 +2436,7 @@ MedFunc LowToMedConverter::convertFunction(
   bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
+  bool HasMIPSTrap = false;
   bool HasMIPSAccumulatorTransport = false;
   for (const LowBlock &Block : Low.Blocks)
     for (const LowOp &Op : Block.Ops) {
@@ -2530,6 +2531,7 @@ MedFunc LowToMedConverter::convertFunction(
             !mipsScalarLowShapeIsValid(Op, TheArch))
           throw LowToMedConversionError(mips::kMalformedScalar);
         HasMIPSScalarValues |= mips::isScalarIntrinsic(Id);
+        HasMIPSTrap |= Id == Intrinsic::MIPSTrapIf;
         HasMIPSAccumulatorTransport |=
             Id == Intrinsic::MIPSAccumulatorAfterWrite;
         HasMatrixTransfer |= Id == Intrinsic::A64_SmeStateTransfer;
@@ -5384,6 +5386,12 @@ MedFunc LowToMedConverter::convertFunction(
               Op.Inputs[I].Kind == MedVar::Temp)
             NextVarId = std::max(NextVarId, Op.Inputs[I].Id + 1);
       }
+    }
+    if (HasMIPSTrap && SourceReturnProjectionEnabled &&
+        recoverGuardedMIPSWordDivisions(Func, TheArch,
+                                        [this] { return allocVarId(); })) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "recoverGuardedMIPSWordDivisions");
     }
     // A constant division reads as the C that writes it once SSA and
     // propagation have settled its operations, before any selector plan
