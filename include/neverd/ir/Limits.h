@@ -138,6 +138,9 @@ inline constexpr size_t kUndefinedScratchEscapeWork = 262144;
 // The uses and operations the regions of one function's frame are found from
 // (settleFrameRegions).
 inline constexpr size_t kFrameRegionWork = 262144;
+// The places one value made of a chosen frame address is followed to
+// (FrameAddressWalk).
+inline constexpr size_t kMaxFrameAddressPlaces = 8;
 // Bounded scalar/CPUID leaf summaries and total source expansion per function.
 inline constexpr size_t kSourceRegisterLeafOps = 256;
 inline constexpr size_t kSourceRegisterCallOps = 4096;

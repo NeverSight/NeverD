@@ -1544,6 +1544,115 @@ TEST(MedFrameRegions, WhatAJoinLeadsToIsOneObject) {
   }
 }
 
+TEST(MedFrameRegions, ALoopHasToComeToWhatLiesBehindItsStart) {
+  // `do *p++ = c; while (more); p[-1] = 0;` ends its string in the array that
+  // begins right above a saved register.
+  enum End { Direct, Chosen, ChosenFirst, Joined };
+  const auto Regions = [](std::initializer_list<int64_t> Moves, int64_t Last,
+                          End How, uint16_t Bytes = 1, bool Fills = true) {
+    Frame F;
+    F.moveStack(-0x58);
+    F.save(x86reg::RSI, -0x20);
+    F.store(F.place(-0x30), number(1));
+    const MedVar Start = F.place(-0x18);
+    const int Loop = F.block({0});
+    const MedVar P = F.join({{0, Start}});
+    if (Fills)
+      F.store(P, MedVar::makeConst(1, 1));
+    MedVar Next = P;
+    for (const int64_t Move : Moves) {
+      Next = F.plus(P, number(uint64_t(Move)));
+      F.Func.Blocks[Loop].Phis.back().Args.push_back({Loop, Next});
+    }
+    F.Func.Blocks[Loop].Succs.push_back(Loop);
+    F.Func.Blocks[Loop].Preds.push_back(Loop);
+    int Out = F.block({Loop});
+    MedVar There = F.plus(P, number(uint64_t(Last)));
+    const MedVar Which = MedVar::makeConst(1, 1);
+    if (How == Chosen)
+      There = F.add(NdOp::SELECT, F.value(), {Which, There, P});
+    if (How == ChosenFirst)
+      There = F.add(NdOp::SELECT, F.value(), {Which, P, There});
+    if (How == Joined) {
+      const int Then = F.block({Out});
+      F.block({Out, Then});
+      There = F.join({{Out, P}, {Then, There}});
+    }
+    F.store(There, MedVar::makeConst(0, Bytes));
+    return regions(F);
+  };
+  // Of an access that begins before it the object holds the rest.
+  EXPECT_EQ(Regions({2}, -2, Direct, 2, false), "[-88,-32)[-24,0)");
+  EXPECT_EQ(Regions({2}, -2, Direct, 32, false), "[-88,-32)[-24,6)");
+  for (const End How : {Direct, Chosen, ChosenFirst, Joined}) {
+    EXPECT_EQ(Regions({2}, -2, How), "[-88,-32)[-24,0)") << How;
+    EXPECT_EQ(Regions({2, 4}, -2, How), "[-88,-32)[-24,0)") << How;
+    // One that goes the other way was there before.
+    EXPECT_EQ(Regions({-2}, -2, How), "[-88,0)") << How;
+    EXPECT_EQ(Regions({2, -2}, -2, How), "[-88,0)") << How;
+    EXPECT_EQ(Regions({}, -2, How), "[-88,0)") << How;
+    // What lies ahead the first turn reaches as well.
+    EXPECT_EQ(Regions({2}, 0x18, How), "[-88,-32)[-24,1)") << How;
+  }
+}
+
+TEST(MedFrameRegions, AnAddressHandedOnMayBeTheEndOfItsObject) {
+  // `do take(p); while (next(&p));` keeps p in two registers. What the second
+  // turn finds in one of them is the end of an object of a single element,
+  // where the saved register lies.
+  enum Use { Passes, Stores, Works };
+  const auto Regions = [](int64_t Step, bool Writes, Use How = Passes) {
+    Frame F;
+    F.moveStack(-0x58);
+    F.save(x86reg::RSI, -0x20);
+    F.store(F.place(-0x10), number(1));
+    const MedVar Start = F.place(-0x30);
+    const int Loop = F.block({0});
+    const MedVar P = F.join({{0, Start}});
+    const MedVar There = F.join({{0, Start}});
+    const MedVar Next = F.plus(P, number(uint64_t(Step)));
+    for (PhiNode &Phi : F.Func.Blocks[Loop].Phis)
+      Phi.Args.push_back({Loop, Next});
+    F.Func.Blocks[Loop].Succs.push_back(Loop);
+    F.Func.Blocks[Loop].Preds.push_back(Loop);
+    if (Writes)
+      F.store(There, number(1));
+    if (How == Passes)
+      F.pass({There});
+    else if (How == Stores)
+      F.store(number(Variables), There);
+    else
+      F.add(NdOp::INTRINSIC, none(), {There});
+    return regions(F);
+  };
+  EXPECT_EQ(Regions(0x10, false), "[-56,-32)[-24,0)");
+  // Without a call there are no words for a callee either.
+  for (const Use How : {Stores, Works})
+    EXPECT_EQ(Regions(0x10, false, How), "[-88,-32)[-24,0)") << How;
+  // One that lies behind the register is no end, nor one it goes through.
+  EXPECT_EQ(Regions(0x18, false), "[-56,0)");
+  EXPECT_EQ(Regions(0x10, true), "[-56,0)");
+}
+
+TEST(MedFrameRegions, AnAddressWithTooManyPlacesMayLeadAnywhere) {
+  // Each choice adds to the address or does not.
+  const auto Regions = [](std::initializer_list<int64_t> Steps) {
+    Frame F;
+    F.moveStack(-0x58);
+    F.save(x86reg::RSI, -0x20);
+    F.store(F.place(-0x30), number(1));
+    MedVar P = F.place(-0x18);
+    for (const int64_t Step : Steps)
+      P = F.add(
+          NdOp::SELECT, F.value(),
+          {MedVar::makeConst(1, 1), P, F.plus(P, number(uint64_t(Step)))});
+    F.store(P, MedVar::makeConst(1, 1));
+    return regions(F);
+  };
+  EXPECT_EQ(Regions({1, 2, 4, 8}), "[-88,-32)[-24,0)");
+  EXPECT_EQ(Regions({1, 2, 4, 8, 3}), "[-88,0)");
+}
+
 TEST(MedFrameRegions, SetjmpReturnsToWhatMemoryHolds) {
   enum Callee { Other, Named, Imported };
   for (const Callee Calls : {Other, Named, Imported}) {

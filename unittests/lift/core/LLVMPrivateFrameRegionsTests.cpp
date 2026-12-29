@@ -524,6 +524,127 @@ out:
   L.runs("\nvoid use(void *p) {}\nint main(void) { return f(2) != 54; }\n");
 }
 
+TEST(LLVMFrameRegions, ALoopComesBackToWhatItPassed) {
+  // `while (left--) *p++ = 'A'; if (full) p--; *p = 0;`
+  const auto Walks = [](int64_t Move, const std::string &Last) {
+    Lifted L("i32 @f(i32 %n)",
+             at("start", -40) + at("q", -16) + R"(
+  store i32 7, ptr %q
+  call void @use(ptr %start)
+  br label %loop
+loop:
+  %p = phi ptr [ %start, %frame_setup ], [ %next, %body ]
+  %left = phi i32 [ %n, %frame_setup ], [ %less, %body ]
+  %done = icmp eq i32 %left, 0
+  br i1 %done, label %out, label %body
+body:
+  store i8 65, ptr %p
+  %next = getelementptr i8, ptr %p, i64 )" +
+                 std::to_string(Move) + R"(
+  %less = add i32 %left, -1
+  br label %loop
+out:
+  %back = getelementptr i8, ptr %p, i64 -1
+  %full = icmp ugt i32 %n, 3
+  %last = )" + Last +
+                 R"(
+  store i8 0, ptr %last
+  call void @use(ptr %start)
+  %r = load i32, ptr %q
+  ret i32 %r
+)",
+             "declare void @use(ptr)");
+    const bool Split = L.split(objects({{-40, -24}, {-16, 0}}));
+    if (Split && llvm::StringRef(Last).starts_with("select i1 %full"))
+      L.runs(R"(
+static int calls;
+static char seen[5];
+void use(void *p) {
+  if (calls++ % 2 == 0)
+    __builtin_memcpy(p, "xxxxx", 5);
+  else
+    __builtin_memcpy(seen, p, 5);
+}
+int main(void) {
+  return f(4) != 7 || __builtin_memcmp(seen, "AAA\0x", 5) || f(2) != 7 ||
+         __builtin_memcmp(seen, "AA\0xx", 5);
+}
+)");
+    return Split ? L.allocations() : "whole";
+  };
+  const std::string Lasts[] = {"select i1 %full, ptr %back, ptr %p",
+                               "select i1 %done, ptr %p, ptr %back",
+                               "getelementptr i8, ptr %back, i64 0"};
+  for (const std::string &Last : Lasts) {
+    EXPECT_EQ(Walks(1, Last), "frame:[16 x i8]/16{-40,-24@0} var_m10:i32/4@-16")
+        << Last;
+    // One that goes the other way was there before.
+    EXPECT_EQ(Walks(-1, Last), "whole") << Last;
+  }
+}
+
+TEST(LLVMFrameRegions, AnAddressWithTooManyPlacesMayLeadAnywhere) {
+  // Each bit of the number moves the address or does not.
+  const auto Steps = [](unsigned Bits) {
+    std::string Body = at("p0", -56) + at("q", -16) + R"(
+  call void @use(ptr %p0)
+  call void @use(ptr %q)
+)";
+    for (unsigned I = 0; I < Bits; ++I) {
+      const std::string N = std::to_string(I), Next = std::to_string(I + 1);
+      Body += "  %b" + N + " = lshr i32 %n, " + N + "\n  %c" + N +
+              " = trunc i32 %b" + N + " to i1\n  %m" + N +
+              " = getelementptr i8, ptr %p" + N + ", i64 " +
+              std::to_string(1u << I) + "\n  %p" + Next + " = select i1 %c" +
+              N + ", ptr %m" + N + ", ptr %p" + N + "\n";
+    }
+    Lifted L("void @f(i32 %n)",
+             Body + "  store i8 1, ptr %p" + std::to_string(Bits) +
+                 "\n  ret void\n",
+             "declare void @use(ptr)");
+    return L.split(objects({{-56, -24}, {-16, 0}}));
+  };
+  EXPECT_TRUE(Steps(4));
+  EXPECT_FALSE(Steps(5));
+}
+
+TEST(LLVMFrameRegions, TheDistanceToAWalkedPlaceIsNoIndex) {
+  // A number is written backwards from the end of an array.
+  Lifted L("i64 @f(i32 %n)", at("end", -24) + at("q", -16) + R"(
+  store i64 7, ptr %q
+  call void @take(ptr %q, i64 0)
+  br label %loop
+loop:
+  %p = phi ptr [ %end, %frame_setup ], [ %next, %loop ]
+  %v = phi i32 [ %n, %frame_setup ], [ %rest, %loop ]
+  %next = getelementptr i8, ptr %p, i64 -1
+  %digit = urem i32 %v, 10
+  %low = trunc i32 %digit to i8
+  %letter = add i8 %low, 48
+  store i8 %letter, ptr %next
+  %rest = udiv i32 %v, 10
+  %done = icmp eq i32 %rest, 0
+  br i1 %done, label %out, label %loop
+out:
+  %first = ptrtoint ptr %next to i64
+  %length = sub i64 %end.n, %first
+  call void @take(ptr %next, i64 %length)
+  %r = load i64, ptr %q
+  ret i64 %r
+)",
+           "declare void @take(ptr, i64)");
+  EXPECT_TRUE(L.split(objects({{-40, -24}, {-16, 0}})));
+  EXPECT_EQ(L.allocations(), "frame:[32 x i8]/16{-40,-24@0}{-16,0@16}");
+  L.runs(R"(
+static char seen[4];
+void take(void *p, uint64_t length) {
+  if (length == 3)
+    __builtin_memcpy(seen, p, 3);
+}
+int main(void) { return f(905) != 7 || __builtin_memcmp(seen, "905", 4); }
+)");
+}
+
 TEST(LLVMFrameRegions, TheStacksAlignmentAnswersAMask) {
   // `and rsp, -16` where the frame's bytes are.
   Lifted L("i64 @f(i64 %a)", R"(

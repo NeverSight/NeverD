@@ -16400,6 +16400,13 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   function's, the entry stack pointer separates the two, unless the ABI passes
   one argument partly in registers and gives those no words of their own (ARM32,
   RISC-V, MIPS n64): the callee stores that part right below the rest.
+- An address that a join chooses, or that a loop moves by a fixed step, points
+  into the object it starts in, and into what lies between that and everything
+  the function reaches from it by other steps (`FrameAddressWalk`): `p--` behind
+  a loop that copies a string comes back to the string's last byte. A loop that
+  only moves the address ahead comes to nothing before its start. An address so
+  reached that a call gets behind all that is the end of the object: no byte
+  there belongs to it.
 - A run-time index can reach every object, so an indexed frame keeps one region
   for all but the stack guard's word, a fence's and those of a call's arguments.
   The whole frame stays where its layout is not fixed or something else

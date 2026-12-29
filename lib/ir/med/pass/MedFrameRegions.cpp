@@ -10,6 +10,7 @@
 #include "../abi/MedABIPassDetail.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/ir/FrameAddressWalk.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -719,32 +720,21 @@ bool RegionFinder::callsTell(const MedBlock &Block, size_t Index, int64_t Disp,
 }
 
 /// An address that two ways choose between, or a loop moves, points into the
-/// object it starts in: where the first turn reaches a byte through it, that
-/// byte and the start lie in one.
+/// object it starts in: a byte reached through it and the start lie in one.
 void RegionFinder::follow(const MedVar &V, int64_t Source) {
-  ValueSet Seen;
-  std::vector<std::pair<MedValueKey, int64_t>> Work{{medValueKey(V), Source}};
-  const auto Reach = [&](int64_t Disp, uint64_t Bytes) {
-    const int64_t Begin = std::min(Source, Disp);
-    const int64_t End =
-        std::max(Source + 1, Disp + int64_t(std::max<uint64_t>(Bytes, 1)));
-    Touches.push_back({Begin, End, false});
-  };
-  while (!Work.empty()) {
+  FrameAddressWalk<MedValueKey, MedValueKeyInfo> Walk(medValueKey(V), Source);
+  while (const auto Place = Walk.next()) {
     if (!Budget) {
       Indexed = true;
       return;
     }
     --Budget;
-    const auto [Key, Disp] = Work.back();
-    Work.pop_back();
-    if (!Seen.insert(Key).second)
-      continue;
+    const auto &[Key, Disp] = *Place;
     if (Arguments.contains(Key))
-      Reach(Disp, 1);
+      Walk.reaches(Disp, 0);
     if (const auto At = Joins.find(Key); At != Joins.end())
       for (const PhiNode *Phi : At->second)
-        Work.push_back({medValueKey(Phi->Output), Disp});
+        Walk.leadsTo(medValueKey(Phi->Output), Disp);
     const auto At = Uses.find(Key);
     if (At == Uses.end())
       continue;
@@ -752,11 +742,11 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
       const MedOp &Op = *U.Op;
       switch (Op.Opcode) {
       case NdOp::COPY:
-        Work.push_back({medValueKey(Op.Output), Disp});
+        Walk.leadsTo(medValueKey(Op.Output), Disp);
         break;
       case NdOp::SELECT:
         if (U.Input)
-          Work.push_back({medValueKey(Op.Output), Disp});
+          Walk.leadsTo(medValueKey(Op.Output), Disp);
         break;
       case NdOp::INT_ADD:
       case NdOp::INT_SUB: {
@@ -769,7 +759,7 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
                         : llvm::AddOverflow(Disp, Step, Next))
             Indexed = true;
           else
-            Work.push_back({medValueKey(Op.Output), Next});
+            Walk.leadsTo(medValueKey(Op.Output), Next);
         } else if (!derived(Other)) {
           Indexed = true;
         }
@@ -777,20 +767,25 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
       }
       case NdOp::LOAD:
         if (!idle(Op.Output))
-          Reach(Disp, Op.Output.Size);
+          Walk.reaches(Disp, Op.Output.Size);
         break;
       case NdOp::STORE:
-        Reach(Disp, U.Input ? 1 : Op.Inputs[1].Size);
+        Walk.reaches(Disp, U.Input ? 0 : Op.Inputs[1].Size);
         break;
       default:
         if (const auto Update = lockedUpdate(Op, U.Input))
-          Reach(Disp, Update->Bytes);
+          Walk.reaches(Disp, Update->Bytes);
         else if (!readsFrameNumber(Op.Opcode))
-          Reach(Disp, 1);
+          Walk.reaches(Disp, 0);
         break;
       }
     }
   }
+  Indexed |= !Walk.complete();
+  // An address behind what the object holds is its end.
+  for (const FrameRegion &Run : Walk.reached())
+    Touches.push_back(
+        {std::min(Source, Run.Begin), std::max(Source + 1, Run.End), false});
 }
 
 /// Whether a number the function makes of a frame address, a part of one or a

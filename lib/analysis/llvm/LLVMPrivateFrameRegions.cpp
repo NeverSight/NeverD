@@ -8,6 +8,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/analysis/LLVMPrivateFrameAccesses.h"
+#include "neverd/ir/FrameAddressWalk.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -175,6 +176,8 @@ private:
   /// What is taken from an address, and whether a run-time value moves one.
   std::vector<const llvm::Value *> Subtrahends;
   bool Indexed = false;
+  /// The values made of an address some join chooses.
+  llvm::SmallPtrSet<const llvm::Value *, 16> Chosen;
   /// What nothing observes: values made of an address, and stores to bytes
   /// that hold no object.
   llvm::SmallSetVector<llvm::Instruction *, 8> Idle;
@@ -419,14 +422,10 @@ bool FrameSplitter::collect() {
 /// between, or a loop moves, points into the object it starts in.
 bool FrameSplitter::staysIn(size_t Region, llvm::Instruction &Choice,
                             int64_t Disp) {
-  llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
-  llvm::SmallVector<std::pair<llvm::Instruction *, int64_t>, 16> Work{
-      {&Choice, Disp}};
-  while (!Work.empty()) {
-    const auto [Value, At] = Work.pop_back_val();
-    if (!Seen.insert(Value).second)
-      continue;
-    for (llvm::Use &Operand : Value->uses()) {
+  FrameAddressWalk<llvm::Instruction *> Walk(&Choice, Disp);
+  while (const auto At = Walk.next()) {
+    Chosen.insert(At->Value);
+    for (llvm::Use &Operand : At->Value->uses()) {
       auto *User = llvm::dyn_cast<llvm::Instruction>(Operand.getUser());
       if (!User || !Budget)
         return false;
@@ -434,20 +433,23 @@ bool FrameSplitter::staysIn(size_t Region, llvm::Instruction &Choice,
       const bool Joins =
           llvm::isa<llvm::PHINode>(User) ||
           (llvm::isa<llvm::SelectInst>(User) && Operand.getOperandNo());
-      if (const auto Next = Joins ? std::optional(At) : step(Operand, At)) {
-        Work.push_back({User, *Next});
+      if (const auto Next =
+              Joins ? std::optional(At->Disp) : step(Operand, At->Disp)) {
+        Walk.leadsTo(User, *Next);
         continue;
       }
-      const auto Use = classify(Operand, At);
+      const auto Use = classify(Operand, At->Disp);
       if (!Use)
         return false;
-      if (Use->Kind == Reads::Bytes
-              ? !holds(Region, At, Use->Bytes)
-              : Use->Kind == Reads::Address && !holds(Region, At, 0))
-        return false;
+      if (Use->Kind == Reads::Bytes || Use->Kind == Reads::Address)
+        Walk.reaches(At->Disp, Use->Bytes);
     }
   }
-  return true;
+  return Walk.complete() &&
+         llvm::all_of(Walk.reached(), [&](const FrameRegion &Run) {
+           return holds(Region, Run.Begin,
+                        static_cast<uint64_t>(Run.End - Run.Begin));
+         });
 }
 
 /// Finds the region of each use. Fails where one reaches past them.
@@ -482,9 +484,10 @@ bool FrameSplitter::settle() {
       return false;
     Use.Kind = Reads::Number;
   }
-  // An index may start outside its object.
+  // An index may start outside its object. The distance of two addresses is
+  // none.
   Indexed |= llvm::any_of(Subtrahends, [&](const llvm::Value *Taken) {
-    return !Known.contains(Taken);
+    return !Known.contains(Taken) && !Chosen.contains(Taken);
   });
   return !Indexed || Objects.Indexed || Regions.size() < 2;
 }
