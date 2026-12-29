@@ -12,7 +12,7 @@
 
 #include "../../../safety/StackSlotFlow.h"
 #include "../../AArch64OriginalMemory.h"
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 #include "../data/MedLLVMFailureSnapshot.h"
 
 #include "neverd/Common.h"
@@ -35,7 +35,6 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
-#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/MachO/FunctionBody.h"
 #include "neverd/loader/RelocationProvenance.h"
@@ -1086,11 +1085,10 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     PtrSlotKind Kind = Slot.Kind;
     std::string ImportName = Slot.ImportName;
     if (Kind == PtrSlotKind::Code) {
-      TargetVA = nativePPC64DescriptorEntry(*Img, TargetVA).value_or(TargetVA);
-      const auto Target = mips::serializedCodeTarget(*Img, TargetVA);
+      const auto Target = relocatedCodePointerEntry(*Img, TargetVA);
       if (!Target) {
-        syncError() << "med_llvm_emitter: MIPS code pointer tag conflicts with "
-                       "its destination mode\n";
+        syncError() << "med_llvm_emitter: " << codePointerTagConflict(*Img)
+                    << '\n';
         FatalCodePointerResolution = true;
         return nullptr;
       }

@@ -17,7 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../AArch64LinuxAddress.h"
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"

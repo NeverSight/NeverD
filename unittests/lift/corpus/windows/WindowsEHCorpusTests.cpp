@@ -606,6 +606,22 @@ TEST(WindowsEHCorpus, ThumbStdioOptionsFollowTheirDataObject) {
   }
 }
 
+// The Thumb linker already tags &function. A second +1 made a CRT
+// initializer land in the second halfword of its prologue.
+TEST(WindowsEHCorpus, ThumbInitializersUseTheCompilersCallablePointer) {
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                    "seh_probe-msvc-arm-native-gs-o2.exe";
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Path.string(), {}, false, Source));
+  const StringRef C(Source);
+  EXPECT_TRUE(C.contains("(uintptr_t)&sub_401188,"));
+  EXPECT_TRUE(C.contains("(uintptr_t)&sub_401210,"));
+  EXPECT_FALSE(C.contains("(uintptr_t)&sub_401188 + 1"));
+  EXPECT_FALSE(C.contains("(uintptr_t)&sub_401210 + 1"));
+}
+
 // The ARM32 C++ frame has no dispatcher that can invoke its catches yet.
 // Its readable projection must still fail to compile after removing comments.
 // An ordinary SEH scope from the same compiler keeps its guarded C form.

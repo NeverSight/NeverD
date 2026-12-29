@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../AArch64LinuxAddress.h"
+#include "../../RelocatedCodePointer.h"
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
 #include "../CExceptionSupport.h"
@@ -101,7 +102,6 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
-#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
@@ -12373,16 +12373,9 @@ void HighCWriter::readUnnamedCodeSlots() {
       continue;
     va_t Target =
         readPtr(Bytes, SlotBytes == 8, archLittleEndian(Opts.TheArch));
-    Target = nativePPC64DescriptorEntry(*Opts.Image, Target).value_or(Target);
-    // A Thumb function's address carries its mode in bit 0, and a compressed
-    // MIPS one its own tag (relocatedSlotTarget).
-    if (hasCompressedMIPSCode(Opts.Image->Mode)) {
-      if (const auto Entry = mips::serializedCodeTarget(*Opts.Image, Target);
-          Entry && Begins(*Entry))
-        continue;
-    } else if (Begins(Target) || Begins(Target & ~va_t{1})) {
+    if (const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
+        Entry && Begins(*Entry))
       continue;
-    }
     UnnamedCodeSlots.push_back(Slot);
   }
 }

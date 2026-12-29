@@ -18,6 +18,7 @@
 #include "../../../loader/Swift/SwiftErrorRuntime.h"
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../../AArch64LinuxAddress.h"
+#include "../../RelocatedCodePointer.h"
 #include "../CExceptionSupport.h"
 #include "../CFloatConstant.h"
 #include "../LibraryPrototype.h"
@@ -77,7 +78,6 @@
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDynamicStack.h"
 #include "neverd/loader/AArch64MemoryImage.h"
-#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 
 #define DEBUG_TYPE "neverd-highc-emitter"
 #include "neverd/ArchSupport.h"
@@ -5594,17 +5594,20 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         const uint8_t *Bytes = Opts.Image->readVA(*Slot, PointerBytes);
         if (!Bytes)
           continue;
-        va_t Target =
+        const va_t Target =
             readPtr(Bytes, PointerBytes == 8, archLittleEndian(Opts.TheArch));
-        // A slot holding a header address holds `__ImageBase`'s.
-        const bool HeaderTarget = !Opts.Image->CodePtrRelocSlots.count(*Slot) &&
-                                  Opts.Image->imageBaseOffset(Target);
         if (Opts.Image->CodePtrRelocSlots.count(*Slot)) {
-          Target =
-              nativePPC64DescriptorEntry(*Opts.Image, Target).value_or(Target);
-          noteFunctionAddress(Target, Funcs);
-          noteFunctionAddress(Target & ~va_t{1}, Funcs);
-        } else if (HeaderTarget) {
+          const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
+          if (!Entry)
+            throw std::invalid_argument(codePointerTagConflict(*Opts.Image));
+          noteFunctionAddress(*Entry, Funcs);
+          Obj.HoldsPointers |= FunctionAddressNames.count(*Entry);
+          continue;
+        }
+        // A slot holding a header address holds `__ImageBase`'s.
+        const bool HeaderTarget =
+            Opts.Image->imageBaseOffset(Target).has_value();
+        if (HeaderTarget) {
           ReachesImageBase = true;
         } else if (linkedObjectAt(Target)) {
           // An object the program links by its symbol, as a type_info a table
@@ -5622,12 +5625,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         }
         // Only a slot whose target C names gains from holding its address.
         Obj.HoldsPointers |=
-            Opts.Image->CodePtrRelocSlots.count(*Slot)
-                ? FunctionAddressNames.count(Target) ||
-                      FunctionAddressNames.count(Target & ~va_t{1})
-                : HeaderTarget || linkedObjectAt(Target) ||
-                      sizedObjectAt(Target) || ImageObjects.count(Target) ||
-                      stringLiteral(Target).has_value();
+            HeaderTarget || linkedObjectAt(Target) || sizedObjectAt(Target) ||
+            ImageObjects.count(Target) || stringLiteral(Target).has_value();
       }
     }
   }
@@ -6420,23 +6419,12 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
   va_t Target =
       readPtr(Bytes, PointerBytes == 8, archLittleEndian(Opts.TheArch));
   if (Opts.Image->CodePtrRelocSlots.count(Slot)) {
-    Target = nativePPC64DescriptorEntry(*Opts.Image, Target).value_or(Target);
-    if (hasCompressedMIPSCode(Opts.Image->Mode)) {
-      const auto Entry = mips::serializedCodeTarget(*Opts.Image, Target);
-      if (!Entry)
-        throw std::invalid_argument(
-            "MIPS code pointer tag conflicts with its destination mode");
-      if (auto It = FunctionAddressNames.find(*Entry);
-          It != FunctionAddressNames.end())
-        return "(uintptr_t)&" + functionAddressIdentifier(It->second);
-      return std::nullopt;
-    }
-    // A Thumb function's address carries its mode in bit 0.
-    for (const va_t Entry : {Target, Target & ~va_t{1}})
-      if (auto It = FunctionAddressNames.find(Entry);
-          It != FunctionAddressNames.end())
-        return "(uintptr_t)&" + functionAddressIdentifier(It->second) +
-               (Entry != Target ? " + 1" : "");
+    const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
+    if (!Entry)
+      throw std::invalid_argument(codePointerTagConflict(*Opts.Image));
+    if (auto It = FunctionAddressNames.find(*Entry);
+        It != FunctionAddressNames.end())
+      return "(uintptr_t)&" + functionAddressIdentifier(It->second);
     return std::nullopt;
   }
   // The only implicit slots are the two links of a proven circular

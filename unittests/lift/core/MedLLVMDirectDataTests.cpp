@@ -436,6 +436,37 @@ TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
     }
 }
 
+TEST(MedLLVMDirectData, ATaggedRelocatedSlotNamesOnlyAThumbEntry) {
+  constexpr va_t Target = CodeVA + 0x80;
+  for (auto Mode : {InstructionMode::Thumb, InstructionMode::ARM,
+                    InstructionMode::Default}) {
+    SCOPED_TRACE(static_cast<int>(Mode));
+    BinaryImage Image = image(Arch::ARM, BinaryFormat::ELF, true, Target | 1);
+    Image.Mode = InstructionMode::MixedARMThumb;
+    Image.ARMCodeModeEntries[CodeVA] = InstructionMode::ARM;
+    if (Mode != InstructionMode::Default)
+      Image.ARMCodeModeEntries[Target] = Mode;
+    MedFunc F = function(Image), G = function(Image, Target);
+    load(F, Image, DataVA + 8, Image.getPointerSize());
+    finish(F, Image);
+    finish(G, Image);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = emit(Image, {F, G}, Context);
+    const auto Diagnostic = testing::internal::GetCapturedStderr();
+    if (Mode != InstructionMode::Thumb) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("code pointer tag"), std::string::npos)
+          << Diagnostic;
+      continue;
+    }
+    ASSERT_NE(Module, nullptr) << Diagnostic;
+    const auto *Callee = Module->getFunction("target");
+    ASSERT_NE(Callee, nullptr);
+    EXPECT_FALSE(Callee->use_empty());
+  }
+}
+
 TEST(MedLLVMDirectData, ATaggedStoreNamesOnlyAThumbEntry) {
   constexpr va_t Target = CodeVA + 0x80;
   for (auto Mode : {InstructionMode::Thumb, InstructionMode::ARM,
