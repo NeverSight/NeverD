@@ -20,6 +20,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/med/MedIR.h"
@@ -5730,7 +5731,8 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
                               Stmt.ElseBody.end());
         }
         if (!Joins.empty()) {
-          const bool Drop = Stmt.Body.empty() && Stmt.ElseBody.empty();
+          const bool Drop = Stmt.Body.empty() && Stmt.ElseBody.empty() &&
+                            !(Stmt.Cond && highEvaluationActs(*Stmt.Cond));
           if (Drop)
             Body.erase(Body.begin() + I);
           size_t At =
@@ -5743,7 +5745,8 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         }
       }
       if ((Stmt.Kind == StmtKind::If || Stmt.Kind == StmtKind::IfElse) &&
-          Stmt.Body.empty() && Stmt.ElseBody.empty()) {
+          Stmt.Body.empty() && Stmt.ElseBody.empty() &&
+          !(Stmt.Cond && highEvaluationActs(*Stmt.Cond))) {
         Body.erase(Body.begin() + I);
         Changed = true;
         continue;

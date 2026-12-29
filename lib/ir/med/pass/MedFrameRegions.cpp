@@ -1623,31 +1623,14 @@ FrameRegions RegionFinder::settle() {
   return Objects;
 }
 
-/// What the routines an exception enters read of \p Func's frame, or no
-/// answer.
-std::optional<FrameByteRuns>
-handlerReads(const MedFunc &Func, const BinaryImage &Image,
-             const std::map<va_t, FrameByteRuns> &CallbackReads) {
-  const auto &EH = Func.ExceptionMetadata;
-  // A landing pad is code of the function itself.
-  if (!EH || Image.abiFormat() != BinaryFormat::COFF || EH->Itanium)
-    return FrameByteRuns{};
-  if (EH->SEH || EH->Cxx)
-    return frameReadsByCallbacks(Func, CallbackReads);
-  // __GSHandlerCheck only tests the stack guard.
-  if (EH->Personality == ExceptionPersonality::None ||
-      EH->Personality == ExceptionPersonality::GSHandlerCheck)
-    return FrameByteRuns{};
-  return std::nullopt;
-}
-
 } // namespace
 
 FrameRegions
 settleFrameRegions(MedFunc &Func, llvm::ArrayRef<LowBlock> Original,
                    const BinaryImage &Image,
                    const std::map<va_t, FrameByteRuns> &CallbackReads) {
-  const auto Reads = handlerReads(Func, Image, CallbackReads);
+  const auto Reads =
+      frameReadsByCallbacks(Func, Image.abiFormat(), CallbackReads);
   return RegionFinder(Func, Original, Image, Reads).settle();
 }
 

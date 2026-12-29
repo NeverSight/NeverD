@@ -133,6 +133,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedImmutableTableScans.cpp
   pass/MedDCE.cpp
   pass/MedHandlerResumes.cpp
+  pass/MedLiveValues.cpp
   pass/MedProbingLoads.cpp
   pass/MedDominatedSelects.cpp
   pass/MedFrameRegions.cpp

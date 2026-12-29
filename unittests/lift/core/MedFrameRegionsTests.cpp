@@ -263,6 +263,29 @@ TEST(MedFrameRegions, ACallBoundsOnlyTheObjectsAliveAtIt) {
   }
 }
 
+TEST(MedFrameRegions, OnlyAWindowsPersonalityHandsOutTheFrame) {
+  // An unknown one may give any handler the address of the frame, while on ELF
+  // the landing pads are code of the function itself.
+  const auto Regions = [](BinaryFormat Format, bool Handled) {
+    Frame F;
+    if (Format == BinaryFormat::ELF)
+      F.Func.CC = CallingConv::SysV_AMD64;
+    if (Handled)
+      F.Func.ExceptionMetadata.emplace().Personality =
+          ExceptionPersonality::Unknown;
+    F.moveStack(-0x48);
+    // The first word past the registers and the words kept free for them.
+    F.store(F.place(Format == BinaryFormat::ELF ? -0x48 : -0x28), number(5));
+    F.pass({}, 1);
+    F.pass({F.place(-0x10)});
+    return regions(F, image(Format));
+  };
+  EXPECT_EQ(Regions(BinaryFormat::ELF, true), "[-64,0)");
+  EXPECT_EQ(Regions(BinaryFormat::ELF, false), "[-64,0)");
+  EXPECT_EQ(Regions(BinaryFormat::COFF, false), "[-32,0)");
+  EXPECT_EQ(Regions(BinaryFormat::COFF, true), "[-40,-32)[-32,0)");
+}
+
 TEST(MedFrameRegions, TheAddressPastAnObjectIsStillItsOwn) {
   // `f(buffer, buffer + 32)`, with saved registers right behind the buffer.
   Frame F;

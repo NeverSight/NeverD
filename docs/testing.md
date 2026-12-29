@@ -997,7 +997,10 @@ complete image object, a variable of the C runtime, and the frame and exception
 records the dispatcher hands a callback are always there, through joins, loops
 and long chains of either. A second look at a place asks nothing new, a
 read-modify-write faults at its write, and a store that writes back what is
-there is a touch unless a call came between. `NeverDCloneModuleTests` copies a
+there is a touch unless a call came between. A value also needs a mark where it
+only decides between ways that do the same, or rests in a local nobody reads.
+`NeverDHighCObservedReadTests` builds what HighC prints for such reads and runs
+it with good and bad pointers. `NeverDCloneModuleTests` copies a
 module in which a function names a block of a later one.
 Replaced-PC and recursive fixtures execute both C routes at O0/O2 with independent callbacks or return
 values; malformed return-slot and arbitrary-write controls remain refused.

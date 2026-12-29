@@ -31210,6 +31210,20 @@ that fault for its alignment alone. ELF and Mach-O code keeps no such load, and 
 does Go, whose own nil checks are one for nearly every pointer a function takes:
 a load nothing reads is dropped there, and so is the fault it could raise.
 
+A value may have a reader and still come to nothing. Code a compiler did not
+optimize sums into a local nobody looks at again, or compares and goes on to the
+same place either way, and an optimizer drops the load with all that. `LiveValues`
+(`lib/ir/med/pass/MedLiveValues.h`) finds what an effect of the function depends
+on. A store into the function's own frame counts where a load it reaches does, a
+branch where its ways come to different effects or bring different values to a join
+that counts; two blocks that do the same on the way to one place are one effect,
+and which way leads into a loop without an effect decides nothing, because C lets
+a compiler take such a loop for finite. A needless mark only prints a volatile
+access, so what the search does not settle counts as coming to nothing. HighC
+prints of an `if` whose ways print nothing just the parts of its condition that do
+something (`highActingParts`, `HighExprEvaluation.h`), and no HighIR pass removes
+an empty `if` that has any.
+
 DIV and IDIV raise the divide error where the quotient does not fit, and a
 handler may test its code. Windows reads the divisor of the instruction and
 reports STATUS_INTEGER_DIVIDE_BY_ZERO for zero and STATUS_INTEGER_OVERFLOW for

@@ -12,6 +12,7 @@
 
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -358,6 +359,59 @@ ExprPtr withMergedCallSites(const ExprPtr &Kept, const ExprPtr &Dropped) {
     return Copies[E.get()] = Copy;
   };
   return Forget(Kept);
+}
+
+/// Whether \p E does something itself, beside its operands.
+static bool actsItself(const HighExpr &E) {
+  if (E.Kind == ExprKind::Store || E.SourceObservedLoad ||
+      E.MemoryOrdering != NdMemoryOrdering::None || E.Op == NdOp::ATOMIC_ADD ||
+      E.Op == NdOp::ATOMIC_XCHG || E.Op == NdOp::ATOMIC_CMPXCHG)
+    return true;
+  if (E.Kind != ExprKind::Call)
+    return false;
+  if (E.IntrinsicId != Intrinsic::None)
+    return isSideeffectIntrinsic(E.IntrinsicId) ||
+           !intrinsicCName(E.IntrinsicId);
+  return E.CallTarget != "__builtin_return_address" &&
+         E.CallTarget != "AbnormalTermination";
+}
+
+bool highEvaluationActs(const HighExpr &E) {
+  HighExprSet Seen;
+  llvm::SmallVector<const HighExpr *, 8> Work{&E};
+  while (!Work.empty()) {
+    const HighExpr *Expr = Work.pop_back_val();
+    if (!Expr || !Seen.insert(Expr).second)
+      continue;
+    if (actsItself(*Expr))
+      return true;
+    Expr->forEachChildExpr(
+        [&](const ExprPtr &Operand) { Work.push_back(Operand.get()); });
+  }
+  return false;
+}
+
+std::vector<const HighExpr *> highActingParts(const HighExpr &E) {
+  std::vector<const HighExpr *> Parts;
+  HighExprSet Seen;
+  const std::function<void(const HighExpr &)> Collect = [&](const HighExpr &X) {
+    if (!Seen.insert(&X).second || !highEvaluationActs(X))
+      return;
+    bool Whole = actsItself(X);
+    for (size_t I = 0; I < X.Operands.size(); ++I)
+      Whole |= highOperandMayBeSkipped(X, I) && X.Operands[I] &&
+               highEvaluationActs(*X.Operands[I]);
+    if (Whole) {
+      Parts.push_back(&X);
+      return;
+    }
+    X.forEachChildExpr([&](const ExprPtr &Operand) {
+      if (Operand)
+        Collect(*Operand);
+    });
+  };
+  Collect(E);
+  return Parts;
 }
 
 static bool hasMemoryBoundary(const HighExpr &Expr) {

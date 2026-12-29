@@ -23,6 +23,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/MsvcTypeName.h"
@@ -1197,6 +1198,17 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
     c_stub::endSEHTransfer(OS, Indent);
 }
 
+void HighCWriter::writeActingParts(const HighExpr &E, int Indent) {
+  for (const HighExpr *Part : highActingParts(E)) {
+    emitIndent(Indent);
+    if (Part->SourceObservedLoad && !Part->Operands.empty())
+      OS << "(void)"
+         << observedObjectText(Part->Type, *Part->Operands[0], false) << ";\n";
+    else
+      OS << "(void)(" << exprStr(*Part) << ");\n";
+  }
+}
+
 void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
@@ -2298,8 +2310,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     const bool HasBody = !stmtsEffectivelyEmpty(Stmt.Body);
     const bool HasElse =
         Stmt.Kind == StmtKind::IfElse && !stmtsEffectivelyEmpty(Stmt.ElseBody);
-    if (!HasBody && !HasElse)
+    if (!HasBody && !HasElse) {
+      writeActingParts(*Stmt.Cond, Indent);
       return;
+    }
 
     // An actual label or a replacement statement still needs its own line.
     // Only join the keywords: print the child through writeStmts as usual,
@@ -2315,7 +2329,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       if (!PlainArm(Arm))
         return false;
       const auto &First = Arm.front();
+      // One whose ways print nothing prints as what its condition does.
       return (First.Kind == StmtKind::If || First.Kind == StmtKind::IfElse) &&
+             (!stmtsEffectivelyEmpty(First.Body) ||
+              !stmtsEffectivelyEmpty(First.ElseBody)) &&
              !GotoTargets.count(First.Addr);
     };
     if (ElseIf != &Stmt)
@@ -2625,10 +2642,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
           Stmt.Val->SourceObservedLoad) {
-        emitIndent(Indent);
-        OS << "(void)"
-           << observedObjectText(Stmt.Val->Type, *Stmt.Val->Operands[0], false)
-           << ";\n";
+        writeActingParts(*Stmt.Val, Indent);
         break;
       }
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&

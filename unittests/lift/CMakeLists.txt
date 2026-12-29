@@ -6145,6 +6145,9 @@ add_neverd_unittest(NeverDHighCFrameStorageTests
   core/HighCFrameStorageTests.cpp
   core/HighCResultNamesTests.cpp
   LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDHighCObservedReadTests
+  core/HighCObservedReadTests.cpp
+  LINK_COMPONENTS BackendC IRHigh IRMed)
 add_neverd_unittest(NeverDCMemberCallTests
   core/CMemberCallTests.cpp
   LINK_COMPONENTS BackendC

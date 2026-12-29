@@ -21,6 +21,7 @@
 #include "HighSemanticSimplifier.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/loader/BinaryImage.h"
@@ -765,7 +766,8 @@ static void eliminateDeadConditions(std::vector<HighStmt> &Stmts,
   for (size_t I = 0; I < Stmts.size();) {
     auto &S = Stmts[I];
     if ((S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse) &&
-        S.Body.empty() && S.ElseBody.empty() && !containsCall(S.Cond.get())) {
+        S.Body.empty() && S.ElseBody.empty() &&
+        !(S.Cond && highEvaluationActs(*S.Cond))) {
       // A skip-goto that lost its `goto` is `if (c) {} work;`. Erasing it
       // leaves `work` unconditional. invertSkipGotos still owns that shape.
       if (!followingHasObservableWork(Stmts, I)) {

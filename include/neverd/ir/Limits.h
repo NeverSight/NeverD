@@ -138,6 +138,9 @@ inline constexpr size_t kUndefinedScratchEscapeWork = 262144;
 // The uses and operations the regions of one function's frame are found from
 // (settleFrameRegions).
 inline constexpr size_t kFrameRegionWork = 262144;
+// How often a function's branches are looked at anew for whether they decide
+// anything (LiveValues). What needs more rounds counts as deciding nothing.
+inline constexpr size_t kMaxLiveValueRounds = 256;
 // The places one value made of a chosen frame address is followed to
 // (FrameAddressWalk).
 inline constexpr size_t kMaxFrameAddressPlaces = 8;

@@ -5049,22 +5049,23 @@ public:
     }
   }
 
-  /// The stores whose bytes all lie in the function's own frame.
+  /// The stores whose bytes all lie in the function's own frame or in the
+  /// words its caller keeps free for its arguments.
   std::vector<FrameAccess> ownStores() const {
+    const IntegerArgumentLayout Layout =
+        getTargetRegInfo(Architecture).integerArgumentLayout(Format);
     std::vector<FrameAccess> Own;
     llvm::copy_if(Stores, std::back_inserter(Own), [&](const FrameAccess &S) {
-      return S.Offset >= -Func.FrameSize && S.Offset < 0 &&
-             int64_t(S.Size) <= -S.Offset;
+      return isPrivateFrameAccess(Func, Layout, S.Offset, S.Size);
     });
     return Own;
   }
 
-  /// Whether the body reads a byte of \p Store back. \p CallsFill as for
-  /// readsBackStoredBytes; with \p Escapes, code that is handed an address in
-  /// the slot reads it too. With \p Pushed, a `pop` that only releases the
-  /// word reads nothing (discards).
+  /// Whether the body reads a byte of \p Store back. \p CallsFill and
+  /// \p Discards as for readsBackStoredBytes; with \p Escapes, code that is
+  /// handed an address in the slot reads it too.
   bool reads(const FrameAccess &Store, bool CallsFill, bool Escapes,
-             bool Pushed = false) {
+             llvm::function_ref<bool(const MedOp &)> Discards = nullptr) {
     const int64_t End = Store.Offset + Store.Size;
     if (llvm::any_of(VariableReads, [&](const auto &Read) {
           return Store.overlaps(Read.first, Read.second);
@@ -5089,12 +5090,8 @@ public:
                  (!By.Indexed || Store.overlaps(By.Base, By.Base + 1));
         }))
       return true;
-    const auto Discards = [&](const MedOp &Load) { return discards(Load); };
     return Loaded &&
-           readsBackStoredBytes(
-               *Flow, Store, CallsFill, Budget,
-               Pushed ? llvm::function_ref<bool(const MedOp &)>(Discards)
-                      : nullptr);
+           readsBackStoredBytes(*Flow, Store, CallsFill, Budget, Discards);
   }
 
   /// Whether nothing takes the value \p Load reads: every copy, view and
@@ -5290,29 +5287,27 @@ private:
 };
 } // namespace
 
-std::set<const MedOp *>
-unreadFrameStores(MedFunc &Func, Arch Architecture, BinaryFormat Format,
-                  llvm::ArrayRef<std::pair<int64_t, int64_t>> Elsewhere,
-                  llvm::function_ref<bool(const MedOp &)> Candidate) {
-  std::set<const MedOp *> Unread;
-  if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
-      Func.FrameSize <= 0 ||
-      llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
-        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
-          return Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && Candidate(Op);
-        });
-      }))
-    return Unread;
+std::map<const MedOp *, std::vector<const MedOp *>>
+frameStoreReaders(MedFunc &Func, Arch Architecture, BinaryFormat Format,
+                  llvm::ArrayRef<std::pair<int64_t, int64_t>> Elsewhere) {
+  std::map<const MedOp *, std::vector<const MedOp *>> Readers;
+  if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame)
+    return Readers;
   FrameReadBack ReadBack(Func, Architecture, Format);
-  for (const FrameAccess &Store : ReadBack.ownStores())
-    if (Candidate(*Store.Op) &&
-        llvm::none_of(Elsewhere,
-                      [&](const auto &Read) {
-                        return Store.overlaps(Read.first, Read.second);
-                      }) &&
-        !ReadBack.reads(Store, /*CallsFill=*/false, /*Escapes=*/true))
-      Unread.insert(Store.Op);
-  return Unread;
+  for (const FrameAccess &Store : ReadBack.ownStores()) {
+    if (llvm::any_of(Elsewhere, [&](const auto &Read) {
+          return Store.overlaps(Read.first, Read.second);
+        }))
+      continue;
+    std::vector<const MedOp *> Loads;
+    const auto Note = [&](const MedOp &Load) {
+      Loads.push_back(&Load);
+      return true;
+    };
+    if (!ReadBack.reads(Store, /*CallsFill=*/false, /*Escapes=*/true, Note))
+      Readers.emplace(Store.Op, std::move(Loads));
+  }
+  return Readers;
 }
 
 bool judgesUnreadPushes(Arch Architecture, BinaryFormat Format) {
@@ -5337,8 +5332,10 @@ void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format) {
   FrameReadBack ReadBack(Func, Architecture, Format);
   for (const FrameAccess &Push : ReadBack.ownStores())
     if (Pushes.count(Push.Op) &&
-        !ReadBack.reads(Push, /*CallsFill=*/false, /*Escapes=*/true,
-                        /*Pushed=*/true) &&
+        // A `pop` that only releases the word reads nothing.
+        !ReadBack.reads(
+            Push, /*CallsFill=*/false, /*Escapes=*/true,
+            [&](const MedOp &Load) { return ReadBack.discards(Load); }) &&
         !ReadBack.passedOn(Push)) {
       Push.Op->PrologueSave = true;
       // The word holds nothing the program reads, so it reads no register:

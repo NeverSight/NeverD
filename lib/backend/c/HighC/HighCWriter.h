@@ -502,6 +502,8 @@ public:
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
   void writeStmt(const HighStmt &Stmt, int Indent, va_t Next = 0);
+  /// Print the parts of \p E that do something, whose value nothing uses.
+  void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next);

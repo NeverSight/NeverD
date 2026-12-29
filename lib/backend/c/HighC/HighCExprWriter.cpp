@@ -74,6 +74,7 @@
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X87Context.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
@@ -13353,11 +13354,12 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
     return true;
   };
 
-  if (Stmt.Kind == StmtKind::If)
-    return !Stmt.Cond || stmtsEffectivelyEmpty(Stmt.Body);
-  if (Stmt.Kind == StmtKind::IfElse)
+  // A choice between ways that print nothing prints what its condition does.
+  if (Stmt.Kind == StmtKind::If || Stmt.Kind == StmtKind::IfElse)
     return !Stmt.Cond || (stmtsEffectivelyEmpty(Stmt.Body) &&
-                          stmtsEffectivelyEmpty(Stmt.ElseBody));
+                          (Stmt.Kind == StmtKind::If ||
+                           stmtsEffectivelyEmpty(Stmt.ElseBody)) &&
+                          !highEvaluationActs(*Stmt.Cond));
 
   if (Stmt.Kind == StmtKind::Assign) {
     if (!Stmt.Dst || !Stmt.Val)

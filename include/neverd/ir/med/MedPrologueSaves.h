@@ -26,6 +26,7 @@
 #include <memory>
 #include <set>
 #include <utility>
+#include <vector>
 
 namespace neverd {
 struct BinaryImage;
@@ -237,16 +238,16 @@ void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
                                 BinaryFormat Format,
                                 const std::set<va_t> &Unread = {});
 
-/// The stores of \p Func into its own frame that leave nothing anyone reads
-/// back: no load on a path from the store, no stack variable, no access at an
-/// address in the slot no entry offset places and no code that is handed one
-/// finds the bytes. \p Elsewhere lists what other code reads of the frame,
-/// such as the callbacks of the function's own exception scopes: ranges of
-/// entry offsets, the end exclusive. \p Candidate limits the search.
-std::set<const MedOp *>
-unreadFrameStores(MedFunc &Func, Arch Architecture, BinaryFormat Format,
-                  llvm::ArrayRef<std::pair<int64_t, int64_t>> Elsewhere,
-                  llvm::function_ref<bool(const MedOp &)> Candidate);
+/// The stores of \p Func into its own frame, the words its caller keeps free
+/// for its arguments included, whose bytes only loads at known places of it can
+/// read back, and those loads: no stack variable, no access at an address in
+/// the slot no entry offset places and no code that is handed one finds the
+/// bytes. \p Elsewhere lists what other code reads of the frame, such as the
+/// callbacks of the function's own exception scopes: ranges of entry offsets,
+/// the end exclusive.
+std::map<const MedOp *, std::vector<const MedOp *>>
+frameStoreReaders(MedFunc &Func, Arch Architecture, BinaryFormat Format,
+                  llvm::ArrayRef<std::pair<int64_t, int64_t>> Elsewhere);
 
 /// In source mode, mark each store that keeps a register round a loop as a
 /// PrologueSave, and give its reloads the value it stored.  A routine that
