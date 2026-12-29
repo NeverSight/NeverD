@@ -178,6 +178,9 @@ outer.handler:
   EXPECT_LT(Outer, Function.find("work(1)")) << Function;
   EXPECT_LT(Function.find("work(1)"), Inner) << Function;
   EXPECT_LT(Inner, Function.find("work(2)")) << Function;
+  // The invoke and its normal successor share the same two scopes.
+  EXPECT_NE(Function.find("work(2);\n            work(3);"), std::string::npos)
+      << Function;
   EXPECT_LT(Function.find("work(3)"), InnerEnd) << Function;
   EXPECT_LT(InnerEnd, Function.find("work(4)")) << Function;
   EXPECT_LT(Function.find("work(4)"), OuterEnd) << Function;
@@ -398,14 +401,16 @@ pad:
 
   const llvm::StringRef Head = blockAt(Function, "L_head");
   ASSERT_FALSE(Head.empty()) << Function;
-  // The first block clears the flag before its try, and jumps on inside it.
+  // Both calls precede the retry, with no transfers or writes to the
+  // exit flag between them. Only the entry clears it.
   EXPECT_TRUE(
       Head.starts_with("L_head:\n    neverd_seh_normal = 0;\n    __try {\n"))
       << Head.str();
-  EXPECT_EQ(countOf(Head, "neverd_seh_normal = 1;"), 0u) << Head.str();
-  const llvm::StringRef Tail = blockAt(Function, "L_tail");
-  ASSERT_FALSE(Tail.empty()) << Function;
-  EXPECT_EQ(countOf(Tail, "neverd_seh_normal"), 0u) << Tail.str();
+  const size_t Retry = Head.find("if (again)");
+  ASSERT_NE(Retry, llvm::StringRef::npos) << Head.str();
+  const auto Calls = Head.take_front(Retry);
+  EXPECT_TRUE(Calls.contains("work(1);\n        work(2);")) << Head.str();
+  EXPECT_EQ(countOf(Calls, "neverd_seh_normal"), 1u) << Calls.str();
   // Back to the first block: out of the try.
   EXPECT_NE(Function.find("neverd_seh_normal = 1;\n            goto L_head;"),
             std::string::npos)

@@ -1858,6 +1858,11 @@ sequence), and the form that prints each block in its own `__try` marks a call
 that became an invoke, the terminator of its block, as the instruction writer
 marks any other call. A call a `__finally` clause prints is the clause itself
 and names no instruction.
+
+Once LLVM C has laid out the SEH scopes, a final unconditional jump can
+fall through to the next block if no enclosing try ends on the way.
+This removes only the transfer. PHI copies and normal-exit bookkeeping
+stay on their edges, and any other jump keeps its destination label.
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 

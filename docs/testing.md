@@ -25905,7 +25905,9 @@ block jumped to from outside its scope, from a block printed after it or from
 its own `__except` clause opens a try of its own, that a split leaves no other
 jump inside a try it is not in, and that the normal-exit flag is set only by
 the jumps and the return that leave a `__finally` try and cleared only where a
-block can be reached with it set. With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
+block can be reached with it set. Consecutive calls in the same nested
+tries need no intervening jump or private label. On retry, check that
+the back edge still sets the flag and the entry still clears it. With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside
 `fixtures/seh_layout_runtime.c`, which raises from every subset of the calls
