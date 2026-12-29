@@ -1141,8 +1141,12 @@ std::optional<MedCallTarget>
 PreSSAMedCallTargets::resolve(const MedBlock &Block, const MedVar &Value,
                               size_t *WorkRemaining) {
   if (Failed || Architecture == Arch::Unknown ||
-      Block.Ops.size() > limits::kMaxCallSetupStackProofWork ||
-      Value.Size != getTargetRegInfo(Architecture).PointerSize)
+      Block.Ops.size() > limits::kMaxCallSetupStackProofWork)
+    return std::nullopt;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const bool Wide = Value.Size != TRI.PointerSize;
+  if (Wide && (!hasMIPS32BitAddressIn64BitGPR(Architecture) ||
+               Value.Size != TRI.addressRegisterBytes()))
     return std::nullopt;
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
   if (!WorkRemaining)
@@ -1154,8 +1158,16 @@ PreSSAMedCallTargets::resolve(const MedBlock &Block, const MedVar &Value,
       Failed = true;
       return std::nullopt;
     }
-  return resolveMedCallTarget(Proof, Proof.Ops.size(), read(Value),
-                              WorkRemaining, Architecture, Image);
+  auto Target = resolveMedCallTarget(Proof, Proof.Ops.size(), read(Value),
+                                     WorkRemaining, Architecture, Image);
+  // A full-width jalr snapshot may carry a sign-extended ELF32 pointer.
+  // Require the original word load proved by resolveMedCallTarget. A wide
+  // load or an integer expression cannot establish the same slot.
+  if (Wide && Target &&
+      (!Target->ThroughSlot || Target->Address > UINT32_MAX ||
+       Proof.Ops[Target->LoadIndex].Output.Size != TRI.PointerSize))
+    return std::nullopt;
+  return Target;
 }
 
 std::optional<MedCallTarget>

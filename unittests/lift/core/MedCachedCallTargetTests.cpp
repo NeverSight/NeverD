@@ -114,22 +114,50 @@ TEST(MedCachedCallTarget, ProvesMovingStackWithoutChangingRuntimeOperands) {
 TEST(MedCachedCallTarget, N32RecoversOnlyACompleteSignExtendedPointerLoad) {
   const auto Slot = MedVar::makeConst(0xffffffff80001000ULL, 8,
                                       ConstantAddressProvenance::Address);
-  for (Arch A :
-       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64O32,
+                 Arch::MIPS64O32EL, Arch::MIPS64, Arch::MIPS64EL})
     for (uint16_t Width : {2, 4}) {
       MedBlock B;
       B.Ops = {op(NdOp::LOAD, value(1, Width), {Slot}),
                op(NdOp::INT_SEXT, value(2), {value(1, Width)})};
       auto Recovered = resolveMedCallTarget(B, 2, value(2), nullptr, A);
-      if (isMIPSN32(A) && Width == 4) {
+      const auto Early = resolvePreSSAMedCallTarget(B, value(2), A);
+      if ((isMIPSN32(A) || isMIPS64O32(A)) && Width == 4) {
         ASSERT_TRUE(Recovered);
         EXPECT_TRUE(Recovered->ThroughSlot);
         EXPECT_EQ(Recovered->LoadIndex, 0u);
         EXPECT_EQ(Recovered->Address, 0x80001000u);
+        ASSERT_TRUE(Early);
+        EXPECT_TRUE(Early->ThroughSlot);
+        EXPECT_EQ(Early->LoadIndex, Recovered->LoadIndex);
+        EXPECT_EQ(Early->Address, Recovered->Address);
       } else {
         EXPECT_FALSE(Recovered);
+        EXPECT_FALSE(Early);
       }
     }
+}
+
+TEST(MedCachedCallTarget, WideRegisterAloneDoesNotProveAnELF32Pointer) {
+  const auto Slot = MedVar::makeConst(0xffffffff80001000ULL, 8,
+                                      ConstantAddressProvenance::DataAddress);
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64O32,
+                 Arch::MIPS64O32EL}) {
+    MedBlock B;
+    B.Ops = {op(NdOp::LOAD, value(1), {Slot})};
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(1), A));
+    B.Ops = {op(NdOp::COPY, value(1), {Slot})};
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(1), A));
+    B.Ops = {op(NdOp::LOAD, value(1, 4), {Slot}),
+             op(NdOp::INT_ZEXT, value(2), {value(1, 4)})};
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(2), A));
+    B.Ops[1].Opcode = NdOp::INT_SEXT;
+    B.Ops[0].MemoryOrdering = NdMemoryOrdering::Acquire;
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(2), A));
+    B.Ops[0].MemoryOrdering = NdMemoryOrdering::None;
+    B.Ops[0].Inputs[0].ConstVal = 0x180001000ULL;
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(2), A));
+  }
 }
 
 TEST(MedCachedCallTarget, N32ExtendsTheLinkedSlotBeforeApplyingItsOffset) {
