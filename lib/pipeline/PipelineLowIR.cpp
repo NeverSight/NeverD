@@ -3194,10 +3194,13 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         const auto Part = coff_loader::msvcCxxPart(*Owner->Cxx, Entry);
         if (OnlyNestedARM64 || Part.Role != coff_loader::MsvcCxxRole::Parent) {
           const auto Plan = coff_loader::arm64NestedCatch(Img, *Owner);
-          if (!Plan ||
-              (Entry != Plan->Parent &&
-               (Entry != Plan->Catch || SourceLow.Entry != Plan->Inner ||
-                Target != Plan->InnerResume)))
+          const bool Planned = Plan && (Entry == Plan->Parent ||
+                                        (Entry == Plan->Catch &&
+                                         SourceLow.Entry == Plan->Inner &&
+                                         Target == Plan->InnerResume));
+          if (!Planned &&
+              (OnlyNestedARM64 || !coff_loader::arm64LocalCatchResume(
+                                      Img, *Owner, SourceLow.Entry, Target)))
             continue;
         }
         if (!coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img).empty())

@@ -1742,6 +1742,54 @@ struct ARM64SourceFrames {
         throw LowToMedConversionError("ambiguous ARM64 C++ parent frame");
       Seed(Result->Blocks.front(), TRI.FramePointer,
            TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
+      if (Group == Nested.end() && !Low.CxxContinuationEntries.empty()) {
+        // The frame the local catch re-enters is already live. An ordinary
+        // edge keeps the inherited X29. A disconnected branch needs the
+        // same two coordinates as that edge, relative to different inputs.
+        const auto &Resume = Low.CxxContinuationEntries.front();
+        const auto Frame = Low.ExceptionMetadata
+                               ? coff_loader::arm64LocalCatchResume(
+                                     Image, *Low.ExceptionMetadata,
+                                     Resume.SourceEntry, Resume.Target)
+                               : std::nullopt;
+        if (!Frame ||
+            !llvm::all_of(Low.CxxContinuationEntries, [&](const auto &E) {
+              return E.Target == Resume.Target &&
+                     E.SourceEntry == Resume.SourceEntry;
+            }))
+          throw LowToMedConversionError(
+              "unproved ARM64 C++ catch continuation");
+        bool Found = false;
+        for (auto &B : Result->Blocks) {
+          for (const auto &Op : B.Ops) {
+            if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR)
+              throw LowToMedConversionError(
+                  "unknown ARM64 catch frame effects");
+            if (!Op.Output.isReg() || Op.Seq < 0 ||
+                (Op.Output.Offset != TRI.StackPointer &&
+                 Op.Output.Offset != TRI.FramePointer))
+              continue;
+            if (Op.Addr == Low.Entry && Op.Output.Offset == TRI.StackPointer)
+              continue;
+            if (B.Ops.back().Opcode != NdOp::RETURN ||
+                B.Ops.back().Addr != Op.Addr + 4 || !B.Succs.empty())
+              throw LowToMedConversionError("changed ARM64 catch frame");
+          }
+          if (B.StartAddr != Resume.Target)
+            continue;
+          if (Found)
+            throw LowToMedConversionError("ambiguous ARM64 catch continuation");
+          Found = true;
+          if (B.Preds.empty()) {
+            Seed(B, TRI.StackPointer, TRI.StackPointer, Frame->StackBytes, -1);
+            Seed(B, TRI.FramePointer,
+                 TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second,
+                 -2);
+          }
+        }
+        if (!Found)
+          throw LowToMedConversionError("missing ARM64 catch continuation");
+      }
       // Recreate the address in the successor, after the void constructor.
       // X29 is nonvolatile. The constructor and its base were both proved
       // to leave the object address in X0. Keep the call and its EH state.
@@ -1769,13 +1817,17 @@ struct ARM64SourceFrames {
       std::set<va_t> Entries;
       for (const auto &Entry : Low.CxxContinuationEntries)
         Entries.insert(Entry.Target);
+      std::optional<bool> Shared;
       for (auto &B : Result->Blocks)
         if (Entries.count(B.StartAddr)) {
           if (!B.Preds.empty()) {
             // MedSSA restores the incoming-frame coordinate at the join.
-            if ((Group != Nested.end() &&
-                 B.StartAddr == Group->second.SharedReturn) ||
-                sharedARM64CxxFrame(Low, Image))
+            if (Group != Nested.end() &&
+                B.StartAddr == Group->second.SharedReturn)
+              continue;
+            if (!Shared)
+              Shared = sharedARM64CxxFrame(Low, Image).has_value();
+            if (*Shared)
               continue;
             throw LowToMedConversionError(
                 "shared ARM64 C++ continuation entry");

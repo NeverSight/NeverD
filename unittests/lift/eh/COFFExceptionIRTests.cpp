@@ -31,6 +31,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/MedCatchReturns.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ExceptionInfo.h"
@@ -566,6 +567,140 @@ TEST(COFFExceptionIR, SharedCatchReturnNeedsTheExactParentFrame) {
   EXPECT_NE(Bad.Error.find("unproved input to a shared ARM64 C++ continuation"),
             std::string::npos)
       << Bad.Error;
+}
+
+TEST(COFFExceptionIR, ALocalCatchMustReturnToItsOwnProtectedCall) {
+  constexpr va_t P = 0x140001000;
+  constexpr va_t Owner = P + 0x40, Inner = P + 0x60;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = P;
+  Image.Base = P - 0x1000;
+  auto &Text = Image.Segments.emplace_back();
+  Text.VA = P;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Size = 0x80;
+  Text.Data.resize(Text.Size);
+  auto Word = [&](va_t At, uint32_t Instruction) {
+    llvm::support::endian::write32le(Text.Data.data() + (At - P), Instruction);
+  };
+  Word(Owner, 0xa9bf7bfd);      // stp x29, x30, [sp, #-16]!
+  Word(Owner + 4, 0x9400000b);  // bl P + 0x70
+  Word(Owner + 8, 0x14000002);  // b Owner + 16
+  Word(Owner + 12, 0x14000001); // b Owner + 16
+  Word(Owner + 16, 0xb85f83a0); // ldur w0, [x29, #-8]
+  Word(Owner + 20, 0xa8c17bfd); // ldp x29, x30, [sp], #16
+  Word(Owner + 24, 0xd65f03c0); // ret
+  auto EH = makeFH3Metadata({Owner});
+  EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+  using K = UnwindOperationKind;
+  EH.UnwindOperations = {{K::AddFramePointer},
+                         {K::SaveRegisterPair},
+                         {K::AllocateStack},
+                         {K::End}};
+  EH.UnwindOperations[0].StackOffset = 16;
+  EH.UnwindOperations[1].StackOffset = 16;
+  EH.UnwindOperations[2].StackOffset = 64;
+  auto &Info = *EH.Cxx;
+  Info.NativeFuncInfoVA = P + 0x1000;
+  Info.IsSeparated = true;
+  Info.MaxState = 5;
+  using A = CxxUnwindAction::ActionKind;
+  Info.UnwindMap = {{-1, 0, A::None},
+                    {-1, 0, A::None},
+                    {1, P + 0x70, A::Direct},
+                    {2, 0, A::None},
+                    {2, 0, A::None}};
+  CxxCatchHandler First, Second;
+  First.HandlerVA = Owner;
+  Second.HandlerVA = Inner;
+  Info.TryBlocks = {{0, 0, 4, {First}}, {3, 3, 4, {Second}}};
+  Info.IPMap = {{P, -1},        {P + 16, 0},     {P + 24, -1}, {Owner, 1},
+                {Owner + 4, 3}, {Owner + 16, 2}, {Inner, 4}};
+  auto Populate = [&] {
+    Image.ExceptionMetadata.Functions = {EH};
+    for (va_t Start : {Owner, Inner}) {
+      auto Child = EH;
+      Child.CodeRange = {Start, Start + (Start == Owner ? 28 : 16)};
+      Child.Cxx->IsCatchFunclet = true;
+      Child.UnwindOperations = {{K::SaveRegisterPairPreIndexed}, {K::End}};
+      auto &Save = Child.UnwindOperations.front();
+      Save.StackOffset = 16;
+      Save.Register = 29;
+      Save.RegisterClass = UnwindRegisterClass::GeneralPurpose;
+      Save.RegisterMask = 3U << 29;
+      Image.ExceptionMetadata.Functions.push_back(std::move(Child));
+    }
+    Image.ExceptionMetadata.rebuildIndex();
+  };
+  auto Frame = [&](va_t Target) {
+    const auto &H = Image.ExceptionMetadata.Functions[1];
+    return coff_loader::arm64LocalCatchResume(Image, H, Inner, Target);
+  };
+  Populate();
+  const auto Local = Frame(Owner + 12);
+  ASSERT_TRUE(Local);
+  EXPECT_EQ(Local->StackBytes, 16u);
+  EXPECT_FALSE(Local->FramePointerBytes);
+  EXPECT_TRUE(Frame(Owner + 8));
+  EXPECT_FALSE(Frame(Owner + 20));
+  EXPECT_FALSE(Frame(Inner));
+  Word(Owner + 12, 0x14000004); // b outside the handler
+  EXPECT_FALSE(Frame(Owner + 12));
+  Word(Owner + 12, 0x14000000); // b .
+  EXPECT_FALSE(Frame(Owner + 12));
+  Word(Owner + 12, 0x14000001);
+  Word(Owner + 8, 0xb85f83a0); // the call falls directly into the resume
+  EXPECT_TRUE(Frame(Owner + 8));
+  EXPECT_FALSE(Frame(Owner + 12));
+  Word(Owner, 0xa9be7bfd); // allocation and unwind information disagree
+  EXPECT_FALSE(Frame(Owner + 8));
+  Word(Owner, 0xa9bf7bfd);
+  Info.IPMap[4].State = 2; // no invocation in the nested try
+  Populate();
+  EXPECT_FALSE(Frame(Owner + 8));
+  Info.IPMap[4].State = 3;
+  Info.UnwindMap.back().ToState = 1; // the inner catch would skip its cleanup
+  Populate();
+  EXPECT_FALSE(Frame(Owner + 8));
+  Info.UnwindMap.back().ToState = 2;
+  Populate();
+  EXPECT_TRUE(Frame(Owner + 8));
+  Image.ExceptionMetadata.Functions[2].Cxx->NativeFuncInfoVA += 16;
+  EXPECT_FALSE(Frame(Owner + 8));
+
+  // Move the cleanup inside the inner try. Its normal and exceptional
+  // arms now destroy the same local before reaching the common load.
+  Text.Size = 0xa0;
+  Text.Data.resize(Text.Size);
+  const auto Action = P + 0x80;
+  Word(Owner + 8, 0xd10013a0);  // sub x0, x29, #4
+  Word(Owner + 12, 0x9400000a); // bl P + 0x74
+  Word(Action, 0xa9bf7bfd);
+  Word(Action + 4, 0xd10013a0);
+  Word(Action + 8, 0x97fffffb); // bl P + 0x74
+  Word(Action + 12, 0xa8c17bfd);
+  Word(Action + 16, 0xd65f03c0);
+  Info.TryBlocks[1].TryLow = 2;
+  Info.UnwindMap[2] = {1, 0, A::None};
+  Info.UnwindMap[3] = {2, Action, A::Direct};
+  Info.UnwindMap[4] = {1, 0, A::None};
+  Info.IPMap[5] = {Owner + 8, 1};
+  Populate();
+  ASSERT_TRUE(Frame(Owner + 16));
+  Word(Action + 4, 0xd10023a0); // different object
+  EXPECT_FALSE(Frame(Owner + 16));
+  Word(Action + 4, 0xd10013a0);
+  Word(Action + 8, 0x97fffffa); // different destructor
+  EXPECT_FALSE(Frame(Owner + 16));
+  Word(Action + 8, 0x97fffffb);
+  Word(Owner + 20, 0xa8c27bfd); // different SP at the catch return
+  EXPECT_FALSE(Frame(Owner + 16));
+  Word(Owner + 20, 0xa8c17bfd);
+  EXPECT_TRUE(Frame(Owner + 16));
+  EXPECT_FALSE(Frame(Owner + 8)); // would invoke the destructor twice
 }
 
 TEST(COFFExceptionIR, ARM64ParentTriesNeedOneSearchAndUnwindOrder) {

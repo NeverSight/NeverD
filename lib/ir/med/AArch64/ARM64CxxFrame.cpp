@@ -14,6 +14,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
@@ -25,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace neverd {
@@ -36,17 +38,19 @@ struct FrameSites {
   va_t Return;
 };
 
-/// The result must be a local in this allocation. A load of any part
+/// A resume must reload a local in this allocation. A load of any part
 /// of a register save would observe the ordinary incoming registers
 /// rather than the result the handler left in the parent frame.
 bool localLoad(uint32_t Load, uint32_t Offset, uint32_t Size,
                const std::vector<bool> &Saved) {
   const uint32_t Width = (Load & (1U << 30)) ? 8 : 4;
   int64_t Slot = Offset;
-  // LDR (scaled) or LDUR (unscaled signed), X29 base, W0/X0 result.
-  if ((Load & 0xbfc003ffU) == 0xb94003a0U)
+  // LDR (scaled) or LDUR (unscaled signed), X29 base, volatile result.
+  if ((Load & 31) >= 18)
+    return false;
+  if ((Load & 0xbfc003e0U) == 0xb94003a0U)
     Slot += ((Load >> 10) & 0xfff) * Width;
-  else if ((Load & 0xbfe00fffU) == 0xb84003a0U)
+  else if ((Load & 0xbfe00fe0U) == 0xb84003a0U)
     Slot += llvm::SignExtend64<9>(Load >> 12);
   else
     return false;
@@ -63,15 +67,15 @@ bool localLoad(uint32_t Load, uint32_t Offset, uint32_t Size,
 /// the first instruction, X29 by the last one in the prologue.
 std::optional<FrameSites>
 matchingFrame(const BinaryImage &Image, const ExceptionFunction &EH,
-              va_t Resume, va_t Exit,
+              const std::set<va_t> &Resumes, va_t Exit,
               const coff_loader::ARM64UnwindFrame &Frame) {
   using K = UnwindOperationKind;
   constexpr unsigned Step = sizeof(uint32_t);
   const va_t Start = EH.CodeRange.Begin;
   if (!Frame.FramePointerBytes || *Frame.FramePointerBytes > Frame.StackBytes ||
       !llvm::isUInt<12>(Frame.StackBytes) || (Frame.StackBytes & 15) ||
-      *Frame.FramePointerBytes < 16 || (Start & 3) || (Resume & 3) ||
-      Resume <= Start || Resume >= Exit || (Exit & 3) ||
+      *Frame.FramePointerBytes < 16 || (Start & 3) || Resumes.empty() ||
+      *Resumes.begin() <= Start || *Resumes.rbegin() >= Exit || (Exit & 3) ||
       Exit >= EH.CodeRange.End || EH.CodeRange.End - Exit < Step)
     return std::nullopt;
   const uint32_t Size = Frame.StackBytes;
@@ -81,18 +85,17 @@ matchingFrame(const BinaryImage &Image, const ExceptionFunction &EH,
   while (Count < Ops.size() && Ops[Count].Kind != K::End)
     ++Count;
   // An allocation, at least the save of X29/LR, and the assignment of X29.
-  if (Count < 3 || Count == Ops.size() || Count > (Resume - Start) / Step ||
-      Count > (Exit - Resume) / Step ||
-      !Image.isCodeRange(Start, Count * Step) ||
-      !Image.isCodeRange(Resume, Step))
+  if (Count < 3 || Count == Ops.size() ||
+      Count > (*Resumes.begin() - Start) / Step ||
+      Count > (Exit - *Resumes.rbegin()) / Step ||
+      !Image.isCodeRange(Start, Count * Step))
     return std::nullopt;
   const auto *P = Image.readVA(Start, Count * Step);
-  const auto *Load = Image.readVA(Resume, Step);
   const va_t RestoreStart = Exit - (Count - 1) * Step;
   if (!Image.isCodeRange(RestoreStart, Count * Step))
     return std::nullopt;
   const auto *R = Image.readVA(RestoreStart, Count * Step);
-  if (!P || !R || !Load)
+  if (!P || !R)
     return std::nullopt;
   const auto Word = llvm::support::endian::read32le;
   if ((Ops[0].Kind != K::AddFramePointer &&
@@ -158,8 +161,13 @@ matchingFrame(const BinaryImage &Image, const ExceptionFunction &EH,
         return std::nullopt;
     }
   }
-  if (!localLoad(Word(Load), Offset, Size, Saved))
-    return std::nullopt;
+  for (va_t Resume : Resumes) {
+    if ((Resume & 3) || !Image.isCodeRange(Resume, Step))
+      return std::nullopt;
+    const auto *Load = Image.readVA(Resume, Step);
+    if (!Load || !localLoad(Word(Load), Offset, Size, Saved))
+      return std::nullopt;
+  }
   return FrameSites{Start + (Count - 1) * Step, RestoreStart, Exit};
 }
 
@@ -187,9 +195,8 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
       Low.CxxContinuationEntries.empty())
     return std::nullopt;
   const auto &EH = *Low.ExceptionMetadata;
-  const auto Resume = Low.CxxContinuationEntries.front().Target;
   if (!EH.Cxx || EH.Cxx->IsCatchFunclet || EH.CodeRange.Begin != Low.Entry ||
-      Resume <= Low.Entry || Resume >= EH.CodeRange.End ||
+      EH.CodeRange.End <= Low.Entry ||
       !coff_loader::msvcSourceCxxPersonality(EH.Personality) ||
       coff_loader::msvcCxxPart(*EH.Cxx, Low.Entry).Role !=
           coff_loader::MsvcCxxRole::Parent ||
@@ -213,9 +220,6 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
     }
   if (Exit == InvalidVA)
     return std::nullopt;
-  const auto Sites = matchingFrame(Image, EH, Resume, Exit, *Frame);
-  if (!Sites)
-    return std::nullopt;
   const size_t MapWork = EH.Cxx->IPMap.size() + EH.Cxx->UnwindMap.size() +
                          EH.Cxx->TryBlocks.size();
   size_t HandlerWork = 0;
@@ -227,16 +231,24 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
     Remaining -= Count;
     return true;
   };
-  for (const auto &Entry : Low.CxxContinuationEntries)
-    if (Entry.Target != Resume || !Account(1 + MapWork + HandlerWork) ||
+  std::set<va_t> Resumes, Found;
+  std::set<std::pair<va_t, int>> Sources;
+  for (const auto &Entry : Low.CxxContinuationEntries) {
+    if (!Account(1 + MapWork + HandlerWork) ||
+        !Sources.emplace(Entry.ReturnAddr, Entry.ReturnSeq).second ||
         !isParentCatch(Image, EH, Entry))
       return std::nullopt;
+    Resumes.insert(Entry.Target);
+  }
+  const auto Sites = matchingFrame(Image, EH, Resumes, Exit, *Frame);
+  if (!Sites)
+    return std::nullopt;
 
   // The entry is the sole ordinary source of the fixed frame. All other
   // paths must preserve both coordinates until the common result load.
   // Calls preserve SP and X29 under the Windows ARM64 convention.
   const auto &TRI = getTargetRegInfo(Arch::AArch64);
-  bool Stack = false, FP = false, Found = false;
+  bool Stack = false, FP = false, Shared = false;
   bool RestoredSP = false, RestoredFP = false;
   if (Low.Blocks.front().StartAddr != Low.Entry ||
       Low.Blocks.size() > Remaining)
@@ -256,8 +268,9 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
     if (!Returns && Block.StartAddr <= Sites->Return &&
         Block.EndAddr > Sites->Restore)
       return std::nullopt;
-    if (Block.StartAddr == Resume) {
-      if (Found || Block.Preds.empty())
+    const bool Resume = Resumes.count(Block.StartAddr);
+    if (Resume) {
+      if (!Found.insert(Block.StartAddr).second)
         return std::nullopt;
       // An IP-to-state interval may cover the load and its successors.
       // Only external funclet references supply no input to this join.
@@ -272,22 +285,43 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
               Role == coff_loader::MsvcCxxRole::UnwindAction))
           return std::nullopt;
       }
-      Found = true;
+      Shared |= !Block.Preds.empty();
     }
     const bool Entry = Block.StartAddr == Low.Entry;
-    if (Entry != Block.Preds.empty() ||
-        (!Entry && Block.StartAddr != Resume &&
+    const bool Separate = Resume && Block.Preds.empty();
+    if ((Entry || Separate) != Block.Preds.empty() ||
+        (!Entry && !Resume &&
          (Low.OrdinaryModuleAnalysisRoots.count(Block.StartAddr) ||
           Low.ModuleAnalysisRoots.count(Block.StartAddr))))
       return std::nullopt;
     for (const auto &Op : Block.Ops) {
-      if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR)
+      // An indexed scalar memory access has no implicit writeback.
+      // Its explicit result is subject to the same SP/X29 checks below.
+      if ((Op.Opcode == NdOp::INTRINSIC &&
+           !lowAArch64AddressMemoryShapeIsValid(Op)) ||
+          Op.Opcode == NdOp::INDIR_BR)
         return std::nullopt;
       if (!Op.Output.isReg())
         continue;
       const auto Reg = Op.Output.Offset;
       if (Reg != TRI.StackPointer && Reg != TRI.FramePointer)
         continue;
+      // Source projection has already initialized a disconnected entry
+      // before SSA rechecks the whole group. Accept only those exact
+      // definitions, in the order that still reads the incoming SP.
+      if (Separate && Op.Seq < 0) {
+        const bool SP = Reg == TRI.StackPointer;
+        if (Block.Ops.size() < 2 || &Op != &Block.Ops[SP ? 1 : 0] ||
+            Op.Seq != (SP ? -1 : -2) || Op.Addr != Block.StartAddr ||
+            Op.Opcode != NdOp::INT_SUB || Op.Output.Size != TRI.PointerSize ||
+            Op.NumInputs != 2 ||
+            Op.Inputs[0] != NdVar::reg(TRI.StackPointer, TRI.PointerSize) ||
+            Op.Inputs[1] != NdVar::scalar(SP ? Frame->StackBytes
+                                             : *Frame->FramePointerBytes,
+                                          TRI.PointerSize))
+          return std::nullopt;
+        continue;
+      }
       // Only the physically matched LDP and final stack adjustment
       // may restore the saved coordinates. A loop backedge cannot
       // pass through either instruction before returning.
@@ -307,13 +341,19 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
       Seen = true;
     }
   }
-  if (!Found || !Stack || !FP || !RestoredSP || !RestoredFP)
+  if (!Shared || Found != Resumes || !Stack || !FP || !RestoredSP ||
+      !RestoredFP)
     return std::nullopt;
   // A cycle can have a predecessor at every block and still be a separate
-  // component. Every path into this join must run the same prologue.
+  // component. Start only at the prologue and proven disconnected resumes.
   std::vector<bool> Reached(Low.Blocks.size());
   llvm::SmallVector<int> Pending{0};
   Reached[0] = true;
+  for (size_t I = 1; I < Low.Blocks.size(); ++I)
+    if (Low.Blocks[I].Preds.empty() && Resumes.count(Low.Blocks[I].StartAddr)) {
+      Reached[I] = true;
+      Pending.push_back(I);
+    }
   size_t Count = 0;
   while (!Pending.empty()) {
     const int Index = Pending.pop_back_val();

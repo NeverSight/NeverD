@@ -1017,52 +1017,150 @@ int main() {
 extern "C" void mainCRTStartup() { exit(main()); }
 )cpp";
 
+MsvcFixture catchLadder() {
+  return {LadderFixture,
+          {"ladder", "nested"},
+          "+10\n"
+          "-10\n"
+          "derived 1\n"
+          "~Base 1\n"
+          "ladder(1) = 1\n"
+          "+10\n"
+          "-10\n"
+          "base 2\n"
+          "~Base 2\n"
+          "ladder(2) = 2\n"
+          "+10\n"
+          "-10\n"
+          "int 3\n"
+          "ladder(3) = 3\n"
+          "+10\n"
+          "-10\n"
+          "other\n"
+          "ladder(4) = 4\n"
+          "+10\n"
+          "-10\n"
+          "ladder(5) = 0\n"
+          "+20\n"
+          "nested base 1\n"
+          "~Base 1\n"
+          "after nested\n"
+          "-20\n"
+          "nested(1) = 4\n"
+          "+20\n"
+          "nested base 2\n"
+          "~Base 2\n"
+          "after nested\n"
+          "-20\n"
+          "nested(2) = 5\n"
+          "+20\n"
+          "-20\n"
+          "main int 3\n"
+          "+20\n"
+          "-20\n"
+          "main other\n"
+          "+20\n"
+          "after nested\n"
+          "-20\n"
+          "main int 3\n"};
+}
+
 TEST(MsvcSourceEH, ACatchLadderAndCatchBlocksWithStatesRunAsTheOriginalDoes) {
-  expectTranslatedRunsAsOriginal({LadderFixture,
-                                  {"ladder", "nested"},
-                                  "+10\n"
-                                  "-10\n"
-                                  "derived 1\n"
-                                  "~Base 1\n"
-                                  "ladder(1) = 1\n"
-                                  "+10\n"
-                                  "-10\n"
-                                  "base 2\n"
-                                  "~Base 2\n"
-                                  "ladder(2) = 2\n"
-                                  "+10\n"
-                                  "-10\n"
-                                  "int 3\n"
-                                  "ladder(3) = 3\n"
-                                  "+10\n"
-                                  "-10\n"
-                                  "other\n"
-                                  "ladder(4) = 4\n"
-                                  "+10\n"
-                                  "-10\n"
-                                  "ladder(5) = 0\n"
-                                  "+20\n"
-                                  "nested base 1\n"
-                                  "~Base 1\n"
-                                  "after nested\n"
-                                  "-20\n"
-                                  "nested(1) = 4\n"
-                                  "+20\n"
-                                  "nested base 2\n"
-                                  "~Base 2\n"
-                                  "after nested\n"
-                                  "-20\n"
-                                  "nested(2) = 5\n"
-                                  "+20\n"
-                                  "-20\n"
-                                  "main int 3\n"
-                                  "+20\n"
-                                  "-20\n"
-                                  "main other\n"
-                                  "+20\n"
-                                  "after nested\n"
-                                  "-20\n"
-                                  "main int 3\n"});
+  expectTranslatedRunsAsOriginal(catchLadder());
+}
+
+TEST(MsvcSourceEH, Arm64LocalCatchReturnsToItsEnclosingHandler) {
+  checkClangRoutes(catchLadder(), Machine::Arm64);
+}
+
+/// The normal cleanup and the local catch both return to the enclosing
+/// catch. In the loop one catch resumes before the indexed store, one
+/// skips it, and the third can leave the loop altogether.
+constexpr const char *ResumeFixture = R"cpp(
+extern "C" int printf(const char *, ...);
+extern "C" void exit(int);
+struct Object {
+  int id;
+  __declspec(noinline) Object(int i);
+  __declspec(noinline) ~Object();
+};
+Object::Object(int i) : id(i) { printf("+%d\n", id); }
+Object::~Object() { printf("-%d\n", id); }
+struct Number { int v; };
+struct Other { int v; };
+extern "C" __declspec(noinline) int raise_value(int i) {
+  switch (i) {
+  case 1:
+  case 2:
+    throw Number{i};
+  case 3:
+  case 9:
+    throw i;
+  case 4:
+    throw Other{i};
+  default:
+    return i;
+  }
+}
+#ifndef NEVERD_TRANSLATED
+extern "C" __declspec(noinline) int handled_inside(int first, int second) {
+  int total = 0;
+  try {
+    raise_value(first);
+    total += 1;
+  } catch (Number &n) {
+    total += 10;
+    try {
+      Object local(60);
+      raise_value(second);
+      total += 100;
+    } catch (int i) {
+      total += 1000 * i;
+    }
+    total += n.v;
+  }
+  return total;
+}
+extern "C" __declspec(noinline) int loop(int count, int *seen) {
+  int total = 0;
+  for (int i = 0; i < count; ++i) {
+    try {
+      if (i == 7)
+        continue;
+      total += raise_value(i);
+    } catch (int v) {
+      total += v * 7;
+      if (v == 9)
+        break;
+    } catch (Number &n) {
+      total += n.v * 100;
+      continue;
+    } catch (...) {
+      total += 5;
+    }
+    seen[i] = total;
+  }
+  return total;
+}
+#else
+extern "C" int handled_inside(int, int);
+extern "C" int loop(int, int *);
+#endif
+extern "C" void mainCRTStartup() {
+  int seen[10] = {};
+  int a = handled_inside(1, 0);
+  int b = handled_inside(1, 3);
+  int c = loop(10, seen);
+  printf("%d %d %d %d %d %d %d\n", a, b, c, seen[3], seen[4], seen[8], seen[9]);
+  exit(0);
+}
+)cpp";
+
+TEST(MsvcSourceEH, Arm64CatchesRejoinAfterCleanupOrAtSeparateLoopArms) {
+  checkClangRoutes({ResumeFixture,
+                    {"handled_inside", "loop"},
+                    "+60\n-60\n+60\n-60\n111 3011 408 321 326 345 0\n"},
+                   Machine::Arm64);
 }
 
 constexpr const char *OuterFixture =

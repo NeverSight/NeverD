@@ -919,8 +919,25 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
             }
           }
       } else if (SEHFrameUse == LowSEHFrameUse::SourceProjection) {
-        if (const auto Frame = sharedARM64CxxFrame(Low, *Image)) {
+        if (!Plan && Low.ExceptionMetadata->Cxx &&
+            Low.ExceptionMetadata->Cxx->IsCatchFunclet) {
           const auto Resume = Low.CxxContinuationEntries.front().Target;
+          const auto Parent = TRI.integerParamRegs(BinaryFormat::COFF)[1];
+          for (int B = 1; B < N; ++B) {
+            if (Func.Blocks[B].StartAddr != Resume)
+              continue;
+            for (int Id : LiveIn[B]) {
+              const auto It = VarOfId.find(Id);
+              if (It != VarOfId.end() && It->second.Kind == MedVar::Reg &&
+                  It->second.RegOff != TRI.StackPointer &&
+                  It->second.RegOff != TRI.FramePointer &&
+                  !(IsRoot[B] && It->second.RegOff == Parent))
+                throw LowToMedConversionError(
+                    "a volatile input reaches an ARM64 C++ catch continuation");
+            }
+          }
+        }
+        if (const auto Frame = sharedARM64CxxFrame(Low, *Image)) {
           const auto SP = llvm::find_if(RegVarOfId, [&](const auto &V) {
             return IsFullStackPointer(V.second);
           });
@@ -929,28 +946,35 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                    V.second.RegOff == TRI.FramePointer &&
                    V.second.Size == TRI.PointerSize;
           });
-          const auto Block = llvm::find_if(Func.Blocks, [&](const auto &B) {
-            return B.StartAddr == Resume;
-          });
-          if (SP == RegVarOfId.end() || FP == RegVarOfId.end() ||
-              Block == Func.Blocks.end() || Block == Func.Blocks.begin())
+          if (SP == RegVarOfId.end() || FP == RegVarOfId.end())
             throw LowToMedConversionError(
                 "missing ARM64 C++ shared parent frame registers");
-          // No predecessor executes its PHI copies on a direct resume.
-          // A loop may use an earlier stack slot but has no incoming
-          // temporary, status flag or register beside the two frame bases.
-          for (int Id : LiveIn[Block - Func.Blocks.begin()]) {
-            const auto V = VarOfId.find(Id);
-            if (V == VarOfId.end() || (V->second.Kind != MedVar::Stack &&
-                                       Id != SP->first && Id != FP->first))
-              throw LowToMedConversionError(
-                  "unproved input to a shared ARM64 C++ continuation");
+          std::set<va_t> Resumes;
+          for (const auto &E : Low.CxxContinuationEntries)
+            Resumes.insert(E.Target);
+          for (int B = 1; B < N; ++B) {
+            if (!Resumes.erase(Func.Blocks[B].StartAddr))
+              continue;
+            // No predecessor executes its PHI copies on a direct resume.
+            // Each loop arm may reload a stack slot, but none inherits
+            // temporaries, status flags or registers besides SP and X29.
+            for (int Id : LiveIn[B]) {
+              const auto V = VarOfId.find(Id);
+              if (V == VarOfId.end() || (V->second.Kind != MedVar::Stack &&
+                                         Id != SP->first && Id != FP->first))
+                throw LowToMedConversionError(
+                    "unproved input to a shared ARM64 C++ continuation");
+            }
+            if (Func.Blocks[B].Preds.empty())
+              continue; // already seeded at its separate entry
+            auto &Bases = SharedStackFrames[B];
+            Bases.push_back({SP->second, SP->second, Frame->StackBytes});
+            Bases.push_back(
+                {FP->second, SP->second, *Frame->FramePointerBytes});
           }
-          // The result load reads X29, the restore of X29/LR reads SP.
-          // Both coordinates start from the invocation's incoming SP.
-          auto &Bases = SharedStackFrames[Block - Func.Blocks.begin()];
-          Bases.push_back({SP->second, SP->second, Frame->StackBytes});
-          Bases.push_back({FP->second, SP->second, *Frame->FramePointerBytes});
+          if (!Resumes.empty())
+            throw LowToMedConversionError(
+                "missing ARM64 C++ shared continuation");
         }
       }
     }

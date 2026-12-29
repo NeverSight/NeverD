@@ -11,6 +11,7 @@
 #ifndef NEVERD_LOADER_COFF_ARM64CXXCATCH_H
 #define NEVERD_LOADER_COFF_ARM64CXXCATCH_H
 
+#include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/ExceptionFunction.h"
 
 #include <cstdint>
@@ -37,6 +38,13 @@ struct ARM64NestedCatch {
 const ExceptionFunction *arm64CatchRecord(const BinaryImage &Image,
                                           const ExceptionFunction &Parent,
                                           va_t Entry);
+
+/// A local try in a catch can resume at the join of its ordinary and
+/// exceptional exits. The containing funclet keeps its own SP and the
+/// parent's nonvolatile X29 across the call.
+std::optional<ARM64UnwindFrame>
+arm64LocalCatchResume(const BinaryImage &Image, const ExceptionFunction &Owner,
+                      va_t Source, va_t Target);
 
 /// Validate the entire FuncInfo group, including the continuation in a
 /// catch, the shared parent epilogue, and the alias of X0 across the BL.
