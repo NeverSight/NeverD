@@ -566,8 +566,11 @@ private:
     size_t CallIdx = 0;
   };
   CallTargetUseSite CallTargetUse;
+  /// Incoming restricts the first step to one proved PHI edge. The caller
+  /// must establish the same import on every incoming edge before naming it.
   bool memoryReadReachesCallTarget(const MedVar &Value,
-                                   bool ImportedSlot = false);
+                                   bool ImportedSlot = false,
+                                   const MedBlock *Incoming = nullptr);
 
   int regToArgIdx(uint64_t RegOff) const;
   /// Map a MedIR parameter or its entry register to the ABI slot index in

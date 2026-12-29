@@ -28,6 +28,9 @@
 #include "neverd/loader/MachO/ImmutableNativeCalls.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
 namespace neverd {
@@ -245,6 +248,78 @@ static bool tryResolveStackSlotTarget(const MedOp &CurOp,
   return false;
 }
 
+/// A MIPS delay slot can capture the callee just before the edge entering
+/// the call. Check each incoming value in its own block so that a load
+/// index, its pointer extension and its reaching memory stay together.
+static std::optional<va_t> incomingMIPSSlot(
+    const MedFunc &F, const MedBlock &Call, size_t Before, MedVar Target,
+    Arch A,
+    llvm::function_ref<void(const MedVar &, const MedBlock &)> Observe) {
+  const auto &TRI = getTargetRegInfo(A);
+  size_t Remaining = limits::ir::kSourceFrameAnalysisRemaining;
+  if (Target.Size != TRI.addressRegisterBytes() || Call.isRuntimeEntry() ||
+      Call.isFunctionEntry(F.Entry) || Call.Preds.empty() ||
+      Before >= Remaining || Call.Preds.size() > Remaining - Before)
+    return std::nullopt;
+  // JALR snapshots its target before running the delay slot. Follow only
+  // exact copies in this prefix. The observed load must be in a predecessor.
+  Remaining -= Before + Call.Preds.size();
+  for (const auto &Op :
+       llvm::reverse(llvm::ArrayRef(Call.Ops).take_front(Before))) {
+    if (!Op.Output.Size || Op.Output != Target)
+      continue;
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+        Op.Output.Size != Target.Size || Op.Inputs[0].Size != Target.Size ||
+        Op.Inputs[0].isConst())
+      return std::nullopt;
+    Target = Op.Inputs[0];
+  }
+  const auto Phi = llvm::find_if(
+      Call.Phis, [&](const PhiNode &P) { return P.Output == Target; });
+  llvm::SmallDenseMap<int, const MedVar *, 4> Values;
+  if (Phi != Call.Phis.end()) {
+    if (Phi->ExceptionalEntry || Phi->Args.size() != Call.Preds.size() ||
+        Phi->Output.Size != Target.Size)
+      return std::nullopt;
+    for (const auto &[Id, Value] : Phi->Args)
+      if (Value.Size != Target.Size || !Values.try_emplace(Id, &Value).second)
+        return std::nullopt;
+  } else if (Call.Preds.size() == 1) {
+    Values.try_emplace(Call.Preds.front(), &Target);
+  } else {
+    return std::nullopt;
+  }
+  std::optional<va_t> Slot;
+  for (const int Id : Call.Preds) {
+    const auto Arm = Values.find(Id);
+    if (Id == Call.Id || Arm == Values.end())
+      return std::nullopt;
+    const MedBlock *Pred = nullptr;
+    if (Id >= 0 && size_t(Id) < F.Blocks.size() && F.Blocks[Id].Id == Id)
+      Pred = &F.Blocks[Id];
+    else if (F.Blocks.size() <= Remaining) {
+      Remaining -= F.Blocks.size();
+      const auto It = llvm::find_if(
+          F.Blocks, [Id](const MedBlock &B) { return B.Id == Id; });
+      if (It != F.Blocks.end())
+        Pred = &*It;
+    }
+    if (!Pred || !llvm::is_contained(Pred->Succs, Call.Id))
+      return std::nullopt;
+    const auto Read = resolveMedCallTarget(*Pred, Pred->Ops.size(),
+                                           *Arm->second, &Remaining, A);
+    Values.erase(Arm);
+    if (!Read || !Read->ThroughSlot || (Slot && *Slot != Read->Address))
+      return std::nullopt;
+    const auto &Loaded = Pred->Ops[Read->LoadIndex].Output;
+    if (Loaded.Size != TRI.PointerSize)
+      return std::nullopt;
+    Slot = Read->Address;
+    Observe(Loaded, *Pred);
+  }
+  return Slot;
+}
+
 //===----------------------------------------------------------------------===//
 // resolveCallIndTarget
 //===----------------------------------------------------------------------===//
@@ -259,10 +334,11 @@ MedToHighConverter::CallIndTarget MedToHighConverter::resolveCallIndTarget(
   for (; CallIdx < CurBlock.Ops.size(); ++CallIdx)
     if (&CurBlock.Ops[CallIdx] == &CurOp)
       break;
-  const auto ReadReaches = [&](const MedVar &Observation) {
+  const auto ReadReaches = [&](const MedVar &Observation,
+                               const MedBlock *Incoming = nullptr) {
     CallTargetUse = {&CurBlock, CallIdx};
-    const bool Reaches =
-        memoryReadReachesCallTarget(Observation, /*ImportedSlot=*/true);
+    const bool Reaches = memoryReadReachesCallTarget(
+        Observation, /*ImportedSlot=*/true, Incoming);
     CallTargetUse = {};
     return Reaches;
   };
@@ -285,11 +361,27 @@ MedToHighConverter::CallIndTarget MedToHighConverter::resolveCallIndTarget(
           tryResolveNamedAddress(Cached->Address, FuncNames, Image, Result))
         return Result;
     }
+    if (CurMed && isMIPS(TargetArch)) {
+      bool Live = true;
+      const auto Slot = incomingMIPSSlot(
+          *CurMed, CurBlock, CallIdx, CurOp.Inputs[0], TargetArch,
+          [&](const MedVar &Read, const MedBlock &Pred) {
+            Live = Live && ReadReaches(Read, &Pred);
+          });
+      if (Slot && tryResolveLoadedSlot(*Slot, FuncNames, Image, Result)) {
+        if (Live)
+          return Result;
+        CallIndTarget Captured;
+        Captured.Addr = Result.Addr;
+        return Captured;
+      }
+    }
   }
   // A predecessor's observation can still identify the captured value's
   // signature. Naming it requires the same reaching-memory proof as a local
   // read; otherwise keep the runtime operand even when the import is known.
-  if (TargetExpr && TargetExpr->Kind == ExprKind::Var) {
+  if (TargetExpr && TargetExpr->Kind == ExprKind::Var &&
+      !hasMIPS32BitAddressIn64BitGPR(TargetArch)) {
     ExprPtr Definition = TargetExpr;
     MedVar Observation = Definition->Var;
     for (int Depth = 0; Depth < limits::kCallTargetSlotDepth && Definition &&
@@ -297,6 +389,8 @@ MedToHighConverter::CallIndTarget MedToHighConverter::resolveCallIndTarget(
                         Definition->Var.Id >= 0 && !Definition->Var.isConst();
          ++Depth) {
       Observation = Definition->Var;
+      if (PhiOutputVars.contains(varKey(Observation)))
+        break;
       const auto It = DefExpr.find(varKey(Definition->Var));
       Definition = It == DefExpr.end() ? nullptr : It->second;
     }

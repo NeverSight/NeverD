@@ -3775,6 +3775,17 @@ sign-extended by `lw`. The early call analysis checks the original load
 width and retains its location. A zero-extended word or a doubleword load
 does not establish this ELF32 pointer.
 
+A load before a branch or in its executed delay slot can supply a later
+call. Each path to the call must carry the same slot. An annulled slot
+contributes no load on its skipped edge. The target of `jalr` is captured
+before its own delay slot, even when that slot writes a different value
+to t9. On o32 the call can use this evidence before the ABI clobbers GP.
+
+HighC names the import only when the observation still reaches the call.
+At a PHI it checks the load and the intervening memory effects on each
+incoming edge. A possible intervening write keeps the captured operand
+even when the original slot supplies a signature.
+
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and

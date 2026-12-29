@@ -1067,9 +1067,19 @@ resolveMedCallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
                      size_t *WorkRemaining, Arch Architecture,
                      const BinaryImage *Image) {
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
-  return resolveMedCallTargetImpl(Block, Before, Value,
-                                  WorkRemaining ? WorkRemaining : &OwnWork,
-                                  Architecture, Image, 0);
+  auto Target = resolveMedCallTargetImpl(
+      Block, Before, Value, WorkRemaining ? WorkRemaining : &OwnWork,
+      Architecture, Image, 0);
+  // A wide JALR carrier can hold a signed ELF32 pointer. Both SSA and
+  // pre-SSA callers need the original word read and the exact slot key.
+  if (Target && Target->ThroughSlot &&
+      hasMIPS32BitAddressIn64BitGPR(Architecture) &&
+      Value.Size == getTargetRegInfo(Architecture).addressRegisterBytes() &&
+      (Target->Address > UINT32_MAX ||
+       Block.Ops[Target->LoadIndex].Output.Size !=
+           getTargetRegInfo(Architecture).PointerSize))
+    return std::nullopt;
+  return Target;
 }
 
 MedVar PreSSAMedCallTargets::read(MedVar Value) {
@@ -1160,12 +1170,7 @@ PreSSAMedCallTargets::resolve(const MedBlock &Block, const MedVar &Value,
     }
   auto Target = resolveMedCallTarget(Proof, Proof.Ops.size(), read(Value),
                                      WorkRemaining, Architecture, Image);
-  // A full-width jalr snapshot may carry a sign-extended ELF32 pointer.
-  // Require the original word load proved by resolveMedCallTarget. A wide
-  // load or an integer expression cannot establish the same slot.
-  if (Wide && Target &&
-      (!Target->ThroughSlot || Target->Address > UINT32_MAX ||
-       Proof.Ops[Target->LoadIndex].Output.Size != TRI.PointerSize))
+  if (Wide && Target && !Target->ThroughSlot)
     return std::nullopt;
   return Target;
 }
