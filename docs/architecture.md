@@ -1866,8 +1866,10 @@ for the other arm. Test the original condition once, inverting it when
 the true arm falls through. If the arm assigns an incoming PHI value,
 keep the assignment in that arm and drop just the final transfer.
 A branch arm can end a protected range with a marker that has no
-other entry or work. In a single shared filter scope, keep the marker's
-source anchors and the normal destination's PHI copies on that arm.
+other entry or work. For a single shared filter or straight-line
+cleanup, keep the marker's source anchors and the normal destination's
+PHI copies on that arm. Keep a cleanup with a nested try, local resume
+or exits to the enclosing function on its original path.
 If both markers lead to the same destination, print the transfer once
 after the choice. A shared marker retains its own block.
 Preserve the normal-exit flag on edges that leave a finally scope.

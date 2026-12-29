@@ -461,6 +461,46 @@ catch:
       << Function;
 }
 
+TEST(SEHSharedTryLayout, AShortEndArmKeepsTheNormalCleanupFlag) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @short_cleanup(i1 %early) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %head unwind label %pad
+head:
+  invoke void @work(i32 1) to label %test unwind label %pad
+test:
+  br i1 %early, label %fast, label %other
+other:
+  invoke void @work(i32 2) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+fast:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  %value = phi i32 [ 5, %fast ], [ 6, %end ]
+  ret i32 %value
+pad:
+  %cleanup = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %cleanup) ]
+  cleanupret from %cleanup unwind to caller
+}
+)ir",
+                                               "short_cleanup");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "} __finally {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "neverd_seh_normal = 0;"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "neverd_seh_normal = 1;"), 2u) << Function;
+  EXPECT_EQ(countOf(Function, "L_fast"), 0u) << Function;
+  const auto Set = Function.find("neverd_seh_normal = 1;");
+  EXPECT_LT(Function.find(" = 5;"), Set) << Function;
+  EXPECT_LT(Set, Function.find("work(2);")) << Function;
+  EXPECT_LT(Function.find("work(2);"), Function.find(" = 6;")) << Function;
+  EXPECT_LT(Function.find(" = 6;"), Function.rfind("neverd_seh_normal = 1;"))
+      << Function;
+}
+
 // The handler label is physically next, but the normal path must
 // still jump over it. The handler in turn must skip that jump.
 TEST(SEHSharedTryLayout, ANearbyHandlerSkipsADifferentNormalExit) {

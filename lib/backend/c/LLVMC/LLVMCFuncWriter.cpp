@@ -13779,7 +13779,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     };
     // An end marker with just one incoming branch arm can carry the
     // PHI copies for its normal exit. Keep them on that arm, under
-    // the same filter, instead of opening another try for the copies.
+    // the same clause. The edge still owns its normal-exit flag.
     auto ArmEnd = [&](llvm::BasicBlock &BB) -> llvm::InvokeInst * {
       if (!SehRangeInvoke(BB, llvm::Intrinsic::seh_try_end) ||
           BB.hasAddressTaken())
@@ -13792,8 +13792,12 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       const auto &Scopes = BlockScopes->Protected;
       const auto Here = Scopes.find(&BB), Before = Scopes.find(Pred);
       if (Here == Scopes.end() || Before == Scopes.end() ||
-          Here->second.size() != 1 || Here->second != Before->second ||
-          !BlockScopes->Clauses.at(Here->second.front()).Dispatch)
+          Here->second.size() != 1 || Here->second != Before->second)
+        return nullptr;
+      const auto &Clause = BlockScopes->Clauses.at(Here->second.front());
+      // Keep a termination handler with its own transfer on its original path.
+      if (!Clause.Dispatch && (!Clause.LinearCleanup || Clause.NestedBegin ||
+                               Clause.ResumeTo || !Clause.Exits.empty()))
         return nullptr;
       // A source anchor is part of the marker, not work to move.
       for (auto &Inst : BB) {

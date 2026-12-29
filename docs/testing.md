@@ -25933,7 +25933,9 @@ only the handler does. The latter must skip the normal exit's jump.
 Give two end markers distinct incoming values for one join. A private
 marker belongs with its branch arm, even with a source anchor. Keep
 a shared marker after both paths and test that two private markers
-can share a transfer without sharing their assignments.
+can share a transfer without sharing their assignments. With a
+straight-line finally, check the normal-exit flag after both copies
+and the single reset before the first protected call.
 With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside
