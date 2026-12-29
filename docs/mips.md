@@ -1526,7 +1526,10 @@ remains the default for r19 and r20 inputs.
   known direct leaf in the same linked ELF image. Its original, unpatched
   body must complete conversion independently. In a single block without
   memory access it must define all of `v0` from literals and integer argument
-  registers, including the effects of the return delay slot. The caller must
+  registers, including the effects of the return delay slot. The proof
+  follows both operands of integer comparisons and shifts. A conditional
+  move needs the origins of its condition and both candidate values, even
+  if its result is later truncated for a store. The caller must
   prove every possible argument free of frame pointers. A single-function
   selection may inspect the omitted leaf's original instructions using the
   same checks. It requires a complete lift at a known local entry and leaves

@@ -1985,6 +1985,16 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   enum class Case {
     Argument,
     Literal,
+    LogicalShift,
+    ArithmeticShift,
+    Compare,
+    SignedCompare,
+    MoveZero,
+    MoveNonzero,
+    FrameShift,
+    FrameCount,
+    FrameCompare,
+    FrameCondition,
     Missing,
     Scratch,
     Memory,
@@ -2000,10 +2010,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
     for (auto C :
-         {Case::Argument, Case::Literal, Case::Missing, Case::Scratch,
-          Case::Memory, Case::Replaced, Case::FrameArgument, Case::Indirect,
-          Case::Omitted, Case::OmittedLiteral, Case::OmittedScratch,
-          Case::OmittedPatched, Case::OmittedOutside}) {
+         {Case::Argument,        Case::Literal,        Case::LogicalShift,
+          Case::ArithmeticShift, Case::Compare,        Case::SignedCompare,
+          Case::MoveZero,        Case::MoveNonzero,    Case::FrameShift,
+          Case::FrameCount,      Case::FrameCompare,   Case::FrameCondition,
+          Case::Missing,         Case::Scratch,        Case::Memory,
+          Case::Replaced,        Case::FrameArgument,  Case::Indirect,
+          Case::Omitted,         Case::OmittedLiteral, Case::OmittedScratch,
+          Case::OmittedPatched,  Case::OmittedOutside}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
       const bool Wide = isMIPS64(A);
       const bool Omitted = C == Case::Omitted || C == Case::OmittedLiteral ||
@@ -2028,6 +2042,26 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
           0x00441021}; // sll v0,a0,1; jr ra; addu v0,v0,a0
       if (C == Case::Literal || C == Case::OmittedLiteral)
         Callee = {0, 0x03e00008, 0x24020009}; // li v0,9
+      if (C == Case::LogicalShift)
+        Callee[2] = 0x00041042; // srl v0,a0,1
+      if (C == Case::ArithmeticShift)
+        Callee[2] = 0x00041043; // sra v0,a0,1
+      if (C == Case::Compare)
+        Callee[2] = 0x2c820007; // sltiu v0,a0,7
+      if (C == Case::SignedCompare)
+        Callee[2] = 0x28820007; // slti v0,a0,7
+      if (C == Case::MoveZero)
+        Callee[2] = 0x0004100a; // movz v0,zero,a0
+      if (C == Case::MoveNonzero)
+        Callee[2] = 0x0004100b; // movn v0,zero,a0
+      if (C == Case::FrameShift)
+        Callee[2] = 0x001d1042; // srl v0,sp,1
+      if (C == Case::FrameCount)
+        Callee[2] = 0x03a41006; // srlv v0,a0,sp
+      if (C == Case::FrameCompare)
+        Callee[2] = 0x03a4102b; // sltu v0,sp,a0
+      if (C == Case::FrameCondition)
+        Callee[2] = 0x001d100a; // movz v0,zero,sp
       if (C == Case::Missing)
         Callee = {0, 0x03e00008, 0};
       if (C == Case::Scratch || C == Case::OmittedScratch)
@@ -2080,9 +2114,12 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         Options.LiftMode = LLVM;
         Options.EmitDumpOutput = false;
         auto Result = Pipeline().run(*Image, Context, Options);
-        EXPECT_EQ(Result.Success, C == Case::Argument || C == Case::Literal ||
-                                      C == Case::Omitted ||
-                                      C == Case::OmittedLiteral)
+        EXPECT_EQ(Result.Success,
+                  C == Case::Argument || C == Case::Literal ||
+                      C == Case::LogicalShift || C == Case::ArithmeticShift ||
+                      C == Case::Compare || C == Case::SignedCompare ||
+                      C == Case::MoveZero || C == Case::MoveNonzero ||
+                      C == Case::Omitted || C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),

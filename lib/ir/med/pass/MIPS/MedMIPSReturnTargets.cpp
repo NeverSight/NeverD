@@ -992,6 +992,22 @@ bool hasMIPSSourceReturnTargets(
                                  Call->second.Inputs[I].ValueBytes);
         }
         break;
+      case NdOp::INT_EQUAL:
+      case NdOp::INT_NOTEQUAL:
+      case NdOp::INT_LESS:
+      case NdOp::INT_SLESS:
+      case NdOp::INT_LESSEQUAL:
+      case NdOp::INT_SLESSEQUAL:
+      case NdOp::INT_LEFT:
+      case NdOp::INT_RIGHT:
+      case NdOp::INT_ASHR:
+        // A comparison can control a conditional move. Both its inputs,
+        // like a shift's value and count, must have independent origins.
+        Safe = medScalarInputWidthsCompatible(Op, TRI.addressRegisterBytes()) &&
+               Op.Output.Size ==
+                   (yieldsTruthValue(Op.Opcode) ? 1 : Op.Inputs[0].Size) &&
+               IsNonFrame(Op.Inputs[0]) && IsNonFrame(Op.Inputs[1]);
+        break;
       case NdOp::INT_ZEXT:
       case NdOp::INT_SEXT:
       case NdOp::INT_ADD:
@@ -1001,7 +1017,6 @@ bool hasMIPSSourceReturnTargets(
       case NdOp::INT_OR:
       case NdOp::INT_XOR:
       case NdOp::INT_MULT:
-      case NdOp::INT_LEFT:
       case NdOp::SELECT:
         Safe = Op.NumInputs &&
                llvm::all_of(llvm::ArrayRef(Op.Inputs.data(), Op.NumInputs),
