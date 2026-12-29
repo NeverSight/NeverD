@@ -208,19 +208,17 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
     return;
   }
 
-  // A void exit does not observe a merge of the scratch return register.
-  // Otherwise PHI copies can keep an assignment from a void call alive
-  // solely to feed the unprinted return. The predecessor statements (in
-  // particular calls) still execute, and every other PHI use is unchanged.
+  // A void exit observes no register, whether the RETURN names the result's
+  // or, as on ARM, only the address it goes to. Otherwise PHI copies can keep
+  // an assignment from a void call alive solely to feed the unprinted return:
+  // a value nothing defines, asked for on every path through the call. The
+  // predecessor statements (in particular calls) still execute, and every
+  // other PHI use is unchanged.
   // A Win32 registration frame also contains runtime-invoked exits. Its
   // parent's void ABI says nothing about the decision a filter returns in
   // EAX. Keep the merge until the registration regions have been split.
   if (Med.ReturnsNoValue && !Med.SourceTypeHint && Func.DebugName.empty() &&
-      TargetArch == Arch::X86 && Med.MultiReturn.empty() &&
-      CurOp.NumInputs == 1 && CurOp.Inputs[0].Kind == MedVar::Reg &&
-      CurOp.Inputs[0].RegOff == getTargetRegInfo(TargetArch).IntReturnReg &&
-      PhiOutputVars.count(varKey(CurOp.Inputs[0])) &&
-      !isRegistrationSEHFilterReturn(Med, CurOp)) {
+      Med.MultiReturn.empty() && !isRegistrationSEHFilterReturn(Med, CurOp)) {
     Func.Body.push_back(std::move(S));
     return;
   }

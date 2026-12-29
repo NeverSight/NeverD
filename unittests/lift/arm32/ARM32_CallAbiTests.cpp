@@ -548,6 +548,56 @@ NK int only_tested(int a, int b) { __asm__("push {r4, r9, lr}\n\ttst r0, #1\n\tl
   EXPECT_EQ(Tested.find("__builtin_trap"), std::string::npos) << Tested;
 }
 
+// A function that returns nothing asks for no value of r0 at its end.  On
+// the way through its first call each round has there what `free` left: no
+// value at all, and no reason to stop.
+TEST_F(ARM32_CallAbi, AVoidExitAsksForNothingAVoidCallLeft) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "cross-target compilation requires Clang";
+  const auto Assembly = tmpFile("void-exit.s");
+  const auto Object = tmpFile("void-exit.o");
+  std::ofstream(Assembly) << R"S(
+.syntax unified
+.thumb
+.globl walk
+.type walk,%function
+.thumb_func
+walk:
+  push {r4,r5,r6,lr}
+  mov r4,r0
+1:ldr r0,[r4]
+  cbz r0,2f
+  bl free
+2:ldr r5,[r4,#4]
+  cbz r5,3f
+  ldr r0,[r5]
+  bl free
+  mov r0,r5
+  bl free
+3:adds r4,#8
+  ldr r1,[r4]
+  cmp r1,#0
+  bne 1b
+  pop {r4,r5,r6,pc}
+.size walk,.-walk
+)S";
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"-target", "thumbv7-linux-gnueabihf", "-c",
+                               Assembly.string(), "-o", Object.string()});
+  ASSERT_EQ(Assembled.exitCode, 0) << Assembled.err;
+  const auto Decompiled = decompileToHighC(Object);
+  ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+  std::ifstream Input(tmpFile("decompiled_high.c"));
+  ASSERT_TRUE(Input.good());
+  const std::string C((std::istreambuf_iterator<char>(Input)),
+                      std::istreambuf_iterator<char>());
+  const std::string Walk = definitionOf(C, "walk");
+  ASSERT_FALSE(Walk.empty()) << C;
+  EXPECT_NE(C.find("void walk("), std::string::npos) << C;
+  EXPECT_NE(Walk.find("free("), std::string::npos) << Walk;
+  EXPECT_EQ(Walk.find("__builtin_trap"), std::string::npos) << Walk;
+}
+
 using namespace neverd;
 
 namespace {

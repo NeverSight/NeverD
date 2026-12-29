@@ -986,6 +986,12 @@ otherwise returns nothing there, any value is as good as what it left, and
 the integer search walks on (Rust's AArch64 Darwin `Arc::drop_slow` returns
 what `dispatch_release`, declared void, left in X0).
 
+A function found to return nothing has no use for what its exits leave in the
+result registers, on any architecture. Its RETURN then reads no value
+(`MedToHighConverter::lowerReturn`), so no merge of leftovers, such as what a
+void call left on one way, has to be computed for it. A stated type, a debug
+name, several result registers and an SEH filter keep the value.
+
 HighC prepares both declared and inferred void returns before analyzing local
 uses, retaining any effectful return evaluation. The shared source-flow graph
 then removes dead PHI definitions, including unknown inputs of a local that is
