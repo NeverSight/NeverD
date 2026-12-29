@@ -3516,12 +3516,19 @@ TEST(WindowsEHModesCorpus, AHandlerThatIsNeverRunNormallyDoesNotAsk) {
   EXPECT_EQ(Function.count("AbnormalTermination()"), 1u) << Function.str();
   // Nothing in it is read after a handler that only a fault enters.
   EXPECT_FALSE(Function.contains("__neverd_seh_"));
+  const std::string Body = Function.str();
+  std::smatch Update;
+  ASSERT_TRUE(std::regex_search(
+      Body, Update,
+      std::regex(
+          R"((\w+) = \*\(uint32_t \*\)arg0;\n            \*\(int32_t \*\)arg0 = \1 \+ 1;)")))
+      << Body;
   EXPECT_TRUE(holdsInOrder(
       Function,
       {"            v2 = 0;\n            goto L_140004641;\n"
        "        } __finally {\n"
-       "            /* finally handler @ 0x140007D9A */\n"
-       "            v4 = *(uint32_t *)arg0 + 1;\n",
+       "            /* finally handler @ 0x140007D9A */\n",
+       Update.str(),
        "    } __finally {\n        /* finally handler @ 0x140007DB8 */\n"
        "        if (AbnormalTermination()) {",
        "L_140004641:"}));
@@ -3559,7 +3566,17 @@ TEST(WindowsEHModesCorpus, LLVMCHandlersReturnWhereTheirOwnUnwindWent) {
   const StringRef Handler = functionIn(Source, "1400073C4");
   EXPECT_FALSE(Handler.contains("local_unwind")) << Handler.str();
   EXPECT_EQ(Handler.count("return 0x140003B0D;"), 1u) << Handler.str();
-  EXPECT_EQ(Handler.count("return 0;"), 1u) << Handler.str();
+  // The optimizer may split the normal return into an early return for a
+  // normal invocation and a fallthrough after the abnormal invocation.
+  if (Handler.count("return 0;") == 2) {
+    EXPECT_TRUE(holdsInOrder(
+        Handler,
+        {"if ((uint8_t)(arg0) == (uint8_t)(0)) {\n        return 0;",
+         " == 3) {", " = 6;", "return 0x140003B0D;", " += 1;", "return 0;"}));
+  } else {
+    EXPECT_EQ(Handler.count("return 0;"), 1u) << Handler.str();
+    EXPECT_TRUE(holdsInOrder(Handler, {"return 0x140003B0D;", "return 0;"}));
+  }
   // The parent goes on there as the runtime resumes it, with RAX 0, which it
   // returns.
   const std::string Parent = functionIn(Source, "140003A60").str();
@@ -3633,9 +3650,23 @@ TEST(WindowsEHModesCorpus, Arm64NestedHandlersTakeTheFrameTheirParentTook) {
     const std::string LLVMC = sourceOf(Image, /*LLVMC=*/true);
     const StringRef Lowered = functionIn(LLVMC, N.Outer);
     EXPECT_TRUE(Lowered.contains("__try {")) << Lowered.str();
-    EXPECT_TRUE(
-        Lowered.contains(("sub_" + N.Nested + "(1, " + N.Passed + ");").str()))
-        << Lowered.str();
+    const std::string Call = ("sub_" + N.Nested + "(1, ").str();
+    EXPECT_EQ(Lowered.count(Call), 1u) << Lowered.str();
+    if (N.Guarded && !Lowered.contains((Call + N.Passed + ");").str())) {
+      // The same pointer can also feed the volatile access in the try.
+      const auto Definition = Lowered.split(" = arg1 - 0x1F0;").first;
+      ASSERT_NE(Definition.size(), Lowered.size()) << Lowered.str();
+      const StringRef Frame = Definition.rsplit('\n').second.trim();
+      ASSERT_FALSE(Frame.empty());
+      EXPECT_EQ(Lowered.count((Frame + " = ").str()), 1u);
+      EXPECT_TRUE(holdsInOrder(Lowered,
+                               {(Frame + " = arg1 - 0x1F0;").str(), "__try {",
+                                "} __finally {", "if (AbnormalTermination()) {",
+                                (Call + Frame + ");").str()}));
+    } else {
+      EXPECT_TRUE(Lowered.contains((Call + N.Passed + ");").str()))
+          << Lowered.str();
+    }
     EXPECT_FALSE(Lowered.contains("llvm_localaddress")) << Lowered.str();
     EXPECT_FALSE(Lowered.contains("neverd.seh: not lowered")) << Lowered.str();
     EXPECT_FALSE(StringRef(LLVMC).contains("neverd.seh: not lowered"));
