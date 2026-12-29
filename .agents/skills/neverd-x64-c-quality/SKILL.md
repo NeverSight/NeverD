@@ -142,7 +142,10 @@ Put the decision in one emitter helper and keep HighC/LLVMC consistent.
 - Compact unused HighC params only when unused count ≥ 4 (do not drop
   `identity(values, 0)`).
 - x86 `call dword ptr [IAT]` is an import, not `call eax`.
-- Integer wrapping casts stay; `HighCIntegerWidths` needs them.
+- Integer wrapping casts stay on values; `HighCIntegerWidths` needs them.
+  An ordinary call left as an `ExprStmt` after dropping its dead destination
+  is a statement, not a read of the return register. Use `callStatementText`;
+  `HighCResultNames.OnlyAReadWidensTheCallResult` checks both cases.
 
 ## How to change it
 

@@ -75,6 +75,37 @@ TEST(HighCResultNames, OnlyWhatIsNotReadPastTheOtherSharesAName) {
   }
 }
 
+TEST(HighCResultNames, OnlyAReadWidensTheCallResult) {
+  Function Narrow;
+  Narrow.F.Entry = 0x2000;
+  Narrow.F.Name = "narrow";
+  Narrow.F.ReturnType = NdType::makeInt(4, true);
+  Narrow.F.Params.clear();
+  Narrow.call("record", {}).returns(number(0xFFFFFFFF, 4));
+
+  // Eliminating a dead destination leaves an expression statement. Keep
+  // its call, but not the integer conversion needed by the second use.
+  Function F;
+  HighStmt Effect;
+  Effect.Kind = StmtKind::ExprStmt;
+  Effect.Val = Function::called("narrow", {});
+  F.add(std::move(Effect)).returns(Function::called("narrow", {}));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Narrow.F, F.F}, OS, Options));
+  EXPECT_NE(Source.find("    narrow();\n"), std::string::npos) << Source;
+  source_call_execution_test::compileAndRun(
+      Source + R"(
+    static int seen;
+    int record(void) { ++seen; return 0; }
+    int main(void) { return f(0, 0) != UINT32_MAX || seen != 2; }
+  )",
+      {"-std=c17", "-Werror=unused-value"});
+}
+
 TEST(HighCResultNames, ALoopReadsItsVariablesAgain) {
   for (const bool Again : {false, true}) {
     Function F, Loop;

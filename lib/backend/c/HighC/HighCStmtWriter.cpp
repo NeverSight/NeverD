@@ -2541,8 +2541,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           namedFrameSlot(*Stmt.Val->Operands[0]))
         break;
       emitIndent(Indent);
+      // Dropping a dead destination leaves the call as an ExprStmt. Print
+      // ordinary calls as statements here too: only a read of the result
+      // needs the conversion to its register width.
       if (Stmt.Val->Kind == ExprKind::Call &&
-          (Stmt.Val->SourceCallHint ||
+          (Stmt.Val->IntrinsicId == Intrinsic::None ||
+           Stmt.Val->SourceCallHint ||
            ppc::vmxStatusAssembly(Stmt.Val->IntrinsicId) ||
            riscv::isMachineCSRRead(Stmt.Val->IntrinsicId) ||
            riscv::isMISAUpdate(Stmt.Val->IntrinsicId) ||

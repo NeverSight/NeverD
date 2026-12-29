@@ -5117,6 +5117,12 @@ that, along loops, jumps and into the handlers of a `__try`; a function whose
 jumps are not all known shares none. A result that cannot share its name, or
 whose name something else in the function has, keeps its number.
 
+Removing a dead destination can leave an ordinary call in an expression
+statement. HighC prints it through `callStatementText`, just like a call
+statement. Only a use of the result needs the conversion from the declared
+return type to the register width. Calls in the arguments still produce
+their values.
+
 A declaration read twice gives two type graphs, and which worker reads it when
 differs from run to run, so nothing may depend on which object holds a type.
 `sameDeclaredType` tells whether two graphs declare one C type; the pointer
