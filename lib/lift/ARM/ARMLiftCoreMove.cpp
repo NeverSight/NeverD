@@ -214,7 +214,9 @@ bool liftCoreMove(ARMLifter &L, ARMLifter::LiftState &S, const cs_insn *Insn,
       break;
     }
     NdVar Hi = S.makeTemp(4);
-    S.emit(NdOp::INT_LEFT, Hi, {NdVar::cst(Imm16, 4), NdVar::cst(16, 4)});
+    S.emit(NdOp::INT_LEFT, Hi,
+           {L.movesNumbers() ? NdVar::scalar(Imm16, 4) : NdVar::cst(Imm16, 4),
+            NdVar::scalar(16, 4)});
     S.emit(NdOp::INT_OR, Dst, {Lo, Hi});
     break;
   }

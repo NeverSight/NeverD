@@ -156,8 +156,9 @@ struct RelocatedScalarOperand {
     X86ELFUnrelocatedImmediate,
     AArch64ELFUnrelocatedWideMove,
     /// An ARM instruction whose immediates are numbers: no relocation of an
-    /// unlinked object writes it, or it moves the low half of an address,
-    /// which only the high one that MOVT adds makes an address.
+    /// unlinked object, or of an image that relocates its addresses, writes
+    /// it, or it moves the low half of an address, which only the high one
+    /// that MOVT adds makes an address.
     ARMMovesNumbers,
   };
 

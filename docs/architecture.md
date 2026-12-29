@@ -15994,7 +15994,13 @@ ADD with that exact address. This matters where the PC of the consuming
 instruction lands on the literal word itself, as in a getter whose literal
 follows its `bx lr`: the PC then equals a literal-pool address, and treating it
 as a reference to that word made the rebuilt access depend on where the copied
-code sat.
+code sat. The proof asks about every literal for every ADD and has a budget,
+which a function with many of both exceeds. The lowering to MedIR therefore
+reads what is left in a linked image: a pool word that nothing relocates is a
+number (`LowToMedConverter::armPoolNumbers`, `readImmutableARMLiteral`). Copy
+propagation then makes an address of a PC and a number. An image that
+relocates its addresses says the same of the numbers its moves hold, such as
+the distance `movw` and `movt` put together for `add rD, pc`.
 
 ARM code also makes an address in two instructions: `movw` sets a register to
 its low half and `movt` writes the high one. A relocation of an ELF, COFF or

@@ -12,10 +12,29 @@
 
 #include "../InstructionRelocationsDetail.h"
 
+#include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/CodePointerSources.h"
 
 namespace neverd {
 namespace instruction_relocations_detail {
+namespace {
+
+/// Whether \p Insn moves an immediate, or half of one, into a register.
+bool movesImmediate(const cs_insn &Insn) {
+  switch (Insn.id) {
+  case ARM_INS_MOV:
+  case ARM_INS_MOVS:
+  case ARM_INS_MOVW:
+  case ARM_INS_MOVT:
+  case ARM_INS_MVN:
+    return true;
+  default:
+    return false;
+  }
+}
+
+} // namespace
 
 void addARMFields(const BinaryImage &Img, const DecodedInsn &DI,
                   InstructionRelocations &Result) {
@@ -37,9 +56,14 @@ void addARMFields(const BinaryImage &Img, const DecodedInsn &DI,
   // numbers its encoding holds: an address it moved into a register would
   // need one (R_ARM_MOVW_ABS_NC and R_ARM_MOVT_ABS for MOVW and MOVT). Where
   // the relocations say which MOVT makes an address, what MOVW moves is a
-  // number too, the low half of one or any other.
+  // number too, the low half of one or any other. A linked image that says
+  // where it holds addresses says as much of all it moves elsewhere: the
+  // halves position-independent code adds to the PC are a distance.
   if (!Img.isUnrelocatedObjectField(DI.Addr, DI.Size) &&
-      (Halves.empty() || DI.Raw->id != ARM_INS_MOVW))
+      (Halves.empty() || DI.Raw->id != ARM_INS_MOVW) &&
+      (Img.IsRelocatable || !movesImmediate(*DI.Raw) ||
+       !relocatesItsAddresses(Img) ||
+       mayBeRelocatedARM(Img, DI.Addr, static_cast<uint16_t>(DI.Size))))
     return;
   uint32_t Word = 0;
   for (unsigned Byte = 0; Byte != DI.Size; ++Byte)

@@ -47,6 +47,12 @@ static bool isThumbFunctionPointer(const BinaryImage &Image, va_t Address) {
          Image.hasAuthenticatedFunctionEntryAt(Address);
 }
 
+/// Whether \p Address is what the instruction of \p Op reads as the PC, which
+/// names no function that happens to begin there.
+static bool isOwnPC(const MedOp &Op, Arch A, va_t Address) {
+  return A == Arch::ARM && (Address == Op.Addr + 4 || Address == Op.Addr + 8);
+}
+
 void LowToMedConverter::propagate(MedFunc &Func) {
   propagateInvariantConstants(Func);
   recomposeSplitPhis(Func, &NextVarId);
@@ -973,6 +979,7 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           if (Result != Base.Value &&
               (Base.Provenance == ConstantAddressProvenance::CodeAddress ||
                (Base.Provenance == ConstantAddressProvenance::Address &&
+                !isOwnPC(Op, TargetArch, Base.Value) &&
                 Image->hasAuthenticatedFunctionEntryAt(Base.Value))))
             continue;
           ResultHasAddressOrigin = true;

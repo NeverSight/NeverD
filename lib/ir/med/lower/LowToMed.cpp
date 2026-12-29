@@ -2836,6 +2836,8 @@ MedFunc LowToMedConverter::convertFunction(
   using OccurrenceKey = std::pair<va_t, int>;
   const RelativeLiteralOutputs RelativeLiterals =
       armRelativeLiteralOutputs(Low, TheArch, Fmt);
+  const std::map<OccurrenceKey, uint64_t> PoolNumbers =
+      armPoolNumbers(Low, TheArch);
   const auto ZeroExtendedAddresses =
       x86ZeroExtendedAddressOutputs(Low, TheArch);
 
@@ -4280,6 +4282,15 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.NumInputs = 0;
         MOp.addInput(MedVar::makeConst(Proof.TargetVA, 4, Proof.Provenance,
                                        Proof.TargetOwnerVA));
+      }
+      // A word of a literal pool that nothing relocates is a number.
+      if (const auto Number = PoolNumbers.find(MaterializationKey);
+          Number != PoolNumbers.end() && MOp.Opcode == NdOp::LOAD &&
+          MOp.IntrinsicOutputs.empty()) {
+        MOp.Opcode = NdOp::COPY;
+        MOp.NumInputs = 0;
+        MOp.addInput(MedVar::makeConst(Number->second, MOp.Output.Size,
+                                       ConstantAddressProvenance::Scalar));
       }
       // The zero extension that completes an x86-64 relocated 32-bit address
       // holds that whole address.

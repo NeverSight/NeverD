@@ -431,6 +431,11 @@ private:
   RelativeLiteralOutputs armRelativeLiteralOutputs(const LowFunc &Low,
                                                    Arch TheArch,
                                                    BinaryFormat Fmt) const;
+  /// ARM: what each load of a literal pool reads that nothing relocates, in a
+  /// linked image that relocates its addresses, keyed by instruction and op
+  /// sequence (LowToMedARM.cpp).  Empty for other images.
+  std::map<std::pair<va_t, int>, uint64_t> armPoolNumbers(const LowFunc &Low,
+                                                          Arch TheArch) const;
   /// x86-64: the zero extensions that complete a relocated 32-bit address,
   /// keyed by instruction and op sequence of the extension.  `mov r32, imm32`
   /// sets the low register to the field and zero-extends it into the full
