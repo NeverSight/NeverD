@@ -26903,7 +26903,11 @@ by a coefficient. Every other interior column must agree across the
 full width, including missing entries. Small quadratic layers can also
 factor into two linear forms. The middle coefficient and both endpoints
 must be reproduced, even when narrow coefficients wrap. Overlapping
-arms retain their actual sum.
+arms retain their actual sum. For a narrow factor off by the sign bit,
+the pass can try a single coefficient bit change. It rechecks the
+endpoint at the original width and recomputes the other factor to
+preserve the cross term. Shallow parity gates can be cheaper to reduce
+in both arms than to factor first.
 
 The degree is bounded by the product factor limit. If wide coefficients
 repeat pairs of bits, the solver can keep just transition windows and
@@ -26993,7 +26997,21 @@ word and require AND. If one selector is toggled by another variable,
 the difference stays in that product; the pass does not factor it out
 of both terms. An exact match on the other axis takes priority.
 Projections of repeated squares and shifts must also fit their
-work and scratch limits before opening a shared operand.
+work and scratch limits before opening a shared operand. An extract
+of a variable already has an absolute bit offset. Reading its low
+bit directly does not require opening a second projection.
+
+When two products share a factor, the pass can compare their remaining
+gates on all four assignments of two whole-word inputs. Matching
+columns cancel under opposite coefficients. Parity and carry columns
+with weights one and two give the sum of the inputs. The common factor
+may be nonlinear. When one input has merged into a like gate, removing
+one operand must recover its complete list.
+
+A single remaining term stays open to nested search. For a newly
+formed product, a tight budget can permit only a local finish. The
+identity is exact, but the choice of reading is local to those options.
+A later request with more work can still simplify the retained words.
 
 For four to six inputs the pass can shorten a surviving word by splitting
 its truth table down to three-input recipes. It skips unused branches,
