@@ -1159,6 +1159,14 @@ inline constexpr int kMaxVariableEditNesting = 200;
 /// Ways foldUnobservedPhiArms walks on from one PHI arm before it takes what
 /// the arm brings as observed.
 inline constexpr unsigned kUnobservedArmWalkBlocks = 64;
+/// Selections on one predicate that a read, or an arm of another, passes.
+inline constexpr unsigned kMaxNestedSelections = 8;
+/// Operations of predicated instructions that foldDominatedSelects computes
+/// again in one block, for the reads below the branch that decides them.
+inline constexpr unsigned kMaxPredicatedComputations = 32;
+/// Values foldDominatedSelects follows back from one before it takes that for
+/// a value that may be unset.
+inline constexpr unsigned kMaxUnsetValueSteps = 64;
 
 // lib/ir/med/pass/MedConstantDivision.cpp
 /// Definitions followed back from one value to the dividend of a constant

@@ -12,11 +12,15 @@
 
 #include "neverd/ir/med/MedDominatedSelects.h"
 
+#include "../lower/LowToMedCallReturnDetail.h"
+
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedConstantPropagation.h"
+#include "neverd/ir/med/MedDCE.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -30,6 +34,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -40,6 +45,22 @@ namespace neverd {
 namespace {
 
 using ValueKey = std::pair<int, int>;
+
+/// What defines \p V: a variable, which one view of a register is, and which
+/// of its definitions.
+ValueKey valueKey(const MedVar &V) { return {V.Id, V.SSAVer}; }
+
+/// What a read of a value counts as a read of.  The views of a register each
+/// number their versions, but MedDCE takes a read of one for a read of the
+/// others' too, and so do these counts: a register's value goes by its offset
+/// and version, any other value by its own identity.
+using Definition = std::tuple<uint8_t, uint64_t, int>;
+
+Definition definitionKey(const MedVar &V) {
+  if (V.Kind == MedVar::Reg)
+    return {1, V.RegOff, V.SSAVer};
+  return {0, static_cast<uint64_t>(static_cast<uint32_t>(V.Id)), V.SSAVer};
+}
 
 /// An operand of a condition: a constant, or an SSA value.
 struct Operand {
@@ -74,16 +95,13 @@ struct Condition {
 struct Fact {
   Condition Cond;
   bool Value = false;
+  /// The index of the block it holds from, -1 where it holds on one edge.
+  int From = -1;
 };
 
 class Folder {
 public:
-  explicit Folder(MedFunc &Func) : Func(Func) {
-    for (const MedBlock &Block : Func.Blocks)
-      for (const MedOp &Op : Block.Ops)
-        if (Op.Output.Size && Op.Output.Kind != MedVar::Const)
-          Defs.try_emplace({Op.Output.Id, Op.Output.SSAVer}, &Op);
-  }
+  explicit Folder(MedFunc &Func) : Func(Func) { indexDefinitions(); }
 
   /// The operation that defines \p V, where one does.
   const MedOp *definitionOf(const MedVar &V) const { return definition(V); }
@@ -91,6 +109,10 @@ public:
   /// Replace each selection whose condition its operands decide: a value an
   /// OR sets a bit of is never zero (`or rax, 1; bsr r8, rax` keeps R8's old
   /// value only where RAX is zero).
+  ///
+  /// An arm that is itself a selection on the same condition, or on its
+  /// negation, is the arm that one takes there: of `ite eq; moveq r4, #2;
+  /// movne r4, #1` no way on reads what R4 held before.
   bool foldDecided() {
     bool Changed = false;
     for (MedBlock &Block : Func.Blocks)
@@ -98,6 +120,7 @@ public:
         if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
             Op.Inputs[0].isConst())
           continue;
+        Changed |= foldNestedArms(Op);
         bool Negated = false;
         const MedOp *Test = definition(Op.Inputs[0]);
         for (unsigned Depth = 0; Test && Depth < 8; ++Depth) {
@@ -130,89 +153,36 @@ public:
   }
 
   /// Replace with zero each PHI arm that \p Undefined says brings no value
-  /// where another PHI of the block brings a constant C on the same edge and
-  /// every use of the first is where a branch has ruled out the second being
-  /// C: no use sees what that edge brings.  `xor ebx, ebx` on one way and
-  /// `mov rbx, rsi; mov r12, rdx` on the other, then `test rbx, rbx; je;
-  /// call [r12]`, reads R12 only where it came from RDX (a Rust `Option` of
-  /// a boxed trait object, whose data pointer is null where its vtable is
-  /// unset).
+  /// and that nothing sees (unseen).
   bool foldGuardedArms(llvm::function_ref<bool(const MedVar &)> Undefined) {
+    if (llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
+          return llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
+            return llvm::any_of(Phi.Args, [&](const auto &Arm) {
+              return !Arm.second.isConst() && Undefined(Arm.second);
+            });
+          });
+        }))
+      return false;
     if (!buildDominators())
       return false;
     collectFacts();
     if (Facts.empty())
       return false;
-    // Where each value is read: the block of an operation that reads it,
-    // or the predecessor a PHI takes it from.
-    llvm::DenseMap<ValueKey, llvm::SmallVector<int, 4>> Uses;
-    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
-      const MedBlock &Block = Func.Blocks[I];
-      for (const PhiNode &Phi : Block.Phis)
-        for (const auto &[Pred, Arg] : Phi.Args)
-          if (!Arg.isConst()) {
-            const auto From = IndexOfId.find(Pred);
-            Uses[{Arg.Id, Arg.SSAVer}].push_back(
-                From == IndexOfId.end() ? -1 : static_cast<int>(From->second));
-          }
-      for (const MedOp &Op : Block.Ops)
-        for (unsigned K = 0; K < Op.NumInputs; ++K)
-          if (!Op.Inputs[K].isConst())
-            Uses[{Op.Inputs[K].Id, Op.Inputs[K].SSAVer}].push_back(
-                static_cast<int>(I));
-    }
+    indexReaders();
     bool Changed = false;
     for (size_t I = 0; I < Func.Blocks.size(); ++I) {
-      MedBlock &Block = Func.Blocks[I];
-      if (Order[I] < 0 || Block.Phis.size() < 2)
+      if (Order[I] < 0)
         continue;
-      for (PhiNode &P : Block.Phis) {
-        const auto Read = Uses.find({P.Output.Id, P.Output.SSAVer});
-        if (Read == Uses.end())
-          continue;
-        for (auto &[Pred, Arg] : P.Args) {
-          if (Arg.isConst() || !Undefined(Arg))
+      for (PhiNode &Phi : Func.Blocks[I].Phis)
+        for (unsigned Arm = 0; Arm < Phi.Args.size(); ++Arm) {
+          MedVar &Value = Phi.Args[Arm].second;
+          if (Value.isConst() || !Undefined(Value) || !unseen(Phi, Arm, I))
             continue;
-          for (const PhiNode &G : Block.Phis) {
-            if (&G == &P || G.Output.isConst())
-              continue;
-            const auto Arm = llvm::find_if(
-                G.Args, [&](const auto &A) { return A.first == Pred; });
-            if (Arm == G.Args.end())
-              continue;
-            const std::optional<uint64_t> C = constantOf(Arm->second);
-            if (!C)
-              continue;
-            Condition Test;
-            Test.Opcode = NdOp::INT_EQUAL;
-            Test.Left = operand(G.Output);
-            Test.Right.Constant = true;
-            Test.Right.Value = *C;
-            Test.Right.Size = G.Output.Size;
-            if (Test.Right < Test.Left)
-              std::swap(Test.Left, Test.Right);
-            if (!llvm::all_of(Read->second, [&](int At) {
-                  return ruledOutAt(At, Test, static_cast<int>(I));
-                }))
-              continue;
-            Arg = MedVar::makeConst(0, P.Output.Size);
-            Changed = true;
-            break;
-          }
+          Value = MedVar::makeConst(0, Phi.Output.Size);
+          Changed = true;
         }
-      }
     }
     return Changed;
-  }
-
-  /// The definition a read of \p V names.  Every view of a register shares
-  /// its versions (MedDCE keeps the same rule), so a register's value is
-  /// named by its offset and version, any other value by its own identity.
-  using Definition = std::tuple<uint8_t, uint64_t, int>;
-  static Definition definitionKey(const MedVar &V) {
-    if (V.Kind == MedVar::Reg)
-      return {1, V.RegOff, V.SSAVer};
-    return {0, static_cast<uint64_t>(static_cast<uint32_t>(V.Id)), V.SSAVer};
   }
 
   /// Replace with zero each PHI arm that no read sees: the PHI's one use is
@@ -1085,6 +1055,117 @@ public:
            Op.Opcode == NdOp::INDIR_BR;
   }
 
+  /// Whether \p V is 0 or 1, as every comparison is.
+  bool isTruthValue(const MedVar &V) const {
+    const MedOp *Def = definition(V);
+    return Def && Def->Output == V && V.Size == 1 &&
+           yieldsTruthValue(Def->Opcode);
+  }
+
+  /// Take each arm of the selection \p Op past the selections on the same
+  /// predicate that make it.  One that is the predicate itself is true or
+  /// false there: `cmp r1, #0; cmpne r2, #5` leaves Z set where the second
+  /// comparison does not run.
+  bool foldNestedArms(MedOp &Op) const {
+    bool Changed = false;
+    std::optional<Condition> Outer;
+    for (unsigned Arm : {1u, 2u})
+      for (unsigned Depth = 0; Depth < limits::ir::kMaxNestedSelections;
+           ++Depth) {
+        MedVar &In = Op.Inputs[Arm];
+        const MedOp *Inner = definition(In);
+        if (!Inner || Inner == &Op || Inner->Opcode != NdOp::SELECT ||
+            Inner->NumInputs != 3 || Inner->Output != In ||
+            Inner->Output.Size != In.Size || Inner->Inputs[0].isConst())
+          break;
+        if (!Outer)
+          Outer = canonical(Op.Inputs[0]);
+        const auto Same = isPredicate(canonical(Inner->Inputs[0]), *Outer);
+        if (!Same)
+          break;
+        const MedVar &Taken = Inner->Inputs[*Same == (Arm == 1) ? 1 : 2];
+        if (Taken.Size != In.Size || Taken == In)
+          break;
+        In = Taken;
+        Changed = true;
+      }
+    for (unsigned Arm : {1u, 2u})
+      if (MedVar &In = Op.Inputs[Arm]; !In.isConst() && isTruthValue(In)) {
+        if (!Outer)
+          Outer = canonical(Op.Inputs[0]);
+        if (const auto Same = isPredicate(canonical(In), *Outer)) {
+          In = MedVar::makeConst(*Same == (Arm == 1), 1);
+          Changed = true;
+        }
+      }
+    return Changed;
+  }
+
+  /// Whether \p A holds wherever \p B does, and only there: true, or false
+  /// where it holds just where \p B does not. Nothing where neither is known.
+  /// ARM's GT, `!Z && N == V`, is the negation of its LE, `Z || N != V`, and
+  /// each predicated instruction computes its own.
+  std::optional<bool> isPredicate(const Condition &A,
+                                  const Condition &B) const {
+    if (A.sameTest(B))
+      return A.Negated == B.Negated;
+    if (samePredicate(A, B))
+      return A.Negated == B.Negated;
+    if (A.Opcode != NdOp::NOP || B.Opcode != NdOp::NOP || A.Left.Constant ||
+        B.Left.Constant)
+      return std::nullopt;
+    const MedOp *X = Defs.lookup(A.Left.Key);
+    const MedOp *Y = Defs.lookup(B.Left.Key);
+    if (X && Y && X->Opcode == NdOp::SELECT && Y->Opcode == NdOp::SELECT) {
+      const std::optional<bool> Same = isSameChoice(*X, *Y);
+      return Same ? std::optional<bool>(*Same == (A.Negated == B.Negated))
+                  : std::nullopt;
+    }
+    const auto Joins = [](const MedOp *Op, NdOp Opcode) {
+      return Op && Op->Opcode == Opcode && Op->NumInputs == 2;
+    };
+    if (!(Joins(X, NdOp::BOOL_AND) && Joins(Y, NdOp::BOOL_OR)) &&
+        !(Joins(X, NdOp::BOOL_OR) && Joins(Y, NdOp::BOOL_AND)))
+      return std::nullopt;
+    for (unsigned I = 0; I != 2; ++I) {
+      const Condition Left = canonical(X->Inputs[I]);
+      const Condition Right = canonical(Y->Inputs[I]);
+      if (!Left.sameTest(Right) || Left.Negated == Right.Negated)
+        return std::nullopt;
+    }
+    return A.Negated != B.Negated;
+  }
+
+  /// Whether the choices \p X and \p Y between truth values, by one condition
+  /// or by its negation, choose the same one always, or never.
+  std::optional<bool> isSameChoice(const MedOp &X, const MedOp &Y) const {
+    if (X.NumInputs != 3 || Y.NumInputs != 3 || X.Output.Size != 1 ||
+        Y.Output.Size != 1 || X.Inputs[0].isConst() || Y.Inputs[0].isConst())
+      return std::nullopt;
+    const Condition Of = canonical(X.Inputs[0]), By = canonical(Y.Inputs[0]);
+    if (!samePredicate(Of, By))
+      return std::nullopt;
+    std::optional<bool> Same;
+    for (const unsigned Arm : {1u, 2u}) {
+      const MedVar &Left = X.Inputs[Arm];
+      const MedVar &Right = Y.Inputs[Of.Negated == By.Negated ? Arm : 3 - Arm];
+      std::optional<bool> Agree;
+      if (Left.isConst() && Right.isConst()) {
+        if (Left.ConstVal > 1 || Right.ConstVal > 1)
+          return std::nullopt;
+        Agree = Left.ConstVal == Right.ConstVal;
+      } else if (isTruthValue(Left) && isTruthValue(Right)) {
+        const Condition Taken = canonical(Left), Other = canonical(Right);
+        if (samePredicate(Taken, Other))
+          Agree = Taken.Negated == Other.Negated;
+      }
+      if (!Agree || (Same && *Same != *Agree))
+        return std::nullopt;
+      Same = Agree;
+    }
+    return Same;
+  }
+
   // ARM LE and LS rebuild Z || (N != V) and !C || Z for each
   // predicated instruction. Match the flag operands, including their
   // polarity, even when the intermediate comparisons have distinct names.
@@ -1260,64 +1341,232 @@ public:
     return llvm::all_of(Predecessors[Index], OnEdge);
   }
 
-  bool run(bool HasStackSelect) {
+  /// What the branches above the block at \p Index have found their conditions
+  /// to be, the nearest first.
+  llvm::SmallVector<const Fact *, 8> knownAt(size_t Index) const {
+    llvm::SmallVector<const Fact *, 8> Known;
+    for (int Up = static_cast<int>(Index);; Up = Idom[Up]) {
+      if (const auto Found = Facts.find(Up); Found != Facts.end())
+        for (const Fact &F : Found->second)
+          Known.push_back(&F);
+      if (Idom[Up] == Up)
+        return Known;
+    }
+  }
+
+  /// The arm the selection \p Op takes where \p Known holds, if that says it.
+  const MedVar *takenArm(const MedOp &Op,
+                         llvm::ArrayRef<const Fact *> Known) const {
+    if (Known.empty() || Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
+        Op.Inputs[0].isConst())
+      return nullptr;
+    const Condition Selects = canonical(Op.Inputs[0]);
+    for (const Fact *F : Known)
+      if (const std::optional<bool> Same = isPredicate(Selects, F->Cond))
+        return &Op.Inputs[F->Value == *Same ? 1 : 2];
+    return nullptr;
+  }
+
+  /// The operation of the instruction at \p Addr that computes \p V for that
+  /// instruction alone.
+  const MedOp *computedAt(const MedVar &V, va_t Addr) const {
+    const MedOp *Def = V.Kind == MedVar::Temp ? definition(V) : nullptr;
+    return Def && Def->Addr == Addr && Def->Output == V &&
+                   Def->Output.Size == V.Size && onlyComputes(Def->Opcode)
+               ? Def
+               : nullptr;
+  }
+
+  /// Whether \p V can hold what nothing put there: what a call leaves in a
+  /// register it may change, or a register on entry that brings no argument,
+  /// itself or through what only merges, chooses or computes.
+  bool mayBeUnset(const MedVar &V) {
+    indexMerges();
+    llvm::SmallVector<MedVar, 8> Open{V};
+    llvm::DenseSet<ValueKey> Seen;
+    while (!Open.empty()) {
+      const MedVar At = Open.pop_back_val();
+      if (At.isConst() || !Seen.insert(valueKey(At)).second)
+        continue;
+      if (Seen.size() > limits::ir::kMaxUnsetValueSteps ||
+          Clobbered.contains(valueKey(At)))
+        return true;
+      if (const PhiNode *Phi = Merges.lookup(valueKey(At)).Phi) {
+        if (Phi->ExceptionalEntry)
+          return true;
+        for (const auto &[Pred, Arg] : Phi->Args)
+          Open.push_back(Arg);
+        continue;
+      }
+      const MedOp *Def = definition(At);
+      if (!Def || (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+                   Def->Inputs[0] == Def->Output)) {
+        const TargetRegInfo &TRI = getTargetRegInfo(At.TheArch);
+        if (At.Kind != MedVar::Reg || At.SSAVer ||
+            (At.RegOff != TRI.StackPointer &&
+             !llvm::is_contained(TRI.IntParamRegs, At.RegOff)))
+          return true;
+        continue;
+      }
+      if (Def->Opcode == NdOp::SELECT || onlyComputes(Def->Opcode))
+        for (unsigned I = 0; I < Def->NumInputs; ++I)
+          Open.push_back(Def->Inputs[I]);
+    }
+    return false;
+  }
+
+  /// The result of \p Def, an operation of a predicated instruction, computed
+  /// again before the operation \p At of the block in hand, where \p Known
+  /// holds. Where its condition fails, the instruction computes nothing, and
+  /// what it would read may hold nothing. The lift computes before it
+  /// chooses, on both ways, so a read past the choice needs its own.
+  std::optional<MedVar> computeAgain(const MedOp &Def, size_t At,
+                                     llvm::ArrayRef<const Fact *> Known) {
+    const ValueKey Key{Def.Output.Id, Def.Output.SSAVer};
+    if (const auto Found = Again.find(Key); Found != Again.end())
+      return Found->second;
+    if (Again.size() >= limits::ir::kMaxPredicatedComputations)
+      return std::nullopt;
+    // Taking the place first bounds the recursion below.
+    Again.try_emplace(Key, Def.Output);
+    MedOp Copy = Def;
+    for (unsigned I = 0; I < Copy.NumInputs; ++I) {
+      MedVar &In = Copy.Inputs[I];
+      takeArm(In, Copy.Opcode, I, Known, At);
+      if (const MedOp *Part = computedAt(In, Def.Addr); Part && mayBeUnset(In))
+        if (const auto Value = computeAgain(*Part, At, Known))
+          In = *Value;
+    }
+    Copy.OriginSeq = -1;
+    Copy.Output.SSAVer = NextVersion++;
+    const MedVar Result = Copy.Output;
+    Again[Key] = Result;
+    Made.emplace_back(At, std::move(Copy));
+    return Result;
+  }
+
+  /// Read as operand \p Index of a \p Reader where \p Known holds the arm that
+  /// the selection \p In takes there, or what the merge \p In took. A selection
+  /// can stand *before* the branch on its condition: `movne r2, #42; strbne r2,
+  /// [r3]` skips the store with a branch, and a predicated epilogue updates SP
+  /// and then leaves. The selection itself stays, for a join can still observe
+  /// its other arm. \p At is the reader's place in the block in hand, where one
+  /// can compute for it.
+  bool takeArm(MedVar &In, NdOp Reader, unsigned Index,
+               llvm::ArrayRef<const Fact *> Known,
+               std::optional<size_t> At = std::nullopt) {
+    bool Changed = false;
+    for (unsigned Depth = 0; Depth < limits::ir::kMaxNestedSelections;
+         ++Depth) {
+      if (In.isConst())
+        break;
+      const MedOp *Def = nullptr;
+      std::optional<MedVar> Taken;
+      if (Selections.contains({In.Id, In.SSAVer})) {
+        Def = definition(In);
+        if (!Def || Def->Output != In || Def->Output.Size != In.Size)
+          break;
+        if (const MedVar *Arm = takenArm(*Def, Known))
+          Taken = *Arm;
+      } else {
+        Taken = arrivedValue(In, Known);
+      }
+      if (!Taken || Taken->Size != In.Size || *Taken == In)
+        break;
+      // The stack pointer keeps its name.
+      if (In.Kind == MedVar::Reg &&
+          In.RegOff == getTargetRegInfo(In.TheArch).StackPointer &&
+          (Taken->Kind != In.Kind || Taken->RegOff != In.RegOff))
+        break;
+      MedVar Value = *Taken;
+      if (const MedOp *Computes = Def ? computedAt(Value, Def->Addr) : nullptr;
+          Computes && mayBeUnset(Value)) {
+        const auto Computed =
+            At ? computeAgain(*Computes, *At, Known) : std::nullopt;
+        if (!Computed)
+          break;
+        Value = *Computed;
+      } else if (Value.isConst()) {
+        if (!canPropagateConstantToOperand(Reader, Index))
+          break;
+        if (Value.Provenance == ConstantAddressProvenance::Unknown &&
+            isNumericConstantOperand(Reader, Index))
+          Value.Provenance = ConstantAddressProvenance::Scalar;
+      }
+      In = Value;
+      Changed = true;
+    }
+    return Changed;
+  }
+
+  /// Replace each selection that a branch above it decides by the arm it
+  /// takes, and each read of one below such a branch.
+  bool run() {
     if (!buildDominators())
       return false;
     collectFacts();
     if (Facts.empty())
       return false;
+    for (const MedBlock &Block : Func.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::SELECT && Op.Output.Size)
+          Selections.insert({Op.Output.Id, Op.Output.SSAVer});
+    NextVersion = lowtomed_detail::nextDefinitionVersion(Func);
+    std::vector<std::pair<size_t, NewOps>> Additions;
     bool Changed = false;
     for (size_t Index = 0; Index < Func.Blocks.size(); ++Index) {
       if (Order[Index] < 0)
         continue;
       MedBlock &Block = Func.Blocks[Index];
-      const llvm::SmallVector<const Fact *, 8> Known = factsAt(Index);
+      // A PHI reads each of its arms at the end of the block it comes from,
+      // under the branch that ends that.
+      for (PhiNode &Phi : Block.Phis)
+        for (auto &[Pred, Arg] : Phi.Args) {
+          if (Arg.isConst() || !Selections.contains({Arg.Id, Arg.SSAVer}))
+            continue;
+          const auto From = IndexOfId.find(Pred);
+          if (From == IndexOfId.end() || Order[From->second] < 0)
+            continue;
+          const std::optional<Fact> Edge = edgeFact(From->second, Index);
+          llvm::SmallVector<const Fact *, 8> Known = knownAt(From->second);
+          if (Edge)
+            Known.insert(Known.begin(), &*Edge);
+          Changed |= takeArm(Arg, NdOp::COPY, 0, Known);
+        }
+      const llvm::SmallVector<const Fact *, 8> Known = knownAt(Index);
       if (Known.empty() && Predecessors[Index].size() < 2)
         continue;
-      const auto Selected = [&](const MedOp &Op) -> const MedVar * {
-        // A test the dominating edges decide, or, in an x86 loop, the nonzero
-        // word every edge into this block leaves in the frame.
-        if (const MedVar *Taken = decidedArm(Op, Known))
-          return Taken;
-        if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
-            Op.Inputs[0].isConst() || Op.Output.Kind != MedVar::Reg ||
-            Op.Output.Size != 4 ||
-            (Op.Output.TheArch != Arch::X86 && Op.Output.TheArch != Arch::X64))
-          return nullptr;
-        const Condition Selects = canonical(Op.Inputs[0]);
-        return nonzeroFrameWord(Index, Selects, Op.Output.TheArch)
-                   ? &Op.Inputs[Selects.Negated ? 1 : 2]
-                   : nullptr;
-      };
-      for (MedOp &Op : Block.Ops) {
-        // A predicated epilogue can update SP *before* branching on the
-        // same flag. On the edge that skipped the update the old SP is
-        // still current. Rewrite the dominated read, not the definition:
-        // the returning edge and a join can still observe the other arm.
-        if (HasStackSelect)
-          for (unsigned I = 0; I < Op.NumInputs; ++I) {
-            auto &In = Op.Inputs[I];
-            if (In.Kind != MedVar::Reg || In.TheArch != Arch::ARM ||
-                In.RegOff != armreg::SP || In.Size != 4)
-              continue;
-            const MedOp *Def = definition(In);
-            if (!Def || Def->Output != In || Def->Output.Size != In.Size)
-              continue;
-            const auto *Kept = Selected(*Def);
-            if (Kept && Kept->Kind == In.Kind && Kept->RegOff == In.RegOff &&
-                Kept->Size == In.Size && *Kept != In) {
-              In = *Kept;
-              Changed = true;
-            }
-          }
-        if (const MedVar *Taken = Selected(Op)) {
+      Again.clear();
+      for (size_t At = 0; At < Block.Ops.size(); ++At) {
+        MedOp &Op = Block.Ops[At];
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          Changed |= takeArm(Op.Inputs[I], Op.Opcode, I, Known, At);
+        const MedVar *Taken = takenArm(Op, Known);
+        // In an x86 loop, a nonzero word every edge into this block leaves in
+        // the frame decides a test too.
+        if (!Taken && Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 &&
+            !Op.Inputs[0].isConst() &&
+            (Op.Output.TheArch == Arch::X86 ||
+             Op.Output.TheArch == Arch::X64) &&
+            Op.Output.Kind == MedVar::Reg && Op.Output.Size == 4)
+          if (const Condition Selects = canonical(Op.Inputs[0]);
+              nonzeroFrameWord(Index, Selects, Op.Output.TheArch))
+            Taken = &Op.Inputs[Selects.Negated ? 1 : 2];
+        if (Taken) {
           Op.Opcode = NdOp::COPY;
           Op.Inputs[0] = *Taken;
           Op.NumInputs = 1;
           Changed = true;
         }
       }
+      if (!Made.empty())
+        Additions.emplace_back(Index, std::exchange(Made, {}));
     }
+    // Defs points into the blocks, so they grow only now.
+    for (auto &[Index, New] : Additions)
+      insert(Func.Blocks[Index].Ops, std::move(New));
+    if (!Additions.empty())
+      indexDefinitions();
     return Changed;
   }
 
@@ -1332,7 +1581,7 @@ public:
     const auto Read = [&](MedVar &In, llvm::ArrayRef<const Fact *> Known) {
       while (Wanted(In)) {
         const MedOp *Def = definition(In);
-        const MedVar *Taken = Def ? decidedArm(*Def, Known) : nullptr;
+        const MedVar *Taken = Def ? takenArm(*Def, Known) : nullptr;
         if (!Taken)
           return;
         In = *Taken;
@@ -1349,13 +1598,13 @@ public:
           if (!Wanted(Arm) || From == IndexOfId.end() ||
               Order[From->second] < 0)
             continue;
-          llvm::SmallVector<const Fact *, 8> Known = factsAt(From->second);
+          llvm::SmallVector<const Fact *, 8> Known = knownAt(From->second);
           const std::optional<Fact> Edge = edgeFact(From->second, Index);
           if (Edge)
             Known.push_back(&*Edge);
           Read(Arm, Known);
         }
-      const llvm::SmallVector<const Fact *, 8> Known = factsAt(Index);
+      const llvm::SmallVector<const Fact *, 8> Known = knownAt(Index);
       if (Known.empty())
         continue;
       for (MedOp &Op : Block.Ops)
@@ -1366,6 +1615,30 @@ public:
   }
 
 private:
+  /// New operations of a block, each with the place of the one it precedes,
+  /// in order.
+  using NewOps = std::vector<std::pair<size_t, MedOp>>;
+
+  static void insert(std::vector<MedOp> &Ops, NewOps New) {
+    std::vector<MedOp> Joined;
+    Joined.reserve(Ops.size() + New.size());
+    auto Next = New.begin();
+    for (size_t At = 0; At < Ops.size(); ++At) {
+      for (; Next != New.end() && Next->first == At; ++Next)
+        Joined.push_back(std::move(Next->second));
+      Joined.push_back(std::move(Ops[At]));
+    }
+    Ops = std::move(Joined);
+  }
+
+  void indexDefinitions() {
+    Defs.clear();
+    for (const MedBlock &Block : Func.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Output.Size && Op.Output.Kind != MedVar::Const)
+          Defs.try_emplace({Op.Output.Id, Op.Output.SSAVer}, &Op);
+  }
+
   MedFunc &Func;
   std::optional<EntryStackOffsetProof> Stack;
   size_t EntrySeeds = 0;
@@ -1377,6 +1650,71 @@ private:
   /// Each reached block's immediate dominator, by index.
   std::vector<int> Idom;
   llvm::DenseMap<int, llvm::SmallVector<Fact, 2>> Facts;
+  /// The nearest block at or above each reached one in the dominator tree that
+  /// has facts, -1 where none does (collectFacts).
+  std::vector<int> NearestFact;
+  /// The values that selections define (run).
+  llvm::DenseSet<ValueKey> Selections;
+  /// What run() computes again in the block in hand, by the value it had, and
+  /// the operations that do.
+  llvm::DenseMap<ValueKey, MedVar> Again;
+  NewOps Made;
+  int NextVersion = 0;
+  /// A merge at the start of the block at Join.
+  struct Merge {
+    const PhiNode *Phi = nullptr;
+    size_t Join = 0;
+  };
+  /// The merges that define values, and what calls may leave in registers, by
+  /// definition and by call site and register (indexMerges).
+  bool MergesIndexed = false;
+  llvm::DenseMap<ValueKey, Merge> Merges;
+  llvm::DenseSet<ValueKey> Clobbered;
+  llvm::DenseSet<std::pair<uint32_t, uint64_t>> ClobberedAt;
+  /// The block that defines each value, -1 where that is not one
+  /// (indexDefiningBlocks).
+  bool BlocksIndexed = false;
+  llvm::DenseMap<ValueKey, int> DefinedIn;
+  /// Which way in brought which facts, for the blocks asked for (waysInto).
+  struct WayIn {
+    int Pred = 0;
+    llvm::SmallVector<Fact, 2> Found;
+  };
+  llvm::DenseMap<size_t, std::unique_ptr<std::vector<WayIn>>> WaysIn;
+  /// Where a value is read: by an operation of the block at At, or by the arm
+  /// Arm of Phi, a merge at the start of the block at Join, on the way there
+  /// from the end of the block at At. At is -1 where the place is not known.
+  struct Reader {
+    int At = -1;
+    const PhiNode *Phi = nullptr;
+    unsigned Arm = 0;
+    size_t Join = 0;
+  };
+  llvm::DenseMap<Definition, llvm::SmallVector<Reader, 2>> Readers;
+  /// The calls whose arguments a record of the function lists, by their block's
+  /// id and their place in it.
+  llvm::DenseSet<std::pair<int, int>> Recorded;
+  /// Whether the function has a call whose arguments are not known, and the
+  /// blocks from which control reaches code that may read any register, or
+  /// that hold such code (indexReaders).
+  bool UnboundCalls = false;
+  llvm::DenseSet<size_t> BeforeOpaqueRead;
+  /// The merges of a block that a way into it brings a constant, each with
+  /// the test for that constant, by the predecessor's id and the block's index
+  /// (constantsFrom).
+  using MergedConstant = std::pair<const PhiNode *, Condition>;
+  llvm::DenseMap<std::pair<int, size_t>,
+                 std::unique_ptr<std::vector<MergedConstant>>>
+      Constants;
+  /// What unseen has found of the arms it passed: Seen, Unseen, or the number
+  /// of the last walk that met one and ended before it was known.
+  enum : unsigned { Seen, Unseen, NoWalk };
+  llvm::DenseMap<std::pair<const PhiNode *, unsigned>, unsigned> Arms;
+  unsigned LastWalk = NoWalk;
+  /// Where the register of a merge may be read without being named
+  /// (unnamedReads).
+  llvm::DenseMap<const PhiNode *, std::optional<llvm::SmallVector<size_t, 4>>>
+      Unnamed;
   /// The blocks that read each value (indexReads).
   llvm::DenseMap<Definition, llvm::SmallVector<size_t, 2>> ReadsIn;
   std::vector<llvm::SmallVector<size_t, 4>> Predecessors;
@@ -1393,33 +1731,6 @@ private:
     return Found == Defs.end() ? nullptr : Found->second;
   }
 
-  /// What the branches above the block at \p Index and into it say.
-  llvm::SmallVector<const Fact *, 8> factsAt(size_t Index) const {
-    llvm::SmallVector<const Fact *, 8> Known;
-    for (int Up = static_cast<int>(Index);; Up = Idom[Up]) {
-      if (const auto Found = Facts.find(Up); Found != Facts.end())
-        for (const Fact &F : Found->second)
-          Known.push_back(&F);
-      if (Idom[Up] == Up)
-        return Known;
-    }
-  }
-
-  /// The arm the selection \p Op takes where \p Known holds, or null.
-  const MedVar *decidedArm(const MedOp &Op,
-                           llvm::ArrayRef<const Fact *> Known) const {
-    if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
-        Op.Inputs[0].isConst())
-      return nullptr;
-    const Condition Selects = canonical(Op.Inputs[0]);
-    for (const Fact *F : Known)
-      if (Selects.sameTest(F->Cond)) {
-        const bool Holds = F->Value != (Selects.Negated != F->Cond.Negated);
-        return &Op.Inputs[Holds ? 1 : 2];
-      }
-    return nullptr;
-  }
-
   /// The constant \p V holds: itself, or a copy of one.
   std::optional<uint64_t> constantOf(const MedVar &V) const {
     if (V.isConst())
@@ -1431,23 +1742,484 @@ private:
     return std::nullopt;
   }
 
-  /// Whether a branch above the block at \p At has ruled \p Test out, from
-  /// a block that does not dominate the block at \p Join, which defines
-  /// the tested value: a way back through \p Join would test another
-  /// instance of it.
-  bool ruledOutAt(int At, const Condition &Test, int Join) const {
-    if (At < 0 || Order[At] < 0)
-      return false;
-    for (int Up = At;;) {
-      if (const auto Found = Facts.find(Up); Found != Facts.end())
-        for (const Fact &F : Found->second)
-          if (Test.sameTest(F.Cond) && F.Value == F.Cond.Negated &&
-              !dominates(Up, Join))
-            return true;
-      if (Idom[Up] == Up)
-        return false;
-      Up = Idom[Up];
+  /// Index the merges and what calls may leave in registers.
+  void indexMerges() {
+    if (std::exchange(MergesIndexed, true))
+      return;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I)
+      for (const PhiNode &Phi : Func.Blocks[I].Phis)
+        Merges.try_emplace(valueKey(Phi.Output), Merge{&Phi, I});
+    for (const MedCallClobber &Clobber : Func.CallClobbers) {
+      Clobbered.insert(valueKey(Clobber.Value));
+      if (Clobber.Value.Kind == MedVar::Reg)
+        ClobberedAt.insert({Clobber.CallSiteId, Clobber.Value.RegOff});
     }
+  }
+
+  /// Index which block defines each value.
+  void indexDefiningBlocks() {
+    if (std::exchange(BlocksIndexed, true))
+      return;
+    const auto Note = [&](const MedVar &V, int At) {
+      if (V.isConst() || !V.Size)
+        return;
+      const auto [Found, New] = DefinedIn.try_emplace(valueKey(V), At);
+      if (!New && Found->second != At)
+        Found->second = -1;
+    };
+    llvm::DenseMap<uint32_t, int> CallSites;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      const int At = static_cast<int>(I);
+      for (const PhiNode &Phi : Func.Blocks[I].Phis)
+        Note(Phi.Output, At);
+      for (const MedOp &Op : Func.Blocks[I].Ops) {
+        Note(Op.Output, At);
+        for (const MedVar &Output : Op.IntrinsicOutputs)
+          Note(Output, At);
+        if (Op.CallSiteId)
+          CallSites.try_emplace(Op.CallSiteId, At);
+      }
+    }
+    for (const MedCallClobber &Clobber : Func.CallClobbers) {
+      const auto Site = CallSites.find(Clobber.CallSiteId);
+      Note(Clobber.Value, Site == CallSites.end() ? -1 : Site->second);
+    }
+  }
+
+  /// Index where each value is read.
+  void indexReaders() {
+    const auto Note = [&](const MedVar &V, const Reader &By) {
+      if (!V.isConst())
+        Readers[definitionKey(V)].push_back(By);
+    };
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      const MedBlock &Block = Func.Blocks[I];
+      for (const PhiNode &Phi : Block.Phis) {
+        for (unsigned Arm = 0; Arm < Phi.Args.size(); ++Arm) {
+          const auto From = IndexOfId.find(Phi.Args[Arm].first);
+          Note(Phi.Args[Arm].second,
+               {From == IndexOfId.end() ? -1 : static_cast<int>(From->second),
+                &Phi, Arm, I});
+        }
+        if (Phi.ExceptionalEntry)
+          Note(*Phi.ExceptionalEntry, {});
+      }
+      for (const MedOp &Op : Block.Ops)
+        for (unsigned K = 0; K < Op.NumInputs; ++K)
+          Note(Op.Inputs[K], {static_cast<int>(I)});
+    }
+    for (const MedCallClobber &Clobber : Func.CallClobbers)
+      if (Clobber.PreservedPrefixSize)
+        Note(Clobber.PreservedInput, {});
+    // Call recovery lists what a call takes beside its operands.
+    for (const MedCallInfo &Call : Func.CallInfos) {
+      const auto At = IndexOfId.find(Call.BlockId);
+      const int Block =
+          At == IndexOfId.end() ? -1 : static_cast<int>(At->second);
+      for (const MedVar &Arg : Call.Args)
+        Note(Arg, {Block});
+      // What a callee nothing describes takes through a pointer is only a
+      // guess there: a register that brings what an earlier call left ends it.
+      if (!Call.IsIndirect || Call.ArgumentsFromPrototype)
+        Recorded.insert({Call.BlockId, Call.OpIdx});
+    }
+    llvm::SmallVector<size_t, 8> Open;
+    for (size_t At = 0; At < Func.Blocks.size(); ++At) {
+      const MedBlock &Block = Func.Blocks[At];
+      for (size_t I = 0; I < Block.Ops.size(); ++I) {
+        const NdOp Opcode = Block.Ops[I].Opcode;
+        if (Opcode == NdOp::CALL || Opcode == NdOp::INDIR_CALL)
+          UnboundCalls |= !hasBoundArguments(Block, I);
+        else if (readsAnyRegister(Block, Opcode) &&
+                 BeforeOpaqueRead.insert(At).second)
+          Open.push_back(At);
+      }
+    }
+    while (!Open.empty()) {
+      const MedBlock &Block = Func.Blocks[Open.pop_back_val()];
+      const auto Enter = [&](int Id) {
+        if (const auto From = IndexOfId.find(Id);
+            From != IndexOfId.end() &&
+            BeforeOpaqueRead.insert(From->second).second)
+          Open.push_back(From->second);
+      };
+      for (int Id : Block.Preds)
+        Enter(Id);
+      for (const ExceptionalEdge &Edge : Block.ExceptionalPreds)
+        Enter(Edge.BlockId);
+    }
+  }
+
+  /// Whether an operation \p Opcode of \p Block may read a register that it
+  /// does not name, whichever that is: an intrinsic, or a branch out of the
+  /// function to code that this knows nothing of.
+  static bool readsAnyRegister(const MedBlock &Block, NdOp Opcode) {
+    switch (Opcode) {
+    case NdOp::INTRINSIC:
+      return true;
+    case NdOp::BRANCH:
+    case NdOp::INDIR_BR:
+      return Block.Succs.empty();
+    case NdOp::COND_BR:
+      return Block.Succs.size() < 2;
+    default:
+      return false;
+    }
+  }
+
+  /// Whether \p V still is what it was when the block at \p Join was entered,
+  /// wherever that block dominates: it is defined above it. What a loop
+  /// defines in the block or below may be new by then.
+  bool definedAbove(const ValueKey &V, size_t Join) {
+    indexDefiningBlocks();
+    const auto Found = DefinedIn.find(V);
+    if (Found == DefinedIn.end())
+      return V.second == 0;
+    const int At = Found->second, Below = static_cast<int>(Join);
+    return At >= 0 && Order[At] >= 0 && At != Below && dominates(At, Below);
+  }
+
+  /// Whether \p Cond says of the block at \p Join, wherever that dominates,
+  /// what it said when the block was entered: what it tests is defined above.
+  /// Each predicated ARM instruction works its predicate out from the flags.
+  bool settledAbove(const Condition &Cond, size_t Join) {
+    const auto Above = [&](const Operand &V) {
+      return V.Constant || definedAbove(V.Key, Join);
+    };
+    if (Cond.Opcode != NdOp::NOP)
+      return Above(Cond.Left) && Above(Cond.Right);
+    if (Above(Cond.Left))
+      return true;
+    const MedOp *Def = Defs.lookup(Cond.Left.Key);
+    return Def && Def->NumInputs == 2 &&
+           (Def->Opcode == NdOp::BOOL_AND || Def->Opcode == NdOp::BOOL_OR) &&
+           llvm::all_of(llvm::ArrayRef<MedVar>(Def->Inputs.data(), 2),
+                        [&](const MedVar &In) {
+                          const Condition Part = canonical(In);
+                          return Above(Part.Left) &&
+                                 (Part.Opcode == NdOp::NOP ||
+                                  Above(Part.Right));
+                        });
+  }
+
+  /// What the branches since its immediate dominator have found on each way
+  /// into the block at \p Join.
+  const std::vector<WayIn> &waysInto(size_t Join) {
+    std::unique_ptr<std::vector<WayIn>> &Ways = WaysIn[Join];
+    if (Ways)
+      return *Ways;
+    Ways = std::make_unique<std::vector<WayIn>>();
+    for (size_t From : Predecessors[Join]) {
+      WayIn Way;
+      Way.Pred = Func.Blocks[From].Id;
+      if (const std::optional<Fact> Edge = edgeFact(From, Join))
+        Way.Found.push_back(*Edge);
+      for (int Up = static_cast<int>(From); Up != Idom[Join]; Up = Idom[Up]) {
+        if (const auto Found = Facts.find(Up); Found != Facts.end())
+          llvm::append_range(Way.Found, Found->second);
+        if (Idom[Up] == Up)
+          break;
+      }
+      if (!Way.Found.empty())
+        Ways->push_back(std::move(Way));
+    }
+    return *Ways;
+  }
+
+  /// Whether the block at \p Join cannot have been entered from the block
+  /// \p Pred where \p Known, a fact found since, holds: a branch on that way
+  /// found the opposite, of values that are still the same.
+  bool rulesOut(const Fact &Known, int Pred, size_t Join) {
+    const std::vector<WayIn> &Ways = waysInto(Join);
+    const auto Way =
+        llvm::find_if(Ways, [&](const WayIn &W) { return W.Pred == Pred; });
+    return Way != Ways.end() &&
+           llvm::any_of(Way->Found,
+                        [&](const Fact &F) {
+                          const auto Same = isPredicate(F.Cond, Known.Cond);
+                          return Same && F.Value != (Known.Value == *Same);
+                        }) &&
+           settledAbove(Known.Cond, Join);
+  }
+
+  /// Whether a return can hand back what the register of \p V holds. A RETURN
+  /// does not name the registers of the result.
+  bool holdsResult(const MedVar &V) const {
+    if (Func.ReturnsNoValue)
+      return false;
+    const TargetRegInfo &TRI = getTargetRegInfo(V.TheArch);
+    return V.RegOff == TRI.IntReturnReg ||
+           (TRI.IntReturnReg2 && V.RegOff == TRI.IntReturnReg2) ||
+           llvm::is_contained(TRI.IntReturnRegs, V.RegOff) ||
+           llvm::any_of(Func.MultiReturn,
+                        [&](const MedReturnReg &Field) {
+                          return Field.RegOff == V.RegOff;
+                        }) ||
+           (mayReturnFloating(Func) &&
+            (TRI.isReturnReg(V.RegOff) || TRI.isX87ReturnReg(V.RegOff) ||
+             llvm::is_contained(TRI.FPReturnRegs, V.RegOff)));
+  }
+
+  /// The blocks where an operation may read \p V, a merge at the start of the
+  /// block at \p Join, without naming it, or nothing where the ways on are too
+  /// many to follow.  A return hands back the registers of the result, a call
+  /// whose arguments are not bound to it takes those the convention passes
+  /// them in, and so may the code that a branch out of the function enters.
+  std::optional<llvm::SmallVector<size_t, 4>> findUnnamedReads(const MedVar &V,
+                                                               size_t Join) {
+    llvm::SmallVector<size_t, 4> Reads;
+    if (V.Kind != MedVar::Reg)
+      return Reads;
+    indexMerges();
+    const bool Result = holdsResult(V);
+    const TargetRegInfo &TRI = getTargetRegInfo(V.TheArch);
+    const bool Argument = llvm::is_contained(TRI.IntParamRegs, V.RegOff) ||
+                          llvm::is_contained(TRI.FPParamRegs, V.RegOff);
+    if (!Result && !(Argument && UnboundCalls) &&
+        !BeforeOpaqueRead.contains(Join))
+      return Reads;
+    const auto Replaces = [&](const MedVar &Output) {
+      return Output.Kind == MedVar::Reg && Output.RegOff == V.RegOff &&
+             Output.Size >= V.Size;
+    };
+    llvm::SmallVector<size_t, 8> Open{Join};
+    llvm::DenseSet<size_t> Seen{Join};
+    while (!Open.empty()) {
+      const size_t At = Open.pop_back_val();
+      const MedBlock &Block = Func.Blocks[At];
+      bool Read = false, Replaced = false;
+      for (size_t I = 0; I < Block.Ops.size() && !Replaced; ++I) {
+        const MedOp &Op = Block.Ops[I];
+        Replaced =
+            Replaces(Op.Output) ||
+            llvm::any_of(Op.IntrinsicOutputs, Replaces) ||
+            (Op.CallSiteId && ClobberedAt.contains({Op.CallSiteId, V.RegOff}));
+        if (Op.Opcode == NdOp::RETURN) {
+          Read |= Result;
+          Replaced = true;
+        } else if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+          Read |= Argument && !hasBoundArguments(Block, I);
+        } else {
+          Read |= readsAnyRegister(Block, Op.Opcode);
+        }
+      }
+      if (Read)
+        Reads.push_back(At);
+      if (Replaced)
+        continue;
+      const auto Enter = [&](int Id) {
+        const auto Next = IndexOfId.find(Id);
+        // The arm of a merge reads the value where it says so.
+        if (Next == IndexOfId.end() ||
+            llvm::any_of(
+                Func.Blocks[Next->second].Phis,
+                [&](const PhiNode &Phi) { return Replaces(Phi.Output); }))
+          return;
+        if (Seen.insert(Next->second).second)
+          Open.push_back(Next->second);
+      };
+      for (int Id : Block.Succs)
+        Enter(Id);
+      for (const ExceptionalEdge &Edge : Block.ExceptionalSuccs)
+        Enter(Edge.BlockId);
+      if (Seen.size() > limits::ir::kUnobservedArmWalkBlocks)
+        return std::nullopt;
+    }
+    return Reads;
+  }
+
+  /// The same for the merge \p Phi, found once.
+  const std::optional<llvm::SmallVector<size_t, 4>> &
+  unnamedReads(const PhiNode &Phi, size_t Join) {
+    const auto [Found, New] = Unnamed.try_emplace(&Phi);
+    if (New)
+      Found->second = findUnnamedReads(Phi.Output, Join);
+    return Found->second;
+  }
+
+  /// Whether the values that the call at \p Index of \p Block takes are known:
+  /// its operands name them, or the function's call records settle them.
+  bool hasBoundArguments(const MedBlock &Block, size_t Index) const {
+    const MedOp &Call = Block.Ops[Index];
+    return Call.IntegerCallSignature || Call.ScalarCallSignature ||
+           Call.ExactArguments ||
+           (Call.CalleeRegisterArgs >= 0 && Call.CalleeVectorArgs >= 0) ||
+           Recorded.contains({Block.Id, static_cast<int>(Index)});
+  }
+
+  /// The merges at the start of the block at \p Join that are a constant
+  /// where the block \p Pred brings them, each with the test for that
+  /// constant.
+  llvm::ArrayRef<MergedConstant> constantsFrom(int Pred, size_t Join) {
+    std::unique_ptr<std::vector<MergedConstant>> &Known =
+        Constants[{Pred, Join}];
+    if (Known)
+      return *Known;
+    Known = std::make_unique<std::vector<MergedConstant>>();
+    for (const PhiNode &Phi : Func.Blocks[Join].Phis) {
+      if (Phi.Output.isConst())
+        continue;
+      const auto Arm = llvm::find_if(
+          Phi.Args, [&](const auto &A) { return A.first == Pred; });
+      const std::optional<uint64_t> C =
+          Arm == Phi.Args.end() ? std::nullopt : constantOf(Arm->second);
+      if (!C)
+        continue;
+      Condition Test;
+      Test.Opcode = NdOp::INT_EQUAL;
+      Test.Left = operand(Phi.Output);
+      Test.Right.Constant = true;
+      Test.Right.Value = *C;
+      Test.Right.Size = Phi.Output.Size;
+      if (Test.Right < Test.Left)
+        std::swap(Test.Left, Test.Right);
+      Known->push_back({&Phi, Test});
+    }
+    return *Known;
+  }
+
+  /// Whether nothing sees what the arm \p Arm of \p Phi, a merge at the start
+  /// of the block at \p Join, brings: each read of the merge is another
+  /// merge's arm that nothing sees, or stands where a branch has ruled out
+  /// that the block was entered that way.  Such a branch finds the opposite of
+  /// what one on that way did (`ldreq r2, [r2]; streq r2, [r3]`), or that
+  /// another merge of the block is not the constant C it is on that edge:
+  /// `xor ebx, ebx` on one way and `mov rbx, rsi; mov r12, rdx` on the other,
+  /// then `test rbx, rbx; je; call [r12]`, reads R12 only where it came from
+  /// RDX (a Rust `Option` of a boxed trait object, whose data pointer is null
+  /// where its vtable is unset).
+  bool unseen(const PhiNode &Phi, unsigned Arm, size_t Join) {
+    const unsigned Walk = ++LastWalk;
+    // Whether this walk has to follow an arm, and what is known of it: an
+    // earlier walk may have settled it, or this one met it already.
+    const auto Meets = [&](const PhiNode *Merge, unsigned Way) {
+      unsigned &Known = Arms.try_emplace({Merge, Way}, NoWalk).first->second;
+      const bool Follow = Known >= NoWalk && Known != Walk;
+      if (Follow)
+        Known = Walk;
+      return std::pair(Follow, Known);
+    };
+    if (const auto [Follow, Known] = Meets(&Phi, Arm); !Follow)
+      return Known == Unseen;
+    // The arms met, each with the one whose merge it reads.
+    struct Step {
+      Reader By;
+      int From = -1;
+    };
+    llvm::SmallVector<Step, 8> Steps{{{-1, &Phi, Arm, Join}, -1}};
+    const auto Sees = [&](int At) {
+      for (; At >= 0; At = Steps[At].From)
+        Arms[{Steps[At].By.Phi, Steps[At].By.Arm}] = Seen;
+      return false;
+    };
+    for (int At = 0; At < static_cast<int>(Steps.size()); ++At) {
+      if (Steps.size() > limits::ir::kUnobservedArmWalkBlocks)
+        return Sees(0);
+      const Reader By = Steps[At].By;
+      const int Pred = By.Phi->Args[By.Arm].first;
+      const auto Excludes = [&](const Fact &Known) {
+        return llvm::any_of(constantsFrom(Pred, By.Join),
+                            [&](const auto &Partner) {
+                              return Partner.first != By.Phi &&
+                                     Partner.second.sameTest(Known.Cond) &&
+                                     Known.Value == Known.Cond.Negated;
+                            }) ||
+               rulesOut(Known, Pred, By.Join);
+      };
+      if (const auto Found = Readers.find(definitionKey(By.Phi->Output));
+          Found != Readers.end())
+        for (const Reader &Next : Found->second) {
+          if (Next.At < 0 || Order[Next.At] < 0)
+            return Sees(At);
+          if (foundSince(Next, By.Join, Excludes))
+            continue;
+          if (!Next.Phi)
+            return Sees(At);
+          const auto [Follow, Known] = Meets(Next.Phi, Next.Arm);
+          if (Follow)
+            Steps.push_back({Next, At});
+          else if (Known == Seen)
+            return Sees(At);
+        }
+      const auto &Places = unnamedReads(*By.Phi, By.Join);
+      if (!Places || llvm::any_of(*Places, [&](size_t Place) {
+            return !dominates(static_cast<int>(By.Join),
+                              static_cast<int>(Place)) ||
+                   !foundSince({static_cast<int>(Place)}, By.Join, Excludes);
+          }))
+        return Sees(At);
+    }
+    for (const Step &Met : Steps)
+      Arms[{Met.By.Phi, Met.By.Arm}] = Unseen;
+    return true;
+  }
+
+  /// Whether \p Says holds of a fact that a branch since the block at
+  /// \p Join, which dominates it, has found for \p By.
+  bool foundSince(const Reader &By, size_t Join,
+                  llvm::function_ref<bool(const Fact &)> Says) {
+    if (By.Phi)
+      if (const std::optional<Fact> Edge = edgeFact(By.At, By.Join);
+          Edge && Says(*Edge))
+        return true;
+    // Blocks that Join dominates come behind it.
+    for (int Up = NearestFact[By.At]; Up >= 0 && Order[Up] > Order[Join];
+         Up = NearestFact[Idom[Up]])
+      if (llvm::any_of(Facts.find(Up)->second, Says))
+        return true;
+    return false;
+  }
+
+  /// What the merge \p In took where \p Known holds, the nearest fact first:
+  /// what one way into its block brings, where the branches since rule out
+  /// every way that brings another.  A read there can name a constant, and a
+  /// value defined above the block, which it does where the merge may be
+  /// unset: `ldrlt r3, [pc, #64]; addlt r3, pc, r3` adds the word it loaded.
+  std::optional<MedVar> arrivedValue(const MedVar &In,
+                                     llvm::ArrayRef<const Fact *> Known) {
+    if (Known.empty())
+      return std::nullopt;
+    indexMerges();
+    const Merge Merged = Merges.lookup(valueKey(In));
+    if (!Merged.Phi || Merged.Phi->Output != In ||
+        Merged.Phi->ExceptionalEntry ||
+        !Func.Blocks[Merged.Join].ExceptionalPreds.empty())
+      return std::nullopt;
+    const auto Since = Known.take_while([&](const Fact *F) {
+      return F->From < 0 || Order[F->From] > Order[Merged.Join];
+    });
+    if (Since.empty() || waysInto(Merged.Join).empty())
+      return std::nullopt;
+    const MedVar *Only = nullptr;
+    for (const auto &[Pred, Arg] : Merged.Phi->Args) {
+      if (llvm::any_of(Since, [&, From = Pred](const Fact *F) {
+            return rulesOut(*F, From, Merged.Join);
+          }))
+        continue;
+      if (Only && *Only != Arg)
+        return std::nullopt;
+      Only = &Arg;
+    }
+    if (!Only || Only->Size != In.Size)
+      return std::nullopt;
+    if (const MedVar *Constant = constantBehind(*Only))
+      return *Constant;
+    if (!definedAbove(valueKey(*Only), Merged.Join) || !mayBeUnset(In))
+      return std::nullopt;
+    return *Only;
+  }
+
+  /// The constant \p V holds, past the copies it went through.
+  const MedVar *constantBehind(const MedVar &V) const {
+    const MedVar *At = &V;
+    for (unsigned Depth = 0; Depth < 8 && !At->isConst(); ++Depth) {
+      const MedOp *Def = definition(*At);
+      if (!Def || Def->Opcode != NdOp::COPY || Def->NumInputs != 1 ||
+          Def->Output.Size != At->Size || Def->Inputs[0].Size != At->Size)
+        return nullptr;
+      At = &Def->Inputs[0];
+    }
+    return At->isConst() ? At : nullptr;
   }
 
   /// Whether the block at \p A dominates the block at \p B.
@@ -1511,6 +2283,18 @@ private:
         V = Def->Inputs[0];
         continue;
       }
+      // `sub eax, esi` writes all of RAX, and each flag reads EAX of it.
+      if (Def->Opcode == NdOp::SUBBYTES && Def->NumInputs == 2 &&
+          Def->Inputs[1].isConst() && Def->Inputs[1].ConstVal == 0)
+        if (const MedOp *Wide = definition(Def->Inputs[0]);
+            Wide && Wide->NumInputs == 1 &&
+            (Wide->Opcode == NdOp::INT_ZEXT ||
+             Wide->Opcode == NdOp::INT_SEXT) &&
+            Wide->Output.Size == Def->Inputs[0].Size &&
+            Wide->Inputs[0].Size == V.Size) {
+          V = Wide->Inputs[0];
+          continue;
+        }
       break;
     }
     return V;
@@ -1524,7 +2308,7 @@ private:
       Result.Constant = true;
       Result.Value = V.ConstVal;
     } else {
-      Result.Key = {V.Id, V.SSAVer};
+      Result.Key = valueKey(V);
     }
     return Result;
   }
@@ -1574,10 +2358,18 @@ private:
         Result.Left = operand(Left);
         Result.Right = operand(Right);
         // Equality is one test whichever way round, and inequality its
-        // negation.
-        if (Result.Opcode == NdOp::INT_NOTEQUAL) {
-          Result.Opcode = NdOp::INT_EQUAL;
+        // negation; a <= b is the negation of b < a.
+        const auto Negate = [&Result](NdOp Opcode) {
+          Result.Opcode = Opcode;
           Result.Negated = !Result.Negated;
+        };
+        if (Result.Opcode == NdOp::INT_NOTEQUAL) {
+          Negate(NdOp::INT_EQUAL);
+        } else if (Result.Opcode == NdOp::INT_LESSEQUAL ||
+                   Result.Opcode == NdOp::INT_SLESSEQUAL) {
+          Negate(Result.Opcode == NdOp::INT_LESSEQUAL ? NdOp::INT_LESS
+                                                      : NdOp::INT_SLESS);
+          std::swap(Result.Left, Result.Right);
         }
         if (Result.Opcode == NdOp::INT_EQUAL && Result.Right < Result.Left)
           std::swap(Result.Left, Result.Right);
@@ -1746,10 +2538,19 @@ private:
         if (Succ.Preds.size() != 1 || Succ.Preds.front() != Block.Id ||
             !Succ.ExceptionalPreds.empty())
           continue;
-        Facts[static_cast<int>(Succs[K])].push_back(
-            {Cond, K == 0 ? FirstTaken : SecondTaken});
+        const int At = static_cast<int>(Succs[K]);
+        Facts[At].push_back({Cond, K == 0 ? FirstTaken : SecondTaken, At});
       }
     }
+    // A block comes behind its dominators in the order.
+    std::vector<int> Reached(Func.Blocks.size(), -1);
+    for (size_t I = 0; I < Func.Blocks.size(); ++I)
+      if (Order[I] >= 0)
+        Reached[Order[I]] = static_cast<int>(I);
+    NearestFact.assign(Func.Blocks.size(), -1);
+    for (int At : Reached)
+      if (At >= 0)
+        NearestFact[At] = Facts.contains(At) ? At : NearestFact[Idom[At]];
   }
 };
 
@@ -1809,24 +2610,26 @@ bool foldDominatedSelects(MedFunc &Func) {
   if (Func.SkippedSSA)
     return false;
   bool HasSelect = false, HasBranch = false, HasARMRegisterSelect = false;
-  bool HasStackSelect = false;
+  // A skipped ARM load makes a merge, whose readers the same predicate skips.
+  bool HasARMMerge = false;
   for (const MedBlock &Block : Func.Blocks) {
+    HasARMMerge |= llvm::any_of(Block.Phis, [](const PhiNode &Phi) {
+      return Phi.Output.Kind == MedVar::Reg && Phi.Output.TheArch == Arch::ARM;
+    });
     for (const MedOp &Op : Block.Ops) {
       HasSelect |= Op.Opcode == NdOp::SELECT;
-      if (Op.Opcode == NdOp::SELECT && Op.Output.Kind == MedVar::Reg &&
-          Op.Output.TheArch == Arch::ARM) {
-        HasARMRegisterSelect = true;
-        HasStackSelect |= Op.Output.RegOff == armreg::SP;
-      }
+      HasARMRegisterSelect |= Op.Opcode == NdOp::SELECT &&
+                              Op.Output.Kind == MedVar::Reg &&
+                              Op.Output.TheArch == Arch::ARM;
     }
     HasBranch |= !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::COND_BR;
   }
-  if (!HasSelect)
+  if (!HasSelect && !HasARMMerge)
     return false;
   Folder Fold(Func);
   bool Changed = Fold.foldDecided();
   if (HasBranch)
-    Changed |= Fold.run(HasStackSelect);
+    Changed |= Fold.run();
   if (HasARMRegisterSelect)
     Changed |= Fold.foldPredicatedInputs();
   return Changed;

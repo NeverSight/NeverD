@@ -29,6 +29,10 @@ struct TargetRegInfo;
 bool readsInputsForEffect(const MedFunc &Func, const TargetRegInfo &TRI,
                           const MedOp &Op);
 
+/// Whether \p Func may return a floating result: its type is none that stands
+/// in the integer registers, or not known.
+bool mayReturnFloating(const MedFunc &Func);
+
 /// Calls \p Visit with each value of \p Func that may stand in a register it
 /// returns a result in and that no operand names: a floating or a divided
 /// result, the second word of a pair, and the integer result itself where a

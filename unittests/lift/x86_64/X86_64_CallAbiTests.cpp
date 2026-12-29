@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../HostCompiler.h"
+#include "CSourceText.h"
 #include "HighCHostExecution.h"
 
 #include <cctype>
@@ -103,6 +104,45 @@ protected:
     EXPECT_EQ(exec(Program.string(), {}).exitCode, 0);
   }
 };
+
+// `if (hook) hook();` behind two ways that each called something: every
+// argument register holds what one of the two calls left in it, and nothing
+// says what the hook takes. It is passed none of them.
+TEST_F(X86_64_CallAbi, ACallbackTakesNothingThatEarlierCallsLeft) {
+  const auto Source = tmpFile("hook.s"), Object = tmpFile("hook.o");
+  std::ofstream(Source) << R"(
+        .globl  order
+        .type   order, @function
+order:
+        pushq   %rbx
+        movq    %rdi, %rbx
+        testq   %rdi, %rdi
+        je      1f
+        call    first
+        jmp     2f
+1:      call    second
+2:      movq    hook(%rip), %rax
+        testq   %rax, %rax
+        je      3f
+        call    *%rax
+3:      movq    %rbx, %rax
+        popq    %rbx
+        ret
+        .size   order, .-order
+        .comm   hook,8,8
+)";
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG, {"-target", "x86_64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+  const auto Decompiled = decompileToHighC(Object);
+  ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+  std::ifstream File(tmpFile("decompiled_high.c"));
+  const std::string C(std::istreambuf_iterator<char>(File), {});
+  const size_t Begin = neverd::test::cDefinitionAt(C, "order");
+  ASSERT_NE(Begin, std::string::npos) << C;
+  EXPECT_NE(C.find("hook)();", Begin), std::string::npos) << C;
+}
 
 // The callee's `setl al; setg cl` writes the low bytes of RAX and RCX and
 // keeps the rest of each, which nothing reads: RCX is no fourth parameter,

@@ -4908,6 +4908,29 @@ logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
 `bsr` keeps where its source is zero was an unknown value in every Rust
 image's sort.
 
+ARM code selects one instruction at a time, each with a condition of its own
+(`ite gt; movgt r0, #5; movle r0, #7`), and skips a load, a store or a call
+with a branch. So the pass also looks at the arms and the readers of a
+selection. An arm that is a selection on the same condition, or on its
+negation, is the arm that one takes there: `!Z && N == V` is the negation of
+`Z || N != V`. An operand below a branch that decides its selection reads the
+arm it takes there, and so does an arm of a PHI at the end of the block it
+comes from. The selection itself stays for the readers on other ways. The arm
+may be what the skipped instruction itself computes (`orreq r3, r3, #4; streq
+r3, [r6]`), which the lift does before it chooses, on both ways. Where an input
+of that may hold nothing, such as a register an earlier call has left, the
+reader gets a copy of the computation below the branch, so the way that skips
+the instruction asks for nothing.
+
+A skipped load leaves a PHI instead of a selection (`ldrne r3, [r5]; strne r3,
+[r4]`). Below a later branch on the same condition, the PHI holds what the way
+through the load brought it. A read there names that if it is a constant, such
+as the address of a string, or a value defined above the PHI's block where the
+other way leaves the register unset. The condition must be computed above that
+block too, because a way round a loop tests another instance of it. A
+selection that these folds leave without a reader goes before the parameters
+are counted: `movne r1, #0; strbne r1, [r2]` takes no R1.
+
 An ARM predicated move followed by a comparison under the same predicate
 can leave a selection inside the computation of each flag. The SSA pass
 counts every use of each temporary. It propagates a condition back through
@@ -4916,16 +4939,27 @@ access, an unconditional use or a conflicting condition stops the proof.
 Only the guarded computation reads the selected word directly. The original
 register definition remains available to independent consumers.
 
-Once the parameters are known, a PHI arm that brings what an earlier call
-left in a register, or what a register no parameter arrives in held on
-entry, takes zero where another PHI of the same block brings a constant C on
-that edge and every read of the first lies below a branch that rules out
-the second being C (`foldGuardedUndefinedArms`, on both C routes): no read
-sees the arm. A Rust `Option` of a boxed trait object leaves its vtable
-register unset where its data pointer is null (`xor ebx, ebx` on one way,
-`mov rbx, rsi; mov r12, rdx` on the other, then `test rbx, rbx; je; call
-[r12]`), and the call printed R12 as a known-flag value that trapped where
-it was unset.
+Once the parameters and the results are known, a PHI arm that brings what an
+earlier call left in a register, or what a register no parameter arrives in
+held on entry, takes zero where every read of the PHI lies below a branch
+that rules out the arm's edge (`foldGuardedUndefinedArms`, on both C routes):
+no read sees the arm. The branch rules it out where it finds the opposite of
+the condition that led there, or where another PHI of the same block brings a
+constant C on that edge and the branch finds that one not to be C. A Rust
+`Option` of a boxed trait object leaves its vtable register unset where its
+data pointer is null (`xor ebx, ebx` on one way, `mov rbx, rsi; mov r12, rdx`
+on the other, then `test rbx, rbx; je; call [r12]`), and the call printed R12
+as a known-flag value that trapped where it was unset.
+
+The proof follows the PHI through those that pass it on, and counts the reads
+that no operand names. A return hands back the result registers, unless the
+function returns nothing. A call whose arguments are not bound yet can take
+every register that brings one, and an unset register that turned into a zero
+there would become an argument. The record of a call through a pointer that
+nothing describes binds none: it is a guess that ends at the first register
+an earlier call left unset. An intrinsic may read any register, wherever the
+PHI reaches it. The pass runs after the last decision on what a function
+returns (`settleReturnContracts`), which would take the zero for a result.
 
 ## Manual PDB presentation boundary
 

@@ -26,7 +26,12 @@ struct MedFunc;
 /// value where RDX is zero, which the branch has ruled out.  A comparison
 /// with zero of a value an OR with a constant sets a bit of is decided
 /// anywhere: `or rax, 1; bsr r8, rax`, as Rust's sort computes a logarithm.
-/// Requires SSA; returns whether any selection was folded.
+/// An arm that is a selection on the same condition or its negation becomes
+/// the arm that one takes: `ite eq; moveq r4, #2; movne r4, #1` reads no old
+/// R4.  Below such a branch, a read of a PHI that a predicated ARM load or
+/// call left behind takes what the one edge its condition allows brings, if
+/// that is a constant or, for a PHI that may be unset, a value from above.
+/// Requires SSA; returns whether anything was folded.
 bool foldDominatedSelects(MedFunc &Func);
 /// Replace each read of a stack pointer that a SELECT of \p Func chose by the
 /// arm it took, where a dominating branch decides the test.  ARM code can
@@ -59,14 +64,19 @@ bool foldUnobservedPhiArms(MedFunc &Func);
 
 /// Replace with zero each PHI arm of \p Func that brings what an earlier
 /// call left in a register, or what a register no parameter arrives in held
-/// on entry, where another PHI of the same block brings a constant C on the
-/// same edge and a conditional branch has ruled out that PHI being C
-/// wherever the first is read: no read sees the arm, which C++ and Rust
-/// leave unset where a flag or a null pointer beside it says so (a Rust
-/// `Option` of a boxed trait object, whose vtable is unset where its data
-/// pointer is null).  The branch must not dominate the PHIs' block, so a way
-/// back through the block tests no other instance of them.  Requires SSA and
-/// the function's parameters; returns whether any arm was replaced.
+/// on entry, where a conditional branch has ruled out that edge wherever the
+/// PHI is read, itself or through the PHIs that pass it on: no read sees the
+/// arm.  Such a branch finds the opposite of what one on that edge did, of
+/// values defined above the PHI, as compilers test one condition twice; or
+/// it finds that another PHI of the block is not the constant it is on that
+/// edge, as C++ and Rust leave a value unset where a flag or a null pointer
+/// beside it says so (a Rust `Option` of a boxed trait object, whose vtable
+/// is unset where its data pointer is null).  The branch must not dominate
+/// the PHIs' block, so a way back through the block tests no other instance
+/// of them.  A return reads the registers of the result, and a call whose
+/// arguments are not bound to it those that can bring one, though neither
+/// names them.  Requires SSA, the function's parameters and the last decision
+/// on what it returns; returns whether any arm was replaced.
 bool foldGuardedUndefinedArms(MedFunc &Func, Arch Architecture);
 } // namespace neverd
 

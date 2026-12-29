@@ -142,3 +142,43 @@ text: .asciz "a string"
   EXPECT_EQ(C.find("\"a string\"", Number), C.find("\"a string\"", Address))
       << C;
 }
+
+// The word, the sum and the store each wait for one condition, so the sum is
+// made below a branch of its own, past the one that skips the load.
+TEST_F(ARM32_LiteralPool, AStringNamedUnderAConditionIsNamed) {
+  if (!canLink())
+    GTEST_SKIP() << "needs a cross-target Clang and ld.lld";
+  for (const bool IsThumb : {true, false}) {
+    SCOPED_TRACE(IsThumb ? "Thumb" : "ARM");
+    std::string C;
+    linkedHighC(".syntax unified\n" +
+                    std::string(IsThumb ? ".thumb\n" : ".arm\n") +
+                    R"(.text
+.globl pick
+.type pick, %function
+pick:
+  cmp r0, #0
+  ittt lt
+  ldrlt r3, 1f
+0:
+  addlt r3, pc, r3
+  strlt r3, [r1]
+  bx lr
+  .p2align 2
+1:
+  .word text - (0b + )" +
+                    (IsThumb ? "4" : "8") +
+                    R"()
+.size pick, . - pick
+.section .rodata
+text:
+  .asciz "below zero"
+)",
+                C);
+    if (HasFatalFailure())
+      return;
+    EXPECT_NE(C.find("= (uintptr_t)\"below zero\";"), std::string::npos) << C;
+    EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+    EXPECT_EQ(C.find("_known"), std::string::npos) << C;
+  }
+}

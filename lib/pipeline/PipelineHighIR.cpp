@@ -1174,21 +1174,6 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     // store, including when indirect-call recovery ran above.
     sizeVariadicOverflowFromStores(Result.MedFuncs, Img.Arch, Img.abiFormat());
   }
-  // With the parameters known, a register that is none and arrives unset
-  // where a branch rules its uses out sets nothing those uses see. Each
-  // function's arms come from its own body alone.
-  std::vector<uint64_t> ArmWeights;
-  ArmWeights.reserve(Result.MedFuncs.size());
-  for (const MedFunc &MF : Result.MedFuncs) {
-    uint64_t Weight = 1;
-    for (const MedBlock &Block : MF.Blocks)
-      Weight += Block.Ops.size();
-    ArmWeights.push_back(Weight);
-  }
-  parallelForEachWeighted(ArmWeights, [&](auto Claim, size_t Count) {
-    for (size_t I; (I = Claim()) < Count;)
-      foldGuardedUndefinedArms(Result.MedFuncs[I], Img.Arch);
-  });
   // A tail call that forwards a multi-register return (`return g(x);`, an
   // import's stub) returns every register its callee returns, as in lift
   // mode; without the remodel the RETURN finds the trailing registers only
@@ -1260,6 +1245,23 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // caller reading the preserved register left the function void. Settle
   // again from the recovered parameters.
   settleReturnContracts(Img, Result, Dbg, MedStackProjection::Source);
+  // With the parameters and results known, a register that is no parameter
+  // and arrives unset where a branch rules its uses out sets nothing those
+  // uses see. What a function returns is settled first: the value written
+  // here for such a register would count as one the function returns. Each
+  // function's arms come from its own body alone.
+  std::vector<uint64_t> ArmWeights;
+  ArmWeights.reserve(Result.MedFuncs.size());
+  for (const MedFunc &MF : Result.MedFuncs) {
+    uint64_t Weight = 1;
+    for (const MedBlock &Block : MF.Blocks)
+      Weight += Block.Ops.size();
+    ArmWeights.push_back(Weight);
+  }
+  parallelForEachWeighted(ArmWeights, [&](auto Claim, size_t Count) {
+    for (size_t I; (I = Claim()) < Count;)
+      foldGuardedUndefinedArms(Result.MedFuncs[I], Img.Arch);
+  });
   // Which pairs' unset high halves no caller reads, over the records, calls
   // and returns the HighIR conversion lowers.
   proveUnsetRecordFieldsUnread(Img, Result, Result.CallersComplete);

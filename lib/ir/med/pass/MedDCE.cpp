@@ -1213,6 +1213,12 @@ bool readsInputsForEffect(const MedFunc &Func, const TargetRegInfo &TRI,
           (TRI.ReturnOperandIsValue && !Func.ReturnsNoValue));
 }
 
+bool mayReturnFloating(const MedFunc &Func) {
+  return !Func.ReturnType || (Func.ReturnType->Kind != NdTypeKind::Void &&
+                              Func.ReturnType->Kind != NdTypeKind::Int &&
+                              Func.ReturnType->Kind != NdTypeKind::Ptr);
+}
+
 namespace {
 /// Whether \p V stands in a register the function returns a floating or a
 /// divided result in.
@@ -1220,12 +1226,7 @@ bool leavesInRegister(const MedFunc &Func, const TargetRegInfo &TRI,
                       const MedVar &V) {
   if (V.Kind != MedVar::Reg)
     return false;
-  // A result of an integer type stands in no floating-point register.
-  const bool ReturnsInteger =
-      Func.ReturnType && (Func.ReturnType->Kind == NdTypeKind::Void ||
-                          Func.ReturnType->Kind == NdTypeKind::Int ||
-                          Func.ReturnType->Kind == NdTypeKind::Ptr);
-  return (!ReturnsInteger &&
+  return (mayReturnFloating(Func) &&
           (TRI.isX87ReturnReg(V.RegOff) ||
            (TRI.hasFPReturnReg() && V.RegOff == TRI.FPReturnReg))) ||
          llvm::any_of(Func.MultiReturn, [&](const MedReturnReg &Field) {

@@ -530,6 +530,7 @@ add_neverd_unittest(NeverDLiftTests
   arm32/ARM32_ObjectImmediateTests.cpp
   arm32/ARM32_PipelineE2ETests.cpp
   arm32/ARM32_PredicatedStackTests.cpp
+  arm32/ARM32_PredicationTests.cpp
   arm32/ARM32_ShiftTests.cpp
   arm32/ARM32_ThumbPCTests.cpp
   x86_32/X86_32_ArithTests.cpp

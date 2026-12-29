@@ -339,8 +339,6 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   recoverModuleCallAbi(Img, Result, AllFuncNames,
                        Opts.SourceProjection && !Opts.PatchMode,
                        Opts.SourceProjection && !Opts.PatchMode, Dbg);
-  for (MedFunc &MF : Result.MedFuncs)
-    foldGuardedUndefinedArms(MF, Img.Arch);
 
   if (Opts.SourceProjection && !Opts.PatchMode)
     refineSourcePointerParameters(Img, Result, Dbg);
@@ -363,6 +361,9 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   // Call-setup recovery adds parameters the first settlement could not see.
   settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
                         medStackProjection(Opts));
+  // Only now: a value written for an unset register would count as returned.
+  for (MedFunc &MF : Result.MedFuncs)
+    foldGuardedUndefinedArms(MF, Img.Arch);
   // Which pairs' unset high halves no caller reads, over the records, calls
   // and returns the emitter lowers.
   proveUnsetRecordFieldsUnread(Img, Result, Result.CallersComplete);

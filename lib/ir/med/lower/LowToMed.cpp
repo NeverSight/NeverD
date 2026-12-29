@@ -5093,7 +5093,8 @@ MedFunc LowToMedConverter::convertFunction(
     // discovery, so the arm it never takes reads no register: `bsf` keeps
     // its destination where its source is zero, which a test before it
     // has ruled out.
-    if (foldDominatedSelects(Func))
+    const bool Decided = foldDominatedSelects(Func);
+    if (Decided)
       debugVerifyMedFunc(Func, "foldDominatedSelects");
     // A PHI arm that a selection never takes where the arm's edge leaves
     // reads no register (`ite ne; ldrne r3, [r5]; addeq r3, r0, #12` where
@@ -5101,6 +5102,13 @@ MedFunc LowToMedConverter::convertFunction(
     // with it, before ABI discovery invents a parameter for what they read.
     if (foldUnobservedPhiArms(Func))
       debugVerifyMedFunc(Func, "foldUnobservedPhiArms");
+    // Nor does a selection whose readers now read the arm that holds there:
+    // `cmp r2, #0; movne r1, #0; strbne r1, [r2]` stores the zero, and what
+    // R1 held is no parameter.
+    if (Decided) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "runDce(selections)");
+    }
     // A CPUID whose constant leaf ignores ECX reads no sub-leaf.
     if (TheArch == Arch::X64 || TheArch == Arch::X86)
       if (dropIgnoredCpuidSubleaves(Func))
