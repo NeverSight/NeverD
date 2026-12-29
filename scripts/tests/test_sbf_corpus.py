@@ -98,12 +98,22 @@ class SbfCorpusTests(unittest.TestCase):
         self.assertEqual(result["stages"]["verification"]["state"], "not_run")
 
     def test_deadline_does_not_erase_prior_evidence(self):
+        directory = self.root / "deadline"
+        events = directory / "events.jsonl"
+
+        def clock():
+            # Exercise a deadline *after* two flushed events, regardless of
+            # interpreter startup latency. The process and its termination are real.
+            return 1.0 if events.exists() and events.read_bytes().count(b"\n") >= 2 else 0.0
+
         source = ("import json,time\n"
                   "print(json.dumps({'stage':'load','state':'passed'}),flush=True)\n"
                   "print(json.dumps({'stage':'highir','state':'started'}),flush=True)\n"
                   "time.sleep(60)\n")
-        result = execute([sys.executable, "-c", source], self.root / "deadline", 0.3, 1024 ** 3)
+        with patch("scripts.run_sbf_corpus.time", SimpleNamespace(monotonic=clock, sleep=time.sleep)):
+            result = execute([sys.executable, "-c", source], directory, 0.3, 1024 ** 3)
         self.assertEqual(result["stop_reason"], "timeout")
+        self.assertNotEqual(result["exit_code"], 0)
         self.assertEqual(result["stages"]["load"]["state"], "passed")
         self.assertEqual(result["stages"]["highir"]["state"], "timeout")
 
