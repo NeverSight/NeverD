@@ -16376,7 +16376,11 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   rounding adds holds no object where the code is known to be Microsoft's: by
   the image's Rich header (`madeByMicrosoftTools`), a register saved in the
   caller's home area, or a frame pointer set below the stack pointer before the
-  prologue takes the room (`pointsFrameBelowStack`).
+  prologue takes the room (`pointsFrameBelowStack`). Where the header also
+  counts objects that name no tool, as the kernel's does, the function's own
+  code tells: an x64 instruction between two registers has two encodings, and
+  Microsoft's tools take the one LLVM's and GNU's do not
+  (`encodesLikeMicrosoft`).
 - An address that the function only mixes into a number, such as the stack
   cookie, keeps no bytes, and one it compares keeps its place. Where such a
   number goes to memory, to a callee, to the caller or into an indirect call,

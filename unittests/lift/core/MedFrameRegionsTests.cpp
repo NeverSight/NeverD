@@ -334,6 +334,24 @@ LowBlock prologue(int64_t Distance, uint64_t Pointer = reg::RBP,
   return Block;
 }
 
+/// \p Block with the \p Instructions of its code, which \p Image holds.
+LowBlock coded(LowBlock Block, BinaryImage &Image,
+               std::initializer_list<std::vector<uint8_t>> Instructions) {
+  const va_t Begin = 0x140001000 + 0x1000 * Image.Segments.size();
+  Segment &Code = Image.Segments.emplace_back();
+  Code.VA = Begin;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  for (const std::vector<uint8_t> &Bytes : Instructions) {
+    LowInstructionBoundary At;
+    At.Address = Code.VA + Code.Data.size();
+    At.Size = static_cast<uint16_t>(Bytes.size());
+    Block.InstructionBoundaries.push_back(At);
+    llvm::append_range(Code.Data, Bytes);
+  }
+  Code.Size = Code.FileSz = Code.Data.size();
+  return Block;
+}
+
 TEST(MedFrameRegions, MicrosoftsArgumentAreaIsAsLargeAsTheStackIsAligned) {
   // Eight bytes lie between an argument area of five words, or of six, and
   // the first byte the function touches. Microsoft's compiler rounds the area
@@ -348,7 +366,16 @@ TEST(MedFrameRegions, MicrosoftsArgumentAreaIsAsLargeAsTheStackIsAligned) {
     OtherLow,
     Header,
     Unnamed,
-    Bad
+    Bad,
+    Loads,
+    LoadsBare,
+    LoadsForeign,
+    LoadsUnread,
+    Stores,
+    Both,
+    Clears,
+    Narrow,
+    Neither
   };
   const auto Regions = [](unsigned Words, Evidence Has) {
     Frame F;
@@ -359,24 +386,54 @@ TEST(MedFrameRegions, MicrosoftsArgumentAreaIsAsLargeAsTheStackIsAligned) {
     // The C compiler, and what another one's objects are counted under.
     if (Has == Header || Has == Bad)
       Image.COFFRichHeader = rich({0x0104, 0x0001});
-    if (Has == Unnamed)
+    if (Has == Unnamed || (Has >= Loads && Has != LoadsBare))
       Image.COFFRichHeader = rich({0x0104, 0x0001, 0x0000});
+    // Imported names alone are no code.
+    if (Has == LoadsForeign)
+      Image.COFFRichHeader = rich({0x0001, 0x0000});
     if (Has == Bad)
       Image.COFFRichHeader->ChecksumMatches = false;
     const int64_t Behind = -0x68 + 0x20 + 8 * int64_t(Words);
     F.pass({F.place(Behind + 8)}, Words);
     F.add(NdOp::RETURN, none(), {});
-    const LowBlock Original =
+    LowBlock Original =
         prologue(Has == LowFrame || Has == OtherLow ? -0x20 : 0x20,
                  Has == OtherLow ? x86reg::R11 : reg::RBP, Has == LateFrame);
+    // `mov [rax], ecx; mov [rsp+8], rbx; test eax, eax; and al, 0C0h;
+    // jo; call rax; bswap ecx; mov eax, ds`: these have one encoding, or none
+    // to choose.
+    Original = coded(std::move(Original), Image,
+                     {{0x89, 0x08},
+                      {0x48, 0x89, 0x5C, 0x24, 0x08},
+                      {0x85, 0xC0},
+                      {0x24, 0xC0},
+                      {0x70, 0xC0},
+                      {0xFF, 0xD0},
+                      {0x0F, 0xC9},
+                      {0x8C, 0xD8}});
+    // `xor eax, eax; mov rbx, rcx; mov ax, cx`, from the second operand.
+    if (Has >= Loads && Has != Stores && Has != Neither)
+      Original = coded(std::move(Original), Image,
+                       {{0x33, 0xC0}, {0x48, 0x8B, 0xD9}, {0x66, 0x8B, 0xC1}});
+    // The image does not hold all of the function.
+    if (Has == LoadsUnread)
+      Image.Segments.erase(Image.Segments.end() - 2);
+    // `mov rbx, rcx`, `xor eax, eax` and `mov ax, cx`, to the first one.
+    if (Has == Stores || Has == Both)
+      Original = coded(std::move(Original), Image, {{0x48, 0x89, 0xCB}});
+    if (Has == Clears)
+      Original = coded(std::move(Original), Image, {{0x31, 0xC0}});
+    if (Has == Narrow)
+      Original = coded(std::move(Original), Image, {{0x66, 0x89, 0xC8}});
     return text(settleFrameRegions(F.Func, Original, Image, {})->Regions);
   };
   for (const Evidence Has :
-       {None, HighFrame, LateFrame, OtherLow, Unnamed, Bad}) {
+       {None, HighFrame, LateFrame, OtherLow, Unnamed, Bad, LoadsBare,
+        LoadsForeign, LoadsUnread, Stores, Both, Clears, Narrow, Neither}) {
     EXPECT_EQ(Regions(1, Has), "[-64,0)") << Has;
     EXPECT_EQ(Regions(2, Has), "[-56,0)") << Has;
   }
-  for (const Evidence Has : {HomeSave, LowFrame, Header}) {
+  for (const Evidence Has : {HomeSave, LowFrame, Header, Loads}) {
     EXPECT_EQ(Regions(1, Has), "[-56,0)") << Has;
     EXPECT_EQ(Regions(2, Has), "[-56,0)") << Has;
   }

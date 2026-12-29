@@ -202,6 +202,7 @@ private:
   bool keptForCaller(const MedVar &V) const;
   bool pushes(const MedOp &Store) const;
   bool collectReserved();
+  bool madeByMicrosoft() const;
   bool collectTouches();
   void collectUse(const MedOp &Op, unsigned Input);
   void follow(const MedVar &V, int64_t Source);
@@ -600,12 +601,8 @@ bool RegionFinder::collectReserved() {
   const int64_t Homes = Layout.EntryStackBase - Layout.CallStackBase;
   if (Homes > 0)
     Reserved.push_back({0, Homes});
-  // Only Microsoft's compiler saves a register of the caller's in the home
-  // area, or points the frame pointer below the stack.
-  bool Microsoft =
-      (Image.COFFRichHeader && madeByMicrosoftTools(*Image.COFFRichHeader)) ||
-      (hasHomeSlots() && !Original.empty() &&
-       pointsFrameBelowStack(Original.front()));
+  // Only Microsoft's compiler does that.
+  bool SavesInHomes = false;
   const auto Stacks = sourceCallStackPointers(Func, Image.Arch, Budget);
   for (MedBlock &Block : Func.Blocks)
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
@@ -624,7 +621,7 @@ bool RegionFinder::collectReserved() {
         const auto Slot = at(Op.Inputs[0]);
         if (Slot && keptForCaller(Saved)) {
           Reserved.push_back({*Slot, *Slot + int64_t(Saved.Size)});
-          Microsoft |= Homes > 0 && *Slot >= Homes;
+          SavesInHomes |= hasHomeSlots() && *Slot >= Homes;
         }
         continue;
       }
@@ -658,15 +655,35 @@ bool RegionFinder::collectReserved() {
     }
   // Its areas are as large as the stack is aligned, and its objects start
   // behind them. Other compilers put one right behind the last argument.
-  Microsoft &= Format == BinaryFormat::COFF &&
-               (Image.Arch == Arch::X64 || Image.Arch == Arch::AArch64);
+  const bool Rounds =
+      llvm::any_of(Counted,
+                   [&](const auto &Area) {
+                     return Area.second > Area.first &&
+                            Area.second != stackAligned(Area.second);
+                   }) &&
+      (SavesInHomes || madeByMicrosoft());
   for (auto &[Stack, End] : Counted)
     if (End > Stack) {
-      if (Microsoft)
+      if (Rounds)
         End = stackAligned(End);
       Areas.push_back({Stack, End});
     }
   return true;
+}
+
+/// Whether the function can only be Microsoft's compiler's.
+bool RegionFinder::madeByMicrosoft() const {
+  if (Format != BinaryFormat::COFF ||
+      (Image.Arch != Arch::X64 && Image.Arch != Arch::AArch64))
+    return false;
+  // Where others made code of the image as well, the function's own tells.
+  if (const auto &Header = Image.COFFRichHeader;
+      Header && (madeByMicrosoftTools(*Header) ||
+                 (Image.Arch == Arch::X64 && hasMicrosoftCode(*Header) &&
+                  encodesLikeMicrosoft(Original, Image))))
+    return true;
+  return hasHomeSlots() && !Original.empty() &&
+         pointsFrameBelowStack(Original.front());
 }
 
 /// Whether a store at \p Disp comes before a call that passes the word there.

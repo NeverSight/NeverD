@@ -147,6 +147,9 @@ TEST(RichHeader, OnlyMicrosoftsToolsMadeAnImageWithoutOtherObjects) {
     const auto Header =
         decodeRichHeader(fileWithRichHeader(Entries, /*KeepChecksum=*/Checked));
     EXPECT_TRUE(Header);
+    // All of the code is theirs only where some is.
+    EXPECT_TRUE(!Header || !madeByMicrosoftTools(*Header) ||
+                hasMicrosoftCode(*Header));
     return Header && madeByMicrosoftTools(*Header);
   };
   EXPECT_TRUE(Made({{CppCompiler, 30133, 4}, {Linker, 30133, 1}}));
@@ -160,6 +163,19 @@ TEST(RichHeader, OnlyMicrosoftsToolsMadeAnImageWithoutOtherObjects) {
   EXPECT_FALSE(
       Made({{Import, 0, 90}, {Resource, 30133, 1}, {Linker, 30133, 1}}));
   EXPECT_FALSE(Made({{CppCompiler, 30133, 4}, {Linker, 30133, 1}}, false));
+}
+
+TEST(RichHeader, OtherObjectsLeaveMicrosoftsCodeInTheImage) {
+  constexpr uint16_t Import = 0x0001, Other = 0x0000;
+  const auto Has = [](std::vector<RichEntry> Entries, bool Checked = true) {
+    const auto Header =
+        decodeRichHeader(fileWithRichHeader(Entries, /*KeepChecksum=*/Checked));
+    EXPECT_TRUE(Header);
+    return Header && hasMicrosoftCode(*Header);
+  };
+  EXPECT_TRUE(Has({{Other, 0, 2}, {CppCompiler, 30133, 4}}));
+  EXPECT_FALSE(Has({{Other, 0, 2}, {CppCompiler, 30133, 4}}, false));
+  EXPECT_FALSE(Has({{Other, 0, 2}, {Import, 0, 90}, {Linker, 30133, 1}}));
 }
 
 TEST(RichHeader, TheLinkerChoosesTheRelease) {

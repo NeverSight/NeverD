@@ -209,12 +209,16 @@ std::vector<unsigned> neverd::richToolsetYears(const RichHeader &Header) {
   return std::vector<unsigned>(Years.begin(), Years.end());
 }
 
+bool neverd::hasMicrosoftCode(const RichHeader &Header) {
+  return Header.ChecksumMatches &&
+         llvm::any_of(Header.Entries, [](const RichEntry &E) {
+           return isCodeTool(describeRichEntry(E.ProdId, E.Build).Tool);
+         });
+}
+
 bool neverd::madeByMicrosoftTools(const RichHeader &Header) {
-  bool Code = false;
-  for (const RichEntry &E : Header.Entries) {
-    if (E.ProdId == UnnamedTool)
-      return false;
-    Code |= isCodeTool(describeRichEntry(E.ProdId, E.Build).Tool);
-  }
-  return Code && Header.ChecksumMatches;
+  return hasMicrosoftCode(Header) &&
+         llvm::none_of(Header.Entries, [](const RichEntry &E) {
+           return E.ProdId == UnnamedTool;
+         });
 }
