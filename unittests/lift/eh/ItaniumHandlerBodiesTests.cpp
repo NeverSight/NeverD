@@ -957,6 +957,46 @@ TEST(ItaniumHandlerBodies, ADifferentPadInTheFirstArmKeepsTheLaterGroup) {
   EXPECT_LT(C.find("cleanup("), C.find("L_401050:")) << C;
 }
 
+TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
+  constexpr va_t Outer = kPad + 16;
+  auto Source = [&](bool ReadKind, unsigned Gap = 0) {
+    auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto B = statement(callAt("second", kRisky2, kOther, true), kOther);
+    auto C = statement(callAt("last", kRelease, kLater, true), kLater);
+    auto Sites =
+        cleanupSites({{kCall, Outer}, {kOther, Outer}, {kLater, kPad}});
+    auto End = ReadKind ? ret(call("recover", kDtor, {exception(), selector()}))
+                        : resume(exception());
+    std::vector<HighStmt> Arm{A};
+    for (unsigned I = 0; I < Gap; ++I)
+      Arm.push_back(statement(call("between", kBeginCatch, {}, true)));
+    Arm.push_back(B);
+    auto F =
+        cleanupFunction(std::move(Sites),
+                        {assign(1, constant(1)), branch(use(1), std::move(Arm)),
+                         C, ret(constant(0))},
+                        {statement(call("release", kBeginCatch, {}, true)),
+                         anchor(Outer), End});
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  const auto Both = Source(true);
+  auto Prefix = llvm::StringRef(Both).split("goto L_401050;").first;
+  EXPECT_EQ(Prefix.count("neverd_eh_invoke("), 2u) << Both;
+  EXPECT_EQ(Prefix.count("if (eh_landed) break;"), 2u) << Both;
+  EXPECT_EQ(Prefix.count(" = (intptr_t)eh_object;"), 1u) << Both;
+  EXPECT_EQ(Prefix.count(" = eh_kind;"), 1u) << Both;
+  EXPECT_EQ(llvm::StringRef(Both).count("goto L_401050;"), 1u) << Both;
+  const auto Close = Source(true, 3);
+  EXPECT_EQ(llvm::StringRef(Close).count("goto L_401050;"), 1u) << Close;
+  EXPECT_EQ(llvm::StringRef(Close).count("between("), 3u) << Close;
+  const auto Apart = Source(true, 4);
+  EXPECT_EQ(llvm::StringRef(Apart).count("goto L_401050;"), 2u) << Apart;
+  EXPECT_EQ(Apart.find("eh_landed"), std::string::npos) << Apart;
+  const auto Object = Source(false);
+  EXPECT_EQ(llvm::StringRef(Object).count("goto L_401050;"), 2u) << Object;
+  EXPECT_EQ(Object.find("eh_landed"), std::string::npos) << Object;
+}
+
 TEST(ItaniumHandlerBodies, StraightCallsShareOnlyTheFailureTransfer) {
   constexpr va_t Outer = kPad + 16, Final = kLater + 8;
   auto Source = [&](bool Entered) {

@@ -25153,8 +25153,11 @@ another entry, an unrelated conditional or a loop or switch that would
 take ownership of the break.
 
 When a pad is not adjacent, three or more straight calls to it can
-share one failure edge. Give each call its own record, but use one set
-of bridge outputs. Test the bridge's actual return before reading each
+share one failure edge. A pair can do the same if both landing values
+are needed and at most `kHighCItaniumPairGap` statements separate
+the calls. This limits extra indentation to the number of operations
+saved: two assignments and a jump. Give each call its own record, but
+use one set of bridge outputs. Test the bridge's return before reading each
 result. The first failure leaves the sequence, saves the exception and
 selector once and jumps to the pad. A second entry, a different pad
 or a non-returning call ends the sequence.

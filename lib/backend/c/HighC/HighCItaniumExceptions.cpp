@@ -19,6 +19,7 @@
 #include "../CExceptionSupport.h"
 #include "HighCWriter.h"
 
+#include "neverd/backend/Limits.h"
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/libc/LibCUnwind.h"
@@ -643,9 +644,12 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
     Run.push_back(&Site);
     Last = I;
   }
-  // With just two calls a loop and an extra test cost as much as
-  // keeping their direct transfers.
-  if (Run.size() <= 2)
+  // For a pair, the extra test pays off only when both landing
+  // values are shared and the intervening work stays short.
+  if (Run.size() < 2 ||
+      (Run.size() == 2 &&
+       (!ItaniumException || !ItaniumSelector ||
+        Last - Index - 1 > limits::backend::kHighCItaniumPairGap)))
     return false;
   ItaniumExit Exit{Body, 0, 0, ItaniumExit::OnFailure};
   const ItaniumLanding Landing{MemoryIdentifiers.allocate("eh_landed"),

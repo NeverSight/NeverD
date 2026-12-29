@@ -293,6 +293,11 @@ inline constexpr int
 inline constexpr int kHighCFuncWriterHighCWriterCollectValueForwardDepthLimit =
     64;
 
+// lib/backend/c/HighC/HighCItaniumExceptions.cpp
+/// A pair can remove two landing assignments and a jump. Do not indent
+/// more intervening statements than those three shared operations.
+inline constexpr size_t kHighCItaniumPairGap = 3;
+
 // lib/backend/c/HighC/HighCSourceCalls.cpp
 inline constexpr int
     kHighCSourceCallsHighCWriterRenderSourceCallExprObjcMsgSendHintNilTerminatedObjectsSizeLimit =
