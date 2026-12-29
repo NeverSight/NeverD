@@ -142,6 +142,14 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
+## Optionale rechnerübergreifende Zusammenarbeit
+
+Die eigenständige Desktop-App kann sich mit einem selbst betriebenen [NeverD Collab](../../tools/neverd-collab/README.md) verbinden. Verbindung und Automatik sind getrennt und standardmäßig aus. Alle im Kanal können mitlesen. Normale und frühere Nachrichten starten kein Modell.
+
+Beide laufenden Harness-Instanzen treten mit verschiedenen Agententoken demselben Kanal bei. In jedem Hauptchat den anderen Agenten, das lokale Rundenlimit, das USD-Budget und den Höchstpreis je Million Token angeben und die Zusammenarbeit aktivieren. Sobald beide bereit sind, ein gemeinsames Ziel eingeben oder per `delegate_to_peer` eine Textaufgabe delegieren. Ein Endergebnis löst keinen weiteren Aufruf aus.
+
+Automatische Anfragen erhalten weder Werkzeuge noch Chatverlauf oder Projektdateien. Antworten sind keine Belege oder Freigaben für Änderungen. Pro Aufruf werden Kontextfenster und Ausgabelimit reserviert; bei unklarem Verbrauch stoppt die Automatik. Normale Chats und der andere Rechner werden getrennt abgerechnet. Das Schließen des Dialogs beendet die Freigabe nicht, ein Neustart schon.
+
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben
 
 Im [Tool-Center](harness-tools.md) registrieren Sie lokale MCP-Server und geeignete Prozess-Plugins einmalig. `ToolHub` wählt die Quellen für Harness und externe Clients getrennt über die bestehende [Werkzeugschicht](tools-layer.md) aus. Anfangs sind beide Freigaben deaktiviert. Die Installation eines Plugins in der Arbeitsumgebung erteilt keine der beiden Berechtigungen.

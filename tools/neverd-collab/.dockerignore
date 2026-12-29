@@ -9,3 +9,4 @@
 src/*
 !src/*.rs
 !src/schema.sql
+!src/agents.sql

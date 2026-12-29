@@ -13,6 +13,10 @@ SheetDialog {
     property string projectId
     property string sessionId
     property string issue
+    property bool agentPanel: false
+    readonly property var agent: room?.agent ?? null
+    readonly property bool agentOn: !!agent?.enabled
+    readonly property bool myAgent: agentOn && agent.session === sessionId
     property var replyTo: null
     readonly property var room: backend.activeProject.collaboration ?? null
     readonly property string connection: room?.connection ?? ""
@@ -24,11 +28,24 @@ SheetDialog {
         && replyTo.assignee === room?.actor
     readonly property var last: visible ? backend.messages[backend.messages.length - 1] : null
     onCurrentChanged: if (!current && visible) close()
-    onConnectionChanged: resetPost()
+    onConnectionChanged: {
+        resetPost()
+        agentPanel = false
+        objective.clear()
+        peer.clear()
+        rate.clear()
+        // A new channel has fresh defaults. Inbox updates on the existing
+        // connection must not reset a smaller limit the user just entered.
+        rounds.text = String(room?.defaultRounds ?? "")
+        budget.text = String(room?.defaultBudgetUsd ?? "")
+        structured.checked = false
+    }
     onSentChanged: resetPost()
     onClosed: {
         token.clear()
         server.clear()
+        agentPanel = false
+        objective.clear()
         channel.text = "general"
         resetPost()
     }
@@ -47,11 +64,32 @@ SheetDialog {
         draft.clear()
         issue = ""
     }
+    function usd(micros) {
+        return (micros / 1000000).toFixed(6).replace(/0+$/, "").replace(/\.$/, "")
+    }
+    function stopReason(reason) {
+        switch (reason) {
+        case "stopped": return qsTr("Agent collaboration is off.")
+        case "budget": return qsTr("Stopped: not enough budget for another request.")
+        case "rounds": return qsTr("Stopped: round limit reached.")
+        case "private": return qsTr("Stopped: the text contains a local path or credential.")
+        case "usage": return qsTr("Stopped: token usage could not be verified.")
+        case "access": return qsTr("Access denied. Check the channel and token.")
+        case "timeout":
+        case "receipt": return qsTr("Stopped: no confirmation. Check the channel before retrying.")
+        case "format":
+        case "context":
+        case "model": return qsTr("Stopped: check the model, context window and reply format.")
+        default: return qsTr("Stopped: check the server version, connection and peer.")
+        }
+    }
     function run(action, fields = {}) {
         fields.action = action
         fields.connection = connection
+        fields.grant = agent?.grant ?? ""
         const ok = current && backend.collaboration(projectId, sessionId, fields)
-        issue = ok ? "" : qsTr("Check the settings or message (up to 8192 UTF-8 bytes).")
+        issue = ok ? "" : action === "agentEnable" ? qsTr("Check the chat model, peer, limits and price.")
+                  : qsTr("Check the settings or message (up to 8192 UTF-8 bytes).")
         return ok
     }
     function join() {
@@ -103,7 +141,7 @@ SheetDialog {
                 Layout.fillWidth: true
                 spacing: Theme.spaceSmall
                 Detail {
-                    text: qsTr("Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.")
+                    text: qsTr("Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.")
                 }
                 FormLabel { text: qsTr("NeverD Collab server") }
                 Field {
@@ -135,10 +173,179 @@ SheetDialog {
                     onAccepted: if (joinButton.enabled) dialog.join()
                 }
             }
-            Detail {
+            RowLayout {
                 visible: !!dialog.room
-                text: [dialog.room?.server, "#" + (dialog.room?.channel || ""),
-                       dialog.room?.actor].filter(Boolean).join("  ·  ")
+                Layout.fillWidth: true
+                Detail {
+                    text: [dialog.room?.server, "#" + (dialog.room?.channel || ""),
+                           dialog.room?.actor].filter(Boolean).join("  ·  ")
+                }
+                Command {
+                    objectName: "collabAgentOptions"
+                    visible: !!dialog.room?.owner
+                    text: dialog.agentPanel ? qsTr("Channel") : qsTr("Agent collaboration")
+                    checked: dialog.agentOn
+                    onClicked: {
+                        dialog.issue = ""
+                        dialog.agentPanel = !dialog.agentPanel
+                        form.scrollToStart()
+                    }
+                }
+            }
+            Detail {
+                visible: !!dialog.agent?.grant
+                    && (dialog.agentPanel || dialog.agentOn || dialog.agent.issue !== "stopped")
+                color: Theme.emphasis
+                text: visible ? (dialog.agentOn
+                      ? (dialog.agent.phase === "listening" ? qsTr("Listening for %1").arg(dialog.agent.peer)
+                         : qsTranslate("ExecutionView", "Running") + " · " + dialog.agent.peer)
+                      : dialog.stopReason(dialog.agent.issue))
+                      + "  ·  " + dialog.agent.model : ""
+            }
+            Detail {
+                visible: !!dialog.agent?.grant && (dialog.agentPanel || dialog.agentOn)
+                text: visible ? qsTr("%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed")
+                      .arg(dialog.agent.rounds).arg(dialog.agent.maxRounds)
+                      .arg(dialog.usd(dialog.agent.usedMicros + dialog.agent.heldMicros))
+                      .arg(dialog.usd(dialog.agent.budgetMicros)).arg(dialog.agent.waiting)
+                      .arg(dialog.agent.completed) : ""
+            }
+            ColumnLayout {
+                visible: dialog.agentPanel && !!dialog.room?.owner
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                Detail {
+                    visible: !dialog.agentOn
+                    text: qsTr("Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.")
+                }
+                Detail {
+                    visible: !dialog.agentOn
+                    color: Theme.text
+                    text: qsTranslate("SessionModelDialog", "Model for this chat") + " · "
+                        + (dialog.backend.sessionModel?.model || "—")
+                }
+                GridLayout {
+                    visible: !dialog.agentOn
+                    Layout.fillWidth: true
+                    columns: 2
+                    uniformCellWidths: true
+                    columnSpacing: Theme.spaceMedium
+                    rowSpacing: Theme.spaceSmall
+                    FormLabel { id: peerLabel; text: qsTr("Peer agent") }
+                    FormLabel { id: roundsLabel; text: qsTranslate("GoalEditor", "Maximum rounds") }
+                    Field {
+                        id: peer
+                        objectName: "collabAgentPeer"
+                        Accessible.name: peerLabel.text
+                        Layout.fillWidth: true
+                        maximumLength: 64
+                        placeholderText: "agent-b"
+                        onAccepted: rounds.forceActiveFocus()
+                    }
+                    Field {
+                        id: rounds
+                        objectName: "collabAgentRounds"
+                        Accessible.name: roundsLabel.text
+                        Layout.fillWidth: true
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        validator: IntValidator { bottom: 1; top: dialog.room?.maxRounds ?? 1 }
+                        onAccepted: budget.forceActiveFocus()
+                    }
+                    FormLabel { id: budgetLabel; text: qsTr("Local budget · USD") }
+                    FormLabel { id: rateLabel; text: qsTr("Max USD per million tokens") }
+                    Field {
+                        id: budget
+                        objectName: "collabAgentBudget"
+                        Accessible.name: budgetLabel.text
+                        Layout.fillWidth: true
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        onAccepted: rate.forceActiveFocus()
+                    }
+                    Field {
+                        id: rate
+                        objectName: "collabAgentRate"
+                        Accessible.name: rateLabel.text
+                        Layout.fillWidth: true
+                        placeholderText: "USD / 1M"
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    }
+                }
+                Detail {
+                    visible: !dialog.agentOn
+                    text: qsTr("Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.")
+                }
+                Detail {
+                    readonly property real preview: Math.ceil((dialog.room?.reserveTokens ?? 0)
+                        * Math.round(Number(rate.text) * 1000) / 1000)
+                    readonly property real reserve: dialog.agentOn || !Number.isFinite(preview) || preview <= 0
+                        ? (dialog.agent?.reserveMicros ?? 0) : preview
+                    visible: reserve > 0
+                    text: qsTr("Reserved per request: USD %1. Unconfirmed: USD %2.")
+                        .arg(dialog.usd(reserve)).arg(dialog.usd(dialog.agent?.heldMicros ?? 0))
+                }
+                CheckField {
+                    id: structured
+                    objectName: "collabAgentStructured"
+                    visible: !dialog.agentOn && !!dialog.room?.chatCompletions
+                    Layout.fillWidth: true
+                    text: qsTr("Require JSON Schema replies (compatible servers only)")
+                }
+                Command {
+                    objectName: "collabAgentEnable"
+                    visible: !dialog.agentOn
+                    Layout.alignment: Qt.AlignRight
+                    primary: true
+                    text: qsTr("Enable for this chat")
+                    enabled: dialog.available && !dialog.room?.issue && !dialog.backend.running
+                        && !!peer.text.trim() && peer.text.trim() !== dialog.room?.actor
+                        && rounds.acceptableInput && Number(budget.text) > 0 && Number(rate.text) > 0
+                    onClicked: dialog.run("agentEnable", {
+                        peer: peer.text.trim(), maxRounds: Number(rounds.text),
+                        budgetUsd: budget.text.trim(), rateUsd: rate.text.trim(),
+                        structured: structured.visible && structured.checked
+                    })
+                }
+                Command {
+                    visible: dialog.agentOn && !dialog.myAgent
+                    text: qsTranslate("CoordinationDialog", "Open chat")
+                    onClicked: dialog.backend.selectSession(dialog.projectId, dialog.agent.session)
+                }
+                Detail {
+                    visible: dialog.myAgent
+                    text: qsTr("Give one shared goal here or let the main chat delegate a task. Results appear in the channel.")
+                }
+                ScrollPane {
+                    visible: dialog.myAgent
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.max(82, Theme.baseMetrics.height * 4)
+                    wheelInput.outerWheel: form.wheelInput
+                    NoteField {
+                        id: objective
+                        objectName: "collabAgentGoal"
+                        placeholderText: qsTr("Shared goal")
+                    }
+                }
+                RowLayout {
+                    visible: dialog.myAgent
+                    Layout.fillWidth: true
+                    Command {
+                        objectName: "collabAgentStop"
+                        text: qsTr("Stop local agent")
+                        onClicked: dialog.run("agentStop")
+                    }
+                    Item { Layout.fillWidth: true }
+                    Command {
+                        objectName: "collabAgentStart"
+                        primary: true
+                        text: qsTr("Divide work")
+                        enabled: !!dialog.agent?.canStart && !!objective.text.trim()
+                            && !objective.inputMethodComposing
+                        onClicked: {
+                            if (dialog.run("agentStart", {objective: objective.text.trim()}))
+                                objective.clear()
+                        }
+                    }
+                }
             }
             Detail {
                 visible: !!text
@@ -150,7 +357,7 @@ SheetDialog {
                       : dialog.room?.busy ? qsTranslate("ExecutionView", "Running") : "")
             }
             RowLayout {
-                visible: !!dialog.room && !dialog.room.retry
+                visible: !dialog.agentPanel && !!dialog.room && !dialog.room.retry
                 Layout.fillWidth: true
                 Command {
                     text: qsTr("Older")
@@ -166,7 +373,7 @@ SheetDialog {
                 }
                 Command {
                     text: qsTr("Open questions")
-                    visible: !!dialog.room?.actor
+                    visible: !dialog.agentPanel && !!dialog.room?.actor
                     checked: dialog.room?.mode === "questions"
                     enabled: dialog.available
                     onClicked: dialog.run("questions")
@@ -182,7 +389,7 @@ SheetDialog {
             }
             ScrollPane {
                 id: inbox
-                visible: !!dialog.room?.actor
+                visible: !dialog.agentPanel && !!dialog.room?.actor
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(320, dialog.parent.height * 0.35)
                 wheelInput.outerWheel: form.wheelInput
@@ -210,6 +417,8 @@ SheetDialog {
                                 Detail {
                                     text: "#" + card.row.id + "   " + card.row.sender
                                         + (card.row.reply_to ? "   ↳ #" + card.row.reply_to : "")
+                                        + (card.row.recipient ? "   → " + card.row.recipient : "")
+                                        + (card.row.dispatch === "result" ? "   ✓" : "")
                                         + (card.question ? "   → " + card.row.assignee + " ?" : "")
                                     color: Theme.emphasis
                                 }
@@ -249,7 +458,7 @@ SheetDialog {
                 })
             }
             RowLayout {
-                visible: !!dialog.room?.actor
+                visible: !dialog.agentPanel && !!dialog.room?.actor
                 Layout.fillWidth: true
                 Detail {
                     visible: !!dialog.replyTo
@@ -278,7 +487,7 @@ SheetDialog {
                 }
             }
             ScrollPane {
-                visible: !!dialog.room?.actor
+                visible: !dialog.agentPanel && !!dialog.room?.actor
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(82, Theme.baseMetrics.height * 4)
                 wheelInput.outerWheel: form.wheelInput
@@ -306,7 +515,7 @@ SheetDialog {
             text: qsTranslate("Main", "Close")
             Layout.topMargin: Theme.spaceMedium
             Layout.bottomMargin: Theme.spaceMedium
-            Layout.rightMargin: dialog.room && !dialog.room.actor ? Theme.dialogPadding : 0
+            Layout.rightMargin: dialog.room && (!dialog.room.actor || dialog.agentPanel) ? Theme.dialogPadding : 0
             onClicked: dialog.close()
         }
         Command {
@@ -321,7 +530,7 @@ SheetDialog {
         }
         Command {
             objectName: "collabSend"
-            visible: !!dialog.room?.actor
+            visible: !dialog.agentPanel && !!dialog.room?.actor
             enabled: !!dialog.room?.retry || (dialog.available && !dialog.room?.issue
                      && !!draft.text.trim() && !draft.inputMethodComposing)
             primary: true

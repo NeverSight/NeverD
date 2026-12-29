@@ -19,6 +19,8 @@
 #include "project/MemoryStore.h"
 #include "runtime/Advisor.h"
 #include "runtime/BatchPlan.h"
+#include "runtime/Collaboration.h"
+#include "runtime/CollaborationAgent.h"
 #include "runtime/ProjectWork.h"
 
 #include "neverd/plugin/Config.h"
@@ -1315,6 +1317,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.ImportObject = objectImportFor(session);
   options.ForkThread = threadForkFor(session);
   options.Work = sharedWork(session);
+  if (auto *channel = Channels.value(session.ProjectId))
+    options.PeerAgent = channel->agentFor(session.Id);
   if (goalRound) {
     const auto &goal = Goals[session];
     options.Budget = GoalBudgets.value(session);

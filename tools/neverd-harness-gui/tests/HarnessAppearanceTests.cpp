@@ -8593,6 +8593,7 @@ private:
       QTRY_VERIFY(find("collabDraft"));
       QVERIFY(find("collabDraft")->property("text").toString().isEmpty());
       QVERIFY(workspace.draft().isEmpty());
+      QVERIFY(!find("collabAgentOptions")); // A human token is inbox-only.
       find("collabDraft")->setProperty("text", "Reviewed");
       captureSheet(*window, engine, appearance, "collaboration-channel");
       press("collabSend");
@@ -8605,6 +8606,96 @@ private:
           1);
       press("collabDisconnect");
       QTRY_VERIFY(find("collabServer"));
+      test::ModelServer agents;
+      QVERIFY(agents.Tcp.listen(QHostAddress::LocalHost));
+      find("collabServer")
+          ->setProperty(
+              "text",
+              QString("http://127.0.0.1:%1").arg(agents.Tcp.serverPort()));
+      find("collabToken")->setProperty("text", QString(64, 'c'));
+      press("collabConnect");
+      QTRY_COMPARE(agents.Requests.size(), 1);
+      QJsonObject page{{"actor", "ci"},           {"owner", "alice"},
+                       {"channel", "general"},    {"board", QString(32, 'b')},
+                       {"has_more", false},       {"next_cursor", 0},
+                       {"messages", QJsonArray{}}};
+      agents.sendJson(agents.Sockets.last(), page);
+      QTRY_COMPARE(agents.Requests.size(), 2);
+      QVERIFY(!find("collabAgentPeer"));
+      press("collabAgentOptions");
+      QTRY_VERIFY(find("collabAgentPeer"));
+      QVERIFY(!find("collabAgentEnable")->isEnabled());
+      find("collabAgentPeer")->setProperty("text", "docs");
+      find("collabAgentRate")->setProperty("text", "1");
+      // Type real edits. A new inbox item updates the room object but
+      // must not rebind either local limit to its default.
+      for (const auto *name : {"collabAgentRounds", "collabAgentBudget"}) {
+        auto *field = find(name);
+        QVERIFY(field);
+        field->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(QMetaObject::invokeMethod(field, "selectAll"));
+        QTest::keyClick(window, Qt::Key_2);
+        QCOMPARE(field->property("text").toString(), "2");
+      }
+      captureSheet(*window, engine, appearance, "collaboration-agents");
+      page["next_cursor"] = 1;
+      page["messages"] = QJsonArray{incoming};
+      agents.sendJson(agents.Sockets.last(), page);
+      QTRY_COMPARE(agents.Requests.size(), 3);
+      QCOMPARE(find("collabAgentRounds")->property("text").toString(), "2");
+      QCOMPARE(find("collabAgentBudget")->property("text").toString(), "2");
+      press("collabAgentEnable");
+      QTRY_COMPARE(agents.Requests.size(), 4);
+      page["peer"] = "docs";
+      page["messages"] = QJsonArray{};
+      agents.sendJson(agents.Sockets.last(), page);
+      QTRY_COMPARE(agents.Requests.size(), 5);
+      const auto lane = [&] {
+        return workspace.activeProject()["collaboration"]
+            .toMap()["agent"]
+            .toMap();
+      };
+      QCOMPARE(lane()["maxRounds"].toInt(), 2);
+      QCOMPARE(lane()["budgetMicros"].toLongLong(), 2'000'000);
+      QTRY_VERIFY(find("collabAgentStart"));
+      QVERIFY(!find("collabAgentStart")->isEnabled());
+      QVERIFY(model.Requests.isEmpty());
+      QTRY_VERIFY(find("collabAgentGoal"));
+      find("collabAgentGoal")->setProperty("text", "Review a title");
+      captureSheet(*window, engine, appearance, "collaboration-listening");
+      press("collabAgentStart");
+      QTRY_COMPARE(model.Requests.size(), 1);
+      QVERIFY(!model.Requests.first().contains("tools"));
+      model.respond(
+          0, test::answer(R"({"action":"handoff","body":"Short title?"})"));
+      QTRY_COMPARE(agents.Requests.size(), 6);
+      auto task = agents.Requests.last();
+      QCOMPARE(task["dispatch"].toString(), "task");
+      QCOMPARE(task["recipient"].toString(), "docs");
+      task["sender"] = "ci";
+      task["id"] = 2;
+      task["thread_id"] = 0;
+      agents.sendJson(agents.Sockets.last(), task);
+      QTRY_COMPARE(agents.Requests.size(), 7);
+      page["next_cursor"] = 3;
+      page["messages"] = QJsonArray{QJsonObject{{"id", 3},
+                                                {"seq", 3},
+                                                {"sender", "docs"},
+                                                {"recipient", "ci"},
+                                                {"dispatch", "result"},
+                                                {"kind", "message"},
+                                                {"reply_to", 2},
+                                                {"thread_id", 2},
+                                                {"body", "Local Guide"}}};
+      agents.sendJson(agents.Sockets.last(), page);
+      QTRY_COMPARE(lane()["completed"].toInt(), 1);
+      QCOMPARE(lane()["usedMicros"].toLongLong(), 19);
+      QCOMPARE(lane()["rounds"].toInt(), 1);
+      press("collabAgentStop");
+      QTRY_VERIFY(find("collabAgentEnable"));
+      QCOMPARE(model.Requests.size(), 1);
+      press("collabDisconnect");
+      QTRY_VERIFY(find("collabServer"));
       press("collabClose");
       QTRY_VERIFY(!find("collabServer"));
       QVERIFY(!workspace.activeProject().contains("collaboration"));
@@ -8613,7 +8704,7 @@ private:
       const auto peer = work()["peer"].toString();
       workspace.setDraft("Do not share this question");
       QVERIFY(workspace.sendRequest(""));
-      QTRY_COMPARE(model.Requests.size(), 1);
+      QTRY_COMPARE(model.Requests.size(), 2);
       QVERIFY(workspace.createSession(project));
       QCOMPARE(work()["mode"].toString(), "off");
       QVERIFY(work()["peers"].toList().isEmpty());
@@ -8629,7 +8720,7 @@ private:
       QTRY_VERIFY(find(row));
       QVERIFY(find(row)->property("text").toString().contains("CSV check"));
       QVERIFY(!find(row)->property("text").toString().contains("question"));
-      model.respond(0, test::answer("Done"));
+      model.respond(1, test::answer("Done"));
       QTRY_VERIFY(find(row) &&
                   find(row)->property("text").toString().contains("Completed"));
       auto preferences = appearance.preferences();
@@ -8645,7 +8736,7 @@ private:
       QTRY_COMPARE(work()["peer"].toString(), peer);
       QTRY_VERIFY(!find("coordinationMode"));
       QVERIFY(workspace.activeProject()["sessionId"].toString().isEmpty());
-      QCOMPARE(model.Requests.size(), 1);
+      QCOMPARE(model.Requests.size(), 2);
       return;
     }
     if (check == WindowCheck::PromptTargets) {

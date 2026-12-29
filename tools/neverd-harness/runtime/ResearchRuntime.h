@@ -25,6 +25,7 @@
 #include <optional>
 
 namespace neverd::harness {
+class CollaborationAgent;
 class ExpertCheck;
 class ExpertBatch;
 class ProjectWork;
@@ -69,6 +70,7 @@ struct ResearchRunOptions {
   PromptInstructions Instructions;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
+  QPointer<CollaborationAgent> PeerAgent;
   ProjectWork *Work = nullptr;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool UseAnalysisRole = true;
@@ -281,6 +283,7 @@ private:
   QString ToolHome, GuiAttachment;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
+  QPointer<CollaborationAgent> PeerAgent;
   QString SessionId, ContextDirectory, UserPrompt;
   PromptInstructions Instructions;
   bool SideConversation = false;

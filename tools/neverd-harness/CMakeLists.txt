@@ -68,7 +68,7 @@ set(NEVERD_HARNESS_SOURCES
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp models/SubscriptionAuth.cpp
-  runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ProjectWork.cpp runtime/Collaboration.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
+  runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ProjectWork.cpp runtime/Collaboration.cpp runtime/CollaborationAgent.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
   runtime/ChatContinuation.cpp runtime/ChatCompaction.cpp runtime/ChatRecovery.cpp
   runtime/AnswerSchema.cpp runtime/ChatDelivery.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/WorkbenchLink.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
 set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/WorkbenchHandoff.cpp app/HarnessContextController.cpp
@@ -183,7 +183,11 @@ if(BUILD_TESTING)
     add_test(NAME NeverDHarness.Collaboration
       COMMAND "${Python3_EXECUTABLE}" -IB "${collab_dir}/tests/Collab.py"
         "${collab_server}" "$<TARGET_FILE:neverd-harness>")
-    set_tests_properties(NeverDHarness.Collaboration PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+    add_test(NAME NeverDHarness.CollaborationAgents
+      COMMAND "${Python3_EXECUTABLE}" -IB "${collab_dir}/tests/Agents.py"
+        "${collab_server}" "$<TARGET_FILE:neverd-harness>")
+    set_tests_properties(NeverDHarness.Collaboration NeverDHarness.CollaborationAgents
+      PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   endif()
   # Native keyring qualification is opt-in on disposable hosted runners.
   # The normal test uses a process-local double (temporary DPAPI files on

@@ -30,11 +30,14 @@ impl Database {
         )?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
-            matches!(version, 0 | 1),
+            matches!(version, 0..=2),
             "unsupported database version {version}"
         );
         if version == 0 {
             db.execute_batch(include_str!("schema.sql"))?;
+        }
+        if version < 2 {
+            db.execute_batch(include_str!("agents.sql"))?;
         }
         let board = db.query_row("SELECT id FROM board", [], |r| r.get(0))?;
         let (sender, mut rx) = mpsc::channel::<Work>(QUEUE);
@@ -71,7 +74,7 @@ pub enum Kind {
     Answer,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Post {
     pub body: String,
@@ -79,6 +82,10 @@ pub struct Post {
     pub kind: Kind,
     #[serde(default)]
     pub reply_to: i64,
+    #[serde(default)]
+    pub dispatch: String,
+    #[serde(default)]
+    pub recipient: String,
 }
 
 #[derive(Serialize)]
@@ -93,6 +100,12 @@ pub struct Message {
     assignee: String,
     answered: bool,
     created_at: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    dispatch: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    recipient: String,
+    #[serde(skip)]
+    claimed: bool,
 }
 
 fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
@@ -107,6 +120,9 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         assignee: row.get("assignee")?,
         answered: row.get("answered")?,
         created_at: row.get("created_at")?,
+        dispatch: row.get("dispatch")?,
+        recipient: row.get("recipient")?,
+        claimed: row.get("claimed")?,
     })
 }
 
@@ -122,6 +138,17 @@ pub fn post(
         || post.body.contains('\0')
         || post.reply_to < 0
     {
+        return Err(ApiError::Invalid);
+    }
+    let addressed = !post.dispatch.is_empty();
+    if addressed {
+        if post.kind != Kind::Message
+            || !matches!(post.dispatch.as_str(), "task" | "handoff" | "result")
+            || (post.dispatch == "task") != (post.reply_to == 0)
+        {
+            return Err(ApiError::Invalid);
+        }
+    } else if !post.recipient.is_empty() {
         return Err(ApiError::Invalid);
     }
     let kind = match post.kind {
@@ -143,6 +170,8 @@ pub fn post(
             || old.body != post.body
             || old.kind != kind
             || old.reply_to != post.reply_to
+            || old.dispatch != post.dispatch
+            || old.recipient != post.recipient
         {
             return Err(ApiError::Conflict);
         }
@@ -159,6 +188,20 @@ pub fn post(
             )
             .optional()?
             .ok_or(ApiError::Invalid)?;
+        if addressed {
+            if !parent.claimed || parent.sender != post.recipient || parent.recipient != actor.name
+            {
+                return Err(ApiError::Forbidden);
+            }
+            if tx
+                .prepare_cached(
+                    "SELECT 1 FROM messages WHERE reply_to=? AND dispatch<>'' AND reply_to<>0",
+                )?
+                .exists([parent.id])?
+            {
+                return Err(ApiError::Conflict);
+            }
+        }
         thread = if parent.thread_id == 0 {
             parent.id
         } else {
@@ -185,33 +228,65 @@ pub fn post(
     }
     // UNIQUE(channel,seq) supplies the rightmost sequence without a table scan.
     let saved = tx.query_row(
-        "INSERT INTO messages(channel,seq,sender,request_id,body,kind,reply_to,thread_id,assignee)
-         VALUES (?1,(SELECT coalesce(max(seq),0)+1 FROM messages WHERE channel=?1),?2,?3,?4,?5,?6,?7,?8)
+        "INSERT INTO messages(channel,seq,sender,request_id,body,kind,reply_to,thread_id,assignee,dispatch,recipient)
+         VALUES (?1,(SELECT coalesce(max(seq),0)+1 FROM messages WHERE channel=?1),?2,?3,?4,?5,?6,?7,?8,?9,?10)
          RETURNING *",
-        params![channel, actor.name, key, post.body, kind, post.reply_to, thread, assignee],
+        params![channel, actor.name, key, post.body, kind, post.reply_to, thread, assignee, post.dispatch, post.recipient],
         message,
     )?;
     tx.commit()?;
     Ok((saved, true))
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Claim {
+    pub id: i64,
+    pub peer: String,
+}
+
+// A single grant, not a lease: a missing receipt must not repeat a paid turn.
+pub fn claim(db: &Connection, channel: &str, actor: &Account, request: &Claim) -> ApiResult<()> {
+    let changed = db.execute(
+        "UPDATE messages SET claimed=1 WHERE id=? AND channel=? AND recipient=? AND sender=?
+         AND dispatch IN ('task','handoff') AND claimed=0",
+        params![request.id, channel, actor.name, request.peer],
+    )?;
+    if changed == 0 {
+        return Err(ApiError::Conflict);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Query {
     pub after: Option<i64>,
     pub before: Option<i64>,
     pub wait: u64,
     pub tasks: bool,
+    pub peer: Option<String>,
 }
 
 pub fn page(
     db: &Connection,
     channel: &str,
     actor: &Account,
-    query: Query,
+    query: &Query,
 ) -> ApiResult<Vec<Message>> {
     let mut rows = Vec::new();
-    if query.tasks {
+    if let Some(peer) = &query.peer {
+        let mut stmt = db.prepare_cached(
+            "SELECT * FROM messages WHERE channel=? AND recipient=? AND sender=? AND seq>?
+             AND dispatch<>'' AND claimed=0 ORDER BY seq LIMIT ?",
+        )?;
+        for row in stmt.query_map(
+            params![channel, actor.name, peer, query.after, PAGE + 1],
+            message,
+        )? {
+            rows.push(row?);
+        }
+    } else if query.tasks {
         let owner = if actor.owner.is_empty() {
             &actor.name
         } else {
@@ -263,10 +338,11 @@ mod tests {
     fn an_answer_and_its_receipt_are_one_transaction() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(include_str!("agents.sql")).unwrap();
         let question = Post {
             kind: Kind::Question,
             body: "ready?".into(),
-            reply_to: 0,
+            ..Post::default()
         };
         let human = actor("owner", "");
         let id = post(&mut db, "build", &actor("ci", "owner"), "q", question)
@@ -282,6 +358,7 @@ mod tests {
             kind: Kind::Answer,
             body: "yes".into(),
             reply_to: id,
+            ..Post::default()
         };
         let pending = Query {
             tasks: true,
@@ -291,13 +368,13 @@ mod tests {
             post(&mut db, "build", &human, "a", answer()),
             Err(ApiError::Storage)
         ));
-        assert_eq!(page(&db, "build", &human, pending).unwrap().len(), 1);
+        assert_eq!(page(&db, "build", &human, &pending).unwrap().len(), 1);
         db.execute_batch("DROP TRIGGER reject").unwrap();
         let (saved, created) = post(&mut db, "build", &human, "a", answer()).unwrap();
         assert!(created);
         let (receipt, created) = post(&mut db, "build", &human, "a", answer()).unwrap();
         assert!(!created);
         assert_eq!(saved.id, receipt.id);
-        assert!(page(&db, "build", &human, pending).unwrap().is_empty());
+        assert!(page(&db, "build", &human, &pending).unwrap().is_empty());
     }
 }

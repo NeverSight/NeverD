@@ -1784,8 +1784,20 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 轮 · %3/%4 美元 · %5 项待回复 · 已完成 %6 项</translation>
+    </message>
+    <message>
         <source>Access denied. Check the channel and token.</source>
         <translation>访问被拒绝，请检查频道和令牌。</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>智能体自主协作</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>智能体自主协作已关闭。</translation>
     </message>
     <message>
         <source>Answer</source>
@@ -1804,12 +1816,28 @@ Analysis revision %3 · %4</source>
         <translation>频道</translation>
     </message>
     <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>请检查当前对话的模型、对端智能体、上限和单价。</translation>
+    </message>
+    <message>
         <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
         <translation>请检查连接设置或消息内容（最多 8192 个 UTF-8 字节）。</translation>
     </message>
     <message>
         <source>Cross-machine collaboration</source>
         <translation>跨机协作</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>开始分工</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>为本对话开启</translation>
+    </message>
+    <message>
+        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
+        <translation>在此输入一个共同目标，或让主对话委派任务。结果会出现在频道里。</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1820,8 +1848,20 @@ Analysis revision %3 · %4</source>
         <translation>最新消息</translation>
     </message>
     <message>
+        <source>Listening for %1</source>
+        <translation>正在等待 %1 的消息</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>本机预算（美元）</translation>
+    </message>
+    <message>
         <source>Mark as read</source>
         <translation>标为已读</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>每百万令牌最高单价（美元）</translation>
     </message>
     <message>
         <source>NeverD Collab server</source>
@@ -1836,8 +1876,12 @@ Analysis revision %3 · %4</source>
         <translation>未收到回执。可重试同一条消息或断开连接。</translation>
     </message>
     <message>
-        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
-        <translation>默认关闭。连接仅对当前项目有效，断开连接或关闭项目后失效。只共享你在这里发送的消息，不保存令牌。</translation>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>默认关闭。两端分别填写对方的智能体名称并开启。本对话可委派文字任务。即使关闭面板，对方的新任务也会唤醒不带工具的模型。频道成员都能看到协作消息。</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>默认关闭，不保存令牌。使用智能体令牌连接后，可另行开启自主协作。</translation>
     </message>
     <message>
         <source>Older</source>
@@ -1848,6 +1892,10 @@ Analysis revision %3 · %4</source>
         <translation>待答问题</translation>
     </message>
     <message>
+        <source>Peer agent</source>
+        <translation>对端智能体</translation>
+    </message>
+    <message>
         <source>Personal or agent token</source>
         <translation>个人或智能体令牌</translation>
     </message>
@@ -1856,12 +1904,60 @@ Analysis revision %3 · %4</source>
         <translation>回复</translation>
     </message>
     <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>要求按 JSON Schema 回复（仅限兼容的模型服务）</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>每次请求预留 %1 美元，待核实 %2 美元。</translation>
+    </message>
+    <message>
         <source>Send</source>
         <translation>发送</translation>
     </message>
     <message>
+        <source>Shared goal</source>
+        <translation>共同目标</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>停止本机协作</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>已停止：请检查模型、上下文窗口和回复格式。</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>已停止：请检查服务器版本、连接和对端智能体。</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>已停止：未收到确认。请先查看频道，再决定是否重试。</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>已停止：剩余预算不足以发起下一次请求。</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>已停止：已达到轮次上限。</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>已停止：文字中包含本机路径或凭据。</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>已停止：无法核实令牌用量。</translation>
+    </message>
+    <message>
         <source>The channel changed. Refresh before sending.</source>
         <translation>频道已变化，请刷新后再发送。</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>请填写输入、输出和缓存中的最高单价。预算只约束本机的自动调用，普通对话和对端机器单独计费。</translation>
     </message>
     <message>
         <source>Write to this channel</source>
