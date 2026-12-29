@@ -14,7 +14,8 @@ F2, F3, F6, F7 = b"\x1bOQ", b"\x1bOR", b"\x1b[17~", b"\x1b[18~"
 
 def select_chat(view, title, *expected):
     view.write(F2)
-    view.expect("Workspace", title)
+    # The picker can filter before the input receipt, but ignores Enter until then.
+    view.expect("Workspace", title, "Enter Select")
     view.write(title.encode() + b"\r")
     view.expect("  /  " + title, "F4 Evidence", *expected)
 
@@ -59,14 +60,15 @@ def exercise(tui, cli, root, server):
         view.expect("RUNNING")
         wait_for_request(server, 1)
         view.submit(queued)
-        view.expect("1 queued", "F5 Queue", "F6 Add now")
+        # A queue update can arrive while the composer still says SENDING.
+        view.expect("RUNNING", "1 queued", "F5 Queue", "F6 Add now")
         if os.name != "nt":
             view.write(b"\x1b[?2004;1$y")
             view.expect("F5 Queue (Enter)", "F6 Add now")
             view.write(priority.encode() + b"\r")
         else:
             view.submit(priority)
-        view.expect("2 queued")
+        view.expect("RUNNING", "2 queued")
         view.write(update.encode())
         view.expect(update)
         view.write(F3)
