@@ -2359,6 +2359,33 @@ TEST(SymMBAHigherProduct, AllowsADirectSplitAfterRepeatedLiteralReads) {
   expectBooleanColumns(C, E, T);
 }
 
+TEST(SymMBAHigherProduct, KeepsTheWideSourceTableAfterProvingAnAlias) {
+  constexpr unsigned W = 16385;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto D = C.mkVar("d", W), F = C.mkVar("f", W);
+  // U implies P. A single polarized arm has no gated partner, but
+  // the source column still reduces to P ^ ~D without a literal mask.
+  auto P = C.mkXor({X, Y, Z}), U = C.mkAnd({X, Y, Z});
+  auto S = C.mkXor({C.mkAnd(P, C.mkNot(U)), U, C.mkNot(D)});
+  auto M = C.mkXor(F, C.mkAnd(X, Y));
+  auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+  // X ^ Y ^ (X | Y) = X & Y, so L replaces both copies of A in 3*A*A*B.
+  auto L = C.mkAnd(S, C.mkXor({F, X, Y, C.mkOr(X, Y)}));
+  auto K = C.mkConst(W, 3);
+  auto In = C.mkAdd({C.mkMul({A, A, A}), C.mkMul({K, A, B, B}),
+                     C.mkMul({K, L, L, B}), C.mkMul({B, B, B})});
+  auto Out = foldPowerRow(C, In, 512);
+  auto T = C.mkXor(P, C.mkNot(D));
+  EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(C.mkMul({T, T, T})));
+  expectBooleanColumns(C, In, Out);
+  // Unlike uniform columns, A=1 and B=2 make both mixed products live.
+  std::array Args{llvm::APInt(W, 3), llvm::APInt(W, 1), llvm::APInt(W, 1),
+                  llvm::APInt::getAllOnes(W), llvm::APInt(W, 0)};
+  EXPECT_EQ(C.eval(In, Args), llvm::APInt(W, 27));
+  EXPECT_EQ(C.eval(Out, Args), C.eval(In, Args));
+}
+
 TEST(SymMBAHigherProduct, FitsSignedCarryAndMuxInOnePowerRowBudget) {
   for (unsigned W : {65u, 8193u})
     for (unsigned Fault : {0u, 1u, 2u}) {
@@ -2872,6 +2899,40 @@ TEST(SymMBAHigherProduct, RecoversWrappedSmallLinearFactors) {
     detail::WorkBudget Proof(1u << 20);
     EXPECT_TRUE(detail::proveArithmeticIdentity(C, Out, Expected, Proof));
   }
+}
+
+TEST(SymMBAHigherProduct, FixesOnlyTheMissingSignInAWrappedFactor) {
+  constexpr unsigned W = 8;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto S = C.mkXor({X, Y, Z, C.mkAnd(X, Y), C.mkAnd(Y, Z)});
+  auto A = C.mkAnd(S, C.mkVar("m", W)), B = C.mkAnd(S, C.mkVar("n", W));
+  auto K = [&](int V) { return llvm::APInt(W, V, true); };
+  // Over a byte (7A + B)(99A - 49B) gets just the sign of 53A^2
+  // wrong. The repaired pair preserves the middle and last coefficients.
+  auto Row = powerRow(6, K(53), 0, 2);
+  auto Cross = powerRow(6, K(12), 1, 1);
+  auto Right = powerRow(6, K(-49), 2);
+  for (unsigned I = 0; I <= 6; ++I)
+    Row[I] += Cross[I] + Right[I];
+  auto In = expandedPower(C, B, A, Row);
+  auto L = C.mkAdd(C.mkMul(C.mkConst(K(71)), A), B);
+  auto H =
+      C.mkAdd(C.mkMul(C.mkConst(K(-93)), A), C.mkMul(C.mkConst(K(-49)), B));
+  auto Sum = C.mkAdd(A, B);
+  auto Expected = C.mkMul({Sum, Sum, Sum, Sum, L, H});
+  auto Out = foldPowerRow(C, In, 128);
+  EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Expected));
+  detail::WorkBudget Proof(1u << 20);
+  EXPECT_TRUE(detail::proveArithmeticIdentity(C, Out, Expected, Proof));
+  // A=1,B=0 exposes the originally wrong sign bit. With more room
+  // the parity inside the gates can shrink too.
+  std::array Args{K(1), K(0), K(0), K(1), K(0)};
+  EXPECT_EQ(C.eval(Out, Args), K(53));
+  auto More = foldPowerRow(C, In, 192);
+  EXPECT_LT(C.readabilityCost(More), C.readabilityCost(Out));
+  EXPECT_EQ(C.eval(More, Args), K(53));
+  expectBooleanColumns(C, In, More);
 }
 
 TEST(SymMBAHigherProduct, ReusesOnlyTheProvedLiteralShiftWindows) {

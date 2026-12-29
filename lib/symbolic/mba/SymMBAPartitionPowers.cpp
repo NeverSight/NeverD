@@ -351,6 +351,17 @@ struct PartitionPowers {
     return true;
   }
 
+  // Even a shallow word can contain an entire parity of products.
+  bool hasParityProducts(const SymContext &Ctx) const {
+    auto V = Inputs.Source;
+    if (Ctx.op(V) == SymOp::Not)
+      V = Ctx.operand(V, 0);
+    return Ctx.op(V) == SymOp::Xor &&
+           llvm::count_if(Ctx.operands(V), [&](SymRef X) {
+             return Ctx.op(X) == SymOp::And;
+           }) >= 2;
+  }
+
   // Test the original words and every extra factor, not just the
   // positive selector. Overlapping masks also retain their other input.
   bool complete(const SymContext &Ctx, SymRef Shared = {}) const {
@@ -1677,6 +1688,7 @@ struct PowerExpansion {
   const PartitionPowers &Row;
   WorkBudget &Budget;
   const unsigned Width;
+  const SymRef Sum;
   const size_t Span = Row.Last - Row.First;
   const size_t Pairs = Span / 2;
   const size_t FullWords = llvm::APInt::getNumWords(Width);
@@ -1908,6 +1920,8 @@ struct PowerExpansion {
   bool split(const llvm::APInt &U, const llvm::APInt &V, const llvm::APInt &T) {
     constexpr unsigned Bits = (std::numeric_limits<int64_t>::digits - 3) / 2;
     const auto S = Row.Inputs.Source;
+    // The explicit sum and both of its edges are part of the
+    // overlapping result. Reuse the caller's node for this sum.
     const size_t Build = 4 * Units + Row.Degree + 8 + (Row.Mask ? 0 : 3);
     // Preserve the mask's own pending optimization: the two factors each
     // contain the selected arm, so refining the selector can save more.
@@ -1931,7 +1945,13 @@ struct PowerExpansion {
                                                        readingCost(Ctx, Row.B));
     // Until a column has been proved, read the source itself
     // as well as the three forms which may reach word synthesis.
-    const auto Passes = Row.Mask ? 3 + unsigned(!Row.Verified.active()) : 6;
+    // A shallow parity can be rewritten directly in each arm. The
+    // selectors were checked above. Allow a read, plan, build and
+    // check per arm instead of opening the source a third time.
+    const auto Passes = Row.Mask ? 3 + unsigned(!Row.Verified.active())
+                        : simpleInput(Ctx, S) && Row.hasParityProducts(Ctx)
+                            ? 4u
+                            : 6u;
     if (Size <=
         (Free - std::min(Free, Wide * bitwiseSynthesisWork(3))) / Passes)
       return false;
@@ -1965,6 +1985,7 @@ struct PowerExpansion {
         return false;
       const int64_t Mask = llvm::maskTrailingOnes<uint64_t>(Width);
       size_t Probe = std::min(Size, Budget.available() - Build);
+      const int64_t Sign = (Mask + 1) / 2;
       Y = 1;
       Z = B;
       for (X = 1;; X += 1 + (A & 1)) {
@@ -1973,13 +1994,37 @@ struct PowerExpansion {
         Probe -= 3;
         Budget.consume(3);
         K = (C - X * B) & Mask;
-        if (!((X * K - A) & Mask))
+        const auto Error = (X * K - A) & Mask;
+        if (Error & (Sign - 1))
+          continue;
+        if (!Error)
           break;
+        // A sign-only miss can sometimes be repaired by flipping one
+        // bit of X. The product changes by d*(K-X*B)-d*d*B. Choose
+        // |d| to toggle the sign and require d*d to vanish at Width.
+        if (Probe < 5)
+          continue;
+        Probe -= 2;
+        Budget.consume(2);
+        const unsigned Low = std::countr_zero(uint64_t(K - X * B));
+        if (2 * (Low + 1) > Width)
+          continue;
+        Probe -= 3;
+        Budget.consume(3);
+        const auto Next = X ^ (Sign >> Low);
+        const auto Other = (C - Next * B) & Mask;
+        if (!((Next * Other - A) & Mask)) {
+          X = Next;
+          K = Other;
+          break;
+        }
       }
     }
     Budget.consume(Build);
     const bool Left = readingCost(Ctx, Row.A) <= readingCost(Ctx, Row.B);
     auto Scale = [&](int64_t Value, SymRef Word) {
+      if (Value == 1)
+        return Word;
       return Ctx.mkMul(Ctx.mkConst(llvm::APInt(Width, Value, true, true)),
                        Word);
     };
@@ -1990,7 +2035,6 @@ struct PowerExpansion {
         std::swap(P, Q);
       return Ctx.mkAdd(Scale(Q, S), Scale(P - Q, Left ? Row.A : Row.B));
     };
-    auto Sum = Row.Mask ? S : Ctx.mkAdd(Row.A, Row.B);
     llvm::SmallVector<SymRef, MaxDegree> Terms(Span - 2, Sum);
     Terms.append(Row.Degree - Row.Last, Row.A);
     Terms.append(Row.First, Row.B);
@@ -2356,7 +2400,8 @@ struct PowerExpansion {
     return Factors.size() == 1 ? Factors.front() : Ctx.mkMul(Factors);
   }
 
-  SymRef reconstruct(SymRef S) {
+  SymRef reconstruct() {
+    const auto S = Sum;
     if (Factored)
       return Factored;
     if (Span == 1 && Row.Mask && Ctx.op(S) == SymOp::LShr) {
@@ -2484,9 +2529,9 @@ SymRef recover(SymContext &Ctx, const PartitionPowers &Row, SymRef E, SymRef S,
   };
   const auto Width = Ctx.width(E);
   {
-    PowerExpansion P{Ctx, Row, Budget, Width};
+    PowerExpansion P{Ctx, Row, Budget, Width, S};
     if (P.prepare(Opts.MaxTableBytes - P.storage(Width))) {
-      Offer(P.reconstruct(S));
+      Offer(P.reconstruct());
     }
   }
   Offer(shareScale(Ctx, Row, E, Budget));
@@ -3107,9 +3152,21 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
       Budget.canConsume(2 * (2 * bitwiseSynthesisWork(3) + ExtraBlocks));
   // A simple switch need not be synthesized a second time in both
   // polarities when there is only room to read one copy of its source.
+  auto FitsBoth = [&] {
+    const size_t Leaf = bitwiseSynthesisWork(3);
+    if (!Budget.canConsume(Leaf))
+      return false;
+    // Reserve a read and a check of each of S, A and B. With
+    // overlapping selectors the gates themselves must also fit.
+    const auto Available = (Budget.available() - Leaf) / 2;
+    if (Cost > Available / 3)
+      return false;
+    return Row.Mask ||
+           llvm::SaturatingAdd(readingCost(Ctx, Row.A),
+                               readingCost(Ctx, Row.B)) <= Available - Cost;
+  };
   const bool Shared = Words.size() == 1 && Words.front().From == In.Source &&
-                      (Single || ReuseWord || Cost > Budget.available() / 6 ||
-                       !Budget.canConsume(6 * Cost + bitwiseSynthesisWork(3)));
+                      (Single || ReuseWord || !FitsBoth());
   const bool Local = Cost > Budget.available() / 2;
   // Two parity networks can survive in three forms: S, S & M and
   // S & ~M. If reading, rebuilding and checking those forms separately
@@ -3229,7 +3286,12 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
                 }) &&
             (Free < llvm::SaturatingAdd(readingCost(Ctx, V),
                                         2 * bitwiseSynthesisWork(3)) ||
-             readingCost(Ctx, V) > Free / (2 + ExtraBlocks));
+             // A literal-free plan can leave its identity masks implicit.
+             // Keep the table path if two leaves and the structural
+             // reads, builds and checks fit. The plan still has to pay
+             // for every actual gate and verify its output.
+             (readingCost(Ctx, V) > Free / (2 + ExtraBlocks) &&
+              Cost > (Free - 2 * bitwiseSynthesisWork(3)) / 6));
         // A wide parity of products lies outside the small parity
         // walk. Reuse the root's literal pairing with its column check
         // when this source alone would dominate all three views.
@@ -3440,13 +3502,7 @@ SymRef foldPowerTerms(SymContext &Ctx, PowerSum &Input, const MBAOptions &Opts,
     Status = ProductFold::Complete;
     return Out;
   }
-  auto V = Row.Inputs.Source;
-  if (Ctx.op(V) == SymOp::Not)
-    V = Ctx.operand(V, 0);
-  const bool Polynomial = Complete && Ctx.op(V) == SymOp::Xor &&
-                          llvm::count_if(Ctx.operands(V), [&](SymRef X) {
-                            return Ctx.op(X) == SymOp::And;
-                          }) >= 2;
+  const bool Polynomial = Complete && Row.hasParityProducts(Ctx);
   if ((Covers || !Complete || Polynomial ||
        (Aliases && compositeSelector(Ctx, Row.Mask))) &&
       !Budget.unlimited()) {
@@ -3508,9 +3564,9 @@ SymRef foldPowerFactors(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
         if (Match && Row.Mask && !Row.Remainder) {
           WorkBudget Free(Budget.unlimited() ? Budget.available()
                                              : Budget.available() - Reserve);
-          PowerExpansion P{Ctx, Row, Free, Width};
+          PowerExpansion P{Ctx, Row, Free, Width, Row.Inputs.Source};
           if (P.prepare(Opts.MaxTableBytes - Live - P.storage(Width))) {
-            auto Out = P.reconstruct(Row.Inputs.Source);
+            auto Out = P.reconstruct();
             if (Out && readingScore(Ctx, Out) < readingScore(Ctx, T))
               Reduced = Out;
           }
