@@ -1768,6 +1768,10 @@ TEST(FrameStorage, RegionsLieWithTheFewestBytesBetweenThem) {
   // begin at one.
   EXPECT_EQ(laidOut({{-0x40, -0x20}, {-0x18, -8}}),
             "-24@0 -64@24 size 56 entry 88");
+  // A small one that comes first would leave the aligned one behind it eight
+  // bytes too early.
+  EXPECT_EQ(laidOut({{-0x58, -0x50}, {-0x48, -0x28}}),
+            "-72@0 -88@32 size 40 entry 72");
   // The one the entry stack pointer ends tells its place.
   EXPECT_EQ(laidOut({{-0x38, -0x18}, {-8, 0}}), "-56@0 -8@32 size 40 entry 40");
   // A number of the frame differs from every other activation's, even where
@@ -1775,6 +1779,26 @@ TEST(FrameStorage, RegionsLieWithTheFewestBytesBetweenThem) {
   EXPECT_EQ(laidOut({}, true), "size 16 entry 8");
   // It is as aligned as the stack, however small the region that tells it.
   EXPECT_EQ(laidOut({{-0x10, -8}}, true), "-16@8 size 16 entry 24");
+}
+
+TEST(FrameStorage, TheirOrderIsTheFramesUnlessAnotherOneSavesBytes) {
+  const auto Order = [](std::vector<FramePiece> Pieces) {
+    const FrameStorage Storage =
+        layOutFrameStorage(std::move(Pieces), 0x30, /*NamesEntry=*/false);
+    std::string Text;
+    for (const FramePiece &Piece : Storage.Pieces)
+      Text += std::to_string(Piece.Region.Begin) + "@" +
+              std::to_string(Piece.Offset) + " ";
+    return Text + std::to_string(Storage.Size);
+  };
+  EXPECT_EQ(Order({{{-0x30, -0x20}, 8}, {{-0x20, -0x10}, 16}}),
+            "-48@0 -32@16 32");
+  // The aligned one leaves the small one a place, not the other way round.
+  EXPECT_EQ(Order({{{-0x30, -0x28}, 8}, {{-0x20, -0x10}, 16}}),
+            "-32@0 -48@16 24");
+  // Of two as aligned the one with an odd end goes last.
+  EXPECT_EQ(Order({{{-0x30, -0x2C}, 8}, {{-0x28, -0x20}, 8}}),
+            "-40@0 -48@8 12");
 }
 
 TEST(FrameStorage, AnAddressPastARegionIsThatRegions) {

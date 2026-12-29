@@ -647,25 +647,40 @@ TEST(HighCFrameStorage, AnAlignedObjectStaysAligned) {
 TEST(HighCFrameStorage, BetweenTwoObjectsLiesOnlyPadding) {
   // The storage has its objects in another order than the frame. Before the
   // second of the frame lie the bytes of the first there, but not here.
-  Printed Moved({{-32, -24}, {-24, -8}, {-8, -4}});
-  Moved.store(P::at(-32), P::parameter(0))
+  Printed Moved({{-44, -36}, {-36, -24}, {-20, -12}});
+  Moved.store(P::at(-44), number(1, 4))
+      .store(P::at(-36), number(1, 4))
+      .store(P::at(-20), number(2, 4))
+      .call("change", {P::at(-44)})
+      .call("change", {P::at(-36)})
+      .call("halve", {P::at(-20)})
+      .returns(plus(plus(word(-44, 4), word(-36, 4)), word(-20, 4)));
+  EXPECT_EQ(
+      Moved.declares(),
+      "_Alignas(8) struct frame_1000 { uint32_t var_m2C; uint8_t var_m28[4]; "
+      "uint32_t var_m14; uint8_t var_m10[4]; uint8_t gap10[4]; uint32_t "
+      "var_m24; uint8_t var_m20[8]; } stack_storage;");
+  Moved.runs(std::string(kChange) + kHalve +
+             "int main(void) { return f(1, 2) != 101 + 101 + 1; }\n");
+  // The most aligned object comes first where that saves the bytes.
+  Printed Dense({{-32, -24}, {-24, -8}, {-8, -4}});
+  Dense.store(P::at(-32), P::parameter(0))
       .store(P::at(-24), number(1, 4))
       .store(P::at(-8), number(2, 4))
       .call("change", {P::at(-32)})
       .call("change", {P::at(-24)})
       .call("halve", {P::at(-8)})
       .returns(plus(plus(word(-32), word(-24, 4)), word(-8, 4)));
-  EXPECT_EQ(Moved.declares(),
-            "_Alignas(16) struct frame_1000 { uint64_t var_m20; uint32_t "
-            "var_m8; uint8_t gapC[4]; uint32_t var_m18; uint8_t "
-            "var_m14[12]; } stack_storage;");
-  Moved.runs(std::string(kChange) + kHalve +
+  EXPECT_EQ(Dense.declares(),
+            "_Alignas(16) struct frame_1000 { uint32_t var_m18; uint8_t "
+            "var_m14[12]; uint64_t var_m20; uint32_t var_m8; } "
+            "stack_storage;");
+  Dense.runs(std::string(kChange) + kHalve +
              "int main(void) { return f(1, 2) != 101 + 101 + 1; }\n");
   // The end of the first says nothing of what the second begins with, which
   // is a value that lies across the beginning of an array.
-  OneObject Debug("floats", -20,
-                  NdType::makeArray(NdType::makeFloat(4), 3, 12));
-  Printed Ends({{-56, -44}, {-44, -24}, {-24, -8}});
+  OneObject Debug("floats", -20, NdType::makeArray(NdType::makeFloat(4), 2, 8));
+  Printed Ends({{-56, -44}, {-44, -24}, {-24, -12}});
   Ends.Debug = &Debug;
   Ends.store(P::at(-56), P::parameter(1))
       .call("memset", {P::at(-56), number(0), number(4)})
@@ -676,7 +691,7 @@ TEST(HighCFrameStorage, BetweenTwoObjectsLiesOnlyPadding) {
       .returns(plus(plus(word(-56, 4), word(-40)), word(-24)));
   EXPECT_EQ(Ends.declares(),
             "struct frame_1000 { uint64_t var_m38; uint8_t gap8[8]; uint8_t "
-            "var_m18[4]; uint8_t floats[12]; } stack_storage; uint64_t "
+            "var_m18[4]; uint8_t floats[8]; } stack_storage; uint64_t "
             "var_m28;");
   Ends.runs(std::string(kHalve) +
             "int main(void) { return f(1, 2) != 1 + 0x400000003; }\n");
@@ -934,8 +949,8 @@ TEST(HighCFrameStorage, BytesNoMemberHoldsHaveTheirPlace) {
       .call("change", {P::at(-16)})
       .returns(plus(word(-28), word(-16)));
   EXPECT_EQ(C.declares(),
-            "struct frame_1000 { uint8_t floats[16]; "
-            "uint8_t var_m18[4]; uint64_t var_m10; } stack_storage;");
+            "struct frame_1000 { uint64_t var_m10; uint8_t floats[16]; "
+            "uint8_t var_m18[4]; } stack_storage;");
   C.runs(std::string(kChange) + "int main(void) { return f(1, 2) != 103; }\n");
 }
 

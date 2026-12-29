@@ -910,10 +910,10 @@ TEST(LLVMFrameRegions, ThePaddingBehindAnObjectIsNoneOfItsBytes) {
   ret void
 )",
            "declare void @use(ptr, ptr)");
-  EXPECT_TRUE(L.split(objects({{-56, -44}, {-24, -8}})));
+  EXPECT_TRUE(L.split(objects({{-56, -44}, {-24, -12}})));
   EXPECT_EQ(L.members(), "uint64_t var_m38; uint8_t var_m30[4]; "
                          "uint8_t gapC[4]; uint32_t var_m18; "
-                         "uint8_t var_m14[12];");
+                         "uint8_t var_m14[8];");
 }
 
 TEST(LLVMFrameRegions, WhatLeavesTheFramePrintsUnderItsPlace) {
