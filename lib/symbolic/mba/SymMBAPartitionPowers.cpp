@@ -3836,8 +3836,21 @@ struct PartitionIdentity {
         if (!Proof.consume(2 * Words))
           return false;
         if (!V->isZero()) {
-          if (!D)
-            return false;
+          if (!D) {
+            // A sign offset flips parity on every assignment. Only
+            // distribute it if the disjoint regions cover the entire
+            // Boolean column, including every all-zero input case.
+            if (!V->isSignMask() || !Proof.consume(Regions.size()))
+              return false;
+            uint64_t Covered = 0;
+            for (auto R : Regions)
+              Covered |= R;
+            if (Covered != UINT64_MAX)
+              return false;
+            Parity ^= (1u << Regions.size()) - 1;
+            V.reset();
+            continue;
+          }
           // At the sign scale only pure powers affect the result:
           // disjoint words cannot both be odd. More generally a
           // two-word product has at least min(i,j) trailing zeros.
@@ -3954,7 +3967,22 @@ SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   if (!Budget.canConsume(Work))
     return E;
   Budget.consume(Work);
-  auto Result = Ctx.mkAdd(Bias, T);
+  // At the sign scale K = -K, so K + K*X = K*~X. Check every
+  // limb, reusing K instead of constructing its wide negation.
+  // A literal-free gate admits NOT without opening a hidden mask.
+  SymRef Result;
+  if (Ctx.op(T) == SymOp::Mul && Ctx.numOperands(T) == 2 &&
+      Ctx.operand(T, 0) == Bias) {
+    auto Digits = Ctx.constWords(Bias);
+    const auto X = Ctx.operand(T, 1);
+    if (Digits.back() == (uint64_t{1} << ((Ctx.width(E) - 1) % 64)) &&
+        llvm::all_of(Digits.drop_back(), [](uint64_t V) { return !V; }) &&
+        (Ctx.isVar(X) || (isBitwise(Ctx.op(X)) && Ctx.numOperands(X) >= 2 &&
+                          !Ctx.isConst(Ctx.operand(X, 0)))))
+      Result = Ctx.mkMul(Bias, Ctx.mkNot(X));
+  }
+  if (!Result)
+    Result = Ctx.mkAdd(Bias, T);
   if (readingScore(Ctx, Result) >= readingScore(Ctx, E))
     return E;
   Status = State;

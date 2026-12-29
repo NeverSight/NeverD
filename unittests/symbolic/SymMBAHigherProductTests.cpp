@@ -3307,6 +3307,18 @@ TEST(SymMBAHigherProduct, RecoversWideOppositeScalesWithOneInteriorDifference) {
       EXPECT_LE(C.readabilityCost(Short), C.readabilityCost(Ref));
       MBAOptions Opts;
       EXPECT_TRUE(detail::provePartitionIdentity(C, Sum, Short, Opts));
+      if (!Full) {
+        // The sign weight observes only parity. An equal offset
+        // flips it, unlike Offset above, whose lower bits survive.
+        auto High = C.mkConst(Sign);
+        auto Same = C.mkAdd(
+            {High, expandedPower(C, A, B, P), expandedPower(C, L, R, Q), Tail});
+        auto Want = C.mkMul(High, C.mkNot(Bit));
+        auto Out = foldPowerRow(C, Same, 512);
+        EXPECT_EQ(Out, Want);
+        EXPECT_TRUE(detail::provePartitionIdentity(C, Same, Out, Opts));
+        EXPECT_FALSE(detail::provePartitionIdentity(C, Sum, Want, Opts));
+      }
       Opts.MaxWork = 2048;
       Opts.VerifySamples = 0;
       auto Deep = simplifyMBADeep(C, Sum, Opts);
@@ -3353,6 +3365,12 @@ TEST(SymMBAHigherProduct, RechecksTheEmittedPolynomialAtTheOriginalWidth) {
     EXPECT_FALSE(Proves(In, C.mkAdd(Out, C.mkConst(Middle))));
     EXPECT_TRUE(Proves(Diff(Sign), C.mkMul(C.mkConst(Sign), L)));
     EXPECT_FALSE(Proves(Diff(Sign), C.mkZero(W)));
+    auto High = C.mkConst(Sign);
+    auto Flip = [&](SymRef T) { return C.mkAdd(High, C.mkMul(High, T)); };
+    EXPECT_TRUE(Proves(Diff(Sign), Flip(C.mkNot(L))));
+    // L and R cover only X. At X=0 the offset has no cancelling term.
+    EXPECT_FALSE(Proves(Diff(Sign), Flip(R)));
+    EXPECT_FALSE(Proves(Diff(Sign), Flip(C.mkNot(R))));
     // A single Boolean assignment separates the six-input words.
     auto One = C.mkAnd({X, Y, Z, U, V, T});
     EXPECT_FALSE(Proves(In, C.mkAdd(Out, One)));
