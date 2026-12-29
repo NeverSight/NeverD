@@ -616,11 +616,23 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     auto *Br = llvm::cast<llvm::CondBrInst>(
         Layout[Original(T.Index)]->getTerminator());
     const auto *V = Br->getCondition();
-    if (llvm::isa<llvm::Argument>(V))
+    // A value already printed on its path is as short as an
+    // argument. Do not expand a deferred read or an inline definition.
+    auto Name = [&](const llvm::Value *X) {
+      return llvm::isa<llvm::Argument, llvm::ConstantInt>(X) ||
+             (ValNames.count(X) && !Analysis.Inlinable.count(X) &&
+              !ValueTexts.count(X) && !DeferredUnknownFlags.count(X));
+    };
+    if (Name(V))
       return true;
-    auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(V);
-    return Cmp && llvm::isa<llvm::Argument>(Cmp->getOperand(0)) &&
-           llvm::isa<llvm::ConstantInt>(Cmp->getOperand(1));
+    auto Operand = [&](const llvm::Value *X) {
+      if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(X))
+        if (Cast->isIntegerCast() && Analysis.Inlinable.count(Cast))
+          X = Cast->getOperand(0);
+      return Name(X);
+    };
+    const auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(V);
+    return Cmp && Operand(Cmp->getOperand(0)) && Operand(Cmp->getOperand(1));
   };
   auto Copies = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
                     int Level) {

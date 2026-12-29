@@ -2316,18 +2316,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       emitIndent(Indent);
     // Two small tests with the same bypass require just one level.
     // The second operand remains short-circuited and owns its source span.
-    auto Simple = [](const ExprPtr &E) {
-      if (!E)
+    // A named comparison is still a short test through an integer
+    // view. Inspect the underlying names, but print the original casts.
+    auto Simple = [&](const ExprPtr &E) {
+      auto Name = [](const HighExpr *X) {
+        return X && (X->Kind == ExprKind::Var || X->Kind == ExprKind::Phi);
+      };
+      const auto *Test = unwrapIntegerView(E.get());
+      if (!Test || Name(Test))
+        return Test != nullptr;
+      if (Test->Kind == ExprKind::UnaryOp && Test->Op == NdOp::BOOL_NOT)
+        return Test->Operands.size() == 1 &&
+               Name(unwrapIntegerView(Test->Operands[0].get()));
+      if (Test->Kind != ExprKind::BinOp || Test->Operands.size() != 2 ||
+          !Name(unwrapIntegerView(Test->Operands[0].get())))
         return false;
-      if (E->Kind == ExprKind::Var)
-        return true;
-      if (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT)
-        return E->Operands.size() == 1 && E->Operands[0] &&
-               E->Operands[0]->Kind == ExprKind::Var;
-      return E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
-             E->Operands[0] && E->Operands[1] &&
-             E->Operands[0]->Kind == ExprKind::Var &&
-             E->Operands[1]->Kind == ExprKind::Const;
+      const auto *R = unwrapIntegerView(Test->Operands[1].get());
+      return Name(R) || (R && R->Kind == ExprKind::Const);
     };
     if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
       const HighStmt &Inner = Stmt.Body.front();
@@ -2361,7 +2366,56 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       return S.Kind == StmtKind::Block && S.Addr == Stmt.Addr &&
              EmittedLabels.count(S.Addr) && stmtHiddenFromC(S);
     };
-    if (!HasBody || (HasElse && PrintedAnchor(*Then))) {
+    // Keep a short exit in the test and put the nested work after it.
+    // Any writes before the exit must stay on that edge. An unbraced
+    // else-if cannot release the work into its parent's continuation.
+    auto Guards = [&](llvm::ArrayRef<HighStmt> Exit,
+                      llvm::ArrayRef<HighStmt> Work) {
+      if (Exit.empty() || Exit.size() > Work.size())
+        return false;
+      const auto &Last = Exit.back();
+      switch (Last.Kind) {
+      case StmtKind::Goto:
+        if (!Last.GotoTarget || Last.GotoTarget == InvalidVA ||
+            isFallthroughTryExit(Last))
+          return false;
+        break;
+      case StmtKind::Break:
+      case StmtKind::Continue:
+      case StmtKind::Return:
+        break;
+      default:
+        return false;
+      }
+      if (Last.AbnormalExit || Last.LeavesTry ||
+          !Last.CxxContinuationReturnTargets.empty() ||
+          isLabelAddress(Last.Addr) || BitFieldStatements.count(&Last) ||
+          stmtHiddenFromC(Last) || stmtSuppressedAsDead(Last))
+        return false;
+      return llvm::all_of(Exit.drop_back(),
+                          [&](const HighStmt &S) {
+                            return (S.Kind == StmtKind::Assign ||
+                                    S.Kind == StmtKind::Store) &&
+                                   !isLabelAddress(S.Addr) &&
+                                   !ItaniumInvokes.count(&S);
+                          }) &&
+             llvm::any_of(Work, [](const HighStmt &S) {
+               return !S.Body.empty() || !S.Cases.empty();
+             });
+    };
+    const bool CanGuard = HasBody && Other && ElseIf != &Stmt && !GoLowered &&
+                          !FinallyTest && !InCxxCleanupBody &&
+                          !InEHClauseBody && MsvcInvokes.empty() &&
+                          SEHLandings.empty() && SEHLandingsBehind.empty() &&
+                          LeaveTargets.empty();
+    const bool Reverse = CanGuard && Guards(*Other, *Then);
+    const bool Guard = Reverse || (CanGuard && Guards(*Then, *Other));
+    if (Guard) {
+      if (Reverse) {
+        Condition = invertCondStr(*Stmt.Cond);
+        std::swap(Then, Other);
+      }
+    } else if (!HasBody || (HasElse && PrintedAnchor(*Then))) {
       Condition = invertCondStr(*Stmt.Cond);
       Then = Other;
       Other = nullptr;
@@ -2391,6 +2445,11 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     }
     writeStmtsIsolated(*Then, Indent + 1);
     emitIndent(Indent);
+    if (Guard) {
+      OS << "}\n";
+      writeStmtsIsolated(*Other, Indent);
+      break;
+    }
     if (Other && CanJoin(*Other) && !stmtHiddenFromC(Other->front())) {
       OS << "} else ";
       llvm::SaveAndRestore<const HighStmt *> Inline(ElseIf, &Other->front());

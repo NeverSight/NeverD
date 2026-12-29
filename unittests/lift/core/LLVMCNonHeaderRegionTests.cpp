@@ -904,7 +904,7 @@ first:
   br i1 %a, label %second, label %join
 second:
   PREFIX
-  %b = icmp ult i32 %n, 5
+  %b = icmp ult i32 %n, BOUND
   br i1 %b, label %action, label %join
 action:
   call void @observe(i32 2, i32 %n)
@@ -916,26 +916,31 @@ done:
   ret i32 %seed
 })";
   neverd::BinaryImage Image;
-  for (bool Prefix : {false, true}) {
-    SCOPED_TRACE(Prefix);
-    std::string IR = Template;
-    replaceAll(IR, "PREFIX", Prefix ? "call void @observe(i32 1, i32 %n)" : "");
-    const auto C = emit(IR, &Image);
-    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
-    EXPECT_EQ(C.find(" && ") == std::string::npos, Prefix) << C;
-    if (!Prefix)
-      checkAddresses(IR, Image, {"first", "second"}, 4, " && ", 1);
-    auto H = harness(R"(
+  for (bool Named : {false, true})
+    for (bool Prefix : {false, true}) {
+      SCOPED_TRACE(Named);
+      SCOPED_TRACE(Prefix);
+      std::string IR = Template;
+      replaceAll(IR, "BOUND", Named ? "%seed" : "5");
+      replaceAll(IR, "PREFIX",
+                 Prefix ? "call void @observe(i32 1, i32 %n)" : "");
+      const auto C = emit(IR, &Image);
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+      EXPECT_EQ(C.find(" && ") == std::string::npos, Prefix) << C;
+      if (!Prefix)
+        checkAddresses(IR, Image, {"first", "second"}, 4, " && ", 1);
+      auto H = harness(R"(
       if (n != 0 && n != 7) {
         if (PREFIX && seed < 9) expect(1, n);
-        if (seed < 9 && n < 5) expect(2, n);
+        if (seed < 9 && n < BOUND) expect(2, n);
         expect(3, seed);
       }
       expected = seed;
     )");
-    replaceAll(H, "PREFIX", Prefix ? "1" : "0");
-    runOracle(IR, C, H);
-  }
+      replaceAll(H, "PREFIX", Prefix ? "1" : "0");
+      replaceAll(H, "BOUND", Named ? "seed" : "5");
+      runOracle(IR, C, H);
+    }
 }
 
 TEST(LLVMCImageRegions, ElseIfKeepsTheInnerPredicateAndItsOwnSideEffects) {

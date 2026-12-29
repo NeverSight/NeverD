@@ -25034,7 +25034,13 @@ inner condition still runs only on its original path; its source anchor
 belongs to its own `if`. Two small, one-armed tests with a common bypass
 can use one short-circuit `&&` header. The right operand still runs only
 on the left operand's true path. Each test keeps its own address; an
-entry, operation or transfer between them keeps separate statements.
+entry, operation or transfer between them keeps separate statements. A
+comparison of two names is short even when an integer cast is needed.
+Keep the casts in the output.
+
+HighC can put a short exit before nested work instead of enclosing the
+work in an `else`. A write on the exit path stays before the transfer.
+If the test is itself an unbraced `else if`, keep both arms inside it.
 
 An optional operation and its bypass can each end in the same bit test.
 The LLVM image writer can use a single test after the operation if both

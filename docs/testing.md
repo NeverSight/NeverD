@@ -16563,6 +16563,12 @@ then compares LLVM and C against independent result and call-order oracles
 at O0 and O2. Check both sides of the sign boundary and the maximum selector
 when folding return trees; a side effect or differing range defaults must
 prevent the value-only fold.
+In both writers, compare the second guard against a literal and against
+a parameter. Check that a false first guard skips the second test and
+its work. Keep both addresses on a shared line. An intervening call or
+an entry at the second test must prevent the join. In HighC check both
+orders of a short exit, the location of the following test, a store
+before a jump and a nested `else if` that must keep its continuation.
 `CSourcePresentation.AtomicRetryTestsOnlyTheOriginalExpectedWord` runs both
 outcomes of a strong exchange, distinguishes a test of the original expected
 word from a comparison with another value and checks the resulting memory.
