@@ -461,6 +461,81 @@ catch:
       << Function;
 }
 
+TEST(SEHSharedTryLayout, ARangeHandlerFallsThroughWithItsOwnValue) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @range_result() personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  %result = phi i32 [3, %end], [4, %handler]
+  ret i32 %result
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+handler:
+  call void @work(i32 2)
+  br label %done
+}
+)ir",
+                                               "range_result");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  EXPECT_EQ(countOf(Function, "__try {"), 1u) << Function;
+  EXPECT_EQ(countOf(Function, "goto L_done;"), 0u) << Function;
+  EXPECT_EQ(countOf(Function, "L_done:"), 0u) << Function;
+  EXPECT_LT(Function.find(" = 3;"), Function.find("} __except (")) << Function;
+  EXPECT_LT(Function.find("} __except ("), Function.find("work(2);"))
+      << Function;
+  EXPECT_LT(Function.find("work(2);"), Function.find(" = 4;")) << Function;
+  EXPECT_LT(Function.find(" = 4;"), Function.find("return result")) << Function;
+  EXPECT_NE(Function.find("return result"), std::string::npos) << Function;
+}
+
+TEST(SEHSharedTryLayout, ARangeHandlerMustSkipInterveningWork) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @range_skip(i1 %take) personality ptr @__C_specific_handler {
+entry:
+  br i1 %take, label %begin, label %other
+begin:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+other:
+  call void @work(i32 3)
+  br label %done
+done:
+  %result = phi i32 [3, %end], [4, %handler], [5, %other]
+  ret i32 %result
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+handler:
+  call void @work(i32 2)
+  br label %done
+}
+)ir",
+                                               "range_skip");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const auto Handler = Function.find("work(2);");
+  EXPECT_LT(Function.find("} __except ("), Handler) << Function;
+  const auto Leave = Function.find("goto L_done;", Handler);
+  EXPECT_LT(Handler, Leave) << Function;
+  EXPECT_LT(Leave, Function.find("work(3);")) << Function;
+  EXPECT_LT(Function.find("work(3);"), Function.find("L_done:")) << Function;
+  EXPECT_NE(Function.find("L_done:"), std::string::npos) << Function;
+}
+
 TEST(SEHSharedTryLayout, TwoEndsCanSelectOneFlagWithoutNesting) {
   const std::string Function = printedFunction(R"ir(
 define i32 @flag_choice(i1 %take) personality ptr @__C_specific_handler {

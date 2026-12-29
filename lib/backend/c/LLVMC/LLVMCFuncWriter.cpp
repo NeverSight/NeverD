@@ -6670,8 +6670,18 @@ bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
   // same LLVM block in the C listing. Its incoming edge must leave the scope
   // explicitly, including a handler that resumes at a later continuation.
   if (EHMovedContinuationBlocks.count(Printed) &&
-      !EHMovedContinuationBlocks.count(From))
-    return false;
+      !EHMovedContinuationBlocks.count(From)) {
+    // A range handler is already outside the try. Its last branch
+    // can reach the continuation that prints right after the clause.
+    const auto Place = EHClausePlaces.find(From);
+    const auto *Branch =
+        llvm::dyn_cast<llvm::UncondBrInst>(From->getTerminator());
+    if (Place == EHClausePlaces.end() || !Branch ||
+        Branch->getSuccessor(0) != Printed || Join != Printed ||
+        Place->second.first->Kind != EHWrapClause::Kind::SEHExcept ||
+        Place->second.first->Follower != Printed)
+      return false;
+  }
   const llvm::Function *Fn = From->getParent();
   auto Prints = [&](const llvm::BasicBlock &BB) {
     if (&BB != &Fn->getEntryBlock() && llvm::pred_empty(&BB))
@@ -10192,6 +10202,9 @@ void LLVMCWriter::writeGoto(const llvm::BasicBlock *From,
   }
   if (CurTo)
     writePhiCopies(CurFrom, CurTo, Indent);
+  if (!EmitGoto && !EHClausePlaces.empty() && EHClausePlaces.count(From) &&
+      EHMovedContinuationBlocks.count(CurTo))
+    EHFallthroughLabelCandidates.insert(CurTo);
   if (EmitGoto && CurTo && CurTo->size() == 1 &&
       CurTo->getSinglePredecessor() == CurFrom && !CurTo->hasAddressTaken() &&
       !isReservedEHNormalTarget(CurTo)) {

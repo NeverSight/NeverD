@@ -25940,7 +25940,10 @@ flag with opposite constant inputs, check that the conditional
 assignment keeps the right value on each path, inside the try.
 With a straight-line finally, check the normal-exit flag after both copies
 and the single reset before the first protected call. Only the early
-exit should need a jump if the join follows the clause.
+exit should need a jump if the join follows the clause. Give a
+range handler its own value at the join. Keep the copy inside the
+handler and require a jump only when another continuation would
+otherwise run first.
 With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside

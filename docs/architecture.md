@@ -1881,7 +1881,11 @@ inside the try, so normal completion skips the exceptional cleanup.
 The entry can fall through to the first protected block without losing
 its reset. After the last closing clause, the normal exit can continue
 at the next label. An exception handler can do the same only if no
-other continuation intervenes.
+other continuation intervenes. A range handler is already outside
+the protected body. Its last unconditional branch can fall through
+to the continuation printed just after the clause, even when that
+block moved out of the try. The handler still makes its own edge
+copies before the closing brace.
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 
