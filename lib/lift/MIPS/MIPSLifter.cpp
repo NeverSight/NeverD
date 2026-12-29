@@ -716,36 +716,6 @@ bool MIPSLifter::liftHistoricalSystem(State &S, uint32_t Word) const {
         S.binary(Subtract ? NdOp::INT_SUB : NdOp::INT_ADD, Left, Right, Bytes));
     return true;
   }
-  if (const auto Trap = mips::historicalTrap(Word)) {
-    const auto Left = S.read(Word >> 21 & 31);
-    const auto Right =
-        Word >> 26 ? NdVar::cst(uint64_t(int64_t(int16_t(Word))), S.Width)
-                   : S.read(Word >> 16 & 31);
-    using enum mips::HistoricalTrap;
-    NdVar Condition;
-    switch (*Trap) {
-    case SignedGE:
-      Condition = S.binary(NdOp::INT_SLESSEQUAL, Right, Left, 1);
-      break;
-    case UnsignedGE:
-      Condition = S.binary(NdOp::INT_LESSEQUAL, Right, Left, 1);
-      break;
-    case SignedLT:
-      Condition = S.binary(NdOp::INT_SLESS, Left, Right, 1);
-      break;
-    case UnsignedLT:
-      Condition = S.binary(NdOp::INT_LESS, Left, Right, 1);
-      break;
-    case Equal:
-      Condition = S.binary(NdOp::INT_EQUAL, Left, Right, 1);
-      break;
-    case NotEqual:
-      Condition = S.binary(NdOp::INT_NOTEQUAL, Left, Right, 1);
-      break;
-    }
-    S.emitIntrinsic(Intrinsic::MIPSHistoricalTrap, {}, {Condition});
-    return true;
-  }
   if (Word == 0x42000010) {
     S.emitIntrinsic(Intrinsic::MIPSHistoricalRFE, {});
     return true;
@@ -771,6 +741,44 @@ bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
                 Code.Word >> 26 == mips::r5900::LWC1 ||
                 Code.Word >> 26 == mips::r5900::SWC1))
     return liftR5900Float(S, Code.Word);
+  // Classic register traps carry a ten-bit code outside the comparison.
+  // Release 6 retains them but reassigns the immediate forms. A scheduled
+  // execution delivers the precise exception through its retirement state.
+  const uint32_t Word = Code.Word;
+  if (!R5900 && !isMIPSCompressedMode(Mode) &&
+      (Word >> 26 == 0 || (Word >> 26 == 1 && ISARevision != 6)))
+    if (const auto Trap = mips::historicalTrap(Word)) {
+      const auto Left = S.read(Word >> 21 & 31);
+      const auto Right =
+          Word >> 26 ? NdVar::cst(uint64_t(int64_t(int16_t(Word))), S.Width)
+                     : S.read(Word >> 16 & 31);
+      using enum mips::HistoricalTrap;
+      NdVar Condition;
+      switch (*Trap) {
+      case SignedGE:
+        Condition = S.binary(NdOp::INT_SLESSEQUAL, Right, Left, 1);
+        break;
+      case UnsignedGE:
+        Condition = S.binary(NdOp::INT_LESSEQUAL, Right, Left, 1);
+        break;
+      case SignedLT:
+        Condition = S.binary(NdOp::INT_SLESS, Left, Right, 1);
+        break;
+      case UnsignedLT:
+        Condition = S.binary(NdOp::INT_LESS, Left, Right, 1);
+        break;
+      case Equal:
+        Condition = S.binary(NdOp::INT_EQUAL, Left, Right, 1);
+        break;
+      case NotEqual:
+        Condition = S.binary(NdOp::INT_NOTEQUAL, Left, Right, 1);
+        break;
+      }
+      S.emitIntrinsic(TimedInstructions ? Intrinsic::MIPSHistoricalTrap
+                                        : Intrinsic::MIPSTrapIf,
+                      {}, {Condition});
+      return true;
+    }
   if (Code.R6)
     return liftRelease6(S, Code.Word);
   if (Code.hasSequence()) {

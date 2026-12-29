@@ -108,6 +108,51 @@ TEST_P(MIPSPipeline, HistoricalTimingIsCheckedBeforeSourceLeavesItOut) {
     }
 }
 
+TEST_P(MIPSPipeline, ConditionalTrapKeepsItsNormalContinuation) {
+  // A clang division checks the divisor before reading LO. A trap with
+  // no division must still guard the following write on its own.
+  using Words = std::array<uint32_t, 4>;
+  for (const Words &Code :
+       {Words{0x0085001a, 0x00a001f4, 0x03e00008, 0x00001012},
+        Words{0x008501f4, 0xa0c40000, 0x03e00008, 0x24020007}})
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(Code.front());
+      SCOPED_TRACE(LLVM);
+      mips_test::ELFBytes File(GetParam());
+      for (unsigned I = 0; I != Code.size(); ++I)
+        File.put(0x100 + 4 * I, Code[I], 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Image->Entry};
+      Options.LiftMode = LLVM;
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.FunctionAudits.size(), 1u);
+      EXPECT_TRUE(
+          Result.FunctionAudits.front().UnsupportedInstructions.empty());
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+      if (LLVM) {
+        ASSERT_TRUE(Result.LlvmModule);
+        EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+        EXPECT_NE(Result.LlvmModule->getFunction("llvm.trap"), nullptr);
+      } else {
+        CEmitterOptions Emit;
+        Emit.TheArch = GetParam();
+        Emit.Format = BinaryFormat::ELF;
+        Emit.Image = &*Image;
+        std::string Text;
+        llvm::raw_string_ostream Out(Text);
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+        EXPECT_NE(Text.find("__builtin_trap()"), std::string::npos) << Text;
+        EXPECT_NE(Text.find("return "), std::string::npos) << Text;
+      }
+    }
+}
+
 TEST(MIPSEntryGP, AnExplicitWriteReachesLaterReadsAtRegisterWidth) {
   for (bool N32 : {false, true})
     for (bool Little : {false, true}) {

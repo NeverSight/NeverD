@@ -224,6 +224,11 @@ void writeMIPSScalarHelpers(
          << "(uint8_t taken) { if (!taken) __builtin_trap(); }\n\n";
       continue;
     }
+    if (Id == Intrinsic::MIPSTrapIf) {
+      OS << "static inline void " << Name
+         << "(uint8_t condition) { if (condition) __builtin_trap(); }\n\n";
+      continue;
+    }
     if (Id == Intrinsic::MIPSExtractResult ||
         Id == Intrinsic::MIPSRelease6DivideResult) {
       const auto *Type = Id == Intrinsic::MIPSExtractResult && Selector == 4

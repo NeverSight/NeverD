@@ -244,6 +244,10 @@ llvm::Value *MedLLVMEmitter::emitMIPSScalar(const MedOp &Op, Intrinsic Id,
             "mips.r6.forbidden.slot");
     return nullptr;
   }
+  if (Id == Intrinsic::MIPSTrapIf) {
+    Require(B.CreateIsNull(getVar(Op.Inputs[1], B)), "mips.conditional");
+    return nullptr;
+  }
   if (Id == Intrinsic::MIPSExtractResult ||
       Id == Intrinsic::MIPSRelease6DivideResult) {
     auto *Failed = getVar(Op.Inputs[1], B);

@@ -1682,6 +1682,13 @@ result, the caller's argument in the delay slot and whether the leaf is
 available for analysis. `HighCIntegerWidths.GuardInsideImageBacking*` checks
 the alignment of the emitted image, not just the target address in IR.
 
+`MIPSScalar.ConditionalTraps*` executes each register and immediate
+comparison in both byte orders at both GPR widths. Pair it with
+`MIPSRelease6.RegisterTraps*` for the removed immediate encodings and
+`MIPSPipeline.ConditionalTrap*` for the guard after a division and the
+guard before a byte store. The latter store has no alignment check that
+could supply a trap of its own.
+
 When comparing exception fixtures, select the same entry in each image
 before and after the change. Count source refusals and analysis-only
 annotations separately from successful command exits. Syntax-check C++

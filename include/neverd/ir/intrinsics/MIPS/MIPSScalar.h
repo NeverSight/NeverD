@@ -289,10 +289,10 @@ constexpr bool isScalarIntrinsic(Intrinsic Id) {
   return mergeMemory(Id).has_value() || Id == Intrinsic::MIPSUnpredictable ||
          Id == Intrinsic::MIPSRequireWord ||
          Id == Intrinsic::MIPSRequireTakenBranch ||
-         Id == Intrinsic::MIPSLwrUpper || isDSPControlIntrinsic(Id) ||
-         isMSAControl(Id) || isMSANativeVector(Id) || isWordDivision(Id) ||
-         isBarrier(Id) || isStatefulScalar(Id) ||
-         Id == Intrinsic::MIPSAccumulatorAfterWrite ||
+         Id == Intrinsic::MIPSTrapIf || Id == Intrinsic::MIPSLwrUpper ||
+         isDSPControlIntrinsic(Id) || isMSAControl(Id) ||
+         isMSANativeVector(Id) || isWordDivision(Id) || isBarrier(Id) ||
+         isStatefulScalar(Id) || Id == Intrinsic::MIPSAccumulatorAfterWrite ||
          Id == Intrinsic::MIPSExtractResult ||
          Id == Intrinsic::MIPSRelease6DivideResult ||
          r5900FloatForm(Id).has_value();
@@ -430,6 +430,9 @@ constexpr bool scalarShapeIsValid(Intrinsic Id, const ScalarShape &S) {
            S.FirstConstant && *S.FirstConstant < 32;
   if (Id == Intrinsic::MIPSRequireTakenBranch)
     return S.Inputs == 2 && !S.OutputBytes && S.FirstBytes == 1;
+  if (Id == Intrinsic::MIPSTrapIf)
+    return S.Inputs == 2 && !S.OutputBytes && S.FirstBytes == 1 &&
+           (!S.FirstConstant || *S.FirstConstant <= 1);
   if (Id == Intrinsic::MIPSRequireWord)
     return S.Inputs == 2 && !S.OutputBytes && S.FirstBytes == 8 &&
            (S.Target == Arch::Unknown || isMIPS64(S.Target));

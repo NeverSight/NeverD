@@ -344,6 +344,68 @@ TEST_P(MIPSScalar, WordDivisionPreservesQuotientRemainderAndUndefinedResults) {
   }
 }
 
+TEST_P(MIPSScalar, ConditionalTrapsCompareFullRegistersAndSignedImmediates) {
+  auto Image = image(0x2000, {});
+  const uint64_t Mask = isMIPS64(GetParam()) ? UINT64_MAX : UINT32_MAX;
+  // Each row supplies one pair that traps and one that continues. The
+  // unsigned immediate comparisons must also sign-extend the immediate.
+  struct Case {
+    unsigned Kind;
+    uint64_t Traps, Continues;
+  };
+  const Case Cases[] = {
+      {0, 0, Mask - 2},   // TGE
+      {1, Mask, 0x10000}, // TGEU
+      {2, Mask - 2, 0},   // TLT
+      {3, 0x10000, Mask}, // TLTU
+      {4, Mask - 1, 0},   // TEQ
+      {6, 0, Mask - 1},   // TNE
+  };
+  for (const auto &C : Cases)
+    for (uint32_t Word : {0x0085fff0u | C.Kind, 0x0488fffeu | (C.Kind << 16)}) {
+      SCOPED_TRACE(Word);
+      const auto Ops = lift(Word);
+      ASSERT_FALSE(Ops.empty());
+      const auto &Check = Ops.back();
+      ASSERT_TRUE(mipsScalarLowShapeIsValid(Check, GetParam()));
+      EXPECT_EQ(Check.Opcode, NdOp::INTRINSIC);
+      EXPECT_EQ(Check.Output.Size, 0u);
+      EXPECT_EQ(Check.NumInputs, 2u);
+      for (const uint64_t A : {C.Traps, C.Continues}) {
+        NdOpEmulator E(Image);
+        E.setStrictMode(true);
+        E.setRegister(mipsreg::A0, A);
+        E.setRegister(mipsreg::A1, Mask - 1);
+        for (size_t I = 0; I + 1 < Ops.size(); ++I)
+          ASSERT_TRUE(E.step(Ops[I]));
+        EXPECT_EQ(E.step(Check), A == C.Continues);
+        EXPECT_EQ(E.getRegister(mipsreg::A0), A);
+        EXPECT_EQ(E.getRegister(mipsreg::A1), Mask - 1);
+      }
+      NdOpEmulator Missing(Image);
+      Missing.setStrictMode(true);
+      EXPECT_FALSE(Missing.step(Check));
+      auto Bad = Check;
+      Bad.Inputs[1] = NdVar::cst(0, 4);
+      EXPECT_FALSE(mipsScalarLowShapeIsValid(Bad, GetParam()));
+      EXPECT_FALSE(Missing.step(Bad));
+      Bad.Inputs[1] = NdVar::cst(2, 1);
+      EXPECT_FALSE(mipsScalarLowShapeIsValid(Bad, GetParam()));
+      EXPECT_FALSE(Missing.step(Bad));
+      Bad.Inputs[1] = NdVar::cst(0, 1);
+      Bad.Output = NdVar::reg(mipsreg::V0, 4);
+      EXPECT_FALSE(mipsScalarLowShapeIsValid(Bad, GetParam()));
+      EXPECT_FALSE(Missing.step(Bad));
+    }
+  if (isMIPS64(GetParam())) {
+    NdOpEmulator E(Image);
+    E.setStrictMode(true);
+    E.setRegister(mipsreg::A0, uint64_t{1} << 32);
+    E.setRegister(mipsreg::A1, 0);
+    EXPECT_TRUE(execute(E, 0x008501f4)); // teq a0,a1,7
+  }
+}
+
 TEST_P(MIPSScalar, WordDivisionValidatesShapesAndAllInputBytesBeforeWriting) {
   auto Image = image(0x2000, {});
   for (Intrinsic Id :

@@ -589,6 +589,7 @@ bool hasMIPSSourceReturnTargets(
           Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
           Op.Inputs[0].isConst() &&
           (Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord) ||
+           Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSTrapIf) ||
            mips::mergeLoad(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) ||
            mips::isBarrier(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) ||
            mips::isDSPControlIntrinsic(

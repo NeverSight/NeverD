@@ -753,6 +753,8 @@ bool NdOpEmulator::executeMIPSScalar(const LowOp &Op) {
   }
   if (Id == Intrinsic::MIPSRequireTakenBranch)
     return knownOperandBytes(Op.Inputs[1], 0, 1) && readOperand(Op.Inputs[1]);
+  if (Id == Intrinsic::MIPSTrapIf)
+    return knownOperandBytes(Op.Inputs[1], 0, 1) && !readOperand(Op.Inputs[1]);
   if (Id == Intrinsic::MIPSExtractResult ||
       Id == Intrinsic::MIPSRelease6DivideResult) {
     if (!knownOperandBytes(Op.Inputs[1], 0, 1))

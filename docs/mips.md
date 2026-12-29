@@ -1691,6 +1691,15 @@ two-byte slots and unproved instruction modes remain excluded.
 Concrete LowIR transport and source parameter inference have separate validation
 boundaries; this source proof does not initialize absent machine registers.
 
+Classic MIPS II and later compare full GPRs for the conditional traps
+`TEQ`, `TNE`, `TGE`, `TGEU`, `TLT` and `TLTU`. Their ten-bit code is
+independent of the register comparison. Before Release 6 the immediate
+forms sign-extend the immediate even for unsigned comparisons. The timed
+evaluator delivers the Trap exception through the processor's scheduling
+state. Ordinary LowIR stops on a true or unknown predicate. Generated
+source traps on the true edge and continues on the false edge, including
+when a compiler checks the divisor between `DIV` and `MFLO`.
+
 Classic, microMIPS and MIPS16 word `DIV`/`DIVU` capture both operands and define
 HI/LO together. Signed division truncates toward zero; remainder follows the
 dividend's sign. MIN32/-1 produces the truncated word quotient and zero
