@@ -1782,6 +1782,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>접근이 거부되었습니다. 채널과 토큰을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>답변</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>%1에게 질문</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>서버를 읽을 수 없습니다. 주소를 확인하고 새로 고치세요.</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>채널</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>설정이나 메시지를 확인하세요(UTF-8 최대 8192바이트).</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>기기 간 협업</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>마지막 채팅 답변 삽입</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>최신</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>읽음으로 표시</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>NeverD Collab 서버</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>메시지 없음</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>수신 확인이 없습니다. 같은 메시지를 다시 보내거나 연결을 끊으세요.</translation>
+    </message>
+    <message>
+        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
+        <translation>기본적으로 꺼져 있습니다. 이 프로젝트를 닫거나 연결을 끊을 때까지 연결합니다. 여기에서 보낸 메시지만 공유하며 토큰은 저장하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>이전</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>미답변 질문</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>개인 또는 에이전트 토큰</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>답글</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>보내기</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>채널이 변경되었습니다. 새로 고친 후 보내세요.</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>이 채널에 메시지 쓰기</translation>
+    </message>
+</context>
+<context>
     <name>CoordinationDialog</name>
     <message>
         <source>Batch already running in %1. Check chat coordination.</source>

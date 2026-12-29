@@ -17,6 +17,7 @@
 #include "platform/AppPaths.h"
 #include "project/ImageStore.h"
 #include "project/MemoryStore.h"
+#include "runtime/Collaboration.h"
 #include "runtime/ProjectWork.h"
 
 #include <QCoreApplication>
@@ -612,8 +613,11 @@ QVariantMap HarnessController::activeProject() const {
   view["imageRoot"] = ProjectStore::stateDirectory(*project);
   view["sessionPinned"] = index.Pinned.contains(index.Active);
   if (const auto *board = WorkBoards.value(project->Id);
-      board && Access == ToolAccess::Full)
+      board && Access == ToolAccess::Full) {
     view["coordination"] = board->view(index.Active);
+    if (const auto *channel = Channels.value(project->Id))
+      view["collaboration"] = channel->view();
+  }
   view["sessionTitle"] = conversationTitle(activeConversation());
   if (activeConversation().contains("branchOrigin"))
     view["branchOrigin"] =
@@ -828,6 +832,7 @@ void HarnessController::releaseProject(qsizetype index) {
   // finished stays pending in the folder.
   Learner.cancel();
   releaseSessions(id);
+  delete Channels.take(id);
   delete WorkBoards.take(id);
   for (const auto &key : Inspectors.keys())
     if (key.startsWith(id + '/'))
@@ -2143,6 +2148,38 @@ ProjectWork *HarnessController::sharedWork(const SessionKey &session) const {
   return board && board->joined(session.Id) ? board : nullptr;
 }
 
+bool HarnessController::collaboration(const QString &projectId,
+                                      const QString &sessionId,
+                                      const QVariantMap &request) {
+  const auto *project = findProject(projectId);
+  if (!project || WorkbenchClient || !WorkbenchAttachment.isEmpty() ||
+      Access != ToolAccess::Full || !WorkBoards.contains(projectId) ||
+      SessionKey{projectId, sessionId} != activeSession() ||
+      !SessionIndexes.value(projectId).visible(sessionId))
+    return false;
+  const auto action = request.value("action").toString();
+  auto *channel = Channels.value(projectId);
+  if (action == "connect" && !channel) {
+    channel = new Collaboration(this);
+    if (!channel->start(request, DataDirectory,
+                        project->Directory + QChar::Null + projectId)) {
+      delete channel;
+      return false;
+    }
+    Channels.insert(projectId, channel);
+    connect(channel, &Collaboration::changed, this,
+            &HarnessController::workspaceChanged);
+  } else if (!channel || !channel->matches(request)) {
+    return false;
+  } else if (action == "disconnect") {
+    delete Channels.take(projectId);
+  } else {
+    return channel->apply(request);
+  }
+  emit workspaceChanged();
+  return true;
+}
+
 bool HarnessController::updateCoordination(const QString &projectId,
                                            const QString &sessionId,
                                            const QString &mode,
@@ -2197,6 +2234,8 @@ bool HarnessController::updateToolAccess(const QString &mode) {
     emit operationError(error);
     return false;
   }
+  qDeleteAll(Channels);
+  Channels.clear();
   for (auto *board : std::as_const(WorkBoards))
     board->clear();
   emit workspaceChanged();

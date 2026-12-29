@@ -672,14 +672,15 @@ ApplicationWindow {
                             id: coordinationButton
                             objectName: "coordinationButton"
                             readonly property var work: window.backend.activeProject.coordination
-                            readonly property bool hasUpdate: !!work?.peers.some(peer =>
+                            readonly property var room: window.backend.activeProject.collaboration
+                            readonly property bool hasUpdate: !!room?.unread || !!room?.issue || !!work?.peers.some(peer =>
                                 !!peer.signal || (peer.related && (peer.phase === "running"
                                                     || peer.batch?.status === "running")))
                             visible: titleActions.inProject && !!work
                             glyph: "chats"
                             hint: qsTranslate("CoordinationDialog", "Chat coordination")
                             Accessible.name: hint
-                            checked: !!work && work.mode !== "off"
+                            checked: !!room || (!!work && work.mode !== "off")
                             focusPolicy: Qt.TabFocus
                             onClicked: coordinationDialog.showForChat()
                             Rectangle {
@@ -1688,6 +1689,12 @@ ApplicationWindow {
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
     CoordinationDialog {
         id: coordinationDialog
+        backend: window.backend
+        onCollaborationRequested: collaborationDialog.showForChat()
+        parent: Overlay.overlay
+    }
+    CollaborationDialog {
+        id: collaborationDialog
         backend: window.backend
         parent: Overlay.overlay
     }

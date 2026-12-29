@@ -35,6 +35,7 @@
 
 namespace neverd::harness {
 class ProjectWork;
+class Collaboration;
 struct WorkbenchConversation;
 class ModelMetadataLookup;
 class GatewayProbe;
@@ -122,6 +123,8 @@ public:
   bool updateToolAccess(const QString &mode);
   bool previewPeerReport(const QString &projectId, const QString &sessionId,
                          const QString &peer, const QString &report);
+  bool collaboration(const QString &projectId, const QString &sessionId,
+                     const QVariantMap &request);
   bool updateCoordination(const QString &projectId, const QString &sessionId,
                           const QString &mode, const QString &topic);
   bool updateAdditionalInstructions(const QString &text);
@@ -599,6 +602,7 @@ private:
   int StartupContextTokens = 0;
   QJsonObject StartupCapabilities;
   QHash<QString, ProjectWork *> WorkBoards;
+  QHash<QString, Collaboration *> Channels;
   ProjectWork *sharedWork(const SessionKey &session) const;
   QHash<SessionKey, ResearchRuntime *> Runtimes;
   std::shared_ptr<const AnswerSchema> HeadlessOutputSchema;

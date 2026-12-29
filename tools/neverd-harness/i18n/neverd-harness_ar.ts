@@ -1782,6 +1782,93 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>رُفض الوصول. تحقّق من القناة والرمز.</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>إجابة</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>اسأل %1</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>تعذرت قراءة الخادم. تحقق من العنوان ثم حدّث.</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>القناة</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>تحقّق من الإعدادات أو الرسالة (بحد أقصى 8192 بايت بترميز UTF-8).</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>التعاون بين الأجهزة</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>إدراج آخر رد في المحادثة</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>الأحدث</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>وضع علامة مقروء</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>خادم NeverD Collab</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>لا رسائل</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>لم يصل تأكيد الاستلام. أعد إرسال الرسالة نفسها أو اقطع الاتصال.</translation>
+    </message>
+    <message>
+        <source>Off by default. Connect this project until you disconnect or close it. Only messages you send here are shared. The token is not saved.</source>
+        <translation>متوقف افتراضيًا. يستمر اتصال هذا المشروع حتى قطع الاتصال أو إغلاق المشروع. لا تُشارَك إلا الرسائل التي ترسلها هنا. لا يُحفَظ الرمز.</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>الأقدم</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>أسئلة معلّقة</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>رمز شخصي أو رمز الوكيل</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>رد</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>إرسال</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>تغيّرت القناة. حدّث قبل الإرسال.</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>اكتب في هذه القناة</translation>
+    </message>
+</context>
+<context>
     <name>CoordinationDialog</name>
     <message>
         <source>Batch already running in %1. Check chat coordination.</source>

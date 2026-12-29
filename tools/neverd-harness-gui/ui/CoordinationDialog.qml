@@ -8,6 +8,7 @@ SheetDialog {
     id: dialog
     objectName: "chatCoordination"
     required property var backend
+    signal collaborationRequested()
     readonly property var work: backend.activeProject.coordination
     property string projectId
     property string sessionId
@@ -200,6 +201,21 @@ SheetDialog {
     }
     footer: RowLayout {
         spacing: Theme.spaceSmall
+        ActionButton {
+            objectName: "openCollaboration"
+            compactFace: true
+            quiet: true
+            wrapLabel: true
+            Layout.leftMargin: Theme.dialogPadding
+            Layout.minimumWidth: 0
+            font.pointSize: Theme.smallPointSize
+            text: qsTranslate("CollaborationDialog", "Cross-machine collaboration")
+            checked: !!dialog.backend.activeProject.collaboration
+            onClicked: {
+                dialog.close()
+                dialog.collaborationRequested()
+            }
+        }
         Item { Layout.fillWidth: true }
         ActionButton {
             compactFace: true
