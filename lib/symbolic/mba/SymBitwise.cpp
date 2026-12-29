@@ -45,6 +45,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -208,14 +209,19 @@ const SynthTable &synthTable(unsigned NumVars) {
 
 // Every prepared recipe has at most eight distinct nodes. Keep their memo
 // inline; the optional four-input search can still grow it when needed.
-using RecipeMemo = llvm::SmallDenseMap<uint32_t, SymRef, 16>;
+constexpr unsigned RecipeBuckets = 16;
+using RecipeMemo = llvm::SmallDenseMap<uint32_t, SymRef, RecipeBuckets>;
 
 SymRef buildRecipe(SymContext &Ctx, llvm::ArrayRef<Recipe> Table,
                    uint32_t Packed, llvm::ArrayRef<SymRef> Atoms,
-                   uint32_t Width, RecipeMemo &Memo) {
+                   uint32_t Width, RecipeMemo &Memo,
+                   llvm::function_ref<void(unsigned)> Reuse = nullptr) {
   auto It = Memo.find(Packed);
-  if (It != Memo.end())
+  if (It != Memo.end()) {
+    if (Reuse)
+      Reuse(Packed);
     return It->second;
+  }
 
   const Recipe &R = Table[Packed];
   SymRef Result;
@@ -230,13 +236,13 @@ SymRef buildRecipe(SymContext &Ctx, llvm::ArrayRef<Recipe> Table,
     Result = Atoms[R.A];
     break;
   case Recipe::Not:
-    Result = Ctx.mkNot(buildRecipe(Ctx, Table, R.A, Atoms, Width, Memo));
+    Result = Ctx.mkNot(buildRecipe(Ctx, Table, R.A, Atoms, Width, Memo, Reuse));
     break;
   case Recipe::And:
   case Recipe::Or:
   case Recipe::Xor: {
-    SymRef L = buildRecipe(Ctx, Table, R.A, Atoms, Width, Memo);
-    SymRef Rhs = buildRecipe(Ctx, Table, R.B, Atoms, Width, Memo);
+    SymRef L = buildRecipe(Ctx, Table, R.A, Atoms, Width, Memo, Reuse);
+    SymRef Rhs = buildRecipe(Ctx, Table, R.B, Atoms, Width, Memo, Reuse);
     Result = R.K == Recipe::And  ? Ctx.mkAnd(L, Rhs)
              : R.K == Recipe::Or ? Ctx.mkOr(L, Rhs)
                                  : Ctx.mkXor(L, Rhs);
@@ -245,7 +251,10 @@ SymRef buildRecipe(SymContext &Ctx, llvm::ArrayRef<Recipe> Table,
   case Recipe::Unreached:
     llvm_unreachable("every function of this arity is reachable");
   }
-  Memo[Packed] = Result;
+  // Stay below the inline table's three-quarter growth threshold
+  // across leaves. A miss can always rebuild the same subtree.
+  if (!Reuse || (Memo.size() + 1) * 4 < 3 * RecipeBuckets)
+    Memo[Packed] = Result;
   return Result;
 }
 
@@ -398,16 +407,18 @@ struct WordPlan {
   }
 
   SymRef build(SymContext &Ctx, llvm::ArrayRef<SymRef> Atoms, uint32_t Width,
-               unsigned I = 0) const {
+               unsigned I, RecipeMemo &Memo,
+               llvm::function_ref<void(unsigned)> Reuse) const {
     const Step &P = Steps[I];
     if (P.Kind == Terminal) {
-      RecipeMemo Memo;
-      return buildRecipe(Ctx, SmallRecipes3, P.A, Atoms, Width, Memo);
+      if (!Reuse)
+        Memo.clear();
+      return buildRecipe(Ctx, SmallRecipes3, P.A, Atoms, Width, Memo, Reuse);
     }
     const SymRef X = Atoms.back();
     Atoms = Atoms.drop_back();
-    const SymRef A = build(Ctx, Atoms, Width, P.A);
-    auto B = [&] { return build(Ctx, Atoms, Width, P.B); };
+    const SymRef A = build(Ctx, Atoms, Width, P.A, Memo, Reuse);
+    auto B = [&] { return build(Ctx, Atoms, Width, P.B, Memo, Reuse); };
     switch (P.Kind) {
     case Pass:
       return A;
@@ -621,7 +632,7 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     uint64_t Pairs;
     bool Negative;
   };
-  auto Select = [&](uint64_t Mask, size_t Hold) {
+  auto Select = [&](uint64_t Mask, size_t Hold, unsigned Axes) {
     // A support with just one literal is encoded at a power-of-two
     // position. Larger supports cost at least one extra AND.
     constexpr auto Singletons = [] {
@@ -636,7 +647,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     unsigned Pivot = 0;
     uint64_t Pairs = 0;
     bool Negated = false;
-    for (unsigned J = 0; J < Atoms.size(); ++J) {
+    for (; Axes; Axes &= Axes - 1) {
+      const unsigned J = std::countr_zero(Axes);
       const auto Bit = WordColumns[J];
       uint64_t Match = Mask & ((Mask & Bit) >> (1u << J));
       bool Negate = Negative & (1u << J);
@@ -697,7 +709,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     }
     return Selection{Pivot, Pairs, Negated};
   };
-  const auto [Pivot, Pairs, Negated] = Select(Present, 0);
+  const unsigned Axes = (1u << Atoms.size()) - 1;
+  const auto [Pivot, Pairs, Negated] = Select(Present, 0, Axes);
   if (!Pairs)
     return E;
   const size_t K = std::popcount(Pairs);
@@ -751,11 +764,15 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     size_t Reserve = Check;
     // Each recursive call receives at most half as many terms.
     // A group appends one gate instead of its paired products.
-    auto Append = [&](auto &Self, uint64_t Mask) -> bool {
+    auto Append = [&](auto &Self, uint64_t Mask, unsigned Remaining) -> bool {
       while (Refine && Mask && !std::has_single_bit(Mask) &&
              CanSplit(Reserve)) {
-        Work.consume(Atoms.size());
-        auto [Axis, Best, Inverted] = Select(Mask, Reserve + CheckSplit);
+        // Keep the avoided axes for deciding whether another split can fit.
+        // Finish checking the selected groups before spending these savings.
+        Reserve += Atoms.size() - std::popcount(Remaining);
+        Work.consume(std::popcount(Remaining));
+        auto [Axis, Best, Inverted] =
+            Select(Mask, Reserve + CheckSplit, Remaining);
         if (!Best)
           break;
         const auto Price =
@@ -766,7 +783,7 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
         Reserve += CheckSplit;
         Nested = true;
         const auto Begin = Count;
-        if (!Self(Self, Best))
+        if (!Self(Self, Best, Remaining & ~(1u << Axis)))
           return false;
         auto X = Count == Begin + 1
                      ? Args[Begin]
@@ -777,6 +794,10 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
         Count = Begin;
         Args[Count++] = Ctx.mkAnd(X, Inverted ? Gate : Ctx.mkNot(Gate));
         Mask &= ~(Best | (Best << (1u << Axis)));
+        // Every pair on this axis has gone unless incompatible
+        // literal polarities forced Select to retain a subgroup.
+        if (!(Positive & Negative))
+          Remaining &= ~(1u << Axis);
       }
       for (; Mask; Mask &= Mask - 1) {
         unsigned P = std::countr_zero(Mask);
@@ -788,7 +809,9 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
       }
       return true;
     };
-    if (!Append(Append, Pairs))
+    // The support bases never include the pivot itself.
+    const auto Inner = Axes & ~(1u << Pivot);
+    if (!Append(Append, Pairs, Inner))
       return Incumbent;
     auto Q = Atoms[Pivot];
     auto X = Count > 1 ? Join(llvm::ArrayRef(Args).take_front(Count)) : Args[0];
@@ -798,7 +821,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     Count = 1;
     Args[0] = Gate;
     if (Refine) {
-      if (!Append(Append, Untouched) || !Nested)
+      if (!Append(Append, Untouched, (Positive & Negative) ? Axes : Inner) ||
+          !Nested)
         return Incumbent;
     } else {
       // A single split copies the untouched terms unchanged.
@@ -1765,9 +1789,29 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
   }
   if (!Work.canConsume(Emit(Inv)))
     return Finish(E);
-  Work.consume(Emit(Inv));
+  // The low three inputs are identical in every leaf. Keep the
+  // incoming edge charged on a memo hit, but omit the skipped
+  // subtree's node, its internal edges and its wide builders.
+  RecipeMemo Recipes;
+  size_t Emitted = Emit(Inv);
+  auto Reuse = [&](unsigned T) {
+    const auto Cost = TernaryReadings[T];
+    const auto Saved =
+        2 * (Cost / WordLeaf) - 1 + (Cost % WordLeaf) * ExtraBlocks;
+    assert(Saved <= Emitted);
+    Emitted -= Saved;
+  };
   std::swap(Atoms.back(), Atoms[Pivot]);
-  auto Out = Plan.build(Ctx, Atoms, Ctx.width(E), Inv);
+  // A wide direct plan has no spare branch to choose. Share its
+  // entries if there is not enough margin for checking the output
+  // and a further pair of ternary leaves.
+  llvm::function_ref<void(unsigned)> OnHit = nullptr;
+  if (Direct && ExtraBlocks &&
+      !Work.canConsume(Emit(Inv) + 2 * (Score(Inv) / WordLeaf) +
+                       2 * optimalTableWork(3)))
+    OnHit = Reuse;
+  auto Out = Plan.build(Ctx, Atoms, Ctx.width(E), Inv, Recipes, OnHit);
+  Work.consume(Emitted);
   std::swap(Atoms.back(), Atoms[Pivot]);
   if (Inv)
     Out = Ctx.mkNot(Out);

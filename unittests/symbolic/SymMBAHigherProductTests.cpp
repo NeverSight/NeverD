@@ -2829,6 +2829,54 @@ TEST(SymMBAHigherProduct, KeepsNestedPairsOnAWidePivotTie) {
   expectBooleanColumns(C, In, Out);
 }
 
+TEST(SymMBAHigherProduct, ChecksEveryOverlappingArmAfterSharingWordWork) {
+  for (unsigned I = 0; I != 3; ++I) {
+    SCOPED_TRACE(I);
+    // Different gates can leave one more pending pair of linear forms.
+    const unsigned Limit = I == 0 ? 540 : 512;
+    const unsigned W = I == 2 ? 4097 : 513;
+    SymContext C;
+    std::array<SymRef, 6> V;
+    auto Var = [&](unsigned J) { return C.mkVar("v" + std::to_string(J), W); };
+    V[0] = Var(0);
+    V[1] = Var(1);
+    // Read the leading product before z, as in a left-associated XOR.
+    // In the wide row its first two summands fold to y & ~x.
+    auto Head = I == 2 ? C.mkAnd(V[1], C.mkNot(V[0])) : C.mkAnd(V[0], V[1]);
+    for (unsigned J = 2; J < V.size(); ++J)
+      V[J] = Var(J);
+    const uint64_t Supports[] = {0x0ca23b10, 0x5f5c71e007351710ULL, 0x5980b2f0};
+    auto S = booleanRow(C, V, Supports[I]);
+    if (I != 1)
+      S = C.mkXor(Head, C.mkNot(S));
+    auto M = I == 0   ? V[3]
+             : I == 1 ? C.mkXor(V[4], V[0])
+                      : C.mkNot(C.mkXor(V[3], V[2]));
+    auto N = I == 0 ? C.mkNot(V[4]) : C.mkNot(C.mkXor(V[2], V[0]));
+    auto A = C.mkAnd(S, M), B = C.mkAnd(S, N);
+    // Rows 0 and 2 are pairs of linear forms times a power of A+B.
+    // Row 1 has one linear form and a high bit in the mixed cell.
+    const int Values[][6] = {{-713, -1591, -594, 634, 251, -99},
+                             {25, 7, -61, -43},
+                             {-451, -268, 622, 244, -195}};
+    llvm::SmallVector<llvm::APInt, 6> Row;
+    for (auto K : Values[I])
+      if (K)
+        Row.emplace_back(W, K, true);
+    if (I == 1)
+      Row[2].flipBit(W - 1);
+    auto Input = expandedPower(C, A, B, Row);
+    const auto Cost = C.readabilityCost(Input);
+    detail::WorkBudget Work(Limit);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldPartitionPowers(C, Input, {}, Work, Status);
+    EXPECT_EQ(Status, detail::ProductFold::Complete) << Work.used();
+    EXPECT_LT(Work.used(), Limit);
+    EXPECT_LT(C.readabilityCost(Out), Cost / 3);
+    expectBooleanColumns(C, Input, Out);
+  }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;
