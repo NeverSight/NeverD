@@ -16552,6 +16552,9 @@ body. Count saved decisions across adjacent choices, check the depth of
 a retry after a known exit and keep a final post-test in the ladder.
 When one successor has already been printed, check both paths through
 the last choice, including each arm's PHI inputs and the fallthrough.
+Repeat with a call on one edge, both before a local return and before
+an already placed join. Keep that call on its edge and check the same
+two failing reads and the traces of every ordinary path.
 
 `LLVMCImageRegions` runs shared-PHI control traces with a name
 alone and with a matching integer signature in the debug data. Check

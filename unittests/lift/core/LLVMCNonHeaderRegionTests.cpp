@@ -1720,9 +1720,12 @@ TEST(LLVMCImageRegions, APlacedJoinDoesNotForceBothArmsToJump) {
   // The normal path already fell into join. At first, invert the
   // decision so its other arm can fall through to second. Keep the
   // two edge transfers and both potentially failing reads in place.
-  auto IR = guardedReadProgram("i32", "", R"(  %result = phi i32
+  enum class Tail { Copy, Work, Return };
+  for (auto Exit : {Tail::Copy, Tail::Work, Tail::Return}) {
+    SCOPED_TRACE(static_cast<int>(Exit));
+    auto IR = guardedReadProgram("i32", "", R"(  %result = phi i32
     [ %n, %first ], [ %seed, %second ], [ %seed, %start ], [ %v, %s0 ])");
-  replaceAll(IR, "label %join, label %start", R"(label %first, label %start
+    replaceAll(IR, "label %join, label %start", R"(label %first, label %start
 first:
   %one = call i32 @missing()
   call void @observe(i32 8, i32 %one)
@@ -1732,13 +1735,28 @@ second:
   %two = call i32 @missing()
   call void @observe(i32 9, i32 %two)
   br label %join)");
-  replaceAll(IR, "ret i32 %seed", "ret i32 %result");
-  neverd::BinaryImage Image;
-  ExerciseSymbols Debug;
-  const auto C = emit(IR, &Image, &Debug);
-  EXPECT_LE(llvm::StringRef(C).count("goto "), 3u) << C;
-  EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 2u) << C;
-  auto H = harness(R"(
+    replaceAll(IR, "ret i32 %seed", "ret i32 %result");
+    if (Exit != Tail::Copy) {
+      // Only the edge away from second can run the extra call.
+      replaceAll(IR, "label %second, label %join", R"(label %second, label %work
+work:
+  call void @observe(i32 10, i32 %n)
+  TAIL)");
+      replaceAll(IR, "TAIL",
+                 Exit == Tail::Work ? "br label %join" : "ret i32 %n");
+      replaceAll(IR, "[ %n, %first ], ",
+                 Exit == Tail::Work ? "[ %n, %work ], " : "");
+    }
+    neverd::BinaryImage Image;
+    ExerciseSymbols Debug;
+    const auto C = emit(IR, &Image, &Debug);
+    EXPECT_LE(llvm::StringRef(C).count("goto "), Exit == Tail::Return ? 2u : 3u)
+        << C;
+    EXPECT_EQ(llvm::StringRef(C).count("observe(10, "),
+              Exit == Tail::Copy ? 0u : 1u)
+        << C;
+    EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 2u) << C;
+    auto H = harness(R"(
       if (n < 7) continue;
       if (n > 9) {
         if (n > 17) expect(1, n+1);
@@ -1748,11 +1766,12 @@ second:
       expect(14,seed);
       expected = n > 9 ? n+1 : seed;
   )");
-  H += R"(
+    H += R"(
 uint32_t live(uint32_t x) { return x + 1; }
 uint32_t missing(void) { __builtin_trap(); }
 )";
-  runOracle(IR, C, H);
+    runOracle(IR, C, H);
+  }
 }
 
 TEST(LLVMCImageRegions, SimpleDebugEntriesKeepTheirSharedPhiEdges) {

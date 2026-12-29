@@ -24882,11 +24882,13 @@ section at the read. Where two sections meet, the join is a new entry.
 Branches may leave, but never enter the middle of a section. Plan each
 section with one terminal per outside target, keeping PHI transfers
 on their original edges. A final transfer can fall through into the next
-section, never back to one already printed. If one arm ends at an
-earlier section, the other can still fall through to a free successor.
-Invert the test once and keep both sets of copies on their original
-paths. Use this layout only when
-it needs fewer jumps than the original number of referenced labels.
+section, never back to one already printed. Form the chains that need
+no extra nesting first. At a chain's end, one arm may return or lead to
+a section already printed. The other can then fall through to a free
+chain head. Invert the test once and keep the former continuation (at
+most one ordinary block) and both sets of PHI copies on their original
+paths. Use this layout only when it needs fewer jumps than the original
+number of referenced labels.
 
 Even above the scalar instruction budget, a function with no debug
 projection can have just a few loops. Inspect only basic block exits.
