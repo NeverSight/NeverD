@@ -130,21 +130,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    notes = args.notes
-    if args.notes_file:
-        notes = args.notes_file.read_text(encoding="utf-8")
     html_url = args.html_url or (
         f"https://github.com/NeverSight/NeverD/releases/tag/"
         f"{args.tag if args.tag[:1] in 'vV' else 'v' + args.tag}")
     try:
-        assets = [parse_asset(item, args.base_url) for item in args.asset]
+        notes = args.notes
+        if args.notes_file:
+            notes = args.notes_file.read_text(encoding="utf-8")
+        # Reject inconsistent release metadata before reading potentially large assets.
         manifest = build_manifest(channel=args.channel, tag=args.tag,
                                   commit=args.commit, notes=notes,
-                                  html_url=html_url, assets=assets)
+                                  html_url=html_url, assets=[])
+        manifest["assets"] = [parse_asset(item, args.base_url) for item in args.asset]
+        args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return 0
 
 
