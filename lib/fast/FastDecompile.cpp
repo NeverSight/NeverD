@@ -1438,20 +1438,20 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // it made. A cell is checked around its loops by the evaluation, which
     // went on without the ones that failed. A slot is checked by every
     // store, call and frame address of the function; where one fails, the
-    // function is evaluated again without the slots. Neither is assumed
-    // again.
+    // function is evaluated again without that slot. Every remaining
+    // slot has to pass the checks again on the new body.
     if (!Given.empty()) {
       Given.LostAt = Evaluator.lostAt();
       NotHeld.Cells |= Evaluator.droppedCells();
       Given.Cells &= ~NotHeld.Cells;
       if (!Given.Slots.empty()) {
         Flow.analyze(Graph, Body, &Facts);
-        if (!Flow.slotsHold(Graph, Body, Given.Slots, RecheckSlots)) {
+        if (auto Bad =
+                Flow.unprovedSlot(Graph, Body, Given.Slots, RecheckSlots)) {
           if (Settled)
             return false;
-          for (const Assumptions::Slot &Slot : Given.Slots)
-            NotHeld.Slots.push_back(Slot.Offset);
-          Given.Slots.clear();
+          NotHeld.Slots.push_back(Given.Slots[*Bad].Offset);
+          Given.Slots.erase(Given.Slots.begin() + *Bad);
           continue;
         }
       }
@@ -2035,8 +2035,7 @@ bool Worker::assume(Value Destination, bool SlotsOnly) {
         return;
       if (!Found)
         Found = Assumptions::Slot{Offset, Bits, Stored.Aux, S.Address, {}};
-      else if (S.Address != Found->StoreAt &&
-               !llvm::is_contained(Found->Others, S.Address))
+      else if (!Found->namesStore(S.Address))
         Found->Others.push_back(S.Address);
     }
     if (Found) {

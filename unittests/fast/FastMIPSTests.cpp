@@ -994,6 +994,88 @@ TEST(FastMIPS, RechecksACallThatWouldFallIntoTheNextProcedure) {
   }
 }
 
+TEST(FastMIPS, StartsTheSavedAddressAfterItsStore) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](bool SavedFirst, uint32_t DuringCall) {
+      const uint32_t Save = 0xafb00010; // sw s0,16(sp)
+      const uint32_t Words[] = {
+          0x27bdffe0,
+          0xafbf001c,
+          0x27302000, // s0 = t9 + 0x2000
+          SavedFirst ? Save : 0,
+          0x8e190014,
+          0x0320f809,
+          DuringCall, // getpid()
+          0x8fbc0010,
+          SavedFirst ? 0 : Save, // lw gp,16(sp)
+          0x8f990010,
+          0x0320f809,
+          0, // call at 0x401028
+          0x03e00008,
+          0, // next
+      };
+      BinaryImage Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "abort", 0x403010);
+      fasttest::bindImport(Image, "getpid", 0x403014);
+      return fasttest::decompile(Image,
+                                 {{0x401000, "check"}, {0x401030, "next"}});
+    };
+    const auto Exact = Read(true, 0);
+    EXPECT_NE(Exact.find("abort(); // does not return"), std::string::npos)
+        << Exact;
+    EXPECT_EQ(Exact.find("goto next"), std::string::npos) << Exact;
+    for (const auto &Other : {Read(false, 0), Read(true, 0xa7a40012)}) {
+      EXPECT_EQ(Other.find("abort(); // does not return"), std::string::npos)
+          << Other;
+      EXPECT_NE(Other.find("goto next"), std::string::npos) << Other;
+    }
+  }
+}
+
+// The call and the computed jump use different slots. A partial
+// overwrite of the jump base rules out that assumption only.
+TEST(FastMIPS, RechecksAStoredBaseAfterAnotherSlotFails) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](uint32_t Overwrite) {
+      const uint32_t Words[] = {
+          0x27bdffe0, 0xafbf001c, 0x273c2000, 0xafbc0010, // save gp
+          0x27281000, 0xafa80014,                         // save table base
+          0x8f990014, 0x0320f809, Overwrite,              // getpid()
+          0x2c820004, 0x10400009, 0x00042080,             // default to 0x401050
+          0x8fa80014, 0x00882021, 0x8c820000, 0x00400008, 0, // jr v0
+          0x8fbf001c, 0x03e00008, 0x27bd0020,                // return
+          0x8fbc0010, 0x8f990010, 0x0320f809, 0,             // abort()
+          0x03e00008, 0,                                     // next
+      };
+      BinaryImage Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "abort", 0x403010);
+      fasttest::bindImport(Image, "getpid", 0x403014);
+      return fasttest::decompile(Image,
+                                 {{0x401000, "branch"}, {0x401060, "next"}});
+    };
+    const auto One = Read(0xa7a60014);
+    EXPECT_NE(One.find("runtime target"), std::string::npos) << One;
+    EXPECT_NE(One.find("abort(); // does not return"), std::string::npos)
+        << One;
+    EXPECT_EQ(One.find("goto next"), std::string::npos) << One;
+    const auto Other = Read(0xa7a60010);
+    EXPECT_EQ(Other.find("abort(); // does not return"), std::string::npos)
+        << Other;
+  }
+}
+
 // The last function's call through a register is the last code of the image:
 // nothing lies where it would come back to. The function's values show that it
 // goes to abort, which ends its path. With one that comes back in the slot

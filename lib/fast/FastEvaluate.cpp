@@ -1549,6 +1549,17 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
     if (After == 0) {
       Body->Blocks[Current].IncomingStored |= incomingWords(Offset, S.Size);
       Body->FrameStores.push_back(Id);
+      // A call can clear the block's ordinary store forwarding between a
+      // save and a reload. Start the checked fact at the actual save, so
+      // it cannot reach earlier reads in the same block. The next pass
+      // rebuilds SlotCovered before evaluating any block.
+      if (Given && S.Size == Registers.AddressBytes)
+        for (size_t K = 0; K < Given->Slots.size(); ++K) {
+          const auto &Slot = Given->Slots[K];
+          if (Offset == Slot.Offset && Slot.namesStore(At) &&
+              Slot.holds(Values, V, S.Size))
+            SlotCovered[K][Current] = 1;
+        }
       if (const ValueNode &Kept = Values.node(V);
           Kept.Kind == ValueKind::Entry && Kept.Size == Registers.AddressBytes)
         Body->KeepsArguments |=
@@ -4013,7 +4024,7 @@ bool BlockEvaluator::evaluateOnce() {
         for (uint32_t I = Candidate.First;
              I != Candidate.First + Candidate.Count; ++I)
           if (const va_t At = Function->Instructions[I].Address;
-              At == Slot.StoreAt || llvm::is_contained(Slot.Others, At))
+              Slot.namesStore(At))
             Storing[Id] = 1;
         if (Candidate.Dominator == NoBlock) {
           Open[Id] = 1;

@@ -31,6 +31,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <atomic>
@@ -526,17 +527,16 @@ struct FunctionBody : BodyMarks {
   }
 };
 
-/// What an evaluation takes for granted on behalf of a computed jump that
+/// What an evaluation takes for granted on behalf of a computed transfer that
 /// could not be read without it. Each is checked against the values the
 /// function then has: a cell by the evaluation itself, as the stack
-/// pointer around a loop is, and a slot by FunctionFlow::slotsHold().
+/// pointer around a loop is, and a slot by FunctionFlow::unprovedSlot().
 struct Assumptions {
   /// The register cells below 64 that hold, around a loop, the constant
   /// they hold where the loop starts.
   uint64_t Cells = 0;
-  /// A slot of the frame, as wide as an address, that holds a constant in
-  /// every block every path reaches past a block that stores it there: the
-  /// store at StoreAt or one of Others.
+  /// A slot of the frame, as wide as an address, that holds a constant
+  /// once every path to a read has stored that value.
   struct Slot {
     /// From the stack pointer the function starts with.
     int64_t Offset = 0;
@@ -546,6 +546,14 @@ struct Assumptions {
     uint8_t Address = 0;
     va_t StoreAt = 0;
     llvm::SmallVector<va_t, 2> Others;
+    bool namesStore(va_t At) const {
+      return At == StoreAt || llvm::is_contained(Others, At);
+    }
+    bool holds(const ValueGraph &Values, Value V, unsigned Word) const {
+      const ValueNode &N = Values.node(V);
+      return N.Kind == ValueKind::Constant && N.Size == Word &&
+             Values.constantBits(V) == Bits && N.Aux == Address;
+    }
   };
   llvm::SmallVector<Slot, 2> Slots;
   /// Loops an evaluation of the function under these found to lose a cell,
@@ -1197,10 +1205,8 @@ private:
   /// block that block \p Pred leads to starts is what \p Pred ends with;
   /// drops the first that is not.
   bool bearsOutGiven(uint32_t Pred);
-  /// By slot of Given: the block of its store in the graph evaluated, or
-  /// NoBlock.
-  /// For each slot taken to hold a constant, by block: whether every path
-  /// enters the block past a block that stores the constant there.
+  /// For each slot and block, whether every incoming path has stored the
+  /// constant. Within the current block this becomes true at the store.
   llvm::SmallVector<std::vector<uint8_t>, 2> SlotCovered;
   /// What is known of the stack pointer the function started with: its
   /// residue modulo two to the power Bits, Bits zero where nothing is. The

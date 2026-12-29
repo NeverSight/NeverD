@@ -19854,13 +19854,15 @@ holds in another loop gives it up only where that loop starts. So does a loop
 whose call loses a volatile register the code after it sets again. Another
 register that holds an address so taken where a loop starts is taken to keep
 it too, as code saves the jump's base in a register where the loop needs the
-one it is read from, and puts it back. The slot in every block that every
-path reaches past a block storing that constant to it, one store or another. Both are checked against the
-values the function then has. A register's constant has to come back on every
+one it is read from, and puts it back. Every path to the read must first
+store the same constant in the slot. In the block performing the store,
+this fact becomes available only after the write. Both assumptions are
+checked against the resulting values. A register's constant has to come back on every
 edge that closes its loop, as the stack pointer's does; one that does not is
 dropped where that loop starts, past `kMaxGivenLoopRefusals` loops everywhere,
-and the function evaluated again. A slot has to pass
-`FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
+and the function evaluated again. If `FunctionFlow::unprovedSlot` finds a
+slot that fails a check, the next evaluation drops that slot and rechecks
+the others. Every store to a slot or a part of it must be of the
 whole slot and of that constant; a block that stores through a computed
 address, calls, or runs an operation on memory starts and ends with the
 stack pointer a known address of the frame. At each call the slot must lie

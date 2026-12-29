@@ -27,7 +27,9 @@
 #include "llvm/ADT/bit.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace neverd::fast {
@@ -533,8 +535,10 @@ public:
                          llvm::SmallVectorImpl<uint32_t> &Calls,
                          llvm::SmallVectorImpl<PassedResult> &Passed) const;
 
-  /// Whether each of \p Slots, which the evaluation of \p Body took to
-  /// hold a constant, does by the values the function has: every store
+  /// Index of a slot whose assumed constant cannot be proved, or
+  /// std::nullopt when all hold. After removing a slot, evaluate the body
+  /// again before checking the rest. If the frame itself is unknown,
+  /// any one slot can be rejected. For each slot, every store
   /// to the slot, or to a part of it, is of the whole slot and of that
   /// constant, the one the assumption names among them; a block that
   /// stores through a computed address, calls or runs an operation on
@@ -545,8 +549,10 @@ public:
   /// other pointer are trusted to leave such a slot alone, as they are with the
   /// slot of a saved register. For a body analyze() was given. Set
   /// \p RecheckSlots on a refusal that may change when the callee is read.
-  bool slotsHold(const FunctionGraph &Graph, const FunctionBody &Body,
-                 llvm::ArrayRef<Assumptions::Slot> Slots, bool &RecheckSlots);
+  std::optional<size_t> unprovedSlot(const FunctionGraph &Graph,
+                                     const FunctionBody &Body,
+                                     llvm::ArrayRef<Assumptions::Slot> Slots,
+                                     bool &RecheckSlots);
 
 private:
   static constexpr uint8_t Unread = 0xFF;
