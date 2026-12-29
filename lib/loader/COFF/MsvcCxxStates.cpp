@@ -46,6 +46,11 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
   const auto Personality = EH.Personality;
   if (!msvcSourceCxxPersonality(Personality))
     return {};
+  // ARM32 scope tables can use the target's SEH syntax. Its C++ tables
+  // also need a runtime that enters a funclet with the parent frame and
+  // resumes at its continuation. A readable projection supplies neither.
+  if (Target == Arch::ARM)
+    return "Microsoft C++ exception dispatch requires an ARM32 funclet bridge";
   if (Target == Arch::AArch64) {
     constexpr auto Refusal =
         "Microsoft C++ exception dispatch requires an ARM64 funclet bridge";

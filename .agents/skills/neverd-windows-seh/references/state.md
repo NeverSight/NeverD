@@ -174,9 +174,13 @@ clang's syntax check of each):
 
 Open:
 
-- The ARM and ARM64 programs compile and link but have not run with these
-  exports. ARM64 C++ frames with nested tries, a `/GS` cookie or computed
-  continuations still refuse, and there is no bridge for ARM C++ frames at all.
+- ARM32 and ARM64 SEH exports have been cross-compiled. Their native
+  Windows runtime behavior still needs verification. ARM64 C++ frames
+  with unproved nested tries, a `/GS` cookie or computed continuations
+  still refuse. ARM32 has no Microsoft C++ funclet bridge. Both plain-C
+  views retain a compile-time diagnostic on those frames even if comments
+  are stripped. Check `WindowsEHCorpus.AnArm32CxxFrameNeedsItsOwnDispatchBridge`
+  for the distinction between a C++ frame and an ordinary SEH scope.
 - LLVM C leaves 14 functions without their `__try`, each with its note: 10
   clang-cl ARM64 `/O2` ones and 4 clang-cl x86 ones.
 - A user-mode function with `_alloca` and a scope table comes back in both

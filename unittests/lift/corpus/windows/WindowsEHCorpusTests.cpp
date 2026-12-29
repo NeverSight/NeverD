@@ -332,9 +332,10 @@ void decompileStrippedCxx(const std::string &Input, StringRef Entry, bool LLVM,
   ASSERT_FALSE(
       sys::fs::createTemporaryFile("neverd-fh4-callbacks", "c", Output));
   FileRemover RemoveOutput(Output);
-  SmallVector<StringRef> Args = {NEVERD_BINARY, "decompile", "--language=c",
-                                 "--func",      Entry,       "-o",
-                                 Output,        Input};
+  SmallVector<StringRef> Args = {NEVERD_BINARY, "decompile", "--language=c"};
+  if (!Entry.empty())
+    Args.append({"--func", Entry});
+  Args.append({"-o", Output, Input});
   if (LLVM)
     Args.push_back("--llvm");
   std::string Error;
@@ -576,6 +577,35 @@ TEST(WindowsEHCorpus, Arm64CatchRejectsClobberedObjectRegister) {
     EXPECT_TRUE(StringRef(Source).contains("neverd.analysis-only"));
     EXPECT_FALSE(
         StringRef(Source).contains("neverd_eh_msvc_invoke(sub_140001128"));
+  }
+}
+
+// The ARM32 C++ frame has no dispatcher that can invoke its catches yet.
+// Its readable projection must still fail to compile after removing comments.
+// An ordinary SEH scope from the same compiler keeps its guarded C form.
+TEST(WindowsEHCorpus, AnArm32CxxFrameNeedsItsOwnDispatchBridge) {
+  const auto Directory = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                         "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe";
+  const auto Cxx = Directory / "cxx_eh_probe-msvc-arm-native-gs-o0.exe";
+  const auto Seh = Directory / "seh_probe-msvc-arm-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Cxx.string(), {}, LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_TRUE(C.contains("encoding=arm32-unpacked"));
+    EXPECT_TRUE(C.contains("cxx.format=fh3, states=8, try_blocks=3"));
+    EXPECT_TRUE(C.contains("neverd.analysis-only"));
+    EXPECT_TRUE(C.contains("#error \"Microsoft C++ exception dispatch requires "
+                           "an ARM32 funclet bridge\""));
+    EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke"));
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Seh.string(), "0x4010D8", LLVM, Source));
+    const StringRef Plain(Source);
+    EXPECT_TRUE(Plain.contains("__try {"));
+    EXPECT_TRUE(Plain.contains("} __except ("));
+    EXPECT_FALSE(Plain.contains("#error"));
   }
 }
 
