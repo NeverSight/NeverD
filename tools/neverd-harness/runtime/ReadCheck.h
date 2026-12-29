@@ -100,7 +100,7 @@ public:
   QString answerGuidance() const;
   /// Only query terms and table structure, not a selected row or value.
   /// Optionally distinguish shared IDs by physical column.
-  enum class Anchor { Query, Roles, Lean };
+  enum class Anchor { Query, Roles, Lean, OnePass };
   QString citationAnchor(Anchor style = Anchor::Query) const;
   Comparison citedConclusion(const QString &answer,
                              const QString &citation) const;

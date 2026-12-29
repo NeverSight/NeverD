@@ -374,6 +374,8 @@ private:
   bool ReadCitation = false;
   bool ReadAnchor = false;
   bool ReadRoles = false;
+  bool ReadSerialPrompt = false;
+  bool ReadOnePass = false;
   QString ReadSystem;
   bool CitingRead = false;
   enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };

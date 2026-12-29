@@ -513,6 +513,10 @@ void HarnessLoop::configureReadTrial() {
   ReadAnchor = ReadCitation && policy["readAnchor"] == true;
   ReadRoles = ReadAnchor && policy["readRoles"] == true;
   if (ReadRoles && lean) {
+    // Cross the two instruction changes without changing which receipts
+    // are collected, or when the verifier may request a correction.
+    ReadSerialPrompt = policy["readSerialPrompt"] == true;
+    ReadOnePass = policy["readOnePass"] == true;
     // Only the opted-in profile needs a second role. Keep the original
     // trust rules, approvals, scope and literal preferences on both.
     ReadSystem = System;
