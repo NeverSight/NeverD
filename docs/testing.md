@@ -16530,7 +16530,9 @@ a closed prefix separately: enter each pad directly and reject ordinary
 edges in either direction across the boundary. Trace a retry in the
 enclosing loop, including a first trip that skips part of the body.
 Check that a retry can use a value that does not exist on that first
-trip and that initialization stays outside the rotated loop.
+trip and that initialization stays outside the rotated loop. Trace
+both ways to initialize a loop through a branching prologue, then add
+a handler that re-enters one side and must keep its jump.
 In `ItaniumHandlerBodies`, check both source spans when adjacent pads
 share a jump, with and without a no-op at each entry. Keep both jumps
 for different destinations and for cleanup work on just one path. A

@@ -25082,9 +25082,12 @@ shortcut from the prologue on the first trip from a retry. If a final
 jump skips the retry work and the header is unlabelled, the new body can
 start at the target. Do the retry work before the next iteration. This
 keeps initialization outside the loop. A handler that can enter the old
-header prevents this rotation. A separate post-test stays at the latch
-even when no edge goes through the empty, unlabelled entrance of a
-do-while loop.
+header prevents this rotation. If the prologue still has jumps, rebuild
+the graph before structuring it separately. Its only continuation may
+be the loop itself. A handler entering the prologue keeps that entry
+explicit even if the loop was recovered. A separate post-test stays at
+the latch even when no edge goes through the empty, unlabelled entrance
+of a do-while loop.
 
 In the region graph only, copies of a return tail can share a target if
 the operations, addresses, expression identities and store observations
