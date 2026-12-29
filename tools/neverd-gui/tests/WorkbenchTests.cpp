@@ -9556,6 +9556,27 @@ private slots:
         layout->click();
         QCOMPARE(code->lineCount(), compactRows);
         QCOMPARE(code->allText(), original);
+        // An erased address can now be a local pointer. Its name is
+        // still selectable at the original member's source coordinates.
+        if (!usesBase) {
+          static const QRegularExpression member(
+              QStringLiteral(R"(&(?:stack_storage|frame[0-9]+)\.(var_\w+))"));
+          const auto use = member.match(original);
+          if (use.hasMatch()) {
+            const auto name = use.captured(1);
+            QVERIFY(code->selectSearchRange(int(use.capturedStart(1)),
+                                            int(name.size())));
+            QVERIFY(!layout->isChecked());
+            QCOMPARE(code->selectedText(), name);
+            const auto destination = code->frameAddress(name);
+            QVERIFY(destination);
+            for (int i = 0; i < 2; ++i) {
+              layout->click();
+              QCOMPARE(code->selectedText(), name);
+              QCOMPARE(code->frameAddress(name), destination);
+            }
+          }
+        }
         QCOMPARE(code->documentVersion(), version);
       }
     }

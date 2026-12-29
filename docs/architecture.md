@@ -16353,7 +16353,7 @@ changing an access width.
 
 A fixed-width load or store may use a member-relative byte offset when
 the emitted declaration proves the complete interval. Count only explicit
-padding and fixed-width integers at offsets divisible by their byte width.
+byte runs and fixed-width integers at offsets divisible by their byte width.
 Stop at any unknown extent. Do not infer an offset from a member name.
 One unresolved use of the base keeps the whole record, including padding
 and qualifications on earlier statements. An implicit alignment gap is
@@ -16375,7 +16375,29 @@ only passed by an explicitly erased address, it and a following unused
 the backing storage, not the extent of a recovered source object. Preserve
 the object's alignment or, inside a record, the original member type's
 alignment. The declaration, not the size of a transfer, proves this span.
-When a transfer or a value use rules that out, keep the original fields.
+
+For shared integer storage, `LibraryCodeView::StackViews` can replace a
+record with one aligned array and local pointers into it. This is a
+different operation from enlarging a single field into a byte buffer.
+The array starts at offset zero, has the first integer's element type
+and covers the **entire** proven record, including gaps and reachable byte
+runs. The compiler must not have to supply any unknown internal or tail
+padding. It is not enough to reserve the number of bytes a particular call
+writes: another access can reach before or after that interval.
+
+Each pointer names the same byte position as the original member. Passing
+the pointer value preserves an erased member address. Taking its address
+would instead expose the pointer variable. A wider field may be viewed in
+array elements only when its actual accesses prove that width and type.
+A pointer of the corresponding signed or unsigned type can name one
+element, not a second array. Keep loads in their original expressions,
+including under short-circuit operators. A named byte run used only by
+its erased address can have a pointer of its own at an element boundary.
+This does not permit treating an array subscript as that address or hiding
+a separate named tail solely because the preceding address escapes.
+If even one use requires the original types or object boundaries, or a
+jump could bypass an initializer, keep the record rather than making a
+partial substitution.
 
 Machine recompilation goes through `Pipeline::runPatchLiftMode` and
 `Codegen::compile` on the LLVM module. The separate source replacement

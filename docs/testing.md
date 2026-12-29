@@ -8459,14 +8459,25 @@ load and store and rejects a crossing range or escaping frame base.
 `memberAddressKeepsBackingBytes`, `memberPointerCanReachItsNeighbours`
 and `sharedBuffersRetainTheirOffsets` cover a copy larger than the first
 field, escaped member addresses, array decay and natural member alignment.
-`aNamedReachableTailIsNotPadding` keeps every named byte run from the
-frame-region writers, even where the only pointer is to its neighbour.
+`aNamedReachableTailIsNotPadding` keeps a named tail when only the
+preceding member's address is known. `sharedIntegerViews` checks HighC
+and LLVM C forms of the same storage, including the full byte extent,
+signed views, narrow loads, erased addresses and reversible source mappings.
+`namedByteRunCanHaveItsOwnAddressView` preserves both names when the byte
+run has its own erased address. `sharedViewsRequireEveryAccessAndTheWholeExtent`
+checks a store at the last valid index and rejects mixed widths, unproven
+padding, indexed tails, pointer arithmetic before erasure and jumps over
+pointer initialization.
 `explicitAlignmentMayStandForUnusedPadding` verifies the exact boundary
 and refuses the substitution for a live gap, a different distance, an
 unknown prefix or `sizeof` of the record. Check member widths, offsets and
 object alignment; only unobserved tail padding may grow in that case.
 For real samples, compare the compiler's record layouts (e.g. Clang
 `-Xclang -fdump-record-layouts`) and the extents of any standalone buffers.
+For an array view, verify alignment and size against the **original**
+object, not a simplified record with extra tail padding. Check pointer
+arguments, loads and stores at their original byte offsets in optimized
+IR. Run cross-view write/read tests on synthetic input only.
 `stackLayoutSwitchKeepsBothSourcesAndCursor` switches both workbench
 panes without replacing the documents. `frameRecordsGoToTheirFunctionAndMembersToTheirUses`
 checks navigation, manual folds, search and refresh in both themes. Run on
@@ -8479,7 +8490,9 @@ a local binary and `NEVERD_STACK_ENTRIES` to comma-separated hexadecimal
 function addresses. Include a function with shared stack storage and one
 without. The test opens a temporary copy, compares both views through an
 off/on/off round trip and checks that full copy and document versions are
-unchanged. Keep any captures of private inputs outside version control.
+unchanged. Where a local replaces a member address, the test also checks
+selection and navigation to the same use in both layouts. Keep any captures
+of private inputs outside version control.
 
 `askHarnessFollowsFocusMode` opens chat while a jump is pending, waits for
 the automatic pseudocode preview, then checks the keyboard focus in the

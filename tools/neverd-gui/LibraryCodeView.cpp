@@ -414,48 +414,168 @@ void LibraryCodeView::readStackArray(const QVector<Span> &names) {
 }
 
 namespace {
-struct StackScalar {
+struct StackField {
   quint64 begin, size;
   QString name;
+  // Empty for a named byte run, which is not a scalar load/store target.
+  QStringView type;
 };
 
 struct MemberAccess {
   QString member, text;
-  int end;
+  int begin, end;
+  QStringView type;
+  quint64 delta;
 };
 
 // Only a complete fixed-width load or store gives the size of the byte
 // access. A pointer argument, for example, does not. Never choose a member
 // by proximity or by interpreting its generated name as an offset.
-std::optional<MemberAccess>
-containedAccess(QStringView line, int root,
-                const QVector<StackScalar> &fields) {
+std::optional<MemberAccess> containedAccess(QStringView line, int root,
+                                            const QVector<StackField> &fields) {
   static const QRegularExpression access(QStringLiteral(
-      R"(^[ \t]*([a-zA-Z_]\w* = |return )?\*\(u?int(8|16|32|64)_t \*\)\(\((?:char|u?int8_t) ?\*\)&(\w+) \+ (0|[1-9][0-9]*)\)(;| = .+;)$)"));
+      R"(^[ \t]*([a-zA-Z_]\w* = |return )?(\*\((u?int(8|16|32|64)_t) \*\)\(\((?:char|u?int8_t) ?\*\)&(\w+) \+ (0|[1-9][0-9]*))\)(;| = .+;)$)"));
   const auto match = access.matchView(line);
-  if (!match.hasMatch() || match.capturedStart(3) != root ||
-      match.hasCaptured(1) != (match.capturedView(5) == u";"))
+  if (!match.hasMatch() || match.capturedStart(5) != root ||
+      match.hasCaptured(1) != (match.capturedView(7) == u";"))
     return std::nullopt;
   bool ok;
-  const quint64 offset = match.capturedView(4).toUInt(&ok);
-  const quint64 width = match.capturedView(2).toUInt() / 8;
+  const quint64 offset = match.capturedView(6).toUInt(&ok);
+  const quint64 width = match.capturedView(4).toUInt() / 8;
   if (!ok || offset % width)
     return std::nullopt;
   const auto next = std::upper_bound(
       fields.cbegin(), fields.cend(), offset,
-      [](quint64 at, const StackScalar &field) { return at < field.begin; });
+      [](quint64 at, const StackField &field) { return at < field.begin; });
   if (next == fields.cbegin())
     return std::nullopt;
   const auto &field = *(next - 1);
   const auto delta = offset - field.begin;
-  if (delta + width > field.size)
+  if (field.type.isEmpty() || delta + width > field.size)
     return std::nullopt;
   QString text = field.name;
   if (delta)
     text += QStringLiteral(" + ") + QString::number(delta);
-  return MemberAccess{field.name, text, int(match.capturedEnd(4))};
+  return MemberAccess{field.name,
+                      text,
+                      int(match.capturedStart(2)),
+                      int(match.capturedEnd(2)),
+                      match.capturedView(3),
+                      delta};
 }
 } // namespace
+
+// One array, not separate objects placed next to each other by chance.
+// The first integer supplies the element type. A wider member may have
+// only narrow accesses of that same type. A corresponding signed/unsigned
+// view can name one element, but must not be indexed as a second array.
+struct LibraryCodeView::StackViews {
+  enum class Access { Scalar, Narrow, AddressOnly };
+  struct Element {
+    QStringView type;
+    quint64 index;
+    Access access;
+  };
+  QHash<QString, Element> elements;
+  QVector<StackEdit> edits;
+  bool address = false;
+
+  void prepare(const QVector<StackField> &fields, quint64 bytes,
+               unsigned alignment) {
+    if (fields.size() < 2 || fields.front().begin ||
+        fields.front().type.isEmpty() || !std::has_single_bit(alignment))
+      return;
+    const auto &base = fields.front();
+    for (const auto &field : fields) {
+      const quint64 index = field.begin / base.size;
+      if (field.type.isEmpty()) {
+        // A byte run may also be an address in its own right. Its
+        // length contributes to the extent, never to the alignment.
+        if (field.begin % base.size == 0)
+          elements.insert(field.name, {u"uint8_t", index, Access::AddressOnly});
+        continue;
+      }
+      // No implicit member or tail padding. All views must start at an
+      // element boundary, and the object must retain its alignment.
+      if (field.size > alignment || bytes % field.size ||
+          field.size < base.size) {
+        elements.clear();
+        return;
+      }
+      const bool whole = field.size == base.size;
+      elements.insert(field.name, {whole ? field.type : base.type, index,
+                                   whole ? Access::Scalar : Access::Narrow});
+    }
+  }
+
+  void contained(const MemberAccess &use, int start, const StackField &base) {
+    if (use.type != base.type || elements.value(use.member).type != base.type) {
+      elements.clear();
+      return;
+    }
+    edits.push_back(
+        {{start + use.begin, start + use.end + 1},
+         QStringLiteral("%1[%2]").arg(use.member).arg(use.delta / base.size)});
+  }
+
+  void member(const QString &name, QStringView prefix, QStringView before,
+              QStringView after, int at, bool erased) {
+    const auto it = elements.constFind(name);
+    // No live gap, array decay or subscript on the original byte run.
+    // &array[index] and &array are not interchangeable.
+    if (it == elements.cend() ||
+        (it->access == Access::AddressOnly &&
+         (!erased || !QStringView(u",);").contains(after.front())))) {
+      elements.clear();
+      return;
+    }
+    int begin = int(prefix.size());
+    if (erased) {
+      // The local holds the original address. &local would point at
+      // the pointer itself.
+      address = true;
+      edits.push_back({{begin - 1, at}, {}});
+      return;
+    }
+    if (before.contains('&')) {
+      const auto load = QStringLiteral("*(%1 *)&").arg(it->type);
+      if (prefix.endsWith(load))
+        begin -= int(load.size());
+      else if (it->access != Access::Scalar || before.trimmed() != u"&&") {
+        elements.clear();
+        return;
+      }
+    } else if (it->access != Access::Scalar) {
+      elements.clear();
+      return;
+    }
+    // '*' has lower precedence than a postfix increment. Don't turn
+    // division into a comment or a value update into a pointer update.
+    const auto rest = after.trimmed();
+    if (prefix[begin - 1] == '/' || rest.startsWith(u"++") ||
+        rest.startsWith(u"--") || rest.startsWith(u"/*") ||
+        rest.startsWith(u"//")) {
+      elements.clear();
+      return;
+    }
+    edits.push_back({{begin, at}, QStringLiteral("*")});
+  }
+
+  bool complete(const Frame &frame, const QVector<StackField> &fields) const {
+    if (!address || elements.isEmpty())
+      return false;
+    // Retain unused scalar declarations. A lone address and an unnamed
+    // use of its tail do not establish a second view.
+    int live = 0;
+    for (const auto &field : fields) {
+      if (!frame.uses.value(field.name).isEmpty())
+        ++live;
+      else if (!field.type.isEmpty())
+        return false;
+    }
+    return live > 1;
+  }
+};
 
 void LibraryCodeView::readStackLayout(const Region &record, Span scope,
                                       const QVector<Span> &names) {
@@ -502,15 +622,18 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
       QStringLiteral(R"(^uint8_t gap[0-9A-Fa-f]+_*\[([1-9][0-9]*)\];$)"));
   static const QRegularExpression scalar(
       QStringLiteral(R"(^u?int(8|16|32|64)_t [A-Za-z_]\w*;$)"));
+  static const QRegularExpression bytesAtPlace(
+      QStringLiteral(R"(^uint8_t \w+\[([1-9][0-9]*)\];$)"));
   // LLVM C omits _Alignas at natural alignment. Look for a generated
   // slot or padding in an anonymous record, not just a name like frame0.
   bool generated = open.hasCaptured(4);
+  bool generatedMembers = true;
   bool memberAddress = false;
   QVector<QString> members;
   QSet<QString> arrays;
   QSet<int> alignmentGaps;
   QHash<QString, quint64> buffers;
-  QVector<StackScalar> scalars;
+  QVector<StackField> fields;
   std::optional<quint64> offset = 0;
   for (int row = first + 1; row < last; ++row) {
     const auto declaration = field.matchView(line(row));
@@ -519,8 +642,9 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     const QString member = declaration.captured(2);
     const auto text = line(row).trimmed();
     const auto gap = padding.matchView(text);
-    if (!generated)
-      generated = slot.match(member).hasMatch() || gap.hasMatch();
+    const bool atPlace = slot.match(member).hasMatch() || gap.hasMatch();
+    generated |= atPlace;
+    generatedMembers &= atPlace;
     if (frame.uses.contains(member))
       return;
     // An integer followed immediately by a byte gap may represent the
@@ -546,12 +670,18 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     // bytes. A pointer, aggregate or unknown declaration ends that proof.
     if (!offset)
       continue;
-    if (gap.hasMatch()) {
-      const auto bytes = gap.capturedView(1).toUInt();
-      if (bytes)
+    // An address can reach a named byte tail even when its name never
+    // occurs again. Count its full extent, never just the scalar before it.
+    const auto run = bytesAtPlace.matchView(text);
+    if (run.hasMatch() && atPlace) {
+      const auto bytes = run.capturedView(1).toUInt();
+      if (bytes) {
+        if (!gap.hasMatch())
+          fields.push_back({*offset, bytes, member, {}});
         *offset += bytes;
-      else
+      } else {
         offset.reset();
+      }
       continue;
     }
     const auto integer = scalar.matchView(text);
@@ -570,11 +700,15 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
       if (previous.hasMatch() && previous.capturedView(1).toUInt() < alignment)
         alignmentGaps.insert(row - 1);
     }
-    scalars.push_back({*offset, bytes, member});
+    fields.push_back({*offset, bytes, member, text.left(text.indexOf(' '))});
     *offset += bytes;
   }
   if (!generated || members.isEmpty())
     return;
+
+  StackViews views;
+  if (generatedMembers && offset)
+    views.prepare(fields, *offset, alignment);
 
   // A later use of the base can require every earlier use to stay
   // qualified. Collect the names first and decide for the whole record.
@@ -583,12 +717,21 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
   const int signature = declarationStart(source, scope.begin);
   for (int i = 0; i < names.size() && names[i].begin < scope.end; ++i) {
     const auto [begin, end] = names[i];
+    const auto name = source.mid(begin, end - begin);
+    // Never introduce pointer initializers that a jump can bypass.
+    if (!views.elements.isEmpty() && begin < sourceLines_[first] &&
+        (name == u"goto" || name == u"switch"))
+      views.elements.clear();
     if (begin < signature ||
         (begin >= sourceLines_[first] && begin < sourceLines_[last + 1]))
       continue;
-    const auto name = source.mid(begin, end - begin);
     if (name != frame.storage) {
       frameTaken |= name == u"frame";
+      // A subobject boundary or an unparenthesized member expression
+      // can itself be observable even when the value has the same width.
+      unboundedBase |= name == u"__builtin_object_size" ||
+                       name == u"__builtin_dynamic_object_size" ||
+                       name == u"decltype";
       // Do not conflate a member with a local, or remove a live type tag.
       if (frame.uses.contains(name) || name == tag)
         return;
@@ -600,10 +743,12 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     const int row = lineOf(begin);
     if (source[end] != '.') {
       const int start = sourceLines_[row];
-      if (const auto use = containedAccess(line(row), begin - start, scalars)) {
+      if (const auto use = containedAccess(line(row), begin - start, fields)) {
         buffers.remove(use->member);
         frame.edits.push_back({{begin, start + use->end}, use->text});
         frame.uses[use->member].append(row);
+        if (!views.elements.isEmpty())
+          views.contained(*use, start, fields.front());
       } else {
         unboundedBase = true;
         frame.edits.push_back({{begin, end}, {}});
@@ -622,15 +767,19 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     // needs the following 24 bytes too. An array can decay without '&'.
     memberAddress |= before.contains('&') || (arrays.contains(uses.key()) &&
                                               source[names[i].end] != '[');
-    if (buffers.contains(uses.key())) {
+    if (buffers.contains(uses.key()) || !views.elements.isEmpty()) {
       const auto prefix = source.left(begin);
+      // In (uintptr_t)(&member + n) the addition still uses the
+      // original pointer's stride; only the final result is erased.
       const bool erased =
-          (prefix.endsWith(u"(uintptr_t)(&") ||
-           prefix.endsWith(u"(uintptr_t)&") || prefix.endsWith(u"(void *)&") ||
-           prefix.endsWith(u"(const void *)&")) &&
-          QStringView(u",);").contains(source[names[i].end]);
-      if (!erased)
+          (prefix.endsWith(u"(uintptr_t)(&") && source[names[i].end] == ')') ||
+          prefix.endsWith(u"(uintptr_t)&") || prefix.endsWith(u"(void *)&") ||
+          prefix.endsWith(u"(const void *)&");
+      if (!erased || !QStringView(u",);").contains(source[names[i].end]))
         buffers.remove(uses.key());
+      if (!views.elements.isEmpty())
+        views.member(uses.key(), prefix, before, source.mid(names[i].end),
+                     end + 1, erased);
     }
     uses->append(row);
     frame.edits.push_back({{begin, end + 1}, {}});
@@ -646,8 +795,12 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
       buffers.remove(members[n - 1]);
   const bool singleBuffer =
       members.size() == 2 && buffers.contains(members.front());
+  const bool sharedArray = !unboundedBase && views.complete(frame, fields);
   frame.keepStorage =
-      unboundedBase || (memberAddress && members.size() > 1 && !singleBuffer);
+      !sharedArray &&
+      (unboundedBase || (memberAddress && members.size() > 1 && !singleBuffer));
+  if (sharedArray)
+    frame.edits = std::move(views.edits);
   if (frame.keepStorage) {
     // The whole record is needed. Keep the qualifications and preserve
     // the offsets even of accesses before the first escaping address.
@@ -672,9 +825,35 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     const auto &member = members[row - first - 1];
     const int semicolon = sourceLines_[row + 1] - 2;
     const int typeStart = semicolon + 1 - int(declaration.size());
-    const bool gap = padding.matchView(declaration).hasMatch() &&
-                     frame.uses.value(member).isEmpty();
-    if (const auto extent = buffers.value(member)) {
+    const bool unused = frame.uses.value(member).isEmpty();
+    const bool gap = unused && padding.matchView(declaration).hasMatch();
+    if (!frame.keepStorage &&
+        (gap || (sharedArray && unused && arrays.contains(member)))) {
+      frame.edits.push_back({{start, sourceLines_[row + 1]}, {}, true});
+      continue;
+    }
+    if (sharedArray) {
+      // Leave the original identifier in its own source span at each
+      // declaration and use. Pointer initializers don't read the array.
+      const auto &base = fields.front();
+      const auto element = views.elements.value(member);
+      const int at = typeStart + int(declaration.indexOf(' ')) + 1;
+      QString prefix, suffix;
+      if (element.index == 0) {
+        prefix = open.captured(2) + base.type + ' ';
+        suffix = QStringLiteral("[%1];").arg(*offset / base.size);
+      } else {
+        prefix = QStringLiteral("%1 *const ").arg(element.type);
+        const QString cast = element.type == base.type
+                                 ? QString{}
+                                 : QStringLiteral("(%1 *)").arg(element.type);
+        suffix = QStringLiteral(" = %1&%2[%3];")
+                     .arg(cast, base.name)
+                     .arg(element.index);
+      }
+      frame.edits.push_back({{start + indent, at}, prefix});
+      frame.edits.push_back({{at + int(member.size()), semicolon + 1}, suffix});
+    } else if (const auto extent = buffers.value(member)) {
       // Preserve the scalar's natural alignment inside a shared record,
       // or the original object's explicit alignment for a lone buffer.
       const int at = semicolon - int(member.size());
@@ -711,9 +890,6 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
       if (gap && row > first + 1)
         frame.edits.push_back(
             {{start - 1, typeStart}, QStringLiteral("  "), true});
-      continue;
-    } else if (gap) {
-      frame.edits.push_back({{start, sourceLines_[row + 1]}, {}, true});
       continue;
     } else {
       frame.edits.push_back({{start + indent, typeStart},

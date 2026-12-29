@@ -464,6 +464,146 @@ private slots:
     QCOMPARE(view.text(), source);
   }
 
+  void sharedIntegerViews_data() {
+    QTest::addColumn<QString>("header");
+    QTest::addColumn<QString>("storage");
+    QTest::addColumn<bool>("narrow");
+    QTest::newRow("HighC") << "_Alignas(32) struct frame_7D"
+                           << "stack_storage" << false;
+    QTest::newRow("LLVM C") << "_Alignas(32) struct" << "frame7" << true;
+    QTest::newRow("C++") << "alignas(32) struct frame_7D"
+                         << "stack_storage" << false;
+  }
+
+  void sharedIntegerViews() {
+    QFETCH(QString, header);
+    QFETCH(QString, storage);
+    QFETCH(bool, narrow);
+    // The two writers need not use the same fields. The offsets are
+    // deliberately unrelated to the numbers in their identifiers.
+    const QString source =
+        QStringLiteral("#include <stdint.h>\n"
+                       "int fill(uintptr_t);\n"
+                       "uint32_t f(uint32_t n) {\n"
+                       "  %1 {\n"
+                       "    uint32_t var_mF;\n"
+                       "    uint8_t gap4[28];\n"
+                       "%2"
+                       "    uint8_t var_m2[40];\n"
+                       "  } @;\n"
+                       "  uint32_t t;\n"
+                       "  @.var_mF = n;\n"
+                       "  t = fill((uintptr_t)(&@.var_42));\n"
+                       "%3"
+                       "  return t + @.var_mF;\n"
+                       "}\n")
+            .arg(header,
+                 narrow ? "    uint64_t var_42;\n"
+                        : "    int32_t var_42;\n    int32_t var_mC;\n",
+                 narrow ? "  t = *(uint32_t *)((char*)&@ + 36);\n"
+                          "  if (t) t = *(uint32_t *)&@.var_42;\n"
+                        : "  if (t) t = @.var_42 < @.var_mC;\n")
+            .replace('@', storage);
+    const int row = int(source.left(source.indexOf("  t = fill")).count('\n'));
+    const QVariantList rows{
+        QVariantMap{{"line", row}, {"addresses", QVariantList{"0x94"}}}};
+    LibraryCodeView view;
+    view.reset(source, rows, {}, 0, false, true);
+    const auto shown = view.text();
+    QVERIFY2(!shown.contains("struct"), qPrintable(shown));
+    QVERIFY(!shown.contains("frame.") && !shown.contains("gap"));
+    QVERIFY(shown.contains(header.left(header.indexOf("struct")) +
+                           "uint32_t var_mF[20];"));
+    QVERIFY(shown.contains("  *var_mF = n;\n"));
+    QVERIFY(shown.contains("  t = fill((uintptr_t)(var_42));\n"));
+    QVERIFY(shown.contains("  return t + *var_mF;\n"));
+    if (narrow) {
+      QVERIFY(shown.contains("uint32_t *const var_42 = &var_mF[8];"));
+      QVERIFY(shown.contains("  t = var_42[1];\n"));
+      QVERIFY(shown.contains("  if (t) t = *var_42;\n"));
+      QCOMPARE(view.stackUses("var_42"),
+               (std::optional{QVector<int>{row, row + 1, row + 2}}));
+    } else {
+      QVERIFY(shown.contains("int32_t *const var_42 = (int32_t *)&var_mF[8];"));
+      QVERIFY(shown.contains("int32_t *const var_mC = (int32_t *)&var_mF[9];"));
+      QVERIFY(shown.contains("  if (t) t = *var_42 < *var_mC;\n"));
+    }
+    compileSource(shown, header.startsWith("alignas"));
+    const int name = int(source.indexOf("var_42));"));
+    const int at = view.projectedPosition(name);
+    QCOMPARE(shown.mid(at, 6), "var_42");
+    QCOMPARE(view.originalSelection(at, at + 6), "var_42");
+    QCOMPARE(view.sourceLineAt(at), row);
+    QCOMPARE(view.mappedLine(row), shown.left(at).count('\n'));
+    QCOMPARE(view.stackUses("var_m2"), std::optional{QVector<int>{}});
+    QCOMPARE(view.originalSelection(0, shown.size()), source);
+    QCOMPARE(view.blocks().size(), 1);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    QCOMPARE(view.mappings(), rows);
+    view.setStackLayoutVisible(false);
+    QCOMPARE(view.text(), shown);
+    QVERIFY(view.unfoldSourceLine(row - 4));
+    QCOMPARE(view.text(), source);
+  }
+
+  void sharedViewsRequireEveryAccessAndTheWholeExtent() {
+    const QString source = "#include <stdint.h>\n"
+                           "void fill(uintptr_t);\n"
+                           "uint16_t f(uint16_t n) {\n"
+                           "  _Alignas(16) struct {\n"
+                           "    uint16_t var_9;\n"
+                           "    uint8_t gap2[6];\n"
+                           "    uint64_t var_mA;\n"
+                           "    uint8_t var_2[24];\n"
+                           "  } frame2;\n"
+                           "  frame2.var_9 = n;\n"
+                           "  fill((uintptr_t)(&frame2.var_mA));\n"
+                           "  *(uint16_t *)((char*)&frame2 + 14) = n;\n"
+                           "  return frame2.var_9;\n"
+                           "}\n";
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true);
+    QVERIFY(view.text().contains("_Alignas(16) uint16_t var_9[20];"));
+    QVERIFY(view.text().contains("uint16_t *const var_mA = &var_9[4];"));
+    QVERIFY(view.text().contains("  var_mA[3] = n;"));
+    compileSource(view.text(), false);
+    // A single late incompatible use rules out the entire array view.
+    for (const auto &other :
+         {QString(source).replace(" + 14", " + 15"),
+          QString(source).replace(" + 14", " + n"),
+          QString(source).replace(" + 14", " + 16"),
+          QString(source).replace(" + 14", " + 6"),
+          QString(source).replace("uint16_t *)", "int16_t *)"),
+          QString(source).replace("var_mA));", "var_mA + 1));"),
+          QString(source).replace("var_2[24]", "var_2[23]"),
+          QString(source).replace("var_2[24]", "var_2[024]"),
+          QString(source).replace("var_2", "named_tail"),
+          QString(source).remove("    uint8_t gap2[6];\n"),
+          QString(source).remove("_Alignas(16) "),
+          QString(source)
+              .replace("  _Alignas", "  goto L;\n  _Alignas")
+              .replace("  fill(", "L:\n  fill("),
+          QString(source).replace("return frame2.var_9;",
+                                  "return frame2.var_9++;"),
+          QString(source).replace("  return ",
+                                  "  frame2.var_mA = n;\n  return "),
+          QString(source).replace("  return ",
+                                  "  frame2.var_2[2] = n;\n  return "),
+          QString(source).replace("  return ",
+                                  "  (void)&frame2.var_mA;\n  return "),
+          QString(source).replace("  return ",
+                                  "  (void)sizeof(frame2);\n  return "),
+          QString(source).replace("  return ",
+                                  "  (void)__builtin_object_size((void "
+                                  "*)&frame2.var_9, 1);\n  return ")}) {
+      view.reset(other, {}, {}, 0, false, true);
+      QVERIFY2(view.text().contains("struct {"), qPrintable(other));
+      QVERIFY(view.text().contains("frame.var_9 = n;"));
+      QCOMPARE(view.originalSelection(0, view.text().size()), other);
+    }
+  }
+
   void aNamedReachableTailIsNotPadding_data() {
     stackLayoutIsOnlyAProjection_data();
   }
@@ -494,6 +634,43 @@ private slots:
     compileSource(view.text(), header.startsWith("alignas"));
     view.setStackLayoutVisible(true);
     QCOMPARE(view.text(), source);
+  }
+
+  void namedByteRunCanHaveItsOwnAddressView() {
+    const QString source = "#include <stdint.h>\n"
+                           "void move_data(void *, const void *);\n"
+                           "int32_t f(int32_t n) {\n"
+                           "  _Alignas(32) struct frame_A {\n"
+                           "    int32_t var_A;\n"
+                           "    uint8_t var_E[20];\n"
+                           "  } stack_storage;\n"
+                           "  stack_storage.var_A = n;\n"
+                           "  move_data((void *)&stack_storage.var_E, "
+                           "(const void *)&stack_storage.var_A);\n"
+                           "  return stack_storage.var_A;\n"
+                           "}\n";
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true);
+    const auto shown = view.text();
+    QVERIFY(shown.contains("_Alignas(32) int32_t var_A[6];"));
+    QVERIFY(shown.contains("uint8_t *const var_E = (uint8_t *)&var_A[1];"));
+    QVERIFY(shown.contains("move_data((void *)var_E, (const void *)var_A);"));
+    QCOMPARE(view.originalSelection(0, shown.size()), source);
+    QCOMPARE(view.originalPosition(shown.indexOf("var_E")),
+             source.indexOf("var_E"));
+    QCOMPARE(view.stackUses("var_E"), std::optional{QVector<int>{8}});
+    compileSource(shown, false);
+    for (const auto &other :
+         {QString(source).replace("var_E,", "var_E[1],"),
+          QString(source).replace("&stack_storage.var_E",
+                                  "stack_storage.var_E"),
+          QString(source).replace("var_E[20]", "var_E[4][5]"),
+          QString(source).replace(
+              "  return ", "  stack_storage.var_E[0] = 1;\n  return ")}) {
+      view.reset(other, {}, {}, 0, false, true);
+      QVERIFY(view.text().contains("uint8_t var_E["));
+      QVERIFY(view.text().contains("  } frame;"));
+    }
   }
 
   void memberPointerCanReachItsNeighbours_data() {

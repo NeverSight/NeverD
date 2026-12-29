@@ -65,7 +65,7 @@ public:
   /// The underlying emitter fragment under a substituted instruction.
   QStringView assemblySource(int position) const;
   bool hasAssembly() const { return !assembly_.isEmpty(); }
-  /// Hide only the emitted frame scaffolding, not the member declarations.
+  /// Show original layout or reversible locals and shared storage views.
   void setStackLayoutVisible(bool visible);
   bool hasStackLayout() const { return !frame_.edits.isEmpty(); }
   bool compactStack() const { return !stackLayoutVisible_ && hasStackLayout(); }
@@ -144,6 +144,7 @@ private:
     QString text;
     bool row = false;
   };
+  struct StackViews;
   struct Frame {
     QString id, storage;
     bool keepStorage = false;
