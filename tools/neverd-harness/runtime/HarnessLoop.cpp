@@ -1302,13 +1302,16 @@ HarnessLoop::ReadGuidance HarnessLoop::readGuidance() const {
   // Without an explicit file command keep discovery available. Only
   // remind the model of the direct path on the ordinary opening request.
   if (!SerialReadTrial)
-    return !AnswerRequested && ReadResultEvidence && !canSubmitResult()
+    return !ReadSerialPrompt && !AnswerRequested && ReadResultEvidence &&
+                   !canSubmitResult()
                ? ReadGuidance::Paths
                : ReadGuidance::Normal;
   // A partial parse, failed link or mixed batch cannot justify the role.
   if (!LocalRead)
     return ReadGuidance::Normal;
-  return LocalRead->ready() ? ReadGuidance::Answer : ReadGuidance::Next;
+  if (LocalRead->ready())
+    return ReadGuidance::Answer;
+  return ReadSerialPrompt ? ReadGuidance::Normal : ReadGuidance::Next;
 }
 
 QString HarnessLoop::requestInstructions() const {
@@ -1504,7 +1507,8 @@ QString HarnessLoop::requestInstructions() const {
   }
   if (CitingRead && ReadAnchor) {
     using Anchor = ReadCheck::Anchor;
-    instructions += LocalRead->citationAnchor(focused     ? Anchor::Lean
+    const auto finalStyle = ReadOnePass ? Anchor::OnePass : Anchor::Lean;
+    instructions += LocalRead->citationAnchor(focused     ? finalStyle
                                               : ReadRoles ? Anchor::Roles
                                                           : Anchor::Query);
   } else if (CitingRead)
@@ -3233,6 +3237,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     break;
   case ReadGuidance::Answer:
     receipt["readGuidance"] = "answer";
+    if (ReadOnePass && CitingRead)
+      receipt["readOnePass"] = true;
     break;
   }
   if (reviewingReads())

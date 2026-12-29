@@ -9085,6 +9085,154 @@ Dropping one of the five shared-ID tasks at a time leaves zero to two
 net strict gains and a higher P90 in all five checks. The small gain on
 this new panel is not evidence that all six old misses were fixed.
 
+### Independent reading and answer prompts
+
+`--phase-read-study` is an opt-in experiment, not a new Auto default.
+It keeps **serial reads alone** as a separate control. Four more arms
+use the same local evidence graph, role checks and citation verifier as
+`--lean-read-study`. Only these four arms form the crossed comparison:
+
+| Logged arm | While looking for or reading files | Once a lookup can be cited |
+| --- | --- | --- |
+| `regularOld` | Original serial instructions | Previous answer instructions |
+| `shortOld` | Short instructions | Previous answer instructions (previous lean study) |
+| `regularNew` | Original serial instructions | One-pass lookup |
+| `shortNew` | Short instructions | One-pass lookup (primary candidate) |
+
+Both switches are strict JSON booleans under the existing, profile-scoped
+`readLean` policy. `readSerialPrompt: true` restores the original reading
+instructions without disabling the verifier. It also removes the short
+opening hint for known paths. `readOnePass: true` changes only the answer
+prompt for an explicit, uniquely resolved lookup on the verified final
+CSV. Neither flag on its own enables the study. They do not change the
+model, effort, output reserve, history, available tools or file receipts.
+
+The model is asked to collect the record number and target value together.
+The prompt keeps physical column order and the direction of the lookup.
+It supplies neither a selected row nor any target value. A shared ID is
+not permission to reverse the relation or follow another edge. The public
+answer stays in the requested format. If supplied, the private citation
+must still match the exact record, source field, key, target field, value
+and public claim. An invalid or unsupported reference fails strict grading
+even if the visible answer is correct. Only a proven conflict allows one
+tool-free recheck. Other answers, including sorts, filters and lookups
+based on a previous reply, retain their earlier instructions.
+
+```sh
+# Billable. Use the saved Morph Responses profile and a new output path.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --phase-read-study --paired-rounds 4 \
+  --samples read-phases.jsonl
+```
+
+**Design.** Each of four rounds runs 12 new file turns in all five arms
+and two untreated text controls in just `serial` and `shortNew`.
+That is 256 attempts, not 256 distinct questions. Follow-ups stay in the
+same temporary project. Each pair of arms goes first twice per task.
+The five shared-ID questions are fixed before measuring. They count even
+when a read fails or no hint is sent. Each arm occupies each position
+four times in that group. Only compare reading instructions at a fixed
+answer prompt and vice versa. The serial control has no graph; its
+difference from the candidate measures the complete strategy.
+
+**Accounting.** Exact counts the visible reply. Strict also requires a
+complete usage record and the exact ordered file chain, including immediate
+forwarding without unrelated tools, plus the citation and recheck rules
+above. P90 is the nearest rank of end-to-end turn time. Input + output
+includes assessments and repairs. Reasoning is already part of output.
+`draftReasoningTokens` counts the final answer request before any recheck,
+not the entire tool loop. `readReasoningTokens` counts earlier model
+requests, excluding judges. Missing details are unknown, not zero.
+Unmetered turns stay in attempt counts and P90; costs require complete
+primary pairs or complete five-arm file blocks, respectively.
+
+**Calibration and scope.** At [4bfda369e5](https://github.com/NeverSight/NeverD/commit/4bfda369e54054847407865301e3cd13901bc051),
+in 31 of the 32 previous lookups that offered a citation, the draft
+used more reasoning tokens than with serial reads. The increase
+was 5,513 tokens, versus a decrease of 76 across the other 56 explicit
+file turns. On the previous 24 file turns, loopback replay preserved
+all 176 control and previous-lean requests byte for byte. Switching
+only the reading instructions affected 53 requests; switching only
+the answer instructions affected eight. Neither changed any other
+request field. In 432 additional offline cases, 48 valid citations
+passed and 384 invalid or unsupported ones failed. There was no paid
+calibration.
+
+**Four live rounds, 256 attempts, 933 requests.** The frozen
+`morph-dsv41flash-1214` Responses comparison used new tasks: 31 files,
+two follow-ups and two text controls per round. Against `serial`,
+`shortNew` raised exact replies from **38/56 to 55/56** and strict passes
+from **35/56 to 51/56**. Overall P90 **rose from 11,857 to 13,535 ms**
+(+14.15%). On 55 metered pairs, tokens fell from 184,932 to 159,843
+(−13.57%). These are token counts, not a price estimate.
+
+Request four of five in turn 227 (serial control) lacked complete
+usage. Its visible reply was correct. It earns no strict pass and
+its tokens are unknown. No turn was replaced. The runner reported
+incomplete usage and rejected promotion. On the 55 complete pairs
+alone, exact was 37 → 54, strict 35 → 50 (19 gains, four losses) and
+overall P90 was unchanged from the all-attempt comparison.
+
+| File arm | Exact / 48 | Strict / 48 | P90 (ms) | Total tokens | Reading reasoning | Draft reasoning |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `serial` | 30 | 27 | 9,978 | 166,900 | 3,060 | 5,560 |
+| `regularOld` | 42 | 36 | 8,679 | 175,130 | 3,033 | 10,178 |
+| `shortOld` | 44 | 41 | 7,869 | 152,838 | 3,508 | 8,602 |
+| `regularNew` | 47 | 37 | 8,429 | 164,036 | 2,507 | 7,526 |
+| `shortNew` | 47 | 43 | 7,895 | 143,371 | 2,662 | 7,749 |
+
+All file token columns use the same **47 complete blocks**. File P90
+on those blocks was 9,381 → 7,895 ms for `serial` → `shortNew`.
+Shortening reads reduced total tokens under both answer prompts
+(−12.73% with the old prompt, −12.60% with the new one). Changing only
+the answer prompt reduced draft reasoning under both reading prompts
+(−26.06% with regular reads, −9.92% with short reads). With short reads,
+file P90 still rose by 26 ms compared with the previous lean strategy.
+
+| Shared IDs, 20 turns each | Exact | Strict | P90 (ms) | Total tokens | Reading reasoning | Draft reasoning |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `serial` | 13 | 12 | 7,365 | 78,461 | 1,636 | 3,118 |
+| `regularOld` | 17 | 15 | 8,531 | 79,212 | 1,685 | 6,910 |
+| `shortOld` | 18 | 16 | 7,173 | 72,828 | 2,127 | 5,676 |
+| `regularNew` | 19 | 14 | 7,641 | 74,246 | 1,369 | 4,435 |
+| `shortNew` | 20 | 17 | 6,836 | 61,871 | 1,312 | 4,500 |
+
+**Where the savings held.** All shared-ID drafts used high effort.
+The role cue reached 20/20 turns in `shortNew` and 19/20 in each of the
+other three experimental arms. With short reads, the one-pass answer
+reduced draft reasoning in each round (−20.72% overall) and observed
+P90 by 337 ms. It still used 44.32% more draft reasoning than the
+serial-only control. With regular reads, changing the answer prompt
+reduced draft reasoning by 35.82% but strict passes fell from 15 to 14.
+The two prompt changes are not interchangeable.
+
+**Why this stays off.** Three correct shared-ID replies had the wrong
+record number. They account for three of the four strict losses versus
+serial reads. The fourth was a wrong answer after an extra search.
+No semantic assessment or conflict recheck ran. The earlier checks,
+including verified corrections, zero paired losses and lower P90 and
+tokens overall, on files and on shared IDs, still apply. This experiment
+also requires complete usage and reasoning details, the assigned cues,
+lower draft reasoning without quality losses at both reading settings,
+and lower file and shared-ID P90 and tokens than `shortOld`.
+
+One shared-ID pair accounts for 9,466 of the 10,957 tokens saved versus
+`shortOld`. The old arm made eight extra tool calls and never reached
+the lookup prompt. This saving cannot be attributed to the new answer
+wording. In the other 19 pairs, with matching verified read sequences,
+effort levels and both cues present, tokens fell from 60,229 to 58,738.
+Final request P90 fell from 3,138 to 2,284 ms but end-to-end P90 **rose**
+from 7,173 to 7,770 ms. This diagnostic subset does not replace the
+20 scheduled attempts.
+
+The shared-ID tail was not stable. Dropping each question in turn,
+the P90 difference for `shortNew` minus `shortOld` ranged from −1,033
+to +597 ms.
+Four of the six slowest candidate turns were untreated text controls.
+In the other two, requests before the draft took 15,633 of 18,971 ms
+and 9,405 of 13,535 ms. Reducing final reasoning alone does not address
+these waits. These results do not establish a general latency improvement.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

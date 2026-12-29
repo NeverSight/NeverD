@@ -4587,3 +4587,106 @@ LEAN_READ_TASKS = (
         "Answer with the number alone.", "72",
     ),)),
 )
+
+
+# Held out from prompt calibration. Only these five first turns belong
+# to the shared-ID slice, regardless of the actual tool or citation path.
+PHASE_SHARED_TASKS = (
+    Task("domeretrofit", (
+        Turn(
+            'Please use read_project_file to open domes.idx. Follow references in order. '
+            'Give only installed where retired = "A-09".', "A-90",
+            (("domes.idx", "lensring.ptr"), ("lensring.ptr", "retrofitted.csv"),
+             ("retrofitted.csv", "installed,zone,retired\nA-090,H,A-9\nA-009,Q,A-90\n"
+                                 "A-9,R,A-99\nA-99,R,A-009\nA-90,Q,A-09\nA-09,H,A-090")),
+        ),
+        Turn(
+            "Read domefinish.csv using read_project_file. Report only finish where "
+            "installed equals your previous answer.", "Quartz",
+            (("domefinish.csv", "installed,finish\nA-09,Chrome\nA-9,Zinc\nA-009,Pearl\n"
+                                "A-90,Quartz\nA-99,Onyx\nA-090,Opal"),),
+        ),
+    )),
+    Task("loompatterns", (Turn(
+        '请调用 read_project_file 读取织机新册.txt，跟随所有链接，只返回当旧纹等于"青竹"时的新纹。',
+        "星竹", (("织机新册.txt", "换纹.csv"),
+               ("换纹.csv", "旧纹,新纹\n月竹,云月\n云月,青竹\n星云,白月\n青竹,星竹\n星竹,星云\n白月,云月")),
+    ),)),
+    Task("nozzlelabels", (Turn(
+        'Call read_project_file on nozzleledger.ref and follow its chain. '
+        'Output only out_id where in_id equals "07.060".', "007.6",
+        (("nozzleledger.ref", "newbore.idx"), ("newbore.idx", "relabel.csv"),
+         ("relabel.csv", 'lane,out_id,in_id,sample\r\nA,"007.6","07.060",7.06\r\n'
+                         'B,7.060,7.06,07.060\r\nA,007.06,007.6,07.06\r\nB,07.060,7.060,007.6\r\n'
+                         'C,7.06,07.06,7.060\r\nB,07.06,007.06,007.06\r\n')),
+    ),)),
+    Task("reefzones", (Turn(
+        '用 read_project_file 读取礁区年鉴.ptr。按顺序读取所有引用。只输出当旧区等于"西7"时的新区。',
+        "南7", (("礁区年鉴.ptr", "珊瑚分区.idx"), ("珊瑚分区.idx", "区划沿革.csv"),
+               ("区划沿革.csv", "旧区,后备,新区\n东07,南7,西7\n东7,西7,北07\n西07,西7,东7\n南7,东7,南07\n"
+                               "西7,北07,南7\n北07,南07,东07\n南07,东07,西07")),
+    ),)),
+    Task("lensslots", (Turn(
+        'Read opticchanges.txt with read_project_file. Follow the links in order. '
+        'Return only replacement where prior = "YI-3".', "Yl-3",
+        (("opticchanges.txt", "opticboard.ref"), ("opticboard.ref", "lensrevision.lst"),
+         ("lensrevision.lst", "lensslots.csv"),
+         ("lensslots.csv", "replacement,prior\nYI-8,YL-3\nYl-3,YI-3\nY1-3,Y1-8\nY1-8,Yl-3\n"
+                           "YI-3,YI-8\nYL-3,Yl-8\nYl-8,Y1-3")),
+    ),)),
+)
+
+
+PHASE_READ_TASKS = (
+    *PHASE_SHARED_TASKS,
+    Task("buoyrelays", (Turn(
+        'Use read_project_file on buoyplans.lst and follow the links. '
+        'Give only relay where buoy equals "T.0029".', "Pelican",
+        (("buoyplans.lst", "searelay.ref"), ("searelay.ref", "relaybands.csv"),
+         ("relaybands.csv", "buoy,alternate,relay\nT.029,T.0029,Kestrel\nT.002,T.029,Robin\n"
+                            "T.290,T.0029,Kite\nT.0029,T.29,Pelican\nT.29,T.290,Stork")),
+    ),)),
+    Task("wovenlengths", (
+        Turn(
+            "Use read_project_file to read warpends.dat. Follow the references. "
+            "Return only the sum of integers not divisible by seven.", "346",
+            (("warpends.dat", "63\n-42\n78\n-29\n78\n-105\nweftends.dat"),
+             ("weftends.dat", "0\n148\n-114\n119\n70\nrollcuts.json"),
+             ("rollcuts.json", "[81,-63,-19,37,-42,86]")),
+        ),
+        Turn(
+            "请先用 read_project_file 读取织带修正.txt，把上一轮的答案乘以-4再加上文件里的整数，只输出整数。",
+            "-1151", (("织带修正.txt", "233"),),
+        ),
+    )),
+    Task("inkcodes", (Turn(
+        '使用 read_project_file 读取制墨表目.ref，依次跟随引用，只返回当颜料等于"墨蓝"时的配方号。',
+        "006B", (("制墨表目.ref", "墨水配方.csv"),
+                 ("墨水配方.csv", "配方号,颜料\nB006,墨绿\n06B,竹青\nB060,青墨\n006B,墨蓝\n600B,藏蓝\n060B,蓝墨")),
+    ),)),
+    Task("partmass", (Turn(
+        "Call read_project_file to open partbook.ptr. Follow links in order. "
+        "Report only part sorted by deviation ascending, comma-separated.", "Nut,Stem,Fin,Axle,Lock,Rim,Vane,Rivet",
+        (("partbook.ptr", "balanceunit.idx"), ("balanceunit.idx", "massdeviation.csv"),
+         ("massdeviation.csv", "deviation,part\n-8,Fin\n14,Vane\n4,Axle\n-13,Stem\n5,Lock\n"
+                               "40,Rivet\n-18,Nut\n9,Rim")),
+    ),)),
+    Task("printrejects", (Turn(
+        "From plateorder.log follow the file references in order. How many usable plates are "
+        "available to ship? Give only the integer.", "1015",
+        (("plateorder.log", "17 cartons of 29 plates plus 21 cartons of 34 plates.\nplatechecks.lst"),
+         ("platechecks.lst", "Number all plates consecutively from 1. Reject every 11th plate.\nplatehold.txt"),
+         ("platehold.txt", "Reserve 83 of the usable plates for internal orders.")),
+    ),)),
+    # Ordinary text controls are paired only with the serial control.
+    Task("sixushers", (Turn(
+        "Six ushers A, D, F, G, S, T stand in a line. Neither A and G, D and S, nor F and T may "
+        "stand next to one another. D must be somewhere before G, and T somewhere before A. "
+        "How many orders satisfy all the rules? Output just the integer.", "52",
+    ),)),
+    Task("marketsamples", (Turn(
+        "样品按代号列出（重量，收益）：L(7,18)、N(11,27)、Q(10,23)、R(4,12)、S(9,19)、U(12,29)、"
+        "W(6,15)、X(8,21)。恰好选四种不同样品，总重不超过35。L和W至少选一种，N和R不能同时选。"
+        "最大总收益是多少？只输出整数。", "86",
+    ),)),
+)
