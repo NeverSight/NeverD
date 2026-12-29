@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -134,7 +135,54 @@ bool nestedStates(const CxxExceptionInfo &Cxx) {
   }
   return true;
 }
+
+// A lookup by containing range may pick the smaller of two records at
+// the same address. Neither is authoritative for a direct catch return.
+const ExceptionFunction *uniqueEntry(const ExceptionInfo &Table, va_t Entry) {
+  const auto &Index = Table.FunctionIndex;
+  const auto &Functions = Table.Functions;
+  if (Index.size() != Functions.size())
+    return nullptr;
+  auto It = std::partition_point(Index.begin(), Index.end(), [&](size_t I) {
+    return I < Functions.size() && Functions[I].CodeRange.Begin < Entry;
+  });
+  if (It == Index.end() || *It >= Functions.size())
+    return nullptr;
+  const auto &Found = Functions[*It++];
+  if (Found.CodeRange.Begin != Entry ||
+      (It != Index.end() &&
+       (*It >= Functions.size() || Functions[*It].CodeRange.Begin == Entry)))
+    return nullptr;
+  return &Found;
+}
+
 } // namespace
+
+const ExceptionFunction *arm64CatchRecord(const BinaryImage &Image,
+                                          const ExceptionFunction &Parent,
+                                          va_t Entry) {
+  const auto *Handler = uniqueEntry(Image.ExceptionMetadata, Entry);
+  if (!Parent.Cxx || !Parent.Cxx->NativeFuncInfoVA ||
+      Parent.Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH3 ||
+      !Handler || Handler->CodeRange.End <= Entry ||
+      Handler->Kind != RuntimeFunctionKind::Primary ||
+      Handler->Personality != ExceptionPersonality::CxxFrameHandler3 ||
+      Handler->Encoding != ExceptionEncoding::ARM64Unpacked ||
+      Handler->GSCookie ||
+      Handler->ParseStatus != ExceptionParseStatus::Complete || !Handler->Cxx ||
+      Handler->Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH3 ||
+      !Handler->Cxx->IsCatchFunclet || Handler->Cxx->HasDynamicStackAlignment ||
+      Handler->Cxx->NativeFuncInfoVA != Parent.Cxx->NativeFuncInfoVA ||
+      Handler->Cxx->MaxState != Parent.Cxx->MaxState ||
+      Handler->Cxx->TryBlocks != Parent.Cxx->TryBlocks ||
+      Handler->Cxx->UnwindMap != Parent.Cxx->UnwindMap ||
+      Handler->Cxx->IPMap != Parent.Cxx->IPMap ||
+      msvcCxxPart(*Parent.Cxx, Entry).Role != MsvcCxxRole::CatchBlock ||
+      Image.functionHasBytePatch(Entry) ||
+      Image.hasBytePatchIn(Entry, Handler->CodeRange.End - Entry))
+    return nullptr;
+  return Handler;
+}
 
 std::optional<ARM64NestedCatch> arm64NestedCatch(const BinaryImage &Image,
                                                  const ExceptionFunction &EH) {

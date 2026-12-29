@@ -11548,8 +11548,19 @@ enables the adjustment. A copy constructor can observe the difference
 through `std::uncaught_exceptions()`.
 
 The two C views check `coff_loader::msvcCxxBridgeRefusal` before projecting
-Microsoft C++ dispatch. Windows arm64 needs its own funclet bridge. An x64
-GS-wrapped C++ handler with a fixed, bounded slot and a live load-config
+Microsoft C++ dispatch. The ARM64 trampoline passes the parent's incoming
+SP to each funclet. The source projection uses that SP and the verified
+fixed unwind frame to derive X29.
+A continuation with an ordinary predecessor may share its final result
+load and epilogue. `sharedARM64CxxFrame` checks the handler return evidence,
+the allocation and corresponding saves, the reaching writes of SP and X29,
+and the location of the result outside those saves. MedSSA reconstructs
+both coordinates using the same incoming SP because the unwinder skips
+ordinary predecessor copies. An unproved join fails conversion. The pipeline
+records the diagnostic in the function audit or fails a requested function,
+so a failed conversion cannot publish an empty body.
+
+An x64 GS-wrapped C++ handler with a fixed, bounded slot and a live load-config
 cookie uses `neverd_eh_msvc_invoke_gs` at every call, including calls outside
 a try. The bridge reads the frame slot and the image word during both search
 and unwind, before dispatch. The record of a frame with destructors alone asks

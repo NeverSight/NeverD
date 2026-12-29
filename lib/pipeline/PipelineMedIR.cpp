@@ -37,6 +37,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
+#include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -1712,7 +1713,8 @@ struct ARM64SourceFrames {
     }
   }
 
-  std::unique_ptr<LowFunc> project(const LowFunc &Low) const {
+  std::unique_ptr<LowFunc> project(const LowFunc &Low,
+                                   const BinaryImage &Image) const {
     const auto Child = Funclets.find(Low.Entry);
     const auto Parent = Parents.find(Low.Entry);
     if (Low.Blocks.empty() ||
@@ -1771,8 +1773,9 @@ struct ARM64SourceFrames {
         if (Entries.count(B.StartAddr)) {
           if (!B.Preds.empty()) {
             // MedSSA restores the incoming-frame coordinate at the join.
-            if (Group != Nested.end() &&
-                B.StartAddr == Group->second.SharedReturn)
+            if ((Group != Nested.end() &&
+                 B.StartAddr == Group->second.SharedReturn) ||
+                sharedARM64CxxFrame(Low, Image))
               continue;
             throw LowToMedConversionError(
                 "shared ARM64 C++ continuation entry");
@@ -2316,7 +2319,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       auto &Projected = ProjectedFunctions[I];
       Projected.reset();
       if (!CxxFrames.Parents.empty())
-        Projected = CxxFrames.project(Result.LowFuncs[I]);
+        Projected = CxxFrames.project(Result.LowFuncs[I], Img);
       if (!MIPS16Runtime.empty()) {
         auto &Mapped = ProjectedMIPSSites[I];
         Mapped.clear();

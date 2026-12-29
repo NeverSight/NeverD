@@ -4,13 +4,13 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// C++ fixtures built for x64 Windows with Microsoft C++ exceptions
+/// C++ fixtures built for x64 and ARM64 Windows with Microsoft C++ exceptions
 /// (__CxxFrameHandler3), part of which NeverD translates to HighC and to
 /// LLVM C: the program built from that C, NeverD's support library
 /// (neverd_eh_msvc) and the rest of the fixture must print what the original
-/// prints. The lane
-/// cross-builds with clang and lld-link, against import libraries of the C and
-/// C++ runtime DLLs Windows and Wine export, and runs the programs under Wine.
+/// prints. The cross-build uses clang and lld-link against import libraries
+/// for the C and C++ runtimes. x64 runs under Wine or natively. ARM64 runs
+/// on Windows ARM64 hosts and checks compilation and linking elsewhere.
 //===----------------------------------------------------------------------===//
 
 #include "WindowsSourceLane.h"
@@ -146,7 +146,7 @@ struct MsvcFixture {
   std::vector<std::string> Functions;
   /// What the original prints, exiting with Status.
   std::string Expected;
-  /// What it prints built by cl and run with the Microsoft runtime where
+  /// What it prints with the Microsoft runtime where
   /// that differs, as the runtime counts an exception caught before it
   /// copies a catch parameter, which the standard (and Wine's runtime)
   /// counts uncaught until the copy is made.
@@ -163,6 +163,7 @@ struct MsvcFixture {
 /// What a lane builds a translated program with: a C or assembly file to an
 /// object, objects to a program, and a program run to what it printed.
 struct LaneSteps {
+  Machine Target = Machine::X64;
   std::function<int(const std::vector<std::string> &, const std::string &,
                     const std::string &)>
       CompileC;
@@ -233,6 +234,9 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
                                const std::string &Want,
                                const LaneSteps &Steps) {
   const std::string Support = Dir.file("support");
+  const std::string AssemblyFile = Steps.Target == Machine::Arm64
+                                       ? "neverd_eh_msvc_aarch64.S"
+                                       : "neverd_eh_msvc_x86_64.S";
   std::string Output;
   for (const bool LLVMC : {false, true}) {
     SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
@@ -262,7 +266,8 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       if (llvm::is_contained(F.Functions, Function))
         EXPECT_TRUE(llvm::StringRef(Translated)
                         .contains("/* neverd.support: neverd_eh_msvc.c "
-                                  "neverd_eh_msvc.h neverd_eh_msvc_x86_64.S "))
+                                  "neverd_eh_msvc.h " +
+                                  AssemblyFile + " "))
             << Translated;
       static const std::regex Storage(
           R"re(/\* neverd\.image: 0x([0-9A-Fa-f]+) \(original loaded image storage\) \*/\s*(?:_Alignas\(\d+\)\s*)?extern uint8_t (\w+)\[(\d+)\])re");
@@ -289,16 +294,13 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
     for (const std::string &Function : F.Functions)
       ASSERT_NO_FATAL_FAILURE(Translate(Function));
     const std::string FrameHandler = Dir.file(Route + "neverd_eh_msvc.obj");
-    const std::string Trampoline =
-        Dir.file(Route + "neverd_eh_msvc_x86_64.obj");
+    const std::string Trampoline = Dir.file(Route + "trampoline.obj");
     std::vector<std::string> SupportOptions = Steps.COptions;
     SupportOptions.insert(SupportOptions.end(), {"-O2", "-I", Support});
     ASSERT_EQ(Steps.CompileC(SupportOptions, Support + "/neverd_eh_msvc.c",
                              FrameHandler),
               0);
-    ASSERT_EQ(
-        Steps.CompileC({}, Support + "/neverd_eh_msvc_x86_64.S", Trampoline),
-        0);
+    ASSERT_EQ(Steps.CompileC({}, Support + "/" + AssemblyFile, Trampoline), 0);
     const std::string Program = Dir.file(Route + "translated.exe");
     int Linked = -1;
     std::string Printed;
@@ -349,6 +351,8 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       if (llvm::StringRef(Printed).contains(File))
         Named += "\n" + File + ":\n" + Text;
     ASSERT_EQ(Linked, 0) << Printed << Named;
+    if (Steps.Target == Machine::Arm64 && !Steps.Run)
+      continue;
     std::string Actual;
     const int Status = Steps.Run(Program, Actual);
     // The C of each translated object, for a program that ends otherwise.
@@ -445,21 +449,13 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
     }
 }
 
-/// Builds \p F's fixture at -O0 and -O2, translates its functions to HighC
-/// and to LLVM C, and runs the program built from each C, the support library
-/// the CLI writes and the rest of the fixture: it must print what the
-/// original prints and end as it ends. On Windows MSVC builds the fixture and
-/// the programs run on the host (expectNativeRunsAsOriginal); on Linux clang
-/// builds it and they run under Wine.
-void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
-#if defined(_WIN32) && defined(_M_X64)
-  expectNativeRunsAsOriginal(F);
-#elif !defined(__linux__) || !defined(__x86_64__)
-  GTEST_SKIP() << "runs x64 Windows programs under Wine on x86-64 Linux, or "
-                  "natively on x64 Windows";
-#else
+/// Cross-link both C views with the trampoline for the target. Run x64
+/// under Wine and run ARM64 when the host can execute those PE files.
+void checkClangRoutes(const MsvcFixture &F, Machine For) {
   std::string Missing;
-  const std::optional<Lane> Tools = findLane(NEVERD_TEST_CLANG, Missing);
+  const auto Tools = For == Machine::Arm64
+                         ? findBuildTools(NEVERD_TEST_CLANG, Missing)
+                         : findLane(NEVERD_TEST_CLANG, Missing);
   if (!Tools)
     GTEST_SKIP() << Missing;
   const Scratch Dir("neverd-msvc-source-eh");
@@ -468,13 +464,13 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
   ASSERT_TRUE(writeHeaders(Include));
   std::vector<std::string> Libraries;
   std::string Output;
-  ASSERT_EQ(makeImportLibraries(*Tools, Dir, Imports, Libraries), "");
+  ASSERT_EQ(makeImportLibraries(*Tools, Dir, Imports, Libraries, For), "");
   const std::string Source = Dir.file("fixture.cpp");
   const std::string ShimSource = Dir.file("shims.cpp");
   ASSERT_TRUE(writeFile(Source, F.Source));
   ASSERT_TRUE(writeFile(ShimSource, Shims));
-  const std::vector<std::string> Target{"--target=x86_64-pc-windows-msvc",
-                                        "-fms-extensions"};
+  auto Target = targetArguments(For);
+  Target.push_back("-fms-extensions");
   const std::vector<std::string> Cxx{"--driver-mode=g++", "-fexceptions",
                                      "-fcxx-exceptions", "-std=c++17"};
   auto Compile = [&](std::vector<std::string> Options, const std::string &In,
@@ -498,6 +494,7 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     return run(Tools->Link, Args, Dir, Output);
   };
   LaneSteps Steps;
+  Steps.Target = For;
   Steps.CompileC = Compile;
   Steps.Link = [&](const std::vector<std::string> &Objects,
                    const std::string &Image, std::string &Printed) {
@@ -505,14 +502,26 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     Printed = Output;
     return Status;
   };
-  Steps.Run = [&](const std::string &Image, std::string &Printed) {
-    std::string Errors;
-    const int Status = runUnderWine(*Tools, Image, Dir, Printed, Errors);
-    if (Status != F.Status)
-      Printed += Errors;
-    return Status;
-  };
-  Steps.COptions = {"-isystem", Include, "-DNEVERD_EH_MSVC_WINE_BUILTIN_CRT"};
+  Steps.COptions = {"-isystem", Include};
+  if (For == Machine::X64) {
+    Steps.COptions.push_back("-DNEVERD_EH_MSVC_WINE_BUILTIN_CRT");
+    Steps.Run = [&](const std::string &Image, std::string &Printed) {
+      std::string Errors;
+      const int Status = runUnderWine(*Tools, Image, Dir, Printed, Errors);
+      if (Status != F.Status)
+        Printed += Errors;
+      return Status;
+    };
+  }
+#if defined(_WIN32) && defined(_M_ARM64)
+  else {
+    Steps.Run = [&](const std::string &Image, std::string &Printed) {
+      const int Status = run(Image, {}, Dir, Printed);
+      Printed = withoutCarriageReturns(Printed);
+      return Status;
+    };
+  }
+#endif
   const std::string Shim = Dir.file("shims.obj");
   std::vector<std::string> ShimArgs = Cxx;
   ShimArgs.push_back("-O1");
@@ -527,10 +536,13 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     ASSERT_EQ(Compile(Options, Source, Whole), 0);
     const std::string Original = Dir.file("original.exe");
     ASSERT_EQ(Link({Whole, Shim}, Original, true), 0) << Output;
-    std::string Want = F.Expected;
-    if (!F.WineDiffers) {
+    const auto &Expected = For == Machine::Arm64 && !F.NativeExpected.empty()
+                               ? F.NativeExpected
+                               : F.Expected;
+    std::string Want = Expected;
+    if (Steps.Run && (For == Machine::Arm64 || !F.WineDiffers)) {
       ASSERT_EQ(Steps.Run(Original, Want), F.Status) << Want;
-      ASSERT_EQ(Want, F.Expected);
+      ASSERT_EQ(Want, Expected);
     }
     std::vector<std::string> RestOptions = Options;
     RestOptions.push_back("-DNEVERD_TRANSLATED");
@@ -538,6 +550,22 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     ASSERT_EQ(Compile(RestOptions, Source, Rest), 0);
     expectRoutesRunAsOriginal(F, Dir, Original, {Rest, Shim}, Want, Steps);
   }
+}
+
+/// Builds \p F's fixture at -O0 and -O2, translates its functions to HighC
+/// and to LLVM C, and runs the program built from each C, the support library
+/// the CLI writes and the rest of the fixture: it must print what the
+/// original prints and end as it ends. On Windows MSVC builds the fixture and
+/// the programs run on the host (expectNativeRunsAsOriginal); on Linux clang
+/// builds it and they run under Wine.
+void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
+#if defined(_WIN32) && defined(_M_X64)
+  expectNativeRunsAsOriginal(F);
+#elif !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "runs x64 Windows programs under Wine on x86-64 Linux, or "
+                  "natively on x64 Windows";
+#else
+  checkClangRoutes(F, Machine::X64);
 #endif
 }
 
@@ -575,11 +603,18 @@ int main() {
 extern "C" void mainCRTStartup() { exit(main()); }
 )cpp";
 
+MsvcFixture scalarCatch() {
+  return {ScalarFixture,
+          {"exception_demo"},
+          "cleanup\nnormal = 0\ncleanup\ncaught 42\nexception = 42\n"};
+}
+
 TEST(MsvcSourceEH, AScalarCatchRunsAsTheOriginalDoes) {
-  expectTranslatedRunsAsOriginal(
-      {ScalarFixture,
-       {"exception_demo"},
-       "cleanup\nnormal = 0\ncleanup\ncaught 42\nexception = 42\n"});
+  expectTranslatedRunsAsOriginal(scalarCatch());
+}
+
+TEST(MsvcSourceEH, Arm64SharedCatchReturnLinksInBothViews) {
+  checkClangRoutes(scalarCatch(), Machine::Arm64);
 }
 
 /// A destructor that throws while an exception unwinds its frame ends the
@@ -707,12 +742,19 @@ int main() {
 extern "C" void mainCRTStartup() { exit(main()); }
 )cpp";
 
+MsvcFixture relayAndRethrow() {
+  return {RelayFixture,
+          {"pass_through", "relay"},
+          "+1\n+100\n-100\n-1\nmain caught 7\n+2\n+100\n-100\nrelay caught 9\n"
+          "-2\nmain caught 9 again\n"};
+}
+
 TEST(MsvcSourceEH, CleanupsAndARethrowPassTheUnwindAsTheOriginalDoes) {
-  expectTranslatedRunsAsOriginal(
-      {RelayFixture,
-       {"pass_through", "relay"},
-       "+1\n+100\n-100\n-1\nmain caught 7\n+2\n+100\n-100\nrelay caught 9\n"
-       "-2\nmain caught 9 again\n"});
+  expectTranslatedRunsAsOriginal(relayAndRethrow());
+}
+
+TEST(MsvcSourceEH, Arm64RethrowLinksInBothViews) {
+  checkClangRoutes(relayAndRethrow(), Machine::Arm64);
 }
 
 /// Translated catches of a class a translated function throws: by reference
@@ -780,16 +822,23 @@ int main() {
 extern "C" void mainCRTStartup() { exit(main()); }
 )cpp";
 
+MsvcFixture classCatches() {
+  return {CatchFixture,
+          {"throw_derived", "catch_ref", "catch_val"},
+          "ref 5 uncaught=0\n~Derived 5\n~Base 5\ncatch_ref = 5\n"
+          "copy Base 6 uncaught=1\nval 6 uncaught=0\n~Base 6\n~Derived 6\n"
+          "~Base 6\ncatch_val = 7\n",
+          "ref 5 uncaught=0\n~Derived 5\n~Base 5\ncatch_ref = 5\n"
+          "copy Base 6 uncaught=0\nval 6 uncaught=0\n~Base 6\n~Derived 6\n"
+          "~Base 6\ncatch_val = 7\n"};
+}
+
 TEST(MsvcSourceEH, ClassCatchesCopyAndDestroyAsTheOriginalDoes) {
-  expectTranslatedRunsAsOriginal(
-      {CatchFixture,
-       {"throw_derived", "catch_ref", "catch_val"},
-       "ref 5 uncaught=0\n~Derived 5\n~Base 5\ncatch_ref = 5\n"
-       "copy Base 6 uncaught=1\nval 6 uncaught=0\n~Base 6\n~Derived 6\n"
-       "~Base 6\ncatch_val = 7\n",
-       "ref 5 uncaught=0\n~Derived 5\n~Base 5\ncatch_ref = 5\n"
-       "copy Base 6 uncaught=0\nval 6 uncaught=0\n~Base 6\n~Derived 6\n"
-       "~Base 6\ncatch_val = 7\n"});
+  expectTranslatedRunsAsOriginal(classCatches());
+}
+
+TEST(MsvcSourceEH, Arm64ClassCatchesLinkInBothViews) {
+  checkClangRoutes(classCatches(), Machine::Arm64);
 }
 
 /// A translated function throws a class and a scalar that native catches
@@ -847,12 +896,20 @@ int main() {
 extern "C" void mainCRTStartup() { exit(main()); }
 )cpp";
 
+MsvcFixture translatedThrows() {
+  return {
+      ThrowFixture,
+      {"translated_throw"},
+      "caught Base& 5\n~Derived 5\n~Base 5\ncopy Base 105\ncaught Base 105\n"
+      "~Base 105\n~Derived 5\n~Base 5\ncaught int 7\n"};
+}
+
 TEST(MsvcSourceEH, TranslatedThrowsReachNativeCatchesAsTheOriginalDoes) {
-  expectTranslatedRunsAsOriginal(
-      {ThrowFixture,
-       {"translated_throw"},
-       "caught Base& 5\n~Derived 5\n~Base 5\ncopy Base 105\ncaught Base 105\n"
-       "~Base 105\n~Derived 5\n~Base 5\ncaught int 7\n"});
+  expectTranslatedRunsAsOriginal(translatedThrows());
+}
+
+TEST(MsvcSourceEH, Arm64ThrowsLinkInBothViews) {
+  checkClangRoutes(translatedThrows(), Machine::Arm64);
 }
 
 /// A catch ladder of a const reference to the derived class, a reference to

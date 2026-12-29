@@ -4,6 +4,7 @@ add_neverd_component_library(NeverDIRMed
   AArch64/AArch64ReturnProtection.cpp
   AArch64/AArch64SVEContextRestore.cpp
   AArch64/AArch64SVEState.cpp
+  AArch64/ARM64CxxFrame.cpp
   X86/X86CpuidSubleaf.cpp
   X86/WindowsStartup.cpp
   X86/X64GuestEntry.cpp

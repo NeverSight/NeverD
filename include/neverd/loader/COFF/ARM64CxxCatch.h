@@ -4,8 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Evidence for a reference catch that constructs and throws a second
-/// object in the parent frame. Both catch continuations are code addresses.
+/// Ownership of Windows ARM64 FH3 funclets and continuations, including
+/// a reference catch that constructs a second exception in the parent.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_COFF_ARM64CXXCATCH_H
@@ -31,6 +31,12 @@ struct ARM64NestedCatch {
   uint64_t ObjectBelowFP = 0;
   uint64_t FPBelowSP = 0;
 };
+
+/// The fixed dispatch table names a catch in the same FH3 group. Every
+/// copy of its try, unwind and IP maps must agree with the parent's.
+const ExceptionFunction *arm64CatchRecord(const BinaryImage &Image,
+                                          const ExceptionFunction &Parent,
+                                          va_t Entry);
 
 /// Validate the entire FuncInfo group, including the continuation in a
 /// catch, the shared parent epilogue, and the alias of X0 across the BL.

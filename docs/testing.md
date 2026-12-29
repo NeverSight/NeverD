@@ -31969,6 +31969,19 @@ GS wrappers on ARM64 and computed continuation addresses without a proven
 return still require a diagnostic. The test exercises the C projections
 only. It supplies no evidence for PE rewriting.
 
+`MsvcSourceEH.Arm64*` builds scalar and class catches, destructors, throws
+and rethrows for Windows ARM64 at -O0 and -O2. It links both C views with
+their generated support library and the ARM64 trampoline. The optimized
+scalar fixture shares a result load between a normal predecessor and a catch
+continuation. Windows ARM64 hosts also execute the programs and compare them
+with the original. Other hosts check compilation and linking. The class
+copy observes the uncaught exception count of the runtime being tested.
+
+`COFFExceptionIR.SharedCatchReturnNeedsTheExactParentFrame` lifts a
+parent and catch from ARM64 instructions. Its negative cases change the
+result load, saved registers, stack adjustment, path to the return,
+or handler identity. Each change must invalidate the shared frame.
+
 The expanded arm64 runs include five Go configurations. In the initial
 Android replay ten normal paths failed because defer function values
 in the last partial protection page lost their binding. The rerun used

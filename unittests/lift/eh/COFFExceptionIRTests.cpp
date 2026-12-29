@@ -29,6 +29,7 @@
 #include "neverd/ir/high/CxxObjectActions.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/MedCatchReturns.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
@@ -45,6 +46,7 @@
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -381,6 +383,142 @@ TEST(COFFExceptionIR, ARM64FH3UsesTheCallPCAndTheFixedParentFrame) {
   EH.UnwindOperations.push_back({K::End});
   EH.GSCookie.emplace();
   EXPECT_TRUE(Refused());
+}
+
+TEST(COFFExceptionIR, SharedCatchReturnNeedsTheExactParentFrame) {
+  constexpr va_t Parent = 0x140001000;
+  constexpr va_t Catch = Parent + 0x40;
+  constexpr va_t Resume = Parent + 0x10;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = Parent;
+  Image.Base = Parent - 0x1000;
+  auto &Text = Image.Segments.emplace_back();
+  Text.Name = ".text";
+  Text.VA = Parent;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Size = 0x4c;
+  Text.Data.resize(Text.Size);
+  auto Word = [&](va_t At, uint32_t Instruction) {
+    llvm::support::endian::write32le(Text.Data.data() + (At - Parent),
+                                     Instruction);
+  };
+  Word(Parent, 0xd100c3ff);      // sub sp, sp, #48
+  Word(Parent + 4, 0xa9017bfd);  // stp x29, x30, [sp, #16]
+  Word(Parent + 8, 0x910043fd);  // add x29, sp, #16
+  Word(Parent + 12, 0xb81f83bf); // stur wzr, [x29, #-8]
+  Word(Resume, 0xb85f83a0);      // ldur w0, [x29, #-8]
+  Word(Resume + 4, 0xa9417bfd);  // ldp x29, x30, [sp, #16]
+  Word(Resume + 8, 0x9100c3ff);  // add sp, sp, #48
+  Word(Resume + 12, 0xd65f03c0); // ret
+  Word(Catch, 0x90000000);       // adrp x0, Parent
+  Word(Catch + 4, 0x91004000);   // add x0, x0, #16
+  Word(Catch + 8, 0xd65f03c0);   // ret
+  auto EH = makeFH3Metadata({Catch});
+  EH.CodeRange.End = Parent + 0x20;
+  EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+  using K = UnwindOperationKind;
+  EH.UnwindOperations = {{K::AddFramePointer},
+                         {K::SaveRegisterPair},
+                         {K::AllocateStack},
+                         {K::End}};
+  EH.UnwindOperations[0].StackOffset = 16;
+  auto &Pair = EH.UnwindOperations[1];
+  Pair.Register = 29;
+  Pair.RegisterClass = UnwindRegisterClass::GeneralPurpose;
+  Pair.RegisterMask = (1U << 29) | (1U << 30);
+  Pair.StackOffset = 16;
+  EH.UnwindOperations[2].StackOffset = 48;
+  auto &Info = *EH.Cxx;
+  Info.NativeFuncInfoVA = Parent + 0x1000;
+  Info.IsSeparated = true;
+  for (auto &Action : Info.UnwindMap)
+    Action = {-1, 0, CxxUnwindAction::ActionKind::None};
+  Info.TryBlocks.front().Handlers.front().ContinuationVAs.clear();
+  Info.IPMap = {{Parent, -1}, {Parent + 12, 0}, {Resume, -1}, {Catch, 1}};
+  auto Handler = EH;
+  Handler.CodeRange = {Catch, Catch + 12};
+  Handler.Cxx->IsCatchFunclet = true;
+  Handler.UnwindOperations = {{K::End}};
+  Image.ExceptionMetadata.Functions = {EH, Handler};
+  Image.ExceptionMetadata.rebuildIndex();
+  for (const auto &F : Image.ExceptionMetadata.Functions) {
+    Image.KnownCodeRanges.push_back({F.CodeRange.Begin, F.CodeRange.End});
+    Image.Symbols.push_back(Symbol::makeFunc(
+        F.CodeRange.Begin, F.CodeRange.End - F.CodeRange.Begin));
+  }
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.DumpLow = true;
+  Options.EmitDumpOutput = false;
+  Options.OnlyFunctionEntries = {Parent, Catch};
+  auto Result = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Low = llvm::find_if(
+      Result.LowFuncs, [](const LowFunc &F) { return F.Entry == Parent; });
+  ASSERT_NE(Low, Result.LowFuncs.end());
+  ASSERT_EQ(Low->CxxContinuationEntries.size(), 1U);
+  auto Frame = [&] { return sharedARM64CxxFrame(*Low, Image); };
+  const auto Match = Frame();
+  ASSERT_TRUE(Match);
+  EXPECT_EQ(Match->StackBytes, 48U);
+  EXPECT_EQ(Match->FramePointerBytes, 32U);
+
+  Word(Resume, 0xb85f8260); // X19, not the parent's X29
+  EXPECT_FALSE(Frame());
+  Word(Resume, 0xb9400ba0); // [x29, #8] overlaps the saved LR
+  EXPECT_FALSE(Frame());
+  Word(Resume, 0xf85fc3a0); // starts below X29 but straddles its save
+  EXPECT_FALSE(Frame());
+  Word(Resume, 0xb85f83a0);
+  Word(Resume + 8, 0x910083ff); // a different SP at the return
+  EXPECT_FALSE(Frame());
+  Word(Resume + 8, 0x9100c3ff);
+  // The protected range may split the block after the real X29 setup.
+  // Replace the body instruction, independently of the block partition.
+  LowOp *Body = nullptr;
+  for (auto &B : Low->Blocks)
+    for (auto &Op : B.Ops)
+      if (Op.Addr == Parent + 12 && Op.Opcode == NdOp::STORE)
+        Body = &Op;
+  ASSERT_NE(Body, nullptr);
+  const auto Original = *Body;
+  Body->Opcode = NdOp::COPY;
+  Body->Output = NdVar::reg(getTargetRegInfo(Arch::AArch64).FramePointer, 8);
+  Body->NumInputs = 1;
+  Body->Inputs[0] = NdVar::scalar(0, 8);
+  EXPECT_FALSE(Frame());
+  *Body = Original;
+  EXPECT_TRUE(Frame());
+  auto &Entry = Low->Blocks.front();
+  const auto Edges = Entry.Succs;
+  Entry.Succs.clear();
+  EXPECT_FALSE(Frame());
+  Entry.Succs = Edges;
+  Low->ExceptionMetadata->UnwindOperations[1].RegisterMask ^= 1U << 29;
+  EXPECT_FALSE(Frame());
+  Low->ExceptionMetadata = EH;
+  auto &Owner = *Image.ExceptionMetadata.findFunction(Catch)->Cxx;
+  ++Owner.NativeFuncInfoVA;
+  EXPECT_FALSE(Frame());
+  --Owner.NativeFuncInfoVA;
+  Owner.IPMap.back().State = -1;
+  EXPECT_FALSE(Frame());
+  Owner.IPMap.back().State = 1;
+  Word(Catch + 8, 0xd503201f); // no catch return at the reported address
+  EXPECT_FALSE(Frame());
+  Word(Catch + 8, 0xd65f03c0);
+  EXPECT_TRUE(Frame());
+  Image.ExceptionMetadata.Functions.push_back(Handler);
+  Image.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Frame());
+  Image.ExceptionMetadata.Functions.pop_back();
+  Image.ExceptionMetadata.rebuildIndex();
+  EXPECT_TRUE(Frame());
+  Low->CxxContinuationEntries.push_back({Resume + 4, Catch, Catch + 8, 0});
+  EXPECT_FALSE(Frame());
 }
 
 TEST(COFFExceptionIR, ARM64FH3ReturnsX0AndKeepsThePhysicalLinkRegister) {
