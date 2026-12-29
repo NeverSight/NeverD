@@ -159,6 +159,9 @@ bool handlerResumesFunction(const llvm::Function &Fn) {
 /// Holds the frame record's place until the body has named its members.
 constexpr llvm::StringLiteral kFrameRecordMarker = "/*@neverd-frame-record@*/";
 
+/// Holds the place of the words the holds of a definition give it.
+constexpr llvm::StringLiteral kHeldWordsMarker = "/*@neverd-held-words@*/";
+
 /// Whether the C compiler for the original target lets a definition assume
 /// that its callers extended a char or short argument to a full int, as Clang
 /// does for AAPCS, i386, x86-64 System V, MIPS and Apple arm64 (`zeroext`).
@@ -1718,15 +1721,27 @@ LLVMCWriter::collectWindowsEHWraps(const llvm::Function &Fn) {
   return AttachBodies({Fallback});
 }
 
-void LLVMCWriter::writeEHWrapOpen(const EHWrapClause &Clause, int Indent) {
+void LLVMCWriter::writeSEHTryOpen(const llvm::BasicBlock *Dispatch,
+                                  int Indent) {
   emitIndent(Indent);
+  OS << "__try {\n";
+  if (!Dispatch || !HeldDispatches.contains(Dispatch))
+    return;
+  PrintedHolds.insert(Dispatch);
+  emitIndent(Indent + 1);
+  OS << c_stub::SEHHold;
+}
+
+void LLVMCWriter::writeEHWrapOpen(const EHWrapClause &Clause, int Indent) {
   switch (Clause.Kind) {
   case EHWrapClause::Kind::SEHExcept:
   case EHWrapClause::Kind::SEHFinally:
-    OS << "__try {\n";
+    writeSEHTryOpen(Clause.Switch ? Clause.Switch->getParent() : nullptr,
+                    Indent);
     break;
   case EHWrapClause::Kind::CxxCatch:
   case EHWrapClause::Kind::CxxCleanup:
+    emitIndent(Indent);
     OS << "try {\n";
     break;
   }
@@ -12009,10 +12024,28 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
       }
     }
     if (!Misprinted) {
+      finishHolds(Fn, Text);
       OS << Text;
       return;
     }
   }
+}
+
+void LLVMCWriter::finishHolds(const llvm::Function &Fn, std::string &Text) {
+  const std::string Marker = (kHeldWordsMarker + "\n").str();
+  const size_t At = Text.find(Marker);
+  if (At == std::string::npos)
+    return;
+  Text.erase(At, Marker.size());
+  const llvm::StringSet<> Routines = calledRoutines(Fn);
+  const c_stub::HeldDefinition Held{
+      At, HeldCare, PrintedHolds.size() == HeldDispatches.size(),
+      Opts.TheArch == Arch::X86, &Routines};
+  const auto Finished = c_stub::finishHeldDefinition(
+      Text, Held, [&](llvm::ArrayRef<csyntax::Token> Tokens) {
+        return fitsGeneralRegisters(Fn, Tokens, Routines);
+      });
+  HoldNames |= Finished.Names;
 }
 
 void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
@@ -12044,6 +12077,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return E.second.NestedBegin != nullptr;
       });
   ExplicitSEHBlockScopes = BlockScopes.has_value();
+  HeldDispatches.clear();
+  PrintedHolds.clear();
   setupFunction(Fn);
   RegistrationReads.clear();
   const bool Win32Cleanup =
@@ -12318,13 +12353,23 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&I);
           return Call && Call->getIntrinsicID() == llvm::Intrinsic::x86_fwait;
         });
-    c_stub::writeFaultCare(
-        OS, WaitsInFrame
-                ? c_stub::FaultCare::InMemory
-                : c_stub::careOverFaults(
-                      Fn, Opts.TheArch, [](const llvm::BasicBlock &Pad) {
-                        return llvmcHandlerResumeTarget(&Pad) != nullptr;
-                      }));
+    c_stub::FaultPlan Plan = c_stub::careOverFaults(
+        Fn, Opts.TheArch,
+        [](const llvm::BasicBlock &Pad) {
+          return llvmcHandlerResumeTarget(&Pad) != nullptr;
+        },
+        mayRaise,
+        [this](const llvm::CallBase &Call) { return printedCalleeName(Call); });
+    if (WaitsInFrame)
+      Plan.Care = c_stub::FaultCare::InMemory;
+    HeldDispatches = std::move(Plan.Held);
+    HeldCare = Plan.Care;
+    // On x86 the finished text tells what every `__try` needs.
+    if (Plan.Care == c_stub::FaultCare::Held ||
+        (Opts.TheArch == Arch::X86 && Fn.hasPersonalityFn()))
+      OS << kHeldWordsMarker << "\n";
+    else
+      c_stub::writeFaultCare(OS, Plan.Care);
     if (Fn.hasFnAttribute("neverd.x86_linux_frame")) {
       OS << "/* Physical Linux entry: incoming registers and stack, not a C "
             "call. */\n"
@@ -14388,8 +14433,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         if (!Exits.empty())
           c_stub::beginSEHTransfer(OS.stream(), Opts.TheArch, {Exits.size()},
                                    Exits, Depth);
-        emitIndent(Depth);
-        OS << "__try {\n";
+        writeSEHTryOpen(Clause.Dispatch ? Chain[Level] : nullptr, Depth);
       }
       std::string Text = Block.Body;
       // From the last jump back, so that the places before it still hold.

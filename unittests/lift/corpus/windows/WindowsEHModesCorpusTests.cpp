@@ -838,8 +838,11 @@ TEST(WindowsEHModesCorpus, RegistrationCaptureUsesTheParentsLiveLevel) {
       // Test19 always returns from a cleanup. The void helpers under an
       // outer exception filter can return from their conditional cleanups
       // too, even when the original handler has a merged return register.
+      // One that leaves a `__try` which may fault by itself holds its values.
+      const StringRef Out = "if (__neverd_seh_save(__neverd_seh_state, 0)) ";
       EXPECT_EQ(
-          Text.count("if (__neverd_seh_save(__neverd_seh_state, 0)) return;"),
+          Text.count((Out + "return;").str()) +
+              Text.count((Out + "{ __neverd_seh_hold(); return; }").str()),
           10u);
       // Two more unused helpers are present in unoptimized images. A
       // transfer back inside the protected body needs no once flag.
@@ -3446,9 +3449,10 @@ TEST(WindowsEHModesCorpus, ALoopInsideAFinallyScopeStaysInItsTry) {
       {"xcpt4", "msvc", "x86_64", "fh3", false, "o0"}, /*LLVMC=*/false);
   EXPECT_TRUE(holdsInOrder(
       functionIn(Source, "140004700"),
-      {"__attribute__((optnone))\n#endif\nint64_t sub_140004700(",
-       "    __try {\n        __try {\n            __try {\n"
-       "                while (1) {\n                    if (",
+      {"__neverd_seh_held __neverd_seh_general\nint64_t sub_140004700(",
+       "    __try {\n        __try {\n            __neverd_seh_hold();\n"
+       "            __try {\n                while (1) {\n"
+       "                    __neverd_seh_edge();\n                    if (",
        "__try {", "__try {", "== 10) {", "goto L_140004824;",
        "} __except (EXCEPTION_EXECUTE_HANDLER) {", "continue;", "} __finally {",
        "if (AbnormalTermination()) {",
@@ -3463,7 +3467,8 @@ TEST(WindowsEHModesCorpus, ALoopInsideAFinallyScopeStaysInItsTry) {
       functionIn(sourceOf({"xcpt4", "msvc", "x86_64", "fh3", false, "o0"},
                           /*LLVMC=*/true),
                  "140004700")
-          .contains("__attribute__((optnone))"));
+          .contains("__neverd_seh_held __neverd_seh_general\nuint64_t "
+                    "sub_140004700("));
 }
 
 // Test84: the body of the inner `__try` leaves both tries, so its handler
@@ -3476,7 +3481,7 @@ TEST(WindowsEHModesCorpus, AHandlerThatIsNeverRunNormallyDoesNotAsk) {
   const StringRef Function = functionIn(Source, "1400045E0");
   EXPECT_EQ(Function.count("AbnormalTermination()"), 1u) << Function.str();
   // Nothing in it is read after a handler that only a fault enters.
-  EXPECT_FALSE(Function.contains("optnone"));
+  EXPECT_FALSE(Function.contains("__neverd_seh_"));
   EXPECT_TRUE(holdsInOrder(
       Function,
       {"            v2 = 0;\n            goto L_140004641;\n"

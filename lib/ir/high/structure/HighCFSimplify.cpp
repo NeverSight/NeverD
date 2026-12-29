@@ -755,10 +755,19 @@ static TryContext bodyTryContext(const TryContext &Outer, const HighStmt &S) {
 /// Whether evaluating \p E may raise an exception.  Only integer and boolean
 /// arithmetic on registers and constants cannot, and a load \p Quiet names:
 /// any other load may fault, a division may trap, a call may do anything, and
-/// floating point stays out of the claim.
-static bool exprMayFault(const HighExpr *E, HighQuietAccess Quiet = nullptr) {
+/// floating point stays out of the claim.  Of a call \p Apart names only what
+/// it is given counts.
+static bool exprMayFault(const HighExpr *E, HighQuietAccess Quiet = nullptr,
+                         HighApartCall Apart = nullptr) {
   if (!E)
     return false;
+  if (E->Kind == ExprKind::Call && Apart && Apart(*E)) {
+    bool Faults = false;
+    E->forEachChildExpr([&](const std::shared_ptr<HighExpr> &Child) {
+      Faults = Faults || exprMayFault(Child.get(), Quiet, Apart);
+    });
+    return Faults;
+  }
   if (E->MemoryOrdering != NdMemoryOrdering::None ||
       E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return true;
@@ -820,12 +829,13 @@ static bool exprMayFault(const HighExpr *E, HighQuietAccess Quiet = nullptr) {
     return true;
   }
   for (const auto &Operand : E->Operands)
-    if (exprMayFault(Operand.get(), Quiet))
+    if (exprMayFault(Operand.get(), Quiet, Apart))
       return true;
   return false;
 }
 
-bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet) {
+bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet,
+                      HighApartCall Apart) {
   switch (S.Kind) {
   case StmtKind::Nop:
   case StmtKind::Block:
@@ -839,24 +849,26 @@ bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet) {
   case StmtKind::Assign:
     return !S.Dst ||
            (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi) ||
-           exprMayFault(S.Val.get(), Quiet);
+           exprMayFault(S.Val.get(), Quiet, Apart);
+  case StmtKind::Call:
+    return !S.CallExpr || exprMayFault(S.CallExpr.get(), Quiet, Apart);
   case StmtKind::Store:
     return S.MemoryOrdering != NdMemoryOrdering::None ||
            S.MemoryAddressSpace != NdMemoryAddressSpace::Default || !Quiet ||
            !S.StoreAddr || !S.StoreVal || !S.StoreVal->Type ||
            !Quiet(*S.StoreAddr, S.StoreVal->Type->Size, /*Write=*/true) ||
-           exprMayFault(S.StoreAddr.get(), Quiet) ||
-           exprMayFault(S.StoreVal.get(), Quiet);
+           exprMayFault(S.StoreAddr.get(), Quiet, Apart) ||
+           exprMayFault(S.StoreVal.get(), Quiet, Apart);
   case StmtKind::Return:
-    return exprMayFault(S.RetVal.get(), Quiet);
+    return exprMayFault(S.RetVal.get(), Quiet, Apart);
   case StmtKind::If:
   case StmtKind::IfElse:
   case StmtKind::While:
   case StmtKind::DoWhile:
   case StmtKind::For:
-    return exprMayFault(S.Cond.get(), Quiet);
+    return exprMayFault(S.Cond.get(), Quiet, Apart);
   case StmtKind::Switch:
-    return exprMayFault(S.SwitchExpr.get(), Quiet);
+    return exprMayFault(S.SwitchExpr.get(), Quiet, Apart);
   default:
     return true;
   }

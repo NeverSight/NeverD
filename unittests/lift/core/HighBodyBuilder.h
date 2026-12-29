@@ -41,6 +41,7 @@ inline ExprPtr number(uint64_t Value, uint16_t Size = 8) {
 struct Function {
   HighFunc F;
   DebugContext *Debug = nullptr;
+  const BinaryImage *Image = nullptr;
   /// The names and types an analyst gave to places of the frame.
   std::map<int64_t, CEmitterOptions::FrameVariable> Edits;
 
@@ -128,12 +129,13 @@ struct Function {
     return add(std::move(S));
   }
 
-  std::string source() const {
+  std::string source(Arch TheArch = Arch::X64) const {
     std::string Source;
     llvm::raw_string_ostream OS(Source);
     CEmitterOptions Options;
-    Options.TheArch = Arch::X64;
+    Options.TheArch = TheArch;
     Options.Format = BinaryFormat::COFF;
+    Options.Image = Image;
     if (!Edits.empty())
       Options.FrameVariables = &Edits;
     EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options, Debug));

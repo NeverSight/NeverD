@@ -21,6 +21,11 @@
 
 namespace neverd {
 
+/// A delimiter is the start, the salt of its recorder, an event, the event's
+/// kind and the end.
+static constexpr llvm::StringLiteral DelimiterStart = "\x1eND:";
+static constexpr char DelimiterEnd = '\x1f';
+
 CSourceRecorder::CSourceRecorder(CSourceMap &Map, llvm::StringRef Ordinary,
                                  Recording Mode)
     : Map(Map), Mode(Mode) {
@@ -45,7 +50,7 @@ CSourceRecorder::CSourceRecorder(CSourceMap &Map, llvm::StringRef Ordinary,
   if (recordsPositions())
     return;
   for (size_t Salt = 0;; ++Salt) {
-    Prefix = "\x1eND:" + std::to_string(Salt) + ':';
+    Prefix = DelimiterStart.str() + std::to_string(Salt) + ':';
     if (!Ordinary.contains(Prefix))
       break;
   }
@@ -277,6 +282,23 @@ llvm::StringRef CSourceRecorder::plain(llvm::StringRef Text,
   }
   Storage.append(Text.data(), Text.size());
   return Storage;
+}
+
+size_t CSourceRecorder::markLength(llvm::StringRef Text) {
+  if (!Text.starts_with(DelimiterStart))
+    return 0;
+  const size_t End = Text.find(DelimiterEnd);
+  return End == llvm::StringRef::npos ? 0 : End + 1;
+}
+
+size_t CSourceRecorder::endMarksLength(llvm::StringRef Text) {
+  size_t Length = 0;
+  while (const size_t Mark = markLength(Text.substr(Length))) {
+    if (Text[Length + Mark - 2] != 'E')
+      break;
+    Length += Mark;
+  }
+  return Length;
 }
 
 std::string CSourceRecorder::definition(std::optional<va_t> Entry) {
@@ -515,6 +537,18 @@ void CSourceRecorder::appendPositionBuffer(size_t First, uint64_t Size,
   for (size_t I = First; I < PositionAnchors.size(); ++I) {
     PositionAnchors[I].Span.Begin += Offset;
     PositionAnchors[I].Span.End += Offset;
+  }
+}
+
+void CSourceRecorder::insertIntoPositionBuffer(size_t First, uint64_t At,
+                                               uint64_t Size) {
+  for (CSourceAnchor &Anchor :
+       llvm::drop_begin(PositionAnchors, std::min(First, positionBuffer()))) {
+    // What begins behind the new bytes moves, what holds them grows.
+    if (Anchor.Span.Begin >= At)
+      Anchor.Span.Begin += Size;
+    if (Anchor.Span.End > At)
+      Anchor.Span.End += Size;
   }
 }
 

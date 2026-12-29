@@ -20,6 +20,14 @@
 
 namespace neverd::limits::backend {
 
+// lib/backend/c/COFFSEHHolds.cpp
+/// Statements inside each other that the edges of a `__try` are looked for in.
+/// Clang itself reads no more than 256 levels of braces.
+inline constexpr unsigned kMaxSEHHoldNesting = 512;
+/// Times a definition is read to find the labels and the loops that some way
+/// leads to with another `__try`'s number. Then each counts as one of them.
+inline constexpr unsigned kMaxSEHStateReadings = 16;
+
 // lib/backend/c/CSourceRecorder.cpp
 inline constexpr size_t kCSourceRecorderCSourceRecorderPrepareHighSourcesWork =
     250000;

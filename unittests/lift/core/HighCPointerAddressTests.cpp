@@ -45584,7 +45584,7 @@ static void RaiseException(uint32_t code, uint32_t flags, uint32_t count,
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(
         Prelude + Source + Provider + Main,
-        {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+        {Level, "-fdeclspec", "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
 TEST(LLVMCPointerAddresses, CorpusFuncLoadSehProbeLlvmcExceptContainsHandler) {

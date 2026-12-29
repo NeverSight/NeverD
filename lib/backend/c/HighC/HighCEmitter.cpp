@@ -6794,19 +6794,34 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   CallIdentifiers.emplace();
   const auto ForgetCallIdentifiers =
       llvm::make_scope_exit([this] { CallIdentifiers.reset(); });
+  // The names its holds use go before the first definition that has one.
+  c_stub::SEHHoldNames Declared;
   if (!writeFunctionsInParallel(Funcs))
     for (size_t I = 0; I < Funcs.size(); ++I) {
       if (Funcs[I].Name.empty())
         continue;
       auto Event = SourceRecorder ? SourceRecorder->function(Funcs[I].Entry)
                                   : std::nullopt;
-      if (SourceRecorder && SourceRecorder->recordsPositions())
+      const size_t FirstAnchor =
+          SourceRecorder ? SourceRecorder->positionBuffer() : 0;
+      std::string Definition;
+      {
+        llvm::raw_string_ostream DefinitionOS(Definition);
+        llvm::raw_ostream *Saved = OS.redirect(&DefinitionOS);
+        const auto Restore = llvm::make_scope_exit([&] { OS.redirect(Saved); });
+        writeFunction(Funcs[I]);
+      }
+      c_stub::declareSEHHoldNames(OS, HoldNames, Declared);
+      if (SourceRecorder && SourceRecorder->recordsPositions()) {
         SourceRecorder->positionDefinition(Funcs[I].Entry, OS.tell());
-      else if (SourceRecorder)
+        SourceRecorder->appendPositionBuffer(FirstAnchor, Definition.size(),
+                                             OS.tell());
+      } else if (SourceRecorder) {
         OS << SourceRecorder->definition(Funcs[I].Entry);
+      }
       if (Event)
         OS << SourceRecorder->begin(*Event);
-      writeFunction(Funcs[I]);
+      OS << Definition;
       if (Event)
         OS << SourceRecorder->end(*Event);
       if (I + 1 < Funcs.size())
@@ -6839,6 +6854,8 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
   // own, which the unit takes only from the definitions it keeps.
   std::vector<std::set<std::string>> Support(Opts.SupportFiles ? Funcs.size()
                                                                : 0);
+  // Whether a definition needs what its holds use before it.
+  std::vector<c_stub::SEHHoldNames> Holds(Funcs.size());
   std::vector<std::exception_ptr> Failures(Funcs.size());
   // The texts of the expressions the declarations printed are state each
   // definition clears before its own: clear them once instead of copying.
@@ -6870,9 +6887,11 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
       Worker->WantedRecords = WantedRecords ? &Wanted[I] : nullptr;
       Worker->Opts.SupportFiles = Opts.SupportFiles ? &Support[I] : nullptr;
       llvm::raw_ostream *Previous = Worker->OS.redirect(&Text);
+      Worker->HoldNames = {};
       try {
         Worker->writeFunction(Funcs[I]);
         Worker->OS.redirect(Previous);
+        Holds[I] = Worker->HoldNames;
       } catch (...) {
         Failures[I] = std::current_exception();
         // A definition that throws can leave the copy midway through its
@@ -6903,6 +6922,7 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
           {Funcs[I].Entry, Funcs[I].Name, std::move(Refusals[I])});
       continue;
     }
+    c_stub::declareSEHHoldNames(OS, Holds[I], HoldNames);
     OS << Texts[I];
     if (I + 1 < Funcs.size())
       OS << "\n";

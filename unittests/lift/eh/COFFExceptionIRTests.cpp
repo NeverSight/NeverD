@@ -1311,7 +1311,7 @@ int main(void) {
     for (llvm::StringRef Level : {"-O0", "-O2"})
       source_call_execution_test::compileAndRun(
           Harness + Source + Main,
-          {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+          {Level, "-fdeclspec", "-fsanitize=undefined", "-fsanitize-trap=all"});
   }
 }
 
@@ -3276,7 +3276,7 @@ int main(void) {
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(
         Prelude + Harness + Source + Main,
-        {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+        {Level, "-fdeclspec", "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
 TEST(COFFExceptionIR, LLVMCTryBeginSplitAfterLoopKeepsRangeAndHandlerEdges) {

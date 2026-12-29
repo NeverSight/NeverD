@@ -7254,12 +7254,56 @@ void HighCWriter::simulateCatchReaching(const HighFunc &Func) {
 }
 
 void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
-  Win32Cleanup = false;
-  if (Opts.TheArch == Arch::X86)
-    walkStmts(Func.Body, [&](const HighStmt &S) {
-      for (const HighEHClause &Of : S.EHClauses)
-        Win32Cleanup |= Of.Kind == HighEHClauseKind::SEHFinally;
-    });
+  HeldHandlers.clear();
+  PrintedHolds.clear();
+  Held.reset();
+  // On x86 a `__finally` too is found by a number that some of the code
+  // around it makes wrong.
+  const bool Numbered = Opts.TheArch == Arch::X86;
+  FinishesText = Win32Cleanup = false;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    for (const HighEHClause &Of : S.EHClauses) {
+      Win32Cleanup |= Numbered && Of.Kind == HighEHClauseKind::SEHFinally;
+      FinishesText |= Of.Kind == HighEHClauseKind::SEHExcept;
+    }
+  });
+  FinishesText = EmitFunctionWrapper && (FinishesText || Win32Cleanup);
+  if (!FinishesText) {
+    renderFunctionProjection(Func);
+    return;
+  }
+  // What a hold needs besides goes where the finished text says.
+  std::string Text;
+  const size_t FirstAnchor =
+      SourceRecorder ? SourceRecorder->positionBuffer() : 0;
+  {
+    llvm::raw_string_ostream TextOS(Text);
+    llvm::raw_ostream *Saved = OS.redirect(&TextOS);
+    const auto Restore = llvm::make_scope_exit([&] { OS.redirect(Saved); });
+    renderFunctionProjection(Func);
+  }
+  const bool Moves = SourceRecorder && SourceRecorder->recordsPositions();
+  if (Held) {
+    Held->Complete = PrintedHolds == HeldHandlers;
+    Held->Numbered = Numbered;
+    const llvm::StringSet<> Routines = calledRoutines(Func);
+    Held->Routines = &Routines;
+    const auto Finished = c_stub::finishHeldDefinition(
+        Text, *Held, [&](llvm::ArrayRef<csyntax::Token> Tokens) {
+          return fitsGeneralRegisters(Func, Tokens, Routines);
+        });
+    HoldNames |= Finished.Names;
+    if (Moves)
+      for (const auto &Insertion : llvm::reverse(Finished.Insertions))
+        SourceRecorder->insertIntoPositionBuffer(FirstAnchor, Insertion.At,
+                                                 Insertion.Text.size());
+  }
+  if (Moves)
+    SourceRecorder->appendPositionBuffer(FirstAnchor, Text.size(), OS.tell());
+  OS << Text;
+}
+
+void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   CurrentFunc = &Func;
   collectItaniumInvokes(Func);
   // A Go function's flow, planned with the unit (collectGoExceptionReferences).
@@ -7913,10 +7957,17 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
-    const c_stub::FaultCare Care =
-        Win32WaitFrame ? c_stub::FaultCare::InMemory : careOverFaults(Func);
+    c_stub::FaultCare Care = careOverFaults(Func);
+    if (Win32WaitFrame)
+      Care = c_stub::FaultCare::InMemory;
+    const auto WriteCare = [&] {
+      if (FinishesText)
+        Held = c_stub::HeldDefinition{static_cast<size_t>(OS.tell()), Care};
+      else
+        c_stub::writeFaultCare(OS, Care);
+    };
     if (!RecordEntry)
-      c_stub::writeFaultCare(OS, Care);
+      WriteCare();
     if (isLocalWin64Definition(Func.Entry))
       OS << "static ";
     const auto UD0Entry = Opts.TheArch == Arch::X64
@@ -7934,7 +7985,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       OS << "__attribute__((naked)) ";
     if (RecordEntry) {
       OS << RecordEntry->Declaration << ";\n";
-      c_stub::writeFaultCare(OS, Care);
+      WriteCare();
       OS << "static ";
     }
     if (isMIPS(Opts.TheArch))

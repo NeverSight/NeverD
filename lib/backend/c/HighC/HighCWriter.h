@@ -17,6 +17,7 @@
 #include "../../AArch64OriginalMemory.h"
 #include "../CFrameRecord.h"
 #include "../CIdentifier.h"
+#include "../COFFSEHHolds.h"
 #include "../COFFSEHTransfer.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
@@ -449,6 +450,7 @@ public:
   void writeFunction(const HighFunc &Func);
   void writeAnalysisOnlyFunction(const HighFunc &Func);
   void writeFunctionProjection(const HighFunc &Func);
+  void renderFunctionProjection(const HighFunc &Func);
   /// What C shows \p Func returning: nothing, or the type its declaration
   /// gives, else its recovered return type.
   struct PrintedReturn {
@@ -2148,8 +2150,26 @@ public:
   bool hasWin32HandlerContinuation(const HighFunc &Func) const;
   void planFinallyTransfer(const HighStmt &Stmt);
   /// What \p Func, printed as C, asks of its compiler for a fault that enters
-  /// an `__except` (COFFSEHFaults.h).
-  c_stub::FaultCare careOverFaults(const HighFunc &Func) const;
+  /// an `__except` (COFFSEHFaults.h). Sets HeldHandlers.
+  c_stub::FaultCare careOverFaults(const HighFunc &Func);
+  /// The handlers whose `__try`s begin with a hold (COFFSEHHolds.h), and
+  /// those of them that a printed one did.
+  std::set<va_t> HeldHandlers;
+  std::set<va_t> PrintedHolds;
+  /// Whether the definition being written has a `__try` that its finished
+  /// text tells more of, and what it is finished by.
+  bool FinishesText = false;
+  std::optional<c_stub::HeldDefinition> Held;
+  /// Those of COFFSEHHolds.h that the definitions written since this was last
+  /// cleared say.
+  c_stub::SEHHoldNames HoldNames;
+  /// The names \p Func calls routines by.
+  llvm::StringSet<> calledRoutines(const HighFunc &Func) const;
+  /// Whether \p Func, printed as \p Tokens, computes with general registers
+  /// alone (X86/X64GeneralRegisters.h). It calls the \p Routines.
+  bool fitsGeneralRegisters(const HighFunc &Func,
+                            llvm::ArrayRef<csyntax::Token> Tokens,
+                            const llvm::StringSet<> &Routines) const;
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
   bool HasCIntrinsics = false;

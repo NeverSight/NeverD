@@ -31129,26 +31129,59 @@ unwind and stays, as does any other value.
 
 With `-fasync-exceptions`, which SEH source needs for a fault to reach its
 handler, Clang enters an `__except` from the start of its `__try` and from the
-calls in it. Without a call in the `__try`, a value that is live after the
-`__except` can stay in a register that the dispatch of a fault overwrites. Both
-C views print such a definition `__attribute__((optnone))` for Clang on Windows
-(`c_stub::careOverFaults`), which keeps the value in memory. A value the
-`__try` itself reads or writes is safe without that, as Clang makes those
-accesses volatile. The value need not be one of the program: Clang computes the
-address of a function, a global or a local, or a number no instruction holds,
-once for all the code that needs it and before a loop that does not change it.
-`ConstantComputations` finds a constant that code before a fault and code behind
-its handler share, counting a call Clang may expand as code that needs any
-address. A definition that only a fault takes into an `__except`, but without
-such a value, prints `__declspec(noinline)`: its `__try` would do the same to the
-values of a caller it is expanded in.
+calls in it, and knows of no way there from an instruction that faults. A value
+that is live after the `__except` can stay in a register that the dispatch of a
+fault overwrites, or that the code behind the last call of the `__try` uses for
+something else. A value the `__try` itself reads or writes is safe, as Clang
+makes those accesses volatile. The value need not be one of the program: Clang
+computes the address of a function, a global or a local, or a number no
+instruction holds, once for all the code that needs it and before a loop that
+does not change it. `ConstantComputations` finds a constant that code before a
+fault and code behind its handler share, counting a call Clang may expand as
+code that needs any address.
 
-Up to version 23 Clang fails to compile some functions with a `__finally` on
-32-bit x86 that realign their frame and have an inline assembly, their own or
-that of a function Clang expands there. The frame, which other code may need
-aligned to 16 bytes where 32-bit Windows keeps the stack at 4, is aligned by hand
-within a larger storage (`win32AlignedStorage`): Clang then has nothing to
-realign.
+Both C views begin each `__try` that can fault by itself, and whose `__except`
+needs such a value, with a hold (`c_stub::careOverFaults`, `COFFSEHHolds.h`).
+`__neverd_seh_hold()` calls an empty function that keeps no register for its
+caller, and as the `__except` may be entered from that call, what it needs is in
+memory there. It stays so only while some way leads on to the `__except`: behind
+the last one Clang uses the memory for something else. `__neverd_seh_edge()`,
+assembly that may unwind and holds no instruction, is such a way. One stands
+before each jump out of the `__try` and each jump back, first in every loop, and
+before what control does not come back from, unless a call the compiler keeps
+comes directly before. `placeSEHEdges` finds these places in the finished text of
+the definition, which is what the compiler reads. Where it cannot tell them, as
+for a `return` whose operand may fault, and for a compiler that cannot make such a
+call, the definition is `__attribute__((optnone))` instead, which keeps every
+value in memory. A definition with a `__try` that can fault is
+`__declspec(noinline)` in any case: the `__try` would do the same to the values
+of a caller it is expanded in.
+
+A Win64 function that makes a call which keeps no register saves XMM6 to XMM15
+for its own caller, 160 bytes of its frame. One that computes with general
+registers alone is compiled for those (`fitsGeneralRegisters`) and saves none.
+
+On 32-bit x86 the runtime finds the handler by a number in the frame, which tells
+the `__try` the code is in, and Clang writes it only before what it has as a call
+that touches memory. `X86SEHStates.h` says what follows from that for printed C.
+Without a call in the `__try` Clang does not even save the registers its caller
+keeps there, so every `__try` with an `__except` that can fault by itself begins
+with a hold, whatever its handler needs. Behind the end of a `__try`, and behind
+an inline assembly or an intrinsic in one, the number is another one, and where a
+way comes from a loop that calls nothing or from a handler Clang writes the number
+of the next call too early. `placeSEHEdges` follows the number through the
+definition and puts an edge before what may raise with a wrong one; an access to
+a variable of the function itself raises nothing. An assembly in a `__try` that
+may raise itself is marked `"unwind"`, and `memcpy`, `memmove`, `memset` and
+`__debugbreak` become calls Clang knows nothing about, which a unit declares
+where it uses them (`X86SEHStates::makeUnwinding`).
+
+Up to version 23 Clang fails to compile some functions with a `__finally` that
+realign their frame and have an inline assembly, their own or that of a function
+Clang expands there. The edges of those are calls of the hold, and the frame,
+which other code may need aligned to 16 bytes where 32-bit Windows keeps the
+stack at 4, is aligned by hand within a larger storage (`win32AlignedStorage`):
+Clang then has nothing to realign.
 
 Clang also works out which `__try` guards a block from the blocks that lead to
 it, and a jump out of an `__except`'s `__try` takes that `__try`'s state along:

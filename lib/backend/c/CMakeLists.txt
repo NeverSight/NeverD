@@ -7,10 +7,13 @@ add_neverd_component_library(NeverDBackendC
   DebugParamBinding.cpp
   LinkedObjects.cpp
   COFFSEHFaults.cpp
+  COFFSEHHolds.cpp
   COFFSEHStates.cpp
   MsvcCallee.cpp
   X86/Win32Cxx.cpp
   X86/Win32CxxFrame.cpp
+  X86/X64GeneralRegisters.cpp
+  X86/X86SEHStates.cpp
   MIPS/CRecordEntry.cpp
   dialect/CDialect.cpp
   dialect/CSyntaxLexer.cpp
@@ -50,10 +53,12 @@ add_neverd_component_library(NeverDBackendC
   HighC/HighCObjectExterns.cpp
   HighC/X86/HighCCallSetup.cpp
   HighC/X86/HighCContextSave.cpp
+  HighC/X86/HighCGeneralRegisters.cpp
   HighC/X86/HighCRegistration.cpp
   LLVMC/LLVMCEmitter.cpp
   LLVMC/LLVMCValueAvailability.cpp
   LLVMC/COFF/LLVMCImageBase.cpp
+  LLVMC/X86/LLVMCGeneralRegisters.cpp
   LLVMC/X86/LLVMCRegistrationCallbacks.cpp
   LLVMC/LLVMCVariableEdits.cpp
   LLVMC/LLVMCExprWriter.cpp

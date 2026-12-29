@@ -4,9 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Finds the definitions in which a fault alone enters an `__except` whose
-/// code still needs a value from before the `__try`, or one Clang may compute
-/// there.
+/// Finds the `__try`s in which a fault enters an `__except` whose code still
+/// needs a value from before the `__try`, or one Clang may compute there.
 //===----------------------------------------------------------------------===//
 
 #include "COFFSEHFaults.h"
@@ -15,6 +14,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
+#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
@@ -138,19 +138,91 @@ bool isWideNumber(uint64_t Value, unsigned Bytes, Arch TheArch) {
 bool isCompilerKnownRoutine(llvm::StringRef Name) {
   static const llvm::TargetLibraryInfoImpl Library{
       llvm::Triple("x86_64-pc-windows-msvc")};
+  // What Clang expands of Microsoft's own.
+  static constexpr llvm::StringLiteral Expanded[] = {
+      "_BitScan",   "_Interlocked", "_abnormal_termination",
+      "_alloca",    "_bittest",     "_byteswap_",
+      "_exception", "_lrot",        "_rot",
+      "_setjmp"};
   llvm::LibFunc Known;
-  return Name.starts_with("__builtin_") || Library.getLibFunc(Name, Known);
+  return Name.starts_with("__builtin_") || Library.getLibFunc(Name, Known) ||
+         llvm::any_of(Expanded, [&](llvm::StringRef Begin) {
+           return Name.starts_with(Begin);
+         });
 }
 
 namespace {
 
-/// Whether \p Invoke prints as a call the compiler keeps.
-bool callsOut(const llvm::InvokeInst &Invoke) {
-  if (Invoke.isInlineAsm())
-    return false;
-  const llvm::Function *Callee = Invoke.getCalledFunction();
-  return !Callee ||
-         (!Callee->isIntrinsic() && !isCompilerKnownRoutine(Callee->getName()));
+/// Whether a call prints as one the compiler keeps.
+using CallsOut = llvm::function_ref<bool(const llvm::CallBase &)>;
+
+using Blocks = llvm::SmallPtrSet<const llvm::BasicBlock *, 16>;
+using Values = llvm::SmallPtrSet<const llvm::Value *, 16>;
+
+/// The dispatch \p Resume leaves.
+const llvm::CatchSwitchInst &dispatchOf(const llvm::CatchReturnInst &Resume) {
+  return *Resume.getCatchPad()->getCatchSwitch();
+}
+
+/// The blocks \p Dispatch guards. None where no marker tells. What a handler
+/// in them goes on to has a marker of its own.
+Blocks guardedBlocks(const llvm::CatchSwitchInst &Dispatch) {
+  const llvm::BasicBlock *Pad = Dispatch.getParent();
+  const auto Marks = [&](const llvm::BasicBlock &BB, llvm::Intrinsic::ID ID) {
+    const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(BB.getTerminator());
+    return Invoke && Invoke->getIntrinsicID() == ID &&
+           Invoke->getUnwindDest() == Pad;
+  };
+  Blocks Guarded;
+  llvm::SmallVector<const llvm::BasicBlock *, 16> Work;
+  for (const llvm::BasicBlock *From : llvm::predecessors(Pad))
+    if (Marks(*From, llvm::Intrinsic::seh_try_begin))
+      Work.push_back(
+          llvm::cast<llvm::InvokeInst>(From->getTerminator())->getNormalDest());
+  while (!Work.empty()) {
+    const llvm::BasicBlock *BB = Work.pop_back_val();
+    if (BB->isEHPad() || !Guarded.insert(BB).second ||
+        Marks(*BB, llvm::Intrinsic::seh_try_end))
+      continue;
+    llvm::append_range(Work, llvm::successors(BB));
+  }
+  return Guarded;
+}
+
+/// Whether \p Inst, printed in the block it is in, is there for what it does.
+bool printsInPlace(const llvm::Instruction &Inst, CallsOut Kept) {
+  if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst))
+    return Kept(*Call);
+  if (Inst.isTerminator())
+    return true;
+  const llvm::Value *Pointer = llvm::getLoadStorePointerOperand(&Inst);
+  return Pointer &&
+         !llvm::isa<llvm::AllocaInst>(llvm::getUnderlyingObject(Pointer));
+}
+
+/// The values from elsewhere that the code of \p Guarded names in C.
+Values namedIn(const Blocks &Guarded, CallsOut Kept) {
+  Values Named, Seen;
+  llvm::SmallVector<const llvm::Value *, 16> Work;
+  const auto Add = [&](const llvm::User &Of) {
+    for (const llvm::Use &Operand : Of.operands())
+      if (Seen.insert(Operand).second)
+        Work.push_back(Operand);
+  };
+  for (const llvm::BasicBlock *BB : Guarded)
+    for (const llvm::Instruction &Inst : *BB)
+      if (printsInPlace(Inst, Kept))
+        Add(Inst);
+  while (!Work.empty()) {
+    const llvm::Value *Value = Work.pop_back_val();
+    const auto *Inst = llvm::dyn_cast<llvm::Instruction>(Value);
+    if (!Inst || !Guarded.contains(Inst->getParent()))
+      Named.insert(Value);
+    // A PHI reads its operands on the ways to it.
+    else if (!llvm::isa<llvm::PHINode>(Inst))
+      Add(*Inst);
+  }
+  return Named;
 }
 
 using Kind = ConstantComputations::Kind;
@@ -225,46 +297,27 @@ constantsOf(const llvm::Function &Fn, Arch TheArch,
 
 } // namespace
 
-FaultCare
-careOverFaults(const llvm::Function &Fn, Arch TheArch,
-               llvm::function_ref<bool(const llvm::BasicBlock &)> EndsFinally) {
-  // The dispatches some call unwinds through, or that a termination handler,
-  // a function of its own in C, returns to.
-  llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Called;
-  auto Enter = [&](const llvm::BasicBlock *Pad) {
-    while (Pad && Called.insert(Pad).second) {
-      const auto *Dispatch =
-          llvm::dyn_cast<llvm::CatchSwitchInst>(Pad->getTerminator());
-      Pad = Dispatch ? Dispatch->getUnwindDest() : nullptr;
-    }
-  };
-  llvm::SmallVector<const llvm::CatchReturnInst *, 4> Resumes;
-  for (const llvm::BasicBlock &BB : Fn) {
-    const llvm::Instruction *Term = BB.getTerminator();
-    if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term)) {
-      if (callsOut(*Invoke))
-        Enter(Invoke->getUnwindDest());
-    } else if (const auto *End =
-                   llvm::dyn_cast<llvm::CleanupReturnInst>(Term)) {
-      Enter(End->getUnwindDest());
-    } else if (const auto *Resume =
-                   llvm::dyn_cast<llvm::CatchReturnInst>(Term)) {
-      Resumes.push_back(Resume);
-    }
-  }
-  FaultCare Care = FaultCare::None;
+FaultPlan careOverFaults(
+    const llvm::Function &Fn, Arch TheArch,
+    llvm::function_ref<bool(const llvm::BasicBlock &)> EndsFinally,
+    llvm::function_ref<bool(const llvm::Instruction &)> MayRaise,
+    llvm::function_ref<std::string(const llvm::CallBase &)> CalleeName) {
+  FaultPlan Plan;
   std::optional<llvm::DominatorTree> Dominators;
   std::optional<ConstantComputations> Constants;
   llvm::DenseMap<const llvm::BasicBlock *, size_t> At;
-  for (const llvm::CatchReturnInst *Resume : Resumes) {
-    const llvm::BasicBlock *Dispatch =
-        Resume->getCatchPad()->getCatchSwitch()->getParent();
-    if (Called.contains(Dispatch) || EndsFinally(*Dispatch))
-      continue;
-    Care = FaultCare::NoInline;
-    llvm::SmallPtrSet<const llvm::BasicBlock *, 16> After;
-    llvm::SmallVector<const llvm::BasicBlock *, 16> Work{
-        Resume->getSuccessor()};
+  const auto Kept = [&](const llvm::CallBase &Call) {
+    const llvm::Function *Callee = Call.getCalledFunction();
+    return !Call.isInlineAsm() && !(Callee && Callee->isIntrinsic()) &&
+           !isCompilerKnownRoutine(CalleeName(Call));
+  };
+  // Whether the code behind \p Resume reads a value from before \p Dispatch
+  // that \p Named does not hold.
+  const auto LosesValue = [&](const llvm::CatchReturnInst &Resume,
+                              const llvm::BasicBlock *Dispatch,
+                              const Values &Named) {
+    Blocks After;
+    llvm::SmallVector<const llvm::BasicBlock *, 16> Work{Resume.getSuccessor()};
     while (!Work.empty()) {
       const llvm::BasicBlock *BB = Work.pop_back_val();
       if (After.insert(BB).second)
@@ -279,22 +332,53 @@ careOverFaults(const llvm::Function &Fn, Arch TheArch,
           if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(&Inst);
               Phi && !After.contains(Phi->getIncomingBlock(Operand)))
             continue;
+          if (Named.contains(Operand))
+            continue;
           if (llvm::isa<llvm::Argument>(Operand))
-            return FaultCare::InMemory;
+            return true;
           const auto *Value = llvm::dyn_cast<llvm::Instruction>(Operand);
-          if (Value && !Value->getType()->isTokenTy() &&
-              Dominators->dominates(Value->getParent(), Dispatch))
-            return FaultCare::InMemory;
+          if (Value && Dominators->dominates(Value->getParent(), Dispatch))
+            return true;
         }
-    if (!Constants) {
-      for (const llvm::BasicBlock &BB : Fn)
-        At.try_emplace(&BB, At.size());
-      Constants.emplace(constantsOf(Fn, TheArch, At));
+    return false;
+  };
+  for (const llvm::BasicBlock &BB : Fn) {
+    const auto *Resume =
+        llvm::dyn_cast<llvm::CatchReturnInst>(BB.getTerminator());
+    if (!Resume)
+      continue;
+    const llvm::CatchSwitchInst &Switch = dispatchOf(*Resume);
+    const llvm::BasicBlock *Dispatch = Switch.getParent();
+    if (EndsFinally(*Dispatch))
+      continue;
+    const Blocks Guarded = guardedBlocks(Switch);
+    if (!Guarded.empty() &&
+        llvm::none_of(Guarded, [&](const llvm::BasicBlock *Inside) {
+          return llvm::any_of(*Inside, [&](const llvm::Instruction &Inst) {
+            const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
+            return !(Call && Kept(*Call)) && MayRaise(Inst);
+          });
+        }))
+      continue;
+    // Without a call that may enter a handler Clang restores none of the
+    // registers that a function called on x86 has to keep.
+    if (TheArch != Arch::X86 &&
+        !LosesValue(*Resume, Dispatch, namedIn(Guarded, Kept))) {
+      if (!Constants) {
+        for (const llvm::BasicBlock &Point : Fn)
+          At.try_emplace(&Point, At.size());
+        Constants.emplace(constantsOf(Fn, TheArch, At));
+      }
+      if (!Constants->spanFault(At.at(Dispatch))) {
+        if (Plan.Care == FaultCare::None)
+          Plan.Care = FaultCare::NoInline;
+        continue;
+      }
     }
-    if (Constants->spanFault(At.at(Dispatch)))
-      return FaultCare::InMemory;
+    Plan.Care = FaultCare::Held;
+    Plan.Held.insert(Dispatch);
   }
-  return Care;
+  return Plan;
 }
 
 } // namespace neverd::c_stub

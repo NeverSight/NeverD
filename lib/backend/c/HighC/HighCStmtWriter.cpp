@@ -1065,6 +1065,12 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
   }
   emitIndent(Indent);
   OS << "__try {\n";
+  if (Clause.Kind == HighEHClauseKind::SEHExcept &&
+      HeldHandlers.count(Clause.HandlerVA)) {
+    PrintedHolds.insert(Clause.HandlerVA);
+    emitIndent(Indent + 1);
+    OS << c_stub::SEHHold;
+  }
   if (Clause.Kind == HighEHClauseKind::SEHExcept ||
       (Clause.Kind == HighEHClauseKind::SEHFinally &&
        Stmt.EHClauseBodies.front().empty()))

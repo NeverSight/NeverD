@@ -15,6 +15,7 @@
 #define NEVERD_LIB_BACKEND_C_LLVMC_LLVMCWRITER_H
 
 #include "../CIdentifier.h"
+#include "../COFFSEHHolds.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
 #include "../CallArgumentConstants.h"
@@ -256,6 +257,17 @@ public:
   void writeAnalysisOnlyFunction(llvm::Function &Fn);
   void writeFunctionProjection(llvm::Function &Fn);
   void renderFunctionProjection(llvm::Function &Fn);
+  /// Put what the `__try`s of \p Fn need into its finished text.
+  void finishHolds(const llvm::Function &Fn, std::string &Text);
+  /// The names \p Fn calls routines by.
+  llvm::StringSet<> calledRoutines(const llvm::Function &Fn) const;
+  /// Whether \p Fn, printed as \p Tokens, computes with general registers
+  /// alone (X86/X64GeneralRegisters.h). It calls the \p Routines.
+  bool fitsGeneralRegisters(const llvm::Function &Fn,
+                            llvm::ArrayRef<csyntax::Token> Tokens,
+                            const llvm::StringSet<> &Routines) const;
+  /// Begin the `__try` whose handler \p Dispatch enters.
+  void writeSEHTryOpen(const llvm::BasicBlock *Dispatch, int Indent);
   void setupFunction(llvm::Function &Fn);
   void emitFunctionDecls(llvm::Function &Fn);
   void scanReferencedBlocks(llvm::Function &Fn);
@@ -1270,6 +1282,14 @@ public:
   // Shared SEH handlers can resume a loop across several protected ranges.
   // Preserve their individual block scopes and explicit CFG edges.
   bool ExplicitSEHBlockScopes = false;
+  /// The dispatches whose `__try`s begin with a hold (COFFSEHHolds.h), and
+  /// those of them that a printed one did.
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 4> HeldDispatches;
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 4> PrintedHolds;
+  /// What the definition being written asks for besides.
+  c_stub::FaultCare HeldCare = c_stub::FaultCare::None;
+  /// Those of COFFSEHHolds.h that the unit's definitions say.
+  c_stub::SEHHoldNames HoldNames;
   /// Protected memory reads that need their own Win32 unwind edge.
   llvm::SmallPtrSet<const llvm::LoadInst *, 8> RegistrationReads;
   /// Original Win32 CRT captures used by a nested source cleanup.

@@ -29,7 +29,8 @@ namespace neverd {
 
 /// Successors of every statement of a structured body.  Node 0 is the
 /// function exit; a jump reaches the first statement that starts a label at
-/// its target, and a jump to a do-while enters its body, as C does.
+/// its target, and a jump to a do-while enters its body, as C does.  One that
+/// leaves its `__try` goes on where that does.
 struct HighFlowGraph {
   struct Node {
     const HighStmt *Statement = nullptr;
@@ -80,26 +81,51 @@ struct HighFlowGraph {
     return Label ? *Label : ListNext.at(&Handler);
   }
 
+  /// A way out of a statement: the node that is left in the middle, and the
+  /// one where the handler begins that goes on. The handler finds the variables
+  /// as they were before the statement, but for one it is given itself.
+  struct Raise {
+    size_t From;
+    size_t Handler;
+    std::optional<unsigned> Given;
+  };
+
+  /// The ways from each statement \p Try guards to its clause \p I, which
+  /// \p Given is set for.
+  void addRaises(const HighStmt &Try, size_t I, std::optional<unsigned> Given,
+                 std::vector<Raise> &Ways) const {
+    const size_t Handler = handlerEntry(Try, I);
+    walkStmts(Try.Body, [&](const HighStmt &S) {
+      Ways.push_back({NodeOf.at(&S), Handler, Given});
+    });
+  }
+
   /// The variables, by number, that each node or one that control reaches from
   /// it reads as they were before the node. \p Reads are those each node reads
-  /// itself, \p Assigns the one it assigns then.
+  /// itself, \p Assigns the one it assigns then, and \p Raises the ways that
+  /// lead to handlers.
   std::vector<llvm::SparseBitVector<>>
   liveBefore(std::vector<llvm::SparseBitVector<>> Reads,
-             llvm::ArrayRef<std::optional<unsigned>> Assigns) const {
-    std::vector<std::vector<size_t>> Before(Nodes.size());
+             llvm::ArrayRef<std::optional<unsigned>> Assigns,
+             llvm::ArrayRef<Raise> Raises) const {
+    // The nodes each one is reached from, with the variable set on the way.
+    std::vector<std::vector<std::pair<size_t, std::optional<unsigned>>>> Before(
+        Nodes.size());
     std::vector<size_t> Work;
     for (size_t N = 0; N < Nodes.size(); ++N) {
       Work.push_back(N);
       for (const size_t Next : Nodes[N].Successors)
-        Before[Next].push_back(N);
+        Before[Next].push_back({N, Assigns[N]});
     }
+    for (const Raise &Way : Raises)
+      Before[Way.Handler].push_back({Way.From, Way.Given});
     while (!Work.empty()) {
       const size_t N = Work.back();
       Work.pop_back();
-      for (const size_t P : Before[N]) {
+      for (const auto &[P, Set] : Before[N]) {
         llvm::SparseBitVector<> Kept = Reads[N];
-        if (Assigns[P])
-          Kept.reset(*Assigns[P]);
+        if (Set)
+          Kept.reset(*Set);
         if ((Reads[P] |= Kept))
           Work.push_back(P);
       }
@@ -111,6 +137,8 @@ private:
   std::function<bool(const HighStmt &)> EndsPath;
   std::vector<std::pair<size_t, va_t>> PendingJumps;
   std::map<size_t, size_t> DoWhileBody;
+  /// Where the innermost `__try` around the statement being linked goes on.
+  std::optional<size_t> TryEnd;
 
   /// Where the statement of node \p N begins: a do-while with its body.
   size_t entryOf(size_t N) const {
@@ -156,7 +184,9 @@ private:
     case StmtKind::Goto:
       // A renderer can lower an unknown destination to a terminal
       // failure. Real labels, including missing ones, still need resolution.
-      if (S.GotoTarget != InvalidVA || !EndsPath(S))
+      if (S.LeavesTry && TryEnd)
+        Succ.push_back(*TryEnd);
+      else if (S.GotoTarget != InvalidVA || !EndsPath(S))
         PendingJumps.push_back({N, S.GotoTarget});
       break;
     case StmtKind::Return:
@@ -204,7 +234,11 @@ private:
       if (EndsPath(S)) {
         Succ.push_back(0);
       } else if (!S.Body.empty() || !S.EHClauseBodies.empty()) {
+        const auto Around = TryEnd;
+        if (S.Kind == StmtKind::SEHTry)
+          TryEnd = Next;
         Succ.push_back(buildList(S.Body, Next, Brk, Cnt));
+        TryEnd = Around;
         for (const auto &Clause : S.EHClauseBodies)
           buildList(Clause, Next, Brk, Cnt);
       } else {

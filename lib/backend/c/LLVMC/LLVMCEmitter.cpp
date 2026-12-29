@@ -1208,7 +1208,10 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     }
     PendingDefinitionDeclarations.clear();
     writeReferencedImageObjects(SelectedFunctions.selected(), Tail, Globals);
-    OS << Declarations << Globals << Tail;
+    OS << Declarations << Globals;
+    c_stub::SEHHoldNames Declared;
+    c_stub::declareSEHHoldNames(OS, HoldNames, Declared);
+    OS << Tail;
     recordSourceNames(Mod);
     return;
   }
@@ -1241,7 +1244,10 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     if (!Fn.isDeclaration())
       Defined.push_back(&Fn);
   writeReferencedImageObjects(Defined, Functions, Globals);
-  OS << Globals << "\n" << Functions;
+  OS << Globals << "\n";
+  c_stub::SEHHoldNames Declared;
+  c_stub::declareSEHHoldNames(OS, HoldNames, Declared);
+  OS << Functions;
   recordSourceNames(Mod);
 }
 

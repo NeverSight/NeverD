@@ -25261,8 +25261,14 @@ runs it, where every way out does: calls, stores and results must agree in order
 `SEHFaultCareTests.cpp` holds what a fault without a call can show.
 `SEHStateFlow.*` finds the landings of a jump out of a `__try` that Clang would
 still guard, `SEHFaultConstants.*` the constants one computation serves on both
-sides of a fault, over graphs of a few points, and `SEHFaultCare.*` reads the
-`optnone`, the `noinline` or neither that LLVM C prints for a small function.
+sides of a fault, over graphs of a few points, and `SEHFaultCare.*` and
+`SEHFaultCareHighC.*` read which `__try`s of a small function begin with a hold,
+and the words before the function, in LLVM C and in HighC. `SEHFrameAlignment.*`
+checks which 32-bit x86 functions align their frame by hand.
+`SEHHoldTests.cpp` works on text alone: `SEHHolds.*` finds where the edges of a
+hold go and what has no certain place, `SEHNumbers.*` what makes the number of a
+`__try` wrong on 32-bit x86 and where it is put right, and
+`SEHGeneralRegisters.*` tells the definitions that need no vector register.
 `SEHGuardedAccesses.*` checks which accesses of protected IR become volatile: a
 handler sees the bytes its own code reads, an indexed read the whole frame, and
 a callback every byte. `SEHGuardedCalls.OnlyAssemblyThatCallsNeedsALandingPad` gives
