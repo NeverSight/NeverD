@@ -936,6 +936,16 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               Block == Func.Blocks.end() || Block == Func.Blocks.begin())
             throw LowToMedConversionError(
                 "missing ARM64 C++ shared parent frame registers");
+          // No predecessor executes its PHI copies on a direct resume.
+          // A loop may use an earlier stack slot but has no incoming
+          // temporary, status flag or register beside the two frame bases.
+          for (int Id : LiveIn[Block - Func.Blocks.begin()]) {
+            const auto V = VarOfId.find(Id);
+            if (V == VarOfId.end() || (V->second.Kind != MedVar::Stack &&
+                                       Id != SP->first && Id != FP->first))
+              throw LowToMedConversionError(
+                  "unproved input to a shared ARM64 C++ continuation");
+          }
           // The result load reads X29, the restore of X29/LR reads SP.
           // Both coordinates start from the invocation's incoming SP.
           auto &Bases = SharedStackFrames[Block - Func.Blocks.begin()];

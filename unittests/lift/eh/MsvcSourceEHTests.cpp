@@ -1177,7 +1177,7 @@ extern "C" int only_in_catch(int A, int B, int C, int D, int E, int F);
 extern "C" int changed_in_catch(int A, int B, int C, int D, int E);
 extern "C" int noted_on_the_way(int A, int B, int C, int D, int E);
 #ifndef NEVERD_TRANSLATED
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_M_ARM64) || (defined(_MSC_VER) && !defined(__clang__))
 extern "C" __declspec(noinline) int only_in_catch(int A, int B, int C, int D,
                                                   int E, int F) {
   int Result;
@@ -1423,18 +1423,25 @@ int main() {
 extern "C" void mainCRTStartup() { exit(main()); }
 )cpp";
 
+MsvcFixture sharedArguments() {
+  return {ArgumentFixture,
+          {"only_in_catch", "changed_in_catch", "noted_on_the_way"},
+          "only 6 743\n"
+          "changed 1518\n"
+          "noted 60\n"
+          "passed 6\n"
+          "noted 61\n"
+          "caught 3\n"};
+}
+
 TEST(MsvcSourceEH, HandlersShareTheArgumentsOfTheirFunction) {
   // The runtime gives a catch block and an unwind action the frame of their
   // function, above which the caller left its arguments.
-  expectTranslatedRunsAsOriginal(
-      {ArgumentFixture,
-       {"only_in_catch", "changed_in_catch", "noted_on_the_way"},
-       "only 6 743\n"
-       "changed 1518\n"
-       "noted 60\n"
-       "passed 6\n"
-       "noted 61\n"
-       "caught 3\n"});
+  expectTranslatedRunsAsOriginal(sharedArguments());
+}
+
+TEST(MsvcSourceEH, Arm64CatchCanResumeInTheLoopThatChangedItsArguments) {
+  checkClangRoutes(sharedArguments(), Machine::Arm64);
 }
 
 /// The Rust program of the Itanium source tests, as rustc builds it for x64

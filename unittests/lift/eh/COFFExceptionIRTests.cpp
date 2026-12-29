@@ -519,6 +519,53 @@ TEST(COFFExceptionIR, SharedCatchReturnNeedsTheExactParentFrame) {
   EXPECT_TRUE(Frame());
   Low->CxxContinuationEntries.push_back({Resume + 4, Catch, Catch + 8, 0});
   EXPECT_FALSE(Frame());
+
+  // A handler can re-enter the condition of a loop. Both the ordinary
+  // backedge and the direct catch entry must be able to reload the result.
+  Image.ExceptionMetadata.Functions.front().CodeRange.End = Resume + 20;
+  Image.ExceptionMetadata.rebuildIndex();
+  Image.KnownCodeRanges.front().second = Resume + 20;
+  Image.Symbols.front().Size = Resume + 20 - Parent;
+  Word(Resume + 4, 0x35ffffe0); // cbnz w0, Resume
+  Word(Resume + 8, 0xa9417bfd);
+  Word(Resume + 12, 0x9100c3ff);
+  Word(Resume + 16, 0xd65f03c0);
+  auto Loop = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Loop.Success) << Loop.Error;
+  auto ParentLoop = llvm::find_if(
+      Loop.LowFuncs, [](const LowFunc &F) { return F.Entry == Parent; });
+  ASSERT_NE(ParentLoop, Loop.LowFuncs.end());
+  ASSERT_TRUE(sharedARM64CxxFrame(*ParentLoop, Image));
+  auto &Exit = ParentLoop->Blocks.back();
+  ASSERT_EQ(Exit.Ops.back().Opcode, NdOp::RETURN);
+  Exit.Succs.push_back(Exit.Id);
+  EXPECT_FALSE(sharedARM64CxxFrame(*ParentLoop, Image));
+  Exit.Succs.pop_back();
+  auto Redefined = Original;
+  Redefined.Opcode = NdOp::COPY;
+  Redefined.Addr = Resume + 8;
+  Redefined.Output =
+      NdVar::reg(getTargetRegInfo(Arch::AArch64).FramePointer, 8);
+  Redefined.NumInputs = 1;
+  Redefined.Inputs[0] = NdVar::scalar(0, 8);
+  Exit.Ops.insert(Exit.Ops.begin(), Redefined);
+  EXPECT_FALSE(sharedARM64CxxFrame(*ParentLoop, Image));
+  Exit.Ops.erase(Exit.Ops.begin());
+  EXPECT_TRUE(sharedARM64CxxFrame(*ParentLoop, Image));
+  Word(Resume + 8, 0xa9427bfd); // restore X29/LR from a different slot
+  EXPECT_FALSE(sharedARM64CxxFrame(*ParentLoop, Image));
+  Word(Resume + 8, 0xa9417bfd);
+
+  Options.DumpLow = false;
+  Options.DumpMed = true;
+  auto Good = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Good.Success) << Good.Error;
+  Word(Resume + 4, 0x35ffffe3); // cbnz w3, Resume uses an incoming register
+  auto Bad = Pipeline().run(Image, Context, Options);
+  EXPECT_FALSE(Bad.Success);
+  EXPECT_NE(Bad.Error.find("unproved input to a shared ARM64 C++ continuation"),
+            std::string::npos)
+      << Bad.Error;
 }
 
 TEST(COFFExceptionIR, ARM64ParentTriesNeedOneSearchAndUnwindOrder) {

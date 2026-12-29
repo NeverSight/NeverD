@@ -32,6 +32,7 @@ namespace {
 
 struct FrameSites {
   va_t SetFP;
+  va_t Restore;
   va_t Return;
 };
 
@@ -58,18 +59,20 @@ bool localLoad(uint32_t Load, uint32_t Offset, uint32_t Size,
 }
 
 /// Unwind codes describe the prologue backwards. Match each save with
-/// its restore in the same order after the result load. SP is fixed by
+/// its restore in the same order at the unique return. SP is fixed by
 /// the first instruction, X29 by the last one in the prologue.
 std::optional<FrameSites>
 matchingFrame(const BinaryImage &Image, const ExceptionFunction &EH,
-              va_t Resume, const coff_loader::ARM64UnwindFrame &Frame) {
+              va_t Resume, va_t Exit,
+              const coff_loader::ARM64UnwindFrame &Frame) {
   using K = UnwindOperationKind;
   constexpr unsigned Step = sizeof(uint32_t);
   const va_t Start = EH.CodeRange.Begin;
   if (!Frame.FramePointerBytes || *Frame.FramePointerBytes > Frame.StackBytes ||
       !llvm::isUInt<12>(Frame.StackBytes) || (Frame.StackBytes & 15) ||
       *Frame.FramePointerBytes < 16 || (Start & 3) || (Resume & 3) ||
-      Resume <= Start || Resume >= EH.CodeRange.End)
+      Resume <= Start || Resume >= Exit || (Exit & 3) ||
+      Exit >= EH.CodeRange.End || EH.CodeRange.End - Exit < Step)
     return std::nullopt;
   const uint32_t Size = Frame.StackBytes;
   const uint32_t Offset = Size - *Frame.FramePointerBytes;
@@ -79,20 +82,24 @@ matchingFrame(const BinaryImage &Image, const ExceptionFunction &EH,
     ++Count;
   // An allocation, at least the save of X29/LR, and the assignment of X29.
   if (Count < 3 || Count == Ops.size() || Count > (Resume - Start) / Step ||
-      Count + 1 > (EH.CodeRange.End - Resume) / Step ||
+      Count > (Exit - Resume) / Step ||
       !Image.isCodeRange(Start, Count * Step) ||
-      !Image.isCodeRange(Resume, (Count + 1) * Step))
+      !Image.isCodeRange(Resume, Step))
     return std::nullopt;
   const auto *P = Image.readVA(Start, Count * Step);
-  const auto *R = Image.readVA(Resume, (Count + 1) * Step);
-  if (!P || !R)
+  const auto *Load = Image.readVA(Resume, Step);
+  const va_t RestoreStart = Exit - (Count - 1) * Step;
+  if (!Image.isCodeRange(RestoreStart, Count * Step))
+    return std::nullopt;
+  const auto *R = Image.readVA(RestoreStart, Count * Step);
+  if (!P || !R || !Load)
     return std::nullopt;
   const auto Word = llvm::support::endian::read32le;
   if ((Ops[0].Kind != K::AddFramePointer &&
        !(Ops[0].Kind == K::SetFramePointer && Offset == 0)) ||
       Ops[0].StackOffset != Offset ||
       Word(P + (Count - 1) * Step) != (0x910003fdU | (Offset << 10)) ||
-      Word(R + Count * Step) != 0xd65f03c0U)
+      Word(R + (Count - 1) * Step) != 0xd65f03c0U)
     return std::nullopt;
   std::vector<bool> Saved(Size);
   uint32_t Registers = 0;
@@ -100,7 +107,7 @@ matchingFrame(const BinaryImage &Image, const ExceptionFunction &EH,
     const auto &Op = Ops[I];
     const bool First = I + 1 == Count;
     const uint32_t Save = Word(P + (Count - 1 - I) * Step);
-    const uint32_t Restore = Word(R + I * Step);
+    const uint32_t Restore = Word(R + (I - 1) * Step);
     if (Op.StackOffset > Size || (Op.StackOffset & 7))
       return std::nullopt;
     if (Op.Kind == K::AllocateStack) {
@@ -151,9 +158,9 @@ matchingFrame(const BinaryImage &Image, const ExceptionFunction &EH,
         return std::nullopt;
     }
   }
-  if (!localLoad(Word(R), Offset, Size, Saved))
+  if (!localLoad(Word(Load), Offset, Size, Saved))
     return std::nullopt;
-  return FrameSites{Start + (Count - 1) * Step, Resume + Count * Step};
+  return FrameSites{Start + (Count - 1) * Step, RestoreStart, Exit};
 }
 
 bool isParentCatch(const BinaryImage &Image, const ExceptionFunction &EH,
@@ -193,10 +200,22 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
   const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
   if (!Frame)
     return std::nullopt;
-  const auto Sites = matchingFrame(Image, EH, Resume, *Frame);
+  size_t Remaining = limits::kMaxSEHEstablisherFrameWork;
+  if (Low.Blocks.size() > Remaining)
+    return std::nullopt;
+  Remaining -= Low.Blocks.size();
+  va_t Exit = InvalidVA;
+  for (const auto &B : Low.Blocks)
+    if (!B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN) {
+      if (Exit != InvalidVA)
+        return std::nullopt;
+      Exit = B.Ops.back().Addr;
+    }
+  if (Exit == InvalidVA)
+    return std::nullopt;
+  const auto Sites = matchingFrame(Image, EH, Resume, Exit, *Frame);
   if (!Sites)
     return std::nullopt;
-  size_t Remaining = limits::kMaxSEHEstablisherFrameWork;
   const size_t MapWork = EH.Cxx->IPMap.size() + EH.Cxx->UnwindMap.size() +
                          EH.Cxx->TryBlocks.size();
   size_t HandlerWork = 0;
@@ -218,6 +237,7 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
   // Calls preserve SP and X29 under the Windows ARM64 convention.
   const auto &TRI = getTargetRegInfo(Arch::AArch64);
   bool Stack = false, FP = false, Found = false;
+  bool RestoredSP = false, RestoredFP = false;
   if (Low.Blocks.front().StartAddr != Low.Entry ||
       Low.Blocks.size() > Remaining)
     return std::nullopt;
@@ -226,15 +246,21 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
         !Block.ExceptionalPreds.empty() || Block.StartAddr < Low.Entry ||
         Block.StartAddr >= Block.EndAddr || Block.EndAddr > EH.CodeRange.End)
       return std::nullopt;
+    const bool Returns =
+        !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::RETURN;
+    if (Returns &&
+        (Block.StartAddr > Sites->Restore ||
+         Block.EndAddr != Sites->Return + 4 ||
+         Block.Ops.back().Addr != Sites->Return || !Block.Succs.empty()))
+      return std::nullopt;
+    if (!Returns && Block.StartAddr <= Sites->Return &&
+        Block.EndAddr > Sites->Restore)
+      return std::nullopt;
     if (Block.StartAddr == Resume) {
-      if (Found || Block.Preds.empty() || !Block.Succs.empty() ||
-          Block.EndAddr != Sites->Return + sizeof(uint32_t) ||
-          Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN ||
-          Block.Ops.back().Addr != Sites->Return)
+      if (Found || Block.Preds.empty())
         return std::nullopt;
-      // An IP-to-state interval can cover the epilogue itself. Its
-      // outgoing funclet references introduce no other parent register
-      // input. Preserve them and reject any local or per-call edge.
+      // An IP-to-state interval may cover the load and its successors.
+      // Only external funclet references supply no input to this join.
       for (const auto &Edge : Block.ExceptionalSuccs) {
         if (!Account(1 + MapWork + HandlerWork) || Edge.BlockId >= 0 ||
             Edge.SourceVA != InvalidVA || !Edge.TargetVA)
@@ -247,12 +273,12 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
           return std::nullopt;
       }
       Found = true;
-      continue;
     }
     const bool Entry = Block.StartAddr == Low.Entry;
     if (Entry != Block.Preds.empty() ||
-        (!Entry && (Low.OrdinaryModuleAnalysisRoots.count(Block.StartAddr) ||
-                    Low.ModuleAnalysisRoots.count(Block.StartAddr))))
+        (!Entry && Block.StartAddr != Resume &&
+         (Low.OrdinaryModuleAnalysisRoots.count(Block.StartAddr) ||
+          Low.ModuleAnalysisRoots.count(Block.StartAddr))))
       return std::nullopt;
     for (const auto &Op : Block.Ops) {
       if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR)
@@ -262,6 +288,18 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
       const auto Reg = Op.Output.Offset;
       if (Reg != TRI.StackPointer && Reg != TRI.FramePointer)
         continue;
+      // Only the physically matched LDP and final stack adjustment
+      // may restore the saved coordinates. A loop backedge cannot
+      // pass through either instruction before returning.
+      if (Returns && Op.Output.Size == TRI.PointerSize &&
+          Op.Addr ==
+              (Reg == TRI.StackPointer ? Sites->Return - 4 : Sites->Restore)) {
+        bool &Seen = Reg == TRI.StackPointer ? RestoredSP : RestoredFP;
+        if (Seen)
+          return std::nullopt;
+        Seen = true;
+        continue;
+      }
       bool &Seen = Reg == TRI.StackPointer ? Stack : FP;
       const va_t At = Reg == TRI.StackPointer ? Low.Entry : Sites->SetFP;
       if (Seen || !Entry || Op.Addr != At || Op.Output.Size != TRI.PointerSize)
@@ -269,7 +307,7 @@ sharedARM64CxxFrame(const LowFunc &Low, const BinaryImage &Image) {
       Seen = true;
     }
   }
-  if (!Found || !Stack || !FP)
+  if (!Found || !Stack || !FP || !RestoredSP || !RestoredFP)
     return std::nullopt;
   // A cycle can have a predecessor at every block and still be a separate
   // component. Every path into this join must run the same prologue.
