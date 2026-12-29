@@ -1715,9 +1715,10 @@ remainder to HI. In the signed case, MIN64/-1 produces MIN64 and zero.
 Division by zero leaves both results unknown. The 32-bit microMIPS
 encodings of `MFHI` and `MFLO` can read either result on n32 and n64.
 
-Both C routes use `/` and `%` for live halves of a word division when the
-next effect is a conditional trap on that divisor being zero. Only the
-extractions of HI and LO and their sign extensions may intervene. A check
+Both C routes use `/` and `%` for live halves of a word division when a
+conditional trap on a zero divisor immediately precedes or follows it.
+Only the operand word checks, low-word extractions, projections of HI and
+LO and their sign extensions belong to the division. A check
 of a wide register must also have the word-input proof for that same SSA
 value. The trap precedes the C arithmetic. For MIN32/-1 a divisor of +1
 gives the required quotient and remainder without signed overflow.

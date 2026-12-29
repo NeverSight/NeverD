@@ -42,6 +42,7 @@
 
 #include <array>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -164,15 +165,18 @@ TEST_P(MIPSPipeline, ConditionalTrapKeepsItsNormalContinuation) {
 TEST_P(MIPSPipeline, CheckedDivisionNeedsItsOwnDivisorAndSourceView) {
   enum class Case {
     Checked,
+    Prechecked,
     Both,
     OtherInput,
     NewValue,
+    ChangedAfterCheck,
     Nonzero,
     InterveningStore,
     Machine
   };
-  for (auto C : {Case::Checked, Case::Both, Case::OtherInput, Case::NewValue,
-                 Case::Nonzero, Case::InterveningStore, Case::Machine})
+  for (auto C : {Case::Checked, Case::Prechecked, Case::Both, Case::OtherInput,
+                 Case::NewValue, Case::ChangedAfterCheck, Case::Nonzero,
+                 Case::InterveningStore, Case::Machine})
     for (bool Unsigned : {false, true})
       for (bool Remainder : {false, true}) {
         SCOPED_TRACE(testing::Message() << int(C) << Unsigned << Remainder);
@@ -188,7 +192,9 @@ TEST_P(MIPSPipeline, CheckedDivisionNeedsItsOwnDivisorAndSourceView) {
         }
         if (C == Case::OtherInput)
           Code[1] = 0x008001f4; // teq a0,zero,7
-        if (C == Case::NewValue)
+        if (C == Case::Prechecked || C == Case::ChangedAfterCheck)
+          std::swap(Code[0], Code[1]);
+        if (C == Case::NewValue || C == Case::ChangedAfterCheck)
           Code.insert(Code.begin() + 1, 0x38a50001); // xori a1,a1,1
         if (C == Case::Nonzero)
           Code[1] = 0x00a001f6; // tne a1,zero,7
@@ -228,9 +234,11 @@ TEST_P(MIPSPipeline, CheckedDivisionNeedsItsOwnDivisorAndSourceView) {
             }
           }
         EXPECT_TRUE(Check);
-        EXPECT_EQ(Packed, C != Case::Checked && C != Case::Both);
-        EXPECT_EQ(Plain, C == Case::Checked || C == Case::Both);
-        EXPECT_EQ(Results, C == Case::Both ? 2u : unsigned(C == Case::Checked));
+        const bool Guarded =
+            C == Case::Checked || C == Case::Prechecked || C == Case::Both;
+        EXPECT_EQ(Packed, !Guarded);
+        EXPECT_EQ(Plain, Guarded);
+        EXPECT_EQ(Results, C == Case::Both ? 2u : unsigned(Guarded));
       }
 }
 

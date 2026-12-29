@@ -22,7 +22,7 @@ struct MedFunc;
 void requireMIPSSourceAccumulators(const MedFunc &Function);
 
 /// In a source view, state live halves of a word division as / and % when
-/// the next effect traps on zero for exactly that divisor. Leaves dead
+/// an adjacent check traps on zero for exactly that divisor. Leaves dead
 /// packed values for the caller's DCE.
 bool recoverGuardedMIPSWordDivisions(MedFunc &Function, Arch Target,
                                      llvm::function_ref<int()> NewTempId);

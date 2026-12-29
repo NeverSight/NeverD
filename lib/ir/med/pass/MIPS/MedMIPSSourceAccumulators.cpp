@@ -107,34 +107,32 @@ bool wordSlice(const MedOp &Op) {
 
 // On n32 and n64 the trap tests the entire register. Its zero test covers
 // the low word only after the word-input check for this very version.
-bool testsDivisor(const MedVar &Tested, const MedVar &Divisor,
-                  llvm::ArrayRef<MedOp> Before, Arch Target) {
-  if (Tested.Size == Divisor.Size)
-    return Tested == Divisor;
-  if (Tested.Size != 8 || !isMIPS64(Target))
-    return false;
-  bool LowWord = false;
+const MedVar *checkedWordInput(const MedVar &Divisor,
+                               llvm::ArrayRef<MedOp> &Before, Arch Target) {
+  if (!isMIPS64(Target))
+    return &Divisor;
+  const MedVar *Wide = nullptr;
   while (!Before.empty() && wordSlice(Before.back())) {
     const auto &Slice = Before.back();
-    LowWord |= Slice.Output == Divisor && Slice.Inputs[0] == Tested &&
-               Slice.Inputs[1].ConstVal == 0;
+    if (Slice.Output == Divisor && Slice.Inputs[1].ConstVal == 0)
+      Wide = &Slice.Inputs[0];
     Before = Before.drop_back();
   }
-  while (LowWord && !Before.empty()) {
+  bool Checked = false;
+  while (Wide && !Before.empty()) {
     const auto &Check = Before.back();
     if (Check.Dead || !mipsScalarMedShapeIsValid(Check, Target) ||
         Check.Inputs[0].ConstVal != uint64_t(Intrinsic::MIPSRequireWord))
       break;
-    if (Check.Inputs[1] == Tested)
-      return true;
+    Checked |= Check.Inputs[1] == *Wide;
     Before = Before.drop_back();
   }
-  return false;
+  return Checked ? Wide : nullptr;
 }
 
-// Only the lifter's pure extractions and their extensions may precede the
-// check. In particular, never move a trap past a memory access or call.
-size_t guardedHalves(llvm::ArrayRef<MedOp> Ops, size_t I, Arch Target) {
+// Only the lifter's pure extractions and their extensions belong to the
+// division. Never move a trap past a memory access or call.
+size_t endOfHalves(llvm::ArrayRef<MedOp> Ops, size_t I) {
   const auto &Div = Ops[I];
   size_t End = I + 1;
   const MedVar *Low = nullptr, *High = nullptr;
@@ -157,23 +155,23 @@ size_t guardedHalves(llvm::ArrayRef<MedOp> Ops, size_t I, Arch Target) {
     }
     ++End;
   }
-  if (End == I + 1 || Ops.size() - End < 2)
-    return 0;
-  const auto &Equal = Ops[End], &Trap = Ops[End + 1];
+  return End;
+}
+
+bool trapsOnZero(const MedOp &Equal, const MedOp &Trap, const MedVar &Input,
+                 Arch Target) {
   if (Equal.Opcode != NdOp::INT_EQUAL || !plainTemporary(Equal) ||
       Equal.Output.Size != 1 || Equal.NumInputs != 2 || Trap.Dead ||
       Trap.DoesNotReturn || Trap.SourceCallHint ||
       !mipsScalarMedShapeIsValid(Trap, Target) ||
       Trap.Inputs[0].ConstVal != uint64_t(Intrinsic::MIPSTrapIf) ||
       Trap.Inputs[1] != Equal.Output)
-    return 0;
+    return false;
   const unsigned Zero = Equal.Inputs[1].isConst() ? 1 : 0;
   const auto &Tested = Equal.Inputs[1 - Zero];
-  if (!Equal.Inputs[Zero].isConst() || Equal.Inputs[Zero].ConstVal ||
-      Equal.Inputs[Zero].Size != Tested.Size ||
-      !testsDivisor(Tested, Div.Inputs[2], Ops.take_front(I), Target))
-    return 0;
-  return End;
+  return Equal.Inputs[Zero].isConst() && !Equal.Inputs[Zero].ConstVal &&
+         Equal.Inputs[Zero].Size == Tested.Size && Tested.Size == Input.Size &&
+         Tested == Input;
 }
 
 // Like State::divide, use MIN / +1 for the one overflowing signed pair.
@@ -221,8 +219,20 @@ bool recoverGuardedMIPSWordDivisions(MedFunc &Function, Arch Target,
       const auto Id = static_cast<Intrinsic>(Div.Inputs[0].ConstVal);
       if (!mips::isWordDivision(Id))
         continue;
-      const size_t End = guardedHalves(Ops, I, Target);
-      if (!End)
+      const size_t End = endOfHalves(Ops, I);
+      if (End == I + 1)
+        continue;
+      auto Before = llvm::ArrayRef(Ops).slice(Start, I - Start);
+      const MedVar *Input = checkedWordInput(Div.Inputs[2], Before, Target);
+      if (!Input)
+        continue;
+      // GCC commonly checks just before DIV. Clang checks just after it.
+      // Keep an earlier check in place, including before any word guards.
+      const bool Prechecked =
+          Before.size() >= 2 &&
+          trapsOnZero(Before[Before.size() - 2], Before.back(), *Input, Target);
+      if (!Prechecked && (Ops.size() - End < 2 ||
+                          !trapsOnZero(Ops[End], Ops[End + 1], *Input, Target)))
         continue;
       const bool Signed = Id == Intrinsic::MIPSDivWord;
       const auto Dividend = Div.Inputs[1];
@@ -231,8 +241,10 @@ bool recoverGuardedMIPSWordDivisions(MedFunc &Function, Arch Target,
         Result.reserve(Ops.size() + (Signed ? 4 : 0));
       for (; Start < I; ++Start)
         Result.push_back(std::move(Ops[Start]));
-      Result.push_back(std::move(Ops[End]));
-      Result.push_back(std::move(Ops[End + 1]));
+      if (!Prechecked) {
+        Result.push_back(std::move(Ops[End]));
+        Result.push_back(std::move(Ops[End + 1]));
+      }
       if (Signed)
         Divisor = safeSignedDivisor(Result, Div, NewTempId);
       // Keep any independent use of the packed value. DCE handles the
@@ -249,8 +261,8 @@ bool recoverGuardedMIPSWordDivisions(MedFunc &Function, Arch Target,
         }
         Result.push_back(std::move(Op));
       }
-      I = End + 1;
-      Start = I + 1;
+      Start = Prechecked ? End : End + 2;
+      I = Start - 1;
     }
     if (Start) {
       for (; Start < Ops.size(); ++Start)
