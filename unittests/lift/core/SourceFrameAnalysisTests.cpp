@@ -10,6 +10,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/pipeline/Pipeline.h"
 
 #include <algorithm>
 
@@ -106,6 +107,40 @@ NativeSourceCalls callsAt(va_t Address, const SourceFunctionTypeHint &Signature,
   return {{*nativeSourceCallKey(Call), Contract}};
 }
 } // namespace
+
+TEST(SourceFrameAnalysis, ARefusedProjectionCannotPublishAnEmptyFunction) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  PipelineResult Original;
+  Original.LowFuncs.push_back(FrameFixture().Low);
+  auto &Low = Original.LowFuncs.front();
+  Low.Name = "bad_frame";
+  Low.Blocks.front().Id = 0;
+  PipelineOptions Opts;
+  Opts.OnlyFunctionEntries.insert(Low.Entry);
+  // No SP correction can run after the return.
+  Opts.SourceStackFrames[Low.Entry].Points[0x1020] = 0;
+  Pipeline P;
+  const auto Requested = P.rebuildSourceCalls(Image, Opts, Original);
+  EXPECT_FALSE(Requested.Success);
+  EXPECT_NE(Requested.Error.find("LowIR to MedIR failed for bad_frame"),
+            std::string::npos);
+  EXPECT_NE(Requested.Error.find("non-branch instruction"), std::string::npos);
+  EXPECT_TRUE(Requested.MedFuncs.empty());
+
+  Opts.OmitRefusedFunctions = true;
+  const auto Omitted = P.rebuildSourceCalls(Image, Opts, Original);
+  EXPECT_TRUE(Omitted.Success) << Omitted.Error;
+  EXPECT_TRUE(Omitted.MedFuncs.empty());
+  EXPECT_TRUE(Omitted.HighFuncs.empty());
+  ASSERT_EQ(Omitted.FunctionAudits.size(), 1u);
+  const auto &Audit = Omitted.FunctionAudits.front();
+  EXPECT_EQ(Audit.Entry, Low.Entry);
+  EXPECT_EQ(Audit.Disposition, PipelineFunctionDisposition::MedIRFailed);
+  EXPECT_FALSE(Audit.HasMedIR);
+  EXPECT_EQ(Audit.Diagnostic, Requested.Error);
+}
 
 TEST(SourceFrameAnalysis, SignedEntryLinkRestoresOnlyAtItsAuthenticatedReturn) {
   for (auto Format :

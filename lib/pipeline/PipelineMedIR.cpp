@@ -61,7 +61,6 @@
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
-#include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -77,6 +76,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -1737,7 +1737,7 @@ struct ARM64SourceFrames {
     const auto Group = Nested.find(Low.Entry);
     if (Child != Funclets.end()) {
       if (!Child->second || Parent != Parents.end())
-        throw std::runtime_error("ambiguous ARM64 C++ parent frame");
+        throw LowToMedConversionError("ambiguous ARM64 C++ parent frame");
       Seed(Result->Blocks.front(), TRI.FramePointer,
            TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
       // Recreate the address in the successor, after the void constructor.
@@ -1774,7 +1774,8 @@ struct ARM64SourceFrames {
             if (Group != Nested.end() &&
                 B.StartAddr == Group->second.SharedReturn)
               continue;
-            throw std::runtime_error("shared ARM64 C++ continuation entry");
+            throw LowToMedConversionError(
+                "shared ARM64 C++ continuation entry");
           }
           // Both registers are relative to the incoming SP. Prepend the
           // FP definition last so it reads SP before the stack allocation.
@@ -2278,32 +2279,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           ? Total
           : 0);
   std::set<va_t> ConfinedCallees;
-  auto FallbackOne = [&](size_t I) {
+  // The shape of a LowIR CFG is not a converted body. Publishing empty
+  // blocks here would let a source emitter invent a default return value.
+  auto RefuseConversion = [&](size_t I, const char *Reason) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
-    syncWarning() << "pipeline: low->med threw on " << Result.LowFuncs[I].Name
-                  << "\n";
-    const LowFunc &LF = Result.LowFuncs[I];
-    MedFunc Fallback;
-    Fallback.AnalysisOnly = LF.AnalysisOnly;
-    Fallback.Name = LF.Name;
-    Fallback.Entry = LF.Entry;
-    Fallback.OriginalSize = LF.OriginalSize;
-    Fallback.DebugName = LF.DebugName;
-    Fallback.SourceFile = LF.SourceFile;
-    Fallback.SourceLine = LF.SourceLine;
-    Fallback.ExceptionMetadata = LF.ExceptionMetadata;
-    Fallback.JumpTables = LF.JumpTables;
-    for (const auto &LB : LF.Blocks) {
-      MedBlock MB;
-      MB.Id = LB.Id;
-      MB.StartAddr = LB.StartAddr;
-      MB.EndAddr = LB.EndAddr;
-      MB.Succs = LB.Succs;
-      MB.Preds = LB.Preds;
-      Fallback.Blocks.push_back(std::move(MB));
-    }
-    Result.MedFuncs[I] = std::move(Fallback);
+    ConversionErrors[I] = Reason;
   };
   const auto BoundEntries = Opts.usesSourceDeclarations() && Dbg &&
                                     Img.Arch == Arch::AArch64 &&
@@ -2353,7 +2334,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
             projectSourceStackFrame(Projected ? *Projected : Result.LowFuncs[I],
                                     Img.Arch, Frame->second, Error);
         if (!FrameSource)
-          throw std::runtime_error(Error);
+          throw LowToMedConversionError(Error);
         Projected = std::make_unique<LowFunc>(std::move(*FrameSource));
       }
       // A source view gives each path that shares a formatted call its own:
@@ -2409,10 +2390,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         MF.SourceTypeHint =
             linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
       Converted[I] = 1;
-    } catch (const LowToMedConversionError &Error) {
-      ConversionErrors[I] = Error.what();
+    } catch (const std::exception &Error) {
+      RefuseConversion(I, Error.what());
     } catch (...) {
-      FallbackOne(I);
+      RefuseConversion(I, "unknown error during LowIR conversion");
     }
   };
   MedCallReturnRanges CallReturns;
@@ -2442,8 +2423,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     } catch (const LowToMedConversionError &Error) {
       ConversionErrors[I] = Error.what();
       PendingStackProof[I] = !StackPrepared;
+    } catch (const std::exception &Error) {
+      RefuseConversion(I, Error.what());
     } catch (...) {
-      FallbackOne(I);
+      RefuseConversion(I, "unknown error while preparing MedIR");
     }
     if (!PendingStackProof[I])
       ProjectedFunctions[I].reset();
