@@ -4503,6 +4503,7 @@ struct CallStackProofCase {
     F.Entry = 0x1000;
     F.Blocks.resize(1);
     F.Blocks[0].Id = 0;
+    F.Blocks[0].StartAddr = F.Entry;
     EntrySP = reg(10, 0, TRI.PointerSize, TRI.StackPointer, A);
     addLiveIn(block(), EntrySP);
   }
@@ -5031,9 +5032,22 @@ TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
   constexpr va_t Callee = 0x2000;
   constexpr va_t Global = 0x4040b0;
   const auto &TRI = getTargetRegInfo(A);
-  enum class Write { Object, Scalar, PastEnd, Unmapped, Executable, Atomic };
-  for (Write W : {Write::Object, Write::Scalar, Write::PastEnd, Write::Unmapped,
-                  Write::Executable, Write::Atomic}) {
+  enum class Write {
+    Object,
+    Scalar,
+    PastEnd,
+    Unmapped,
+    Executable,
+    Atomic,
+    Ordered,
+    BeyondBudget,
+    DuplicateEdge,
+    MissingEdge
+  };
+  for (Write W :
+       {Write::Object, Write::Scalar, Write::PastEnd, Write::Unmapped,
+        Write::Executable, Write::Atomic, Write::Ordered, Write::BeyondBudget,
+        Write::DuplicateEdge, Write::MissingEdge}) {
     SCOPED_TRACE(static_cast<int>(W));
     BinaryImage Img;
     Img.Arch = A;
@@ -5072,12 +5086,21 @@ TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
     Store.Inputs[1] = MedVar::makeConst(0, 4);
     if (W == Write::Atomic)
       Store.Opcode = NdOp::ATOMIC_XCHG;
+    if (W == Write::Ordered)
+      Store.MemoryOrdering = NdMemoryOrdering::Release;
     Entry.Ops.push_back(Store);
+    if (W == Write::BeyondBudget)
+      Entry.Ops.insert(Entry.Ops.end(), limits::kMaxCallSetupStackProofWork,
+                       MedOp{});
 
     MedBlock &Next = F.Blocks.back();
     Next.Id = 1;
     Next.StartAddr = F.Entry + 0x10;
     Next.Preds = {0};
+    if (W == Write::DuplicateEdge)
+      Next.Preds.push_back(0);
+    if (W == Write::MissingEdge)
+      Entry.Succs.clear();
     MedOp Call;
     Call.Opcode = NdOp::CALL;
     Call.Addr = Next.StartAddr;

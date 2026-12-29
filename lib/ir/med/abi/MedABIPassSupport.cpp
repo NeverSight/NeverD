@@ -311,9 +311,10 @@ bool mayBeMadeFromStackPointer(const MedVar &V, const TargetRegInfo &TRI,
 
 // The Win32 stack and a mapped image occupy separate storage. Only a
 // complete ordinary write with image provenance can cross the setup scan.
-static bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
+bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
-      Image.Bits != Bitness::Bits32 || Op.NumInputs != 2 ||
+      Image.Bits != Bitness::Bits32 || Op.Opcode != NdOp::STORE ||
+      Op.NumInputs != 2 || Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
   const MedVar &Address = Op.Inputs[0];

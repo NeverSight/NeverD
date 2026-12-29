@@ -65,7 +65,7 @@ public:
   PushedCallWords(const MedFunc &Func, const TargetRegInfo &TRI,
                   const MedBlockIdIndex &Blocks, MedStackDeltaCache &Deltas,
                   llvm::function_ref<const OwnFramePlaces &()> Own,
-                  ByCallee Routine);
+                  ByCallee Routine, const BinaryImage *Win32Image);
   PushedCallWords(const PushedCallWords &) = delete;
   PushedCallWords &operator=(const PushedCallWords &) = delete;
 
@@ -181,6 +181,7 @@ private:
   MedStackDeltaCache &Deltas;
   const llvm::function_ref<const OwnFramePlaces &()> Own;
   const ByCallee Routine;
+  const BinaryImage *Win32Image;
   const int64_t Word;
 
   struct Callee {

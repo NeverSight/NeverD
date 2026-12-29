@@ -2872,8 +2872,9 @@ void recoverCallAbi(
   std::optional<PushedCallWords> PushedWords;
   if (Convention && Convention->ArgumentsPushed &&
       !(Img && isGoCode(*Img, Func.Entry)))
-    PushedWords.emplace(Func, TRI, BlockIds, StackDeltas, ownPlaces,
-                        stackBytesOf);
+    PushedWords.emplace(
+        Func, TRI, BlockIds, StackDeltas, ownPlaces, stackBytesOf,
+        TheArch == Arch::X86 && Fmt == BinaryFormat::COFF ? Img : nullptr);
   const auto WriterSlot = TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
                                   Img && Func.Name == "apply_relocate_add"
                               ? relocationWriterSlot(*Img, Func, StackDeltas)

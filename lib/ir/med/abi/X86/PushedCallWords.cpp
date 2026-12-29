@@ -10,6 +10,7 @@
 #include "neverd/ir/med/IntrinsicShapes.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallSet.h"
 
 #include <algorithm>
 
@@ -18,9 +19,11 @@ using namespace neverd;
 PushedCallWords::PushedCallWords(
     const MedFunc &Func, const TargetRegInfo &TRI,
     const MedBlockIdIndex &Blocks, MedStackDeltaCache &Deltas,
-    llvm::function_ref<const OwnFramePlaces &()> Own, ByCallee Routine)
+    llvm::function_ref<const OwnFramePlaces &()> Own, ByCallee Routine,
+    const BinaryImage *Win32Image)
     : Func(Func), TRI(TRI), Blocks(Blocks), Deltas(Deltas), Own(Own),
-      Routine(Routine), Word(static_cast<int64_t>(TRI.PointerSize)) {}
+      Routine(Routine), Win32Image(Win32Image),
+      Word(static_cast<int64_t>(TRI.PointerSize)) {}
 
 void PushedCallWords::record(const MedBlock &Block, size_t Index,
                              std::optional<int64_t> Bytes, bool CallerCleans) {
@@ -99,18 +102,23 @@ void PushedCallWords::collectEvents() {
       const MedOp &Op = Block.Ops[I];
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         List.push_back({EventKind::Call, I, Stack, std::nullopt});
-      } else if (endsCallStackSetup(Op)) {
-        List.push_back({EventKind::Barrier, I, Stack, std::nullopt});
-      } else if (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::ATOMIC_XCHG ||
+      } else if (endsCallStackSetup(Op) || Op.Opcode == NdOp::ATOMIC_XCHG ||
                  Op.Opcode == NdOp::ATOMIC_ADD ||
-                 Op.Opcode == NdOp::ATOMIC_CMPXCHG) {
+                 Op.Opcode == NdOp::ATOMIC_CMPXCHG ||
+                 (Op.Opcode == NdOp::STORE &&
+                  (Op.NumInputs != 2 || !Op.Inputs[1].Size ||
+                   Op.MemoryOrdering != NdMemoryOrdering::None))) {
+        List.push_back({EventKind::Barrier, I, Stack, std::nullopt});
+      } else if (Op.Opcode == NdOp::STORE) {
         // No word on the stack lies in a thread's own segment.
         if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
           continue;
         const auto Place = Deltas.query(Op.Inputs[0]);
         const bool Anywhere =
-            !Place &&
-            mayBeMadeFromStackPointer(Op.Inputs[0], TRI, Deltas.definitions());
+            !Place && ((Win32Image && Op.Inputs[0].isConst() &&
+                        !storesWin32DataObject(*Win32Image, Op)) ||
+                       mayBeMadeFromStackPointer(Op.Inputs[0], TRI,
+                                                 Deltas.definitions()));
         List.push_back({Anywhere ? EventKind::Barrier : EventKind::Store, I,
                         Stack, Place});
       }
@@ -257,6 +265,10 @@ bool PushedCallWords::crossesUnplacedWrite(const Event &E, Query &Q) {
 
 bool PushedCallWords::crossesCall(size_t Block, size_t At, Query &Q) {
   const Event &E = eventsOf(Block)[At];
+  // The cleanup after an indirect Win32 call does not prove which words it
+  // consumed. The call setup scan handles a proved stream-slot replacement.
+  if (Win32Image && Func.Blocks[Block].Ops[E.Index].Opcode == NdOp::INDIR_CALL)
+    return false;
   const auto Takes = takenAt(Block, At);
   if (!E.Stack || !Takes || Q.Place < *E.Stack + Takes->Bytes ||
       (Q.KnownCallees && !Takes->FromCallee) ||
@@ -270,11 +282,18 @@ bool PushedCallWords::crossesCall(size_t Block, size_t At, Query &Q) {
 PushedCallWords::Held PushedCallWords::before(size_t Block, size_t End, Query Q,
                                               unsigned Depth) {
   while (true) {
+    const MedBlock &B = Func.Blocks[Block];
+    const auto &List = eventsOf(Block);
+    // An event index accelerates the search. It must not expand the proof
+    // past the same operation budget used by callSetupStackStores.
+    size_t Cursor = End == List.size() ? B.Ops.size() : List[End].Index;
     for (size_t I = End; I-- > 0;) {
-      if (!Remaining)
+      const Event &E = List[I];
+      const size_t Distance = Cursor - E.Index;
+      if (Distance > Remaining)
         return {};
-      --Remaining;
-      const Event &E = eventsOf(Block)[I];
+      Remaining -= Distance;
+      Cursor = E.Index;
       switch (E.Kind) {
       case EventKind::Barrier:
         return {};
@@ -309,21 +328,20 @@ PushedCallWords::Held PushedCallWords::before(size_t Block, size_t End, Query Q,
       }
     }
 
-    const MedBlock &B = Func.Blocks[Block];
     // Another entry inside the block bypasses what is stored before it.
     const auto Root = B.Role == MedBlockRole::EntryLoopHeader
                           ? Func.ModuleAnalysisRoots.upper_bound(B.StartAddr)
                           : Func.ModuleAnalysisRoots.lower_bound(B.StartAddr);
-    if (!Remaining || B.Preds.empty() || B.isRuntimeEntry() ||
+    if (Remaining <= Cursor || B.Preds.empty() || B.isRuntimeEntry() ||
         B.isFunctionEntry(Func.Entry) ||
         (B.Role != MedBlockRole::PredicatedEffect &&
          Root != Func.ModuleAnalysisRoots.end() &&
          (*Root == B.StartAddr || *Root < B.EndAddr)))
       return {};
-    --Remaining;
+    Remaining -= Cursor + 1;
     if (B.Preds.size() == 1) {
       const MedBlock *Pred = Blocks.first(B.Preds.front());
-      if (!Pred)
+      if (!Pred || llvm::count(Pred->Succs, B.Id) != 1)
         return {};
       Block = position(*Pred);
       End = eventsOf(Block).size();
@@ -335,11 +353,13 @@ PushedCallWords::Held PushedCallWords::before(size_t Block, size_t End, Query Q,
       return Known->second;
     const size_t Index = Nodes.size();
     Nodes.push_back({B.Id, {}, std::nullopt});
+    llvm::SmallSet<int, 4> Incoming;
     for (const int Id : B.Preds) {
       const MedBlock *Pred = Blocks.first(Id);
       Held Arg;
       // Two edges from one block have no value of their own each.
-      if (Pred && Depth < limits::kCallArgStoreAddressDepth &&
+      if (Pred && Incoming.insert(Id).second &&
+          Depth < limits::kCallArgStoreAddressDepth &&
           llvm::count(Pred->Succs, B.Id) == 1)
         Arg = before(position(*Pred), eventsOf(position(*Pred)).size(), Q,
                      Depth + 1);
@@ -421,7 +441,9 @@ PushedCallWords::exportJoin(size_t Index, const Terms &Wanted,
 std::optional<PushedCallWords::Reaching>
 PushedCallWords::reaching(const MedBlock &Block, size_t Index, int64_t Place,
                           const Terms &Wanted, CallSetupStackJoins &Joins) {
-  if (!Blocks.unique())
+  // The return address and incoming argument area already belong to the
+  // caller. They have no pushed-word lifetime in this function.
+  if (!Blocks.unique() || Place > -Word)
     return std::nullopt;
   Remaining = limits::kMaxCallSetupStackProofWork;
   const size_t First = Nodes.size();

@@ -207,6 +207,10 @@ struct CallSetupStackLane {
 bool mayBeMadeFromStackPointer(const MedVar &V, const TargetRegInfo &TRI,
                                MedDefSiteIndex &Definitions);
 
+/// An ordinary, complete write into mapped Win32 data cannot alias a stack
+/// argument. Both stack scans need the same address and extent proof.
+bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op);
+
 /// Outgoing scalar stores that agree along every predecessor path
 /// to a call. Unknown writes, calls, independent entries and cycles stop the
 /// proof. Offsets are relative to the call's SP, using its exact SSA basis.
