@@ -8478,6 +8478,14 @@ For an array view, verify alignment and size against the **original**
 object, not a simplified record with extra tail padding. Check pointer
 arguments, loads and stores at their original byte offsets in optimized
 IR. Run cross-view write/read tests on synthetic input only.
+`SourceFrameSuffix.*` in `NeverDMedFrameRegionsTests` exercises direct
+register and stack borrows, guarded index bounds, forward scans and
+counterexamples (capture, backward access, different bases and missing
+evidence). `indexedSuffix` checks both writers' subscript spellings,
+compiles the result with and without separation evidence and rejects
+stale layout coordinates. `stackSuffixKeepsTheOriginalMemberAndRow`
+checks the projected subscript through the worker and both workbench
+panes, including navigation and revealing a hidden name.
 `stackLayoutSwitchKeepsBothSourcesAndCursor` switches both workbench
 panes without replacing the documents. `frameRecordsGoToTheirFunctionAndMembersToTheirUses`
 checks navigation, manual folds, search and refresh in both themes. Run on

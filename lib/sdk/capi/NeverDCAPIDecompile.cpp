@@ -38,6 +38,7 @@
 #include "neverd/ir/high/HighVariableEdits.h"
 #include "neverd/ir/high/SEHFinallyBodies.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
+#include "neverd/ir/med/MedFrameRegions.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -1726,6 +1727,39 @@ static void writeCallSites(llvm::json::OStream &J, const LowFunc *Low,
   });
 }
 
+/// Both C pages read the same settled source IR. Do not request another
+/// decompilation, use a declaration for a missing body or change the map.
+std::optional<SourceFrameSuffix>
+frameSuffix(const Session &S, const Session::FunctionSource &Source,
+            const LowFunc *Low) {
+  using Route = Session::SourceRoute;
+  const auto &Options = Source.Options;
+  const auto Complete = [](const LowFunc *F) {
+    return F && F->hasCompleteLiftCoverage() &&
+           F->UnsafeIndirectBranchAddresses.empty();
+  };
+  if ((Source.Route != Route::ImageViewC && Source.Route != Route::LLVMC) ||
+      !Options.StackFrame.empty() || !Options.VariableTypes.empty() ||
+      !Options.VariableEdits.empty() || !Options.CallTypes.empty() ||
+      !Complete(Low))
+    return std::nullopt;
+  const auto *Func = S.findMedFunc(Low->Entry);
+  if (!Func || Func->CallInfos.empty())
+    return std::nullopt;
+  return sourceFrameSuffix(*Func, S.Img, [&](va_t Target) -> const MedFunc * {
+    if (S.PipeResult.CallPrototypeArguments.count(Target))
+      return nullptr;
+    if (const auto *Body = S.findMedFunc(Target))
+      return Complete(S.findLowFunc(Target)) ? Body : nullptr;
+    const auto &Omitted = S.PipeResult.OmittedCallees;
+    if (Omitted && Omitted->SourceOriginalBlocks.count(Target))
+      for (const auto &Body : Omitted->Bodies)
+        if (Body->Entry == Target)
+          return Body.get();
+    return nullptr;
+  });
+}
+
 /// Index an emitted source once. Paging must not scan all lines, copy all
 /// anchors, or serialize every variable again for each requested viewport.
 std::shared_ptr<const SourceFunctionView>
@@ -1873,6 +1907,13 @@ sourceFunctionView(Session &S, va_t Entry,
       J.attribute("function_identity",
                   llvm::json::Value(llvm::json::Object(Identity)));
       J.attribute("variable_snapshot", Map.VariableSnapshot);
+      if (!Slim)
+        if (const auto Suffix = frameSuffix(S, Source, Low))
+          J.attributeObject("frame_suffix", [&] {
+            J.attribute("bytes", Suffix->Bytes);
+            J.attribute("scalar_bytes", Suffix->ScalarBytes);
+            J.attribute("offset", Suffix->Offset);
+          });
       writeCallSites(J, Low, CallSnapshot, Slim);
       J.attributeArray("virtual_calls", [&] {
         for (const auto &Call : Map.VirtualCalls)

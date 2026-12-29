@@ -16399,6 +16399,34 @@ If even one use requires the original types or object boundaries, or a
 jump could bypass an initializer, keep the record rather than making a
 partial substitution.
 
+`StackViews` can also name adjacent elements as `p[0]`, `p[1]`, … at the
+one exposed start of a suffix. The array element type must match every
+access. An immediately converted signed read may use the corresponding
+unsigned element; a signed comparison cannot. This removes an alias, not
+bytes. Without further evidence `p` is still a pointer into the same array.
+
+Separating a leading scalar is a stronger, source-only decision.
+`sourceFrameSuffix` reads settled MedIR for both C views. It checks the
+scalar's complete direct accesses and follows derived addresses through
+the caller and one resolved, noncapturing direct borrow. For example, in
+`(buffer - p) + cursor`, cancellation needs the same pointer-width `p`, a
+nonnegative initial offset and a forward step on each access. A scaled
+store in the borrower must fit at its full width on **every** incoming
+index edge. A direct stack operand can reload the very same argument
+without using SP. Such operands, partial pointer views, a missing body
+or an observable address value prevent separation. The query consumes
+the source frame-borrow work budget; it does not edit the region or
+trigger another lift.
+
+Full C and LLVM C pages from `neverd_ir_view_json` can carry an optional
+`frame_suffix` (`bytes`, `scalar_bytes` and `offset`, all in bytes).
+The workbench checks those coordinates against the complete declarations,
+including alignment.
+Only then can it show a scalar and an aligned array of
+`(bytes - offset) / scalar_bytes` elements. Each subscript maps back to
+its original member or byte access. The complete emitted source and row
+map remain the only copy, edit and navigation coordinates.
+
 Machine recompilation goes through `Pipeline::runPatchLiftMode` and
 `Codegen::compile` on the LLVM module. The separate source replacement
 editor starts from the C API's source context. Neither consumes the Qt

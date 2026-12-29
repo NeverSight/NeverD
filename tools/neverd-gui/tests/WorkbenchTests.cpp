@@ -9490,6 +9490,48 @@ private slots:
     first->click();
   }
 
+  void stackSuffixKeepsTheOriginalMemberAndRow() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, "code-suffix.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    const auto restore =
+        qScopeGuard([] { SourceDefaults::instance().setStackLayout(false); });
+    for (const auto *route : {"source", "llvmc"}) {
+      CodeView view(bench.session, QString::fromLatin1(route));
+      const Address function = Base + 0x140;
+      view.show();
+      view.showFunction(function);
+      auto *code = view.text();
+      QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
+      auto *layout = view.findChild<QToolButton *>("codeStackLayout");
+      QVERIFY(layout && !layout->isChecked());
+      code->setCursorLine(2);
+      QCOMPARE(code->cursorLineText(), "  uint32_t var_m50;");
+      code->setCursorLine(3);
+      QCOMPARE(code->cursorLineText(), "  _Alignas(8) uint32_t var_m48[2];");
+      const QString line = "  return var_m48[0] + var_m48[1] + var_m50;";
+      code->setCursorLine(6, int(line.indexOf("[1]")) + 1);
+      QCOMPARE(code->cursorLineText(), line);
+      const std::optional<Address> at = function + 0xC;
+      QCOMPARE(code->currentAddress(), at);
+      QCOMPARE(code->frameAddress("var_m48"), at);
+      layout->click();
+      QCOMPARE(code->currentToken(), "var_m44");
+      QCOMPARE(code->currentAddress(), at);
+      layout->click();
+      QCOMPARE(code->cursorLineText(), line);
+      QCOMPARE(code->currentToken(), "var_m48");
+      const auto original = code->allText();
+      code->selectAll();
+      QCOMPARE(code->selectedText(), original);
+      // A search for a hidden identity must reveal the real declaration.
+      QVERIFY(code->selectSearchRange(int(original.indexOf("var_m44")), 7));
+      QVERIFY(code->stackLayoutVisible());
+      QCOMPARE(code->selectedText(), "var_m44");
+    }
+  }
+
   void stackLayoutOnOptionalNativeInput() {
     const auto worker = qEnvironmentVariable("NEVERD_STACK_WORKER");
     const auto input = qEnvironmentVariable("NEVERD_STACK_INPUT");

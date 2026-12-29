@@ -19,8 +19,11 @@
 #include "neverd/ir/med/MedProbingLoads.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <cstdint>
 #include <map>
+#include <optional>
 
 namespace neverd {
 
@@ -38,6 +41,22 @@ FrameRegions
 settleFrameRegions(MedFunc &Func, llvm::ArrayRef<LowBlock> Original,
                    const BinaryImage &Image,
                    const std::map<va_t, FrameByteRuns> &CallbackReads);
+
+/// A presentation fact about a single settled region. Its first scalar
+/// has only direct accesses. The address handed out at Offset and every
+/// derived access stay independent of the preceding bytes. Keep the
+/// entire suffix, not just as many bytes as one callee writes.
+struct SourceFrameSuffix {
+  int64_t Bytes;
+  int64_t ScalarBytes;
+  int64_t Offset;
+};
+
+/// Read-only. Lookup supplies complete, current direct callee bodies, never
+/// declarations. Absence of proof leaves the common backing storage intact.
+std::optional<SourceFrameSuffix>
+sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
+                  llvm::function_ref<const MedFunc *(va_t)> Lookup);
 
 } // namespace neverd
 

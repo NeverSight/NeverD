@@ -31,7 +31,8 @@ int declarationStart(QStringView source, int brace) {
 void LibraryCodeView::reset(const QString &original,
                             const QVariantList &mappings,
                             const QJsonArray &regions, qint64 byteOffset,
-                            bool keepFolded, bool sourceBlocks) {
+                            bool keepFolded, bool sourceBlocks,
+                            const QJsonObject &frameSuffix) {
   if (!keepFolded)
     folded_.clear();
   original_ = original;
@@ -160,7 +161,7 @@ void LibraryCodeView::reset(const QString &original,
   // Local brace folds are presentation ranges, not worker semantic evidence.
   // Keep the existing validation and wire budget for library regions intact.
   if (sourceBlocks)
-    addSourceBlocks();
+    addSourceBlocks(frameSuffix);
   QSet<QString> valid;
   for (const auto &region : regions_)
     if (region.available)
@@ -171,7 +172,7 @@ void LibraryCodeView::reset(const QString &original,
   rebuild();
 }
 
-void LibraryCodeView::addSourceBlocks() {
+void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
   struct Open {
     int position, ordinal;
   };
@@ -363,7 +364,7 @@ void LibraryCodeView::addSourceBlocks() {
     }
     if (record >= 0 && block.header == record && block.available &&
         scope.end > block.spans.front().end)
-      readStackLayout(block, scope, names);
+      readStackLayout(block, scope, names, frameSuffix);
     regions_.append(std::move(block));
   }
   if (mayHaveArray && frame_.edits.isEmpty())
@@ -476,9 +477,22 @@ struct LibraryCodeView::StackViews {
     quint64 index;
     Access access;
   };
+  struct ValueUse {
+    QString member;
+    Span span;
+    int identifier; // -1 for a contained byte-offset access.
+    quint64 index;
+    int cast = 0;
+    bool wrapped = false;
+  };
   QHash<QString, Element> elements;
   QVector<StackEdit> edits;
+  QVector<ValueUse> values;
+  QString suffix;
+  QStringView type;
+  quint64 first = 0;
   bool address = false;
+  bool interior = false;
 
   void prepare(const QVector<StackField> &fields, quint64 bytes,
                unsigned alignment) {
@@ -486,6 +500,11 @@ struct LibraryCodeView::StackViews {
         fields.front().type.isEmpty() || !std::has_single_bit(alignment))
       return;
     const auto &base = fields.front();
+    type = base.type;
+    if (!fields[1].type.isEmpty()) {
+      suffix = fields[1].name;
+      first = fields[1].begin / base.size;
+    }
     for (const auto &field : fields) {
       const quint64 index = field.begin / base.size;
       if (field.type.isEmpty()) {
@@ -513,9 +532,10 @@ struct LibraryCodeView::StackViews {
       elements.clear();
       return;
     }
-    edits.push_back(
-        {{start + use.begin, start + use.end + 1},
-         QStringLiteral("%1[%2]").arg(use.member).arg(use.delta / base.size)});
+    const auto index = elements.value(use.member).index + use.delta / base.size;
+    interior |= index > first;
+    values.push_back(
+        {use.member, {start + use.begin, start + use.end + 1}, -1, index});
   }
 
   void member(const QString &name, QStringView prefix, QStringView before,
@@ -534,6 +554,8 @@ struct LibraryCodeView::StackViews {
       // The local holds the original address. &local would point at
       // the pointer itself.
       address = true;
+      if (name != suffix)
+        suffix.clear();
       edits.push_back({{begin - 1, at}, {}});
       return;
     }
@@ -558,7 +580,81 @@ struct LibraryCodeView::StackViews {
       elements.clear();
       return;
     }
-    edits.push_back({{begin, at}, QStringLiteral("*")});
+    ValueUse use{name, {begin, at + int(name.size())}, at, it->index};
+    if (it->index && !suffix.isEmpty()) {
+      // Changing a signed view to the array's unsigned type is sound
+      // only under an immediate conversion to that same unsigned type.
+      // In particular, never index a cast pointer as a second array.
+      const auto cast = QStringLiteral("(%1)").arg(type);
+      const auto left = prefix.left(begin);
+      use.wrapped = left.endsWith(cast + '(') && after.startsWith(')');
+      if (use.wrapped || left.endsWith(cast)) {
+        use.cast = int(cast.size()) + int(use.wrapped);
+        // In return(T)x the cast is also the token separator.
+        const int previous = begin - use.cast - 1;
+        if (previous >= 0 &&
+            (left[previous].isLetterOrNumber() || left[previous] == '_')) {
+          use.cast = 0;
+          use.wrapped = false;
+        }
+        if (it->type != type && !type.startsWith('u'))
+          suffix.clear();
+      } else if (it->type != type) {
+        suffix.clear();
+      }
+      interior |= it->index > first;
+    }
+    values.push_back(use);
+  }
+
+  // Indexing within a single backing array needs no callee information.
+  // Moving the suffix into its own object also requires the source IR's
+  // proof, tied to the complete layout, never to the spelling of a slot.
+  bool project(Frame &frame, const QVector<StackField> &fields, quint64 bytes,
+               unsigned alignment, const QJsonObject &proof) {
+    if (!interior)
+      suffix.clear();
+    const auto &base = fields.front();
+    const bool split =
+        !suffix.isEmpty() && fields[1].begin > base.size &&
+        fields[1].begin % alignment == 0 &&
+        proof.value("bytes").toInteger(-1) == qint64(bytes) &&
+        proof.value("scalar_bytes").toInteger(-1) == qint64(base.size) &&
+        proof.value("offset").toInteger(-1) == qint64(fields[1].begin);
+    if (!suffix.isEmpty()) {
+      frame.array = suffix;
+      for (const auto &field : fields)
+        if (field.begin)
+          frame.arrayUses += frame.uses.value(field.name);
+      std::sort(frame.arrayUses.begin(), frame.arrayUses.end());
+    }
+    for (const auto &use : std::as_const(values)) {
+      const auto index = elements.value(use.member).index;
+      const bool indexed = index && !suffix.isEmpty();
+      if (use.identifier < 0) {
+        if (split && !index)
+          edits.push_back({use.span, base.name});
+        else
+          edits.push_back(
+              {use.span, QStringLiteral("%1[%2]")
+                             .arg(indexed ? suffix : use.member)
+                             .arg(use.index - (indexed ? first : index))});
+      } else if (indexed) {
+        // Keep the replacement bound to the original member token, not
+        // the cast or the frame qualifier that disappears before it.
+        edits.push_back({{use.span.begin - use.cast, use.identifier}, {}});
+        edits.push_back(
+            {{use.identifier, use.span.end},
+             QStringLiteral("%1[%2]").arg(suffix).arg(index - first)});
+        if (use.wrapped)
+          edits.push_back({{use.span.end, use.span.end + 1}, {}});
+      } else {
+        edits.push_back({{use.span.begin, use.identifier},
+                         split ? QString{} : QStringLiteral("*")});
+      }
+    }
+    frame.edits = std::move(edits);
+    return split;
   }
 
   bool complete(const Frame &frame, const QVector<StackField> &fields) const {
@@ -578,7 +674,8 @@ struct LibraryCodeView::StackViews {
 };
 
 void LibraryCodeView::readStackLayout(const Region &record, Span scope,
-                                      const QVector<Span> &names) {
+                                      const QVector<Span> &names,
+                                      const QJsonObject &frameSuffix) {
   // HighC names the record after the function, LLVM C names its instance.
   // Require the whole local declaration, not just a spelling such as "gap0".
   const QStringView source(original_);
@@ -799,8 +896,8 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
   frame.keepStorage =
       !sharedArray &&
       (unboundedBase || (memberAddress && members.size() > 1 && !singleBuffer));
-  if (sharedArray)
-    frame.edits = std::move(views.edits);
+  const bool split = sharedArray && views.project(frame, fields, *offset,
+                                                  alignment, frameSuffix);
   if (frame.keepStorage) {
     // The whole record is needed. Keep the qualifications and preserve
     // the offsets even of accesses before the first escaping address.
@@ -828,25 +925,33 @@ void LibraryCodeView::readStackLayout(const Region &record, Span scope,
     const bool unused = frame.uses.value(member).isEmpty();
     const bool gap = unused && padding.matchView(declaration).hasMatch();
     if (!frame.keepStorage &&
-        (gap || (sharedArray && unused && arrays.contains(member)))) {
+        (gap || (sharedArray && unused && arrays.contains(member)) ||
+         (!frame.array.isEmpty() && member != frame.array &&
+          member != fields.front().name))) {
       frame.edits.push_back({{start, sourceLines_[row + 1]}, {}, true});
       continue;
     }
     if (sharedArray) {
-      // Leave the original identifier in its own source span at each
-      // declaration and use. Pointer initializers don't read the array.
+      // Leave every surviving declaration's identifier in its own
+      // source span. Pointer initializers don't read the array.
       const auto &base = fields.front();
       const auto element = views.elements.value(member);
       const int at = typeStart + int(declaration.indexOf(' ')) + 1;
       QString prefix, suffix;
-      if (element.index == 0) {
+      if (split && !element.index) {
+        frame.edits.push_back({{start + indent, typeStart}, {}});
+        hasMember = true;
+        continue;
+      }
+      if (!element.index || split) {
         prefix = open.captured(2) + base.type + ' ';
-        suffix = QStringLiteral("[%1];").arg(*offset / base.size);
+        suffix =
+            QStringLiteral("[%1];").arg(*offset / base.size - element.index);
       } else {
-        prefix = QStringLiteral("%1 *const ").arg(element.type);
-        const QString cast = element.type == base.type
-                                 ? QString{}
-                                 : QStringLiteral("(%1 *)").arg(element.type);
+        const auto type = frame.array.isEmpty() ? element.type : base.type;
+        prefix = QStringLiteral("%1 *const ").arg(type);
+        const QString cast =
+            type == base.type ? QString{} : QStringLiteral("(%1 *)").arg(type);
         suffix = QStringLiteral(" = %1&%2[%3];")
                      .arg(cast, base.name)
                      .arg(element.index);
@@ -929,6 +1034,8 @@ bool LibraryCodeView::isStackStorage(QStringView name) const {
 
 std::optional<QVector<int>>
 LibraryCodeView::stackUses(const QString &member) const {
+  if (compactStack() && !frame_.array.isEmpty() && member == frame_.array)
+    return frame_.arrayUses;
   const auto it = frame_.uses.constFind(member);
   if (it == frame_.uses.cend())
     return std::nullopt;

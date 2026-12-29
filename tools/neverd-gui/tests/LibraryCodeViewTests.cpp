@@ -520,7 +520,7 @@ private slots:
     if (narrow) {
       QVERIFY(shown.contains("uint32_t *const var_42 = &var_mF[8];"));
       QVERIFY(shown.contains("  t = var_42[1];\n"));
-      QVERIFY(shown.contains("  if (t) t = *var_42;\n"));
+      QVERIFY(shown.contains("  if (t) t = var_42[0];\n"));
       QCOMPARE(view.stackUses("var_42"),
                (std::optional{QVector<int>{row, row + 1, row + 2}}));
     } else {
@@ -545,6 +545,111 @@ private slots:
     QCOMPARE(view.text(), shown);
     QVERIFY(view.unfoldSourceLine(row - 4));
     QCOMPARE(view.text(), source);
+  }
+
+  void indexedSuffix_data() { sharedIntegerViews_data(); }
+
+  void indexedSuffix() {
+    QFETCH(QString, header);
+    QFETCH(QString, storage);
+    QFETCH(bool, narrow);
+    const QString source =
+        QStringLiteral("#include <stdint.h>\n"
+                       "void fill(uintptr_t);\n"
+                       "uint32_t f(uint32_t n) {\n"
+                       "  %1 {\n"
+                       "    uint32_t var_9;\n"
+                       "    uint8_t gap4[28];\n"
+                       "%2"
+                       "    uint8_t var_A[24];\n"
+                       "  } @;\n"
+                       "  uint32_t x;\n"
+                       "  @.var_9 = n;\n"
+                       "  fill((uintptr_t)&@.var_D);\n"
+                       "%3"
+                       "  return x + @.var_9;\n"
+                       "}\n")
+            .arg(header,
+                 narrow ? "    uint64_t var_D;\n"
+                        : "    int32_t var_D;\n    int32_t var_mB;\n",
+                 narrow ? "  x = *(uint32_t *)((char*)&@ + 36);\n"
+                          "  x += (uint32_t)(*(uint32_t *)&@.var_D);\n"
+                        : "  x = (uint32_t)@.var_mB;\n"
+                          "  x += (uint32_t)@.var_D;\n")
+            .replace('@', storage);
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true);
+    // No body for fill: indexing the suffix is safe, relocating it isn't.
+    const auto shared = view.text();
+    QVERIFY2(shared.contains("uint32_t *const var_D = &var_9[8];"),
+             qPrintable(shared));
+    QVERIFY(shared.contains("uint32_t var_9[16];"));
+    QVERIFY(shared.contains("  x = var_D[1];\n  x += var_D[0];"));
+    QVERIFY(!shared.contains("var_mB"));
+    QCOMPARE(view.originalSelection(0, shared.size()), source);
+    compileSource(shared, header.startsWith("alignas"));
+
+    const QJsonObject proof{{"bytes", 64}, {"scalar_bytes", 4}, {"offset", 32}};
+    const int row = int(source.left(source.indexOf("  x = ")).count('\n'));
+    const QVariantList rows{
+        QVariantMap{{"line", row}, {"addresses", QVariantList{"0x90"}}}};
+    view.reset(source, rows, {}, 0, false, true, proof);
+    const QString shown = view.text();
+    QVERIFY2(shown.contains("  uint32_t var_9;\n  " +
+                            header.left(header.indexOf("struct")) +
+                            "uint32_t var_D[8];\n  uint32_t x;"),
+             qPrintable(shown));
+    QVERIFY(shown.contains("  var_9 = n;\n  fill((uintptr_t)var_D);"));
+    QVERIFY(shown.contains("  x = var_D[1];\n  x += var_D[0];"));
+    QVERIFY(shown.contains("  return x + var_9;"));
+    QVERIFY(!shown.contains("var_mB") && !shown.contains("*const"));
+    compileSource(shown, header.startsWith("alignas"));
+    const int at = int(shown.indexOf("var_D[1]"));
+    QCOMPARE(view.originalSelection(at, at + 8),
+             narrow ? "*(uint32_t *)((char*)&frame7 + 36)" : "var_mB");
+    QCOMPARE(view.sourceLineAt(at + 6), row);
+    QCOMPARE(view.projectedPosition(view.originalPosition(at + 6)), at);
+    QCOMPARE(view.mappedLine(row), shown.left(at).count('\n'));
+    QCOMPARE(view.stackUses("var_D"),
+             (std::optional{QVector<int>{row - 1, row, row + 1}}));
+    QCOMPARE(view.originalSelection(0, shown.size()), source);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    QCOMPARE(view.mappings(), rows);
+    if (!narrow)
+      QCOMPARE(view.stackUses("var_D"),
+               (std::optional{QVector<int>{row - 1, row + 1}}));
+    view.setStackLayoutVisible(false);
+    QCOMPARE(view.text(), shown);
+    for (const auto &key : proof.keys()) {
+      auto stale = proof;
+      stale[key] = proof[key].toInt() + 1;
+      view.reset(source, {}, {}, 0, false, true, stale);
+      QCOMPARE(view.text(), shared);
+    }
+    // Matching sizes are not enough to transfer the alignment.
+    view.reset(QString(source).replace("(32) struct", "(64) struct"), {}, {}, 0,
+               false, true, proof);
+    QCOMPARE(view.text(), QString(shared).replace("(32) ", "(64) "));
+    // A later signed use or another address invalidates indexing too.
+    if (!narrow) {
+      const auto adjacent = QString(source).replace(
+          "return x", "return(uint32_t)" + storage + ".var_mB");
+      view.reset(adjacent, {}, {}, 0, false, true, proof);
+      QVERIFY(view.text().contains("return(uint32_t)var_D[1] + var_9;"));
+      compileSource(view.text(), header.startsWith("alignas"));
+      for (const auto &extra :
+           {"x = @.var_mB < 0;", "fill((uintptr_t)&@.var_mB);",
+            "fill((uintptr_t)&@.var_9);"}) {
+        const auto other = QString(source).replace(
+            "  return",
+            "  " + QString(extra).replace('@', storage) + "\n  return");
+        view.reset(other, {}, {}, 0, false, true, proof);
+        QVERIFY(view.text().contains("int32_t *const var_mB"));
+        QVERIFY(view.text().contains("x = (uint32_t)*var_mB;"));
+        compileSource(view.text(), header.startsWith("alignas"));
+      }
+    }
   }
 
   void sharedViewsRequireEveryAccessAndTheWholeExtent() {

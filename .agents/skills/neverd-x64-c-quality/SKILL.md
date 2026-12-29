@@ -84,6 +84,24 @@ display choice, not Fast mode, a source option or a new analysis.
   address does not justify erasing an otherwise unreferenced named member.
   Do not move a load out of a condition. The array bounds describe storage,
   not a recovered source type or the write count of a particular callee.
+- **Indexing and separating storage are different decisions.** Prefer
+  `p[0]` and `p[1]` over another alias when only `p` is addressed and
+  every access has the array's element type. Fold a corresponding signed
+  read into an unsigned element only under an immediate conversion to
+  that unsigned type. Keep real signed comparisons and distinct addresses.
+  Without a separation proof, `p` still points into the **whole** array.
+- Split a leading scalar from an aligned array only when the shared
+  `sourceFrameSuffix` query proves direct scalar accesses and accounts
+  for every derived address, including dynamic reads and **both** sides
+  of the call. A parameter count, a gap, an unsigned-looking expression
+  or the lack of `&scalar` is not that proof. Consume the optional
+  `frame_suffix` on the same complete source page; match total size, scalar
+  width, boundary and alignment against the declarations. Keep all bytes
+  from the boundary through the original end. Never infer an array bound
+  from a write count or change the underlying frame, ABI or IR. Missing
+  evidence, a possible backward access, capture or observable address
+  difference must leave shared storage. Test those failures and check
+  that a subscript still navigates to its original member and instruction.
 - If these proofs fail, retain the C `struct`, alignment, `frame.member`
   accesses and offsets. Examples include a typed pointer escape, arithmetic
   before pointer erasure, mixed-width value uses, indexing a named tail,
