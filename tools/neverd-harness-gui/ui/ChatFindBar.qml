@@ -207,6 +207,12 @@ FocusScope {
         const hit = matches[current]
         if (!hit || inFile) return
         transcript.forceLayout()
+        // A pending layout of the live end can evict the delegate between
+        // reveal() and this turn. Reacquire only this still-current match.
+        if (!transcript.itemAtIndex(hit.row)) {
+            transcript.positionViewAtIndex(hit.row, ListView.Beginning)
+            transcript.forceLayout()
+        }
         const row = transcript.itemAtIndex(hit.row)
         const body = row?.messageBody
         if (!body || hit.end > body.length) return
@@ -241,6 +247,7 @@ FocusScope {
     ButtonGroup { id: speakers }
     ThemedMenu {
         id: options
+        objectName: "chatFindOptions"
         parent: filterButton
         y: filterButton.height + Theme.spaceTiny
         function apply() {

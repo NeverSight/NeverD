@@ -77,6 +77,16 @@ private:
 };
 
 void SoftwareUpdateTests::initTestCase() {
+  // Set up the default QSettings constructor before Theme reads it. The
+  // Windows registry backend cannot write an unnamed organization.
+  QVERIFY(settings_.isValid());
+  QCoreApplication::setOrganizationName("NeverDTests");
+  QCoreApplication::setApplicationName("SoftwareUpdateTests");
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                     settings_.path());
+  QVERIFY(QSettings().isWritable());
+
   // Register the bundled fonts before measuring any dialog, as the workbench
   // does. Otherwise the copy icon's first paint can change the font resolved
   // for Sans Serif after the button has cached its size hint on Linux.
