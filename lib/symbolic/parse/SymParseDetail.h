@@ -315,7 +315,7 @@ private:
     Disabled,
     OutsideProduct,
     Factor,
-    SumFactor,
+    GroupedFactor,
     InsideCall,
     InsideGroup
   };

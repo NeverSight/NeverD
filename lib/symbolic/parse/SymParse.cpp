@@ -17,6 +17,7 @@
 #include "../SymWeightedFactor.h"
 #include "SymParseDetail.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -121,7 +122,15 @@ SymRef Parser::parseBinary(int MinPrec) {
     Lex.take();
     // Every infix operator here is left-associative, so the right side stops
     // at the next operator of equal strength.
-    SymRef R = parseBinary(P + 1);
+    // A repeated word can start immediately after the coefficient,
+    // before a chain has exposed two nonconstant factors. Only the
+    // parenthesized operand is eligible, not a prefix of a product.
+    SymRef R;
+    if (S == "*" && Reuse == CallReuse::OutsideProduct && isPunct("(")) {
+      llvm::SaveAndRestore Scope(Reuse, CallReuse::GroupedFactor);
+      R = parseBinary(P + 1);
+    } else
+      R = parseBinary(P + 1);
     if (Failed)
       return {};
     L = applyBinary(S, L, R);
@@ -137,14 +146,19 @@ SymRef Parser::parseBinary(int MinPrec) {
         isPunct("*")) {
       auto Mode = Reuse;
       if (Mode == CallReuse::OutsideProduct) {
-        // The initial product already exposes the shape of its first two
-        // factors. Reuse complete multi-term sums with independent field calls.
+        // Reuse complete multi-term sums with independent field calls.
         const auto First = Ctx.operands(L).back();
         const auto Factor = readWeightedFactor(Ctx, First);
         const bool Sum = Ctx.op(First) == SymOp::Add
                              ? Ctx.numOperands(First) > 2 || Factor.Outer.Mask
                              : bool(Factor.Offset);
-        Mode = Sum ? CallReuse::SumFactor : CallReuse::Factor;
+        // Repeated selectors wrap the same word in different products.
+        // Keep arithmetic progressions on the cheaper coefficient path.
+        const bool Word = isBitwise(Ctx.op(First)) &&
+                          llvm::all_of(Ctx.operands(First), [&](SymRef V) {
+                            return Ctx.isVar(V) || isBitwise(Ctx.op(V));
+                          });
+        Mode = Sum || Word ? CallReuse::GroupedFactor : CallReuse::Factor;
       }
       llvm::SaveAndRestore Scope(Reuse, Mode);
       llvm::SmallVector<SymRef, 16> Factors{L};
@@ -311,9 +325,9 @@ SymRef Parser::parsePrimary() {
           return parseGroup(Offset);
         return reuseSpelling(Spelling, [&] { return parseGroup(Offset); });
       }
-      case CallReuse::SumFactor:
+      case CallReuse::GroupedFactor:
       case CallReuse::InsideCall: {
-        const auto Inner = Reuse == CallReuse::SumFactor
+        const auto Inner = Reuse == CallReuse::GroupedFactor
                                ? CallReuse::Factor
                                : CallReuse::InsideGroup;
         llvm::SaveAndRestore Scope(Reuse, Inner);
