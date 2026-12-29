@@ -94,6 +94,72 @@ makeImportThunk(uint32_t IATAddr) {
   return Bytes;
 }
 
+// A caller passes the address of a leaf callback. The callback tail-calls
+// the function currently stored in a global word. Neither has an import
+// binding, and a leaf like this needs no entry in the PE unwind directory.
+TEST(FunctionDiscoveryThumb, RelocatedCallbackForwardsThroughAWritableWord) {
+  enum Variant {
+    Exact,
+    NoReference,
+    NoSlotReference,
+    EvenReference,
+    OtherBase,
+    OtherBranch,
+    Interior,
+    NoData
+  };
+  for (Variant V : {Exact, NoReference, NoSlotReference, EvenReference,
+                    OtherBase, OtherBranch, Interior, NoData}) {
+    SCOPED_TRACE(V);
+    BinaryImage Img = makeThumbImage();
+    Img.Format = BinaryFormat::COFF;
+    Img.ARMRequiredMode = InstructionMode::Thumb;
+    constexpr va_t Caller = 0x1000, Callback = 0x1020, Slot = 0x2000;
+    Img.Entry = Caller;
+    auto Reference = makeImportThunk(Callback | (V == EvenReference ? 0 : 1));
+    writeLE<uint16_t>(Reference.data() + 8, 0x4770); // bx lr
+    auto Body = makeImportThunk(Slot);
+    Body[3] = Body[7] = 3; // movw r3, #0x2000; movt r3, #0
+    writeLE<uint16_t>(Body.data() + 8,
+                      V == OtherBase ? 0x6813 : 0x681b); // ldr r3, [r3]
+    writeLE<uint16_t>(Body.data() + 10,
+                      V == OtherBranch ? 0x4710 : 0x4718); // bx r3
+    std::vector<uint8_t> Code(Callback - Caller + Body.size());
+    std::copy(Reference.begin(), Reference.end(), Code.begin());
+    std::copy(Body.begin(), Body.end(), Code.begin() + (Callback - Caller));
+    Img.Segments.push_back(makeExecutableSegment(Caller, Code));
+    if (V == Interior)
+      Img.Symbols.push_back(Symbol::makeFunc(Caller, Code.size()));
+    Segment Data;
+    Data.VA = Slot;
+    Data.Size = Data.FileSz = 4;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.resize(Data.Size);
+    if (V != NoData)
+      Img.Segments.push_back(std::move(Data));
+    for (const Segment &Seg : Img.Segments) {
+      Section &Sec = Img.Sections.emplace_back();
+      Sec.VA = Seg.VA;
+      Sec.Size = Sec.FileSz = Seg.Size;
+      Sec.Flags = Seg.Flags;
+    }
+    if (V != NoReference)
+      Img.InstructionPageAddressFragments[Caller + 4] = {
+          Callback | (V == EvenReference ? 0u : 1u), Caller};
+    if (V != NoSlotReference)
+      Img.InstructionPageAddressFragments[Callback + 4] = {Slot, Slot};
+
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto Functions = FuncDetector().detect(Img, Dec);
+    EXPECT_EQ(std::count_if(Functions.begin(), Functions.end(),
+                            [](const auto &F) { return F.first == Callback; }),
+              V == Exact ? 1 : 0);
+    EXPECT_EQ(RelocatedFunctionEntryVerifier(Img).accepts(Callback),
+              V == Exact);
+  }
+}
+
 TEST(FunctionDiscoveryThumb, NormalizesCodePointersBeforeDiscovery) {
   BinaryImage Img = makeThumbImage();
   constexpr va_t CodeVA = 0x1000;

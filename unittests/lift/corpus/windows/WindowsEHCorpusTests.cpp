@@ -622,6 +622,31 @@ TEST(WindowsEHCorpus, ThumbInitializersUseTheCompilersCallablePointer) {
   EXPECT_FALSE(C.contains("(uintptr_t)&sub_401210 + 1"));
 }
 
+// This callback has neither a direct caller nor its own unwind directory
+// entry. The program assigns the global it dispatches through at runtime.
+TEST(WindowsEHCorpus, ThumbCrossModuleCallbackLoadsItsRuntimeDestination) {
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs/o2/windows-seh-tests/"
+                    "xframe_eh_exe-msvc-arm-native-gs-o2.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Path.string(), {}, LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_FALSE(C.contains("neverd.not-decompiled"));
+    EXPECT_FALSE(C.contains_insensitive("0x4017e1"));
+    EXPECT_TRUE(
+        C.contains(LLVM ? "(void*)sub_4017E0," : "(uintptr_t)sub_4017E0,"));
+    const auto Body = C.split(LLVM ? "sub_4017E0() {" : "sub_4017E0(void) {")
+                          .second.split("\n}")
+                          .first;
+    ASSERT_TRUE(Body.contains("return ")) << Body.str();
+    EXPECT_TRUE(Body.contains(LLVM ? "+ 0xE0U" : ".b[224]")) << Body.str();
+    EXPECT_TRUE(Body.contains("(*)(")) << Body.str();
+  }
+}
+
 // The ARM32 C++ frame has no dispatcher that can invoke its catches yet.
 // Its readable projection must still fail to compile after removing comments.
 // An ordinary SEH scope from the same compiler keeps its guarded C form.

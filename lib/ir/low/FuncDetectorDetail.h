@@ -167,6 +167,9 @@ void scanSegmentCallsARM(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,
                          std::set<va_t> &Out,
                          const Cancellation *Control = nullptr);
+/// A Thumb leaf that tail-calls through one independently relocated,
+/// writable data word. The word remains a runtime load.
+bool isThumbWordTailCall(const BinaryImage &Img, va_t Entry);
 /// The routines that code of one instruction state reaches only by a jump:
 /// the targets of the unconditional direct jumps that leave the routine
 /// they are in, added to \p Out. \p Entries are the routine starts other

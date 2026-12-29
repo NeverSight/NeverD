@@ -393,6 +393,11 @@ FuncDetector::detect(const BinaryImage &Img, Decoder &Dec,
   }
 }
 
+static bool hasThumbAddressPairs(const BinaryImage &Img) {
+  return Img.Arch == Arch::ARM && Img.isCOFF() && !Img.IsRelocatable &&
+         !Img.InstructionPageAddressFragments.empty();
+}
+
 bool RelocatedFunctionEntryVerifier::accepts(va_t Address) {
   Address = normalizeCodeAddress(Address, Img.Arch, Img.Mode);
   // Chained unwind and cold fragments continue another function's frame.
@@ -411,7 +416,7 @@ bool RelocatedFunctionEntryVerifier::accepts(va_t Address) {
   if (std::binary_search(MetadataEntries.begin(), MetadataEntries.end(),
                          Address))
     return true;
-  if (Img.CodePtrRelocSlots.empty())
+  if (Img.CodePtrRelocSlots.empty() && !hasThumbAddressPairs(Img))
     return false;
   if (!Prepared) {
     Prepared = true;
@@ -626,6 +631,24 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   std::vector<std::pair<va_t, va_t>> CodeNamedByCode;
   const uint32_t PointerSize = Img.getPointerSize();
   std::set<va_t> ARMUnwindCandidates;
+  // A MOV32T can also name an epilogue, a catch continuation or a local
+  // label. Admit a tagged leaf callback only when its own code proves a
+  // transfer through a separate data slot. Keep the normal extent checks.
+  if (hasThumbAddressPairs(Img))
+    for (const auto &[Place, Half] : Img.InstructionPageAddressFragments) {
+      func_detect_detail::checkCancellation(Cancellation);
+      const va_t Target = clearThumbBit(Half.TargetVA);
+      if (!(Half.TargetVA & 1) ||
+          !func_detect_detail::isThumbWordTailCall(Img, Target) ||
+          !Img.hasExecutableCodeOwnerAt(Place) ||
+          !Img.relocatedTargetBelongsToOwner(Half.TargetVA,
+                                             Half.TargetOwnerVA) ||
+          !Img.isFunctionEntryCandidateAt(Target) ||
+          Img.ExceptionMetadata.findFunction(Target))
+        continue;
+      RelocationCodeTargets.insert(Target);
+      Entries.insert(Target);
+    }
   std::vector<std::pair<va_t, va_t>> CodeImmediates;
   if (IsX86LinkedCOFF && Img.Entry != 0 && !RelocationsOnly)
     func_detect_detail::scanCodeAddressImmediatesX86(Img, Dec, CodeImmediates,
@@ -1805,7 +1828,10 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
           break;
         }
         if (IsIndirect) {
-          SawCallableExit = SawCallableExit || jumpsThroughDataWord(Img, Ops);
+          SawCallableExit =
+              SawCallableExit || jumpsThroughDataWord(Img, Ops) ||
+              (Img.Arch == Arch::ARM &&
+               func_detect_detail::isThumbWordTailCall(Img, Addr));
           break;
         }
         if (BranchTarget == InvalidVA)
