@@ -1654,6 +1654,55 @@ TEST(SymMBAHigherProduct, ProvesOneParityGateWithoutLosingTheUnopenedTail) {
   }
 }
 
+TEST(SymMBAHigherProduct, PreservesAHiddenMaskBesideIndependentPairs) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  auto A = C.mkVar("a", W), B = C.mkVar("b", W), D = C.mkVar("d", W),
+       F = C.mkVar("f", W);
+  auto Hidden = C.mkXor(A, C.mkAnd({A, B, D}));
+  ASSERT_EQ(Hidden, C.mkAnd(A, C.mkNot(C.mkAnd(B, D))));
+  auto P = C.mkAnd(A, B), Q = C.mkAnd(B, D), R = C.mkAnd(A, D);
+  auto In = C.mkXor({Hidden, A, B, D, F, P, Q, R, C.mkAnd(P, F), C.mkAnd(Q, F),
+                     C.mkAnd(R, F)});
+  const auto Size = C.readabilityCost(In);
+  detail::WorkBudget Work(128);
+  unsigned Inputs = 0;
+  auto Out = detail::foldBooleanWord(C, In, {}, Work, &Inputs);
+  EXPECT_LT(C.readabilityCost(Out), Size);
+  EXPECT_TRUE(llvm::is_contained(C.operands(Out), Hidden));
+  EXPECT_LE(Work.used(), 128u);
+  expectBooleanColumns(C, In, Out);
+}
+
+TEST(SymMBAHigherProduct, TriesAnAxisWhenOnlyTheDirectPlanFits) {
+  constexpr unsigned W = 4097;
+  SymContext C;
+  // An inverted six-input word with sparse high-degree products.
+  // Direct emission fits, but the result and its check do not.
+  std::array<SymRef, 6> X;
+  for (unsigned J = 0; J < X.size(); ++J) {
+    auto V = C.mkVar("x" + std::to_string(J), W);
+    X[J] = (J == 1 || J == 5) ? V : C.mkNot(V);
+  }
+  llvm::SmallVector<SymRef, 17> Terms;
+  for (unsigned Support : {6u, 7u, 10u, 12u, 13u, 17u, 18u, 22u, 24u, 26u, 30u,
+                           32u, 41u, 43u, 46u, 48u, 57u}) {
+    llvm::SmallVector<SymRef, 6> Product;
+    for (unsigned J = 0; J < X.size(); ++J)
+      if (Support & (1u << J))
+        Product.push_back(X[J]);
+    Terms.push_back(C.mkAnd(Product));
+  }
+  auto In = C.mkNot(C.mkXor(Terms));
+  auto Cost = C.readabilityCost(In);
+  unsigned N = 0;
+  detail::WorkBudget Work(512);
+  auto Out = detail::foldBooleanWord(C, In, {}, Work, &N);
+  EXPECT_LT(C.readabilityCost(Out), Cost);
+  EXPECT_LE(Work.used(), 512u);
+  expectBooleanColumns(C, In, Out);
+}
+
 TEST(SymMBAHigherProduct, DoesNotOpenAnUncostedMaskAfterPrefixCancellation) {
   for (unsigned Arity : {2u, 5u}) {
     SymContext C;

@@ -666,6 +666,7 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   std::array<SymRef, Keys> Terms;
   unsigned Positive = 0, Negative = 0;
   uint64_t Original = 0;
+  SymRef Opaque;
   unsigned SignedKey = 0, Degrees = 0, Inversions = 0;
   size_t SignsWork = 0;
   bool Flip = false;
@@ -693,6 +694,19 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
       break;
     }
     Work.consume(Cost);
+    // X ^ (X & M) can become X & ~M before this scan.
+    // Keep one such binary product outside the group. Its
+    // factors are paid for but the hidden mask stays opaque.
+    // A short list of terms still admits local normalization.
+    if (AllowPrefix && N > Max && !Opaque && Factors.size() == 2 &&
+        llvm::any_of(Factors, [&](auto T) {
+          return Ctx.op(T) == SymOp::Not &&
+                 Ctx.op(Ctx.operand(T, 0)) == SymOp::And;
+        })) {
+      Opaque = Term;
+      Prefix = true;
+      continue;
+    }
     unsigned Key = 0, Signs = 0;
     uint64_t Column = ~uint64_t{0};
     for (auto T : Factors) {
@@ -849,7 +863,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
   // Keep unexamined terms opaque. A newly built gate can
   // cancel one other operand of the canonical XOR. Do not let
   // that expose a binary XOR that can reopen an entire mask.
-  if (Read != N && (N <= 4 || N <= 2 * size_t(std::popcount(Pairs)) + 3))
+  if ((Opaque || Read != N) &&
+      (N <= 4 || N <= 2 * size_t(std::popcount(Pairs)) + 3))
     return E;
   auto CanCopy = [&](SymRef V) {
     // A root consisting only of zero extensions, for example,
@@ -912,9 +927,9 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
     return E;
   const size_t K = std::popcount(Pairs);
   const auto Untouched = Present & ~(Pairs | (Pairs << (1u << Pivot)));
-  const size_t Emit =
-      N - K +
-      Blocks * (1 + Invert + !Negated + (K > 1) + (Untouched || Read != N));
+  const size_t Emit = N - K +
+                      Blocks * (1 + Invert + !Negated + (K > 1) +
+                                (Untouched || Opaque || Read != N));
   if (!Work.canConsume(Emit + N + 2))
     return E;
 
@@ -1033,6 +1048,8 @@ SymRef pairWordProducts(SymContext &Ctx, SymRef E, unsigned Max,
       }
       if (readWord(Ctx, Gate, Atoms, Atoms.size(), Work, Memo) != Expected)
         return Incumbent;
+      if (Opaque)
+        Args[Count++] = Opaque;
       // Original contains only the scanned terms. Copy every other
       // operand unchanged, using a fresh view after interning the gate.
       if (Read != N)
@@ -1983,30 +2000,33 @@ SymRef detail::WordBoundary::fold(SymRef E, const MBAOptions &Opts,
     }
     Work.consume(Used + Plan.plan(Winner, N));
   }
-  // A compact plan on paper may leave too little work to read its
-  // result. Estimate one visit per node and incoming edge. On a tight
-  // row try the local literal pairing before materializing that plan.
-  // Both scratch tables must fit. A failed pairing is not a proof;
-  // retry the plan only if its actual emission is still affordable.
-  if (!NumAtoms && Direct && Storage >= Scratch &&
-      !Work.canConsume(Emit(Inv) + 2 * (Score(Inv) / WordLeaf))) {
-    auto Local = pairWordProducts(Ctx, E, Max, Work, nullptr);
+  size_t Emitted = Emit(Inv);
+  const auto Nodes = Score(Inv) / WordLeaf;
+  const auto Gates = Score(Inv) % WordLeaf;
+  const size_t Native = Plan.Steps[Inv].Interns * ExtraBlocks;
+  // Only distinct bare variables can take the direct gate prices.
+  // Projected views can change shape; keep their full price.
+  const auto Checks = 4 * Nodes;
+  const bool Top = NumAtoms && Direct && !Proof && !From && N == Max;
+  const bool Tight = Top || (Proof && !From && ExtraBlocks &&
+                             !Work.canConsume(Emitted + Checks) &&
+                             Work.canConsume(Emitted - Native + Checks));
+  if (Tight)
+    Emitted -= Native;
+  // Price the output read before materializing an expensive plan.
+  // At a saturated root, also allow for extending the score. A
+  // memoized wide plan can share its leaves, so reserve only the
+  // gate scores there. These are estimates, not proof charges.
+  const auto ReserveCheck =
+      Top ? Emitted + 2 * Nodes + (ExtraBlocks ? Gates : Nodes)
+          : Emit(Inv) + 2 * Nodes;
+  if (Direct && (!NumAtoms || Top) && Storage >= Scratch &&
+      !Work.canConsume(ReserveCheck)) {
+    auto Local = pairWordProducts(Ctx, E, Max, Work, NumAtoms, Top);
     if (Local != E)
       return Finish(Local);
   }
-  size_t Emitted = Emit(Inv);
-  // A plan can fit but exhaust the allowance before verification.
-  // Estimate both read and score (one node and one incoming edge
-  // per occurrence on each pass). Pay the actual visits below.
-  const auto Checks = 4 * (Score(Inv) / WordLeaf);
-  const size_t Native = Plan.Steps[Inv].Interns * ExtraBlocks;
-  const bool Tight = Proof && !From && ExtraBlocks &&
-                     !Work.canConsume(Emitted + Checks) &&
-                     Work.canConsume(Emitted - Native + Checks);
-  // Projected views can change shape; keep their full price.
-  if (Tight)
-    Emitted -= Native;
-  else if (!Work.canConsume(Emitted))
+  if (!Work.canConsume(Emitted))
     return Finish(E);
   // The low three inputs are identical in every leaf. Keep the
   // incoming edge charged on a memo hit, but omit the skipped
