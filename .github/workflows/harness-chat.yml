@@ -78,7 +78,8 @@ jobs:
               "provider": """
                   ChatDeepSeek ChatDeepSeek.context ChatDeepSeek.responses ChatDeepSeek.messages
                   ChatDeepSeek.chat-completions ChatDeepSeek.deadlines ChatDeepSeekPolicy
-                  ChatEffort ChatEffort.evidence ChatAutomatic ChatJoinStudy
+                  ChatEffort ChatEffort.preflight ChatEffort.evidence ChatEffort.judge
+                  ChatAutomatic ChatJoinStudy
                   ChatPolicy ChatPolicyGrid ChatSummaryTimeout
                   ChatJsonRestart ChatCsvContinuation ChatRangeEcho ChatQuality ChatCompactionQuality
               """,
@@ -128,6 +129,7 @@ jobs:
 
           if lane == "provider":
               check_cases(86, "ChatCompactionQuality")
+              check_cases(4, "ChatEffort", "ChatEffort.preflight", "ChatEffort.evidence", "ChatEffort.judge")
               check_cases(457, "ChatDeepSeek", "ChatDeepSeek.context", "ChatDeepSeek.responses",
                           "ChatDeepSeek.messages", "ChatDeepSeek.chat-completions", "ChatDeepSeek.deadlines")
               check_cases(52, "ChatDeepSeekPolicy")

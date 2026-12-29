@@ -5553,13 +5553,19 @@ manual precedence, advisor consent and answer-model isolation.
 `judge_recovery` checks 31 cooldown, deadline, rejection and restart cases.
 `revision_sets` checks 36 multi-correction histories, including edits,
 withdrawals, ambiguous changes and repeated compaction.
-`NeverDHarness.ChatEffort` runs both comparisons against loopback, including
-a planted wrong answer and missing, stale, reordered, duplicate and parallel
-reads. `NeverDHarness.ChatEffort.evidence` checks local evidence, review,
-conclusions and mapping roles. Each has its own loopback server and the
-same 180-second deadline. Run both with `-R '^NeverDHarness[.]ChatEffort([.]evidence)?$'`.
-The script's `--self-test` still runs all checks; `--shard policy` or
-`--shard evidence` selects one group and cannot be used with `--live`.
+Run all four offline effort tests with `-R '^NeverDHarness[.]ChatEffort([.]|$)'`.
+Each has its own loopback fixtures and a 180-second deadline. CI requires
+all four phases exactly once. `ChatEffort.py CLI --self-test` runs them
+in the original order. The two original `--shard` selections still run
+both parts of their group; none of the selectors accepts `--live`.
+
+| Group | Individual `--shard` | CTest name after `NeverDHarness.` | Checks |
+| --- | --- | --- | --- |
+| policy | preflight | ChatEffort.preflight | Calculation preflight, inputs and schedules |
+| policy | trials | ChatEffort | Paired trials, planted errors, missing, stale, reordered, duplicate and parallel reads |
+| evidence | claims | ChatEffort.evidence | Local evidence, review, relations and conclusions |
+| evidence | judge | ChatEffort.judge | Semantic reader, directed evidence, citations and mapping roles |
+
 `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
