@@ -2724,14 +2724,17 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
             ThroughWindow ? Reading::Projected : Reading::Same;
     }
     constexpr size_t CacheEntryBytes = 128;
-    if (!OptionsOnly && Complete && Value != SymRef(Index) &&
+    // The root still competes with the final factor and table readings.
+    // Publish it once, after verifying the winning expression.
+    const bool Child = Complete && Index != E.index();
+    if (!OptionsOnly && Child && Value != SymRef(Index) &&
         PendingRewrites.size() < Cache.Capacity &&
         RefinementStorage >= CacheEntryBytes && Budget.consume() &&
         readingScore(Ctx, Value) < readingScore(Ctx, SymRef(Index))) {
       RefinementStorage -= CacheEntryBytes;
       PendingRewrites.emplace_back(Index, Value);
     }
-    if (ReuseCompleted && Complete && !Skipped && !Budget.exhausted() &&
+    if (ReuseCompleted && Child && !Skipped && !Budget.exhausted() &&
         Value == SymRef(Index) && Ctx.numOperands(Value) &&
         Budget.used() - NodeWorkStart >=
             detail::limits::kMinCompletedRegionCacheWork &&
@@ -3009,8 +3012,13 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   if (!Budget.exhausted()) {
     const auto Finite = finishFiniteSelections(Ctx, Out, WalkRoot, Opts, Known,
                                                Budget, RefinementStorage);
-    if (readingScore(Ctx, Finite) < readingScore(Ctx, Out))
+    if (readingScore(Ctx, Finite) < readingScore(Ctx, Out)) {
+      // The final pass rebuilt parents over new table readings. Their
+      // earlier spellings are no longer finished results.
+      PendingRewrites.clear();
+      PendingCompletions.clear();
       Out = Finite;
+    }
   }
   Result.Work = Budget.used() - WorkStart;
 

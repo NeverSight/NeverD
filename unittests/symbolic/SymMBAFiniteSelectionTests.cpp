@@ -346,3 +346,27 @@ TEST(SymMBAFiniteSelection, FullOrdinalPrefixStillRetainsItsOutsideDefault) {
   EXPECT_EQ(Proof.check(C.mkNe(Original, R.Expr)),
             neverd::solver::SatResult::Unsat);
 }
+
+TEST(SymMBAFiniteSelection, AFinalTableReadingBeatsCachedIntermediateResults) {
+  for (bool Parent : {false, true}) {
+    SCOPED_TRACE(Parent);
+    SymContext C;
+    auto I = C.mkVar("i", 8), D = C.mkVar("d", 8);
+    auto T = table(C, I, 8);
+    auto Root = C.mkUDiv(T, C.mkAdd(D, C.mkLShr(D, D)));
+    auto Outer = Parent ? C.mkUDiv(Root, C.mkVar("v", 8)) : Root;
+    auto O = options();
+    O.VerifySamples = 0;
+    MBARewriteCache Cache(C);
+    auto First = simplifyMBADeep(C, Outer, O, Cache);
+    ASSERT_TRUE(First.Changed);
+    ASSERT_EQ(First.Evidence, MBAEvidence::Derivation);
+    auto Again = simplifyMBADeep(C, Outer, O, Cache);
+    EXPECT_EQ(Again.Expr, First.Expr);
+    auto Fresh = simplifyMBADeep(C, Root, O);
+    ASSERT_LT(Fresh.SizeAfter, C.readabilityCost(C.mkUDiv(T, D)));
+    auto Warm = simplifyMBADeep(C, Root, O, Cache);
+    EXPECT_EQ(Warm.SizeAfter, Fresh.SizeAfter);
+    EXPECT_EQ(Warm.Expr, Fresh.Expr);
+  }
+}
