@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 namespace neverd {
 
@@ -34,8 +35,8 @@ using seh_filter::callsNamed;
 using seh_filter::ExceptionReads;
 using seh_filter::kExceptionCode;
 using seh_filter::peelViews;
+using seh_finally::kAbnormalTermination;
 
-constexpr llvm::StringLiteral kAbnormalTermination = "AbnormalTermination";
 /// Where MSVC keeps the registration record, from the frame pointer.
 constexpr int32_t kMSVCRecordFromFrame = -16;
 /// How many times a function's statements are read for what its variables hold:
@@ -366,7 +367,7 @@ RegistrationDisplay::settleClause(HighStmt &Try,
   if (Try.Kind != StmtKind::SEHTry || !Try.EHIsReducible ||
       Try.EHClauses.size() != 1 || Try.EHClauseBodies.size() != 1 ||
       Try.EHClauses[0].Kind != HighEHClauseKind::SEHFinally ||
-      Try.EHClauses[0].FinallyKind == HighEHClause::FinallyBody::WholeBody)
+      Try.EHClauses[0].FinallyKind != HighEHClause::FinallyBody::OutOfLine)
     return std::nullopt;
   HighEHClause &Clause = Try.EHClauses[0];
   auto Ranges = bodyAt(Clause.FilterOrActionVA);
@@ -383,10 +384,33 @@ RegistrationDisplay::settleClause(HighStmt &Try,
   ExprPtr Returned = returnedValue(Body, Facts->FinallyReturns);
   if (!seh_finally::settleHandlerReturns(Body, &Leaving))
     return std::nullopt;
+  if (Facts->UnwindOnlyBodies.count(Clause.FilterOrActionVA)) {
+    // The function's own code says what its other ways out do.
+    std::vector<HighStmt> Abnormal = std::exchange(Body, {});
+    if (!Abnormal.empty())
+      Body.push_back(seh_finally::guardAbnormalWork(std::move(Abnormal)));
+    Clause.FinallyKind = HighEHClause::FinallyBody::AbnormalWork;
+    return std::nullopt;
+  }
   nameAbnormalTermination(Body, Clause.FilterOrActionVA);
   Clause.FinallyKind = HighEHClause::FinallyBody::WholeBody;
   BodyResults[Clause.FilterOrActionVA] = Returned;
-  return SettledFinally{std::move(*Ranges), Returns, std::move(Returned)};
+  return SettledFinally{Clause.FilterOrActionVA, std::move(*Ranges), Returns,
+                        std::move(Returned)};
+}
+
+bool RegistrationDisplay::callsInto(va_t Root) const {
+  const auto Ranges = bodyAt(Root);
+  return Ranges &&
+         llvm::any_of(Med->Blocks, [&](const MedBlock &Block) {
+           return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+             return Op.Opcode == NdOp::CALL && Op.NumInputs &&
+                    Op.Inputs[0].isConst() &&
+                    llvm::any_of(*Ranges, [&](const ExceptionAddressRange &R) {
+                      return R.contains(Op.Inputs[0].ConstVal);
+                    });
+           });
+         });
 }
 
 bool RegistrationDisplay::hasLeftScope(va_t Address, va_t Root) const {
@@ -444,11 +468,15 @@ void RegistrationDisplay::takeNormalPath(std::vector<HighStmt> &List,
       return R.contains(Address);
     });
   };
+  auto IsOutlined = [&](va_t Site, va_t Statement) {
+    const auto It = Facts->OutlinedCalls.find(Site ? Site : Statement);
+    return It != Facts->OutlinedCalls.end() && It->second == Finally.Root;
+  };
   size_t Call = Index + 1;
   for (; Call < List.size(); ++Call) {
     const HighStmt &S = List[Call];
     if (const HighExpr *E = wholeCall(S);
-        E && (InBody(E->CallAddr) || Facts->NoValueCalls.count(S.Addr)))
+        E && (InBody(E->CallAddr) || IsOutlined(E->CallSiteAddr, S.Addr)))
       break;
     // A jump to the call, past what runs nowhere.
     if (S.Kind == StmtKind::Goto) {
@@ -746,6 +774,11 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
                });
       };
   std::set<va_t> Blocks;
+  // A body the function also calls is its own code, which has no name in C:
+  // only the clause can run it.
+  for (const va_t Root : Facts->UnwindOnlyBodies)
+    if (callsInto(Root))
+      Blocks.insert(Root);
   for (size_t Round = 0; Round <= Scopes.size(); ++Round) {
     const RegistrationRegionFacts In{Scopes,          *Facts,       ScopeOfRoot,
                                      EH->ParseStatus, FilterValues, Blocks,
@@ -764,8 +797,8 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
         if (S.Kind == StmtKind::SEHTry && S.EHIsReducible &&
             S.EHClauses.front().Kind == HighEHClauseKind::SEHFinally &&
             !S.EHClauseBodies.front().empty() &&
-            S.EHClauses.front().FinallyKind !=
-                HighEHClause::FinallyBody::WholeBody)
+            S.EHClauses.front().FinallyKind ==
+                HighEHClause::FinallyBody::OutOfLine)
           Refused = S.EHClauses.front().HandlerVA;
       });
     if (!Refused)

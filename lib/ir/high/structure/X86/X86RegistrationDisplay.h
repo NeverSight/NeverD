@@ -71,6 +71,7 @@ private:
   bool isFilterTemporary(int64_t Slot, va_t Root, bool OrExceptArms) const;
   /// What a finished `__finally` clause says of its body.
   struct SettledFinally {
+    va_t Root;
     std::vector<ExceptionAddressRange> Ranges;
     /// Whether it comes back to its `call`.
     bool Returns;
@@ -79,6 +80,8 @@ private:
   };
   std::optional<SettledFinally>
   settleClause(HighStmt &Try, const std::set<va_t> &Leaving) const;
+  /// Whether the function calls the code of the handler \p Root itself.
+  bool callsInto(va_t Root) const;
   /// Whether the code at \p Address runs past the scope of the handler \p Root,
   /// as the normal path's call of its outlined body does.
   bool hasLeftScope(va_t Address, va_t Root) const;

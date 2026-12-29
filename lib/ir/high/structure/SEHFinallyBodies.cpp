@@ -15,6 +15,7 @@
 #include "neverd/ir/high/SEHFinallyBodies.h"
 
 #include "HighCFSimplifyDetail.h"
+#include "SEHExitRouting.h"
 #include "SEHFilterValues.h"
 #include "SEHFinallyBodiesDetail.h"
 #include "SEHFrameTouches.h"
@@ -636,13 +637,6 @@ HighStmt ifExitCode(const MedVar &Flag, uint64_t Code, HighStmt Then) {
   return If;
 }
 
-/// Has \p Test, which ifExitCode made, hold for \p Code too.
-void addExitCode(HighStmt &Test, const MedVar &Flag, uint64_t Code) {
-  Test.Cond = HighExpr::makeBinop(NdOp::BOOL_OR, std::move(Test.Cond),
-                                  ifExitCode(Flag, Code, HighStmt()).Cond);
-  Test.Cond->Type = NdType::makeInt(1);
-}
-
 va_t takeLabel(std::set<va_t> &Labels, va_t Addr) {
   // Past what an address holds, so that no code is there.
   for (va_t Copy = 1;; ++Copy)
@@ -720,7 +714,7 @@ FuncletNames firstFreeNames(const std::vector<HighStmt> &Stmts) {
 ExprPtr makeAbnormalTermination() {
   // `AbnormalTermination()` is a compiler intrinsic declared by <excpt.h>,
   // like `GetExceptionCode()`; it takes no arguments and needs no declaration.
-  ExprPtr Call = HighExpr::makeCall("AbnormalTermination", 0, {});
+  ExprPtr Call = HighExpr::makeCall(kAbnormalTermination.str(), 0, {});
   Call->Type = NdType::makeInt(4);
   return Call;
 }
@@ -801,10 +795,6 @@ UnwindExits::handlerCall(const HighStmt &S,
   return nullptr;
 }
 
-namespace {
-
-/// Whether \p Value is made of variables and numbers alone: evaluated before
-/// or after a handler runs, it reads nothing the handler writes.
 bool readsNothing(const ExprPtr &Value) {
   bool Pure = true;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
@@ -820,6 +810,8 @@ bool readsNothing(const ExprPtr &Value) {
   Visit(Value);
   return Pure;
 }
+
+namespace {
 
 /// Whether \p S only moves values between variables: what a jump's block
 /// sets for its target.
@@ -1800,10 +1792,6 @@ void relabelHandlerCopy(std::vector<HighStmt> &Body, std::set<va_t> &Labels) {
   });
 }
 
-namespace {
-
-/// Gives arm \p K of \p Try the jump that it makes without a body: to its
-/// handler.  An arm that holds a handler without statements makes none.
 void spellEmptyArm(HighStmt &Try, size_t K) {
   const HighEHClause &Clause = Try.EHClauses[K];
   if (!Try.EHClauseBodies[K].empty() ||
@@ -1816,8 +1804,6 @@ void spellEmptyArm(HighStmt &Try, size_t K) {
   Jump.GotoTarget = Clause.HandlerVA;
   Try.EHClauseBodies[K].push_back(std::move(Jump));
 }
-
-} // namespace
 
 ProtectedExits
 scanProtectedExits(HighStmt &Try, const std::set<va_t> &Continuation,
@@ -1894,10 +1880,6 @@ scanProtectedExits(HighStmt &Try, const std::set<va_t> &Continuation,
   return Result;
 }
 
-namespace {
-
-/// Where control goes past \p List[\p I], past the list's end to
-/// \p Continuation.
 std::set<va_t> nextAddresses(const std::vector<HighStmt> &List, size_t I,
                              const std::set<va_t> &Continuation) {
   std::set<va_t> Next = fallthroughAddresses(List, I);
@@ -1910,6 +1892,8 @@ std::set<va_t> nextAddresses(const std::vector<HighStmt> &List, size_t I,
   Next.insert(Continuation.begin(), Continuation.end());
   return Next;
 }
+
+namespace {
 
 /// The arm of an `__except` region in \p Stmts that does nothing but enter
 /// \p Handler, empty or holding the jump.
@@ -2135,311 +2119,6 @@ bool endsInTermination(const std::vector<HighStmt> &Stmts) {
          isTerminatingHighCall(Stmts.back().CallExpr);
 }
 
-/// `__leave`, ending the innermost `__try` normally.
-HighStmt leaveTry(va_t Addr, va_t Continuation) {
-  HighStmt Leave;
-  Leave.Kind = StmtKind::Goto;
-  Leave.Addr = Addr;
-  Leave.GotoTarget = Continuation;
-  Leave.LeavesTry = true;
-  return Leave;
-}
-
-/// Whether \p Cond is `Flag == k`, or several of them.
-bool testsExitCode(const HighExpr *Cond, const MedVar &Flag) {
-  if (!Cond || Cond->Kind != ExprKind::BinOp || Cond->Operands.size() != 2)
-    return false;
-  if (Cond->Op == NdOp::BOOL_OR)
-    return testsExitCode(Cond->Operands[0].get(), Flag) &&
-           testsExitCode(Cond->Operands[1].get(), Flag);
-  return Cond->Op == NdOp::INT_EQUAL && Cond->Operands[0] &&
-         Cond->Operands[0]->Kind == ExprKind::Var &&
-         varKey(Cond->Operands[0]->Var) == varKey(Flag);
-}
-
-/// Whether \p S goes on with an exit that left the `__try` before it.
-bool testsExitCode(const HighStmt &S, const MedVar &Flag) {
-  return S.Kind == StmtKind::If && testsExitCode(S.Cond.get(), Flag);
-}
-
-/// Routes jumps out of a protected body: each sets its code and leaves the
-/// innermost `__try`, and each `__try` a jump left this way passes it on.  A
-/// jump for which the machine still runs the handlers of some nested `__try`s
-/// leaves those as a jump, for C to run their clauses, and goes on from the
-/// test after the outermost of them.
-///
-/// C reads what a `return` gives back before it runs a clause and outside the
-/// `__try`s it left: a value that reads memory or calls is read where the
-/// machine reads it, before the jump or once those handlers have run.
-///
-/// A test names the codes it passes on: a `__try` nested in the body may set
-/// some of its own, which stay set after they are used.
-class ExitRouter {
-public:
-  struct Route {
-    uint64_t Code = 0;
-    /// The statement before the jump sets the code already.
-    bool IsSet = false;
-    /// The handlers of nested `__try`s the machine runs for the jump, in order.
-    std::vector<va_t> Handlers;
-    /// The label after the body's own `__try`, for a jump that runs its clause.
-    va_t Landing = 0;
-    /// Keeps the value a `return` gives back.
-    std::optional<HighStmt> Value;
-  };
-
-  ExitRouter(const std::map<const HighStmt *, Route> &Routes,
-             const MedVar &Flag, va_t Continuation,
-             llvm::function_ref<va_t(va_t)> TakeLanding)
-      : Routes(Routes), Flag(Flag), Continuation(Continuation),
-        TakeLanding(TakeLanding) {}
-
-  void run(std::vector<HighStmt> &Stmts) {
-    // A code names its jump by where the jump stands, so what a jump adds goes
-    // to a list of its own and moves none that is still to be read.
-    std::vector<HighStmt> Result;
-    Result.reserve(Stmts.size());
-    for (HighStmt &S : Stmts) {
-      if (const auto It = Routes.find(&S); It != Routes.end()) {
-        leave(It->second, S.Addr, Result);
-        continue;
-      }
-      if (S.Kind != StmtKind::SEHTry) {
-        run(S.Body);
-        run(S.ElseBody);
-        for (SwitchCase &Case : S.Cases)
-          run(Case.Body);
-        run(S.DefaultBody);
-        Result.push_back(std::move(S));
-        continue;
-      }
-      const va_t Handler =
-          S.EHClauses.size() == 1 &&
-                  S.EHClauses.front().Kind == HighEHClauseKind::SEHFinally
-              ? S.EHClauses.front().FilterOrActionVA
-              : 0;
-      Around.push_back({Handler, S.Addr, 0, {}, {}});
-      run(S.Body);
-      Nested Left = std::move(Around.back());
-      Around.pop_back();
-      // An arm stands in the enclosing `__try`.
-      for (size_t K = 0; K < S.EHClauseBodies.size(); ++K)
-        if (K < S.EHClauses.size() &&
-            S.EHClauses[K].Kind == HighEHClauseKind::SEHExcept)
-          run(S.EHClauseBodies[K]);
-      Result.push_back(std::move(S));
-      if (Left.Codes.empty())
-        continue;
-      llvm::sort(Left.Codes);
-      Left.Codes.erase(std::unique(Left.Codes.begin(), Left.Codes.end()),
-                       Left.Codes.end());
-      const size_t After = Result.size();
-      llvm::move(Left.Values, std::back_inserter(Result));
-      HighStmt Pass = ifExitCode(Flag, Left.Codes.front(),
-                                 leaveTry(Left.Addr, Continuation));
-      Pass.Addr = 0;
-      for (const uint64_t Code : llvm::drop_begin(Left.Codes))
-        addExitCode(Pass, Flag, Code);
-      Result.push_back(std::move(Pass));
-      Result[After].Addr = Left.Landing;
-      if (!Around.empty())
-        llvm::append_range(Around.back().Codes, Left.Codes);
-    }
-    Stmts = std::move(Result);
-  }
-
-private:
-  /// A `__try` around the statement at hand, nested in the body.
-  struct Nested {
-    va_t Handler = 0;
-    va_t Addr = 0;
-    /// The label of the test after it, once a jump lands there.
-    va_t Landing = 0;
-    /// The codes of the jumps that go on after it.
-    std::vector<uint64_t> Codes;
-    /// What the `return`s among them read there.
-    std::vector<HighStmt> Values;
-  };
-
-  /// Take a jump at \p Addr out of the `__try`s around it, at the end of
-  /// \p Stmts.
-  void leave(const Route &Jump, va_t Addr, std::vector<HighStmt> &Stmts) {
-    // The outermost nested `__try` whose clause runs for it.  A handler called
-    // after those is not in the body, and the call stays: so do the others.
-    Nested *Last = nullptr;
-    if (!Jump.Landing && !Jump.Handlers.empty()) {
-      const auto It = llvm::find_if(Around, [&](const Nested &Try) {
-        return Try.Handler == Jump.Handlers.back();
-      });
-      Last = It == Around.end() ? nullptr : &*It;
-    }
-    if (Jump.Value && Last)
-      Last->Values.push_back(
-          ifExitCode(Flag, Jump.Code, cloneStmt(*Jump.Value)));
-    else if (Jump.Value)
-      Stmts.push_back(cloneStmt(*Jump.Value));
-    if (!Jump.IsSet)
-      Stmts.push_back(setExitCode(Flag, Jump.Code, Addr));
-    if (Last) {
-      if (!Last->Landing)
-        Last->Landing = TakeLanding(Last->Addr);
-      Last->Codes.push_back(Jump.Code);
-    } else if (!Jump.Landing) {
-      if (!Around.empty())
-        Around.back().Codes.push_back(Jump.Code);
-      Stmts.push_back(leaveTry(Addr, Continuation));
-      return;
-    }
-    HighStmt Out;
-    Out.Kind = StmtKind::Goto;
-    Out.Addr = Addr;
-    Out.GotoTarget = Last ? Last->Landing : Jump.Landing;
-    // The body's own clause has the jump run its handler.
-    Out.AbnormalExit = !Last;
-    Stmts.push_back(std::move(Out));
-  }
-
-  const std::map<const HighStmt *, Route> &Routes;
-  const MedVar &Flag;
-  va_t Continuation;
-  /// A label for what follows the `__try` at an address.
-  llvm::function_ref<va_t(va_t)> TakeLanding;
-  /// Outermost first.
-  std::vector<Nested> Around;
-};
-
-/// Whether \p S clears \p Flag, as routeExits does before each `__try` it
-/// routes the exits of.
-bool clearsExitCode(const HighStmt &S, const MedVar &Flag) {
-  return S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
-         varKey(S.Dst->Var) == varKey(Flag) && S.Val &&
-         S.Val->Kind == ExprKind::Const && S.Val->ConstVal == 0;
-}
-
-/// Prints a test in \p Stmts that passes an exit on as `if (Flag)` where the
-/// routed `__try` around it holds no other: every code set there leaves it.
-/// \p Alone says so of the list itself.
-void shortenExitTests(std::vector<HighStmt> &Stmts, const MedVar &Flag,
-                      bool Alone) {
-  for (size_t I = 0; I < Stmts.size(); ++I) {
-    HighStmt &S = Stmts[I];
-    if (Alone && testsExitCode(S, Flag) && S.Body.size() == 1 &&
-        S.Body.front().LeavesTry) {
-      ExprPtr Zero =
-          HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar);
-      Zero->Type = NdType::makeInt(4);
-      S.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL,
-                                   HighExpr::makeVar(Flag, NdType::makeInt(4)),
-                                   std::move(Zero));
-      S.Cond->Type = NdType::makeInt(1);
-      continue;
-    }
-    bool Inside = Alone;
-    if (S.Kind == StmtKind::SEHTry && I && clearsExitCode(Stmts[I - 1], Flag)) {
-      Inside = true;
-      walkStmts(S.Body, [&](const HighStmt &Nested) {
-        Inside &= !clearsExitCode(Nested, Flag);
-      });
-    }
-    shortenExitTests(S.Body, Flag, Inside);
-    shortenExitTests(S.ElseBody, Flag, Alone);
-    for (SwitchCase &Case : S.Cases)
-      shortenExitTests(Case.Body, Flag, Alone);
-    shortenExitTests(S.DefaultBody, Flag, Alone);
-    for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
-      shortenExitTests(Clause, Flag, Alone);
-  }
-}
-
-/// Clears \p Flag where control goes on inside a routed `__try` after an exit
-/// was abandoned on its way: in an `__except` arm that catches what a clause or
-/// the value of a `return` raised, and before a jump out of a clause.  The code
-/// would still say where the exit went when the routed `__try` is left some
-/// other way.
-class AbandonedExits {
-public:
-  explicit AbandonedExits(const MedVar &Flag) : Flag(Flag) {}
-
-  struct Codes {
-    /// The statements set a code.
-    bool Set = false;
-    /// What runs once one is set may raise.
-    bool Raises = false;
-  };
-
-  /// Handles \p Stmts, which a routed `__try` holds if \p Routed.
-  Codes run(std::vector<HighStmt> &Stmts, bool Routed) {
-    Codes All;
-    for (size_t I = 0; I < Stmts.size(); ++I) {
-      HighStmt &S = Stmts[I];
-      All.Set |= setsExitCode(S);
-      All.Raises |= testsExitCode(S, Flag) && !S.Body.empty() &&
-                    S.Body.front().Kind == StmtKind::Assign;
-      const bool IsTry = S.Kind == StmtKind::SEHTry;
-      Codes Own = run(
-          S.Body, Routed || (IsTry && I && clearsExitCode(Stmts[I - 1], Flag)));
-      add(All, run(S.ElseBody, Routed));
-      for (SwitchCase &Case : S.Cases)
-        add(All, run(Case.Body, Routed));
-      add(All, run(S.DefaultBody, Routed));
-      for (size_t K = 0;
-           IsTry && K < S.EHClauses.size() && K < S.EHClauseBodies.size();
-           ++K) {
-        std::vector<HighStmt> &Clause = S.EHClauseBodies[K];
-        if (S.EHClauses[K].Kind == HighEHClauseKind::SEHFinally) {
-          if (!Own.Set)
-            continue;
-          if (Routed)
-            clearBeforeJumps(Clause);
-          walkStmts(Clause, [&](const HighStmt &Nested) {
-            Own.Raises |= highStmtMayFault(Nested);
-          });
-          continue;
-        }
-        add(All, run(Clause, Routed));
-        if (!Routed || !Own.Raises ||
-            (!Clause.empty() && setsExitCode(Clause.front())))
-          continue;
-        spellEmptyArm(S, K);
-        Clause.insert(Clause.begin(), setExitCode(Flag, 0, 0));
-      }
-      add(All, Own);
-    }
-    return All;
-  }
-
-private:
-  bool setsExitCode(const HighStmt &S) const {
-    return S.Kind == StmtKind::Assign && S.Dst &&
-           S.Dst->Kind == ExprKind::Var && varKey(S.Dst->Var) == varKey(Flag) &&
-           !clearsExitCode(S, Flag);
-  }
-
-  static void add(Codes &To, const Codes &More) {
-    To.Set |= More.Set;
-    To.Raises |= More.Raises;
-  }
-
-  void clearBeforeJumps(std::vector<HighStmt> &Stmts) {
-    for (size_t I = 0; I < Stmts.size(); ++I) {
-      if (Stmts[I].Kind == StmtKind::Goto && Stmts[I].AbnormalExit) {
-        Stmts.insert(Stmts.begin() + static_cast<ptrdiff_t>(I),
-                     setExitCode(Flag, 0, Stmts[I].Addr));
-        ++I;
-        continue;
-      }
-      clearBeforeJumps(Stmts[I].Body);
-      clearBeforeJumps(Stmts[I].ElseBody);
-      for (SwitchCase &Case : Stmts[I].Cases)
-        clearBeforeJumps(Case.Body);
-      clearBeforeJumps(Stmts[I].DefaultBody);
-      for (std::vector<HighStmt> &Clause : Stmts[I].EHClauseBodies)
-        clearBeforeJumps(Clause);
-    }
-  }
-
-  const MedVar &Flag;
-};
 
 /// Fills the `__finally` clauses of one function, outermost first: a local
 /// unwind's handler calls leave the exit in the order of the clauses that take
@@ -2453,7 +2132,8 @@ public:
              std::unique_ptr<HandlerProjection> Projection)
       : Parent(Parent), ByEntry(ByEntry), Filters(Filters), Units(Units),
         TargetArch(TargetArch), Merged(Merged),
-        Projection(std::move(Projection)), Exits(Parent) {}
+        Projection(std::move(Projection)), Exits(Parent),
+        Routing(Names, Labels, Exits, TargetArch) {}
 
   void run() {
     takeResumes(Parent.Body);
@@ -2469,10 +2149,7 @@ public:
       if (Labels.count(Target) && !Labels.count(sehResumeEntry(Target)))
         UnwindTargets.insert(Target);
     fillList(Parent.Body, {});
-    if (ExitFlag) {
-      shortenExitTests(Parent.Body, *ExitFlag, false);
-      AbandonedExits(*ExitFlag).run(Parent.Body, false);
-    }
+    Routing.finish(Parent.Body);
     if (!Filters.empty())
       foldFilterLists(Parent.Body);
   }
@@ -2496,9 +2173,7 @@ private:
   FuncletNames Names;
   /// The addresses of the function's statements and what else has a label.
   std::set<va_t> Labels;
-  /// What says which jump left a try (routeExits), and the codes it took.
-  std::optional<MedVar> ExitFlag;
-  uint64_t ExitCodes = 0;
+  ExitRouting Routing;
 
   void prepare() {
     if (Prepared)
@@ -2830,8 +2505,7 @@ private:
   /// code, none of which holds for it.
   std::set<va_t> landing(const std::vector<HighStmt> &List, size_t I,
                          const std::set<va_t> &Continuation) const {
-    while (ExitFlag && I + 1 < List.size() &&
-           testsExitCode(List[I + 1], *ExitFlag))
+    while (I + 1 < List.size() && Routing.passesOn(List[I + 1]))
       ++I;
     return nextAddresses(List, I, Continuation);
   }
@@ -2901,10 +2575,10 @@ private:
       const std::set<const HighStmt *> Ran = Exits.runInClause(Stmt, FuncletVA);
       std::vector<HighStmt *> Late;
       walkStmts(Stmt.Body, [&](HighStmt &S) {
-        if (Ran.count(&S) && returnsWhatHandlersMaySet(S))
+        if (Ran.count(&S) && ExitRouting::returnsWhatHandlersMaySet(S))
           Late.push_back(&S);
       });
-      routeExits(List, I, Continuation, Late);
+      Routing.route(List, I, Continuation, Late);
       return;
     }
     // The protected body's normal exits fall through to what follows it, the
@@ -2922,7 +2596,7 @@ private:
     }
     for (HighStmt *Exit : Leaving.ToContinuation)
       Exit->LeavesTry = true;
-    const bool Routing = !Leaving.Stranded.empty();
+    const bool HasStranded = !Leaving.Stranded.empty();
 
     // Prove the statements after the `__try` are the inline normal-path copy,
     // the body with its flag folded false, and if so run the whole finally in
@@ -2932,7 +2606,7 @@ private:
     std::optional<size_t> CopyLength;
     std::optional<std::vector<HighStmt>> Whole;
     FuncletNames WholeNames = Names;
-    if (!Routing && !endsInTermination(*Abnormal)) {
+    if (!HasStranded && !endsInTermination(*Abnormal)) {
       FuncletNames NormalNames = Names;
       std::optional<std::vector<HighStmt>> Normal = projectHandler(
           Handler, HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar),
@@ -2965,111 +2639,12 @@ private:
     if (Merged && !CallsHandler)
       Merged->insert(FuncletVA);
     // Taking the handler's calls out moved the statements after them.
-    routeExits(List, I, Continuation,
+    Routing.route(List, I, Continuation,
                scanProtectedExits(Stmt, Continuation, [&](const HighStmt &S) {
-                 return Ran.count(&S) && !returnsWhatHandlersMaySet(S);
+                 return Ran.count(&S) && !ExitRouting::returnsWhatHandlersMaySet(S);
                }).Stranded);
   }
 
-  /// Whether \p S is a `return` that reads its value where a handler that runs
-  /// before it may have written.
-  static bool returnsWhatHandlersMaySet(const HighStmt &S) {
-    return S.Kind == StmtKind::Return && S.RetVal && !readsNothing(S.RetVal);
-  }
-
-  /// C runs a filled clause for a jump out of its `__try`, and reads it as an
-  /// abnormal termination, where the machine leaves without running the
-  /// handler: each such jump says where it goes, leaves the try normally, and
-  /// is made after it.  So is a `return` for which the clause runs, but whose
-  /// value the machine reads after that.
-  void routeExits(std::vector<HighStmt> &List, size_t I,
-                  const std::set<va_t> &Continuation,
-                  const std::vector<HighStmt *> &Stranded) {
-    if (Stranded.empty())
-      return Exits.rebuild();
-    if (!ExitFlag)
-      ExitFlag = takeExitFlag(Names, TargetArch);
-    const auto TakeLanding = [&](va_t Addr) {
-      const va_t Label = takeLabel(Labels, Addr);
-      Exits.land(Label);
-      return Label;
-    };
-    // The jumps, in order, each to be made after the try unless it lands where
-    // the try falls through anyway.  Those that go to one place share a code
-    // when the same nested clauses run for them: a nested `__try` that one of
-    // them leaves normally and the other does not has to tell them apart.
-    std::map<const HighStmt *, ExitRouter::Route> Routes;
-    std::map<std::tuple<StmtKind, va_t, bool, std::vector<va_t>, uint64_t>,
-             uint64_t>
-        Places;
-    std::map<std::tuple<StmtKind, va_t, bool>, size_t> Tests;
-    std::vector<HighStmt> Made;
-    va_t Landing = 0;
-    for (HighStmt *Exit : Stranded) {
-      ExitRouter::Route Jump;
-      Jump.Handlers = Exits.handlersRun(*Exit);
-      HighStmt After = cloneStmt(*Exit);
-      if (Exit->Kind == StmtKind::Return) {
-        Jump.Code = ++ExitCodes;
-        const bool ReadsLate = returnsWhatHandlersMaySet(*Exit);
-        if (ReadsLate && Exit->AbnormalExit) {
-          // The outermost clause that runs for it is this one's: it goes on
-          // from here as any `return` does.
-          if (!Landing)
-            Landing = TakeLanding(List[I].Addr);
-          Jump.Landing = Landing;
-          After.AbnormalExit = false;
-        } else if (ReadsLate && Exit->RetVal->Type) {
-          const TypeRef Type = Exit->RetVal->Type;
-          const MedVar Kept = takeFreeLocal(Names, TargetArch, Type->Size);
-          HighStmt &Keep = Jump.Value.emplace();
-          Keep.Kind = StmtKind::Assign;
-          Keep.Addr = Exit->Addr;
-          Keep.Dst = HighExpr::makeVar(Kept, Type);
-          Keep.Val = std::move(After.RetVal);
-          After.RetVal = HighExpr::makeVar(Kept, Type);
-        }
-      } else {
-        // A jump to where another try's exits land follows its code.
-        const bool Goes = Exit->Kind == StmtKind::Goto;
-        const va_t Target = Goes ? Exit->GotoTarget : 0;
-        Jump.IsSet = Goes && Exits.isLanding(Target);
-        const uint64_t Set = Jump.IsSet ? (Exit - 1)->Val->ConstVal : 0;
-        const auto [Place, New] = Places.try_emplace(
-            {Exit->Kind, Target, Exit->AbnormalExit, Jump.Handlers, Set},
-            Set ? Set : ExitCodes + 1);
-        Jump.Code = Place->second;
-        ExitCodes = std::max(ExitCodes, Jump.Code);
-        bool Tested =
-            !New || (Goes && !Exit->AbnormalExit && Continuation.count(Target));
-        if (!Tested) {
-          const auto [Test, First] = Tests.try_emplace(
-              {Exit->Kind, Target, Exit->AbnormalExit}, Made.size());
-          Tested = !First;
-          if (Tested)
-            addExitCode(Made[Test->second], *ExitFlag, Jump.Code);
-        }
-        if (Tested) {
-          Routes.emplace(Exit, std::move(Jump));
-          continue;
-        }
-      }
-      Made.push_back(ifExitCode(*ExitFlag, Jump.Code, std::move(After)));
-      Routes.emplace(Exit, std::move(Jump));
-    }
-    if (Landing)
-      Made.front().Addr = Landing;
-    const va_t Resume = Continuation.empty() ? 0 : *Continuation.begin();
-    ExitRouter(Routes, *ExitFlag, Resume, TakeLanding).run(List[I].Body);
-    List.insert(List.begin() + static_cast<ptrdiff_t>(I) + 1,
-                std::make_move_iterator(Made.begin()),
-                std::make_move_iterator(Made.end()));
-    // The try starts with no code: one an earlier run of it set is still there
-    // when a loop comes back.
-    List.insert(List.begin() + static_cast<ptrdiff_t>(I),
-                setExitCode(*ExitFlag, 0, List[I].Addr));
-    Exits.rebuild();
-  }
 };
 
 } // namespace
@@ -3079,6 +2654,13 @@ private:
 void attachSEHFinallyBodies(std::vector<HighFunc> &Funcs, Arch TargetArch,
                             std::set<va_t> *Merged) {
   using namespace seh_finally;
+  // A 32-bit x86 frame's handlers are its own code: their clauses are filled.
+  if (TargetArch == Arch::X86) {
+    for (HighFunc &Func : Funcs)
+      if (Func.ExceptionMetadata && Func.ExceptionMetadata->Registration)
+        routeNormalExits(Func, TargetArch);
+    return;
+  }
   if (TargetArch != Arch::X64 && TargetArch != Arch::ARM &&
       TargetArch != Arch::AArch64)
     return;

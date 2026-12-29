@@ -106,6 +106,8 @@ MedVar entryStackPointer(const HighFunc &Parent, Arch TargetArch,
 bool renameFuncletLocals(std::vector<HighStmt> &Body, FuncletNames &Names);
 
 /// `AbnormalTermination()`, the <excpt.h> intrinsic.
+inline constexpr llvm::StringLiteral kAbnormalTermination =
+    "AbnormalTermination";
 ExprPtr makeAbnormalTermination();
 
 /// The largest rename tag \p Stmts use, or -1.
@@ -197,6 +199,19 @@ void dropFallthroughExits(HighStmt &Try, const std::set<va_t> &Continuation,
 void restoreFallingUnwindJumps(HighStmt &Try,
                                const std::set<va_t> &Continuation,
                                const UnwindExits &Exits);
+
+/// Whether \p Value is made of variables and numbers alone: evaluated before
+/// or after a handler runs, it reads nothing the handler writes.
+bool readsNothing(const ExprPtr &Value);
+
+/// Where control goes past \p List[\p I], past the list's end to
+/// \p Continuation.
+std::set<va_t> nextAddresses(const std::vector<HighStmt> &List, size_t I,
+                             const std::set<va_t> &Continuation);
+
+/// Gives arm \p K of \p Try the jump that it makes without a body: to its
+/// handler.  An arm that holds a handler without statements makes none.
+void spellEmptyArm(HighStmt &Try, size_t K);
 
 /// How control leaves a try's protected body.
 struct ProtectedExits {

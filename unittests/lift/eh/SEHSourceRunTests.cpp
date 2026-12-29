@@ -346,6 +346,20 @@ TEST(SEHSourceRuns, ScopesOfEveryKindRunTheirHandlers) {
   expectBothMachinesRunAsOriginal("seh_scopes.c", "raised 5525 4165");
 }
 
+/// Variables a termination handler changes. The code behind it reads them in
+/// the registers the handler left them in.
+TEST(SEHSourceRuns, TheCodeBehindATerminationHandlerReadsWhatItLeft) {
+  expectBothMachinesRunAsOriginal("seh_finally_values.c", "looped 5: 5302");
+}
+
+/// Every way out of a scope runs its termination handler once: falling out of
+/// it, a jump, a return and an exception. Clang copies the handler's body to
+/// the ways it can, and the routines the body calls are called elsewhere too.
+TEST(SEHSourceRuns, EachWayOutRunsATerminationHandlerOnce) {
+  expectBothMachinesRunAsOriginal("seh_finally_ways.c",
+                                  "6 8: 335 trace 121212, -100 trace 56");
+}
+
 /// Switches through tables in code only the runtime enters.
 TEST(SEHSourceRuns, HandlersSwitchThroughTables) {
   expectBothMachinesRunAsOriginal("seh_table_handlers.c",

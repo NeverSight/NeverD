@@ -805,6 +805,63 @@ TEST(X86SEHDisplay, AnOutlinedFinallyIsOneCallInItsClause) {
   EXPECT_FALSE(has(Clause, "return")) << Text;
 }
 
+TEST(X86SEHDisplay, OnlyTheOutlinedCallOnTheWayOutRunsTheClause) {
+  enum class BeforeCall { None, Divide, Loop };
+  for (const auto Before :
+       {BeforeCall::None, BeforeCall::Divide, BeforeCall::Loop}) {
+    SCOPED_TRACE(int(Before));
+    Frame F;
+    F.slotPrologue();
+    F.slotLevel(0);
+    F.bytes({0x6a, 0x01});
+    F.call(kOther);
+    F.bytes({0x83, 0xc4, 0x04});
+    F.slotLevel(-1);
+    if (Before == BeforeCall::Divide)
+      F.bytes({0xf7, 0xf1}); // div ecx
+    if (Before == BeforeCall::Loop)
+      F.bytes({0x85, 0xc0, 0x75, 0xfc}); // test eax, eax; jne back
+    F.bytes({0x31, 0xc9, 0x89, 0xea});   // xor ecx, ecx; mov edx, ebp
+    const va_t Leaving = F.here();
+    const size_t Normal = F.callForward();
+    // The very same callee and arguments, but now the caller returns EAX.
+    F.bytes({0x31, 0xc9, 0x89, 0xea});
+    const va_t Later = F.here();
+    const size_t Ordinary = F.callForward();
+    F.slotEpilogue();
+    const va_t Handler = F.here();
+    F.bytes({0x55, 0x83, 0xec, 0x10, 0x83, 0xc5, 0x0c, 0xb9, 1, 0, 0, 0, 0x89,
+             0xea});
+    const va_t DuringUnwind = F.here();
+    const size_t Unwind = F.callForward();
+    F.bytes({0x83, 0xc4, 0x10, 0x5d, 0xc3});
+    F.landCall(Normal);
+    F.landCall(Ordinary);
+    F.landCall(Unwind);
+    F.bytes({0x01, 0x4a, 0xd8, 0x8b, 0x42, 0xd8, 0xc3});
+    F.scope(-1, 0, Handler);
+    const auto Img = F.build();
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    const auto R = Pipeline().run(Img, Ctx, Opts);
+    ASSERT_TRUE(R.Success) << R.Error;
+    const auto Entry = llvm::find_if(
+        R.LowFuncs, [](const LowFunc &Low) { return Low.Entry == kText; });
+    ASSERT_NE(Entry, R.LowFuncs.end());
+    ASSERT_TRUE(Entry->RegistrationStates &&
+                Entry->RegistrationStates->Display);
+    const auto &Facts = *Entry->RegistrationStates->Display;
+    EXPECT_TRUE(Facts.NoValueCalls.count(DuringUnwind));
+    EXPECT_FALSE(Facts.NoValueCalls.count(Later));
+    EXPECT_FALSE(Facts.OutlinedCalls.count(Later));
+    EXPECT_EQ(Facts.NoValueCalls.count(Leaving), Before == BeforeCall::None);
+    EXPECT_EQ(Facts.OutlinedCalls.count(Leaving), Before == BeforeCall::None);
+    EXPECT_EQ(Facts.UnwindOnlyBodies.count(Handler),
+              Before != BeforeCall::None);
+  }
+}
+
 // __try { other(); } __finally { }: the clause keeps its address, and says with
 // an empty statement that it does nothing.
 TEST(X86SEHDisplay, AFinallyThatDoesNothingKeepsItsAddress) {
