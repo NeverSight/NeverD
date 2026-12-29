@@ -201,6 +201,23 @@ bool unobserved(const llvm::Instruction &I) {
   return true;
 }
 
+/// The lowest bits of an address that the user of \p Operand reads or clears
+/// with a mask, or fills with a tag.
+uint64_t bitsTold(const llvm::Use &Operand) {
+  const auto *Mix = llvm::dyn_cast<llvm::BinaryOperator>(Operand.getUser());
+  if (!Mix || (Mix->getOpcode() != llvm::Instruction::And &&
+               Mix->getOpcode() != llvm::Instruction::Or))
+    return 0;
+  const auto *Literal = llvm::dyn_cast<llvm::ConstantInt>(
+      Mix->getOperand(1 - Operand.getOperandNo()));
+  if (!Literal || Literal->getBitWidth() > 64)
+    return kSyntheticStackAlignment - 1;
+  const auto Bits = static_cast<uint64_t>(Literal->getSExtValue());
+  return Mix->getOpcode() == llvm::Instruction::And && Literal->isNegative()
+             ? ~Bits
+             : Bits;
+}
+
 /// The displacement of what the user of \p Operand makes of the address
 /// \p Disp, where that is another address of the frame.
 std::optional<int64_t> FrameSplitter::step(const llvm::Use &Operand,
@@ -341,9 +358,15 @@ FrameSplitter::classify(llvm::Use &Operand, int64_t Disp) {
     Indexed = true;
     return As(Reads::Address);
   }
-  case llvm::Instruction::Or:
-    Indexed = true;
+  case llvm::Instruction::Or: {
+    // A tag goes into bits the stack's alignment leaves clear.
+    const auto *Tag = llvm::dyn_cast<llvm::ConstantInt>(
+        Binary->getOperand(1 - Operand.getOperandNo()));
+    Indexed |= !Tag || Tag->getValue().uge(kSyntheticStackAlignment) ||
+               (Tag->getZExtValue() &
+                (Frame.EntryOffset + static_cast<uint64_t>(Disp)));
     return As(Reads::Address);
+  }
   default:
     return std::nullopt;
   }
@@ -515,9 +538,9 @@ void FrameSplitter::rewrite() {
   // A mask or an index can lead to an address as aligned as the stack from
   // one that is not.
   std::vector<bool> Handed(Regions.size(), KeepsAll),
-      TellsLowBits(Handed.size()),
       FullyAligned(Regions.size(),
                    Indexed || Objects.Indexed || Objects.ByNumber);
+  std::vector<uint64_t> Told(Regions.size(), 1);
   bool NamesEntry = false, NamesEnds = false;
   for (const FrameUse &Use : Uses) {
     if (!Use.Region) {
@@ -527,10 +550,8 @@ void FrameSplitter::rewrite() {
     if (Use.Kind != Reads::Bytes) {
       Handed[*Use.Region] = true;
       NamesEnds |= Use.Disp == Regions[*Use.Region].End;
-      const auto *Mask =
-          llvm::dyn_cast<llvm::BinaryOperator>(Use.Operand->getUser());
-      if (Mask && Mask->getOpcode() == llvm::Instruction::And)
-        TellsLowBits[*Use.Region] = true;
+      Told[*Use.Region] = std::max(Told[*Use.Region],
+                                   frameBitsAlignment(bitsTold(*Use.Operand)));
     }
     if (AsStack(Use))
       FullyAligned[*Use.Region] = true;
@@ -541,10 +562,9 @@ void FrameSplitter::rewrite() {
   for (size_t I = 0; I < Regions.size(); ++I)
     if (Handed[I])
       Pieces.push_back(
-          {Regions[I], TellsLowBits[I]
-                           ? kSyntheticStackAlignment
-                           : frameRegionAlignment(Regions[I], Frame.EntryOffset,
-                                                  FullyAligned[I])});
+          {Regions[I],
+           std::max(Told[I], frameRegionAlignment(Regions[I], Frame.EntryOffset,
+                                                  FullyAligned[I]))});
   const FrameStorage Storage =
       layOutFrameStorage(std::move(Pieces), Frame.EntryOffset, NamesEntry);
 

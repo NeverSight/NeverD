@@ -713,6 +713,8 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   // lowest bits of, and each whose alignment an access that needs it was
   // proved to have.
   std::vector<int64_t> Numbers, LowBits, AlignedAddresses;
+  // The alignment that keeps what a mask or a tag says of an address.
+  std::map<int64_t, uint64_t> Told;
   // The bytes a call fills or copies by a count it is passed as a constant.
   std::vector<std::pair<int64_t, int64_t>> Transfers;
   // Whether a run-time value moves an address.
@@ -846,35 +848,51 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
                  : std::nullopt;
     };
     if (E.Kind == ExprKind::BinOp) {
-      // The bits a mask without the highest keeps of an address are a number.
-      const auto KeepsLowBits = [&] {
+      // The constant a mask or a tag is.
+      std::optional<uint64_t> Bits;
+      if ((E.Op == NdOp::INT_AND || E.Op == NdOp::INT_OR) && E.Type &&
+          E.Type->Size && E.Type->Size <= sizeof(uint64_t))
         for (const ExprPtr &Operand : E.Operands)
-          if (const HighExpr *Mask =
+          if (const HighExpr *Literal =
                   Operand ? unwrapIntegerView(Operand.get()) : nullptr;
-              Mask && Mask->Kind == ExprKind::Const && E.Type && E.Type->Size &&
-              E.Type->Size <= sizeof(uint64_t))
-            return !(Mask->ConstVal >> (8 * E.Type->Size - 1) & 1);
-        return false;
+              !Bits && Literal && Literal->Kind == ExprKind::Const)
+            Bits = Literal->ConstVal;
+      const auto Tells = [&](int64_t Disp, uint64_t Low) {
+        uint64_t &Alignment = Told[Disp];
+        Alignment = std::max(Alignment, frameBitsAlignment(Low));
       };
-      const bool Masks = E.Op == NdOp::INT_AND && KeepsLowBits();
+      // The bits a mask without the highest keeps of an address are a number.
+      const bool Masks = E.Op == NdOp::INT_AND && Bits &&
+                         !(*Bits >> (8 * E.Type->Size - 1) & 1);
       if (readsFrameNumber(E.Op) || Masks) {
         for (size_t I = 0; I < E.Operands.size(); ++I)
           if (const auto Disp = FrameOperand(I)) {
             if (!Prints())
               continue;
             (Masks ? LowBits : Numbers).push_back(*Disp);
+            if (Masks)
+              Tells(*Disp, *Bits);
           } else if (E.Operands[I]) {
             Value(*E.Operands[I]);
           }
         return;
       }
-      // The distance of two addresses is a number as well, of both.
-      const bool Moves =
-          ((E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_AND ||
-            E.Op == NdOp::INT_OR) &&
-           (FrameOperand(0) || FrameOperand(1))) ||
-          (E.Op == NdOp::INT_SUB && FrameOperand(0) && !FrameOperand(1));
-      Indexed |= Moves && Prints();
+      // A tag goes into bits the stack's alignment leaves clear. The distance
+      // of two addresses is a number as well, of both.
+      const auto Tagged = FrameOperand(0) ? FrameOperand(0) : FrameOperand(1);
+      if (E.Op == NdOp::INT_OR && Bits && Tagged &&
+          *Bits < kSyntheticStackAlignment &&
+          !(static_cast<uint64_t>(FrameBaseOffset + *Tagged) & *Bits)) {
+        if (Prints())
+          Tells(*Tagged, *Bits);
+      } else {
+        const bool Moves =
+            ((E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_AND ||
+              E.Op == NdOp::INT_OR) &&
+             Tagged) ||
+            (E.Op == NdOp::INT_SUB && FrameOperand(0) && !FrameOperand(1));
+        Indexed |= Moves && Prints();
+      }
     }
     E.forEachChildExpr([&](const ExprPtr &Child) {
       if (Child)
@@ -1233,9 +1251,14 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
                              : 0);
   // The stack's alignment tells the lowest bits of an address, whatever the
   // size of its object.
-  for (const int64_t Disp : LowBits)
-    if (const auto Run = RunOfAddress(Disp); Run != Runs.end())
-      Alignments[Run - Runs.begin()] = kSyntheticStackAlignment;
+  for (const auto &[Disp, Alignment] : Told)
+    if (const auto At = RunOfAddress(Disp); At != Runs.end()) {
+      const size_t Run = At - Runs.begin();
+      Alignments[Run] =
+          std::max({Alignments[Run], Alignment,
+                    frameRegionAlignment(Runs[Run], FrameBaseOffset,
+                                         FullyAligned[Run])});
+    }
   splitFrameStorage(Runs, Alignments, FrameBaseOffset,
                     !Numbers.empty() || !LowBits.empty());
 }

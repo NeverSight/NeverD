@@ -77,6 +77,11 @@ struct FramePiece {
 uint64_t frameRegionAlignment(const FrameRegion &Region, uint64_t EntryOffset,
                               bool AsStack);
 
+/// The alignment that keeps the lowest bits of a frame address where it moves,
+/// for a mask that reads \p Bits of them or clears those, or a tag that fills
+/// them.  The stack's alignment tells no others.
+uint64_t frameBitsAlignment(uint64_t Bits);
+
 /// The storage of a function's frame that leaves out the bytes that hold no
 /// object.
 struct FrameStorage {

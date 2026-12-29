@@ -10,6 +10,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/bit.h"
 
 #include <algorithm>
 #include <iterator>
@@ -53,6 +54,10 @@ uint64_t frameRegionAlignment(const FrameRegion &Region, uint64_t EntryOffset,
   while (Alignment > 1 && (0 - Begin) % Alignment + Alignment > Size)
     Alignment /= 2;
   return Alignment;
+}
+
+uint64_t frameBitsAlignment(uint64_t Bits) {
+  return llvm::bit_ceil(std::min(Bits, kSyntheticStackAlignment - 1) + 1);
 }
 
 namespace {

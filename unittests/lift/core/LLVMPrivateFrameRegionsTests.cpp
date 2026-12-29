@@ -386,6 +386,12 @@ TEST(LLVMFrameRegions, ANumberTellsOneActivationFromAnother) {
   // Its lowest bits are those the original's had.
   EXPECT_EQ(Uses("  %x = and i64 %p.n, 15\n", true),
             "frame:[16 x i8]/16{-16,-8@8} var_m20:i64/8@-32");
+  // Of several masks the widest one tells.
+  for (const char *Masks :
+       {"  %l = and i64 %p.n, 15\n  %o = and i64 %p.n, 1\n",
+        "  %l = and i64 %p.n, 1\n  %o = and i64 %p.n, 15\n"})
+    EXPECT_EQ(Uses(std::string(Masks) + "  %x = add i64 %l, %o\n", true),
+              "frame:[16 x i8]/16{-16,-8@8} var_m20:i64/8@-32");
   EXPECT_EQ(Uses("  %x = lshr i64 %p.n, 4\n"), Own);
   EXPECT_EQ(Uses("  %x = lshr i64 %p.n, 4\n", true), Kept);
   // How far two objects lie apart is one, and needs both.
@@ -397,6 +403,22 @@ TEST(LLVMFrameRegions, ANumberTellsOneActivationFromAnother) {
   EXPECT_EQ(Uses("  %x = ptrtoint ptr %frame_end to i64\n", true), Own);
   EXPECT_EQ(Uses("  %x = xor i64 %rsp_init, %p.n\n", true),
             "frame:[16 x i8]/16{-16,-8@8} var_m20:i64/8@-32");
+
+  // What a mask leaves of an address lies in the one object there is, and
+  // has the bits of the original's.
+  const auto Masks = [](const std::string &Mask) {
+    Lifted L("i64 @f(i64 %a)", at("p", -16) + R"(
+  store i64 %a, ptr %p
+  %x = and i64 %p.n, )" + Mask + R"(
+  %held = load i64, ptr %p
+  %all = xor i64 %held, %x
+  ret i64 %all
+)");
+    return L.split(objects({{-16, -8}})) ? L.allocations() : "whole";
+  };
+  EXPECT_EQ(Masks("%a"), "frame:[16 x i8]/16{-16,-8@8}");
+  // Where it clears a bit, that one counts, and not the others.
+  EXPECT_EQ(Masks("-5"), "frame:[8 x i8]/8{-16,-8@0}");
 }
 
 TEST(LLVMFrameRegions, APartOfAnAddressIsNone) {
@@ -643,6 +665,40 @@ void take(void *p, uint64_t length) {
 }
 int main(void) { return f(905) != 7 || __builtin_memcmp(seen, "905", 4); }
 )");
+}
+
+TEST(LLVMFrameRegions, ATagLeavesAnAddressInItsObject) {
+  const auto Tags = [](int64_t Disp, int64_t Bits, int64_t End = -24) {
+    Lifted L("i64 @f()",
+             at("p", Disp) + at("q", -16) + "  %tagged = or i64 %p.n, " +
+                 std::to_string(Bits) + R"(
+  store i64 5, ptr %p
+  store i64 7, ptr %q
+  %r = call i64 @take(i64 %tagged, ptr %q)
+  ret i64 %r
+)",
+             "declare i64 @take(i64, ptr)");
+    const bool Split = L.split(objects({{Disp, End}, {-16, 0}}));
+    if (Split)
+      L.runs("#define TAG " + std::to_string(Bits) + R"(
+uint64_t take(uint64_t tagged, void *q) {
+  return tagged % 16 % (2 * TAG) == TAG
+             ? *(uint64_t *)(tagged - TAG) + *(uint64_t *)q
+             : 0;
+}
+int main(void) { return f() != 12; }
+)");
+    return Split ? L.allocations() : "whole";
+  };
+  EXPECT_EQ(Tags(-40, 1), "frame:[32 x i8]/16{-40,-24@0}{-16,0@16}");
+  // Only the bits it takes have to be clear where the object lies now.
+  EXPECT_EQ(Tags(-32, 1), "frame:[24 x i8]/8{-32,-24@0}{-16,0@8}");
+  EXPECT_EQ(Tags(-32, 4), "frame:[24 x i8]/8{-32,-24@0}{-16,0@8}");
+  EXPECT_EQ(Tags(-40, 8, -32), "frame:[24 x i8]/16{-40,-32@0}{-16,0@8}");
+  // What the stack's alignment does not tell of the address may be set.
+  EXPECT_EQ(Tags(-40, 16), "whole");
+  EXPECT_EQ(Tags(-56, 16), "whole");
+  EXPECT_EQ(Tags(-32, 8), "whole");
 }
 
 TEST(LLVMFrameRegions, TheStacksAlignmentAnswersAMask) {

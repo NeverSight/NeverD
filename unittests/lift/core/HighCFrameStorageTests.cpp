@@ -566,6 +566,55 @@ TEST(HighCFrameStorage, AnAddressMovesByWhatIsAddedToIt) {
   )");
 }
 
+TEST(HighCFrameStorage, ATagLeavesAnAddressInItsObject) {
+  const auto Tags = [](int64_t Disp, uint64_t Bits, int64_t End,
+                       uint64_t Again = 0, bool Read = true) {
+    Printed C({{Disp, End}, {-16, -8}});
+    const ExprPtr Tagged = P::step(NdOp::INT_OR, P::at(Disp), number(Bits));
+    C.store(P::at(Disp), number(1, 4)).store(P::at(-16), P::parameter(1));
+    if (!Read)
+      C.set(P::variable(MedVar::Temp, 1), Tagged);
+    C.call("take", {Read ? Tagged : P::at(Disp), P::at(-16)});
+    if (Again)
+      C.call("take",
+             {P::step(NdOp::INT_OR, P::at(Disp), number(Again)), P::at(-16)});
+    C.returns(plus(word(Disp, 4), word(-16)));
+    // The entry stack pointer is 8 past a multiple of 16.
+    if (Bits < 16 && !((Disp + 8) & Bits) && !Again && Read)
+      C.runs("#define TAG " + std::to_string(Bits) + R"(
+  int take(uintptr_t tagged, uintptr_t other) {
+    if (tagged % 16 % (2 * TAG) != TAG) return 1;
+    *(uint32_t *)(tagged - TAG) += 100;
+    *(uint64_t *)other += 1000;
+    return 0;
+  }
+  int main(void) { return f(1, 2) != 1103; }
+)");
+    return C.declares();
+  };
+  EXPECT_EQ(Tags(-40, 1, -36), "struct frame_1000 { uint64_t var_m10; uint32_t "
+                               "var_m28; } stack_storage;");
+  // The object lies where the bits the tag takes are clear.
+  EXPECT_EQ(Tags(-40, 4, -36), "struct frame_1000 { uint64_t var_m10; uint32_t "
+                               "var_m28; } stack_storage;");
+  for (const uint64_t Again : {0, 1})
+    EXPECT_EQ(Tags(-40, 8, -36, Again),
+              "_Alignas(16) struct frame_1000 { uint32_t var_m28; uint64_t "
+              "var_m10; } stack_storage;")
+        << Again;
+  // Not where nothing reads the address with its tag.
+  EXPECT_EQ(Tags(-40, 8, -36, 0, /*Read=*/false),
+            "struct frame_1000 { uint64_t var_m10; uint32_t var_m28; } "
+            "stack_storage;");
+  // What the stack's alignment does not tell of the address may be set.
+  EXPECT_EQ(Tags(-32, 8, -28),
+            "_Alignas(16) struct frame_1000 { uint8_t gap0[8]; uint32_t "
+            "var_m20; uint8_t var_m1C[12]; uint64_t var_m10; } stack_storage;");
+  EXPECT_EQ(Tags(-40, 16, -36),
+            "_Alignas(16) struct frame_1000 { uint32_t var_m28; uint8_t "
+            "var_m24[20]; uint64_t var_m10; } stack_storage;");
+}
+
 TEST(HighCFrameStorage, AnAddressReachesToTheEndOfItsObject) {
   Printed C({{-40, -32}, {-24, -16}});
   C.store(P::at(-40), P::parameter(0))
@@ -899,6 +948,11 @@ TEST(HighCFrameStorage, ACopyNothingReadsNamesNoPlace) {
   // join it with the next one.
   EXPECT_EQ(Declares([&](Printed &C) {
               C.set(Kept, plus(P::at(-32), P::parameter(1)));
+            }),
+            Alone);
+  // And no tag it would hold asks for a place whose bits are clear.
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, P::step(NdOp::INT_OR, P::at(-32), number(8)));
             }),
             Alone);
   // A call that sets the register again does not read it.

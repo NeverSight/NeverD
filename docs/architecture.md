@@ -16421,11 +16421,13 @@ the original had from a multiple of its alignment, which is no more than an
 object of its size can need. It takes the smaller of two orders, the frame's and
 the one that begins with the most aligned region, and in either puts next what
 needs the fewest bytes before it. An access of sixteen bytes needs that
-alignment only at an address that has it. Where an index, a mask or a number the
+alignment only at an address that has it. Where an index or a number the
 function computes can lead to an aligned address, the regions keep the stack's
-own, and a mask that reads an address's low bits finds the bits the original's
-had. In a function that returns again, as after `setjmp`, no object of the
-storage becomes a local.
+own. A mask that reads or clears an address's low bits, or a tag that fills
+them, needs what keeps those bits as the original's address had them
+(`frameBitsAlignment`): `buffer | 1` moves no local to a multiple of sixteen. In
+a function that returns again, as after `setjmp`, no object of the storage
+becomes a local.
 
 HighC prints the objects of a region that no address leaves as separate locals,
 without the region's idle bytes, and the other regions as one record,

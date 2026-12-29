@@ -1761,6 +1761,19 @@ std::string laidOut(const Runs &Regions, bool NamesEntry = false) {
          std::to_string(Storage.EntryPlace);
 }
 
+TEST(FrameStorage, AMaskAsksForTheBitsItTakes) {
+  EXPECT_EQ(frameBitsAlignment(0), 1u);
+  EXPECT_EQ(frameBitsAlignment(1), 2u);
+  EXPECT_EQ(frameBitsAlignment(2), 4u);
+  EXPECT_EQ(frameBitsAlignment(3), 4u);
+  EXPECT_EQ(frameBitsAlignment(7), 8u);
+  EXPECT_EQ(frameBitsAlignment(8), 16u);
+  EXPECT_EQ(frameBitsAlignment(15), 16u);
+  // The stack is no more aligned than that.
+  EXPECT_EQ(frameBitsAlignment(16), 16u);
+  EXPECT_EQ(frameBitsAlignment(~uint64_t{0}), 16u);
+}
+
 TEST(FrameStorage, RegionsLieWithTheFewestBytesBetweenThem) {
   EXPECT_EQ(laidOut({}), "size 0 entry 0");
   EXPECT_EQ(laidOut({{-0x18, -8}}), "-24@0 size 16 entry 24");
