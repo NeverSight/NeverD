@@ -4477,7 +4477,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       S += exprStrAsTypedArg(*Op, FloatParam);
       continue;
     }
-    std::string Arg = exprStr(Imm ? *Imm : *Op);
+    // A separate store of the outgoing word can require the image's
+    // original array. Its format use still reads exactly the literal.
+    const auto Format = I == 0 && Source == 0 && !RecordCall &&
+                                !E.Operands.empty() && Op == E.Operands[0].get()
+                            ? localPrintFormat(E)
+                            : std::nullopt;
+    if (Format)
+      Note.clear();
+    std::string Arg = Format ? *Format : exprStr(Imm ? *Imm : *Op);
     if (PointerArgument)
       PointerArgumentOperands.erase(PointerArgument);
     // A signed result of at least an int's width passes the same register

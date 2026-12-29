@@ -985,6 +985,8 @@ public:
       ComparisonTexts;
   llvm::DenseMap<const SwitchCase *, std::string> CaseTexts;
   const std::string *comparisonConstant(const HighExpr &E) const;
+  /// Only the format operand of the verified local UCRT forwarder.
+  std::optional<std::string> localPrintFormat(const HighExpr &Call) const;
   c_detail::WindowsPrintfCall printfArguments(const HighExpr &Call,
                                               llvm::StringRef Name,
                                               size_t Printed) const;

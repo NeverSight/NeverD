@@ -758,6 +758,9 @@ public:
   prototypedParamCount(const llvm::Function &Callee) const;
   bool looksLikeHiddenSretOperand(const llvm::Value *Arg) const;
   std::string printedCalleeName(const llvm::CallBase &Call) const;
+  /// Whether the local function passes its first argument to the UCRT
+  /// narrow formatter without using it as a data address.
+  bool forwardsPrintFormat(const llvm::CallBase &Call) const;
   /// The C library routine \p Call reaches, directly or through its import,
   /// whose declaration types its arguments and result: one a header the unit
   /// includes declares, or one the runtime's tables type (Prototype), which

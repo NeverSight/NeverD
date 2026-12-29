@@ -103,6 +103,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
@@ -9354,8 +9355,35 @@ bool kernelStringSlot(const BinaryImage &Img, const llvm::CallBase &Call,
 }
 } // namespace
 
+bool LLVMCWriter::forwardsPrintFormat(const llvm::CallBase &Call) const {
+  if (!Img || Opts.Format != BinaryFormat::COFF || !Call.getCalledFunction() ||
+      Call.arg_empty() || Call.getMetadata("neverd.source.analyst-call") ||
+      userDeclaresRoutine(printedCalleeName(Call)))
+    return false;
+  const auto *Type = Call.getArgOperand(0)->getType();
+  if (!Type->isIntegerTy(Img->getPointerSize() * 8) &&
+      !(Type->isPointerTy() && !Type->getPointerAddressSpace()))
+    return false;
+  const auto Entry = linkedCalleeAddress(Call);
+  return Entry && med_calling_conv_detail::windowsPrintForwarder(*Img, *Entry);
+}
+
 std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
                                          const llvm::Value *Operand) {
+  // Preserve each arm of a conditional format choice. A second use,
+  // including a pointer comparison, still needs the original address.
+  if (Opts.Format == BinaryFormat::COFF && Merge.hasOneUse() &&
+      Merge.getType()->isIntegerTy() && llvm::isa<llvm::Constant>(Operand))
+    if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(*Merge.user_begin());
+        Call && !Call->arg_empty() && Call->getArgOperand(0) == &Merge &&
+        forwardsPrintFormat(*Call))
+      if (const auto Address = imageDataVA(Operand))
+        if (auto Literal =
+                imageStringLiteral(Img, *Address,
+                                   /*AllowEmpty=*/true,
+                                   /*Narrow=*/true, Relocations, &SymbolSizes))
+          return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" +
+                 *Literal + ")";
   const auto *Number = llvm::dyn_cast<llvm::ConstantInt>(Operand);
   if (Img && Img->X86LinuxSites && Number &&
       Number->getBitWidth() == Img->getPointerSize() * 8) {
@@ -9418,8 +9446,10 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
   // A declared C string parameter fixes the byte width, including a short
   // literal whose following bytes would fail a generic wide-string probe.
   if (const llvm::Function *Callee = Call.getCalledFunction();
-      Callee && Callee->isDeclaration() &&
-      libc::isCStringParameter(printedCalleeName(Call), ArgIdx))
+      Callee && ((Callee->isDeclaration() &&
+                  libc::isCStringParameter(printedCalleeName(Call), ArgIdx)) ||
+                 (ArgIdx == 0 && llvm::isa<llvm::Constant>(Arg) &&
+                  forwardsPrintFormat(Call))))
     if (const auto Address = imageDataVA(Arg))
       if (const auto Literal =
               imageStringLiteral(Img, *Address,

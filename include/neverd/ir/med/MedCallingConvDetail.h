@@ -157,6 +157,10 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
 /// local va_list helper to a UCRT stdio import.
 bool win64PrintForwarder(const BinaryImage &Image, va_t Entry);
 
+/// The first parameter reaches the narrow format slot of the UCRT
+/// formatter. Verify the same forwarding chain as for variadic recovery.
+bool windowsPrintForwarder(const BinaryImage &Image, va_t Entry);
+
 /// Bound recovered source arguments before sizing variadic overflow.
 void boundSourcePrintCalls(const BinaryImage &Image,
                            std::vector<MedFunc> &Funcs);

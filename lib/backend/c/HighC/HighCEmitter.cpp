@@ -73,6 +73,7 @@
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDynamicStack.h"
 #include "neverd/loader/AArch64MemoryImage.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
@@ -3473,6 +3474,26 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     OS << "\n";
 }
 
+std::optional<std::string>
+HighCWriter::localPrintFormat(const HighExpr &Call) const {
+  if (!Opts.Image || Opts.Format != BinaryFormat::COFF ||
+      Call.IntrinsicId != Intrinsic::None || Call.IsIndirectCall ||
+      Call.SourceCalleeType || Call.SourceCallHint || !Call.CallAddr ||
+      Call.Operands.empty() || !Call.Operands.front())
+    return std::nullopt;
+  const auto &Arg = *Call.Operands.front();
+  const auto *Value = unwrapIntegerView(&Arg);
+  if (!Value || Value->Kind != ExprKind::Const ||
+      !isExactAddressProvenance(Value->ConstProvenance) || !Arg.Type ||
+      Arg.Type->Size != Opts.Image->getPointerSize() ||
+      userDeclaresCallee(callIdentifier(Call)) ||
+      !med_calling_conv_detail::windowsPrintForwarder(*Opts.Image,
+                                                      Call.CallAddr))
+    return std::nullopt;
+  return imageStringLiteral(Opts.Image, Value->ConstVal, /*AllowEmpty=*/true,
+                            /*Narrow=*/true, SharedRelocations, &SymbolSizes);
+}
+
 void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   ImageObjects.clear();
   UnbackedEscapes.clear();
@@ -4942,6 +4963,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         if (auto It = ImageObjects.find(*VA); It != ImageObjects.end())
           It->second.CallSlot = true;
     const auto Callee = debugCallee(E);
+    if (localPrintFormat(E))
+      TextOperands.insert(&E.Operands.front());
     // Only direct text arguments can stop at the terminator. Even in
     // printf("%s", names[i]) the base of the addition is still a table.
     if (E.IntrinsicId == Intrinsic::None && !E.IsIndirectCall &&
