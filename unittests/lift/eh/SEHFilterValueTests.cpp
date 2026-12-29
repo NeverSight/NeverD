@@ -15,6 +15,7 @@
 #include "FrameExprText.h"
 #include "SEHFilterValues.h"
 #include "SEHFrameTouches.h"
+#include "X86/RegistrationFilterBody.h"
 #include "gtest/gtest.h"
 
 #include "neverd/ir/Limits.h"
@@ -53,6 +54,8 @@ constexpr uint64_t Stack = 0x7fff0000, Shared = 0x1000;
 /// The words of the frame below this belong to the filter, and those below
 /// Floor are on the stack it runs on.
 constexpr int64_t OwnWords = -0x28, Floor = -0x50, Lowest = -0x60;
+/// Scratch space below the parent for values kept by an x86 filter.
+constexpr int64_t RegistrationBottom = -0x200;
 constexpr size_t SharedWords = 64;
 
 /// Few values, so that two are often equal, also in their lower half alone.
@@ -63,16 +66,21 @@ constexpr uint64_t Values[] = {0,          1,          2,           3,
 const ExprPtr FramePointer = Function::variable(MedVar::Reg, 90, 0x28);
 constexpr int64_t FramePointerAt = -0x10;
 
-ExprPtr at(int64_t Disp) {
-  const uint64_t StackPointer = getTargetRegInfo(Arch::X64).StackPointer;
-  ExprPtr Base = Function::variable(MedVar::Reg, 91, StackPointer);
+ExprPtr frameAddress(int64_t Disp, Arch TargetArch) {
+  const TypeRef Pointer = TargetArch == Arch::X86 ? Half : Word;
+  const uint64_t StackPointer = getTargetRegInfo(TargetArch).StackPointer;
+  ExprPtr Base = Function::variable(MedVar::Reg, 91, StackPointer, Pointer);
   if (Disp % 16) {
-    Base = FramePointer;
+    Base = Function::variable(MedVar::Reg, FramePointer->Var.Id,
+                              FramePointer->Var.RegOff, Pointer);
     Disp -= FramePointerAt;
   }
   const NdOp Op = Disp < 0 ? NdOp::INT_SUB : NdOp::INT_ADD;
-  return Function::step(Op, Base, number(Disp < 0 ? -Disp : Disp));
+  Base->Var.TheArch = TargetArch;
+  return Function::step(
+      Op, Base, number(Disp < 0 ? -Disp : Disp, Pointer->Size), Pointer);
 }
+ExprPtr at(int64_t Disp) { return frameAddress(Disp, Arch::X64); }
 ExprPtr word(int64_t Disp, TypeRef Type = Word) {
   return Function::load(at(Disp), std::move(Type));
 }
@@ -102,7 +110,7 @@ ExprPtr fold(const std::vector<HighStmt> &Body) {
 /// Runs a filter's statements, or its value. A call of a routine sees all
 /// memory but the filter's own words, and changes it.
 struct Machine : high_body::HighMachine {
-  std::array<uint8_t, 0x40 - Lowest> Frame{};
+  std::array<uint8_t, 0x40 - RegistrationBottom> Frame{};
   std::array<uint64_t, SharedWords> Others{};
   std::array<uint64_t, 3> Arguments{};
   std::vector<uint64_t> Calls;
@@ -129,17 +137,18 @@ struct Machine : high_body::HighMachine {
       byte(Address + I) = static_cast<uint8_t>(Value >> (8 * I));
   }
   uint8_t &byte(uint64_t Address) {
-    return Frame.at(Address - Stack - static_cast<uint64_t>(Lowest));
+    return Frame.at(Address - Stack -
+                    static_cast<uint64_t>(RegistrationBottom));
   }
   /// The frame without the filter's words and the stack it runs on.
   std::vector<uint8_t> visible() const {
-    return {Frame.begin() + (OwnWords - Lowest), Frame.end()};
+    return {Frame.begin() + (OwnWords - RegistrationBottom), Frame.end()};
   }
 
   uint64_t variable(const HighExpr &E) override {
     if (E.Var.Kind == MedVar::Param)
       return Arguments.at(E.Var.Id);
-    if (seh_filter::isEntryStackPointer(E, Arch::X64))
+    if (seh_filter::isEntryStackPointer(E, E.Var.TheArch))
       return Stack;
     return Variables.at(varKey(E.Var));
   }
@@ -211,13 +220,13 @@ struct Machine : high_body::HighMachine {
 /// second and the third time, when the frame holds what the runs before left.
 /// A body that C itself lets run in two orders says nothing.
 void expectSame(const std::vector<HighStmt> &Body, const ExprPtr &Value,
-                uint64_t Seed) {
+                uint64_t Seed, int64_t Bottom = Lowest) {
   for (const uint64_t First : {0, 1, 3})
     for (const bool Backwards : {false, true}) {
       std::mt19937 Random(static_cast<uint32_t>(Seed + First));
       const auto Any = [&] { return Values[Random() % std::size(Values)]; };
       Machine Original;
-      for (int64_t At = Lowest; At < 0x40; At += 8)
+      for (int64_t At = Bottom; At < 0x40; At += 8)
         Original.store(Stack + static_cast<uint64_t>(At), Any(), 8);
       for (uint64_t &Other : Original.Others)
         Other = Any();
@@ -237,7 +246,7 @@ void expectSame(const std::vector<HighStmt> &Body, const ExprPtr &Value,
                            Stack + static_cast<uint64_t>(FramePointerAt)},
                           {varKey(NeverSet->Var), Garbage}};
           // The stack the filter runs on is anyone's between two runs.
-          for (int64_t At = Lowest; At < Floor; At += 8)
+          for (int64_t At = Bottom; At < Floor; At += 8)
             M->store(Stack + static_cast<uint64_t>(At), Below, 8);
         }
         va_t Jump = 0;
@@ -270,7 +279,16 @@ struct Maker {
   va_t NextLabel = 0x2000;
   bool MayCall = false;
 
-  explicit Maker(uint32_t Seed) : Random(Seed) { MayCall = chance(2); }
+  Arch TargetArch;
+  explicit Maker(uint32_t Seed, Arch TargetArch = Arch::X64)
+      : Random(Seed), TargetArch(TargetArch) {
+    MayCall = chance(2);
+  }
+
+  ExprPtr at(int64_t Disp) const { return frameAddress(Disp, TargetArch); }
+  ExprPtr word(int64_t Disp, TypeRef Type = Word) const {
+    return Function::load(at(Disp), std::move(Type));
+  }
 
   bool chance(unsigned OneIn) { return Random() % OneIn == 0; }
   template <size_t N> int64_t one(const int64_t (&Of)[N]) {
@@ -811,4 +829,258 @@ TEST(SEHFilterFolding, TheStackItRunsOnHoldsNothingOfTheValue) {
     EXPECT_EQ(folded(Runs), "none");
   }
 }
+
+/// The registration's entry stack and the stack a filter runs on have
+/// different origins. Both use 32-bit addresses, even on a 64-bit host.
+namespace registration {
+ExprPtr variable(decltype(MedVar::Kind) Kind, int Id, uint64_t Register = 0) {
+  ExprPtr E = Function::variable(Kind, Id, Register, Half);
+  E->Var.TheArch = Arch::X86;
+  return E;
+}
+
+ExprPtr below(int64_t Offset) {
+  const auto SP = getTargetRegInfo(Arch::X86).StackPointer;
+  return Function::step(NdOp::INT_SUB, variable(MedVar::Reg, 91, SP),
+                        number(-Offset, Half->Size), Half);
+}
+
+seh_filter::RegistrationFilterFrame frame() {
+  seh_filter::RegistrationFilterFrame Frame;
+  Frame.TargetArch = Arch::X86;
+  Frame.IsPrivate = [](int64_t At, const HighExpr &) { return At < OwnWords; };
+  Frame.IsReachable = [](int64_t At) { return At >= OwnWords; };
+  Frame.FreeBelow = Floor;
+  return Frame;
+}
+
+ExprPtr decision(const Function &F,
+                 const seh_filter::RegistrationFilterFrame &Frame = frame()) {
+  return seh_filter::foldRegistrationFilterBody(F.F.Body, Frame);
+}
+
+TEST(RegistrationFilterFolding, TheExpressionDoesWhatTheFilterDoes) {
+  const std::map<VarKey, int64_t> Frames = {
+      {varKey(FramePointer->Var), FramePointerAt}};
+  auto Frame = frame();
+  Frame.Frames = &Frames;
+  // The generator can also name words below the parent's usual floor.
+  Frame.FreeBelow = Lowest;
+  constexpr uint32_t Filters = 20000;
+  unsigned Folded = 0;
+  for (uint32_t Seed = 0; Seed < Filters && !HasFatalFailure(); ++Seed) {
+    const auto Body = Maker(Seed, Arch::X86).filter();
+    if (const ExprPtr Value =
+            seh_filter::foldRegistrationFilterBody(Body, Frame)) {
+      ++Folded;
+      expectSame(Body, Value, Seed, RegistrationBottom);
+    }
+  }
+  EXPECT_GT(Folded, Filters / 2);
+}
+
+TEST(RegistrationFilterFolding, TheFilterStackIsNotTheRegistrationFrame) {
+  auto Frame = frame();
+  const auto SP = getTargetRegInfo(Arch::X86).StackPointer;
+  const auto Top = variable(MedVar::Reg, 93, SP);
+  Top->Var.SSAVer = 1;
+  Frame.Stack = seh_filter::FilterStack{varKey(Top->Var), Floor};
+  const auto Save = Function::step(NdOp::INT_SUB, Top, number(4, 4), Half);
+  Function F;
+  F.store(below(Public), number(27, 4))
+      .store(Save, number(9, 4))
+      .returns(Function::step(NdOp::INT_SUB,
+                              Function::load(below(Public), Half),
+                              Function::load(Save, Half), Half));
+  const ExprPtr Value = decision(F, Frame);
+  ASSERT_TRUE(Value);
+  Machine M;
+  EXPECT_EQ(M.value(Value), 18u);
+  EXPECT_EQ(M.load(Stack + Public, 4), 27u);
+  EXPECT_EQ(M.load(Stack + Floor - 8, 4), 0u);
+}
+
+TEST(RegistrationFilterFolding, AComparisonDoesNotNarrowTheOtherDecision) {
+  const auto X = variable(MedVar::Param, 0);
+  Function F, Then;
+  Then.returns(is(X, number(1, 4)));
+  F.decides(X, Then).returns(number(UINT32_MAX, 4));
+  const ExprPtr Choice = decision(F);
+  ASSERT_TRUE(Choice);
+  ASSERT_TRUE(Choice->Type);
+  EXPECT_EQ(Choice->Type->Size, 4u);
+  expectSame(F.F.Body, Choice, 35);
+}
+
+TEST(RegistrationFilterFolding, ACallBeforeAChoiceRunsOnEitherPath) {
+  const auto Argument = variable(MedVar::Param, 0);
+  const auto Name = variable(MedVar::Temp, 100);
+  ExprPtr Choice = Function::step(NdOp::SELECT, Argument, Name, Half);
+  Choice->Operands.push_back(number(7, 4));
+  Function F;
+  F.set(Name, Function::called("work", {Argument}, Half)).returns(Choice);
+  const ExprPtr Value = decision(F);
+  ASSERT_TRUE(Value);
+  expectSame(F.F.Body, Value, 31);
+  auto NoSpace = frame();
+  NoSpace.FreeBelow.reset();
+  EXPECT_FALSE(decision(F, NoSpace));
+}
+
+TEST(RegistrationFilterFolding, ExceptionInformationKeepsThePointerWidth) {
+  auto Frame = frame();
+  Frame.PointersSlot = Public;
+  Function F;
+  F.returns(Function::load(below(Public), Half));
+  const ExprPtr Read = decision(F, Frame);
+  ASSERT_TRUE(
+      seh_filter::callsNamed(Read.get(), seh_filter::kExceptionInformation));
+  ASSERT_TRUE(Read->Type);
+  EXPECT_EQ(Read->Type->Kind, NdTypeKind::Ptr);
+  EXPECT_EQ(Read->Type->Size, getTargetRegInfo(Arch::X86).PointerSize);
+}
+
+TEST(RegistrationFilterFolding, AChangedPointerCannotNameExceptionInformation) {
+  auto Frame = frame();
+  Frame.PointersSlot = Public;
+  Function F;
+  F.store(below(Public + 1), number(9, 1))
+      .returns(Function::load(below(Public), Half));
+  EXPECT_FALSE(decision(F, Frame));
+  Function Short;
+  Short.returns(Function::load(below(Public), Truth));
+  const ExprPtr Read = decision(Short, Frame);
+  ASSERT_TRUE(Read);
+  EXPECT_EQ(Read->Kind, ExprKind::Load);
+}
+
+TEST(RegistrationFilterFolding, ASecondInvocationSeesThePreviousStore) {
+  const auto X = variable(MedVar::Param, 0);
+  Function F, Then;
+  // One path reads the upper half of a private slot. Another writes all
+  // its bytes. The next invocation still sees that write.
+  Then.returns(Function::load(below(Own + 2), NdType::makeInt(2, false)));
+  F.decides(X, Then).store(below(Own), number(0x43210000, 4)).returns(X);
+  const ExprPtr Value = decision(F);
+  ASSERT_TRUE(Value);
+  Machine M;
+  EXPECT_EQ(M.value(Value), 0u);
+  M.Arguments[0] = 1;
+  EXPECT_EQ(M.value(Value), 0x4321u);
+}
+
+TEST(RegistrationFilterFolding, TheTestCanChangeWhatTheNextOperandReads) {
+  Function F;
+  const auto Test = Function::called("work", {}, Half);
+  F.store(below(Public), number(9, 4))
+      .returns(Function::step(
+          NdOp::BOOL_OR, Test,
+          is(Function::load(below(Public), Half), number(12, 4)), Truth));
+  const ExprPtr Value = decision(F);
+  ASSERT_TRUE(Value);
+  expectSame(F.F.Body, Value, 29013);
+}
+
+TEST(RegistrationFilterFolding, ADeadStoreStillRunsItsCallsInOrder) {
+  const auto T = variable(MedVar::Temp, 101);
+  Function F;
+  F.set(T, Function::called("first", {number(1, 4)}, Half))
+      .store(below(Own),
+             Function::step(NdOp::INT_ADD, T,
+                            Function::called("second", {number(2, 4)}, Half),
+                            Half))
+      .returns(number(0, 4));
+  const ExprPtr Value = decision(F);
+  ASSERT_TRUE(Value);
+  expectSame(F.F.Body, Value, 192595);
+}
+
+TEST(RegistrationFilterFolding, ACallCannotMoveBeforeAnEarlierRead) {
+  const auto T = variable(MedVar::Temp, 101);
+  const auto Call = Function::called("work", {number(1, 4)}, Half);
+  Function F;
+  F.set(T, Function::load(below(Public), Half))
+      .returns(Function::step(NdOp::INT_SUB, Call, T, Half));
+  const ExprPtr Value = decision(F);
+  ASSERT_TRUE(Value);
+  expectSame(F.F.Body, Value, 1560);
+}
+
+TEST(RegistrationFilterFolding, AVariableKeepsOneReadOfSharedMemory) {
+  const auto T = variable(MedVar::Temp, 101);
+  const auto Read = Function::load(number(Shared, 4), Half);
+  Function F;
+  F.set(T, Read).returns(Function::step(NdOp::INT_ADD, T, T, Half));
+  const ExprPtr Value = decision(F);
+  ASSERT_TRUE(Value);
+  expectSame(F.F.Body, Value, 0);
+  Function Store;
+  Store.store(below(Public), Read).returns(Function::load(below(Public), Half));
+  const ExprPtr Kept = decision(Store);
+  ASSERT_TRUE(Kept);
+  expectSame(Store.F.Body, Kept, 1);
+}
+
+TEST(RegistrationFilterFolding, ArgumentSetupCannotSwallowAnEffect) {
+  const auto SP = getTargetRegInfo(Arch::X86).StackPointer;
+  const auto Top = variable(MedVar::Reg, 93, SP);
+  Top->Var.SSAVer = 1;
+  const auto Address = Function::step(NdOp::INT_SUB, Top, number(4, 4), Half);
+  Function Effect;
+  Effect.store(Address, Function::called("work", {}, Half))
+      .returns(number(1, 4));
+  EXPECT_FALSE(decision(Effect));
+  Function Ordered;
+  Ordered.store(Address, number(5, 4)).returns(number(1, 4));
+  Ordered.F.Body.front().MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  EXPECT_FALSE(decision(Ordered));
+  auto Observed = Function::load(below(Public), Half);
+  Observed->SourceObservedLoad = true;
+  Function Read;
+  Read.store(Address, Observed).returns(number(0, 4));
+  EXPECT_FALSE(decision(Read));
+}
+
+/// A value computed before a second call or a partial write can be needed
+/// several times, including on just one of a branch's paths. Compare the
+/// calls and memory as well as the decision, in both C evaluation orders.
+TEST(RegistrationFilterFolding, KeptWordsHaveTheirOriginalValues) {
+  const auto X = variable(MedVar::Param, 0);
+  const auto Y = variable(MedVar::Param, 1);
+  const auto T = variable(MedVar::Temp, 101);
+  const auto U = variable(MedVar::Temp, 102);
+  const auto Load = [](int64_t At) { return Function::load(below(At), Half); };
+  const auto Call = [](ExprPtr Argument) {
+    return Function::called("work", {std::move(Argument)}, Half);
+  };
+  unsigned Folded = 0;
+  constexpr unsigned Cases = 1024;
+  for (unsigned I = 0; I < Cases && !HasFatalFailure(); ++I) {
+    SCOPED_TRACE(I);
+    Function F;
+    const int64_t At = (I & 1) ? Public : Own;
+    F.store(below(At), Y);
+    F.set(T, (I & 2) ? Call(X) : Load(At));
+    if (I & 4)
+      F.store(below(At + ((I & 8) ? 1 : 0)), number(7, (I & 8) ? 1 : 4));
+    if (I & 16)
+      F.does(Call(Y));
+    F.set(U, (I & 32) ? Call(T) : Load(Public));
+    if (I & 64)
+      F.store(below(Public), (I & 128) ? U : T);
+    const auto Result = Function::step(NdOp::INT_SUB, T, U, Half);
+    if (I & 256) {
+      Function Then;
+      Then.returns((I & 512) ? Load(At) : Y);
+      F.decides(X, Then);
+    }
+    F.returns(Result);
+    if (const ExprPtr Value = decision(F)) {
+      ++Folded;
+      expectSame(F.F.Body, Value, I);
+    }
+  }
+  EXPECT_GT(Folded, Cases / 2);
+}
+} // namespace registration
 } // namespace

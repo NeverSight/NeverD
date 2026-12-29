@@ -92,6 +92,9 @@ void recoverSwitchStatements(HighFunc &Func,
 /// True when control never reaches the statement after \p S: a return,
 /// jump, noreturn call or endless loop.
 bool highStmtEndsItsBlock(const HighStmt &S);
+/// Whether control never runs past \p S, a switch recovered from a jump table:
+/// every value that reaches the table's jump has a case, and each case leaves.
+bool leavesByItsTable(const HighFunc &Func, const HighStmt &S);
 /// Whether \p Size bytes at \p Address are always there to read, or with
 /// \p Write to write, so that the access raises nothing.
 using HighQuietAccess = llvm::function_ref<bool(const HighExpr &Address,

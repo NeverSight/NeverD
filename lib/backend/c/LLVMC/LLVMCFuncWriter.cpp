@@ -11004,7 +11004,7 @@ bool LLVMCWriter::writeWin32ContextReport(llvm::Function &Fn, va_t Entry) {
       if (VA == Frame->Check)
         Check = &F;
     }
-    if (!Translate || !Plain(*Translate) || Translate->arg_size() != 2 ||
+    if (!Translate || !Plain(*Translate) || Translate->arg_size() != 1 ||
         !Check || Check->arg_size() != 1 || Check->isVarArg() ||
         Check->getCallingConv() != llvm::CallingConv::C ||
         !Check->getArg(0)->getType()->isIntegerTy(32) ||

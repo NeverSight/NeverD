@@ -29,6 +29,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace neverd::seh_filter {
@@ -83,6 +84,10 @@ public:
   /// load being one: the record's pointer is two.
   unsigned depthOf(const HighExpr *E) const;
 
+  /// Whether another read could observe different data outside the current
+  /// frame and the records supplied by the dispatcher.
+  bool readsShared(const ExprPtr &E) const;
+
   void noteAssign(const HighExpr &Dst, const HighExpr &Value);
 
   /// \p E with the reads it holds named.
@@ -95,6 +100,35 @@ private:
   Arch TargetArch;
   const std::set<int64_t> *CodeSlots;
   std::map<VarKey, unsigned> Depths;
+};
+
+/// Simplify a comparison or a wrapping sum without dropping a width change.
+ExprPtr readableFilterValue(ExprPtr E);
+
+/// Strip integer views of a Boolean comparison.
+ExprPtr filterComparison(ExprPtr E);
+
+/// A comma expression for the action before a filter's decision.
+ExprPtr sequenceFilter(ExprPtr First, ExprPtr Rest);
+
+/// Join two decisions without narrowing the wider result.
+ExprPtr filterChoice(ExprPtr Cond, ExprPtr Then, ExprPtr Else);
+
+/// A filter may run more than once in the same frame. A read on any path
+/// can find bytes that another invocation stored, even if the dispatcher
+/// and all the other callbacks ignore that word.
+class FilterMemory {
+public:
+  using Bytes = std::pair<int64_t, int64_t>;
+  void beginRound() { Omitted.clear(); }
+  void read(Bytes Range) { Read.insert(Range); }
+  void omit(Bytes Range) { Omitted.push_back(Range); }
+  bool observes(Bytes Range) const;
+  bool mustRepeat() const;
+
+private:
+  std::set<Bytes> Read;
+  std::vector<Bytes> Omitted;
 };
 
 /// How a filter's statements see the frame it decides in.

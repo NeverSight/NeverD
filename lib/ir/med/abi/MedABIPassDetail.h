@@ -200,6 +200,13 @@ struct CallSetupStackLane {
   uint16_t MemoryOffset;
 };
 
+/// Whether \p V may be made from the stack pointer: some value it is computed
+/// from is, or this cannot follow them all.  A loaded value, a call's result
+/// and an argument are none; where such a one points into the frame, the
+/// function keeps the address of what lies there.
+bool mayBeMadeFromStackPointer(const MedVar &V, const TargetRegInfo &TRI,
+                               MedDefSiteIndex &Definitions);
+
 /// Outgoing scalar stores that agree along every predecessor path
 /// to a call. Unknown writes, calls, independent entries and cycles stop the
 /// proof. Offsets are relative to the call's SP, using its exact SSA basis.

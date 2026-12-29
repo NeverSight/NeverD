@@ -17,6 +17,7 @@
 #include "MedABIPassDetail.h"
 #include "MedStackDeltaCache.h"
 #include "MedVariadicDetail.h"
+#include "X86/PushedCallWords.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
@@ -2843,6 +2844,36 @@ void recoverCallAbi(
   // The loop adds no blocks, so one index serves every call's walks.
   const MedBlockIdIndex BlockIds(Func);
   std::optional<OwnFramePlaces> OwnPlaces; // once a call asks
+  const auto ownPlaces = [&]() -> const OwnFramePlaces & {
+    if (!OwnPlaces)
+      OwnPlaces.emplace(Func, TRI, [&](const MedVar &Address) {
+        return StackDeltas.query(Address);
+      });
+    return *OwnPlaces;
+  };
+  // The stack bytes a routine of this image takes, by its own recovery.
+  const auto stackBytesOf = [&](const MedOp &Call) -> std::optional<int64_t> {
+    if (Call.Opcode != NdOp::CALL || !Call.NumInputs ||
+        !Call.Inputs[0].isConst() || !CalleeRegArity || !CalleeTotalArity)
+      return std::nullopt;
+    const va_t Entry = Call.Inputs[0].ConstVal;
+    noteRead(Entry);
+    const auto Registers = CalleeRegArity->find(Entry);
+    const auto All = CalleeTotalArity->find(Entry);
+    if (Registers == CalleeRegArity->end() || Registers->second < 0 ||
+        All == CalleeTotalArity->end() || All->second < Registers->second)
+      return std::nullopt;
+    if (CalleeIsVariadic)
+      if (const auto It = CalleeIsVariadic->find(Entry);
+          It != CalleeIsVariadic->end() && It->second)
+        return std::nullopt;
+    return int64_t(All->second - Registers->second) * TRI.PointerSize;
+  };
+  std::optional<PushedCallWords> PushedWords;
+  if (Convention && Convention->ArgumentsPushed &&
+      !(Img && isGoCode(*Img, Func.Entry)))
+    PushedWords.emplace(Func, TRI, BlockIds, StackDeltas, ownPlaces,
+                        stackBytesOf);
   const auto WriterSlot = TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
                                   Img && Func.Name == "apply_relocate_add"
                               ? relocationWriterSlot(*Img, Func, StackDeltas)
@@ -3371,6 +3402,8 @@ void recoverCallAbi(
             BoundFPResult = true;
             Definitions.invalidate();
             StackDeltas.invalidate();
+            if (PushedWords)
+              PushedWords->invalidate();
             DefinedValues.clear();
             DefinedValuesBuilt = false;
             LeftByCalls.reset();
@@ -3874,16 +3907,18 @@ void recoverCallAbi(
       // some on the stack; a forwarder's promoted registers count after the
       // two-pass recovery), or a linked import (a PLT entry or an IAT slot),
       // whether or not its signature is known, wherever imports cannot be
-      // __fastcall.  Its live integer argument registers are scratch, which
-      // would shift every stack argument up a slot (`__fprintf_chk(stream, 2,
-      // fmt, ...)` passed the ECX and EDX an earlier block left before its
-      // stream), and a forwarder passes none of its own on to it.
+      // __fastcall, as a variadic one never is.  Its live integer argument
+      // registers are scratch, which would shift every stack argument up a
+      // slot (`__fprintf_chk(stream, 2, fmt, ...)` passed the ECX and EDX an
+      // earlier block left before its stream), and a forwarder passes none of
+      // its own on to it.
       const bool RegparmOnly =
           Convention && Convention->RegparmOnlyForInternalCalls;
       const bool StackOnlyImport =
           IsDirectImport && Img && Convention &&
-          !(Convention->ImportsMayTakeRegisterArguments &&
-            Convention->ImportsMayTakeRegisterArguments(*Img));
+          (!Convention->ImportsMayTakeRegisterArguments ||
+           !Convention->ImportsMayTakeRegisterArguments(*Img) ||
+           importIsVariadic(*Img, CI.TargetAddr));
       // With the caller selected alone, the local print wrapper has no
       // inferred arity. The checked stack list still excludes ECX and EDX.
       const bool LocalPrint =
@@ -4408,12 +4443,8 @@ void recoverCallAbi(
         const auto IsOwn = [&](int Slot) {
           if (!HaveCallSpDelta)
             return false;
-          if (!OwnPlaces)
-            OwnPlaces.emplace(Func, TRI, [&](const MedVar &Address) {
-              return StackDeltas.query(Address);
-            });
-          return OwnPlaces->anyIn(CallSpDelta + OffsetOf(Slot),
-                                  CallLayout.SlotBytes);
+          return ownPlaces().anyIn(CallSpDelta + OffsetOf(Slot),
+                                   CallLayout.SlotBytes);
         };
         int Words = StackPrefix;
         while (Words < MaxArgs &&
@@ -5402,6 +5433,88 @@ void recoverCallAbi(
       }
       if (MaterializedJoin)
         StackDeltas.invalidate();
+      if (PushedWords) {
+        // Every word this call is known to take, and past them, where nobody
+        // says how many it takes, what was pushed for it.
+        const int64_t SlotBytes = CallLayout.SlotBytes;
+        const bool Variadic = HeaderVariadic || OpenVariadicArity;
+        const bool Counted = CalleeArgs >= 0 && !Variadic;
+        const int Known = std::max(CalleeArgs, StackArgBase);
+        int End = Counted ? std::min(Known, MaxArgs) : MaxArgs;
+        std::optional<int64_t> Bytes;
+        if (Counted && !(UseExternalArity && ExternalArity->FpArgs > 0))
+          Bytes = (Known - StackArgBase) * SlotBytes;
+        PushedWords->record(Blk, OI, Bytes, Counted || Variadic);
+
+        bool Joined = false;
+        const auto Find =
+            [&](int Slot) -> std::optional<PushedCallWords::Reaching> {
+          const bool Taken = Slot < CalleeArgs;
+          const int64_t Place = CallSpDelta + CallLayout.CallStackBase +
+                                (Slot - StackArgBase) * SlotBytes;
+          const auto Accepts = [&](const MedVar &Value) {
+            return !NoIndirectArgument(Value) &&
+                   !isIncomingRegisterSave(TRI, Fmt, Value, &Func) &&
+                   !(Img && i386GetPcCall(*Img, Value)) &&
+                   (Taken ||
+                    !holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Value));
+          };
+          // Only Windows compilers compute one argument between two pushes
+          // without knowing the callee, whose words its cleanup then counts.
+          // Elsewhere a cleanup can be merged with the padding of the next
+          // call, and is no bound.
+          const PushedCallWords::Terms Wanted{
+              /*Pushed=*/!Taken,
+              /*KnownCallees=*/!Taken && Fmt != BinaryFormat::COFF, Accepts};
+          if (!Taken && ownPlaces().anyIn(Place, SlotBytes))
+            return std::nullopt;
+          auto Reaching =
+              PushedWords->reaching(Blk, OI, Place, Wanted, StackJoins);
+          if (!Taken && Reaching && PushedWords->takenLater(Blk, OI, Place))
+            return std::nullopt;
+          return Reaching;
+        };
+        if (!HaveCallSpDelta || IsTailJump || Op.IsTailCall)
+          End = 0;
+        for (int K = StackArgBase; K < End; ++K) {
+          if (FoundMask[K] || InsideWholeValue(K))
+            continue;
+          const auto Reaching = Find(K);
+          if (!Reaching) {
+            if (K >= CalleeArgs)
+              break;
+            continue;
+          }
+          const MedVar &Value = Reaching->Value;
+          // As in the call's own block, a double alone in its words is one
+          // argument where nothing gives each of them a position.
+          const int Lanes = static_cast<int>(Value.Size / SlotBytes);
+          bool Whole = K >= CalleeArgs && !Reaching->Join && Lanes > 1 &&
+                       !Reaching->Offset && Value.Size % SlotBytes == 0 &&
+                       Value.Size <= x86reg::FPURegSize && K + Lanes <= End;
+          for (int L = 1; Whole && L < Lanes; ++L) {
+            const auto Next = FoundMask[K + L] ? std::nullopt : Find(K + L);
+            Whole = Next && !Next->Join && Next->Value == Value &&
+                    Next->Offset == L * SlotBytes;
+          }
+          if (Reaching->Join) {
+            JoinedValues.resize(StackJoins.Nodes.size());
+            Found[K] = Materialize(Materialize, *Reaching->Join);
+            Joined = true;
+          } else if (Whole || Value.Size == SlotBytes) {
+            Found[K] = Value;
+          } else {
+            Found[K] =
+                ExtractStackLane(Value, Reaching->Offset, SlotBytes, SlotBytes);
+          }
+          FoundMask[K] = true;
+          FromStackScan[K] = true;
+          if (Whole)
+            WholeValues.emplace(K, Lanes);
+        }
+        if (Joined)
+          StackDeltas.invalidate();
+      }
 
       // A call that takes every argument from the stack is passed nothing by
       // what a scratch register held at entry where this function takes no
@@ -7396,8 +7509,12 @@ void recoverCallAbi(
                 Delta && *Delta >= 0 &&
                 *Delta <= limits::kVariadicOverflowBaseMax &&
                 TRI.PointerSize > 0 && (*Delta % TRI.PointerSize) == 0) {
+              // An i386 function that reaches its arguments by address was
+              // found then, with the parameters it names
+              // (detectCdeclStackParams).
+              if (VariadicOnStack || !Func.IsVariadic)
+                Func.VariadicOverflowBase = *Delta;
               Func.IsVariadic = true;
-              Func.VariadicOverflowBase = *Delta;
               if (InternalVaListConsumer) {
                 const int FixedPrefix =
                     std::max(0, static_cast<int>(CI.Args.size()) - 1);
@@ -8100,8 +8217,10 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
     int K = 0;
     for (const auto *CI : It->second)
       K = std::max(K, static_cast<int>(CI->Args.size()) - FixedPrefix);
-    if (K <= 0)
-      continue; // every vararg fit in registers — the save area suffices
+    // Every vararg fit in registers: the save area suffices.  On i386 every
+    // caller passed the named parameters at most.
+    if (K <= 0 && !(Convention && Convention->StackOnlyVariadicCallees))
+      continue;
 
     if (K > limits::kMaxCallArgs)
       K = limits::kMaxCallArgs;

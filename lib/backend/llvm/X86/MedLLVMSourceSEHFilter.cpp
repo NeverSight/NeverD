@@ -43,7 +43,8 @@ prepareSourceFilter(llvm::Function &Parent,
   auto Prepared = prepareCallback(Parent, Request, WorkUsed, true);
   if (!Prepared)
     return Prepared.takeError();
-  SourceFilterPlan Plan{std::move(*Prepared), {}, {}, {}, {}};
+  SourceFilterPlan Plan;
+  Plan.Callback = std::move(*Prepared);
   auto &Callback = Plan.Callback;
   const std::set<const llvm::BasicBlock *> Body(Request.Blocks.begin(),
                                                 Request.Blocks.end());
@@ -215,8 +216,6 @@ SourceFilter commitSourceFilter(llvm::Function &Parent,
         Marker->eraseFromParent();
     }
   }
-  for (auto *Store : Plan.PrivateWrites)
-    llvm::cast<llvm::StoreInst>(Values[Store])->eraseFromParent();
   Builder.CreateBr(llvm::cast<llvm::BasicBlock>(Values[Request.Entry]));
   return Result;
 }

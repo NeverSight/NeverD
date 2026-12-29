@@ -5094,6 +5094,11 @@ public:
            readsBackStoredBytes(*Flow, Store, CallsFill, Budget, Discards);
   }
 
+  /// A load reached by reads() can feed only unused copies and views.
+  bool hasOnlyDeadCopies(const MedOp &Load) {
+    return Flow && Flow->Reads.onlyDeadCopiesAndExtensions(Load.Output, Budget);
+  }
+
   /// Whether nothing takes the value \p Load reads: every copy, view and
   /// join of it is dead, and each register that holds one is overwritten
   /// before anything could read it unnamed. A compiler releases a word it
@@ -5101,7 +5106,7 @@ public:
   /// reads that register only where its callee may take it as an argument,
   /// which the counts of a call through a pointer do not say (passedOn).
   bool discards(const MedOp &Load) {
-    if (!Flow->Reads.onlyDeadCopiesAndExtensions(Load.Output, Budget))
+    if (!hasOnlyDeadCopies(Load))
       return false;
     const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
     const IntegerArgumentLayout Layout = TRI.integerArgumentLayout(Format);
@@ -5312,6 +5317,24 @@ frameStoreReaders(MedFunc &Func, Arch Architecture, BinaryFormat Format,
 
 bool judgesUnreadPushes(Arch Architecture, BinaryFormat Format) {
   return Architecture == Arch::X64 && Format != BinaryFormat::COFF;
+}
+
+void markRegistrationFilterSaves(MedFunc &Func) {
+  if (!Func.RegistrationStates || !Func.RegistrationStates->Display ||
+      Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
+      Func.FrameSize <= 0)
+    return;
+  // The runtime supplies no incoming value for these registers. A read
+  // through an alias or a live copy still makes their spill observable.
+  FrameReadBack ReadBack(Func, Arch::X86, BinaryFormat::COFF);
+  for (const FrameAccess &Store : ReadBack.ownStores())
+    if (Store.Op->NumInputs == 2 && !Store.Op->PrologueSave &&
+        Store.Op->Inputs[1].Kind == MedVar::Unspecified &&
+        !ReadBack.reads(Store, /*CallsFill=*/true, /*Escapes=*/true,
+                        [&](const MedOp &Load) {
+                          return ReadBack.hasOnlyDeadCopies(Load);
+                        }))
+      Store.Op->PrologueSave = true;
 }
 
 void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format) {

@@ -187,6 +187,11 @@ struct CallArgumentConvention {
   /// return and parameters are the call's carriers, with no hidden result.
   /// Null where an indirect call keeps an unprototyped callee.
   bool (*ScalarPrototypeCall)(const NdType &Prototype) = nullptr;
+  /// The caller pushes its stack arguments one by one, so the call that
+  /// computes one of them can stand between two pushes.  What was pushed
+  /// before it outlives it, but for the words it takes itself
+  /// (PushedCallWords).
+  bool ArgumentsPushed = false;
 };
 
 /// The calling convention MedIR records for code of \p A in a \p F image, or

@@ -1755,7 +1755,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
         const auto *Translate = Get(Frame->Translate);
         const auto *Check = Get(Frame->Check);
         const auto Type = typeToC(Func.ReturnType);
-        if (!Translate || Translate->Params.size() != 2 || !Plain(*Translate) ||
+        if (!Translate || Translate->Params.size() != 1 || !Plain(*Translate) ||
             !Check || Check->Params.size() != 1 || Check->SourceTypeHint ||
             Check->IsVariadic || Check->AnalysisOnly || debugFunction(*Check) ||
             sourceBodyOrigin(*Check) ||

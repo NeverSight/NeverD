@@ -8,10 +8,11 @@
 /// programs whose functions under test are assembler text, as clang builds no
 /// such code: a `__finally` MSVC compiles to jump out of itself, a function
 /// profile-guided optimization lays out in two parts, a switch through a table
-/// of image-relative addresses. NeverD exports each whole program to HighC and
-/// to LLVM C. Built from that C alone at three levels, it must print what the
-/// original prints. The lane builds with clang and lld-link and runs the
-/// programs under Wine.
+/// of image-relative addresses. Programs for x86 Windows, where a function
+/// links a record of its scopes into a chain on the stack. NeverD exports each
+/// whole program to HighC and to LLVM C. Built from that C alone at three
+/// levels, it must print what the original prints. The lane builds with clang
+/// and lld-link and runs the programs under Wine.
 //===----------------------------------------------------------------------===//
 
 #include "WindowsSourceLane.h"
@@ -42,6 +43,7 @@ struct Program {
   /// How clang compiles the original. Optimized, it may itself keep a value
   /// in a register that the dispatch of a fault overwrites.
   std::string Level = "-O1";
+  Machine For = Machine::X64;
 };
 
 /// The routines the programs and their exports import, by the DLL Windows and
@@ -60,9 +62,21 @@ constexpr ImportLibrary Imports[] = {
 constexpr ImportLibrary UnwindImport[] = {
     {"unwind.lib", "LIBRARY vcruntime140.dll\nEXPORTS\n_local_unwind\n"}};
 
+/// The same for x86, where the compiler calls routines of ntdll.dll for the
+/// arithmetic of 64-bit integers.
+constexpr ImportLibrary Imports32[] = {
+    {"crt.lib", "LIBRARY msvcrt.dll\nEXPORTS\nprintf\nvprintf\nputs\nexit\n"
+                "abort\nmalloc\nfree\nmemcpy\nmemset\n_except_handler3\n"
+                "_local_unwind2\n_global_unwind2\n"},
+    {"ntdll.lib", "LIBRARY ntdll.dll\nEXPORTS\n_alldiv\n_allmul\n_allrem\n"
+                  "_allshl\n_allshr\n_aulldiv\n_aullrem\n_aullshr\n"
+                  "_chkstk\n"},
+};
+
 /// What every object with floating-point code refers to, and the division the
 /// compiler's runtime library holds: HighC divides 128 bits by 64 for DIV.
 constexpr const char *Shims = R"(int _fltused = 0;
+#ifdef __SIZEOF_INT128__
 typedef unsigned __int128 Wide;
 static Wide divide(Wide A, Wide B, Wide *Rest) {
   Wide Quotient = 0, Part = 0;
@@ -85,6 +99,7 @@ Wide __umodti3(Wide A, Wide B) {
   divide(A, B, &Rest);
   return Rest;
 }
+#endif
 )";
 
 /// The function an export calls the program's entry point.
@@ -96,19 +111,22 @@ std::optional<std::string> entryFunction(const std::string &Image) {
   }
   const auto *COFF =
       llvm::dyn_cast<llvm::object::COFFObjectFile>(Binary->getBinary());
-  if (!COFF || !COFF->getPE32PlusHeader())
+  if (!COFF || (!COFF->getPE32PlusHeader() && !COFF->getPE32Header()))
     return std::nullopt;
   return "sub_" +
          llvm::utohexstr(COFF->getImageBase() +
-                         COFF->getPE32PlusHeader()->AddressOfEntryPoint);
+                         (COFF->getPE32PlusHeader()
+                              ? COFF->getPE32PlusHeader()->AddressOfEntryPoint
+                              : COFF->getPE32Header()->AddressOfEntryPoint));
 }
 
 /// Builds \p P, exports it whole in both views, builds each export at three
 /// levels, and runs all: each must print what the original prints.
 void expectExportsRunAsOriginal(const Program &P) {
 #if !defined(__linux__) || !defined(__x86_64__)
-  GTEST_SKIP() << "runs x64 Windows programs under Wine on x86-64 Linux";
+  GTEST_SKIP() << "runs Windows programs under Wine on x86-64 Linux";
 #else
+  const bool X86 = P.For == Machine::X86;
   std::string Missing;
   const std::optional<Lane> Tools = findLane(NEVERD_TEST_CLANG, Missing);
   if (!Tools)
@@ -118,18 +136,23 @@ void expectExportsRunAsOriginal(const Program &P) {
   const std::string Include = Dir.file("include");
   ASSERT_TRUE(writeHeaders(Include));
   std::vector<std::string> Libraries;
-  ASSERT_EQ(makeImportLibraries(*Tools, Dir, Imports, Libraries), "");
-  if (!llvm::is_contained(P.Files, "seh_own_unwind.s"))
+  ASSERT_EQ(makeImportLibraries(*Tools, Dir,
+                                X86 ? llvm::ArrayRef<ImportLibrary>(Imports32)
+                                    : Imports,
+                                Libraries, P.For),
+            "");
+  if (!X86 && !llvm::is_contained(P.Files, "seh_own_unwind.s"))
     ASSERT_EQ(makeImportLibraries(*Tools, Dir, UnwindImport, Libraries), "");
 
   std::string Output;
   const auto Compile = [&](const std::string &In, const std::string &Object,
                            llvm::StringRef Level) {
-    return run(Tools->Clang,
-               {"--target=x86_64-pc-windows-msvc", "-fms-extensions",
-                "-fasync-exceptions", "-fno-strict-aliasing", "-Wno-everything",
-                "-isystem", Include, Level.str(), "-c", In, "-o", Object},
-               Dir, Output);
+    std::vector<std::string> Args = targetArguments(P.For);
+    Args.insert(Args.end(),
+                {"-fms-extensions", "-fasync-exceptions",
+                 "-fno-strict-aliasing", "-Wno-everything", "-isystem", Include,
+                 Level.str(), "-c", In, "-o", Object});
+    return run(Tools->Clang, Args, Dir, Output);
   };
   const auto Link = [&](const std::vector<std::string> &Objects,
                         const std::string &Entry, const std::string &Image) {
@@ -139,6 +162,9 @@ void expectExportsRunAsOriginal(const Program &P) {
                                   "-entry:" + Entry, "-subsystem:console",
                                   "-force:multiple", "-ignore:4006",
                                   "-ignore:4088",    "-out:" + Image};
+    // The table of x86 handlers needs a note clang gives no assembler text.
+    if (X86)
+      Args.push_back("-safeseh:no");
     Args.insert(Args.end(), Objects.begin(), Objects.end());
     Args.insert(Args.end(), Libraries.begin(), Libraries.end());
     return run(Tools->Link, Args, Dir, Output);
@@ -300,6 +326,17 @@ TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
 TEST(SEHSourceRuns, FiltersComputeWhatTheOriginalsDo) {
   expectExportsRunAsOriginal(
       {{"seh_filter_values.c"}, "seen 905 trace 4", "-O1"});
+}
+
+/// What a call finds on the stack of an x86 program, where every argument is a
+/// word there: words pushed before the call that computes the next one, lists
+/// of arguments that are handed on, structures passed by value.
+TEST(SEHSourceRuns, CallsFindTheirWordsOnTheStack) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"call_words.c"}, "fast 1606 hidden 9 handed 9", Level, Machine::X86});
+  }
 }
 
 /// Arguments on the stack of functions whose handlers go on in a loop: there

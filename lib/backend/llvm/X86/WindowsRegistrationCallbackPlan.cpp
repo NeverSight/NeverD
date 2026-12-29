@@ -7,6 +7,7 @@
 #include "WindowsRegistrationFramePrivate.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/LLVMControlFlowFailure.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/LLVMSourceSEHFilter.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
@@ -372,12 +373,16 @@ prepareCallback(llvm::Function &Parent,
       if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Instruction)) {
         const auto *Return =
             llvm::dyn_cast_or_null<llvm::ReturnInst>(Call->getNextNode());
-        const bool SourceResult =
-            SourceProjection && Return && sourceSEHFilterResult(*Return);
+        // The bundles of a filter's result and of a jump without a proved
+        // target name source facts, no state of the original call.
+        const bool SourceMark =
+            (SourceProjection && Return && sourceSEHFilterResult(*Return)) ||
+            (Call->hasOperandBundles() &&
+             llvm_control_flow_failure::get(*Call));
         if ((llvm::isa<llvm::CallInst>(Call) &&
              llvm::cast<llvm::CallInst>(Call)->isMustTailCall()) ||
             (Call->isInlineAsm() && !x86DivideErrorDivisor(*Call, Arch::X86)) ||
-            (Call->hasOperandBundles() && !SourceResult) ||
+            (Call->hasOperandBundles() && !SourceMark) ||
             Call->hasFnAttr(llvm::Attribute::ReturnsTwice))
           return reject("callback call depends on its original ABI context");
       }

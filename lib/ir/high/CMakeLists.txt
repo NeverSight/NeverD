@@ -58,6 +58,7 @@ add_neverd_component_library(NeverDIRHigh
   structure/HighEHStructurer.cpp
   structure/SEHRegionLayout.cpp
   structure/ItaniumHandlers.cpp
+  structure/X86/RegistrationFilterBody.cpp
   structure/X86/X86RegistrationDisplay.cpp
   structure/X86/X86RegistrationRegions.cpp
   structure/X86/X86RegistrationFilter.cpp

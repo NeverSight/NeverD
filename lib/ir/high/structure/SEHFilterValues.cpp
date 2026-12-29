@@ -70,9 +70,15 @@ bool callsNamed(const HighExpr *E, llvm::StringRef Name) {
 
 ExprPtr callOfRuntime(llvm::StringRef Name, TypeRef Type) {
   ExprPtr Call = HighExpr::makeCall(Name.str(), 0, {});
-  // A pointer in <excpt.h>, which casts to the word the machine holds it as
-  // wherever that is what something reads.
-  Call->Type = Name == kExceptionInformation ? NdType::makePtr() : Type;
+  // <excpt.h> returns a pointer. A load of the registration slot has
+  // already proved its width, including the four-byte pointer on x86.
+  if (Name == kExceptionInformation) {
+    Call->Type = NdType::makePtr();
+    if (Type)
+      Call->Type->Size = Type->Size;
+  } else {
+    Call->Type = std::move(Type);
+  }
   return Call;
 }
 
@@ -142,6 +148,28 @@ unsigned ExceptionReads::depthOf(const HighExpr *E) const {
   return depthOf(E->Operands[0].get()) == 1 ? 2 : 0;
 }
 
+static bool isPlain(const HighExpr &Access) {
+  return Access.MemoryOrdering == NdMemoryOrdering::None &&
+         Access.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+}
+
+bool ExceptionReads::readsShared(const ExprPtr &E) const {
+  if (!E)
+    return false;
+  if (E->Kind == ExprKind::Load) {
+    if (!isPlain(*E) || E->Operands.size() != 1)
+      return true;
+    // A pointer in a frame word can point outside the frame. Only the
+    // word holding it, and the dispatcher's own records, are private.
+    const auto *Address = E->Operands.front().get();
+    if (!frameDistance(Address, Frames, TargetArch) && !depthOf(Address))
+      return true;
+  }
+  return readsShared(E->IndirectTarget) ||
+         llvm::any_of(E->Operands,
+                      [&](const ExprPtr &Part) { return readsShared(Part); });
+}
+
 void ExceptionReads::noteAssign(const HighExpr &Dst, const HighExpr &Value) {
   if (Dst.Kind != ExprKind::Var)
     return;
@@ -183,6 +211,124 @@ ExprPtr ExceptionReads::rewrite(const ExprPtr &E, unsigned Budget) const {
   return Result == E ? Result : keepViewValid(std::move(Result));
 }
 
+static bool hasSize(const ExprPtr &E, uint16_t Size) {
+  return E && E->Type && E->Type->Size == Size;
+}
+
+/// What is zero just where \p E is: past its views, but none that drops
+/// bits.
+static const HighExpr *zeroWith(const HighExpr *E) {
+  while (const HighExpr *Inner = E ? viewedBy(*E) : nullptr) {
+    if (!E->Type || !Inner->Type || Inner->Type->Size > E->Type->Size)
+      return E;
+    E = Inner;
+  }
+  return E;
+}
+
+/// \p E as the source says it, which the function's own statements get from
+/// passes a filter's value does not go through: `a - b == 0` is how the
+/// machine compares, and a wrapping sum is unsigned.
+ExprPtr readableFilterValue(ExprPtr E) {
+  if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2)
+    return E;
+  if (E->Op == NdOp::INT_ADD || E->Op == NdOp::INT_SUB) {
+    if (!E->Type || E->Type->Kind != NdTypeKind::Int || !E->Type->IsSigned)
+      return E;
+    const TypeRef Unsigned = NdType::makeInt(E->Type->Size, /*S=*/false);
+    auto Sum = std::make_shared<HighExpr>(*E);
+    Sum->Type = Unsigned;
+    for (ExprPtr &Operand : Sum->Operands)
+      if (hasSize(Operand, Unsigned->Size) && Operand->Kind == ExprKind::Load) {
+        Operand = std::make_shared<HighExpr>(*Operand);
+        Operand->Type = Unsigned;
+      }
+    return Sum;
+  }
+  if (E->Op != NdOp::INT_EQUAL && E->Op != NdOp::INT_NOTEQUAL)
+    return E;
+  const HighExpr *Zero = peelViews(E->Operands[1].get());
+  const HighExpr *Left = zeroWith(E->Operands[0].get());
+  if (!Zero || Zero->Kind != ExprKind::Const || Zero->ConstVal || !Left ||
+      Left->Kind != ExprKind::BinOp || Left->Operands.size() != 2)
+    return E;
+  ExprPtr A = Left->Operands[0];
+  ExprPtr B = Left->Operands[1];
+  if (!Left->Type || !hasSize(A, Left->Type->Size) ||
+      !hasSize(B, Left->Type->Size))
+    return E;
+  if (Left->Op == NdOp::INT_ADD) {
+    if (B->Kind != ExprKind::Const)
+      return E;
+    const uint16_t Size = B->Type->Size;
+    const uint64_t Mask = Size >= sizeof(uint64_t)
+                              ? ~uint64_t{0}
+                              : (uint64_t{1} << (Size * 8)) - 1;
+    B = HighExpr::makeConst((0 - B->ConstVal) & Mask, Size,
+                            ConstantAddressProvenance::Scalar);
+  } else if (Left->Op != NdOp::INT_SUB) {
+    return E;
+  }
+  auto Compare = std::make_shared<HighExpr>(*E);
+  Compare->Operands = {std::move(A), std::move(B)};
+  return Compare;
+}
+
+/// What a comparison's value is whatever width carries it.
+ExprPtr filterComparison(ExprPtr E) {
+  const HighExpr *Inner = peelViews(E.get());
+  if (Inner && Inner->Kind == ExprKind::BinOp &&
+      (Inner->Op == NdOp::INT_EQUAL || Inner->Op == NdOp::INT_NOTEQUAL ||
+       Inner->Op == NdOp::INT_LESS || Inner->Op == NdOp::INT_SLESS ||
+       Inner->Op == NdOp::INT_LESSEQUAL || Inner->Op == NdOp::INT_SLESSEQUAL))
+    return std::make_shared<HighExpr>(*Inner);
+  return E;
+}
+
+ExprPtr sequenceFilter(ExprPtr First, ExprPtr Rest) {
+  if (!First || !Rest)
+    return nullptr;
+  auto Sequence = std::make_shared<HighExpr>();
+  Sequence->Kind = ExprKind::BinOp;
+  Sequence->Op = NdOp::NOP;
+  Sequence->Type = Rest->Type;
+  Sequence->Operands = {std::move(First), std::move(Rest)};
+  return Sequence;
+}
+
+ExprPtr filterChoice(ExprPtr Cond, ExprPtr Then, ExprPtr Else) {
+  if (!Cond || !Then || !Else || !Then->Type || !Else->Type ||
+      !Then->Type->Size || !Else->Type->Size)
+    return nullptr;
+  // The source compares for what it wants; the branch jumps past it.
+  if (Cond->Kind == ExprKind::BinOp && Cond->Op == NdOp::INT_NOTEQUAL) {
+    Cond = std::make_shared<HighExpr>(*Cond);
+    Cond->Op = NdOp::INT_EQUAL;
+    std::swap(Then, Else);
+  }
+  auto Select = std::make_shared<HighExpr>();
+  Select->Kind = ExprKind::BinOp;
+  Select->Op = NdOp::SELECT;
+  // A comparison can occupy just one byte. The other arm may return
+  // EXCEPTION_CONTINUE_EXECUTION, which has every bit of its int set.
+  Select->Type = Else->Type->Size > Then->Type->Size ? Else->Type : Then->Type;
+  Select->Operands = {std::move(Cond), std::move(Then), std::move(Else)};
+  return Select;
+}
+
+static bool overlap(const FilterMemory::Bytes &A,
+                    const FilterMemory::Bytes &B) {
+  return A.first < B.second && B.first < A.second;
+}
+
+bool FilterMemory::observes(Bytes Range) const {
+  return llvm::any_of(Read, [&](Bytes Seen) { return overlap(Seen, Range); });
+}
+
+bool FilterMemory::mustRepeat() const {
+  return llvm::any_of(Omitted, [&](Bytes Write) { return observes(Write); });
+}
+
 namespace {
 
 const std::map<VarKey, int64_t> NoFrames;
@@ -213,10 +359,9 @@ public:
     // another way when the filter runs again: that write stays the next time.
     while (true) {
       Now = {};
-      LeftOut.clear();
+      Memory.beginRound();
       ExprPtr Value = foldList(Body, 0, nullptr);
-      if (llvm::none_of(LeftOut,
-                        [&](const Bytes &Word) { return isFound(Word); }))
+      if (!Memory.mustRepeat())
         return Value;
     }
   }
@@ -235,7 +380,7 @@ private:
   /// Where the frame's own stack ends: a write below it is a call's argument.
   std::optional<int64_t> StackFloor;
   /// Bytes of the frame, from the first to the one behind the last.
-  using Bytes = std::pair<int64_t, int64_t>;
+  using Bytes = FilterMemory::Bytes;
   /// What the filter last wrote to some bytes of the frame, while anything but
   /// memory can say it.
   struct Word {
@@ -257,9 +402,7 @@ private:
     bool Unread = false;
   };
   Known Now;
-  /// What the filter reads as it finds it, on any way, and the words whose
-  /// writes were left out.
-  std::vector<Bytes> Found, LeftOut;
+  FilterMemory Memory;
   /// Where a jump lands in the lists of the body: an `if` jumping past what it
   /// guards holds no statement the jump's target is in.
   struct Label {
@@ -379,98 +522,18 @@ private:
             noteMove(Value);
             return viewed(std::move(Value), Copy->Type);
           }
-          Found.push_back(Read);
+          Memory.read(Read);
         }
-      return readable(Reads.rewrite(keepViewValid(std::move(Copy))));
+      return readableFilterValue(Reads.rewrite(keepViewValid(std::move(Copy))));
     }
     default:
       return nullptr;
     }
   }
 
-  static bool hasSize(const ExprPtr &E, uint16_t Size) {
-    return E && E->Type && E->Type->Size == Size;
-  }
-
-  /// What is zero just where \p E is: past its views, but none that drops
-  /// bits.
-  static const HighExpr *zeroWith(const HighExpr *E) {
-    while (const HighExpr *Inner = E ? viewedBy(*E) : nullptr) {
-      if (!E->Type || !Inner->Type || Inner->Type->Size > E->Type->Size)
-        return E;
-      E = Inner;
-    }
-    return E;
-  }
-
-  /// \p E as the source says it, which the function's own statements get from
-  /// passes a filter's value does not go through: `a - b == 0` is how the
-  /// machine compares, and a wrapping sum is unsigned.
-  static ExprPtr readable(ExprPtr E) {
-    if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2)
-      return E;
-    if (E->Op == NdOp::INT_ADD || E->Op == NdOp::INT_SUB) {
-      if (!E->Type || E->Type->Kind != NdTypeKind::Int || !E->Type->IsSigned)
-        return E;
-      const TypeRef Unsigned = NdType::makeInt(E->Type->Size, /*S=*/false);
-      auto Sum = std::make_shared<HighExpr>(*E);
-      Sum->Type = Unsigned;
-      for (ExprPtr &Operand : Sum->Operands)
-        if (hasSize(Operand, Unsigned->Size) &&
-            Operand->Kind == ExprKind::Load) {
-          Operand = std::make_shared<HighExpr>(*Operand);
-          Operand->Type = Unsigned;
-        }
-      return Sum;
-    }
-    if (E->Op != NdOp::INT_EQUAL && E->Op != NdOp::INT_NOTEQUAL)
-      return E;
-    const HighExpr *Zero = peelViews(E->Operands[1].get());
-    const HighExpr *Left = zeroWith(E->Operands[0].get());
-    if (!Zero || Zero->Kind != ExprKind::Const || Zero->ConstVal || !Left ||
-        Left->Kind != ExprKind::BinOp || Left->Operands.size() != 2)
-      return E;
-    ExprPtr A = Left->Operands[0];
-    ExprPtr B = Left->Operands[1];
-    if (!Left->Type || !hasSize(A, Left->Type->Size) ||
-        !hasSize(B, Left->Type->Size))
-      return E;
-    if (Left->Op == NdOp::INT_ADD) {
-      if (B->Kind != ExprKind::Const)
-        return E;
-      const uint16_t Size = B->Type->Size;
-      const uint64_t Mask = Size >= sizeof(uint64_t)
-                                ? ~uint64_t{0}
-                                : (uint64_t{1} << (Size * 8)) - 1;
-      B = HighExpr::makeConst((0 - B->ConstVal) & Mask, Size,
-                              ConstantAddressProvenance::Scalar);
-    } else if (Left->Op != NdOp::INT_SUB) {
-      return E;
-    }
-    auto Compare = std::make_shared<HighExpr>(*E);
-    Compare->Operands = {std::move(A), std::move(B)};
-    return Compare;
-  }
-
-  /// What a comparison's value is whatever width carries it.
-  static ExprPtr comparisonOf(ExprPtr E) {
-    const HighExpr *Inner = peelViews(E.get());
-    if (Inner && Inner->Kind == ExprKind::BinOp &&
-        (Inner->Op == NdOp::INT_EQUAL || Inner->Op == NdOp::INT_NOTEQUAL ||
-         Inner->Op == NdOp::INT_LESS || Inner->Op == NdOp::INT_SLESS ||
-         Inner->Op == NdOp::INT_LESSEQUAL || Inner->Op == NdOp::INT_SLESSEQUAL))
-      return std::make_shared<HighExpr>(*Inner);
-    return E;
-  }
-
   int64_t widthOf(const TypeRef &Type) const {
     return Type && Type->Size ? Type->Size
                               : getTargetRegInfo(TargetArch).PointerSize;
-  }
-
-  static bool isPlain(const HighExpr &Access) {
-    return Access.MemoryOrdering == NdMemoryOrdering::None &&
-           Access.MemoryAddressSpace == NdMemoryAddressSpace::Default;
   }
 
   /// The bits of \p Value read as \p Type.
@@ -483,28 +546,9 @@ private:
                : HighExpr::makeBitCast(std::move(Value), Type);
   }
 
-  /// Whether nobody but the filter changes what \p Address leads to while it
-  /// runs: the function's frame, and the records the dispatcher hands it.
-  bool isOwnMemory(const HighExpr *Address) const {
-    // A pointer stored on the stack can lead to shared memory. Only the
-    // stack word itself, and the dispatcher's own records, are private.
-    if (frameDistance(Address, Frames, TargetArch))
-      return true;
-    return Reads.depthOf(Address) != 0;
-  }
-
-  /// Whether \p E may give something else, or do something again, where it is
-  /// evaluated a second time.
-  bool runsOnce(const ExprPtr &E) const { return acts(E) || readsShared(E); }
-
-  /// Whether \p E reads memory another processor may write meanwhile.
-  bool readsShared(const ExprPtr &E) const {
-    return E && ((E->Kind == ExprKind::Load &&
-                  (!isPlain(*E) || E->Operands.empty() ||
-                   !isOwnMemory(E->Operands[0].get()))) ||
-                 llvm::any_of(E->Operands, [&](const ExprPtr &Part) {
-                   return readsShared(Part);
-                 }));
+  /// Whether a second evaluation could change the value or repeat an effect.
+  bool runsOnce(const ExprPtr &E) const {
+    return acts(E) || Reads.readsShared(E);
   }
 
   /// Whether C runs the first part of \p E before any other.
@@ -523,10 +567,6 @@ private:
         }) > 1)
       return true;
     return llvm::any_of(E->Operands, orderIsOpen);
-  }
-
-  static bool overlap(const Bytes &A, const Bytes &B) {
-    return A.first < B.second && B.first < A.second;
   }
 
   /// The filter writes to \p At: what it knew of these bytes is over.  A null
@@ -571,11 +611,6 @@ private:
     return true;
   }
 
-  bool isFound(const Bytes &Word) const {
-    return llvm::any_of(Found,
-                        [&](const Bytes &Read) { return overlap(Read, Word); });
-  }
-
   /// Whether a frame word is on the stack the runtime calls the filter on,
   /// where the filter keeps a register or makes room with a `push`.
   bool isBelowFrame(int64_t At) const { return StackFloor && At < *StackFloor; }
@@ -584,7 +619,7 @@ private:
   /// reads the word, and it holds nothing from one run of the filter to the
   /// next.
   bool isOwnWord(const Bytes &Word, const HighExpr &Value) const {
-    return IsPrivate && IsPrivate(Word.first, Value) && !isFound(Word);
+    return IsPrivate && !Memory.observes(Word) && IsPrivate(Word.first, Value);
   }
 
   /// \p First and then what follows the statement at \p I of \p List, as
@@ -592,14 +627,7 @@ private:
   ExprPtr sequenced(ExprPtr First, const std::vector<HighStmt> &List, size_t I,
                     const struct Rest *Next) {
     ExprPtr Rest = foldList(List, I + 1, Next);
-    if (!Rest)
-      return nullptr;
-    auto Sequence = std::make_shared<HighExpr>();
-    Sequence->Kind = ExprKind::BinOp;
-    Sequence->Op = NdOp::NOP;
-    Sequence->Type = Rest->Type;
-    Sequence->Operands = {std::move(First), std::move(Rest)};
-    return Sequence;
+    return sequenceFilter(std::move(First), std::move(Rest));
   }
 
   static bool hasLoad(const ExprPtr &E) {
@@ -716,7 +744,7 @@ private:
         if (Written && isOwnWord(*Written, *Value)) {
           if (!hold(Value))
             return nullptr;
-          LeftOut.push_back(*Written);
+          Memory.omit(*Written);
           overwrite(*Written, std::move(Value), /*IsOwn=*/true);
           continue;
         }
@@ -747,7 +775,8 @@ private:
       }
       case StmtKind::Return: {
         ExprPtr Value = S.RetVal ? substitute(S.RetVal) : nullptr;
-        return Value && run(Value) ? comparisonOf(std::move(Value)) : nullptr;
+        return Value && run(Value) ? filterComparison(std::move(Value))
+                                   : nullptr;
       }
       case StmtKind::Goto: {
         const auto Target = Labels.find(S.GotoTarget);
@@ -768,22 +797,7 @@ private:
         Now = Before;
         ExprPtr Else = foldList(S.ElseBody, 0, &After);
         Now = Before;
-        if (!Then || !Else)
-          return nullptr;
-        // The source compares for what it wants; the branch jumps past it.
-        if (Cond->Kind == ExprKind::BinOp && Cond->Op == NdOp::INT_NOTEQUAL) {
-          Cond = std::make_shared<HighExpr>(*Cond);
-          Cond->Op = NdOp::INT_EQUAL;
-          std::swap(Then, Else);
-        }
-        auto Select = std::make_shared<HighExpr>();
-        Select->Kind = ExprKind::BinOp;
-        Select->Op = NdOp::SELECT;
-        // A comparison on one way is narrower than what another way returns.
-        Select->Type =
-            widthOf(Else->Type) > widthOf(Then->Type) ? Else->Type : Then->Type;
-        Select->Operands = {std::move(Cond), std::move(Then), std::move(Else)};
-        return Select;
+        return filterChoice(std::move(Cond), std::move(Then), std::move(Else));
       }
       default:
         return nullptr;

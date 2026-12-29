@@ -94,6 +94,9 @@ add_neverd_component_library(NeverDIRMed
   abi/ARM/MedSavedArgumentRegisters.cpp
   abi/AArch64/MedVariadicDarwin.cpp
   abi/X86/MedVariadicX86.cpp
+  abi/X86/PushedCallWords.cpp
+  abi/X86/ReservedPushes.cpp
+  abi/X86/StackArgumentReach.cpp
   flags/MedFlags.cpp
   flags/MedFlagConditions.cpp
   flags/ARM/MedFlagsARM.cpp

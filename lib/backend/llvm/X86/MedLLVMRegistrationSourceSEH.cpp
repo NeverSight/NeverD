@@ -72,56 +72,6 @@
 namespace neverd {
 namespace {
 
-// The runtime calls the filter on its own stack. The private saves and
-// the outgoing argument do not name parent locals, even when the projected
-// stack offset happens to land inside the parent. Only the clone can omit
-// them, after the call has acquired its explicit argument.
-struct FilterStack {
-  llvm::SmallVector<va_t, 3> Writes;
-  va_t Call = 0;
-};
-
-FilterStack privateFilterStack(const BinaryImage *Image, va_t Root) {
-  if (!Image || Image->functionHasBytePatch(Root))
-    return {};
-  auto Match = [&](unsigned Offset, llvm::ArrayRef<uint8_t> Bytes) {
-    const auto *Code = Image->readVA(Root + Offset, Bytes.size());
-    return Code && llvm::ArrayRef(Code, Bytes.size()) == Bytes;
-  };
-
-  if (!Match(0, {0x55, 0x89, 0xe5}))
-    return {};
-  // push eax reserves one argument word. The LEA displacement names
-  // the parent's exception-code slot. mov [esp],eax fills the reserved
-  // word before the first call, without reading the old contents.
-  if (Match(3, {0x50, 0x89, 0xe8, 0x8b, 0x00, 0xba, 0xdc, 0xff, 0xff, 0xff,
-                0x89, 0xc1, 0x29, 0xd1, 0x83, 0xc1, 0xe8, 0x8d, 0x89}) &&
-      Match(26, {0x8b, 0x40, 0xec, 0x8b, 0x10, 0x8b, 0x12, 0x89, 0x11, 0x89,
-                 0x04, 0x24, 0xe8}) &&
-      Match(43, {0x83, 0xc4, 0x04, 0x5d, 0xc3}))
-    return {{Root + 3, Root + 35}, Root + 38};
-  // push edi; push esi; load the exception pointers via the saved EBP.
-  // A tail transfer restores both before jumping. A direct call uses
-  // its own argument word below them and restores both after the call.
-  if (!Match(3, {0x57, 0x56, 0x8b, 0x45, 0x00}) ||
-      !Match(20, {0xbf, 0xdc, 0xff, 0xff, 0xff, 0x29, 0xf8}))
-    return {};
-  const bool Tail = Match(8, {0xba}) &&
-                    Match(13, {0x8b, 0x48, 0xec, 0x8b, 0x31, 0x8b, 0x36}) &&
-                    Match(27, {0x89, 0x74, 0x02, 0xe8, 0x5e, 0x5f, 0x5d, 0xe9});
-  const bool Call =
-      Match(8, {0xb9}) &&
-      Match(13, {0x8b, 0x50, 0xec, 0x8b, 0x32, 0x8b, 0x36}) &&
-      Match(27, {0x89, 0x74, 0x01, 0xe8, 0x52, 0xe8}) &&
-      Match(37, {0x83, 0xc4, 0x04, 0x31, 0xc0, 0x5e, 0x5f, 0x5d, 0xc3});
-
-  if (Tail)
-    return {{Root + 3, Root + 4}};
-  if (Call)
-    return {{Root + 3, Root + 4, Root + 31}, Root + 32};
-  return {};
-}
-
 using Stretch = RegistrationDisplayFacts::Stretch;
 /// No scope: a level below zero, as the table's sentinels are.
 constexpr int32_t kNoScope = -1;
@@ -305,7 +255,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   if (Func.AnalysisOnly && !EH4)
     for (const MedBlock &Block : Func.Blocks)
       for (const MedOp &Op : Block.Ops) {
-        if (!Op.PrologueSave || Op.Opcode != NdOp::STORE || Op.OriginSeq < 0)
+        if (!Op.PrologueSave || Op.Opcode != NdOp::STORE || Op.OriginSeq < 0 ||
+            Op.Inputs[1].Kind == MedVar::Unspecified)
           continue;
         const auto It = RegistrationMemoryIR.find({Op.Addr, Op.OriginSeq});
         SourceSaves.emplace_back(Origin{Op.Addr, Op.OriginSeq},
@@ -909,36 +860,6 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
             llvm::consumeError(Prepared.takeError());
             return false;
           }
-          if (Func.AnalysisOnly) {
-            const auto Stack = privateFilterStack(Img, Scope.FilterVA);
-            const auto Call = CallAt.find(Stack.Call);
-            if (Stack.Call &&
-                (Call == CallAt.end() || Call->second->arg_size() != 1 ||
-                 !llvm::is_contained(R.FilterBlocks,
-                                     Call->second->getParent())))
-              return false;
-            for (va_t Address : Stack.Writes) {
-              llvm::StoreInst *Write = nullptr;
-              for (const MedOp &Op : Filter->second->Ops) {
-                if (Op.Dead || Op.Opcode != NdOp::STORE || Op.Addr != Address)
-                  continue;
-                const Origin Key{Op.Addr, Op.OriginSeq};
-                const auto IR = RegistrationMemoryIR.find(Key);
-                if (Write || Op.OriginSeq < 0 ||
-                    IR == RegistrationMemoryIR.end() ||
-                    RegistrationIncomingIR.count(Key))
-                  return false;
-                Write = llvm::dyn_cast_or_null<llvm::StoreInst>(IR->second);
-                if (!Write || !Write->isSimple() ||
-                    !Write->getValueOperand()->getType()->isIntegerTy(32) ||
-                    !llvm::is_contained(R.FilterBlocks, Write->getParent()))
-                  return false;
-              }
-              if (!Write)
-                return false;
-              Prepared->PrivateWrites.push_back(Write);
-            }
-          }
           It->second.Outline = std::move(*Prepared);
         }
       }
@@ -1090,6 +1011,20 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   }
 
   // Commit.  Nothing below refuses.
+  // A word that keeps a register the runtime set to nothing is in no C
+  // (markRegistrationFilterSaves).
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      if (!Op.PrologueSave || Op.Opcode != NdOp::STORE || Op.OriginSeq < 0 ||
+          Op.Inputs[1].Kind != MedVar::Unspecified)
+        continue;
+      const auto It = RegistrationMemoryIR.find({Op.Addr, Op.OriginSeq});
+      if (It == RegistrationMemoryIR.end() ||
+          !llvm::isa<llvm::StoreInst>(It->second))
+        continue;
+      It->second->eraseFromParent();
+      RegistrationMemoryIR.erase(It);
+    }
   Homes->layOutTogether();
   // A function without synthetic storage can begin directly in its protected
   // block. New capture homes must be initialized before a try-begin invoke,

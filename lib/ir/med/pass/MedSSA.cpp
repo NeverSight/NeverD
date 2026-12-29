@@ -1299,7 +1299,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                           return Edge.Kind == ExceptionalEdgeKind::SEHFilter ||
                                  Edge.Kind == ExceptionalEdgeKind::SEHFinally;
                         });
-        RegistrationRoots.initialize(Init, IsWindowsRuntimeRoot, Callback,
+        RegistrationRoots.initialize(Init, Func.Blocks[Root],
+                                     IsWindowsRuntimeRoot, Callback,
                                      RestoredCxxSP);
         if (IsItaniumEHRoot && Input.Kind == MedVar::Reg &&
             Input.RegOff == EHExceptionReg) {

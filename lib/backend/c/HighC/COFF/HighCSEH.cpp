@@ -514,6 +514,10 @@ std::string HighCWriter::sehFilterName(const HighEHClause &Clause) {
   if (Clause.Kind != HighEHClauseKind::SEHExcept || !Clause.FilterOrActionVA ||
       Clause.FilterValue)
     return {};
+  // The runtime runs an x86 filter in the frame of its function, whose code it
+  // is part of: one that made no expression is no function to call.
+  if (Opts.TheArch == Arch::X86 && !calleeFormAt(Clause.FilterOrActionVA))
+    return {};
   // Declarations and filter expressions must use the same definition/image/
   // debug identity. A named filter is a callee even though no Call expression
   // appears in the protected body.
@@ -642,6 +646,11 @@ bool HighCWriter::sehFilterLacksFrame(const HighEHClause &Clause) const {
 
 std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
   const std::string Name = sehFilterName(Clause);
+  if (Name.empty())
+    return "(__builtin_trap(), 0 " +
+           failClosedComment("exception filter has no form in C",
+                             Clause.FilterOrActionVA) +
+           ")";
   const HighFunc *Form = calleeFormAt(Clause.FilterOrActionVA);
   if (!Form)
     return Name + "(GetExceptionInformation())";

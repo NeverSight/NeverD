@@ -190,8 +190,9 @@ void settleI386OnexitInputs(const BinaryImage &Image,
 void exposeARMHandlerInputs(const BinaryImage &Image,
                             std::vector<MedFunc> &Funcs);
 
-/// Remove the store of a prologue's `push ecx` that only makes room for a local
-/// the function writes before it reads, and the register's live-in if nothing
+/// Remove the store of each `push ecx` that only makes room on the stack: for a
+/// local the function or whoever has its address writes before it reads, or for
+/// an argument stored there next.  The register's live-in goes too if nothing
 /// else reads it: it is no parameter.  i386 only.
 void dropReservingPushes(MedFunc &Func, const BinaryImage *Image = nullptr);
 

@@ -111,8 +111,15 @@ bool disprovesCallbackBoundary(const BinaryImage &Img, va_t Entry,
           const va_t Target = uint32_t(X86.operands[0].imm);
           // Conflicting instruction entries cannot authenticate a range, even
           // if another path decodes this guessed entry as an operand byte.
-          if (Target == Boundary)
-            return false;
+          // Code with a frame leaves for another function past its epilogue, so
+          // where it goes on a condition is its own, as past an `int3` that is
+          // a `__debugbreak`.
+          if (Target == Boundary) {
+            if (Call || Instruction->id == X86_INS_JMP ||
+                Instruction->id == X86_INS_LJMP)
+              return false;
+            Disproved = true;
+          }
           if (Jump && Entry <= Target && Target < Boundary)
             Pending.push_back({Target, true});
         } else if (Jump && X86.op_count == 1 &&

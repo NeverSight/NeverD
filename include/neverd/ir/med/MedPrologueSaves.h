@@ -208,6 +208,9 @@ void markUnreadStackArgumentStores(MedFunc &Func, const BinaryImage &Image,
 /// (MedOp::ExactArguments, a bound signature or MedOp::CalleeStackArgs).
 void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format);
 
+/// Mark spills of unspecified x86 filter registers when their bytes are dead.
+void markRegistrationFilterSaves(MedFunc &Func);
+
 /// Whether markUnreadPushes judges the pushes of such code. Elsewhere a pushed
 /// word is a scratch slot like any other the frame spills to.
 bool judgesUnreadPushes(Arch Architecture, BinaryFormat Format);

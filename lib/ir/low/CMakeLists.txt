@@ -59,6 +59,7 @@ add_neverd_component_library(NeverDIRRegistrationState
   X86/RegistrationStateSEHThread.cpp
   X86/RegistrationStateLocalUnwind.cpp
   X86/RegistrationStateLocalUnwindReceipt.cpp
+  X86/OutlinedFilterFrame.cpp
   X86/RegistrationDisplayFrame.cpp
   X86/RegistrationStateTryLevel.cpp
   X86/RegistrationUnwindFrame.cpp

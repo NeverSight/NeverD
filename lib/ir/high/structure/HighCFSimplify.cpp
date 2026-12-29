@@ -2229,6 +2229,26 @@ static bool armNeverFallsOut(const std::vector<HighStmt> &Arm) {
   return Last != Arm.rend() && stmtNeverFallsOut(*Last);
 }
 
+bool leavesByItsTable(const HighFunc &Func, const HighStmt &S) {
+  if (S.Kind != StmtKind::Switch || !S.DefaultBody.empty() || S.Cases.empty() ||
+      S.Cases.back().FallsThrough)
+    return false;
+  // A table whose guard shares a case's target prints that case as the default.
+  const auto Table = Func.SwitchLabelsByJump.find(S.Addr);
+  if (Table == Func.SwitchLabelsByJump.end() ||
+      Table->second.DefaultPosition >= 0)
+    return false;
+  std::set<uint64_t> Values;
+  for (const SwitchCase &C : S.Cases) {
+    if (!C.FallsThrough &&
+        (!armNeverFallsOut(C.Body) || hasSwitchBreak(C.Body)))
+      return false;
+    Values.insert(C.Value);
+  }
+  return llvm::all_of(Table->second.Values,
+                      [&](uint64_t Value) { return Values.count(Value) != 0; });
+}
+
 /// Two statement lists of assignments, stores, returns and gotos that do the
 /// same thing and contain no entered label.
 static bool sameStraightLineBody(const std::vector<HighStmt> &A,

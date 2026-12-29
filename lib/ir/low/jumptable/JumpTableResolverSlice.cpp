@@ -7516,6 +7516,11 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     return Result;
   };
 
+  // Numbers the stack and frame pointers of the entries other than the
+  // function's own.
+  const auto otherEntryPointer = [](int Block, bool IsFrame) {
+    return static_cast<uint32_t>(Block) * 2 + (IsFrame ? 1 : 0);
+  };
   resolveFrameBase = [&](int Block, int Before, uint64_t BaseReg,
                          unsigned Depth) -> FrameResult {
     if (Block < 0 || Block >= static_cast<int>(Graph.Blocks.size()) ||
@@ -7676,11 +7681,17 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           FrameMemo.erase(MemoIt);
           return frameInvalid();
         }
-        if (B.Start == CurrentFuncEntry && BaseReg == TRI.StackPointer)
-          Incoming.push_back(frameValue(0));
+        // A disconnected/address-taken root has an independent incoming
+        // frame state.  It cannot borrow the function entry's spill slots:
+        // its own are apart from them at no known distance.  The runtime
+        // enters a handler with its function's frame pointer.
+        const bool IsStack = BaseReg == TRI.StackPointer;
+        if (B.Start == CurrentFuncEntry)
+          Incoming.push_back(IsStack ? frameValue(0) : frameInvalid());
+        else if (IsStack || BaseReg == TRI.FramePointer)
+          Incoming.push_back(FrameStates.otherEntry(
+              otherEntryPointer(Block, /*IsFrame=*/!IsStack)));
         else
-          // A disconnected/address-taken root has an independent incoming
-          // frame state.  It cannot borrow the function entry's spill slots.
           Incoming.push_back(frameInvalid());
       }
       for (int Pred : B.Preds) {
@@ -7708,6 +7719,15 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   constexpr uint64_t RealignedFrameBase = uint64_t{1} << 63;
   auto frameBaseOf = [&](uint32_t Anchor) {
     return Anchor ? RealignedFrameBase | Anchor : TRI.StackPointer;
+  };
+  // Whether a base is the frame pointer another entry came with: its cells are
+  // the function's, which the code that ran before knows by other coordinates.
+  auto isIncomingFrame = [&](uint64_t Base) {
+    if (!(Base & RealignedFrameBase))
+      return false;
+    const auto Pointer = FrameStates.otherEntryOf(
+        static_cast<uint32_t>(Base & ~RealignedFrameBase));
+    return Pointer && *Pointer % 2 != 0;
   };
   // Whether two frame cells may share a byte. Cells of one base compare
   // exactly; otherwise each lies within the incoming-SP bounds of its anchor.
@@ -8254,9 +8274,12 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   auto currentFrameAddressesRemainPrivate =
       [&](uint64_t SlotBase, int64_t SlotOffset,
           uint16_t SlotSize) -> std::optional<bool> {
-    const std::optional<bool> Reachers = activeUseReachers();
+    std::optional<bool> Reachers = activeUseReachers();
     if (!Reachers)
       return std::nullopt;
+    // No edge leads to a handler from what ran before it was entered.
+    if (isIncomingFrame(SlotBase))
+      Reachers = false;
     const PrivateFrameSlotKey Key{SlotBase, SlotOffset, SlotSize,
                                   *Reachers ? ActiveUseBlock : -1};
     if (!consumeMemoLookup(PrivateFrameSlotKeyWork,

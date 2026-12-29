@@ -52,8 +52,10 @@ private:
   /// can of what it returns.
   std::map<va_t, ExprPtr> takeFilters(HighFunc &Func) const;
   /// The value of the filter at \p Root whose code is \p Body as one
-  /// expression, or null when it takes more than C can say in one.
-  ExprPtr filterValue(const std::vector<HighStmt> &Body, va_t Root) const;
+  /// expression, or null when it takes more than C can say in one.  It can keep
+  /// what it needs in the frame words below \p FreeBelow.
+  ExprPtr filterValue(const std::vector<HighStmt> &Body, va_t Root,
+                      std::optional<int64_t> FreeBelow) const;
   /// Print the reads of the exception pointers the runtime leaves in the frame
   /// as what they are in C.
   void nameExceptionReads(HighFunc &Func) const;

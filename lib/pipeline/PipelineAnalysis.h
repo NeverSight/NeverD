@@ -38,7 +38,7 @@ analysisRegistrationSelection(const BinaryImage &Image,
                               const PipelineOptions &Options);
 
 /// Where the normal path of an x86 `__finally` calls in past the registers its
-/// handler reloads: code of the function that holds the body, not functions.
+/// handler sets: code of the function that holds the body, not functions.
 std::set<va_t> analysisFinallyInteriors(const BinaryImage &Image,
                                         const PipelineOptions &Options);
 

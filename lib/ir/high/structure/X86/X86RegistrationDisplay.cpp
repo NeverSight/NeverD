@@ -10,6 +10,7 @@
 #include "../HighCFSimplifyDetail.h"
 #include "../SEHFilterValues.h"
 #include "../SEHFinallyBodiesDetail.h"
+#include "RegistrationFilterBody.h"
 #include "X86RegistrationRegions.h"
 
 #include "neverd/Limits.h"
@@ -201,6 +202,56 @@ std::map<VarKey, int64_t> runtimeFrames(const MedFunc &Med) {
         if (const auto Offset = registrationRootEntryStackOffset(Op))
           Frames.emplace(varKey(Op.Output), *Offset);
   return Frames;
+}
+
+/// The stack the runtime calls the filter at \p Root of \p Med on, where the
+/// filter uses it: its pointer addresses the word the filter returns to.
+std::optional<seh_filter::FilterStack> stackAt(const MedFunc &Med, va_t Root) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  for (const MedBlock &Block : Med.Blocks)
+    if (Block.StartAddr == Root)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.RegistrationRoot != MedOp::RegistrationRootKind::None &&
+            Op.Output.RegOff == TRI.StackPointer)
+          if (const auto Return = registrationRootEntryStackOffset(Op))
+            return seh_filter::FilterStack{varKey(Op.Output),
+                                           *Return + TRI.PointerSize};
+  return std::nullopt;
+}
+
+/// The lowest frame word the statements of \p Func name, as a distance from the
+/// entry stack pointer, or \p Floor where that is lower.  \p Frames gives the
+/// names the frame goes by at the runtime's entries.
+int64_t lowestNamedWord(const HighFunc &Func, std::map<VarKey, int64_t> Frames,
+                        int64_t Floor) {
+  std::map<VarKey, unsigned> Definitions;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
+      ++Definitions[varKey(S.Dst->Var)];
+  });
+  const auto At = [&](const ExprPtr &E) {
+    return seh_filter::frameDistance(E.get(), Frames, Arch::X86);
+  };
+  for (unsigned Pass = 0; Pass < kFrameAddressPasses; ++Pass)
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+          S.Val && Definitions[varKey(S.Dst->Var)] == 1)
+        if (const auto Address = At(S.Val))
+          Frames.emplace(varKey(S.Dst->Var), *Address);
+    });
+  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
+    if (!E || E->Kind == ExprKind::Const)
+      return;
+    if (const auto Address = At(E)) {
+      Floor = std::min(Floor, *Address);
+      return;
+    }
+    E->forEachChildExpr(Visit);
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    forEachExpr(S, [&](const ExprPtr &E) { Visit(E); });
+  });
+  return Floor;
 }
 
 bool hasLabelAddress(const HighStmt &S) {
@@ -489,7 +540,9 @@ va_t RegistrationDisplay::ownerOf(va_t Address) const {
 
 bool RegistrationDisplay::isFilterTemporary(int64_t Slot, va_t Root,
                                             bool OrExceptArms) const {
-  const int64_t FromFrame = Slot - Facts->FrameFromEntry.value_or(-4);
+  if (!Facts->FrameFromEntry)
+    return false;
+  const int64_t FromFrame = Slot - *Facts->FrameFromEntry;
   if (FromFrame != static_cast<int32_t>(FromFrame) ||
       Facts->FrameAddressesTaken.count(static_cast<int32_t>(FromFrame)))
     return false;
@@ -647,10 +700,16 @@ std::map<va_t, ExprPtr> RegistrationDisplay::takeFilters(HighFunc &Func) const {
         List = std::move(Kept);
       };
   Take(Func.Body);
+  // The runtime calls a filter on a stack far below the frame, whose words from
+  // the lowest one the function names on down no one uses meanwhile.
+  std::optional<int64_t> FreeBelow;
+  if (Facts->StackFromEntry &&
+      llvm::any_of(Bodies, [](const auto &B) { return !B.second.empty(); }))
+    FreeBelow = lowestNamedWord(Func, Frames, *Facts->StackFromEntry);
   std::map<va_t, ExprPtr> Values;
   for (const auto &[Root, Body] : Bodies)
     if (!Body.empty())
-      Values[Root] = filterValue(Body, Root);
+      Values[Root] = filterValue(Body, Root, FreeBelow);
   return Values;
 }
 
@@ -670,6 +729,8 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
   const std::vector<HighStmt> Unsettled = seh_finally::cloneStmts(Func.Body);
   const std::function<bool(const HighStmt &)> NeverComesBack =
       [&](const HighStmt &S) {
+        if (leavesByItsTable(Func, S))
+          return true;
         const HighExpr *Call = wholeCall(S);
         if (!Call)
           return false;
@@ -720,10 +781,11 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
   nameExceptionReads(Func);
 }
 
-ExprPtr RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body,
-                                         va_t Root) const {
+ExprPtr
+RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body, va_t Root,
+                                 std::optional<int64_t> FreeBelow) const {
   std::set<int64_t> Codes;
-  seh_filter::FilterFrame Frame;
+  seh_filter::RegistrationFilterFrame Frame;
   Frame.TargetArch = Arch::X86;
   Frame.Frames = &Frames;
   Frame.PointersSlot = exceptionPointersSlot();
@@ -736,9 +798,13 @@ ExprPtr RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body,
     Codes.insert(Slot);
     return true;
   };
-  if (Facts->StackFromEntry)
-    Frame.StackFloor = *Facts->StackFromEntry;
-  ExprPtr Value = seh_filter::foldFilterBody(Body, Frame);
+  Frame.IsReachable = [&](int64_t Slot) {
+    return !Facts->FrameFromEntry || registration_display::isFrameWordReachable(
+                                         *Facts, Slot - *Facts->FrameFromEntry);
+  };
+  Frame.FreeBelow = FreeBelow;
+  Frame.Stack = stackAt(*Med, Root);
+  ExprPtr Value = seh_filter::foldRegistrationFilterBody(Body, Frame);
   if (Value)
     CodeSlots.insert(Codes.begin(), Codes.end());
   return Value;

@@ -305,10 +305,18 @@ inline constexpr size_t kX86RegistrationFilterRegistrationFilterValueBudget =
     256;
 
 // lib/ir/high/structure/SEHFilterValues.cpp
-/// The expression nodes folding one SEH filter's body into its `__except`
-/// expression may visit, x86 filter code and x64, ARM and AArch64 filter
-/// callbacks alike.  Exhaustion keeps the filter as it was.
+/// The expression nodes folding the body of one x64, ARM or AArch64 SEH filter
+/// callback into its `__except` expression may visit.  Exhaustion keeps the
+/// callback a function of its own.
 inline constexpr size_t kSEHFilterValueBudget = 256;
+
+// lib/ir/high/structure/X86/RegistrationFilterBody.cpp
+/// The same for an x86 filter, whose code is part of its function: it prints as
+/// that expression or not at all.
+inline constexpr size_t kX86SEHFilterValueBudget = 4096;
+/// How often the folding starts over with one more value of the filter's kept
+/// in a word of its own.
+inline constexpr unsigned kSEHFilterValueRounds = 64;
 
 // lib/ir/high/structure/SEHFinallyBodies.cpp
 /// Expression nodes visited while finding what of its frame a parent of SEH
@@ -969,6 +977,11 @@ inline constexpr int kMedCallingConvFPDetectFPParamsConstantBitsDepthLimit = 16;
 // lib/ir/med/abi/X86/MedCallingConvX86.cpp
 inline constexpr int
     kMedCallingConvX86DetectCdeclStackParamsTraceOffDepthLimit = 4096;
+
+// lib/ir/med/abi/X86/StackArgumentReach.cpp
+/// Definitions followed from an address to the stack address it indexes: a
+/// base, a scaled index, a displacement and their width conversions.
+inline constexpr unsigned kStackArgumentIndexDepth = 16;
 
 // lib/ir/med/abi/MedVariadic.cpp
 inline constexpr int kMedVariadicEntrySpDeltaDepth0Default = 64;

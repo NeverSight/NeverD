@@ -765,8 +765,8 @@ TEST(X86SEHDisplay, FilterRunsItsCallsInOrder) {
   EXPECT_TRUE(has(Filter, "EXCEPTION_EXECUTE_HANDLER")) << Text;
 }
 
-// A call's value read after another call: one expression would run them the
-// other way round, so the filter is no expression.
+// The first call's result lives across the second. Store it before the
+// second call and make the saved result the disposition of the filter.
 TEST(X86SEHDisplay, FilterCannotReorderCalls) {
   const std::string Text = decompileGuarded(makeExcept([](Frame &F) {
     // push 1; call other; add esp, 4; mov esi, eax; push 2; call other;
@@ -780,9 +780,14 @@ TEST(X86SEHDisplay, FilterCannotReorderCalls) {
   const size_t At = Text.find("__except (");
   ASSERT_NE(At, std::string::npos) << Text;
   const std::string Filter = Text.substr(At, Text.find('\n', At) - At);
-  EXPECT_LE(count(Filter, "other("), 1u) << Text;
-  if (has(Filter, "other(2"))
-    EXPECT_LT(Filter.find("other(1"), Filter.find("other(2")) << Text;
+  EXPECT_EQ(count(Filter, "other("), 2u) << Text;
+  const size_t Begin = std::string("__except (").size();
+  const size_t Assign = Filter.find(" = other(1), ");
+  ASSERT_NE(Assign, std::string::npos) << Text;
+  ASSERT_GT(Assign, Begin) << Text;
+  const std::string Saved = Filter.substr(Begin, Assign - Begin);
+  EXPECT_TRUE(has(Filter, Saved + " = other(1), other(2), " + Saved + ")"))
+      << Text;
 }
 
 // __try { __try { *arg0 += 1; } __finally { *arg0 += 2; } }
