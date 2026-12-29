@@ -947,7 +947,8 @@ TEST(FastMIPS, RechecksACallThatWouldFallIntoTheNextProcedure) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
     SCOPED_TRACE(getArchName(A));
     const auto Read = [&](const char *Last, uint32_t BeforeLoad,
-                          std::optional<uint32_t> Back = std::nullopt) {
+                          std::optional<uint32_t> Back = std::nullopt,
+                          bool Padded = false) {
       std::vector<uint32_t> Words = {
           0x27bdffe0, 0xafbf001c, 0x273c2000, 0xafbc0010, // gp = t9 + 0x2000
           0x8f990014, 0x0320f809, 0,                      // getpid()
@@ -963,6 +964,8 @@ TEST(FastMIPS, RechecksACallThatWouldFallIntoTheNextProcedure) {
         Words.insert(Words.end(), std::begin(Loop), std::end(Loop));
       }
       Words.insert(Words.end(), {0x8f990010, 0x0320f809, 0}); // exit
+      if (Padded)
+        Words.push_back(0); // Align the next entry after the delay slot.
       const va_t Next = 0x401000 + Words.size() * sizeof(uint32_t);
       Words.insert(Words.end(),
                    {0x03e00008, 0x8fa20010}); // next reads its fifth word
@@ -985,7 +988,15 @@ TEST(FastMIPS, RechecksACallThatWouldFallIntoTheNextProcedure) {
     const auto Loop = Read("abort", 0, 0x8fbc0010);
     EXPECT_NE(Loop.find("abort(); // does not return"), std::string::npos)
         << Loop;
+    const auto Padded = Read("abort", 0, std::nullopt, true);
+    EXPECT_NE(Padded.find("abort(); // does not return"), std::string::npos)
+        << Padded;
+    EXPECT_EQ(functionText(Padded, "check").find("goto next"),
+              std::string::npos)
+        << Padded;
     for (const auto &Other : {Read("puts", 0), Read("abort", 0xafa20010),
+                              Read("puts", 0, std::nullopt, true),
+                              Read("abort", 0xafa20010, std::nullopt, true),
                               Read("abort", 0, 0x0040e025)}) {
       EXPECT_EQ(Other.find("abort(); // does not return"), std::string::npos)
           << Other;

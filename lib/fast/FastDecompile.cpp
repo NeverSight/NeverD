@@ -1478,7 +1478,9 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
           // The saved address can itself cross a loop. Try the slot
           // first so the walk can still use it if a back edge changes
           // the register that held it.
-          if (Next.Kind == StatementKind::RunsInto && Next.Address == S.Address)
+          // Padding after the call can put the fallthrough on a later
+          // instruction in the same block.
+          if (Next.Kind == StatementKind::RunsInto && Next.Block == S.Block)
             RecheckFallthrough =
                 RetryTarget(S.A, /*SlotsOnly=*/Given.Slots.empty());
         }
