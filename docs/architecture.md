@@ -25132,7 +25132,9 @@ arm uses that arm's braces for its argument record. Empty anchors and
 copies that save landing-pad values before the record is declared need
 no extra scope. Work after the call stays outside the record's lifetime.
 The same rule applies inside a recovered Itanium try. A guarded call
-can leave an existing group for that try's pad. If normal flow already
+can leave an existing group for that try's pad. Several call-site rows
+may name adjacent empty entries in either order. Check every target
+against the same fallthrough before sharing a break. If normal flow already
 jumps over the adjacent pad, keep that jump and any single-entry guard
 to the same continuation. Only the failure edges turn into breaks.
 Even a single call can leave the try this way when its result feeds

@@ -684,11 +684,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       return false;
     // On failure only retry at the last change of pad. Don't
     // scan the same suffix starting at each protected call.
-    if (!Calls.empty() && To != Calls.back()->Landing) {
-      if (J == Index)
-        return false;
+    if (J != Index && !Calls.empty() && To != Calls.back()->Landing)
       NextGroup = std::max(LastSite, Index + 1);
-    }
     LastSite = J;
     Calls.push_back(&Site->second);
     return true;
@@ -805,7 +802,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
           continue;
         // A protected arm can break out of the try just like a call
         // in the sequence. Do not extend the scope over unrelated
-        // control flow. Passing Index requires the same pad throughout.
+        // control flow. Check the landing labels together below.
         const size_t Before = Calls.size();
         if (!IncludeArms(T, Index) || Calls.size() == Before)
           return false;
@@ -859,7 +856,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   const bool Several = Group && Calls.size() > 1;
   if (Several && NextGroup <= Index)
     NextGroup = LastSite;
-  if (!Pad || Pad >= End || (!Several && Body[Pad].Addr != Landing))
+  const bool CheckPads = Several || (TryScope && Calls.size() > 1);
+  if (!Pad || Pad >= End || (!CheckPads && Body[Pad].Addr != Landing))
     return false;
   if (Guard) {
     // Return or resume first on a mismatch. It cannot reach the
@@ -886,7 +884,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     Index = Pad - 1;
     return true;
   }
-  if (Several) {
+  size_t After = Pad;
+  if (CheckPads) {
     auto TargetsAt = [&](size_t At) {
       auto Targets = ForwardPad(At);
       if (Targets.empty())
@@ -907,9 +906,10 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     // A separate first pad belongs to the first call alone. Put it
     // immediately after that record and let success skip it. This is
     // safe only if the pad cannot fall through into the next one.
-    size_t After = Pad;
     if (!Rest(Targets)) {
-      if (Leading)
+      // A try or a leading branch already groups the calls. No
+      // separate cleanup can go between those records.
+      if (TryScope || Leading)
         return false;
       bool Stops = false;
       for (; After < End; ++After) {
@@ -925,6 +925,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       if (!Stops || After == End || !Rest(TargetsAt(After)))
         return false;
     }
+  }
+  if (Several) {
     ItaniumExit Leave{Body, 0, 0, ItaniumExit::OnFailure};
     ItaniumExit Success{Body, 0, 0, ItaniumExit::OnSuccess};
     ItaniumExit Final{Body, 0, 0, ItaniumExit::Neither};

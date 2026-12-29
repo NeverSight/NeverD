@@ -16535,8 +16535,11 @@ both ways to initialize a loop through a branching prologue, then add
 a handler that re-enters one side and must keep its jump.
 In `ItaniumHandlerBodies`, check both source spans when adjacent pads
 share a jump, with and without a no-op at each entry. Keep both jumps
-for different destinations and for cleanup work on just one path. A
-missing argument should identify the call rather than the outer test.
+for different destinations and for cleanup work on just one path.
+Inside a try, give a conditional call either of two adjacent landing
+labels, then separate the labels with real cleanup work. Only the
+adjacent entries may share a break. A missing argument should identify
+the call rather than the outer test.
 
 In `HighControlFlowSemantics`, jump over a return to the original test
 of a nested loop. Drop the intervening store but keep the branch that

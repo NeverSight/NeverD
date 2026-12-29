@@ -1458,13 +1458,17 @@ TEST(ItaniumHandlerBodies, OnlyAnUnwindCanReturnFromAStoppingBridge) {
 }
 
 TEST(ItaniumHandlerBodies, ConditionalBridgesInsideATryLeaveForTheSamePad) {
-  for (bool Different : {false, true}) {
-    SCOPED_TRACE(Different);
+  enum PadLayout { Same, Adjacent, Reversed, Separate };
+  for (auto Layout : {Same, Adjacent, Reversed, Separate}) {
+    SCOPED_TRACE(Layout);
     auto Func = function({}, {assign(6, exception()), resume(use(6))}, {0});
-    Func.ExceptionMetadata->Itanium =
-        cleanupSites({{kCall, kPad},
-                      {kOther, Different ? kPad + 16 : kPad},
-                      {kLater, kPad}});
+    constexpr va_t Next = kPad + 16;
+    Func.ExceptionMetadata->Itanium = cleanupSites(
+        {{kCall, Layout == Reversed ? Next : kPad},
+         {kOther, Layout == Adjacent || Layout == Separate ? Next : kPad},
+         {kLater, kPad}});
+    if (Layout == Adjacent || Layout == Reversed)
+      Func.Body.insert(Func.Body.begin() + 3, anchor(Next));
     auto &Try = Func.Body.front();
     Try.EHRange.End = kLater + 5;
     Try.Body.front().Val = callAt("risky", kRisky, kCall);
@@ -1472,15 +1476,15 @@ TEST(ItaniumHandlerBodies, ConditionalBridgesInsideATryLeaveForTheSamePad) {
         use(1), {statement(callAt("probe", kDtor, kOther, true), kOther)}));
     Try.Body.push_back(assign(2, callAt("second", kRisky2, kLater), kLater));
     Func.Body[1] = ret(use(2));
-    if (Different) {
-      Func.Body.push_back(anchor(kPad + 16));
+    if (Layout == Separate) {
+      Func.Body.push_back(anchor(Next));
       Func.Body.push_back(ret(constant(7)));
     }
     const auto C = body(emit(located(Func), /*Structured=*/false));
     const llvm::StringRef Text(C);
     EXPECT_EQ(Text.count("neverd_eh_invoke("), 3u) << C;
     EXPECT_EQ(Text.count("eh_exception = "), 3u) << C;
-    if (Different) {
+    if (Layout == Separate) {
       EXPECT_EQ(Text.count("goto L_401040;"), 2u) << C;
       EXPECT_EQ(Text.count("goto L_401050;"), 1u) << C;
       EXPECT_EQ(Text.count("break;"), 0u) << C;
@@ -1499,6 +1503,10 @@ TEST(ItaniumHandlerBodies, ConditionalBridgesInsideATryLeaveForTheSamePad) {
     EXPECT_LT(C.find("return "), C.find("} while (0);")) << C;
     EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
     EXPECT_NE(C.find("L_401040:"), std::string::npos) << C;
+    if (Layout != Same) {
+      EXPECT_LT(C.find("L_401040:"), C.find("L_401050:")) << C;
+      EXPECT_LT(C.find("L_401050:"), C.find("_Unwind_Resume(")) << C;
+    }
   }
 }
 
