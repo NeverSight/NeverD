@@ -16528,7 +16528,8 @@ enclosing loop, including a first trip that skips part of the body.
 Check that a retry can use a value that does not exist on that first
 trip and that initialization stays outside the rotated loop.
 In `ItaniumHandlerBodies`, check both source spans when adjacent pads
-share a jump and keep separate jumps for different destinations. A
+share a jump, with and without a no-op at each entry. Keep both jumps
+for different destinations and for cleanup work on just one path. A
 missing argument should identify the call rather than the outer test.
 
 Check both directions of a loop branch

@@ -3439,23 +3439,37 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       // not hold for an edge that jumps here.
       DeferredFlagsProvedOne.clear();
     };
-    // Adjacent landing pads can share the jump to a common cleanup.
-    // Keep both entry points and use the first label as the source span
-    // for its transfer. The second jump must still be visible.
-    if (S.Kind == StmtKind::Goto && FunctionBody && End == Stmts.size() &&
-        I + 1 < End && !ItaniumInvokes.empty() && !GoLowered && S.GotoTarget &&
-        S.GotoTarget != InvalidVA) {
-      const auto &Next = Stmts[I + 1];
-      auto VisiblePad = [&](const HighStmt &Jump) {
-        return IsGotoTarget(Jump.Addr) && LandingPadLabels.count(Jump.Addr) &&
-               !EmittedLabels.count(Jump.Addr) && !Jump.AbnormalExit &&
-               !Jump.LeavesTry && !stmtHiddenFromC(Jump);
+    // Keep the jump as the source of a pad's label, even when a
+    // no-op at the same address marks the entry. Only adjacent pads
+    // with the same visible transfer can share that transfer.
+    if ((S.Kind == StmtKind::Goto || S.Kind == StmtKind::Nop) && FunctionBody &&
+        End == Stmts.size() && I + 1 < End && !ItaniumInvokes.empty() &&
+        !GoLowered && LandingPadLabels.count(S.Addr)) {
+      auto PadJump = [&](size_t K) -> const HighStmt * {
+        const auto &Entry = Stmts[K];
+        if (Entry.Kind == StmtKind::Nop) {
+          if (++K == End || Entry.Addr != Stmts[K].Addr || Entry.AbnormalExit ||
+              Entry.LeavesTry || SEHLandings.count(&Entry) ||
+              !stmtHiddenFromC(Entry))
+            return nullptr;
+        }
+        const auto &Jump = Stmts[K];
+        if (Jump.Kind != StmtKind::Goto || !Jump.GotoTarget ||
+            Jump.GotoTarget == InvalidVA || !IsGotoTarget(Jump.Addr) ||
+            !LandingPadLabels.count(Jump.Addr) ||
+            EmittedLabels.count(Jump.Addr) || Jump.AbnormalExit ||
+            Jump.LeavesTry || SEHLandings.count(&Jump) || stmtHiddenFromC(Jump))
+          return nullptr;
+        return &Jump;
       };
-      if (Next.Kind == StmtKind::Goto && Next.Addr != S.Addr &&
-          Next.GotoTarget == S.GotoTarget && VisiblePad(S) &&
-          VisiblePad(Next)) {
-        writeMappedStmt(S, [&] { EmitLabel(S.Addr); });
-        continue;
+      if (const auto *Here = PadJump(I)) {
+        if (Here != &S)
+          continue;
+        if (const auto *Next = PadJump(I + 1);
+            Next && Next->Addr != S.Addr && Next->GotoTarget == S.GotoTarget) {
+          writeMappedStmt(S, [&] { EmitLabel(S.Addr); });
+          continue;
+        }
       }
     }
     EmitLabel(S.Addr);

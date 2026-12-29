@@ -25069,7 +25069,9 @@ In the region graph only, copies of a return tail can share a target if
 the operations, addresses, expression identities and store observations
 match all the way to the return. Adjacent landing pads that jump to the
 same cleanup can print one jump under both original labels. Each entry
-keeps its source location. An empty block that repeats the label of
+keeps its source location. A no-op marking a jump at the same address
+does not separate the entries. Cleanup work or an exception-state
+change still does. An empty block that repeats the label of
 its enclosing test need not occupy an arm of that test. Preserve any
 independent entry. Attribute a missing argument in a bridge record to
 its call site, not to a surrounding branch.
