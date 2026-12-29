@@ -273,9 +273,11 @@ if(BUILD_TESTING)
       ENVIRONMENT "NEVERD_TEST_GUI_WORKBENCH=$<TARGET_FILE:neverd-gui>;NEVERD_TEST_GUI_HARNESS=$<TARGET_FILE:neverd-harness-gui>;NEVERD_TEST_HARNESS_CLI=$<TARGET_FILE:neverd-harness>")
   endif()
   option(NEVERD_GUI_CI_DIAGNOSTICS
-    "Write file diagnostics for GitHub Actions GUI unit and controller test runners" OFF)
+    "Write file diagnostics for GitHub Actions GUI test runners" OFF)
   set(_neverd_controller_test_log_args)
   set(_neverd_units_test_log_args)
+  set(_neverd_update_test_log_args)
+  set(_neverd_signature_test_log_args)
   if(NEVERD_GUI_CI_DIAGNOSTICS)
     if(NOT "$ENV{CI}" STREQUAL "true" OR
        NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
@@ -290,6 +292,13 @@ if(BUILD_TESTING)
     # A crash loses what a pipe buffered; the file keeps each line.
     set(_neverd_units_test_log_args
       -o "${_neverd_gui_ci_log_dir}/units.txt,txt"
+      -o "-,txt")
+    # A Windows QtTest failure can reach CTest with an empty console log.
+    set(_neverd_update_test_log_args
+      -o "${_neverd_gui_ci_log_dir}/update.txt,txt"
+      -o "-,txt")
+    set(_neverd_signature_test_log_args
+      -o "${_neverd_gui_ci_log_dir}/signature-download.txt,txt"
       -o "-,txt")
   endif()
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
@@ -397,7 +406,8 @@ if(BUILD_TESTING)
     tests/SoftwareUpdateTests.h)
   target_link_libraries(neverd-gui-update-tests PRIVATE neverd_gui_app Qt6::Test Qt6::Network)
   set_target_properties(neverd-gui-update-tests PROPERTIES WIN32_EXECUTABLE FALSE)
-  add_test(NAME NeverDGuiUpdate COMMAND neverd-gui-update-tests)
+  add_test(NAME NeverDGuiUpdate
+    COMMAND neverd-gui-update-tests ${_neverd_update_test_log_args})
   set_tests_properties(NeverDGuiUpdate PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
@@ -408,7 +418,7 @@ if(BUILD_TESTING)
   set_target_properties(neverd-gui-signature-download-tests PROPERTIES
     WIN32_EXECUTABLE FALSE)
   add_test(NAME NeverDGuiSignatureDownload
-    COMMAND neverd-gui-signature-download-tests)
+    COMMAND neverd-gui-signature-download-tests ${_neverd_signature_test_log_args})
   set_tests_properties(NeverDGuiSignatureDownload PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30 LABELS "GUI;Signatures")
 
@@ -660,9 +670,17 @@ if(BUILD_TESTING)
       endif()
     endif()
     set_target_properties(neverd-gui-native-ui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
-    add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests)
+    add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests
+      -o "${CMAKE_BINARY_DIR}/NativeUi-qtest.txt,txt" -o "-,txt")
+    # The linked suite also opens real documents and exercises both chat
+    # routes. Share Handoff's suite budget, not the fixture-only watchdog.
+    if(TEST NeverDHarness.Handoff)
+      get_property(_native_ui_timeout TEST NeverDHarness.Handoff PROPERTY TIMEOUT)
+    else()
+      set(_native_ui_timeout 60)
+    endif()
     set_tests_properties(NeverDGuiNativeUi PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT "${_native_ui_timeout}")
     if(WIN32 AND TARGET neverd-harness-ui)
       set_tests_properties(NeverDGuiNativeUi PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:neverd_shared>")

@@ -76,6 +76,23 @@ private:
   QHash<QByteArray, QByteArray> routes_;
 };
 
+void SoftwareUpdateTests::initTestCase() {
+  // Set up the default QSettings constructor before Theme reads it. The
+  // Windows registry backend cannot write an unnamed organization.
+  QVERIFY(settings_.isValid());
+  QCoreApplication::setOrganizationName("NeverDTests");
+  QCoreApplication::setApplicationName("SoftwareUpdateTests");
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                     settings_.path());
+  QVERIFY(QSettings().isWritable());
+
+  // Register the bundled fonts before measuring any dialog, as the workbench
+  // does. Otherwise the copy icon's first paint can change the font resolved
+  // for Sans Serif after the button has cached its size hint on Linux.
+  neverd::gui::Theme::instance();
+}
+
 void SoftwareUpdateTests::init() {
   QSettings settings;
   settings.remove(QLatin1String(neverd::gui::settings::AutoCheckUpdates));
@@ -311,6 +328,8 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   QVERIFY(!notes->geometry().intersects(status->geometry()));
   const QRect before = copy->geometry();
   const QRect adjacent = later->geometry();
+  const auto minimum = copy->minimumSize();
+  const auto maximum = copy->maximumSize();
   copy->click();
   QCoreApplication::processEvents();
   QCOMPARE(copy->text(), dialog.tr("Copied"));
@@ -321,6 +340,27 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   QVERIFY(dialog.findChild<QLabel *>("updateStatus")
               ->text()
               .contains(QStringLiteral("neverd.deb")));
+
+  // Exercise a taller size hint during feedback even on platforms where
+  // both captions happen to have the same font metrics.
+  copy->click();
+  const auto iconSize = copy->iconSize();
+  copy->setIconSize(QSize(iconSize.width(), before.height() + 1));
+  QCoreApplication::processEvents();
+  QCOMPARE(copy->geometry(), before);
+  QCOMPARE(later->geometry(), adjacent);
+  copy->setIconSize(iconSize);
+  QTRY_COMPARE(copy->text(), dialog.tr("Copy Install Command"));
+  QCOMPARE(copy->minimumSize(), minimum);
+  QCOMPARE(copy->maximumSize(), maximum);
+  QTRY_COMPARE(copy->geometry(), before);
+
+  // Styles can give the primary and ordinary buttons opposite height parity.
+  const int even = (qMax(primary->height(), later->height()) + 1) & ~1;
+  later->setMinimumHeight(even);
+  primary->setMinimumHeight(even + 1);
+  QCoreApplication::processEvents();
+  QCOMPARE(primary->geometry().center().y(), later->geometry().center().y());
 }
 
 void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {

@@ -1,10 +1,14 @@
 #pragma once
 
 #include <QObject>
+#include <QTemporaryDir>
 
 class SoftwareUpdateTests : public QObject {
   Q_OBJECT
+  QTemporaryDir settings_;
+
 private slots:
+  void initTestCase();
   void init();
   void developmentBuildsDoNotAutoCheckByDefault();
   void channelDefaultsToNightlyOnDevelopmentBuilds();

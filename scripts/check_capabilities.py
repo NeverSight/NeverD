@@ -2317,11 +2317,14 @@ def _run_bounded_process(
         deadline = time.monotonic() + timeout
         failure: str | None = None
         while True:
+            # Sample the logs after polling: a final write between fstat and
+            # an exit observation would otherwise escape the combined limit.
+            return_code = process.poll()
             stdout_size = os.fstat(stdout_log.fileno()).st_size
             stderr_size = os.fstat(stderr_log.fileno()).st_size
             total_size = stdout_size + stderr_size
             if total_size > output_limit:
-                if process.poll() is None:
+                if return_code is None:
                     _terminate_build_process_tree(process)
                 final_size = (
                     os.fstat(stdout_log.fileno()).st_size
@@ -2332,7 +2335,6 @@ def _run_bounded_process(
                     f"({final_size} bytes)"
                 )
                 break
-            return_code = process.poll()
             if return_code is not None:
                 break
             remaining = deadline - time.monotonic()

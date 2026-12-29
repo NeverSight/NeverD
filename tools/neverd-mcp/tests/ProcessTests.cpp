@@ -315,7 +315,9 @@ void unloadableFile(const std::string &Binary) {
                                        "optimize_llvm_ir", "project_metadata",
                                        "read_file_bytes", "simplify_expression",
                                        "solve_constraints"},
-          "only tools that need no image are advertised");
+          "only tools that need no image are advertised; solve_constraints "
+          "requires neverd_solve_constraints_json_v2 in the loaded SDK; got " +
+              Json(Names).dump());
   Server.send(request(8, "resources/list"));
   const auto Resources = Server.receive()["result"]["resources"];
   require(Resources.size() == 1 &&

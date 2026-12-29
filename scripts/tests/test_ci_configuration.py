@@ -639,6 +639,25 @@ find() { return 0; }
         self.assertIn('-DLLVM_DIR="$GITHUB_WORKSPACE/build-gui-llvm/lib/cmake/llvm"', configure)
         self.assertIn("-DNEVERD_ENGINE_LIBRARY=", configure)
 
+    def test_desktop_retains_dialog_failures_without_console_output(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        cmake = (ROOT / "tools/neverd-gui/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn('"${_neverd_gui_ci_log_dir}/update.txt,txt"', cmake)
+        self.assertIn('neverd-gui-update-tests ${_neverd_update_test_log_args}', cmake)
+        self.assertIn('"update.txt": "ci-diagnostics/update.txt"', gui)
+        self.assertIn('"${_neverd_gui_ci_log_dir}/signature-download.txt,txt"', cmake)
+        self.assertIn("neverd-gui-signature-download-tests ${_neverd_signature_test_log_args}", cmake)
+        self.assertIn('"signature-download.txt": "ci-diagnostics/signature-download.txt"', gui)
+        self.assertIn('"native-ui.txt": "NativeUi-qtest.txt"', gui)
+        repeat = self.workflow_step_containing(gui, "Check consecutive Windows native UI runs")
+        self.assertIn("success() && runner.os == 'Windows'", repeat)
+        self.assertIn("set -eo pipefail", repeat)
+        self.assertIn("for round in 2 3", repeat)
+        self.assertIn("--no-tests=error", repeat)
+        self.assertIn("-R '^NeverDGuiNativeUi$'", repeat)
+        self.assertIn("NativeUiTests::cleanupTestCase", repeat)
+        self.assertNotIn("until-pass", repeat)
+
     def test_native_desktop_input_precedes_offscreen_contracts(self):
         # A macOS permission sheet from a Python test can intercept real
         # pointer events even when the next process owns the active window.
@@ -804,6 +823,43 @@ find() { return 0; }
             self.assertIn(check, verify)
         self.assertNotIn("continue-on-error:", handoff)
 
+    def test_linked_desktop_checks_mcp_and_both_chat_routes(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        handoff = gui.split("\n  handoff:\n", 1)[1]
+        build = self.workflow_step_containing(handoff, "python scripts/build.py build-handoff")
+        for target in ("neverd-mcp-tests", "neverd-mcp-process-tests", "neverd-gui-native-ui-tests"):
+            self.assertIn(target, build)
+        verify = self.workflow_step_containing(handoff, "ctest --test-dir build-handoff")
+        for suite in ("NeverDMCP", "NeverDMCPAnalysisQueries", "NeverDMCPSharedFile", "NeverDGuiNativeUi"):
+            self.assertIn(suite, verify)
+        for suite in ("KeptReads", "DeclaredRender", "SourceVariableTypes", "NativeMapping"):
+            self.assertIn("NeverDWorker" + suite, verify)
+        self.assertIn("NeverDMCPProcess", verify)
+        for route in ("attached-worker", "external-mcp"):
+            self.assertIn(route, verify)
+        self.assertIn(r"PASS +: NativeUiTests::cleanupTestCase\(\)", verify)
+
+    def test_linked_desktop_requires_terminal_evidence(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        handoff = gui.split("\n  handoff:\n", 1)[1]
+        verify = self.workflow_step_containing(handoff, "Verify Harness terminal workspace")
+        self.assertIn("set -eo pipefail", verify)
+        self.assertIn("-R '^NeverDHarness[.]Terminal'", verify)
+        for suite in ("Session", "Inspection", "Mouse", "History", "EvidencePages"):
+            self.assertIn(suite, verify)
+        self.assertIn("NeverDHarness[.]Terminal$suite +[. ]*Passed", verify)
+
+    def test_fixture_desktop_uses_the_pinned_llvm_for_checksums(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        desktop = gui.split("\n  desktop:\n", 1)[1].split("\n  terminal:\n", 1)[0]
+        checkout = self.workflow_step_containing(desktop, "git submodule update --init")
+        self.assertIn("third_party/llvm-project", checkout)
+        llvm = self.workflow_step_containing(desktop, "cmake -S third_party/llvm-project/llvm")
+        self.assertIn("-DLLVM_INCLUDE_EXAMPLES=OFF", llvm)
+        self.assertIn("--target LLVMSupport LLVMTargetParser", llvm)
+        workbench = self.workflow_step_containing(desktop, "cmake -S tools/neverd-gui -B build-gui")
+        self.assertIn('-DLLVM_DIR="$GITHUB_WORKSPACE/build-gui-llvm/lib/cmake/llvm"', workbench)
+
     def test_harness_desktop_jobs_check_out_the_pinned_terminal_library(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
         for job, source in (("desktop", "tools/neverd-gui"), ("terminal", "tools/neverd-harness-tui"),
@@ -862,6 +918,13 @@ find() { return 0; }
         self.assertCountEqual(matrix[1].split(", "), lanes)
         self.assertCountEqual(lanes, ["provider", "replay", "panel"])
         self.assertIn("runner: [ubuntu-24.04, macos-15, windows-2025]", source)
+        # Registration and case accounting must each cover the complete
+        # provider inventory exactly once.
+        inventory, audit = source.split("def check_cases(", 1)
+        for section in (inventory, audit):
+            self.assertCountEqual(re.findall(r"\bChatEffort(?:\.\w+)?\b", section),
+                                  ["ChatEffort", "ChatEffort.preflight",
+                                   "ChatEffort.evidence", "ChatEffort.judge"])
 
     def test_mobile_requires_manual_dispatch(self):
         self.assert_manually_dispatched(WORKFLOW.with_name("mobile.yml").read_text())
@@ -1121,6 +1184,38 @@ find() { return 0; }
         build_section = source.split(step_marker, 1)[1].split("\n      - name:", 1)[0]
         self.assertEqual(build_section.count(command), 1)
         self.assertNotIn("--target", build_section)
+
+    def test_prebuild_shares_only_this_runs_platform_compiler_cache(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        jobs = source.split("\n  build-and-test:\n", 1)[1].split("\n  native-cpu:\n", 1)[0]
+        prebuild, profile = jobs.split("\n  test-profiles:\n", 1)
+        self.assertIn("needs: repository-checks", prebuild)
+        self.assertIn("needs: [repository-checks, build-and-test]", profile)
+        self.assertIn("!cancelled() && needs.repository-checks.result == 'success'", profile)
+        for key in ("ci-platforms", "ci-build-env", "ci-configure", "ci-configure-env"):
+            self.assertRegex(prebuild, rf"&{key}(?: \|)?\n")
+            self.assertIn(f"*{key}\n", profile)
+        self.assertIn("SCCACHE_MULTILEVEL_CHAIN: disk,gha", prebuild)
+        self.assertIn("SCCACHE_IDLE_TIMEOUT: '0'", prebuild)
+        self.assertIn("SCCACHE_IGNORE_SERVER_IO_ERROR: '1'", prebuild)
+        backend = self.workflow_step_containing(prebuild, "--target x86_64-softmmu")
+        self.assertIn("if: runner.os == 'Windows'", backend)
+        self.assertLess(prebuild.index(backend), prebuild.index("Compile the shared pipeline"))
+        upload = self.workflow_step_containing(prebuild, "Share compiler entries")
+        restore = self.workflow_step_containing(profile, "Restore this platform's compiler entries")
+        artifact = "ci-objects-${{ matrix.test_profile }}"
+        self.assertIn(f"name: {artifact}\n", upload)
+        self.assertIn(f"pattern: {artifact}\n", restore)
+        for step in (upload, restore):
+            self.assertIn("path: ${{ runner.temp }}/neverd-objects\n", step)
+            self.assertNotIn("build-ci/", step)
+        for option in ("run-id:", "github-token:", "repository:"):
+            self.assertNotIn(option, restore)
+        self.assertLess(profile.index(restore), profile.index("      - *ci-cache\n"))
+        for step in ("Build default targets", "Run emulation regressions",
+                     "Run selected test profile", "Audit selected test outcomes"):
+            self.assertNotIn(f"- name: {step}\n", prebuild)
+            self.assertIn(f"- name: {step}\n", profile)
 
     def test_workflow_caches_but_still_source_builds_llvm(self):
         source = WORKFLOW.read_text(encoding="utf-8")
