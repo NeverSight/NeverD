@@ -16559,6 +16559,8 @@ branch. Trace an explicit bypass and a use supplied by either of two
 guarded reads. Compare the order of the transfers as well as the chosen
 body. Count saved decisions across adjacent choices, check the depth of
 a retry after a known exit and keep a final post-test in the ladder.
+For a retry selected by a saved decision, trace the copy on its self
+edge and check both the loop count and the depth of its short latch.
 When one successor has already been printed, check both paths through
 the last choice, including each arm's PHI inputs and the fallthrough.
 Repeat with a call on one edge, both before a local return and before

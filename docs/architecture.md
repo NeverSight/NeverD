@@ -24986,6 +24986,11 @@ After recovering the original loop tests, a saved choice that guards a
 final unconditional loop can double as its pretest. Keep the prefix and
 its edge transfers on entry only. Neither the prefix nor any retry may
 change the choice or leave a declaration out of scope.
+A saved choice can also select an inner retry or a short outer latch.
+When the inner loop has one final exit test and cannot observe the
+choice, that test can set the choice for the next trip. Keep the latch
+under the opposite guard only if it will still be strictly shallower
+than the retry. A guarded read keeps its original control flow.
 A long guard chain can use early exits from one block. A nested switch
 still owns its own breaks. When cases retry the switch or share a private
 latch that returns to the switch, a retry can continue the enclosing loop
