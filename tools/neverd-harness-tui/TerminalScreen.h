@@ -75,6 +75,7 @@ enum class Page {
   Workspace,
   Sessions,
   Picker,
+  Queue,
   Commands,
   Options,
   File,
@@ -379,8 +380,9 @@ private:
   bool listPage() const {
     return Current == Page::Home || Current == Page::Workspace ||
            Current == Page::Sessions || Current == Page::Picker ||
-           Current == Page::Commands || Current == Page::Options ||
-           Current == Page::ProviderModels || Current == Page::Search;
+           Current == Page::Queue || Current == Page::Commands ||
+           Current == Page::Options || Current == Page::ProviderModels ||
+           Current == Page::Search;
   }
   void search();
   void updateSearch();
@@ -427,6 +429,7 @@ private:
   bool handleGuide(const Event &event);
   Element guideView(int width, int height);
   void send(bool steer);
+  QString steeringIssue(const QVariantMap &run) const;
   void quit();
   Element render();
   bool handle(Event event);
@@ -478,6 +481,7 @@ private:
   void exportChat(QString fileName = {});
   void sideChats();
   void queue(QString selected = {});
+  Action promoteQueued(const QVariantMap &row, const QVariantMap &run);
   void queueItem(QVariantMap row);
   void swapDraft();
   void prompts(QString filter = {});

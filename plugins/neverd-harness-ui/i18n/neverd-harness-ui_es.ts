@@ -909,6 +909,10 @@
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Enter while a task is running</source>
+        <translation>Intro durante una tarea</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>

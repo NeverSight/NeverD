@@ -1558,10 +1558,6 @@
         <translation>보내기 · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>보내기 옵션</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>현재 작업에 추가</translation>
     </message>
@@ -2150,6 +2146,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Images (%1)</source>
         <translation>이미지 (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>대기열</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>바로 추가</translation>
     </message>
 </context>
 <context>
@@ -3393,22 +3397,6 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Enter 키로 다음 라운드 대기열에 추가 · Shift+Enter 키로 줄 바꿈</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Enter 키로 보내기 · Shift+Enter 키로 줄 바꿈</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>보내기 옵션</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>현재 작업에 추가</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>다음 라운드 대기열에 추가</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6446,6 +6434,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>저장하지 않은 프롬프트: %1개</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>작업 실행 중 Enter 키 동작</translation>
     </message>
 </context>
 <context>

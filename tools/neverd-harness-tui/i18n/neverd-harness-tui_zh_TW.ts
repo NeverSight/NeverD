@@ -146,9 +146,9 @@ Esc      返回</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    在對話中傳送或排隊，在清單中選取
+      <translation>Enter    傳送（工作執行時：%1），在清單中選取
 </translation>
     </message>
     <message>
@@ -164,8 +164,8 @@ Esc      返回</translation>
       <translation>Ctrl-P 命令</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 傳送/排隊</translation>
+      <source>Send</source>
+      <translation>傳送</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +262,6 @@ F10      結束
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   傳送訊息或排隊</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 傳送/排隊</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>

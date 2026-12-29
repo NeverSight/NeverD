@@ -1558,10 +1558,6 @@
         <translation>Envoyer · Entrée</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Options d’envoi</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Ajouter à la tâche en cours</translation>
     </message>
@@ -2150,6 +2146,14 @@ Révision de l’analyse %3 · %4</translation>
     <message>
         <source>Images (%1)</source>
         <translation>Images (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>En attente</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Ajouter</translation>
     </message>
 </context>
 <context>
@@ -3393,22 +3397,6 @@ Pendant l’analyse, vous pouvez demander des renommages, des commentaires ou de
     <message>
         <source>Enter to queue for the next round · Shift+Enter for a new line</source>
         <translation>Entrée : mettre en file d’attente pour le tour suivant · Maj+Entrée : aller à la ligne</translation>
-    </message>
-    <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Entrée : envoyer · Maj+Entrée : aller à la ligne</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Options d’envoi</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Ajouter à la tâche en cours</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>Mettre en file d’attente pour le tour suivant</translation>
     </message>
     <message>
         <source>Inherited messages: %1</source>
@@ -6446,6 +6434,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Unsaved prompts: %1</source>
         <translation>Instructions non enregistrées : %1</translation>
+    </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Touche Entrée pendant une tâche</translation>
     </message>
 </context>
 <context>

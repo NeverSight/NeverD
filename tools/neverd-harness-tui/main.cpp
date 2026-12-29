@@ -86,10 +86,10 @@ int main(int argc, char **argv) {
   configureOptions(languageOptions);
   languageOptions.parse(app.arguments());
   const auto directory = harnessHome(languageOptions.value("data-dir"));
+  const auto preferences = appearance::read(appearance::filePath(directory));
   TerminalText::installLanguage(languageOptions.isSet("language")
                                     ? languageOptions.value("language")
-                                    : appearance::language(appearance::read(
-                                          appearance::filePath(directory))));
+                                    : appearance::language(preferences));
   QCommandLineParser parser;
   configureOptions(parser);
 #ifdef Q_OS_WIN
@@ -124,6 +124,7 @@ int main(int argc, char **argv) {
   QTextStream errors(stderr);
   TerminalState state;
   state.mouse = parser.isSet("mouse");
+  state.steerOnEnter = preferences.value("followUp") == "steer";
   for (;;) {
     WorkspaceClient workspace(directory);
     QString error;

@@ -32,7 +32,9 @@ Popup {
     property var initialPrompt: null
     readonly property string selectedChannel: updateChannel.currentIndex === 1 ? "nightly" : "stable"
     readonly property bool channelEdited: selectedChannel !== appWindow.updates.channel
+    readonly property string followUp: followUpChoice.currentIndex === 1 ? "steer" : "queue"
     readonly property bool edited: visible && (guiField.text !== backend.guiPath
+        || followUp !== appearance.preferences.followUp
         || (pendingAccess && pendingAccess !== backend.toolAccess)
         || sharingCheck.checked !== backend.sharing
         || channelEdited || autoCheckUpdates.checked !== appWindow.updates.autoCheck
@@ -85,6 +87,7 @@ Popup {
         page = 0
         saveError = ""
         appearancePage.load()
+        followUpChoice.currentIndex = appearance.preferences.followUp === "steer" ? 1 : 0
         originalAppearance = JSON.stringify(appearancePage.values())
         promptDraft.load(initialPrompt?.snapshot)
         if (initialPrompt) {
@@ -129,7 +132,7 @@ Popup {
             !backend.updateMemorySettings(useMemoryCheck.checked, generateMemoryCheck.checked))
             return
         if (!promptDraft.save()) return
-        saveError = appearance.save(appearancePage.values())
+        saveError = appearance.save(Object.assign(appearancePage.values(), {followUp: settings.followUp}))
         if (saveError) return
         if (autoCheckUpdates.checked !== appWindow.updates.autoCheck)
             appWindow.updates.autoCheck = autoCheckUpdates.checked
@@ -279,6 +282,7 @@ Popup {
                             glyph: "options"
                             glyphColor: Theme.chrome("RowIconNavigation")
                             keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text,
+                                       followUpLabel.text, followUpChoice.model.join(" "), "Enter",
                                        updatesLabel.text, autoCheckUpdates.title, channelLabel.text, updateChannel.model.join(" "), updateCheck.text, "API"].join(" ")
                         }
                         SectionButton {
@@ -428,6 +432,25 @@ Popup {
                         RowLayout {
                             Layout.fillWidth: true
                             Caption {
+                                id: followUpLabel
+                                text: qsTr("Enter while a task is running")
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                            }
+                            ChoiceField {
+                                id: followUpChoice
+                                objectName: "settingsFollowUp"
+                                Accessible.name: followUpLabel.text
+                                model: [qsTranslate("Conversation", "Queue for the next round"),
+                                        qsTranslate("Conversation", "Add to the current task")]
+                                Layout.preferredWidth: objectApprovalMode.menuWidth
+                                popup.x: mirrored ? 0 : width - popup.width
+                            }
+                        }
+                        Rule {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
                                 id: toolsLabel
                                 color: Theme.text
                                 font.pointSize: Theme.basePointSize
@@ -480,7 +503,7 @@ Popup {
                             ChoiceField {
                                 id: objectApprovalMode
                                 model: [qsTr("Require approval each time"), qsTr("Allow automatically")]
-                                readonly property real menuWidth: Math.min(Math.max(fittingWidth, accessChoice.implicitWidth),
+                                readonly property real menuWidth: Math.min(Math.max(fittingWidth, accessChoice.implicitWidth, followUpChoice.fittingWidth),
                                                                            content.availableWidth * 0.48)
                                 Layout.preferredWidth: menuWidth
                                 popup.x: mirrored ? 0 : width - popup.width

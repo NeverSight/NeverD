@@ -52,6 +52,7 @@
 #include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -244,6 +245,21 @@ void clickChatAction(QWidget *panel, const char *name) {
   QVERIFY(!area.isEmpty() && menu->rect().contains(area.center()));
   QTest::mouseClick(menu, Qt::LeftButton, {}, area.center());
   QTRY_VERIFY(!menu->isVisible());
+}
+
+void dropHarnessImage(QPlainTextEdit *prompt) {
+  QImage screenshot(80, 40, QImage::Format_RGB32);
+  screenshot.fill(Qt::darkCyan);
+  QMimeData mime;
+  mime.setImageData(screenshot);
+  const QPointF dropPoint = prompt->viewport()->rect().center();
+  QDragEnterEvent enter(dropPoint, Qt::CopyAction, &mime, Qt::LeftButton,
+                        Qt::NoModifier);
+  QDropEvent drop(dropPoint, Qt::CopyAction, &mime, Qt::LeftButton,
+                  Qt::NoModifier);
+  QApplication::sendEvent(prompt->viewport(), &enter);
+  QApplication::sendEvent(prompt->viewport(), &drop);
+  QVERIFY(drop.isAccepted());
 }
 
 // Preedit is visible ink, not a draft. The hint must return after
@@ -1796,10 +1812,11 @@ private slots:
       QTRY_VERIFY(menu && menu->isVisible());
       auto *windowAction = menu->findChild<QAction *>("NeverDHarnessFloat");
       QVERIFY(windowAction && windowAction->isEnabled());
-      // Nothing to save in an empty editor: just Text size, with no
-      // stale submenus when switching between mounted and detached.
+      // No draft: just Text size and the Enter choice, with no stale
+      // submenus when switching between mounted and detached.
       QCOMPARE(menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly).size(),
-               1);
+               2);
+      QCOMPARE(menu->findChildren<QMenu *>("NeverDHarnessEnterMenu").size(), 1);
       QVERIFY(!menu->findChild<QAction *>("NeverDHarnessAction:savedraft"));
       capture(menu, panel->isWindow() ? "more-window" : "more");
       menu->setActiveAction(windowAction);
@@ -2340,6 +2357,9 @@ private slots:
     QFETCH(QString, language);
     ScopedTestSettings settings("HarnessUpdates");
     QVERIFY(settings.isValid());
+    const bool savedSteer = Theme::Choice(theme) == Theme::Choice::Light;
+    if (savedSteer)
+      QSettings().setValue("guiPlugins/neverd.harness-ui/followUp", "steer");
     auto &palette = Theme::instance();
     const auto prior = palette.choice();
     const auto direction = qApp->layoutDirection();
@@ -2423,12 +2443,61 @@ private slots:
     QVERIFY(status);
     QTRY_VERIFY(status->isVisible());
     // A long unbroken activity name is not a window size constraint.
+    const auto activity = status->text();
     status->setText(QString(160, 'x'));
     QCOMPARE(panel->sizeHint(), chosen);
+    status->setText(activity);
     prompt->setPlainText("按时间排列，只保留三条。");
     QTRY_VERIFY(steer->isVisible() && steer->isEnabled());
+    auto *enqueue = tool("NeverDHarnessEnqueue");
+    QVERIFY(enqueue && enqueue->isVisible());
+    const auto checkActions = [&](bool enterSteers) {
+      // The strip's first layout may still be at its hidden, icon-only width.
+      for (auto *action : {steer, enqueue}) {
+        QTRY_COMPARE(action->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+        QTRY_VERIFY(action->width() >= action->sizeHint().width());
+        QCOMPARE(action->text().contains(u'↵'),
+                 (action == steer) == enterSteers);
+      }
+    };
+    checkActions(savedSteer);
+    capture(savedSteer ? "enter-steer" : "enter-queue");
+    if (savedSteer) {
+      // Images cannot steer. Temporarily mark the queue, without changing
+      // the saved preference or sending anything.
+      dropHarnessImage(prompt);
+      QTRY_VERIFY(steer->isHidden() && enqueue->text().contains(u'↵'));
+      auto *remove = tool("NeverDHarnessRemoveImage");
+      QVERIFY(remove);
+      remove->click();
+      QTRY_VERIFY(steer->isVisible() && steer->text().contains(u'↵'));
+    }
+    if (Theme::Choice(theme) == Theme::Choice::Dark) {
+      tool("NeverDHarnessMore")->click();
+      auto *more = panel->findChild<QMenu *>("NeverDHarnessMoreMenu");
+      QTRY_VERIFY(more && more->isVisible());
+      auto *choices = more->findChild<QMenu *>("NeverDHarnessEnterMenu");
+      QVERIFY(choices);
+      auto *now = choices->findChild<QAction *>("NeverDHarnessEnter:steer");
+      auto *later = choices->findChild<QAction *>("NeverDHarnessEnter:queue");
+      QVERIFY(now && later && later->isChecked() && !now->isChecked());
+      more->setActiveAction(choices->menuAction());
+      QTest::keyClick(more, Qt::Key_Right);
+      QTRY_VERIFY(choices->isVisible());
+      choices->setActiveAction(now);
+      captureChat(choices, "workbench-enter-choice");
+      QTest::keyClick(choices, Qt::Key_Return);
+      QTRY_VERIFY(!more->isVisible());
+      QCOMPARE(
+          QSettings().value("guiPlugins/neverd.harness-ui/followUp").toString(),
+          QStringLiteral("steer"));
+      checkActions(true);
+      capture("enter-steer");
+    }
+    // Neither the shared shortcut nor the old workbench alias changes Enter.
     QTest::keyClick(prompt, Qt::Key_Return,
-                    Qt::ControlModifier | Qt::ShiftModifier);
+                    Qt::ControlModifier |
+                        (savedSteer ? Qt::NoModifier : Qt::ShiftModifier));
     QTRY_VERIFY(queue->isVisible() && queue->isEnabled());
     QTRY_VERIFY(prompt->toPlainText().isEmpty());
     QCOMPARE(model.Requests.size(), 1);
@@ -2581,7 +2650,7 @@ private slots:
       // resumed model request can acknowledge it and finish the reply.
       QElapsedTimer timer;
       timer.start();
-      steer->click();
+      QTest::keyClick(prompt, Qt::Key_Return);
       QVERIFY(prompt->toPlainText().isEmpty());
       QVERIFY(displayed("别查了"));
       if (!qEnvironmentVariableIsEmpty("NEVERD_HARNESS_UI_CAPTURES")) {
@@ -3276,18 +3345,7 @@ private slots:
     auto *images = panel->findChild<QWidget *>("NeverDHarnessImages");
     QVERIFY(addImages && images);
     QTRY_VERIFY(addImages->isVisible() && addImages->isEnabled());
-    QImage screenshot(80, 40, QImage::Format_RGB32);
-    screenshot.fill(Qt::darkCyan);
-    QMimeData mime;
-    mime.setImageData(screenshot);
-    const QPointF dropPoint = prompt->viewport()->rect().center();
-    QDragEnterEvent enter(dropPoint, Qt::CopyAction, &mime, Qt::LeftButton,
-                          Qt::NoModifier);
-    QDropEvent drop(dropPoint, Qt::CopyAction, &mime, Qt::LeftButton,
-                    Qt::NoModifier);
-    QApplication::sendEvent(prompt->viewport(), &enter);
-    QApplication::sendEvent(prompt->viewport(), &drop);
-    QVERIFY(drop.isAccepted());
+    dropHarnessImage(prompt);
     QTRY_VERIFY(images->isVisible() && send->isEnabled());
     QVERIFY(prompt->toPlainText().isEmpty());
     auto *tile = images->findChild<QToolButton *>("NeverDHarnessImage");
@@ -3355,23 +3413,40 @@ private slots:
     QVERIFY(request.contains("Live workbench selection"));
     QVERIFY(request.contains(
         "Inspect the current instruction\\nInclude the listing."));
-    prompt->setPlainText("Draft a follow-up");
+    // Empty Return must not press Stop. While composing, Return belongs
+    // to the input method, not to either follow-up action.
     QTest::keyClick(prompt, Qt::Key_Return);
-    QCOMPARE(prompt->toPlainText(), "Draft a follow-up");
+    prompt->setPlainText("Draft a follow-up");
+    prompt->moveCursor(QTextCursor::End);
+    QTest::keyClick(prompt, Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(prompt->toPlainText(), "Draft a follow-up\n");
+    QInputMethodEvent preedit("ni", {});
+    QApplication::sendEvent(prompt, &preedit);
+    QTest::keyClick(prompt, Qt::Key_Return);
+    QInputMethodEvent cancel;
+    QApplication::sendEvent(prompt, &cancel);
+    QCOMPARE(prompt->toPlainText().trimmed(), "Draft a follow-up");
+    QKeyEvent repeat(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, {},
+                     true);
+    QApplication::sendEvent(prompt, &repeat);
     auto *enqueue = panel->findChild<QToolButton *>("NeverDHarnessEnqueue");
     auto *queue = panel->findChild<QToolButton *>("NeverDHarnessQueue");
     auto *pause = panel->findChild<QToolButton *>("NeverDHarnessQueuePause");
     QVERIFY(enqueue && queue && pause);
     QVERIFY(enqueue->isVisible() && enqueue->isEnabled());
     QVERIFY(!queue->isVisible());
-    QTest::keyClick(prompt, Qt::Key_Return, Qt::ControlModifier);
+    QTest::keyClick(prompt, Qt::Key_Return);
     QTRY_VERIFY(queue->isVisible() && queue->isEnabled());
     QTRY_VERIFY(prompt->toPlainText().isEmpty());
     QCOMPARE(queue->property("count").toInt(), 1);
+    QCOMPARE(model.Requests.size(), 1);
     pause->click();
     QTRY_VERIFY(pause->isChecked() && pause->isEnabled());
     prompt->setPlainText("Another question");
-    enqueue->click();
+    if (native)
+      QTest::keyClick(prompt, Qt::Key_Enter, Qt::KeypadModifier);
+    else
+      enqueue->click();
     QTRY_COMPARE(queue->property("count").toInt(), 2);
     QTRY_VERIFY(!prompt->isReadOnly());
     QVERIFY(pause->isChecked());

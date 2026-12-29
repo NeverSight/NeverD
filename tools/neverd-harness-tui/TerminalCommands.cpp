@@ -430,7 +430,9 @@ void WorkspaceScreen::help() {
   const auto enter =
       BracketedPasteConfirmed
           ? TerminalText::tr(
-                "Enter    Send or queue in chat; select in lists\n")
+                "Enter    Send (during a task: %1); select in lists\n")
+                .arg(State.steerOnEnter ? guiText("InputQueue", "Add now")
+                                        : guiText("InputQueue", "Queue"))
           : TerminalText::tr("Enter    New line in chat; select in lists\n");
   ClickTargets.clear();
   GuidePage guide;
@@ -468,7 +470,10 @@ void WorkspaceScreen::help() {
       "/preview " + guiText("ContextMeter", "Next message context") + "\n" +
       "/links   " + TerminalText::tr("Links and file locations") + "\n" +
       "/git     " + guiText("EditorWorkspace", "Source control") + "\n" +
-      "/settings " + guiText("WorkspaceSettings", "Workspace settings");
+      "/settings " + guiText("WorkspaceSettings", "Workspace settings") +
+      " · " + guiText("WorkspaceSettings", "Enter while a task is running") +
+      "\n/queue   " + guiText("InputQueue", "Queue") + " · F6 " +
+      guiText("InputQueue", "Steer");
   guide.Groups.emplace_back(guiText("ShortcutGuide", "Workspace"),
                             conversation.split('\n', Qt::SkipEmptyParts));
   guide.Groups.emplace_back(

@@ -175,15 +175,26 @@ def exercise(tui, cli, root, server):
     # A stop publishes the queue flag before cancellation settles. A user
     # who resumes on the first paused badge should only have to do so once.
     server.plan.extend(["hold_empty", stream("Queued image received.")])
+    (root / "home" / "appearance.json").write_text('{"followUp":"steer"}', encoding="utf-8")
     with terminal(tui, root, columns=110, rows=29) as view:
         view.expect("unrelated main draft", "READY")
         view.write(F5)
         view.expect("RUNNING")
         wait_for_request(server, 5)
+        if os.name != "nt":
+            view.write(b"\x1b[?2004;1$y")
+            view.expect("F6 Add now (Enter)")
         command(view, "image " + str(first), first.name, "Y Add images")
         view.write(b"y")
-        view.expect("Images (1)", "RUNNING")
-        view.write(F5)
+        # Enter must queue an image even when it normally steers. Neither
+        # the draft nor its queued row should advertise an invalid action.
+        prompt = view.expect("Images (1)", "RUNNING", "F5 Queue")
+        assert "F6 Add now" not in prompt, prompt
+        view.write(b"\r" if os.name != "nt" else F5)
+        view.expect("1 queued")
+        queued = command(view, "queue", "Images (1)", "Pause queue")
+        assert "F6 Steer" not in queued, queued
+        view.write(ESC)
         view.expect("1 queued")
         view.write(F7)
         stopped = view.expect("queue paused", "1 queued")
