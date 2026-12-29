@@ -1856,6 +1856,35 @@ TEST(LLVMFrameRegions, AnEnumerationIsANumber) {
   )");
 }
 
+TEST(LLVMFrameRegions, AnEnumerationBehindAPointerIsNoRecord) {
+  struct Signature : NullDebugContext {
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x1000)
+        return std::nullopt;
+      auto State = NdType::makeNamedRecord("State", 4);
+      State->IsEnum = true;
+      FunctionSym Function;
+      Function.Addr = Address;
+      Function.Name = "f";
+      Function.ReturnType = NdType::makeInt(4, false);
+      Function.Params = {{"state", NdType::makePtr(State)}};
+      return Function;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  Lifted L("i32 @f(ptr %state)", "store i32 1, ptr %state\nret i32 0\n");
+  L.Debug = &Debug;
+  L.Enumerations["State"] = "Off, On";
+  L.prints({"typedef enum State State;\n", "f(State* state)"});
+  EXPECT_EQ(L.source().find("struct State"), std::string::npos) << L.source();
+  L.runs(R"(
+    int main(void) {
+      State state = Off;
+      return f(&state) != 0 || state != On;
+    }
+  )");
+}
+
 /// f's C with \p Debug, whose callee gets the address of -48 and which also
 /// does \p Body, has each of \p Texts and runs with \p After. The object's
 /// region goes on to \p End.

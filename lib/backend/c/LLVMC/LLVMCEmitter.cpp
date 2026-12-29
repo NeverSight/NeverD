@@ -970,10 +970,12 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
       DefinedAccessedRecords.insert(Name);
   }
   // A header the unit includes names some records by a typedef alone, which
-  // the unit spells them by.
+  // the unit spells them by. An enumeration only pointers name is no record.
   std::set<std::string> Typedefs(Spelled.begin(), Spelled.end());
   Typedefs.insert(Definitions.HeaderTypedefs.begin(),
                   Definitions.HeaderTypedefs.end());
+  Typedefs.insert(Definitions.Enumerations.begin(),
+                  Definitions.Enumerations.end());
   DeclareIncomplete(Typedefs);
   for (const std::string &Name : Spelled)
     if (Held(Name) || libc::isKnownFunction(Name) ||
