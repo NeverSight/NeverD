@@ -49,9 +49,13 @@ QString digest(const QJsonArray &identity) {
           .toHex());
 }
 
-QString provider(const ModelProfile &profile) {
+QString provider(ModelProfile profile) {
   if (profile.Plan == Subscription::OpenCodeGo)
     return digest({subscriptionId(profile.Plan), profile.BaseUrl});
+  // Changing the model's wire format within one connection must not
+  // invalidate the choices made in other chats on that connection.
+  if (profile.ProtocolDefault)
+    profile.Protocol = *profile.ProtocolDefault;
   QJsonArray route{profile.protocolName(), profile.endpoint().toString()};
   if (profile.subscribed())
     route.append(subscriptionId(profile.Plan));
@@ -74,16 +78,18 @@ QJsonObject choices(const ModelProfile &base, const QJsonObject &stored) {
 
 ModelProfile apply(ModelProfile base, const QJsonObject &stored) {
   const auto overrides = choices(base, stored);
+  const auto model = overrides["model"].toString(base.Model);
+  if (model == base.Model && base.ProtocolDefault)
+    base.applyModelRoute();
   if (overrides.isEmpty())
     return base;
-  const auto model = overrides["model"].toString(base.Model);
   if (model != base.Model) {
     // Never carry another ID's metadata across a model change. Hints
     // come from an explicitly opened list; no lookup occurs at dispatch.
     base.Model = model;
     base.Capabilities =
         ModelProfile::capabilities(stored["capabilities"].toObject());
-    base.applySubscriptionRoute();
+    base.applyModelRoute();
     const int window = stored["contextTokens"].toInt();
     const int maximum = base.Capabilities["max_output_tokens"].toInt();
     const auto limits =
@@ -124,6 +130,8 @@ QJsonObject options(const ModelProfile &model) {
 QJsonObject view(const ModelProfile &base, const QJsonObject &stored) {
   const auto current = apply(base, stored);
   auto result = options(current);
+  if (current.ProtocolDefault)
+    result["activeProtocol"] = current.protocolName();
   if (current.Capabilities.contains("effort"))
     result["capabilities"] =
         QJsonObject{{"effort", current.Capabilities["effort"]}};

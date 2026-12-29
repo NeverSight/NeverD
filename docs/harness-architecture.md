@@ -41,6 +41,13 @@ In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-acce
 
 Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
 
+For custom API connections, optional automatic protocol selection belongs to
+`ModelProfile`. The configured protocol remains the fallback and the effective
+profile carries the concrete wire format. The CLI resolves gateway metadata,
+confirmed choices and model-family preferences for both clients. A catalog
+can constrain the supported formats without supplying a destination URL.
+The resolved protocol and endpoint remain part of history and preview identity.
+
 **Source and VM documents.** Drop a local file onto a project in Harness
 or open it directly in the workbench. Both clients use the same worker
 readers for Lua, Java, Python, Web source, WebAssembly and .NET CIL.

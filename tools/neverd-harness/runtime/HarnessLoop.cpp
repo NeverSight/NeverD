@@ -574,15 +574,34 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // A validation failure has already been settled and recorded. Re-enter
     // normal admission with the other spelling before consuming the first
     // answer or advancing a summary. Never restart a one-shot assessment.
-    if (!turn.AlternateChatField.isEmpty() &&
+    if ((!turn.AlternateChatField.isEmpty() || turn.UnsupportedProtocol) &&
         Profile.ChatTokenTrial.isEmpty() && !Budget->LimitReached &&
         !PrepareOnly && !ReadingDraft && !CitingRead && !reviewingReads() &&
         !checkingRead() && Calculation == CalculationPhase::Off &&
         (Usage.Compacting ? SummaryRetries : TransientRetries) <
             transientRetryLimit()) {
-      Profile.ChatTokenTrial = turn.AlternateChatField;
-      scheduleRetry(turn);
-      return;
+      // Only rebuild the first request, before any tool ran. Native
+      // response items and tool receipts must never cross protocols.
+      if (!turn.AlternateChatField.isEmpty()) {
+        Profile.ChatTokenTrial = turn.AlternateChatField;
+        scheduleRetry(turn);
+        return;
+      }
+      if (Steps == 1 && !Usage.Compacting && !CompactOnly &&
+          std::all_of(History.cbegin(), History.cend(),
+                      [](const auto &value) {
+                        const auto item = value.toObject();
+                        return (item["role"] == "user" ||
+                                item["role"] == "assistant") &&
+                               item["content"].isString() &&
+                               !item.contains("tool_calls") &&
+                               !item.contains("reasoning_content") &&
+                               !item.contains("type");
+                      }) &&
+          Profile.tryAlternateProtocol()) {
+        scheduleRetry(turn);
+        return;
+      }
     }
     if (Usage.Compacting) {
       acceptCompaction(turn);
@@ -3291,6 +3310,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
                               : ContinuationPrefix.isEmpty() ? "analysis"
                                                              : "continue_text"},
                     {"request", request}};
+  if (Profile.ProtocolDefault)
+    event["wireProtocol"] = requestProfile.protocolName();
   const bool followup = !ContinuationPrefix.isEmpty() || RequestedShorterReply;
   const bool includesSummary =
       !Checkpoint.isEmpty() && (!followup || !CheckpointPreview.isEmpty());

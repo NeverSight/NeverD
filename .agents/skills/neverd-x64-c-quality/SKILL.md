@@ -50,8 +50,9 @@ display choice, not Fast mode, a source option or a new analysis.
   `splitFrameStorage` and LLVM C's `SplitPrivateFramePass` decide what is
   separate. In `CFrameRecordMembers` a byte run named by its place (e.g.
   `var_m30[24]`) is **not** padding even if no statement names it directly.
-  Do not merge it with a neighbour. The compiler can add implicit padding;
-  don't infer adjacency by counting lines in a declaration.
+  Never drop its bytes or infer a larger source variable from its neighbour.
+  The compiler can add implicit padding; don't infer adjacency by counting
+  lines in a declaration.
 - Optimize the reading view for meaning, not byte-for-byte reproduction.
   Keep it valid C. Never invent syntax such as `frame { ... }`.
   A fixed-width access wholly inside a proven scalar may use the member's
@@ -69,8 +70,42 @@ display choice, not Fast mode, a source option or a new analysis.
   offset. Check the whole prefix first. Moving `_Alignas` / `alignas` can
   round up the type's tail: keep the original layout for any whole-record
   or type use, including `sizeof`. Never replace a named reachable run.
-- If addresses can observe neighbouring fields, preserve the C `struct`,
-  alignment, `frame.member` accesses and offsets. For an unresolved base
+- Where an address can reach neighbouring fields, **one array with local
+  views is still one object**, not a set of independent variables. Use the
+  shared `LibraryCodeView::StackViews` rule for both writers. Prove the
+  complete extent including internal gaps and named byte runs, the explicit
+  alignment, and every access before removing the record. Keep the first
+  integer's element type, use constant pointers at exact element indices,
+  and pass the pointer value, **not the address of the pointer**. A contained
+  byte offset becomes a subscript only at the matching width and signedness.
+  Never turn a signed view of a single unsigned element into another array.
+  Keep a named byte run's own pointer if its start is a proven element
+  boundary and its only use is its explicitly erased address. One lone
+  address does not justify erasing an otherwise unreferenced named member.
+  Do not move a load out of a condition. The array bounds describe storage,
+  not a recovered source type or the write count of a particular callee.
+- **Indexing and separating storage are different decisions.** Prefer
+  `p[0]` and `p[1]` over another alias when only `p` is addressed and
+  every access has the array's element type. Fold a corresponding signed
+  read into an unsigned element only under an immediate conversion to
+  that unsigned type. Keep real signed comparisons and distinct addresses.
+  Without a separation proof, `p` still points into the **whole** array.
+- Split a leading scalar from an aligned array only when the shared
+  `sourceFrameSuffix` query proves direct scalar accesses and accounts
+  for every derived address, including dynamic reads and **both** sides
+  of the call. A parameter count, a gap, an unsigned-looking expression
+  or the lack of `&scalar` is not that proof. Consume the optional
+  `frame_suffix` on the same complete source page; match total size, scalar
+  width, boundary and alignment against the declarations. Keep all bytes
+  from the boundary through the original end. Never infer an array bound
+  from a write count or change the underlying frame, ABI or IR. Missing
+  evidence, a possible backward access, capture or observable address
+  difference must leave shared storage. Test those failures and check
+  that a subscript still navigates to its original member and instruction.
+- If these proofs fail, retain the C `struct`, alignment, `frame.member`
+  accesses and offsets. Examples include a typed pointer escape, arithmetic
+  before pointer erasure, mixed-width value uses, indexing a named tail,
+  user names, or a jump bypassing pointer initialization. For an unresolved base
   use, keep the original fields and all their bytes. Necessary padding may
   share the previous declaration's line; it must still be valid C, not a
   comment or an approximation. Never shrink a record under a live offset.
@@ -78,7 +113,9 @@ display choice, not Fast mode, a source option or a new analysis.
   expanded, as well as the original C for both backends. Full copy restores
   the source and therefore cannot test the projected spelling. A successful
   compile does not by itself prove layout or alias equivalence. Compare
-  compiler record layouts and the byte ranges behind passed addresses.
+  compiler layouts, alignment, array capacity, byte ranges behind passed
+  addresses and the widths and offsets of loads/stores. Exercise writes
+  through one view and reads through another on a synthetic fixture.
 - Keep this reversible in `tools/neverd-gui/LibraryCodeView.cpp` and
   `app/CodeView.cpp`. Work in original coordinates for mappings, names, edits,
   search and copying. Preserve the addressed bytes. Do not strip

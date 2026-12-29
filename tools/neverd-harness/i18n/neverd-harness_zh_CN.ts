@@ -2896,6 +2896,14 @@ Analysis revision %3 · %4</source>
         <translation>模型与分析设置</translation>
     </message>
     <message>
+        <source>Fallback protocol</source>
+        <translation>默认协议</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>自动（按模型）</translation>
+    </message>
+    <message>
         <source>API protocol</source>
         <translation>API 协议</translation>
     </message>
