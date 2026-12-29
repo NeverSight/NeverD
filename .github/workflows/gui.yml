@@ -369,6 +369,20 @@ jobs:
             exit "$ctest_status"
           fi
           ctest --test-dir build-gui --output-on-failure
+      - name: Check consecutive Windows native UI runs
+        if: ${{ success() && runner.os == 'Windows' }}
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -eo pipefail
+          # The full run was the first pass. Never retry a failure or
+          # overwrite its QtTest report when CTest gets no console output.
+          for round in 2 3; do
+            mv build-gui/NativeUi-qtest.txt "build-gui/ci-diagnostics/native-ui-$((round-1)).txt"
+            ctest --test-dir build-gui --no-tests=error --output-on-failure -R '^NeverDGuiNativeUi$'
+            grep -E 'PASS +: NativeUiTests::cleanupTestCase\(\)' build-gui/NativeUi-qtest.txt
+          done
       - name: Retain desktop GUI contract diagnostics
         id: gui_diagnostics
         if: ${{ always() && runner.os != 'Linux' }}
@@ -405,6 +419,10 @@ jobs:
               "LastTest.log": "Testing/Temporary/LastTest.log",
               "LastTestsFailed.log": "Testing/Temporary/LastTestsFailed.log",
           }
+          for n in (1, 2):
+              report = f"ci-diagnostics/native-ui-{n}.txt"
+              if (build / report).exists():
+                  files[f"native-ui-{n}.txt"] = report
           records = []
           for name, relative in files.items():
               source = build / relative

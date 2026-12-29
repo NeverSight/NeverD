@@ -637,6 +637,14 @@ find() { return 0; }
         self.assertIn("neverd-gui-signature-download-tests ${_neverd_signature_test_log_args}", cmake)
         self.assertIn('"signature-download.txt": "ci-diagnostics/signature-download.txt"', gui)
         self.assertIn('"native-ui.txt": "NativeUi-qtest.txt"', gui)
+        repeat = self.workflow_step_containing(gui, "Check consecutive Windows native UI runs")
+        self.assertIn("success() && runner.os == 'Windows'", repeat)
+        self.assertIn("set -eo pipefail", repeat)
+        self.assertIn("for round in 2 3", repeat)
+        self.assertIn("--no-tests=error", repeat)
+        self.assertIn("-R '^NeverDGuiNativeUi$'", repeat)
+        self.assertIn("NativeUiTests::cleanupTestCase", repeat)
+        self.assertNotIn("until-pass", repeat)
 
     def test_native_desktop_input_precedes_offscreen_contracts(self):
         # A macOS permission sheet from a Python test can intercept real

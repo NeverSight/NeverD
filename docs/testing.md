@@ -7771,6 +7771,9 @@ If a QtTest suite fails without console output, see the Windows or macOS
 desktop diagnostics artifact. For `NeverDGuiUpdate`,
 `NeverDGuiSignatureDownload` and `NeverDGuiNativeUi` the per-case reports
 are `update.txt`, `signature-download.txt` and `native-ui.txt`, respectively.
+After a successful Windows run, two more native UI passes must succeed in
+sequence. The artifact keeps the last run and any preceding
+`native-ui-1.txt` and `native-ui-2.txt` reports. A failure stops the sequence.
 
 The linked Harness handoff job also requires `NeverDWorkerKeptReads`,
 `NeverDWorkerDeclaredRender`, `NeverDWorkerSourceVariableTypes` and
