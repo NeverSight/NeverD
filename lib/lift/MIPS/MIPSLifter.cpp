@@ -78,6 +78,41 @@ bool isZeroEqualityBranch(uint32_t Word) {
   return (Word >> 16) == 0x1000 || (Word >> 16) == 0x5000;
 }
 
+std::optional<mips::HistoricalTrap> classicTrap(uint32_t Word,
+                                                unsigned Revision, bool R5900,
+                                                InstructionMode Mode) {
+  if (R5900 || isMIPSCompressedMode(Mode) ||
+      (Word >> 26 == mips::major::REGIMM && Revision == 6))
+    return std::nullopt;
+  return mips::historicalTrap(Word);
+}
+
+/// An equality test of one register against itself is independent of the
+/// ten-bit trap code. The immediate forms sign-extend before comparison,
+/// including when the comparison treats both operands as unsigned.
+bool trapAlwaysTaken(uint32_t Word, mips::HistoricalTrap Trap) {
+  using enum mips::HistoricalTrap;
+  const unsigned RS = Word >> 21 & 31;
+  if (Word >> 26 == mips::major::SPECIAL)
+    return RS == (Word >> 16 & 31) &&
+           (Trap == Equal || Trap == SignedGE || Trap == UnsignedGE);
+  const int16_t Imm = static_cast<int16_t>(Word);
+  switch (Trap) {
+  case UnsignedGE:
+    return Imm == 0;
+  case SignedGE:
+    return RS == 0 && Imm <= 0;
+  case SignedLT:
+    return RS == 0 && Imm > 0;
+  case Equal:
+    return RS == 0 && Imm == 0;
+  case NotEqual:
+  case UnsignedLT:
+    return RS == 0 && Imm != 0;
+  }
+  return false;
+}
+
 // Keep the historical catalog out of the inlined modern/compressed path.
 LLVM_ATTRIBUTE_NOINLINE bool
 historicalEncodingAvailable(Arch Target, unsigned Revision, unsigned Level,
@@ -245,6 +280,9 @@ bool MIPSLifter::isFunctionTerminator(const cs_insn &Instruction) const {
   if (!Code || Code->hasSequence())
     return false;
   const uint32_t Word = Code->Word;
+  if (!TimedInstructions)
+    if (auto Trap = classicTrap(Word, ISARevision, R5900, Mode))
+      return trapAlwaysTaken(Word, *Trap);
   if (Code->R6)
     return Word >> 26 == 50 || (Word >> 21) == (54u << 5);
   return isZeroEqualityBranch(Word) || Word >> 26 == mips::major::J ||
@@ -758,40 +796,42 @@ bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
   // Release 6 retains them but reassigns the immediate forms. A scheduled
   // execution delivers the precise exception through its retirement state.
   const uint32_t Word = Code.Word;
-  if (!R5900 && !isMIPSCompressedMode(Mode) &&
-      (Word >> 26 == 0 || (Word >> 26 == 1 && ISARevision != 6)))
-    if (const auto Trap = mips::historicalTrap(Word)) {
-      const auto Left = S.read(Word >> 21 & 31);
-      const auto Right =
-          Word >> 26 ? NdVar::cst(uint64_t(int64_t(int16_t(Word))), S.Width)
-                     : S.read(Word >> 16 & 31);
-      using enum mips::HistoricalTrap;
-      NdVar Condition;
-      switch (*Trap) {
-      case SignedGE:
-        Condition = S.binary(NdOp::INT_SLESSEQUAL, Right, Left, 1);
-        break;
-      case UnsignedGE:
-        Condition = S.binary(NdOp::INT_LESSEQUAL, Right, Left, 1);
-        break;
-      case SignedLT:
-        Condition = S.binary(NdOp::INT_SLESS, Left, Right, 1);
-        break;
-      case UnsignedLT:
-        Condition = S.binary(NdOp::INT_LESS, Left, Right, 1);
-        break;
-      case Equal:
-        Condition = S.binary(NdOp::INT_EQUAL, Left, Right, 1);
-        break;
-      case NotEqual:
-        Condition = S.binary(NdOp::INT_NOTEQUAL, Left, Right, 1);
-        break;
-      }
-      S.emitIntrinsic(TimedInstructions ? Intrinsic::MIPSHistoricalTrap
-                                        : Intrinsic::MIPSTrapIf,
-                      {}, {Condition});
+  if (const auto Trap = classicTrap(Word, ISARevision, R5900, Mode)) {
+    if (!TimedInstructions && trapAlwaysTaken(Word, *Trap)) {
+      S.emitIntrinsic(Intrinsic::MIPSTrapIf, {}, {NdVar::cst(1, 1)});
       return true;
     }
+    const auto Left = S.read(Word >> 21 & 31);
+    const auto Right =
+        Word >> 26 ? NdVar::cst(uint64_t(int64_t(int16_t(Word))), S.Width)
+                   : S.read(Word >> 16 & 31);
+    using enum mips::HistoricalTrap;
+    NdVar Condition;
+    switch (*Trap) {
+    case SignedGE:
+      Condition = S.binary(NdOp::INT_SLESSEQUAL, Right, Left, 1);
+      break;
+    case UnsignedGE:
+      Condition = S.binary(NdOp::INT_LESSEQUAL, Right, Left, 1);
+      break;
+    case SignedLT:
+      Condition = S.binary(NdOp::INT_SLESS, Left, Right, 1);
+      break;
+    case UnsignedLT:
+      Condition = S.binary(NdOp::INT_LESS, Left, Right, 1);
+      break;
+    case Equal:
+      Condition = S.binary(NdOp::INT_EQUAL, Left, Right, 1);
+      break;
+    case NotEqual:
+      Condition = S.binary(NdOp::INT_NOTEQUAL, Left, Right, 1);
+      break;
+    }
+    S.emitIntrinsic(TimedInstructions ? Intrinsic::MIPSHistoricalTrap
+                                      : Intrinsic::MIPSTrapIf,
+                    {}, {Condition});
+    return true;
+  }
   if (Code.R6)
     return liftRelease6(S, Code.Word);
   if (Code.hasSequence()) {

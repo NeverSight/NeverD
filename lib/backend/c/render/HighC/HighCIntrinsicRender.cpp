@@ -88,6 +88,9 @@ std::string renderMemoryIntrinsicStatement(
         !mipsScalarHighShapeIsValid(Call, TheArch))
       throw std::invalid_argument(mips::kMalformedScalar);
     const auto &Predicate = *Call.Operands.front();
+    if (Predicate.Kind == ExprKind::Const &&
+        isUnconditionalTrapIntrinsic(Call.IntrinsicId, Predicate.ConstVal))
+      return "__builtin_trap();\n";
     std::string Condition = ExprFn(Predicate);
     if (!yieldsTruthValue(Predicate.Op))
       Condition = "(uint8_t)(" + Condition + ")";

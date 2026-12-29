@@ -51,6 +51,8 @@ inline bool canMarkTerminalTrap(Intrinsic Id, uint64_t Code) {
 inline bool intrinsicNeverReturns(Intrinsic Id,
                                   std::optional<uint64_t> Operand) {
   switch (Id) {
+  case Intrinsic::MIPSTrapIf:
+    return Operand == 1;
   case Intrinsic::Brk:
     return !isAArch64ResumableBreakCode(Operand);
   case Intrinsic::Hlt_A64:

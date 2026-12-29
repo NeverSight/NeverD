@@ -177,7 +177,7 @@ const char *intrinsicCName(Intrinsic Id, std::optional<uint64_t> Operand) {
 
 bool isUnconditionalTrapIntrinsic(Intrinsic Id,
                                   std::optional<uint64_t> Operand) {
-  if (Id == Intrinsic::Brk)
+  if (Id == Intrinsic::Brk || Id == Intrinsic::MIPSTrapIf)
     return intrinsicNeverReturns(Id, Operand);
   const auto *Name = intrinsicCName(Id, Operand);
   return Name &&

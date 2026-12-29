@@ -1714,6 +1714,10 @@ evaluator delivers the Trap exception through the processor's scheduling
 state. Ordinary LowIR stops on a true or unknown predicate. Generated
 source traps on the true edge and continues on the false edge, including
 when a compiler checks the divisor between `DIV` and `MFLO`.
+The ordinary decoder ends the path when the encoding alone proves the
+comparison true. This includes `TEQ` of a register with itself and
+`TGEIU` against zero. A conditional comparison keeps its continuation.
+The scheduled evaluator retains the original comparison and exception timing.
 
 Classic, microMIPS and MIPS16 word `DIV`/`DIVU` capture both operands and define
 HI/LO together. Signed division truncates toward zero; remainder follows the

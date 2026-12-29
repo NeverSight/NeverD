@@ -16,6 +16,7 @@
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -72,6 +73,36 @@ LowFunc build(const BinaryImage &Image, bool TimingMarks = false) {
 }
 
 class MIPSControl : public ::testing::TestWithParam<Arch> {};
+
+TEST_P(MIPSControl, OnlyUnconditionalClassicTrapsEndTheDecodedPath) {
+  for (const auto &[Word, Ends] : {
+           std::pair{0x00000034u, true},  // teq zero,zero
+           std::pair{0x0084fff4u, true},  // teq a0,a0,1023
+           std::pair{0x00840030u, true},  // tge a0,a0
+           std::pair{0x00840031u, true},  // tgeu a0,a0
+           std::pair{0x00840036u, false}, // tne a0,a0
+           std::pair{0x00840032u, false}, // tlt a0,a0
+           std::pair{0x00850034u, false}, // teq a0,a1
+           std::pair{0x040c0000u, true},  // teqi zero,0
+           std::pair{0x040effffu, true},  // tnei zero,-1
+           std::pair{0x04080001u, false}, // tgei zero,1
+           std::pair{0x0408ffffu, true},  // tgei zero,-1
+           std::pair{0x04890000u, true},  // tgeiu a0,0
+           std::pair{0x040affffu, false}, // tlti zero,-1
+           std::pair{0x040bffffu, true},  // tltiu zero,-1
+           std::pair{0x048c0000u, false}  // teqi a0,0
+       }) {
+    SCOPED_TRACE(Word);
+    const auto Func = build(image({Word, 0x03e00008, 0}, GetParam()));
+    ASSERT_TRUE(Func.hasCompleteLiftCoverage());
+    ASSERT_EQ(Func.Blocks.size(), 1u);
+    const auto &Insns = Func.Blocks.front().InstructionBoundaries;
+    ASSERT_FALSE(Insns.empty());
+    EXPECT_EQ(Insns.front().Control == LowInstructionControl::Terminator, Ends);
+    EXPECT_EQ(Insns.size() == 1, Ends);
+    EXPECT_EQ(lowFunctionNeverReturns(Func, GetParam()), Ends);
+  }
+}
 
 TEST_P(MIPSControl, DelayedUnitOwnsBothInstructionsAndActiveOperandDetails) {
   const auto Code = encode({0x0c000408, 0x8ca2fff4, 0}, GetParam());
