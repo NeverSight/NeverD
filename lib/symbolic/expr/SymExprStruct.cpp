@@ -100,7 +100,8 @@ llvm::APInt literalField(llvm::ArrayRef<uint64_t> Digits, unsigned From,
     auto Word = Digits[First] >> Skip;
     if (Bits > 64 - Skip)
       Word |= Digits[First + 1] << (64 - Skip);
-    return llvm::APInt(Bits, Word);
+    // The last limb can also contain bits above this field.
+    return llvm::APInt(Bits, Word, /*isSigned=*/false, /*implicitTrunc=*/true);
   }
   return llvm::APInt(Bits + Skip,
                      Digits.slice(First, llvm::APInt::getNumWords(Bits + Skip)))

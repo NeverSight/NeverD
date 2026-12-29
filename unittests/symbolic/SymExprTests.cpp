@@ -576,6 +576,24 @@ TEST(SymExpr, WidenedRotationsProjectInteriorAndWrappingFields) {
     }
 }
 
+TEST(SymExpr, MaskedSliceDropsHighBitsFromTheCrossingLimb) {
+  constexpr unsigned W = 128;
+  SymContext C;
+  const auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  // The five-bit view spans bits 62..66. Neither bit 67 nor the rest
+  // of the second limb belongs in the field's scalar literal.
+  const auto A = llvm::APInt(W, 0x35).shl(62);
+  const auto B = llvm::APInt(W, 0x2b).shl(62);
+  const auto Left = C.mkAnd(X, C.mkConst(A));
+  const auto Right = C.mkAnd(Y, C.mkConst(B));
+  const auto Joined = C.mkExtract(C.mkXor(Left, Right), 62, 5);
+  for (unsigned I = 0; I < 32; ++I)
+    for (unsigned J = 0; J < 32; ++J)
+      EXPECT_EQ(C.eval(Joined,
+                       {llvm::APInt(W, I).shl(62), llvm::APInt(W, J).shl(62)}),
+                llvm::APInt(5, (I & 0x15) ^ (J & 0x0b)));
+}
+
 TEST(SymExpr, MaskedFieldSlicesMatchAllFourBitMasksAndInputs) {
   SymContext C;
   const auto X = C.mkVar("x", 4), Y = C.mkVar("y", 4);

@@ -603,7 +603,7 @@ TEST(SymMBAObservedWindow, KeepsIndependentWrappedProductCorrections) {
     ASSERT_NE(R.Expr, Full);
     if (W == 5) {
       for (unsigned I = 0; I < (1u << 15); ++I) {
-        llvm::APInt U(W, I), V(W, I >> 5), T(W, I >> 10);
+        llvm::APInt U(W, I & 31), V(W, (I >> 5) & 31), T(W, I >> 10);
         auto Expected = C.eval(Root, {U, V, T});
         ASSERT_EQ(C.eval(Reference, {U, V, T}), Expected);
         ASSERT_EQ(C.eval(R.Expr, {U, V, T}), Expected);
@@ -721,7 +721,7 @@ TEST(SymMBAObservedWindow, ProjectsWrappedDigitsWithinTinyBudgets) {
     EXPECT_LT(R.SizeAfter, R.SizeBefore);
     EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
     for (unsigned I = 0; I < 256; ++I) {
-      llvm::APInt U(W, I), V(W, I >> W);
+      llvm::APInt U(W, I & ((1u << W) - 1)), V(W, I >> W);
       ASSERT_EQ(C.eval(R.Expr, {U, V}), C.eval(Root, {U, V}));
     }
   }
@@ -757,7 +757,7 @@ TEST(SymMBAObservedWindow, ProjectsOnlyPayloadAndPreservesClippedSignFill) {
   EXPECT_LT(C.readabilityCost(R.Expr), C.readabilityCost(Earlier));
   EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
   for (unsigned I = 0; I < 4096; ++I) {
-    llvm::APInt U(W, I), V(W, I >> W);
+    llvm::APInt U(W, I & ((1u << W) - 1)), V(W, I >> W);
     ASSERT_EQ(C.eval(R.Expr, {U, V}), C.eval(Root, {U, V}));
   }
 }
@@ -783,7 +783,7 @@ TEST(SymMBAObservedWindow, FactorsSquaresUsingOnlyObservableBits) {
   EXPECT_LT(R.SizeAfter, 41u);
   EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
   for (unsigned I = 0; I < 4096; ++I) {
-    llvm::APInt U(W, I), V(W, I >> W);
+    llvm::APInt U(W, I & ((1u << W) - 1)), V(W, I >> W);
     ASSERT_EQ(C.eval(R.Expr, {U, V}), C.eval(Root, {U, V}));
   }
 }
@@ -818,7 +818,8 @@ TEST(SymMBAObservedWindow, JoinsUnscaledAndOddWeightedWrappedColumns) {
       EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
       ASSERT_NE(R.Expr, Full);
       for (unsigned I = 0; I < (W == 4 ? 4096u : 64u); ++I) {
-        llvm::APInt V(W, I), D(W, I >> 4), E(W, I >> 8);
+        llvm::APInt V(W, W == 4 ? I & 15 : I), D(W, (I >> 4) & 15),
+            E(W, I >> 8);
         if (W > 4) {
           V = V.rotl(K - 2);
           D = ~llvm::APInt(W, I * 13).rotl(K);
@@ -1623,7 +1624,7 @@ TEST(SymMBAObservedWindow, ChecksInPlaceProductBands) {
         llvm::APInt Args[] = {llvm::APInt(W, I), llvm::APInt(W, J)};
         auto V = Before.eval(Args);
         ASSERT_EQ(V, After.eval(Args)) << I << "," << J;
-        Different |= V != llvm::APInt(W, I * J);
+        Different |= V != llvm::APInt(W, (I * J) & ((1u << W) - 1));
       }
     EXPECT_EQ(Different, E != Source);
   }
@@ -3659,7 +3660,7 @@ TEST(SymMBAObservedWindow, NonLowArithmeticWindowsRetainIncomingCarries) {
       for (unsigned B : {1U, 129U, 255U, 256U, 65535U}) {
         auto Expected = Root == Sum ? A + B : A * B;
         EXPECT_EQ(C.eval(Reduced, {llvm::APInt(16, A), llvm::APInt(16, B)}),
-                  llvm::APInt(8, Expected >> 8));
+                  llvm::APInt(8, (Expected >> 8) & 255));
       }
   }
 }
@@ -3707,7 +3708,8 @@ TEST(SymMBAObservedWindow, ReciprocalProductsRecoverDivisionWithoutPrototypes) {
       // and concrete native/APInt evaluation cover both accepted/refused forms.
       std::mt19937_64 Random(Width * 127 + Divisor);
       for (unsigned I = 0; I != 4096; ++I) {
-        const llvm::APInt V(Width, Width == 8 ? I % 256 : Random());
+        const auto V =
+            llvm::APInt(64, Width == 8 ? I % 256 : Random()).zextOrTrunc(Width);
         const auto Expected = (V.zext(2 * Width) * M).lshr(Shift).trunc(Width);
         EXPECT_EQ(C.eval(Reduced, {V}), Expected);
       }
@@ -3733,7 +3735,8 @@ TEST(SymMBAObservedWindow,
                                  : C.mkLShr(High, C.mkConst(8, Shift - 8));
         const auto Reduced = simplifyWindow(C, Root);
         for (unsigned V = 0; V != 256; ++V) {
-          const auto HighValue = llvm::APInt(16, V * M).extractBits(8, 8);
+          const auto HighValue =
+              llvm::APInt(16, (V * M) & 65535u).extractBits(8, 8);
           const auto Expected =
               Signed ? HighValue.ashr(Shift - 8) : HighValue.lshr(Shift - 8);
           EXPECT_EQ(C.eval(Reduced, {llvm::APInt(8, V)}), Expected)
