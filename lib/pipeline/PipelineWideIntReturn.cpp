@@ -456,6 +456,24 @@ std::optional<va_t> resolveCallTargetVA(const MedFunc &MF,
   }
 }
 
+/// The function that an indirect call of \p V enters, if its address is known.
+/// The low bit of a pointer to Thumb code is no part of that address.
+std::optional<va_t>
+resolveCalledEntry(const MedFunc &MF, const BinaryImage &Img, const MedVar &V) {
+  const std::optional<va_t> Target = resolveCallTargetVA(MF, Img, V);
+  if (!Target)
+    return std::nullopt;
+  return normalizeCodeAddress(*Target, Img.Arch, Img.Mode);
+}
+
+/// Where the function would begin that the constant \p V points to. An odd
+/// number points to Thumb code only if it is known to be an address of code.
+va_t entryNamedBy(const MedVar &V, const BinaryImage &Img) {
+  return V.Provenance == ConstantAddressProvenance::CodeAddress
+             ? normalizeCodeAddress(V.ConstVal, Img.Arch, Img.Mode)
+             : V.ConstVal;
+}
+
 } // anonymous namespace
 
 // A 32-bit target returns a 64-bit integer in a register pair (i386 EDX:EAX,
@@ -578,7 +596,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                 Op.Output.Size != 2 * TRI.integerReturnWordBytes() ||
                 Op.NumInputs < 1)
               continue;
-            auto Tgt = resolveCallTargetVA(MF, Img, Op.Inputs[0]);
+            auto Tgt = resolveCalledEntry(MF, Img, Op.Inputs[0]);
             if (!Tgt)
               continue;
             for (const auto &Callee : Result.MedFuncs)
@@ -615,9 +633,11 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
               if (DirectCall && I == 0)
                 continue; // the call's own constant target, not a taken addr
               const auto &In = Op.Inputs[I];
-              if (In.isConst() && In.ConstVal != 0 &&
-                  Entries.count(In.ConstVal))
-                AddressTaken.insert(In.ConstVal);
+              if (!In.isConst() || In.ConstVal == 0)
+                continue;
+              if (const va_t Entry = entryNamedBy(In, Img);
+                  Entries.count(Entry))
+                AddressTaken.insert(Entry);
             }
           }
       for (const auto &MF : Result.MedFuncs)
@@ -780,9 +800,11 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                   if (DirectCall && I == 0)
                     continue;
                   const auto &In = Op.Inputs[I];
-                  if (In.isConst() && In.ConstVal != 0 &&
-                      returnsI64(In.ConstVal)) {
-                    WideRetCallees.insert(In.ConstVal);
+                  if (!In.isConst() || In.ConstVal == 0)
+                    continue;
+                  if (const va_t Entry = entryNamedBy(In, Img);
+                      returnsI64(Entry)) {
+                    WideRetCallees.insert(Entry);
                     HasAddrTakenI64 = true;
                   }
                 }
@@ -799,7 +821,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                   !lowResultLoopCarried(Index, MF, Blk, Op) || Op.NumInputs < 1)
                 continue;
               std::optional<va_t> Tgt =
-                  resolveCallTargetVA(MF, Img, Op.Inputs[0]);
+                  resolveCalledEntry(MF, Img, Op.Inputs[0]);
               bool TargetI64 = Tgt && returnsI64(*Tgt);
               if (TargetI64)
                 WideRetCallees.insert(*Tgt);
@@ -1058,7 +1080,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           for (const auto &Op : Blk.Ops) {
             if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs < 1)
               continue;
-            auto Tgt = resolveCallTargetVA(MF, Img, Op.Inputs[0]);
+            auto Tgt = resolveCalledEntry(MF, Img, Op.Inputs[0]);
             if (Tgt && WideRetCallees.count(*Tgt))
               IndirectI64SitesByFunc[MF.Entry].insert(Op.Addr);
           }
