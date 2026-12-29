@@ -2508,6 +2508,86 @@ TEST(SymMBAHigherProduct, ReservesTheProductOfTwoWideRowScales) {
   EXPECT_EQ(foldPowerRow(C, Twice, 8192), Square);
 }
 
+TEST(SymMBAHigherProduct, ChecksTheEntireParityBeforeSharingAGuardedAxis) {
+  constexpr unsigned W = 17;
+  enum Shape { Equivalent, WrongPolarity, WrongParity };
+  for (bool Reverse : {false, true})
+    for (auto Kind : {Equivalent, WrongPolarity, WrongParity}) {
+      SCOPED_TRACE(::testing::Message() << Reverse << '/' << Kind);
+      SymContext C;
+      auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+      auto U = C.mkVar("u", W), V = C.mkVar("v", W), T = C.mkVar("t", W);
+      auto P = C.mkXor({C.mkOr(X, Y), C.mkOr(Z, U), C.mkOr(V, T)});
+      auto S = C.mkXor(P, C.mkAnd(X, V));
+      auto M =
+          C.mkXor({C.mkAnd(X, Z), C.mkAnd(U, V), C.mkAnd(T, Y), C.mkOr(X, U),
+                   C.mkOr(V, Y), C.mkOr(Z, T), C.mkOr(Y, U), C.mkOr(V, X)});
+      if (Reverse)
+        M = C.mkNot(M);
+      auto A = C.mkAnd(S, M), B = C.mkAnd(S, C.mkNot(M));
+      auto Base = Kind == WrongParity ? C.mkXor(P, C.mkAnd(X, Y)) : S;
+      auto Gate = C.mkAnd(V, Kind == WrongPolarity ? M : C.mkNot(M));
+      auto F = C.mkAnd(C.mkXor(Base, Gate), M);
+      // 3*(A+B)^4 + 2*(F-A)*A*B*(A+B).
+      auto K = [&](unsigned N) { return C.mkConst(W, N); };
+      auto Row =
+          C.mkAdd({C.mkMul({K(3), A, A, A, A}), C.mkMul({K(10), A, A, A, B}),
+                   C.mkMul({K(2), F, A, A, B}), C.mkMul({K(16), A, A, B, B}),
+                   C.mkMul({K(2), F, A, B, B}), C.mkMul({K(12), A, B, B, B}),
+                   C.mkMul({K(3), B, B, B, B})});
+      auto Out = foldPowerRow(C, Row, 128);
+      auto Target = C.mkMul({K(3), S, S, S, S});
+      if (Kind == Equivalent)
+        EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Target));
+      expectBooleanColumns(C, Row, Out);
+      // All-zero/all-one columns alone never activate both arms.
+      std::array<llvm::APInt, 6> Args = {llvm::APInt(W, 3), llvm::APInt(W, 0),
+                                         llvm::APInt(W, 0), llvm::APInt(W, 0),
+                                         llvm::APInt(W, 3), llvm::APInt(W, 1)};
+      EXPECT_EQ(C.eval(Row, Args) == C.eval(Target, Args), Kind == Equivalent);
+      EXPECT_EQ(C.eval(Out, Args), C.eval(Row, Args));
+    }
+}
+
+TEST(SymMBAHigherProduct, CountsGuardedInteriorRunsBeforeAnEndpointFallback) {
+  for (unsigned W : {19u, 65u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto U = C.mkVar("u", W), V = C.mkVar("v", W);
+    auto S = C.mkXor({X, Y, C.mkAnd(Y, Z)});
+    auto M = C.mkXor(Z, U);
+    auto A = C.mkAnd(S, M);
+    auto F = C.mkAnd(C.mkXor(S, C.mkAnd(V, C.mkNot(M))), M);
+    auto B = C.mkAnd(S, C.mkNot(M));
+    auto K = C.mkConst(W, 3);
+    auto Row = powerRow(8, llvm::APInt(W, 3));
+    ++Row.front();
+    Row[1] -= 2;
+    Row[4] -= 2;
+    auto Sum = expandedPower(C, A, B, Row);
+    auto First = C.mkMul({C.mkConst(W, 2), F, A, A, A, A, A, A, B});
+    auto Target = C.mkAdd(C.mkMul({K, S, S, S, S, S, S, S, S}),
+                          C.mkMul({A, A, A, A, A, A, A, A}));
+    for (bool Mixed : {false, true}) {
+      auto Mid = Mixed ? C.mkAnd(S, V) : F;
+      auto E = C.mkAdd(
+          {Sum, First, C.mkMul({C.mkConst(W, 2), Mid, A, A, A, B, B, B, B})});
+      auto Out = foldPowerRow(C, E, 128);
+      if (!Mixed)
+        EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Target));
+      // Both halves must contribute. The unrelated middle factor
+      // cannot hide behind the identical left and right endpoints.
+      std::array<llvm::APInt, 5> Values{llvm::APInt(W, 3), llvm::APInt(W, 0),
+                                        llvm::APInt(W, 1), llvm::APInt(W, 0),
+                                        llvm::APInt(W, 2)};
+      EXPECT_EQ(C.eval(E, Values) == C.eval(Target, Values), !Mixed);
+      EXPECT_EQ(C.eval(E, Values), C.eval(Out, Values));
+      expectBooleanColumns(C, E, Out);
+    }
+  }
+}
+
 TEST(SymMBAHigherProduct, SharesTheCheckedShiftNotTheTwoOverlappingColumns) {
   constexpr unsigned W = 4097;
   SymContext C;

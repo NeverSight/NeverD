@@ -819,6 +819,51 @@ struct PowerCorrection {
            llvm::is_contained(Inverses, Pair(std::minmax(A, B)));
   }
 
+  bool record(size_t Count, SymRef T, WorkBudget &Budget, size_t Expand) {
+    if (Row.Weights[Count]) {
+      // Distinct products can have the same proved exponent. Add,
+      // never overwrite, their coefficients at the original width.
+      auto U = Ctx.operand(T, 0), V = Row.Weights[Count];
+      const bool KnownZero = cancels(U, V);
+      const size_t Cost = KnownZero ? 1 : 3 * Blocks;
+      if (!Budget.canConsume(Cost + Expand))
+        return false;
+      Budget.consume(Cost);
+      SymRef Sum;
+      if (!KnownZero) {
+        auto Coeff = [&](SymRef K) {
+          return Ctx.isConst(K) ? K : Ctx.mkOne(Width);
+        };
+        Sum = Ctx.mkAdd(Coeff(U), Coeff(V));
+      }
+      if (KnownZero || Ctx.isConstZero(Sum)) {
+        if (!KnownZero)
+          remember(U, V);
+        // A later spelling can reopen this column. Any correction
+        // to a nominated factor is independent of its weight here.
+        Row.Weights[Count] = {};
+        --Row.Entries;
+      } else {
+        auto Digits = Ctx.constWords(Sum);
+        const bool Unit =
+            Digits.front() == 1 &&
+            llvm::all_of(Digits.drop_front(), [](uint64_t X) { return !X; });
+        Row.Weights[Count] = Unit ? Row.A : Sum;
+      }
+    } else if (!Row.record(Count, Ctx.operand(T, 0)))
+      return false;
+    return true;
+  }
+
+  void trim() {
+    if (!Row.Entries)
+      return;
+    while (!Row.Weights[Row.First])
+      ++Row.First;
+    while (!Row.Weights[Row.Last])
+      --Row.Last;
+  }
+
   // Bit i of the discrepant assignment selects the polarity of
   // input i in the same order used to build the truth columns.
   SymRef minterm(uint64_t Column, WorkBudget &Proof) const {
@@ -933,6 +978,131 @@ struct PowerCorrection {
   }
 };
 
+// A gated parity can differ from its source only outside the selected
+// arm: (S ^ (U & ~M)) & M == S & M. Check the whole sorted parity,
+// not just the extra literal, before reusing either axis.
+SymRef guardedAxis(const SymContext &Ctx, const MaskPair &Pair, SymRef A,
+                   SymRef B, SymRef F, WorkBudget &Budget) {
+  if (Ctx.op(Pair.Source) != SymOp::Xor || Ctx.numOperands(F) != 2)
+    return {};
+  auto M = Ctx.operand(F, 0), X = Ctx.operand(F, 1);
+  if (M != Pair.First && M != Pair.Second)
+    std::swap(M, X);
+  const bool Left = M == Pair.First;
+  auto Terms = Ctx.operands(Pair.Source);
+  if ((!Left && M != Pair.Second) || Ctx.op(X) != SymOp::Xor ||
+      Ctx.numOperands(X) != Terms.size() + 1)
+    return {};
+  auto Extra = Ctx.operands(X);
+  // Sorted parities with different last operands can only differ at
+  // the end. Check the entire prefix, charging both arrays by blocks.
+  // A middle insertion instead needs an ordered element-wise walk.
+  const bool Appended = Terms.back() != Extra.back();
+  constexpr size_t Block =
+      limits::kSynthesisMaskBlockLimbs * sizeof(uint64_t) / sizeof(SymRef);
+  const size_t Scan =
+      Appended ? 1 + llvm::divideCeil(Terms.size(), Block) : Terms.size();
+  // Include both roots, the extra operand, the axis and its guard.
+  if (!Budget.canConsume(2 * Scan + 9))
+    return {};
+  Budget.consume(2 * Scan + 9);
+  SymRef Guard;
+  if (Appended) {
+    if (std::memcmp(Terms.data(), Extra.data(), Terms.size() * sizeof(SymRef)))
+      return {};
+    Guard = Extra.back();
+  } else {
+    for (auto V : Extra) {
+      if (!Terms.empty() && V == Terms.front())
+        Terms = Terms.drop_front();
+      else if (!Guard)
+        Guard = V;
+      else
+        return {};
+    }
+    assert(Guard && Terms.empty());
+  }
+  if (Ctx.op(Guard) != SymOp::And || Ctx.numOperands(Guard) != 2 ||
+      !llvm::is_contained(Ctx.operands(Guard), Left ? Pair.Second : Pair.First))
+    return {};
+  return Left ? A : B;
+}
+
+// When the full truth columns do not fit, two nominated axes and a
+// single guarded spelling suffice. Retain the price of the endpoint
+// fallback until every product has been classified.
+bool collectGuardedRow(SymContext &Ctx, const PowerSum &Input,
+                       PartitionPowers &Row, const MBAOptions &Opts,
+                       WorkBudget &Budget, size_t Keep, size_t Expand,
+                       size_t Blocks) {
+  const size_t N = Input.terms(Ctx).size(), D = Row.Degree;
+  if (!Row.Inputs.find(Ctx, Row.A, Row.B) ||
+      !isDirectComplement(Ctx, Row.Inputs.First, Row.Inputs.Second) ||
+      Ctx.op(Row.Inputs.Source) != SymOp::Xor || !Row.bindMask(Ctx))
+    return false;
+  std::array<unsigned char, MaxProducts> Counts{};
+  unsigned Occupied = 0;
+  SymRef Foreign, Axis;
+  for (auto [I, T] : llvm::enumerate(Input.terms(Ctx))) {
+    auto Factors = Ctx.operands(T).take_back(D);
+    auto Visit = [&](SymRef X, size_t Run) {
+      if (X == Row.A)
+        return true;
+      if (X != Row.B) {
+        if (!Foreign) {
+          if (Ctx.op(X) != SymOp::And)
+            return false;
+          WorkBudget Proof(Budget.available() - Keep);
+          Axis = guardedAxis(Ctx, Row.Inputs, Row.A, Row.B, X, Proof);
+          Budget.consume(Proof.used());
+          if (!Axis)
+            return false;
+          Foreign = X;
+        }
+        if (X != Foreign)
+          return false;
+        if (Axis == Row.A)
+          return true;
+      }
+      Counts[I] += Run;
+      return true;
+    };
+    // Endpoints and their neighbours were paid for by nomination. Boundaries
+    // inside unequal neighbours cost one new factor per split. Equal endpoints
+    // certify the entire interval, since a product is sorted.
+    auto Inside = [&](auto &Self, size_t L, size_t H) -> bool {
+      if (Factors[L] == Factors[H])
+        return Visit(Factors[L], H - L);
+      if (H == L + 1)
+        return Visit(Factors[L], 1);
+      if (!Budget.canConsume(Keep + 1))
+        return false;
+      Budget.consume(1);
+      const size_t Mid = (L + H) / 2;
+      return Self(Self, L, Mid) && Self(Self, Mid, H);
+    };
+    if (Factors.front() == Factors.back()) {
+      if (!Visit(Factors.front(), D))
+        return false;
+    } else if (!Visit(Factors.front(), 1) || !Inside(Inside, 1, D - 2) ||
+               !Visit(Factors[D - 2], 1) || !Visit(Factors.back(), 1))
+      return false;
+    Occupied |= 1u << Counts[I];
+  }
+  // Each occupied exponent can take its first weight for free.
+  // No builder is called before all rows and charges are known.
+  const size_t Duplicates = N - std::popcount(Occupied);
+  if (!Foreign || !Budget.canConsume(N + Expand + 3 * Blocks * Duplicates))
+    return false;
+  Budget.consume(N);
+  PowerCorrection Correction{Ctx, Row, {}, Opts, Ctx.width(Input.Root), Blocks};
+  for (size_t I = 0; I < N; ++I)
+    if (!Correction.record(Counts[I], Input.terms(Ctx)[I], Budget, Expand))
+      return false;
+  Correction.trim();
+  return true;
+}
+
 // Different Boolean spellings can hide a row even when both axes
 // already occur in it. Use multiplicities only to nominate the axes.
 // Every substituted operand has to agree on all joint Boolean columns.
@@ -955,6 +1125,9 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
   // complete scan uses the same slots for leading run lengths.
   std::array<unsigned char, MaxProducts> Runs{};
   using OwnerTable = std::array<unsigned char, MaxDegree + 1>;
+  // During nomination count endpoints per axis. During grouping
+  // reuse the same slots to store the most recent unmatched term.
+  OwnerTable Owners{};
   unsigned PendingAxes = 0;
   size_t Skipped = 0;
   CommonPower Low, High;
@@ -1049,17 +1222,36 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
       All.push_back(V);
     } else if (Ends)
       PendingAxes |= 1u << Slot;
-    if (Ends)
+    if (Ends) {
+      ++Owners[Slot];
       Runs[I] = static_cast<unsigned char>(Slot + 1);
+    }
   }
   if (Ends) {
     if (!PendingAxes)
       return false;
+    // With two nominees, check for an exact guarded column before
+    // falling back to one or two partial pairs.
+    if (Inspect >= N && All.size() == 2 && D >= EndsRead &&
+        Opts.MaxTableBytes >=
+            CommonBytes + sizeof(PowerCorrection) + MaxProducts) {
+      Row.A = All[0];
+      Row.B = All[1];
+      Row.Degree = D;
+      const size_t Cost = Price(D - 1);
+      // One axis may already provide several disjoint pairs.
+      // Do not displace any of them with an inconclusive guard.
+      const auto Keep = N + Cost * (Owners[0] / 2 + Owners[1] / 2);
+      if (Budget.canConsume(Keep) &&
+          collectGuardedRow(Ctx, Input, Row, Opts, Budget, Keep,
+                            Expand * Blocks, Blocks))
+        return true;
+    }
     // A run longer than half the degree is unique. Store one live
     // addend per axis and remove it from consideration after a match.
     // Share the read and final sum across all disjoint pairs.
     // Reserve one match per axis before reopening any of them.
-    OwnerTable Owners{};
+    Owners.fill(0);
     const auto Cost = Price(D - 1);
     Budget.consume(N);
     llvm::SmallVector<SymRef, MaxProducts + 1> Sum;
@@ -1135,7 +1327,7 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
     return false;
   All.clear();
   llvm::SmallVector<SymRef, MaxDegree> Inputs;
-  std::array<uint64_t, MaxDegree + 1> Data;
+  std::array<uint64_t, MaxDegree + 1> Data{};
   // Count the known axes while collecting the columns. Store only
   // foreign column numbers, including multiplicities. A mixed product
   // may contain several spellings of either axis.
@@ -1230,14 +1422,21 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
   if (!Budget.canConsume(Reserve + 3 * All.size()))
     return Fallback(Keep);
   WorkBudget Columns(Budget.available() - Reserve);
-  bool Known = Row.Verified.read(
-      Ctx, Pair.Source, All, llvm::MutableArrayRef(Data).take_front(All.size()),
-      Inputs, Limits, Columns);
+  // With just one foreign spelling every recorded alternative names it.
+  // Prefer the local proof if reading both complete axes is expensive.
+  SymRef Direct;
+  if (Overlap && All.size() == 3 && !Budget.unlimited() &&
+      readingCost(Ctx, A) > Columns.available() / 2)
+    Direct = guardedAxis(Ctx, Pair, A, B, All.back(), Columns);
+  bool Known = Direct || Row.Verified.read(
+                             Ctx, Pair.Source, All,
+                             llvm::MutableArrayRef(Data).take_front(All.size()),
+                             Inputs, Limits, Columns);
   Budget.consume(Columns.used());
   if (!Known)
     return Fallback(Keep);
   const auto X = Data[0], Y = Data[1];
-  if (X == Y)
+  if (!Direct && X == Y)
     return false;
   // If a single correction no longer fits, check the foreign
   // columns before spending the fallback's second structural pair.
@@ -1265,7 +1464,10 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
     unsigned Count = Cell.Power;
     unsigned Unmatched = 0, Copies = 0;
     for (auto [J, Length] : llvm::ArrayRef(Cell.Other).take_front(Cell.Used)) {
-      if (Data[J] == Y)
+      if (Direct) {
+        if (Direct == B)
+          Count += Length;
+      } else if (Data[J] == Y)
         Count += Length;
       else if (Data[J] != X) {
         Copies += Length;
@@ -1310,47 +1512,12 @@ bool collectAliases(SymContext &Ctx, const PowerSum &Input,
       if (UseB)
         Count += Copies;
     }
-    if (Row.Weights[Count]) {
-      // Distinct products can have the same proved exponent. Add,
-      // never overwrite, their coefficients at the original width.
-      auto U = Ctx.operand(T, 0), V = Row.Weights[Count];
-      const bool KnownZero = Correction.cancels(U, V);
-      const size_t Cost = KnownZero ? 1 : 3 * Blocks;
-      if (!Budget.canConsume(Cost + Expand))
-        return Fallback(Keep);
-      Budget.consume(Cost);
-      SymRef Sum;
-      if (!KnownZero) {
-        auto Coeff = [&](SymRef K) {
-          return Ctx.isConst(K) ? K : Ctx.mkOne(Width);
-        };
-        Sum = Ctx.mkAdd(Coeff(U), Coeff(V));
-      }
-      if (KnownZero || Ctx.isConstZero(Sum)) {
-        if (!KnownZero)
-          Correction.remember(U, V);
-        // A later spelling can reopen this column. Any correction
-        // to a nominated factor is independent of its weight here.
-        Row.Weights[Count] = {};
-        --Row.Entries;
-      } else {
-        auto Digits = Ctx.constWords(Sum);
-        const bool Unit =
-            Digits.front() == 1 &&
-            llvm::all_of(Digits.drop_front(), [](uint64_t X) { return !X; });
-        Row.Weights[Count] = Unit ? A : Sum;
-      }
-    } else if (!Row.record(Count, Ctx.operand(T, 0)))
-      return false;
+    if (!Correction.record(Count, T, Budget, Expand))
+      return Fallback(Keep);
   }
   if (Correction.Pending)
     Row.Remainder = Ctx.mkMul(Row.Remainder, Correction.Pending);
-  if (Row.Entries) {
-    while (!Row.Weights[Row.First])
-      ++Row.First;
-    while (!Row.Weights[Row.Last])
-      --Row.Last;
-  }
+  Correction.trim();
   if (!Row.bindMask(Ctx))
     return false;
   // A fresh selector just flips one bit of the assignment index.
