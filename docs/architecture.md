@@ -26950,12 +26950,18 @@ matching only a few limbs is not enough.
 If the proof does not fit, a short scan can factor pairs of products
 with `d-1` identical factors. A product can have only one such run.
 The pass reserves work for one pair per eligible axis before reusing
-an axis. Each term enters at most one pair. The pass rebuilds the sum
+an axis. A fully populated double row can use this scan before the
+column search when even the average product exceeds the work left
+for that search. The estimate selects a strategy, not a rewrite. Each term enters at most one pair. The pass rebuilds the sum
 once, preserving unpaired products and the leading constant. This
 partial improvement does not rely on mask equivalence. A tighter budget
 can nominate a prefix of the terms while still checking the shape of
 every addend. A failed guard cannot spend the work reserved for pairs
-on the same axis.
+on the same axis. The same scan records terms with at least
+`floor(d/2)` copies of an axis. For degree four and above, taking
+that many copies out of three or more terms can save more than the
+longest pair. Every tail must fit. If a second pair was already
+reserved, the two groups must be disjoint.
 
 An unmatched factor `Z` can take the place of `P` only with an exact
 correction. For a common multiplier `K`, the remainder is `K*(Z-P)` or,
@@ -26975,17 +26981,49 @@ a power row contributes the parity of `A*B`; two such discrepancies
 cancel. The arithmetic verifier checks this independently: only
 sign-bit differences over the same set of opaque factors can cancel.
 The multiplicities must still be positive. A different factor or a
-different lower bit invalidates this proof.
+different lower bit invalidates this proof. When the constant offset and
+remaining coefficient are both the sign bit `K`, the result can be
+`K * ~X` instead of `K + K * X`. The parity proof can distribute that
+offset only across disjoint regions covering every assignment.
+
+Before reducing the masks of two products separately, the pass can
+recover a common word split under complementary selectors. Disjoint
+AND arms can be joined by OR or XOR. The dual OR arms overlap on the
+word and require AND. If one selector is toggled by another variable,
+the difference stays in that product; the pass does not factor it out
+of both terms. An exact match on the other axis takes priority.
+Projections of repeated squares and shifts must also fit their
+work and scratch limits before opening a shared operand.
 
 For four to six inputs the pass can shorten a surviving word by splitting
 its truth table down to three-input recipes. It skips unused branches,
 prices the gates at the actual word width and checks the rebuilt word
 with fresh truth columns and the original input bindings. Both width
-and column must match. On a smaller budget, it can group literal products
+and column must match. If emission and verification together are
+too expensive, the planner can exclude limb scans for gates that
+directly intern signed literals or their pairs. It still charges
+for the nodes, edges, independent read and score. Projected inputs
+retain the full price.
+
+For a word already inside a power partition, a plan over distinct
+variables with no constant leaves can also avoid width-sized identity
+masks. Bitwise construction delays each accumulator until it sees a
+literal or needs the mask for a comparison or a width change. The
+proof still checks the emitted gates, including the chosen polarity.
+An independent selector on a residual can stay attached while its
+source is reduced once.
+
+On a smaller budget, the pass can group literal products
 using `P ^ (P & q) = P & ~q`, check the changed group, and copy the
 remaining terms unchanged. It can refine the surviving groups under
 the remaining budget, keeping the first proved reduction if the next
 one does not fit. The final comparison uses the original bindings.
+If only part of a dense XOR fits, a top-level request can check one
+gate over a prefix and retain every untouched operand. Only adjacent
+product degrees need an axis search. Signed products can share a
+complement. The suffix contributes to rebuilding and scoring; a
+small residual XOR cannot use the shortcut if cancellation could
+expose an unexamined mask.
 A second split can skip an axis only after all of its compatible pairs
 have been removed. When a tight direct plan has several terminal
 recipes over the same three inputs, the builder can reuse already
