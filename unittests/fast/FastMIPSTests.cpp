@@ -509,6 +509,95 @@ TEST(FastMIPS, N32UsesSignedPointersForLinkedImportsAndTheFrame) {
   }
 }
 
+TEST(FastMIPS, NamesOnlyTheImportObservedOnAllEdgesBeforeTheCall) {
+  enum class Path {
+    Before,
+    Delay,
+    Join,
+    Mixed,
+    Missing,
+    Replaced,
+    Changed,
+    EdgeStore,
+    JoinStore,
+    NewT9,
+    InCall
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    const bool Word = !isMIPSN64(A);
+    const uint32_t Load = Word ? 0x8f998010 : 0xdf998010;
+    const uint32_t Store = Word ? 0xaf878010 : 0xff878010;
+    for (Path P :
+         {Path::Before, Path::Delay, Path::Join, Path::Mixed, Path::Missing,
+          Path::Replaced, Path::Changed, Path::EdgeStore, Path::JoinStore,
+          Path::NewT9, Path::InCall}) {
+      SCOPED_TRACE(int(P));
+      std::vector<uint32_t> Code{Word ? 0x27bdffe0u : 0x67bdffe0u,
+                                 Wide ? 0xffbf0018u : 0xafbf0018u,
+                                 Wide ? 0xffbc0010u : 0u, // save ra and gp
+                                 0x3c010001,
+                                 Word ? 0x00390821u : 0x0039082du,
+                                 Word ? 0x243c9000u
+                                      : 0x643c9000u, // gp = t9 + 0x9000
+                                 0x24040005,
+                                 0x24050007,
+                                 0x24060002};
+      const bool Split = P == Path::Join || P == Path::Mixed ||
+                         P == Path::Missing || P == Path::EdgeStore ||
+                         P == Path::JoinStore || P == Path::NewT9;
+      if (Split) {
+        const uint32_t Other = P == Path::Missing ? 0u
+                               : P == Path::Mixed ? Load + 8
+                                                  : Load;
+        Code.insert(Code.end(), {0x10e00004, 0, Load, 0x10000002,
+                                 P == Path::EdgeStore ? Store : 0u, Other});
+        if (P == Path::JoinStore)
+          Code.push_back(Store);
+      } else if (P == Path::InCall) {
+        Code.push_back(Load);
+      } else {
+        Code.insert(Code.end(), {P == Path::Before ? Load : 0u, 0x10e00004,
+                                 P == Path::Before ? 0u : Load, // beqz a3,skip
+                                 P == Path::Replaced  ? 0x00e0c825u
+                                 : P == Path::Changed ? Store
+                                                      : 0u});
+      }
+      // A write in the call's delay slot happens after the target snapshot.
+      const uint32_t Delay = P == Path::InCall  ? Store
+                             : P == Path::NewT9 ? 0x00e0c825u
+                                                : 0u;
+      Code.insert(Code.end(), {0x0320f809, Delay, Wide ? 0xdfbc0010u : 0u,
+                               Wide ? 0xdfbf0018u : 0x8fbf0018u, 0x03e00008,
+                               Word ? 0x27bd0020u : 0x67bd0020u});
+      auto Image = classicImage(A, Code);
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x402000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "lseek", 0x402010);
+      fasttest::bindImport(Image, "other", 0x402018);
+      const auto Text =
+          fasttest::decompile(Image, {{Image.Entry, "seek_on_edge"}});
+      EXPECT_NE(Text.find("seek_on_edge("), std::string::npos) << Text;
+      const bool Named = P == Path::Before || P == Path::Delay ||
+                         P == Path::Join || P == Path::NewT9;
+      EXPECT_EQ(Text.find("lseek(") != std::string::npos, Named) << Text;
+      EXPECT_EQ(Text.find("other("), std::string::npos) << Text;
+      if (P == Path::InCall) {
+        const auto Write = Text.find("&__imp_lseek = ");
+        const auto Indirect = Text.find("return (*");
+        EXPECT_LT(Text.find(Word && Wide ? "&__imp_lseek;" : "&lseek;"), Write)
+            << Text;
+        EXPECT_LT(Write, Indirect) << Text;
+        EXPECT_NE(Indirect, std::string::npos) << Text;
+      }
+    }
+  }
+}
+
 TEST(FastMIPS, ShowsTheTrapBeforeTheEffectOnTheContinuingPath) {
   for (Arch A : ClassicProfiles) {
     SCOPED_TRACE(getArchName(A));

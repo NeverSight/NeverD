@@ -882,11 +882,16 @@ static Value signedAddress(ValueGraph &Values, Value Word, unsigned Width) {
                          ValueGraph::IsAddress);
 }
 
+struct ImportRead {
+  va_t Slot;
+  uint32_t Order;
+};
+
 /// A loaded import must have the ABI pointer width and reach the jump with
 /// the promised extension. The ELF slot key is the narrow virtual address.
-static std::optional<va_t> importSlot(const ValueGraph &Values,
-                                      const RegisterModel &Registers,
-                                      Value Target) {
+static std::optional<ImportRead> importRead(const ValueGraph &Values,
+                                            const RegisterModel &Registers,
+                                            Value Target) {
   unsigned Width = Registers.AddressBytes;
   if (Registers.SignedPointerBytes) {
     const auto &Extended = Values.node(Target);
@@ -899,11 +904,77 @@ static std::optional<va_t> importSlot(const ValueGraph &Values,
   if (Read.Kind != ValueKind::Load || Read.Aux != 0 || Read.Size != Width)
     return std::nullopt;
   const auto Slot = Values.asConstant(Read.A);
-  if (!Slot || !Registers.SignedPointerBytes)
-    return Slot;
+  if (!Slot)
+    return std::nullopt;
+  if (!Registers.SignedPointerBytes)
+    return ImportRead{*Slot, Read.B};
   if (uint64_t(llvm::SignExtend64(*Slot, Width * 8)) != *Slot)
     return std::nullopt;
-  return *Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8);
+  return ImportRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
+                    Read.B};
+}
+
+/// A store of an outgoing argument in the frame cannot rebind the import.
+/// Other writes, including one in the jump's delay slot, may do so.
+static bool keepsImportRead(const ValueGraph &Values,
+                            llvm::ArrayRef<Statement> Statements,
+                            uint32_t From = 0) {
+  for (const Statement &S : llvm::reverse(Statements)) {
+    if (S.Order < From)
+      break;
+    if (S.ChangesMemory && (S.Kind != StatementKind::Store || S.Space != 0 ||
+                            !Values.isStackRelative(S.A)))
+      return false;
+  }
+  return true;
+}
+
+/// MIPS can load t9 before a branch or in its delay slot. At a join the
+/// loads have different memory orders even if every edge read the same slot.
+static std::optional<va_t> importSlot(const ValueGraph &Values,
+                                      const RegisterModel &Registers,
+                                      Value Target, const FunctionGraph &Graph,
+                                      const FunctionBody &Body, uint32_t Id,
+                                      bool MIPS) {
+  const Statement &Jump = Body.Statements[Id];
+  const BlockBody &Here = Body.Blocks[Jump.Block];
+  const auto Prefix = llvm::ArrayRef(Body.Statements)
+                          .slice(Here.FirstStatement, Id - Here.FirstStatement);
+  if (const auto Read = importRead(Values, Registers, Target)) {
+    if (MIPS && Jump.Order != Read->Order &&
+        !keepsImportRead(Values, Prefix, Read->Order))
+      return std::nullopt;
+    return Read->Slot;
+  }
+  if (!MIPS || Jump.Kind != StatementKind::Call)
+    return std::nullopt;
+  const ValueNode &N = Values.node(Target);
+  if (N.Kind != ValueKind::Entry || N.A != Registers.EntryAddress ||
+      N.B != Jump.Block || N.Size != Registers.AddressBytes)
+    return std::nullopt;
+  const Block &B = Graph.Blocks[Jump.Block];
+  if (Jump.Block == Graph.Entry || B.Joined || B.ExceptionEntry ||
+      B.LandingPad || B.Dominator == NoBlock || !B.PredCount ||
+      !keepsImportRead(Values, Prefix))
+    return std::nullopt;
+  std::optional<va_t> Slot;
+  for (uint32_t Pred : Graph.preds(B)) {
+    const BlockBody &P = Body.Blocks[Pred];
+    if (Pred == Jump.Block || !P.Evaluated)
+      return std::nullopt;
+    const auto Outs = Body.outs(P);
+    const auto It = llvm::find_if(
+        Outs, [&](const CellValue &Out) { return Out.Cell == N.A; });
+    if (It == Outs.end())
+      return std::nullopt;
+    const auto Read = importRead(Values, Registers, It->V);
+    if (!Read || (Slot && *Slot != Read->Slot) ||
+        (Read->Order != P.OrderOut &&
+         !keepsImportRead(Values, Body.statements(P), Read->Order)))
+      return std::nullopt;
+    Slot = Read->Slot;
+  }
+  return Slot;
 }
 
 Value BlockEvaluator::address(Value V) const {
@@ -3235,7 +3306,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         }
         if (S.A != NoValue && ImportSlots) {
           const Value Target = jumpTarget(Values, Registers, Destination);
-          if (const auto Slot = importSlot(Values, Registers, Target);
+          const bool MIPS =
+              FixedImage && isMIPS(FixedImage->Arch) && FixedImage->isELF();
+          if (const auto Slot = importSlot(Values, Registers, Target, *Graph,
+                                           *Body, Id, MIPS);
               Slot && ImportSlots->importAt(*Slot)) {
             S.A = NoValue;
             S.Target = *Slot;

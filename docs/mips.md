@@ -3794,6 +3794,12 @@ At a PHI it checks the load and the intervening memory effects on each
 incoming edge. A possible intervening write keeps the captured operand
 even when the original slot supplies a signature.
 
+The fast route can name a call through t9 when each immediate predecessor
+leaves it a load of the same import. It checks stores and other effects
+after each load and before the call, including the call's delay slot.
+Writing an outgoing argument on the stack leaves the import alone.
+Replacing t9 in the delay slot leaves the captured target alone as well.
+
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and
