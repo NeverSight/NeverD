@@ -8553,9 +8553,10 @@ survives editing and that whitespace alone cannot enable either action
 or count as a rename.
 `analysisBrowsersStayInteractive` covers ordinary xrefs, address and location
 jumps, export, Find, shortcut help, connections, calculator, About and x87
-information. Each browser permits real keyboard navigation behind it, follows
-floating/docked transitions, handles reopening, and closes with its pane or
-project as appropriate. `auxiliaryChoosersStayInteractive` checks Pathfinder
+information. It checks keyboard navigation and reopening. Pane browsers follow
+docking changes and close with their pane or project as appropriate. About
+stays with the main window even when the focused pane floats or closes.
+`auxiliaryChoosersStayInteractive` checks Pathfinder
 and type-library choices, including invalidation by a project edit.
 `jumpBrowserKeepsItsOpeningAddress` evaluates relative expressions after
 background navigation. `commandPaletteReturnsToItsSource` checks cancellation

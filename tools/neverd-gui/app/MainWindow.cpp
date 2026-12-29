@@ -5649,7 +5649,7 @@ void MainWindow::stepFunction(bool forward) {
 }
 
 void MainWindow::showAbout() {
-  auto *dialog = new QDialog(commandView());
+  auto *dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("aboutDialog"));
   auto *layout = new QVBoxLayout(dialog);
   layout->setSpacing(16);
@@ -5771,7 +5771,7 @@ void MainWindow::showAbout() {
   ok->setDefault(true);
   ok->setFocus();
 
-  showModelessDialog(dialog, dialog->parentWidget());
+  showModelessDialog(dialog, this);
 }
 
 void MainWindow::maybeCheckUpdatesAtStartup() {

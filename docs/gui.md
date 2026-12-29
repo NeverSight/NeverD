@@ -341,8 +341,9 @@ use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
 **Help → Check for Updates…** asks whether a newer NeverD release is
-available. The check is also on **Help → About NeverD**, which lists the
-release identity, short commit, Qt runtime and build architecture above the
+available. **Help → About NeverD** opens over the main workbench window,
+even when a floating pane has focus. It offers the same update check and lists
+the release identity, short commit, Qt runtime and build architecture above the
 license and credits. Select text in a build line to copy it. With no
 selection, **Ctrl+C** (**⌘C** on macOS) copies those lines without the open
 file, paths or machine name.

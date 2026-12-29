@@ -3289,8 +3289,7 @@ private slots:
           std::pair{"colors", ActionId::OptionsColors},
           std::pair{"strings", ActionId::OptionsStrings},
           std::pair{"shortcuts", ActionId::OptionsShortcuts},
-          std::pair{"connections", ActionId::ViewConnections},
-          std::pair{"about", ActionId::HelpAbout}})
+          std::pair{"connections", ActionId::ViewConnections}})
       QTest::newRow(name) << int(action);
   }
 
@@ -3604,7 +3603,12 @@ private slots:
     open();
     QPointer<QDialog> dialog = visibleDialog(name);
     QVERIFY(dialog);
-    QCOMPARE(dialog->parentWidget(), assembly);
+    QWidget *owner = assembly;
+    if (ActionId(command) == ActionId::HelpAbout)
+      owner = bench.window.get();
+    QCOMPARE(dialog->parentWidget(), owner);
+    QCOMPARE(dialog->windowHandle()->transientParent(),
+             owner->window()->windowHandle());
     QCOMPARE(dialog->windowModality(), Qt::NonModal);
     QVERIFY(!QApplication::activeModalWidget());
     QVERIFY(activateTestWindow(dialog));
@@ -3624,7 +3628,7 @@ private slots:
     QTRY_VERIFY(assembly->isVisible());
     QVERIFY(dialog && dialog->isVisible());
     QTRY_COMPARE(dialog->windowHandle()->transientParent(),
-                 assembly->window()->windowHandle());
+                 owner->window()->windowHandle());
 
     // Reopening replaces the same browser; Find reuses its existing field.
     open();
@@ -3634,10 +3638,14 @@ private slots:
       QVERIFY(replacement != dialog);
       QTRY_VERIFY(!dialog);
     }
-    QCOMPARE(assembly->findChildren<QDialog *>(name, Qt::FindDirectChildrenOnly)
-                 .size(),
-             1);
+    QCOMPARE(
+        owner->findChildren<QDialog *>(name, Qt::FindDirectChildrenOnly).size(),
+        1);
     dock->forceClose();
+    if (owner == bench.window.get()) {
+      QVERIFY(replacement && replacement->isVisible());
+      replacement->reject();
+    }
     QTRY_VERIFY(!replacement);
     bench.action(ActionId::ViewDisassembly)->trigger();
     QTRY_VERIFY(assembly->isVisible());
